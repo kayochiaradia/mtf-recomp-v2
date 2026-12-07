@@ -39,10 +39,20 @@ device.
 | Xbox 360 | not tested | 045E:028E: FullKey, no sensor, plain rumble |
 | Steam Deck / Steam Controller | not tested | 28DE:1205: FullKey, sensors, rumble |
 | Generic gamepad | not tested | 0079:0006 (standard), 057E:2073 (GameCube), 1234:5678 (unknown type): FullKey; the fallback mapping line (`input-maps`) |
-| Keyboard | not yet run in the game | the default keys and `keyboard-map` changes (`input-maps`), feeding player 1 and as a player of its own (`input-players`), chosen for player 3 (`input-choices`) |
+| Keyboard | run in the game (K1, below): keys posted to the window, not typed on a keyboard | the default keys and `keyboard-map` changes (`input-maps`), feeding player 1 and as a player of its own (`input-players`), chosen for player 3 (`input-choices`) |
 
 Also run on the test PC: SDL3.dll and renhdrum.dll load beside the program, SDL's gamepad layer starts (0.03 to 5.03 s,
 measured), `--list-controllers` prints the keyboard line only (no gamepad), 1.32 to 1.33 s.
+
+Game runs of 2026-12-07 (`avx2`, `--gpu vulkan`, windowed, the RTX 5080 above):
+
+| Run | Input | Result |
+|---|---|---|
+| K1 | the keyboard alone, its keys posted to the game's window as the window's own key messages (`WM_KEYDOWN` / `WM_KEYUP` to that window only: no hook, no injected system input, the focus not taken) | the title screen, the five first-visit cards, the main menu's highlight moved by the arrows and by D, Modo realista's question opened with L (A) and closed with K (B). The window's message path, the keyboard map, the npad and the game were exercised; Windows routing a physical key press to the focused window was not |
+| M1 | one pad script (`input.md#pad-scripts`) | the main menu, Jogo livre, the rules screen; stopped at the rules' confirmation by `nfp:user` (not answered yet: `input.md#known-problems`) |
+| D1 | four pad scripts | four npads (No1 to No4, FullKey), doubles chosen on the rules screen; stopped at the same point |
+
+No match was reached, so serving and a rally were not tested.
 
 ### What to check with a real controller
 

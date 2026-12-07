@@ -427,6 +427,14 @@ Game runs: the log names every joystick SDL sees (`input: SDL sees ...`), each c
 style, sensors, vibration and lights (`input: ...`), every npad change (`hid: npad No1: ... (FullKey)`) and, at exit,
 the samples and vibration values per device. What ran on which device: `docs/tested/README.md#controllers-phase-9`.
 
+Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `docs/dev/game/boot.md#routes`):
+
+| Run | Input | What happened |
+|---|---|---|
+| K1 | the keyboard alone (no gamepad, no script): keys posted to the game's window as its own `WM_KEYDOWN` / `WM_KEYUP` messages, not typed | `hid: npad No1: Keyboard (FullKey)`; ENTER took the title screen and closed the five first-visit cards; the arrows moved the main menu's highlight, D (the left stick) too; L (A) opened Modo realista's question, K (B) closed it |
+| M1 | one pad script | the main menu, Jogo livre, its rules screen ("Regras da partida"); the A that confirms the rules stops the run (below) |
+| D1 | four pad scripts | npads No1 to No4 FullKey (the game sets the ids Handheld, No1 to No4 and the styles 0x1f); R chose "De duplas"; the A that confirms the rules stops the run the same way |
+
 ## Known problems
 
 - Assumption: the sampling period of 4 ms (not measured on a Switch 2); six-axis samples 5 ms apart (nxnative's,
@@ -448,7 +456,13 @@ the samples and vibration values per device. What ran on which device: `docs/tes
 - One early crash in guest code (worker threads at `sdk+0x149c70` reading address -1, 0.22 s into the boot) in 1 of 20
   runs of 2026-12-07 with this build, 0 of 16 repeats (8 with gamepads off, 8 on); three crashes at the same return
   address are in the main tree's logs of 2026-12-06. Not caused by input as far as measured; reported, not fixed here.
-- The controller applet (`ShowControllerSupport`) is not answered yet: the game has not called it on the routes run.
+- No match has been played yet: confirming Free Play's rules (singles or doubles) makes the game call
+  `nn::nfp::Initialize` (amiibo), which opens the service `nfp:user` (caller `nro0+0x91be50`); this runtime does not
+  answer it yet, so the run stops there (exit 79, runs M1 and D1). `nfp` is phase 10 in the plan; until it answers as a
+  console with no amiibo, a match, its serve and its rally cannot be reached, nor the controller applet if the game
+  calls it later.
+- The controller applet (`ShowControllerSupport`) is not answered yet: the game did not call it before the stop above
+  (`GetLibraryAppletCreator` at the boot only, no applet created).
 
 ## Code files
 
