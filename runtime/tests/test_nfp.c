@@ -188,7 +188,6 @@ static void t_nfp_tag(Cpu *c) {
     CHECK(plat_mkdir_p(dir));
     cfg_set("save-dir", dir, "self-test");
     cfg_set("amiibo-dir", dir, "self-test");
-    cfg_set("amiibo", "", "self-test");
     nfp_set_npad_source(style_of);
     memset(g_style, 0, sizeof g_style);
     g_style[0] = 1;   // one Pro Controller at No1

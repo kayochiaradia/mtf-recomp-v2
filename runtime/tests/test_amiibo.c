@@ -124,7 +124,6 @@ static void t_source(Cpu *c) {
     CHECK(st_folder("amiibo-source", dir, sizeof dir));
     CHECK(plat_mkdir_p(dir));
     cfg_set("amiibo-dir", dir, "self-test");
-    cfg_set("amiibo", "", "self-test");
     AmiiboTag t;
     CHECK(!nfc_held(&t));   // the default source holds nothing
     CHECK(!strcmp(nfc_source()->name, "nothing presented"));
