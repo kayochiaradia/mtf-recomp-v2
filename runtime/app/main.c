@@ -1,0 +1,299 @@
+// mtf-recomp's main: options, the run's log, the watchdog, the crash and fatal-error hooks, then either the
+// self-tests or the game's boot. The composition root: the one folder that sees every layer (ARCHITECTURE.md
+// section 3). doc: docs/dev/reference/build.md#running
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#if defined(_WIN32)
+#define strtok_r strtok_s
+#endif
+
+#include "audio/adsp.h"
+#include "base/cfg.h"
+#include "bench.h"
+#include "base/log.h"
+#include "boot/boot.h"
+#include "cpucheck.h"
+#include "fnprof.h"
+#include "frames.h"
+#include "backend/gfx_backends.h"
+#include "replay/replay.h"
+#include "vk/vk_backend.h"
+#include "hostfn.h"
+#include "ipc/ipc.h"
+#include "kernel/kernel.h"
+#include "loader/npdm.h"
+#include "memory/mem.h"
+#include "nvn/nvn_front.h"
+#include "override/overrides.h"
+#include "input/hid_shmem.h"
+#include "platform/platform.h"
+#include "services/aud_server.h"
+#include "services/services.h"
+#include "video/image_pool.h"
+#include "video/video.h"
+
+int selftest_main(const char *only);   // runtime/tests/selftest.c
+
+static char g_root[1024];
+
+// The project folder: the nearest folder above the executable that has ARCHITECTURE.md (build/bin/<variant>/ in a
+// checkout), else the current folder.
+static void find_root(void) {
+    char d[1024];
+    if (plat_exe_dir(d, sizeof d)) {
+        for (int up = 0; up < 6; up++) {
+            char probe[1100];
+            snprintf(probe, sizeof probe, "%s/ARCHITECTURE.md", d);
+            if (plat_file_exists(probe)) {
+                snprintf(g_root, sizeof g_root, "%s", d);
+                return;
+            }
+            char *slash = strrchr(d, '/');
+            char *bslash = strrchr(d, '\\');
+            if (bslash > slash) slash = bslash;
+            if (!slash) break;
+            *slash = 0;
+        }
+    }
+    snprintf(g_root, sizeof g_root, ".");
+}
+
+static void on_fatal(const char *msg) {
+    rt_say("fatal: %s", msg);
+    kern_exit_process(70, "fatal runtime error");
+}
+
+static int on_fault_retry(const PlatFault *f) { return mem_fault_retry(f->addr); }
+
+static void write_calls(void) {
+    FnProfEntry *e;
+    int n = fnprof_entries(&e);
+    if (!n) return;
+    char path[1200];
+    snprintf(path, sizeof path, "%s", log_path());
+    char *dot = strrchr(path, '.');
+    if (dot) *dot = 0;
+    strcat(path, "-calls.tsv");
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "order\taddress\tcount\tfunction\n");
+        for (int i = 0; i < n; i++) {
+            char where[96];
+            uint64_t start = 0;
+            const char *sym = boot_symbol_at(e[i].addr, &start);
+            fprintf(f, "%d\t%s\t%llu\t%s\n", i + 1, rt_guest_name(e[i].addr, where, sizeof where),
+                    (unsigned long long)e[i].count, sym && start == e[i].addr ? sym : "");
+        }
+        fclose(f);
+        rt_log("boot report: %d functions entered, in first-entry order: %s", n, path);
+    }
+    free(e);
+}
+
+static int g_game;   // the game's boot started: its graphics and frames are reported
+
+static void on_exit_report(int code) {
+    rt_log("report: exit code %d", code);
+    kern_svc_report();
+    ipc_report();
+    write_calls();
+    if (g_game) {
+        nvn_front_report();
+        frames_report();
+        adsp_report();
+        video_report();
+        hid_report();
+        kern_dump_threads();
+    }
+}
+
+static void on_window_closed(void) { kern_exit_process(0, "the window was closed"); }
+
+// "@a;@b": each '@' part relative to the project folder.
+static void expand_dirs(const char *in, char *out, size_t cap) {
+    out[0] = 0;
+    char buf[2048];
+    snprintf(buf, sizeof buf, "%s", in);
+    for (char *save = NULL, *d = strtok_r(buf, ";", &save); d; d = strtok_r(NULL, ";", &save)) {
+        size_t n = strlen(out);
+        snprintf(out + n, cap - n, "%s%s%s%s", n ? ";" : "", d[0] == '@' ? g_root : "", d[0] == '@' ? "/" : "",
+                 d[0] == '@' ? d + 1 : d);
+    }
+}
+
+// The Vulkan back end with the options of the run (vk-backend.md). NULL after saying why.
+static const GfxBackend *make_vulkan(const char *run) {
+    static char dirs[4096], dump[1200];
+    expand_dirs(cfg_str("vk-shaders"), dirs, sizeof dirs);
+    snprintf(dump, sizeof dump, "%s", cfg_str("shader-dir"));
+    VkConfig c = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), cfg_bool("window"), cfg_bool("vsync"), dirs,
+                  dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
+                  run, g_root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
+                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools")};
+    char why[512];
+    const GfxBackend *b = vk_backend_make(&c, why, sizeof why);
+    if (!b) rt_say("--gpu vulkan: %s", why);
+    return b;
+}
+
+// The graphics back end of --gpu, wrapped by the capture decorator when --capture asks for frames.
+static int choose_gpu(const char *run) {
+    const GfxBackend *b = &gfx_null_backend;
+    if (!strcmp(cfg_str("gpu"), "vulkan")) {
+        if (!(b = make_vulkan(run))) return 0;
+    } else if (strcmp(cfg_str("gpu"), "null")) {
+        rt_say("--gpu %s: this build has null and vulkan (docs/dev/reference/gfx-backend.md)", cfg_str("gpu"));
+        return 0;
+    }
+    uint64_t frames = (uint64_t)cfg_int("capture");
+    if (frames) {
+        char path[1200];
+        plat_mkdir_p(cfg_str("capture-dir"));
+        snprintf(path, sizeof path, "%s/%s.nvncap", cfg_str("capture-dir"), run);
+        b = gfx_capture_wrap(b, path, frames);
+    }
+    gfx_backend_set(b);
+    rt_log("gpu: %s back end%s", b->name, frames ? " (captured)" : "");
+    return 1;
+}
+
+static uint64_t g_timeout;
+static void watchdog(void *arg) {
+    (void)arg;
+    plat_sleep_ns(g_timeout * 1000000000ull);
+    rt_say("watchdog: the run did not end within %llu s (--timeout); the threads:", (unsigned long long)g_timeout);
+    kern_dump_threads();
+    kern_exit_process(3, "watchdog timeout");
+}
+
+static void usage(void) {
+    printf("usage: mtf-recomp [--selftest[=NAME]] [--OPTION VALUE ...]\n"
+           "  Boots Mario Tennis Fever from build/game/<version> (tools/prepare/extract.py and setup.py prepare it).\n"
+           "  --selftest       runs the runtime's own tests (no game needed); --selftest=NAME runs one\n"
+           "  --bench-romfs    measures RomFS reads of the archive 42 on the prepared copy (no boot)\n"
+           "  --help           this text\n"
+           "Options (each also an environment variable):\n");
+    cfg_print_help();
+}
+
+int mtf_main(int argc, char **argv) {
+    const char *selftest = NULL;
+    int bench = 0, devices = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+            find_root();
+            cfg_init(argc, argv, g_root);
+            usage();
+            return 0;
+        }
+        if (!strcmp(argv[i], "--selftest")) selftest = "";
+        else if (!strncmp(argv[i], "--selftest=", 11)) selftest = argv[i] + 11;
+        else if (!strcmp(argv[i], "--bench-romfs")) bench = 1;
+        else if (!strcmp(argv[i], "--vk-devices")) devices = 1;
+        else if (cfg_is_option(argv[i])) {
+            i += cfg_option_words(argv[i], i + 1 < argc ? argv[i + 1] : NULL) - 1;   // its value, if it takes one
+        } else {
+            fprintf(stderr, "mtf-recomp: unknown argument %s (--help lists them)\n", argv[i]);
+            return 2;
+        }
+    }
+    find_root();
+    cfg_init(argc, argv, g_root);
+    char name[128];
+    time_t now = time(NULL);
+    struct tm tmv;
+#if defined(_WIN32)
+    localtime_s(&tmv, &now);
+#else
+    localtime_r(&now, &tmv);
+#endif
+    snprintf(name, sizeof name, "%s-%04d%02d%02d-%02d%02d%02d-%s-%u", selftest ? "selftest" : "boot",
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, MTF_VARIANT,
+             plat_process_id());
+    if (!log_open(cfg_str("log-dir"), name)) {
+        fprintf(stderr, "mtf-recomp: cannot write the log in %s\n", cfg_str("log-dir"));
+        return 2;
+    }
+    rt_say("mtf-recomp %s build (x86-64-v%d; this CPU x86-64-v%d), log %s", MTF_VARIANT, cpu_build_level(),
+           cpu_level(), log_path());
+    cfg_log();
+    rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
+    rt_set_fatal_hook(on_fatal);
+    plat_fault_hooks(on_fault_retry, kern_fault_crash);
+    kern_set_exit_hook(on_exit_report);
+    g_timeout = (uint64_t)cfg_int("timeout");
+    PlatThread *w = plat_thread_start(watchdog, NULL, 1 << 20, "watchdog");
+    if (w) plat_thread_detach(w);
+    if (cfg_bool("fnprof")) fnprof_enable();
+    if (selftest) {
+        int r = selftest_main(selftest);   // returns only when no test ran
+        log_flush();
+        return r;
+    }
+    if (bench) {
+        char dir[1100];
+        snprintf(dir, sizeof dir, "%s/romfs", cfg_str("game-dir"));
+        int r = bench_romfs(dir, "42");
+        log_flush();
+        return r;
+    }
+    if (devices) {
+        char why[512];
+        int n = vk_backend_list_devices(why, sizeof why);
+        if (n < 0) rt_say("--vk-devices: %s", why);
+        log_flush();
+        return n < 0 ? 2 : 0;
+    }
+    if (cfg_str("replay")[0]) {   // a capture through Vulkan, without the game (replay.md)
+        gfx_host_set(replay_host());
+        const GfxBackend *b = make_vulkan(name);
+        if (!b) {
+            log_flush();
+            return 2;
+        }
+        ReplayOptions o = {(uint64_t)cfg_int("frames"), cfg_bool("vsync")};
+        ReplayStats st;
+        char why[512];
+        int r = replay_run(cfg_str("replay"), b, &o, &st, why, sizeof why);
+        if (r) rt_say("--replay: %s", why);
+        else rt_say("replay: %llu frames in %.2f s (%.1f fps)", (unsigned long long)st.frames, st.seconds,
+                    st.seconds > 0 ? st.frames / st.seconds : 0.0);
+        log_flush();
+        return r;
+    }
+    const GameGlue *g = game_glue();
+    if (!g) {
+        rt_say("this is the no-game build (tools/build/build.py --no-game): only --selftest runs");
+        log_flush();
+        return 2;
+    }
+    char game_dir[1100];
+    snprintf(game_dir, sizeof game_dir, "%s", cfg_str("game-dir"));
+    rt_say("boot: game %s from %s", g->version, game_dir);
+    char npdm[1200], names[64][9];
+    snprintf(npdm, sizeof npdm, "%s/exefs/main.npdm", game_dir);
+    int nsac = npdm_services(npdm, names, 64);
+    if (nsac >= 0) {
+        sm_set_access((const char (*)[9])names, nsac);
+        rt_log("boot: the NPDM allows %d services", nsac);
+    }
+    ipc_init();
+    if (!choose_gpu(name)) {
+        log_flush();
+        return 2;
+    }
+    sdk_overrides_register();
+    adsp_register();
+    video_register();
+    vpool_set_write_hook(nvn_host_wrote);   // decoded pictures: the graphics back end refreshes what a pool holds
+    audsrv_register();
+    hid_npad_attach(pad_script_new(cfg_str("pad-script")));
+    nvn_front_register();
+    nvn_set_present_hook(frames_on_present);
+    frames_start();
+    g_game = 1;
+    boot_game(g, game_dir);
+}

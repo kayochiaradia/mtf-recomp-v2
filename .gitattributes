@@ -1,0 +1,11 @@
+# LF everywhere: the hook is run by bash (a CRLF shebang line breaks it) and generated tables are compared by content.
+* text=auto eol=lf
+tools/git/pre-commit text eol=lf
+*.tsv text eol=lf
+*.sh text eol=lf
+# Binary files are never expected in this repository (tools/git/check_content.py refuses them); marking the usual
+# suspects keeps git from touching them if one is ever staged by mistake.
+*.png binary
+*.nro binary
+*.nso binary
+*.nup binary

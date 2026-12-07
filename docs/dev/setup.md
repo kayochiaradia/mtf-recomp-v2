@@ -1,0 +1,87 @@
+# Setup: from nothing to the game's boot on this machine
+
+What a developer installs and runs, in order, to get from a fresh checkout to `mtf-recomp` booting the game as far as
+it goes (phase 5a: through the start of its graphics and input, to the audio service).
+Every step writes under `build/` only; nothing of the game goes into git.
+
+## 1. Requirements
+
+| What | Version used (2026-12-06) | Notes |
+|---|---|---|
+| 64-bit Windows 10/11 | Windows 11 Pro 26200 | or 64-bit Linux; 32-bit Windows is out of scope (`reference/build.md`) |
+| CPU | x86-64-v2 or newer | `avx2` build for v3 CPUs, `noavx2` for v2 (`reference/build.md#cpu-variants`) |
+| [uv](https://docs.astral.sh/uv/) | 0.12.16 | runs every Python tool with the project's locked dependencies |
+| Python | 3.14.7 (through uv) | |
+| clang | 23.1.5 (llvm-mingw 20261104, UCRT, x86-64) | set `MTF_CLANG` to its `bin/clang.exe`; on Linux the system clang (18.1.3 tested in WSL Ubuntu 24.04) |
+| ruff | 0.17.6 (through uv) | |
+| Vulkan SDK | 1.4.363.0 | (phase 5b) its libshaderc and SPIRV-Tools translate and validate the shaders; found through `VULKAN_SDK`, `MTF_VULKAN_SDK` or `C:/VulkanSDK/<version>`; on Ubuntu `libshaderc-dev` and `spirv-tools` (`sm86/spirv/sdk.py`) |
+| SM86 encoding specification | (any `instructions.json` already on the machine) | (phase 5b, developers only) never downloaded by this project: point at one with `MTF_SM86_SPEC` or `build/sm86/spec-path.txt` (`docs/decisions/0010-sm86-encoding-spec.md`); without one the shader checks are skipped and say so |
+| Disk | about 2 GB for `build/` | measured 2026-12-07 with both variants built: generated C 500 MB, objects 495 MB, executables 416 MB, the prepared game 295 MB (of which the archive `42`'s index and side file 249 MB, the NRO 25 MB) |
+| The game | a decrypted `.nup` or a dump folder of Mario Tennis Fever 1.1.1 | no keys, no firmware (`README.md`, input policy) |
+
+## 2. Prepare the game copy
+
+```
+uv run python tools/prepare/extract.py "<path to the .nup or the dump folder>"
+uv run python tools/prepare/romfs.py
+```
+
+`extract.py` checks the copy (version 1.1.1 by build id, program id, complete) and copies the ExeFS to
+`build/game/1.1.1/exefs/` with SHA-256 checks. `romfs.py` builds the RomFS image's metadata and the map of where each
+file is (`reference/fs.md#the-romfs-image`); the archive `42` is not copied: its block index and side file are made
+once (about 8 s, a 215 MiB side file, `reference/archive-42.md`). Both skip their work when their key is unchanged.
+
+## 3. Lift and build
+
+```
+export MTF_CLANG=<llvm-mingw>/bin/clang.exe     # PowerShell: $env:MTF_CLANG = "..."
+uv run python tools/build/build.py
+```
+
+The build regenerates the C from the ExeFS when it is stale (`recomp/gen.py`, about 9 s), compiles the runtime and
+the generated chunks in parallel and links `build/bin/<variant>/mtf-recomp.exe` for this CPU's variant. `--variant
+both` builds `avx2` and `noavx2`. The first time, no NRO is captured yet, so the build goes on by itself
+(`reference/nro-module.md#setup-order`): it boots that build once until `ldr:ro` captures the NRO (about 0.2 s),
+lifts the NRO (about 13 s) and builds again with it. It also reads the game's NVN2 driver once
+(`tools/survey/nvn_driver.py`, under 2 s, `reference/nvn-objects.md#the-drivers-procedure-table`). With the NRO:
+about 97 s cold for one variant on 16 threads, 0.3 s when nothing changed, 0.8 s for one runtime file
+(`reference/build.md#measurements`).
+
+## 4. Run
+
+```
+build/bin/avx2/mtf-recomp.exe --timeout 20
+```
+
+It boots the game: `main` hands its NRO to `nn::ro`, which maps the lifted NRO; the game opens the preselected user
+from its launch parameters, mounts that user's save (made empty under `build/save/` the first time), starts its
+graphics on the runtime's NVN2 driver (null back end: no window, no GPU work), its controllers, its audio renderer
+(through the PC's default output device; `--audio null` for none) and its built-in fonts, presents about 75 frames,
+and stops at about 1.6 s when its movie player starts the video decoder, with exit 78 (`game/boot.md`, "The stop").
+The log is in `build/logs/`. No window opens.
+`reference/build.md#running` lists the exit codes.
+
+## 5. Check everything
+
+```
+uv run python tools/gate.py
+```
+
+Ruff, the Python tests, the content guard, the coverage table, the doc anchors and the links between pages, the
+lifter checks (coverage, differential test, compile check in both variants), the runtime's self-tests in both
+variants, the NVN procedure list, the dumped shaders when `build/shaders/` holds any (`tools/gfx/shader_stats.py`),
+the SDK overrides, and the translation of those shaders to SPIR-V (`tools/shaders/translate_all.py --check`, with a
+specification). It needs no game
+for the runtime stage; the lifter stage needs the ExeFS of step 2.
+
+## Linux
+
+`tools/build/build.py` runs natively on Linux with the system clang (`--no-game` builds the runtime and the
+self-tests; the game's C is not built for Linux yet). From Windows, `--target linux` builds through WSL when WSL can
+see the project folder.
+
+The SM86 translator (`sm86/`, `tools/shaders/`) needs no numpy and runs on the system Python: in WSL Ubuntu 24.04
+(Python 3.12.3, 2026-12-07) its tests pass but the two that compile (no `libshaderc_shared.so.1`: the package
+`libshaderc1` was not installed there), and the 686 dumped shaders decode and translate to GLSL as on Windows (685, one
+known gap). Validation there goes through the `spirv-val` program of the package `spirv-tools`, which has no shared
+library (`sm86/spirv/validate.py`).

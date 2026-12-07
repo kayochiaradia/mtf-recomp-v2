@@ -1,0 +1,76 @@
+// Self-tests of threads: create / start / exit, priority and core-mask checks, TLS, the thread handle signalled when
+// it ends. doc: docs/dev/reference/threads.md#how-to-test-it
+#include "base/result.h"
+#include "hostfn.h"
+#include "memory/mem.h"
+#include "selftest.h"
+
+typedef struct {
+    uint64_t tls;
+    uint32_t core, ran;
+    uint64_t tls_word;
+} Seen;
+
+static void worker(Cpu *c) {
+    Seen *s = (Seen *)(uintptr_t)c->x[0];
+    s->tls = c->tpidrro;
+    *(uint64_t *)(uintptr_t)(c->tpidrro + 0x100) = 0xabcdef;   // the thread's own TLS page is writable guest memory
+    s->tls_word = *(uint64_t *)(uintptr_t)(c->tpidrro + 0x100);
+    s->core = (uint32_t)st_svc(c, 0x10, 0);   // GetCurrentProcessorNumber
+    s->ran = 1;
+    st_svc(c, 0x0A, 0);
+}
+
+static void t_create(Cpu *c) {
+    uint64_t entry = 0;
+    RtModule m = rt_hostfn_module();
+    for (uint64_t i = 0; i < m.count; i++)
+        if (m.fns[i] == worker) entry = m.addrs[i];
+    uint64_t stack = st_alloc(0x10000) + 0x10000, arg = st_alloc(0x1000);
+    // the NPDM allows priorities 28..59 and cores 0..5
+    CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)27, (uint64_t)0), R_INVALID_PRIORITY);
+    CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)60, (uint64_t)0), R_INVALID_PRIORITY);
+    CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)44, (uint64_t)6), R_INVALID_CORE_ID);
+    // a thread on core 5, its TLS, its end
+    Seen *s = (Seen *)(uintptr_t)arg;
+    CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)40, (uint64_t)5), 0);
+    uint32_t h = (uint32_t)c->x[1];
+    CHECK_EQ(st_svc(c, 0x0C, 2, (uint64_t)0, (uint64_t)h), 0);   // GetThreadPriority
+    CHECK_EQ(c->x[1], 40);
+    CHECK_EQ(st_svc(c, 0x0D, 2, (uint64_t)h, (uint64_t)41), 0);  // SetThreadPriority before it starts
+    CHECK_EQ(st_svc(c, 0x0E, 3, (uint64_t)0, (uint64_t)0, (uint64_t)h), 0);   // GetThreadCoreMask
+    CHECK_EQ(c->x[1], 5);
+    CHECK_EQ(c->x[2], 1u << 5);
+    CHECK_EQ(st_svc(c, 0x0F, 3, (uint64_t)h, (uint64_t)5, (uint64_t)0x40), R_INVALID_CORE_ID);   // core 6
+    CHECK_EQ(st_svc(c, 0x0F, 3, (uint64_t)h, (uint64_t)4, (uint64_t)0x20), R_INVALID_COMBINATION);
+    CHECK_EQ(st_svc(c, 0x0F, 3, (uint64_t)h, (uint64_t)5, (uint64_t)0x30), 0);
+    CHECK_EQ(st_svc(c, 0x09, 1, (uint64_t)h), 0);
+    CHECK_EQ(st_svc(c, 0x09, 1, (uint64_t)h), R_INVALID_STATE);   // started already
+    uint64_t hs = st_alloc(0x1000);
+    *(uint32_t *)(uintptr_t)hs = h;
+    CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)1000000000), 0);
+    CHECK_EQ(s->ran, 1);
+    CHECK(s->core == 4 || s->core == 5);
+    CHECK(s->tls != c->tpidrro);
+    CHECK_EQ(s->tls & 0x1ff, 0);
+    CHECK_EQ(s->tls_word, 0xabcdef);
+    MemRange k = mem_region("kernel");
+    CHECK(s->tls - k.base < k.size);   // TLS pages come from the kernel's region
+    CHECK_EQ(st_svc(c, 0x16, 1, (uint64_t)h), 0);
+    // the main thread: the NPDM's priority and core
+    CHECK_EQ(st_svc(c, 0x0C, 2, (uint64_t)0, (uint64_t)0xFFFF8000), 0);
+    CHECK_EQ(c->x[1], 44);
+    CHECK_EQ(st_svc(c, 0x10, 0), 0);
+    // a mask that leaves the current core out moves the thread at its next SVC; ideal -2 restores the NPDM's core
+    CHECK_EQ(st_svc(c, 0x0F, 3, (uint64_t)0xFFFF8000, (uint64_t)2, (uint64_t)0x4), 0);
+    CHECK_EQ(st_svc(c, 0x10, 0), 2);
+    CHECK_EQ(st_svc(c, 0x0F, 3, (uint64_t)0xFFFF8000, (uint64_t)-2, (uint64_t)0), 0);
+    CHECK_EQ(st_svc(c, 0x10, 0), 0);
+}
+
+static void setup(void) { st_guest_fn("<selftest thread worker>", worker); }
+
+const SelfTest st_threads[] = {
+    {"threads", setup, t_create},
+    {NULL, NULL, NULL},
+};

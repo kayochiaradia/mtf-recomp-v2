@@ -1,0 +1,53 @@
+// The system services this host implements, one file each. doc: docs/dev/reference/services.md
+#pragma once
+#include "base/result.h"
+#include "ipc/ipc.h"
+
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+// sm (sm.c): the process's service access list from its NPDM (each name up to 8 characters, '*' a wildcard at the end)
+void sm_set_access(const char (*names)[9], int n);
+IpcObject *sm_root(void);
+
+IpcObject *acc_u0_new(void);    // account.c
+IpcObject *aoc_u_new(void);     // aoc.c
+IpcObject *aud_u_new(void);     // aud.c
+IpcObject *auddmg_u_new(void);  // auddmg.c
+// aud.c, for the self-tests: an interface (0 renderer manager, 1 renderer, 2 audio device) over a server object
+IpcObject *aud_object_new(int which, uint64_t obj);
+IpcObject *am_storage_new(const void *data, uint64_t size);   // applet_storage.c: an applet storage holding a copy
+
+// system_settings.c: the console's system settings (switchbrew's Language numbering)
+#define SETTINGS_LANGUAGE_COUNT 18
+int settings_language(void);                 // the system language's number (option `language`)
+int settings_language_index(const char *code);   // a LanguageCode string's number, -1 when the console has none
+int settings_language_from_tag(const char *tag); // a BCP 47 tag's nearest console language, -1 when none
+uint64_t settings_language_code(int index);  // the LanguageCode: the string in a u64, zero-padded
+
+// account_store.c: the console's one user account, made at the first run and kept in <save-dir>/account/
+#define ACCOUNT_PROFILE_SIZE 0x38   // nn::account::ProfileBase: Uid, last edit (POSIX time), nickname (0x20)
+typedef struct {
+    uint8_t uid[16];
+    uint8_t profile[ACCOUNT_PROFILE_SIZE];
+} AccountUser;
+const AccountUser *account_user(void);
+// The user's profile image (a 256x256 baseline JPEG): <save-dir>/account/image.jpg, written with a plain one when
+// there is none; the bytes stay valid for the run. account_store.c, doc: saves.md#the-users-profile-image
+const uint8_t *account_image(uint64_t *size);
+int account_is_user(const uint8_t uid[16]);   // 1 for the user's Uid (never for the zero Uid)
+IpcObject *fsp_srv_new(void);   // fsp_srv.c
+// QueryPointerBufferSize on every fsp-srv session. The SDK's fs client sends each path as a pointer (X) buffer of
+// 0x301 bytes and refuses a request whose X buffers, each rounded up to 16 bytes, do not fit (2011-0141, sdk+0xc7038):
+// RenameFile's two paths need 0x620. The console's size was not measured; 0x800 is the smallest power of two that
+// holds every request this SDK sends (an assumption: docs/dev/reference/services.md#fsp-srv).
+#define FSP_POINTER_BUFFER 0x800
+typedef struct SaveFs SaveFs;
+IpcObject *fsp_save_fs_new(SaveFs *s);   // fsp_fs.c: an IFileSystem over an open save (takes it)
+IpcObject *ldr_ro_new(void);    // ldr_ro.c
+IpcObject *lm_new(void);        // lm.c
+IpcObject *applet_oe_new(void); // applet.c
+IpcObject *hid_new(void);       // hid.c
+IpcObject *friend_u_new(void);  // friends.c
+IpcObject *pctl_new(void);      // pctl.c
+IpcObject *time_u_new(void);    // time.c
+IpcObject *pl_u_new(void);      // pl.c

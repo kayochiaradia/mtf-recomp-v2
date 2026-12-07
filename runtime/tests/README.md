@@ -1,0 +1,23 @@
+# runtime/tests
+
+(Phase 3, 4, 5a) The runtime's self-tests: `mtf-recomp --selftest[=NAME]`, or `mtf-recomp-selftest` from the no-game build
+(`tools/build/build.py --no-game`), which the gate runs in both CPU variants. They run in the same process setup as
+the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/reference/kernel.md#self-tests`.
+
+| File | Tests |
+|---|---|
+| `selftest.c/.h` | The runner (groups, `CHECK`, guest-side helpers: `st_svc`, `st_alloc`, `st_call` for a service command, `st_folder` for a scratch folder beside the executable, guest workers as host functions); the self-tests' language is `fr-CA` and their saves go to `selftest-saves` |
+| `test_base.c` | `sha256` (FIPS 180-4 vectors), `ticks` (31.25 MHz), `sleep` |
+| `test_memory.c` | `memory-physical`, `memory-heap-query`, `memory-permission`, `memory-map-stack`, `memory-map-from-data`, `memory-shared` |
+| `test_sync.c` | `handles-events`, `events-cancel-debug`, `mutex`, `condvar`, `arbiter` |
+| `test_threads.c` | `threads` (create, start, exit, priorities, core masks and a move off an excluded core, TLS) |
+| `test_guest.c` | `synthetic-guest`: the lifted program of `tools/build/synth_guest.py` |
+| `test_ipc.c` | `ipc` (a test service: TIPC, CMIF, domains, clones, user buffers), `ipc-time`, `ipc-pctl` |
+| `test_fs.c` | `fs-romfs-map`: the RomFS map reader, unread pieces, gaps; (phase 5a2) `fs-data-storage`: `fsp-srv` serving an image as the game's data storage |
+| `test_blob.c` | `blob-file`, `blob-zidx`: a file range; a block index written by hand (raw, RLE, side records), threads, damaged indexes |
+| `test_saves.c` | `saves-platform-files`, `saves-paths`, `saves-store`, `saves-fsp-srv`: the platform's file calls, path rules, the save store and its journal, `fsp-srv` 51 and the save's file system |
+| `test_services.c` | `services-account`, `services-aoc`, `services-applet-storage`, `services-application`, `services-boot`, `services-language`, `services-pl` |
+| `test_audio.c` | (phase 5a2) `audio-layout`, `audio-wav`, `audio-null-sink`, `audio-adsp`, `audio-transfer-memory`, `audio-auddmg`, `audio-aud`: the speaker layout, the WAV header, the null sink's clock, the ADSP's DeviceSink output and queue depth, transfer memory between the two processes, the audio services |
+| `test_ro.c` | `ro-checks`, `ro-session`, `ro-map-code`: ldr:ro's checks and command order, the code mapping |
+| `test_gfx.c` | (phase 5a) `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`, `gfx-sdk-overrides`, `gfx-nvn-procs`: the NVN2 front end through its host procedures on the null back end, inside a capture read back record by record; the `nv::`/`nn::vi` overrides; the procedure table |
+| `test_input.c` | (phase 5a) `input-pad-script`, `input-hid-shmem`, `input-hid-service`: pad scripts, hid's shared memory read with the SDK's protocol, every hid command, friend:u |

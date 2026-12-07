@@ -1,0 +1,693 @@
+// Textures: a Vulkan image per texture storage, views per use, contents from guest memory.
+// doc: docs/dev/reference/vk-backend.md#textures
+//
+// The game's textures live in its memory pools, block-linear (vk_swz.c) or pitch-linear. A Vulkan image is made for
+// a storage (GPU address and shape) the first time a draw, a copy or a clear uses one of its views, and filled from
+// guest memory then (vk_tex_prepare, on the replay thread, outside a render pass). From the moment the GPU writes it
+// (a render target, a storage image, a copy or clear destination) the image is the texture and memory is not read
+// again. A texture the GPU never wrote and whose pool the CPU can write is checked once a submission by a hash of its
+// storage in 64 KiB chunks; changed chunks are uploaded again (the game writing glyphs into its font texture: checked
+// once a frame, a glyph written after the frame's first check reached the SDF pass empty, the letter missing for
+// good). A host write (a movie picture) marks the textures it overlaps. A GPU write into a texture's storage through
+// a buffer (the game streams its pre-swizzled textures into CPU-invisible pools with CopyBufferToBuffer) marks it
+// too: it is read again from memory once the GPU has done that write.
+//
+// ASTC on a GPU that cannot sample it (desktop NVIDIA, AMD, Intel): an RGBA8 image (sRGB for the sRGB formats), its
+// blocks decoded on the CPU at each upload (vk_astc.c). The game's tutorial court uses three (measured 2026-12-07).
+//
+// Not done (logged once each, with the texture): depth/stencil and multisampled contents from memory (the image starts
+// cleared: the game draws them before reading), buffer textures, copies between buffers and decoded ASTC textures,
+// and the contents of a GPU-written texture seen through a storage of another shape ("alias").
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "nvn/nvn.h"
+#include "vk_astc.h"
+#include "vk_int.h"
+
+enum { CHUNK = 65536, MAX_VIEWS = 6 };
+
+struct VkTex {
+    uint64_t gpu, size;
+    NvnTexDesc d;                 // the texture's description, its packaged layout forced to the storage's tiles
+    NvnLayout L;
+    VkImage image;
+    VkAlloc a;
+    VkFormat format;              // the image's format
+    VkImageType type;
+    uint32_t w, h, depth, layers, levels, samples;
+    VkImageAspectFlags aspect;
+    VkImageUsageFlags usage;      // what the image was made for (a view asks for a part of it)
+    int cube, fresh, gpu_written, cpu_visible, skip_upload;
+    int astc;                     // ASTC blocks decoded to RGBA8 on upload (the device cannot sample ASTC)
+    uint64_t checked_frame, *chunk_hash, dirty_lo, dirty_hi;
+    uint64_t wait_seq;            // a GPU buffer write into the storage: read again once this job completed
+    uint32_t nchunks;
+    VkTex *next;
+};
+
+typedef struct { char type[24]; VkTexView v; int bad; } ViewSlot;   // bad: this type cannot be made (logged once)
+// failed: the description has no storage (logged once); a view type that cannot be made fails alone (ViewSlot.bad)
+typedef struct { NvnTexView desc; int known; VkTex *tex; ViewSlot views[MAX_VIEWS]; int nviews; int failed; } IdEntry;
+
+static IdEntry *g_ids;
+static uint32_t g_nids;
+static VkTex *g_texs;               // every storage (a list: tens to a few thousand in a run)
+static PlatMutex g_lock;            // g_ids, g_texs: the guest thread notes views, the replay thread uses them
+static int g_x1;
+static uint64_t g_frame = 1;
+static uint64_t g_images, g_bytes, g_uploads, g_upload_bytes, g_hashed_bytes, g_hash_ns, g_reuploads, g_aliases;
+static uint64_t g_astc_ns, g_astc_texels;   // ASTC decoded on the CPU
+static uint64_t g_recording, g_gpu_refreshes, g_gpu_late;   // the job being recorded; buffer-written textures
+
+void vk_tex_set_gob_order(int x1) { g_x1 = x1; }
+
+int vk_tex_astc_decoded(int nvn_format) {   // an ASTC format this device cannot sample
+    const VkFmt *f = vk_format(nvn_format);
+    if (f->vk < VK_FORMAT_ASTC_4x4_UNORM_BLOCK || f->vk > VK_FORMAT_ASTC_12x12_SRGB_BLOCK) return 0;
+    VkFormatProperties fp;
+    vkGetPhysicalDeviceFormatProperties(g_vk.pd, f->vk, &fp);
+    return !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+}
+
+void vk_tex_note_view(uint32_t id, const NvnTexView *v) {
+    plat_mutex_lock(&g_lock);
+    if (id >= g_nids) {
+        uint32_t n = g_nids ? g_nids : 1024;
+        while (n <= id) n *= 2;
+        g_ids = realloc(g_ids, n * sizeof *g_ids);
+        memset(g_ids + g_nids, 0, (n - g_nids) * sizeof *g_ids);
+        g_nids = n;
+    }
+    g_ids[id].desc = *v, g_ids[id].known = 1;
+    plat_mutex_unlock(&g_lock);
+}
+
+// ---- the shape of an image for a texture
+static VkImageType image_type(int target) {
+    return target == NVN_TEXTURE_TARGET_1D || target == NVN_TEXTURE_TARGET_1D_ARRAY ? VK_IMAGE_TYPE_1D
+         : target == NVN_TEXTURE_TARGET_3D                                           ? VK_IMAGE_TYPE_3D
+                                                                                     : VK_IMAGE_TYPE_2D;
+}
+
+// Two texture formats one image holds (MUTABLE_FORMAT: each view reads the bytes in its own format): the same, or
+// both uncompressed colour formats of one texel size. The game makes two textures at one storage that differ only so:
+// its tutorial match renders the scene to an sRGB RGBA8 texture and its anti-aliasing pass samples the same memory as
+// a UNORM RGBA8 texture (measured 2026-12-07, --vk-trace of the tutorial: two images, the second never written, the
+// match black on screen).
+static int formats_alias(int a, int b) {
+    if (a == b) return 1;
+    const VkFmt *x = vk_format(a), *y = vk_format(b);
+    const int other = VKF_DEPTH | VKF_STENCIL | VKF_COMPRESSED;
+    return x->bpb && x->bpb == y->bpb && !(x->flags & other) && !(y->flags & other);
+}
+
+static int same_storage(const VkTex *t, const NvnTexView *v) {   // doc: docs/dev/reference/vk-backend.md#textures
+    const NvnTexDesc *d = &v->d;
+    return t->gpu == v->gpu && t->d.target == d->target && formats_alias(t->d.format, d->format) && t->d.width == d->width &&
+           t->d.height == d->height && t->d.depth == d->depth && t->d.levels == d->levels &&
+           t->d.samples == d->samples && t->L.tile_h == v->L.tile_h && t->L.tile_d == v->L.tile_d;
+}
+
+static VkImageUsageFlags usage_for(VkFormat f, const VkFmt *fmt, int *storage_ok) {
+    VkFormatProperties fp;
+    vkGetPhysicalDeviceFormatProperties(g_vk.pd, f, &fp);
+    VkFormatFeatureFlags o = fp.optimalTilingFeatures;
+    VkImageUsageFlags u = 0;
+    if (o & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) u |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (o & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) u |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (o & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) u |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (o & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (o & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    *storage_ok = (o & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && !(fmt->flags & VKF_SRGB);
+    if (*storage_ok) u |= VK_IMAGE_USAGE_STORAGE_BIT;
+    return u;
+}
+
+// A format of the same size whose values are the same bits for a storage image the shader declares with the other
+// component type: the translator's SULD/SUST use float images (bits cast), its atomics r32ui (sm86/glsl/tex.py).
+static VkFormat storage_twin(VkFormat f, int want_uint) {
+    static const VkFormat T[][3] = {   // float, uint, sint
+        {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT},
+        {VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT},
+        {VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT},
+    };
+    for (int i = 0; i < 3; i++)
+        for (int k = 0; k < 3; k++)
+            if (T[i][k] == f) return want_uint ? T[i][1] : T[i][0];
+    return VK_FORMAT_UNDEFINED;
+}
+
+// The 32-bit-per-texel unsigned format of a size (the storage-capable member of every size class).
+static VkFormat uint_of_size(uint32_t bpb) {
+    return bpb == 4 ? VK_FORMAT_R32_UINT : bpb == 8 ? VK_FORMAT_R32G32_UINT : bpb == 16 ? VK_FORMAT_R32G32B32A32_UINT
+         : bpb == 2 ? VK_FORMAT_R16_UINT : bpb == 1 ? VK_FORMAT_R8_UINT : VK_FORMAT_UNDEFINED;
+}
+
+static VkTex *make_tex(const NvnTexView *v, const char *what) {
+    VkTex *t = calloc(1, sizeof *t);
+    t->gpu = v->gpu, t->d = v->d, t->L = v->L, t->size = v->L.size;
+    t->d.has_pkg = 1, t->d.pkg_byte0 = (uint8_t)(v->L.tile_h | v->L.tile_d << 4);   // the layout as interned
+    const VkFmt *fmt = vk_format(v->d.format);
+    int sub = 0;
+    t->format = vk_format_image(v->d.format, &sub);
+    t->type = image_type(v->d.target);
+    if (vk_tex_astc_decoded(v->d.format)) {   // doc: docs/dev/reference/vk-backend.md#textures
+        t->format = fmt->flags & VKF_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        t->astc = 1;
+    }
+    t->w = v->d.width ? v->d.width : 1;
+    t->h = t->type == VK_IMAGE_TYPE_1D ? 1 : (v->d.height ? v->d.height : 1);
+    t->depth = t->type == VK_IMAGE_TYPE_3D ? (v->d.depth ? v->d.depth : 1) : 1;
+    t->layers = t->type == VK_IMAGE_TYPE_3D ? 1 : (v->L.layers ? v->L.layers : 1);
+    t->levels = v->d.levels ? v->d.levels : 1;
+    t->samples = v->d.samples > 1 ? (uint32_t)v->d.samples : 1;
+    t->aspect = vk_format_aspect(v->d.format);
+    // doc: docs/dev/reference/vk-backend.md#textures
+    // Cube-compatible: any square storage of 6 or more layers (a cube view may read a 2D array texture in NVN).
+    t->cube = t->type == VK_IMAGE_TYPE_2D && t->w == t->h && t->layers >= 6;
+    t->fresh = 1;
+    int pf = vk_pool_flags(v->gpu);
+    t->cpu_visible = pf >= 0 && !(pf & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
+    t->skip_upload = (fmt->flags & (VKF_DEPTH | VKF_STENCIL)) || t->samples > 1 || !fmt->bpb;
+    if (t->format == VK_FORMAT_UNDEFINED || v->d.target == NVN_TEXTURE_TARGET_BUFFER) {
+        rt_log("vk tex: %s: texture format %s (%#x) target %d at %#llx has no Vulkan image here", what,
+               vk_format_name(v->d.format), v->d.format, v->d.target, (unsigned long long)v->gpu);
+        free(t);
+        return NULL;
+    }
+    int storage_ok;
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.flags = (t->cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) |
+               (fmt->flags & (VKF_DEPTH | VKF_STENCIL) ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) |
+               (t->type == VK_IMAGE_TYPE_3D ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT : 0);   // slices as targets
+    ci.imageType = t->type, ci.format = t->format, ci.extent = (VkExtent3D){t->w, t->h, t->depth};
+    ci.mipLevels = t->levels, ci.arrayLayers = t->layers, ci.samples = (VkSampleCountFlagBits)t->samples;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL, ci.usage = usage_for(t->format, fmt, &storage_ok);
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (!storage_ok && (v->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && (ci.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
+        !(fmt->flags & VKF_COMPRESSED)) {   // an image texture whose own format cannot be one (sRGB): through a view
+        int ok2;
+        VkFormat u = uint_of_size(fmt->bpb);
+        if (u && (usage_for(u, vk_format(0), &ok2), ok2))
+            ci.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT, ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    }
+    if (t->samples > 1) ci.usage &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT;
+    if (!(ci.usage & VK_IMAGE_USAGE_SAMPLED_BIT) || vkCreateImage(g_vk.dev, &ci, NULL, &t->image) != VK_SUCCESS) {
+        rt_log("vk tex: %s: the device cannot make a %ux%ux%u %s image (%u levels, %u layers, %u samples)", what, t->w,
+               t->h, t->depth, vk_format_name(v->d.format), t->levels, t->layers, t->samples);
+        free(t);
+        return NULL;
+    }
+    VkMemoryRequirements r;
+    vkGetImageMemoryRequirements(g_vk.dev, t->image, &r);
+    if (!vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t->a, "texture"))
+        rt_fatal("vk: out of GPU memory for a %ux%u %s texture (%llu MiB in use): lower other programs' GPU use",
+                 t->w, t->h, vk_format_name(v->d.format), (unsigned long long)(vk_mem_device_bytes() >> 20));
+    VK_CHECK(vkBindImageMemory(g_vk.dev, t->image, t->a.mem, t->a.off));
+    t->usage = ci.usage;
+    vk_name(VK_OBJECT_TYPE_IMAGE, (uint64_t)t->image, "tex %#llx %ux%u %s", (unsigned long long)v->gpu, t->w, t->h,
+            vk_format_name(v->d.format));
+    g_images++, g_bytes += r.size;
+    if (sub) rt_log("vk tex: %s stored as %d (packed 24-bit depth missing on this device)", vk_format_name(v->d.format),
+                    (int)t->format);
+    return t;
+}
+
+// The storage of a view: the existing image of the same shape at that address, else a new one.
+static VkTex *storage_of(const NvnTexView *v, const char *what) {
+    for (VkTex *t = g_texs; t; t = t->next)
+        if (same_storage(t, v)) return t;
+    VkTex *t = make_tex(v, what);
+    if (!t) return NULL;
+    for (VkTex *o = g_texs; o; o = o->next)
+        if (o->gpu_written && o->gpu < t->gpu + t->size && t->gpu < o->gpu + o->size && !g_aliases++)
+            rt_log("vk tex: %s: a %s texture at %#llx overlaps a GPU-written %s one of another shape: its contents "
+                   "come from memory, not from the GPU's drawing (first of these)",
+                   what, vk_format_name(v->d.format), (unsigned long long)v->gpu, vk_format_name(o->d.format));
+    t->next = g_texs, g_texs = t;
+    return t;
+}
+
+// ---- views
+static VkImageViewType view_type(const char *type, const VkTex *t, int *ok) {
+    *ok = 1;
+    if (!type) return t->type == VK_IMAGE_TYPE_3D ? VK_IMAGE_VIEW_TYPE_3D : t->type == VK_IMAGE_TYPE_1D ? VK_IMAGE_VIEW_TYPE_1D
+                                                                                                        : VK_IMAGE_VIEW_TYPE_2D;
+    if (!strcmp(type, "target")) {   // a render target: a 3D texture's slices or a layered texture's layers
+        if (t->type == VK_IMAGE_TYPE_1D) return t->layers > 1 ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D;
+        return t->type == VK_IMAGE_TYPE_3D || t->layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    }
+    const char *p = type;
+    if (*p == 'i' || *p == 'u') p++;
+    p += !strncmp(p, "sampler", 7) ? 7 : !strncmp(p, "image", 5) ? 5 : 0;
+    int array = strstr(p, "Array") != NULL;
+    if (!strncmp(p, "Cube", 4)) {
+        *ok = t->cube;
+        return array ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_CUBE;
+    }
+    if (p[0] == '3') return *ok = t->type == VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D;
+    if (p[0] == '1') return *ok = t->type == VK_IMAGE_TYPE_1D, array ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D;
+    *ok = t->type == VK_IMAGE_TYPE_2D;
+    return array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+}
+
+static VkComponentSwizzle swz(int nvn) { return nvn >= 0 && nvn <= 5 ? (VkComponentSwizzle)(nvn + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }
+
+static int no_alpha(int nvn_format) {   // RGBX / BGRX / RGB5 / BGR5: alpha reads as one
+    const char *n = vk_format_name(nvn_format);
+    return !strncmp(n, "RGBX", 4) || !strncmp(n, "BGRX", 4) || !strcmp(n, "RGB5") || !strcmp(n, "BGR5");
+}
+
+static int make_view(IdEntry *e, const char *type, VkTexView *out, const char *what) {
+    VkTex *t = e->tex;
+    const NvnTexView *v = &e->desc;
+    int ok, sub;
+    VkImageViewType vt = view_type(type, t, &ok);
+    VkFormat f = vk_format_image(v->format ? v->format : v->d.format, &sub);
+    const VkFmt *fmt = vk_format(v->format ? v->format : v->d.format);
+    if (!ok || f == VK_FORMAT_UNDEFINED || (fmt->bpb != vk_format(t->d.format)->bpb && !(t->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))) {
+        rt_log("vk tex: %s: view %s (%s) of a %s texture (target %d) cannot be made", what, type ? type : "target",
+               vk_format_name(v->format), vk_format_name(t->d.format), t->d.target);
+        return 0;
+    }
+    if (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) f = t->format;
+    if (t->astc) f = fmt->flags & VKF_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    int is_image = type && (!strncmp(type, "image", 5) || !strncmp(type, "uimage", 6) || !strncmp(type, "iimage", 6));
+    int integer = (fmt->flags & VKF_INT) != 0;
+    int shader_int = is_image && (type[0] == 'u' || (type[0] == 'i' && type[1] == 'i'));   // uimage, iimage
+    if (is_image && shader_int != integer) {
+        VkFormat twin = storage_twin(f, shader_int);
+        if (twin) f = twin, integer = !integer;
+        else
+            vk_exec_once(type, "vk tex: a %s image binding reads a %s texture: no same-size format of the shader's "
+                         "component type, its values are undefined (sm86/glsl/tex.py types images)", type,
+                         vk_format_name(v->format ? v->format : v->d.format));
+    }
+    VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    ci.image = t->image, ci.viewType = vt, ci.format = f;
+    uint32_t base_level = v->base_level < t->levels ? v->base_level : 0;
+    uint32_t levels = v->num_levels ? v->num_levels : t->levels - base_level;
+    int as_target = type && !strcmp(type, "target");
+    // a 3D target's layers are its slices at the view's level (its depth there)
+    uint32_t nlayers = as_target && t->type == VK_IMAGE_TYPE_3D ? (t->depth >> base_level ? t->depth >> base_level : 1)
+                                                                : t->layers;
+    uint32_t base_layer = t->type == VK_IMAGE_TYPE_3D && !as_target ? 0 : (v->min_layer < nlayers ? v->min_layer : 0);
+    uint32_t layers = v->num_layers ? v->num_layers : nlayers - base_layer;
+    if (base_level + levels > t->levels) levels = t->levels - base_level;
+    if (base_layer + layers > nlayers) layers = nlayers - base_layer;
+    if (!type) levels = 1, layers = 1;   // a copy: one level, one layer
+    if (as_target) levels = 1;           // a render target: one level, the view's layers
+    if (vt == VK_IMAGE_VIEW_TYPE_2D || vt == VK_IMAGE_VIEW_TYPE_1D || vt == VK_IMAGE_VIEW_TYPE_3D) layers = 1;
+    if (vt == VK_IMAGE_VIEW_TYPE_CUBE) layers = 6;
+    if (vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) layers -= layers % 6;
+    VkImageAspectFlags aspect = t->aspect;
+    if (aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT) && type)
+        aspect = v->ds_mode == NVN_TEXTURE_DEPTH_STENCIL_MODE_STENCIL ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+    ci.subresourceRange = (VkImageSubresourceRange){aspect, base_level, levels, base_layer, layers};
+    if (type && !strncmp(type + (type[0] == 'i' || type[0] == 'u'), "sampler", 7)) {
+        ci.components = (VkComponentMapping){swz(v->swizzle[0]), swz(v->swizzle[1]), swz(v->swizzle[2]), swz(v->swizzle[3])};
+        if (no_alpha(v->format)) {   // compose: a component that reads alpha reads one
+            VkComponentSwizzle *c = &ci.components.r;
+            for (int k = 0; k < 4; k++)
+                if (c[k] == VK_COMPONENT_SWIZZLE_A || (k == 3 && c[k] == VK_COMPONENT_SWIZZLE_IDENTITY))
+                    c[k] = VK_COMPONENT_SWIZZLE_ONE;
+        }
+    }
+    VkImageViewUsageCreateInfo uci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+    int storage_ok;
+    VkImageUsageFlags u = usage_for(f, fmt, &storage_ok);
+    // A view asks for what both its format and the image support (an image may be made for more: other formats' views).
+    if (f != vk_format_image(v->format ? v->format : v->d.format, &sub)) u = usage_for(f, vk_format(0), &storage_ok);
+    uci.usage = u & t->usage;
+    if (uci.usage) ci.pNext = &uci;
+    if (vkCreateImageView(g_vk.dev, &ci, NULL, &out->view) != VK_SUCCESS) {
+        rt_log("vk tex: %s: vkCreateImageView failed for %s", what, vk_format_name(v->format));
+        return 0;
+    }
+    out->tex = t, out->image = t->image, out->format = f, out->aspect = aspect;
+    out->width = t->w >> base_level ? t->w >> base_level : 1, out->height = t->h >> base_level ? t->h >> base_level : 1;
+    out->layers = layers, out->base_level = base_level, out->levels = levels, out->base_layer = base_layer;
+    out->samples = (uint8_t)t->samples, out->integer = (uint8_t)integer;
+    out->depth = (t->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0, out->stencil = (t->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    return 1;
+}
+
+const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
+    plat_mutex_lock(&g_lock);
+    IdEntry *e = id < g_nids && g_ids[id].known ? &g_ids[id] : NULL;
+    const VkTexView *r = NULL;
+    if (!e) {
+        plat_mutex_unlock(&g_lock);
+        rt_log("vk tex: %s: texture view %u was never described", what, id);
+        return NULL;
+    }
+    // One texture is read through views of several types (a lighting pass's 2D table that another shader declares as a
+    // cube): a type that cannot be made gets the dummy of its type and leaves the others working. It used to fail the
+    // whole texture, and the lighting read zeros for its environment table (docs/dev/symptoms.md, black metal).
+    const char *key = type ? type : "";
+    int i = 0;
+    while (i < e->nviews && strcmp(e->views[i].type, key)) i++;
+    if (i < e->nviews) {
+        r = e->views[i].bad ? NULL : &e->views[i].v;
+    } else if (!e->failed) {
+        if (!e->tex) e->tex = storage_of(&e->desc, what);
+        if (!e->tex) {
+            e->failed = 1;   // logged once by storage_of; draws bind the dummy texture of their type
+        } else if (e->nviews == MAX_VIEWS) {
+            rt_log("vk tex: %s: texture view %u is read through more than %d view types: the %s view is not made",
+                   what, id, MAX_VIEWS, key);
+        } else {
+            ViewSlot *v = &e->views[e->nviews++];
+            snprintf(v->type, sizeof v->type, "%s", key);
+            v->bad = !make_view(e, type, &v->v, what);   // make_view logs why
+            r = v->bad ? NULL : &v->v;
+        }
+    }
+    plat_mutex_unlock(&g_lock);
+    return r;
+}
+
+// ---- contents
+uint64_t vk_tex_upload_total(void) { return g_upload_bytes; }   // read by the frame table (vk_present.c)
+
+static uint64_t hash64(const uint8_t *p, uint64_t n) {
+    uint64_t h = 0x9E3779B97F4A7C15ull ^ n, w;
+    uint64_t i = 0;
+    for (; i + 8 <= n; i += 8) memcpy(&w, p + i, 8), h = (h ^ w) * 0xff51afd7ed558ccdull, h ^= h >> 32;
+    for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+
+// Hashes the storage's chunks; returns 1 when one changed (dirty range widened).
+static int rehash(VkTex *t) {
+    uint64_t t0 = plat_now_ns(), avail;
+    uint8_t *mem = gfx_gpu_to_host(t->gpu, &avail);
+    if (!mem) return 0;
+    uint64_t n = t->size < avail ? t->size : avail;
+    uint32_t chunks = (uint32_t)((n + CHUNK - 1) / CHUNK);
+    if (!t->chunk_hash) t->chunk_hash = calloc(chunks ? chunks : 1, 8), t->nchunks = chunks;
+    int changed = 0;
+    for (uint32_t c = 0; c < t->nchunks && c < chunks; c++) {
+        uint64_t lo = (uint64_t)c * CHUNK, len = n - lo < CHUNK ? n - lo : CHUNK;
+        uint64_t h = hash64(mem + lo, len);
+        if (h != t->chunk_hash[c]) {
+            if (!changed || lo < t->dirty_lo) t->dirty_lo = lo;
+            if (lo + len > t->dirty_hi) t->dirty_hi = lo + len;
+            t->chunk_hash[c] = h, changed = 1;
+        }
+    }
+    g_hashed_bytes += n, g_hash_ns += plat_now_ns() - t0;
+    return changed;
+}
+
+int vk_tex_stale(VkTex *t) {   // doc: docs/dev/reference/vk-backend.md#textures
+    if (t->fresh) return 1;
+    if (t->wait_seq) {
+        if (t->wait_seq >= g_recording) {   // written by this job: its draws see the old contents, the next job the new
+            if (!g_gpu_late++) rt_log("vk tex: a texture at %#llx is used in the job whose buffer copy fills it: the "
+                                      "new contents from the next job on (first of these)", (unsigned long long)t->gpu);
+            return 0;
+        }
+        if (vk_sync_completed() < t->wait_seq) vk_sync_wait(t->wait_seq, ~0ull);
+        t->wait_seq = 0, g_gpu_refreshes++;
+        return 1;
+    }
+    if (t->gpu_written || !t->cpu_visible || t->skip_upload || t->checked_frame == g_frame) return t->dirty_hi > t->dirty_lo;
+    t->checked_frame = g_frame;
+    if (rehash(t)) g_reuploads++;
+    return t->dirty_hi > t->dirty_lo;
+}
+
+static void barrier_all(VkCommandBuffer cb) {
+    VkMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                           VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                           VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 1, &mb};
+    vkCmdPipelineBarrier2(cb, &di);
+}
+
+static void to_general(VkCommandBuffer cb, VkTex *t) {
+    VkImageMemoryBarrier2 ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    ib.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    ib.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    // the whole image: VK_REMAINING_ARRAY_LAYERS, not 1, for a 3D image (with maintenance9 a layer is one slice)
+    ib.image = t->image, ib.subresourceRange = (VkImageSubresourceRange){t->aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
+                                                                      VK_REMAINING_ARRAY_LAYERS};
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 0, NULL, 0, NULL, 1, &ib};
+    vkCmdPipelineBarrier2(cb, &di);
+}
+
+static void clear_new(VkCommandBuffer cb, VkTex *t) {   // contents not read from memory start as zeros
+    VkImageSubresourceRange r = {t->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    if (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
+        VkClearDepthStencilValue z = {0, 0};
+        vkCmdClearDepthStencilImage(cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &r);
+    } else {
+        VkClearColorValue c = {{0}};
+        vkCmdClearColorImage(cb, t->image, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &r);
+    }
+}
+
+// One level of one layer (all depth slices) unswizzled into the arena, copied to the image.
+static void upload_level(VkCommandBuffer cb, VkTex *t, VkArena *ar, uint32_t level, uint32_t layer, const uint8_t *mem,
+                         uint64_t avail) {
+    const VkFmt *f = vk_format(t->d.format);
+    uint32_t lw = t->w >> level ? t->w >> level : 1, lh = t->h >> level ? t->h >> level : 1;
+    uint32_t ld = t->depth >> level ? t->depth >> level : 1;
+    uint32_t bw = (lw + f->bw - 1) / f->bw, bh = (lh + f->bh - 1) / f->bh;
+    uint64_t row = (uint64_t)bw * f->bpb, img = row * bh, n = img * ld;
+    VkBuffer buf;
+    VkDeviceSize off;
+    uint8_t *dst = vk_arena_get(ar, n, 16, &buf, &off);
+    if (t->L.linear) {   // pitch rows: the given stride, level 0 only (NVN has no mipmapped linear textures)
+        uint64_t stride = t->d.stride ? t->d.stride : ((row + t->L.align - 1) & ~(uint64_t)(t->L.align - 1));
+        uint64_t base = (uint64_t)layer * t->L.layer_size;
+        for (uint32_t y = 0; y < bh; y++) {
+            uint64_t at = base + y * stride;
+            if (at + row <= avail) memcpy(dst + y * row, mem + at, row);
+            else memset(dst + y * row, 0, row);
+        }
+    } else {
+        unsigned th, td;
+        nvn_layout_level_tiles(&t->d, level, &th, &td);
+        uint64_t at = (uint64_t)layer * t->L.layer_size + nvn_layout_level_offset(&t->d, level);
+        VkSwz s = {bw, bh, ld, f->bpb, th, td, g_x1};
+        vk_swz_unpack(&s, at < avail ? mem + at : mem, at < avail ? avail - at : 0, dst, row, img);
+    }
+    if (t->astc) {   // the blocks decoded: RGBA8 texels, rows packed
+        uint64_t slice = (uint64_t)lw * lh * 4;
+        VkBuffer dbuf;
+        VkDeviceSize doff;
+        uint8_t *rgba = vk_arena_get(ar, slice * ld, 16, &dbuf, &doff);
+        uint64_t t0 = plat_now_ns();
+        for (uint32_t z = 0; z < ld; z++)
+            astc_decode_ldr(dst + z * img, lw, lh, f->bw, f->bh, (f->flags & VKF_SRGB) != 0, rgba + z * slice);
+        g_astc_ns += plat_now_ns() - t0, g_astc_texels += (uint64_t)lw * lh * ld;
+        buf = dbuf, off = doff;
+    }
+    VkBufferImageCopy r = {off, 0, 0, {t->aspect, level, layer, 1}, {0, 0, 0}, {lw, lh, ld}};
+    vkCmdCopyBufferToImage(cb, buf, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    g_upload_bytes += n;
+}
+
+void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
+    if (t->fresh) to_general(cb, t);
+    if (t->skip_upload || t->gpu_written) {
+        if (t->fresh) clear_new(cb, t);
+        t->fresh = 0, t->dirty_lo = t->dirty_hi = 0;
+        barrier_all(cb);
+        return;
+    }
+    uint64_t avail;
+    uint8_t *mem = gfx_gpu_to_host(t->gpu, &avail);
+    if (!mem) {
+        rt_log("vk tex: texture at %#llx is in no memory pool: it starts as zeros", (unsigned long long)t->gpu);
+        clear_new(cb, t);
+    } else {
+        if (avail > t->size) avail = t->size;
+        if (t->cpu_visible && !t->chunk_hash) rehash(t);   // the hashes the next checks compare with
+        for (uint32_t layer = 0; layer < t->layers; layer++)
+            for (uint32_t level = 0; level < t->levels; level++) upload_level(cb, t, ar, level, layer, mem, avail);
+        g_uploads++;
+    }
+    t->fresh = 0, t->dirty_lo = t->dirty_hi = 0;
+    barrier_all(cb);
+}
+
+void vk_tex_written(VkTex *t) {
+    if (t) t->gpu_written = 1, t->dirty_lo = t->dirty_hi = 0;
+}
+
+void vk_tex_host_write(uint64_t gpu, uint64_t size) {
+    plat_mutex_lock(&g_lock);
+    for (VkTex *t = g_texs; t; t = t->next)
+        if (t->gpu < gpu + size && gpu < t->gpu + t->size && !t->gpu_written) {
+            t->dirty_lo = gpu > t->gpu ? gpu - t->gpu : 0;
+            t->dirty_hi = gpu + size - t->gpu < t->size ? gpu + size - t->gpu : t->size;
+        }
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_tex_frame(uint64_t seq) { g_frame++, g_recording = seq; }   // replay thread, at each job's recording
+
+void vk_tex_buffer_written(uint64_t gpu, uint64_t size, uint64_t seq) {   // doc: docs/dev/reference/vk-backend.md#textures
+    plat_mutex_lock(&g_lock);
+    for (VkTex *t = g_texs; t; t = t->next)
+        if (t->gpu < gpu + size && gpu < t->gpu + t->size && !t->gpu_written && !t->skip_upload) {
+            uint64_t lo = gpu > t->gpu ? gpu - t->gpu : 0, hi = gpu + size - t->gpu < t->size ? gpu + size - t->gpu : t->size;
+            if (t->dirty_hi <= t->dirty_lo) t->dirty_lo = lo, t->dirty_hi = hi;
+            else t->dirty_lo = lo < t->dirty_lo ? lo : t->dirty_lo, t->dirty_hi = hi > t->dirty_hi ? hi : t->dirty_hi;
+            t->wait_seq = seq;
+        }
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_tex_explain(const VkTex *t, char *out, size_t n) {
+    snprintf(out, n, "storage %#llx+%#llx, pool flags %#x, %s, %s, last checked at submission %llu of %llu",
+             (unsigned long long)t->gpu, (unsigned long long)t->size, vk_pool_flags(t->gpu),
+             t->gpu_written ? "GPU-written (memory no longer read)" : "never GPU-written",
+             t->skip_upload ? "not uploaded (depth/multisample/no bytes)" : t->cpu_visible ? "CPU-visible pool"
+                                                                                           : "CPU-invisible pool",
+             (unsigned long long)t->checked_frame, (unsigned long long)g_frame);
+}
+
+// ---- dummies: one 1x1 (6-layer, cube-compatible) image of zeros, a view per type
+static struct {
+    VkTex t;                                         // the 2D (cube-compatible, 6 layers) image
+    VkImage img3d;
+    VkAlloc a3d;
+    struct { char type[24]; VkTexView v; } views[16];
+    int nviews;
+} g_dummy;
+
+const VkTexView *vk_tex_dummy(const char *type) {
+    VkTex t = g_dummy.t;
+    if (!t.image) {
+        VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT,
+                                VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, {1, 1, 1}, 1, 6, VK_SAMPLE_COUNT_1_BIT,
+                                VK_IMAGE_TILING_OPTIMAL,
+                                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+        VK_CHECK(vkCreateImage(g_vk.dev, &ci, NULL, &t.image));
+        VkMemoryRequirements r;
+        vkGetImageMemoryRequirements(g_vk.dev, t.image, &r);
+        if (!vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t.a, "dummy texture")) rt_fatal("vk: no memory");
+        VK_CHECK(vkBindImageMemory(g_vk.dev, t.image, t.a.mem, t.a.off));
+        ci.flags = 0, ci.imageType = VK_IMAGE_TYPE_3D, ci.arrayLayers = 1;
+        VK_CHECK(vkCreateImage(g_vk.dev, &ci, NULL, &g_dummy.img3d));
+        vkGetImageMemoryRequirements(g_vk.dev, g_dummy.img3d, &r);
+        if (!vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &g_dummy.a3d, "dummy 3D texture")) rt_fatal("vk: no memory");
+        VK_CHECK(vkBindImageMemory(g_vk.dev, g_dummy.img3d, g_dummy.a3d.mem, g_dummy.a3d.off));
+        VkCommandBuffer cb = vk_sync_one_shot_begin();
+        VkTex t3 = {.image = g_dummy.img3d, .levels = 1, .layers = 1, .aspect = VK_IMAGE_ASPECT_COLOR_BIT};
+        t.levels = 1, t.layers = 6, t.aspect = VK_IMAGE_ASPECT_COLOR_BIT, t.type = VK_IMAGE_TYPE_2D, t.cube = 1;
+        to_general(cb, &t), to_general(cb, &t3), clear_new(cb, &t), clear_new(cb, &t3);
+        vk_sync_one_shot_end(cb);
+        g_dummy.t = t;
+    }
+    for (int i = 0; i < g_dummy.nviews; i++)
+        if (!strcmp(g_dummy.views[i].type, type)) return &g_dummy.views[i].v;
+    if (g_dummy.nviews == 16) return &g_dummy.views[0].v;
+    VkTex probe = t;
+    int ok;
+    VkImageViewType vt = view_type(type, &probe, &ok);
+    VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, t.image, vt, VK_FORMAT_R8G8B8A8_UNORM};
+    if (vt == VK_IMAGE_VIEW_TYPE_1D || vt == VK_IMAGE_VIEW_TYPE_1D_ARRAY) vt = VK_IMAGE_VIEW_TYPE_2D, ci.viewType = vt;
+    uint32_t layers = vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY ? 6 : 1;
+    if (vt == VK_IMAGE_VIEW_TYPE_3D) ci.image = g_dummy.img3d;
+    ci.subresourceRange = (VkImageSubresourceRange){VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers};
+    VkTexView *v = &g_dummy.views[g_dummy.nviews].v;
+    VK_CHECK(vkCreateImageView(g_vk.dev, &ci, NULL, &v->view));
+    v->image = ci.image, v->format = VK_FORMAT_R8G8B8A8_UNORM, v->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    v->width = v->height = v->levels = 1, v->layers = layers;
+    snprintf(g_dummy.views[g_dummy.nviews].type, sizeof g_dummy.views[0].type, "%s", type);
+    return &g_dummy.views[g_dummy.nviews++].v;
+}
+
+// ---- ReadTexels / WriteTexels: one-shot copies on the replay thread, after everything submitted before them
+typedef struct { const GfxTexels *t; int write; } TexelJob;
+
+static void texels_run(void *ctx) {
+    TexelJob *j = ctx;
+    const GfxTexels *x = j->t;
+    const VkTexView *v = vk_tex_view(x->texview, NULL, j->write ? "WriteTexels" : "ReadTexels");
+    const NvnTexView *d = gfx_texview(x->texview);
+    if (!v || !d) return;
+    const VkFmt *f = vk_format(d->format);
+    uint32_t w = x->region[3] > 0 ? (uint32_t)x->region[3] : 1, h = x->region[4] > 0 ? (uint32_t)x->region[4] : 1;
+    uint32_t dz = x->region[5] > 0 ? (uint32_t)x->region[5] : 1;
+    uint32_t bw = (w + f->bw - 1) / f->bw, bh = (h + f->bh - 1) / f->bh;
+    uint64_t row = (uint64_t)bw * f->bpb, img = row * bh;
+    uint64_t srow = x->row_stride ? x->row_stride : row, simg = x->image_stride ? x->image_stride : srow * bh;
+    VkBuf st;
+    if (!vk_buf_make(&st, img * dz, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, "texels"))
+        rt_fatal("vk: no host-visible memory for %llu bytes of texels", (unsigned long long)(img * dz));
+    int is3d = v->tex->type == VK_IMAGE_TYPE_3D;
+    VkBufferImageCopy r = {0, 0, 0, {v->aspect & VK_IMAGE_ASPECT_STENCIL_BIT && !(v->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VK_IMAGE_ASPECT_STENCIL_BIT : (v->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : v->aspect), v->base_level, is3d ? 0 : v->base_layer + (uint32_t)x->region[2], is3d ? 1 : dz},
+                           {x->region[0], x->region[1], is3d ? x->region[2] : 0}, {w, h, is3d ? dz : 1}};
+    VkCommandBuffer cb = vk_sync_one_shot_begin();
+    VkArena ar = {0};
+    if (v->tex->fresh || vk_tex_stale(v->tex)) vk_tex_prepare(cb, v->tex, &ar);
+    if (j->write) {
+        for (uint32_t z = 0; z < dz; z++)
+            for (uint32_t y = 0; y < bh; y++) memcpy((uint8_t *)st.a.map + z * img + y * row, x->host + z * simg + y * srow, row);
+        vkCmdCopyBufferToImage(cb, st.buf, v->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+        vk_tex_written(v->tex);
+    } else {
+        vkCmdCopyImageToBuffer(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, st.buf, 1, &r);
+    }
+    barrier_all(cb);
+    vk_sync_one_shot_end(cb);
+    vk_arena_free(&ar);
+    if (!j->write)
+        for (uint32_t z = 0; z < dz; z++)
+            for (uint32_t y = 0; y < bh; y++) memcpy(x->host + z * simg + y * srow, (uint8_t *)st.a.map + z * img + y * row, row);
+    vk_buf_free(&st);
+}
+
+void vk_tex_read_texels(const GfxTexels *t) {
+    TexelJob j = {t, 0};
+    vk_sync_on_replay(texels_run, &j);
+}
+
+void vk_tex_write_texels(const GfxTexels *t) {
+    TexelJob j = {t, 1};
+    vk_sync_on_replay(texels_run, &j);
+}
+
+void vk_tex_stats_log(void) {
+    rt_log("vk tex: %llu images (%.1f MiB), %llu uploads (%.1f MiB), %llu re-uploads after CPU writes; hashed %.1f MiB "
+           "in %.1f ms for CPU-write checks; %llu aliases of GPU-written textures",
+           (unsigned long long)g_images, g_bytes / 1048576.0, (unsigned long long)g_uploads, g_upload_bytes / 1048576.0,
+           (unsigned long long)g_reuploads, g_hashed_bytes / 1048576.0, g_hash_ns / 1e6, (unsigned long long)g_aliases);
+    if (g_gpu_refreshes || g_gpu_late)
+        rt_log("vk tex: %llu textures read again after a GPU buffer write into their storage (%llu used in that job)",
+               (unsigned long long)g_gpu_refreshes, (unsigned long long)g_gpu_late);
+    if (g_astc_texels)
+        rt_log("vk tex: ASTC decoded on the CPU (this GPU cannot sample it): %.1f M texels in %.1f ms",
+               g_astc_texels / 1e6, g_astc_ns / 1e6);
+}
+
+void vk_tex_destroy(void) {
+    for (uint32_t i = 0; i < g_nids; i++)
+        for (int k = 0; k < g_ids[i].nviews; k++)
+            if (!g_ids[i].views[k].bad) vkDestroyImageView(g_vk.dev, g_ids[i].views[k].v.view, NULL);
+    while (g_texs) {
+        VkTex *t = g_texs;
+        g_texs = t->next;
+        vkDestroyImage(g_vk.dev, t->image, NULL);
+        vk_mem_free(&t->a);
+        free(t->chunk_hash);
+        free(t);
+    }
+    free(g_ids);
+    g_ids = NULL, g_nids = 0;
+    for (int i = 0; i < g_dummy.nviews; i++) vkDestroyImageView(g_vk.dev, g_dummy.views[i].v.view, NULL);
+    if (g_dummy.t.image) vkDestroyImage(g_vk.dev, g_dummy.t.image, NULL), vk_mem_free(&g_dummy.t.a);
+    if (g_dummy.img3d) vkDestroyImage(g_vk.dev, g_dummy.img3d, NULL), vk_mem_free(&g_dummy.a3d);
+    memset(&g_dummy, 0, sizeof g_dummy);
+}

@@ -1,0 +1,11 @@
+# runtime/platform
+
+(Phase 3) The operating system, behind one header. Nothing above this folder includes an OS header.
+Reference: `docs/dev/reference/kernel.md#platform`, `memory.md#host-memory`.
+
+| File | What it does |
+|---|---|
+| `platform.h` | Threads, locks and condition variables, the monotonic clock and sleeps, fixed-address reservations and commits, the fault hook, UTF-8 files (positioned reads and writes from any thread, resize, flush, atomic replace), folders (create, delete, rename without replacing, kind, list), the user's language, random bytes, the process. |
+| `plat_jmp.h` | `__builtin_setjmp`/`__builtin_longjmp` for leaving guest code without unwinding (`threads.md#leaving-guest-code`). |
+| `win32/plat_win32.c`, `plat_win32_mem.c`, `plat_win32_file.c`, `plat_win32_dir.c` | Windows: SRW locks, QPC, a high-resolution waitable timer, a vectored exception handler; `VirtualAlloc` reservations; wide-character paths, overlapped file handles (reads from several threads do not serialize); folders. |
+| `linux/plat_linux.c`, `plat_linux_mem.c`, `plat_linux_file.c`, `plat_linux_dir.c` | Linux: pthreads, `CLOCK_MONOTONIC`, a SIGSEGV handler on an alternate stack; `mmap` with `MAP_FIXED_NOREPLACE`; POSIX files. Compiled and self-tested in WSL Ubuntu 24.04 (clang 18). |

@@ -1,0 +1,6 @@
+# Mario Tennis Fever 1.1.1 with a save (the tutorial ended once, main-menu-new-save.txt): boot to the main menu.
+# Route and timings measured 2026-12-07 (docs/dev/game/boot.md#routes).
+20 A       # the title movie: skipped; the title screen loads
+20.15 -
+30 A       # the title screen: the main menu (rm_main.narc) loads at once; mm_story.webm plays
+30.15 -

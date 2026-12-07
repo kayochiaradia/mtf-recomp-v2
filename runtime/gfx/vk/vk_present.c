@@ -1,0 +1,469 @@
+// Presenting: the game's presented texture copied in stream order, then shown in a window and saved as screenshots by
+// the present thread. doc: docs/dev/reference/vk-present.md
+//
+// The replay thread records, in the present's own job, a copy of the presented texture (its crop) into one of four
+// frame images the back end owns: the game may draw into its window texture again as soon as the next present
+// replaced it, so the picture must be taken in stream order. Raw bytes are copied (an sRGB texture's stored values are
+// what the console's display scans out); formats other than 8-bit RGBA/BGRA are converted by a blit.
+// The present thread waits for each frame's work to complete, waits until the console would show it (display_ns,
+// the front end's 60 Hz slots: V-Sync on), saves it as a PNG when its number is in --shots, and shows it: a window
+// that keeps the picture's aspect ratio (black bars), FIFO present mode with V-Sync, MAILBOX or IMMEDIATE without.
+// The window is opened by the present thread, which pumps its events; it never takes the mouse or keyboard.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/log.h"
+#include "base/png.h"
+#include "vk_int.h"
+
+enum { SLOTS = 4, MAX_IMAGES = 8, MAX_TIMES = 1 << 20 };
+
+typedef struct {
+    VkImage img;
+    VkAlloc a;
+    uint32_t w, h;
+    VkFormat fmt;
+    int state;                 // 0 free, 1 recorded (in a job not yet submitted), 2 submitted, 3 the present thread's
+    uint64_t seq, frame, display_ns, t_queued;
+} Slot;
+
+static VkPresentOptions g_o;
+static Slot g_slot[SLOTS];
+static PlatMutex g_lock;
+static PlatCond g_cond;
+static PlatThread *g_thread;
+static int g_stop, g_window_open = 1;
+static uint64_t g_frames, g_shots, g_dropped, g_present_cpu_ns, g_slot_waits;
+static uint64_t *g_times;      // per frame: present time (ns), and its delay after the frame completed
+static uint32_t g_ntimes;
+static FILE *g_tsv;
+// the present thread's own objects
+static PlatWindow *g_win;
+static VkSurfaceKHR g_surface;
+static VkSwapchainKHR g_swap;
+static VkImage g_images[MAX_IMAGES];
+static VkSemaphore g_done[MAX_IMAGES];
+static uint32_t g_nimages, g_sw, g_sh;
+static VkFormat g_swap_fmt;
+static VkSemaphore g_acquired;
+static VkFence g_fence;
+static VkCommandPool g_pool;
+static VkCommandBuffer g_cb;
+
+// ---- the replay thread's side
+static int is_rgba8(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB; }
+static int is_bgra8(VkFormat f) { return f == VK_FORMAT_B8G8R8A8_UNORM || f == VK_FORMAT_B8G8R8A8_SRGB; }
+
+static Slot *free_slot(void) {
+    plat_mutex_lock(&g_lock);
+    for (;;) {
+        for (int i = 0; i < SLOTS; i++)
+            if (!g_slot[i].state) {
+                g_slot[i].state = 1;
+                plat_mutex_unlock(&g_lock);
+                return &g_slot[i];
+            }
+        g_slot_waits++;
+        plat_cond_wait(&g_cond, &g_lock);
+    }
+}
+
+static void slot_image(Slot *s, uint32_t w, uint32_t h, VkFormat fmt) {
+    if (s->img && s->w == w && s->h == h && s->fmt == fmt) return;
+    if (s->img) vkDestroyImage(g_vk.dev, s->img, NULL), vk_mem_free(&s->a);
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, fmt, {w, h, 1}, 1, 1,
+                            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
+                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+    VK_CHECK(vkCreateImage(g_vk.dev, &ci, NULL, &s->img));
+    VkMemoryRequirements r;
+    vkGetImageMemoryRequirements(g_vk.dev, s->img, &r);
+    if (!vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &s->a, "frame image")) rt_fatal("vk: no memory for a frame");
+    VK_CHECK(vkBindImageMemory(g_vk.dev, s->img, s->a.mem, s->a.off));
+    s->w = w, s->h = h, s->fmt = fmt;
+}
+
+static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, NULL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, from, to,
+                               VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, img,
+                               {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 0, NULL, 0, NULL, 1, &b};
+    vkCmdPipelineBarrier2(cb, &di);
+}
+
+void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
+    const VkTexView *v = vk_tex_view(p->texview, NULL, "present");
+    if (!v || v->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+        rt_log("vk present: frame %llu: presented texture view %u cannot be shown", (unsigned long long)p->frame, p->texview);
+        return;
+    }
+    int32_t x = p->crop[0], y = p->crop[1], w = p->crop[2], h = p->crop[3];
+    if (w <= 0 || h <= 0) x = y = 0, w = (int32_t)v->width, h = (int32_t)v->height;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x + w > (int32_t)v->width) w = (int32_t)v->width - x;
+    if (y + h > (int32_t)v->height) h = (int32_t)v->height - y;
+    if (w <= 0 || h <= 0) return;
+    Slot *s = free_slot();
+    VkFormat fmt = is_bgra8(v->format) ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+    slot_image(s, (uint32_t)w, (uint32_t)h, fmt);
+    if (vk_tex_stale(v->tex)) vk_tex_prepare(cb, v->tex, j->arena);   // a texture never drawn: its contents from memory
+    image_barrier(cb, s->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    VkImageSubresourceLayers src = {VK_IMAGE_ASPECT_COLOR_BIT, v->base_level, v->base_layer, 1};
+    VkImageSubresourceLayers dst = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    if (is_rgba8(v->format) || is_bgra8(v->format)) {
+        VkImageCopy c = {src, {x, y, 0}, dst, {0, 0, 0}, {(uint32_t)w, (uint32_t)h, 1}};
+        vkCmdCopyImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    } else {
+        VkImageBlit b = {src, {{x, y, 0}, {x + w, y + h, 1}}, dst, {{0, 0, 0}, {w, h, 1}}};
+        vkCmdBlitImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+    }
+    vk_exec_barrier(cb);
+    s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
+}
+
+void vk_present_after_submit(uint64_t seq) {
+    plat_mutex_lock(&g_lock);
+    for (int i = 0; i < SLOTS; i++)
+        if (g_slot[i].state == 1 && g_slot[i].seq == seq) g_slot[i].state = 2;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+}
+
+// ---- screenshots: "120,300", "100-200", "100-200/10"
+static int wanted(uint64_t frame) {
+    const char *s = g_o.shots;
+    while (s && *s) {
+        char *end;
+        unsigned long long a = strtoull(s, &end, 10), b = a, step = 1;
+        if (end == s) return 0;
+        if (*end == '-') b = strtoull(end + 1, &end, 10);
+        if (*end == '/') step = strtoull(end + 1, &end, 10);
+        if (frame >= a && frame <= b && step && (frame - a) % step == 0) return 1;
+        s = *end == ',' ? end + 1 : NULL;
+    }
+    return 0;
+}
+
+static VkCommandBuffer begin(void) {
+    VK_CHECK(vkResetCommandBuffer(g_cb, 0));
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VK_CHECK(vkBeginCommandBuffer(g_cb, &bi));
+    return g_cb;
+}
+
+static void submit_wait(VkSemaphore wait, VkSemaphore signal) {
+    VK_CHECK(vkEndCommandBuffer(g_cb));
+    VkCommandBufferSubmitInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, g_cb};
+    VkSemaphoreSubmitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, wait, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    VkSemaphoreSubmitInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, signal, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, wait ? 1u : 0u, &wi, 1, &ci, signal ? 1u : 0u, &si};
+    VK_CHECK(vkResetFences(g_vk.dev, 1, &g_fence));
+    plat_mutex_lock(&g_qlock);
+    VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, g_fence));
+    plat_mutex_unlock(&g_qlock);
+}
+
+static void screenshot(const Slot *s) {
+    VkBuf b;
+    uint64_t n = (uint64_t)s->w * s->h * 4;
+    if (!vk_buf_make(&b, n, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                         VK_MEMORY_PROPERTY_HOST_CACHED_BIT, "screenshot") &&
+        !vk_buf_make(&b, n, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, "screenshot")) {
+        rt_log("vk present: no host memory for a screenshot");
+        return;
+    }
+    VkCommandBuffer cb = begin();
+    VkBufferImageCopy c = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {s->w, s->h, 1}};
+    vkCmdCopyImageToBuffer(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, b.buf, 1, &c);
+    vk_exec_barrier(cb);
+    submit_wait(VK_NULL_HANDLE, VK_NULL_HANDLE);
+    VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));
+    uint8_t *rgb = malloc((size_t)s->w * s->h * 3);
+    const uint8_t *px = b.a.map;
+    int bgra = s->fmt == VK_FORMAT_B8G8R8A8_UNORM;
+    for (uint64_t i = 0; i < (uint64_t)s->w * s->h; i++) {   // alpha dropped: the display shows colour only
+        rgb[3 * i] = px[4 * i + (bgra ? 2 : 0)], rgb[3 * i + 1] = px[4 * i + 1], rgb[3 * i + 2] = px[4 * i + (bgra ? 0 : 2)];
+    }
+    char path[1400];
+    snprintf(path, sizeof path, "%s/%s-f%05llu.png", g_o.shot_dir, g_o.shot_prefix, (unsigned long long)s->frame);
+    plat_mkdir_p(g_o.shot_dir);
+    if (png_write_rgb(path, rgb, s->w, s->h, (uint64_t)s->w * 3)) rt_log("vk present: frame %llu saved: %s", (unsigned long long)s->frame, path), g_shots++;
+    else rt_log("vk present: frame %llu could not be written to %s", (unsigned long long)s->frame, path);
+    free(rgb);
+    vk_buf_free(&b);
+}
+
+// ---- the window and its swapchain (present thread)
+static void swapchain_destroy(void) {
+    vkDeviceWaitIdle(g_vk.dev);
+    for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
+    if (g_swap) vkDestroySwapchainKHR(g_vk.dev, g_swap, NULL);
+    g_swap = VK_NULL_HANDLE, g_nimages = 0;
+}
+
+static int swapchain_make(void) {
+    VkSurfaceCapabilitiesKHR sc;
+    VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.pd, g_surface, &sc));
+    int ww, wh;
+    plat_window_size(g_win, &ww, &wh);
+    VkExtent2D ex = sc.currentExtent.width != UINT32_MAX ? sc.currentExtent : (VkExtent2D){(uint32_t)ww, (uint32_t)wh};
+    if (!ex.width || !ex.height) return 0;   // minimized
+    VkSurfaceFormatKHR fm[64];
+    uint32_t nf = 64;
+    VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.pd, g_surface, &nf, fm));
+    VkSurfaceFormatKHR f = fm[0];
+    for (uint32_t i = 0; i < nf; i++)   // 8-bit UNORM: the picture's bytes shown as they are (sRGB-encoded already)
+        if ((fm[i].format == VK_FORMAT_B8G8R8A8_UNORM || fm[i].format == VK_FORMAT_R8G8B8A8_UNORM) &&
+            fm[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            f = fm[i];
+            break;
+        }
+    VkPresentModeKHR pm[16], mode = VK_PRESENT_MODE_FIFO_KHR;
+    uint32_t np = 16;
+    VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.pd, g_surface, &np, pm));
+    for (uint32_t i = 0; !g_o.vsync && i < np; i++)
+        if (pm[i] == VK_PRESENT_MODE_MAILBOX_KHR || (pm[i] == VK_PRESENT_MODE_IMMEDIATE_KHR && mode == VK_PRESENT_MODE_FIFO_KHR))
+            mode = pm[i];
+    uint32_t count = sc.minImageCount + 1;
+    if (sc.maxImageCount && count > sc.maxImageCount) count = sc.maxImageCount;
+    if (count > MAX_IMAGES) count = MAX_IMAGES;
+    VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    ci.surface = g_surface, ci.minImageCount = count, ci.imageFormat = f.format, ci.imageColorSpace = f.colorSpace;
+    ci.imageExtent = ex, ci.imageArrayLayers = 1, ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.preTransform = sc.currentTransform, ci.presentMode = mode, ci.clipped = VK_TRUE, ci.oldSwapchain = g_swap;
+    ci.compositeAlpha = sc.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+                            ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+                            : (VkCompositeAlphaFlagBitsKHR)(sc.supportedCompositeAlpha & -sc.supportedCompositeAlpha);
+    VkSwapchainKHR old = g_swap;
+    VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_swap));
+    if (old) {
+        for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
+        vkDestroySwapchainKHR(g_vk.dev, old, NULL);
+    }
+    g_nimages = MAX_IMAGES;
+    VK_CHECK(vkGetSwapchainImagesKHR(g_vk.dev, g_swap, &g_nimages, g_images));
+    VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (uint32_t i = 0; i < g_nimages; i++) VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &g_done[i]));
+    g_sw = ex.width, g_sh = ex.height, g_swap_fmt = f.format;
+    rt_log("vk present: swapchain %ux%u, %u images, %s, %s", g_sw, g_sh, g_nimages,
+           mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "IMMEDIATE",
+           f.format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : f.format == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "another format");
+    return 1;
+}
+
+static void window_open(const Slot *s) {
+    char why[256];
+    g_win = plat_window_open("mtf-recomp (Vulkan)", (int)s->w, (int)s->h, why, sizeof why);
+    if (!g_win) {
+        rt_say("vk present: no window (%s): the frames are drawn off-screen", why);
+        g_o.window = 0;
+        return;
+    }
+    uint64_t surf = 0;
+    if (!plat_window_vk_surface(g_win, g_vk.inst, (void *)vkGetInstanceProcAddr, &surf, why, sizeof why)) {
+        rt_say("vk present: no Vulkan surface for the window (%s): off-screen", why);
+        plat_window_close(g_win), g_win = NULL, g_o.window = 0;
+        return;
+    }
+    g_surface = (VkSurfaceKHR)surf;
+    VkBool32 ok = VK_FALSE;
+    vkGetPhysicalDeviceSurfaceSupportKHR(g_vk.pd, g_vk.qfam, g_surface, &ok);
+    if (!ok) {
+        rt_say("vk present: the GPU's graphics queue cannot present to this window: off-screen");
+        g_o.window = 0;
+        return;
+    }
+    VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &g_acquired));
+    swapchain_make();
+}
+
+static void show(const Slot *s) {
+    if (!g_swap && !swapchain_make()) return;
+    uint32_t i;
+    VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, 1000000000ull, g_acquired, VK_NULL_HANDLE, &i);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+        if (r == VK_SUBOPTIMAL_KHR) {   // the acquire signalled: present nothing this time, let it be waited on
+            VkCommandBuffer cb = begin();
+            (void)cb;
+            submit_wait(g_acquired, VK_NULL_HANDLE);
+            VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));
+        }
+        vkDeviceWaitIdle(g_vk.dev);
+        swapchain_make();
+        return;
+    }
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) return;
+    if (r != VK_SUCCESS) vk_die(r, "vkAcquireNextImageKHR", __FILE__, __LINE__);
+    VkCommandBuffer cb = begin();
+    image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkClearColorValue black = {{0, 0, 0, 1}};
+    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cb, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+    image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    // the picture scaled to fit, its aspect ratio kept
+    uint64_t dw = g_sw, dh = (uint64_t)g_sw * s->h / s->w;
+    if (dh > g_sh) dh = g_sh, dw = (uint64_t)g_sh * s->w / s->h;
+    int32_t x0 = (int32_t)((g_sw - dw) / 2), y0 = (int32_t)((g_sh - dh) / 2);
+    VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)s->w, (int32_t)s->h, 1}},
+                     {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{x0, y0, 0}, {x0 + (int32_t)dw, y0 + (int32_t)dh, 1}}};
+    vkCmdBlitImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+                   dw == s->w && dh == s->h ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    submit_wait(g_acquired, g_done[i]);
+    VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done[i], 1, &g_swap, &i};
+    plat_mutex_lock(&g_qlock);
+    r = vkQueuePresentKHR(g_vk.queue, &pi);
+    plat_mutex_unlock(&g_qlock);
+    VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));   // the frame image may be reused
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) vkDeviceWaitIdle(g_vk.dev), swapchain_make();
+    else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
+}
+
+// ---- the present thread
+static Slot *next_frame(void) {   // the oldest submitted frame, or NULL after 10 ms
+    plat_mutex_lock(&g_lock);
+    Slot *s = NULL;
+    for (int tries = 0; !s && tries < 2; tries++) {
+        for (int i = 0; i < SLOTS; i++)
+            if (g_slot[i].state == 2 && (!s || g_slot[i].seq < s->seq)) s = &g_slot[i];
+        if (!s && !g_stop && !tries) plat_cond_wait_ns(&g_cond, &g_lock, 10000000ull);
+    }
+    if (s) s->state = 3;
+    plat_mutex_unlock(&g_lock);
+    return s;
+}
+
+// One line of <log>-vk-frames.tsv: the frame's times, its GPU work, and what the back end did since the previous
+// line (pipelines made and their time, texture uploads, recording, the game's waits for the GPU): a slow frame's cause.
+// doc: docs/dev/reference/vk-present.md#frame-statistics
+static void table_line(const Slot *s, uint64_t done, uint64_t t) {
+    static uint64_t last[5];
+    uint64_t now[5], failed, max_ns, cache;
+    vk_pipe_stats(&now[0], &failed, &now[1], &max_ns, &cache);
+    now[2] = vk_tex_upload_total();
+    vk_sync_counters(&now[3], &now[4]);
+    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\n", (unsigned long long)s->frame,
+            (unsigned long long)s->display_ns, (done - s->t_queued) / 1e6, (t - done) / 1e6, t / 1e6,
+            vk_gputime_frame(s->frame), (unsigned long long)(now[0] - last[0]), (now[1] - last[1]) / 1e6,
+            (now[2] - last[2]) / 1048576.0, (now[3] - last[3]) / 1e6, (now[4] - last[4]) / 1e6);
+    memcpy(last, now, sizeof last);
+}
+
+static void frame(Slot *s) {
+    vk_sync_wait(s->seq, ~0ull);
+    uint64_t done = plat_now_ns();
+    if (g_o.vsync) {   // the console's display slot: when it would show this picture
+        uint64_t now = gfx_now_ns();
+        if (s->display_ns > now) plat_sleep_ns(s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull);
+    }
+    if (wanted(s->frame)) screenshot(s);
+    if (g_o.window && !g_win && g_window_open) window_open(s);
+    if (g_win) show(s);
+    uint64_t t = plat_now_ns();
+    if (g_ntimes < MAX_TIMES) g_times[g_ntimes++] = t;
+    if (g_tsv) table_line(s, done, t);
+    g_frames++;
+}
+
+static void present_main(void *arg) {
+    (void)arg;
+    vk_sync_thread_mark("vk-present");
+    VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL,
+                                  VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, g_vk.qfam};
+    VK_CHECK(vkCreateCommandPool(g_vk.dev, &pi, NULL, &g_pool));
+    VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, g_pool,
+                                      VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    VK_CHECK(vkAllocateCommandBuffers(g_vk.dev, &ai, &g_cb));
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
+    VK_CHECK(vkCreateFence(g_vk.dev, &fi, NULL, &g_fence));
+    uint64_t cpu0 = plat_thread_cpu_ns();
+    for (;;) {
+        if (g_win && !plat_window_pump(g_win)) {
+            rt_say("vk present: the window was closed");
+            plat_window_close(g_win), g_win = NULL;
+            __atomic_store_n(&g_window_open, 0, __ATOMIC_RELEASE);
+            if (g_vkcfg.on_close) g_vkcfg.on_close();
+        }
+        Slot *s = next_frame();
+        if (!s) {
+            plat_mutex_lock(&g_lock);
+            int stop = g_stop;
+            int busy = 0;
+            for (int i = 0; i < SLOTS; i++) busy |= g_slot[i].state == 1 || g_slot[i].state == 2;
+            plat_mutex_unlock(&g_lock);
+            if (stop && !busy) break;
+            continue;
+        }
+        frame(s);
+        plat_mutex_lock(&g_lock);
+        s->state = 0;
+        plat_cond_broadcast(&g_cond);
+        plat_mutex_unlock(&g_lock);
+    }
+    g_present_cpu_ns = plat_thread_cpu_ns() - cpu0;
+    if (g_swap) swapchain_destroy();
+    if (g_acquired) vkDestroySemaphore(g_vk.dev, g_acquired, NULL);
+    if (g_surface) vkDestroySurfaceKHR(g_vk.inst, g_surface, NULL);
+    if (g_win) plat_window_close(g_win);
+    vkDestroyFence(g_vk.dev, g_fence, NULL);
+    vkDestroyCommandPool(g_vk.dev, g_pool, NULL);
+}
+
+int vk_present_init(const VkPresentOptions *o) {
+    g_o = *o;
+    g_times = malloc(MAX_TIMES * sizeof *g_times);
+    char path[1300];
+    snprintf(path, sizeof path, "%s", log_path());
+    char *dot = strrchr(path, '.');
+    if (dot) *dot = 0;
+    strcat(path, "-vk-frames.tsv");   // app/frames.c writes <log>-frames.tsv (the front end's presents)
+    if ((g_tsv = fopen(path, "w")))
+        fprintf(g_tsv, "frame\tdisplay_ns\tqueued_to_done_ms\tdone_to_shown_ms\tshown_ms\tgpu_ms\tpipelines\tpipeline_ms"
+                       "\tupload_mib\trecord_ms\tgame_wait_ms\n");
+    g_thread = plat_thread_start(present_main, NULL, 1 << 20, "vk-present");
+    return g_thread != NULL;
+}
+
+int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
+
+void vk_present_stop(void) {
+    plat_mutex_lock(&g_lock);
+    g_stop = 1;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+    if (g_thread) plat_thread_join(g_thread);
+    g_thread = NULL;
+    for (int i = 0; i < SLOTS; i++)
+        if (g_slot[i].img) vkDestroyImage(g_vk.dev, g_slot[i].img, NULL), vk_mem_free(&g_slot[i].a), g_slot[i].img = VK_NULL_HANDLE;
+    if (g_tsv) fclose(g_tsv), g_tsv = NULL;
+}
+
+static int cmp_u64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+void vk_present_stats_log(void) {
+    rt_log("vk present: %llu frames shown or saved, %llu screenshots, %llu dropped, the replay thread waited for a free "
+           "frame image %llu times; present thread CPU %.1f ms (%.3f ms a frame)",
+           (unsigned long long)g_frames, (unsigned long long)g_shots, (unsigned long long)g_dropped,
+           (unsigned long long)g_slot_waits, g_present_cpu_ns / 1e6, g_frames ? g_present_cpu_ns / 1e6 / (double)g_frames : 0.0);
+    if (g_ntimes < 3) return;
+    uint32_t n = g_ntimes - 1;
+    uint64_t *d = malloc(n * sizeof *d);
+    for (uint32_t i = 0; i < n; i++) d[i] = g_times[i + 1] - g_times[i];
+    qsort(d, n, sizeof *d, cmp_u64);
+    uint64_t sum = 0, over = 0;
+    for (uint32_t i = 0; i < n; i++) sum += d[i], over += d[i] > 17000000ull;
+    rt_log("vk present: frame times over %u frames: mean %.2f ms (%.1f fps), p50 %.2f, p90 %.2f, p99 %.2f, max %.2f ms; "
+           "%llu over 17 ms", n, sum / 1e6 / n, n * 1e9 / (double)sum, d[n / 2] / 1e6, d[n * 9 / 10] / 1e6,
+           d[n * 99 / 100] / 1e6, d[n - 1] / 1e6, (unsigned long long)over);
+    free(d);
+}

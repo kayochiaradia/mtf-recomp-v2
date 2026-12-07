@@ -1,0 +1,105 @@
+# runtime/gfx
+
+(Phase 5a; Vulkan in 5c.) The game's graphics: the runtime is the NVN2 driver the game's `sdk` would talk to
+(`docs/decisions/0007-graphics-at-nvn2.md`). The front end (`nvn/`) owns every NVN object and records the game's work;
+a back end (`backend/`, `vk/`) executes it; `replay/` plays a capture through a back end without the game.
+Reference: `docs/dev/reference/nvn-objects.md`, `frame-pipeline.md`, `gfx-backend.md`, `vk-backend.md` and the
+`vk-*.md` pages, `replay.md`.
+
+Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The rest of the runtime sees `nvn_front.h`
+(registration, procedure counts, frames) and `gfx_backend.h` / `backend/gfx_backends.h` (choosing a back end).
+
+## nvn/: the front end
+
+| File | Contents |
+|---|---|
+| `nvn_front.h` | What the rest of the runtime calls: register the procedures and the host functions, their counts and kinds, the frames presented |
+| `nvn_api.h` | What the front end's files share: argument helpers, `NVN_HOST`, fatal errors, waits that leave the virtual core |
+| `nvn_procs.c` | `nvnBootstrapLoader`, `nvnDeviceGetProcAddress`; the kinds D (the driver's own lifted code), H (host), T (trap); the per-run `<log>-nvn.tsv` |
+| `nvn_names.inc` | Every procedure of the game's driver, sorted, with its kind (written by `tools/survey/nvn_names.py`) |
+| `nvn_ids.h`, `nvn_cmd_sig.inc`, `nvn_cmd.h` | Procedure ids; the recorded commands and their signatures; the record format |
+| `nvn_obj.c/.h` | The object model: a tag in the guest object, the record in a host table |
+| `nvn_device.c` | The device, device information (the survey's `devinfo.tsv`), timestamps, modes |
+| `nvn_pool.c` | Memory pools, GPU addresses, physical and virtual pools and their mapping, `nvn_gpu_to_host` |
+| `nvn_descpool.c`, `nvn_intern.c` | Texture and sampler pools; interned texture views and sampler states |
+| `nvn_texture.c`, `nvn_layout.c/.h` | Textures and the builder's storage questions; the block-linear layout (ported, `THIRD_PARTY_NOTICES.md`) |
+| `nvn_shader.c` | Programs and shaders: checks, keys, the shader dump |
+| `nvn_cmdbuf.c/.h`, `nvn_cmdrec.c` | Command buffers, their memory accounting and handles; recording and decoding commands by signature |
+| `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's 60 Hz pacing, the work lock |
+| `nvn_backend.c`, `gfx_backend.h` | The back-end interface and the active back end |
+| `nvn.h` | NVN types and signatures (h1k421, MIT, unchanged) |
+
+## backend/: the back ends
+
+| File | Contents |
+|---|---|
+| `gfx_backends.h` | The back ends this build has (`--gpu`) and the capture decorator |
+| `gfx_null.c` | No GPU: every submission completes at once; only the effects the CPU can see are carried out |
+| `gfx_capture.c` | `--capture N`: everything handed to the back end written to `<capture-dir>/<run>.nvncap`, then forwarded |
+
+## vk/: the Vulkan back end (phase 5c)
+
+Layer: above the front end (`gfx/vk` in `ARCHITECTURE.md` section 3); it includes the front end's headers, never the
+other way round (the composition root, `app/main.c`, makes it).
+
+| File | Contents |
+|---|---|
+| `vk_backend.c/.h` | The `GfxBackend`: guest threads copy and queue; the end of a run (`vk-backend.md`) |
+| `vk_int.h` | What the back end's files share |
+| `vk_load.c/.h`, `vk_fns.inc` | Vulkan's entry points loaded at run time |
+| `vk_ctx.c` | Instance, device choice, validation, a lost GPU's report |
+| `vk_caps.c` | The capability table (`vk-caps.md`) |
+| `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts |
+| `vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c`, `vk_exec.h` | The replay of NVN commands: state and draws, descriptors and banks, transfers and reports |
+| `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
+| `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
+| `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
+| `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
+| `vk_present.c`, `vk_gputime.c` | Presenting, screenshots, frame statistics, GPU time (`vk-present.md`) |
+| `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
+
+## replay/: captures without the game
+
+| File | Contents |
+|---|---|
+| `replay.c/.h` | `--replay FILE`: a capture's records through a back end, the front end's part played from the file (`replay.md`) |
+
+## Where one thread waits for another
+
+`ARCHITECTURE.md` section 6 asks for every such wait to be listed here with its reason. The null back end runs on the
+calling guest thread. The Vulkan back end has three threads of its own (`vk-replay`, `vk-complete`, `vk-present`,
+plus `vk-translate` on a development PC); its waits are in the second table.
+
+| Wait | Where | Why |
+|---|---|---|
+| The work lock | `nvn_queue.c` `nvn_work_lock` (submit, fence, present; `nvnQueueFenceSync`) | calls into the back end that have an order arrive in submission order |
+| `nvnQueueFinish` | `nvn_queue.c` | the console's call waits for the GPU; it waits for the back end's fence (at once with the null back end), off its virtual core |
+| `nvnSyncWait` | `nvn_sync.c` | the CPU waits for a sync to be fenced and completed, or the timeout, off its virtual core |
+| `nvnWindowAcquireTexture` | `nvn_window.c` | a texture still on screen comes back at the slot of the present that replaces it (60 Hz clock) |
+| `nvnQueueWaitSync` | `nvn_sync.c` | does not wait: on one timeline a sync fenced later by another queue is passed (noted on first sight; known problem) |
+
+| Wait (Vulkan) | Where | Why |
+|---|---|---|
+| a fence or sync's value | `vk_sync.c` `vk_sync_wait` (guest threads through `be_wait`; `nvnQueueFinish`, `nvnSyncWait`) | the value completes when the completion thread has seen the GPU finish that job and written its posts |
+| the next job | `vk_sync.c` replay thread | nothing queued: it sleeps until a guest thread queues one |
+| the GPU | `vk_sync.c` completion thread, `vkWaitSemaphores` on the job's timeline value (1 s steps; a lost GPU ends the run) | posts (reports, events, copy mode's write-backs) are written only after the GPU's work |
+| CPU texel access | `vk_tex.c` `read_texels`/`write_texels` through `vk_sync_on_replay` (a guest thread) | the image belongs to the replay thread: the copy runs there, in stream order |
+| a texture filled by a buffer copy | `vk_tex.c` `vk_tex_stale` (replay thread) | the copy's job must complete before memory is read for the image |
+| a free frame image | `vk_present.c` `free_slot` (replay thread) | all four frame images still waiting to be shown |
+| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot with V-Sync |
+| a shader translation | `vk_shader.c` (`--vk-translate 1`: the `vk-translate` worker; 2: the replay thread itself) | the worker sleeps until a key is queued and waits for the translator process; with 2 the replay thread runs the translator and waits for it (replays) |
+| the end of a run | `vk_backend.c` `be_finish` | a bounded wait for the queued jobs, then the threads stop (never from the back end's own threads) |
+
+Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and presents); the other Vulkan locks
+(`vk_mem.c`, `vk_pool.c`, `vk_tex.c`, `vk_shader.c`, `vk_present.c`) guard their own tables, are taken alone and never
+held across a wait or a call into the front end.
+
+Other locks (`nvn_obj.c`, `nvn_pool.c`, `nvn_shader.c`, `nvn_intern.c`, `nvn_cmdbuf.c`, `gfx_capture.c`) guard their own
+tables only and are never held across a wait.
+
+## How to test
+
+Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
+`gfx-sdk-overrides`, `gfx-nvn-procs` (`runtime/tests/test_gfx.c`); `tests/test_gfx_tools.py` for the capture reader
+and the names check. Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import` (`runtime/tests/test_vk.c`;
+`docs/dev/reference/vk-backend.md#how-to-test-it`).

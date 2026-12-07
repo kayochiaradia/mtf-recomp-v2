@@ -1,0 +1,240 @@
+// platform.h on Linux: threads, locks, time, faults, process. doc: docs/dev/reference/kernel.md#platform
+// Written for mtf-recomp-v2 after mkw-recomp runtime/platform/linux.c @ 6de36c19aea8e8818a0b20ae403e7e72a40a162a
+// (MIT, Copyright (c) 2026 Adrià): pthreads, CLOCK_MONOTONIC, a SIGSEGV handler on an alternate stack for faults.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   // also set by tools/build/build.py
+#endif
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+#include "../platform.h"
+
+_Static_assert(sizeof(pthread_mutex_t) <= PLAT_SYNC_BYTES, "pthread_mutex_t");
+_Static_assert(sizeof(pthread_cond_t) <= PLAT_SYNC_BYTES, "pthread_cond_t");
+// glibc's PTHREAD_MUTEX_INITIALIZER and PTHREAD_COND_INITIALIZER are all zero bytes, so PLAT_*_INIT match them
+
+// ---- threads
+// The PlatThread is the caller's (detach frees it at once); the start block is the new thread's, freed by it.
+struct PlatThread { pthread_t t; };
+typedef struct { PlatThreadFn fn; void *arg; } Start;
+
+static void *thread_entry(void *p) {
+    Start s = *(Start *)p;
+    free(p);
+    s.fn(s.arg);
+    return NULL;
+}
+
+PlatThread *plat_thread_start(PlatThreadFn fn, void *arg, size_t stack, const char *name) {
+    PlatThread *t = calloc(1, sizeof *t);
+    Start *s = malloc(sizeof *s);
+    if (!t || !s) {
+        free(t);
+        free(s);
+        return NULL;
+    }
+    s->fn = fn;
+    s->arg = arg;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    if (stack) pthread_attr_setstacksize(&a, stack);
+    int r = pthread_create(&t->t, &a, thread_entry, s);
+    pthread_attr_destroy(&a);
+    if (r) {
+        free(t);
+        free(s);
+        return NULL;
+    }
+    if (name) {
+        char n[16];
+        snprintf(n, sizeof n, "%s", name);
+        pthread_setname_np(t->t, n);
+    }
+    return t;
+}
+
+void plat_thread_join(PlatThread *t) {
+    pthread_join(t->t, NULL);
+    free(t);
+}
+
+void plat_thread_detach(PlatThread *t) {
+    pthread_detach(t->t);
+    free(t);
+}
+
+uint32_t plat_thread_id(void) { return (uint32_t)syscall(SYS_gettid); }
+void plat_yield(void) { sched_yield(); }
+
+uint32_t plat_cpu_count(void) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (uint32_t)n : 1;
+}
+
+// ---- locks
+void plat_mutex_lock(PlatMutex *m) { pthread_mutex_lock((pthread_mutex_t *)m->o); }
+void plat_mutex_unlock(PlatMutex *m) { pthread_mutex_unlock((pthread_mutex_t *)m->o); }
+int plat_mutex_trylock(PlatMutex *m) { return pthread_mutex_trylock((pthread_mutex_t *)m->o) == 0; }
+void plat_cond_wait(PlatCond *c, PlatMutex *m) { pthread_cond_wait((pthread_cond_t *)c->o, (pthread_mutex_t *)m->o); }
+
+int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + ns;
+    ts.tv_sec = (time_t)(t / 1000000000ull);
+    ts.tv_nsec = (long)(t % 1000000000ull);
+    return pthread_cond_clockwait((pthread_cond_t *)c->o, (pthread_mutex_t *)m->o, CLOCK_MONOTONIC, &ts) != ETIMEDOUT;
+}
+
+void plat_cond_signal(PlatCond *c) { pthread_cond_signal((pthread_cond_t *)c->o); }
+void plat_cond_broadcast(PlatCond *c) { pthread_cond_broadcast((pthread_cond_t *)c->o); }
+
+// ---- time
+uint64_t plat_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+uint64_t plat_unix_time_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+void plat_sleep_ns(uint64_t ns) {
+    if (!ns) {
+        sched_yield();
+        return;
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + ns;
+    ts.tv_sec = (time_t)(t / 1000000000ull);
+    ts.tv_nsec = (long)(t % 1000000000ull);
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+}
+
+// ---- faults: SIGSEGV / SIGBUS / SIGILL / SIGFPE on an alternate stack per thread
+static int (*g_retry)(const PlatFault *);
+static void (*g_crash)(const PlatFault *);
+static __thread char *alt_stack;
+
+static void on_signal(int sig, siginfo_t *si, void *uc_) {
+    ucontext_t *uc = uc_;
+    PlatFault f = {.addr = (uint64_t)(uintptr_t)si->si_addr, .pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP],
+                   .write = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0, .os_code = (uint32_t)sig};
+    if ((sig == SIGSEGV || sig == SIGBUS) && g_retry && g_retry(&f)) return;
+    if (g_crash) g_crash(&f);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void ensure_alt_stack(void) {
+    if (alt_stack) return;
+    alt_stack = malloc(64 * 1024);
+    if (!alt_stack) return;
+    stack_t ss = {.ss_sp = alt_stack, .ss_size = 64 * 1024};
+    sigaltstack(&ss, NULL);
+}
+
+void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const PlatFault *f)) {
+    g_retry = retry;
+    g_crash = crash;
+    ensure_alt_stack();
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_signal;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+}
+
+// ---- process
+uint32_t plat_process_id(void) { return (uint32_t)getpid(); }
+
+// LANGUAGE, LC_ALL, LC_MESSAGES, LANG in the order the C library reads them; "pt_BR.UTF-8" becomes "pt-BR"
+static void local_time_fields(const struct tm *tm, PlatLocalTime *o) {
+    o->year = tm->tm_year + 1900;
+    o->month = tm->tm_mon + 1;
+    o->day = tm->tm_mday;
+    o->hour = tm->tm_hour;
+    o->minute = tm->tm_min;
+    o->second = tm->tm_sec;
+    o->weekday = tm->tm_wday;
+    o->yearday = tm->tm_yday;
+    o->dst = tm->tm_isdst > 0;
+}
+
+int plat_local_time(int64_t unix_s, PlatLocalTime *o) {
+    time_t t = (time_t)unix_s;
+    struct tm tm;
+    if (!localtime_r(&t, &tm)) return 0;
+    local_time_fields(&tm, o);
+    o->utc_offset = (int32_t)tm.tm_gmtoff;
+    snprintf(o->zone, sizeof o->zone, "%s", tm.tm_zone ? tm.tm_zone : "UTC");
+    return 1;
+}
+
+int plat_user_language(char *out, size_t cap) {
+    static const char *const vars[] = {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"};
+    for (size_t i = 0; i < sizeof vars / sizeof vars[0]; i++) {
+        const char *v = getenv(vars[i]);
+        if (!v || !*v || !strcmp(v, "C") || !strcmp(v, "POSIX")) continue;
+        size_t n = strcspn(v, ".@:");
+        if (!n || n >= cap) continue;
+        for (size_t k = 0; k < n; k++) out[k] = v[k] == '_' ? '-' : v[k];
+        out[n] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+int plat_random(void *out, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        ssize_t r = getrandom((char *)out + done, n - done, 0);
+        if (r < 0 && errno != EINTR) return 0;
+        if (r > 0) done += (size_t)r;
+    }
+    return 1;
+}
+
+void plat_exit(int code) {
+    fflush(NULL);
+    _exit(code);
+}
+
+// ---- CPU time and memory, for the run's reports
+static uint64_t clock_ns(clockid_t id) {
+    struct timespec ts;
+    return clock_gettime(id, &ts) ? 0 : (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+uint64_t plat_thread_cpu_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
+uint64_t plat_process_cpu_ns(void) { return clock_ns(CLOCK_PROCESS_CPUTIME_ID); }
+
+void plat_process_memory(uint64_t *now, uint64_t *peak) {   // VmRSS and VmHWM of /proc/self/status
+    *now = *peak = 0;
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) return;
+    char line[256];
+    unsigned long long kb;
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "VmRSS: %llu kB", &kb) == 1) *now = kb * 1024;
+        else if (sscanf(line, "VmHWM: %llu kB", &kb) == 1) *peak = kb * 1024;
+    }
+    fclose(f);
+}

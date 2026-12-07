@@ -1,0 +1,10 @@
+# runtime/app
+
+(Phase 3, 5a) The composition root: the one folder that includes every layer of the runtime.
+
+| File | What it does |
+|---|---|
+| `cpucheck.c`, `cpucheck.h` | The process's `main`, compiled for baseline x86-64 in every variant: refuses to run (exit 4, with what to run instead) when the CPU lacks the variant's instructions; the CPUID probe the build uses (`docs/dev/reference/build.md#cpu-variants`). |
+| `main.c` | `mtf_main`: options, the run's log, the watchdog, the fatal-error and crash hooks, the end-of-run report, then the self-tests (`--selftest`), the RomFS bench (`--bench-romfs`) or the game's boot; before the boot, the graphics back end (`--gpu`, `--capture`), the controller (`--pad-script`) and the NVN front end. |
+| `frames.c`, `frames.h` | (phase 5a) The run's frame log `<log>-frames.tsv` (one line per presented frame: display time, host time, CPU time, memory) and the bounds `--frames` / `--seconds` (`frame-pipeline.md#measuring-a-run`). |
+| `bench.c`, `bench.h` | `--bench-romfs`: reads of the archive `42` on the prepared copy, timed, and three SHA-256 values to compare with `tools/prepare/zstd_index.py verify --hash` (`archive-42.md#measurements`). |

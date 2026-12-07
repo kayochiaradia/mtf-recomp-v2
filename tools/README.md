@@ -1,0 +1,13 @@
+# tools
+
+| Folder / file | Contents |
+|---|---|
+| `gate.py` | The project gate: ruff, unit tests, content check, coverage check, `doc:` references, lifter checks (compile check in both CPU variants), the runtime's self-tests in both variants and the CPU refusal, the NVN names check, the dumped shaders, the SDK overrides, (phase 5b) the SM86 translation check over a dump |
+| `build/` | (phase 3) `build.py`: the runtime and the game's C, compiled in parallel with cached objects, one executable per CPU variant; `synth_guest.py` |
+| `cpu/` | (phase 2) Checks of the lifter: coverage, differential test against Unicorn, compile check, spin-wait finder |
+| `git/` | `check_content.py` and the `pre-commit` hook that keep game content out of git |
+| `coverage/` | `make.py`: builds and merges `docs/coverage.tsv` from the survey (rows have a `kind`) |
+| `survey/` | `imports.py`: lists the names the game's modules import (output under `build/survey/`); (phase 5a) `nvn_driver.py`, `nvn_names.py`: the game's NVN2 driver and the runtime's procedure list |
+| `gfx/` | (phase 5a) `capture_read.py`: reads and summarizes graphics capture files (`.nvncap`) |
+| `shaders/` | (phase 5b) The SM86 translator over the game's shaders: the static extraction, the translation with its results table, the instruction class census, one program's decodes |
+| `prepare/` | (phase 1) reading the player's copy: `.nup` reader, game source check, ExeFS extraction; (phase 3) the RomFS map (`romfs.py`) |

@@ -1,0 +1,236 @@
+# The lifter (AArch64 to C)
+
+## What it is
+
+The lifter turns the game's AArch64 machine code into C, ahead of time, one C function per guest function. The C is
+compiled for the PC and linked with the runtime (later phases); nothing interprets or JIT-compiles guest code
+(AGENTS.md, "No emulation"). It lives in `recomp/` and writes only under `build/generated/<version>/`.
+
+Phase 2 lifts the two modules of the ExeFS, `main` and `sdk`. The game proper is an NRO that `main` unpacks at run
+time; a later phase captures it as a file and the same generator lifts it into a slot reserved for it now
+([layout.md](layout.md#the-nro-slot)).
+
+## How it works
+
+`recomp/gen.py` drives everything:
+
+1. **Place** the modules ([layout.md](layout.md#guest-addresses)): each gets a fixed guest base; guest address =
+   host address.
+2. **Load** each module through one interface (`recomp/executable.py`: NSO or NRO, chosen by magic).
+3. **Discover** function starts (below).
+4. **Emit** C for every function, in parallel worker processes, into chunks of about 3 MB
+   (`<module>_NNNN.c`), plus `<module>_table.c` (address -> function pointer) and `manifest.json` (counts, every trap
+   site, the setjmp owners, the functions with registers in locals).
+
+### Function discovery
+
+Seeds come from the module itself (`recomp/module.py` `seed_sources`): the `.eh_frame_hdr` search table, exported
+`FUNC` symbols, `R_AARCH64_RELATIVE` relocation targets that land in `.text`, and `DT_INIT` / `DT_FINI`. Then every
+`BL` target, every code address materialised by `ADR` or `ADRP`+`ADD`, and, to a fixpoint, every target of a branch
+that leaves the function it is in. A function ends where the next one starts.
+
+### One function in C
+
+Each guest function becomes `void f_<address>(Cpu *c)` over the guest CPU state of `runtime/cpu/cpu.h`. Inside it:
+
+- **Branches inside the function** are `goto`s; jump tables are resolved by `recomp/jumptables.py` into a `switch`
+  (124 in `main`, 669 in `sdk`); a `br` that cannot be resolved goes through `rt_dispatch` (292 and 11,922), and a
+  computed `br` whose targets are unknown re-enters the function through a `switch` on every instruction (27
+  functions in `sdk`).
+- **Calls** are C calls; a branch to another function is a tail call (`__attribute__((musttail))`).
+- **Flags** live in function-local variables (`recomp/flags.py`) and **the 6 most used registers** in C locals
+  (`recomp/regs.py`); both are written back to the `Cpu` wherever the runtime can look (calls, exits, SVCs).
+- **A loop without calls** gets a compiler barrier on its back-edge, so a load another thread changes is read again
+  on every pass.
+
+### Instruction classes
+
+`recomp/lifter.py` handles integer, memory, branch and system instructions; `recomp/simd_c.py` lowers FP, AdvSIMD,
+crypto (AES, SHA-1/256) and CRC32 to portable C over `runtime/cpu/simd.h` and `simd_fp.h` (bit-exact with the Arm
+pseudocode, FPCR rounding modes, flush-to-zero and default NaN included). `tools/cpu/insn_class.py` names the classes
+(one table of mask/value rows); the counts below are from `tools/cpu/lift_coverage.py` on 1.1.1.
+
+| Class (ARMv8.x) | main | sdk |
+|---|---|---|
+| PAC hints (PACIBSP, AUTIBSP...) (8.3) | 1,096 | 25,593 |
+| PAC branches (RETAB, RETAA...) (8.3) | 1,045 | 22,612 |
+| PAC data (PACIA, XPACI...) (8.3) | 0 | 5 |
+| LSE `LD<op>` (8.1) | 12 | 982 |
+| CAS (8.1) / CASP | 1 / 0 | 699 / 0 |
+| SWP (8.1) | 1 | 250 |
+| LDAPR (8.3, RCpc) | 42 | 2,592 |
+| LDAR / STLR | 5 / 4 | 689 / 738 |
+| LDXR family / STXR family | 0 / 0 | 3 / 2 |
+| LDAPUR / STLUR (8.4) | 0 | 0 |
+| MTE tag instructions (8.5) | 0 | 1 |
+| DMB (full / LD / ST), DSB, ISB | 0 | 96 / 201 / 5, 7, 3 |
+| WFE, YIELD, SEV | 0 | 10 |
+| CRC32 / AES / SHA | 0 | 48 / 532 / 968 |
+| SVC | 0 | 57 |
+
+## What the console does
+
+### Memory order
+
+The console's CPU (Arm Cortex-A78C) is weakly ordered; the code orders memory with acquire/release instructions and
+barriers. Two kinds of acquire exist: `LDAR` (RCsc: a store-release followed by a load-acquire stays in that order)
+and `LDAPR` / `LDAPUR` (RCpc: that pair may be reordered; made for C11 `memory_order_acquire`). The usual C11 to
+AArch64 mapping, read backwards, gives what each form must become:
+
+| AArch64 | C11 here | Why |
+|---|---|---|
+| `LDAR`, `LDAXR` | `__ATOMIC_SEQ_CST` load | RCsc: C11 keeps a release store and a later acquire load in order only when both are seq_cst |
+| `STLR`, `STLXR` | `__ATOMIC_SEQ_CST` store | same pair, the store side (on x86-64: `xchg` instead of `mov`) |
+| `LDAPR`, `LDAPUR*` | `__ATOMIC_ACQUIRE` | RCpc is exactly C11 acquire |
+| `CAS*`, `SWP*`, `LD<op>*` with A or L | `__ATOMIC_SEQ_CST` | what C11 compilers emit for a seq_cst RMW (`CASAL`, `SWPAL`, `LDADDAL`) |
+| the same without A and L | `__ATOMIC_RELAXED` | no ordering asked |
+| `CAS` failure order | seq_cst with A, else relaxed | a failed CAS is a load: acquire only if A |
+| `LDXR` / `STXR` (no A/L) | relaxed load / relaxed CAS | o0 = 0 |
+
+### Barriers
+
+`DMB *LD` orders earlier loads against later accesses: an acquire fence. `DMB *ST` orders stores against stores: a
+release fence. Every other `DMB`, `DSB` and `ISB` is a full (seq_cst) fence. `SB` (speculation barrier) and the
+cache maintenance instructions (`DC CIVAC`, `IC IVAU`...) have no visible effect on a coherent host and become
+nothing; `DC ZVA` zeroes the 64-byte block the console's `DCZID_EL0` announces (no `DC ZVA` occurs in 1.1.1's
+`main` or `sdk`).
+
+### Exclusives
+
+`LDXR`/`STXR` pairs are emulated with a compare-and-swap: the load remembers address and value in the `Cpu`, the
+store succeeds when memory still holds that value (`runtime/cpu/cpu.h` `EXCL`). `CLREX` drops the remembered address.
+`LDXP`/`STXP` of two X registers use a 128-bit CAS (`cmpxchg16b`, x86-64-v3).
+
+### Pointer authentication
+
+The console signs return addresses (`PACIBSP` ... `RETAB`) and some data pointers with keys the kernel sets per
+process. Signing puts a code in the pointer's unused high bits; authenticating checks and removes it, and a wrong code
+makes the pointer fault when used.
+
+### Memory tagging (MTE)
+
+The instructions exist (one `STG` in `sdk`, in the unwinder's stack retagging, used only for frames whose CIE asks
+for MTE tags), but the console runs without tag checks: a tag store changes no data, and loads and stores never fault
+on a tag.
+
+### System registers
+
+`CNTFRQ_EL0` reads 31,250,000 (Hz) and `CNTVCT_EL0` counts at that rate; `CTR_EL0` reads `0x8444c004` (64-byte
+cache lines) and `DCZID_EL0` reads 4 (`DC ZVA` zeroes 64 bytes). `TPIDR_EL0` is the thread's own register,
+`TPIDRRO_EL0` the kernel's thread pointer. `FPCR` holds the rounding mode, flush-to-zero, default NaN and the
+half-precision format.
+
+### Undefined words and traps
+
+An undefined instruction raises an exception that ends the process (the game's crash handler reports it). The SDK's
+toolchain uses that on purpose: `UDF` with immediates `0x8002`, `0x8005`, `0x8009`, `0x800a` follows failed checks
+(`cmp; b.hs ok; udf`) and fills deleted functions (whole functions consisting of one `UDF`). Zero words pad after
+calls that never return and between functions.
+
+## What we do the same and where we differ
+
+| Subject | Same as the console | Different, why, measurement |
+|---|---|---|
+| Memory order | the ordering each instruction promises, mapped as in the table above | stronger than needed in one place: an RCsc acquire is seq_cst, which on x86-64 costs nothing for loads (a plain `mov`) and an `xchg` for `STLR` |
+| Barriers | the ordering promised | `DMB *LD` / `*ST` cost nothing on x86-64 (TSO already keeps those orders); a full DMB is an `mfence` |
+| Exclusives | a store-exclusive succeeds exactly when no other thread changed the value | ABA: another thread writing the same value back between the pair goes unnoticed (the console's monitor would fail the store). Correct for every lock and counter pattern; documented in `runtime/cpu/cpu.h` |
+| Pointer authentication | the value every correct program sees | the identity: no pointer is ever signed, so signing, stripping and authenticating return the pointer unchanged, as on the console for a pointer signed and authenticated with the right modifier. A forged pointer is not caught (the console would fault). `PACGA` gives a stable hash, not the console's MAC (0 occurrences) |
+| MTE | the console's behaviour without tag checks: tag stores change no data, `STZG`/`STZ2G` zero their granules, `LDG` reads tag 0 | none |
+| System registers | `CNTFRQ_EL0`, `CTR_EL0`, `DCZID_EL0` read the console's values; `MSR FPCR` keeps the four FPCR fields and sets the host's flush-to-zero (`rt_fpcr_sync`) | `CNTVCT_EL0` comes from `rt_ticks()` (runtime, later phase) |
+| Undefined words | `rt_udf(c, pc)`: the runtime raises the console's undefined-instruction exception there | none. 32 such words in `main` and 2,227 in `sdk` are reachable by some path from a function start, each with its evidence in the coverage report: zero-word padding after a call that never returns (17 and 2,117); the toolchain's `UDF #0x80xx` trap words (12 and 76: deleted functions, which start with one, and checks that end in one); data words that a relocation points at and that therefore count as function seeds (3 and 2: the module header's first words and a zero word); and words inside the 13 `sdk` functions whose computed `br` is counted as reaching every word (33) |
+| Spin waits | the loop's result | a back-edge listed as a spin wait calls `rt_spin_gate` (the runtime may yield there); 2 in `main`, 5 in `sdk` |
+| FlagM (`CFINV`, `RMIF`, `SETF8/16`) | not lifted: 0 occurrences in `main` and `sdk` | the lifter refuses them (`Unsupported`), so `lift_coverage` would list them by address if the NRO had any |
+
+## Options
+
+`recomp/gen.py`:
+
+| Option | Default | What it does |
+|---|---|---|
+| `--exefs DIR` / `--module FILE` | one is required | lift the ExeFS's modules, or one NSO / NRO file alone ([layout.md](layout.md#lifting-one-module-alone)) |
+| `--name`, `--base` | file name; the layout's base | `--module`: its name in the layout; its base when the layout has no such name |
+| `--out DIR` | `build/generated/<version>` | where the C goes |
+| `--modules a,b` | every NSO of the ExeFS | `--exefs`: which ones |
+| `--patches FILE` | `build/patches/<version>.txt` when it exists | the patch table (`spin` lines from `tools/cpu/spin_waits.py`) |
+| `--jobs N` | CPU count | worker processes |
+| `--chunk-fns`, `--chunk-bytes`, `--big-fn` | 3000, 3 MB, 300 kB | chunk sizes |
+| `--reg-locals N` | 6 | registers per function kept in C locals |
+| `--no-callee-saved-trust` | off | reload X19-X29 and SP after every call (to tell a broken callee from a generator bug) |
+| `--limit N` | all | emit only the first N functions of each module |
+
+## How to test it
+
+All of these run on Windows and need no game file except where noted. Measured on an Intel Core i9-11900K
+(8 cores, 16 threads, 64 GB), Windows 11 Pro 10.0.26200, Python 3.14.7, clang 23.1.5 (llvm-mingw 20261104),
+Unicorn 2.1.4; GPU not involved; no scene (offline tools); 2026-12-06; no commit yet (the repository has none).
+
+- Unit tests: `uv run python -m unittest discover -s tests` (`test_lifter.py`, `test_lift_diff.py`, `test_gen.py`,
+  `test_modules_layout.py`, `test_patches_spins.py`).
+- The gate's lifter stage (`tools/gate.py`) runs the coverage tool, the generator and the compile check on the game
+  copy when `build/game/<version>/exefs` exists.
+
+### Coverage tool
+
+`uv run python tools/cpu/lift_coverage.py --exefs build/game/1.1.1/exefs [--json FILE] [--list N]` lifts every word
+of each module's `.text`, counts words by class, and for every word the lifter cannot translate ("unhandled") or
+lifts to a trap on purpose, decides whether a path from a function start reaches it, with the evidence (a seed, a
+branch, a fall-through, a jump table). Exit status 1 when a module has more unhandled words than `--max-unhandled`
+(default 0). 1.1.1: `main` 1,589 functions, 156,576 words, 0 unhandled; `sdk` 47,907 functions, 2,021,700 words,
+0 unhandled; 13 s for both.
+
+### Differential test
+
+`uv run --with unicorn python tools/cpu/lift_diff.py [--n 200] [--seed S] [--classes ...]` generates random cases
+per class (one table row per class), lifts them through the whole generator (`gen.Emitter`: lifter, local flags and
+registers, spills), compiles them with clang into a shared library, and runs each case from the same registers,
+flags, FPCR, vector registers and 64 KiB of memory both there and in Unicorn (CPU model "max"), comparing X0-X30, SP,
+V0-V31 and the memory. Flags are compared through `cset` of all 14 conditions and `mrs nzcv` appended to the
+flag-setting cases. Where Unicorn is not the reference the row says so and uses the Arm pseudocode: the MTE tag
+instructions (Unicorn's "max" has no MTE) and `LDSMAX`/`LDSMIN` of a byte, halfword or word (Unicorn 2.1.4 compares
+them unsigned: measured, `LDSMAXB` with memory `0x80` and `Rs = 1` leaves `0x80`). Three seeds of 200 cases per
+class, 9,000 cases: all agree. A run with every 64-bit constant of the C flipped in bit 0 fails 256 of 900 cases,
+so the harness sees wrong results; the memory order cannot be seen in one thread and is checked in the C text
+(`tests/test_lifter.py`).
+
+### Compile check
+
+`uv run python tools/cpu/compile_check.py [--share main=1,sdk=0.05]` compiles generated chunks into objects with
+`-std=gnu11 -O1 -fno-strict-aliasing -march=x86-64-v3 -Wall -Wextra` (`tools/cpu/toolchain.py`) and counts warnings
+and errors per flag. 1.1.1: every file of `main` and of `sdk` (56 files, 153 MB of C) in 27 s, 0 warnings, 0 errors.
+The compiler is found through `MTF_CLANG`, then `clang` on `PATH`, then `build/toolchain/*/bin/clang`.
+
+### Spin waits
+
+`uv run python tools/cpu/spin_waits.py --exefs build/game/1.1.1/exefs [--write build/patches/1.1.1.txt]` lists the
+loops only another thread can end, by a rule written for this project: a natural loop within [head, back-edge] that
+calls nothing, stores nothing, computes nothing in FP/SIMD registers, carries no register value from one pass to the
+next, and has a way out whose condition depends on a load not based on SP or X29. 1.1.1: 2 in `main`, 5 in `sdk`
+(one is the SDK's WFE + `LDAXR` lock wait). `--write` replaces the `spin` lines of the patch file; the generator then
+emits `rt_spin_gate(c, head)` on each back-edge.
+
+## Known problems
+
+- The exclusive-pair emulation cannot see ABA (above).
+- FlagM instructions are not lifted (none in `main`/`sdk`).
+- The spin-wait rule misses a wait whose blocks lie outside [head, back-edge] or that computes in vector registers;
+  a missed wait costs host CPU time, not correctness.
+- Linux: the generator and tools are portable Python and the C is plain GNU C, but phase 2 was built and tested on
+  Windows only.
+- `FPSR` cumulative exception bits are not modelled by the SIMD lowering, so the differential test does not compare
+  them.
+
+## Code files
+
+| File | Role |
+|---|---|
+| `recomp/gen.py` | the generator: options, discovery, emission, manifest |
+| `recomp/lifter.py` | integer, memory, branch, system instructions |
+| `recomp/simd_c.py` | FP, AdvSIMD, crypto, CRC32 |
+| `recomp/flags.py`, `recomp/regs.py` | function-local flags and registers |
+| `recomp/jumptables.py` | jump table resolution |
+| `recomp/branches.py` | direct branch targets |
+| `recomp/module.py` | one module: words, seeds, lift cache |
+| `recomp/patches.py` | the patch table (`spin`, `site`, `set`) |
+| `runtime/cpu/cpu.h`, `simd.h`, `simd_fp.h`, `fma.c`, `dispatch.h` | the C the generated code includes |
+| `tools/cpu/lift_coverage.py`, `lift_diff.py`, `compile_check.py`, `spin_waits.py` | the checks above |
+| `tools/cpu/insn_class.py`, `modules_cli.py`, `toolchain.py` | their shared parts |

@@ -1,0 +1,14 @@
+# docs/research
+
+What was read in other projects: source, commit, licence, and what was done with it.
+
+| File | Subject |
+|---|---|
+| `mkw-recomp-runtime.md` | mkw-recomp's runtime (MIT, 6de36c19): what phase 3 took (platform, dispatch, kernel, memory, loader, the CPU variants), what changed and why; the facts read in Atmosphère, switchbrew, libnx, nxnative and Ryujinx. |
+| `atmosphere-ro.md` | (phase 4) Atmosphère's ro and fs results (GPL-2.0: behaviour and values only, the licence note), switchbrew, libnx (layouts), mkw-recomp's graphics path (facts). |
+| `mkw-recomp-lifter.md` | mkw-recomp's lifter (MIT, 6de36c19), with its totk-pc-recomp and LAS Recomp origins: what phase 2 took, what changed and why, where its shape was kept. |
+| `mkw-recomp-graphics.md` | (phase 5a) mkw-recomp's graphics (MIT, 6de36c19), with its d2r_gfx, deko3d and h1k421 origins: what was ported, what was written new and why; the facts read in nxnative and switchbrew. |
+| `nxnative-movies-and-cra.md` | (phase 5a3) nxnative (movies, the archive `42`'s format and packing, the shader count, the route to the menu: facts), mkw-recomp's `ov_codec.c` (MIT, read, not ported), Longshot (GPL-3: facts only), libvpx. |
+| `audio-fonts-references.md` | (phase 5a2) mkw-recomp's audio (MIT, read, not ported), nxnative (fonts, audio, display resolution), Longshot (GPL-3: facts about the game only: its movies, its font answer), mesosphère (transfer memory), Ryujinx (the renderer manager), WASAPI and PulseAudio documentation. |
+| `mkw-recomp-sm86.md` | (phase 5b) mkw-recomp's SM86 translator (MIT, 6de36c19) with its nvsass-disassembler and SavageWindRecomp origins: what was ported, split or written new; the facts read in Ryujinx 1.3.2, Mesa NAK and nxnative (the BNSH layout, its key and count, the compute c0 handles); NVIDIA's EULA for decision 0010. |
+| `vulkan-backend-5c.md` | (phase 5c) mkw-recomp (IABS, ASTC, pool import: MIT, 6de36c19), nxnative (this game's renderer, sRGB pairs: facts), the old project's pictures, notes and translator patches (consulted only), each checked against a measurement here. |

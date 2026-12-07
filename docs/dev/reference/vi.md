@@ -1,0 +1,74 @@
+# The graphics system and the display (nv, vi)
+
+## What it is
+
+The two SDK libraries the game calls before NVN: `nv::` starts the graphics system, `nn::vi` opens the display and
+gives a layer's native window to NVN. On a PC the runtime is the NVN2 driver (`docs/decisions/0007-graphics-at-nvn2.md`),
+so neither talks to a system service here: both are SDK overrides (`loader.md#sdk-overrides`), in
+`runtime/sdk/override/ov_nv.c` and `ov_vi.c`.
+
+## How it works
+
+### The graphics system
+
+- `nv::SetGraphicsAllocator(allocate, free, reallocate, user)`: the functions the driver would allocate its own memory
+  with. Kept, never called (the driver's allocations are host memory). Fatal, as the console aborts, when called
+  twice, after `InitializeGraphics`, or with a NULL function.
+- `nv::InitializeGraphics(memory, size)`: on the console it aborts when called twice, then asks
+  `nn::gs::sdk::CanBootWithRemoteMemory`; when the system can boot with its own memory (this game passes NULL, 0, so
+  its console says yes) the block is not checked, otherwise it must be non-null, at least 32 KiB and 4 KiB aligned.
+  Then `nn::gs::sdk::BootGraphicsSystem` opens the GraphicsSupervisor (appletOE `ISelfController` 2000). Here: the
+  remote-memory answer, the same abort when called twice, and nothing booted. (`sdk+0x575420`, `sdk+0x575750` in
+  1.1.1.)
+- `nv::InitCheck()`: fatal when `InitializeGraphics` was never called (the console aborts).
+
+### The display and its layers
+
+- `nn::vi::Initialize`, `Finalize`: counted; `OpenDefaultDisplay` before `Initialize` is fatal.
+- `OpenDefaultDisplay(Display **)`: the one display, the docked console's TV (a host object; the game only passes it
+  back). `CloseDisplay` checks it.
+- `CreateLayer(Layer **, Display *)`: up to 8 layers, each with a native window; more is fatal. `DestroyLayer` checks
+  it. `GetNativeWindow(NativeWindowHandle *, Layer *)`: the layer's native window, an opaque handle that
+  `nvnWindowBuilderSetNativeWindow` stores in the NVN window (presenting is NVN's: `frame-pipeline.md#presenting`).
+- `QueryDisplayBufferMaxResolution(BufferMaxResolution *, const Display *)`: the largest swap chain the display takes,
+  a u32: 0 720p, 1 1080p, 2 1440p, 3 2160p (nxnative's services notes), from the option `tv-lines`; another display
+  than the default one gets result `0x272` and nothing written, as the SDK answers.
+
+Measured: the boot's window is 3 textures of 2560x1440 (RGBA8 sRGB) with `tv-lines` 720, 1080, 1440 and 2160 alike;
+whether the game reads the answer later, past the boot reached so far, is not known.
+
+## What the console does
+
+`nv::InitializeGraphics` boots the graphics system (GSV, `nvsrv`); `nn::vi` opens a session to the display service,
+creates a managed layer and returns its native window (a binder to the compositor's buffer queue), which the driver
+uses to queue the window's textures.
+
+## What we do the same and where we differ
+
+- Same: the call order rules and their aborts; the remote-memory path this game takes; the display answer for the
+  configured TV.
+- Different: no service is opened, so the console's IPC for these libraries (GSV, `vi:u`, the binder) never happens;
+  the game's graphics allocator gets none of the driver's requests.
+
+## Options
+
+| Option | Variable | Default | Meaning |
+|---|---|---|---|
+| `tv-lines` | `MTF_TV_LINES` | 1440 | the docked console's TV output: 720, 1080, 1440 or 2160 lines (what `QueryDisplayBufferMaxResolution` answers) |
+
+## How to test it
+
+- Self-test `gfx-sdk-overrides` (`runtime/tests/test_gfx.c`): the allocator and `InitializeGraphics(NULL, 0)` accepted,
+  `InitCheck` after it; `vi` initialized, the display opened, `QueryDisplayBufferMaxResolution` 2 at 1440 lines and
+  `0x272` with nothing written for another display; a layer and its native window; destroy, close, finalize.
+- Self-test `gfx-nvn-procs`: every `nv::` and `nn::vi` entry is in the override registry.
+
+## Known problems
+
+- The fatal paths (called twice, NULL allocator, a stale layer) end the run and are not exercised by a self-test.
+- Assumption: the tier numbers of `BufferMaxResolution` (nxnative); not seen on a console here.
+- Handheld mode is not modelled: the display is always the TV.
+
+## Code files
+
+`runtime/sdk/override/ov_nv.c`, `ov_vi.c`, `overrides.c/.h`; `runtime/tests/test_gfx.c`.

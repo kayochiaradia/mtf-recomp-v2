@@ -1,0 +1,14 @@
+# tools/shaders
+
+(Phase 5b.) The SM86 translator (`sm86/`) run over the game's shaders. Everything these tools write is the game's (its
+shaders, their translations, their decodes) and stays under `build/`.
+
+| File | What it does |
+|---|---|
+| `extract.py` | Every shader of the game, without running it, into `build/shaders-static` by key (`<key>.ctl`, `.code`, `.c1`) with `index.tsv` (stage, folder, first file, nxnative's key); the BNSH walk of `sm86/front/bnsh.py` (`docs/dev/reference/sm86-shaders.md#finding-them-the-bnsh-walk`) |
+| `translate_all.py` | A folder of shaders to checked SPIR-V in parallel: `<key>.spv` and `<key>.json` under `build/sm86/out/<folder>`, a results table and a summary (`build/sm86/results-<folder>.tsv`, `summary-<folder>.json`): counts by cause, time per shader and step, sizes, needs, the flow check, `--cli N` the spirv-val program on a sample; `--check` is the gate's step (`docs/dev/reference/sm86-translator.md#failures`) |
+| `class_census.py` | The instruction classes a folder of shaders uses, by stage, with the decoder's round trip on every word (`build/sm86/classes-<folder>.tsv`; `docs/dev/reference/sm86-decoder.md#what-the-game-uses`) |
+| `sass_list.py` | One program's decodes, word by word (printed, never written to the tree) |
+
+All but `extract.py` need an encoding specification (`--spec`, `MTF_SM86_SPEC` or `build/sm86/spec-path.txt`; decision
+0010); `translate_all.py` also needs the Vulkan SDK (`sm86/spirv/sdk.py`).

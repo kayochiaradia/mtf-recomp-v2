@@ -1,0 +1,525 @@
+// Self-tests of the services the boot reaches after the NRO: acc:u0 and its IProfile, the user account kept on the
+// host, aoc:u, applet storages and the launch parameters appletOE pops, and the system language.
+// doc: docs/dev/reference/services.md
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "base/log.h"
+#include "base/result.h"
+#include "kernel/kernel.h"
+#include "platform/platform.h"
+#include "selftest.h"
+#include "memory/mem.h"
+#include "services/pl_fonts.h"
+#include "services/services.h"
+
+static IpcRequest uid_request(const uint8_t uid[16]) { return (IpcRequest){.in = uid, .in_size = 16}; }
+
+static void account_queries(IpcObject *acc, const uint8_t *uid) {
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    uint8_t zero[16] = {0}, other[16] = {7};
+    CHECK_EQ(st_call(acc, 0, &rq, &rs), 0);   // GetUserCount
+    CHECK_EQ(rs.out[0], 1);
+    rq = uid_request(uid);
+    CHECK_EQ(st_call(acc, 1, &rq, &rs), 0);   // GetUserExistence
+    CHECK_EQ(rs.out[0], 1);
+    rq = uid_request(zero);
+    CHECK_EQ(st_call(acc, 1, &rq, &rs), 0);
+    CHECK_EQ(rs.out[0], 0);
+    uint64_t g = st_alloc(0x1000);
+    memset((void *)(uintptr_t)g, 0xee, 0x80);
+    IpcRequest list = {.c = {{g, 0x80}}, .nc = 1};
+    CHECK_EQ(st_call(acc, 2, &list, &rs), 0);   // ListAllUsers: the user, then zero Uids
+    CHECK(!memcmp((void *)(uintptr_t)g, uid, 16));
+    CHECK(!memcmp((void *)(uintptr_t)(g + 16), zero, 16));
+    CHECK(!memcmp((void *)(uintptr_t)(g + 0x70), zero, 16));
+    CHECK_EQ(rs.c_written[0], 0x80);
+    rq = uid_request(other);
+    CHECK_EQ(st_call(acc, 5, &rq, &rs), 0x7c | 100 << 9);   // GetProfile of nobody: 124-100
+    CHECK_EQ(st_call(acc, 101, &rq, &rs), 0x7c | 100 << 9);
+    rq = (IpcRequest){0};
+    CHECK_EQ(st_call(acc, 5, &rq, &rs), 0x7c | 20 << 9);    // no Uid: 124-20
+    CHECK_EQ(st_call(acc, 150, &rq, &rs), 0);                 // IsUserAccountSwitchLocked: no
+    CHECK_EQ(rs.out[0], 0);
+    CHECK_EQ(st_call(acc, 160, &rq, &rs), R_INVALID_HANDLE);   // InitializeApplicationInfoV2 needs the process id
+    rq.send_pid = 1;
+    CHECK_EQ(st_call(acc, 160, &rq, &rs), 0);
+}
+
+static void t_account(Cpu *c) {
+    (void)c;
+    const AccountUser *u = account_user();
+    uint8_t zero[16] = {0};
+    CHECK(memcmp(u->uid, zero, 16) != 0);
+    CHECK(!strcmp((const char *)u->profile + 0x18, "Player"));
+    char path[1200];
+    snprintf(path, sizeof path, "%s/account/profile.bin", cfg_str("save-dir"));
+    uint64_t n = 0;
+    uint8_t *f = plat_file_read(path, &n);   // kept on the host: the next run has the same user
+    CHECK(f && n == ACCOUNT_PROFILE_SIZE && !memcmp(f, u->profile, ACCOUNT_PROFILE_SIZE));
+    free(f);
+    CHECK(account_is_user(u->uid));
+    CHECK(!account_is_user(zero));
+    IpcObject *acc = ipc_service_open("acc:u0");
+    CHECK(acc != NULL);
+    if (!acc) return;
+    account_queries(acc, u->uid);
+    IpcRequest rq = uid_request(u->uid);
+    IpcResponse rs;
+    CHECK_EQ(st_call(acc, 5, &rq, &rs), 0);   // GetProfile -> IProfile
+    IpcObject *profile = rs.nobjects ? rs.objects[0] : NULL;
+    if (profile) {
+        CHECK_EQ(st_call(profile, 1, &rq, &rs), 0);   // GetBase: the ProfileBase
+        CHECK_EQ(rs.out_size, ACCOUNT_PROFILE_SIZE);
+        CHECK(!memcmp(rs.out, u->profile, ACCOUNT_PROFILE_SIZE));
+        uint64_t g = st_alloc(0x1000);
+        memset((void *)(uintptr_t)g, 0xee, 0x80);
+        IpcRequest get = {.c = {{g, 0x80}}, .nc = 1};
+        CHECK_EQ(st_call(profile, 0, &get, &rs), 0);   // Get: UserData (zero) and the ProfileBase
+        CHECK_EQ(((uint8_t *)(uintptr_t)g)[0x7f], 0);
+        CHECK(!memcmp(rs.out, u->profile, ACCOUNT_PROFILE_SIZE));
+        // the profile image: GetImageSize, then LoadImage into the game's 128 KiB and into a short buffer
+        uint64_t isize = 0;
+        const uint8_t *img = account_image(&isize);
+        CHECK(isize > 0x100 && img[0] == 0xff && img[1] == 0xd8);   // a JPEG (written to account/image.jpg)
+        CHECK_EQ(st_call(profile, 10, &rq, &rs), 0);
+        CHECK_EQ(*(uint32_t *)(void *)rs.out, isize);
+        uint64_t big = st_alloc(0x20000);
+        IpcRequest load = {.b = {{big, 0x20000}}, .nb = 1};
+        CHECK_EQ(st_call(profile, 11, &load, &rs), 0);
+        CHECK_EQ(*(uint32_t *)(void *)rs.out, isize);
+        CHECK(!memcmp((void *)(uintptr_t)big, img, isize));
+        memset((void *)(uintptr_t)big, 0xee, 0x40);
+        load.b[0].size = 0x20;   // the size is the image's, the copy what the buffer holds
+        CHECK_EQ(st_call(profile, 11, &load, &rs), 0);
+        CHECK_EQ(*(uint32_t *)(void *)rs.out, isize);
+        CHECK(!memcmp((void *)(uintptr_t)big, img, 0x20));
+        CHECK_EQ(((uint8_t *)(uintptr_t)big)[0x20], 0xee);
+        snprintf(path, sizeof path, "%s/account/image.jpg", cfg_str("save-dir"));
+        f = plat_file_read(path, &n);
+        CHECK(f && n == isize && !memcmp(f, img, isize));
+        free(f);
+        ipc_object_unref(profile);
+    }
+    CHECK_EQ(st_call(acc, 101, &rq, &rs), 0);   // GetBaasAccountManagerForApplication
+    CHECK_EQ(rs.nobjects, 1);
+    if (rs.nobjects) ipc_object_unref(rs.objects[0]);
+    ipc_object_unref(acc);
+}
+
+static void t_aoc(Cpu *c) {
+    (void)c;
+    IpcObject *aoc = ipc_service_open("aoc:u");
+    CHECK(aoc != NULL);
+    if (!aoc) return;
+    uint64_t reserved = 0;
+    IpcRequest rq = {.in = (const uint8_t *)&reserved, .in_size = 8};
+    IpcResponse rs;
+    CHECK_EQ(st_call(aoc, 50, &rq, &rs), R_INVALID_HANDLE);   // CheckAddOnContentMountStatus wants the process id
+    rq.send_pid = 1;
+    CHECK_EQ(st_call(aoc, 50, &rq, &rs), 0);
+    ipc_object_unref(aoc);
+}
+
+// IStorage / IStorageAccessor: one accessor at a time, reads and writes inside the storage
+static void t_applet_storage(Cpu *c) {
+    (void)c;
+    uint8_t data[0x20];
+    for (int i = 0; i < 0x20; i++) data[i] = (uint8_t)i;
+    IpcObject *st = am_storage_new(data, sizeof data);
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    CHECK_EQ(st_call(st, 0, &rq, &rs), 0);   // Open
+    IpcObject *acc = rs.nobjects ? rs.objects[0] : NULL;
+    CHECK_EQ(st_call(st, 0, &rq, &rs), 0x80 | 502 << 9);   // a second accessor: 128-502
+    if (!acc) return;
+    CHECK_EQ(st_call(acc, 0, &rq, &rs), 0);   // GetSize
+    CHECK_EQ(rs.out[0], 0x20);
+    uint64_t g = st_alloc(0x1000), off = 4;
+    IpcRequest rd = {.in = (const uint8_t *)&off, .in_size = 8, .b = {{g, 8}}, .nb = 1};
+    CHECK_EQ(st_call(acc, 11, &rd, &rs), 0);   // Read(offset, B buffer)
+    CHECK(!memcmp((void *)(uintptr_t)g, data + 4, 8));
+    off = 0x1c;
+    CHECK_EQ(st_call(acc, 11, &rd, &rs), 0x80 | 503 << 9);   // past the end: 128-503
+    off = 0;
+    memcpy((void *)(uintptr_t)(g + 0x100), "abcd", 4);
+    IpcRequest wr = {.in = (const uint8_t *)&off, .in_size = 8, .a = {{g + 0x100, 4}}, .na = 1};
+    CHECK_EQ(st_call(acc, 10, &wr, &rs), 0);   // Write(offset, A buffer)
+    CHECK_EQ(st_call(acc, 11, &rd, &rs), 0);
+    CHECK(!memcmp((void *)(uintptr_t)g, "abcd\4\5\6\7", 8));
+    ipc_object_unref(acc);
+    CHECK_EQ(st_call(st, 0, &rq, &rs), 0);   // the accessor closed: another may open
+    if (rs.nobjects) ipc_object_unref(rs.objects[0]);
+    ipc_object_unref(st);
+}
+
+// The proxy's other interfaces the boot reaches after the NRO: the operation and performance modes, their change
+// notifications, and the graphics scale (docked: scale 0, the whole GPU)
+static void application_modes(Cpu *c, IpcObject *proxy, IpcObject *af) {
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    CHECK_EQ(st_call(af, 23, &rq, &rs), 0);   // GetDisplayVersion: 0x10 bytes (empty: no game in this build)
+    CHECK_EQ(rs.out_size, 0x10);
+    CHECK_EQ(st_call(af, 210, &rq, &rs), 0);   // the operation-mode change event, as a copy handle
+    CHECK_EQ(rs.ncopy, 1);
+    CHECK_EQ(st_call(proxy, 0, &rq, &rs), 0);   // GetCommonStateGetter
+    IpcObject *csg = rs.nobjects ? rs.objects[0] : NULL;
+    if (csg) {
+        CHECK_EQ(st_call(csg, 5, &rq, &rs), 0);   // GetOperationMode: 1, docked
+        CHECK_EQ(rs.out_size, 1);
+        CHECK_EQ(rs.out[0], 1);
+        CHECK_EQ(st_call(csg, 6, &rq, &rs), 0);   // GetPerformanceMode: 1, boost (docked)
+        CHECK_EQ(rs.out[0], 1);
+        CHECK_EQ(st_call(csg, 60, &rq, &rs), 0);   // GetDefaultDisplayResolution: 1920x1080 docked
+        int32_t wh[2] = {0, 0};
+        CHECK_EQ(rs.out_size, 8);
+        memcpy(wh, rs.out, 8);
+        CHECK(wh[0] == 1920 && wh[1] == 1080);
+        CHECK_EQ(st_call(csg, 61, &rq, &rs), 0);   // its change event: a copy handle, never signalled
+        CHECK_EQ(rs.ncopy, 1);
+        if (rs.ncopy) {
+            uint64_t idx = st_alloc(16);
+            *(uint32_t *)(uintptr_t)idx = rs.copy[0];
+            CHECK_EQ(st_svc(c, 0x18, 4, idx, idx, 1, 0), R_TIMED_OUT);   // WaitSynchronization, no wait
+            st_svc(c, 0x16, 1, rs.copy[0]);
+        }
+        ipc_object_unref(csg);
+    }
+    uint8_t on = 1;
+    IpcRequest flag = {.in = &on, .in_size = 1};
+    CHECK_EQ(st_call(proxy, 1, &rq, &rs), 0);   // GetSelfController
+    IpcObject *sc = rs.nobjects ? rs.objects[0] : NULL;
+    if (sc) {
+        CHECK_EQ(st_call(sc, 11, &flag, &rs), 0);
+        CHECK_EQ(st_call(sc, 12, &flag, &rs), 0);
+        CHECK_EQ(st_call(sc, 1, &rq, &rs), 0);   // LockExit, UnlockExit
+        CHECK_EQ(st_call(sc, 2, &rq, &rs), 0);
+        ipc_object_unref(sc);
+    }
+    CHECK_EQ(st_call(proxy, 60, &rq, &rs), 0);   // GetGraphicsScalingParametersFunctions
+    IpcObject *gs = rs.nobjects ? rs.objects[0] : NULL;
+    if (gs) {
+        CHECK_EQ(st_call(gs, 1050, &flag, &rs), 0);
+        CHECK_EQ(st_call(gs, 10, &rq, &rs), 0);
+        uint32_t p[3] = {1, 1, 1};
+        CHECK_EQ(rs.out_size, 12);
+        memcpy(p, rs.out, 12);
+        CHECK_EQ(p[0], 10);   // nn::oe::GetCurrentGraphicsScale maps 10 to scale 0
+        CHECK_EQ(p[1] | p[2], 0);
+        ipc_object_unref(gs);
+    }
+}
+
+// A handle's readiness with no wait: 0 signalled, R_TIMED_OUT not; the handle is closed.
+static uint32_t poll_handle(Cpu *c, uint32_t h) {
+    uint64_t idx = st_alloc(16);
+    *(uint32_t *)(uintptr_t)idx = h;
+    uint32_t r = (uint32_t)st_svc(c, 0x18, 4, idx, idx, 1, 0);   // WaitSynchronization, timeout 0
+    st_svc(c, 0x16, 1, h);
+    return r;
+}
+
+// A command whose answer is one copy handle to an event that is not signalled.
+static void quiet_event(Cpu *c, IpcObject *o, uint32_t cmd) {
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    CHECK_EQ(st_call(o, cmd, &rq, &rs), 0);
+    CHECK_EQ(rs.ncopy, 1);
+    if (rs.ncopy) CHECK_EQ(poll_handle(c, rs.copy[0]), R_TIMED_OUT);
+}
+
+// The rest of what the boot asks of appletOE (phase 3 and 4 commands): the message queue an application launched
+// in focus finds, the focus, the window controller, the settings it stores, and the interfaces with no command yet.
+static void application_state(Cpu *c, IpcObject *proxy, IpcObject *af) {
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    CHECK_EQ(st_call(proxy, 0, &rq, &rs), 0);
+    IpcObject *csg = rs.nobjects ? rs.objects[0] : NULL;
+    if (csg) {
+        CHECK_EQ(st_call(csg, 0, &rq, &rs), 0);   // GetEventHandle: signalled while a message waits
+        uint32_t ev = rs.ncopy ? rs.copy[0] : 0;
+        CHECK_EQ(rs.ncopy, 1);
+        if (ev) {
+            uint64_t idx = st_alloc(16);
+            *(uint32_t *)(uintptr_t)idx = ev;
+            CHECK_EQ(st_svc(c, 0x18, 4, idx, idx, 1, 0), 0);
+        }
+        uint32_t m[2] = {0, 0};
+        CHECK_EQ(st_call(csg, 1, &rq, &rs), 0);   // ReceiveMessage: 15 FocusStateChanged, then 1 ChangeIntoForeground
+        memcpy(&m[0], rs.out, 4);
+        CHECK_EQ(st_call(csg, 1, &rq, &rs), 0);
+        memcpy(&m[1], rs.out, 4);
+        CHECK(m[0] == 15 && m[1] == 1);
+        CHECK_EQ(st_call(csg, 1, &rq, &rs), R_AM(3));   // then none (128-3); the event is cleared
+        if (ev) CHECK_EQ(poll_handle(c, ev), R_TIMED_OUT);
+        CHECK_EQ(st_call(csg, 9, &rq, &rs), 0);   // GetCurrentFocusState: 1, in focus
+        CHECK(rs.out_size == 1 && rs.out[0] == 1);
+        uint32_t mode = 1;
+        IpcRequest word = {.in = (const uint8_t *)&mode, .in_size = 4};
+        CHECK_EQ(st_call(csg, 66, &word, &rs), 0);   // SetCpuBoostMode: kept
+        CHECK_EQ(st_call(csg, 66, &rq, &rs), R_INVALID_SIZE);
+        CHECK_EQ(st_call(csg, 900, &rq, &rs), 0);
+        ipc_object_unref(csg);
+    }
+    uint8_t on = 1;
+    IpcRequest flag = {.in = &on, .in_size = 1};
+    CHECK_EQ(st_call(proxy, 1, &rq, &rs), 0);
+    IpcObject *sc = rs.nobjects ? rs.objects[0] : NULL;
+    if (sc) {
+        uint8_t focus[3] = {0, 0, 1};
+        IpcRequest three = {.in = focus, .in_size = 3};
+        CHECK_EQ(st_call(sc, 13, &three, &rs), 0);   // SetFocusHandlingMode: three bools
+        CHECK_EQ(st_call(sc, 13, &rq, &rs), R_INVALID_SIZE);
+        CHECK_EQ(st_call(sc, 16, &flag, &rs), 0);
+        CHECK_EQ(st_call(sc, 2400, &flag, &rs), 0);
+        uint32_t none = 0;
+        IpcRequest idle = {.in = (const uint8_t *)&none, .in_size = 4};
+        CHECK_EQ(st_call(sc, 62, &idle, &rs), 0);   // SetIdleTimeDetectionExtension: kept, no output
+        CHECK_EQ(rs.out_size, 0);
+        CHECK_EQ(st_call(sc, 62, &rq, &rs), R_INVALID_SIZE);
+        quiet_event(c, sc, 91);   // GetAccumulatedSuspendedTickChangedEvent: never suspended here
+        ipc_object_unref(sc);
+    }
+    CHECK_EQ(st_call(proxy, 2, &rq, &rs), 0);
+    IpcObject *wc = rs.nobjects ? rs.objects[0] : NULL;
+    if (wc) {
+        CHECK_EQ(st_call(wc, 1, &rq, &rs), 0);   // GetAppletResourceUserId: the process id
+        uint64_t aruid = 0;
+        CHECK_EQ(rs.out_size, 8);
+        memcpy(&aruid, rs.out, 8);
+        CHECK_EQ(aruid, kern_process_id());
+        CHECK_EQ(st_call(wc, 10, &rq, &rs), 0);   // AcquireForegroundRights
+        ipc_object_unref(wc);
+    }
+    static const uint32_t no_commands_yet[] = {3, 4, 11, 40, 1000};   // audio, display, applet creator, perf, debug
+    for (unsigned i = 0; i < sizeof no_commands_yet / sizeof *no_commands_yet; i++) {
+        CHECK_EQ(st_call(proxy, no_commands_yet[i], &rq, &rs), 0);
+        CHECK_EQ(rs.nobjects, 1);
+        if (rs.nobjects) ipc_object_unref(rs.objects[0]);
+    }
+    quiet_event(c, af, 130);   // GetGpuErrorDetectedSystemEvent
+    CHECK_EQ(st_call(af, 320, &rq, &rs), 0);   // screenshots and recording initially enabled: both
+    CHECK(rs.out_size == 2 && rs.out[0] == 1 && rs.out[1] == 1);
+    CHECK_EQ(st_call(af, 321, &rq, &rs), 0);   // screen sharing enabled
+    CHECK(rs.out_size == 1 && rs.out[0] == 1);
+}
+
+// appletOE -> IApplicationProxy -> IApplicationFunctions: PopLaunchParameter, GetDesiredLanguage,
+// SetTerminateResult
+static void t_launch_parameter(Cpu *c) {
+    (void)c;
+    IpcObject *oe = ipc_service_open("appletOE");
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    CHECK_EQ(st_call(oe, 0, &rq, &rs), R_INVALID_HANDLE);   // OpenApplicationProxy wants the process's handle
+    rq.ncopy = 1;
+    rq.copy[0] = 0xffff8001;
+    CHECK_EQ(st_call(oe, 0, &rq, &rs), 0);
+    IpcObject *proxy = rs.nobjects ? rs.objects[0] : NULL;
+    ipc_object_unref(oe);
+    if (!proxy) return;
+    CHECK_EQ(st_call(proxy, 20, &rq, &rs), 0);
+    IpcObject *af = rs.nobjects ? rs.objects[0] : NULL;
+    if (!af) return;
+    application_state(c, proxy, af);
+    application_modes(c, proxy, af);
+    ipc_object_unref(proxy);
+    uint32_t kind = 1;
+    IpcRequest pop = {.in = (const uint8_t *)&kind, .in_size = 4};
+    CHECK_EQ(st_call(af, 1, &pop, &rs), 0x80 | 2 << 9);   // UserChannel: nothing pushed (128-2)
+    kind = 2;
+    CHECK_EQ(st_call(af, 1, &pop, &rs), 0);   // PreselectedUser: the console's user
+    IpcObject *st = rs.nobjects ? rs.objects[0] : NULL;
+    CHECK_EQ(st_call(af, 1, &pop, &rs), 0x80 | 2 << 9);   // popped once
+    if (st) {
+        CHECK_EQ(st_call(st, 0, &rq, &rs), 0);
+        IpcObject *acc = rs.nobjects ? rs.objects[0] : NULL;
+        uint64_t g = st_alloc(0x1000), off = 0;
+        IpcRequest rd = {.in = (const uint8_t *)&off, .in_size = 8, .b = {{g, 0x88}}, .nb = 1};
+        if (acc) {
+            CHECK_EQ(st_call(acc, 0, &rq, &rs), 0);
+            CHECK_EQ(rs.out[0], 0x88);
+            CHECK_EQ(st_call(acc, 11, &rd, &rs), 0);
+            const uint8_t *p = (const uint8_t *)(uintptr_t)g;
+            CHECK_EQ(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24, 0xC79497CAu);
+            CHECK_EQ(p[4], 1);
+            CHECK(!memcmp(p + 8, account_user()->uid, 16));
+            ipc_object_unref(acc);
+        }
+        ipc_object_unref(st);
+    }
+    CHECK_EQ(st_call(af, 21, &rq, &rs), 0);   // GetDesiredLanguage: the system language (fr-CA, set by the runner)
+    CHECK(!memcmp(rs.out, "fr-CA\0\0\0", 8));
+    uint32_t result = 0x11a0b;   // SetTerminateResult (the abort observer's): taken, no output
+    IpcRequest tr = {.in = (const uint8_t *)&result, .in_size = 4};
+    CHECK_EQ(st_call(af, 22, &tr, &rs), 0);
+    CHECK_EQ(rs.out_size, 0);
+    ipc_object_unref(af);
+}
+
+// The boot's first requests to lm, appletOE (OpenApplicationProxy2) and time:u (GetTimeZoneService).
+// Days since 1970-01-01 of a proleptic Gregorian date (the civil-from-days inverse), to read a calendar time back
+// as seconds without the C library's zone.
+static int64_t days_from_civil(int64_t y, int m, int d) {
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+}
+
+// ITimeZoneService 101 ToCalendarTimeWithMyRule in the computer's zone: the calendar time read as UTC is the posix
+// time plus the zone's offset, whatever zone this computer is in; the layout is 8 + 0x18 bytes.
+static void time_zone_checks(IpcObject *tz) {
+    static const int64_t times[] = {1796634976, 1700000000, 1751328000};   // Dec 2026, Nov 2023, July 2025
+    for (int i = 0; i < 3; i++) {
+        IpcRequest rq = {.in = (const uint8_t *)&times[i], .in_size = 8};
+        IpcResponse rs;
+        CHECK_EQ(st_call(tz, 101, &rq, &rs), 0);
+        CHECK_EQ(rs.out_size, 0x20);
+        const uint8_t *o = (const uint8_t *)rs.out;
+        int16_t year;
+        int32_t offset;
+        uint32_t wday, yday, dst;
+        memcpy(&year, o, 2);
+        memcpy(&wday, o + 8, 4);
+        memcpy(&yday, o + 12, 4);
+        memcpy(&dst, o + 0x18, 4);
+        memcpy(&offset, o + 0x1c, 4);
+        int64_t days = days_from_civil(year, o[2], o[3]);
+        int64_t as_utc = days * 86400 + o[4] * 3600 + o[5] * 60 + o[6];
+        CHECK_EQ(as_utc - times[i], offset);
+        CHECK_EQ(wday, (uint32_t)((days % 7 + 11) % 7));   // 1970-01-01 was a Thursday
+        CHECK_EQ(yday, (uint32_t)(days - days_from_civil(year, 1, 1)));
+        CHECK(dst <= 1);
+        CHECK(o[0x10] != 0);   // a zone abbreviation
+        PlatLocalTime lt;
+        CHECK(plat_local_time(times[i], &lt));
+        CHECK_EQ(lt.utc_offset, offset);
+    }
+    int64_t t = 1796634976;
+    IpcRequest rq = {.in = (const uint8_t *)&t, .in_size = 8};
+    IpcResponse rs;
+    CHECK_EQ(st_call(tz, 101, &rq, &rs), 0);
+    int16_t year;
+    memcpy(&year, rs.out, 2);
+    CHECK_EQ(year, 2026);   // December 2026 in every zone
+    CHECK_EQ(rs.out[2], 12);
+}
+
+static void t_boot_services(Cpu *c) {
+    (void)c;
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    IpcObject *lm = ipc_service_open("lm");
+    CHECK_EQ(st_call(lm, 0, &rq, &rs), 0);   // OpenLogger
+    CHECK_EQ(rs.nobjects, 1);
+    if (rs.nobjects) {
+        CHECK_EQ(st_call(rs.objects[0], 1, &rq, &rs), 0);   // SetDestination: kept as the console's default
+        ipc_object_unref(rs.objects[0]);
+    }
+    ipc_object_unref(lm);
+    IpcObject *oe = ipc_service_open("appletOE");
+    CHECK_EQ(st_call(oe, 10, &rq, &rs), R_INVALID_HANDLE);   // OpenApplicationProxy2 wants the process's handle too
+    IpcRequest self = {.ncopy = 1, .copy = {0xffff8001}};
+    CHECK_EQ(st_call(oe, 10, &self, &rs), 0);
+    CHECK_EQ(rs.nobjects, 1);
+    if (rs.nobjects) ipc_object_unref(rs.objects[0]);
+    ipc_object_unref(oe);
+    IpcObject *time = ipc_service_open("time:u");
+    CHECK_EQ(st_call(time, 3, &rq, &rs), 0);   // GetTimeZoneService
+    CHECK_EQ(rs.nobjects, 1);
+    if (rs.nobjects) {
+        time_zone_checks(rs.objects[0]);
+        ipc_object_unref(rs.objects[0]);
+    }
+    ipc_object_unref(time);
+}
+
+static void t_settings_language(Cpu *c) {
+    (void)c;
+    static const struct {
+        const char *tag;
+        const char *code;
+    } MAP[] = {
+        {"en-US", "en-US"}, {"en-CA", "en-US"}, {"en-AU", "en-GB"}, {"en", "en-GB"},       {"fr-FR", "fr"},
+        {"fr-CA", "fr-CA"}, {"es-ES", "es"},    {"es", "es"},       {"es-MX", "es-419"},   {"pt-BR", "pt-BR"},
+        {"pt-PT", "pt"},    {"zh-CN", "zh-CN"}, {"zh-TW", "zh-TW"}, {"zh-HK", "zh-Hant"}, {"zh-Hans-SG", "zh-Hans"},
+        {"ja-JP", "ja"},
+        {"de_DE", "de"},    {"ko", "ko"},       {"nl-BE", "nl"},    {"ru-RU", "ru"},       {"it-IT", "it"},
+    };
+    for (unsigned i = 0; i < sizeof MAP / sizeof MAP[0]; i++) {
+        int got = settings_language_from_tag(MAP[i].tag), want = settings_language_index(MAP[i].code);
+        if (got != want) rt_say("selftest: language tag %s", MAP[i].tag);
+        CHECK_EQ(got, want);
+    }
+    CHECK_EQ(settings_language_from_tag("sv-SE"), -1);   // no Swedish on the console
+    CHECK_EQ(settings_language_index("en-US"), 1);
+    CHECK_EQ(settings_language_index("pt-BR"), 17);
+    uint64_t code = settings_language_code(1);
+    CHECK(!memcmp(&code, "en-US\0\0\0", 8));
+    CHECK_EQ(settings_language_code(18), 0);
+    CHECK_EQ(settings_language(), settings_language_index("fr-CA"));   // the option, set by the runner
+}
+
+// pl:u: the built-in fonts' shared memory, made from a font file of the test's own (an sfnt header and some bytes):
+// the record of a type, the shared memory's handle and size, the header before the font and the font's bytes.
+static void t_pl(Cpu *c) {
+    char dir[1100], path[1200];
+    CHECK(st_folder("fonts", dir, sizeof dir) && plat_mkdir_p(dir));
+    snprintf(path, sizeof path, "%s/stand-in.ttf", dir);
+    uint8_t font[100] = {0, 1, 0, 0};
+    for (int i = 4; i < 100; i++) font[i] = (uint8_t)i;
+    CHECK(plat_file_write(path, font, sizeof font));
+    cfg_set("shared-font", path, "self-tests");
+    IpcObject *pl = ipc_service_open("pl:u");
+    uint8_t ask[2] = {3, 0};   // type 3, flag 0
+    IpcRequest rq = {.in = ask, .in_size = 2};
+    IpcResponse rs;
+    CHECK_EQ(st_call(pl, 2010, &rq, &rs), 0);   // GetBuiltInFontData
+    CHECK_EQ(rs.out_size, 16);
+    uint32_t offset = 0, size = 0;
+    memcpy(&offset, rs.out + 8, 4);
+    memcpy(&size, rs.out + 12, 4);
+    CHECK(rs.out[0] == 1 && rs.out[4] == 3 && rs.out[5] == 0 && offset == 8 && size == 100);
+    IpcRequest none = {0};
+    CHECK_EQ(st_call(pl, 2000, &none, &rs), 0);   // the shared memory: a copy handle and its size
+    CHECK(rs.ncopy == 1 && rs.out_size == 4);
+    uint32_t shm_size = 0;
+    memcpy(&shm_size, rs.out, 4);
+    CHECK_EQ(shm_size, 0x1000);
+    if (rs.ncopy == 1) {
+        uint64_t a = mem_region("stack").base + 0xc00000;
+        CHECK_EQ(st_svc(c, 0x13, 4, (uint64_t)rs.copy[0], a, (uint64_t)shm_size, (uint64_t)MEM_PERM_R), 0);
+        uint8_t want[8];
+        pl_font_header(want, 100);
+        const uint8_t *m = (const uint8_t *)(uintptr_t)a;
+        CHECK(!memcmp(m, want, 8) && !memcmp(m + offset, font, 100));
+        // the decoder's marker (little-endian 0x18029a7f) and the size XOR the key, big-endian
+        CHECK(m[0] == 0x7f && m[1] == 0x9a && m[2] == 0x02 && m[3] == 0x18);
+        CHECK(m[4] == 0x49 && m[5] == 0x62 && m[6] == 0x18 && m[7] == (uint8_t)(0x06 ^ 100));
+        st_svc(c, 0x14, 3, (uint64_t)rs.copy[0], a, (uint64_t)shm_size);   // UnmapSharedMemory
+        st_svc(c, 0x16, 1, (uint64_t)rs.copy[0]);
+    }
+    ask[0] = 5;
+    ask[1] = 1;
+    CHECK_EQ(st_call(pl, 2010, &rq, &rs), 0);   // every type stands in with the same font; the flag comes back
+    CHECK(rs.out[0] == 1 && rs.out[4] == 5 && rs.out[5] == 1);
+    uint8_t short_in[1] = {0};
+    IpcRequest cut = {.in = short_in, .in_size = 1};
+    CHECK_EQ(st_call(pl, 2010, &cut, &rs), R_INVALID_SIZE);
+    ipc_object_unref(pl);
+}
+
+const SelfTest st_services[] = {
+    {"services-account", NULL, t_account},
+    {"services-aoc", NULL, t_aoc},
+    {"services-applet-storage", NULL, t_applet_storage},
+    {"services-application", NULL, t_launch_parameter},
+    {"services-boot", NULL, t_boot_services},
+    {"services-language", NULL, t_settings_language},
+    {"services-pl", NULL, t_pl},
+    {NULL, NULL, NULL},
+};

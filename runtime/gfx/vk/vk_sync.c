@@ -1,0 +1,378 @@
+// The frame pipeline's threads: guest threads queue jobs, the replay thread records and submits them in order, the
+// completion thread waits for the GPU and finishes them. doc: docs/dev/reference/vk-backend.md#threads
+//
+// Every job gets the next value of one timeline semaphore when it is queued: the value the front end's fences and
+// syncs wait for (nothing is recorded on the guest thread). The replay thread turns jobs into command buffers and
+// submits each with a signal of its value; the completion thread waits for the values in order, carries out what the
+// CPU must see after the GPU's work (timestamps, event writes: VkPost), hands the job's command buffer, descriptor
+// pools and upload arena back and publishes the value as completed. Lock order: g_lock (this file) before the queue
+// lock (g_qlock, also taken by the present thread); neither is held while calling into the front end.
+#include <stdlib.h>
+#include <string.h>
+
+#include "vk_int.h"
+
+typedef struct Slot {
+    VkCommandBuffer cb;
+    VkQueryPool qp;                 // the job's GPU time (vk_gputime.c)
+    VkDescriptorPool *dp;
+    uint32_t ndp, dp_cap;
+    VkArena arena, banks;           // staging (host memory); banks (device-local host-visible first)
+    struct Slot *next;
+} Slot;
+
+static PlatMutex g_lock;
+static PlatCond g_cond;             // a job queued / completed / a function done
+static VkJob *g_head, *g_tail;      // queued for the replay thread
+static VkJob *g_chead, *g_ctail;    // submitted, waiting for the GPU
+static uint64_t g_seq, g_completed;
+static int g_stop;
+static PlatThread *g_replay, *g_completion;
+static VkSemaphore g_timeline;
+static VkCommandPool g_pool;        // the replay thread's
+static VkCommandBuffer g_one_shot;  // the replay thread's calls' (vk_sync_one_shot_begin), from g_pool
+static Slot *g_free;                // finished slots for the replay thread to reuse (g_lock)
+PlatMutex g_qlock;                  // the VkQueue (submits and presents)
+uint64_t g_vk_frames;
+static uint64_t g_record_ns, g_jobs, g_wait_ns;
+static uint64_t g_guest_waits, g_guest_wait_ns, g_guest_wait_max, g_calls, g_call_ns;   // the game's threads
+
+// The back end's own threads by OS id: a call that would wait for one of them (the end of a run after a fatal error on
+// that thread) must not be made from it.
+static struct { uint32_t id; const char *name; } g_own[4];
+
+void vk_sync_thread_mark(const char *name) {
+    for (int i = 0; i < 4; i++)
+        if (!__atomic_load_n(&g_own[i].id, __ATOMIC_ACQUIRE)) {
+            g_own[i].name = name;
+            __atomic_store_n(&g_own[i].id, plat_thread_id(), __ATOMIC_RELEASE);
+            return;
+        }
+}
+
+const char *vk_sync_own_thread(void) {
+    uint32_t me = plat_thread_id();
+    for (int i = 0; i < 4; i++)
+        if (__atomic_load_n(&g_own[i].id, __ATOMIC_ACQUIRE) == me) return g_own[i].name;
+    return NULL;
+}
+
+void vk_job_post(VkJob *j, uint32_t kind, uint64_t gpu, uint32_t size, uint64_t value) {
+    if (j->npost == j->post_cap) {
+        j->post_cap = j->post_cap ? j->post_cap * 2 : 16;
+        j->post = realloc(j->post, j->post_cap * sizeof *j->post);
+    }
+    j->post[j->npost++] = (VkPost){gpu, kind, size, value};
+}
+
+uint64_t vk_sync_fence(void) { return __atomic_load_n(&g_seq, __ATOMIC_ACQUIRE); }
+uint64_t vk_sync_completed(void) { return __atomic_load_n(&g_completed, __ATOMIC_ACQUIRE); }
+
+void vk_sync_enqueue(VkJob *j) {
+    plat_mutex_lock(&g_lock);
+    j->seq = ++g_seq;
+    j->t_queued = plat_now_ns();
+    if (g_tail) g_tail->next = j;
+    else g_head = j;
+    g_tail = j;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+}
+
+int vk_sync_wait(uint64_t value, uint64_t timeout_ns) {
+    uint64_t t0 = plat_now_ns(), end = timeout_ns == ~0ull ? ~0ull : t0 + timeout_ns;
+    plat_mutex_lock(&g_lock);
+    int waited = g_completed < value;
+    while (g_completed < value) {
+        uint64_t now = plat_now_ns();
+        if (now >= end) break;
+        plat_cond_wait_ns(&g_cond, &g_lock, end - now < 100000000ull ? end - now : 100000000ull);
+    }
+    int ok = g_completed >= value;
+    if (waited && !vk_sync_own_thread()) {   // a game thread waited for the GPU: counted for the run's report
+        uint64_t d = plat_now_ns() - t0;
+        g_guest_waits++, g_guest_wait_ns += d;
+        if (d > g_guest_wait_max) g_guest_wait_max = d;
+    }
+    plat_mutex_unlock(&g_lock);
+    return ok;
+}
+
+void vk_sync_drain(void) { vk_sync_wait(vk_sync_fence(), ~0ull); }
+
+// For the frame table (vk_present.c): the replay thread's recording time and the game's waits for the GPU so far.
+void vk_sync_counters(uint64_t *record_ns, uint64_t *guest_wait_ns) {
+    *record_ns = g_record_ns, *guest_wait_ns = g_guest_wait_ns;
+}
+
+// ---- the replay thread
+static Slot *slot_get(void) {
+    plat_mutex_lock(&g_lock);
+    Slot *s = g_free;
+    if (s) g_free = s->next;
+    plat_mutex_unlock(&g_lock);
+    if (!s) {
+        s = calloc(1, sizeof *s);
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, g_pool,
+                                          VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        VK_CHECK(vkAllocateCommandBuffers(g_vk.dev, &ai, &s->cb));
+        s->qp = vk_gputime_pool();
+    } else {
+        VK_CHECK(vkResetCommandBuffer(s->cb, 0));
+        for (uint32_t i = 0; i < s->ndp; i++) VK_CHECK(vkResetDescriptorPool(g_vk.dev, s->dp[i], 0));
+    }
+    return s;
+}
+
+// A descriptor set for the job (pools of 256 sets; a new pool when the current one is full).
+VkDescriptorSet vk_job_descriptor_set(VkJob *j, VkDescriptorSetLayout layout) {
+    Slot *s = j->slot;
+    for (;;) {
+        if (j->dp_used < s->ndp) {
+            VkDescriptorSet set;
+            VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, s->dp[j->dp_used], 1,
+                                              &layout};
+            VkResult r = vkAllocateDescriptorSets(g_vk.dev, &ai, &set);
+            if (r == VK_SUCCESS) return set;
+            if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL)
+                vk_die(r, "vkAllocateDescriptorSets", __FILE__, __LINE__);
+            j->dp_used++;
+            continue;
+        }
+        if (s->ndp == s->dp_cap) {
+            s->dp_cap = s->dp_cap ? s->dp_cap * 2 : 4;
+            s->dp = realloc(s->dp, s->dp_cap * sizeof *s->dp);
+        }
+        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 * 16},
+                                        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256 * 8},
+                                        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256 * 16},
+                                        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 * 2}};
+        VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, 256, 4, sizes};
+        VK_CHECK(vkCreateDescriptorPool(g_vk.dev, &ci, NULL, &s->dp[s->ndp]));
+        s->ndp++;
+    }
+}
+
+static void submit_cb(VkCommandBuffer cb, uint64_t value) {
+    VkCommandBufferSubmitInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb};
+    VkSemaphoreSubmitInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, g_timeline, value,
+                                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
+    VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, 0, NULL, 1, &ci, value ? 1u : 0u, &si};
+    plat_mutex_lock(&g_qlock);
+    VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, VK_NULL_HANDLE));
+    plat_mutex_unlock(&g_qlock);
+}
+
+// --vk-serial: the job is waited for at once; one the GPU fails is named with its last programs.
+// doc: docs/dev/reference/vk-backend.md#a-lost-gpu
+static void serial_wait(const VkJob *j) {
+    VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &g_timeline, &j->seq};
+    VkResult r = vkWaitSemaphores(g_vk.dev, &wi, 10ull * 1000000000ull);
+    if (r == VK_SUCCESS) return;
+    rt_log("vk: job %llu (%s) did not finish on the GPU (%s); the last programs it drew with:",
+           (unsigned long long)j->seq, j->kind == VKJ_PRESENT ? "a present" : "a submission", vk_result_name(r));
+    if (j->kind == VKJ_SUBMIT) vk_exec_recent_log();
+    vk_die(r == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : r, "vkWaitSemaphores (--vk-serial)", __FILE__, __LINE__);
+}
+
+static void run_job(VkJob *j) {
+    uint64_t t0 = plat_now_ns();
+    Slot *s = slot_get();
+    s->banks.local = 1;
+    j->slot = s, j->arena = &s->arena, j->banks = &s->banks, j->dp_used = 0;
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VK_CHECK(vkBeginCommandBuffer(s->cb, &bi));
+    vk_gputime_mark(s->cb, s->qp, 0);
+    if (j->kind == VKJ_SUBMIT) vk_exec_record(j, s->cb), vk_pool_job_end(s->cb, j);
+    else if (j->kind == VKJ_PRESENT) vk_present_record(&j->present, j, s->cb);
+    vk_gputime_trace_mark(s->cb, j->kind == VKJ_PRESENT ? "the present job's end" : "a job's end");
+    vk_gputime_mark(s->cb, s->qp, 1);
+    VK_CHECK(vkEndCommandBuffer(s->cb));
+    submit_cb(s->cb, j->seq);
+    if (g_vkcfg.serial && j->seq) serial_wait(j);
+    if (j->kind == VKJ_PRESENT) vk_present_after_submit(j->seq), vk_trace_present(&j->present);
+    g_record_ns += plat_now_ns() - t0, g_jobs++;
+    j->t_recorded = plat_now_ns();
+    plat_mutex_lock(&g_lock);
+    j->next = NULL;
+    if (g_ctail) g_ctail->next = j;
+    else g_chead = j;
+    g_ctail = j;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+}
+
+static void replay_main(void *arg) {
+    (void)arg;
+    vk_sync_thread_mark("vk-replay");
+    VkCommandPoolCreateInfo ci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL,
+                                  VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, g_vk.qfam};
+    VK_CHECK(vkCreateCommandPool(g_vk.dev, &ci, NULL, &g_pool));
+    plat_mutex_lock(&g_lock);
+    for (;;) {
+        while (!g_head && !g_stop) plat_cond_wait(&g_cond, &g_lock);
+        if (!g_head) break;
+        VkJob *j = g_head;
+        g_head = j->next;
+        if (!g_head) g_tail = NULL;
+        plat_mutex_unlock(&g_lock);
+        if (j->kind == VKJ_CALL) {   // a function the caller waits for (texels, one-shot work)
+            j->fn(j->fn_ctx);
+            plat_mutex_lock(&g_lock);
+            j->fn_done = 1;
+            plat_cond_broadcast(&g_cond);
+            continue;
+        }
+        run_job(j);
+        plat_mutex_lock(&g_lock);
+    }
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_sync_on_replay(void (*fn)(void *), void *ctx) {
+    VkJob j = {.kind = VKJ_CALL, .fn = fn, .fn_ctx = ctx};
+    plat_mutex_lock(&g_lock);
+    if (g_tail) g_tail->next = &j;
+    else g_head = &j;
+    g_tail = &j;
+    plat_cond_broadcast(&g_cond);
+    uint64_t t0 = plat_now_ns();
+    while (!j.fn_done) plat_cond_wait(&g_cond, &g_lock);
+    g_calls++, g_call_ns += plat_now_ns() - t0;
+    plat_mutex_unlock(&g_lock);
+}
+
+// One-shot work on the replay thread: its own command buffer, submitted at once, waited for.
+VkCommandBuffer vk_sync_one_shot_begin(void) {
+    VkCommandBuffer cb = g_one_shot;
+    if (!cb) {   // from this back end's pool (a back end made again must not reuse the last one's)
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, g_pool,
+                                          VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        VK_CHECK(vkAllocateCommandBuffers(g_vk.dev, &ai, &cb));
+        g_one_shot = cb;
+    }
+    VK_CHECK(vkResetCommandBuffer(cb, 0));
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VK_CHECK(vkBeginCommandBuffer(cb, &bi));
+    return cb;
+}
+
+void vk_sync_one_shot_end(VkCommandBuffer cb) {
+    VK_CHECK(vkEndCommandBuffer(cb));
+    VkFence f;
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VK_CHECK(vkCreateFence(g_vk.dev, &fi, NULL, &f));
+    VkCommandBufferSubmitInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb};
+    VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, 0, NULL, 1, &ci, 0, NULL};
+    plat_mutex_lock(&g_qlock);
+    VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, f));
+    plat_mutex_unlock(&g_qlock);
+    VK_CHECK(vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, ~0ull));
+    vkDestroyFence(g_vk.dev, f, NULL);
+}
+
+// ---- the completion thread
+static void finish_posts(VkJob *j) {
+    for (uint32_t i = 0; i < j->npost; i++)   // copy mode's write-backs first: the data before any report of it
+        if (j->post[i].kind == VKP_COPYBACK)
+            memcpy((void *)(uintptr_t)j->post[i].gpu, (const void *)(uintptr_t)j->post[i].value, j->post[i].size);
+    for (uint32_t i = 0; i < j->npost; i++) {
+        const VkPost *p = &j->post[i];
+        if (p->kind == VKP_COPYBACK) continue;
+        uint64_t avail;
+        uint8_t *m = gfx_gpu_to_host(p->gpu, &avail);
+        if (!m || avail < p->size) {
+            rt_log("vk: a report or event at GPU %#llx is in no memory pool: not written", (unsigned long long)p->gpu);
+            continue;
+        }
+        if (p->kind == VKP_TIMESTAMP) {   // NVNcounterData {counter, timestamp}: 0 and the front end's clock
+            uint64_t d[2] = {p->value, gfx_now_ns()};
+            memcpy(m, d, 16);
+        } else if (p->kind == VKP_ADD32) {
+            __atomic_fetch_add((uint32_t *)(void *)m, (uint32_t)p->value, __ATOMIC_RELEASE);
+        } else {
+            __atomic_store_n((uint32_t *)(void *)m, (uint32_t)p->value, __ATOMIC_RELEASE);
+        }
+    }
+}
+
+static void completion_main(void *arg) {
+    (void)arg;
+    vk_sync_thread_mark("vk-complete");
+    plat_mutex_lock(&g_lock);
+    for (;;) {
+        while (!g_chead && !(g_stop && !g_head)) plat_cond_wait(&g_cond, &g_lock);
+        if (!g_chead) break;
+        VkJob *j = g_chead;
+        plat_mutex_unlock(&g_lock);
+        uint64_t t0 = plat_now_ns();
+        VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &g_timeline, &j->seq};
+        VkResult r;
+        while ((r = vkWaitSemaphores(g_vk.dev, &wi, 1000000000ull)) == VK_TIMEOUT)
+            rt_log("vk: the GPU has not finished job %llu after %.0f s", (unsigned long long)j->seq,
+                   (plat_now_ns() - t0) / 1e9);
+        if (r != VK_SUCCESS) vk_die(r, "vkWaitSemaphores", __FILE__, __LINE__);
+        g_wait_ns += plat_now_ns() - t0;
+        finish_posts(j);
+        vk_gputime_done(j->slot->qp, j->kind == VKJ_PRESENT ? j->present.frame + 1 : 0);
+        vk_arena_reset(&j->slot->arena), vk_arena_reset(&j->slot->banks);
+        vk_pool_gc(j->seq);
+        plat_mutex_lock(&g_lock);
+        g_chead = j->next;
+        if (!g_chead) g_ctail = NULL;
+        j->slot->next = g_free, g_free = j->slot;
+        g_completed = j->seq;
+        plat_cond_broadcast(&g_cond);
+        plat_mutex_unlock(&g_lock);
+        free(j->ops), free(j->post), free(j);
+        plat_mutex_lock(&g_lock);
+    }
+    plat_mutex_unlock(&g_lock);
+}
+
+int vk_sync_start(void) {
+    // A back end made again in the same process (the self-tests make several) starts from nothing: the last one's
+    // stop flag would end the new threads at once and every wait for them would hang.
+    g_stop = 0, g_head = g_tail = g_chead = g_ctail = NULL, g_seq = g_completed = 0, g_vk_frames = 0;
+    g_record_ns = g_jobs = g_wait_ns = g_guest_waits = g_guest_wait_ns = g_guest_wait_max = g_calls = g_call_ns = 0;
+    VkSemaphoreTypeCreateInfo ti = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, NULL, VK_SEMAPHORE_TYPE_TIMELINE, 0};
+    VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ti};
+    VK_CHECK(vkCreateSemaphore(g_vk.dev, &ci, NULL, &g_timeline));
+    g_replay = plat_thread_start(replay_main, NULL, 4 << 20, "vk-replay");
+    g_completion = plat_thread_start(completion_main, NULL, 1 << 20, "vk-complete");
+    return g_replay && g_completion;
+}
+
+void vk_sync_stop(void) {
+    vk_sync_drain();
+    plat_mutex_lock(&g_lock);
+    g_stop = 1;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+    if (g_replay) plat_thread_join(g_replay);
+    if (g_completion) plat_thread_join(g_completion);
+    g_replay = g_completion = NULL;
+    memset(g_own, 0, sizeof g_own);
+    vkDeviceWaitIdle(g_vk.dev);
+    while (g_free) {
+        Slot *s = g_free;
+        g_free = s->next;
+        for (uint32_t i = 0; i < s->ndp; i++) vkDestroyDescriptorPool(g_vk.dev, s->dp[i], NULL);
+        vk_gputime_destroy(s->qp);
+        vk_arena_free(&s->arena), vk_arena_free(&s->banks);
+        free(s->dp), free(s);
+    }
+    vk_gputime_log();
+    vk_gputime_destroy(VK_NULL_HANDLE);
+    if (g_pool) vkDestroyCommandPool(g_vk.dev, g_pool, NULL);
+    if (g_timeline) vkDestroySemaphore(g_vk.dev, g_timeline, NULL);
+    g_pool = VK_NULL_HANDLE, g_timeline = VK_NULL_HANDLE, g_one_shot = VK_NULL_HANDLE;
+    rt_log("vk sync: %llu jobs, recording %.1f ms in all (%.3f ms a job), completion thread waited %.1f ms",
+           (unsigned long long)g_jobs, g_record_ns / 1e6, g_jobs ? g_record_ns / 1e6 / (double)g_jobs : 0.0,
+           g_wait_ns / 1e6);
+    rt_log("vk sync: the game's threads waited for the GPU %llu times, %.1f ms in all (longest %.1f ms); %llu calls "
+           "on the replay thread (texel reads and writes) took %.1f ms", (unsigned long long)g_guest_waits,
+           g_guest_wait_ns / 1e6, g_guest_wait_max / 1e6, (unsigned long long)g_calls, g_call_ns / 1e6);
+}

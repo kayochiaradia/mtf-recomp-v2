@@ -1,0 +1,219 @@
+# What the game asks of NVN
+
+What Mario Tennis Fever 1.1.1 asked of the NVN2 driver in the boot reached so far (phase 5a: the runtime is the driver,
+`docs/decisions/0007-graphics-at-nvn2.md`), from the run of 2026-12-07 02:51:54 (`avx2`, null back end, a capture of up
+to 600 frames; the log's `-nvn.tsv` table and the capture file) and five other runs of the same morning. The boot ends
+at `aud:u` (`boot.md#the-stop`) before the game loads a shader or presents a frame, so this is the start of its
+graphics only. Since phase 5a2 the run goes on to 73 to 75 presents and 89 distinct shaders before the movie decoder stops it
+at 1.63 s (`boot.md#the-stop`, `../reference/nvn-objects.md#known-problems`); the tables below are the phase 5a run's.
+Since phase 5a3 the game reaches its main menu: `To the main menu` below.
+
+## Procedures
+
+The game asks the driver for every procedure it knows: 1,452 `nvnDeviceGetProcAddress` calls cover all 726 names of
+the driver's table, so the names it asks for say nothing about what it uses. What it calls:
+
+| Object | Host procedures called (calls) |
+|---|---|
+| Device | Initialize 1 (flags 0: no debug layer), GetInteger 92, GetProcAddress 1,452, SetDepthMode 1, SetWindowOriginMode 1, RegisterFastClearColor 9 |
+| Memory pool | Initialize 12 (14 in some runs), GetFlags 16, Map 1, MapVirtual 3, GetBufferAddress 0 (1 in some runs) |
+| Texture | TextureBuilderGetStorageSize 2, TextureBuilderGetStorageAlignment 3, TextureInitialize 3 (4 in some runs) |
+| Pools of descriptors | TexturePoolInitialize 1, SamplerPoolInitialize 1 |
+| Sync | SyncInitialize 13 |
+| Window, queue | WindowInitialize 1, QueueInitialize 1, QueueSubmitCommands 17, QueueFlush 17, QueueWaitSync 1 |
+| Command buffer | Initialize 17, SetMemoryCallback 17, SetMemoryCallbackData 17, AddCommandMemory 17, AddControlMemory 17, SetRecordingMode 17, BeginRecording 17, EndRecording 17, GetCommandMemoryUsed 34, GetControlMemoryUsed 34, SetTexturePool 16, SetSamplerPool 16, SetShaderScratchMemory 1, Finalize 1 |
+
+35 host procedures in all (36 in the runs where the graphics thread gets further before the audio thread ends the
+run); none of the 73 trap procedures. The driver's own procedures (kind D, `docs/dev/reference/nvn-objects.md#procedures`)
+the game called are not counted: they run as lifted code.
+
+## The window
+
+3 textures of 2560x1440, format 0x38 (RGBA8 sRGB), all 3 active, present interval 1, on a queue of priority 100. The
+size does not follow the display's answer: it is 2560x1440 with `tv-lines` 720, 1080, 1440 and 2160 alike
+(`docs/dev/reference/vi.md`). No frame is presented before the stop.
+
+## Memory pools
+
+12 pools, 1,138 MiB in all (flags: `NVNmemoryPoolFlags`):
+
+| Pools | Flags | Sizes | Kind |
+|---|---|---|---|
+| 1 | 0x14 CPU cached, GPU uncached | 18 MiB | CPU-visible |
+| 2 | 0x24 CPU cached, GPU cached | 32 MiB, 8 KiB | CPU-visible |
+| 1 | 0xa1 CPU no access, GPU cached, compressible | 64 MiB | GPU only |
+| 4 | 0x189 CPU and GPU no access, compressible, physical | 64, 64, 256, 128 MiB | physical: storage with no GPU address |
+| 4 | 0x2a1 CPU no access, GPU cached, compressible, virtual | 64, 64, 256, 128 MiB | virtual: a GPU address range with no storage |
+
+Three of the virtual pools are mapped, each whole, onto a physical pool of the same size (64, 256 and 128 MiB,
+`nvnMemoryPoolMapVirtual`, one request each); the fourth pair (64 MiB) is not mapped before the stop. What the game puts
+in them is not known yet: no texture but the window's three is made before the stop.
+
+## Command buffers and queues
+
+17 command buffers, each recorded once and submitted once on the one queue: 16 bind the texture pool and the sampler
+pool, 1 sets the shader scratch memory. No draw, dispatch, copy or clear yet. One `nvnQueueWaitSync` waits for a sync
+no queue has fenced yet (logged; on one timeline it is not waited, `frame-pipeline.md#syncs`). 9 fast-clear colours are
+registered (a compression hint).
+
+## What this means for the Vulkan phase
+
+In the order the game needs them:
+
+1. The window: three 2560x1440 RGBA8 sRGB textures and present interval 1 (60 Hz), presented from the queue.
+2. Sparse memory: virtual pools of 64 to 256 MiB whose pages are physical pools' pages, compressible, mapped whole
+   in this boot; a GPU address (`0x8000000000` up) that buffers and textures name.
+3. Texture and sampler pools bound per command buffer; shader scratch memory.
+4. A wait for a sync fenced later, which needs real timelines across queues.
+5. The shaders, as soon as the run gets past the audio service: none was loaded here (the SM86 translator is phase
+   5b: `#shaders`).
+
+## To the main menu
+
+(Phase 5a3.) The run of 2026-12-07 06:18:24 (`avx2`, null back end, `--seconds 120 --capture 600`, the route
+`routes/main-menu-new-save.txt`: the title movie, the title screen, the tutorial's start, the main menu from 44.8 s;
+`boot.md#phase-5a3-to-the-main-menu`):
+
+| What | Value |
+|---|---|
+| procedures | all 726 asked for; 114 host procedures called; 0 traps hit; 9 fast-clear colours registered |
+| shaders | 686 distinct, 3,513 program stages looked up; 3,040 texture views and 94 sampler states interned |
+| submissions | 20,829 (21,860,629 records) to the null back end; 7,159 presents |
+| window | 3 textures of 2560x1440, format 0x38, interval 1; 7,159 presents, 13 a little late (the next slot), 3 a period late or more |
+| frames | 16.70 ms apart on average, 89.89 ms the longest, 2,551 presents over 17 ms after the one before (call jitter); presenting thread 1.49 ms of CPU a frame; the main menu (50 to 120 s): 4,200 frames, 60.00 a second, none late |
+| host writes (decoded pictures) | 10,142 into NVN pools (the game's texture memory), 5,073 outside any pool |
+| process | 106.61 s of CPU in 120 s; memory 1,910 MiB (1,912 at the peak) |
+
+The capture of its first 600 frames (the title movie, to 10.43 s; `boot-20261207-061824-avx2-23516.nvncap`, 2,505.4 MiB
+of which 2,480.9 MiB guest memory): 1,817 submissions, 318,820 commands; 206 pools, 53 sparse mappings, 228 texture
+views, 39 samplers, 89 shaders (28 vertex, 45 fragment, 16 compute), 81 programs; 924 host writes. Its most frequent
+commands: BindUniformBuffer 68,008, BindTexture 45,459, BindVertexBuffer 25,038, DrawElements 15,620, SetViewports
+11,941, SetDepthRange 11,941, SetScissor 10,140, SetRenderTargets 9,404, BindProgram 9,061, SetStencilRef 8,398.
+
+The shaders the run dumped (`tools/gfx/shader_stats.py build/shaders`): 686, of them 252 vertex, 290 fragment, 98
+geometry, 1 tessellation control, 1 tessellation evaluation, 44 compute; 139,764 instructions (16 bytes each), 116 the
+median, 1,328 the most; 642 with a program header. All 686 are in the static census (`#shaders`).
+
+## Shaders
+
+(Phase 5b, 2026-12-07.) Every shader of the game, found without running it by walking each BNSH as its tables say
+(`tools/survey/shader_census.py`, `tools/shaders/extract.py`; `sm86-shaders.md#finding-them-the-bnsh-walk`): 161,502
+stage records, **35,045 distinct shaders** (35,005 in the archive `42`, 40 only in the NRO; by folder models 26,096,
+`ssg_system` 5,331, effects 3,316, `shader/` 138, layouts 124), nxnative's count in every folder; nxnative's own key
+gives 35,045 distinct too. Census 166 s, extraction 169 s (16 workers). By stage: 27,944 fragment, 6,915 vertex, 104
+geometry (7 of them passthrough), 78 compute, 2 tessellation control, 2 tessellation evaluation; 9,818,088
+instructions, 269 shaders with their own constants (c1). The 686 a run dumped are all among them.
+
+Until 2026-12-07 the census searched for anything that looked like a stage record and counted 35,143: 98 more in
+`ssg_system`, places that are no descriptor (90 fragment, 5 geometry, 3 vertex keys; 75 of them code with no program
+header where it starts, which failed to translate). That was the "98 fewer" nxnative seemed to count.
+
+What they use (`tools/shaders/class_census.py`, `sm86-decoder.md#what-the-game-uses`): 156 instruction classes, 81
+mnemonics, 139 opcodes; every word decodes to one class and re-encodes bit for bit.
+
+The translation (`tools/shaders/translate_all.py --shaders build/shaders-static --cli 2000`, 16 workers on 16 logical
+CPUs, the Vulkan SDK 1.4.363.0's libshaderc and SPIRV-Tools, Vulkan 1.3 target):
+
+| What | Value |
+|---|---|
+| translated, compiled and valid | 35,044 of 35,045 |
+| failed | 1: `translate: tex_scr_urc_: texture handle in a register` (compute `2e1f4f9c...`, also among the 686), `sm86-translator.md#failures` |
+| spirv-val program on a sample | 2,017 of 2,017 agree with the library |
+| flow | 30,771 straight (no branch), 3,631 structured and checked on 16 outcome sets, 642 kept as a `switch (pc)`, 0 differences |
+| time | 260.0 s in all; per shader on one worker mean 109.3 ms, median 92.3 ms, p95 249.7 ms, the most 1,818 ms; by step (summed over workers) decode 567.6 s, GLSL 407.0 s, libshaderc 2,697.7 s, validation 151.5 s, needs 6.8 s |
+| output | 671,277,844 bytes of SPIR-V, 84,532,963 bytes of descriptions (JSON) |
+
+The 686 dumped shaders: 685 translated and valid (290 fragment, 252 vertex, 98 geometry, 44 compute, 1 and 1
+tessellation), the same one failing; flow 587 straight, 86 structured, 12 switch, 0 differences; 5.3 s with 16
+workers; 9,908,164 bytes of SPIR-V.
+
+What the modules ask of the device (`sm86-interface.md#needs`), shaders per need, of the 35,044:
+
+| Need | Shaders |
+|---|---|
+| `shaderDemoteToHelperInvocation` | 6,306 |
+| `shaderClipDistance` | 4,102 |
+| `subgroup:basic` | 433 |
+| `subgroup:quad`, `quad_lanes` (derivatives: `SHFL.BFLY 1` and FSWZADD) | 428 |
+| `shaderDrawParameters` (the base instance) | 137 |
+| `maxPerStageDescriptorSampledImages` and `...Samplers` over 16 (30 at most) | 134 (fragment) |
+| `geometryShader` | 104 |
+| `maxPerStageDescriptorStorageBuffers` over 4 (13 at most) | 65 (compute) |
+| `maxGeometryInputComponents` / `OutputComponents` >= 128 (passthrough) | 7 |
+| `warp32` | 5 (2 compute with shuffles and votes; 3 tessellation programs reading the lane id) |
+| `tessellationShader` | 4 |
+| `shaderStorageImageWriteWithoutFormat` / `ReadWithoutFormat` | 4 / 3 |
+| `subgroup:shuffle` | 2 |
+| `multiViewport` | 1 |
+| `subgroup:ballot` | 1 |
+
+No module needs a vendor extension, float64 or int64. Bindings: 113,893 constant banks (banks 4, 5, 8 and 10 in most),
+4,197 bank word views, 137,405 textures (137,316 with their handle in bank 2, 89 of compute in bank 0), 676 storage
+buffers (address in bank 0; 176 written), 7 storage images; none bindless; at most 30 textures in one program. 642
+programs stay a `switch (pc)`; 87 graphics programs use local memory; 3 compute programs use shared memory (1,024
+bytes twice, 256 once).
+
+## The pictures (phase 5c)
+
+With the Vulkan back end (`docs/dev/reference/vk-backend.md`) the route to the main menu
+(`routes/main-menu-vk.txt`) draws the title movie, the title screen, the practice court (the beginner tutorial) and
+the main menu with its first-visit cards, at the game's own 2560x1440. Measured 2026-12-07 (RTX 5080, NVIDIA
+621.47), by `--vk-trace` on the tutorial's frame 2500 and by the end-of-run counters:
+
+- The court is a deferred renderer (nxnative's notes agree: albedo and normals, lighting into R11G11B10F, the
+  atmosphere, bloom, ACES to 8-bit sRGB): no HDR output, nothing for a PC renderer to add.
+- Shadows: the sun's 1024x1024 map (viewport 15,582 x 20,353 at -5,653, -19,329) and three smaller cascades in layers
+  1-3 of one 4-layer array, drawn by one passthrough geometry program fanning each caster out by its viewport mask,
+  copy k into layer k (`docs/dev/reference/sm86-translator.md#viewport-mask-and-layer`). The court's first frame after
+  its load (frame 2118 in run L94, 2441 in L95: the number depends on the run) has a 54,391 x 61,604 viewport in one
+  shadow pass (690 draws in both runs): larger than Vulkan devices allow (`vk-caps.md#viewport-limits`); no later
+  frame of the route has one.
+- The court's grass is a shell program (vertex `c56e6fdc...`, fragment `c3c90137...` / `8386419e...`) drawn as 4
+  instances: 0 the ground, 1-3 the blades, an alpha test per layer (the game's constants 4, 0.69, 0.01, 0.7, 0.43,
+  0.14, 0.72, 0). The game makes the tessellated grass programs (control `d2c0871c...`, evaluation `5db2b7a4...`) at the
+  court's load but never binds them in the tutorial: 0 binds, 0 patch draws, 0 draws under `SetRenderEnable(false)`,
+  0 indirect draws, over 1,671,682 draws of the route. The old project's Free Play match (its plano-13) used one
+  tessellation control and one evaluation module: the tessellated grass may belong to the stadium courts (not run
+  here).
+- Render conditions: the route calls `SetRenderEnableConditional` 146,548 times and `ResetCounter` 301,732 times; this
+  back end draws every draw and reads counters as 0 (`vk-backend.md#known-problems`). nxnative's notes for this game
+  say a rally looks the same with them off.
+- 378 distinct shaders and 324 pipelines on the whole route; GPU work 0.5-2 ms a frame (`vk-present.md#measured`).
+
+Screenshots of these scenes are game content: they stay under `build/`.
+
+## How this was measured
+
+```
+build/bin/avx2/mtf-recomp.exe --capture 600
+uv run python tools/gfx/capture_read.py build/captures/<run>.nvncap
+```
+
+The call counts are the log's `<run>-nvn.tsv`; the pools and mappings are the capture's POOL and MAP records, read
+with `tools/gfx/capture_read.py` (`read()`).
+
+The shaders (an encoding specification on this machine, decision 0010, and the Vulkan SDK):
+
+```
+uv run python tools/survey/shader_census.py --dump build/shaders
+uv run python tools/shaders/extract.py
+uv run python tools/shaders/class_census.py
+uv run python tools/shaders/translate_all.py --shaders build/shaders-static --cli 2000
+```
+
+The binding and state counts are read from the descriptions under `build/sm86/out/shaders-static`.
+
+## Known problems
+
+- The tables above `To the main menu` are from before the game's first shader and first frame.
+- `nvnDeviceGetInteger`'s 92 calls are counted, not listed by item.
+- (Phase 5c) The tessellated grass is never drawn in the tutorial: what decides on the CPU not to bind it was not
+  found. Ruled out (each measured): samples-passed counts (all reported as 2^20 in an experiment: still 0 binds),
+  render enables, indirect draws, device information answers, the operation and performance modes. Next: a Free Play
+  run on a stadium court, then the binding site in the game's code.
+- (Phase 5c) Next to the old project's picture of the same tutorial moment, our near grass blades look smeared along
+  the court's depth axis (diagonal streaks) where the old picture has upright tufts. Ruled out: the shell normals
+  (model up, read right), the vertex formats, the samplers (as the game wrote them: anisotropy 1, lod bias 0.6) and a
+  temporal pass (the frame has none: a spatial AA pass). Cause not found.
+- The scene is drawn at 2560x1440 here; nxnative's notes give 2048x1152 cropped from a 2560x1440 window there. Not
+  compared yet.

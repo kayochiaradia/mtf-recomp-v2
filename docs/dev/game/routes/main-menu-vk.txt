@@ -1,0 +1,24 @@
+# Mario Tennis Fever 1.1.1, a new save, with --gpu vulkan: boot to a clean main menu (phase 5c).
+# Measured 2026-12-07 (docs/dev/game/boot.md#routes): with Vulkan graphics a PLUS at 40 s was not taken (the court's
+# first frame comes at about 38 s), and the main menu shows five first-visit cards before it is clean.
+# Run: mtf-recomp --gpu vulkan --pad-script docs/dev/game/routes/main-menu-vk.txt --save-dir <an empty folder>
+20 A       # the title movie: skipped; the title screen loads
+20.15 -
+30 A       # the title screen: a new save starts the beginner tutorial (the practice court)
+30.15 -
+48 PLUS    # the tutorial: "Quer encerrar a sessao?" (end the session?)
+48.15 -
+50 A       # OK
+50.15 -
+52 A       # "you can review these explanations in the tutorial": the save is written, the main menu opens
+52.15 -
+60 A       # the first-visit cards: GameShare
+60.15 -
+64 A       # a new racket (version 1.1.0)
+64.15 -
+68 A       # "Cor nova! Luma" (a new colour)
+68.15 -
+72 A       # "Quadra nova! Quadra galaxia" (a new court)
+72.15 -
+76 A       # "Nova partida especial! Partida na quadra galaxia": the clean main menu from about 79 s
+76.15 -

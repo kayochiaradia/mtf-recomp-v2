@@ -1,0 +1,27 @@
+[project]
+name = "mtf-recomp-v2"
+version = "0.0.0"
+description = "Static recompilation of Mario Tennis Fever (Switch 2) to PC: tools and gate"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5.5",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.14",
+    "unicorn>=2.1.4",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# Pinned rule families (not the defaults) so a ruff upgrade cannot change what the gate accepts: pycodestyle errors and
+# warnings, pyflakes, import order, bugbear.
+select = ["E", "W", "F", "I", "B"]
+
+[tool.uv]
+# A set of scripts, not an installable package.
+package = false

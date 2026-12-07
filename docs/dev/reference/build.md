@@ -1,0 +1,260 @@
+# Building and running the runtime
+
+## What it is
+
+`tools/build/build.py` turns the runtime (`runtime/`) and the game's generated C (`build/generated/<version>/`) into
+one executable per CPU variant: `build/bin/<variant>/mtf-recomp.exe`. With `--no-game` it builds the runtime and its
+self-tests only (`mtf-recomp-selftest.exe`), which is what the gate runs. The executable boots the game from
+`build/game/<version>/` (prepared by `tools/prepare`), or runs the self-tests with `--selftest`.
+
+**Requirement: 64-bit Windows 10/11** (x86-64), or 64-bit Linux. 32-bit Windows is out of scope: the guest address
+space the runtime reserves (decision 0001) is over 130 GiB (alias 64 GiB, heap 8 GiB, stack 2 GiB, kernel 1 GiB,
+map 64 GiB, the modules) and the game's pool alone is 9.6 GiB, far beyond the 4 GiB a 32-bit process can address.
+
+## How it works
+
+1. **Toolchain.** clang from `MTF_CLANG`, else the first one `tools/cpu/toolchain.py` finds (llvm-mingw on Windows,
+   the system clang on Linux). The build prints the clang it used.
+2. **Regenerate when stale.** When any input of the generated C is newer than it (the ExeFS modules, the patch table,
+   `recomp/*.py`), `recomp/gen.py` runs first. It rewrites only the chunks whose text changed, so an unchanged chunk
+   keeps its object. Then the NVN driver survey (`tools/survey/nvn_driver.py`, under 2 s) runs when its tables under
+   `build/game/<version>/nvn/` are missing or older than `sdk` or the survey (`nvn-objects.md#the-drivers-procedure-table`);
+   it needs Unicorn (`uv sync --group dev`).
+3. **Compile in parallel with cached objects.** One object per source in `build/obj/<target>-<variant>[-nogame]/`, as
+   many jobs as logical processors (`--jobs`). An object is rebuilt when its source, a header it includes (from
+   clang's `-MD` dependency files) or its flags change (a flags hash is stored beside each object).
+4. **Third-party libraries.** Before compiling, `tools/build/deps.py` makes sure the pinned libraries are built for the
+   variant (below); only `runtime/video/vdec_vpx.c` sees their headers.
+5. **Link.** One executable per variant, with `-Wl,--disable-high-entropy-va` on Windows (decision 0001).
+
+### CPU variants
+
+| Variant | Flags | Needs | Output |
+|---|---|---|---|
+| `avx2` | `-march=x86-64-v3` | AVX, AVX2, FMA, BMI1/2, F16C, MOVBE (Intel Haswell 2013+, AMD Excavator 2015+ / Zen) | `build/bin/avx2/` (Linux: `build/bin/linux-avx2/`) |
+| `noavx2` | `-march=x86-64-v2` | SSE3, SSSE3, SSE4.1/4.2, POPCNT, CX16 (Intel Nehalem 2008+, AMD Bulldozer 2011+) | `build/bin/noavx2/` (Linux: `build/bin/linux-noavx2/`) |
+
+The two differ only in what the compiler may emit. The lifted C calls `fma`/`fmaf` for AArch64's fused multiply-add;
+on `avx2` that is one instruction, on `noavx2` it is the exact software version in `runtime/cpu/fma.c` (musl's, through
+totk-pc-recomp), so both variants give bit-identical results (the differential test checks floating point in both:
+`tests/test_lift_diff.py`). mkw-recomp's `tools/build/build.py` builds the same pair (its v2 and v3).
+
+The default variant is this PC's level: a small probe (`runtime/app/cpucheck.c` built with `-DCPU_PROBE`, kept in
+`build/obj/cpuprobe.exe`) prints the CPUID level once. `--variant both` builds the two.
+
+**Start-up check.** `runtime/app/cpucheck.c` holds the process's `main` and is compiled for baseline x86-64 in every
+variant, so it runs before any code compiled with the variant's flags (the C library's start-up code before it is
+prebuilt for baseline x86-64). It reads CPUID (and XGETBV for the AVX state the OS saves) and compares the CPU's level
+with the one the binary was built for. When the CPU is older, the program exits with code 4 and says what is missing
+and what to run instead (the output of `MTF_TEST_CPU_LEVEL=2 build/bin/avx2/mtf-recomp-selftest.exe --selftest`):
+
+```
+mtf-recomp: this build (avx2) needs an x86-64-v3 processor (AVX2, FMA, BMI1/2); this one is x86-64-v2.
+Use the noavx2 build instead (build/bin/noavx2/mtf-recomp.exe; tools/build/build.py --variant noavx2).
+```
+
+A CPU below x86-64-v2 is told that no build runs on it. `MTF_TEST_CPU_LEVEL=N` makes the check believe the CPU is at
+level N (tests only; the gate runs the `avx2` build with level 2 and expects exit 4 and the word `noavx2`).
+
+### Third-party libraries
+
+(Phase 5a3.) One library is linked: libvpx 1.17.0, the VP9 decoder behind `nn::codec` (decision 0009,
+`video-decoder.md`). `tools/build/deps.py` fetches its release tarball once into `build/deps/dl/` and checks its SHA-256
+against the pin (`1020f184…0dc0a`, also in `THIRD_PARTY_NOTICES.md`); a mismatch is refused, not used. It then
+configures it with libvpx's own `configure` (VP9 decoder only: no VP8, no encoder, no high bit depth, no
+post-processing, no tools or tests, run-time CPU detection, threads), reads the source list from libvpx's `.mk` files,
+writes the CPU-dispatch headers with libvpx's `rtcd.pl`, and compiles with the project's clang and the variant's
+`-march` (the per-file SIMD flags of libvpx's Makefile on top), assembling its `.asm` files with nasm. The result is
+`build/deps/<target>-<variant>/include/vpx/` and `lib/libvpx.a` (668 KiB each variant), kept while its stamp (the pin,
+the clang, the flags, the configure line, the script's hash) is unchanged.
+
+| Platform | What is needed | What is linked |
+|---|---|---|
+| Windows | bash and perl (on PATH, else Git for Windows' own); nasm 2.16.03 is fetched and hash-checked too (a build tool, not linked) | the pinned libvpx 1.17.0, built per variant |
+| Linux with nasm | nasm, bash and perl (make is not used) | the same pinned build |
+| Linux without nasm, and `--target linux` through WSL | the distribution's libvpx development package (`libvpx-dev` on Ubuntu) | the distribution's libvpx through `pkg-config vpx` (WSL Ubuntu 24.04: 1.14.0); the build says so |
+
+libvpx picks its SIMD code by CPUID when a decoder starts, so the `noavx2` build carries AVX2 and AVX-512 paths too and
+uses them on a CPU that has them; only the code around them is compiled for x86-64-v2 (`video-decoder.md#libvpx`).
+
+### Running
+
+```
+build/bin/avx2/mtf-recomp.exe [--selftest[=NAME]] [--OPTION VALUE ...]
+```
+
+`--bench-romfs` (no boot) opens the prepared RomFS and measures reads of the archive `42` (`archive-42.md#measurements`).
+
+Every run writes one log to `build/logs/<boot|selftest>-<date>-<time>-<variant>-<pid>.log` and ends within the
+watchdog's time (`--timeout`, default 30 s). It opens no window. The exit code says how it ended:
+
+| Code | Meaning |
+|---|---|
+| 0 | the NRO was captured (setup's restricted boot ends here), the game exited, or `--frames` / `--seconds` was reached |
+| 1 | a self-test failed |
+| 2 | the game folder, the NPDM or a module cannot be read; the address space cannot be reserved; no such self-test |
+| 3 | the watchdog ended the run (each guest thread's state is in the log) |
+| 4 | the CPU lacks instructions this build needs (above) |
+| 70 | a fatal runtime error (the log names it) |
+| 71 | a guest thread returned from its entry function |
+| 72-74 | an unimplemented named port, GetInfo type or SVC was reached (the log names it) |
+| 75 | the game aborted (`svcBreak`) |
+| 76-78 | a guest BRK, an undefined instruction or a memory fault (crash report in the log) |
+| 79 | an IPC request this build does not answer: unknown service, command or control request; malformed message |
+| 80-81 | a RomFS read this build cannot serve, or a host read error |
+| 82-84 | the NRO capture failed: not an NRO, cannot be written, not registered by the NRR |
+
+### Measurements
+
+Intel Core i9-11900K (8 cores, 16 threads), 64 GB, Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), the
+sources and `build/` on one NVMe SSD, 2026-12-07, tree not committed. The game build with the NRO lifted
+(`build/logs/phase4/builds.txt`):
+
+| Step | `avx2` | `noavx2` |
+|---|---|---|
+| `recomp/gen.py` for `main` and `sdk` (54 chunks, 150 MB of C) | 9.1 s | (the same C) |
+| `recomp/gen.py --module <nro> --name nro0` (151 chunks, 338 MB of C) | 13.4 s | (the same C) |
+| cold build (`--clean`): 272 objects compiled, linked | 97.2 s | 101.1 s |
+| nothing changed: 272 cached | 0.28 s | 0.30 s |
+| one runtime file changed (`touch runtime/sdk/services/aoc.c`): 1 compiled, linked | 0.76 s | 0.73 s |
+| objects in all | 245,284,594 bytes | 248,315,616 bytes |
+| of which `nro0` (151 chunks and the table) | 171,366,638 bytes | 173,787,865 bytes |
+| of which `sdk` (50 chunks and the table) | 65,624,137 bytes | 65,885,424 bytes |
+| of which `main` (4 chunks and the table) | 7,468,362 bytes | 7,818,969 bytes |
+| `mtf-recomp.exe` | 206,296,064 bytes | 208,513,024 bytes |
+
+**Optimisation level of the generated C**, measured on three `nro0` chunks compiled one at a time
+(`build/logs/phase4/opt-levels.txt`):
+
+| Level | Time | Objects |
+|---|---|---|
+| `-O0` | 9.3 s | 21.5 MB |
+| `-O1` (kept) | 9.4 s | 3.6 MB |
+| `-O2` | 12.4 s | 3.7 MB |
+
+`-O1` compiles as fast as `-O0` with objects six times smaller; `-O2` costs a third more time for no smaller object.
+Run-time speed at each level is not measured yet (the boot ends before the game loop).
+
+**Chunk size**, measured on `nro0` compiled cold, 16 compiles at a time, `avx2` flags
+(`build/logs/phase4/chunk-sizes.txt`):
+
+| `--chunk-bytes` | Files | Wall time | Slowest file | Objects |
+|---|---|---|---|---|
+| 1,000,000 | 358 | 74.3 s | 7.9 s | 172.2 MB |
+| 3,000,000 (kept) | 152 | 67.2 s | 13.7 s | 171.4 MB |
+| 6,000,000 | 103 | 70.4 s | 25.4 s | 171.7 MB |
+
+Smaller chunks add per-file work (headers, prologues: 1,173 s of compile time in all against 1,030 s); larger ones leave
+the last minutes to a few long files. 3 MB is the shortest cold build of the three and is kept.
+
+Phase 5a (2026-12-07, the same machine, the NVN2 front end, back ends, hid and the overrides added): the `noavx2` game
+build compiled cold in 96.8 s; the gate ran in 1 min 42 s; the self-tests on Linux (WSL Ubuntu 24.04, kernel 6.18,
+clang 18.1.3), cold, both variants: 92 objects each, 5.6 s for both. The NVN driver survey (`nvn_driver.py`) runs in
+under 2 s when its tables are stale (1.7 s for it and a link that compiled nothing).
+
+Phase 5a2 (2026-12-07, audio, fonts and the new self-tests added): the gate ran in 1 min 38 s; the self-tests on
+Linux (WSL Ubuntu 24.04, kernel 6.18.33, clang 18.1.3), cold, both variants: 105 objects each, 3.0 s each, 54 tests
+passed in each. The sources reach WSL as a tar stream into its `/tmp` (that WSL sees only part of the Windows
+drive).
+
+Phase 5a3 (2026-12-07, the video decoders and libvpx added): the gate passed with 174 Python tests and 59 self-tests
+in each Windows variant; the self-tests on Linux (the same WSL, the distribution's libvpx 1.14.0), cold, both
+variants: 116 objects each, 3.4 s and 3.2 s, 59 tests passed in each.
+
+## What the console does
+
+Nothing to compare: the console runs the game's own ARM code. The build's job is to keep the PC's output the same on
+every x86-64 CPU it supports.
+
+## What we do the same and where we differ
+
+- Same as mkw-recomp: the two variants and their flags; generated C at `-O1` (`tools/cpu/toolchain.py GEN_FLAGS`),
+  runtime at `-O2`.
+- Different: the variant is a build option with its own object and output folders, chosen from CPUID by default
+  (mkw-recomp builds both for a release); the start-up check is ours.
+- Measured in phase 3, before the NRO was lifted (the build with it: Measurements, above), on an Intel Core i9-11900K
+  (8 cores, 16 threads, x86-64-v3), 64 GB, NVIDIA GeForce RTX 5080 (driver 32.0.16.2147; no GPU work in this phase),
+  Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), 2026-12-06, tree not committed:
+
+| Build | Objects | Time |
+|---|---|---|
+| game, `avx2`, cold (`--clean`) | 101 compiled | 31.5 s |
+| game, `noavx2`, cold | 101 compiled | 31.8 s |
+| game, either variant, nothing changed | 101 cached | 0.24 s |
+| game, `avx2`, one runtime file changed | 1 compiled | 0.56 s |
+| game, `avx2`, the C regenerated (`recomp/gen.py` touched) | 9 s generation, then 3 compiled, 98 cached | 10.1 s |
+| self-tests (`--no-game`), cold, each variant | 45 compiled | 1.7 s |
+| self-tests on Linux (WSL Ubuntu 24.04, kernel 6.18, clang 18.1.3), cold, both variants | 90 compiled | 2.7 s |
+| the same, nothing changed | 90 cached | 0.15 s |
+
+## Options
+
+Build (`tools/build/build.py`):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--variant auto\|avx2\|noavx2\|both` | `auto` (this PC's level) | which variant(s) to build |
+| `--no-game` | off | the runtime and its self-tests only |
+| `--version` | `1.1.1` | the game version whose generated C is linked |
+| `--target windows\|linux` | this OS | `linux` on Windows builds through WSL (`--no-game` only) |
+| `--jobs N` | logical processors | parallel compiles |
+| `--clean` | off | drop the variant's cached objects first |
+| `--no-capture` | off | a game build stops after the first build when no NRO was captured yet (`nro-module.md#setup-order`) |
+| `MTF_CLANG` | found | the clang to use |
+
+Runtime (`runtime/core/base/cfg.c`; each is `--key value`, `--key=value` or the environment variable; the command
+line wins over the environment, which wins over the default; a bad value warns and keeps the default; the log lists
+every value and where it came from):
+
+| Option | Variable | Default | Meaning |
+|---|---|---|---|
+| `timeout` | `MTF_TIMEOUT` | 30 | seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the log |
+| `log-dir` | `MTF_LOG_DIR` | `build/logs` | folder of the run's log |
+| `game-dir` | `MTF_GAME_DIR` | `build/game/1.1.1` | the prepared game: `exefs/`, `romfs/`; `nro/` is written here |
+| `save-dir` | `MTF_SAVE_DIR` | `build/save` | the console's own storage: the user account and the game's save data (`saves.md`) |
+| `language` | `MTF_LANGUAGE` | `auto` | the console's system language: a LanguageCode (`en-US`, `pt-BR`, `ja`...) or `auto`, the computer's (`services.md#system-settings`) |
+| `trace-svc` | `MTF_TRACE_SVC` | 0 | log every SVC with its arguments and result |
+| `trace-ipc` | `MTF_TRACE_IPC` | 0 | log every IPC request (the first of each service and command is always logged) and each RomFS read with its offset and size; `tools/survey/cra.py reads <log>` names the files of `42` read, with the time of their first read |
+| `fnprof` | `MTF_FNPROF` | 0 | record every guest function entered, in first-entry order with counts (`<log>-calls.tsv`) |
+| `ipc-yield` | `MTF_IPC_YIELD` | 1 | a thread waiting for a service gives its virtual core up, as on the console (`threads.md#virtual-cores`) |
+| `frames` | `MTF_FRAMES` | 0 | end the run (exit 0) after this many presented frames; 0: no limit (`frame-pipeline.md#measuring-a-run`) |
+| `seconds` | `MTF_SECONDS` | 0 | end the run (exit 0) at the first present this many seconds after the start; 0: no limit |
+| `gpu` | `MTF_GPU` | `null` | the graphics back end: `null` only in this build (`gfx-backend.md`) |
+| `capture` | `MTF_CAPTURE` | 0 | write the graphics work of the first N presented frames to `<capture-dir>/<run>.nvncap` (`gfx-backend.md#capture-files`) |
+| `capture-dir` | `MTF_CAPTURE_DIR` | `build/captures` | folder of the graphics captures |
+| `shader-dump` | `MTF_SHADER_DUMP` | 1 | write each new shader to `<shader-dir>/<key>.ctl` and `.code` (`nvn-objects.md#programs`) |
+| `shader-dir` | `MTF_SHADER_DIR` | `build/shaders` | folder of the dumped shaders |
+| `tv-lines` | `MTF_TV_LINES` | 1440 | the docked console's TV output, 720 to 2160 lines (`vi.md`) |
+| `pad-script` | `MTF_PAD_SCRIPT` | (none) | a pad script for player 1's Pro Controller (`input.md#pad-scripts`) |
+| `audio` | `MTF_AUDIO` | `device` | (phase 5a2) the audio sink: `device` (the default output device; `null` with a warning when none opens) or `null` (no sound, the console's timing kept) (`audio-sink.md`) |
+| `audio-output` | `MTF_AUDIO_OUTPUT` | `auto` | the speaker layout the console reports: `auto` (the device's), `stereo`, `5.1`, `mono` (`audio.md#speaker-layout`) |
+| `audio-capture` | `MTF_AUDIO_CAPTURE` | 0 | seconds of the mixed output to write to `<capture-dir>/<run>.wav` (`audio-sink.md#capture`) |
+| `shared-font` | `MTF_SHARED_FONT` | (none) | a TrueType or OpenType file for the console's built-in fonts; none: the system's (`fonts.md`) |
+
+## How to test it
+
+- `uv run python -m unittest tests.test_build`: variants and flags, the source lists, the staleness rules (including
+  paths with spaces in dependency files), the synthetic guest program in both variants, the start-up check with a
+  simulated older CPU.
+- `uv run python tools/gate.py`: builds `--variant both --no-game`, runs each self-test executable, and checks the
+  refusal (`avx2` with `MTF_TEST_CPU_LEVEL=2` must exit 4 naming `noavx2`).
+- By hand: `MTF_TEST_CPU_LEVEL=2 build/bin/avx2/mtf-recomp.exe --selftest` prints the refusal and exits 4.
+
+## Known problems
+
+- The Linux build was compiled and its self-tests run only in WSL from a copy under WSL's `/tmp` (the WSL sandbox of
+  the development machine mounts no Windows drive); a native Linux machine runs `tools/build/build.py` directly.
+  That WSL has no numpy, so the synthetic guest's C (`synth_guest.c`, made by `recomp/gen.py`'s emitter) was made on
+  Windows and copied with the sources.
+- The Linux target links the runtime and the self-tests only; the game's generated C is not built for Linux yet.
+- No zig toolchain was found, so no cross build from Windows to Linux without WSL.
+
+## Code files
+
+- `tools/build/build.py`: the build.
+- `tools/build/deps.py`: the pinned third-party libraries (libvpx, and nasm on Windows).
+- `tools/cpu/toolchain.py`: clang search, variant flags, `FMA_C`.
+- `runtime/app/cpucheck.c`, `runtime/app/cpucheck.h`: the start-up check and the CPUID probe.
+- `runtime/app/main.c`: options, log, watchdog, self-tests or boot.
+- `runtime/core/base/cfg.c`: the options table.
+- `tests/test_build.py`.

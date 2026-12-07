@@ -1,0 +1,23 @@
+# Mario Tennis Fever 1.1.1, a new save, with --gpu vulkan --vk-validation 1: boot to a clean main menu (phase 5c).
+# main-menu-vk.txt with the steps from the PLUS 14 s later and 1.6 times further apart: under the validation layer the
+# game runs about half as fast (measured 2026-12-07, run L91; docs/dev/game/boot.md#routes).
+20 A
+20.15 -
+30 A
+30.15 -
+62 PLUS
+62.15 -
+65.2 A
+65.35 -
+68.4 A
+68.55 -
+81.2 A
+81.35 -
+87.6 A
+87.75 -
+94 A
+94.15 -
+100.4 A
+100.55 -
+106.8 A
+106.95 -

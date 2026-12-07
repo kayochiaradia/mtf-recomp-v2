@@ -1,0 +1,232 @@
+// platform.h on Windows: threads, locks, time, faults, process. doc: docs/dev/reference/kernel.md#platform
+// Written for mtf-recomp-v2 after mkw-recomp runtime/platform/win32.c @ 6de36c19aea8e8818a0b20ae403e7e72a40a162a
+// (MIT, Copyright (c) 2026 Adrià): the same choices (SRW locks and condition variables, QPC time, a high-resolution
+// waitable timer for sleeps, a vectored handler for faults).
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#include <psapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include "../platform.h"
+
+_Static_assert(sizeof(SRWLOCK) <= PLAT_SYNC_BYTES, "SRWLOCK");
+_Static_assert(sizeof(CONDITION_VARIABLE) <= PLAT_SYNC_BYTES, "CONDITION_VARIABLE");
+
+// ---- threads
+// The PlatThread is the caller's (detach frees it at once); the start block is the new thread's, freed by it.
+struct PlatThread { HANDLE h; };
+typedef struct { PlatThreadFn fn; void *arg; } Start;
+
+static DWORD WINAPI thread_entry(LPVOID p) {
+    Start s = *(Start *)p;
+    free(p);
+    s.fn(s.arg);
+    return 0;
+}
+
+PlatThread *plat_thread_start(PlatThreadFn fn, void *arg, size_t stack, const char *name) {
+    PlatThread *t = calloc(1, sizeof *t);
+    Start *s = malloc(sizeof *s);
+    if (!t || !s) {
+        free(t);
+        free(s);
+        return NULL;
+    }
+    s->fn = fn;
+    s->arg = arg;
+    t->h = CreateThread(NULL, stack, thread_entry, s, stack ? STACK_SIZE_PARAM_IS_A_RESERVATION : 0, NULL);
+    if (!t->h) {
+        free(t);
+        free(s);
+        return NULL;
+    }
+    if (name) {
+        wchar_t w[64];
+        if (MultiByteToWideChar(CP_UTF8, 0, name, -1, w, 64)) SetThreadDescription(t->h, w);
+    }
+    return t;
+}
+
+void plat_thread_join(PlatThread *t) {
+    WaitForSingleObject(t->h, INFINITE);
+    CloseHandle(t->h);
+    free(t);
+}
+
+void plat_thread_detach(PlatThread *t) {
+    CloseHandle(t->h);
+    free(t);
+}
+
+uint32_t plat_thread_id(void) { return GetCurrentThreadId(); }
+void plat_yield(void) { SwitchToThread(); }
+
+uint32_t plat_cpu_count(void) {
+    DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    return n ? n : 1;
+}
+
+// ---- locks
+void plat_mutex_lock(PlatMutex *m) { AcquireSRWLockExclusive((PSRWLOCK)m->o); }
+void plat_mutex_unlock(PlatMutex *m) { ReleaseSRWLockExclusive((PSRWLOCK)m->o); }
+int plat_mutex_trylock(PlatMutex *m) { return TryAcquireSRWLockExclusive((PSRWLOCK)m->o) != 0; }
+void plat_cond_wait(PlatCond *c, PlatMutex *m) {
+    SleepConditionVariableSRW((PCONDITION_VARIABLE)c->o, (PSRWLOCK)m->o, INFINITE, 0);
+}
+
+int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns) {
+    // SleepConditionVariableSRW counts whole milliseconds: round up so a wait never ends early
+    uint64_t ms = (ns + 999999) / 1000000;
+    if (ms >= INFINITE) ms = INFINITE - 1;
+    if (SleepConditionVariableSRW((PCONDITION_VARIABLE)c->o, (PSRWLOCK)m->o, (DWORD)ms, 0)) return 1;
+    return GetLastError() != ERROR_TIMEOUT;
+}
+
+void plat_cond_signal(PlatCond *c) { WakeConditionVariable((PCONDITION_VARIABLE)c->o); }
+void plat_cond_broadcast(PlatCond *c) { WakeAllConditionVariable((PCONDITION_VARIABLE)c->o); }
+
+// ---- time
+static uint64_t qpc_hz;
+
+uint64_t plat_now_ns(void) {
+    LARGE_INTEGER v;
+    if (!qpc_hz) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        qpc_hz = (uint64_t)f.QuadPart;
+    }
+    QueryPerformanceCounter(&v);
+    uint64_t q = (uint64_t)v.QuadPart;
+    return q / qpc_hz * 1000000000ull + q % qpc_hz * 1000000000ull / qpc_hz;
+}
+
+uint64_t plat_unix_time_ns(void) {
+    FILETIME ft;
+    GetSystemTimePreciseAsFileTime(&ft);
+    uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;   // 100 ns since 1601
+    return (t - 116444736000000000ull) * 100;
+}
+
+static void local_time_fields(const struct tm *tm, PlatLocalTime *o) {
+    o->year = tm->tm_year + 1900;
+    o->month = tm->tm_mon + 1;
+    o->day = tm->tm_mday;
+    o->hour = tm->tm_hour;
+    o->minute = tm->tm_min;
+    o->second = tm->tm_sec;
+    o->weekday = tm->tm_wday;
+    o->yearday = tm->tm_yday;
+    o->dst = tm->tm_isdst > 0;
+}
+
+// The C runtime converts in the zone Windows is set to (or TZ when set). Windows names zones in words ("E. South
+// America Standard Time"), not abbreviations: the numeric form the IANA database itself uses for zones without one.
+int plat_local_time(int64_t unix_s, PlatLocalTime *o) {
+    __time64_t t = unix_s;
+    struct tm tm;
+    if (_localtime64_s(&tm, &t)) return 0;
+    struct tm copy = tm;
+    __time64_t as_utc = _mkgmtime64(&copy);
+    if (as_utc == -1) return 0;
+    local_time_fields(&tm, o);
+    o->utc_offset = (int32_t)(as_utc - t);
+    int32_t a = o->utc_offset < 0 ? -o->utc_offset : o->utc_offset;
+    char sign = o->utc_offset < 0 ? '-' : '+';
+    if (a % 3600 / 60)
+        snprintf(o->zone, sizeof o->zone, "%c%02d%02d", sign, (int)(a / 3600 % 100), (int)(a % 3600 / 60));
+    else
+        snprintf(o->zone, sizeof o->zone, "%c%02d", sign, (int)(a / 3600 % 100));
+    return 1;
+}
+
+void plat_sleep_ns(uint64_t ns) {
+    if (!ns) {
+        SwitchToThread();
+        return;
+    }
+    uint64_t end = plat_now_ns() + ns;
+    HANDLE t = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (t) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)((ns + 99) / 100);
+        if (SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(t, INFINITE);
+        CloseHandle(t);
+    }
+    while (plat_now_ns() < end) Sleep(ns > 2000000 ? 1 : 0);   // no timer, or it fired early
+}
+
+// ---- faults
+static int (*g_retry)(const PlatFault *);
+static void (*g_crash)(const PlatFault *);
+
+static LONG CALLBACK on_exception(PEXCEPTION_POINTERS e) {
+    DWORD code = e->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_STACK_OVERFLOW && code != EXCEPTION_PRIV_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    PlatFault f = {.pc = (uint64_t)e->ContextRecord->Rip, .os_code = code};
+    if (code == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2) {
+        f.write = e->ExceptionRecord->ExceptionInformation[0] == 1;
+        f.addr = (uint64_t)e->ExceptionRecord->ExceptionInformation[1];
+        if (g_retry && g_retry(&f)) return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (g_crash) g_crash(&f);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const PlatFault *f)) {
+    g_retry = retry;
+    g_crash = crash;
+    static int installed;
+    if (!installed) {
+        installed = 1;
+        AddVectoredExceptionHandler(1, on_exception);
+        // a stack overflow needs stack for the handler to run on
+        ULONG guarantee = 64 * 1024;
+        SetThreadStackGuarantee(&guarantee);
+    }
+}
+
+// ---- process
+uint32_t plat_process_id(void) { return GetCurrentProcessId(); }
+
+int plat_user_language(char *out, size_t cap) {
+    wchar_t w[LOCALE_NAME_MAX_LENGTH];
+    if (!GetUserDefaultLocaleName(w, LOCALE_NAME_MAX_LENGTH)) return 0;
+    return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL) > 1;
+}
+
+int plat_random(void *out, size_t n) {
+    return BCryptGenRandom(NULL, out, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+}
+
+void plat_exit(int code) {
+    fflush(NULL);
+    TerminateProcess(GetCurrentProcess(), (UINT)code);
+    _Exit(code);
+}
+
+// ---- CPU time and memory, for the run's reports
+static uint64_t filetime_ns(FILETIME a, FILETIME b) {
+    return ((((uint64_t)a.dwHighDateTime << 32) | a.dwLowDateTime) + (((uint64_t)b.dwHighDateTime << 32) | b.dwLowDateTime)) * 100;
+}
+
+uint64_t plat_thread_cpu_ns(void) {
+    FILETIME c, e, k, u;
+    return GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u) ? filetime_ns(k, u) : 0;
+}
+
+uint64_t plat_process_cpu_ns(void) {
+    FILETIME c, e, k, u;
+    return GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u) ? filetime_ns(k, u) : 0;
+}
+
+void plat_process_memory(uint64_t *now, uint64_t *peak) {
+    PROCESS_MEMORY_COUNTERS_EX m = {.cb = sizeof m};
+    int ok = K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&m, sizeof m);
+    *now = ok ? m.PrivateUsage : 0;
+    *peak = ok ? m.PeakPagefileUsage : 0;
+}

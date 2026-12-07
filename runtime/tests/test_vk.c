@@ -1,0 +1,474 @@
+// Self-tests of the Vulkan back end: a small capture made here (no game data: its own two shaders, a 64x64 picture)
+// played through Vulkan by the replayer, then its results read back: clears, indexed 8-bit and quad draws, a
+// textured draw through the texture and sampler pools, a copy to a buffer, reports and an event, and the screenshot.
+// Frames 2 and 3 check what the GPU reads as the pools change between and within submissions: a uniform block the
+// CPU rewrites before frame 3 (a pool mirror's page copy), one the GPU writes by a copy before the draw reading it
+// (read where the GPU wrote it), whatever --vk-pools chose (vk-memory.md#mirrors).
+// Skipped, with the reason, on a PC without a usable Vulkan device. doc: docs/dev/reference/replay.md#the-self-test
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "base/log.h"
+#include "memory/mem.h"
+#include "nvn/gfx_backend.h"
+#include "nvn/nvn.h"
+#include "nvn/nvn_cmd.h"
+#include "nvn/nvn_ids.h"
+#include "nvn/nvn_layout.h"
+#include "nvn/nvn_obj.h"
+#include "platform/platform.h"
+#include "replay/replay.h"
+#include "selftest.h"
+#include "vk/vk_backend.h"
+#include "vk/vk_int.h"
+
+// The shaders, compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
+//   vertex:   layout(location = 0) in vec4 a; void main() { gl_Position = vec4(a.xy, 0.0, 1.0); }
+//   fragment: layout(set = 0, binding = 0, std140) uniform U { vec4 color; vec4 mode; } u;
+//             layout(set = 0, binding = 1) uniform sampler2D t; layout(location = 0) out vec4 o;
+//             void main() { o = u.mode.x > 0.5 ? texture(t, vec2(0.5)) : u.color; }
+static const uint32_t VS_SPV[211] = {
+    0x07230203, 0x00010600, 0x0008000b, 0x0000001c, 0x00000000, 0x00020011, 0x00000001, 0x0006000b, 0x00000001,
+    0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0007000f, 0x00000000,
+    0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000011, 0x00030003, 0x00000002, 0x000001c2, 0x00040005,
+    0x00000004, 0x6e69616d, 0x00000000, 0x00060005, 0x0000000b, 0x505f6c67, 0x65567265, 0x78657472, 0x00000000,
+    0x00060006, 0x0000000b, 0x00000000, 0x505f6c67, 0x7469736f, 0x006e6f69, 0x00070006, 0x0000000b, 0x00000001,
+    0x505f6c67, 0x746e696f, 0x657a6953, 0x00000000, 0x00070006, 0x0000000b, 0x00000002, 0x435f6c67, 0x4470696c,
+    0x61747369, 0x0065636e, 0x00070006, 0x0000000b, 0x00000003, 0x435f6c67, 0x446c6c75, 0x61747369, 0x0065636e,
+    0x00030005, 0x0000000d, 0x00000000, 0x00030005, 0x00000011, 0x00000061, 0x00030047, 0x0000000b, 0x00000002,
+    0x00050048, 0x0000000b, 0x00000000, 0x0000000b, 0x00000000, 0x00050048, 0x0000000b, 0x00000001, 0x0000000b,
+    0x00000001, 0x00050048, 0x0000000b, 0x00000002, 0x0000000b, 0x00000003, 0x00050048, 0x0000000b, 0x00000003,
+    0x0000000b, 0x00000004, 0x00040047, 0x00000011, 0x0000001e, 0x00000000, 0x00020013, 0x00000002, 0x00030021,
+    0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004,
+    0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x0004002b, 0x00000008, 0x00000009, 0x00000001, 0x0004001c,
+    0x0000000a, 0x00000006, 0x00000009, 0x0006001e, 0x0000000b, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a,
+    0x00040020, 0x0000000c, 0x00000003, 0x0000000b, 0x0004003b, 0x0000000c, 0x0000000d, 0x00000003, 0x00040015,
+    0x0000000e, 0x00000020, 0x00000001, 0x0004002b, 0x0000000e, 0x0000000f, 0x00000000, 0x00040020, 0x00000010,
+    0x00000001, 0x00000007, 0x0004003b, 0x00000010, 0x00000011, 0x00000001, 0x00040017, 0x00000012, 0x00000006,
+    0x00000002, 0x0004002b, 0x00000006, 0x00000015, 0x00000000, 0x0004002b, 0x00000006, 0x00000016, 0x3f800000,
+    0x00040020, 0x0000001a, 0x00000003, 0x00000007, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003,
+    0x000200f8, 0x00000005, 0x0004003d, 0x00000007, 0x00000013, 0x00000011, 0x0007004f, 0x00000012, 0x00000014,
+    0x00000013, 0x00000013, 0x00000000, 0x00000001, 0x00050051, 0x00000006, 0x00000017, 0x00000014, 0x00000000,
+    0x00050051, 0x00000006, 0x00000018, 0x00000014, 0x00000001, 0x00070050, 0x00000007, 0x00000019, 0x00000017,
+    0x00000018, 0x00000015, 0x00000016, 0x00050041, 0x0000001a, 0x0000001b, 0x0000000d, 0x0000000f, 0x0003003e,
+    0x0000001b, 0x00000019, 0x000100fd, 0x00010038,
+};
+static const uint32_t FS_SPV[264] = {
+    0x07230203, 0x00010600, 0x0008000b, 0x00000029, 0x00000000, 0x00020011, 0x00000001, 0x0006000b, 0x00000001,
+    0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0008000f, 0x00000004,
+    0x00000004, 0x6e69616d, 0x00000000, 0x00000009, 0x0000000c, 0x0000001e, 0x00030010, 0x00000004, 0x00000007,
+    0x00030003, 0x00000002, 0x000001c2, 0x00040005, 0x00000004, 0x6e69616d, 0x00000000, 0x00030005, 0x00000009,
+    0x0000006f, 0x00030005, 0x0000000a, 0x00000055, 0x00050006, 0x0000000a, 0x00000000, 0x6f6c6f63, 0x00000072,
+    0x00050006, 0x0000000a, 0x00000001, 0x65646f6d, 0x00000000, 0x00030005, 0x0000000c, 0x00000075, 0x00030005,
+    0x0000001e, 0x00000074, 0x00040047, 0x00000009, 0x0000001e, 0x00000000, 0x00030047, 0x0000000a, 0x00000002,
+    0x00050048, 0x0000000a, 0x00000000, 0x00000023, 0x00000000, 0x00050048, 0x0000000a, 0x00000001, 0x00000023,
+    0x00000010, 0x00040047, 0x0000000c, 0x00000021, 0x00000000, 0x00040047, 0x0000000c, 0x00000022, 0x00000000,
+    0x00040047, 0x0000001e, 0x00000021, 0x00000001, 0x00040047, 0x0000001e, 0x00000022, 0x00000000, 0x00020013,
+    0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007,
+    0x00000006, 0x00000004, 0x00040020, 0x00000008, 0x00000003, 0x00000007, 0x0004003b, 0x00000008, 0x00000009,
+    0x00000003, 0x0004001e, 0x0000000a, 0x00000007, 0x00000007, 0x00040020, 0x0000000b, 0x00000002, 0x0000000a,
+    0x0004003b, 0x0000000b, 0x0000000c, 0x00000002, 0x00040015, 0x0000000d, 0x00000020, 0x00000001, 0x0004002b,
+    0x0000000d, 0x0000000e, 0x00000001, 0x00040015, 0x0000000f, 0x00000020, 0x00000000, 0x0004002b, 0x0000000f,
+    0x00000010, 0x00000000, 0x00040020, 0x00000011, 0x00000002, 0x00000006, 0x0004002b, 0x00000006, 0x00000014,
+    0x3f000000, 0x00020014, 0x00000015, 0x00040020, 0x00000017, 0x00000007, 0x00000007, 0x00090019, 0x0000001b,
+    0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x0003001b, 0x0000001c,
+    0x0000001b, 0x00040020, 0x0000001d, 0x00000000, 0x0000001c, 0x0004003b, 0x0000001d, 0x0000001e, 0x00000000,
+    0x00040017, 0x00000020, 0x00000006, 0x00000002, 0x0005002c, 0x00000020, 0x00000021, 0x00000014, 0x00000014,
+    0x0004002b, 0x0000000d, 0x00000024, 0x00000000, 0x00040020, 0x00000025, 0x00000002, 0x00000007, 0x00050036,
+    0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003b, 0x00000017, 0x00000018,
+    0x00000007, 0x00060041, 0x00000011, 0x00000012, 0x0000000c, 0x0000000e, 0x00000010, 0x0004003d, 0x00000006,
+    0x00000013, 0x00000012, 0x000500ba, 0x00000015, 0x00000016, 0x00000013, 0x00000014, 0x000300f7, 0x0000001a,
+    0x00000000, 0x000400fa, 0x00000016, 0x00000019, 0x00000023, 0x000200f8, 0x00000019, 0x0004003d, 0x0000001c,
+    0x0000001f, 0x0000001e, 0x00050057, 0x00000007, 0x00000022, 0x0000001f, 0x00000021, 0x0003003e, 0x00000018,
+    0x00000022, 0x000200f9, 0x0000001a, 0x000200f8, 0x00000023, 0x00050041, 0x00000025, 0x00000026, 0x0000000c,
+    0x00000024, 0x0004003d, 0x00000007, 0x00000027, 0x00000026, 0x0003003e, 0x00000018, 0x00000027, 0x000200f9,
+    0x0000001a, 0x000200f8, 0x0000001a, 0x0004003d, 0x00000007, 0x00000028, 0x00000018, 0x0003003e, 0x00000009,
+    0x00000028, 0x000100fd, 0x00010038,
+};
+static const char VS_JSON[] = "{\"format\": 1, \"stage\": \"vertex\", \"bindings\": [], "
+                              "\"io\": {\"inputs\": [{\"location\": 0, \"generic\": 0}]}}";
+static const char FS_JSON[] =
+    "{\"format\": 1, \"stage\": \"fragment\", \"bindings\": ["
+    "{\"binding\": 0, \"kind\": \"uniform_bank\", \"bank\": 3, \"fixed_bytes\": [0, 16]}, "
+    "{\"binding\": 1, \"kind\": \"texture\", \"type\": \"sampler2D\", \"handle\": {\"bank\": 2, \"byte\": 32}}], "
+    "\"state\": {\"targets_mask\": \"0xf\"}}";
+
+#define A 0x100000000ull   // pool A: CPU-visible (vertices, indices, uniforms, pools, a texture, the read-back)
+#define B 0x200000000ull   // pool B: GPU only (the render target)
+#define POOL_SIZE 0x100000ull
+#define RT_VIEW 1
+#define TEX_VIEW 2
+#define SAMPLER_ID 1
+#define VS_ID 101
+#define FS_ID 102
+#define PROGRAM 7
+#define READBACK (A + 0x80000)
+#define READBACK2 (A + 0x90000)        // frame 2's picture
+#define READBACK3 (A + 0xA0000)        // frame 3's
+#define UBO_GPU (A + 0x20000)          // a uniform block the GPU writes (copied from UBO_SRC), in its own 64 KiB
+#define UBO_SRC (A + 0x21000)
+
+typedef struct { FILE *f; uint64_t words[64]; int n; } Cap;
+
+static void rec(Cap *c, uint32_t type, const void *a, uint32_t na, const void *b, uint32_t nb) {
+    uint32_t h[2] = {type, na + nb};
+    fwrite(h, 4, 2, c->f), fwrite(a, 1, na, c->f);
+    if (nb) fwrite(b, 1, nb, c->f);
+}
+
+// ---- the commands of the one submission
+static uint8_t g_ops[4096];
+static uint32_t g_nops, g_count;
+static void op(int id, int n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    NvnOp h = {(uint16_t)id, (uint16_t)(n + 1), NVN_OP_RESOLVED};
+    memcpy(g_ops + g_nops, &h, 8), g_nops += 8;
+    for (int i = 0; i < n; i++) {
+        uint64_t w = va_arg(ap, uint64_t);
+        memcpy(g_ops + g_nops, &w, 8), g_nops += 8;
+    }
+    va_end(ap);
+    g_count++;
+}
+#define OP(name, ...) op(NVN_ID_nvnCommandBuffer##name, (int)(sizeof((uint64_t[]){__VA_ARGS__}) / 8), __VA_ARGS__)
+static uint64_t f2(float a, float b) {
+    uint32_t u[2];
+    memcpy(&u[0], &a, 4), memcpy(&u[1], &b, 4);
+    return (uint64_t)u[1] << 32 | u[0];
+}
+static uint64_t i2(int32_t a, int32_t b) { return (uint64_t)(uint32_t)b << 32 | (uint32_t)a; }
+
+static void commands(void) {
+    g_nops = g_count = 0;
+    OP(SetTexturePool, A + 0x10000, 16ull);
+    OP(SetSamplerPool, A + 0x11000, 16ull);
+    OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+    OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+    OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+    OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
+    OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+    uint32_t attr = (uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6;   // stream 0, offset 0
+    OP(BindVertexAttribState, 1ull, (uint64_t)attr);
+    OP(BindVertexStreamState, 1ull, 8ull);   // stride 8
+    OP(BindVertexBuffer, 0ull, A, 256ull);
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2000, 32ull);   // green
+    OP(DrawElements, 4ull, 0ull, 6ull, A + 0x1000);         // triangles, 8-bit indices: x 0..15
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2100, 32ull);   // blue
+    OP(DrawArrays, 7ull, 4ull, 4ull);                       // a quad: the top-right quarter
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);   // the texture
+    OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
+    OP(DrawArrays, 5ull, 8ull, 4ull);                       // a strip: the bottom-right quarter
+    OP(Barrier, 0ull);
+    OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), READBACK, 0ull);
+    OP(ReportValue, 0xC0FFEEull, A + 0x3000);
+    OP(ReportCounter, 0ull, A + 0x3010);
+    OP(SignalEvent, A + 0x3020, 0ull, 0ull, 0ull, 0ull, 77ull);
+}
+
+// Frames 2 and 3: the left strip with the uniform block at A + 0x2000 (green, yellow in frame 3), the top-right quad
+// with UBO_GPU after a GPU copy into it (white, magenta in frame 3), the textured strip; the picture to readback.
+static void commands_later(uint64_t readback) {
+    g_nops = g_count = 0;
+    OP(SetTexturePool, A + 0x10000, 16ull);
+    OP(SetSamplerPool, A + 0x11000, 16ull);
+    OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+    OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+    OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+    OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);
+    OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+    OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
+    OP(BindVertexStreamState, 1ull, 8ull);
+    OP(BindVertexBuffer, 0ull, A, 256ull);
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2000, 32ull);
+    OP(DrawElements, 4ull, 0ull, 6ull, A + 0x1000);
+    OP(CopyBufferToBuffer, UBO_SRC, UBO_GPU, 32ull, 0ull);
+    OP(Barrier, 0ull);
+    OP(BindUniformBuffer, 1ull, 0ull, UBO_GPU, 32ull);
+    OP(DrawArrays, 7ull, 4ull, 4ull);
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);
+    OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
+    OP(DrawArrays, 5ull, 8ull, 4ull);
+    OP(Barrier, 0ull);
+    OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), readback, 0ull);
+}
+
+static void submit_present(Cap *c, uint64_t frame) {
+    uint64_t sh[2] = {1, (uint64_t)g_count};
+    rec(c, 7, sh, 16, g_ops, g_nops);
+    uint64_t pr[2] = {1, frame};
+    int32_t pv[6] = {RT_VIEW, 0, 0, 64, 64, 1};
+    uint64_t when = 0;
+    uint8_t pbody[48];
+    memcpy(pbody, pr, 16), memcpy(pbody + 16, pv, 24), memcpy(pbody + 40, &when, 8);
+    rec(c, 8, pbody, 48, NULL, 0);
+}
+
+static void texview(Cap *c, uint32_t id, uint32_t w, uint32_t h, uint64_t gpu, uint64_t *size) {
+    NvnTexDesc d = {0};
+    d.target = NVN_TEXTURE_TARGET_2D, d.format = NVN_FORMAT_RGBA8, d.width = w, d.height = h, d.depth = 1, d.levels = 1;
+    NvnLayout L;
+    nvn_layout(&d, &L);
+    int32_t i[25] = {(int32_t)id, d.target, d.format, 0, 0, (int32_t)w, (int32_t)h, 1, 1, 0, d.target, d.format, 0,
+                     NVN_TEXTURE_SWIZZLE_R, NVN_TEXTURE_SWIZZLE_G, NVN_TEXTURE_SWIZZLE_B, NVN_TEXTURE_SWIZZLE_A, 0, 0, 0,
+                     0, (int32_t)L.bpb, L.tile_h | L.tile_d << 8 | L.linear << 16, (int32_t)L.layers, (int32_t)L.align};
+    uint64_t q[3] = {gpu, L.size, L.layer_size};
+    rec(c, 3, i, sizeof i, q, sizeof q);
+    *size = L.size;
+}
+
+static void memory(Cap *c, uint64_t gpu, const void *p, uint64_t n) {
+    uint64_t h[2] = {gpu, n};
+    rec(c, 9, h, 16, p, (uint32_t)n);
+}
+
+static void shader(Cap *c, uint64_t id, int stage, uint8_t key_byte) {
+    uint8_t body[52 + 0x100 + 16] = {0};
+    int32_t st[3] = {stage, 0x100, 16};
+    memcpy(body, &id, 8), memcpy(body + 8, st, 12), memset(body + 20, key_byte, 32);
+    rec(c, 5, body, sizeof body, NULL, 0);
+}
+
+static int write_capture(const char *path) {
+    Cap c = {fopen(path, "wb")};
+    if (!c.f) return 0;
+    fwrite("NVNCAP01", 1, 8, c.f);
+    uint32_t v[2] = {2, 0};
+    fwrite(v, 4, 2, c.f);
+    uint8_t nb[256];
+    for (int id = 0; id < NVN_ID_COUNT; id++) {
+        const char *sig = nvn_cmd_sig(id), *name = nvn_cmd_name(id);
+        if (!sig) continue;
+        uint16_t i = (uint16_t)id;
+        uint8_t nl = (uint8_t)strlen(name), sl = (uint8_t)strlen(sig);
+        memcpy(nb, &i, 2), nb[2] = nl, nb[3] = sl, memcpy(nb + 4, name, nl), memcpy(nb + 4 + nl, sig, sl);
+        rec(&c, 1, nb, 4u + nl + sl, NULL, 0);
+    }
+    int32_t dev[3] = {0, NVN_DEPTH_MODE_NEAR_IS_ZERO, NVN_WINDOW_ORIGIN_MODE_UPPER_LEFT};
+    rec(&c, 14, dev, 12, NULL, 0);
+    uint64_t pa[3] = {1, A, POOL_SIZE}, pb[3] = {2, B, POOL_SIZE};
+    uint32_t fa[2] = {NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, 1};
+    uint32_t fb[2] = {NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, 1};
+    rec(&c, 2, pa, 24, fa, 8), rec(&c, 2, pb, 24, fb, 8);
+    uint64_t rt_size, tex_size;
+    texview(&c, RT_VIEW, 64, 64, B, &rt_size);
+    texview(&c, TEX_VIEW, 8, 8, A + 0x40000, &tex_size);
+    uint8_t smp[4 + NVN_SAMPLER_STATE_BYTES] = {0};
+    uint32_t sid = SAMPLER_ID;
+    float maxlod = 1000.0f, aniso = 1.0f;
+    memcpy(smp, &sid, 4), memcpy(smp + 4 + 4, &maxlod, 4), memcpy(smp + 4 + 12, &aniso, 4);
+    smp[4 + 36] = 0x77, smp[4 + 37] = 0x07;   // clamp to edge; nearest filters
+    rec(&c, 4, smp, sizeof smp, NULL, 0);
+    shader(&c, VS_ID, 0, 0xa1), shader(&c, FS_ID, 1, 0xb2);
+    uint64_t prog[10] = {PROGRAM, 3 | (uint64_t)1 << 32, VS_ID, FS_ID};
+    rec(&c, 6, prog, 80, NULL, 0);
+    // pool A's contents
+    float vtx[12][2] = {{-1, -1}, {-0.5f, -1}, {-0.5f, 1}, {-1, 1},   // left strip, x 0..15
+                        {0, 0},   {1, 0},      {1, 1},     {0, 1},    // quad: x 0..1, y 0..1
+                        {0, -1},  {1, -1},     {0, 0},     {1, 0}};   // strip: x 0..1, y -1..0
+    uint8_t idx[6] = {0, 1, 2, 0, 2, 3};
+    float ubo[3][8] = {{0, 1, 0, 1, 0, 0, 0, 0}, {0, 0, 1, 1, 0, 0, 0, 0}, {0, 0, 0, 0, 1, 0, 0, 0}};
+    NvnDescriptor td = {NVN_DESC_TEXTURE, TEX_VIEW, {0}}, sd = {NVN_DESC_SAMPLER, SAMPLER_ID, {0}};
+    memory(&c, A, vtx, sizeof vtx), memory(&c, A + 0x1000, idx, sizeof idx);
+    for (int i = 0; i < 3; i++) memory(&c, A + 0x2000 + 0x100 * (uint64_t)i, ubo[i], sizeof ubo[i]);
+    memory(&c, A + 0x10000 + 5 * 32, &td, 32), memory(&c, A + 0x11000 + 3 * 32, &sd, 32);
+    uint8_t *tex = malloc(tex_size);
+    for (uint64_t i = 0; i < tex_size; i += 4) tex[i] = 0x80, tex[i + 1] = 0x40, tex[i + 2] = 0x20, tex[i + 3] = 0xff;
+    memory(&c, A + 0x40000, tex, tex_size);
+    free(tex);
+    float white[8] = {1, 1, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0}, magenta[8] = {1, 0, 1, 1, 0, 0, 0, 0};
+    memory(&c, UBO_SRC, white, sizeof white);
+    commands();
+    submit_present(&c, 1);
+    commands_later(READBACK2);
+    submit_present(&c, 2);
+    memory(&c, A + 0x2000, yellow, sizeof yellow);   // the CPU rewrites a block the GPU read (and may hold a copy of)
+    memory(&c, UBO_SRC, magenta, sizeof magenta);
+    commands_later(READBACK3);
+    submit_present(&c, 3);
+    uint64_t frames = 3;
+    rec(&c, 11, &frames, 8, NULL, 0);
+    return fclose(c.f) == 0;
+}
+
+static int write_shader(const char *dir, uint8_t key_byte, const uint32_t *spv, size_t n, const char *json) {
+    char key[65], path[1200];
+    for (int i = 0; i < 32; i++) snprintf(key + 2 * i, 3, "%02x", key_byte);
+    snprintf(path, sizeof path, "%s/%s.spv", dir, key);
+    int ok = plat_file_write(path, spv, n * 4);
+    snprintf(path, sizeof path, "%s/%s.json", dir, key);
+    return ok && plat_file_write(path, json, strlen(json));
+}
+
+static uint32_t pixel(const uint8_t *img, int x, int y) {
+    uint32_t p;
+    memcpy(&p, img + (uint64_t)y * 256 + (uint64_t)x * 4, 4);
+    return p;
+}
+
+// The block-linear order: packing then unpacking a level gives the same rows back (both GOB orders, a 3D level).
+static void t_vk_swizzle(Cpu *c) {
+    (void)c;
+    for (int x1 = 0; x1 < 2; x1++) {
+        VkSwz s = {37, 21, 3, 4, 1, 1, x1};
+        uint64_t row = (uint64_t)s.w * s.bpb, img = row * s.h, n = img * s.d, st = vk_swz_level_bytes(&s);
+        uint8_t *a = malloc(n), *b = calloc(1, n), *m = calloc(1, st);
+        for (uint64_t i = 0; i < n; i++) a[i] = (uint8_t)(i * 131 + (i >> 8));
+        vk_swz_pack(&s, m, st, a, row, img);
+        vk_swz_unpack(&s, m, st, b, row, img);
+        CHECK(!memcmp(a, b, n));
+        free(a), free(b), free(m);
+    }
+}
+
+static void t_vk_replay(Cpu *c) {
+    (void)c;
+    char why[512], dir[1000], path[1100], shots[1100];
+    int devices = vk_backend_list_devices(why, sizeof why);
+    if (devices <= 0) {
+        rt_say("selftest: gfx-vk-replay skipped: no usable Vulkan device on this PC (%s)", devices < 0 ? why : "none");
+        return;
+    }
+    CHECK(st_folder("vk", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
+    CHECK(write_capture(path));
+    gfx_host_set(replay_host());
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "1", dir,
+                    "synthetic", ".", NULL, 0};
+    cfg.pools = cfg_str("vk-pools");
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) {
+        rt_say("selftest: gfx-vk-replay: the Vulkan back end could not be made: %s", why);
+        gfx_host_set(NULL);
+        return;
+    }
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    uint64_t validation_before = vk_backend_validation_count();
+    CHECK_EQ(replay_run(path, be, &o, &st, why, sizeof why), 0);
+    CHECK_EQ(st.frames, 3);
+    CHECK_EQ(st.submits, 3);
+    const GfxHost *h = replay_host();
+    uint64_t avail;
+    const uint8_t *img = h->gpu_to_host(READBACK, &avail);
+    CHECK(img && avail >= 64 * 256);
+    if (img) {
+        // The upper-left origin (the capture's DEVICE record): NDC y = +1 is the first memory row, so the quad at
+        // y 0..1 fills rows 0..31 and the strip at y -1..0 rows 32..63 (vk-backend.md#window-origin).
+        CHECK_EQ(pixel(img, 8, 40), 0xff00ff00u);    // green (RGBA8 little endian: A B G R)
+        CHECK_EQ(pixel(img, 24, 40), 0xff0000ffu);   // red: the clear
+        CHECK_EQ(pixel(img, 48, 16), 0xffff0000u);   // blue: the quad
+        CHECK_EQ(pixel(img, 48, 48), 0xff204080u);   // the texture's colour
+        CHECK_EQ(pixel(img, 63, 0), 0xffff0000u);
+        CHECK_EQ(pixel(img, 63, 63), 0xff204080u);
+        CHECK_EQ(pixel(img, 0, 0), 0xff00ff00u);
+    }
+    const uint8_t *img2 = h->gpu_to_host(READBACK2, &avail), *img3 = h->gpu_to_host(READBACK3, &avail);
+    CHECK(img2 && img3);
+    if (img2 && img3) {
+        CHECK_EQ(pixel(img2, 8, 40), 0xff00ff00u);    // green
+        CHECK_EQ(pixel(img2, 48, 16), 0xffffffffu);   // white: the uniform block the GPU copied before the draw
+        CHECK_EQ(pixel(img2, 48, 48), 0xff204080u);
+        CHECK_EQ(pixel(img3, 8, 40), 0xff00ffffu);    // yellow: the CPU's rewrite between the frames
+        CHECK_EQ(pixel(img3, 48, 16), 0xffff00ffu);   // magenta: the GPU's copy of the rewritten source
+        CHECK_EQ(pixel(img3, 48, 48), 0xff204080u);
+    }
+    int mode;
+    uint64_t mirrors, copied, back;
+    vk_pool_counts(&mode, &mirrors, &copied, &back);
+    rt_log("selftest: gfx-vk-replay: pools %s, %llu mirrors made, %llu bytes copied into mirrors or copies, %llu "
+           "written back", mode == 1 ? "mirrored" : mode == 2 ? "copied" : "read in place", (unsigned long long)mirrors,
+           (unsigned long long)copied, (unsigned long long)back);
+    if (mode == 1) CHECK(mirrors > 0 && copied > 0);
+    if (mode == 2) CHECK(copied > 0 && back > 0);   // the CPU's writes went up, the GPU's came back
+    const uint8_t *rep = h->gpu_to_host(A + 0x3000, &avail);
+    uint32_t value = 0, event = 0;
+    uint64_t stamp = 0;
+    if (rep) memcpy(&value, rep, 4), memcpy(&stamp, rep + 0x18, 8), memcpy(&event, rep + 0x20, 4);
+    CHECK_EQ(value, 0xC0FFEE);
+    CHECK(stamp != 0);
+    CHECK_EQ(event, 77);
+    snprintf(shots, sizeof shots, "%s/synthetic-f00001.png", dir);
+    CHECK(plat_file_exists(shots));
+    if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
+    gfx_host_set(NULL);
+}
+
+
+// Pool memory obtained the game's way and imported: alias pages that MapPhysicalMemory only marks (committed on first
+// touch) made into a pool by the front end, which commits them first (nvn-objects.md#pool-memory-is-resident); the
+// GPU's write lands in the game's memory, and afterwards the driver still makes host-visible allocations (NVIDIA
+// 621.47 refuses every one after an import of uncommitted pages: docs/dev/symptoms.md). Then the end of a run started
+// on the back end's own replay thread returns instead of waiting for itself, and the real end afterwards tears down.
+// doc: docs/dev/reference/vk-memory.md#pools
+void nvn_h_nvnMemoryPoolInitialize(Cpu *c);
+void nvn_h_nvnMemoryPoolFinalize(Cpu *c);
+
+typedef struct { VkSpan s; uint32_t value; } FillCtx;
+static void fill_on_replay(void *arg) {
+    const FillCtx *f = arg;
+    VkCommandBuffer cb = vk_sync_one_shot_begin();
+    vkCmdFillBuffer(cb, f->s.buf, f->s.off, 256, f->value);
+    vk_sync_one_shot_end(cb);
+}
+static void finish_on_replay(void *arg) { ((const GfxBackend *)arg)->finish(); }
+
+static void t_vk_import(Cpu *c) {
+    char why[512], dir[1000];
+    int devices = vk_backend_list_devices(why, sizeof why);
+    if (devices <= 0) {
+        rt_say("selftest: gfx-vk-import skipped: no usable Vulkan device on this PC (%s)", devices < 0 ? why : "none");
+        return;
+    }
+    CHECK(st_folder("vk", dir, sizeof dir));
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir,
+                    "import", ".", NULL, 0};
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) return;
+    const GfxBackend *before = gfx_backend_if_set();
+    gfx_backend_set(be);
+    uint64_t validation_before = vk_backend_validation_count();
+    MemRange al = mem_region("alias");
+    uint64_t a = al.base + al.size - (256ull << 20), n = 16ull << 20;
+    CHECK_EQ(mem_map_physical(a, n), 0);   // marked mapped; no page committed yet
+    uint8_t *obj = (uint8_t *)(uintptr_t)st_alloc(0x100), b[0x40] = {0};
+    uint32_t flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    memcpy(b + 4, &flags, 4), memcpy(b + 0x10, &a, 8), memcpy(b + 0x18, &n, 8);
+    c->x[0] = (uint64_t)(uintptr_t)obj, c->x[1] = (uint64_t)(uintptr_t)b;
+    nvn_h_nvnMemoryPoolInitialize(c);
+    CHECK_EQ(c->x[0], 1);
+    VkSpan s = {0};
+    CHECK(vk_pool_span(a + 0x1000, 256, &s));
+    if (s.buf) {
+        FillCtx f = {s, 0x5A5A1234u};
+        vk_sync_on_replay(fill_on_replay, &f);
+        CHECK_EQ(*(volatile uint32_t *)(uintptr_t)(a + 0x10fc), 0x5A5A1234u);   // the GPU wrote the game's bytes
+    }
+    VkBuf big;   // an allocation of its own (16 MiB), not carved from a block made before the import
+    int ok = vk_buf_make(&big, 16u << 20, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, "after an import");
+    CHECK(ok);
+    if (ok) vk_buf_free(&big);
+    vk_sync_on_replay(finish_on_replay, (void *)be);   // returns: it does not wait for the thread it runs on
+    c->x[0] = (uint64_t)(uintptr_t)obj;
+    nvn_h_nvnMemoryPoolFinalize(c);
+    be->finish();
+    if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
+    CHECK_EQ(mem_unmap_physical(a, n), 0);
+    gfx_backend_set(before);
+}
+
+const SelfTest st_vk[] = {
+    {"gfx-vk-swizzle", NULL, t_vk_swizzle},
+    {"gfx-vk-replay", NULL, t_vk_replay},
+    {"gfx-vk-import", NULL, t_vk_import},
+    {NULL, NULL, NULL},
+};

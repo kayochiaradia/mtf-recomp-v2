@@ -1,0 +1,290 @@
+// The descriptor set of a draw or a dispatch: constant banks, storage buffers, textures and images as the console's
+// driver would have them. doc: docs/dev/reference/vk-backend.md#banks-and-descriptors
+//
+// What the shader reads where (sm86-interface.md, docs/dev/reference/vk-backend.md#driver-banks):
+//   bank 0, graphics: the driver's segment; the storage buffers' {address, size} at 0x110 + 16 k (vertex) and
+//     0x510 + 16 k (fragment), 2047.0 at 0x610 (measured), the base instance at 0x644 (read as gl_BaseInstance)
+//   bank 0, compute (NVN2): group counts at 4, 8, 12; from 0x10 the push words, then 16-byte uniform and storage
+//     entries {address, size}, then 8-byte texture, separate texture, separate sampler and image handles, in counts
+//     the control section gives (+0xa9, +0xb1..+0xb6; +0xba the total, checked here)
+//   bank 1: the shader's inline constants (control +0x3c size, +0x40 offset in the code)
+//   bank 2, graphics: texture handles at 0x20 + 8 k, image handles at 0x120 + 8 k, separate textures at 0x168 + 8 k,
+//     separate samplers at 0x568 + 8 k, per stage
+//   bank 3 + k: the uniform buffer bound at slot k of the stage
+// A texture handle is texture id | sampler id << 20: the 32-byte descriptors this runtime writes into the game's
+// texture and sampler pools (nvn_descpool.c) name the interned texture view and sampler state.
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "nvn/nvn_obj.h"
+#include "vk_exec.h"
+
+enum { BANK_BYTES = 0x1000 };
+
+typedef struct {
+    VkDescriptorBufferInfo buf[6 * VK_STAGE_BINDINGS];
+    VkDescriptorImageInfo img[6 * VK_STAGE_BINDINGS];
+    VkWriteDescriptorSet w[6 * VK_STAGE_BINDINGS];
+    VkTex *prep[6 * VK_STAGE_BINDINGS];
+    VkTex *written[6 * VK_STAGE_BINDINGS];
+    uint32_t n, nprep, nwritten;
+    uint8_t c0[BANK_BYTES], c2[BANK_BYTES];   // the driver banks of the stage being bound
+    VkBuffer c0_buf;
+    VkDeviceSize c0_off;
+    int c0_made;
+} Binds;
+
+static uint64_t rd64(const uint8_t *b, uint32_t at) {
+    uint64_t v = 0;
+    if (at + 8 <= BANK_BYTES) memcpy(&v, b + at, 8);
+    return v;
+}
+static uint32_t rd32(const uint8_t *b, uint32_t at) {
+    uint32_t v = 0;
+    if (at + 4 <= BANK_BYTES) memcpy(&v, b + at, 4);
+    return v;
+}
+static void put_range(uint8_t *b, uint32_t at, VkRange r) {
+    if (at + 16 > BANK_BYTES) return;
+    uint32_t size = (uint32_t)(r.size > 0xffffffffu ? 0xffffffffu : r.size);
+    memcpy(b + at, &r.addr, 8), memcpy(b + at + 8, &size, 4);
+}
+
+// The banks the driver writes for a stage (graphics: one bank 0 for all stages, a bank 2 per stage).
+static void graphics_banks(Binds *B, int stage, uint32_t base_instance) {
+    memset(B->c0, 0, sizeof B->c0), memset(B->c2, 0, sizeof B->c2);
+    for (int k = 0; k < 16; k++) put_range(B->c0, 0x110 + 16 * k, g_st.ssbo[0][k]), put_range(B->c0, 0x510 + 16 * k, g_st.ssbo[1][k]);
+    float f = 2047.0f;
+    memcpy(B->c0 + 0x610, &f, 4), memcpy(B->c0 + 0x644, &base_instance, 4);
+    for (int k = 0; k < 32; k++) memcpy(B->c2 + 0x20 + 8 * k, &g_st.tex[stage][k], 4);
+    for (int k = 0; k < 8; k++) memcpy(B->c2 + 0x120 + 8 * k, &g_st.img[stage][k], 4);
+    for (int k = 0; k < 128; k++) memcpy(B->c2 + 0x168 + 8 * k, &g_st.sep_tex[stage][k], 4);
+    for (int k = 0; k < 32 && 0x568 + 8 * k + 4 <= BANK_BYTES; k++) memcpy(B->c2 + 0x568 + 8 * k, &g_st.sep_smp[stage][k], 4);
+}
+
+static int compute_bank(Binds *B, const VkShader *s, const uint32_t g[3]) {
+    memset(B->c0, 0, sizeof B->c0);
+    memcpy(B->c0 + 4, g, 12);
+    uint32_t at = 0x10 + ((s->cs.push_words * 4u + 15u) & ~15u);
+    for (int k = 0; k < s->cs.ubo; k++, at += 16) put_range(B->c0, at, g_st.ubo[5][k]);
+    for (int k = 0; k < s->cs.ssbo; k++, at += 16) put_range(B->c0, at, g_st.ssbo[5][k]);
+    for (int k = 0; k < s->cs.tex; k++, at += 8) memcpy(B->c0 + at, &g_st.tex[5][k < 32 ? k : 31], 4);
+    for (int k = 0; k < s->cs.sep_tex; k++, at += 8) memcpy(B->c0 + at, &g_st.sep_tex[5][k < 128 ? k : 127], 4);
+    for (int k = 0; k < s->cs.sep_smp; k++, at += 8) memcpy(B->c0 + at, &g_st.sep_smp[5][k < 32 ? k : 31], 4);
+    for (int k = 0; k < s->cs.img; k++, at += 8) memcpy(B->c0 + at, &g_st.img[5][k < 8 ? k : 7], 4);
+    uint16_t total = 0;
+    if (s->control_size > 0xbb) memcpy(&total, s->control + 0xba, 2);
+    if (total && total != at)
+        vk_exec_once(s->key, "vk exec: compute shader %.16s: its bank-0 table is %u bytes, the counts give %u: its "
+                     "handles may be read from the wrong place", s->key, total, at);
+    return 1;
+}
+
+// ---- buffers
+static void add_buffer(Binds *B, const VkBinding *b, VkDescriptorType t, VkBuffer buf, VkDeviceSize off, VkDeviceSize range) {
+    uint32_t i = B->n++;
+    B->buf[i] = (VkDescriptorBufferInfo){buf, off, range};
+    B->w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, VK_NULL_HANDLE, b->binding, 0, 1, t,
+                                     NULL, &B->buf[i], NULL};
+}
+
+static void zero_buffer(Binds *B, const VkBinding *b, VkDescriptorType t) {
+    VkDeviceSize n;
+    VkBuffer z = vk_pool_zero(&n);
+    VkDeviceSize lim = t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? g_vk.caps.limits.maxUniformBufferRange : n;
+    add_buffer(B, b, t, z, 0, n < lim ? n : lim);
+}
+
+// Bank data the back end makes (driver banks, inline constants): copied to the job's arena.
+static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data, uint32_t size) {
+    VkDescriptorType t = b->kind == VKB_UNIFORM_BANK ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    uint32_t n = size > b->bank_need ? size : b->bank_need;
+    n = (n + 15) & ~15u;
+    if (n > g_vk.caps.limits.maxUniformBufferRange) n = g_vk.caps.limits.maxUniformBufferRange;
+    VkBuffer buf;
+    VkDeviceSize off;
+    uint8_t *p = vk_arena_get(r->job->banks, n, 256, &buf, &off);
+    memset(p, 0, n);
+    memcpy(p, data, size < n ? size : n);
+    add_buffer(B, b, t, buf, off, n);
+}
+
+// Guest memory [addr, addr + size) as a uniform or storage buffer.
+static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType t, VkRange g, const char *what) {
+    if (!g.addr || !g.size) {
+        if (b->kind == VKB_STORAGE) vk_exec_once(what, "vk exec: %s: storage buffer address 0: a buffer of zeros instead", what);
+        zero_buffer(B, b, t);
+        return 1;
+    }
+    VkSpan s;
+    if (!(b->written ? vk_pool_span(g.addr, g.size, &s) : vk_pool_read(g.addr, g.size, &s))) {
+        vk_exec_once(what, "vk exec: %s at GPU %#llx is in no memory pool: zeros instead", what, (unsigned long long)g.addr);
+        zero_buffer(B, b, t);
+        return 1;
+    }
+    VkDeviceSize range = g.size < s.avail ? g.size : s.avail;
+    VkDeviceSize align = t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? g_vk.caps.limits.minUniformBufferOffsetAlignment
+                                                                : g_vk.caps.limits.minStorageBufferOffsetAlignment;
+    if (t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && range > g_vk.caps.limits.maxUniformBufferRange)
+        range = g_vk.caps.limits.maxUniformBufferRange;
+    if (s.off % align) {
+        if (b->written) {
+            vk_exec_once(what, "vk exec: %s at GPU %#llx is not %llu-aligned for this GPU and is written: draw skipped",
+                         what, (unsigned long long)g.addr, (unsigned long long)align);
+            return 0;
+        }
+        VkBuffer buf;
+        VkDeviceSize off;
+        void *p = vk_arena_get(r->job->banks, range, 256, &buf, &off);
+        memcpy(p, s.host, range);   // read-only: a copy at submit-record time
+        add_buffer(B, b, t, buf, off, range);
+        return 1;
+    }
+    if (b->written) vk_pool_wrote(g.addr, range);
+    add_buffer(B, b, t, s.buf, s.off, range);
+    return 1;
+}
+
+static int bind_bank(VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
+    VkDescriptorType t = b->kind == VKB_UNIFORM_BANK ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    if (b->bank == 0) return arena_bank(r, B, b, B->c0, stage == 5 ? 0x400 : 0x650), 1;
+    if (b->bank == 1) {
+        if (s->c1) arena_bank(r, B, b, s->c1, s->c1_size);
+        else zero_buffer(B, b, t);
+        return 1;
+    }
+    if (b->bank == 2 && stage != 5) return arena_bank(r, B, b, B->c2, 0x670), 1;
+    if (b->bank >= 3 && b->bank < 3 + 18) return guest_buffer(r, B, b, t, g_st.ubo[stage][b->bank - 3], "uniform buffer");
+    vk_exec_once(s->key, "vk exec: shader %.16s reads bank %u, which this back end does not fill: zeros", s->key, b->bank);
+    zero_buffer(B, b, t);
+    return 1;
+}
+
+// ---- textures and images
+static const uint8_t *pool_entry(uint64_t pool, uint64_t count, uint32_t id, uint32_t magic, uint32_t magic2, uint32_t *desc) {
+    if (!pool || id >= count) return NULL;
+    uint64_t avail;
+    const uint8_t *e = gfx_gpu_to_host(pool + 32ull * id, &avail);
+    if (!e || avail < 8) return NULL;
+    uint32_t m;
+    memcpy(&m, e, 4), memcpy(desc, e + 4, 4);
+    return m == magic || (magic2 && m == magic2) ? e : NULL;
+}
+
+static void add_image(Binds *B, const VkBinding *b, VkDescriptorType t, const VkTexView *v, VkSampler smp) {
+    uint32_t i = B->n++;
+    B->img[i] = (VkDescriptorImageInfo){smp, v->view, VK_IMAGE_LAYOUT_GENERAL};
+    B->w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, VK_NULL_HANDLE, b->binding, 0, 1, t,
+                                     &B->img[i], NULL, NULL};
+    if (v->tex) {
+        B->prep[B->nprep++] = v->tex;
+        if (t == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && b->written) B->written[B->nwritten++] = v->tex;   // not a read-only input
+    }
+}
+
+// A handle whose pool entry holds no descriptor of this runtime: logged once per pool and id, with the entry's bytes
+// (zeros: never registered there; other bytes: the game's own, or a descriptor of another kind).
+static void unregistered(const VkShader *s, const VkBinding *b, uint32_t h, int image) {
+    uint32_t tid = h & 0xfffff, e[4] = {0};
+    uint64_t avail = 0;
+    const uint8_t *m = tid < g_st.tex_count ? gfx_gpu_to_host(g_st.tex_pool + 32ull * tid, &avail) : NULL;
+    if (m && avail >= 16) memcpy(e, m, 16);
+    char what[24];
+    snprintf(what, sizeof what, "tex %llx %x", (unsigned long long)(g_st.tex_pool & 0xffffffffffull), tid);
+    vk_exec_once(what, "vk exec: shader %.16s: handle %#x (binding %u) names no registered %s: a texture of zeros "
+                 "(texture pool %#llx, %llu entries; entry %u: %08x %08x %08x %08x)", s->key, h, b->binding,
+                 image ? "image" : "texture", (unsigned long long)g_st.tex_pool, (unsigned long long)g_st.tex_count, tid,
+                 e[0], e[1], e[2], e[3]);
+}
+
+static void bind_texture(Binds *B, const VkShader *s, const VkBinding *b) {
+    const uint8_t *bank = b->bank == 2 ? B->c2 : B->c0;
+    uint32_t h = rd32(bank, b->byte), tid = h & 0xfffff, sid = h >> 20, view = 0, sdesc = 0;
+    int image = b->kind == VKB_IMAGE;
+    const VkTexView *v = NULL;
+    if (pool_entry(g_st.tex_pool, g_st.tex_count, tid, image ? NVN_DESC_IMAGE : NVN_DESC_TEXTURE,
+                   image ? NVN_DESC_TEXTURE : 0, &view))
+        v = vk_tex_view(view, b->type, image ? "image" : "texture");
+    else if (h)
+        unregistered(s, b, h, image);
+    vk_trace_note(v ? view : 0, image ? "image" : "sampled");
+    vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
+                 v ? "" : " (none: zeros)");
+    if (!v) v = vk_tex_dummy(b->type);
+    if (image) return add_image(B, b, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, v, VK_NULL_HANDLE);
+    VkSampler smp;
+    if (pool_entry(g_st.smp_pool, g_st.smp_count, sid, NVN_DESC_SAMPLER, 0, &sdesc)) smp = vk_sampler(sdesc, b->shadow);
+    else smp = vk_sampler(0, b->shadow);   // state 0: unknown, the default sampler (logged by vk_sampler)
+    if (vk_trace_active()) {
+        char d[160];
+        vk_sampler_describe(sdesc, d, sizeof d);
+        vk_trace_log("    sampler %u: %s", sdesc, d);
+    }
+    add_image(B, b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, v, smp);
+}
+
+static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
+    for (int i = 0; i < s->nbind; i++) {
+        const VkBinding *b = &s->bind[i];
+        switch (b->kind) {
+        case VKB_UNIFORM_BANK:
+        case VKB_BANK_WORDS:
+            if (!bind_bank(r, B, s, b, stage)) return 0;
+            break;
+        case VKB_STORAGE: {
+            const uint8_t *bank = B->c0;   // the address is a bank-0 word (driver segment)
+            VkRange g = {rd64(bank, b->byte), rd32(bank, b->byte + 8)};
+            if (!guest_buffer(r, B, b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, g, "storage buffer")) return 0;
+            break;
+        }
+        default: bind_texture(B, s, b); break;
+        }
+    }
+    return 1;
+}
+
+// A texture the draw reads that is also an attachment of the open pass (a feedback loop): logged once per shader.
+static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
+    if (!r->rendering) return;
+    for (uint32_t i = 0; i < B->nprep; i++) {
+        const VkTex *t = B->prep[i];
+        int depth = r->depth && r->depth->tex == t, colour = 0;
+        for (int k = 0; k < 8; k++) colour |= r->color[k] && r->color[k]->tex == t;
+        if (!depth && !colour) continue;
+        const char *fs = p->stage[1] ? p->stage[1]->key : "-";
+        vk_exec_once(fs, "vk exec: fs %.16s reads its own %s attachment (a feedback loop)", fs,
+                     depth ? "depth/stencil" : "colour");
+    }
+}
+
+int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance) {
+    static Binds B;
+    B.n = B.nprep = B.nwritten = 0;
+    int ok = 1;
+    if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
+        compute_bank(&B, p->stage[0], groups);
+        ok = bind_stage(r, &B, p->stage[0], 5);
+    } else {
+        for (int k = 0; k < 5 && ok; k++)
+            if (p->stage[k]) graphics_banks(&B, k, base_instance), ok = bind_stage(r, &B, p->stage[k], k);
+    }
+    if (!ok) return 0;
+    if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) note_feedback(r, p, &B);
+    // Textures whose contents must come from memory first: outside the render pass.
+    int stale = 0;
+    for (uint32_t i = 0; i < B.nprep; i++) stale |= vk_tex_stale(B.prep[i]);
+    if (stale) {
+        vk_exec_end_pass(r);
+        for (uint32_t i = 0; i < B.nprep; i++)
+            if (vk_tex_stale(B.prep[i])) vk_tex_prepare(r->cb, B.prep[i], r->job->arena);
+    }
+    for (uint32_t i = 0; i < B.nwritten; i++) vk_tex_written(B.written[i]);
+    if (B.n != p->nwrites)
+        rt_fatal("vk exec: %u descriptors for a set of %u (vk_exec_bind.c and vk_pipe.c disagree)", B.n, p->nwrites);
+    VkDescriptorSet set = vk_job_descriptor_set(r->job, p->set_layout);
+    for (uint32_t i = 0; i < B.n; i++) B.w[i].dstSet = set;
+    vkUpdateDescriptorSets(g_vk.dev, B.n, B.w, 0, NULL);
+    vkCmdBindDescriptorSets(r->cb, bp, p->layout, 0, 1, &set, 0, NULL);
+    return 1;
+}

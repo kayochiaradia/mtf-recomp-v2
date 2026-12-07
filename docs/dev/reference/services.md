@@ -1,0 +1,344 @@
+# System services (IPC)
+
+## What it is
+
+The system services the game's SDK talks to through IPC: `sm` hands out sessions by name, and each service answers
+its commands. They are host code in `runtime/sdk/services/` (one file per service), served at the IPC boundary
+(decision 0004): the SDK's own client code runs lifted and sends the same messages it sends on the console.
+`runtime/sdk/ipc/ipc.c` parses and builds the messages, keeps sessions and domains, answers the control requests, and
+reports every service and command reached.
+
+## How it works
+
+### Messages
+
+A request is the HIPC message in the thread's TLS (0x100 bytes at `TPIDRRO_EL0`), or in the user buffer for
+`SendSyncRequestWithUserBuffer`: the header, a process id if sent, copy and move handles, X/A/B/W buffer descriptors,
+the raw data. Inside the raw data, CMIF (the `SFCI`/`SFCO` header, command id, arguments; domain messages with their
+object id) or, for `sm:`, TIPC (the command id in the header's type field). The handler reads its arguments
+(`ipc_in`), writes its outputs (`ipc_out`), and adds copy or move handles and output buffers; `ipc.c` writes the reply
+in the same format. Results are Horizon's (each service's module). A malformed message is a fatal error (exit 79)
+with its words in the log.
+
+Control requests (HIPC type 5): 0 `ConvertCurrentObjectToDomain` (the session becomes a domain; the object gets id 1),
+2 and 4 `CloneCurrentObject(Ex)` (a new session to the same object; on a domain session the clone shares the domain,
+so object ids stay valid through it), 3 `QueryPointerBufferSize` (each interface's answer: 0, but 0x1000 for `hid`
+and, since phase 5a3, 0x800 for `fsp-srv`).
+Domain requests reach the object by id; a domain close (CMIF type 2) releases it.
+
+**Every service and command reached is logged once** (`ipc: first <service> cmd <id> <name>`) and counted; the run's
+end lists them in first-reached order (`ipc report:`, `kernel.md#boot-report`). An unknown command, service or
+control request is a fatal error naming the service, interface and command id, with the message's size, handles and
+buffers and the guest caller's frames (exit 79). `trace-ipc` logs every request.
+
+### sm
+
+The named port `sm:` (TIPC since firmware 12). 0 `RegisterClient` (with the process id), 1 `GetServiceHandle(name)`:
+checks the name against the NPDM's service access list (46 names for this game; a trailing `*` matches a prefix) and
+returns a move handle to a new session. A name the NPDM does not allow gets NotAllowed, as on the console; a name it
+allows that this host does not implement is a fatal error naming it (exit 79), never a made-up answer. One service the
+boot opens has no commands yet (`ectx:aw`): its session opens as on the console (domains and control requests work)
+and its first command would be a fatal error naming it.
+
+### lm
+
+`lm` 0 `OpenLogger` gives an `ILogger`: 0 `Log` parses the SDK's log packets (header and chunks) and writes their text
+to the run's log; 1 `SetDestination`. A retail console keeps these packets nowhere the game sees.
+
+### appletOE
+
+The application's view of the applet manager: 10 `OpenApplicationProxy2` (0 `OpenApplicationProxy` too) gives
+`IApplicationProxy`, whose commands hand out the other interfaces: 0 `ICommonStateGetter`, 1 `ISelfController`, 2
+`IWindowController`, 3 `IAudioController`, 4 `IDisplayController`, 10 `IProcessWindingController`, 11
+`ILibraryAppletCreator`, 20 `IApplicationFunctions`, 40 performance functions and 60 graphics scaling functions (Switch
+2), 1000 `IDebugFunctions`. The answers are those of an application launched in focus, docked: the message queue
+starts with 15 (focus state changed) and 1 (change into foreground), as an application finds at launch (the documented
+behaviour of Ryujinx's AppletStateMgr); `GetEventHandle` is a copy handle to the queue's event; `ReceiveMessage` pops
+one; `GetCurrentFocusState` 1 (in focus); operation mode 1 (docked), performance mode 1. Settings the game makes (focus
+handling, out-of-focus suspending, CPU boost mode 66, request exit 900, screen sharing audio 2400) are stored.
+`IApplicationFunctions` 130 gives the GPU error event (never signalled). Commands 320 and 321 (unnamed on switchbrew,
+named here after their SDK callers: screenshot and recording initially enabled, screen sharing enabled) are answered
+enabled: the console takes them from the title's control data, which a `.nup` does not carry.
+
+After the NRO is mapped, the game's start-up asks for more of the same state:
+
+- `IApplicationFunctions` 1 `PopLaunchParameter(kind)`: kind 1 (UserChannel) is empty (NoStorage, 128-2: launched
+  from the HOME menu, no program pushed anything); kind 2 (PreselectedUser) gives, once, an applet storage of 0x88
+  bytes: magic `0xC79497CA`, the byte 1, padding, the user's id, 0x70 zero bytes (the layout as libnx's `acc.c`
+  documents it, ISC; facts only). The game opens its user only with `TryOpenPreselectedUser` and imports no user
+  selector, so it is launched with a preselected user. Any other kind is a fatal error naming it.
+- 21 `GetDesiredLanguage`: the system language (below, System settings) as a LanguageCode.
+- 23 `GetDisplayVersion`: the 0x10-byte version string; the console copies the control data's, which a `.nup` does
+  not carry; the version this build was generated for (`1.1.1`), as the game shows it, is the answer.
+- 210 (unnamed on switchbrew, 20.0.0+; named here after its SDK caller, `GetOperationModeChangedEvent`): a copy
+  handle to an event the SDK's `nn::oe` operation-mode cache polls; never signalled, as the console stays docked.
+- `ICommonStateGetter` 5 `GetOperationMode` 1 (docked), 6 `GetPerformanceMode` 1 (boost, the docked mode).
+- `ICommonStateGetter` 60 `GetDefaultDisplayResolution` (phase 5a2): 1920x1080 docked, 1280x720 handheld, as
+  switchbrew gives the Switch's (nxnative answers a Switch 2 game the same). Assumption: the Switch 2 answers alike;
+  a Switch 2 trace of the command would verify it. 61 `GetDefaultDisplayResolutionChangeEvent`: a copy handle to an
+  event never signalled (the mode never changes here).
+- (Phase 5a3) `IApplicationFunctions` 22 `SetTerminateResult(u32)`: the result the process ends with, which the
+  console keeps for the error report after an abort. The SDK's abort observer sends it just before `svcBreak`, so it
+  is logged in the console's 2XXX-YYYY form (`appletOE: the game set its terminate result ...`) and answered with
+  success, no output (switchbrew). Reached once, on the abort the pointer buffer caused (fsp-srv, below).
+- (Phase 5a3) `ISelfController` 62 `SetIdleTimeDetectionExtension(u32)`: stored, success, no output (switchbrew). On
+  the console it says how much longer to wait without input before the screen dims and the console sleeps (0 none,
+  1 extended, 2 extended without limit); a PC has no such idle detection. The game sets 0 after 30 s without input in
+  the main menu.
+- `ISelfController` 1 `LockExit`, 2 `UnlockExit` (phase 5a2): stored. On the console a close request then comes as
+  a message for the application to answer; this host never asks the application to close.
+- `ISelfController` 11 `SetOperationModeChangedNotification`, 12 `SetPerformanceModeChangedNotification`: stored (a
+  message would be queued on a change; none happens).
+- `IGraphicsScalingParametersFunctions` (Switch 2) 1050 `SetGraphicsScaleChangedNotificationEnabled`: stored; 10
+  `GetGraphicsScalingParameters`: 12 bytes, `{10, 0, 0}`. The SDK's `nn::oe::GetCurrentGraphicsScale` maps the first
+  word 10/20/30 to scale 0/1/2 and aborts on anything else; 10 is scale 0, the whole GPU. No SDK function the game
+  imports reads the other two words (their meaning is not known); they are zero.
+- `ISelfController` 2000 (Switch 2, switchbrew: "No input. Returns an output TIPC handle to GraphicsSupervisor") is
+  **not implemented**; since phase 5a it is not reached (`nv::InitializeGraphics` is an SDK override,
+  `vi.md#the-graphics-system`).
+
+### Applet storages
+
+`IStorage` and `IStorageAccessor` (`applet_storage.c`): byte buffers AM hands between programs; here the launch
+parameter. `IStorage` 0 `Open` gives the accessor; a second open while one is open is 128-502. `IStorageAccessor` 0
+`GetSize`, 10 `Write(offset, A buffer)` and 11 `Read(offset, B buffer)`: the buffer's whole size at `offset`; past the
+end is 128-503. The accessor keeps its storage alive.
+
+### acc:u0
+
+`IAccountServiceForApplication` (`account.c`) over one user (`account_store.c`, `saves.md#the-user-account`):
+
+| Command | Answer |
+|---|---|
+| 0 `GetUserCount` | 1 |
+| 1 `GetUserExistence(uid)` | whether it is that user |
+| 2 `ListAllUsers` (C buffer) | the user, then zero ids up to the buffer's size (at most 8, `UserCountMax`) |
+| 5 `GetProfile(uid)` | an `IProfile`: 0 `Get` (the 0x80-byte UserData, zero: a Mii icon, id 0, and the 0x38-byte ProfileBase), 1 `GetBase` (the ProfileBase), (phase 5a3) 10 `GetImageSize` (u32) and 11 `LoadImage` (as much of the image as the B buffer holds, and its whole size as a u32: `nn::account::LoadProfileImage` reads it as the size); the image is `saves.md#the-users-profile-image`; an unknown user is 124-100 |
+| 100, 140, 160 `InitializeApplicationInfo(V0, -, V2)` | needs the process id sent with the request (else InvalidHandle); the console learns the application from it |
+| 101 `GetBaasAccountManagerForApplication(uid)` | an `IManagerForApplication` (no command reached yet); an unknown user is 124-100 |
+| 150 `IsUserAccountSwitchLocked` | 0: the control data's default (a `.nup` carries none) |
+
+A null or short argument is 124-20.
+
+### aoc:u
+
+`IAddOnContentManager` (`aoc.c`): 50 `CheckAddOnContentMountStatus` (the process id sent): success. The SDK's
+`nn::account::OpenUser` calls it first; it fails on the console when add-on content the process mounted has gone, and
+this host installs none, so there is nothing to lose.
+
+### System settings
+
+`system_settings.c`: the console's system language, which the services answer from (appletOE 21). The `language` option
+is a LanguageCode or `auto` (the default): the computer's user language (`GetUserDefaultLocaleName` on Windows,
+`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux, `plat_user_language`). A BCP 47 tag maps to the console's 18 codes
+(their index is the `Language` value, switchbrew "Settings services"): the exact code first (`pt-BR`, `zh-TW`), then by
+language and region (`en-US`/`en-CA` to `en-US`, other English to `en-GB`; `fr-CA`, other French `fr`; `es`/`es-ES`,
+other Spanish `es-419`; `pt-BR`, other Portuguese `pt`; Chinese of Taiwan, Hong Kong, Macau or `Hant` to `zh-Hant`,
+other Chinese `zh-Hans`; `ja`, `de`, `it`, `ko`, `nl`, `ru` by language). A language the console does not have is
+American English (logged when the option named it). The boot logs the choice: `settings: system language pt-BR (option
+auto, the computer's pt-BR)`.
+
+### Results
+
+Each service's results are Horizon's, `(description << 9) | module` (`runtime/core/base/result.h`: `R_MODULE` and one
+macro per module); each service file names its own descriptions, with the source (switchbrew "Error codes", or
+Atmosphère's result headers for `fs` and `ro`, values only):
+
+| Module | Service | Descriptions used |
+|---|---|---|
+| 1 | the kernel (also sessions and arguments) | `kernel.md#results` |
+| 2 | `fsp-srv` | `fs.md#results` |
+| 22 | `ldr:ro` | 3 AlreadyLoaded, 4 InvalidNro, 6 InvalidNrr, 7 TooManyNro, 9 NotAuthorized, 11 InvalidBssSize, 1025 InvalidAddress, 1026 InvalidSize, 1029 NotRegistered, 1030 InvalidSession (`ro_checks.h`) |
+| 124 | `acc:u0` | 20 NullArgument, 100 UserNotFound |
+| 128 | `appletOE` | 2 NoStorage, 502 storage already opened, 503 out of bounds |
+
+### pctl
+
+0 `CreateService` and 1 `CreateServiceWithoutInitialize` give an `IParentalControlService`; 1 `Initialize`. A console
+with no parental controls set: nothing is restricted.
+
+### time:u
+
+`IStaticService` 3 `GetTimeZoneService` and 20 `GetSharedMemoryNativeHandle` (a copy handle to the time shared
+memory, below). The SDK reads its clocks from that memory, not through commands.
+
+`ITimeZoneService` (phase 5a3) 101 `ToCalendarTimeWithMyRule(s64 POSIX time)`: 0x20 bytes out, a `CalendarTime`
+`{s16 year, s8 month 1-12, day, hour, minute, second, pad}` then a `CalendarAdditionalInfo` `{u32 day of the week
+0-6 from Sunday, u32 day of the year 0-365, char zone[8], u32 daylight saving, s32 offset from UTC in seconds}`
+(switchbrew's layouts; `_Static_assert`ed). "My rule" is the device's time zone: the PC's, through the platform's
+local time (`plat_local_time`: `localtime_r` and `tm_gmtoff`/`tm_zone` on Linux; `_localtime64_s` and the offset from
+`_mkgmtime64` on Windows). Windows gives no abbreviation, so the zone name there is the offset written as `+03` or
+`+0530` (an assumption: the console names it from its time zone rule, `-03` for São Paulo; a console trace would give
+the exact text). A time the PC cannot convert stops the run naming it. The game asks it at the tutorial, the first
+time 2026-12-07 06:18:58, `-03`, UTC-10800 s in the measured run.
+
+### The time shared memory
+
+0x1000 bytes, read only to the game, mapped once on the boot. The layout is the one this SDK's own reader reads
+(measured on the lifted `nn::time::detail::SharedMemoryClient`; the Switch 2 layout differs from switchbrew's): each
+entry is a u32 generation counter followed by two copies (the reader takes copy `counter & 1` and retries when the
+counter moved):
+
+| Offset | Entry | Value written |
+|---|---|---|
+| `0x38` | user system clock context (copies at +8, 0x20 bytes each: offset, steady time point) | the host's UTC seconds as the offset over the steady clock |
+| `0x80` | network system clock context | the same as the user clock |
+| `0xC8` | automatic correction (bool at +4) | 1 |
+| `0xD0` | steady clock (copies at +8, 0x38 bytes each: base, rate, shift, offset, limit, source id) | rate 0, offset 0, limit 0: seconds of the system tick |
+
+`[0, 0x38)` is not read by this SDK and stays zero. The steady clock's source id is a random UUID made at start; the
+clock contexts carry the same id, so the SDK treats them as valid.
+
+### fsp-srv
+
+`IFileSystemProxy` 1 `SetCurrentProcess`, 1005 `GetGlobalAccessLogMode` (0: no access log), 200
+`OpenDataStorageByCurrentProcess`: an `IStorage` over the game's RomFS (`fs.md#the-romfs-image`), with 0
+`Read(offset, size)` into a B buffer and 4 `GetSize`. 51 `OpenSaveDataFileSystem(space, SaveDataAttribute)`: an
+`IFileSystem` over the save (`fs.md#save-file-systems`, `saves.md`). The attribute (0x40 bytes after the u8 space id
+and padding to 8): program id (0: the caller's), user id, system save id, type (1 Account), rank, index. Space User (1)
+only, else InvalidSaveDataSpaceId; an Account save of this program, rank 0, index 0 only, anything else a fatal error
+naming it (not reached); an unknown user is TargetNotFound; a save already mounted, TargetLocked. A read, a write or
+the save's opening reach the host's files outside the kernel lock with the thread's virtual core given up
+(`kern_core_leave`), as file I/O blocks a client on the console.
+
+(Phase 5a3.) Every `fsp-srv` session answers `QueryPointerBufferSize` with 0x800. The SDK's fs client sends each path
+as a pointer (X) buffer of 0x301 bytes and refuses a request whose X buffers, each rounded up to 16 bytes, do not fit
+the session's pointer buffer (2011-0141, `sdk+0xc7038`); with 0 the game's first path request, `OpenFile` on its save
+at the title screen, aborted. RenameFile's two paths need 0x620. The console's size was not measured: 0x800 is the
+smallest power of two that holds every request this SDK sends (an assumption; the console's answer would verify it).
+With `trace-ipc` on, each RomFS read is logged with its offset and size (`fsp-srv: RomFS read <offset>+<size>`), which
+`tools/survey/cra.py reads` turns into the files of `42` read.
+
+### ldr:ro
+
+4 `RegisterProcessHandle`, 2 `RegisterModuleInfo`, 0 `MapManualLoadModuleMemory`: the checks of the console's `ro`
+(`ro_checks.c`: the NRR of either version, the NRO's header and segments, the hash in a registered NRR, the module
+id not loaded twice; Atmosphère's ro as the description of the behaviour, `docs/research/atmosphere-ro.md`), then the
+NRO capture (`nro-capture.md#the-capture`) in a build without the NRO, or the mapping of the lifted NRO into its slot
+(`nro-module.md#mapping`).
+
+### hid
+
+The controllers' service, its shared memory and the controller plugged into it: `input.md` (`runtime/sdk/services/
+hid.c`). Its session reports a pointer buffer of 0x1000 bytes (`input.md#known-problems`).
+
+### friend:u
+
+`IServiceCreator` (`friends.c`): 0 `CreateFriendService` returns an `nn::friends::detail::ipc::IFriendService`. The
+boot reaches it from `nn::friends::Initialize` and sends no command to the friend service yet; its first command will
+stop the run naming it. Talking to Nintendo's online services is not a goal (`ARCHITECTURE.md` section 1).
+
+### aud:u, auddmg:u
+
+(Phase 5a2.) The audio services: `aud:u` hands out the SDK's own renderer server objects, each command forwarded to
+them; `auddmg:u` answers the server's device question. `audio.md#audu`, `audio.md#auddmgu`.
+
+### pl:u
+
+(Phase 5a2.) The built-in fonts: 2000 the shared memory, 2010 `GetBuiltInFontData`. `fonts.md`.
+
+### Services not implemented yet
+
+`sm` hands out sessions only for the services above. A service the console has and this host does not implement yet
+ends the run (exit 79) with its name and the guest caller's frames; one the game's NPDM does not allow is answered
+NotAllowed, as the console does. Since phase 5a2 the boot does not stop at a service: it stops in the movie decoder
+(`docs/dev/game/boot.md#the-stop`).
+
+## What the console does
+
+Each service is a process with its own sessions; `sm` checks access against the NPDM; the kernel copies messages
+between the client's TLS and the server's buffers; domains multiplex objects over one session.
+
+## What we do the same and where we differ
+
+| Subject | Same | Different, and why |
+|---|---|---|
+| Message formats, control requests, domains, results | yes | |
+| sm access check | the NPDM's list | |
+| Where a service runs | | on the client's host thread (no server process); the client gives its core up meanwhile (`ipc-yield`) |
+| QueryPointerBufferSize | | 0 for most services here, 0x1000 for `hid`, 0x800 for `fsp-srv` (its paths travel in X buffers): the console's sizes are per service and not measured |
+| Time zone | the PC's | the zone's name on Windows is the offset (`+03`), not an abbreviation |
+| appletOE state | in focus, docked, the launch messages | commands 320/321 answered enabled, DisplayVersion the generated version, every language supported (the console reads the control data) |
+| Users | one user, preselected at launch | made by the host at the first run, nickname "Player" (the person makes them on a console) |
+| time | the SDK's own layout | the steady clock counts from the process start; the network clock equals the user clock (no network time) |
+| Shared memory views | | a copy per view (`kernel.md#shared-memory`) |
+
+Measured on the boot to the stop (`boot.md`; Intel Core i9-11900K, Windows 11 Pro 26200, `avx2`, 2026-12-07, tree
+not committed): 9 services opened through `sm` (12 `GetServiceHandle` calls), 65 distinct commands (control requests
+and domain closes included):
+
+| Service / interface | Commands reached (id name) |
+|---|---|
+| `sm:` | 0 RegisterClient, 1 GetServiceHandle |
+| (control) | 0 ConvertCurrentObjectToDomain, 2 CloneCurrentObject, 3 QueryPointerBufferSize |
+| `lm` | 0 OpenLogger |
+| `appletOE` | 10 OpenApplicationProxy2 |
+| `IApplicationProxy` | 0, 1, 2, 3, 4, 11, 20, 40, 60, 1000 |
+| `ICommonStateGetter` | 0 GetEventHandle, 1 ReceiveMessage, 5 GetOperationMode, 6 GetPerformanceMode, 9 GetCurrentFocusState, 66 SetCpuBoostMode (twice), 900 SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled |
+| `ISelfController` | 11 SetOperationModeChangedNotification, 12 SetPerformanceModeChangedNotification, 13 SetFocusHandlingMode, 16 SetOutOfFocusSuspendingEnabled, 91 GetAccumulatedSuspendedTickChangedEvent, 2400 SetRtcScreenSharingAudioEnabled; **2000 not implemented (the stop)** |
+| `IWindowController` | 1 GetAppletResourceUserId, 10 AcquireForegroundRights |
+| `IApplicationFunctions` | 1 PopLaunchParameter, 21 GetDesiredLanguage, 23 GetDisplayVersion, 130 GetGpuErrorDetectedSystemEvent, 210, 320, 321 |
+| `IGraphicsScalingParametersFunctions` | 10 GetGraphicsScalingParameters, 1050 SetGraphicsScaleChangedNotificationEnabled |
+| `IStorage` / `IStorageAccessor` (applet) | 0 Open (twice) / 0 GetSize, 11 Read, domain closes |
+| `pctl` / `IParentalControlService` | 1 CreateServiceWithoutInitialize / 1 Initialize |
+| `time:u` | 3 GetTimeZoneService, 20 GetSharedMemoryNativeHandle |
+| `fsp-srv` | 1 SetCurrentProcess, 1005 GetGlobalAccessLogMode, 200 OpenDataStorageByCurrentProcess (twice), 51 OpenSaveDataFileSystem |
+| `IStorage` (RomFS) | 0 Read (8), 4 GetSize, domain close |
+| `ldr:ro` | 4 RegisterProcessHandle, 2 RegisterModuleInfo, 0 MapManualLoadModuleMemory |
+| `acc:u0` | 160 InitializeApplicationInfoV2, 150 IsUserAccountSwitchLocked, 101 GetBaasAccountManagerForApplication |
+| `aoc:u` | 50 CheckAddOnContentMountStatus |
+
+`ectx:aw` is opened and receives no command before the stop. No `IFileSystem` command is reached: the save is mounted
+and the stop comes next.
+
+## Options
+
+`trace-ipc` (every request), `ipc-yield`, `language`, `save-dir` (`build.md#options`).
+
+## How to test it
+
+`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them in both variants), `runtime/tests/
+test_ipc.c`:
+
+| Test | Checks |
+|---|---|
+| `ipc` | a test service registered with sm: TIPC to `sm:`, CMIF requests and replies, domains, CloneCurrentObject on a domain session (a move handle; requests to the domain's objects through the clone; the domain outlives the clone), QueryPointerBufferSize, copy handles, SendSyncRequestWithUserBuffer and its errors |
+| `ipc-time` | `time:u` through sm: the shared memory's handle and mapping, the user clock's offset is a plausible date, the user and network contexts carry the steady clock's id, automatic correction set |
+| `ipc-pctl` | `pctl` through sm: CreateService and Initialize |
+| `services-account` (`test_services.c`) | `acc:u0` through sm: InitializeApplicationInfoV2 without and with the process id, the user count, existence, ListAllUsers with a zero tail, GetProfile and IProfile 0/1 (the nickname "Player"), an unknown user, GetBaasAccountManagerForApplication, IsUserAccountSwitchLocked; the same user read back from `profile.bin` |
+| `services-aoc` | `aoc:u` 50 with and without the process id |
+| `services-applet-storage` | one accessor at a time (502), GetSize, Write and Read inside and past the end (503) |
+| `services-application` | PopLaunchParameter: UserChannel empty, PreselectedUser once with the user's id; GetDesiredLanguage `fr-CA` (the self-tests' language); operation and performance modes, their notifications, 210's event, the graphics scale `{10, 0, 0}`, GetDisplayVersion; (phase 5a2) the default display resolution and its event, LockExit and UnlockExit, the message queue at launch (15, 1, then 128-3, the event cleared), the focus, SetCpuBoostMode, the window controller (the process id, foreground rights), the stored settings, 91's and 130's events never signalled, 320 and 321, every proxy getter |
+| `services-boot` | (phase 5a2) `lm` OpenLogger and SetDestination, `appletOE` 10 with and without the process handle, `time:u` 3 |
+| `services-pl` | (phase 5a2) `pl:u` 2000 and 2010 (`fonts.md#how-to-test-it`) |
+| `audio-*` (`test_audio.c`) | (phase 5a2) `aud:u`, `auddmg:u`, the ADSP, the sinks, transfer memory (`audio.md#self-tests`) |
+| `services-language` | tags to codes: exact codes, regions, Chinese scripts, unknown languages |
+| `saves-fsp-srv` (`test_saves.c`) | `fsp-srv` 51 and the save's file system (`saves.md#how-to-test-it`) |
+| `ro-checks`, `ro-session`, `ro-map-code` (`test_ro.c`) | `ldr:ro`'s checks, the command order, the code mapping (`nro-module.md#how-to-test-it`) |
+| `input-hid-service` (`test_input.c`) | every `hid` command, `IAppletResource` 0, `IActiveVibrationDeviceList` 0 (`input.md#how-to-test-it`); `friend:u` 0 and the interface it returns |
+
+## Known problems
+
+- QueryPointerBufferSize answers 0 everywhere but `hid` (0x1000) and `fsp-srv` (0x800); none is measured on a
+  console.
+- Commands 320 and 321 are answered enabled without the title's control data.
+- The steady clock counts from the process start, and the network clock is the user clock.
+- `ectx:aw` and `IManagerForApplication` have no commands yet, `ITimeZoneService` only 101; the first other one
+  reached stops the run naming it.
+- On Windows the time zone's name is the UTC offset (`+03`), not the console's abbreviation.
+- Assumption: the game is launched with a preselected user (it opens its user only with `TryOpenPreselectedUser`).
+- Assumption: the user account switch is unlocked (the control data's default; the `.nup` has none).
+- Assumption: every language is supported, so the desired language is the system language (no control data).
+- Assumption: the display version is the version name the build was generated for (no control data).
+- Assumption: the graphics scaling parameters' words 2 and 3 are zero (their meaning is not known; no SDK function
+  the game imports reads them).
+- Assumption: the user's nickname is "Player" and its UserData (icon) is zero.
+- `ISelfController` 2000 GetGraphicsSupervisor is no longer reached: `nv::InitializeGraphics` is an SDK override
+  (`vi.md#the-graphics-system`). The boot's stop is `aud:u` (`boot.md`).
+
+## Code files
+
+`runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
+`applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `time.c`, `fsp_srv.c`,
+`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `services.h`); `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
+`runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`.

@@ -1,0 +1,154 @@
+// The operating system seen by the runtime: threads, locks, time, the guest address space's host memory, files,
+// faults and the process. Everything Windows- or Linux-specific is behind this header (win32/, linux/); nothing above
+// it includes an OS header. doc: docs/dev/reference/kernel.md#platform
+//
+// Shape adapted from mkw-recomp runtime/platform/platform.h @ 6de36c19aea8e8818a0b20ae403e7e72a40a162a (MIT,
+// Copyright (c) 2026 Adrià): the same split (one header, one implementation per OS) and the same contracts for the
+// pieces kept (fixed-address reservations committed later, decommitted pages read zero, monotonic ns clock, condition
+// waits with a timeout). Reduced to what phase 3 uses; written anew for the parts it keeps.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+// ---- threads
+typedef struct PlatThread PlatThread;
+typedef void (*PlatThreadFn)(void *arg);
+// A host thread with `stack` bytes of stack (0: the OS default) running fn(arg). NULL on failure.
+PlatThread *plat_thread_start(PlatThreadFn fn, void *arg, size_t stack, const char *name);
+void plat_thread_join(PlatThread *t);       // waits for fn to return, then frees t
+void plat_thread_detach(PlatThread *t);     // frees t; the thread runs on
+uint32_t plat_thread_id(void);              // the calling thread's OS id
+void plat_yield(void);                      // gives the rest of the time slice to another ready thread
+uint32_t plat_cpu_count(void);              // logical processors of the host
+
+// ---- locks. Zero-initialised objects are ready (PLAT_MUTEX_INIT / PLAT_COND_INIT).
+#define PLAT_SYNC_BYTES 48
+typedef struct { _Alignas(8) unsigned char o[PLAT_SYNC_BYTES]; } PlatMutex;
+typedef struct { _Alignas(8) unsigned char o[PLAT_SYNC_BYTES]; } PlatCond;
+#define PLAT_MUTEX_INIT {{0}}
+#define PLAT_COND_INIT {{0}}
+void plat_mutex_lock(PlatMutex *m);
+void plat_mutex_unlock(PlatMutex *m);
+int plat_mutex_trylock(PlatMutex *m);      // 1 when taken (no wait)
+void plat_cond_wait(PlatCond *c, PlatMutex *m);
+int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns);   // 0 on timeout (a spurious wakeup returns 1)
+void plat_cond_signal(PlatCond *c);
+void plat_cond_broadcast(PlatCond *c);
+
+// ---- time
+uint64_t plat_now_ns(void);                 // monotonic, high resolution, arbitrary epoch
+uint64_t plat_unix_time_ns(void);           // wall clock, ns since 1970
+// The computer's local time at `unix_s` (seconds since 1970, UTC), in the time zone the user set: the calendar
+// fields and the zone's offset, daylight saving and abbreviation at that time. 0 when the system cannot convert it.
+typedef struct {
+    int year, month, day, hour, minute, second;   // month 1..12, day 1..31
+    int weekday, yearday;                          // 0 = Sunday; 0 = 1 January
+    int dst;                                       // 1 while daylight saving time is in force
+    int32_t utc_offset;                            // seconds east of UTC
+    char zone[8];   // abbreviation ("CET"); "-03" style where the system has none (Windows: always)
+} PlatLocalTime;
+int plat_local_time(int64_t unix_s, PlatLocalTime *out);
+void plat_sleep_ns(uint64_t ns);            // returns no earlier than ns later
+uint64_t plat_thread_cpu_ns(void);          // CPU time (user + kernel) the calling thread used so far
+uint64_t plat_process_cpu_ns(void);         // the same for the whole process
+// The process's memory: bytes in use now (private commit on Windows, resident on Linux) and its peak.
+void plat_process_memory(uint64_t *now, uint64_t *peak);
+
+// ---- memory. Guest address = host address: the guest's regions are reservations at fixed addresses, committed
+// page by page. A decommitted page reads zero when committed again.
+enum { PLAT_PROT_NONE = 0, PLAT_PROT_READ = 1, PLAT_PROT_RW = 3, PLAT_PROT_RX = 5 };
+uint64_t plat_page_size(void);              // 4096 on every host this runtime builds for (checked at start)
+int plat_mem_reserve(uint64_t addr, uint64_t n);    // [addr, addr+n) reserved, no access; 1 on success, 0 if taken
+void plat_mem_release(uint64_t addr, uint64_t n);   // gives a whole reservation back
+int plat_mem_commit(uint64_t addr, uint64_t n);     // read-write pages inside a reservation; 1 on success
+int plat_mem_decommit(uint64_t addr, uint64_t n);   // pages dropped and inaccessible again; 1 on success
+int plat_mem_protect(uint64_t addr, uint64_t n, int prot);   // committed pages only; 1 on success
+void *plat_mem_alloc(size_t n);             // host pages anywhere, read-write and zeroed (NULL on failure)
+// The pages of [addr, addr+n) (inside one reservation) the CPU wrote since the last reset (reset: from now on):
+// their addresses in pages[] (room for n / 4096). The count; -1 when this host does not track writes.
+int64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, int reset);
+void plat_mem_free(void *p, size_t n);
+
+// ---- faults. The hook runs on the faulting thread for an access violation at `addr` (any thread, guest or host
+// code); it returns 1 when it made the access valid (the access is retried), 0 to report the fault as a crash.
+typedef struct { uint64_t addr, pc; int write; uint32_t os_code; } PlatFault;
+void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const PlatFault *f));
+
+// ---- files (paths are UTF-8; '/' and '\\' both separate on Windows)
+typedef struct PlatFile PlatFile;
+PlatFile *plat_file_open(const char *path);                         // read-only; NULL when it cannot be opened
+int64_t plat_file_pread(PlatFile *f, void *buf, uint64_t n, uint64_t off);   // bytes read (short at the end), -1 error
+int64_t plat_file_size(PlatFile *f);
+void plat_file_close(PlatFile *f);
+uint8_t *plat_file_read(const char *path, uint64_t *size);   // whole file, malloc'd (+1 zero byte); NULL on error
+int plat_file_write(const char *path, const void *data, uint64_t n);   // create or truncate; 1 when all bytes landed
+// Replaces path with data as one step: written whole to <path>.tmp, flushed to the disk, then renamed over path, so a
+// crash or power loss leaves either the old file or the new one, never a mix. 1 on success.
+// doc: docs/dev/reference/saves.md#atomic-writes
+int plat_file_replace(const char *path, const void *data, uint64_t n);
+int plat_file_exists(const char *path);
+// Read-write files and folders, for the save data store (runtime/sdk/fs/save_store.c; docs/dev/reference/saves.md).
+// Each returns 1 on success, 0 on failure, unless it says otherwise.
+PlatFile *plat_file_open_rw(const char *path);                      // an existing file, for reading and writing
+int64_t plat_file_pwrite(PlatFile *f, const void *buf, uint64_t n, uint64_t off);   // bytes written, -1 error
+int plat_file_set_size(PlatFile *f, uint64_t n);                    // grows with zeros or cuts
+int plat_file_flush(PlatFile *f);                                   // to the disk
+int plat_file_create(const char *path, uint64_t size);              // a new file of size zero bytes; 0 if it exists
+int plat_file_delete(const char *path);
+int plat_dir_create(const char *path);                              // one new folder; 0 if it exists
+int plat_dir_delete(const char *path);                              // an empty folder
+int plat_rename(const char *from, const char *to);                  // a file or folder; 0 if `to` exists
+int plat_path_kind(const char *path);                               // 0 nothing there, 1 a file, 2 a folder
+// Calls fn for each entry of a folder but "." and ".." (name UTF-8, is_dir, size of a file); fn returns 0 to stop.
+// Returns the number of entries visited, -1 when the folder cannot be read.
+typedef int (*PlatDirFn)(void *ctx, const char *name, int is_dir, uint64_t size);
+int plat_dir_list(const char *path, PlatDirFn fn, void *ctx);
+int plat_mkdir_p(const char *path);                                 // every missing directory of path; 1 on success
+int plat_exe_dir(char *out, size_t cap);                            // folder of the running executable, no separator
+// A TrueType font the host system has for Latin text (Windows: Arial in the Fonts folder; Linux: DejaVu Sans where
+// the common distributions put it). 1 with its path in out, 0 when none is there. doc: docs/dev/reference/fonts.md
+int plat_system_font(char *out, size_t cap);
+
+// ---- audio output: the default device in shared mode, 16-bit PCM (the system converts rate and layout as needed).
+// doc: docs/dev/reference/audio-sink.md
+typedef struct PlatAudio PlatAudio;
+// Opens the default output device for interleaved frames of `channels` samples at `rate` (channel order: front left,
+// front right, then for 6 channels front center, low frequency, back left, back right). NULL when there is no device
+// or it refuses the format: why says why.
+PlatAudio *plat_audio_open(int rate, int channels, char *why, size_t cap);
+int plat_audio_device_channels(void);       // the default device's own channel count; 0 when unknown
+int plat_audio_write(PlatAudio *a, const int16_t *frames, int n);   // queues up to n frames; returns how many
+uint64_t plat_audio_played(PlatAudio *a);   // frames the device has taken off its buffer since the open
+int plat_audio_period(PlatAudio *a);         // frames the device takes off its buffer at a time; 0 when unknown
+void plat_audio_close(PlatAudio *a);
+
+// ---- shared libraries (the Vulkan loader, the X11 client library): NULL when the system has none
+void *plat_lib_open(const char *name);      // "vulkan-1.dll", "libvulkan.so.1"
+void *plat_lib_sym(void *lib, const char *name);
+void plat_lib_close(void *lib);
+
+// ---- a window for the picture (the Vulkan back end's present thread). The window never takes the mouse or the
+// keyboard away from other programs, never goes full screen and never changes display settings; the thread that
+// opened it pumps its events. doc: docs/dev/reference/vk-present.md#the-window
+typedef struct PlatWindow PlatWindow;
+// A window whose drawable area is w x h pixels (smaller when the screen's work area is), with title. NULL when the
+// system has no display (why says so).
+PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t cap);
+int plat_window_pump(PlatWindow *w);        // handles pending events; 0 once the user closed it
+void plat_window_size(PlatWindow *w, int *width, int *height);   // the drawable area now
+int plat_window_focused(PlatWindow *w);     // 1 while it has the keyboard focus (input reads only then)
+// The Vulkan surface of the window: the instance extension it needs ("VK_KHR_win32_surface"), and the surface made
+// with it (instance: a VkInstance, get_proc: its vkGetInstanceProcAddr; *surface: a VkSurfaceKHR). 1 on success.
+const char *plat_window_vk_extension(void);
+int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64_t *surface, char *why, size_t cap);
+void plat_window_close(PlatWindow *w);
+
+// ---- process
+// Runs a program (argv[0], searched on PATH) in cwd (NULL: this one) and waits for it; its output (stdout and stderr)
+// is kept in out, the last cap - 1 bytes. Returns its exit code, -1 when it could not start.
+int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t cap);
+uint32_t plat_process_id(void);
+int plat_random(void *out, size_t n);       // cryptographically random bytes; 1 on success
+// The user's language as a BCP 47 tag ("pt-BR", "en-US"); 0 when the system names none.
+int plat_user_language(char *out, size_t cap);
+void plat_exit(int code) __attribute__((noreturn));   // ends every thread now (no atexit handlers)

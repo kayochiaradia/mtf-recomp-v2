@@ -1,0 +1,18 @@
+# docs/decisions
+
+One note per decision that shapes the system (ARCHITECTURE.md section 12): the question, the options weighed, the
+choice, what was measured, and what would make us revisit it. A new note takes the next number:
+`NNNN-title.md`.
+
+| File | Decision |
+|---|---|
+| `0001-guest-address-equals-host-address.md` | Guest memory sits at the guest's own addresses in the host process, every region at a fixed place below 2^39; why high-entropy ASLR is off. |
+| `0002-nro-captured-at-setup.md` | The game's NRO is captured once at setup by running `main` lifted until it hands the NRO to `ldr:ro`, checked against the NRR. |
+| `0003-lifted-sdk-first.md` | The SDK runs as its own lifted code; host code replaces an SDK function only where the lifted one cannot run. |
+| `0004-services-at-the-ipc-boundary.md` | System services are answered at the IPC boundary (sm, HIPC/CMIF/TIPC), not by replacing SDK functions by name; proposes the matching change to ARCHITECTURE.md. |
+| `0005-saves-as-a-journaled-host-folder.md` | A save is a host folder: the game works on a copy, `Commit` copies it to a numbered commit and switches one file atomically. |
+| `0006-archive-42-block-index.md` | The archive `42` (one zstd frame) is read through a block index: raw blocks in place, compressed blocks decoded once into a side file. |
+| `0007-graphics-at-nvn2.md` | Graphics are replaced at the NVN2 API (the runtime is the driver; plain-data procedures stay the driver's own code); `nv::` and `nn::vi` are SDK overrides; nothing below is emulated. |
+| `0008-audio-boundary.md` | Audio: `aud:u` is served by the SDK's own renderer server, lifted, on a thread of the system process; the ADSP is replaced at `nn::audio::dsp` and writes `DeviceSink` output to a host audio sink. |
+| `0009-movies-at-codec-api.md` | Movies: `nn::codec`'s video API (decoders, image pools, sync handles) is answered by name with a host decoder behind the `VideoDecoder` seam (libvpx: every movie is VP9); the SDK's demuxer and the game's player stay lifted; the codecs no movie uses are traps. |
+| `0010-sm86-encoding-spec.md` | The SM86 encoding specification (NVIDIA's text, taken from `nvdisasm` by mkw-recomp's setup) is never fetched, run or shipped by this project: a developer points at one already on the machine; the player's path is an encoding table of the project's own, covering the 156 instruction classes the game uses. |

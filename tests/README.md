@@ -1,0 +1,35 @@
+# tests
+
+Unit tests (`python -m unittest discover -s tests`), run by the gate. They use temporary folders and made-up files
+only; no game files.
+
+| File | Covers |
+|---|---|
+| `_load.py` | Helper that loads a tool script by path (registered in `sys.modules`, as an import would) |
+| `_fake.py` | Builders of made-up game files: tiny NSOs (raw and lz4) and NROs, optionally holding given instruction words, an npdm, a game folder; puts `recomp/` and `tools/prepare/` on the path |
+| `test_check_content.py` | `tools/git/check_content.py` |
+| `test_coverage_make.py` | `tools/coverage/make.py` (merge, kinds, migration of a table without `kind`) |
+| `test_gate.py` | the coverage check and the `doc:` reference check of `tools/gate.py` |
+| `test_nup.py` | `tools/prepare/nup.py`: base only, base + update, zstd entries, hash mismatch, truncated or damaged packages, CLI |
+| `test_nso_versions.py` | `recomp/nso.py` (lz4 decoder, segments, MOD0, symbols, errors) and `recomp/versions.py` (detection and its errors) |
+| `test_gamesource_extract.py` | `tools/prepare/gamesource.py` and `extract.py`: packages and folders, update layouts, refusals, idempotent extraction |
+| `test_lifter.py` | `recomp/lifter.py` on synthetic words: memory order of every atomic and barrier, PAC as identity, MTE, system registers, refused encodings |
+| `test_lift_diff.py` | `tools/cpu/lift_diff.py`: the differential test per class against Unicorn (each ARMv8.1-8.5 class, flags, SIMD), and that it catches a wrong result. Skipped, with the reason, without clang or Unicorn |
+| `test_gen.py` | `recomp/gen.py` end to end on a made-up ExeFS: chunks, manifest, marker, spin gates, one module alone, an NRO in its slot, `lift_coverage.py` and `spin_waits.py` on the same module; compiles the C when clang is found |
+| `test_modules_layout.py` | `recomp/executable.py`, `recomp/nro.py`, `recomp/layout.py`, `recomp/branches.py`, `tools/cpu/insn_class.py` |
+| `test_patches_spins.py` | `recomp/patches.py` and `tools/cpu/spin_waits.py` |
+| `test_build.py` | (phase 3) `tools/build/build.py`: the CPU variants and their flags, the source lists, staleness (dependency files with drive colons and escaped spaces), WSL paths, the synthetic guest program (`tools/build/synth_guest.py`) against `runtime/tests/test_guest.c` and compiled in both variants, the start-up CPU check with a simulated older CPU |
+| `test_romfs_prepare.py` | (phase 3, 4) `tools/prepare/romfs.py`: an independent reader follows the image's hash chains; lookup, alignment and order from a folder; a synthetic `.nup` with a decoded zstd side file, a block-indexed zstd entry read back through its index, raw entries; an unchanged copy skips the step |
+| `test_gfx_tools.py` | (phase 5a) `tools/gfx/capture_read.py` on capture files written record by record (every record type, an unfinished file, cut files, refused records); `tools/survey/nvn_names.py`'s kinds and check |
+| `test_zstd_index.py` | (phase 4) `tools/prepare/zstd_index.py`: a frame put together block by block (raw, RLE, compressed): records, side file, random ranges against the decoder, staleness, `verify`, refused frames and a damaged index |
+| `test_cra_members.py` | (phase 5a3) `tools/survey/cra.py`'s member formats (NARC, the packing kinds, the game's LZ, the reads of a run's log) and (phase 5b) `tools/survey/shader_census.py`'s folders and keys over a made-up BNSH (the walk itself: `test_sm86_front.py`) |
+| `_sm86.py` | (phase 5b) The SM86 test helpers: the developer's encoding specification if one is found (`sm86/decode/locate.py`; the reason when not), instruction words built from a class's field names, program headers by field, made-up shaders, control sections and BNSH files holding them |
+| `test_sm86_decode.py` | (phase 5b) `sm86/decode/` on a made-up specification (split slots, class choice by pinned value, unknown, ambiguous and alternate-only words, the round trip, `selfcheck` finding a wrong table, refused specifications, `locate`) and, with a real one, every class's round trip on a word built by field name. The real part is skipped, with the reason, without a specification |
+| `test_sm86_front.py` | (phase 5b) `sm86/front/`: the key and the trim, c1, refused control sections, the compute shape, the shader store, a made-up BNSH walked (and a look-alike stage record ignored), the program header's fields, decoding stopped by the control section and by an undecodable word |
+| `test_sm86_flow.py` | (phase 5b) `sm86/front/flow.py` and `flow_sim.py`: if, if / else, loops, a flagged jump to a later join, the refusal of a jump into another part, the simulation's check |
+| `test_sm86_translate.py` | (phase 5b) The translator on synthetic programs: vertex outputs, carries and 64-bit shifts without int64, the w fold, geometry inputs and emission, the passthrough program and its at-exit handler, tessellation levels, patch locations and coordinates, texture handles and the descriptor limit, quad and warp shuffles, the needs table, the validator against spirv-val, a vertex program's interface. Compiles and validates when the Vulkan SDK is found |
+
+The differential and compile parts need a clang: set `MTF_CLANG` (any clang; on Windows llvm-mingw), or put one on
+`PATH`. The gate fails without one, so those tests cannot be skipped unnoticed. The SM86 tests' SPIR-V parts need the
+Vulkan SDK (`sm86/spirv/sdk.py`); the gate fails without it too. Their specification parts need an SM86 encoding
+specification on the machine (decision 0010): without one they are skipped and the gate says so.

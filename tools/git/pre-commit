@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Refuse a commit that stages anything of the game, the console or the player's build (tools/git/check_content.py).
+# Why: AGENTS.md rule "nothing of the game in git"; the hook is the mechanical guard, and tools/gate.py repeats it.
+# Adapted from mkw-recomp's tools/git/pre-commit (MIT, see THIRD_PARTY_NOTICES.md).
+# Install in a fresh clone: git config core.hooksPath tools/git   (the file must be executable: git update-index --chmod=+x tools/git/pre-commit)
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+uv run --quiet python tools/git/check_content.py

@@ -1,0 +1,331 @@
+// Pipelines: one per draw state that Vulkan 1.3 cannot change dynamically, made on first use on the replay thread,
+// kept for the run and in the driver's pipeline cache on disk. doc: docs/dev/reference/vk-pipelines.md
+//
+// Everything Vulkan 1.3 can set at draw time is dynamic (viewports, scissors, cull mode, front face, topology within
+// its class, depth and stencil tests, vertex strides, depth bias, blend constants, stencil masks and reference, line
+// width, primitive restart, rasterizer discard). The key (VkGfxKey) holds the rest: the shaders, the vertex attribute
+// formats the vertex shader reads, the attachments' formats, blending per target, the channel masks, the sample count
+// and mask, alpha to coverage, depth clamp, the polygon mode, the point size and the device's depth range mode.
+// A pipeline layout has one descriptor set: each stage's bindings in its own range (vk_shader.c renumbers them).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vk_int.h"
+
+typedef struct PipeEntry { VkGfxKey key; uint64_t cs; VkPipe p; struct PipeEntry *next; } PipeEntry;
+typedef struct LayoutEntry {
+    uint64_t shader[6];
+    VkDescriptorSetLayout set;
+    VkPipelineLayout layout;
+    uint32_t nwrites;
+    struct LayoutEntry *next;
+} LayoutEntry;
+
+enum { BUCKETS = 4096 };
+static PipeEntry *g_pipes[BUCKETS];
+static LayoutEntry *g_layouts;
+static VkPipelineCache g_cache;
+static uint64_t g_made, g_failed, g_ns, g_max_ns, g_cache_loaded;
+static char g_cache_path[1200];
+
+static uint64_t key_hash(const void *k, size_t n) {
+    const uint8_t *p = k;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+
+static VkDescriptorType desc_type(int kind) {
+    switch (kind) {
+    case VKB_UNIFORM_BANK: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    case VKB_TEXTURE: return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    case VKB_IMAGE: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    default: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;   // bank words, storage
+    }
+}
+
+static LayoutEntry *layout_for(VkShader *const st[6]) {
+    uint64_t ids[6] = {0};
+    for (int k = 0; k < 6; k++) ids[k] = st[k] ? st[k]->id : 0;
+    for (LayoutEntry *e = g_layouts; e; e = e->next)
+        if (!memcmp(e->shader, ids, sizeof ids)) return e;
+    VkDescriptorSetLayoutBinding b[6 * VK_STAGE_BINDINGS];
+    uint32_t n = 0;
+    for (int k = 0; k < 6; k++)
+        for (int i = 0; st[k] && i < st[k]->nbind; i++)
+            b[n++] = (VkDescriptorSetLayoutBinding){st[k]->bind[i].binding, desc_type(st[k]->bind[i].kind), 1,
+                                                    vk_shader_vk_stage(st[k]->stage), NULL};
+    LayoutEntry *e = calloc(1, sizeof *e);
+    memcpy(e->shader, ids, sizeof ids);
+    VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, n, b};
+    VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &si, NULL, &e->set));
+    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &e->set};
+    VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &li, NULL, &e->layout));
+    e->nwrites = n;
+    e->next = g_layouts, g_layouts = e;
+    return e;
+}
+
+static void fill_pipe(VkPipe *p, LayoutEntry *l, VkShader *const st[6]) {
+    p->layout = l->layout, p->set_layout = l->set, p->nwrites = l->nwrites;
+    for (int k = 0; k < 5; k++) p->stage[k] = st[k];
+}
+
+static VkPipelineShaderStageCreateInfo stage_info(VkShader *s, VkShaderModule m, VkSpecializationInfo *spec,
+                                                  VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *sub) {
+    VkPipelineShaderStageCreateInfo i = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    i.stage = vk_shader_vk_stage(s->stage), i.module = m, i.pName = "main", i.pSpecializationInfo = spec;
+    if (s->warp32 && g_vk.caps.subgroup_size != 32 && g_vk.caps.subgroup_ctl &&
+        (g_vk.caps.subgroup_req_stages & i.stage)) {
+        *sub = (VkPipelineShaderStageRequiredSubgroupSizeCreateInfo){
+            VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, NULL, 32};
+        i.pNext = sub;
+    }
+    return i;
+}
+
+static void timed(uint64_t t0, VkResult r, const char *what, const char *key) {
+    uint64_t ns = plat_now_ns() - t0;
+    g_ns += ns;
+    if (ns > g_max_ns) g_max_ns = ns;
+    if (r == VK_SUCCESS) {
+        g_made++;
+        if (ns > 17000000) rt_log("vk pipe: a %s pipeline (%s) took %.1f ms to make: a hitch", what, key, ns / 1e6);
+    } else {
+        g_failed++;
+        rt_log("vk pipe: making a %s pipeline (%s) failed: %s; its draws are skipped", what, key, vk_result_name(r));
+    }
+}
+
+// The module stage i uses in this pipeline: a variant when the vertex formats or the stage before need one
+// (vk-pipelines.md#module-variants).
+static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey *k) {
+    VkSpirvChange c = {0};
+    if (i == 0) {   // integer attribute formats: integer inputs
+        for (uint32_t loc = 0; loc < 16; loc++) {
+            if (!(st[0]->inputs_mask >> loc & 1)) continue;
+            uint32_t w = k->vattr[loc];
+            int kind = vk_format_int_kind(vk_state_vertex_format((int)vk_state_field(VKS_VATTR_FORMAT, (const uint8_t *)&w)));
+            c.uint_in |= (kind == 1) << loc, c.sint_in |= (uint32_t)(kind == 2) << loc;
+        }
+    } else if (i == 2 && st[2]->passthrough) {   // copies of the generics the stage before writes (and the next reads)
+        const VkShader *prev = st[4] ? st[4] : st[0];
+        uint32_t written = prev->outputs_generic, read = st[1] ? st[1]->inputs_mask : 0;
+        c.demote_in = ~written, c.demote_out = ~(written | read);
+    } else if (i == 1) {   // inputs no stage before writes; outputs to targets that are not set (dropped, as on NVN)
+        const VkShader *prev = st[2] ? st[2] : st[4] ? st[4] : st[0];
+        uint32_t written = prev->outputs_generic | (st[2] && st[2]->passthrough ? st[1]->inputs_mask : 0);
+        c.demote_in = st[1]->inputs_mask & ~written;
+        for (uint32_t t = 0; t < 8; t++)
+            if ((st[1]->outputs_mask >> (4 * t) & 15) && !k->color_fmt[t]) c.demote_out |= 1u << t;
+    }
+    return vk_shader_module(st[i], &c);
+}
+
+// The vertex input: the attributes the vertex shader reads; one without a format reads (0, 0, 0, 1) from binding 16.
+typedef struct { VkVertexInputAttributeDescription at[32]; VkVertexInputBindingDescription bd[17]; } VertexInput;
+
+static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, const VkShader *vs, VertexInput *v) {
+    VkVertexInputAttributeDescription *at = v->at;
+    VkVertexInputBindingDescription *bd = v->bd;
+    uint32_t nat = 0, nbd = 0, used_streams = 0, need_default = 0;
+    for (uint32_t loc = 0; loc < 16; loc++) {
+        if (!(vs->inputs_mask >> loc & 1)) continue;
+        uint32_t w = k->vattr[loc];
+        uint32_t fmt = vk_state_field(VKS_VATTR_FORMAT, (const uint8_t *)&w);
+        VkFormat vf = vk_state_vertex_format((int)fmt);
+        if (!fmt || !vf) {
+            if (fmt) rt_log("vk pipe: vertex attribute %u has format %s, which has no Vulkan vertex format: it reads "
+                            "(0, 0, 0, 1)", loc, vk_format_name((int)fmt));
+            at[nat++] = (VkVertexInputAttributeDescription){loc, 16, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
+            need_default = 1;
+            continue;
+        }
+        uint32_t stream = vk_state_field(VKS_VATTR_STREAM, (const uint8_t *)&w);
+        at[nat++] = (VkVertexInputAttributeDescription){loc, stream, vf, vk_state_field(VKS_VATTR_OFFSET, (const uint8_t *)&w)};
+        used_streams |= 1u << stream;
+    }
+    for (uint32_t s = 0; s < 16; s++)
+        if (used_streams >> s & 1)
+            bd[nbd++] = (VkVertexInputBindingDescription){s, 0, k->vinstance >> s & 1 ? VK_VERTEX_INPUT_RATE_INSTANCE
+                                                                                      : VK_VERTEX_INPUT_RATE_VERTEX};
+    if (need_default) bd[nbd++] = (VkVertexInputBindingDescription){16, 0, VK_VERTEX_INPUT_RATE_INSTANCE};
+    return (VkPipelineVertexInputStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, NULL, 0, nbd,
+                                                  bd, nat, at};
+}
+
+static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipelineLayout layout) {
+    VkPipelineShaderStageCreateInfo stages[5];
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub[5];
+    VkSpecializationMapEntry me = {0, 0, 4};
+    VkSpecializationInfo spec = {1, &me, 4, &k->point_size};
+    uint32_t ns = 0;
+    for (int i = 0; i < 5; i++)
+        if (st[i]) stages[ns] = stage_info(st[i], stage_module(i, st, k), i == 0 ? &spec : NULL, &sub[ns]), ns++;
+    VertexInput vin;
+    VkPipelineVertexInputStateCreateInfo vi = vertex_input(k, st[0], &vin);
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
+                                                 (VkPrimitiveTopology)k->topology_class};
+    VkPipelineTessellationStateCreateInfo ts = {VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO, NULL, 0,
+                                                k->patch_points ? k->patch_points : 3};
+    VkPipelineViewportDepthClipControlCreateInfoEXT clip = {
+        VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT, NULL, VK_TRUE};
+    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    if (k->depth_minus_one && g_vk.caps.depth_clip_control) vp.pNext = &clip;
+    static const VkPolygonMode PM[3] = {VK_POLYGON_MODE_POINT, VK_POLYGON_MODE_LINE, VK_POLYGON_MODE_FILL};
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.depthClampEnable = k->depth_clamp, rs.polygonMode = PM[k->polygon_mode < 3 ? k->polygon_mode : 2];
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = (VkSampleCountFlagBits)(k->samples ? k->samples : 1);
+    ms.pSampleMask = &k->sample_mask, ms.alphaToCoverageEnable = k->a2c;
+    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    ds.maxDepthBounds = 1.0f;
+    VkPipelineColorBlendAttachmentState cb[8];
+    uint32_t ncolor = 0;
+    for (uint32_t t = 0; t < 8; t++)
+        if (k->color_fmt[t]) ncolor = t + 1;
+    for (uint32_t t = 0; t < ncolor; t++) {
+        const uint8_t *b = k->blend[t];
+        int on = (k->blend_enable >> t & 1) && !(k->color_int >> t & 1) && k->color_fmt[t];
+        cb[t] = (VkPipelineColorBlendAttachmentState){
+            (VkBool32)on, vk_state_blend_factor(b[0]), vk_state_blend_factor(b[1]), vk_state_blend_op(b[4]),
+            vk_state_blend_factor(b[2]), vk_state_blend_factor(b[3]), vk_state_blend_op(b[5]),
+            (VkColorComponentFlags)(k->channel_mask >> (4 * t) & 15)};
+    }
+    VkPipelineColorBlendStateCreateInfo bs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    bs.logicOpEnable = k->logic_op != 3 && g_vk.caps.logic_op, bs.logicOp = vk_state_logic_op(k->logic_op);
+    bs.attachmentCount = ncolor, bs.pAttachments = cb;
+    static const VkDynamicState DYN[] = {
+        VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT, VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT, VK_DYNAMIC_STATE_CULL_MODE,
+        VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
+        VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE,
+        VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE,
+        VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
+        VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE, VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_DEPTH_BIAS,
+        VK_DYNAMIC_STATE_BLEND_CONSTANTS, VK_DYNAMIC_STATE_DEPTH_BOUNDS, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+        VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0,
+                                           sizeof DYN / sizeof *DYN, DYN};
+    VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = ncolor, ri.pColorAttachmentFormats = (const VkFormat *)k->color_fmt;
+    ri.depthAttachmentFormat = (VkFormat)k->depth_fmt, ri.stencilAttachmentFormat = (VkFormat)k->stencil_fmt;
+    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri};
+    ci.stageCount = ns, ci.pStages = stages, ci.pVertexInputState = &vi, ci.pInputAssemblyState = &ia;
+    ci.pTessellationState = st[3] || st[4] ? &ts : NULL, ci.pViewportState = &vp, ci.pRasterizationState = &rs;
+    ci.pMultisampleState = &ms, ci.pDepthStencilState = &ds, ci.pColorBlendState = &bs, ci.pDynamicState = &dy;
+    ci.layout = layout;
+    VkPipeline pipe = VK_NULL_HANDLE;
+    uint64_t t0 = plat_now_ns();
+    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, &ci, NULL, &pipe);
+    char name[64];
+    snprintf(name, sizeof name, "vs %.12s fs %.12s", st[0]->key, st[1] ? st[1]->key : "-");
+    timed(t0, r, "graphics", name);
+    if (r == VK_SUCCESS) vk_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipe, "%s", name);
+    return r == VK_SUCCESS ? pipe : VK_NULL_HANDLE;
+}
+
+VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
+    uint64_t h = key_hash(k, sizeof *k);
+    PipeEntry **b = &g_pipes[h & (BUCKETS - 1)];
+    for (PipeEntry *e = *b; e; e = e->next)
+        if (!e->cs && !memcmp(&e->key, k, sizeof *k)) return &e->p;
+    VkShader *st[6] = {0};
+    for (int i = 0; i < 5; i++)
+        if (k->shader[i] && !(st[i] = vk_shader_get(k->shader[i]))) return NULL;   // translating: not cached yet
+    PipeEntry *e = calloc(1, sizeof *e);
+    e->key = *k;
+    e->next = *b, *b = e;
+    for (int i = 0; i < 5; i++)
+        if (st[i] && !st[i]->module) return &e->p;   // a stage that cannot be used: no pipeline (logged by its shader)
+    if (!st[0]) return &e->p;
+    LayoutEntry *l = layout_for(st);
+    fill_pipe(&e->p, l, st);
+    e->p.pipe = make_graphics(k, st, l->layout);
+    return &e->p;
+}
+
+VkPipe *vk_pipe_compute(VkShader *cs) {
+    PipeEntry **b = &g_pipes[cs->id & (BUCKETS - 1)];
+    for (PipeEntry *e = *b; e; e = e->next)
+        if (e->cs == cs->id) return &e->p;
+    PipeEntry *e = calloc(1, sizeof *e);
+    e->cs = cs->id;
+    e->next = *b, *b = e;
+    if (!cs->module) return &e->p;
+    VkShader *st[6] = {cs};
+    LayoutEntry *l = layout_for(st);
+    fill_pipe(&e->p, l, st);
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub;
+    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = stage_info(cs, cs->module, NULL, &sub), ci.layout = l->layout;
+    if (ci.stage.pNext && cs->workgroup[0] % 32 == 0) ci.stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    uint64_t t0 = plat_now_ns();
+    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, &e->p.pipe);
+    timed(t0, r, "compute", cs->key);
+    if (r != VK_SUCCESS) e->p.pipe = VK_NULL_HANDLE;
+    return &e->p;
+}
+
+// ---- the driver's pipeline cache on disk, one file per device and driver (the driver checks its own header too)
+void vk_pipe_cache_load(void) {
+    const uint8_t *u = g_vk.props.pipelineCacheUUID;
+    snprintf(g_cache_path, sizeof g_cache_path,
+             "%s/vk-pipelines-%04x-%04x-%08x-%02x%02x%02x%02x%02x%02x%02x%02x.bin", g_vkcfg.cache_dir,
+             g_vk.props.vendorID, g_vk.props.deviceID, g_vk.props.driverVersion, u[0], u[1], u[2], u[3], u[4], u[5],
+             u[6], u[7]);
+    uint64_t n = 0;
+    uint8_t *data = plat_file_read(g_cache_path, &n);
+    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, data ? n : 0, data};
+    if (vkCreatePipelineCache(g_vk.dev, &ci, NULL, &g_cache) != VK_SUCCESS) {
+        ci.initialDataSize = 0, ci.pInitialData = NULL;   // a file the driver refuses: start empty
+        VK_CHECK(vkCreatePipelineCache(g_vk.dev, &ci, NULL, &g_cache));
+        n = 0;
+    }
+    g_cache_loaded = data ? n : 0;
+    rt_log("vk pipe: pipeline cache %s: %llu bytes read", g_cache_path, (unsigned long long)g_cache_loaded);
+    free(data);
+}
+
+void vk_pipe_cache_save_to(const char *path) {
+    size_t n = 0;
+    if (!g_cache || vkGetPipelineCacheData(g_vk.dev, g_cache, &n, NULL) != VK_SUCCESS || !n) return;
+    uint8_t *data = malloc(n);
+    if (vkGetPipelineCacheData(g_vk.dev, g_cache, &n, data) == VK_SUCCESS) {
+        if (plat_file_replace(path, data, n)) rt_log("vk pipe: pipeline cache written: %zu bytes to %s", n, path);
+        else rt_log("vk pipe: the pipeline cache could not be written to %s", path);
+    }
+    free(data);
+}
+
+void vk_pipe_cache_save(void) {
+    plat_mkdir_p(g_vkcfg.cache_dir);
+    vk_pipe_cache_save_to(g_cache_path);
+}
+
+void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded) {
+    *made = g_made, *failed = g_failed, *ns = g_ns, *max_ns = g_max_ns, *cache_loaded = g_cache_loaded;
+}
+
+void vk_pipe_destroy(void) {
+    vk_pipe_cache_save();
+    for (int b = 0; b < BUCKETS; b++)
+        while (g_pipes[b]) {
+            PipeEntry *e = g_pipes[b];
+            g_pipes[b] = e->next;
+            if (e->p.pipe) vkDestroyPipeline(g_vk.dev, e->p.pipe, NULL);
+            free(e);
+        }
+    while (g_layouts) {
+        LayoutEntry *l = g_layouts;
+        g_layouts = l->next;
+        vkDestroyPipelineLayout(g_vk.dev, l->layout, NULL);
+        vkDestroyDescriptorSetLayout(g_vk.dev, l->set, NULL);
+        free(l);
+    }
+    if (g_cache) vkDestroyPipelineCache(g_vk.dev, g_cache, NULL);
+    g_cache = VK_NULL_HANDLE;
+    rt_log("vk pipe: %llu pipelines made in %.1f ms (longest %.1f ms), %llu failed", (unsigned long long)g_made,
+           g_ns / 1e6, g_max_ns / 1e6, (unsigned long long)g_failed);
+}

@@ -1,0 +1,582 @@
+// The game's memory pools as Vulkan buffers: each pool with host memory behind it (CPU-visible pools and physical
+// pools) is imported whole (VK_EXT_external_memory_host), so the GPU reads and writes the game's own bytes: no copy,
+// no write-back, and what the CPU wrote before a submission is what the GPU sees. A virtual pool has no memory of its
+// own; its addresses reach a physical pool's import through the front end's page table (gfx_gpu_to_host).
+// doc: docs/dev/reference/vk-memory.md#pools
+//
+// A discrete GPU reads imported memory over its bus: measured on the court, ~19 ms of GPU work a frame instead of
+// ~1.6 ms (vk-memory.md#mirrors). There a pool the GPU reads gets a mirror, a device-local copy at the same offsets:
+// - draws read vertices, indices, uniform and read-only storage buffers from the mirror (vk_pool_read);
+// - at each job's start the pages the CPU wrote since the last job (the host's write tracking) are copied from the
+//   import into the mirror by the GPU, so a job sees the bytes as of its start;
+// - what the GPU writes (storage stores, copies, fills, uniform updates) goes to the import as before, and the 64 KiB
+//   granules it wrote are read from the import from then on (vk_pool_wrote), so no write-back is needed.
+// Without write tracking, on an integrated GPU (its memory is the host's) or with --vk-pools import, pools are read
+// in place.
+//
+// A driver without host import (or --vk-pools copy) gets copies: each pool is a device buffer of its own; at each
+// job's start the pages the CPU wrote are uploaded through the job's staging arena, and at its end the ranges the GPU
+// wrote are copied to staging and written into the game's memory by the completion thread before the job's other
+// posts (vk-memory.md#copy-mode). A page whose GPU write-back is still pending waits (its CPU bytes would overwrite
+// the GPU's). Copies need the host's write tracking.
+#include <stdlib.h>
+#include <string.h>
+
+#include "vk_int.h"
+
+typedef struct {
+    uint8_t *lo, *hi;          // the imported host range (aligned outwards to the import alignment)
+    uint64_t serial;
+    uint32_t flags;            // NVNmemoryPoolFlags
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    uint64_t dead_after;       // finalized: freed once the GPU completed this fence value (0: live)
+    int mstate;                // M_NONE, M_WANTED (read: made at the next job's start), M_ON, M_REFUSED
+    VkBuf mirror;              // M_ON: the device-local copy of [lo, hi); copy mode: the pool's own buffer
+    uint8_t *gw;               // a bit per 64 KiB granule the GPU writes: read from the import (NULL: none)
+    int copy;                  // copy mode: buf is mirror.buf, no import
+    int fresh;                 // copy mode: uploaded whole at the next job
+    uint64_t *dirty;           // copy mode: a bit per 4 KiB page the CPU wrote and the GPU has not been given
+    uint64_t *wb;              // copy mode: per 4 KiB page, the last job that writes it back (pending until done)
+} Import;
+
+enum { M_NONE, M_WANTED, M_ON, M_REFUSED };
+enum { GRAN_SHIFT = 16 };
+enum { POOLS_UNDECIDED = -1, POOLS_IMPORT, POOLS_MIRROR, POOLS_COPY };
+typedef struct { uint8_t *host; uint64_t n; } WbRange;
+static WbRange *g_wbr;         // copy mode: the ranges the job being recorded writes (replay thread)
+static uint32_t g_nwbr, g_wbr_cap;
+static uint64_t g_up_bytes, g_up_jobs, g_wb_bytes, g_deferred;
+static int g_mode = POOLS_UNDECIDED, g_last_mode = POOLS_UNDECIDED;   // last: kept after the end (self-tests)
+static uint64_t g_mirror_bytes, g_mirror_budget, g_wanted;
+static uint64_t g_scan_ns, g_scans, g_sync_jobs, g_copied, g_regions, g_refused, g_gpu_granules, g_made_mirrors;
+static uint64_t *g_pages;      // plat_mem_written's output (replay thread, under g_lock)
+static uint64_t g_pages_cap;
+static VkBufferCopy *g_cp;
+static uint32_t g_cp_cap;
+
+static Import *g_imp;
+static uint32_t g_nimp, g_cap;
+static PlatMutex g_lock;        // the table (guest threads add, the replay thread looks up)
+static VkBuf g_zero;
+static uint64_t g_bytes, g_failed;
+
+static const VkBufferUsageFlags USAGE =
+    VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
+    VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
+
+static int import_range(uint8_t *lo, uint64_t size, VkBuffer *buf, VkDeviceMemory *mem) {
+    VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+    VkResult r = vkGetMemoryHostPointerPropertiesEXT(g_vk.dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+                                                     lo, &hp);
+    if (r != VK_SUCCESS || !hp.memoryTypeBits) {
+        rt_log("vk pool: the driver cannot import host memory at %p (%s)", (void *)lo, vk_result_name(r));
+        return 0;
+    }
+    VkExternalMemoryBufferCreateInfo eb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, NULL,
+                                           VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
+    VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &eb, 0, size, USAGE, VK_SHARING_MODE_EXCLUSIVE};
+    VK_CHECK(vkCreateBuffer(g_vk.dev, &bi, NULL, buf));
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(g_vk.dev, *buf, &req);
+    int type = vk_mem_type(req.memoryTypeBits & hp.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (type < 0) type = vk_mem_type(req.memoryTypeBits & hp.memoryTypeBits, 0);
+    if (type < 0) {
+        rt_log("vk pool: no memory type both the buffer (%#x) and the import (%#x) allow", req.memoryTypeBits,
+               hp.memoryTypeBits);
+        vkDestroyBuffer(g_vk.dev, *buf, NULL);
+        return 0;
+    }
+    VkImportMemoryHostPointerInfoEXT ii = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, NULL,
+                                           VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, lo};
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ii, size, (uint32_t)type};
+    r = vkAllocateMemory(g_vk.dev, &ai, NULL, mem);
+    if (r != VK_SUCCESS) {
+        rt_log("vk pool: importing %llu bytes at %p failed (%s)", (unsigned long long)size, (void *)lo,
+               vk_result_name(r));
+        vkDestroyBuffer(g_vk.dev, *buf, NULL);
+        return 0;
+    }
+    VK_CHECK(vkBindBufferMemory(g_vk.dev, *buf, *mem, 0));
+    return 1;
+}
+
+// The first pool decides how pools are read: in place, or through mirrors (above).
+static void decide(const uint8_t *lo, uint64_t n) {   // g_lock held
+    g_scan_ns = g_scans = g_sync_jobs = g_copied = g_regions = g_refused = g_gpu_granules = g_made_mirrors = 0;
+    const char *want = g_vkcfg.pools && *g_vkcfg.pools ? g_vkcfg.pools : "auto";
+    uint64_t heap = 0;
+    for (uint32_t i = 0; i < g_vk.memp.memoryHeapCount; i++)
+        if (g_vk.memp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && g_vk.memp.memoryHeaps[i].size > heap)
+            heap = g_vk.memp.memoryHeaps[i].size;
+    g_mirror_budget = heap / 2;   // the rest for textures and render targets
+    g_pages_cap = n / 4096 + 1;
+    g_pages = malloc(g_pages_cap * sizeof *g_pages);
+    int tracked = g_pages && plat_mem_written((uint64_t)(uintptr_t)lo, n, g_pages, 0) >= 0;
+    g_up_bytes = g_up_jobs = g_wb_bytes = g_deferred = 0;
+    const char *why;
+    if (!strcmp(want, "copy") || !g_vk.caps.host_import) {
+        why = g_vk.caps.host_import ? "--vk-pools copy" : "the driver cannot import host memory";
+        if (!tracked)
+            rt_fatal("vk: %s and this host does not say which pages the CPU wrote, so the game's memory cannot reach "
+                     "the GPU. Use a driver with VK_EXT_external_memory_host (docs/dev/reference/vk-caps.md#host-import)",
+                     why);
+        g_mode = g_last_mode = POOLS_COPY;
+        rt_log("vk pool: pools are copied to device buffers (%s): the CPU's writes go up at each job's start, the GPU's "
+               "come back at its end (vk-memory.md#copy-mode)", why);
+        return;
+    }
+    if (!strcmp(want, "import")) g_mode = POOLS_IMPORT, why = "--vk-pools import";
+    else if (!tracked) g_mode = POOLS_IMPORT, why = "this host does not tell which pages the CPU wrote";
+    else if (!strcmp(want, "mirror")) g_mode = POOLS_MIRROR, why = "--vk-pools mirror";
+    else if (g_vk.caps.discrete) g_mode = POOLS_MIRROR, why = "a discrete GPU reads host memory over its bus";
+    else g_mode = POOLS_IMPORT, why = "this GPU is not discrete: host memory is its own";
+    g_last_mode = g_mode;
+    if (g_mode == POOLS_MIRROR)
+        rt_log("vk pool: pools the GPU reads get a device-local mirror (%s; up to %llu MiB, vk-memory.md#mirrors)", why,
+               (unsigned long long)(g_mirror_budget >> 20));
+    else
+        rt_log("vk pool: pools are read in place, in host memory (%s; vk-memory.md#mirrors)", why);
+}
+
+// Copy mode: the pool's own device buffer (device-local memory, host memory if that is full).
+static int copy_make(uint8_t *lo, uint64_t size, VkBuf *b) {
+    if (vk_buf_make(b, size, USAGE, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "pool copy")) return 1;
+    return vk_buf_make(b, size, USAGE, 0, "pool copy") || (rt_log("vk pool: no memory for a copy of %llu bytes at %p",
+                                                                  (unsigned long long)size, (void *)lo), 0);
+}
+
+void vk_pool_made(const GfxPool *p) {
+    if (!p->mem || !p->size) return;   // a virtual pool: its pages are imported as part of physical pools
+    uint64_t a = g_vk.caps.host_import && g_vk.caps.import_align ? g_vk.caps.import_align : 4096;
+    uint8_t *lo = (uint8_t *)((uintptr_t)p->mem & ~(uintptr_t)(a - 1));
+    uint8_t *hi = (uint8_t *)(((uintptr_t)p->mem + p->size + a - 1) & ~(uintptr_t)(a - 1));
+    plat_mutex_lock(&g_lock);
+    if (g_mode == POOLS_UNDECIDED) decide(lo, (uint64_t)(hi - lo));
+    for (uint32_t i = 0; i < g_nimp; i++)   // two pools in one aligned stretch: a page shared at the seam
+        if (!g_imp[i].dead_after && lo < g_imp[i].hi && hi > g_imp[i].lo) {
+            rt_log("vk pool: pool %llu at %p overlaps import of pool %llu: its seam pages are imported once",
+                   (unsigned long long)p->serial, (void *)p->mem, (unsigned long long)g_imp[i].serial);
+            if (lo < g_imp[i].hi && lo >= g_imp[i].lo) lo = g_imp[i].hi;
+            if (hi > g_imp[i].lo && hi <= g_imp[i].hi) hi = g_imp[i].lo;
+        }
+    plat_mutex_unlock(&g_lock);
+    if (hi <= lo) return;
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkBuf own = {0};
+    int copy = g_mode == POOLS_COPY;
+    uint64_t n = (uint64_t)(hi - lo);
+    if (copy ? !copy_make(lo, n, &own) : !import_range(lo, n, &buf, &mem)) {
+        g_failed++;
+        rt_say("vk: pool %llu (%llu bytes, flags %#x) could not be %s: draws reading it read zeros",
+               (unsigned long long)p->serial, (unsigned long long)p->size, p->flags, copy ? "copied" : "imported");
+        return;
+    }
+    uint64_t *dirty = NULL, *wb = NULL;
+    if (copy) {
+        buf = own.buf;
+        dirty = calloc((size_t)((n >> 12) + 63) / 64, 8), wb = calloc((size_t)(n >> 12) + 1, 8);
+        if (!dirty || !wb) rt_fatal("vk: out of host memory for a pool copy's page lists");
+    }
+    vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)buf, "pool %llu flags %#x", (unsigned long long)p->serial, p->flags);
+    plat_mutex_lock(&g_lock);
+    if (g_nimp == g_cap) {
+        g_cap = g_cap ? g_cap * 2 : 256;
+        g_imp = realloc(g_imp, g_cap * sizeof *g_imp);
+    }
+    uint32_t i = 0;
+    while (i < g_nimp && g_imp[i].lo < lo) i++;
+    memmove(&g_imp[i + 1], &g_imp[i], (g_nimp - i) * sizeof *g_imp);
+    g_imp[i] = (Import){lo, hi, p->serial, p->flags, buf, mem, 0, M_NONE, own, NULL, copy, copy, dirty, wb};
+    g_nimp++;
+    g_bytes += (uint64_t)(hi - lo);
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_pool_gone(const GfxPool *p) {
+    uint64_t f = vk_sync_fence();
+    plat_mutex_lock(&g_lock);
+    for (uint32_t i = 0; i < g_nimp; i++)
+        if (g_imp[i].serial == p->serial && !g_imp[i].dead_after) g_imp[i].dead_after = f ? f : 1;
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_pool_gc(uint64_t completed) {
+    plat_mutex_lock(&g_lock);
+    for (uint32_t i = 0; i < g_nimp;) {
+        Import *m = &g_imp[i];
+        if (m->dead_after && m->dead_after <= completed) {
+            if (m->mstate == M_ON) g_mirror_bytes -= (uint64_t)(m->hi - m->lo), vk_buf_free(&m->mirror);
+            free(m->gw), free(m->dirty), free(m->wb);
+            if (m->copy) vk_buf_free(&m->mirror);
+            else vkDestroyBuffer(g_vk.dev, m->buf, NULL), vkFreeMemory(g_vk.dev, m->mem, NULL);
+            g_bytes -= (uint64_t)(m->hi - m->lo);
+            memmove(m, m + 1, (g_nimp - i - 1) * sizeof *m);
+            g_nimp--;
+        } else {
+            i++;
+        }
+    }
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_pool_mapped(const GfxMap *m) { (void)m; }   // the front end's page table is what gfx_gpu_to_host reads
+
+static Import *find(const uint8_t *host) {   // g_lock held: the live import holding host
+    uint32_t lo = 0, hi = g_nimp;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (g_imp[mid].lo <= host) lo = mid + 1;
+        else hi = mid;
+    }
+    for (uint32_t i = lo; i-- > 0;) {
+        if (host >= g_imp[i].hi) return NULL;
+        if (!g_imp[i].dead_after) return &g_imp[i];
+    }
+    return NULL;
+}
+
+static int granules_written(const Import *m, uint64_t off, uint64_t n) {
+    if (!m->gw || !n) return 0;
+    for (uint64_t g = off >> GRAN_SHIFT, e = (off + n - 1) >> GRAN_SHIFT; g <= e; g++)
+        if (m->gw[g >> 3] >> (g & 7) & 1) return 1;
+    return 0;
+}
+
+// read: the binding only reads (a mirror may serve it). g_lock is taken here.
+static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
+    uint64_t avail;
+    uint8_t *host = gfx_gpu_to_host(gpu, &avail);
+    if (!host) return 0;
+    // A virtual pool gives 64 KiB pages: the range is one span only where its pages follow each other in host memory.
+    uint64_t run = avail;
+    while (size && run < size) {
+        uint64_t a2;
+        uint8_t *next = gfx_gpu_to_host(gpu + run, &a2);
+        if (next != host + run) break;
+        run += a2;
+    }
+    plat_mutex_lock(&g_lock);
+    Import *m = find(host);
+    int ok = m != NULL;
+    if (ok) {
+        uint64_t to_end = (uint64_t)(m->hi - host);
+        *out = (VkSpan){m->buf, (VkDeviceSize)(host - m->lo), host, run < to_end ? run : to_end};
+        if (read && g_mode == POOLS_MIRROR) {
+            uint64_t n = size && size < out->avail ? size : out->avail;
+            if (m->mstate == M_ON && !granules_written(m, out->off, n)) out->buf = m->mirror.buf;
+            else if (m->mstate == M_NONE) m->mstate = M_WANTED, g_wanted++;
+        }
+    }
+    plat_mutex_unlock(&g_lock);
+    return ok;
+}
+
+int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, 0); }
+int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, 1); }
+
+static void wb_add(uint8_t *host, uint64_t n) {   // copy mode: a range the job writes (replay thread)
+    if (g_nwbr == g_wbr_cap) {
+        g_wbr_cap = g_wbr_cap ? g_wbr_cap * 2 : 256;
+        g_wbr = realloc(g_wbr, g_wbr_cap * sizeof *g_wbr);
+        if (!g_wbr) rt_fatal("vk: out of host memory for the pool copies' write-backs");
+    }
+    g_wbr[g_nwbr++] = (WbRange){host, n};
+}
+
+void vk_pool_wrote(uint64_t gpu, uint64_t size) {
+    if (g_mode == POOLS_COPY) {
+        while (size) {
+            uint64_t avail;
+            uint8_t *host = gfx_gpu_to_host(gpu, &avail);
+            if (!host || !avail) return;
+            uint64_t n = avail < size ? avail : size;
+            wb_add(host, n);
+            gpu += n, size -= n;
+        }
+        return;
+    }
+    if (g_mode != POOLS_MIRROR) return;
+    while (size) {   // a virtual pool's pages may lie in several imports
+        uint64_t avail;
+        uint8_t *host = gfx_gpu_to_host(gpu, &avail);
+        if (!host || !avail) return;
+        uint64_t n = avail < size ? avail : size;
+        plat_mutex_lock(&g_lock);
+        Import *m = find(host);
+        if (m) {
+            uint64_t ngran = ((uint64_t)(m->hi - m->lo) + (1u << GRAN_SHIFT) - 1) >> GRAN_SHIFT;
+            if (!m->gw) m->gw = calloc((size_t)(ngran + 7) / 8, 1);
+            uint64_t off = (uint64_t)(host - m->lo), end = off + n < (uint64_t)(m->hi - m->lo) ? off + n : (uint64_t)(m->hi - m->lo);
+            for (uint64_t g = off >> GRAN_SHIFT; m->gw && end > off && g <= (end - 1) >> GRAN_SHIFT; g++)
+                if (!(m->gw[g >> 3] >> (g & 7) & 1)) m->gw[g >> 3] |= (uint8_t)(1u << (g & 7)), g_gpu_granules++;
+        }
+        plat_mutex_unlock(&g_lock);
+        gpu += n, size -= n;
+    }
+}
+
+int vk_pool_flags(uint64_t gpu) {
+    uint8_t *host = gfx_gpu_to_host(gpu, NULL);
+    if (!host) return -1;
+    plat_mutex_lock(&g_lock);
+    const Import *m = find(host);
+    int f = m ? (int)m->flags : -1;
+    plat_mutex_unlock(&g_lock);
+    return f;
+}
+
+// ---- mirrors: made and brought up to date at a job's start (replay thread, outside a render pass)
+static int mirror_make(Import *m) {
+    uint64_t n = (uint64_t)(m->hi - m->lo);
+    const char *why = NULL;
+    // From here on the pages the CPU writes are copied at each job; the host must say which (memory it did not
+    // reserve with write tracking cannot).
+    if (plat_mem_written((uint64_t)(uintptr_t)m->lo, n, g_pages, 1) < 0) why = "the host does not track its writes";
+    else if (g_mirror_bytes + n > g_mirror_budget) why = "the mirrors' budget, half the GPU's memory, is used up";
+    else if (!vk_buf_make(&m->mirror, n, USAGE, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "pool mirror"))
+        why = "no device memory left";
+    if (why) {
+        m->mstate = M_REFUSED;
+        if (!g_refused++)
+            rt_log("vk pool: pool %llu (%llu KiB) gets no mirror (%s): its reads stay in host memory (slower; logged "
+                   "once, counted at the end)", (unsigned long long)m->serial, (unsigned long long)(n >> 10), why);
+        return 0;
+    }
+    vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)m->mirror.buf, "mirror of pool %llu", (unsigned long long)m->serial);
+    m->mstate = M_ON;
+    g_mirror_bytes += n, g_made_mirrors++;
+    return 1;
+}
+
+void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, uint64_t *bytes_back) {
+    *mode = g_last_mode == POOLS_MIRROR ? 1 : g_last_mode == POOLS_COPY ? 2 : 0;
+    *mirrors_made = g_made_mirrors, *bytes_copied = g_last_mode == POOLS_COPY ? g_up_bytes : g_copied;
+    *bytes_back = g_wb_bytes;
+}
+
+static void add_copy(VkDeviceSize off, VkDeviceSize n, uint32_t *k) {
+    if (*k && g_cp[*k - 1].srcOffset + g_cp[*k - 1].size == off) {
+        g_cp[*k - 1].size += n;
+        return;
+    }
+    if (*k == g_cp_cap) {
+        g_cp_cap = g_cp_cap ? g_cp_cap * 2 : 1024;
+        g_cp = realloc(g_cp, g_cp_cap * sizeof *g_cp);
+        if (!g_cp) rt_fatal("vk: out of host memory for the pool mirrors' copies");
+    }
+    g_cp[(*k)++] = (VkBufferCopy){off, off, n};
+}
+
+static void sync_barrier(VkCommandBuffer cb, int after) {
+    VkMemoryBarrier2 mb = after ? (VkMemoryBarrier2){VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL,
+                                                     VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT}
+                                : (VkMemoryBarrier2){VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL,
+                                                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                                                     VK_PIPELINE_STAGE_2_COPY_BIT,
+                                                     VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT};
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 1, &mb};
+    vkCmdPipelineBarrier2(cb, &di);
+}
+
+// ---- copy mode (vk-memory.md#copy-mode)
+static void pages_cap(uint64_t n) {   // g_lock held
+    if (n / 4096 + 1 <= g_pages_cap) return;
+    g_pages_cap = n / 4096 + 1;
+    g_pages = realloc(g_pages, g_pages_cap * sizeof *g_pages);
+    if (!g_pages) rt_fatal("vk: out of host memory for the pools' page lists");
+}
+
+static void upload(VkCommandBuffer cb, VkArena *arena, Import *m, uint64_t pg, uint64_t count, int *barrier) {
+    uint64_t off = pg << 12, len = count << 12, n = (uint64_t)(m->hi - m->lo);
+    if (off + len > n) len = n - off;
+    VkBuffer sb;
+    VkDeviceSize so;
+    uint8_t *st = vk_arena_get(arena, len, 16, &sb, &so);
+    memcpy(st, m->lo + off, len);
+    if (!*barrier) sync_barrier(cb, 0), *barrier = 1;
+    VkBufferCopy c = {so, off, len};
+    vkCmdCopyBuffer(cb, sb, m->buf, 1, &c);
+    g_up_bytes += len, g_regions++;
+}
+
+// The pages of one pool the CPU wrote, through staging into its buffer, in runs of up to 16 MiB. A page whose
+// write-back is pending (a job not completed writes it) waits: its host bytes do not have the GPU's yet.
+static void copy_pool(VkCommandBuffer cb, VkArena *arena, Import *m, uint64_t completed, int *barrier) {
+    uint64_t lo = (uint64_t)(uintptr_t)m->lo, n = (uint64_t)(m->hi - m->lo), npages = n >> 12, nw = (npages + 63) / 64;
+    pages_cap(n);
+    int64_t got = plat_mem_written(lo, n, g_pages, 1);
+    g_scans++;
+    if (got < 0 || m->fresh) {
+        for (uint64_t pg = 0; pg < npages; pg++) m->dirty[pg >> 6] |= 1ull << (pg & 63);
+        m->fresh = 0;
+    }
+    for (int64_t p = 0; p < got; p++) {
+        uint64_t pg = (g_pages[p] - lo) >> 12;
+        if (pg < npages) m->dirty[pg >> 6] |= 1ull << (pg & 63);
+    }
+    uint64_t start = 0, count = 0;
+    for (uint64_t w = 0; w < nw; w++) {
+        if (!m->dirty[w] && !count) continue;
+        for (uint64_t b = 0; b < 64; b++) {
+            uint64_t pg = w * 64 + b;
+            int set = pg < npages && (m->dirty[w] >> b & 1), take = set && m->wb[pg] <= completed;
+            g_deferred += set && !take;
+            if (take) {
+                m->dirty[w] &= ~(1ull << b);
+                if (!count) start = pg;
+                if (++count < 4096) continue;
+            }
+            if (count) upload(cb, arena, m, start, count, barrier), count = 0;
+        }
+    }
+    if (count) upload(cb, arena, m, start, count, barrier);
+}
+
+static void copy_up(VkCommandBuffer cb, VkArena *arena) {
+    uint64_t t0 = plat_now_ns(), completed = vk_sync_completed();
+    int barrier = 0;
+    plat_mutex_lock(&g_lock);
+    for (uint32_t i = 0; i < g_nimp; i++)
+        if (!g_imp[i].dead_after && g_imp[i].copy) copy_pool(cb, arena, &g_imp[i], completed, &barrier);
+    plat_mutex_unlock(&g_lock);
+    if (barrier) sync_barrier(cb, 1);
+    g_up_jobs++, g_sync_jobs++, g_scan_ns += plat_now_ns() - t0;
+}
+
+static int cmp_wb(const void *a, const void *b) {
+    const WbRange *x = a, *y = b;
+    return (x->host > y->host) - (x->host < y->host);
+}
+
+// The ranges the job wrote, copied to staging at its end; the completion thread writes them into the game's memory
+// before the job's other posts (vk_sync.c finish_posts), so a report or event never comes before the data.
+void vk_pool_job_end(VkCommandBuffer cb, VkJob *j) {
+    if (g_mode != POOLS_COPY || !g_nwbr) return;
+    qsort(g_wbr, g_nwbr, sizeof *g_wbr, cmp_wb);
+    uint32_t k = 0;
+    for (uint32_t i = 1; i < g_nwbr; i++) {   // merge overlapping and touching ranges
+        if (g_wbr[i].host <= g_wbr[k].host + g_wbr[k].n) {
+            uint8_t *end = g_wbr[i].host + g_wbr[i].n;
+            if (end > g_wbr[k].host + g_wbr[k].n) g_wbr[k].n = (uint64_t)(end - g_wbr[k].host);
+        } else {
+            g_wbr[++k] = g_wbr[i];
+        }
+    }
+    VkMemoryBarrier2 before = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                               VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
+    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 1, &before};
+    vkCmdPipelineBarrier2(cb, &di);
+    plat_mutex_lock(&g_lock);
+    for (uint32_t i = 0; i <= k; i++) {
+        uint8_t *h = g_wbr[i].host;
+        uint64_t left = g_wbr[i].n;
+        Import *m;
+        while (left && (m = find(h)) && m->copy) {   // a range may run on into the next pool
+            uint64_t off = (uint64_t)(h - m->lo), len = (uint64_t)(m->hi - h) < left ? (uint64_t)(m->hi - h) : left;
+            if (len > (1u << 30)) len = 1u << 30;
+            VkBuffer sb;
+            VkDeviceSize so;
+            uint8_t *st = vk_arena_get(j->arena, len, 16, &sb, &so);
+            VkBufferCopy c = {off, so, len};
+            vkCmdCopyBuffer(cb, m->buf, sb, 1, &c);
+            vk_job_post(j, VKP_COPYBACK, (uint64_t)(uintptr_t)h, (uint32_t)len, (uint64_t)(uintptr_t)st);
+            for (uint64_t pg = off >> 12; pg <= (off + len - 1) >> 12; pg++) m->wb[pg] = j->seq;
+            g_wb_bytes += len, h += len, left -= len;
+        }
+    }
+    plat_mutex_unlock(&g_lock);
+    VkMemoryBarrier2 after = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                              VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT};
+    di.pMemoryBarriers = &after;
+    vkCmdPipelineBarrier2(cb, &di);
+    g_nwbr = 0;
+}
+
+// The pages the CPU wrote since the last job, copied into the mirrors; new mirrors filled whole. The barrier before
+// orders the earlier jobs' reads of the mirrors and their writes to the imports; the one after, this job's reads.
+// doc: docs/dev/reference/vk-memory.md#mirrors
+void vk_pool_sync(VkCommandBuffer cb, VkArena *arena) {
+    if (g_mode == POOLS_COPY) {
+        copy_up(cb, arena);
+        return;
+    }
+    if (g_mode != POOLS_MIRROR) return;
+    uint64_t t0 = plat_now_ns();
+    int copied = 0;
+    plat_mutex_lock(&g_lock);
+    for (uint32_t i = 0; i < g_nimp; i++) {
+        Import *m = &g_imp[i];
+        if (m->dead_after || (m->mstate != M_ON && m->mstate != M_WANTED)) continue;
+        uint64_t lo = (uint64_t)(uintptr_t)m->lo, n = (uint64_t)(m->hi - m->lo);
+        if (n / 4096 + 1 > g_pages_cap) {
+            g_pages_cap = n / 4096 + 1;
+            g_pages = realloc(g_pages, g_pages_cap * sizeof *g_pages);
+            if (!g_pages) rt_fatal("vk: out of host memory for the pool mirrors' page lists");
+        }
+        uint32_t k = 0;
+        if (m->mstate == M_WANTED) {
+            if (!mirror_make(m)) continue;
+            add_copy(0, n, &k);
+        } else {
+            int64_t got = plat_mem_written(lo, n, g_pages, 1);
+            g_scans++;
+            if (got < 0) add_copy(0, n, &k);   // the host could not tell this time: all of it
+            for (int64_t p = 0; p < got; p++) add_copy(g_pages[p] - lo, 4096, &k);
+        }
+        if (!k) continue;
+        if (!copied) sync_barrier(cb, 0), copied = 1;
+        vkCmdCopyBuffer(cb, m->buf, m->mirror.buf, k, g_cp);
+        for (uint32_t c = 0; c < k; c++) g_copied += g_cp[c].size;
+        g_regions += k;
+    }
+    plat_mutex_unlock(&g_lock);
+    if (copied) sync_barrier(cb, 1);
+    g_sync_jobs++, g_scan_ns += plat_now_ns() - t0;
+}
+
+VkBuffer vk_pool_zero(VkDeviceSize *size) {
+    if (!g_zero.buf) {
+        if (!vk_buf_make(&g_zero, 65536, USAGE, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                         "zero buffer"))
+            rt_fatal("vk: no memory for the zero buffer");
+        memset(g_zero.a.map, 0, 65536);
+    }
+    if (size) *size = 65536;
+    return g_zero.buf;
+}
+
+void vk_pool_destroy(void) {
+    uint32_t mirrored = 0, copies = 0;
+    for (uint32_t i = 0; i < g_nimp; i++) {
+        if (g_imp[i].mstate == M_ON) vk_buf_free(&g_imp[i].mirror), mirrored++;
+        free(g_imp[i].gw), free(g_imp[i].dirty), free(g_imp[i].wb);
+        if (g_imp[i].copy) vk_buf_free(&g_imp[i].mirror), copies++;
+        else vkDestroyBuffer(g_vk.dev, g_imp[i].buf, NULL), vkFreeMemory(g_vk.dev, g_imp[i].mem, NULL);
+    }
+    if (g_mode == POOLS_COPY)
+        rt_log("vk pool: copies at the end: %u pools; %llu jobs uploaded %.1f MiB in %llu ranges (%.3f ms a job), %.1f "
+               "MiB written back, %llu page uploads waited for a write-back", copies, (unsigned long long)g_up_jobs,
+               g_up_bytes / 1048576.0, (unsigned long long)g_regions,
+               g_up_jobs ? g_scan_ns / 1e6 / (double)g_up_jobs : 0.0, g_wb_bytes / 1048576.0,
+               (unsigned long long)g_deferred);
+    if (g_mode == POOLS_MIRROR)
+        rt_log("vk pool: mirrors at the end: %u pools, %.1f MiB (%llu pools refused); %llu jobs brought them up to date "
+               "in %.1f ms (%.3f ms a job; %llu scans of written pages), copying %.1f MiB in %llu ranges; %llu "
+               "granules of 64 KiB the GPU wrote are read in place", mirrored, g_mirror_bytes / 1048576.0,
+               (unsigned long long)g_refused, (unsigned long long)g_sync_jobs, g_scan_ns / 1e6,
+               g_sync_jobs ? g_scan_ns / 1e6 / (double)g_sync_jobs : 0.0, (unsigned long long)g_scans,
+               g_copied / 1048576.0, (unsigned long long)g_regions, (unsigned long long)g_gpu_granules);
+    free(g_imp);
+    free(g_pages), free(g_cp), free(g_wbr);
+    g_pages = NULL, g_cp = NULL, g_wbr = NULL, g_pages_cap = g_cp_cap = 0, g_nwbr = g_wbr_cap = 0;
+    g_mirror_bytes = 0, g_mode = POOLS_UNDECIDED;
+    g_imp = NULL, g_nimp = g_cap = 0;
+    vk_buf_free(&g_zero);
+    rt_log("vk pool: %llu bytes were imported at the end, %llu pools could not be", (unsigned long long)g_bytes,
+           (unsigned long long)g_failed);
+}

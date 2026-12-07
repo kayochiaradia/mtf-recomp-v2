@@ -1,0 +1,380 @@
+// Self-tests of the NVN2 front end on the null back end, the capture file it writes, and the SDK overrides of the
+// graphics boundary (nv::, nn::vi). No game: the front end's host procedures are called the way lifted code calls them.
+// doc: docs/dev/reference/nvn-objects.md#how-to-test-it
+#include <stdio.h>
+#include <string.h>
+
+#include "backend/gfx_backends.h"
+#include "base/log.h"
+#include "dispatch.h"
+#include "loader/override.h"
+#include "nvn/gfx_backend.h"
+#include "nvn/nvn.h"
+#include "nvn/nvn_api.h"
+#include "nvn/nvn_cmdbuf.h"
+#include "nvn/nvn_front.h"
+#include "nvn/nvn_work.h"
+#include "override/overrides.h"
+#include "platform/platform.h"
+#include "selftest.h"
+
+#define H(name) void nvn_h_##name(Cpu *c);
+H(nvnDeviceInitialize) H(nvnMemoryPoolInitialize) H(nvnMemoryPoolFinalize) H(nvnMemoryPoolMap)
+H(nvnMemoryPoolGetBufferAddress) H(nvnMemoryPoolGetFlags) H(nvnMemoryPoolGetSize) H(nvnMemoryPoolMapVirtual)
+H(nvnCommandBufferInitialize) H(nvnCommandBufferAddCommandMemory) H(nvnCommandBufferAddControlMemory)
+H(nvnCommandBufferBeginRecording) H(nvnCommandBufferEndRecording) H(nvnCommandBufferReportValue)
+H(nvnCommandBufferCopyBufferToBuffer) H(nvnQueueInitialize) H(nvnQueueSubmitCommands) H(nvnQueueFinish)
+H(nvnSyncInitialize) H(nvnQueueFenceSync) H(nvnSyncWait) H(nvnTextureBuilderGetStorageSize) H(nvnTextureInitialize)
+H(nvnWindowInitialize) H(nvnWindowAcquireTexture) H(nvnQueuePresentTexture) H(nvnWindowSetPresentInterval)
+H(nvnProgramInitialize) H(nvnProgramSetShaders)
+#undef H
+
+static uint64_t call(Cpu *c, GuestFn fn, const uint64_t *a, int n) {
+    for (int i = 0; i < n; i++) c->x[i] = a[i];
+    fn(c);
+    return c->x[0];
+}
+#define ARGS(...) (uint64_t[]){__VA_ARGS__}, (int)(sizeof((uint64_t[]){__VA_ARGS__}) / 8)
+#define CALL(c, name, ...) call((c), nvn_h_##name, ARGS(__VA_ARGS__))
+#define P(x) ((uint64_t)(uintptr_t)(x))
+
+static struct {
+    uint8_t *dev, *queue, *sync;
+    uint8_t *a, *b;            // pool objects: CPU-visible, and CPU_NO_ACCESS
+    uint8_t *amem, *bmem;
+    uint64_t agpu, bgpu;
+    char capture[1100];
+} g;
+
+static uint8_t *pool(Cpu *c, uint32_t flags, uint8_t *mem, uint64_t size) {
+    uint8_t *o = (uint8_t *)(uintptr_t)st_alloc(0x100), b[0x40] = {0};
+    memcpy(b + 4, &flags, 4);
+    uint64_t m = P(mem);
+    memcpy(b + 0x10, &m, 8), memcpy(b + 0x18, &size, 8);
+    CHECK_EQ(CALL(c, nvnMemoryPoolInitialize, P(o), P(b)), 1);
+    return o;
+}
+
+// Device and pools; the back end is the null one inside a capture of 2 frames, which gfx-capture reads back.
+static void t_pools(Cpu *c) {
+    char dir[1000];
+    CHECK(st_folder("gfx", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    snprintf(g.capture, sizeof g.capture, "%s/t.nvncap", dir);
+    gfx_backend_set(gfx_capture_wrap(&gfx_null_backend, g.capture, 2));
+    g.dev = (uint8_t *)(uintptr_t)st_alloc(0x2000);
+    uint8_t db[0x40] = {0};
+    CHECK_EQ(CALL(c, nvnDeviceInitialize, P(g.dev), P(db)), 1);
+    uint32_t vis = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    uint32_t hidden = NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    g.amem = (uint8_t *)(uintptr_t)st_alloc(0x40000), g.bmem = (uint8_t *)(uintptr_t)st_alloc(0x10000);
+    g.a = pool(c, vis, g.amem, 0x40000), g.b = pool(c, hidden, g.bmem, 0x10000);
+    g.agpu = CALL(c, nvnMemoryPoolGetBufferAddress, P(g.a)), g.bgpu = CALL(c, nvnMemoryPoolGetBufferAddress, P(g.b));
+    CHECK_EQ(g.agpu, P(g.amem));                                        // the guest address is the GPU address
+    CHECK_EQ(CALL(c, nvnMemoryPoolMap, P(g.a)), P(g.amem));
+    CHECK_EQ(CALL(c, nvnMemoryPoolGetFlags, P(g.a)), vis);
+    CHECK_EQ(CALL(c, nvnMemoryPoolGetSize, P(g.a)), 0x40000);
+    CHECK(g.bgpu >= NVN_GPU_WINDOW_BASE && g.bgpu < NVN_GPU_WINDOW_BASE + NVN_GPU_WINDOW_SIZE);
+    CHECK_EQ(CALL(c, nvnMemoryPoolMap, P(g.b)), 0);                     // no CPU access: no mapping
+    uint64_t avail = 0;
+    CHECK_EQ(P(nvn_gpu_to_host(g.bgpu + 0x10, &avail)), P(g.bmem + 0x10));
+    CHECK_EQ(avail, 0x10000 - 0x10);
+    CHECK_EQ(P(nvn_gpu_to_host(g.agpu + 0x40000, NULL)), 0);            // one past the end
+    // memory the host wrote outside NVN (a decoded picture): to the back end inside a pool (the capture records it),
+    // counted only outside
+    uint64_t hw_in0, hw_out0, hw_in1, hw_out1;
+    nvn_host_writes(&hw_in0, &hw_out0);
+    nvn_host_wrote(g.agpu + 0x3000, 0x1000);
+    nvn_host_wrote(P(st_alloc(0x1000)), 0x1000);
+    nvn_host_writes(&hw_in1, &hw_out1);
+    CHECK_EQ(hw_in1 - hw_in0, 1);
+    CHECK_EQ(hw_out1 - hw_out0, 1);
+    // sparse: a physical pool's second page mapped into a virtual pool's third
+    uint8_t *pmem = (uint8_t *)(uintptr_t)st_alloc(0x20000);
+    uint8_t *phys = pool(c, NVN_MEMORY_POOL_FLAGS_PHYSICAL | hidden, pmem, 0x20000);
+    uint8_t *virt = pool(c, NVN_MEMORY_POOL_FLAGS_VIRTUAL | hidden, NULL, 0x40000);
+    uint64_t vgpu = CALL(c, nvnMemoryPoolGetBufferAddress, P(virt));
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20000, NULL)), 0);              // unmapped
+    uint64_t *rq = (uint64_t *)(uintptr_t)st_alloc(0x1000);
+    uint64_t map[5] = {P(phys), 0x10000, 0x20000, 0x10000, 0};
+    memcpy(rq, map, sizeof map);
+    CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 1);
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20008, &avail)), P(pmem + 0x10008));
+    CHECK_EQ(avail, 0x10000 - 8);                                       // to the end of the 64 KiB page
+    uint32_t v = 0xABCD1234;
+    nvn_gpu_write(vgpu + 0x20010, &v, 4, "test");
+    CHECK_EQ(*(uint32_t *)(void *)(pmem + 0x10010), 0xABCD1234);
+    uint64_t bad[5] = {P(phys), 0x10000, 0x21000, 0x10000, 0};          // not 64 KiB aligned: refused, nothing changes
+    memcpy(rq, bad, sizeof bad);
+    CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 0);
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20000, NULL)), P(pmem + 0x10000));
+    uint64_t unmap[5] = {0, 0, 0x20000, 0x10000, 0};
+    memcpy(rq, unmap, sizeof unmap);
+    CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 1);
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20000, NULL)), 0);
+    CALL(c, nvnMemoryPoolFinalize, P(virt));
+    CALL(c, nvnMemoryPoolFinalize, P(phys));
+    CHECK_EQ(nvn_gpu_pool(vgpu), 0);
+}
+
+// A recorded command buffer submitted to a queue: the null back end carries out what the CPU can see.
+static void t_submit(Cpu *c) {
+    uint8_t *cmd = (uint8_t *)(uintptr_t)st_alloc(0x100), *ctl = (uint8_t *)(uintptr_t)st_alloc(0x1000);
+    CHECK_EQ(CALL(c, nvnCommandBufferInitialize, P(cmd), P(g.dev)), 1);
+    CALL(c, nvnCommandBufferAddCommandMemory, P(cmd), P(g.a), 0, 0x1000);
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd), P(ctl), 0x1000);
+    for (int i = 0; i < 16; i++) g.amem[0x200 + i] = (uint8_t)(0x40 + i);
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    CALL(c, nvnCommandBufferReportValue, P(cmd), 0x1234, g.agpu + 0x100);
+    CALL(c, nvnCommandBufferCopyBufferToBuffer, P(cmd), g.agpu + 0x200, g.bgpu + 0x300, 16, 0);
+    uint64_t handle = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    CHECK(handle != 0);
+    CHECK_EQ(*(uint32_t *)(void *)(g.amem + 0x100), 0);                 // nothing runs before the submit
+    g.queue = (uint8_t *)(uintptr_t)st_alloc(0x2000);
+    uint8_t qb[0x80] = {0};
+    uint64_t dev = P(g.dev);
+    memcpy(qb + 8, &dev, 8);
+    CHECK_EQ(CALL(c, nvnQueueInitialize, P(g.queue), P(qb)), 1);
+    uint64_t *hs = (uint64_t *)(uintptr_t)st_alloc(0x1000);
+    hs[0] = handle;
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs));
+    CHECK_EQ(*(uint32_t *)(void *)(g.amem + 0x100), 0x1234);
+    CHECK(!memcmp(g.bmem + 0x300, g.amem + 0x200, 16));                 // a GPU write into a CPU_NO_ACCESS pool
+    g.sync = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    CHECK_EQ(CALL(c, nvnSyncInitialize, P(g.sync), P(g.dev)), 1);
+    CHECK_EQ(CALL(c, nvnSyncWait, P(g.sync), 0), NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);   // never fenced
+    CALL(c, nvnQueueFenceSync, P(g.queue), P(g.sync), NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
+    CHECK_EQ(CALL(c, nvnSyncWait, P(g.sync), 1000000), NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED);
+    CALL(c, nvnQueueFinish, P(g.queue));
+    // Handle lifetime: a handle lives until the control memory its 16 bytes were counted in is added again. Two
+    // adjacent chunks of 32 bytes; the second handle fills the first chunk exactly: adding the second chunk (the next
+    // 32 bytes) keeps it, adding the first again retires both.
+    uint8_t *cmd2 = (uint8_t *)(uintptr_t)st_alloc(0x100), *blk = (uint8_t *)(uintptr_t)st_alloc(0x40);
+    CHECK_EQ(CALL(c, nvnCommandBufferInitialize, P(cmd2), P(g.dev)), 1);
+    CALL(c, nvnCommandBufferAddCommandMemory, P(cmd2), P(g.a), 0, 0x1000);
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd2), P(blk), 0x20);
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd2));
+    uint64_t h1 = CALL(c, nvnCommandBufferEndRecording, P(cmd2));
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd2));
+    uint64_t h2 = CALL(c, nvnCommandBufferEndRecording, P(cmd2));
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd2), P(blk + 0x20), 0x20);
+    CHECK(nvn_rec_is_live(h1) && nvn_rec_is_live(h2));
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd2), P(blk), 0x20);
+    CHECK(!nvn_rec_is_live(h1) && !nvn_rec_is_live(h2));
+}
+
+// A program of one fragment shader: the shader is kept once by its bytes, whichever program or place names it, and
+// its code is cut where the game's padding starts.
+static void t_programs(Cpu *c) {
+    uint8_t *ctl = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    uint32_t magic = 0x98761234u, size = 0x100;
+    uint16_t stage = 1;
+    memcpy(ctl, &magic, 4), memcpy(ctl + 0x44, &size, 4), memcpy(ctl + 0x56, &stage, 2);
+    for (int i = 0; i < 0x40; i++) g.amem[0x30000 + i] = (uint8_t)(i + 1);   // 0x40 bytes of code, then zeros
+    uint64_t *sd = (uint64_t *)(uintptr_t)st_alloc(0x1000);
+    sd[0] = g.agpu + 0x30000, sd[1] = P(ctl);
+    uint8_t *prog[2] = {(uint8_t *)(uintptr_t)st_alloc(0x100), (uint8_t *)(uintptr_t)st_alloc(0x100)};
+    uint64_t before = nvn_shader_count();
+    for (int i = 0; i < 2; i++) {
+        CHECK_EQ(CALL(c, nvnProgramInitialize, P(prog[i]), P(g.dev)), 1);
+        CHECK_EQ(CALL(c, nvnProgramSetShaders, P(prog[i]), 1, P(sd)), 1);
+    }
+    CHECK_EQ(nvn_shader_count(), before + 1);   // two programs, one shader
+    const GfxShader *sh = nvn_shader(before + 1);
+    CHECK(sh != NULL);
+    if (!sh) return;
+    CHECK_EQ(sh->stage, 1);
+    CHECK_EQ(sh->code_size, 0x40);
+    CHECK_EQ(sh->control_size, 0xd8);
+    CHECK(!memcmp(sh->code, g.amem + 0x30000, 0x40));
+}
+
+static uint64_t g_hook_frames, g_hook_when[4];
+static void hook(uint64_t frames, uint64_t when) {
+    if (frames <= 4) g_hook_when[frames - 1] = when;
+    g_hook_frames = frames;
+}
+
+// A window of two textures: acquire hands them out in turn, a present puts one on screen and gives the other back;
+// at interval 1 a second present right after the first is shown one 60 Hz period later.
+static void t_window(Cpu *c) {
+    uint8_t tb[0x80] = {0};
+    int32_t tw[] = {0, NVN_TEXTURE_TARGET_2D, 64, 32, 1, 1, NVN_FORMAT_RGBA8_SRGB, 0};
+    memcpy(tb + 0x20, tw, sizeof tw);
+    uint64_t pool_ptr = P(g.a), size = CALL(c, nvnTextureBuilderGetStorageSize, P(tb));
+    CHECK(size >= 64 * 32 * 4 && size <= 0x10000);
+    memcpy(tb + 0x10, &pool_ptr, 8);
+    uint8_t *tex[2];
+    uint64_t *list = (uint64_t *)(uintptr_t)st_alloc(0x1000);
+    for (int i = 0; i < 2; i++) {
+        uint64_t off = 0x10000 + (uint64_t)i * 0x10000;
+        memcpy(tb + 0x18, &off, 8);
+        tex[i] = (uint8_t *)(uintptr_t)st_alloc(0x100);
+        CHECK_EQ(CALL(c, nvnTextureInitialize, P(tex[i]), P(tb)), 1);
+        list[i] = P(tex[i]);
+    }
+    uint8_t wb[0x80] = {0};
+    int32_t n = 2, interval_minus_1 = -1;   // interval 0: presents are shown at once
+    uint64_t dev = P(g.dev), native = 0x1000, texs = P(list);
+    memcpy(wb + 8, &dev, 8), memcpy(wb + 0x10, &n, 4), memcpy(wb + 0x18, &native, 8);
+    memcpy(wb + 0x20, &interval_minus_1, 4), memcpy(wb + 0x28, &texs, 8);
+    uint8_t *win = (uint8_t *)(uintptr_t)st_alloc(0x1000);
+    CHECK_EQ(CALL(c, nvnWindowInitialize, P(win), P(wb)), 1);
+    CHECK_EQ(*(int32_t *)(void *)(win + 0x18), 64);                     // the crop: the whole texture
+    CHECK_EQ(*(int32_t *)(void *)(win + 0x1c), 32);
+    int32_t *idx = (int32_t *)(uintptr_t)st_alloc(0x1000);
+    nvn_set_present_hook(hook);
+    uint64_t before = nvn_window_frames();
+    for (int f = 0; f < 3; f++) {
+        CHECK_EQ(CALL(c, nvnWindowAcquireTexture, P(win), P(g.sync), P(idx)), NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS);
+        CHECK_EQ(*idx, f % 2);
+        CALL(c, nvnQueuePresentTexture, P(g.queue), P(win), (uint64_t)*idx);
+    }
+    CHECK_EQ(nvn_window_frames() - before, 3);
+    CALL(c, nvnWindowSetPresentInterval, P(win), 1);
+    CHECK_EQ(*(int32_t *)(void *)(win + 0x28), 1);
+    CALL(c, nvnWindowAcquireTexture, P(win), P(g.sync), P(idx));
+    CALL(c, nvnQueuePresentTexture, P(g.queue), P(win), (uint64_t)*idx);   // the first present at interval 1
+    nvn_set_present_hook(NULL);
+    CHECK_EQ(g_hook_frames, before + 4);
+    CHECK_EQ(g_hook_when[3] - g_hook_when[2], 16666667);   // one 60 Hz period after the previous present
+}
+
+// The capture of the run so far: names, objects, the submission, the memory it read and two presents, then its end.
+static void t_capture(Cpu *c) {
+    (void)c;
+    FILE *f = fopen(g.capture, "rb");
+    CHECK(f != NULL);
+    if (!f) return;
+    char magic[8];
+    uint32_t ver[2];
+    CHECK_EQ(fread(magic, 1, 8, f), 8);
+    CHECK(!memcmp(magic, "NVNCAP01", 8));
+    CHECK_EQ(fread(ver, 4, 2, f), 2);
+    CHECK_EQ(ver[0], 2);
+    int seen[16] = {0}, order_ok = 1, last = 0;
+    uint64_t end_frames = 0, copied_source = 0;
+    uint32_t h[2];
+    static uint8_t body[1 << 20];
+    while (fread(h, 4, 2, f) == 2) {
+        if (h[0] >= 16 || h[1] > sizeof body || fread(body, 1, h[1], f) != h[1]) {
+            CHECK(0);
+            break;
+        }
+        seen[h[0]]++;
+        if (h[0] == 9) {   // R_MEMORY {gpu, size, bytes}
+            uint64_t gpu;
+            memcpy(&gpu, body, 8);
+            if (gpu <= g.agpu + 0x200 && g.agpu + 0x200 < gpu + 0x1000) copied_source = 1;
+        }
+        if (h[0] == 11) memcpy(&end_frames, body, 8);
+        if (h[0] == 1 && last > 1) order_ok = 0;   // the names come first
+        last = (int)h[0];
+    }
+    fclose(f);
+    CHECK(seen[1] > 100);   // R_NAMES: every recorded command
+    CHECK(seen[2] >= 4);    // R_POOL
+    CHECK_EQ(seen[12], 2);  // R_MAP: the map and the unmap (the refused request changed nothing)
+    CHECK_EQ(seen[5], 1);   // R_SHADER: once
+    CHECK_EQ(seen[6], 2);   // R_PROGRAM: two programs
+    CHECK_EQ(seen[7], 1);   // R_SUBMIT
+    CHECK_EQ(seen[8], 2);   // R_PRESENT: the file ends after 2 frames
+    CHECK_EQ(seen[11], 1);  // R_END
+    CHECK_EQ(seen[13], 1);  // R_HOST_WRITE: the one inside a pool
+    CHECK_EQ(seen[14], 1);  // R_DEVICE: the device's initialization
+    CHECK_EQ(end_frames, 2);
+    CHECK(copied_source);
+    CHECK(order_ok);
+}
+
+// nv:: and nn::vi as the game calls them.
+static uint64_t ov(Cpu *c, const OvrEntry *e, int n, const char *sym, const uint64_t *a, int argc) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(e[i].symbol, sym)) return call(c, e[i].fn, a, argc);
+    CHECK(0);
+    return ~0ull;
+}
+#define NV(sym, ...) ov(c, ov_nv_entries, ov_nv_count, sym, ARGS(__VA_ARGS__))
+#define VI(sym, ...) ov(c, ov_vi_entries, ov_vi_count, sym, ARGS(__VA_ARGS__))
+
+static void t_sdk_overrides(Cpu *c) {
+    uint64_t mem = 1;
+    CHECK(!ov_nv_booted(&mem, NULL));
+    NV("_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", 0x1000, 0x2000, 0x3000, 0);
+    NV("_ZN2nv18InitializeGraphicsEPvm", 0, 0);   // this game's call: the system's own memory
+    CHECK(ov_nv_booted(&mem, NULL));
+    CHECK_EQ(mem, 0);
+    NV("_ZN2nv9InitCheckEv", 0);
+    uint64_t *out = (uint64_t *)(uintptr_t)st_alloc(0x1000);
+    VI("_ZN2nn2vi10InitializeEv", 0);
+    CHECK_EQ(VI("_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE", P(out)), 0);
+    uint64_t display = out[0];
+    CHECK(display != 0);
+    uint32_t *res = (uint32_t *)(void *)(out + 8);
+    *res = 99;
+    const char *q = "_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE";
+    CHECK_EQ(VI(q, P(res), display), 0);
+    CHECK_EQ(*res, 2);                                   // docked at 1440 lines, the default
+    *res = 99;
+    CHECK_EQ(VI(q, P(res), display + 8), 0x272);         // not the default display: refused, nothing written
+    CHECK_EQ(*res, 99);
+    CHECK_EQ(VI("_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE", P(out + 1), display), 0);
+    CHECK_EQ(VI("_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE", P(out + 2), out[1]), 0);
+    CHECK(out[2] != 0 && out[2] != out[1]);
+    VI("_ZN2nn2vi12DestroyLayerEPNS0_5LayerE", out[1]);
+    VI("_ZN2nn2vi12CloseDisplayEPNS0_7DisplayE", display);
+    VI("_ZN2nn2vi8FinalizeEv", 0);
+}
+
+// How the game gets NVN: nvnBootstrapLoader's override hands out the address of every procedure by name, and
+// nvnDeviceGetProcAddress the same; a call through it reaches the host function and is counted.
+static void procs_setup(void) {
+    sdk_overrides_register();
+    nvn_front_register();         // the override and the registrar (not run here: no game, no driver survey)
+    nvn_procs_register_hosts();   // the host functions of the H and T procedures
+}
+
+static void t_procs(Cpu *c) {
+    const OvrEntry *boot = NULL;
+    for (int i = 0; i < ovr_count(); i++)
+        if (!strcmp(ovr_entry(i)->symbol, "nvnBootstrapLoader")) boot = ovr_entry(i);
+    CHECK(boot != NULL);
+    if (!boot) return;
+    for (int i = 0; i < ov_nv_count; i++) CHECK(ovr_has(ov_nv_entries[i].symbol));
+    for (int i = 0; i < ov_vi_count; i++) CHECK(ovr_has(ov_vi_entries[i].symbol));
+    char *name = (char *)(uintptr_t)st_alloc(0x100);
+    strcpy(name, "nvnDeviceGetProcAddress");
+    uint64_t gpa = call(c, boot->fn, ARGS(P(name)));
+    CHECK(gpa != 0);
+    CHECK(rt_dispatch_lookup(gpa) != NULL);
+    strcpy(name, "nvnQueueFinish");
+    uint64_t finish = call(c, boot->fn, ARGS(P(name)));
+    CHECK(finish != 0 && finish != gpa);
+    CHECK_EQ(call(c, rt_dispatch_lookup(gpa), ARGS(P(g.dev), P(name))), finish);   // the device's answer is the same
+    strcpy(name, "nvnQueueFinishX");
+    CHECK_EQ(call(c, boot->fn, ARGS(P(name))), 0);   // not a procedure of this driver: NULL, as on the console
+    int id = -1;
+    for (int i = 0; i < nvn_proc_count(); i++)
+        if (!strcmp(nvn_proc_name(i), "nvnQueueFinish")) id = i;
+    CHECK(id >= 0 && nvn_proc_kind(id) == 'H');
+    CHECK(g.queue != NULL);   // gfx-nvn-submit's queue: these tests run in order and share the objects they make
+    if (!g.queue) return;
+    uint64_t before = nvn_proc_calls(id);
+    call(c, rt_dispatch_lookup(finish), ARGS(P(g.queue)));
+    CHECK_EQ(nvn_proc_calls(id), before + 1);
+    int kinds[3] = {0};
+    for (int i = 0; i < nvn_proc_count(); i++) kinds[nvn_proc_kind(i) == 'D' ? 0 : nvn_proc_kind(i) == 'H' ? 1 : 2]++;
+    CHECK_EQ(kinds[0] + kinds[1] + kinds[2], nvn_proc_count());
+    CHECK(kinds[1] > 200 && kinds[0] > 300);
+}
+
+const SelfTest st_gfx[] = {
+    {"gfx-nvn-pools", NULL, t_pools},
+    {"gfx-nvn-submit", NULL, t_submit},
+    {"gfx-nvn-programs", NULL, t_programs},
+    {"gfx-nvn-window", NULL, t_window},
+    {"gfx-capture", NULL, t_capture},
+    {"gfx-sdk-overrides", NULL, t_sdk_overrides},
+    {"gfx-nvn-procs", procs_setup, t_procs},
+    {NULL, NULL, NULL},
+};

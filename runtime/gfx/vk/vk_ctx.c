@@ -1,0 +1,296 @@
+// The Vulkan instance and device: which GPU (automatic, or vk-device), the capability table's verdict on it, the
+// Khronos validation layer when asked for. doc: docs/dev/reference/vk-backend.md#device
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vk_int.h"
+
+VkCtx g_vk;
+
+// The vendor's binary of a lost GPU next to the log: <log>-gpu-fault.bin (NVIDIA: an Aftermath crash dump after a
+// 56-byte header; vk-backend.md#a-lost-gpu says how to read it).
+static void save_binary(const void *bin, uint64_t size) {
+    char path[1300];
+    snprintf(path, sizeof path, "%s", log_path());
+    char *dot = strrchr(path, '.');
+    if (dot) *dot = 0;
+    strcat(path, "-gpu-fault.bin");
+    FILE *f = fopen(path, "wb");
+    size_t put = f ? fwrite(bin, 1, (size_t)size, f) : 0;
+    if (f) fclose(f);
+    rt_log("vk: the driver's binary fault dump (%llu bytes): %s", (unsigned long long)size,
+           put == size ? path : "could not be written");
+}
+
+// The driver's report of a lost GPU (VK_EXT_device_fault): the addresses it names and their kind, its fault codes.
+// doc: docs/dev/reference/vk-backend.md#a-lost-gpu
+static void fault_report(void) {
+    if (!g_vk.caps.device_fault || !vkGetDeviceFaultInfoEXT || !g_vk.dev) return;
+    VkDeviceFaultCountsEXT n = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    if (vkGetDeviceFaultInfoEXT(g_vk.dev, &n, NULL) != VK_SUCCESS) return;
+    VkDeviceFaultAddressInfoEXT addr[16];
+    VkDeviceFaultVendorInfoEXT vend[16];
+    n.addressInfoCount = n.addressInfoCount < 16 ? n.addressInfoCount : 16;
+    n.vendorInfoCount = n.vendorInfoCount < 16 ? n.vendorInfoCount : 16;
+    void *bin = g_vk.caps.fault_binary && n.vendorBinarySize ? malloc(n.vendorBinarySize) : NULL;
+    if (!bin) n.vendorBinarySize = 0;
+    VkDeviceFaultInfoEXT fi = {VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, NULL, "", addr, vend, bin};
+    VkResult r = vkGetDeviceFaultInfoEXT(g_vk.dev, &n, &fi);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) return;
+    static const char *const KIND[] = {"none", "read (invalid)", "write (invalid)", "execute (invalid)",
+                                       "instruction pointer (unknown)", "instruction pointer (invalid)",
+                                       "instruction pointer (fault)"};
+    rt_log("vk: the driver's fault report: %s; %u addresses, %u vendor entries", fi.description, n.addressInfoCount,
+           n.vendorInfoCount);
+    for (uint32_t i = 0; i < n.addressInfoCount; i++)
+        rt_log("vk: fault address %#llx (+-%#llx): %s", (unsigned long long)addr[i].reportedAddress,
+               (unsigned long long)addr[i].addressPrecision, addr[i].addressType < 7 ? KIND[addr[i].addressType] : "?");
+    for (uint32_t i = 0; i < n.vendorInfoCount; i++)
+        rt_log("vk: vendor fault: %s (code %#llx, data %#llx)", vend[i].description,
+               (unsigned long long)vend[i].vendorFaultCode, (unsigned long long)vend[i].vendorFaultData);
+    if (bin) save_binary(bin, n.vendorBinarySize);
+    free(bin);
+    char path[1300];   // the machine code the driver made, in its cache format (vk-backend.md#a-lost-gpu)
+    snprintf(path, sizeof path, "%s", log_path());
+    char *dot = strrchr(path, '.');
+    if (dot) *dot = 0;
+    strcat(path, "-pipelines.bin");
+    vk_pipe_cache_save_to(path);
+}
+
+void vk_die(VkResult r, const char *what, const char *file, int line) {
+    if (r == VK_ERROR_DEVICE_LOST) fault_report();
+    if (r == VK_ERROR_DEVICE_LOST)
+        rt_fatal("vk: the GPU was lost (%s at %s:%d): the driver reset the device; the log above has the last "
+                 "submissions. Update the GPU driver; if it repeats, run with --vk-validation 1 and report the log",
+                 what, file, line);
+    rt_fatal("vk: %s failed with %s (%d) at %s:%d", what, vk_result_name(r), (int)r, file, line);
+}
+
+void vk_name(VkObjectType t, uint64_t h, const char *fmt, ...) {
+    if (!vkSetDebugUtilsObjectNameEXT || !g_vk.caps.debug_utils || !h) return;
+    char name[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(name, sizeof name, fmt, ap);
+    va_end(ap);
+    VkDebugUtilsObjectNameInfoEXT ni = {VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, NULL, t, h, name};
+    vkSetDebugUtilsObjectNameEXT(g_vk.dev, &ni);
+}
+
+static uint64_t g_validation_total;   // every message of the process (g_vk's count is the device's)
+uint64_t vk_backend_validation_count(void) { return __atomic_load_n(&g_validation_total, __ATOMIC_RELAXED); }
+
+// The validation layer's messages: errors and warnings counted and logged (the first 400 of them in full).
+static VKAPI_ATTR VkBool32 VKAPI_CALL on_message(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
+                                                 VkDebugUtilsMessageTypeFlagsEXT type,
+                                                 const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
+    (void)type, (void)user;
+    if (!(sev & (VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)))
+        return VK_FALSE;
+    uint64_t n = __atomic_add_fetch(&g_vk.validation_messages, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_validation_total, 1, __ATOMIC_RELAXED);
+    if (n <= 400)
+        rt_log("vk validation %s: %s: %s", sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" : "warning",
+               d->pMessageIdName ? d->pMessageIdName : "?", d->pMessage ? d->pMessage : "");
+    return VK_FALSE;
+}
+
+static int has_layer(const char *name) {
+    uint32_t n = 0;
+    vkEnumerateInstanceLayerProperties(&n, NULL);
+    VkLayerProperties *l = calloc(n ? n : 1, sizeof *l);
+    vkEnumerateInstanceLayerProperties(&n, l);
+    int found = 0;
+    for (uint32_t i = 0; i < n; i++) found |= !strcmp(l[i].layerName, name);
+    free(l);
+    return found;
+}
+
+static int has_instance_ext(const char *name) {
+    uint32_t n = 0;
+    vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
+    VkExtensionProperties *e = calloc(n ? n : 1, sizeof *e);
+    vkEnumerateInstanceExtensionProperties(NULL, &n, e);
+    int found = 0;
+    for (uint32_t i = 0; i < n; i++) found |= !strcmp(e[i].extensionName, name);
+    free(e);
+    return found;
+}
+
+static int make_instance(const VkCtxOptions *o, char *why, unsigned cap) {
+    uint32_t api = 0;
+    vkEnumerateInstanceVersion(&api);
+    if (api < VK_API_VERSION_1_3) {
+        snprintf(why, cap, "the Vulkan loader is %u.%u; 1.3 is needed (update the GPU driver)", VK_API_VERSION_MAJOR(api),
+                 VK_API_VERSION_MINOR(api));
+        return 0;
+    }
+    const char *ext[4], *layers[1];
+    uint32_t next = 0, nlay = 0;
+    if (o->window) {
+        if (has_instance_ext(VK_KHR_SURFACE_EXTENSION_NAME) && has_instance_ext(plat_window_vk_extension())) {
+            ext[next++] = VK_KHR_SURFACE_EXTENSION_NAME;
+            ext[next++] = plat_window_vk_extension();
+            g_vk.windowed = 1;
+        } else {
+            rt_say("vk: the Vulkan loader has no %s: off-screen only", plat_window_vk_extension());
+        }
+    }
+    int debug = has_instance_ext(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (debug) ext[next++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    if (o->validation) {
+        if (has_layer("VK_LAYER_KHRONOS_validation")) layers[nlay++] = "VK_LAYER_KHRONOS_validation";
+        else rt_say("vk: --vk-validation: the Khronos validation layer is not installed (Vulkan SDK): running without");
+    }
+    VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "mtf-recomp", 1, "mtf-recomp", 1,
+                            VK_API_VERSION_1_3};
+    VkDebugUtilsMessengerCreateInfoEXT mi = {
+        VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT, NULL, 0,
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+        VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+            VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+        on_message, NULL};
+    VkInstanceCreateInfo ci = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nlay && debug ? &mi : NULL, 0, &ai, nlay, layers,
+                               next, ext};
+    VkResult r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+    if (r != VK_SUCCESS) {
+        snprintf(why, cap, "vkCreateInstance failed: %s", vk_result_name(r));
+        return 0;
+    }
+    if (!vk_load_instance(g_vk.inst, why, cap)) return 0;
+    g_vk.caps.validation = nlay > 0;
+    g_vk.caps.debug_utils = debug;
+    if (nlay && debug && vkCreateDebugUtilsMessengerEXT)
+        vkCreateDebugUtilsMessengerEXT(g_vk.inst, &mi, NULL, &g_vk.messenger);
+    return 1;
+}
+
+static const char *type_name(VkPhysicalDeviceType t) {
+    switch (t) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return "discrete";
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated (shared memory)";
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return "virtual";
+    case VK_PHYSICAL_DEVICE_TYPE_CPU: return "software (CPU)";
+    default: return "other";
+    }
+}
+
+static int rank(VkPhysicalDeviceType t) {   // automatic choice: discrete, then integrated, virtual, software
+    return t == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 4 : t == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 3
+         : t == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU ? 2 : t == VK_PHYSICAL_DEVICE_TYPE_CPU ? 1 : 0;
+}
+
+static uint32_t list(VkPhysicalDevice *pd, uint32_t cap) {
+    uint32_t n = cap;
+    if (vkEnumeratePhysicalDevices(g_vk.inst, &n, pd) < 0) return 0;
+    return n;
+}
+
+int vk_ctx_list_devices(void) {
+    VkPhysicalDevice pd[16];
+    uint32_t n = list(pd, 16);
+    for (uint32_t i = 0; i < n; i++) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(pd[i], &p);
+        VkCaps c;
+        char why[256] = "";
+        int ok = vk_caps_probe(pd[i], &c, why, sizeof why);
+        rt_say("vk: device %u: %s, %s, Vulkan %u.%u.%u, driver %#x, vendor %#x device %#x%s%s", i, p.deviceName,
+               type_name(p.deviceType), VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion),
+               VK_API_VERSION_PATCH(p.apiVersion), p.driverVersion, p.vendorID, p.deviceID, ok ? "" : " - unusable: ",
+               ok ? "" : why);
+    }
+    return (int)n;
+}
+
+static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
+    VkPhysicalDevice pd[16];
+    uint32_t n = list(pd, 16);
+    if (!n) {
+        snprintf(why, cap, "no Vulkan device on this PC (install the GPU's driver)");
+        return 0;
+    }
+    vk_ctx_list_devices();
+    int best = -1, best_rank = -1;
+    char reasons[512] = "";
+    for (uint32_t i = 0; i < n; i++) {
+        if (o->device_index >= 0 && (uint32_t)o->device_index != i) continue;
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(pd[i], &p);
+        VkCaps c;
+        char r[256];
+        if (!vk_caps_probe(pd[i], &c, r, sizeof r)) {
+            size_t l = strlen(reasons);
+            snprintf(reasons + l, sizeof reasons - l, "%s%s", l ? "; " : "", r);
+            continue;
+        }
+        if (rank(p.deviceType) > best_rank) best = (int)i, best_rank = rank(p.deviceType);
+    }
+    if (best < 0) {
+        if (o->device_index >= 0 && (uint32_t)o->device_index >= n)
+            snprintf(why, cap, "--vk-device %d: this PC has %u Vulkan devices (0-%u)", o->device_index, n, n - 1);
+        else snprintf(why, cap, "no usable Vulkan device: %s", reasons);
+        return 0;
+    }
+    g_vk.pd = pd[best];
+    char r[256];
+    vk_caps_probe(g_vk.pd, &g_vk.caps, r, sizeof r);
+    g_vk.caps.validation = o->validation && g_vk.messenger;
+    g_vk.caps.debug_utils = vkSetDebugUtilsObjectNameEXT != NULL;
+    g_vk.driver = (VkPhysicalDeviceDriverProperties){VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &g_vk.driver};
+    vkGetPhysicalDeviceProperties2(g_vk.pd, &p2);
+    g_vk.props = p2.properties;
+    vkGetPhysicalDeviceMemoryProperties(g_vk.pd, &g_vk.memp);
+    rt_say("vk: using device %d: %s (%s), driver %s %s, Vulkan %u.%u.%u%s", best, g_vk.props.deviceName,
+           type_name(g_vk.props.deviceType), g_vk.driver.driverName, g_vk.driver.driverInfo,
+           VK_API_VERSION_MAJOR(g_vk.props.apiVersion), VK_API_VERSION_MINOR(g_vk.props.apiVersion),
+           VK_API_VERSION_PATCH(g_vk.props.apiVersion), o->device_index >= 0 ? " (--vk-device)" : " (automatic)");
+    return 1;
+}
+
+static int make_device(char *why, unsigned cap) {
+    uint32_t n = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(g_vk.pd, &n, NULL);
+    VkQueueFamilyProperties q[32];
+    if (n > 32) n = 32;
+    vkGetPhysicalDeviceQueueFamilyProperties(g_vk.pd, &n, q);
+    g_vk.qfam = UINT32_MAX;
+    for (uint32_t i = 0; i < n && g_vk.qfam == UINT32_MAX; i++)
+        if ((q[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT))
+            g_vk.qfam = i;
+    float prio = 1.0f;
+    VkDeviceQueueCreateInfo qi = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, g_vk.qfam, 1, &prio};
+    const char **ext;
+    uint32_t next;
+    void *features;
+    vk_caps_device_setup(g_vk.pd, &g_vk.caps, &ext, &next, &features);
+    VkDeviceCreateInfo ci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, features, 0, 1, &qi, 0, NULL, next, ext, NULL};
+    VkResult r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+    if (r != VK_SUCCESS) {
+        snprintf(why, cap, "vkCreateDevice failed: %s", vk_result_name(r));
+        return 0;
+    }
+    if (!vk_load_device(g_vk.dev, why, cap)) return 0;
+    vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
+    for (uint32_t i = 0; i < next; i++) rt_log("vk: device extension %s", ext[i]);
+    return 1;
+}
+
+int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
+    if (g_vk.dev) return 1;
+    if (!vk_load_global(why, cap) || !make_instance(o, why, cap) || !pick(o, why, cap) || !make_device(why, cap))
+        return 0;
+    vk_caps_log(&g_vk.caps);
+    return 1;
+}
+
+void vk_ctx_destroy(void) {
+    if (g_vk.dev) vkDestroyDevice(g_vk.dev, NULL);
+    if (g_vk.messenger && vkDestroyDebugUtilsMessengerEXT) vkDestroyDebugUtilsMessengerEXT(g_vk.inst, g_vk.messenger, NULL);
+    if (g_vk.inst) vkDestroyInstance(g_vk.inst, NULL);
+    memset(&g_vk, 0, sizeof g_vk);
+}

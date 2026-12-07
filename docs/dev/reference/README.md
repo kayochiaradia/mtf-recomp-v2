@@ -1,0 +1,44 @@
+# docs/dev/reference
+
+One page per subject, each with the same sections: what it is, how it works, what the console does, what we do the
+same and where we differ (with the reason and the measurement), the options, how to test it, known problems, the code
+files. Source functions that keep a rule of a page say so with `# doc:` / `// doc:` and the page's anchor; the gate
+checks those anchors exist.
+
+| File | Subject |
+|---|---|
+| `lifter.md` | The AArch64-to-C lifter and its checks (coverage, differential test, compile check, spin waits). |
+| `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
+| `build.md` | Building the runtime: the CPU variants and the start-up check, 64-bit only, running, exit codes, options. |
+| `kernel.md` | The kernel: the process, SVCs, results, handles, events, shared memory, GetInfo, time, IPC, crash reports, log, platform, self-tests. |
+| `memory.md` | The guest's address space and the memory SVCs. |
+| `threads.md` | Threads, virtual cores, core masks and the synchronization SVCs; leaving guest code. |
+| `loader.md` | Modules, relocations and import binding, the rtld lookup slot, host functions, SDK overrides, dispatch, the boot sequence. |
+| `services.md` | IPC messages and the system services the boot reaches: sm, lm, appletOE, applet storages, acc:u0, aoc:u, system settings, pctl, time, fsp-srv, ldr:ro, hid (pointer), friend:u; services not implemented yet; result modules. |
+| `nro-capture.md` | NRR version 1, the capture of the game's NRO. |
+| `nro-module.md` | (phase 4) The NRO as a module: setup order, the lifted module and its hash, mapping, the host's rtld, RoModule. |
+| `fs.md` | (phase 4) File systems: blob readers, the RomFS image, save file systems, fs results. |
+| `archive-42.md` | (phase 4) The archive `42`: the zstd frame, the block index and side file, reading, measurements. |
+| `saves.md` | (phase 4) Saves and the user account: the store on the host, atomic writes, the user. |
+| `nvn-objects.md` | (phase 5a) The NVN2 front end's objects: the object model, the procedure kinds and the driver survey, device and device information, memory pools and sparse mapping, descriptors, textures and their storage, programs. |
+| `frame-pipeline.md` | (phase 5a) Recorded commands, command buffers and handles, queues, syncs, the window's 60 Hz pacing, measuring a run. |
+| `gfx-backend.md` | (phase 5a) The back-end interface, the null back end and what it changes, capture files and their reader. |
+| `vi.md` | (phase 5a) The graphics system's start (`nv::`) and the display (`nn::vi`), as SDK overrides. |
+| `input.md` | (phase 5a) hid: the shared memory, sampling, what each device shows, pad scripts, the service's commands. |
+| `audio.md` | (phase 5a2) aud:u and the SDK's own renderer server, what it leaves out, auddmg:u, the ADSP, the speaker layout. |
+| `audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
+| `fonts.md` | (phase 5a2) pl:u and the built-in fonts made on the PC: the commands, the shared memory, the stand-in font. |
+| `movies.md` | (phase 5a3) `nn::codec`'s video API on the host: the client's layout, the decoder service, events, image pools, sync handles, coverage, measurements. |
+| `video-decoder.md` | (phase 5a3) The `VideoDecoder` seam: its contract, libvpx, the scripted decoder, measurements. |
+| `sm86-shaders.md` | (phase 5b) The game's shaders: the NVN2 control section, the key the runtime and the translator share, the BNSH walk that finds all 35,045, the static extraction. |
+| `sm86-decoder.md` | (phase 5b) The SM86 decoder: the encoding specification it reads (decision 0010), decoding a word, the round trip, a program; what the game uses (156 classes, 81 mnemonics). |
+| `sm86-translator.md` | (phase 5b) Program to GLSL to SPIR-V: the steps, the program header, attributes, control flow and its check, the instruction families and their rules, the failures the gate accepts. |
+| `sm86-interface.md` | (phase 5b) What the Vulkan back end reads beside each module: the key, the description's format (bindings, I/O, state), specialization (options and constants), the device needs. |
+| `vk-backend.md` | (phase 5c) The Vulkan back end: device choice, loading Vulkan, its threads, the replay of commands, state, banks and descriptors (the driver's banks), render targets, the window origin, samplers, textures, transfers, the frame trace, a lost GPU, the end of a run. |
+| `vk-caps.md` | (phase 5c) The capability table: required and optional rows and their fallbacks, shader needs, host import, viewport limits, the verdicts measured. |
+| `vk-memory.md` | (phase 5c) Device memory, upload arenas, the game's pools on the GPU: import, mirrors, copy mode; measurements. |
+| `vk-pipelines.md` | (phase 5c) Dynamic state and the pipeline key, layouts, module variants, the pipeline cache on disk; creation measured. |
+| `vk-shaders.md` | (phase 5c) Translated modules by key: folders, interface files, loading, a shader not translated yet. |
+| `vk-formats.md` | (phase 5c) NVN formats as Vulkan's, ASTC on the CPU, the block-linear order. |
+| `vk-present.md` | (phase 5c) Presenting: frame images, the window, V-Sync, screenshots, frame statistics; frame times measured. |
+| `replay.md` | (phase 5c) Replaying a capture without the game; the `gfx-vk-replay` self-test; a 600-frame replay measured. |

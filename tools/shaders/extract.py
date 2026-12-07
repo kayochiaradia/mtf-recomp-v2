@@ -1,0 +1,127 @@
+"""Extracts every shader of the game, without running it, into a folder of shaders by key (build/shaders-static): the
+same `<key>.ctl` / `<key>.code` a run's dump writes, plus `<key>.c1` (the shader's own constants, which a dump does not
+keep and BRX jump tables live in), and `index.tsv`: key, stage, the folder and first file it came from, and nxnative's
+key for the same shader.
+
+Why: phase 5b translates the whole game ahead of time; a run reaches only the shaders its screens use (686 to the main
+menu). The shaders are found as the census finds them (tools/survey/shader_census.py: the archive `42` unpacked as the
+game unpacks it, and the captured NRO), through the same BNSH walk (sm86/front/bnsh.py), so the two agree on the count.
+
+nxnative's key (column `nx_key`), a fact read in its dm/gfx/tools/shader_split.py and shader_binary.py (facts, no
+code): the first 16 hex digits of SHA-256(the control section's first 0x48 bytes with +0x30..+0x33 as zeros + the whole
+code area, c1 and padding included). It is kept so a shader nxnative's notes name can be found here; both keys give
+35,045 distinct shaders (docs/dev/reference/sm86-shaders.md#the-key).
+
+Usage: uv run python tools/shaders/extract.py [--game-dir build/game/1.1.1] [--out build/shaders-static] [--jobs N]
+The output is the game's: it stays under build/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tools" / "survey")]
+import cra  # noqa: E402
+import shader_census  # noqa: E402
+
+from sm86.front import bnsh  # noqa: E402
+from sm86.front.container import CONTROL_BYTES, ContainerError, from_area  # noqa: E402
+from sm86.front.store import ShaderStore  # noqa: E402
+
+NX_KEY_CONTROL = 0x48  # nxnative's NVN2_KEY_CTL
+_ARC: cra.Archive | None = None
+_STORE: ShaderStore | None = None
+
+
+def nx_key(control: bytes, area: bytes) -> str:
+    c = control[:NX_KEY_CONTROL]
+    return hashlib.sha256(c[:0x30] + bytes(4) + c[0x34:] + area).hexdigest()[:16]
+
+
+def _init(game_dir: str, out: str) -> None:
+    global _ARC, _STORE
+    _ARC = cra.Archive(Path(game_dir))
+    _STORE = ShaderStore(out)
+
+
+def save_blob(store: ShaderStore, blob: bytes) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Writes the shaders a buffer holds; ([(key, stage, nx_key)], [problems])."""
+    found, problems = [], []
+    try:
+        recs, _ = bnsh.records(blob)
+    except bnsh.BnshError as e:
+        return found, [str(e)]
+    for c, d, size in recs:
+        control, area = blob[c:c + CONTROL_BYTES], blob[d:d + size]
+        try:
+            shader = from_area(control, area)
+        except ContainerError as e:
+            problems.append(str(e))
+            continue
+        if not (store.folder / f"{shader.key}.ctl").is_file():
+            store.save(shader)  # two workers may write one key: the same bytes
+        found.append((shader.key, shader.stage, nx_key(control, area)))
+    return found, problems
+
+
+def extract_file(entry: cra.Entry) -> tuple[str, list[tuple[str, str, str]], list[str]]:
+    assert _ARC is not None and _STORE is not None
+    blobs, skip, err = shader_census.file_blobs(_ARC, entry)
+    if err:
+        return entry.path, [], [err]
+    found, problems = [], []
+    for b in blobs:
+        f, p = save_blob(_STORE, b)
+        found += f
+        problems += p
+    return entry.path, found, problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--game-dir", type=Path, default=ROOT / "build/game/1.1.1")
+    ap.add_argument("--out", type=Path, default=ROOT / "build/shaders-static")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    args = ap.parse_args(argv)
+    t0 = time.time()
+    try:
+        files = cra.Archive(args.game_dir).table.entries()
+    except (cra.CraError, OSError) as e:
+        print(f"extract: {e} (tools/prepare puts the game copy in build/game/<version>)", file=sys.stderr)
+        return 1
+    args.out.mkdir(parents=True, exist_ok=True)
+    index: dict[str, tuple[str, str, str]] = {}
+    errors: list[str] = []
+    with ProcessPoolExecutor(args.jobs, initializer=_init, initargs=(str(args.game_dir), str(args.out))) as pool:
+        for path, found, problems in pool.map(extract_file, files, chunksize=8):
+            errors += [f"{path}: {p}" for p in problems]
+            for key, stage, nx in found:
+                index.setdefault(key, (stage, path, nx))
+    store = ShaderStore(args.out)
+    for nro in sorted((args.game_dir / "nro").glob("*.nro")):
+        found, problems = save_blob(store, nro.read_bytes())
+        errors += [f"{nro.name}: {p}" for p in problems]
+        for key, stage, nx in found:
+            index.setdefault(key, (stage, f"nro/{nro.name}", nx))
+    with (args.out / "index.tsv").open("w", encoding="utf-8", newline="\n") as f:
+        f.write("key\tstage\tfolder\tfirst_source\tnx_key\n")
+        for key, (stage, path, nx) in sorted(index.items()):
+            top = "nro" if path.startswith("nro/") else shader_census.folder(path)
+            f.write(f"{key}\t{stage}\t{top}\t{path}\t{nx}\n")
+    nx_distinct = len({v[2] for v in index.values()})
+    print(f"extract: {len(index):,} distinct shaders into {args.out} ({nx_distinct:,} distinct nxnative keys) in "
+          f"{time.time() - t0:.1f} s")
+    for e in errors:
+        print(f"error: {e}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

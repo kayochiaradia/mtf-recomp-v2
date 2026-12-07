@@ -1,0 +1,57 @@
+// The replay's own state, shared by vk_exec.c (the stream, draws, render passes), vk_exec_bind.c (banks and
+// descriptors) and vk_exec_xfer.c (copies, clears, reports). Replay thread only. doc: docs/dev/reference/vk-backend.md#replay
+#pragma once
+#include "vk_int.h"
+
+typedef struct { uint64_t addr, size; } VkRange;
+
+enum { VP_SWIZZLE_IDENTITY = 0 | 2 << 3 | 4 << 6 | 6 << 9 };   // +x +y +z +w
+
+// What NVN's command buffer state holds: it persists from one submission to the next, as the console's GPU state.
+typedef struct {
+    VkRange ubo[6][18], ssbo[6][16], vb[16];
+    uint32_t tex[6][32], img[6][8], sep_tex[6][128], sep_smp[6][32];
+    uint32_t vattr[16];
+    uint64_t vstream[16];
+    uint64_t program;
+    uint8_t blend[8][8], ds[8], ms[24];
+    uint32_t color, channel_mask, poly;
+    uint32_t rt[8], zt;            // render targets: interned texture views (0 none)
+    int nrt;
+    VkViewport vp[16];
+    uint16_t vp_swizzle[16];       // per viewport: 4 x 3 bits, NVN_VIEWPORT_SWIZZLE_* of x, y, z, w
+    VkRect2D sc[16];
+    float depth[16][2];            // per viewport: near, far (SetDepthRange sets all, SetDepthRanges some)
+    int nvp, nsc;
+    float blend_color[4], line_width, point_size, alpha_ref;
+    float bias[3];                 // factor, units, clamp
+    uint32_t stencil_ref[2], stencil_mask[2], stencil_vmask[2], sample_mask, restart_index;
+    int depth_bounds, depth_clamp, discard, restart, patch_size, render_enable;
+    float bounds[2];
+    uint64_t tex_pool, tex_count, smp_pool, smp_count;
+    uint64_t copy_row, copy_img;
+} VkNvnState;
+
+typedef struct {
+    VkJob *job;
+    VkCommandBuffer cb;
+    int rendering;                 // a dynamic render pass is open
+    int targets_dirty;             // the render targets changed since it was opened
+    uint32_t width, height;        // the open pass's area
+    uint32_t layers;               // the open pass's layers (a layered target: a clear covers them all)
+    const VkTexView *color[8], *depth;
+    uint64_t draws, skipped, dispatches;
+} VkRec;
+
+extern VkNvnState g_st;
+extern int g_depth_minus_one, g_lower_left;
+
+void vk_trace_pixel(VkRec *r, uint64_t draw, const VkShader *vs, const VkShader *fs);   // vk_trace.c: after a traced draw (--vk-trace-pixel)
+void vk_exec_end_pass(VkRec *r);   // closes the open render pass and orders what it wrote before what follows
+int vk_exec_begin_pass(VkRec *r);  // opens a pass on the current render targets (0: none usable)
+
+// vk_exec_bind.c: the descriptor set of a draw or dispatch (textures prepared first, outside the pass). 0: skipped.
+int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance);
+
+// vk_exec_xfer.c
+void vk_exec_xfer(VkRec *r, const NvnOp *op);   // copies, clears, fills, updates, reports, events
