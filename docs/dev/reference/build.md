@@ -237,6 +237,8 @@ every value and where it came from):
 | `shader-dir` | `MTF_SHADER_DIR` | `build/shaders` | folder of the dumped shaders |
 | `tv-lines` | `MTF_TV_LINES` | 1440 | the docked console's TV output, 720 to 2160 lines (`vi.md`) |
 | `pad-script` | `MTF_PAD_SCRIPT` | (none) | a pad script for player 1's Pro Controller (`input.md#pad-scripts`) |
+| `amiibo-dir` | `MTF_AMIIBO_DIR` | `build/amiibo` | the folder of the player's own amiibo dumps (`amiibo.md#the-dump`) |
+| `amiibo` | `MTF_AMIIBO` | (none) | a dump held to the reader at the first search for a tag (`amiibo.md#presenting-a-tag`) |
 | `audio` | `MTF_AUDIO` | `device` | (phase 5a2) the audio sink: `device` (the default output device; `null` with a warning when none opens) or `null` (no sound, the console's timing kept) (`audio-sink.md`) |
 | `audio-output` | `MTF_AUDIO_OUTPUT` | `auto` | the speaker layout the console reports: `auto` (the device's), `stereo`, `5.1`, `mono` (`audio.md#speaker-layout`) |
 | `audio-capture` | `MTF_AUDIO_CAPTURE` | 0 | seconds of the mixed output to write to `<capture-dir>/<run>.wav` (`audio-sink.md#capture`) |

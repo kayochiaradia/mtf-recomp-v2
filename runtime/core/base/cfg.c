@@ -78,6 +78,12 @@ static const CfgRow ROWS[] = {
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"},
     {"pad-script", "MTF_PAD_SCRIPT", CFG_STR, "", 0, 0,
      "';'-separated scripts, one Pro Controller each, players 1, 2... in order (input.md#pad-scripts); empty: none"},
+    {"amiibo-dir", "MTF_AMIIBO_DIR", CFG_STR, "@build/amiibo", 0, 0,
+     "the folder of the player's own amiibo dumps (NTAG215, 532, 540 or 572 bytes); nothing is downloaded "
+     "(docs/user/amiibo.md)"},
+    {"amiibo", "MTF_AMIIBO", CFG_STR, "", 0, 0,
+     "an amiibo dump (a path, or a file name inside amiibo-dir) held to the reader at the first search for a tag; "
+     "empty: none (docs/user/amiibo.md)"},
     {"keyboard", "MTF_KEYBOARD", CFG_STR, "player1", 0, 0,
      "the keyboard as a controller: player1 (its keys add to player 1's, or are player 1's controller when none is "
      "connected), own (a player of its own) or off (docs/user/controllers.md)"},

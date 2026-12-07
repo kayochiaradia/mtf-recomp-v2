@@ -231,8 +231,10 @@ stop the run naming it. Talking to Nintendo's online services is not a goal (`AR
 ### nfp:user
 
 The amiibo service (`nfp.c`): `IUserManager` 0 `CreateUserInterface` returns an `nn::nfp::detail::IUser`. The runtime
-answers as a console that has NFC switched on, a reader in each controller that has one, and **no amiibo ever held
-to a reader**; so the service holds a state machine (below) and no tag data.
+answers as a console that has NFC switched on and a reader in each controller that has one. What is held to a reader
+comes from the tag source (`amiibo.md#the-tag-source`): by default **no amiibo**, so the device states are only
+Initialized and SearchingForTag and every tag command answers 2115-0073; with a virtual amiibo presented the same code
+goes through TagFound, TagMounted and TagRemoved and answers the structures (`amiibo.md`, self-test `services-nfp-tag`).
 
 The measured use (2026-12-07, `avx2`, `--gpu null`, this change): confirming Free Play's rules makes the game send,
 in this order, `GetServiceHandle "nfp:user"` (caller `nro0+0x91be50`), 0 `CreateUserInterface`, 0 `InitializeNfp`,
@@ -246,7 +248,8 @@ in this order, `GetServiceHandle "nfp:user"` (caller `nro0+0x91be50`), 0 `Create
 | 2 `ListDevices(C buffer DeviceHandle[]) -> s32` | the controllers with a reader (No1..No8, then Handheld; FullKey, Handheld, JoyDual and JoyRight have one, JoyLeft alone has none), at most the buffer's size; none: 2115-0064 (the SDK's own answer when it finds no device, sdk+0x4fe3e0 passes the result on) | switchbrew; assumption for the no-controller case |
 | 3 `StartDetection(handle)` | Initialized or TagRemoved: success, now SearchingForTag; otherwise 2115-0073 | switchbrew's state values (the SDK's retry, sdk+0x4fe420, looks at 2115-0114 only) |
 | 4 `StopDetection(handle)` | success, Initialized (also from Initialized) | |
-| 5 `Mount`, 6 `Unmount`, 7 `OpenApplicationArea`, 8 `GetApplicationArea`, 9 `SetApplicationArea`, 10 `Flush`, 11 `Restore`, 12 `CreateApplicationArea`, 13 `GetTagInfo`, 14 `GetRegisterInfo`, 15 `GetCommonInfo`, 16 `GetModelInfo`, 24 `RecreateApplicationArea`, 301..303 the extended application area | 2115-0073 (wrong device state: no tag is ever found or mounted) | switchbrew; assumption that 0073 is also the answer for the commands that read a tag's data |
+| 5 `Mount(handle, u32 ModelType, u32 MountTarget)`, 6 `Unmount`, 7 `OpenApplicationArea`, 8 `GetApplicationArea`, 9 `SetApplicationArea`, 10 `Flush`, 12 `CreateApplicationArea`, 13 `GetTagInfo`, 14 `GetRegisterInfo`, 15 `GetCommonInfo`, 16 `GetModelInfo`, 24 `RecreateApplicationArea` | with no tag: 2115-0073 (wrong device state). With a virtual amiibo: the states and results of `amiibo.md#the-tag-source`; layouts of TagInfo (0x58), ModelInfo, CommonInfo, RegisterInfo from switchbrew, ModelInfo's field order from nxnative | switchbrew; the 0073 for the commands that read a tag's data is an assumption |
+| 11 `Restore`, 301..303 the extended application area | with no tag: 2115-0073; on a mounted tag the run stops naming the command (the console's answer is not known) | |
 | 17 `AttachActivateEvent(handle)`, 18 `AttachDeactivateEvent(handle)`, 23 `AttachAvailabilityChangeEvent` | a copy handle of an event that is never signalled | switchbrew |
 | 19 `GetState` | 0 NonInitialized, 1 Initialized (0 before `InitializeNfp`) | the SDK aborts when it fails (sdk+0x4fd7a8) |
 | 20 `GetDeviceState(handle)` | 0 Initialized, 1 SearchingForTag; 5 Unavailable for a handle that names no connected controller | switchbrew; Unavailable for an unknown handle is an assumption (the SDK aborts on a failure, sdk+0x4fd83c) |
@@ -377,5 +380,5 @@ test_ipc.c`:
 
 `runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
 `applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `time.c`, `fsp_srv.c`,
-`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`); `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
+`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`), `runtime/nfc/`; `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
 `runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`.

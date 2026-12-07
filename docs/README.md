@@ -27,6 +27,7 @@ from it; counts measured on it are fine.
 | `dev/reference/input.md` | (phase 5a) hid: shared memory, sampling, devices, pad scripts, the service. |
 | `dev/reference/audio.md` | (phase 5a2) `aud:u` served by the SDK's own renderer server on the system process, what it leaves out, `auddmg:u`, the ADSP at `nn::audio::dsp`, the speaker layout. |
 | `dev/reference/audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
+| `dev/reference/amiibo.md` | (phase 10) `nfp:user`'s tag source, the amiibo dump, the per-figure record, presenting a virtual amiibo. |
 | `dev/reference/fonts.md` | (phase 5a2) `pl:u` and the built-in fonts made on the PC. |
 | `dev/reference/vk-backend.md` | (phase 5c) The Vulkan back end: device, threads, the replay of commands, banks and descriptors, textures, the frame trace, a lost GPU; with `vk-caps.md` (the capability table), `vk-memory.md` (pools: import, mirrors, copies), `vk-pipelines.md`, `vk-shaders.md`, `vk-formats.md`, `vk-present.md` (window, screenshots, frame statistics) and `replay.md` (captures replayed without the game). |
 | `dev/game/audio.md` | (phase 5a2) The renderer the game opens, what it sends, its channels, the capture's measurements. |
@@ -42,7 +43,7 @@ from it; counts measured on it are fine.
 | `research/audio-fonts-references.md` | (phase 5a2) What phase 5a2 read in mkw-recomp, nxnative, Longshot, mesosphere and Ryujinx for audio, transfer memory and fonts (facts and ideas; no code copied). |
 | `research/atmosphere-ro.md` | (phase 4) What phase 4 read in Atmosphère (ro, fs results; GPL-2, behaviour and values only), switchbrew, libnx and mkw-recomp's graphics path; the licence note. |
 | `research/vulkan-backend-5c.md` | (phase 5c) What the Vulkan back end took from mkw-recomp (IABS, ASTC, pool import), the facts read in nxnative, and the old project's pictures, notes and patches checked against measurements here. |
-| `user/` | (phase 5a2, 5c) For players: `audio.md` (output, speaker layout, no sound, recording), `fonts.md` (the stand-in system fonts), `account.md`, `graphics.md` (the picture, the window, V-Sync, choosing a GPU). |
+| `user/` | (phase 5a2, 5c) For players: `audio.md` (output, speaker layout, no sound, recording), `fonts.md` (the stand-in system fonts), `account.md`, `amiibo.md`, `graphics.md` (the picture, the window, V-Sync, choosing a GPU). |
 | `images/` | (later) the only place a PNG may live: UI mock-ups and diagrams, never game screenshots. |
 
 Still to come, as their phases write them: `dev/standards.md`.

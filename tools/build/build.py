@@ -56,7 +56,7 @@ CAPTURE_TIMEOUT = 300   # seconds; the measured capture boot takes under 10 (doc
 def runtime_sources(target: str, game: bool) -> list[Path]:
     rt = ROOT / "runtime"
     out = []
-    for sub in ("cpu", "core", "sdk", "audio", "input", "video", "gfx", "app", "tests"):
+    for sub in ("cpu", "core", "sdk", "audio", "input", "nfc", "video", "gfx", "app", "tests"):
         out += sorted((rt / sub).rglob("*.c"))
     plat = "win32" if target == "windows" else "linux"
     out += sorted((rt / "platform" / plat).glob("*.c"))
