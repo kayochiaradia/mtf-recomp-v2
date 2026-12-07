@@ -77,7 +77,31 @@ static const CfgRow ROWS[] = {
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"},
     {"pad-script", "MTF_PAD_SCRIPT", CFG_STR, "", 0, 0,
-     "a script for player 1's Pro Controller (input.md#pad-scripts); empty: connected, nothing pressed"},
+     "';'-separated scripts, one Pro Controller each, players 1, 2... in order (input.md#pad-scripts); empty: none"},
+    {"keyboard", "MTF_KEYBOARD", CFG_STR, "player1", 0, 0,
+     "the keyboard as a controller: player1 (its keys add to player 1's, or are player 1's controller when none is "
+     "connected), own (a player of its own) or off (docs/user/controllers.md)"},
+    {"keyboard-map", "MTF_KEYBOARD_MAP", CFG_STR, "default", 0, 0,
+     "the keyboard's keys: default, or changes as button=key[/key] pairs joined by ',', e.g. \"A=SPACE,B=X\" "
+     "(docs/user/controllers.md#the-keyboard)"},
+    {"vibration", "MTF_VIBRATION", CFG_BOOL, "1", 0, 1,
+     "controllers vibrate when the game asks, as on the console (0: never)"},
+    {"gamepads", "MTF_GAMEPADS", CFG_BOOL, "1", 0, 1,
+     "the computer's gamepads (through SDL3) as controllers, each a player as it connects (docs/user/controllers.md)"},
+    {"face-buttons", "MTF_FACE_BUTTONS", CFG_STR, "label", 0, 0,
+     "a gamepad's A, B, X, Y: label (the button printed with that letter; shapes by position) or position (where the "
+     "Switch has it) (docs/user/controllers.md#face-buttons)"},
+    {"gamepad-mappings", "MTF_GAMEPAD_MAPPINGS", CFG_STR, "", 0, 0,
+     "a file of SDL gamepad mappings (gamecontrollerdb.txt lines) adding to or correcting SDL's own "
+     "(docs/user/controllers.md#other-gamepads)"},
+    {"hd-rumble", "MTF_HD_RUMBLE", CFG_BOOL, "1", 0, 1,
+     "HD rumble through RenHDrum on one controller that takes it (docs/user/controllers.md#vibration); 0: plain rumble"},
+    {"player1", "MTF_PLAYER1", CFG_STR, "auto", 0, 0,
+     "player 1's controller: auto (the order controllers connect, as on the console), keyboard, none, or an identity "
+     "--list-controllers prints (docs/user/controllers.md#choosing-who-plays)"},
+    {"player2", "MTF_PLAYER2", CFG_STR, "auto", 0, 0, "player 2's controller, as player1"},
+    {"player3", "MTF_PLAYER3", CFG_STR, "auto", 0, 0, "player 3's controller, as player1"},
+    {"player4", "MTF_PLAYER4", CFG_STR, "auto", 0, 0, "player 4's controller, as player1"},
     {"tv-lines", "MTF_TV_LINES", CFG_INT, "1440", 720, 2160,
      "the docked console's TV output: 720, 1080, 1440 or 2160 lines "
      "(vi.md; what QueryDisplayBufferMaxResolution says)"},

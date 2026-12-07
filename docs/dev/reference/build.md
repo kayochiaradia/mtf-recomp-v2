@@ -77,6 +77,17 @@ the clang, the flags, the configure line, the script's hash) is unchanged.
 libvpx picks its SIMD code by CPUID when a decoder starts, so the `noavx2` build carries AVX2 and AVX-512 paths too and
 uses them on a CPU that has them; only the code around them is compiled for x86-64-v2 (`video-decoder.md#libvpx`).
 
+(Phase 9.) Two more are opened at run time, not linked (`input.md#gamepads`), each fetched and hash-checked the same
+way:
+
+| Library | Pin | Used how |
+|---|---|---|
+| SDL3 (the gamepads) | 3.4.22, the MinGW development release (`ae41d22d…975c0`) | its headers compile `runtime/input/pad_sdl.c` on both targets; on Windows its x86_64 `SDL3.dll` is copied beside the executables after each link when missing or older; on Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
+| RenHDrum (HD rumble) | 0.7.2, the tag archive (`81fd00e4…b6622`) and the release's `renhdrum.dll` (`07fc2ca9…7c63d`) | Windows only: its recomp C bridge is compiled into the executables (`-DMTF_RENHDRUM=1`) and `renhdrum.dll` copied beside them; the bridge opens it at run time |
+
+Neither needs a driver or anything installed on the player's computer. On Linux the player's user must be allowed to
+read the controllers' devices (the udev rules distributions and Steam install).
+
 ### Running
 
 ```
@@ -252,7 +263,7 @@ every value and where it came from):
 ## Code files
 
 - `tools/build/build.py`: the build.
-- `tools/build/deps.py`: the pinned third-party libraries (libvpx, and nasm on Windows).
+- `tools/build/deps.py`: the pinned third-party libraries (libvpx, and nasm on Windows; SDL3 and RenHDrum).
 - `tools/cpu/toolchain.py`: clang search, variant flags, `FMA_C`.
 - `runtime/app/cpucheck.c`, `runtime/app/cpucheck.h`: the start-up check and the CPUID probe.
 - `runtime/app/main.c`: options, log, watchdog, self-tests or boot.

@@ -1,8 +1,9 @@
 // Windows: shared libraries, child processes and the picture's window. doc: docs/dev/reference/vk-present.md#the-window
 //
 // The window is a plain Win32 top-level window: no raw input, no mouse capture or clipping, no full screen and no
-// display mode change, so it never takes anything away from other programs; it only reports whether it has the
-// keyboard focus. Its messages are pumped by the thread that opened it (the Vulkan back end's present thread).
+// display mode change, so it never takes anything away from other programs; it reports whether it has the keyboard
+// focus and the keys pressed in it. Its messages are pumped by the thread that opened it (the Vulkan back end's
+// present thread).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -93,11 +94,54 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
     return (int)code;
 }
 
+// ---- the keyboard: which keys are down, from the window's own WM_KEYDOWN / WM_KEYUP (and their WM_SYS forms, which
+// Alt and F10 produce). No hook and no raw input: a key pressed while another program has the focus never arrives.
+// doc: docs/dev/reference/input.md#the-keyboard
+static volatile LONG g_keys[PLAT_KEY_COUNT];
+
+int plat_key_down(PlatKey k) { return k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT && InterlockedCompareExchange(&g_keys[k], 0, 0); }
+void plat_key_set(PlatKey k, int down) {
+    if (k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT) InterlockedExchange(&g_keys[k], down != 0);
+}
+void plat_keys_release(void) {
+    for (int k = 0; k < PLAT_KEY_COUNT; k++) InterlockedExchange(&g_keys[k], 0);
+}
+
+// The virtual-key code of a key message as a PlatKey; Shift, Ctrl and Alt by side (the scan code and the extended
+// bit tell the sides apart: Microsoft's "About Keyboard Input", keystroke message flags).
+static PlatKey key_of(WPARAM vk, LPARAM lp) {
+    if (vk >= 'A' && vk <= 'Z') return (PlatKey)(PLAT_KEY_A + (vk - 'A'));
+    if (vk >= '0' && vk <= '9') return (PlatKey)(PLAT_KEY_0 + (vk - '0'));
+    if (vk >= VK_F1 && vk <= VK_F12) return (PlatKey)(PLAT_KEY_F1 + (vk - VK_F1));
+    int extended = (lp >> 24) & 1;
+    switch (vk) {
+    case VK_SPACE: return PLAT_KEY_SPACE;
+    case VK_RETURN: return PLAT_KEY_ENTER;
+    case VK_ESCAPE: return PLAT_KEY_ESCAPE;
+    case VK_TAB: return PLAT_KEY_TAB;
+    case VK_BACK: return PLAT_KEY_BACKSPACE;
+    case VK_UP: return PLAT_KEY_UP;
+    case VK_DOWN: return PLAT_KEY_DOWN;
+    case VK_LEFT: return PLAT_KEY_LEFT;
+    case VK_RIGHT: return PLAT_KEY_RIGHT;
+    case VK_SHIFT:
+        return MapVirtualKeyW((lp >> 16) & 0xff, MAPVK_VSC_TO_VK_EX) == VK_RSHIFT ? PLAT_KEY_RSHIFT : PLAT_KEY_LSHIFT;
+    case VK_CONTROL: return extended ? PLAT_KEY_RCTRL : PLAT_KEY_LCTRL;
+    case VK_MENU: return extended ? PLAT_KEY_RALT : PLAT_KEY_LALT;
+    default: return PLAT_KEY_NONE;
+    }
+}
+
 // ---- the window
 struct PlatWindow {
     HWND hwnd;
     volatile LONG closed, focused;
 };
+static volatile LONG g_windows, g_focused;   // windows open, of them with the focus
+
+int plat_input_focused(void) {
+    return !InterlockedCompareExchange(&g_windows, 0, 0) || InterlockedCompareExchange(&g_focused, 0, 0) > 0;
+}
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     PlatWindow *w = (PlatWindow *)GetWindowLongPtrW(h, GWLP_USERDATA);
@@ -106,11 +150,22 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (w) InterlockedExchange(&w->closed, 1);
         return 0;
     case WM_SETFOCUS:
-        if (w) InterlockedExchange(&w->focused, 1);
+        if (w && !InterlockedExchange(&w->focused, 1)) InterlockedIncrement(&g_focused);
         break;
     case WM_KILLFOCUS:
-        if (w) InterlockedExchange(&w->focused, 0);
+        if (w && InterlockedExchange(&w->focused, 0)) InterlockedDecrement(&g_focused);
+        plat_keys_release();   // the key-up of a key held while the focus left goes to the other program
         break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYUP: {
+        PlatKey k = key_of(wp, lp);
+        if (k == PLAT_KEY_NONE) break;
+        plat_key_set(k, m == WM_KEYDOWN || m == WM_SYSKEYDOWN);
+        if (wp == VK_MENU || wp == VK_F10) return 0;   // Alt and F10 alone would open the window menu and hold keys
+        break;
+    }
     case WM_ERASEBKGND:   // the swapchain covers it
         return 1;
     default:
@@ -157,6 +212,7 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
         return NULL;
     }
     SetWindowLongPtrW(pw->hwnd, GWLP_USERDATA, (LONG_PTR)pw);
+    InterlockedIncrement(&g_windows);
     ShowWindow(pw->hwnd, SW_SHOWNOACTIVATE);   // shown without taking the focus from what the user is doing
     return pw;
 }
@@ -197,6 +253,9 @@ int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64
 
 void plat_window_close(PlatWindow *w) {
     if (!w) return;
+    SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);
+    if (InterlockedExchange(&w->focused, 0)) InterlockedDecrement(&g_focused);
+    InterlockedDecrement(&g_windows);
     DestroyWindow(w->hwnd);
     MSG m;
     while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);

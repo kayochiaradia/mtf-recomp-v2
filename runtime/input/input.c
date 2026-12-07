@@ -1,0 +1,106 @@
+// The controllers of a run. doc: docs/dev/reference/input.md#devices
+//
+// Players come in this order: the pad scripts (one Pro Controller each), then the computer's gamepads as they
+// connect; the keyboard feeds player 1 by default (keyboard option). The player options (player1..player4) choose a
+// player's controller instead (input.md#choosing-the-players).
+#include "input.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "base/log.h"
+#include "dispatch.h"
+#include "npad.h"
+#include "pad_map.h"
+
+static const char *const PLAYER_OPTIONS[INPUT_PLAYERS] = {"player1", "player2", "player3", "player4"};
+
+int input_parse_players(const char *const values[INPUT_PLAYERS], InputChoice out[INPUT_PLAYERS], char *why,
+                        size_t cap) {
+    for (int p = 0; p < INPUT_PLAYERS; p++) {
+        const char *v = values[p] ? values[p] : "auto";
+        out[p] = (InputChoice){0};
+        if (!pad_map_choice_valid(v)) {
+            rt_say("input: player%d=\"%s\" is not auto, none, keyboard or a controller's identity (--list-controllers "
+                   "lists them): player %d is automatic", p + 1, v, p + 1);
+        } else if (!strcmp(v, "none")) {
+            out[p].none = 1;
+        } else if (strcmp(v, "auto")) {
+            snprintf(out[p].id, sizeof out[p].id, "%s", v);
+        }
+    }
+    for (int p = 0; p < INPUT_PLAYERS; p++)
+        for (int q = p + 1; q < INPUT_PLAYERS; q++)
+            if (out[p].id[0] && !strcmp(out[p].id, out[q].id)) {
+                snprintf(why, cap,
+                         "player%d and player%d both name the controller %s: a controller is one player. Give one of "
+                         "them another controller (--list-controllers lists them), auto or none",
+                         p + 1, q + 1, out[p].id);
+                return 0;
+            }
+    return 1;
+}
+
+static int read_players(InputChoice out[INPUT_PLAYERS], char *why, size_t cap) {
+    const char *v[INPUT_PLAYERS];
+    for (int p = 0; p < INPUT_PLAYERS; p++) v[p] = cfg_str(PLAYER_OPTIONS[p]);
+    return input_parse_players(v, out, why, cap);
+}
+
+int input_check_options(void) {
+    InputChoice c[INPUT_PLAYERS];
+    char why[256];
+    if (read_players(c, why, sizeof why)) return 1;
+    rt_say("input: refused: %s", why);
+    return 0;
+}
+
+void input_start(void) {
+    InputChoice c[INPUT_PLAYERS];
+    char why[256];
+    if (!read_players(c, why, sizeof why)) rt_fatal("input: %s", why);   // input_check_options refused it already
+    int kb_player = 0;
+    for (int p = 0; p < INPUT_PLAYERS; p++) {
+        npad_choose(p + 1, c[p].none ? NPAD_CHOICE_NONE : c[p].id[0] ? NPAD_CHOICE_DEVICE : NPAD_CHOICE_AUTO, c[p].id);
+        if (!strcmp(c[p].id, "keyboard")) kb_player = p + 1;
+    }
+    char scripts[1024];
+    snprintf(scripts, sizeof scripts, "%s", cfg_str("pad-script"));
+    int k = 0;
+    for (char *save = NULL, *s = strtok_r(scripts, ";", &save); s; s = strtok_r(NULL, ";", &save)) {
+        PadDevice *d = pad_script_new(s);
+        snprintf(d->id, sizeof d->id, "script%d", ++k);
+        npad_device_add(d, NPAD_JOIN_OWN);
+    }
+    const char *kb = cfg_str("keyboard");
+    if (kb_player) {
+        if (strcmp(kb, "own")) rt_log("input: player%d=keyboard: the keyboard is that player (keyboard=%s is not used)",
+                                      kb_player, kb);
+        npad_device_add(pad_keyboard_new(cfg_str("keyboard-map")), NPAD_JOIN_OWN);
+    } else if (!strcmp(kb, "player1") || !strcmp(kb, "own")) {
+        if (kb[0] == 'p' && c[0].none)
+            rt_say("input: player1=none: the keyboard (keyboard=player1) feeds no player; name it for a player "
+                   "(player2=keyboard) or set keyboard=own");
+        npad_device_add(pad_keyboard_new(cfg_str("keyboard-map")), kb[0] == 'p' ? NPAD_JOIN_PLAYER1 : NPAD_JOIN_OWN);
+    } else if (strcmp(kb, "off")) {
+        rt_say("input: keyboard=\"%s\" is none of player1, own, off: the keyboard is off", kb);
+    }
+    if (!pad_sdl_start()) npad_choices_settle();   // no gamepads to wait for
+    npad_start();
+}
+
+void input_stop(void) {
+    hid_report();
+    pad_sdl_stop();
+}
+
+// One line per controller, tab-separated: identity, family, name, gyro, vibration, battery, connection
+// (input.md#for-a-launcher). The keyboard is always one.
+int input_list_controllers(FILE *out) {
+    fprintf(out, "# mtf-recomp controllers 1: identity\tfamily\tname\tgyro\tvibration\tbattery\tconnection\n");
+    fprintf(out, "keyboard\tKeyboard\tKeyboard\tno\tnone\tunknown\twired\n");
+    pad_sdl_list(out);
+    fflush(out);
+    return 0;
+}

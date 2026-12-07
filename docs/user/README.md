@@ -9,3 +9,4 @@ or variables (`MTF_AUDIO_OUTPUT=5.1`); `mtf-recomp --help` lists them all.
 | `fonts.md` | The console's system fonts: what the game uses them for and the font file that stands in for them. |
 | `account.md` | (phase 5a3) Your user, your picture (`account/image.jpg`) and the clock (your PC's date, time and time zone). |
 | `graphics.md` | (phase 5c) The picture: Vulkan, the window, V-Sync, choosing a GPU, screenshots, what to do when something is wrong. |
+| `controllers.md` | (phase 9) Controllers: which ones work and how each shows in the game, players, choosing who plays, face buttons, the keyboard's keys, vibration, gamepads the library does not know, what to do when something is wrong. |

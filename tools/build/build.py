@@ -235,9 +235,15 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
     vpx_cflags = [f"-I{b.path(f[2:])}" if f.startswith("-I") else f for f in vpx_cflags]
     try:   # the Khronos Vulkan headers (header-only; the loader is opened at run time: runtime/gfx/vk/vk_load.c)
         rt = [*rt, "-isystem", b.path(deps.vulkan_include())]
+        # SDL3's headers (the library is opened at run time: runtime/input/pad_sdl.c) and, on Windows, RenHDrum's
+        # bridge, built from its pinned source with its own flags (third-party code: its warnings are not ours)
+        rt = [*rt, "-isystem", b.path(deps.sdl3_include())]
+        hd = deps.renhdrum_bridge(args.target)
+        runtime_files = deps.runtime_files(args.target)
     except deps.DepsError as e:
         print(f"error: {e}")
         return False, time.perf_counter() - t0, ""
+    hd_flags = ["-DMTF_RENHDRUM=1", *(f for d in (hd[1] if hd else []) for f in ("-isystem", b.path(d)))]
     units = []
     for src in runtime_sources(args.target, not args.no_game):
         rel = src.relative_to(ROOT / "runtime").with_suffix(".o")
@@ -246,7 +252,12 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
             flags = [*COMMON, *RUNTIME_FLAGS, "-march=x86-64", *defs, *inc]
         elif src.name == "vdec_vpx.c":
             flags = [*rt, *vpx_cflags]
+        elif src.name == "pad_sdl.c" and hd:
+            flags = [*rt, *hd_flags]
         units.append((src, obj / "runtime" / rel, flags))
+    if hd:
+        units.append((hd[0], obj / "third_party" / "renhdrum_recomp_bridge.o", [*COMMON, "-O2", "-w", march, *defs,
+                                                                                *hd_flags]))
     synth = synth_guest(obj / "synth")
     units.append((synth, obj / "synth" / "synth_guest.o", [*COMMON, *GEN_FLAGS, march, *inc]))
     if not args.no_game:
@@ -282,6 +293,10 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         if r.returncode:
             print(f"error: link failed:\n{r.stderr[-4000:]}")
             return False, time.perf_counter() - t0, ""
+    for f in runtime_files:   # SDL3.dll and renhdrum.dll go beside the executable (opened from its folder)
+        to = out_dir / f.name
+        if not to.is_file() or to.stat().st_size != f.stat().st_size or to.stat().st_mtime < f.stat().st_mtime:
+            shutil.copy2(f, to)
     dt = time.perf_counter() - t0
     print(f"build: {variant}: {b.compiled} compiled, {b.cached} cached, linked {exe.relative_to(ROOT).as_posix()} "
           f"in {dt:.1f} s", flush=True)  # fmt: skip

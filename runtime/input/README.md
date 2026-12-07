@@ -1,14 +1,44 @@
 # runtime/input
 
-(Phase 5a.) The game's controllers below the `hid` service (`runtime/sdk/services/hid.c`): the shared memory in the
-format this SDK's own code sets up, its sampling, and the controller device. Reference: `docs/dev/reference/input.md`.
+(Phases 5a and 9.) The game's controllers below the `hid` service (`runtime/sdk/services/hid.c`): the players on the
+npads, the shared memory in the format this SDK's own code sets up, its sampling, the six-axis sensors, vibration, and
+the devices behind them. Reference: `docs/dev/reference/input.md`; for players: `docs/user/controllers.md`.
 
-Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` and the composition root include `hid_shmem.h`.
+Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and `hid_shmem.h`, the composition root
+`input.h` and `npad.h`. Nothing here knows a window system: the keyboard comes through the platform layer
+(`plat_key_down`).
 
 | File | Contents |
 |---|---|
-| `pad.h` | `PadDevice`: one controller as hid sees it (style, device type, colours, its state at a time), the Controller seam of `ARCHITECTURE.md` section 4 |
-| `pad_script.c` | The scripted Pro Controller: `--pad-script <file>`, steps by time since the run started; without a file, connected with nothing pressed |
-| `hid_shmem.c/.h` | The 0x40000-byte shared memory: the console's format, the npads (style set, colours, properties, the seven style lifos), connecting and disconnecting the controller on No1, the 4 ms sampler thread |
+| `pad.h` | `PadDevice`: one controller as hid sees it (style, device type, colours, its state with motion, its vibration), the Controller seam of `ARCHITECTURE.md` section 4 |
+| `npad.c/.h` | The npads and the players on them: assignment as the console does it (lowest free supported npad), the player options' choices (a chosen device's npad kept for it), hot-plug, DisconnectNpad, swap, merge and the Joy-Con modes, the controller applet's player limit, the keyboard feeding player 1, six-axis sensors started per handle, vibration routed to the device, the 4 ms sampling thread |
+| `hid_shmem.c/.h` | The 0x40000-byte shared memory: the console's format, an npad's fixed fields, its seven style lifos and six six-axis lifos, written as the SDK's readers expect |
+| `motion.c/.h` | The six-axis fusion: angle and direction from accelerometer and gyro (ported from mkw-recomp, `THIRD_PARTY_NOTICES.md`) |
+| `pad_map.c/.h` | The one mapping table: the keyboard's default keys and the keyboard-map option, the controller table (a row per gamepad family), a gamepad's buttons by position or label, the dead zone and trigger threshold, SDL's sensor axes to the console's, battery levels, plain rumble's motors, the fallback mapping, a controller's identity and the values a player option takes |
+| `pad_gamepad.c/.h` | The gamepad Adapter: a gamepad's description and a source of readings in, a `PadDevice` out (its row, the mapping, rumble, player lights); the source is `pad_sdl.c` or a self-test's synthetic device |
+| `pad_sdl.c` | SDL3 loaded at run time on a thread of its own ("gamepads"): hot-plug, readings every 2 ms, rumble and player numbers applied, unknown joysticks' fallback mapping, identities, RenHDrum's HD rumble on one controller, the player options settled once the start's gamepads are found; `--list-controllers`' lines |
+| `pad_script.c` | The scripted Pro Controller: `--pad-script <file>[;<file>...]`, steps by time since the run started (buttons, sticks, motion, OFF) |
+| `pad_keyboard.c` | The keyboard of the game's window as a Pro Controller |
+| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; the start of the sampling; `--list-controllers` |
 
-Self-tests: `input-pad-script`, `input-hid-shmem`, `input-hid-service` (`runtime/tests/test_input.c`).
+Self-tests: `input-pad-script`, `input-maps`, `input-hid-shmem`, `input-players`, `input-six-axis`,
+`input-joycons`, `input-families`, `input-hid-service`, `input-choices` (`runtime/tests/test_input.c`).
+
+## Locks and threads
+
+Lock order, outer first: `npad.c`'s lock, then `hid_shmem.c`'s, then the kernel's (`kern_shmem_write`,
+`kern_event_signal`); `pad_sdl.c`'s lock is a leaf after `npad.c`'s (a gamepad's `sample` takes it to copy its
+reading); SDL's and RenHDrum's own locks are leaves below ours (`rh_vibration` is called with `npad.c`'s lock held).
+A device's `sample`, `vibrate` and `set_player` run with `npad.c`'s lock held and must not call into `npad.c`. The
+gamepads thread adds and removes devices (`npad_device_add`, `npad_device_remove`) with no lock of ours held. The
+platform's key state and focus are atomic and take no lock.
+
+| State | Owner | Read by |
+|---|---|---|
+| players, npads, devices, the application's settings | `npad.c`, under its lock | hid's IPC threads, the sampling thread |
+| the shared memory's bytes | `hid_shmem.c`, under its lock | the guest (read-only mapping), the self-tests |
+| a keyboard key's state | the platform's window (`plat_key_set`) | the sampling thread (`plat_key_down`) |
+| the window's focus | the platform's window | the gamepads thread (`plat_input_focused`) |
+| SDL and the open gamepads | the gamepads thread (`pad_sdl.c`) | nobody else; `--list-controllers` uses SDL on the main thread instead |
+| a gamepad's last reading, its rumble and player-number requests | `pad_sdl.c`, under its lock | the sampling thread (through the device) |
+| the player options' choices | `npad.c`, under its lock | the sampling thread, the gamepads thread |

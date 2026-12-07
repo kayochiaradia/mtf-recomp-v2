@@ -17,8 +17,71 @@ There is no git history yet: each row gives the date of the tree it ran.
 The RTX 5080 is the only Vulkan device on the Windows PC; llvmpipe is the only one in its WSL. The game itself was
 not run on Linux: phase 5c's brief asked for the Linux build and the self-tests there.
 
+## Controllers (phase 9)
+
+The test PC (i9-11900K, RTX 5080, Windows 11 Pro 10.0.26200) has no gamepad connected: two DualSense controllers are
+paired with it by Bluetooth but were off, and SDL 3.4.22 saw 0 joysticks in every run of 2026-12-07. No real gamepad
+of any family was run. "Synthetic" means a device description written in the self-test (`input-families`: name,
+vendor and product ids, type, button labels, sensors, rumble, lights, identity, as SDL would report them), taken
+through the controller table, the mapping and the npads; it checks this project's code, not SDL's drivers nor the
+device.
+
+| Family | Real device | Synthetic description (2026-12-07, every self-test passing) |
+|---|---|---|
+| Switch 2 Pro Controller | not tested | 057E:2069: FullKey, A on the east button, ZR from the trigger, sensors, HD rumble routed to RenHDrum's source |
+| Joy-Con 2 (L), (R), pair | not tested | 057E:2067, 2066, 2068: JoyDual with their sides, device types 0x10, 0x20, 0x30, sensors, rumble |
+| Switch Pro Controller | not tested | 057E:2009: as the Switch 2 Pro Controller |
+| Joy-Con (L), (R), pair | not tested | 057E:2006, 2007, 2008; and the Joy-Con model (`input-joycons`: pair, split by the Single mode, merge, a lone Joy-Con, the refusals) |
+| DualSense, DualSense Edge | not tested (paired, off) | 054C:0CE6, 0DF2: FullKey, shapes by position (east is A), sensors, HD rumble, light bar |
+| DualShock 4 | not tested | 054C:09CC: FullKey, sensors, plain rumble on its motors, light bar |
+| DualShock 3 | not tested | 054C:0268: FullKey, no sensor (six-axis unconnected), rumble, player lights |
+| Xbox One / Series | not tested | 045E:0B12: FullKey, A by label (south), no sensor, HD rumble routed |
+| Xbox 360 | not tested | 045E:028E: FullKey, no sensor, plain rumble |
+| Steam Deck / Steam Controller | not tested | 28DE:1205: FullKey, sensors, rumble |
+| Generic gamepad | not tested | 0079:0006 (standard), 057E:2073 (GameCube), 1234:5678 (unknown type): FullKey; the fallback mapping line (`input-maps`) |
+| Keyboard | not yet run in the game | the default keys and `keyboard-map` changes (`input-maps`), feeding player 1 and as a player of its own (`input-players`), chosen for player 3 (`input-choices`) |
+
+Also run on the test PC: SDL3.dll and renhdrum.dll load beside the program, SDL's gamepad layer starts (0.03 to 5.03 s,
+measured), `--list-controllers` prints the keyboard line only (no gamepad), 1.32 to 1.33 s.
+
+### What to check with a real controller
+
+For each family, with the controller connected (by cable first, then wireless where it has it) and the game's window
+in front. The game's log is in `build/logs`; `mtf-recomp --list-controllers` lists what is connected.
+
+Every family:
+
+1. `--list-controllers`: one line for it, with the family of the table above, `gyro` and `vibration` as in
+   `docs/user/controllers.md#controller-families`, a battery percent when wireless.
+2. Start the game: the log has `input: <family> (...) [<identity>]: style of ...` and `hid: npad No1: ... (FullKey)`
+   (Joy-Cons: `JoyDual`).
+3. Title screen: the button printed A (Xbox: bottom; PlayStation: circle, the right one; Nintendo: the right one)
+   starts; in the menus the stick and the d-pad move, B goes back (Xbox: right; PlayStation: cross; Nintendo: bottom).
+4. A match: the triggers act as ZL and ZR, the bumpers as L and R; the controller vibrates on hits (HD rumble: a fine
+   buzz on the families marked so; the first such controller only).
+5. The player light shows player 1 (DualSense: one player LED; DualShock 4: the light bar's player colour; Nintendo
+   controllers: the first LED).
+6. Unplug it (or turn it off): `hid: ... disconnected`, `hid: npad No1: no controller`; plug it back: No1 again.
+7. With a second controller: `--player1 <the second one's identity>` makes it player 1 even when it connects second.
+
+Per family:
+
+- Joy-Cons: both connected are one line, `Joy-Con pair`; one alone is `Joy-Con (L)` or `(R)`. In a mode where the game
+  gives each player one Joy-Con, the log says `SetNpadJoyAssignmentModeSingle` and each Joy-Con, held sideways, plays
+  with its stick and SL / SR.
+- Switch 2 controllers: what `--list-controllers` shows by USB and by Bluetooth (expected with this SDL: not as a
+  Switch 2 controller on Windows; `docs/user/controllers.md#notes-per-family`).
+- DualShock 3 on Windows: with Sony's driver or DsHidMini installed by the player, a `DualShock 3` line; without, no
+  line and `input: ... cannot be opened` or nothing in the log (the game plays as with no controller).
+- Xbox: `gyro no`; on an Xbox One S, `vibration hd`.
+- Steam Deck: in Steam with Steam Input on, the line names Steam's virtual pad; with it off, `Steam Deck`.
+- A generic pad: the log line `has no mapping in SDL's database` with its fallback mapping, if SDL does not know it;
+  the face buttons as `docs/user/controllers.md#other-gamepads` says; a corrected line in `--gamepad-mappings` fixes
+  them.
+
 ## Not tested
 
+- Every gamepad family on a real device (the controller table above).
 - AMD and Intel GPUs (discrete and integrated), on any driver: nothing on the default path is NVIDIA-only (the
   capability table tests features, not vendors: `docs/dev/reference/vk-caps.md`), but no run proves it.
 - A driver without `VK_EXT_external_memory_host`: the copy mode was run by forcing it on NVIDIA.

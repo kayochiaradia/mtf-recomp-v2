@@ -69,6 +69,23 @@ VULKAN_HEADERS = Pin('Vulkan-Headers', '1.4.368',
                      'Apache-2.0 OR MIT')
 NASM_WIN64 = Pin('nasm', '2.16.03', 'https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip',
                  '3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6', 'nasm-2.16.03', 'BSD-2-Clause')
+# SDL3 (phase 9, the controllers: its gamepad layer and HIDAPI drivers): the official MinGW development release, for
+# its headers (both targets compile against them) and, on Windows, its x86_64 SDL3.dll, copied beside the executables
+# and opened at run time (runtime/input/pad_sdl.c); on Linux the distribution's libSDL3.so.0 is opened instead. The
+# hash is the one GitHub's release page lists for the asset.
+SDL3 = Pin('SDL3', '3.4.22', 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/'
+           'SDL3-devel-3.4.22-mingw.tar.gz', 'ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202dba73975c0',
+           'SDL3-3.4.22', 'Zlib')
+# RenHDrum (phase 9, HD rumble): the release's source (its recomp C bridge, compiled into the Windows executables,
+# and its header) and its Windows library, opened at run time by the bridge from beside the executable. The tag
+# archive's hash was measured at its first download (tag v0.7.2 = commit 923d65c8); the library's is the release
+# page's.
+RENHDRUM_SRC = Pin('RenHDrum', '0.7.2', 'https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.7.2.tar.gz',
+                   '81fd00e435e479a1795ff3979aae3b24143704c3e29c0b62283b5ebae22b6622', 'RenHDrum-0.7.2',
+                   'MIT OR Apache-2.0')
+RENHDRUM_DLL = Pin('renhdrum.dll', '0.7.2',
+                   'https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2/renhdrum.dll',
+                   '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d', '', 'MIT OR Apache-2.0')
 
 # The decoder only: VP9 decoding, 8-bit (every movie is profile 0), threads, the CPU's SIMD found at run time; no
 # encoder, VP8, post-processing (the console's decoder does none), tools, tests or WebM I/O (the SDK demuxes).
@@ -101,10 +118,10 @@ class DepsError(RuntimeError):
 
 # ---- fetching
 
-def fetch(pin: Pin, into: Path) -> Path:
-    """The pin's archive downloaded (once) and checked, unpacked under `into`; returns the unpacked folder."""
+def download(pin: Pin) -> Path:
+    """The pin's file downloaded (once) into build/deps/dl and checked against its hash."""
     dl = DEPS / 'dl' / pin.url.rsplit('/', 1)[-1]
-    if pin.name in ('libvpx', 'Vulkan-Headers'):   # GitHub tag archives are named after the tag alone
+    if '/archive/refs/tags/' in pin.url:   # GitHub tag archives are named after the tag alone
         dl = DEPS / 'dl' / f'{pin.name}-{pin.version}.tar.gz'
     if not dl.is_file() or _sha256(dl) != pin.sha256:
         dl.parent.mkdir(parents=True, exist_ok=True)
@@ -120,6 +137,12 @@ def fetch(pin: Pin, into: Path) -> Path:
             tmp.unlink()
             raise DepsError(f'{pin.url}: SHA-256 {got}, the pin says {pin.sha256}: not used')
         tmp.replace(dl)
+    return dl
+
+
+def fetch(pin: Pin, into: Path) -> Path:
+    """The pin's archive downloaded (once) and checked, unpacked under `into`; returns the unpacked folder."""
+    dl = download(pin)
     out = into / pin.folder
     mark = out / '.mtf-unpacked'
     if not mark.is_file() or mark.read_text(encoding='utf-8') != pin.sha256:
@@ -425,6 +448,30 @@ def vulkan_include() -> Path:
     return fetch(VULKAN_HEADERS, DEPS / 'src') / 'include'
 
 
+def sdl3_include() -> Path:
+    """The folder holding SDL3/SDL.h (the same headers for both targets): nothing is linked, the library is opened at
+    run time."""
+    return fetch(SDL3, DEPS / 'src') / 'x86_64-w64-mingw32' / 'include'
+
+
+def runtime_files(target: str) -> list[Path]:
+    """The libraries that go beside a Windows executable: SDL3.dll and renhdrum.dll (none on Linux: the
+    distribution's libSDL3.so.0 is opened, and the HD rumble bridge is Windows-only)."""
+    if target != 'windows':
+        return []
+    return [fetch(SDL3, DEPS / 'src') / 'x86_64-w64-mingw32' / 'bin' / 'SDL3.dll', download(RENHDRUM_DLL)]
+
+
+def renhdrum_bridge(target: str) -> tuple[Path, list[Path]] | None:
+    """(the bridge's C source, the folders of its header and of renhdrum.h) for the Windows executables; None on
+    Linux."""
+    if target != 'windows':
+        return None
+    src = fetch(RENHDRUM_SRC, DEPS / 'src')
+    bridge = src / 'integrations' / 'recomp-c' / 'bridge'
+    return bridge / 'renhdrum_recomp_bridge.c', [bridge, src / 'include']
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--target', default='windows' if os.name == 'nt' else 'linux', choices=sorted(TARGETS))
@@ -438,6 +485,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         print(f'deps: {vulkan_include()}')
+        print(f'deps: {sdl3_include()}')
+        for f in runtime_files(args.target):
+            print(f'deps: {f}')
         for v in (['avx2', 'noavx2'] if args.variant == 'both' else [args.variant]):
             print(f'deps: {build_libvpx(args.target, v, clang, args.jobs, args.force)}')
     except DepsError as e:

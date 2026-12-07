@@ -3,10 +3,29 @@
 ## What it is
 
 The game's controllers: the `hid` service (`nn::hid::IHidServer` and the interfaces it hands out), its shared memory
-in the console's format, and the controller this runtime plugs into it: a Pro Controller on npad No1, idle or driven
-by a pad script. The SDK's own `nn::hid` code runs lifted and reads the shared memory as on the console.
+in the console's format, the players on the npads, and the devices behind them: pad scripts, the keyboard of the
+game's window, and the computer's gamepads through SDL3, each made a Switch controller from one controller table.
+The SDK's own `nn::hid` code runs lifted and reads the shared memory as on the console; nothing of `nn::hid` is
+overridden. Players' guide: `docs/user/controllers.md`; what was run on which device: `docs/tested/README.md`.
 
 ## How it works
+
+### Devices
+
+A device is a `PadDevice` (`runtime/input/pad.h`): what it is to the console (`kind`: a whole controller, a left or
+right Joy-Con, a pair of Joy-Cons), how many motion sensors it has, its vibration (none, plain rumble, HD rumble), the
+colours the console reports for it, and four calls: `sample` (its state at a time), `vibrate` (one actuator's value),
+`set_player` (the player number to light). Every device is an adapter behind this seam; the core never names a
+device family.
+
+| Device | File | What it is | Joins |
+|---|---|---|---|
+| pad script | `pad_script.c` | a Pro Controller driven by a script ([Pad scripts](#pad-scripts)); sensor flat at rest, no actuator | a player of its own, in the order of the `pad-script` option |
+| keyboard | `pad_keyboard.c`, `pad_map.c` | a Pro Controller from the window's keys ([The keyboard](#the-keyboard)); no sensor, no actuator | feeds player 1 (default), a player of its own, or off |
+| gamepad | `pad_sdl.c`, `pad_gamepad.c`, `pad_map.c` | what the controller table's row makes it ([Gamepads](#gamepads)) | a player of its own as it connects |
+
+`input.c` makes the devices of a run from the options (`input_start`, called by the composition root before the game
+boots) and reports at exit (`input_stop`).
 
 ### The shared memory
 
@@ -20,41 +39,270 @@ entries at 0x5200 (16 of 0x80); the npad condition at 0x3e200.
 
 Npad *i* is at 0x9a00 + *i* x 0x5000 (`NpadSharedMemoryAccessor::Attach`, `sdk+0x63fd14`); No1..No8 are 0..7,
 Handheld (0x20) 8, Other (0x10) 9. In an npad: the style set at +0, the assignment mode +4, the full-key colour
-`{attribute, main, sub}` at +8, the Joy-Con colours at +0x14, seven style lifos of common states at +0x28, 0x378,
-0x6c8, 0xa18, 0xd68, 0x10b8, 0x1408 (full key, handheld, Joy-Con pair, left, right, Palma, system ext; 0x350 bytes
-each), six-axis lifos from +0x1758 (0x708 bytes each), the device type at +0x4188, system properties +0x4190, button
-properties +0x4198, battery levels from +0x419c.
+`{attribute, main, sub}` at +8, the Joy-Con colours `{attribute, left main, left sub, right main, right sub}` at +0x14
+(attribute 0 Ok, 2 no controller), seven style lifos of common states at +0x28, 0x378, 0x6c8, 0xa18, 0xd68, 0x10b8,
+0x1408 (full key, handheld, Joy-Con pair, left, right, Palma, system ext; 0x350 bytes each, entries of 0x30), six
+six-axis lifos at +0x1758 (full key), 0x1e60 (handheld), 0x2568 and 0x2c70 (a pair's left and right Joy-Con), 0x3378
+(left), 0x3a80 (right), 0x708 bytes each, entries of 0x68; the device type at +0x4188, system properties +0x4190,
+button properties +0x4198, battery levels at +0x419c (full key or pair), +0x41a0 (left), +0x41a4 (right).
 
 A lifo is a 0x20-byte header `{?, capacity at +8, tail at +0x10, count at +0x18}` and its entries `{u64 sequence,
 state}`. The SDK's reader (`GetNpadStates`, `sdk+0x640540`) takes the entry at `tail` and those before it, retries
 while an entry's sequence is odd or changes under it, and wants consecutive states' sampling numbers to differ by
 one. So a write makes the sequence odd, writes the state, makes it even, then moves `tail` and `count`.
 
+A common state is `{u64 sampling, u64 buttons, i32 left x, y, right x, y, u32 attributes}`: NpadButton bits 0..15
+(A B X Y, stick clicks, L R ZL ZR, + -, the d-pad), 16..23 the sticks' directions (left stick left, up, right, down,
+then the right stick's), 24..27 the rails (left SL, SR, right SL, SR); attributes: 0 connected, 1 wired, 2 left
+Joy-Con connected, 3 its cable, 4 right Joy-Con connected, 5 its cable.
+
 ### Sampling
 
-A host thread samples every 4 ms while npad No1 has a controller: it asks the pad device for its state at the time
-since the run started and pushes one entry into each of the npad's seven style lifos, all with the same sampling
-number. The lifo of the style the controller shows gets the buttons and sticks with the attribute IsConnected; the
-others get idle entries. A late host does not burst catch-up samples. The 4 ms period is not measured on a Switch 2
-("Known problems").
+A host thread (`npad.c`, "hid sampler") runs a round every 4 ms: each device's `sample` once (a gamepad's is the
+reading its own thread took last, [Gamepads](#gamepads)), then one entry into each of the seven style lifos of every npad that has ever had a
+controller, all with the same sampling number. The lifo of the style the npad shows gets the buttons and sticks with
+its attributes; the others get idle entries. Hid sets the stick-direction bits itself, past half of a stick's travel,
+and holds a stick inside its circle (a device whose axes each reach full tilt keeps its direction at the rim). A late
+host does not burst catch-up samples. The 4 ms period is not measured on a Switch 2 ([Known problems](#known-problems)).
 
-### What each device shows
+### Players
 
-- Npad No1: the Pro Controller (style FullKey, device type FullKey, colours 0xFF323232 / 0xFFE6E6E6, the Joy-Con
-  colour attribute "no controller", system properties: ABXY oriented, + and -, the d-pad; battery full). It connects
-  when the game has activated npads, the supported styles include FullKey and No1 is a supported id; the npad's
-  style-set update event is signalled at each change. `DisconnectNpad(No1)` takes it off until the next run.
-- Every other npad, the touch screen, mouse, keyboard and debug pad: the format's empty lifos, what a docked console
-  with nothing else connected shows (the touch screen is off when docked).
-- Six-axis sensors: started and stopped, no samples written ("Known problems").
-- Vibration: devices report a linear resonant actuator per side; values sent are taken and not played.
+What the console's hid does for an application (`npad.c`): the application sets the styles it supports (this game:
+0x1f, FullKey, Handheld, JoyDual, JoyLeft, JoyRight) and the npad ids (this game: Handheld, No1..No4), then activates
+npads. A controller that connects takes the lowest free supported npad of No1..No8 in a style it supports, in the
+order the controllers came; one that goes away leaves its npad empty. Each change signals the npad's style-set update
+event. `DisconnectNpad` turns the npad's controller off until a button of it is pressed (held buttons do not count);
+a waiting controller takes the npad meanwhile. `SwapNpadAssignment` swaps two npads' controllers (both events).
+Setting fewer npad ids sends the players past them to wait. The controller applet's answer
+(`hid_npad_keep_players`) leaves out the players past its maximum; with a maximum of one their buttons feed player 1.
+A feeder (the keyboard by default) adds its keys to No1's controller, or is No1's controller when it has none; it is
+never a second player.
+
+The player number a device shows (player lights, a light bar's colour) is its npad's, 1..8; a split pair's is the
+lower of its two.
+
+### Joy-Cons
+
+As the console does (nxnative `docs/reference/services.md`, "Joy-Cons as dual or single npads", "Controls on an
+emulated single Joy-Con"): a Joy-Con reports its buttons, stick and motion in its own upright frame; the game turns
+them for the way it is held (`SetNpadJoyHoldType`, kept for its getter). Each npad has an assignment mode, Dual by
+default:
+
+| On the npad | Dual mode | Single mode |
+|---|---|---|
+| a pair (both Joy-Cons) | JoyDual: one player | `SetNpadJoyAssignmentModeSingle`: the pair splits; the Joy-Con named (left by default) stays, held sideways (JoyLeft or JoyRight), the other takes the lowest free supported npad, sideways too (`...WithDestination`, command 133, answers `{moved, its npad id}`) |
+| one Joy-Con | JoyDual with that side only | JoyLeft or JoyRight |
+| two single Joy-Cons merged | JoyDual | the one not named leaves for the lowest free npad |
+
+`MergeSingleJoyAsDualJoy(a, b)` joins a left and a right single Joy-Con into a JoyDual player on `a` (the halves of a
+split pair become one entry again). A Joy-Con's npad takes only its own side's controls: a left one never shows A or
+ZR. This SDK's `nn::hid::MergeSingleJoyAsDualJoy` (`sdk+0x64d890`) returns quietly on 2202-0601 and 2202-0602 and
+aborts on any other failure; this runtime answers 2202-0601 for npads that are not one single Joy-Con each and
+2202-0602 for two of one side (which case gets which is an assumption, [Known problems](#known-problems)); two empty
+npads: success, nothing done.
+
+### What each controller shows
+
+Written at each change and each round (battery and charging follow the device), `npad.c` `identity`:
+
+| Style | Device type | Colours | System properties | Battery |
+|---|---|---|---|---|
+| FullKey | 1 (FullKey) | full key: Ok, the device's main and sub; Joy-Con: no controller | ABXY oriented, +, -, d-pad; charging (bit 0) and powered by cable (bit 3) | +0x419c |
+| JoyDual | 0x10 left, 0x20 right, 0x30 both | full key: no controller; Joy-Con: Ok, each side present | ABXY, d-pad, - with a left Joy-Con, + with a right one; per side charging (1, 2) and powered (4, 5), the dual bits when either is | per side (+0x41a0, +0x41a4), the left one's at +0x419c |
+| JoyLeft / JoyRight | 0x10 / 0x20 | as JoyDual, one side | SL/SR oriented, then - and d-pad (left) or + (right) | its side's |
+
+Battery levels are nn::hid's 0..4 (SDL's percent: 0-12 % 0, 13-37 % 1, ... 88-100 % 4); a device with no reading
+(wired, or unknown) reads full. A Pro Controller's colours are 0xFF323232 / 0xFFE6E6E6, a Joy-Con's 0xFF828282 /
+0xFF0F0F0F: the library reports no colours ([Known problems](#known-problems)).
+
+### Six-axis sensors
+
+Handles are `{u8 style index 3..7, u8 npad id, u8 device 0..2, 0}`: FullKey one sensor, JoyDual two (device 0 the left
+Joy-Con, 1 the right), JoyLeft and JoyRight one. `StartSixAxisSensor` starts the lifo of the handle; every 5 ms
+(nxnative's spacing, not measured here) a started lifo of the style the npad shows gets a sample `{delta time,
+sampling number, acceleration (G), angular velocity (revolutions/s), angle (revolutions), direction (3x3), attributes}`
+in the console's units ("Modo realista"): the accelerometer reads -1 G on z lying flat, face up; turning left about z
+is positive. The angle and direction are integrated from the gyro and corrected by the accelerometer (`motion.c`, the
+Mahony filter ported from mkw-recomp: `THIRD_PARTY_NOTICES.md`); a stop and start resets them.
+
+- A device with the sensor: its reading of that round (a pair's right Joy-Con is its second sensor), converted from
+  SDL's terms (x right, y up, z toward the player, m/s² and rad/s): console acceleration = (-x, z, -y) / 9.80665,
+  angular velocity = (x, -z, y) / 2π (`pad_map_motion`). A round without a reading reads flat at rest (0, 0, -1 G),
+  IsConnected set.
+- A device without it (an Xbox pad, the keyboard, a generic pad, a DualShock 3 whose library reports no gyro): the
+  samples keep coming, numbered, with IsConnected clear and nothing measured. An inference from switchbrew's
+  attribute and from emulators' behaviour, not read from the console ([Known problems](#known-problems)).
+
+`SetGyroscopeZeroDriftMode` (Loose, Standard, Tight) is checked and kept; the zero drift itself is the filter's.
+
+### Vibration
+
+`GetVibrationDeviceInfo` answers what a console's controller has for the handle: a linear resonant actuator per side
+(device 0 left, 1 right). `SendVibrationValue(s)` (201, 206, 214) reach the device of the handle's npad when the
+handle is of the style the npad shows: JoyLeft's handle is the left actuator, JoyRight's the right, JoyDual's per side.
+`vibration=0` plays nothing (the values are taken as on a console with vibration turned off in its settings).
+
+What a device plays:
+
+- HD rumble (RenHDrum 0.7.2, Windows): the values as they come (two bands of amplitude and frequency per side), in
+  RenHDrum's Switch 2 mode (`rh_set_switch_gen(2)`), on the Pro Controller (USB and Bluetooth), the Switch 2 Pro
+  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list). RenHDrum
+  plays the same vibration on every controller it drives, so one controller gets it: the first of those that
+  connects; the others rumble plainly. `hd-rumble=0` turns it off; so does RenHDrum's own `HOS_RENHDRUM=0`.
+- Plain rumble (SDL's two motors, every other controller with motors): the left actuator drives the low-frequency
+  motor and the right one the high-frequency motor, each at the stronger of its two bands; sent on the sampling
+  thread when it changes, and again every 100 ms while not zero (each with 250 ms of life, so a stopped game stops it).
+- None (the keyboard, pad scripts, a controller without motors): `IsVibrationDeviceMounted` still answers as for the
+  console controller the npad shows; the values are counted in the exit report.
+
+`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `pad_sdl.c` (`hd_vibrate`, the host hooks RenHDrum's bridge
+calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+
+### Gamepads
+
+`pad_sdl.c` opens SDL3 at run time (`SDL3.dll` beside the program, pinned 3.4.22 by `tools/build/deps.py`; on Linux
+the system's `libSDL3.so.0`, 3.2 or later). Every SDL call is made on a thread of its own, "gamepads": SDL counts the
+thread that initialises it as its main thread, and its start took from 0.03 s to 5.03 s on the test PC (measured,
+runs of 2026-12-07; when it ran on hid's sampling thread, the npads got no sample for 5 s). That thread reads every
+open gamepad every 2 ms into a reading the sampler takes under `pad_sdl.c`'s lock, and plays what the sampler asks
+(rumble, the player number) on the gamepad; on Windows SDL finds devices on a thread of its own. SDL's events are off
+(nothing pumps them); each round calls `SDL_UpdateGamepads`, a scan every 50 ms opens new gamepads and closes those
+that went away (hot-plug), and unread events are dropped every second. Hints set before starting: Joy-Cons upright
+(`SDL_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS=1`), a left and a right Joy-Con combined into one pair
+(`..._COMBINE_JOY_CONS=1`), Sony's sixaxis driver used for a DualShock 3 where it is installed
+(`..._PS3_SIXAXIS_DRIVER=1`), enhanced reports (sensors) for DualShock 4 and DualSense. Gamepads count for the game
+only while its window has the keyboard focus (`plat_input_focused`; always in a run without a window): another
+program in front sees nothing pressed in the game.
+
+The controller table (`pad_map.c`, `FAMILIES`) has one row per family, matched in order by SDL's gamepad type and,
+where the row sets them, its vendor and product ids; the last row takes any gamepad. A row says what the family is to
+the console, whether RenHDrum has an engine for it, and its colours. Everything else is the device's own capability
+as SDL reports it: motion sensors (an accelerometer and a gyro both), rumble, player lights or a light bar, battery.
+
+| Row | Recognised by | Style to the game | Why |
+|---|---|---|---|
+| Switch 2 Pro Controller | type Switch Pro, 057E:2069 | FullKey | what it is |
+| Joy-Con 2 (L), (R), pair | Joy-Con types, 057E:2067, 2066, 2068 | Joy-Con styles | what they are |
+| Switch Pro Controller | type Switch Pro | FullKey | what it is |
+| Joy-Con (L), (R), pair | Joy-Con types | Joy-Con styles ([Joy-Cons](#joy-cons)) | what they are |
+| DualSense (and Edge) | type PS5 | FullKey | |
+| DualShock 4 | type PS4 | FullKey | |
+| DualShock 3 | type PS3 | FullKey | |
+| Xbox One / Series | type Xbox One | FullKey | |
+| Xbox 360 | type Xbox 360 | FullKey | |
+| Steam Deck / Steam Controller | type Steam | FullKey | |
+| Generic gamepad | anything else (standard, GameCube, unknown) | FullKey | |
+
+A controller that is not Nintendo's is a Pro Controller to the game: the console's whole controller with two sticks,
+four face buttons, two shoulders and two triggers per side, + and -, and the first style in the set 0x1f the game
+supports (FullKey). Handheld is the console's own screen and controls, which a PC controller is not; a Joy-Con style
+would split the controls the game reads.
+
+The controls (`pad_map_gamepad`): the d-pad, shoulders, stick clicks, + (start) and - (back) where the Switch has
+them; a trigger past half of its travel is ZL or ZR (the console's are digital); the sticks past a dead zone of 10 %,
+rescaled to full tilt; HOME (guide), Capture (misc) and a touchpad click are the system's, not the game's; a Joy-Con's
+rail buttons are SL and SR (SDL's paddles). The face buttons follow the `face-buttons` option:
+
+- `label` (default): the button printed with the letter the game shows is that button (an Xbox pad's A, at the bottom,
+  is the Switch's A); a controller with shapes (PlayStation) goes by position. The game shows letters on screen, so a
+  player presses what he reads. SDL gives the labels (`SDL_GetGamepadButtonLabel`).
+- `position`: the button where the Switch has it (the right one is A, the bottom one B).
+
+Nintendo's controllers are the same either way.
+
+Unknown joysticks: SDL's mapping database (built in) and the `gamepad-mappings` file (gamecontrollerdb.txt lines,
+read at start) name a joystick's controls. A joystick still without a mapping that has at least 4 buttons and 2 axes
+gets the fallback mapping (`pad_map_fallback`: the common generic layout of buttons 1 top, 2 right, 3 bottom, 4 left,
+then L1, R1, L2, R2, select, start, the stick clicks; the sticks on the first four axes; the d-pad on the first hat);
+the log gives the line with its GUID for the player to correct in the file.
+
+A gamepad SDL cannot open is not connected (the console's answer for a controller that is not there); the log says
+why once.
+
+### Controller identity
+
+Each device has an identity (`PadDevice.id`), the value a player option names ([Choosing the
+players](#choosing-the-players)) and the first column of `--list-controllers`:
+
+| Device | Identity | Stable |
+|---|---|---|
+| the keyboard | `keyboard` | always |
+| a pad script | `script1`, `script2`... in the order of the `pad-script` option | as long as the option is the same |
+| a gamepad with a serial number | `vvvv:pppp:s=<serial>` (vendor and product ids in hex; characters other than letters, digits, `-`, `_`, `.` become `_`) | across unplugging, restarts, USB ports, USB and Bluetooth; two controllers of one model are told apart |
+| a gamepad without one, with a device path that names the device instance (Windows: a path starting `\\?\`) | `vvvv:pppp:p=<8 hex digits>`, the FNV-1a hash of the path | across unplugging and restarts while it stays on the same USB port (the instance id of a USB device without a serial number comes from its hub and port); a Bluetooth device's comes from its address |
+| any other gamepad | `vvvv:pppp:n=<rank>`, 1 for the first of its model connected, 2 for the second... (the lowest rank no connected controller of that model holds) | only by order: one controller of a model is always `n=1`; two identical ones are told apart by the order they connect, and swap identities if they connect the other way round |
+
+What SDL 3.4.22 reports (read in its source, not measured on devices): its HIDAPI drivers give the controller's own
+serial, the Bluetooth address for the DualShock 4, the DualSense (and Edge), the Switch Pro Controller, the Joy-Cons
+and the Switch 2 controllers; a USB device's serial-number string where it has one. On Windows an Xbox controller
+reads through XInput, whose path is `XInput#<slot>` (the slot Windows gave it): no serial, no stable path, so `n=`.
+DirectInput gamepads (generic ones) have their HID path. On Linux SDL's paths are `/dev/input/eventN` or
+`/dev/hidrawN`, numbered as devices come: a gamepad without a serial is `n=` there. A Joy-Con pair SDL combines into
+one controller is identified as SDL reports the combined device. The identity is taken when the gamepad is opened.
+The same identity twice (one controller reported twice) gets `.2`, `.3`...
+
+### Choosing the players
+
+Options `player1`..`player4` (players 1 to 4 are npads No1 to No4): `auto` (default: the console's order of
+connection), `none` (no controller is given that npad), `keyboard`, or an identity. `npad.c` keeps the choices:
+
+- A chosen device takes its npad whenever it connects and the npad is free; the automatic controllers leave that npad
+  to it while it is connected and after it has connected once in the run, so a chosen controller unplugged and
+  plugged back (or turned off and on) returns to its player. If the game supports fewer npads than its player, it
+  waits, as players past the supported ids do.
+- Until the devices present at the start are found (the gamepads found within 1 s of SDL being up; at once when there
+  are no gamepads), every chosen npad is kept. Then a chosen device not connected is said in the log (`player 2's
+  controller ... is not connected: player 2 is automatic until it connects`) and its npad is automatic; the automatic
+  controllers seated meanwhile take the lowest free npads again. If it connects later and its npad is taken, it takes
+  the next free one (said in the log), and its npad is kept for it from then on.
+- `none` keeps the npad empty; `player1=none` also stops the keyboard feeding player 1 (said in the log).
+- `keyboard` makes the keyboard that player's controller (the `keyboard` option is then not used).
+- Checked before anything starts (`input_check_options`, `runtime/app/main.c`): a value that is none of these warns
+  and is `auto`; two players naming one controller is refused (exit code 2, the message names the two options and says
+  to give one of them another controller, `auto` or `none`).
+
+### For a launcher
+
+A launcher lists the controllers, lets the player pick one per player, and starts the game with the choices:
+
+1. `mtf-recomp --list-controllers` (no game files needed) waits 1 s for the gamepads to be found and 0.25 s for their
+   battery readings (1.32 to 1.33 s in all, four runs on the test PC with no gamepad connected; SDL's own start is
+   part of it and has taken up to 5 s in game runs), then prints on standard output (lines end in CR LF on Windows):
+
+   ```
+   # mtf-recomp controllers 1: identity	family	name	gyro	vibration	battery	connection
+   keyboard	Keyboard	Keyboard	no	none	unknown	wired
+   054c:0ce6:s=a0-ab-51-01-02-03	DualSense	DualSense Wireless Controller	yes	hd	80	wireless
+   ```
+
+   One line per controller, tab-separated: identity, family (the controller table's row), the library's name, gyro
+   (`yes`, `no`), vibration (`hd`, `rumble`, `none`; `hd` is what RenHDrum would drive, one controller at a time in a
+   run), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines starting `#` are comments
+   (the format line, `# no gamepads: <why>`). The keyboard is always listed. Messages go to standard error and the log.
+2. The launcher stores the choices in the options (`--player2 <identity>` or `MTF_PLAYER2`), `auto` for players left
+   to the console's order.
+3. While the game runs, controllers connect and leave as on the console; a chosen one comes back to its player.
+
+The launcher can check a configuration with the same rule before starting: two players with one identity is refused.
+
+### The keyboard
+
+The game window's own key messages (`plat_key_down`; no hook, no raw input; every key let go when the window loses
+the focus) as a Pro Controller (`pad_keyboard.c`), keys from one table (`pad_map.c` `KEYBOARD_DEFAULT`) changed by the
+`keyboard-map` option. Defaults: left stick W A S D; right stick T F G H; d-pad the arrows; A = L or ENTER, B = K or
+BACKSPACE, X = I, Y = J; L = Q, ZL = E, R = O, ZR = U; + = ESCAPE, - = TAB; stick clicks C and M. The keys sit where a
+Switch controller has its buttons: the left hand on the stick with the shoulders above it, the right hand on the
+face buttons in the Switch's diamond, ENTER and BACKSPACE as A and B for menus. Opposite directions cancel; a diagonal
+is held on the stick's circle. No sensor (six-axis unconnected), no actuator.
 
 ### Pad scripts
 
-`--pad-script <file>` drives player 1 (`runtime/input/pad_script.c`). One step per line: `<seconds> <what>`, where
-`what` is `-` (nothing held) or names joined by `+`: `A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LS RS` and
-`LX=<v> LY=<v> RX=<v> RY=<v>` (sticks, -1..1). A step holds until the next; `#` starts a comment; times must not go
-back; a bad line is fatal with its number. Without a script the controller is connected with nothing pressed.
+`--pad-script <file>[;<file>...]` drives one Pro Controller per file, players 1, 2... in order
+(`runtime/input/pad_script.c`). One step per line: `<seconds> <what>`, where `what` is `-` (nothing held), `OFF` (the
+controller disconnected) or names joined by `+`: `A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LS RS`,
+`LX=<v> LY=<v> RX=<v> RY=<v>` (sticks, -1..1) and `AX AY AZ` (G), `GX GY GZ` (revolutions/s) for the sensor. A step
+holds until the next; `#` starts a comment; times must not go back; a bad line is fatal with its number. Without a
+script no scripted controller is connected.
 
 ```
 # tap A at 2 s, then hold the left stick half up from 3 s
@@ -63,65 +311,124 @@ back; a bad line is fatal with its number. Without a script the controller is co
 3 LY=0.5
 ```
 
-(Phase 5a3.) Two scripts take the game from the start to the main menu, measured and kept with the game's notes:
-`docs/dev/game/routes/main-menu-new-save.txt` (an empty `save-dir`) and `main-menu.txt` (a save that exists); what
-each step does on screen is `docs/dev/game/boot.md#routes`.
+Two scripts take the game from the start to the main menu (`docs/dev/game/routes/main-menu-new-save.txt`,
+`main-menu.txt`); what each step does on screen is `docs/dev/game/boot.md#routes`.
 
 ### The hid service
 
 `runtime/sdk/services/hid.c`, one table row per command. `IHidServer`: 0 CreateAppletResource; 1, 11, 21, 31
-Activate{DebugPad,TouchScreen,Mouse,Keyboard} (nothing to update); 66, 67, 79 Start/StopSixAxisSensor,
+Activate{DebugPad,TouchScreen,Mouse,Keyboard} (nothing to update: their lifos stay as the format left them, what a
+docked console with none of them shows; the touch screen is off when docked); 66, 67, 79 Start/StopSixAxisSensor,
 SetGyroscopeZeroDriftMode (handle checked: style index 3..7, a valid npad, device 0..2); 100, 101
-Set/GetSupportedNpadStyleSet; 102 SetSupportedNpadIdType (the ids as an X buffer); 103, 109 ActivateNpad(WithRevision);
-106 AcquireNpadStyleSetUpdateEventHandle; 107 DisconnectNpad; 120, 121 Set/GetNpadJoyHoldType; 122..124 Joy-Con
-assignment modes (npad id checked as `VerifyValidNpadId` does); 125 MergeSingleJoyAsDualJoy and 130 SwapNpadAssignment
-(npads with no controller stay as they are; moving a connected controller is fatal, not implemented); 128, 129
-Set/GetNpadHandheldActivationMode; 200 GetVibrationDeviceInfo; 201, 206, 214 vibration values (214: the Switch 2
-form, sent by `FlushEnqueuedVibrationValues`; switchbrew names no 214 yet); 203 CreateActiveVibrationDeviceList (its
-command 0 ActivateVibrationDevice); 211 IsVibrationDeviceMounted; 1004 SetTouchScreenResolution. The session reports
-a pointer buffer of 0x1000 bytes: the SDK refuses to send command 102's X buffer without one.
+Set/GetSupportedNpadStyleSet; 102 SetSupportedNpadIdType (the ids as an X buffer); 103, 109
+ActivateNpad(WithRevision); 106 AcquireNpadStyleSetUpdateEventHandle; 107 DisconnectNpad; 120, 121
+Set/GetNpadJoyHoldType; 122, 123, 124, 133 Joy-Con assignment modes (`{u32 npad id, pad, u64 aruid, i64 Joy-Con
+0 left / 1 right}`, the id checked as `VerifyValidNpadId` does; the SDK's `SetNpadJoyAssignmentModeSingle(u32 *out,
+...)` calls vtable +0x248, command 133); 125 MergeSingleJoyAsDualJoy; 128, 129 Set/GetNpadHandheldActivationMode;
+130 SwapNpadAssignment; 200 GetVibrationDeviceInfo; 201, 206, 214 vibration values (214: the Switch 2 form, sent by
+`FlushEnqueuedVibrationValues`); 203 CreateActiveVibrationDeviceList (its command 0 ActivateVibrationDevice); 211
+IsVibrationDeviceMounted; 1004 SetTouchScreenResolution. The session reports a pointer buffer of 0x1000 bytes: the
+SDK refuses to send command 102's X buffer without one. Each command's coverage row: `docs/coverage.tsv`.
 
 ## What the console does
 
 The system's hid process samples the controllers and writes the shared memory; the SDK only reads it. Controllers
-connect and disconnect, Joy-Cons pair, and the applet decides which npads exist.
+connect and disconnect; Joy-Cons pair, split and merge as the application's assignment modes say; the controller
+applet decides which players stay; the system lights each controller's player number.
 
 ## What we do the same and where we differ
 
 - Same: the shared memory's format and the lifo protocol, written so the SDK's own reader accepts it; the command
-  table's checks; the style-set event; vibration device answers.
-- Different: one controller, fixed on No1; sampled by a host thread at an assumed period; six-axis lifos stay empty;
-  vibration is not played; no controller applet.
+  table's checks; npad assignment, hot-plug, DisconnectNpad, swap, merge and the Joy-Con modes; the style-set events;
+  six-axis units; vibration device answers.
+- Different: the controllers are PC devices made Switch controllers by the controller table; sampled at an assumed
+  period; a sensorless device's six-axis answer is inferred; plain rumble stands in for HD rumble where RenHDrum has no
+  engine, and RenHDrum drives one controller at a time; gamepads count only while the window has the focus.
 
 ## Options
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
-| `pad-script` | `MTF_PAD_SCRIPT` | (none) | a pad script for player 1's Pro Controller; empty: connected, nothing pressed |
+| `pad-script` | `MTF_PAD_SCRIPT` | (none) | `;`-separated scripts, one Pro Controller each, players 1, 2... |
+| `keyboard` | `MTF_KEYBOARD` | `player1` | the keyboard: feeds player 1, `own` (a player of its own) or `off` |
+| `keyboard-map` | `MTF_KEYBOARD_MAP` | `default` | the keys: `button=key[/key]` changes joined by `,` |
+| `gamepads` | `MTF_GAMEPADS` | `1` | the computer's gamepads through SDL3 (0: none) |
+| `face-buttons` | `MTF_FACE_BUTTONS` | `label` | a gamepad's A, B, X, Y by `label` or by `position` |
+| `gamepad-mappings` | `MTF_GAMEPAD_MAPPINGS` | (none) | a file of SDL mappings adding to or correcting SDL's own |
+| `vibration` | `MTF_VIBRATION` | `1` | controllers vibrate when the game asks (0: never) |
+| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum where a controller takes it (0: plain rumble) |
+| `player1`..`player4` | `MTF_PLAYER1`..`MTF_PLAYER4` | `auto` | the player's controller: `auto`, `none`, `keyboard` or an identity ([Choosing the players](#choosing-the-players)) |
+
+`--list-controllers` (a mode, not an option) prints the controllers connected and exits ([For a
+launcher](#for-a-launcher)).
 
 ## How to test it
 
-Self-tests (`runtime/tests/test_input.c`):
+Self-tests (`runtime/tests/test_input.c`), no device needed:
 
-- `input-pad-script`: a script's steps at their times, a stick value, the device's style.
-- `input-hid-shmem`: the shared memory mapped as the SDK maps it; the capacities of the format; no controller before
-  ActivateNpad; then FullKey on No1, the style event signalled, the colours and device type; after 30 ms of
-  sampling, the newest entry read with the SDK's protocol shows the controller connected and the handheld lifo idle,
-  with consecutive sampling numbers.
-- `input-hid-service`: every `IHidServer` command through `st_call` (style and id lists, the X buffer, hold type,
-  assignment modes, six-axis handles, vibration info, mounted state and values, the vibration device list,
-  handheld activation mode, merge and swap of empty npads, touch resolution, refused arguments), then DisconnectNpad
-  clears No1 and signals its event; `friend:u` 0 (`services.md#friendu`).
-- Game run: `hid: Pro Controller (script) connected to npad No1` and the sample count at exit.
+- `input-pad-script`: a script's steps at their times, a stick value, motion, OFF, the device's kind and sensor.
+- `input-maps`: the keyboard's defaults and the option's changes, opposite keys, the platform's key state; a gamepad's
+  face buttons by label and by position for Xbox, Nintendo and PlayStation descriptions, a Joy-Con's rails, the dead
+  zone; SDL's sensor axes into the console's; battery levels; plain rumble's motors; the fallback mapping.
+- `input-hid-shmem`: the shared memory mapped as the SDK maps it; the format's capacities; no controller before
+  ActivateNpad; then FullKey on No1, its event, colours, device type, battery and system properties; the newest entry
+  read with the SDK's protocol, with the stick's direction bit; consecutive sampling numbers.
+- `input-players`: 4 players in order, a fifth waiting, one leaving and the waiting one taking its npad,
+  DisconnectNpad until a new press, SwapNpadAssignment, the applet's limit of one and its lifting, fewer npad ids, the
+  keyboard as player 1 and as a feeder, the stick held on its circle.
+- `input-six-axis`: units, axes, the 5 ms spacing, a turn integrated into angle and direction, a round without a
+  reading, stopping; a device without the sensor (IsConnected clear, numbered, zeros).
+- `input-joycons`: a pair as JoyDual (device type, colours, properties, attributes with cables, per-side batteries,
+  two sensors, player light), split by the Single mode (left stays, right to No2, each side's controls, properties),
+  vibration on the right side through No2's JoyRight handle, merge back; a lone left Joy-Con (JoyDual half, JoyLeft,
+  Dual again); two single Joy-Cons merged, two of one side refused (2202-0602), split again keeping the right.
+- `input-families`: one synthetic device per row of the controller table (vendor and product ids and capabilities
+  written in the test, as SDL would report them: Xbox 360, Xbox Series, DualShock 3, DualShock 4, DualSense, DualSense
+  Edge, Switch Pro, Switch 2 Pro, Joy-Con L, R and pair, Joy-Con 2 L, R and pair, Steam Deck, a generic pad, a
+  GameCube controller, an unknown one): its row, kind, sensors, vibration kind, lights; on the npad: style, device type,
+  the button that is A, ZR from an analog trigger, the stick's direction bit, battery, player light, the six-axis
+  answer with and without the sensor, vibration on its motors. Then face buttons by position, a controller that goes
+  away, HD rumble routed to its source and not doubled as plain rumble, four players of four families.
+- `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
+  values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
+  `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller
+  connecting first leaves No1 to it), unplugged (another connecting meanwhile does not take No1), plugged back and
+  turned off and on (No1 again); a chosen device missing at the start (its npad kept until the start's devices are
+  found, then automatic, the automatic controllers moving down), connecting later (the next free npad, its own kept
+  from then on, replugged into it); `none` with the keyboard chosen for player 3; `player1=none` with the keyboard
+  feeding player 1.
+- `input-hid-service`: every `IHidServer` command through `st_call`, the assignment modes with their device type
+  (refused without one), 133's answer, then DisconnectNpad; `friend:u` 0 (`services.md#friendu`).
+
+Game runs: the log names every joystick SDL sees (`input: SDL sees ...`), each controller that connects with its row,
+style, sensors, vibration and lights (`input: ...`), every npad change (`hid: npad No1: ... (FullKey)`) and, at exit,
+the samples and vibration values per device. What ran on which device: `docs/tested/README.md#controllers-phase-9`.
 
 ## Known problems
 
-- Assumption: the sampling period of 4 ms (not measured on a Switch 2).
-- Assumption: the Pro Controller's colours.
+- Assumption: the sampling period of 4 ms (not measured on a Switch 2); six-axis samples 5 ms apart (nxnative's,
+  not measured here).
+- Assumption: a controller without the sensor answers six-axis samples with IsConnected clear and zeros.
+- Assumption: the stick-direction bits at half of a stick's travel (the console's threshold was not read).
+- Assumption: which of 2202-0601 and 2202-0602 MergeSingleJoyAsDualJoy answers in each case; JoyDual's dual battery,
+  charging and powered fields.
+- Assumption: the colours (the library reports none; the console reports the controller's own).
 - Assumption: the pointer buffer size 0x1000 (the console's was not read; it holds every request this SDK sends).
-- Six-axis sensors are started but their lifos stay empty: a game that reads motion would see none.
-- Moving a connected controller between npads (merge, swap) is not implemented: fatal with its name.
+- RenHDrum drives one controller at a time; a second controller it could drive rumbles plainly, and does not move to
+  HD rumble when the first leaves.
+- Switch 2 controllers: SDL 3.4.22 reads them over USB only, through libusb, and its released Windows DLL is built
+  without libusb (no `libusb` in it): on Windows they are not read as Switch 2 controllers.
+- Assumption: the gamepads present at the start are those SDL finds within 1 s of starting (a player option naming one
+  found later treats it as connecting later); not measured with real controllers.
+- An identity without a serial number or a Windows device path (`n=`) tells identical controllers apart only by the
+  order they connect ([Controller identity](#controller-identity)).
+- One early crash in guest code (worker threads at `sdk+0x149c70` reading address -1, 0.22 s into the boot) in 1 of 20
+  runs of 2026-12-07 with this build, 0 of 16 repeats (8 with gamepads off, 8 on); three crashes at the same return
+  address are in the main tree's logs of 2026-12-06. Not caused by input as far as measured; reported, not fixed here.
+- The controller applet (`ShowControllerSupport`) is not answered yet: the game has not called it on the routes run.
 
 ## Code files
 
-`runtime/input/pad.h`, `pad_script.c`, `hid_shmem.c/.h`; `runtime/sdk/services/hid.c`; `runtime/tests/test_input.c`.
+`runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `pad_sdl.c`,
+`pad_keyboard.c`, `pad_script.c`, `input.c/.h` (`runtime/input/README.md`); `runtime/sdk/services/hid.c`;
+`runtime/platform/platform.h` (keys, focus); `runtime/tests/test_input.c`.
