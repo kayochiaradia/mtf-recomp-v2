@@ -1,0 +1,525 @@
+# The project's own SM86 encoding table: index (sources, enums, field groups, operand forms).
+# doc: docs/dev/reference/sm86-table.md
+#
+# Every row is written from a source named in [sources]: bit positions and enum values from the published encoders
+# (Mesa NAK, nouveau GV100, MIT), the game's own words measured by tools/sm86table/evidence.py for what no published
+# encoder emits, and three facts from nxnative's documentation (MIT); field names, enum names and class-name
+# tokens from the in-tree translator that reads them (sm86/glsl, sm86/front), so the decoder's output is what the
+# translator expects. Nothing here comes from a developer's specification (decision 0010): that file is only ever used
+# as a checker (tools/sm86table/compare.py), which reports pass/fail and where.
+#
+# A field line is "<name> <bits> [<enum> | call:<NAME>] [=<constant>]"; bits are Rust-style half-open ranges and
+# single bits ("16..24", "91", "64..67,72..77": field bit i is the i-th bit listed); "a|b" gives a call two slots.
+
+[meta]
+name = "mtf-recomp-v2 SM86 encoding table"
+version = 1
+architecture = "sm_86"
+opcode_bits = "0..12,91"
+files = ["alu.toml", "convert.toml", "uniform.toml", "memory.toml", "texture.toml", "control.toml", "thread.toml"]
+# A word with a bit set that no field of a class describes is not that class (each class gets a constant 0 over the
+# bits it leaves unlisted): an unknown modifier makes the word undecodable instead of decoding without it.
+unlisted_bits = "zero"
+
+[sources.nak]
+what = "Mesa NAK SM70+ encoder: bit positions, forms and enum values"
+project = "Mesa (https://gitlab.freedesktop.org/mesa/mesa), tag mesa-26.3.1"
+file = "src/nouveau/compiler/nak/sm70_encode.rs"
+commit = "fec8830e9c94b1d67f3d8469467d5529fb2978cd"
+sha256 = "cd45b5d3690316da9b991a5e5919c68833ab54ea04575c9f14cab41ea6784cd0"
+licence = "MIT (Copyright 2022 Collabora, Ltd.)"
+
+[sources.nak-sv]
+what = "Mesa NAK system value indices (NAK_SV_*): S2R / CS2R register numbers"
+project = "Mesa, tag mesa-26.3.1"
+file = "src/nouveau/compiler/nak_private.h"
+commit = "fec8830e9c94b1d67f3d8469467d5529fb2978cd"
+sha256 = "6a4654372c24e0ca2a103b429c11babedef6ce21cc75731339a28e61ce83736a"
+licence = "MIT"
+
+[sources.gv100]
+what = "nouveau codegen GV100 emitter: PDIV, cond4 and emit forms (Volta, the encoding Ampere extends)"
+project = "Mesa, tag mesa-26.3.1"
+file = "src/gallium/drivers/nouveau/codegen/nv50_ir_emit_gv100.cpp"
+commit = "fec8830e9c94b1d67f3d8469467d5529fb2978cd"
+sha256 = "9ba4be369c36fc721b456771d465ee7cfbf86752460ddc682cf2e1a8285d80a5"
+licence = "MIT (Copyright 2020 Red Hat Inc.)"
+
+[sources.nxnative]
+what = "nxnative documentation, facts only (no code): Ampere forms NAK does not encode"
+project = "nxnative (https://github.com/seedds/nxnative)"
+file = "docs/reference/shaders.md"
+commit = "d7a32c04b969f8fa9cf4a0dc7e12da7126025de5"
+sha256 = "1069dfbac04d071ee3195ab9d576ed2e30efe7f3a0a1cdb14a25ced1a9817e43"
+licence = "MIT (Copyright 2026 seedds)"
+
+[sources.game]
+what = "the game's own instruction words: which bits vary, their values, and how they co-vary with the neighbouring instructions' registers, predicates and targets (spec-free; tools/sm86table/evidence.py reproduces every number a row cites)"
+project = "this project"
+file = "build/shaders-static (35,045 programs), build/shaders (the measured routes); never in the tree"
+commit = "working tree"
+sha256 = ""
+licence = "measurements of the game's code (nothing of the game is copied into a row)"
+
+[sources.translator]
+what = "names only: the field names, enum names and class-name tokens the in-tree translator reads"
+project = "this project"
+file = "sm86/glsl/*.py, sm86/front/program.py"
+commit = "working tree"
+sha256 = ""
+licence = "MIT (this project)"
+
+# ---- enums: name -> value. Values from the source named; names as the translator reads them ("" = no modifier).
+[enums.sat]
+source = "nak: OpFAdd/OpFFma/OpFMul set_bit(77, saturate)"
+values = { "" = 0, SAT = 1 }
+
+[enums.ftz]
+source = "nak: set_bit(80, ftz)"
+values = { "" = 0, FTZ = 1 }
+
+[enums.fmz]
+source = "nak: OpFMul/OpFFma set_bit(76, dnz); from_nir.rs sets dnz for NIR's fmulz/ffmaz, which nir_opcodes.py defines as a multiply where zero times anything is +0: the translator's FMZ"
+values = { "" = 0, FMZ = 1 }
+
+[enums.rnd]
+source = "nak: set_rnd_mode (NearestEven 0, NegInf 1, PosInf 2, Zero 3)"
+values = { RN = 0, RM = 1, RP = 2, RZ = 3 }
+
+[enums.fcomp]
+source = "nak: set_float_cmp_op; gv100: emitCond4 (FL 0, TR 15)"
+values = { F = 0, LT = 1, EQ = 2, LE = 3, GT = 4, NE = 5, GE = 6, NUM = 7, NAN = 8, LTU = 9, EQU = 10, LEU = 11, GTU = 12, NEU = 13, GEU = 14, T = 15 }
+
+[enums.icmp]
+source = "nak: set_int_cmp_op"
+values = { F = 0, LT = 1, EQ = 2, LE = 3, GT = 4, NE = 5, GE = 6, T = 7 }
+
+[enums.bop]
+source = "nak: set_pred_set_op"
+values = { AND = 0, OR = 1, XOR = 2 }
+
+[enums.sign32]
+source = "nak: OpIMnMx / OpISetP / OpIMad / OpFlo / OpSgxt signed bit (I32 1, U32 0)"
+values = { U32 = 0, S32 = 1 }
+
+[enums.X]
+source = "nak: OpIAdd3X / OpLeaX set_bit(74, true) // .X (the classes with .X: 1 only)"
+values = { X = 1 }
+
+[enums.ex]
+source = "nak: OpISetP set_bit(72, ex)"
+values = { "" = 0, EX = 1 }
+
+[enums.hilo]
+source = "nak: OpLea / OpShf set_bit(80, dst_high)"
+values = { "" = 0, HI = 1 }
+
+[enums.dir]
+source = "nak: OpShf set_bit(76, right)"
+values = { L = 0, R = 1 }
+
+[enums.cw]
+source = "nak: OpShf set_bit(75, wrap)"
+values = { C = 0, W = 1 }
+
+[enums.shftype]
+source = "nak: OpShf set_field(73..75, data_type)"
+values = { S64 = 0, U64 = 1, S32 = 2, U32 = 3 }
+
+[enums.pop]
+source = "nak: OpLop3 set_bit(80, false) // .PAND (0 is not PAND: named POR, the translator's other form; inferred)"
+values = { POR = 0, PAND = 1 }
+
+[enums.pmode]
+source = "nak: OpPrmt set_field(72..75, mode)"
+values = { IDX = 0, F4E = 1, B4E = 2, RC8 = 3, ECL = 4, ECR = 5, RC16 = 6 }
+
+[enums.sh]
+source = "nak: OpFlo set_field(74..75, return_shift_amount)"
+values = { "" = 0, SH = 1 }
+
+[enums.mufuop]
+source = "nak: OpMuFu set_field(74..78, op)"
+values = { COS = 0, SIN = 1, EX2 = 2, LG2 = 3, RCP = 4, RSQ = 5, RCP64H = 6, RSQ64H = 7, SQRT = 8, TANH = 9 }
+
+[enums.scale]
+source = "gv100: emitPDIV(pos) = postFactor + 4 (a power-of-two factor: below 4 divides, above multiplies)"
+values = { D8 = 1, D4 = 2, D2 = 3, "" = 4, M2 = 5, M4 = 6, M8 = 7 }
+
+[enums.itype]
+source = "nak: OpF2I / OpI2F: log2(bytes) in the low two bits, signed above (the table's own packing of two fields)"
+values = { U8 = 0, U16 = 1, U32 = 2, U64 = 3, S8 = 4, S16 = 5, S32 = 6, S64 = 7 }
+
+[enums.ftype]
+source = "nak: OpF2I / OpI2F / OpFRnd set_field(.., log2(bytes))"
+values = { F16 = 1, F32 = 2, F64 = 3 }
+
+[enums.hswz]
+source = "nak: set_swizzle for F16v2 sources (None 0, Xx 2, Yy 3; 1 is the high half of a scalar F16)"
+values = { H1_H0 = 0, H1 = 1, H0_H0 = 2, H1_H1 = 3 }
+
+[enums.hofmt]
+source = "nak: OpHAdd2 set_bit(78, f32)"
+values = { F16_V2 = 0, F32 = 1 }
+
+[enums.mem]
+source = "nak: set_mem_type"
+values = { U8 = 0, S8 = 1, U16 = 2, S16 = 3, "32" = 4, "64" = 5, "128" = 6 }
+
+[enums.memord]
+source = "nak: set_mem_order, SM80+ (77..81)"
+values = { WEAK = 0, CONSTANT = 4, STRONG_CTA = 5, STRONG_GPU = 7, STRONG_SYS = 10 }
+
+[enums.evict]
+source = "nak: set_eviction_priority (84..87)"
+values = { EF = 0, "" = 1, EL = 2, LU = 3, EU = 4, NA = 5 }
+
+[enums.stride]
+source = "nak: OffsetStride::encode_sm75"
+values = { X1 = 0, X4 = 1, X8 = 2, X16 = 3 }
+
+[enums.ldcmode]
+source = "nak: OpLdc set_field(78..80, mode)"
+values = { "" = 0, IL = 1, IS = 2, ISL = 3 }
+
+[enums.ipaop]
+source = "nak: OpIpa freq (Pass 0, Constant 1, State 2)"
+values = { PASS = 0, CONSTANT = 1, SC = 2 }
+
+[enums.ipaloc]
+source = "nak: OpIpa loc (Default 0, Centroid 1, Offset 2)"
+values = { "" = 0, CENTROID = 1, OFFSET = 2 }
+
+[enums.isbsz]
+source = "nak: OpIsberd mem_type (U8 0, U16 1, B32 2)"
+values = { U8 = 0, U16 = 1, "32" = 2 }
+
+[enums.isbbase]
+source = "nak: OpIsberd access_type"
+values = { MAP = 0, PATCH = 1, PRIM = 2, ATTR = 3 }
+
+[enums.skew]
+source = "nak: OpIsberd set_bit(78, skew)"
+values = { "" = 0, SKEW = 1 }
+
+[enums.io]
+source = "nak: OpIsberd / OpALd set_bit(79, output)"
+values = { I = 0, O = 1 }
+
+[enums.patch]
+source = "nak: OpALd / OpASt set_field(76..77, patch)"
+values = { "" = 0, P = 1 }
+
+[enums.phys]
+source = "nak: OpALd / OpASt set_field(77..78, phys)"
+values = { "" = 0, PHYS = 1 }
+
+[enums.acomps]
+source = "nak: OpALd / OpASt set_field(74..76, comps - 1), as 32-bit words"
+values = { "32" = 0, "64" = 1, "96" = 2, "128" = 3 }
+
+[enums.outtype]
+source = "nak: OpOut (Emit 1, Cut 2, EmitThenCut 3); game: type 0 is in 104 words, one per geometry program, each the target of the program's exit stub (evidence.py exit-stub); FINAL is the translator's name for it"
+values = { FINAL = 0, EMIT = 1, CUT = 2, EMIT_THEN_CUT = 3 }
+
+# the call-depth mode of CALL and RET: gv100's emitBRA writes the branch family's "./.INC/.DEC" field from bit 86
+# (as emitField(86, 2, 0), whose second bit is the predicate's 87); in the game bit 86 is set in every CALL and RET word
+# and in no BRA, BSSY, BRX or BRXU word. The value is fixed by behaviour: the program stores the return address in a
+# register itself (MOV Rn, pc + 16 before the CALL) and RET jumps to that register, so CALL does not push and RET does
+# not pop (evidence.py call-ret). Only the observed value is listed: a word with 86 clear is not these classes.
+[enums.calldepth]
+source = "gv100: emitBRA, depth mode from bit 86; game: set in all 256 CALL words; value from behaviour"
+values = { NOINC = 1 }
+
+[enums.retdepth]
+source = "gv100: emitBRA, depth mode from bit 86; game: set in both RET words; value from behaviour"
+values = { NODEC = 1 }
+
+# RET's target is Ra plus its offset counted from its own pc + 16 (the translator's REL): in both RET words that base
+# is 0 and Ra holds the CALL's pc + 16, so REL returns to the instruction after the CALL (evidence.py call-ret). No word
+# shows where an absolute mode would be encoded, so the value is implied by the class (a field over no bits).
+[enums.retaddr]
+source = "game: behaviour of both RET words; no bit position"
+values = { REL = 0 }
+
+[enums.voteop]
+source = "nak: OpVote set_field(72..74, op)"
+values = { ALL = 0, ANY = 1, EQ = 2 }
+
+[enums.shflmd]
+source = "nak: OpShfl set_field(58..60, op)"
+values = { IDX = 0, UP = 1, DOWN = 2, BFLY = 3 }
+
+[enums.sreg]
+source = "nak-sv: NAK_SV_* (SRZ 255: the zero register, nak: zero_reg)"
+values = { SR_LANEID = 0, SR_VIRTCFG = 2, SR_VIRTID = 3, SR_ORDERING_TICKET = 15, SR_PRIM_TYPE = 16, SR_INVOCATION_ID = 17, SR_THREAD_KILL = 19, SR_AFFINITY = 28, SR_INVOCATION_INFO = 29, SR_COMBINED_TID = 32, "SR_TID.X" = 33, "SR_TID.Y" = 34, "SR_TID.Z" = 35, "SR_CTAID.X" = 37, "SR_CTAID.Y" = 38, "SR_CTAID.Z" = 39, SR_EQMASK = 56, SR_LTMASK = 57, SR_LEMASK = 58, SR_GTMASK = 59, SR_GEMASK = 60, SR_CLOCKLO = 80, SR_CLOCKHI = 81, SR_VARIABLE_RATE = 132, SRZ = 255 }
+
+[enums.cs2rsz]
+source = "nak: OpCS2R set_bit(80, comps == 2) // .64"
+values = { "32" = 0, "64" = 1 }
+
+[enums.texdim]
+source = "nak: set_tex_dim"
+values = { "1D" = 0, "2D" = 1, "3D" = 2, CUBE = 3, ARRAY_1D = 4, ARRAY_2D = 5, ARRAY_CUBE = 7 }
+
+[enums.imgdim]
+source = "nak: set_image_dim"
+values = { "1D" = 0, "1D_BUFFER" = 1, "1D_ARRAY" = 2, "2D" = 3, "2D_ARRAY" = 4, "3D" = 5 }
+
+[enums.lodlc]
+source = "nak: set_tex_lod_mode (Auto 0, Zero 1, Bias 2, Lod 3, Clamp 4, BiasClamp 5)"
+values = { "" = 0, LZ = 1, LB = 2, LL = 3, LC = 4, LB_LC = 5 }
+
+[enums.scr]
+source = "nak: OpTex / OpTld / OpTld4 set_bit(60, scalar)"
+values = { "" = 0, SCR = 1 }
+
+[enums.aoffi]
+source = "nak: OpTex / OpTld set_bit(76, offset_mode == AddOffI)"
+values = { "" = 0, AOFFI = 1 }
+
+[enums.toff]
+source = "nak: OpTld4 offset_mode (None 0, AddOffI 1, PerPx 2)"
+values = { "" = 0, AOFFI = 1, PTP = 2 }
+
+[enums.dc]
+source = "nak: set_bit(78, z_cmpr)"
+values = { "" = 0, DC = 1 }
+
+[enums.ms]
+source = "nak: OpTld set_bit(78, is_ms) (SM < 120)"
+values = { "" = 0, MS = 1 }
+
+[enums.ndv]
+source = "nak: set_tex_ndv (NonDivergent 1)"
+values = { "" = 0, NDV = 1 }
+
+[enums.comp]
+source = "nak: OpTld4 set_field(87..89, comp)"
+values = { R = 0, G = 1, B = 2, A = 3 }
+
+[enums.query]
+source = "nak: OpTxq query (Dimension 0, TextureType 1, SamplerPos 2)"
+values = { TEX_HEADER_DIMENSION = 0, TEX_HEADER_TEXTURE_TYPE = 1, TEX_HEADER_SAMPLER_POS = 2 }
+
+[enums.rgba]
+source = "nak: set_image_channel_mask (masks 0x1, 0x3, 0xf)"
+values = { R = 1, RG = 3, RGBA = 15 }
+
+[enums.f16]
+source = "nak: OpMuFu set_bit(73, op_type == F16) (SM < 90)"
+values = { "" = 0, F16 = 1 }
+
+[enums.bsel]
+source = "nak: OpI2F set_field(60..62, 0) // TODO: subop; the names are the translator's byte select (inferred)"
+values = { B0 = 0, B1 = 1, B2 = 2, B3 = 3 }
+
+[enums.barmode]
+source = "gv100: emitBAR, 78:77 (SYNC 0, ARV 1, RED 2, SCAN 3)"
+values = { SYNC = 0, ARV = 1, RED = 2, SCAN = 3 }
+
+[enums.barred]
+source = "gv100: emitBAR, 75:74 (RED.POPC 0, RED.AND 1, RED.OR 2)"
+values = { POPC = 0, AND = 1, OR = 2 }
+
+# ---- field groups
+[groups]
+sched = ["stall 105..109", "yield 109", "wr_sb 110..113", "rd_sb 113..116", "wait_sb 116..122", "reuse 122..126"]
+guard = ["Pg 12..15", "Pg@not 15"]
+# an instruction whose results are all uniform keeps a uniform predicate as its guard (nak: legalize.rs copies a
+# uniform guard to a predicate only for an instruction that is not uniform; ir.rs is_uniform: all dsts uniform)
+uguard = ["UPg 12..15", "UPg@not 15"]
+rd = ["Rd 16..24"]
+urd = ["URd 16..22"]
+pp = ["Pp 87..90", "Pp@not 90"]
+upp = ["UPp 87..90", "UPp@not 90"]
+pu = ["Pu 81..84"]
+pv = ["Pv 84..87"]
+upu = ["UPu 81..84"]
+upv = ["UPv 84..87"]
+# register operands: a at 24, b at 32 (forms 1, 4, 5, 6) or 64 (forms 2, 3, 7), c at 64 (1, 4, 5, 6) or 32 (2, 3, 7)
+a_f = ["Ra 24..32", "Ra@negate 72", "Ra@absolute 73"]
+a = ["Ra 24..32"]
+a_n = ["Ra 24..32", "Ra@negate 72"]
+b_rf = ["Rb 32..40", "Rb@absolute 62", "Rb@negate 63"]
+b_r = ["Rb 32..40"]
+b_rn = ["Rb 32..40", "Rb@negate 63"]
+b_ri = ["Rb 32..40", "Rb@invert 63"]
+b_i = ["Sb 32..64"]
+b_cf = ["ConstBankAddress(Sb_bank,Sb_addr) 54..59|40..54 call:ConstBankAddress", "Sb@absolute 62", "Sb@negate 63"]
+b_c = ["ConstBankAddress(Sb_bank,Sb_addr) 54..59|40..54 call:ConstBankAddress"]
+b_cn = ["ConstBankAddress(Sb_bank,Sb_addr) 54..59|40..54 call:ConstBankAddress", "Sb@negate 63"]
+b_ci = ["ConstBankAddress(Sb_bank,Sb_addr) 54..59|40..54 call:ConstBankAddress", "Sb@invert 63"]
+b_uf = ["URb 32..38", "URb@absolute 62", "URb@negate 63"]
+b_u = ["URb 32..38"]
+b_un = ["URb 32..38", "URb@negate 63"]
+b_ui = ["URb 32..38", "URb@invert 63"]
+c_rf = ["Rc 64..72", "Rc@absolute 74", "Rc@negate 75"]
+c_r = ["Rc 64..72"]
+c_rn = ["Rc 64..72", "Rc@negate 75"]
+b64_rf = ["Rb 64..72", "Rb@absolute 74", "Rb@negate 75"]
+b64_r = ["Rb 64..72"]
+b64_rn = ["Rb 64..72", "Rb@negate 75"]
+c_i = ["Sc 32..64"]
+c_cf = ["ConstBankAddress(Sc_bank,Sc_addr) 54..59|40..54 call:ConstBankAddress", "Sc@absolute 62", "Sc@negate 63"]
+c_c = ["ConstBankAddress(Sc_bank,Sc_addr) 54..59|40..54 call:ConstBankAddress"]
+c_cn = ["ConstBankAddress(Sc_bank,Sc_addr) 54..59|40..54 call:ConstBankAddress", "Sc@negate 63"]
+c_uf = ["URc 32..38", "URc@absolute 62", "URc@negate 63"]
+c_u = ["URc 32..38"]
+c_un = ["URc 32..38", "URc@negate 63"]
+c32_rf = ["Rc 32..40", "Rc@absolute 62", "Rc@negate 63"]
+# .X forms: the same bits are a bitwise not (nak: OpIAdd3X / OpLeaX take B32 sources, SrcMod::BNot, which
+# src_mod_has_neg encodes in the negation bit)
+a_i = ["Ra 24..32", "Ra@invert 72"]
+c_ri = ["Rc 64..72", "Rc@invert 75"]
+b64_ri = ["Rb 64..72", "Rb@invert 75"]
+c_ci = ["ConstBankAddress(Sc_bank,Sc_addr) 54..59|40..54 call:ConstBankAddress", "Sc@invert 63"]
+c_ui = ["URc 32..38", "URc@invert 63"]
+# uniform datapath operands (nak: encode_ualu, 6-bit uniform registers before SM100)
+ua = ["URa 24..30"]
+ua_n = ["URa 24..30", "URa@negate 72"]
+ub = ["URb 32..38"]
+ub_n = ["URb 32..38", "URb@negate 63"]
+uc = ["URc 64..70"]
+uc_n = ["URc 64..70", "URc@negate 75"]
+ub64 = ["URb 64..70"]
+ub64_n = ["URb 64..70", "URb@negate 75"]
+ua_i = ["URa 24..30", "URa@invert 72"]
+ub_i = ["URb 32..38", "URb@invert 63"]
+uc_i = ["URc 64..70", "URc@invert 75"]
+ub64_i = ["URb 64..70", "URb@invert 75"]
+
+# ---- operand forms (nak: encode_alu_base, bits 9..11; forms 6 and 7 set bit 91, encode_alu_ureg)
+[formsets.f3]
+1 = { token = "RRR", use = ["a_f", "b_rf", "c_rf"] }
+2 = { token = "RRI", use = ["a_f", "c_i", "b64_rf"] }
+3 = { token = "RRC", use = ["a_f", "c_cf", "b64_rf"] }
+4 = { token = "RIR", use = ["a_f", "b_i", "c_rf"] }
+5 = { token = "RCR", use = ["a_f", "b_cf", "c_rf"] }
+6 = { token = "RUR", use = ["a_f", "b_uf", "c_rf"], bit91 = 1 }
+7 = { token = "RRU", use = ["a_f", "c_uf", "b64_rf"], bit91 = 1 }
+
+[formsets.f2]
+1 = { token = "RR", use = ["a_f", "b_rf"] }
+4 = { token = "RI", use = ["a_f", "b_i"] }
+5 = { token = "RC", use = ["a_f", "b_cf"] }
+6 = { token = "RU", use = ["a_f", "b_uf"], bit91 = 1 }
+
+[formsets.fadd]
+1 = { token = "RR", use = ["a_f", "c32_rf"] }
+2 = { token = "RI", use = ["a_f", "c_i"] }
+3 = { token = "RC", use = ["a_f", "c_cf"] }
+7 = { token = "RU", use = ["a_f", "c_uf"], bit91 = 1 }
+
+[formsets.f1]
+1 = { token = "RR", use = ["b_rf"] }
+4 = { token = "RI", use = ["b_i"] }
+5 = { token = "RC", use = ["b_cf"] }
+6 = { token = "RU", use = ["b_uf"], bit91 = 1 }
+
+[formsets.i1]
+1 = { token = "RR", use = ["b_r"] }
+4 = { token = "RI", use = ["b_i"] }
+5 = { token = "RC", use = ["b_c"] }
+6 = { token = "RU", use = ["b_u"], bit91 = 1 }
+
+[formsets.i1x]
+1 = { token = "RR", use = ["b_ri"] }
+4 = { token = "RI", use = ["b_i"] }
+5 = { token = "RC", use = ["b_ci"] }
+6 = { token = "RU", use = ["b_ui"], bit91 = 1 }
+
+[formsets.i2]
+1 = { token = "RR", use = ["a", "b_r"] }
+4 = { token = "RI", use = ["a", "b_i"] }
+5 = { token = "RC", use = ["a", "b_c"] }
+6 = { token = "RU", use = ["a", "b_u"], bit91 = 1 }
+
+[formsets.i3]
+1 = { token = "RRR", use = ["a", "b_r", "c_r"] }
+2 = { token = "RRI", use = ["a", "c_i", "b64_r"] }
+3 = { token = "RRC", use = ["a", "c_c", "b64_r"] }
+4 = { token = "RIR", use = ["a", "b_i", "c_r"] }
+5 = { token = "RCR", use = ["a", "b_c", "c_r"] }
+6 = { token = "RUR", use = ["a", "b_u", "c_r"], bit91 = 1 }
+7 = { token = "RRU", use = ["a", "c_u", "b64_r"], bit91 = 1 }
+
+[formsets.i3n]
+1 = { token = "RRR", use = ["a_n", "b_rn", "c_rn"] }
+2 = { token = "RRI", use = ["a_n", "c_i", "b64_rn"] }
+3 = { token = "RRC", use = ["a_n", "c_cn", "b64_rn"] }
+4 = { token = "RIR", use = ["a_n", "b_i", "c_rn"] }
+5 = { token = "RCR", use = ["a_n", "b_cn", "c_rn"] }
+6 = { token = "RUR", use = ["a_n", "b_un", "c_rn"], bit91 = 1 }
+7 = { token = "RRU", use = ["a_n", "c_un", "b64_rn"], bit91 = 1 }
+
+[formsets.i3x]
+1 = { token = "RRR", use = ["a_i", "b_ri", "c_ri"] }
+2 = { token = "RRI", use = ["a_i", "c_i", "b64_ri"] }
+3 = { token = "RRC", use = ["a_i", "c_ci", "b64_ri"] }
+4 = { token = "RIR", use = ["a_i", "b_i", "c_ri"] }
+5 = { token = "RCR", use = ["a_i", "b_ci", "c_ri"] }
+6 = { token = "RUR", use = ["a_i", "b_ui", "c_ri"], bit91 = 1 }
+7 = { token = "RRU", use = ["a_i", "c_ui", "b64_ri"], bit91 = 1 }
+
+# IMAD.X: C's bit is a bitwise not, as the .X adds' (inferred from nak OpIAdd3X: no source states it for IMAD)
+[formsets.i3ci]
+1 = { token = "RRR", use = ["a", "b_r", "c_ri"] }
+2 = { token = "RRI", use = ["a", "c_i", "b64_r"] }
+3 = { token = "RRC", use = ["a", "c_ci", "b64_r"] }
+4 = { token = "RIR", use = ["a", "b_i", "c_ri"] }
+5 = { token = "RCR", use = ["a", "b_c", "c_ri"] }
+6 = { token = "RUR", use = ["a", "b_u", "c_ri"], bit91 = 1 }
+7 = { token = "RRU", use = ["a", "c_ui", "b64_r"], bit91 = 1 }
+
+# IMAD: only C has a negation. nak's ALU negation bits are 72 for A, 63 for the operand at 32 and 75 for the one at 64;
+# in the game's IMAD words C's (75 in forms 1 and 4) is set in 58, A's and B's (63 in form 1, 75 in forms 2 and 3) in
+# none (game: evidence.py imad-negation), so A and B list none and a word with one set is not IMAD
+[formsets.i3c]
+1 = { token = "RRR", use = ["a", "b_r", "c_rn"] }
+2 = { token = "RRI", use = ["a", "c_i", "b64_r"] }
+3 = { token = "RRC", use = ["a", "c_cn", "b64_r"] }
+4 = { token = "RIR", use = ["a", "b_i", "c_rn"] }
+5 = { token = "RCR", use = ["a", "b_c", "c_rn"] }
+6 = { token = "RUR", use = ["a", "b_u", "c_rn"], bit91 = 1 }
+7 = { token = "RRU", use = ["a", "c_un", "b64_r"], bit91 = 1 }
+
+# uniform datapath: forms 1, 2 and 4, bit 91 always set (nak: encode_ualu, "All uniform ALU requires bit 91 set")
+[formsets.u3]
+1 = { token = "UUU", use = ["ua", "ub", "uc"], bit91 = 1 }
+2 = { token = "UUI", use = ["ua", "c_i", "ub64"], bit91 = 1 }
+4 = { token = "UIU", use = ["ua", "b_i", "uc"], bit91 = 1 }
+
+[formsets.u3n]
+1 = { token = "UUU", use = ["ua_n", "ub_n", "uc_n"], bit91 = 1 }
+2 = { token = "UUI", use = ["ua_n", "c_i", "ub64_n"], bit91 = 1 }
+4 = { token = "UIU", use = ["ua_n", "b_i", "uc_n"], bit91 = 1 }
+
+[formsets.u3x]
+1 = { token = "UUU", use = ["ua_i", "ub_i", "uc_i"], bit91 = 1 }
+2 = { token = "UUI", use = ["ua_i", "c_i", "ub64_i"], bit91 = 1 }
+4 = { token = "UIU", use = ["ua_i", "b_i", "uc_i"], bit91 = 1 }
+
+[formsets.u3c]
+1 = { token = "UUU", use = ["ua", "ub", "uc_n"], bit91 = 1 }
+2 = { token = "UUI", use = ["ua", "c_i", "ub64"], bit91 = 1 }
+4 = { token = "UIU", use = ["ua", "b_i", "uc_n"], bit91 = 1 }
+
+[formsets.u2]
+1 = { token = "UU", use = ["ua", "ub"], bit91 = 1 }
+4 = { token = "UI", use = ["ua", "b_i"], bit91 = 1 }
+
+# LEA: 75..80 is the shift, so neither C (forms 1, 4, 5, 6) nor B (forms 2, 3, 7) has a negation there
+[formsets.i3a]
+1 = { token = "RRR", use = ["a_n", "b_rn", "c_r"] }
+2 = { token = "RRI", use = ["a_n", "c_i", "b64_r"] }
+3 = { token = "RRC", use = ["a_n", "c_cn", "b64_r"] }
+4 = { token = "RIR", use = ["a_n", "b_i", "c_r"] }
+5 = { token = "RCR", use = ["a_n", "b_cn", "c_r"] }
+6 = { token = "RUR", use = ["a_n", "b_un", "c_r"], bit91 = 1 }
+7 = { token = "RRU", use = ["a_n", "c_un", "b64_r"], bit91 = 1 }
+
+[formsets.u3a]
+1 = { token = "UUU", use = ["ua_n", "ub_n", "uc"], bit91 = 1 }
+2 = { token = "UUI", use = ["ua_n", "c_i", "ub64"], bit91 = 1 }
+4 = { token = "UIU", use = ["ua_n", "b_i", "uc"], bit91 = 1 }

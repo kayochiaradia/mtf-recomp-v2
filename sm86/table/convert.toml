@@ -1,0 +1,45 @@
+# Conversions. Sources: [sources] in index.toml.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+# dstfmt / srcfmt of integer types pack NAK's two fields (log2 of the size in bytes, and the signed bit) into one
+# enum (itype), the names the translator reads; float types are log2 of the size in bytes (ftype).
+
+[[class]]
+name = "f2i"
+mnemonic = "F2I"
+opcode = 0x105
+formset = "f1"
+use = ["guard", "sched", "rd"]
+fields = ["dstfmt 75..77,72 itype", "ntz 77", "rnd 78..80 rnd", "ftz 80 ftz", "srcfmt 84..86 ftype"]
+source = "nak: OpF2I (32-bit forms)"
+
+[[class]]
+name = "i2f"
+mnemonic = "I2F"
+opcode = 0x106
+formset = "i1"
+forms = [1, 5, 6]  # the immediate of form 4 covers 60..62
+use = ["guard", "sched", "rd"]
+fields = ["bsel 60..62 bsel", "srcfmt 84..86,74 itype", "dstfmt 75..77 ftype", "rnd 78..80 rnd"]
+source = "nak: OpI2F (32-bit forms; 60..62 is NAK's 'subop', read as the byte select: inferred)"
+
+[[class]]
+name = "frnd"
+mnemonic = "FRND"
+opcode = 0x107
+formset = "f1"
+use = ["guard", "sched", "rd"]
+fields = ["dstfmt 75..77 ftype", "rnd 78..80 rnd", "ftz 80 ftz", "fmt 84..86 ftype"]
+source = "nak: OpFRnd (32-bit forms)"
+
+# I2FP: every word carries I2F's (0x106) fields with the values of a 32-bit integer to F32 conversion: 76 set (dstfmt
+# F32) and 85 set (a 32-bit source) in all 36,656 words, the signed bit 74 and the rounding 78..80 varying, 60..62
+# (I2F's byte select) never set (evidence.py i2fp). Forms 1, 5 and 6 as I2F. Name: translator (alu.py i2fp).
+[[class]]
+name = "i2fp"
+mnemonic = "I2FP"
+opcode = 0x045
+formset = "i1"
+forms = [1, 5, 6]
+use = ["guard", "sched", "rd"]
+fields = ["srcfmt 84..86,74 itype", "dstfmt 75..77 ftype", "rnd 78..80 rnd"]
+source = "game: I2F's fields at I2F's positions, values of S32/U32 -> F32 (evidence.py i2fp); nak: OpI2F (0x106) layout; name: translator (alu.py i2fp)"

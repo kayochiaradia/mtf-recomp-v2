@@ -1,0 +1,241 @@
+# Float and integer ALU classes. Sources: [sources] in index.toml; operand forms: [formsets] there.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+
+[[class]]
+name = "fadd"
+mnemonic = "FADD"
+opcode = 0x021
+formset = "fadd"
+use = ["guard", "sched", "rd"]
+fields = ["sat 77 sat", "rnd 78..80 rnd", "ftz 80 ftz"]
+source = "nak: OpFAdd (second source at b's place when a register, else c's: encode_alu)"
+
+[[class]]
+name = "ffma"
+mnemonic = "FFMA"
+opcode = 0x023
+formset = "f3"
+use = ["guard", "sched", "rd"]
+fields = ["fmz 76 fmz", "sat 77 sat", "rnd 78..80 rnd", "ftz 80 ftz"]
+source = "nak: OpFFma"
+
+[[class]]
+name = "fmul"
+mnemonic = "FMUL"
+opcode = 0x020
+formset = "f2"
+use = ["guard", "sched", "rd"]
+fields = ["fmz 76 fmz", "sat 77 sat", "rnd 78..80 rnd", "ftz 80 ftz", "scale 84..87 scale"]
+source = "nak: OpFMul; gv100: emitFMUL emitPDIV(84)"
+
+[[class]]
+name = "fmnmx"
+mnemonic = "FMNMX"
+opcode = 0x009
+formset = "f2"
+use = ["guard", "sched", "rd", "pp"]
+fields = ["ftz 80 ftz"]
+source = "nak: OpFMnMx"
+
+[[class]]
+name = "fset"
+mnemonic = "FSET"
+opcode = 0x00a
+formset = "f2"
+use = ["guard", "sched", "rd", "pp"]
+fields = ["bop 74..76 bop", "fcomp 76..80 fcomp", "ftz 80 ftz"]
+source = "nak: OpFSet (bop at 74..76 as OpFSetP; OpFSet leaves it 0, AND: position inferred from OpFSetP)"
+
+[[class]]
+name = "fsetp"
+mnemonic = "FSETP"
+opcode = 0x00b
+formset = "f2"
+use = ["guard", "sched", "pu", "pv", "pp"]
+fields = ["bop 74..76 bop", "fcomp 76..80 fcomp", "ftz 80 ftz"]
+source = "nak: OpFSetP"
+
+[[class]]
+name = "mufu"
+mnemonic = "MUFU"
+opcode = 0x108
+formset = "f1"
+use = ["guard", "sched", "rd"]
+fields = ["f16 73 f16", "mufuop 74..78 mufuop"]
+source = "nak: OpMuFu (encode_alu_base with only src1)"
+
+[[class]]
+name = "hadd2"
+mnemonic = "HADD2"
+opcode = 0x230
+use = ["guard", "sched", "rd", "a_f"]
+fields = ["iswzA 74..76 hswz", "Rc 32..40", "Rc@absolute 62", "Rc@negate 63", "iswzB 60..62 hswz", "sat 77 sat",
+          "ofmt 78 hofmt", "ftz 80 ftz"]
+source = "nak: OpHAdd2 (encode_fp16v2_alu, register form: second source at b's place, swizzle 60..62)"
+
+[[class]]
+name = "fswzadd"
+mnemonic = "FSWZADD"
+opcode = 0x822
+use = ["guard", "sched", "rd", "a"]
+fields = ["npCtrl 32..40", "Rc 64..72", "ndv 77 ndv", "rnd 78..80 rnd", "ftz 80 ftz"]
+source = "nak: OpFSwzAdd (srcs[1] at 64..72, the subop lanes at 32..40)"
+
+[[class]]
+name = "iadd3"
+mnemonic = "IADD3"
+opcode = 0x010
+formset = "i3n"
+use = ["guard", "sched", "rd", "pu", "pv"]
+fields = ["x 74 =0", "carry0 87..91 =15", "carry1 77..81 =15"]
+source = "nak: OpIAdd3 (I32 sources: the bit is a negation; no carry in: set_pred_src(87..90 / 77..80, false))"
+
+[[class]]
+name = "iadd3_x"
+mnemonic = "IADD3"
+opcode = 0x010
+formset = "i3x"
+use = ["guard", "sched", "rd", "pp", "pu", "pv"]
+fields = ["X 74 X", "Pq 77..80", "Pq@not 80"]
+source = "nak: OpIAdd3X (B32 sources: the bit is a bitwise not; carries in at 87..90 and 77..80)"
+
+[[class]]
+name = "lea"
+mnemonic = "LEA"
+opcode = 0x011
+formset = "i3a"
+use = ["guard", "sched", "rd", "pu"]
+fields = ["x 74 =0", "scaleU5 75..80", "hilo 80 hilo", "carry0 87..91"]
+source = "nak: OpLea (.X clear; 87..90 not written: no carry in); LEA.X (OpLeaX) is not in the game's shaders"
+
+[[class]]
+name = "lop3"
+mnemonic = "LOP3"
+opcode = 0x012
+formset = "i3"
+use = ["guard", "sched", "rd", "pp", "pu"]
+fields = ["imm8 72..80", "pop 80 pop"]
+source = "nak: OpLop3"
+
+[[class]]
+name = "iabs"
+mnemonic = "IABS"
+opcode = 0x013
+formset = "i1"
+use = ["guard", "sched", "rd"]
+source = "nak: OpIAbs"
+
+[[class]]
+name = "prmt"
+mnemonic = "PRMT"
+opcode = 0x016
+formset = "i3"
+use = ["guard", "sched", "rd"]
+fields = ["pmode 72..75 pmode"]
+source = "nak: OpPrmt"
+
+[[class]]
+name = "imnmx"
+mnemonic = "IMNMX"
+opcode = 0x017
+formset = "i2"
+use = ["guard", "sched", "rd", "pp"]
+fields = ["fmt 73 sign32"]
+source = "nak: OpIMnMx"
+
+[[class]]
+name = "shf"
+mnemonic = "SHF"
+opcode = 0x019
+formset = "i3"
+use = ["guard", "sched", "rd"]
+fields = ["fmt 73..75 shftype", "cw 75 cw", "dir 76 dir", "hilo 80 hilo"]
+source = "nak: OpShf"
+
+[[class]]
+name = "isetp"
+mnemonic = "ISETP"
+opcode = 0x00c
+formset = "i2"
+use = ["guard", "sched", "pu", "pv", "pp"]
+fields = ["Pr 68..71", "Pr@not 71", "ex 72 ex", "fmt 73 sign32", "bop 74..76 bop", "icmp 76..79 icmp"]
+source = "nak: OpISetP"
+
+[[class]]
+name = "sel"
+mnemonic = "SEL"
+opcode = 0x007
+formset = "i2"
+use = ["guard", "sched", "rd", "pp"]
+source = "nak: OpSel"
+
+[[class]]
+name = "mov"
+mnemonic = "MOV"
+opcode = 0x002
+formset = "i1"
+use = ["guard", "sched", "rd"]
+fields = ["quad_lanes 72..76"]
+source = "nak: OpMov (class names mov__RR / mov__RI: translator)"
+
+[[class]]
+name = "imad"
+mnemonic = "IMAD"
+opcode = 0x024
+formset = "i3c"
+use = ["guard", "sched", "rd", "pu"]
+fields = ["fmt 73 sign32", "x 74 =0", "carry0 87..91"]
+source = "nak: OpIMad (87..90 not written; 75 is the negation of the operand at 64); game: A's and B's negation bits are never set (evidence.py imad-negation)"
+
+[[class]]
+name = "imad_x"
+mnemonic = "IMAD"
+opcode = 0x024
+formset = "i3ci"
+use = ["guard", "sched", "rd", "pp", "pu"]
+fields = ["fmt 73 sign32", "X 74 X"]
+source = "nak: OpIMad, with the .X of its sibling OpIAdd3X (74, carry predicate at 87..90, not at 90); game: in all 19 words with 74 set, 87..90 names the carry-out predicate (81..84) of the IADD3 that wrote the low half Rd - 1 (evidence.py imad-x); C's bit a bitwise not as in nak OpIAdd3X (inferred)"
+
+[[class]]
+name = "flo"
+mnemonic = "FLO"
+opcode = 0x100
+formset = "i1x"
+use = ["guard", "sched", "rd", "pu"]
+fields = ["fmt 73 sign32", "sh 74 sh"]
+source = "nak: OpFlo (the source's bitwise not at 63)"
+
+# FSEL (game: forms 1, 4 and 5 only). nak has no float select; the layout is nak's: Rd 16, A 24, B by form, the
+# condition at 87..90 with its not at 90 as nak's OpSel (0x007, the integer select one opcode below), and the float
+# negation / absolute bits of nak's F32 ALU sources (A 72 / 73, B 63 / 62). game: the immediates are F32 constants,
+# A comes from and Rd goes to F32 instructions, the condition is a predicate written before (evidence.py fsel).
+[[class]]
+name = "fsel"
+mnemonic = "FSEL"
+opcode = 0x008
+formset = "f2"
+forms = [1, 4, 5]
+use = ["guard", "sched", "rd", "pp"]
+source = "game: forms 1, 4, 5; F32 operands; the condition a predicate written before (evidence.py fsel); nak: OpSel's condition at 87..90, F32 source modifiers (encode_alu_base); name: translator (builder.py OPS)"
+
+# R2P / P2R: predicates to and from a register. game: R2P's 76..77 select the byte of Ra whose bits go to P0..P6: of
+# 601 R2P words that read a value an earlier R2P read, 317 would read the same bits again if 76..77 were not a byte
+# select and none does because of it (18 overlap either way); P2R's mask is one predicate bit, written before, from RZ,
+# and the first program-order readers of its result are ISETP.NE against RZ (57) or none (119 rewritten unread; one FMUL
+# in a later block) (evidence.py r2p, p2r). Form 4 (an immediate at 32..64) as nak's ALU forms; the class name r2p__RIR
+# is the translator's (alu.py r2p).
+[[class]]
+name = "r2p__RIR"
+mnemonic = "R2P"
+opcode = 0x804
+use = ["guard", "sched", "a", "b_i"]
+fields = ["a_bsel 76..78 bsel"]
+source = "game: Ra, the mask at 32..64 (values up to 0x7f), the byte select at 76..77 (evidence.py r2p); nak: form 4 operands (encode_alu_base); names: translator (alu.py r2p)"
+
+[[class]]
+name = "p2r__RIR"
+mnemonic = "P2R"
+opcode = 0x803
+use = ["guard", "sched", "rd", "a", "b_i"]
+fields = ["insert 76..78 bsel"]
+source = "game: Rd, Ra (RZ in every word), a one-bit mask at 32..64 naming a predicate written before, the result tested against RZ (evidence.py p2r); the byte insert at R2P's byte select 76..78 (the reverse operation; inferred), 0 = B0 in every word; nak: form 4 operands; names: translator (alu.py p2r reads insert, 'shifted to byte insert Bn')"

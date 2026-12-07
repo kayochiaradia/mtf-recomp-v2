@@ -1,0 +1,127 @@
+# Uniform datapath classes (uniform registers UR0..UR62, URZ = 63, and uniform predicates). Sources: index.toml.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+# nak: encode_ualu sets bit 91 on every uniform ALU instruction and reads its sources from uniform registers only.
+
+[[class]]
+name = "uiadd3"
+mnemonic = "UIADD3"
+opcode = 0x090
+formset = "u3n"
+use = ["uguard", "sched", "urd", "upu", "upv"]
+fields = ["x 74 =0", "carry0 87..91 =15", "carry1 77..81 =15"]
+source = "nak: OpIAdd3 uniform (0x090; negations, no carry in)"
+
+[[class]]
+name = "uiadd3_x"
+mnemonic = "UIADD3"
+opcode = 0x090
+formset = "u3x"
+use = ["uguard", "sched", "urd", "upp", "upu", "upv"]
+fields = ["X 74 X", "UPq 77..80", "UPq@not 80"]
+source = "nak: OpIAdd3X uniform (0x090; bitwise nots, carries in from uniform predicates: set_upred_src)"
+
+[[class]]
+name = "ulea"
+mnemonic = "ULEA"
+opcode = 0x091
+formset = "u3a"
+use = ["uguard", "sched", "urd", "upu"]
+fields = ["x 74 =0", "scaleU5 75..80", "hilo 80 hilo", "carry0 87..91"]
+source = "nak: OpLea / OpLeaX, uniform (0x091)"
+
+[[class]]
+name = "ulop3"
+mnemonic = "ULOP3"
+opcode = 0x092
+formset = "u3"
+use = ["uguard", "sched", "urd", "upp", "upu"]
+fields = ["imm8 72..80", "pop 80 pop"]
+source = "nak: OpLop3, uniform (0x092)"
+
+[[class]]
+name = "ushf"
+mnemonic = "USHF"
+opcode = 0x099
+formset = "u3"
+use = ["uguard", "sched", "urd"]
+fields = ["fmt 73..75 shftype", "cw 75 cw", "dir 76 dir", "hilo 80 hilo"]
+source = "nak: OpShf, uniform (0x099)"
+
+[[class]]
+name = "uisetp"
+mnemonic = "UISETP"
+opcode = 0x08c
+formset = "u2"
+use = ["uguard", "sched", "upu", "upv", "upp"]
+fields = ["UPr 68..71", "UPr@not 71", "ex 72 ex", "fmt 73 sign32", "bop 74..76 bop", "icmp 76..79 icmp"]
+source = "nak: OpISetP, uniform (0x08c)"
+
+[[class]]
+name = "uimad"
+mnemonic = "UIMAD"
+opcode = 0x0a4
+formset = "u3c"
+use = ["uguard", "sched", "urd", "upu"]
+fields = ["fmt 73 sign32", "x 74 =0", "carry0 87..91"]
+source = "nak: OpIMad, uniform (0x0a4)"
+
+[[class]]
+name = "usel"
+mnemonic = "USEL"
+opcode = 0x087
+formset = "u2"
+use = ["uguard", "sched", "urd", "upp"]
+source = "nak: OpSel, uniform (0x087)"
+
+[[class]]
+name = "umov__UI"
+mnemonic = "UMOV"
+opcode = 0x882
+use = ["uguard", "sched", "urd", "b_i"]
+source = "nak: OpMov uniform (0xc82 with the form set to 4 for an immediate)"
+
+[[class]]
+name = "umov__UU"
+mnemonic = "UMOV"
+opcode = 0x1282
+use = ["uguard", "sched", "urd", "ub"]
+source = "nak: OpMov uniform (form 1, encode_alu_ureg sets bit 91)"
+
+[[class]]
+name = "r2ur"
+mnemonic = "R2UR"
+opcode = 0x3c2
+use = ["uguard", "sched", "urd", "a", "pu"]
+source = "nak: OpR2UR"
+
+[[class]]
+name = "s2ur"
+mnemonic = "S2UR"
+opcode = 0x9c3
+use = ["uguard", "sched", "urd"]
+fields = ["SRa 72..80 sreg"]
+source = "nak: OpS2R, uniform (0x9c3); nak-sv: register numbers"
+
+[[class]]
+name = "voteu"
+mnemonic = "VOTEU"
+opcode = 0x886
+use = ["uguard", "sched", "urd", "upu", "pp"]
+fields = ["voteop 72..74 voteop"]
+source = "nak: OpVote uniform (0x886): the ballot to URd, the vote to 81..84 (nak writes it from a Pred destination); named UPu because the translator reads VOTEU's vote from UPu; game: both words write PT there, so the register file cannot show (evidence.py voteu)"
+
+[[class]]
+name = "uplop3"
+mnemonic = "UPLOP3"
+opcode = 0x89c
+use = ["uguard", "sched", "upp", "upu", "upv"]
+fields = ["UPq 77..80", "UPq@not 80", "UPr 68..71", "UPr@not 71", "vimm8 16..24", "uimm8 64..67,72..77"]
+source = "nak: OpPLop3, uniform (0x89c): ops[1].lut at 16..24 (second result), ops[0].lut at 64..67 and 72..77"
+
+[[class]]
+name = "up2ur__UIU"
+mnemonic = "UP2UR"
+opcode = 0x1883
+use = ["uguard", "sched", "urd", "ua", "b_i"]
+fields = ["insert 76..78 bsel"]
+source = "game: P2R's layout on the uniform datapath (bit 91, URd, URa = URZ in every word, a one-bit mask naming a uniform predicate written before, the result read by UISETP.NE against URZ in 12 of 14, unread in 2) (evidence.py p2r); nak: encode_ualu operands; name: translator (builder.py OPS)"

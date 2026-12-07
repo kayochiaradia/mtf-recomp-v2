@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from sm86.decode import locate  # noqa: E402
-from sm86.decode.spec import EncodingSpec  # noqa: E402
 from sm86.front.program import ProgramDecoder  # noqa: E402
 from sm86.front.store import ShaderStore  # noqa: E402
 
@@ -38,8 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fields", action="store_true", help="every field, constants included")
     args = ap.parse_args(argv)
     try:
-        spec = EncodingSpec(locate.require(args.spec))
-    except locate.SpecMissing as e:
+        spec = locate.load_encoding(None, args.spec)  # MTF_SM86_ENCODING, else auto (decision 0010)
+    except (locate.SpecMissing, ValueError) as e:
         print(f"sass_list: {e}", file=sys.stderr)
         return 2
     store = ShaderStore(args.shaders)

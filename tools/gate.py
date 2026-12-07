@@ -50,6 +50,15 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      skips with the reason), tools/shaders/translate_all.py --check: every dumped shader decodes, translates,
      compiles and validates for Vulkan 1.3 but the known gaps (KNOWN_GAPS, each with its reason and phase), and no
      structured program fails the flow check. docs/dev/reference/sm86-translator.md#failures
+ 12. sm86 table (decision 0010, option 4: the player's path): the project's own SM86 encoding table (sm86/table/)
+     with no specification. tools/sm86table/fetch_sources.py --check when build/reference/ holds the cited sources
+     (their SHA-256 pins); with build/shaders-static/ (tools/shaders/extract.py), tools/sm86table/census.py (no word
+     whose opcode has a class is refused, no bit outside a class's fields) and tools/sm86table/evidence.py (every
+     claim a row rests on holds); with dumped shaders in build/shaders/, tools/shaders/translate_all.py --check with
+     MTF_SM86_ENCODING=own (the same check as step 11 on the own table), and, when a specification is also on this
+     machine, tools/sm86table/compare.py --glsl as the checker (no word differs where the translator reads, every
+     program translates to the same GLSL or fails the same way with both).
+     docs/dev/reference/sm86-table.md#how-to-test-it
 
 Prints a count per state and exits non-zero on any failure. `--strict` also fails while any row is `todo`
 (for later phases). Without the survey the coverage rows are still validated, but completeness is skipped.
@@ -288,6 +297,35 @@ def sm86_stage() -> bool:
     return run("sm86 translate", [sys.executable, "tools/shaders/translate_all.py", "--check"])
 
 
+def sm86_table_stage() -> bool:
+    """Step 12 of the module docstring."""
+    sys.path.insert(0, str(ROOT))
+    from sm86.decode import locate  # noqa: PLC0415  (the repository root is put on the path only here)
+
+    py, ok = sys.executable, True
+    if (ROOT / "build" / "reference").is_dir():
+        ok &= run("sm86 table sources", [py, "tools/sm86table/fetch_sources.py", "--check"])
+    else:
+        print("sm86 table: build/reference/ not fetched (tools/sm86table/fetch_sources.py): the source pins skipped")
+    static = ROOT / "build" / "shaders-static"
+    if static.is_dir() and any(static.glob("*.ctl")):
+        ok &= run("sm86 table census", [py, "tools/sm86table/census.py", "--shaders", str(static)])
+        ok &= run("sm86 table evidence", [py, "tools/sm86table/evidence.py", "--shaders", str(static)])
+    else:
+        print("sm86 table: no build/shaders-static (tools/shaders/extract.py): the census and the evidence skipped")
+    dump = ROOT / "build" / "shaders"
+    if not dump.is_dir() or not any(dump.glob("*.ctl")):
+        print("sm86 table: no dumped shaders in build/shaders (`--shader-dump`): the own-table translation skipped")
+        return ok
+    own = {**os.environ, locate.ENCODING_ENV: "own"}
+    ok &= run("sm86 own translate", [py, "tools/shaders/translate_all.py", "--check"], env=own)
+    if locate.find() is None:
+        print(f"sm86 table: {locate.HOW}: the checker (compare.py) skipped")
+    else:
+        ok &= run("sm86 table checker", [py, "tools/sm86table/compare.py", "--shaders", str(dump), "--glsl"])
+    return ok
+
+
 def lifter_stage(no_game: bool) -> bool:
     """Step 6 of the module docstring."""
     ok = True
@@ -371,10 +409,10 @@ def cpu_level() -> int:
         return 3
 
 
-def run(label: str, cmd: list[str], timeout: float | None = None) -> bool:
+def run(label: str, cmd: list[str], timeout: float | None = None, env: dict[str, str] | None = None) -> bool:
     print(f"== {label}: {' '.join(cmd)}", flush=True)
     try:
-        ok = subprocess.run(cmd, cwd=ROOT, check=False, timeout=timeout).returncode == 0
+        ok = subprocess.run(cmd, cwd=ROOT, check=False, timeout=timeout, env=env).returncode == 0
     except subprocess.TimeoutExpired:   # subprocess.run kills the process before raising
         print(f"error: {label} did not end within {timeout} s (killed)")
         ok = False
@@ -435,6 +473,9 @@ def main(argv: list[str] | None = None) -> int:
     print("== sm86", flush=True)
     results["sm86"] = sm86_stage()
     print(f"-- sm86: {'ok' if results['sm86'] else 'FAILED'}", flush=True)
+    print("== sm86 table", flush=True)
+    results["sm86 table"] = sm86_table_stage()
+    print(f"-- sm86 table: {'ok' if results['sm86 table'] else 'FAILED'}", flush=True)
     failed = [k for k, ok in results.items() if not ok]
     print(f"GATE {'FAILED: ' + ', '.join(failed) if failed else 'PASSED'}")
     return 1 if failed else 0

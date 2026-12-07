@@ -1,0 +1,67 @@
+# Texture and surface classes. Sources: index.toml.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+# nak: set_tex_cb_ref(40..59): the handle's word index (offset / 4) at 40..54 and its bank at 54..59 (the translator's
+# tsPtrIdx and bank5); the second destination at 64..72; the fault predicate at 81..84.
+
+[[class]]
+name = "tex"
+mnemonic = "TEX"
+opcode = 0xb60
+use = ["guard", "sched", "rd", "a", "b_r", "pu"]
+fields = ["Rd2 64..72", "tsPtrIdx 40..54", "bank5 54..59", "scr 60 scr", "paramA 61..64 texdim", "wmsk 72..76",
+          "aoffi 76 aoffi", "ndv 77 ndv", "dc 78 dc", "f16rm 79", "evict 84..87 evict", "lodlc 87..90 lodlc",
+          "nodep 90"]
+source = "nak: OpTex bound (0xb60); game: bit 79, the one bit nak leaves, is set in 3 words whose results are first read by HADD2 (half pairs) and clear in every word whose results go to F32 instructions (evidence.py tex-f16): the translator's f16rm"
+
+[[class]]
+name = "tex_scr_urc_"
+mnemonic = "TEX"
+opcode = 0x1f60
+use = ["guard", "sched", "rd", "a", "b_r", "pu"]
+fields = ["Rd2 64..72", "URc 40..46", "scr 60 scr", "paramA 61..64 texdim", "wmsk 72..76", "aoffi 76 aoffi",
+          "ndv 77 ndv", "dc 78 dc", "f16rm 79", "evict 84..87 evict", "lodlc 87..90 lodlc", "nodep 90"]
+source = "nak: OpTex laid out as the bound form 0xb60, whose form bits 5 (a constant operand) become 7 with bit 91 (a uniform-register operand, encode_alu_base); on SM100 nak names TEX's handle as a uniform register at 40; game: the one word names at 40..46 the uniform register (UR4) that 0x1abb loaded two instructions before (evidence.py tex-urc); class name: translator (tools/shaders/translate_all.py KNOWN_GAPS)"
+
+[[class]]
+name = "tld4"
+mnemonic = "TLD4"
+opcode = 0xb63
+use = ["guard", "sched", "rd", "a", "b_r", "pu"]
+fields = ["Rd2 64..72", "tsPtrIdx 40..54", "bank5 54..59", "scr 60 scr", "paramA 61..64 texdim", "wmsk 72..76",
+          "toff 76..78 toff", "dc 78 dc", "evict 84..87 evict", "comp 87..89 comp", "nodep 90"]
+source = "nak: OpTld4 bound (0xb63)"
+
+[[class]]
+name = "tmml"
+mnemonic = "TMML"
+opcode = 0xb69
+use = ["guard", "sched", "rd", "a", "b_r"]
+fields = ["Rd2 64..72", "tsPtrIdx 40..54", "bank5 54..59", "paramA 61..64 texdim", "wmsk 72..76", "ndv 77 ndv",
+          "nodep 90"]
+source = "nak: OpTmml bound (0xb69)"
+
+[[class]]
+name = "txq"
+mnemonic = "TXQ"
+opcode = 0xb6f
+use = ["guard", "sched", "rd", "a"]
+fields = ["Rd2 64..72", "tsPtrIdx 40..54", "bank5 54..59", "query 62..64 query", "wmsk 72..76", "nodep 90"]
+source = "nak: OpTxq bound (0xb6f)"
+
+[[class]]
+name = "suld_p"
+mnemonic = "SULD"
+opcode = 0xb97
+use = ["guard", "sched", "rd", "a", "pu"]
+fields = ["tsPtrIdx 40..54", "bank5 54..59", "dim 61..64 imgdim", "rgba 72..76 rgba", "order 77..81 memord",
+          "evict 84..87 evict"]
+source = "nak: OpSuLd formatted (0x998) for dim, channel mask, order and eviction; the handle word at 40..59 packed as OpTex's bound set_tex_cb_ref (inferred); game: every 0xb97 word writes an Rd that is read later and names a word of bank 0 (as the TEX handles), its 72..76 is 1, a channel mask like SUST's 0xf (as a memory type, 0xf would be nak's nonexistent 7) (evidence.py surface)"
+
+[[class]]
+name = "sust_p"
+mnemonic = "SUST"
+opcode = 0xb9b
+use = ["guard", "sched", "a", "b_r"]
+fields = ["tsPtrIdx 40..54", "bank5 54..59", "dim 61..64 imgdim", "rgba 72..76 rgba", "order 77..81 memord",
+          "evict 84..87 evict"]
+source = "nak: OpSuSt formatted (0x99c) for dim, channel mask, order and eviction; the handle word at 40..59 packed as set_tex_cb_ref (inferred); game: every 0xb9b word writes no register and stores Rb with mask 0xf, in one program the four registers a TEX just sampled (evidence.py surface)"

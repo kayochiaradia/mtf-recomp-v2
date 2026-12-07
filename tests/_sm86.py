@@ -14,7 +14,11 @@ from sm86.decode.spec import EncodingSpec, InstructionClass
 from sm86.front.bnsh import BNSH_MAGIC
 from sm86.front.container import CONTROL_BYTES, CONTROL_MAGIC, SPH_BYTES, STAGES, Shader, from_dump
 
-NO_SPEC = "no SM86 encoding specification on this machine (decision 0010; sm86/decode/locate.py says where to put it)"
+NO_SPEC = (
+    "no SM86 encoding specification chosen on this machine (decision 0010; sm86/decode/locate.py says where to put "
+    "it; MTF_SM86_ENCODING=own skips these tests, which use the specification's class names: the own table's are "
+    "test_sm86_table.py)"
+)
 # Fields left out of encode(): unpredicated, and the predicate operands true
 DEFAULTS = {"Pg": 7, "UPg": 7, "Pp": 7, "Pu": 7, "Pv": 7, "Pq": 7, "Pr": 7, "UPp": 7, "UPu": 7}
 SPH_STAGE = {"vertex": 1, "tess_control": 2, "tess_eval": 3, "geometry": 4, "fragment": 5}
@@ -22,8 +26,14 @@ SPH_STAGE = {"vertex": 1, "tess_control": 2, "tess_eval": 3, "geometry": 4, "fra
 
 @cache
 def spec() -> EncodingSpec | None:
-    path = locate.find(None)
-    return EncodingSpec(path) if path else None
+    """The specification when the encoding choice (locate.load_encoding: MTF_SM86_ENCODING, else auto) is one: these
+    tests build words by the specification's class names, so with the own table chosen or no specification found
+    they skip."""
+    try:
+        model = locate.load_encoding()
+    except locate.SpecMissing:
+        return None
+    return None if locate.is_own(model) else model
 
 
 def cls_named(s: EncodingSpec, name: str) -> InstructionClass:

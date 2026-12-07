@@ -9,5 +9,6 @@
 | `coverage/` | `make.py`: builds and merges `docs/coverage.tsv` from the survey (rows have a `kind`) |
 | `survey/` | `imports.py`: lists the names the game's modules import (output under `build/survey/`); (phase 5a) `nvn_driver.py`, `nvn_names.py`: the game's NVN2 driver and the runtime's procedure list |
 | `gfx/` | (phase 5a) `capture_read.py`: reads and summarizes graphics capture files (`.nvncap`) |
-| `shaders/` | (phase 5b) The SM86 translator over the game's shaders: the static extraction, the translation with its results table, the instruction class census, one program's decodes |
+| `shaders/` | (phase 5b) The SM86 translator over the game's shaders: the static extraction, the translation with its results table, the instruction class census, one program's decodes (each with the model `MTF_SM86_ENCODING` picks: a specification or the own table) |
+| `sm86table/` | The project's own SM86 encoding table: its pinned sources, its coverage of the game's shaders and the game's evidence for its rows (no specification needed), and its check against a developer's specification, decode and GLSL |
 | `prepare/` | (phase 1) reading the player's copy: `.nup` reader, game source check, ExeFS extraction; (phase 3) the RomFS map (`romfs.py`) |

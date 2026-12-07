@@ -85,3 +85,143 @@ Option 4 for the player; for phase 5b, the developer's specification as a local 
 - NVIDIA publishes the SM86 encoding under terms that allow redistribution, or its agreement changes 1.2 or 2.1.
 - The own table proves impossible for some class (no licence-compatible source states its fields): that class is
   listed with the reason, and the owner decides.
+
+## Follow-up (2026-12-07): the own table, and what it cannot cover
+
+Option 4 is written: `sm86/table/` (data), `sm86/decode/table.py` (`OwnTable`, the same interface as
+`EncodingSpec`), `sm86/decode/locate.py` `load_encoding` (`MTF_SM86_ENCODING` = auto | spec | own; auto takes a
+specification when one is found, else the own table). Reference: `../dev/reference/sm86-table.md`; sources:
+`../research/mesa-nak-sm86.md`. The second "Revisit if" case is met: 18 of the 139 opcodes the game uses have no
+allowed source. They are listed below for the owner to decide; none was filled from the specification.
+
+**How each row was derived (the audit trail).**
+
+1. Which opcodes the game uses: `tools/sm86table/raw_census.py` reads bits 0..11 and 91 of every instruction of the
+   35,045 programs: no table and no specification involved. 139 opcodes.
+2. For each, the encoder function that emits it was looked up in Mesa NAK's `sm70_encode.rs` (MIT, commit fec8830e,
+   SHA-256 pinned), else nouveau's GV100 emitter (MIT, same commit), else nxnative's `docs/reference/shaders.md` (MIT,
+   d7a32c04, facts only). The row's fields are that function's `set_field` / `set_bit` / `set_*_src` calls, written by
+   hand with the same bit ranges; its enums are that function's `match` arms. The row's `source` names the function
+   (`nak: OpFFma`), and the loader refuses a source id that `index.toml` does not pin.
+3. Field and enum names are the ones the translator (`sm86/glsl`, `sm86/front`) already reads, taken from its code,
+   so it runs unchanged.
+4. Where a source gives a position without a meaning, or a meaning only by analogy, the row or enum says "inferred"
+   (8 cases, `../dev/reference/sm86-table.md#how-each-row-was-written`).
+5. Only then was the developer's specification used, as a checker: `tools/sm86table/compare.py` decodes every word
+   with both and reports, per own class, pass or fail and which field (name and kind of difference). When a row
+   failed, it was rewritten from the allowed source (examples: IADD3's bit 74 is a negation and IADD3.X's a bitwise
+   not, per NAK's source types; uniform instructions keep a UPg guard, per NAK's `legalize.rs`). No row, slot, enum
+   value or opcode was copied from the specification; the checker writes only counts and own class names, under
+   `build/sm86-table/`.
+
+**Measured** (dev-PC, Intel64 Family 6 Model 167, 16 logical CPUs, 6 workers, 2026-12-07 16:10-16:12):
+
+| | `build/shaders` (735 dumped) | `build/shaders-static` (all 35,045) |
+|---|---|---|
+| Opcodes used / covered by the own table | 119 / 105 | 139 / 121 |
+| Instructions decoded by the own table | 148,916 of 151,904 | 9,698,956 of 9,818,088 (98.8 %) |
+| Programs decoded whole | 307 | 7,182 |
+| Decode compare: same / differ where the translator does not read / differ | 75,242 / 73,674 / 0 | 4,381,945 / 5,317,011 / 0 |
+| Specification classes used / every word also decoded by the own table | 132 / 118 | 156 / 138 |
+| GLSL, both models in one process: identical / own table cannot decode | 307 / 428 | 7,182 / 27,863 |
+| Words with a bit outside their class's fields | 0 | 0 |
+
+**Not covered, and why** (counted without any table or specification by `tools/sm86table/raw_census.py`):
+
+| Opcode (bits 0..11, + 0x1000 for bit 91) | Instructions | Programs | Stages | What the allowed sources say |
+|---|---|---|---|---|
+| 0x91a | 66,088 | 24,337 | all but tessellation evaluation | nothing: no encoder in `sm70_encode.rs` or the GV100 emitter emits it |
+| 0x245 | 33,444 | 14,047 | all but tessellation evaluation | nothing |
+| 0xa45 | 2,621 | 2,572 | vertex, fragment | nothing |
+| 0x1c45 | 591 | 591 | fragment | nothing |
+| 0x208 | 7,654 | 3,089 | vertex, tessellation control, fragment, compute | nothing |
+| 0x808 | 4,558 | 2,105 | vertex, fragment, compute | nothing |
+| 0xa08 | 114 | 34 | vertex, fragment | nothing |
+| 0x804 | 2,565 | 1,510 | vertex, compute | nothing |
+| 0x1abb | 696 | 110 | vertex, fragment, compute | nothing for this opcode (nxnative's bindless constant operand is described for 0xab9 and 0x582, not 0xabb) |
+| 0x944 | 256 | 255 | fragment | nothing |
+| 0x357, 0x957 | 104 each | 104 | geometry | nxnative: a geometry shader's exit stub is set up with 0x357 and runs 0x957 before its exit, neither doing anything per thread; no fields. NAK's nearest, `OpBMov`, is 0x355 / 0x356 |
+| 0x803 | 177 | 127 | vertex, fragment | nothing |
+| 0x34e | 104 | 104 | geometry | nothing for the opcode (nxnative names the instruction that sets up the exit stub, without its opcode) |
+| 0x949 | 35 | 13 | vertex | nothing |
+| 0x1883 | 14 | 1 | fragment | nxnative: UP2UR is 0x883 (bit 91 set as on every uniform instruction) and what it computes; not its fields |
+| 0x1958 | 5 | 1 | vertex | nothing |
+| 0x950 | 2 | 2 | fragment | nothing |
+
+No name is given to them here: no allowed source pairs these opcodes with instruction names, and the pairing
+the checker can report is the specification's, which is not to be written into the tree.
+
+What could supply them, for the owner to rule on (none was read or used):
+
+- nxnative's own Ampere decoder, `dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/DecoderAmpere.cs` with
+  `AmpereOp.cs` and `InstEmitAmpere*.cs` (commit d7a32c04, under its `dm/third_party/ryujinx/LICENSE.txt`; seen in the
+  file list only, not opened). It is code, which this page and `THIRD_PARTY_NOTICES.md` keep out (nxnative: facts
+  only), and nxnative's text says its field positions follow "CuAssembler's sm_86 tables", which are taken from
+  `nvdisasm`'s output.
+- CuAssembler and turingas (MIT): their tables are learned from `nvdisasm`'s output, excluded by this decision.
+- The game's own words: the opcodes and the bits that vary are measured without any table
+  (`build/sm86-table/raw-census-shaders-static.tsv`), and NVIDIA's public instruction-set list names what each
+  mnemonic does. Writing rows from that would be a new derivation method (the meaning of each field still has to come
+  from somewhere); not done.
+
+The same provenance question applies, in a smaller way, to the 8 facts already taken from nxnative's text (cited in
+10 places, each `nxnative:`): its text credits CuAssembler for some positions. They are listed in
+`../research/mesa-nak-sm86.md#sources` so they can be dropped if the owner rules so.
+
+Until the owner decides, `auto` keeps the developer's specification first: the own table alone translates 7,182 of
+the 35,045 programs.
+
+## Follow-up, round 2 (2026-12-07): the 18 opcodes from the game's own words
+
+The owner's coordinator allowed a new method for the 18 opcodes above: derive each row from the game's own
+instruction words (which bits vary, their values, how they co-vary with the neighbouring instructions' registers,
+predicates and targets), the structure the allowed sources give the same operation's siblings (NAK's ALU forms and
+operand positions, `OpSel`, `OpI2F`, `OpBra`, `OpBMov`, `OpLdc`, the GV100 emitter's `emitBRA`), nxnative's text for
+the exit stub, and behaviour: the translated program must be right (branch, call and return targets on instruction
+boundaries, the flow check passing, def-use consistent with the neighbours). The specification stayed a checker only,
+run after the rows were written.
+
+**Audit trail.** Every measurement a row rests on is rerun by `tools/sm86table/evidence.py` (16 claims, no table or
+specification needed beyond the opcode key; exits 1 when a claim fails), and the row's `source` names the check
+(`game: ... (evidence.py fsel)`); `index.toml` has a `game` source for them. The per-row derivation is the table in
+`../dev/reference/sm86-table.md#how-each-row-was-written`.
+
+**What the evidence could not fix, and how the row handles it.**
+
+- RET's `addr` (REL): both RET words give a base of 0 and a register holding the return address, so the target is
+  Ra + base; where a non-relative form would be encoded no word shows. The row implies it (a field over no bits).
+- CALL's and RET's depth mode at bit 86 lists only the value the game uses (NOINC / NODEC, by behaviour); a word
+  with 86 clear is refused.
+- DEPBAR's bit 47 is set in every word; its meaning is not determined. Pinned to 1; the translator ignores DEPBAR.
+- P2R / UP2UR `insert` is placed at R2P's byte select by analogy; it is zero in every word.
+
+A row was rewritten twice after the checker failed it (first run: 295 words in 3 classes), each time from the
+evidence, not from the specification: P2R and UP2UR lacked `insert` (the translator reads it; added at R2P's
+position), the 0x357 row lacked its source register (NAK's `OpBMov` 0x356 places it at 32..40; R0 in every word).
+
+**The 8 facts from nxnative's text (task 2).** Each was re-derived from NAK plus the game's words and its nxnative
+citation dropped: FMZ (NAK `dnz` at 76, `from_nir.rs`, NIR's `fmulz` / `ffmaz`), IMAD's only negation on C, IMAD.X's
+.X and carry, TEX 0x1f60's uniform-register handle, the SULD / SUST bound forms, OUT type 0 as FINAL, VOTEU's
+destination, TEX's half-packed results. nxnative is still cited only by the three exit-stub rows (LEPC, 0x357,
+0x957), as the round-2 brief asked.
+
+**Measured** (dev-PC, Intel64 Family 6 Model 167, 16 logical CPUs, 12 workers, 2026-12-07 17:03-17:06):
+
+| | `build/shaders` (735 dumped) | `build/shaders-static` (all 35,045) |
+|---|---|---|
+| Opcodes used / covered by the own table | 119 / 119 | 139 / 139 |
+| Instructions decoded by the own table | 151,904 of 151,904 | 9,818,088 of 9,818,088 |
+| Programs decoded whole | 735 | 35,045 |
+| Decode compare: same / differ where the translator does not read / differ | 78,230 / 73,674 / 0 | 4,501,077 / 5,317,011 / 0 |
+| Specification classes used / every word also decoded by the own table | 132 / 132 | 156 / 156 |
+| GLSL, both models in one process: identical / same failure with both | 734 / 1 | 35,044 / 1 |
+| Words with a bit outside their class's fields | 0 | 0 |
+
+The one failure is the same program in both sets (a texture handle picked at run time, the translator's
+`KNOWN_GAPS`), with the same step and text whichever model decodes it. With `MTF_SM86_ENCODING=own`,
+`tools/shaders/translate_all.py --check` passes on the dumped shaders (734 of 735, the known gap). The gate runs the
+own-table steps (step 12 of `tools/gate.py`).
+
+`auto` still takes a specification first when one is found. With the own table now decoding and translating every
+program as a specification does, whether `auto` should prefer the own table, and whether the remaining nxnative
+citations stay, are the owner's calls.

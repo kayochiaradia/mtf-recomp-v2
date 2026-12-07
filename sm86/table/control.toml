@@ -1,0 +1,137 @@
+# Control flow, convergence barriers and system classes. Sources: index.toml.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+# nak: get_rel_offset is (target - ip - 4) in 32-bit words, i.e. the target is pc + 16 + 4 * offset.
+
+[[class]]
+name = "bra"
+mnemonic = "BRA"
+opcode = 0x947
+use = ["guard", "sched", "pp"]
+fields = ["u 32 =0", "sImm 34..82"]
+source = "nak: OpBra (0x947, .U clear, offset 34..82)"
+
+[[class]]
+name = "bssy"
+mnemonic = "BSSY"
+opcode = 0x945
+use = ["guard", "sched", "pp"]
+fields = ["Bd 16..20", "sImm 34..64"]
+source = "nak: OpBSSy"
+
+[[class]]
+name = "bsync"
+mnemonic = "BSYNC"
+opcode = 0x941
+use = ["guard", "sched", "pp"]
+fields = ["Bb 16..20"]
+source = "nak: OpBSync"
+
+[[class]]
+name = "break"
+mnemonic = "BREAK"
+opcode = 0x942
+use = ["guard", "sched", "pp"]
+fields = ["Bd 16..20"]
+source = "nak: OpBreak"
+
+[[class]]
+name = "exit"
+mnemonic = "EXIT"
+opcode = 0x94d
+use = ["guard", "sched", "pp"]
+fields = ["keeprefcount 84", "no_atexit 85"]
+source = "nak: OpExit"
+
+[[class]]
+name = "kill"
+mnemonic = "KILL"
+opcode = 0x95b
+use = ["guard", "sched", "pp"]
+source = "nak: OpKill"
+
+[[class]]
+name = "nop"
+mnemonic = "NOP"
+opcode = 0x918
+use = ["guard", "sched"]
+source = "nak: OpNop"
+
+[[class]]
+name = "warpsync"
+mnemonic = "WARPSYNC"
+opcode = 0x948
+use = ["guard", "sched", "pp", "b_i"]
+source = "nak: OpWarpSync (encode_alu(0x148) with the mask as an immediate: form 4)"
+
+[[class]]
+name = "bar"
+mnemonic = "BAR"
+opcode = 0xb1d
+use = ["guard", "sched", "pp"]
+fields = ["Sb 54..58", "barred 74..76 barred", "barmode 77..79 barmode", "defer 80"]
+source = "gv100: emitBAR form 5 (immediate barrier at 54..58, mode 77..79, reduction 74..76); nak: OpBar 0xb1d"
+
+[[class]]
+name = "s2r"
+mnemonic = "S2R"
+opcode = 0x919
+use = ["guard", "sched", "rd"]
+fields = ["SRa 72..80 sreg"]
+source = "nak: OpS2R; nak-sv: register numbers"
+
+[[class]]
+name = "cs2r"
+mnemonic = "CS2R"
+opcode = 0x805
+use = ["guard", "sched", "rd"]
+fields = ["SRa 72..80 sreg", "sz 80 cs2rsz"]
+source = "nak: OpCS2R; nak-sv: register numbers"
+
+# The branch family's other members (game words; nak: OpBra's offset at 34..82 and condition at 87..90, the target pc +
+# 16 + 4 * offset; gv100: the depth mode from bit 86). evidence.py call-ret / brx shows every target landing on an
+# instruction of its program.
+[[class]]
+name = "call"
+mnemonic = "CALL"
+opcode = 0x944
+use = ["guard", "sched", "pp"]
+fields = ["Sa 34..82", "depth 86 calldepth"]
+source = "game: all 256 targets pc + 16 + 4 * (34..82) are instructions, bit 86 set in every word, the return address stored by the program (evidence.py call-ret); nak: OpBra's offset and condition; gv100: depth mode from 86; names: translator (translate.py reads Sa and depth)"
+
+[[class]]
+name = "ret"
+mnemonic = "RET"
+opcode = 0x950
+use = ["guard", "sched", "pp", "a"]
+fields = ["Ra_offset 34..82", "depth 86 retdepth", "addr - retaddr"]
+source = "game: Ra and an offset at 34..82 whose base pc + 16 + 4 * offset is 0 in both words, Ra holding the CALL's pc + 16 (evidence.py call-ret); nak: OpBra's offset and condition; gv100: depth mode from 86; names: translator (translate.py reads Ra, Ra_offset, depth, addr)"
+
+[[class]]
+name = "brx"
+mnemonic = "BRX"
+opcode = 0x949
+use = ["guard", "sched", "pp", "a"]
+fields = ["Ra_offset 34..82"]
+source = "game: Ra loaded from a bank-1 table whose words plus the base pc + 16 + 4 * offset (0 in every word) are instruction pcs (evidence.py brx); nak: OpBra's offset and condition; names: translator (translate.py brx_targets)"
+
+[[class]]
+name = "brxu"
+mnemonic = "BRXU"
+opcode = 0x1958
+use = ["guard", "sched", "pp", "ua"]
+fields = ["UR_offset 34..82"]
+source = "game: BRX with bit 91 and a uniform register at 24..30 that uldc_index loaded from a bank-1 table of instruction pcs, base 0 (evidence.py brx); nak: OpBra's offset and condition, bit 91 a uniform-register operand; names: translator (translate.py reads URa, UR_offset)"
+
+# DEPBAR: the translator does nothing for it (builder.py NO_OPS); the row only has to accept its words. game: 38..42
+# vary (1..21), 44..46 are 5 and 47 is 1 in all 66,088 words; in program order the operations issued on scoreboard 5
+# since its last wait are above the count at 65,893 words, equal at 25, and below only at 170, each after a branch
+# target (another path may bring more) (evidence.py depbar): a count and a scoreboard (nak's scoreboards are 3-bit,
+# set_instr_deps). Bit 43 is left unlisted: the observed counts need 5 bits. Bit 47's meaning
+# is not determined; it is pinned to the one value seen.
+[[class]]
+name = "depbar"
+mnemonic = "DEPBAR"
+opcode = 0x91a
+use = ["guard", "sched"]
+fields = ["count 38..43", "sb 44..47", "b47 47 =1"]
+source = "game: count 38..43, scoreboard 44..47, bit 47 always set (evidence.py depbar); nak: 3-bit scoreboard numbers; name: translator (builder.py NO_OPS)"

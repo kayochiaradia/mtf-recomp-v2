@@ -76,9 +76,14 @@ def load_encoding(choice: str | None = None, explicit_spec: str | Path | None = 
     return EncodingSpec(path) if path is not None else OwnTable()
 
 
+def is_own(model) -> bool:
+    """Whether `model` (from load_encoding) is the project's own table rather than a specification."""
+    return type(model).__name__ == "OwnTable"
+
+
 def describe_encoding(model) -> str:
     """One line naming the model in use, for logs and reports."""
     meta = getattr(model, "meta", {}) or {}
-    if type(model).__name__ == "OwnTable":
+    if is_own(model):
         return f"own table {Path(model.path).as_posix()} (version {meta.get('version', '?')})"
     return f"specification {Path(model.path).as_posix()}"

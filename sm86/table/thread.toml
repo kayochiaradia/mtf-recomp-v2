@@ -1,0 +1,128 @@
+# Warp-level, predicate and stage-attribute classes. Sources: index.toml.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+
+[[class]]
+name = "vote"
+mnemonic = "VOTE"
+opcode = 0x806
+use = ["guard", "sched", "rd", "pu", "pp"]
+fields = ["voteop 72..74 voteop"]
+source = "nak: OpVote"
+
+[[class]]
+name = "shfl__RR"
+mnemonic = "SHFL"
+opcode = 0x389
+use = ["guard", "sched", "rd", "a", "pu", "b_r", "c_r"]
+fields = ["shflmd 58..60 shflmd"]
+source = "nak: OpShfl (lane and mask in registers)"
+
+[[class]]
+name = "shfl__RI"
+mnemonic = "SHFL"
+opcode = 0x589
+use = ["guard", "sched", "rd", "a", "pu", "b_r"]
+fields = ["Sc 40..53", "shflmd 58..60 shflmd"]
+source = "nak: OpShfl (mask immediate at 40..53)"
+
+[[class]]
+name = "shfl__IR"
+mnemonic = "SHFL"
+opcode = 0x989
+use = ["guard", "sched", "rd", "a", "pu", "c_r"]
+fields = ["Sb 53..58", "shflmd 58..60 shflmd"]
+source = "nak: OpShfl (lane immediate at 53..58)"
+
+[[class]]
+name = "shfl__II"
+mnemonic = "SHFL"
+opcode = 0xf89
+use = ["guard", "sched", "rd", "a", "pu"]
+fields = ["Sc 40..53", "Sb 53..58", "shflmd 58..60 shflmd"]
+source = "nak: OpShfl (both immediate)"
+
+[[class]]
+name = "plop3__R"
+mnemonic = "PLOP3"
+opcode = 0x81c
+use = ["guard", "sched", "pp", "pu", "pv"]
+fields = ["Pq 77..80", "Pq@not 80", "upr 67 =0", "Pr 68..71", "Pr@not 71", "vimm8 16..24", "uimm8 64..67,72..77"]
+source = "nak: OpPLop3 (third source a predicate)"
+
+[[class]]
+name = "plop3__U"
+mnemonic = "PLOP3"
+opcode = 0x81c
+use = ["guard", "sched", "pp", "pu", "pv"]
+fields = ["Pq 77..80", "Pq@not 80", "upr 67 =1", "UPr 68..71", "UPr@not 71", "vimm8 16..24", "uimm8 64..67,72..77"]
+source = "nak: OpPLop3 (third source a uniform predicate: bit 67 set)"
+
+[[class]]
+name = "ipa"
+mnemonic = "IPA"
+opcode = 0x326
+use = ["guard", "sched", "rd", "pu"]
+fields = ["attr 64..72", "offset 32..40", "loc 76..78 ipaloc", "ipaop 78..80 ipaop"]
+source = "nak: OpIpa (attribute address / 4 at 64..72; at 32..40 the offset register of .OFFSET, NAK's 'offset')"
+
+[[class]]
+name = "ald"
+mnemonic = "ALD"
+opcode = 0x321
+use = ["guard", "sched", "rd", "a", "b_r"]
+fields = ["Ra_offset 40..50", "sz 74..76 acomps", "p 76 patch", "phys 77 phys", "io 79 io"]
+source = "nak: OpALd (offset register 24..32, vertex 32..40, address 40..50)"
+
+[[class]]
+name = "ast"
+mnemonic = "AST"
+opcode = 0x322
+use = ["guard", "sched", "a", "b_r", "c_r"]
+fields = ["Ra_offset 40..50", "sz 74..76 acomps", "p 76 patch", "phys 77 phys"]
+source = "nak: OpASt (data 32..40, vertex 64..72)"
+
+[[class]]
+name = "isberd"
+mnemonic = "ISBERD"
+opcode = 0x923
+use = ["guard", "sched", "rd", "a"]
+fields = ["Ra_offset 40..56", "sz 74..76 isbsz", "base 76..78 isbbase", "skew 78 skew", "io 79 io"]
+source = "nak: OpIsberd"
+
+[[class]]
+name = "out"
+mnemonic = "OUT"
+opcode = 0x324
+use = ["guard", "sched", "rd", "a", "b_r"]
+fields = ["type 78..80 outtype"]
+source = "nak: OpOut (encode_alu(0x124), register form); game: type 0 (FINAL) only in the exit-stub handler (evidence.py exit-stub)"
+
+# The geometry exit stub (game: all 104 geometry programs; nxnative: "A geometry shader that ends through an exit stub
+# sets it up with LEPC and 0x357, and the stub runs OUTFINAL and 0x957 before its EXIT; per thread there is nothing to
+# finish, so LEPC writes its own address and 0x357 / 0x957 do nothing"). game: LEPC at pc 0 writes R0, a MOV puts an
+# immediate in a register and a 64-bit add builds R0:R1 = LEPC's result + that immediate, 0x357 follows; the
+# instruction at pc 0 + immediate is OUT type 0, then 0x957, then EXIT (evidence.py exit-stub). Every one of those
+# words is identical outside guard and scheduling: the rows list only the operand a source places (0x357's source
+# register, as nak's OpBMov 0x356), so only that exact word decodes.
+[[class]]
+name = "lepc"
+mnemonic = "LEPC"
+opcode = 0x34e
+use = ["guard", "sched", "rd"]
+source = "game: Rd (R0 in every word), read with Rd + 1 by the stub's 64-bit add (evidence.py exit-stub); nak: Rd at 16..24; nxnative: LEPC writes its own address; name: translator (attrs.py lepc)"
+
+# 0x357 and 0x957: the same operation in nak's form 1 (register operand) and form 4 (immediate operand) of bits 9..11;
+# the translator drops a BMOV whose class starts bmov_dst64 once translate.check_atexit has seen the handler.
+[[class]]
+name = "bmov_dst64_reg"
+mnemonic = "BMOV"
+opcode = 0x357
+use = ["guard", "sched", "b_r"]
+source = "nxnative: 0x357 sets up the exit stub and does nothing per thread; nak: OpBMov's move to a barrier register (0x356) reads its source register at 32..40; game: one per geometry program, after the add that builds R0:R1, and 32..40 name R0 (evidence.py exit-stub); name: translator (attrs.py bmov, check_atexit)"
+
+[[class]]
+name = "bmov_dst64_imm"
+mnemonic = "BMOV"
+opcode = 0x957
+use = ["guard", "sched"]
+source = "nxnative: the stub runs 0x957 before its EXIT and it does nothing per thread; game: one per geometry program, between OUT type 0 and EXIT (evidence.py exit-stub); name: translator (attrs.py bmov, check_atexit)"

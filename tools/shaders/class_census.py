@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from sm86.decode import locate  # noqa: E402
 from sm86.decode.decoder import selfcheck  # noqa: E402
-from sm86.decode.spec import EncodingSpec  # noqa: E402
 from sm86.front.program import ProgramDecoder  # noqa: E402
 from sm86.front.store import ShaderStore  # noqa: E402
 
@@ -32,9 +31,9 @@ _DEC: ProgramDecoder | None = None
 _STORE: ShaderStore | None = None
 
 
-def _init(spec: str, shaders: str) -> None:
+def _init(choice: str, spec: str, shaders: str) -> None:
     global _DEC, _STORE
-    _DEC, _STORE = ProgramDecoder(EncodingSpec(spec)), ShaderStore(shaders)
+    _DEC, _STORE = ProgramDecoder(locate.load_encoding(choice, spec or None)), ShaderStore(shaders)
 
 
 def one(key: str) -> tuple[str, str, Counter, int, str]:
@@ -58,17 +57,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"class_census: no shaders in {a.shaders}")
         return 2
     try:
-        spec_path = locate.require(a.spec)
-    except locate.SpecMissing as e:
+        spec = locate.load_encoding(None, a.spec)  # MTF_SM86_ENCODING, else auto (decision 0010)
+    except (locate.SpecMissing, ValueError) as e:
         print(f"class_census: {e}", file=sys.stderr)
         return 2
-    spec = EncodingSpec(spec_path)
+    own = locate.is_own(spec)
+    print(f"class_census: decoding with the {locate.describe_encoding(spec)}")
     t0 = time.time()
     insns, shaders = Counter(), Counter()
     by_stage: dict[str, set[str]] = defaultdict(set)
     bad_words = stopped = 0
     keys = store.keys()
-    with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(str(spec_path), str(a.shaders))) as pool:
+    init = ("own", "") if own else ("spec", str(spec.path))
+    with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(*init, str(a.shaders))) as pool:
         for _key, stage, counts, bad, stop in pool.map(one, keys, chunksize=16):
             insns.update(counts)
             shaders.update(counts.keys())
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             stopped += bool(stop)
     mnemonic = {c.name: c.mnemonic[-1] if c.mnemonic else c.name for c in spec.classes}
     opcode = {c.name: int(c.opcode.value) for c in spec.classes if c.opcode}
-    out = ROOT / "build/sm86" / f"classes-{a.shaders.resolve().name}.tsv"
+    out = ROOT / "build/sm86" / f"classes-{a.shaders.resolve().name}{'-own' if own else ''}.tsv"
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="\n") as f:
         f.write("class\tmnemonic\topcode\tinstructions\tshaders\tstages\n")
@@ -86,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             f.write(f"{c}\t{mnemonic[c]}\t{opcode[c]:#x}\t{n}\t{shaders[c]}\t{stages}\n")
     primaries = sum(1 for c in spec.classes if not c.is_alternate)
     print(f"{len(keys):,} shaders, {sum(insns.values()):,} instructions in {time.time() - t0:.1f} s: "
-          f"{len(insns)} classes of the specification's {primaries} ({len({mnemonic[c] for c in insns})} mnemonics, "
+          f"{len(insns)} classes of the model's {primaries} ({len({mnemonic[c] for c in insns})} mnemonics, "
           f"{len({opcode[c] for c in insns})} opcodes); words that do not re-encode: {bad_words}; programs stopped "
           f"by a word that decodes to no single class: {stopped}")
     for stage, cs in sorted(by_stage.items()):

@@ -1,0 +1,120 @@
+# Loads, stores and constant reads. Sources: index.toml.
+# doc: docs/dev/reference/sm86-table.md#how-each-row-was-written
+# nak: OpLd / OpSt write the offset at 40..64 from a signed 32-bit value (24 bits kept: signed, "sImm" in the class
+# names below, which the translator reads as such) and bit 91 as "UGPR mode": with it the address takes a uniform
+# register too. Bit 90 (register) and bit 72 (uniform register) say whether that part of the address is 64-bit
+# (set_reg_addr / set_ureg_addr). Class-name tokens Ra32, sImmOffset are the translator's (sm86/glsl/mem.py).
+
+[[class]]
+name = "ldg__URb_Ra32"
+mnemonic = "LDG"
+opcode = 0x1981
+use = ["guard", "sched", "rd", "a", "pu"]
+fields = ["Ra_URb 32..38", "ra64 90 =0", "ur64 72", "ldpred 64..67", "ldpred@not 67", "Ra_offset 40..64",
+          "sz 73..76 mem", "order 77..81 memord", "evict 84..87 evict"]
+source = "nak: OpLd global, UGPR mode (0x981, bit 91): a 32-bit register added to a uniform base"
+
+[[class]]
+name = "ldg__URb_Ra64"
+mnemonic = "LDG"
+opcode = 0x1981
+use = ["guard", "sched", "rd", "a", "pu"]
+fields = ["Ra_URb 32..38", "ra64 90 =1", "ur64 72", "ldpred 64..67", "ldpred@not 67", "Ra_offset 40..64",
+          "sz 73..76 mem", "order 77..81 memord", "evict 84..87 evict"]
+source = "nak: OpLd global, UGPR mode (0x981, bit 91): a 64-bit register and a uniform register"
+
+[[class]]
+name = "ldg__Ra_sImmOffset"
+mnemonic = "LDG"
+opcode = 0x381
+use = ["guard", "sched", "rd", "a", "pu"]
+fields = ["ra64 72", "Ra_offset 40..64", "sz 73..76 mem", "order 77..81 memord", "evict 84..87 evict"]
+source = "nak: OpLd global without a uniform register (0x381; size bit 72)"
+
+[[class]]
+name = "stg__URc_Ra32"
+mnemonic = "STG"
+opcode = 0x1986
+use = ["guard", "sched", "a", "b_r"]
+fields = ["Ra_URc 64..70", "ra64 90 =0", "ur64 72", "Ra_offset 40..64", "sz 73..76 mem", "order 77..81 memord",
+          "evict 84..87 evict"]
+source = "nak: OpSt global, UGPR mode (0x986, bit 91; uniform register at 64)"
+
+[[class]]
+name = "stg__URc_Ra64"
+mnemonic = "STG"
+opcode = 0x1986
+use = ["guard", "sched", "a", "b_r"]
+fields = ["Ra_URc 64..70", "ra64 90 =1", "ur64 72", "Ra_offset 40..64", "sz 73..76 mem", "order 77..81 memord",
+          "evict 84..87 evict"]
+source = "nak: OpSt global, UGPR mode (0x986, bit 91; uniform register at 64)"
+
+[[class]]
+name = "ldl__Ra_sImm"
+mnemonic = "LDL"
+opcode = 0x983
+use = ["guard", "sched", "rd", "a"]
+fields = ["Ra_offset 40..64", "sz 73..76 mem", "lcache 84..87"]
+source = "nak: OpLd local (0x983) without UGPR mode (bit 91 clear)"
+
+[[class]]
+name = "ldl__Ra_URb_sImm"
+mnemonic = "LDL"
+opcode = 0x1983
+use = ["guard", "sched", "rd", "a"]
+fields = ["Ra_URb 32..38", "Ra_offset 40..64", "sz 73..76 mem", "lcache 84..87"]
+source = "nak: OpLd local (0x983) in UGPR mode (bit 91, uniform register at 32)"
+
+[[class]]
+name = "stl__Ra_sImm"
+mnemonic = "STL"
+opcode = 0x387
+use = ["guard", "sched", "a", "b_r"]
+fields = ["Ra_offset 40..64", "sz 73..76 mem", "lcache 84..87"]
+source = "nak: OpSt local without UGPR (0x387)"
+
+[[class]]
+name = "sts__Ra_sImm"
+mnemonic = "STS"
+opcode = 0x388
+use = ["guard", "sched", "a", "b_r"]
+fields = ["Ra_offset 40..64", "sz 73..76 mem", "stride 78..80 stride"]
+source = "nak: OpSt shared without UGPR (0x388)"
+
+[[class]]
+name = "lds__Ra_sImm"
+mnemonic = "LDS"
+opcode = 0x984
+use = ["guard", "sched", "rd", "a"]
+fields = ["Ra_offset 40..64", "sz 73..76 mem", "stride 78..80 stride", "zd 87"]
+source = "nak: OpLd shared (0x984) without UGPR mode (bit 91 clear)"
+
+[[class]]
+name = "ldc"
+mnemonic = "LDC"
+opcode = 0xb82
+use = ["guard", "sched", "rd", "a"]
+fields = ["ConstBankAddress(Sa_bank,Sa_offset) 54..59|38..54 call:ConstBankAddress", "sz 73..76 mem",
+          "mode 78..80 ldcmode"]
+source = "nak: OpLdc bound (0xb82): bank at 54..59, byte offset at 38..54"
+
+[[class]]
+name = "uldc"
+mnemonic = "ULDC"
+opcode = 0xab9
+use = ["guard", "sched", "urd"]
+fields = ["ConstBankAddress(Sa_bank,Sa_offset) 54..59|38..54 call:ConstBankAddress", "sz 73..76 mem"]
+source = "nak: OpLdc uniform, bound (0xab9, SM < 100: no offset register)"
+
+# ULDC with an index register. game: the 0xab9 layout (URd, bank 54..59, byte offset 38..54, size 73..76) with bit 91
+# and a uniform register at 24..30 (UR4 in every word) that a uniform integer instruction computed just before; 64-bit
+# loads write even registers; in the one program that jumps through a uniform register, the table this instruction
+# reads from bank 1 at that offset holds instruction pcs (evidence.py uldc-index). nak: on SM100 its uniform LDC with an
+# offset names the offset register at 24 and sets bit 91 (OpLdc 0x7ac). The translator reads URa (mem.py uldc).
+[[class]]
+name = "uldc_index"
+mnemonic = "ULDC"
+opcode = 0x1abb
+use = ["guard", "sched", "urd", "ua"]
+fields = ["ConstBankAddress(Sa_bank,Sa_offset) 54..59|38..54 call:ConstBankAddress", "sz 73..76 mem"]
+source = "game: the uldc layout plus URa at 24..30 and bit 91 (evidence.py uldc-index); nak: OpLdc uniform with an offset register (SM100: ureg at 24, bit 91); name: translator (mem.py uldc reads URa)"

@@ -32,7 +32,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from sm86.decode import locate  # noqa: E402
-from sm86.decode.spec import EncodingSpec  # noqa: E402
 from sm86.front.container import ContainerError  # noqa: E402
 from sm86.front.store import ShaderStore  # noqa: E402
 from sm86.pipeline import STEPS, Pipeline  # noqa: E402
@@ -59,9 +58,9 @@ def cause_of(step: str, detail: str) -> str:
     return f"{step}: " + re.sub(r"0x[0-9a-fA-F]+|\b\d+\b", "N", detail)[:160]
 
 
-def _init(spec_path: str, job: dict) -> None:
+def _init(choice: str, spec_path: str, job: dict) -> None:
     global _PIPE, _JOB
-    _PIPE = Pipeline(EncodingSpec(spec_path))
+    _PIPE = Pipeline(locate.load_encoding(choice, spec_path or None))
     _JOB = job
 
 
@@ -153,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cli", type=int, default=0, help="also run the spirv-val program on about N outputs")
     ap.add_argument("--only", nargs="*", default=[], help="key prefixes")
     ap.add_argument("--glsl", action="store_true", help="also write <key>.glsl of the translated shaders")
-    ap.add_argument("--spec", help="the encoding specification (decision 0010; default: sm86/decode/locate.py)")
+    ap.add_argument("--spec", help="the encoding specification (decision 0010; default: sm86/decode/locate.py; "
+                    "MTF_SM86_ENCODING=own decodes with the project's own table, sm86/table/)")
     ap.add_argument("--check", action="store_true", help="the gate's check: no outputs, fail on any new failure")
     a = ap.parse_args(argv)
     store = ShaderStore(a.shaders)
@@ -161,20 +161,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"translate_all: no shaders in {a.shaders} (a run with --shader-dump 1, or tools/shaders/extract.py)")
         return 2
     try:
-        spec = locate.require(a.spec)
+        model = locate.load_encoding(None, a.spec)  # MTF_SM86_ENCODING, else auto (decision 0010)
         Shaderc(), Validator()  # loaded here once, so a missing SDK stops the run with its message, not 16 workers
-    except (locate.SpecMissing, SdkMissing) as e:
+    except (locate.SpecMissing, SdkMissing, ValueError) as e:
         print(f"translate_all: {e}", file=sys.stderr)
         return 2
+    print(f"translate_all: decoding with the {locate.describe_encoding(model)}")
+    init = ("own", "") if locate.is_own(model) else ("spec", str(model.path))
     keys = [k for k in store.keys() if not a.only or k.startswith(tuple(a.only))]
-    name = a.shaders.resolve().name
+    # a run with the own table writes beside the specification's, never over it
+    name = a.shaders.resolve().name + ("-own" if locate.is_own(model) else "")
     out = None if a.check else (a.out or ROOT / "build/sm86/out" / name)
     if out:
         out.mkdir(parents=True, exist_ok=True)
     job = {"shaders": str(a.shaders), "out": str(out) if out else "", "seeds": a.flow_seeds, "glsl": a.glsl,
            "cli": a.cli, "cli_every": max(1, len(keys) // a.cli) if a.cli else 1}  # fmt: skip
     t0 = time.time()
-    with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(str(spec), job)) as pool:
+    with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(*init, job)) as pool:
         rows = list(pool.map(one, keys, chunksize=4))
     s = summarise(rows, time.time() - t0, a.jobs)
     # a run over some keys (--only) keeps the whole folder's table and summary: it writes its own beside them
