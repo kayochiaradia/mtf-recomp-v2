@@ -114,7 +114,7 @@ allowed source. They are listed below for the owner to decide; none was filled f
    value or opcode was copied from the specification; the checker writes only counts and own class names, under
    `build/sm86-table/`.
 
-**Measured** (dev-PC, Intel64 Family 6 Model 167, 16 logical CPUs, 6 workers, 2026-12-07 16:10-16:12):
+**Measured** (Intel64 Family 6 Model 167, 16 logical CPUs, 6 workers, 2026-12-07 16:10-16:12):
 
 | | `build/shaders` (735 dumped) | `build/shaders-static` (all 35,045) |
 |---|---|---|
@@ -205,7 +205,7 @@ citation dropped: FMZ (NAK `dnz` at 76, `from_nir.rs`, NIR's `fmulz` / `ffmaz`),
 destination, TEX's half-packed results. nxnative is still cited only by the three exit-stub rows (LEPC, 0x357,
 0x957), as the round-2 brief asked.
 
-**Measured** (dev-PC, Intel64 Family 6 Model 167, 16 logical CPUs, 12 workers, 2026-12-07 17:03-17:06):
+**Measured** (Intel64 Family 6 Model 167, 16 logical CPUs, 12 workers, 2026-12-07 17:03-17:06):
 
 | | `build/shaders` (735 dumped) | `build/shaders-static` (all 35,045) |
 |---|---|---|

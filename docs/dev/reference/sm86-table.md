@@ -156,7 +156,7 @@ and what the game's own code shows about itself.
 ## What we do the same and where we differ
 
 The decode is meant to equal the specification's for every field the translator reads. Measured with the developer's
-specification as the checker (2026-12-07, dev-PC, Intel64 Family 6 Model 167, 16 logical CPUs, 12 workers):
+specification as the checker (2026-12-07, Intel64 Family 6 Model 167, 16 logical CPUs, 12 workers):
 
 | Folder | Programs | Instructions | Same | Differ only in bits the translator does not read | Differ | Own table cannot decode |
 |---|---|---|---|---|---|---|
