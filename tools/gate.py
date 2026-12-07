@@ -45,20 +45,18 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      trap that names itself, decision 0009). Overrides of SDK-internal names (no import) are counted.
      docs/dev/reference/movies.md#coverage
  11. sm86 (phase 5b): the Vulkan SDK's libshaderc and SPIRV-Tools must be found (sm86/spirv/sdk.py), so the
-     translator tests of step 2 cannot have been skipped; then, when build/shaders/ holds dumped shaders and an SM86
-     encoding specification is on this machine (sm86/decode/locate.py; decision 0010: never fetched, so its absence
-     skips with the reason), tools/shaders/translate_all.py --check: every dumped shader decodes, translates,
-     compiles and validates for Vulkan 1.3 but the known gaps (KNOWN_GAPS, each with its reason and phase), and no
-     structured program fails the flow check. docs/dev/reference/sm86-translator.md#failures
- 12. sm86 table (decision 0010, option 4: the player's path): the project's own SM86 encoding table (sm86/table/)
-     with no specification. tools/sm86table/fetch_sources.py --check when build/reference/ holds the cited sources
-     (their SHA-256 pins); with build/shaders-static/ (tools/shaders/extract.py), tools/sm86table/census.py (no word
-     whose opcode has a class is refused, no bit outside a class's fields) and tools/sm86table/evidence.py (every
-     claim a row rests on holds); with dumped shaders in build/shaders/, tools/shaders/translate_all.py --check with
-     MTF_SM86_ENCODING=own (the same check as step 11 on the own table), and, when a specification is also on this
-     machine, tools/sm86table/compare.py --glsl as the checker (no word differs where the translator reads, every
-     program translates to the same GLSL or fails the same way with both).
-     docs/dev/reference/sm86-table.md#how-to-test-it
+     translator tests of step 2 cannot have been skipped; then, when build/shaders/ holds dumped shaders,
+     tools/shaders/translate_all.py --check with the project's own encoding table (no specification needed, decision
+     0010): every dumped shader decodes, translates, compiles and validates for Vulkan 1.3 but the known gaps
+     (KNOWN_GAPS, each with its reason and phase), and no structured program fails the flow check.
+     docs/dev/reference/sm86-translator.md#failures
+ 12. sm86 table (decision 0010): the own table's own checks, none needing a specification:
+     tools/sm86table/fetch_sources.py --check when build/reference/ holds the cited sources (their SHA-256 pins);
+     with build/shaders-static/ (tools/shaders/extract.py), tools/sm86table/census.py (no word whose opcode has a
+     class is refused, no bit outside a class's fields) and tools/sm86table/evidence.py (every claim a row rests on
+     holds); and, when a developer's specification is on this machine, tools/sm86table/compare.py --glsl on the
+     dumped shaders as the checker (no word differs where the translator reads, every program translates to the same
+     GLSL or fails the same way with both). docs/dev/reference/sm86-table.md#how-to-test-it
 
 Prints a count per state and exits non-zero on any failure. `--strict` also fails while any row is `todo`
 (for later phases). Without the survey the coverage rows are still validated, but completeness is skipped.
@@ -278,8 +276,7 @@ def shader_stage() -> bool:
 def sm86_stage() -> bool:
     """Step 11 of the module docstring."""
     sys.path.insert(0, str(ROOT))
-    from sm86.decode import locate  # noqa: PLC0415  (the repository root is put on the path only here)
-    from sm86.spirv import sdk  # noqa: PLC0415
+    from sm86.spirv import sdk  # noqa: PLC0415  (the repository root is put on the path only here)
     from sm86.spirv.validate import Validator  # noqa: PLC0415
 
     try:
@@ -291,10 +288,9 @@ def sm86_stage() -> bool:
     if not dump.is_dir() or not any(dump.glob("*.ctl")):
         print("sm86: no dumped shaders in build/shaders (`--shader-dump`): the translation check skipped")
         return True
-    if locate.find() is None:
-        print(f"sm86: {locate.HOW}: the translation check and the specification's tests skipped")
-        return True
-    return run("sm86 translate", [sys.executable, "tools/shaders/translate_all.py", "--check"])
+    # the own table whatever MTF_SM86_ENCODING says: this is the player's path (decision 0010, follow-up 3)
+    own = {**os.environ, "MTF_SM86_ENCODING": "own"}
+    return run("sm86 translate", [sys.executable, "tools/shaders/translate_all.py", "--check"], env=own)
 
 
 def sm86_table_stage() -> bool:
@@ -315,10 +311,8 @@ def sm86_table_stage() -> bool:
         print("sm86 table: no build/shaders-static (tools/shaders/extract.py): the census and the evidence skipped")
     dump = ROOT / "build" / "shaders"
     if not dump.is_dir() or not any(dump.glob("*.ctl")):
-        print("sm86 table: no dumped shaders in build/shaders (`--shader-dump`): the own-table translation skipped")
+        print("sm86 table: no dumped shaders in build/shaders (`--shader-dump`): the checker (compare.py) skipped")
         return ok
-    own = {**os.environ, locate.ENCODING_ENV: "own"}
-    ok &= run("sm86 own translate", [py, "tools/shaders/translate_all.py", "--check"], env=own)
     if locate.find() is None:
         print(f"sm86 table: {locate.HOW}: the checker (compare.py) skipped")
     else:

@@ -225,3 +225,34 @@ own-table steps (step 12 of `tools/gate.py`).
 `auto` still takes a specification first when one is found. With the own table now decoding and translating every
 program as a specification does, whether `auto` should prefer the own table, and whether the remaining nxnative
 citations stay, are the owner's calls.
+
+## Follow-up 3 (2026-12-07): the own table always
+
+**The owner's decision**, in his words: "deixa a tabela própria sempre, desde que não tenha nenhuma perda e não seja
+tão lenta" (keep the own table always, as long as nothing is lost and it is not that slow).
+
+**The two conditions, measured** on commit 7c6d04a (the table, decoder and translator as committed), Intel Core
+i9-11900K (8 cores, 16 threads), 64 GB, Windows 11, 12 worker processes, with the developer's specification as the
+other side (details: `../dev/reference/sm86-table.md#what-we-do-the-same-and-where-we-differ`):
+
+- No loss. All 35,045 programs (9,818,088 instructions): no word decodes differently where the translator reads;
+  35,044 programs translate to byte-identical GLSL and, through the whole pipeline, byte-identical SPIR-V and
+  interface descriptions with either model, decoded and translated in the same worker; the one left fails the same way
+  with both (a translator gap, `KNOWN_GAPS`). The route's 735 dumped programs: 734 identical, the same 1. The
+  translation outputs already under `build/sm86/out/`, made with the specification, are byte for byte what the own
+  table gives (1,468 and 70,088 files matched), so they were kept.
+- Not slower. The full static translation to GLSL, three runs per model alternated: wall time 62.1 s with the own
+  table against 65.7 s (5.4 % faster); summed over the programs, decode 394.5 s against 443.2 s (11 % faster), the
+  translation 308.4 s against 303.7 s (1.5 %, within the runs' own spread of about 2 %); the model's load 48 ms per
+  worker against 195 ms, and 26.1 ms against 104.8 ms alone in a fresh process.
+
+**What changed.** `locate.load_encoding` returns the own table unless a specification is asked for (`--spec PATH` or
+`MTF_SM86_ENCODING=spec`); the `auto` choice is gone, and a leftover `MTF_SM86_ENCODING=auto` is refused with a message
+naming the two choices. The outputs the runtime and the gate read (`build/sm86/out/shaders`, `shaders-static`,
+`build/sm86/results-<folder>.tsv`) are the own table's; a run with a specification writes `-spec`-suffixed ones beside
+them. The gate's translation check (step 11) decodes with the own table and needs no specification; step 12 keeps
+the table's own checks (sources, census, evidence) and runs the checker only when a specification is found. The SM86
+tests build their words with the own table; only the tests of the specification's reader need one.
+
+A specification stays what this decision always allowed: a file a developer already has, read where it is, now only
+to check the table against (`tools/sm86table/compare.py`, `speed.py`).

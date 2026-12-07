@@ -146,14 +146,15 @@ def print_summary(s: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--shaders", type=Path, default=ROOT / "build/shaders")
-    ap.add_argument("--out", type=Path, help="default build/sm86/out/<the shaders folder's name>")
+    ap.add_argument("--out", type=Path, help="default build/sm86/out/<the shaders folder's name> (+ -spec with --spec)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--flow-seeds", type=int, default=16, help="0: no flow check")
     ap.add_argument("--cli", type=int, default=0, help="also run the spirv-val program on about N outputs")
     ap.add_argument("--only", nargs="*", default=[], help="key prefixes")
     ap.add_argument("--glsl", action="store_true", help="also write <key>.glsl of the translated shaders")
-    ap.add_argument("--spec", help="the encoding specification (decision 0010; default: sm86/decode/locate.py; "
-                    "MTF_SM86_ENCODING=own decodes with the project's own table, sm86/table/)")
+    ap.add_argument("--spec", help="decode with this encoding specification instead of the project's own table "
+                    "(decision 0010; MTF_SM86_ENCODING=spec finds one as sm86/decode/locate.py says); its outputs "
+                    "are named -spec")
     ap.add_argument("--check", action="store_true", help="the gate's check: no outputs, fail on any new failure")
     a = ap.parse_args(argv)
     store = ShaderStore(a.shaders)
@@ -161,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"translate_all: no shaders in {a.shaders} (a run with --shader-dump 1, or tools/shaders/extract.py)")
         return 2
     try:
-        model = locate.load_encoding(None, a.spec)  # MTF_SM86_ENCODING, else auto (decision 0010)
+        model = locate.load_encoding(None, a.spec)  # the own table unless a specification is asked for
         Shaderc(), Validator()  # loaded here once, so a missing SDK stops the run with its message, not 16 workers
     except (locate.SpecMissing, SdkMissing, ValueError) as e:
         print(f"translate_all: {e}", file=sys.stderr)
@@ -169,8 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"translate_all: decoding with the {locate.describe_encoding(model)}")
     init = ("own", "") if locate.is_own(model) else ("spec", str(model.path))
     keys = [k for k in store.keys() if not a.only or k.startswith(tuple(a.only))]
-    # a run with the own table writes beside the specification's, never over it
-    name = a.shaders.resolve().name + ("-own" if locate.is_own(model) else "")
+    # a run with a specification writes beside the own table's outputs (which the runtime and the gate read), never
+    # over them
+    name = a.shaders.resolve().name + locate.output_suffix(model)
     out = None if a.check else (a.out or ROOT / "build/sm86/out" / name)
     if out:
         out.mkdir(parents=True, exist_ok=True)

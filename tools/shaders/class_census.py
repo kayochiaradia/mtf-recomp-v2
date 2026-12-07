@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"class_census: no shaders in {a.shaders}")
         return 2
     try:
-        spec = locate.load_encoding(None, a.spec)  # MTF_SM86_ENCODING, else auto (decision 0010)
+        spec = locate.load_encoding(None, a.spec)  # the own table unless a specification is asked for
     except (locate.SpecMissing, ValueError) as e:
         print(f"class_census: {e}", file=sys.stderr)
         return 2
@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             stopped += bool(stop)
     mnemonic = {c.name: c.mnemonic[-1] if c.mnemonic else c.name for c in spec.classes}
     opcode = {c.name: int(c.opcode.value) for c in spec.classes if c.opcode}
-    out = ROOT / "build/sm86" / f"classes-{a.shaders.resolve().name}{'-own' if own else ''}.tsv"
+    out = ROOT / "build/sm86" / f"classes-{a.shaders.resolve().name}{locate.output_suffix(spec)}.tsv"
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="\n") as f:
         f.write("class\tmnemonic\topcode\tinstructions\tshaders\tstages\n")

@@ -15,9 +15,12 @@ What is compared (docs/dev/reference/sm86-table.md#how-to-test):
   the translator never reads is counted, not compared.
 - GLSL (--glsl): the decode as the translator's front end sees it (stopping at the first undecodable word), then
   sm86.glsl.translate; the text, or the failure's step and message.
+- SPIR-V (--spirv): the whole pipeline (sm86/pipeline.py: decode, GLSL, libshaderc, validation, needs) with each model
+  in the same worker; the SPIR-V bytes and the interface description, or the failing step and message. Needs the
+  Vulkan SDK.
 
-Usage: uv run python tools/sm86table/compare.py [--shaders build/shaders] [--spec PATH] [--glsl] [--jobs 12]
-Writes build/sm86-table/compare-<folder>[-glsl].json and .tsv.
+Usage: uv run python tools/sm86table/compare.py [--shaders build/shaders] [--spec PATH] [--glsl] [--spirv] [--jobs 12]
+Writes build/sm86-table/compare-<folder>[-glsl][-spirv].json and .tsv.
 """
 
 from __future__ import annotations
@@ -250,13 +253,25 @@ def compare_word(own, spec, word: int) -> tuple[str, str, str, str, tuple[str, .
 
 
 _OWN = _SPEC = _STORE = None
+_PIPES: tuple | None = None
 _CACHE: dict[int, tuple] = {}
 
 
-def _init(spec_path: str, shaders: str) -> None:
-    global _OWN, _SPEC, _STORE, _IFACE
+def _init(spec_path: str, shaders: str, spirv: bool = False) -> None:
+    global _OWN, _SPEC, _STORE, _IFACE, _PIPES
     _OWN, _SPEC, _STORE = OwnTable(), EncodingSpec(spec_path), ShaderStore(shaders)
     _IFACE = Interface()
+    if spirv:
+        from sm86.pipeline import Pipeline  # noqa: PLC0415  (loads libshaderc and SPIRV-Tools: only when asked)
+
+        _PIPES = (Pipeline(_OWN), Pipeline(_SPEC))
+
+
+def _spirv(pipe, shader) -> tuple[str, bytes]:
+    r = pipe.run(shader)
+    if not r.ok:
+        return r.step, r.detail.encode()
+    return "ok", r.spv + b"|" + json.dumps(r.interface, sort_keys=True).encode()
 
 
 def _program(shader) -> bytes:
@@ -274,8 +289,8 @@ def _glsl(dec: ProgramDecoder, shader) -> tuple[str, str]:
         return "translate", str(e)
 
 
-def one(job: tuple[str, bool]) -> dict:
-    key, glsl = job
+def one(job: tuple[str, bool, bool]) -> dict:
+    key, glsl, spirv = job
     shader = _STORE.load(key)
     code = _program(shader)
     words = Counter()
@@ -291,6 +306,11 @@ def one(job: tuple[str, bool]) -> dict:
     if glsl:
         out["own"] = _glsl(ProgramDecoder(_OWN), shader)
         out["spec"] = _glsl(ProgramDecoder(_SPEC), shader)
+    if spirv:
+        assert _PIPES is not None
+        own, spec = (_spirv(p, shader) for p in _PIPES)
+        out["spirv"] = glsl_outcome((own[0], own[1].hex()), (spec[0], spec[1].hex()))
+        out["spirv_bytes"] = len(own[1]) if own[0] == "ok" else 0
     return out
 
 
@@ -311,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shaders", type=Path, default=ROOT / "build" / "shaders")
     ap.add_argument("--spec")
     ap.add_argument("--glsl", action="store_true", help="also translate every program with both and compare the GLSL")
+    ap.add_argument("--spirv", action="store_true",
+                    help="also run the whole pipeline with both and compare the SPIR-V and the interface")  # fmt: skip
     ap.add_argument("--jobs", type=int, default=JOBS)
     ap.add_argument("--only", nargs="*", default=[], help="key prefixes")
     args = ap.parse_args(argv)
@@ -330,9 +352,12 @@ def main(argv: list[str] | None = None) -> int:
     undecoded: Counter = Counter()
     shaders_same = 0
     outcomes: Counter = Counter()
+    spirv_outcomes: Counter = Counter()
+    spirv_bytes = 0
     glsl_rows = []
-    with ProcessPoolExecutor(min(args.jobs, JOBS), initializer=_init, initargs=(spec_path, str(args.shaders))) as pool:
-        for r in pool.map(one, [(k, args.glsl) for k in keys], chunksize=8):
+    init = (spec_path, str(args.shaders), args.spirv)
+    with ProcessPoolExecutor(min(args.jobs, JOBS), initializer=_init, initargs=init) as pool:
+        for r in pool.map(one, [(k, args.glsl, args.spirv) for k in keys], chunksize=8):
             same = True
             for (status, oc, sc, smn, diffs), n in r["words"].items():
                 by_spec[sc][status] += n
@@ -347,6 +372,11 @@ def main(argv: list[str] | None = None) -> int:
                 for d in diffs:
                     pc[d] += n
             shaders_same += same
+            if args.spirv:
+                spirv_outcomes[r["spirv"]] += 1
+                spirv_bytes += r["spirv_bytes"]
+                if r["spirv"] != "identical":
+                    glsl_rows.append((r["key"], r["stage"], f"spirv {r['spirv']}", "", ""))
             if args.glsl:
                 o = glsl_outcome(r["own"], r["spec"])
                 outcomes[o] += 1
@@ -361,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
     secs = time.perf_counter() - t
     OUT.mkdir(parents=True, exist_ok=True)
-    stem = f"compare-{args.shaders.name}{'-glsl' if args.glsl else ''}"
+    stem = f"compare-{args.shaders.name}{'-glsl' if args.glsl else ''}{'-spirv' if args.spirv else ''}"
     with (OUT / f"{stem}.tsv").open("w", encoding="utf-8", newline="\n") as f:
         f.write("own_class\tinstructions\tsame\texplained\tdiffers\town_undecoded\tdifferences\n")
         for oc, c in sorted(pairs.items(), key=lambda kv: -kv[1]["instructions"]):
@@ -381,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
                 f.write("\t".join(row) + "\n")
     summary = {
         "date": time.strftime("%Y-%m-%d %H:%M"),
-        "machine": f"{platform.node()} {platform.processor()}",
+        "processor": platform.processor(),
         "cpus": os.cpu_count(),
         "jobs": min(args.jobs, JOBS),
         "seconds": round(secs, 1),
@@ -399,6 +429,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.glsl:
         summary["glsl"] = dict(outcomes)
+    if args.spirv:
+        summary["spirv_and_interface"] = dict(spirv_outcomes)
+        summary["spirv_and_interface_bytes_compared"] = spirv_bytes
     (OUT / f"{stem}.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
     print(f"-> {OUT / stem}.tsv / .json")
@@ -407,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
     bad = {k: n for k, n in totals.items() if k not in ("same", "explained", "own-undecoded")}
     # the same failure with both models (step and text) is the translator's gap, not the table's: both decodes agree
     ok_glsl = ("identical", "same-failure", "own-cannot-decode")
-    bad_glsl = {k: n for k, n in outcomes.items() if k not in ok_glsl} if args.glsl else {}
+    bad_glsl = {k: n for k, n in (outcomes + spirv_outcomes).items() if k not in ok_glsl}
     if bad or bad_glsl:
         print(f"FAIL: {bad or ''} {bad_glsl or ''}: the own classes concerned are in the .tsv")
         return 1

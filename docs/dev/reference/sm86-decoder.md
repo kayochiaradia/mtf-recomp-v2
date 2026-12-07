@@ -3,24 +3,29 @@
 ## What it is
 
 The step that turns each 128-bit Ampere (SM86) instruction word of a shader into its instruction class and its fields
-by name (`Ra`, `Sb_bank`, `fcomp`...), driven by an encoding specification, and that writes a decode back to a word
-for the round-trip check. Code: `sm86/decode/` (`spec.py`, `decoder.py`, `locate.py`) and `sm86/front/program.py`
-(a program: its header and its decoded instructions). Decision 0010 (`docs/decisions/0010-sm86-encoding-spec.md`)
-says where the specification comes from and why this project never fetches or ships one.
+by name (`Ra`, `Sb_bank`, `fcomp`...), driven by a decoding model, and that writes a decode back to a word for the
+round-trip check. The model is the project's own encoding table (`sm86/table/`, `sm86-table.md`), on every PC; a
+developer's encoding specification is read only by the checker or on request. Code: `sm86/decode/` (`table.py`,
+`spec.py`, `decoder.py`, `locate.py`) and `sm86/front/program.py` (a program: its header and its decoded
+instructions). Decision 0010 (`docs/decisions/0010-sm86-encoding-spec.md`) says why this project never fetches or
+ships a specification and why the own table is the model.
 
 ## How it works
 
-### The specification
+### The model
 
-`EncodingSpec(path)` reads an `instructions.json` in nvsass-disassembler's format: a catalogue of bit slots (each a
-list of bit positions in the word), enum tables (names to values), tables (field tuples to values, both ways), and
-per class its mnemonic and its items: constants (the opcode and the pinned bits), fields (raw or through an enum) and
-table calls. Every class keeps its opcode at the same slots (one layout for sm_80 and up; a specification with more is
-refused). Anything with the same attributes (`classes`, `by_opcode`, `opcode_of`, `enum_tables`, `tables`, `slots`)
-can stand in for it: decision 0010's own table will.
+The decoder reads any object with these attributes: `classes`, `by_opcode`, `opcode_of`, `enum_tables`, `tables`,
+`slots`. Two provide them, and `locate.load_encoding` picks one (`sm86-table.md#choosing-the-source`):
 
-`locate.find` looks for it in this order: `--spec PATH`, `MTF_SM86_SPEC`, the path written in
-`build/sm86/spec-path.txt`. Nothing is copied: the file is read where it is.
+- `OwnTable()` (`table.py`), the default: the project's table in `sm86/table/*.toml`, loaded into the same classes,
+  slots and enum tables.
+- `EncodingSpec(path)` (`spec.py`), when asked for (`--spec PATH`, `MTF_SM86_ENCODING=spec`): an `instructions.json` in
+  nvsass-disassembler's format: a catalogue of bit slots (each a list of bit positions in the word), enum tables
+  (names to values), tables (field tuples to values, both ways), and per class its mnemonic and its items: constants
+  (the opcode and the pinned bits), fields (raw or through an enum) and table calls. Every class keeps its opcode at
+  the same slots (one layout for sm_80 and up; a specification with more is refused). `locate.find` looks for it in
+  this order: `--spec PATH`, `MTF_SM86_SPEC`, the path written in `build/sm86/spec-path.txt`. Nothing is copied: the
+  file is read where it is.
 
 ### Decoding a word
 
@@ -44,9 +49,11 @@ process by word (20,000 words: shader variants share most of theirs).
 
 ## What the game uses
 
-Measured on 07/12/2026 with the developer's specification (decision 0010) by `tools/shaders/class_census.py` over the
-35,045 shaders of the static extraction (`sm86-shaders.md#finding-them-the-bnsh-walk`): 9,818,088 instructions, all
-decoded, 0 words that do not re-encode, 0 programs stopped by a word with no single class.
+Measured on 07/12/2026 by `tools/shaders/class_census.py` over the 35,045 shaders of the static extraction
+(`sm86-shaders.md#finding-them-the-bnsh-walk`), with the developer's specification and again with the own table
+(147 of its 212 classes, 81 mnemonics, 139 opcodes, in 75.5 s with 12 workers): 9,818,088 instructions, all decoded, 0 words that do not re-encode, 0 programs stopped by a word with no
+single class. The class counts below are the specification's; the own table has its own classes for the same words
+(`sm86-table.md`: 147 of its 212 used).
 
 | | |
 |---|---|
@@ -67,9 +74,10 @@ Mnemonics per stage:
 | tess eval | 22 | ALD AST BRA EXIT FADD FFMA FMUL IMAD ISBERD ISETP MOV NOP PRMT S2R TEX |
 | compute | 89 | BAR BRA BSSY BSYNC CS2R DEPBAR EXIT F2I FADD FFMA FLO FMNMX FMUL FRND FSEL FSETP I2F I2FP IADD3 IMAD IMNMX ISETP LDC LDG LDS LEA LOP3 MOV MUFU NOP PLOP3 PRMT R2P S2R S2UR SEL SHF SHFL STG STS SULD SUST TEX TXQ UIADD3 ULDC ULEA UMOV USHF VOTE VOTEU WARPSYNC |
 
-This is the scope of decision 0010's own table: the 156 classes, with the specification's field names. The class list
-with its counts (`build/sm86/classes-shaders-static.tsv`) names the specification's classes and is regenerated, not
-kept in the tree. The 686 shaders a run dumped use 131 of these classes (71 mnemonics).
+This was the scope of decision 0010's own table: the 156 classes, with the specification's field names. The class list
+with its counts (`build/sm86/classes-shaders-static.tsv`) names the own table's classes (with `--spec`,
+`classes-shaders-static-spec.tsv` the specification's) and is regenerated, not kept in the tree. The 686 shaders a run
+dumped use 131 of the specification's classes (71 mnemonics).
 
 ## What the console does
 
@@ -77,32 +85,32 @@ The GPU runs the words as they are; nothing is decoded before it.
 
 ## What we do the same and where we differ
 
-- The decode is the specification's own: no hand-written opcode cases. A class the game uses decodes by the same rule
-  as every other, and `selfcheck` over every word of the census proves no field is lost (0 of 9,818,088).
+- The decode is the model's own: no hand-written opcode cases. A class the game uses decodes by the same rule as every
+  other, and `selfcheck` over every word of the census proves no field is lost (0 of 9,818,088, with either model).
 - Not ported from mkw-recomp: its specification builder (`sm86/spec/`: the CUDA download, the interception of
   `nvdisasm`, the parser), for the licence reasons of decision 0010.
 
 ## Options
 
-`--spec PATH` on every tool that decodes (`translate_all.py`, `class_census.py`, `sass_list.py`), `MTF_SM86_SPEC`, or
-`build/sm86/spec-path.txt` (one line: the path).
+`MTF_SM86_ENCODING` = `own` (the default) | `spec`; `--spec PATH` on every tool that decodes (`translate_all.py`,
+`class_census.py`, `sass_list.py`) asks for that specification. Where a specification is found: `MTF_SM86_SPEC`, or
+`build/sm86/spec-path.txt` (one line: the path). Outputs made with a specification are named `-spec`.
 
 ## How to test it
 
 `python -m unittest discover -s tests -p "test_sm86_decode.py"`: a made-up specification (split slots, a class chosen
 by its pinned value, unknown, ambiguous and alternate-only words, the round trip, `selfcheck` finding a wrong table,
-refused specifications, `locate`), and with a real specification every class's round trip on a word built from its
-own constants and field names by name. `uv run python tools/shaders/class_census.py` on the game. `uv run python
+refused specifications, `locate`); every class of the own table round-tripped on a word built from its own constants
+and field names by name; the same on a real specification when the machine has one. `uv run python tools/shaders/class_census.py` on the game. `uv run python
 tools/shaders/sass_list.py <key prefix>` lists one program's decodes (the output is the game's: it is printed, never
 written to the tree).
 
 ## Known problems
 
-- A player's PC has no specification until decision 0010's own table exists (a phase of its own).
 - The census is the shaders the BNSH walk finds; a shader the game builds at run time would not be in it (none is
   known: the 686 a run dumped are all in the census).
 
 ## Code files
 
-`sm86/decode/spec.py`, `sm86/decode/decoder.py`, `sm86/decode/locate.py`, `sm86/front/program.py`,
+`sm86/decode/table.py`, `sm86/decode/spec.py`, `sm86/decode/decoder.py`, `sm86/decode/locate.py`, `sm86/front/program.py`,
 `tools/shaders/class_census.py`, `tools/shaders/sass_list.py`, `tests/test_sm86_decode.py`, `tests/_sm86.py`.

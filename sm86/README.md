@@ -3,9 +3,10 @@
 (Phase 5b.) Offline translator of the game's 35,045 SM86 (Ampere) shader programs to Vulkan 1.3 SPIR-V, every stage
 the game has (vertex, tessellation control and evaluation, geometry, fragment, compute), each with a description the
 Vulkan back end reads (`docs/dev/reference/sm86-interface.md`). Standard SPIR-V only: no vendor extension, no float64
-or int64, no subgroup size assumed. Decoding reads an SM86 encoding specification already on the developer's machine
-(decision 0010: never fetched or shipped) or the project's own table in `table/` (written from published sources and the
-game's own words; it decodes every instruction the game uses: `docs/dev/reference/sm86-table.md`). Dependencies point one way:
+or int64, no subgroup size assumed. Decoding reads the project's own encoding table in `table/` (written from published sources and the game's
+own words; it decodes every instruction the game uses, and the translation is byte for byte the one a developer's
+specification gives: `docs/dev/reference/sm86-table.md`). A specification already on a developer's machine is read only
+by the checker or on request (decision 0010: never fetched or shipped). Dependencies point one way:
 `decode` <- `front` <- `glsl` <- `pipeline`; `spirv` and `interface` sit beside `glsl`.
 
 | Folder / file | Contents |

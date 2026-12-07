@@ -349,10 +349,18 @@ class Choice(unittest.TestCase):
             locate.load_encoding("nvdisasm")
         with self.assertRaises(locate.SpecMissing):
             locate.load_encoding("spec", Path(tempfile.gettempdir()) / "no-such-instructions.json")
-        with mock.patch.object(locate, "find", return_value=None):
-            self.assertIsInstance(locate.load_encoding("auto"), OwnTable)
-        with mock.patch.dict(os.environ, {locate.ENCODING_ENV: "own"}):
+        with mock.patch.dict(os.environ, {locate.ENCODING_ENV: ""}):  # the default, whatever this machine has
             self.assertIsInstance(locate.load_encoding(), OwnTable)
+            self.assertEqual(locate.output_suffix(locate.load_encoding()), "")
+        for env in ("auto", "AUTO"):  # removed (decision 0010, follow-up 3): a leftover value names the two choices
+            with mock.patch.dict(os.environ, {locate.ENCODING_ENV: env}):
+                self.assertRaisesRegex(ValueError, "own.*spec", locate.load_encoding)
+        with mock.patch.dict(os.environ, {locate.ENCODING_ENV: "spec"}):
+            with mock.patch.object(locate, "find", return_value=None):
+                self.assertRaises(locate.SpecMissing, locate.load_encoding)
+        # a specification passed explicitly is a request for it, whatever MTF_SM86_ENCODING says
+        with mock.patch.dict(os.environ, {locate.ENCODING_ENV: "own"}):
+            self.assertEqual(locate.resolve_choice(None, "x.json"), "spec")
 
     def test_folder_is_in_the_tree(self):
         self.assertTrue((FOLDER / "index.toml").is_file())

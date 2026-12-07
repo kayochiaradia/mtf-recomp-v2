@@ -15,7 +15,7 @@ Every step writes under `build/` only; nothing of the game goes into git.
 | clang | 23.1.5 (llvm-mingw 20261104, UCRT, x86-64) | set `MTF_CLANG` to its `bin/clang.exe`; on Linux the system clang (18.1.3 tested in WSL Ubuntu 24.04) |
 | ruff | 0.17.6 (through uv) | |
 | Vulkan SDK | 1.4.363.0 | (phase 5b) its libshaderc and SPIRV-Tools translate and validate the shaders; found through `VULKAN_SDK`, `MTF_VULKAN_SDK` or `C:/VulkanSDK/<version>`; on Ubuntu `libshaderc-dev` and `spirv-tools` (`sm86/spirv/sdk.py`) |
-| SM86 encoding specification | (any `instructions.json` already on the machine) | (phase 5b, developers only) never downloaded by this project: point at one with `MTF_SM86_SPEC` or `build/sm86/spec-path.txt` (`docs/decisions/0010-sm86-encoding-spec.md`); without one the shader checks are skipped and say so |
+| SM86 encoding specification | optional: any `instructions.json` already on the machine | not needed to translate the shaders: every tool decodes with the project's own table (`sm86/table/`). Only the checker that compares the table with a specification (`tools/sm86table/compare.py`, `speed.py`, the gate's step 12 checker, the tests of the specification's reader) uses one, and skips with the reason without it; never downloaded by this project: point at one with `MTF_SM86_SPEC` or `build/sm86/spec-path.txt` (`docs/decisions/0010-sm86-encoding-spec.md`) |
 | Disk | about 2 GB for `build/` | measured 2026-12-07 with both variants built: generated C 500 MB, objects 495 MB, executables 416 MB, the prepared game 295 MB (of which the archive `42`'s index and side file 249 MB, the NRO 25 MB) |
 | The game | a decrypted `.nup` or a dump folder of Mario Tennis Fever 1.1.1 | no keys, no firmware (`README.md`, input policy) |
 
@@ -70,8 +70,9 @@ uv run python tools/gate.py
 Ruff, the Python tests, the content guard, the coverage table, the doc anchors and the links between pages, the
 lifter checks (coverage, differential test, compile check in both variants), the runtime's self-tests in both
 variants, the NVN procedure list, the dumped shaders when `build/shaders/` holds any (`tools/gfx/shader_stats.py`),
-the SDK overrides, and the translation of those shaders to SPIR-V (`tools/shaders/translate_all.py --check`, with a
-specification). It needs no game
+the SDK overrides, the translation of those shaders to SPIR-V (`tools/shaders/translate_all.py --check`, with the
+project's own encoding table), and the table's own checks (with a specification on the machine, also its comparison
+with it). It needs no game
 for the runtime stage; the lifter stage needs the ExeFS of step 2.
 
 ## Linux

@@ -1,12 +1,13 @@
-"""Find the SM86 encoding specification on the developer's machine: `--spec`, else `MTF_SM86_SPEC`, else the path
-named in `build/sm86/spec-path.txt`.
+"""Which decoding model the SM86 tools read: the project's own table (sm86/table/), always, unless a developer asks for
+the encoding specification on his machine (`--spec`, else `MTF_SM86_SPEC`, else the path named in
+`build/sm86/spec-path.txt`).
 
-Why: this project never builds, downloads or ships a specification (docs/decisions/0010-sm86-encoding-spec.md); a
-developer who already has one points at it, and every check that needs one finds it here or says how to point at it.
-The pointer file keeps the specification where it is: nothing is copied into the project folder.
+Why: this project never builds, downloads or ships a specification (docs/decisions/0010-sm86-encoding-spec.md); since
+the owner's decision of 2026-12-07 (its third follow-up) every tool decodes with the own table, and a specification is
+only the checker's (tools/sm86table/compare.py) or a developer's explicit request. The pointer file keeps the
+specification where it is: nothing is copied into the project folder.
 
-`load_encoding` picks the decoding model: that specification or the project's own table (sm86/table/, written from
-published sources: decision 0010's follow-up), by `MTF_SM86_ENCODING` = auto | spec | own.
+`load_encoding` picks the model by `MTF_SM86_ENCODING` = own (the default) | spec.
 """
 
 from __future__ import annotations
@@ -52,28 +53,39 @@ def require(explicit: str | Path | None = None) -> Path:
 
 # doc: docs/dev/reference/sm86-table.md#choosing-the-source
 ENCODING_ENV = "MTF_SM86_ENCODING"
-CHOICES = ("auto", "spec", "own")
+CHOICES = ("own", "spec")
+
+
+def resolve_choice(choice: str | None = None, explicit_spec: str | Path | None = None) -> str:
+    """"own" or "spec": `choice`, else "spec" when a specification is passed explicitly (--spec PATH), else
+    MTF_SM86_ENCODING, else "own". Another value (a leftover "auto" too) is a ValueError naming the two choices."""
+    choice = (choice or ("spec" if explicit_spec else "") or os.environ.get(ENCODING_ENV) or "own").strip().lower()
+    if choice not in CHOICES:
+        raise ValueError(
+            f"{ENCODING_ENV}={choice!r}: use own (the default: the project's table in sm86/table/) or spec (the "
+            "developer's specification, for the checker: docs/decisions/0010-sm86-encoding-spec.md)"
+        )
+    return choice
 
 
 def load_encoding(choice: str | None = None, explicit_spec: str | Path | None = None):
-    """The decoding model the decoder reads (EncodingSpec or the project's own table, OwnTable: one interface).
+    """The decoding model the decoder reads (OwnTable, or EncodingSpec: one interface), as `resolve_choice` picks it.
 
-    choice (else MTF_SM86_ENCODING, else "auto"): "spec" the developer's specification (SpecMissing saying how to point
-    at one when there is none), "own" the table in sm86/table/, "auto" the specification when one is found, else the
-    own table. A specification in use is read exactly as before: the choice only picks which file is loaded."""
-    from .spec import EncodingSpec
-    from .table import OwnTable
+    "own" the table in sm86/table/; "spec" the developer's specification (SpecMissing saying how to point at one when
+    there is none), read exactly as before."""
+    if resolve_choice(choice, explicit_spec) == "own":
+        from .table import OwnTable
 
-    choice = (choice or os.environ.get(ENCODING_ENV) or "auto").strip().lower()
-    if choice not in CHOICES:
-        raise ValueError(
-            f"{ENCODING_ENV}={choice!r}: use one of {', '.join(CHOICES)} (auto: the specification when "
-            "one is found, else the project's own table in sm86/table/)"
-        )
-    if choice == "own":
         return OwnTable()
-    path = require(explicit_spec) if choice == "spec" or explicit_spec else find()
-    return EncodingSpec(path) if path is not None else OwnTable()
+    from .spec import EncodingSpec
+
+    return EncodingSpec(require(explicit_spec))
+
+
+def output_suffix(model) -> str:
+    """What a tool appends to the names of the tables and folders it writes: "" for the own table (the outputs the
+    runtime and the gate read), "-spec" for a specification, so a checker's run never overwrites them."""
+    return "" if is_own(model) else "-spec"
 
 
 def is_own(model) -> bool:

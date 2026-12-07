@@ -1,7 +1,8 @@
 """Tests for sm86/decode: the specification loader and the decoder's mechanics on a made-up specification written here
-(slots, class choice, ambiguity, re-encoding, the round-trip check, refused files, locating a specification), and,
-when this machine has the real specification (decision 0010), a synthetic word of every class decoded back to its
-class with every covered bit re-encoded. No game shader is read.
+(slots, class choice, ambiguity, re-encoding, the round-trip check, refused files, locating a specification); a
+synthetic word of every class of the project's own table (the model the tools decode with) decoded back to its class
+with every covered bit re-encoded; and the same on the real specification when this machine has one (decision 0010).
+No game shader is read.
 """
 
 from __future__ import annotations
@@ -124,22 +125,36 @@ class MiniSpecTest(unittest.TestCase):
             self.assertEqual(locate.find(), self.path)
 
 
+def round_trips(test: unittest.TestCase, model) -> int:
+    """A word of each class, every field at its smallest allowed value, decodes to that class (an alternate class: is
+    among the matches) and re-encodes on every bit the class covers; the number of primary classes."""
+    primaries = 0
+    for c in model.classes:
+        d = decode(model, _sm86.encode(model, c.name))
+        with test.subTest(cls=c.name):
+            test.assertIn(c, d.matches)
+            if not c.is_alternate:
+                test.assertIs(d.cls, c)
+                test.assertEqual(selfcheck(model, d)[:2], (True, []))
+                primaries += 1
+    return primaries
+
+
+class OwnTableTest(unittest.TestCase):
+    def test_every_class_round_trips(self) -> None:
+        self.assertEqual(round_trips(self, _sm86.table()), len(_sm86.table().classes))
+
+    def test_fields_by_name(self) -> None:
+        table = _sm86.table()
+        d = decode(table, _sm86.encode(table, "ald", io="O", sz="64", Rd=4, Ra=255, Ra_offset=0x2F0, Rb=255))
+        self.assertEqual((d.mnemonic, d.fields["io"].symbols[0], d.fields["Ra_offset"].value), ("ALD", "O", 0x2F0))
+        self.assertIn("64", d.fields["sz"].symbols)
+
+
 @unittest.skipUnless(_sm86.spec(), _sm86.NO_SPEC)
 class RealSpecTest(unittest.TestCase):
     def test_every_class_round_trips(self) -> None:
-        """A word of each class, every field at its smallest allowed value, decodes to that class (an alternate class:
-        is among the matches) and re-encodes on every bit the class covers."""
-        spec = _sm86.spec()
-        primaries = 0
-        for c in spec.classes:
-            d = decode(spec, _sm86.encode(spec, c.name))
-            with self.subTest(cls=c.name):
-                self.assertIn(c, d.matches)
-                if not c.is_alternate:
-                    self.assertIs(d.cls, c)
-                    self.assertEqual(selfcheck(spec, d)[:2], (True, []))
-                    primaries += 1
-        self.assertGreater(primaries, 900)
+        self.assertGreater(round_trips(self, _sm86.spec()), 900)
 
     def test_fields_by_name(self) -> None:
         spec = _sm86.spec()

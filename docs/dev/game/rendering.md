@@ -192,7 +192,7 @@ uv run python tools/gfx/capture_read.py build/captures/<run>.nvncap
 The call counts are the log's `<run>-nvn.tsv`; the pools and mappings are the capture's POOL and MAP records, read
 with `tools/gfx/capture_read.py` (`read()`).
 
-The shaders (an encoding specification on this machine, decision 0010, and the Vulkan SDK):
+The shaders (the Vulkan SDK; the decoding is the project's own table, decision 0010, no specification needed):
 
 ```
 uv run python tools/survey/shader_census.py --dump build/shaders

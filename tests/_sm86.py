@@ -1,7 +1,7 @@
-"""Helpers of the SM86 tests: the encoding specification when this machine has one (decision 0010: never in the
-repository), instruction words built from field names through it, shaders built from those words, control sections
-and BNSH files holding them. Every word is synthetic: no game shader is read or kept by a test. Used by the tests
-only.
+"""Helpers of the SM86 tests: the project's own encoding table (sm86/table/, the model every tool decodes with),
+instruction words built from field names through it, shaders built from those words, control sections and BNSH files
+holding them; and the encoding specification when this machine has one (decision 0010: never in the repository), for
+the tests of its reader. Every word is synthetic: no game shader is read or kept by a test. Used by the tests only.
 """
 
 from __future__ import annotations
@@ -11,13 +11,13 @@ from functools import cache
 
 from sm86.decode import locate
 from sm86.decode.spec import EncodingSpec, InstructionClass
+from sm86.decode.table import OwnTable
 from sm86.front.bnsh import BNSH_MAGIC
 from sm86.front.container import CONTROL_BYTES, CONTROL_MAGIC, SPH_BYTES, STAGES, Shader, from_dump
 
 NO_SPEC = (
-    "no SM86 encoding specification chosen on this machine (decision 0010; sm86/decode/locate.py says where to put "
-    "it; MTF_SM86_ENCODING=own skips these tests, which use the specification's class names: the own table's are "
-    "test_sm86_table.py)"
+    "no SM86 encoding specification on this machine (decision 0010; sm86/decode/locate.py says how to point at one): "
+    "these tests check the specification's reader on a real one; every other SM86 test runs on the project's own table"
 )
 # Fields left out of encode(): unpredicated, and the predicate operands true
 DEFAULTS = {"Pg": 7, "UPg": 7, "Pp": 7, "Pu": 7, "Pv": 7, "Pq": 7, "Pr": 7, "UPp": 7, "UPu": 7}
@@ -25,15 +25,17 @@ SPH_STAGE = {"vertex": 1, "tess_control": 2, "tess_eval": 3, "geometry": 4, "fra
 
 
 @cache
+def table() -> OwnTable:
+    """The project's own table: the model the tests build words with (by its class names) and decode them with."""
+    return OwnTable()
+
+
+@cache
 def spec() -> EncodingSpec | None:
-    """The specification when the encoding choice (locate.load_encoding: MTF_SM86_ENCODING, else auto) is one: these
-    tests build words by the specification's class names, so with the own table chosen or no specification found
-    they skip."""
-    try:
-        model = locate.load_encoding()
-    except locate.SpecMissing:
-        return None
-    return None if locate.is_own(model) else model
+    """The developer's specification when this machine has one (locate.find), else None: only the tests of its reader
+    need it, and they skip without it."""
+    path = locate.find()
+    return EncodingSpec(path) if path is not None else None
 
 
 def cls_named(s: EncodingSpec, name: str) -> InstructionClass:

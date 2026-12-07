@@ -1,6 +1,6 @@
 """Tests for sm86/front: the NVN2 container (the key, the code's trim, c1, refused control sections), the shader folder
 (sm86/front/store.py), the BNSH walk (sm86/front/bnsh.py) and the program header's fields, on bytes made here; and,
-with the real specification, a program's decode stopping where the control section says. No game shader is read.
+with the project's own table, a program's decode stopping where the control section says. No game shader is read.
 """
 
 from __future__ import annotations
@@ -128,22 +128,21 @@ class SphTest(unittest.TestCase):
                          (2, 1, 0, 0xF, True))  # fmt: skip
 
 
-@unittest.skipUnless(_sm86.spec(), _sm86.NO_SPEC)
 class ProgramTest(unittest.TestCase):
     def test_decode_stops_where_the_control_section_says(self) -> None:
-        spec = _sm86.spec()
-        exit_ = _sm86.encode(spec, "exit_")
-        s = _sm86.shader("vertex", [_sm86.encode(spec, "mov__RI", Rd=0, Sb=5), exit_, exit_])
+        table = _sm86.table()
+        exit_ = _sm86.encode(table, "exit")
+        s = _sm86.shader("vertex", [_sm86.encode(table, "mov__RI", Rd=0, Sb=5), exit_, exit_])
         ctl = bytearray(s.control)
         struct.pack_into("<I", ctl, 0x38, 0x80 + 32)  # the last word is past the instructions: data
         s = from_dump(bytes(ctl), s.code)
-        sph, insns, stop = ProgramDecoder(spec).program(s)
+        sph, insns, stop = ProgramDecoder(table).program(s)
         self.assertEqual(([i.op for i in insns], stop, sph.stage), (["MOV", "EXIT"], None, "vertex"))
 
     def test_an_undecodable_word_stops_with_its_decode(self) -> None:
-        spec = _sm86.spec()
-        s = _sm86.shader("compute", [_sm86.encode(spec, "exit_"), (1 << 128) - 1])
-        _, insns, stop = ProgramDecoder(spec).program(s)
+        table = _sm86.table()
+        s = _sm86.shader("compute", [_sm86.encode(table, "exit"), (1 << 128) - 1])
+        _, insns, stop = ProgramDecoder(table).program(s)
         self.assertEqual(len(insns), 1)
         self.assertIsNotNone(stop)
         self.assertNotEqual(stop.status, "ok")

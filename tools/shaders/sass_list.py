@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fields", action="store_true", help="every field, constants included")
     args = ap.parse_args(argv)
     try:
-        spec = locate.load_encoding(None, args.spec)  # MTF_SM86_ENCODING, else auto (decision 0010)
+        spec = locate.load_encoding(None, args.spec)  # the own table unless a specification is asked for
     except (locate.SpecMissing, ValueError) as e:
         print(f"sass_list: {e}", file=sys.stderr)
         return 2

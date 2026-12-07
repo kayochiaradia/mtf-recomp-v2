@@ -6,8 +6,10 @@ The decoding model of the game's Ampere (SM86) instructions written by this proj
 specification (decision 0010, option 4, and its follow-ups): which bits of a 128-bit word are the opcode, which are
 each field, which values an enum field may hold and what they are called. It lives in the tree as data
 (`sm86/table/*.toml`), is loaded by `sm86/decode/table.py` (`OwnTable`) and is read by the same decoder as a
-developer's specification (`sm86-decoder.md`), so the front end and the translator do not change. A player's PC needs
-nothing from NVIDIA to decode with it.
+developer's specification (`sm86-decoder.md`), so the front end and the translator do not change. Every tool decodes
+with it, on a player's PC and on a developer's (decision 0010, third follow-up: the owner's decision, after no loss
+and no slowdown were measured, below); nothing from NVIDIA is needed. A specification already on a developer's
+machine is only the checker's.
 
 It decodes every instruction of the game's 35,045 programs (9,818,088 words, 139 opcodes, 212 classes). Most rows
 come from published encoders (Mesa NAK, nouveau's GV100 emitter); 18 opcodes no published encoder emits were written
@@ -65,22 +67,25 @@ wrongly. Measured on the 9,818,088 instructions of the game's 35,045 programs (`
 
 ### Choosing the source
 
-`sm86/decode/locate.py` `load_encoding(choice, explicit_spec)` returns the model the decoder reads, by `choice`, else
-`MTF_SM86_ENCODING`, else `auto`:
+The own table is always the model, on a player's PC and on a developer's (the owner's decision, decision 0010's third
+follow-up). `sm86/decode/locate.py` `load_encoding(choice, explicit_spec)` returns it unless a specification is asked
+for: by `choice`, else "spec" when a specification path is passed (`--spec PATH`), else `MTF_SM86_ENCODING`, else
+`own`:
 
 | Choice | Model |
 |---|---|
-| `auto` | the developer's specification when `find()` finds one (`--spec`, `MTF_SM86_SPEC`, `build/sm86/spec-path.txt`), else the own table |
-| `spec` | the specification; `SpecMissing` with the three ways to point at one when there is none |
-| `own` | the own table (`sm86/table/`) |
+| `own` (the default) | the own table (`sm86/table/`) |
+| `spec` | the developer's specification, found by `find()` (`--spec`, `MTF_SM86_SPEC`, `build/sm86/spec-path.txt`); `SpecMissing` with the three ways to point at one when there is none. For the checker (`tools/sm86table/compare.py`) and a developer's explicit request |
 
-Another value fails with the list of choices. A specification in use is loaded and read exactly as before; the choice
-only picks the file. `describe_encoding(model)` names the model for logs, `is_own(model)` tells them apart. The tools
-that decode (`tools/shaders/class_census.py`, `sass_list.py`, `translate_all.py`) take the model from
-`load_encoding`; a run with the own table writes its tables beside the specification's (`results-shaders-own.tsv`),
-never over them. The SM86 tests that build words by the specification's class names (`tests/_sm86.py` `spec()`) run
-only when the choice resolves to a specification. `auto` still prefers a specification when one is found; whether to
-flip that order now that the own table decodes every program is the owner's call (decision 0010).
+Another value, a leftover `auto` included (removed with that decision), fails with a `ValueError` naming the two
+choices. A specification in use is loaded and read exactly as before; the choice only picks the file.
+`describe_encoding(model)` names the model for logs, `is_own(model)` tells them apart. The tools that decode
+(`tools/shaders/class_census.py`, `sass_list.py`, `translate_all.py`) take the model from `load_encoding`; their
+outputs with the own table have the plain names the runtime and the gate read (`build/sm86/out/shaders`,
+`build/sm86/out/shaders-static`, `build/sm86/results-<folder>.tsv`), and a run with a specification appends
+`locate.output_suffix(model)`, `-spec`, so it never overwrites them. The SM86 tests build their words with the own
+table (`tests/_sm86.py` `table()`); only the tests of the specification's reader on a real specification need one
+(`spec()`) and skip without it.
 
 ### How each row was written
 
@@ -155,16 +160,44 @@ and what the game's own code shows about itself.
 
 ## What we do the same and where we differ
 
-The decode is meant to equal the specification's for every field the translator reads. Measured with the developer's
-specification as the checker (2026-12-07, Intel64 Family 6 Model 167, 16 logical CPUs, 12 workers):
+The decode is meant to equal the specification's for every field the translator reads, and the translation to be the
+same. The owner made the own table the only model on two conditions: no loss, and not much slower (decision 0010,
+third follow-up). Both measured with the developer's specification as the checker on commit 7c6d04a (the table, the
+decoder and the translator as committed; the uncommitted changes of that day touch only the model choice, the tools
+and the tests), 2026-12-07, Intel Core i9-11900K (8 cores, 16 threads), 64 GB, Windows 11, 12 workers.
 
-| Folder | Programs | Instructions | Same | Differ only in bits the translator does not read | Differ | Own table cannot decode |
-|---|---|---|---|---|---|---|
-| `build/shaders` (dumped in play) | 735 | 151,904 | 78,230 | 73,674 | 0 | 0 |
-| `build/shaders-static` (all) | 35,045 | 9,818,088 | 4,501,077 | 5,317,011 | 0 | 0 |
+**No loss.** Every word decoded by both and compared as the translator reads it; every program translated by both in
+the same worker process and compared byte for byte, as GLSL and, through the whole pipeline (`sm86/pipeline.py`:
+libshaderc, validation, needs), as SPIR-V with its interface description (`compare.py --glsl --spirv`):
 
-GLSL, both models in one process, byte for byte: `build/shaders` 734 identical, 1 failing the same way with both (a
-translator gap, `KNOWN_GAPS`); `build/shaders-static` 35,044 identical, 1 failing the same way (the same program: the static set holds the dumped one).
+| Folder | Programs | Instructions | Same | Differ only in bits the translator does not read | Differ | Own table cannot decode | GLSL identical / same failure | SPIR-V and interface identical / same failure |
+|---|---|---|---|---|---|---|---|---|
+| `build/shaders` (dumped in play) | 735 | 151,904 | 78,230 | 73,674 | 0 | 0 | 734 / 1 | 734 / 1 |
+| `build/shaders-static` (all) | 35,045 | 9,818,088 | 4,501,077 | 5,317,011 | 0 | 0 | 35,044 / 1 | 35,044 / 1 |
+
+The one failure is the same program in both folders (the static set holds every dumped one): a texture handle picked
+at run time, a translator gap (`KNOWN_GAPS`) that fails at the same step with the same text whichever model decodes
+it. The compared SPIR-V and interface files came to 733,785,068 bytes for the static set (11,758,306 for the dumped
+one). The translation outputs already on disk, made with the specification, are byte for byte what the own table
+gives: each folder translated again with the own table into a scratch folder matched all its files (`shaders`
+1,468, `shaders-static` 70,088 `.spv` and `.json`), so they need no retranslation; no file records which model made it.
+
+**Not slower** (`tools/sm86table/speed.py`): the full static set (35,045 programs) decoded and translated to GLSL with
+each model, 12 worker processes, three runs each alternated (own, spec, spec, own, own, spec) so a warmer cache does
+not decide; the step times are summed over the programs, the model's load once per worker. Medians of the three:
+
+| | Own table | Specification | Own against the specification |
+|---|---|---|---|
+| Wall time (workers started, model loaded in each, decode, translate) | 62.1 s (61.1, 62.3, 62.1) | 65.7 s (66.0, 65.0, 65.7) | 5.4 % faster |
+| Model load, per worker | 48 ms (47-50) | 195 ms (192-198) | 4.0 times faster |
+| Decode, summed | 394.5 s (392.0, 398.5, 394.5) | 443.2 s (447.8, 441.7, 443.2) | 11 % faster |
+| Translate to GLSL, summed | 308.4 s (302.9, 310.1, 308.4) | 303.7 s (306.3, 300.6, 303.7) | 1.5 % slower, within the runs' own spread (2.4 % and 1.9 %): this step reads the decode the same way whichever model made it |
+| Model load alone, a fresh process (imports included), median of 7 | 26.1 ms (25.8-27.1) | 104.8 ms (103.8-106.7) | 4.0 times faster |
+
+The TOML table loads faster than the specification's JSON: 212 classes against 1,271 (999 primary). Decoding is
+faster too, most likely for the same reason: weighted by the game's instruction counts, a word's opcode gives 1.01
+candidate classes to test in the own table against 1.37 in the specification (measured; that this is the cause is
+inferred). Nothing in the loader needed caching.
 
 Which differences the translator cannot see is decided from the translator's own code, in its names
 (`tools/sm86table/compare.py`: `EXPLAINED`, a field one method does not read; `READS_ONLY`, the names a method reads;
@@ -172,8 +205,9 @@ Which differences the translator cannot see is decided from the translator's own
 
 ## Options
 
-- `MTF_SM86_ENCODING` = `auto` | `spec` | `own` (above).
-- `tools/sm86table/compare.py --spec PATH` checks against a given specification.
+- `MTF_SM86_ENCODING` = `own` (the default) | `spec` (above).
+- `tools/sm86table/compare.py --spec PATH` checks against a given specification; `tools/sm86table/speed.py --spec
+  PATH` times both models.
 
 ## How to test it
 
@@ -187,17 +221,22 @@ Which differences the translator cannot see is decided from the translator's own
   class is refused by all of them, or a class's words set a bit outside its fields.
 - `tools/sm86table/evidence.py --shaders build/shaders-static`: needs no specification. Reruns every measurement a
   row's `source` cites from the game's words and checks the claim it rests on (16 claims); exits 1 when one fails.
-- `MTF_SM86_ENCODING=own tools/shaders/translate_all.py --check`: the translator's check (decode, translate, compile,
-  validate, flow) on the dumped shaders with the own table alone: on 2026-12-07, 734 of 735, the other one the known
-  gap `tex_scr_urc_`; flow: 620 straight, 101 structured, 13 switch, no difference.
-- `tools/sm86table/compare.py --shaders <folder> [--glsl]`: needs a specification, used as a checker only (exits 2
-  without one). Per word both decodes as the translator sees them (`Interface.view`: symbols it can tell apart,
-  defaults of its `.v` calls, class-name tokens for the instructions it tests them on); with `--glsl` both
-  translations. Exits 1 on a word that differs where the translator reads, or a program whose two translations
-  differ (the same failure with both is accepted: a translator gap). Writes counts and own class names under
-  `build/sm86-table/`; never a row, slot or enum value of the specification.
+- `tools/shaders/translate_all.py --check` (the gate's step 11, with the own table): the translator's check (decode,
+  translate, compile, validate, flow) on the dumped shaders: on 2026-12-07, 734 of 735, the other one the known gap
+  `tex_scr_urc_`; flow: 620 straight, 101 structured, 13 switch, no difference.
+- `tools/sm86table/compare.py --shaders <folder> [--glsl] [--spirv]`: needs a specification, used as a checker only
+  (exits 2 without one). Per word both decodes as the translator sees them (`Interface.view`: symbols it can tell
+  apart, defaults of its `.v` calls, class-name tokens for the instructions it tests them on); with `--glsl` both
+  translations; with `--spirv` the whole pipeline with both (the SPIR-V bytes and the interface description). Exits 1
+  on a word that differs where the translator reads, or a program whose two translations differ (the same failure
+  with both is accepted: a translator gap). Writes counts and own class names under `build/sm86-table/`; never a row,
+  slot or enum value of the specification.
+- `tools/sm86table/speed.py`: needs a specification too: the two models' times on the same translation (next
+  section).
 - `tools/sm86table/fetch_sources.py --check`: the cited files, by SHA-256.
-- The gate runs all of these (step 12 of `tools/gate.py`), each when its inputs are on the machine.
+- The gate runs the translation check (step 11) and the table's checks (step 12: sources, census, evidence, and the
+  checker with `--glsl` when a specification is on the machine), each when its inputs are there; it passes with no
+  specification reachable.
 
 ## Known problems
 
@@ -214,6 +253,7 @@ Which differences the translator cannot see is decided from the translator's own
 
 - `sm86/table/index.toml`, `sm86/table/*.toml`: the table.
 - `sm86/decode/table.py`: `OwnTable`, `parse_bits`, `bits_text`, `TableError`.
-- `sm86/decode/locate.py`: `load_encoding`, `describe_encoding`, `is_own`, `ENCODING_ENV`.
-- `tools/sm86table/`: `census.py`, `evidence.py`, `compare.py`, `raw_census.py`, `fetch_sources.py`.
-- `tests/test_sm86_table.py`.
+- `sm86/decode/locate.py`: `load_encoding`, `resolve_choice`, `output_suffix`, `describe_encoding`, `is_own`,
+  `ENCODING_ENV`.
+- `tools/sm86table/`: `census.py`, `evidence.py`, `compare.py`, `speed.py`, `raw_census.py`, `fetch_sources.py`.
+- `tests/test_sm86_table.py`; `tests/_sm86.py` (`table()`: the words every SM86 test builds).
