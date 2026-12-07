@@ -16,3 +16,5 @@ __pycache__/
 *.nso
 *.nro
 *.nup
+# Agent worktrees and local agent settings.
+.claude/
