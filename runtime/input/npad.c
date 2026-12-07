@@ -106,6 +106,13 @@ static struct {
         int seen;      // the chosen device has connected in this run: its npad is kept for it
     } choice[NPAD_CHOICE_PLAYERS];
     int settled;       // npad_choices_settle ran
+    NpadLook look;     // player 1's controller as the button icons see it (look_update)
+    uint32_t told;     // the look's generation the observers were last called for
+    struct {
+        void (*fn)(void *ctx);
+        void *ctx;
+    } observers[NPAD_LOOK_OBSERVERS];
+    int nobservers;
 } g = {.lock = PLAT_MUTEX_INIT};
 
 static void lock(void) {
@@ -248,6 +255,20 @@ static void light_players(void) {
     }
 }
 
+// Player 1's look (npad No1's controller: its family, the Joy-Con it stands for, held sideways), its generation
+// counted up when it changed; the sampling round tells the observers. Under the lock.
+static int same_text(const char *a, const char *b) { return a == b || (a && b && !strcmp(a, b)); }
+static void look_update(void) {
+    const Npad *n = &g.np[0];
+    const Dev *v = n->style ? &g.devs[n->dev[0]] : NULL;
+    NpadLook now = {.family = v ? v->pad->family : NULL,
+                    .half = v && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
+                    .sideways = (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
+    if (same_text(now.family, g.look.family) && now.half == g.look.half && now.sideways == g.look.sideways) return;
+    now.generation = g.look.generation + 1;
+    g.look = now;
+}
+
 // Npad i now holds dev0 and dev1: its style and identity are written and, when what it shows changed (another
 // controller, none, another style), its style-set update event is signalled, as a disconnection and a connection are.
 static void show(int i, int dev0, int dev1) {
@@ -256,6 +277,7 @@ static void show(int i, int dev0, int dev1) {
     uint32_t was = n->style;
     n->dev[0] = dev0, n->dev[1] = dev0 >= 0 ? dev1 : -1;
     n->style = npad_style(n);
+    if (i == 0) look_update();
     if (n->style) {
         n->touched = 1;
         if (was != n->style || was0 != n->dev[0] || was1 != n->dev[1])
@@ -782,7 +804,28 @@ void npad_tick(uint64_t now) {
         if (six && ps) six_axis(i, now);
     }
     g.rounds++;
+    // player 1's look changed since the observers were last told: they are called after the lock is let go
+    int tell = g.look.generation != g.told ? g.nobservers : 0;
+    g.told = g.look.generation;
+    void (*fn[NPAD_LOOK_OBSERVERS])(void *);
+    void *ctx[NPAD_LOOK_OBSERVERS];
+    for (int k = 0; k < tell; k++) fn[k] = g.observers[k].fn, ctx[k] = g.observers[k].ctx;
     plat_mutex_unlock(&g.lock);
+    for (int k = 0; k < tell; k++) fn[k](ctx[k]);
+}
+
+void npad_player1_look(NpadLook *out) {
+    lock();
+    *out = g.look;
+    plat_mutex_unlock(&g.lock);
+}
+
+int npad_look_observe(void (*fn)(void *ctx), void *ctx) {
+    lock();
+    int ok = g.nobservers < NPAD_LOOK_OBSERVERS;
+    if (ok) g.observers[g.nobservers].fn = fn, g.observers[g.nobservers++].ctx = ctx;
+    plat_mutex_unlock(&g.lock);
+    return ok;
 }
 
 static void sampler(void *arg) {
@@ -838,6 +881,7 @@ void npad_test_reset(void) {
     g.styles = 0, g.nids = 0, g.ids_set = 0, g.active = 0, g.keep = 0, g.next_six_ns = 0;
     memset(g.choice, 0, sizeof g.choice);
     g.settled = 0;
+    memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
     plat_mutex_unlock(&g.lock);
 }
 

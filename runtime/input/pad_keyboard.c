@@ -23,7 +23,7 @@ PadDevice *pad_keyboard_new(const char *map_spec) {
     }
     // A Pro Controller with the scripted one's colours (pad_script.c); a keyboard has no sensor (hid reports the
     // six-axis sensor unconnected), no actuator and no player lights.
-    *d = (PadDevice){.name = "Keyboard", .id = "keyboard", .kind = PAD_KIND_FULL, .colors = {0xFF323232u, 0xFFE6E6E6u},
-                     .sample = sample, .state = m};
+    *d = (PadDevice){.name = "Keyboard", .id = "keyboard", .family = PAD_FAMILY_KEYBOARD, .kind = PAD_KIND_FULL,
+                     .colors = {0xFF323232u, 0xFFE6E6E6u}, .sample = sample, .state = m};
     return d;
 }

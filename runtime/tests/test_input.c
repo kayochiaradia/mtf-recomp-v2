@@ -1047,6 +1047,93 @@ static void t_choices(Cpu *c) {
     free(kb);
 }
 
+// Player 1's look for the button icons (input.md#for-button-icons): the family of No1's controller as the table names
+// it, the half and the sideways hold of a split pair, the face-buttons option, and one observer call per change.
+static void count_call(void *ctx) { (*(int *)ctx)++; }
+static const FamilyCase *family_case(const char *family) {
+    for (size_t k = 0; k < sizeof FAMILY_CASES / sizeof *FAMILY_CASES; k++)
+        if (!strcmp(FAMILY_CASES[k].family, family)) return &FAMILY_CASES[k];
+    return NULL;
+}
+static int look_is(const char *family, int half, int sideways) {
+    InputLook l;
+    input_player1_look(&l);
+    return (family ? l.family && !strcmp(l.family, family) : !l.family) && l.half == half && l.sideways == sideways;
+}
+
+static void t_look(Cpu *c) {
+    (void)c;
+    // the scripted controller's family is a row of the table; the keyboard's is a row of its own
+    int script_row = 0, keyboard_row = 0;
+    for (int k = 0; k < pad_map_families(); k++) {
+        script_row |= !strcmp(pad_map_family_at(k)->family, PAD_FAMILY_SCRIPT);
+        keyboard_row |= !strcmp(pad_map_family_at(k)->family, PAD_FAMILY_KEYBOARD);
+    }
+    CHECK(script_row && !keyboard_row);
+    PadDevice *script = pad_script_new(NULL);
+    CHECK(!strcmp(script->family, PAD_FAMILY_SCRIPT));
+
+    npad_test_reset();
+    app_setup();
+    int calls = 0;
+    CHECK(input_look_observe(count_call, &calls));
+    CHECK(look_is(NULL, 0, 0));
+    InputLook l;
+    input_player1_look(&l);
+    CHECK_EQ(l.face, INPUT_FACE_LABEL);   // the option's default
+    cfg_set("face-buttons", "position", "self-test");
+    input_player1_look(&l);
+    CHECK_EQ(l.face, INPUT_FACE_POSITION);
+    cfg_set("face-buttons", "label", "self-test");
+    // the keyboard alone is player 1's controller
+    PadDevice *kbd = pad_keyboard_new("default");
+    npad_device_add(kbd, NPAD_JOIN_PLAYER1);
+    npad_tick(0);
+    CHECK_EQ(calls, 1);
+    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
+    input_player1_look(&l);
+    CHECK_EQ(l.generation, 1);
+    // a DualSense connects: it is player 1 (the keyboard feeds it); one call, none in a round without a change
+    const FamilyCase *ds = family_case("DualSense"), *pair = family_case("Joy-Con pair");
+    CHECK(ds && pair);
+    Synth sy = {.r = {.connected = 1}}, sp = {.r = {.connected = 1}};
+    GpSource src = {.ctx = &sy, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+    PadDevice *d = pad_gamepad_new(&ds->d, &src, GP_FACE_LABEL);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_tick(4 * MS);
+    CHECK_EQ(calls, 2);
+    CHECK(look_is("DualSense", 0, 0));
+    npad_tick(8 * MS);
+    CHECK_EQ(calls, 2);
+    // it goes: the keyboard again
+    npad_device_remove(d);
+    npad_tick(12 * MS);
+    CHECK_EQ(calls, 3);
+    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
+    // a Joy-Con pair: player 1; the game splits it (its left Joy-Con, sideways), then merges it again
+    GpSource ps = {.ctx = &sp, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+    PadDevice *jp = pad_gamepad_new(&pair->d, &ps, GP_FACE_LABEL);
+    npad_device_add(jp, NPAD_JOIN_OWN);
+    npad_tick(16 * MS);
+    CHECK(look_is("Joy-Con pair", 0, 0));
+    uint32_t to = 0;
+    CHECK_EQ(hid_npad_joy_single(0, 0, &to), 1);
+    npad_tick(20 * MS);
+    CHECK(look_is("Joy-Con pair", 1, 1));
+    CHECK_EQ(hid_npad_merge(0, to), 0);
+    npad_tick(24 * MS);
+    CHECK(look_is("Joy-Con pair", 0, 0));
+    CHECK_EQ(calls, 6);
+    npad_device_remove(jp), npad_device_remove(kbd);
+    npad_tick(28 * MS);
+    CHECK(look_is(NULL, 0, 0));
+    CHECK_EQ(calls, 7);
+    npad_test_reset();
+    pad_gamepad_free(d), pad_gamepad_free(jp);
+    free(kbd->state), free(kbd);
+    free(script->state), free(script);
+}
+
 const SelfTest st_input[] = {
     {"input-pad-script", NULL, t_pad_script},
     {"input-maps", NULL, t_maps},
@@ -1057,5 +1144,6 @@ const SelfTest st_input[] = {
     {"input-families", NULL, t_families},
     {"input-hid-service", NULL, t_hid_service},
     {"input-choices", NULL, t_choices},
+    {"input-look", NULL, t_look},
     {NULL, NULL, NULL},
 };

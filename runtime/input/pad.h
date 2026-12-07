@@ -58,9 +58,17 @@ typedef struct PadDevice PadDevice;
 // The identity a player option names (input.md#controller-identity): "keyboard", "script1".., a gamepad's
 // "vvvv:pppp:s=<serial>", ":p=<path hash>" or ":n=<rank>" (pad_map_identity).
 #define PAD_ID_MAX 64
+// The family of the devices that are not gamepads: the keyboard is a row of its own of the controller table
+// (docs/user/controllers.md#controller-families); a scripted controller is a virtual Switch Pro Controller, that row
+// (the self-test input-look checks both names against the table).
+#define PAD_FAMILY_KEYBOARD "Keyboard"
+#define PAD_FAMILY_SCRIPT "Switch Pro Controller"
 struct PadDevice {
     const char *name;
     char id[PAD_ID_MAX];
+    // The controller table's row it is (pad_map.c: a gamepad's row, PAD_FAMILY_KEYBOARD, PAD_FAMILY_SCRIPT), in
+    // static storage: what the button icons follow (input.h, InputLook).
+    const char *family;
     PadKind kind;
     int sensors;               // motion sensors: 0 (none: hid reports the sensor unconnected), 1, 2 (a pair)
     PadVibKind vibration;

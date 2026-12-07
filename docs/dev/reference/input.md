@@ -285,6 +285,25 @@ A launcher lists the controllers, lets the player pick one per player, and start
 
 The launcher can check a configuration with the same rule before starting: two players with one identity is refused.
 
+### For button icons
+
+The buttons the game draws on screen can follow the controller in the player's hands. Input does not draw them and
+knows nothing of fonts or glyphs; it tells, read-only (`input.h`), which controller player 1 holds and how its face
+buttons map, and the side that draws reads it (services read input, never the other way).
+
+| Call | What it gives |
+|---|---|
+| `input_player1_look(InputLook *)`, any thread | `family`: the controller table's row of npad No1's controller, exactly as the table names it (`pad_map.c` `FAMILIES`: `Switch 2 Pro Controller`, `Joy-Con 2 (L)`, `Joy-Con 2 (R)`, `Joy-Con 2 pair`, `Switch Pro Controller`, `Joy-Con (L)`, `Joy-Con (R)`, `Joy-Con pair`, `DualSense`, `DualShock 4`, `DualShock 3`, `Xbox One / Series`, `Xbox 360`, `Steam Deck / Steam Controller`, `Generic gamepad`; `Keyboard` for the keyboard; a pad script is `Switch Pro Controller`, the virtual Pro Controller it is); `NULL` when player 1 has no controller. `half`: 0 the whole controller, 1 or 2 the left or right Joy-Con of a pair the game split. `sideways`: one Joy-Con held sideways (No1 shows JoyLeft or JoyRight). `face`: the `face-buttons` option (`INPUT_FACE_LABEL`, `INPUT_FACE_POSITION`). `generation`: counted up at each change of the others |
+| `input_look_observe(fn, ctx)` | `fn(ctx)` after each change (a controller connecting or leaving, the players reassigned, a pair split or merged), at the end of hid's next sampling round (within 4 ms), on the sampling thread, outside input's locks; it reads the look again and must not block. One call per round however many changes it saw; up to 4 observers |
+
+What the icon for each of the game's buttons is follows from the three: the game names its buttons as the Switch's
+(A, B, X, Y, L, R, ZL, ZR, +, -, the sticks and the d-pad), and the player presses the button the mapping gives
+([Face buttons](../../user/controllers.md#face-buttons)): with `label`, the button printed with that letter (an
+Xbox pad's A, at the bottom; PlayStation pads, with shapes, by position); with `position`, the button where the Switch
+has it (the game's A is an Xbox pad's B, on the right). Nintendo controllers are the same either way. The keyboard's
+keys are its map (`keyboard-map`), not the face option. Player 1 is No1's controller: a keyboard feeding a gamepad on
+No1 does not change the look.
+
 ### The keyboard
 
 The game window's own key messages (`plat_key_down`; no hook, no raw input; every key let go when the window loses
@@ -397,6 +416,10 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   found, then automatic, the automatic controllers moving down), connecting later (the next free npad, its own kept
   from then on, replugged into it); `none` with the keyboard chosen for player 3; `player1=none` with the keyboard
   feeding player 1.
+- `input-look`: the scripted controller's family is a row of the table and the keyboard's is not a gamepad row; the
+  face option as read; then player 1's look and its observer: no controller, the keyboard alone, a DualSense
+  connecting (one call; none in a round without a change), leaving (the keyboard again), a Joy-Con pair, split by the
+  game (its left Joy-Con, sideways) and merged, everything gone (one call for two changes in one round).
 - `input-hid-service`: every `IHidServer` command through `st_call`, the assignment modes with their device type
   (refused without one), 133's answer, then DisconnectNpad; `friend:u` 0 (`services.md#friendu`).
 

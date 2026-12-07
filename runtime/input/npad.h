@@ -37,7 +37,7 @@ void hid_npad_six_axis(uint32_t handle, int started);
 // vibration option is on; 1 when a device took it.
 int hid_npad_vibrate(uint32_t handle, const PadVibration *v);
 
-// ---- players (the controller applet, controller_applet.c)
+// ---- players: what the controller applet needs (the applet itself is not answered yet: input.md#known-problems)
 int hid_npad_players(uint32_t *ids, int cap);   // the npad ids that show a controller, No1 first; how many
 // The controller applet left out the players past `max` (the highest first): their npads read as not connected
 // until the applet asks for more, the game sets its npad ids again, or the controller comes back; with a maximum of
@@ -63,6 +63,19 @@ void npad_choose(int player, NpadChoice choice, const char *id);
 // in the log and its player is automatic until it connects; the automatic controllers seated meanwhile take the lowest
 // free npads again. Once per run; the later calls do nothing.
 void npad_choices_settle(void);
+
+// ---- player 1's controller, for the button icons (input.c, input_player1_look; input.md#for-button-icons)
+typedef struct {
+    const char *family;   // npad No1's controller's PadDevice.family (NULL: No1 has none)
+    int half;             // 0: the whole device; 1, 2: the left, right Joy-Con of a pair the game split
+    int sideways;         // No1 shows JoyLeft or JoyRight (one Joy-Con held sideways)
+    uint32_t generation;  // counted up at each change of the fields above
+} NpadLook;
+#define NPAD_LOOK_OBSERVERS 4
+void npad_player1_look(NpadLook *out);
+// fn(ctx) runs after player 1's look changed, on the sampling thread at the end of its round (within 4 ms), outside
+// npad.c's lock: it may read the look; it must not block. 0 when NPAD_LOOK_OBSERVERS are registered already.
+int npad_look_observe(void (*fn)(void *ctx), void *ctx);
 
 // ---- sampling
 void npad_start(void);           // the sampling thread (the game run; the self-tests sample by hand)

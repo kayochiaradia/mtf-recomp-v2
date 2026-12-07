@@ -99,8 +99,8 @@ PadDevice *pad_script_new(const char *path) {
     // A Pro Controller with its sensor (lying at rest unless the script moves it); its colours are the black body and
     // grey buttons of the Switch Pro Controller (an assumption: no Switch 2 controller was read;
     // input.md#known-problems). It has no actuator and no player lights.
-    *d = (PadDevice){.name = "Pro Controller (script)", .kind = PAD_KIND_FULL, .sensors = 1,
-                     .colors = {0xFF323232u, 0xFFE6E6E6u}, .sample = sample, .state = sc};
+    *d = (PadDevice){.name = "Pro Controller (script)", .family = PAD_FAMILY_SCRIPT, .kind = PAD_KIND_FULL,
+                     .sensors = 1, .colors = {0xFF323232u, 0xFFE6E6E6u}, .sample = sample, .state = sc};
     snprintf(d->id, sizeof d->id, "script");   // input.c numbers them: "script1", "script2".. in the option's order
     return d;
 }

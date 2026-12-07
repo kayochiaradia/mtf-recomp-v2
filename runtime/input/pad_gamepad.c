@@ -79,8 +79,8 @@ PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face)
     int sensors = desc->sensors < 0 ? 0 : desc->sensors > 2 ? 2 : desc->sensors;
     if (g->family->kind != PAD_KIND_JOY_PAIR && sensors > 1) sensors = 1;
     PadVibKind vib = src->hd ? PAD_VIB_HD : desc->rumble && src->rumble ? PAD_VIB_RUMBLE : PAD_VIB_NONE;
-    g->dev = (PadDevice){.name = g->name, .kind = g->family->kind, .sensors = sensors, .vibration = vib,
-                         .sample = sample, .vibrate = vib != PAD_VIB_NONE ? vibrate : NULL,
+    g->dev = (PadDevice){.name = g->name, .family = g->family->family, .kind = g->family->kind, .sensors = sensors,
+                         .vibration = vib, .sample = sample, .vibrate = vib != PAD_VIB_NONE ? vibrate : NULL,
                          .set_player = desc->player_lights && src->lights ? set_player : NULL, .state = g};
     memcpy(g->dev.colors, g->family->colors, sizeof g->dev.colors);
     snprintf(g->dev.id, sizeof g->dev.id, "%s", desc->id ? desc->id : "");

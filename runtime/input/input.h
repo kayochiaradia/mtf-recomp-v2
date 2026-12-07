@@ -28,6 +28,26 @@ typedef struct {
 int input_parse_players(const char *const values[INPUT_PLAYERS], InputChoice out[INPUT_PLAYERS], char *why,
                         size_t cap);
 
+// ---- for the on-screen button icons: which controller player 1 holds and how its face buttons map, read-only.
+// The side that draws the icons reads it; input knows nothing of fonts or glyphs.
+// doc: docs/dev/reference/input.md#for-button-icons
+typedef enum { INPUT_FACE_LABEL, INPUT_FACE_POSITION } InputFace;   // the face-buttons option
+typedef struct {
+    // The controller table's row of npad No1's controller, exactly as the table names it (pad_map.c FAMILIES:
+    // "DualSense", "Xbox One / Series", "Joy-Con pair"...; PAD_FAMILY_KEYBOARD; a scripted controller is
+    // PAD_FAMILY_SCRIPT). Static storage. NULL: player 1 has no controller.
+    const char *family;
+    int half;             // 0: the whole controller; 1, 2: the left, right Joy-Con of a pair the game split
+    int sideways;         // one Joy-Con held sideways (No1 shows JoyLeft or JoyRight)
+    InputFace face;       // the face-buttons option in effect for the run
+    uint32_t generation;  // counted up at each change of the fields above
+} InputLook;
+void input_player1_look(InputLook *out);   // any thread
+// fn(ctx) runs after each change of player 1's look (a controller connecting or leaving, the players reassigned, a
+// pair split or merged), within 4 ms, on hid's sampling thread and outside input's locks: it reads the look with
+// input_player1_look and must not block. Up to 4 observers; 0 when full.
+int input_look_observe(void (*fn)(void *ctx), void *ctx);
+
 // The keyboard of the game's window as a Pro Controller (pad_keyboard.c); map_spec is the keyboard-map option.
 PadDevice *pad_keyboard_new(const char *map_spec);
 // The computer's gamepads through SDL3 (pad_sdl.c), on a thread of their own: each a player as it connects. Without

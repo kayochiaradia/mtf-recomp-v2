@@ -99,8 +99,22 @@ void input_stop(void) {
 // (input.md#for-a-launcher). The keyboard is always one.
 int input_list_controllers(FILE *out) {
     fprintf(out, "# mtf-recomp controllers 1: identity\tfamily\tname\tgyro\tvibration\tbattery\tconnection\n");
-    fprintf(out, "keyboard\tKeyboard\tKeyboard\tno\tnone\tunknown\twired\n");
+    fprintf(out, "keyboard\t%s\tKeyboard\tno\tnone\tunknown\twired\n", PAD_FAMILY_KEYBOARD);
     pad_sdl_list(out);
     fflush(out);
     return 0;
 }
+
+// Player 1's controller for the button icons (input.md#for-button-icons): npad.c's look and the face-buttons option,
+// read as pad_sdl.c reads it (anything but position is by label).
+void input_player1_look(InputLook *out) {
+    NpadLook l;
+    npad_player1_look(&l);
+    GpFace f;
+    if (!pad_map_face(cfg_str("face-buttons"), &f)) f = GP_FACE_LABEL;
+    *out = (InputLook){.family = l.family, .half = l.half, .sideways = l.sideways,
+                       .face = f == GP_FACE_POSITION ? INPUT_FACE_POSITION : INPUT_FACE_LABEL,
+                       .generation = l.generation};
+}
+
+int input_look_observe(void (*fn)(void *ctx), void *ctx) { return npad_look_observe(fn, ctx); }
