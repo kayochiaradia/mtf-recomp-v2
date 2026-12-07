@@ -143,6 +143,30 @@ const char *plat_window_vk_extension(void);
 int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64_t *surface, char *why, size_t cap);
 void plat_window_close(PlatWindow *w);
 
+// ---- the keyboard, as the picture's window receives it: its own key messages (no hook, no raw input, nothing taken
+// from other programs). A key is down from its press in the window to its release; losing the focus lets every key go.
+// Read from any thread. doc: docs/dev/reference/input.md#the-keyboard
+typedef enum {
+    PLAT_KEY_NONE,
+    PLAT_KEY_A, PLAT_KEY_B, PLAT_KEY_C, PLAT_KEY_D, PLAT_KEY_E, PLAT_KEY_F, PLAT_KEY_G, PLAT_KEY_H, PLAT_KEY_I,
+    PLAT_KEY_J, PLAT_KEY_K, PLAT_KEY_L, PLAT_KEY_M, PLAT_KEY_N, PLAT_KEY_O, PLAT_KEY_P, PLAT_KEY_Q, PLAT_KEY_R,
+    PLAT_KEY_S, PLAT_KEY_T, PLAT_KEY_U, PLAT_KEY_V, PLAT_KEY_W, PLAT_KEY_X, PLAT_KEY_Y, PLAT_KEY_Z,
+    PLAT_KEY_0, PLAT_KEY_1, PLAT_KEY_2, PLAT_KEY_3, PLAT_KEY_4, PLAT_KEY_5, PLAT_KEY_6, PLAT_KEY_7, PLAT_KEY_8,
+    PLAT_KEY_9,
+    PLAT_KEY_SPACE, PLAT_KEY_ENTER, PLAT_KEY_ESCAPE, PLAT_KEY_TAB, PLAT_KEY_BACKSPACE,
+    PLAT_KEY_LSHIFT, PLAT_KEY_RSHIFT, PLAT_KEY_LCTRL, PLAT_KEY_RCTRL, PLAT_KEY_LALT, PLAT_KEY_RALT,
+    PLAT_KEY_UP, PLAT_KEY_DOWN, PLAT_KEY_LEFT, PLAT_KEY_RIGHT,
+    PLAT_KEY_F1, PLAT_KEY_F2, PLAT_KEY_F3, PLAT_KEY_F4, PLAT_KEY_F5, PLAT_KEY_F6, PLAT_KEY_F7, PLAT_KEY_F8,
+    PLAT_KEY_F9, PLAT_KEY_F10, PLAT_KEY_F11, PLAT_KEY_F12,
+    PLAT_KEY_COUNT
+} PlatKey;
+int plat_key_down(PlatKey k);   // 1 while k is held in the focused window
+void plat_key_set(PlatKey k, int down);   // the window's own key messages (and the self-tests) report a key
+void plat_keys_release(void);   // every key let go (the window lost the focus)
+// 1 while the picture's window has the keyboard focus, and in a run with no window (null graphics, the self-tests):
+// gamepads, which the system lets every program read, count for the game only then. Read from any thread.
+int plat_input_focused(void);
+
 // ---- process
 // Runs a program (argv[0], searched on PATH) in cwd (NULL: this one) and waits for it; its output (stdout and stderr)
 // is kept in out, the last cap - 1 bytes. Returns its exit code, -1 when it could not start.

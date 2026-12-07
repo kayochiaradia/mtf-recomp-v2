@@ -1,16 +1,102 @@
-// Self-tests of the controllers: the pad script, hid's shared memory as the SDK reads it, the hid service's commands,
-// and friend:u. doc: docs/dev/reference/input.md#how-to-test-it
+// Self-tests of the controllers: the pad script, the keyboard and gamepad maps, hid's shared memory as the SDK reads
+// it, the players on the npads (connecting, leaving, DisconnectNpad, swapping, the controller applet's limit, 4
+// players), the six-axis sensors, vibration, the hid service's commands, and friend:u.
+// doc: docs/dev/reference/input.md#how-to-test-it
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/result.h"
 #include "input/hid_shmem.h"
+#include "input/input.h"
+#include "input/npad.h"
+#include "input/pad_gamepad.h"
+#include "input/pad_map.h"
 #include "kernel/kernel.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
 #include "selftest.h"
 #include "services/services.h"
 
+#define NPAD(i) (0x9a00u + (uint32_t)(i) * 0x5000u)
+#define MS 1000000ull
+
+// ---- a controller the tests hold: its state is what they set, its vibration what it was sent, its player number
+// what npad.c lit
+typedef struct { PadState s; PadVibration v[2]; int vibrations, player; } TestPad;
+static void tp_sample(PadDevice *d, uint64_t t, PadState *out) {
+    (void)t;
+    *out = ((TestPad *)d->state)->s;
+}
+static void tp_vibrate(PadDevice *d, int side, const PadVibration *v) {
+    TestPad *p = d->state;
+    p->v[side] = *v;
+    p->vibrations++;
+}
+static void tp_player(PadDevice *d, int player) { ((TestPad *)d->state)->player = player; }
+// A controller of `kind` with motion sensors (a pair: one in each Joy-Con), rumble and player lights.
+static PadDevice *kind_pad(const char *name, TestPad *tp, PadKind kind) {
+    PadDevice *d = calloc(1, sizeof *d);
+    *tp = (TestPad){.s = {.connected = 1, .battery = PAD_BATTERY_UNKNOWN}};
+    *d = (PadDevice){.name = name, .kind = kind, .sensors = kind == PAD_KIND_JOY_PAIR ? 2 : 1,
+                     .vibration = PAD_VIB_RUMBLE, .colors = {0xFF112233u, 0xFF445566u, 0xFF778899u, 0xFFAABBCCu},
+                     .sample = tp_sample, .vibrate = tp_vibrate, .set_player = tp_player, .state = tp};
+    return d;
+}
+static PadDevice *test_pad(const char *name, TestPad *tp) { return kind_pad(name, tp, PAD_KIND_FULL); }
+
+static uint32_t sh32(uint32_t off) {
+    uint32_t v;
+    hid_shmem_read(off, &v, 4);
+    return v;
+}
+static uint64_t sh64(uint32_t off) {
+    uint64_t v;
+    hid_shmem_read(off, &v, 8);
+    return v;
+}
+typedef struct { uint64_t sampling, buttons; int32_t lx, ly, rx, ry; uint32_t attr, pad; } Common;
+// The newest entry of npad i's style lifo at `lifo` (0x28 FullKey, 0x378 Handheld...); 0 when it has none.
+static int newest(int i, uint32_t lifo, Common *e) {
+    uint32_t at = NPAD(i) + lifo;
+    if (!sh64(at + 0x18)) return 0;
+    hid_shmem_read(at + 0x20 + (uint32_t)sh64(at + 0x10) * 0x30 + 8, e, sizeof *e);
+    return 1;
+}
+static int newest_six(int i, uint32_t lifo, SixAxisState *s) {
+    uint32_t at = NPAD(i) + lifo;
+    if (!sh64(at + 0x18)) return 0;
+    hid_shmem_read(at + 0x20 + (uint32_t)sh64(at + 0x10) * 0x68 + 8, s, sizeof *s);
+    return 1;
+}
+
+static uint64_t g_hbuf;   // guest memory for WaitSynchronization's handle list
+static uint32_t style_event(uint32_t id) {
+    KObject *ev = hid_npad_style_event(id);
+    uint32_t h = 0;
+    if (ev) kern_handle_add(ev, &h), kern_obj_unref(ev);
+    return h;
+}
+// 1 when the event is signalled (and clears it)
+static int signalled(Cpu *c, uint32_t h) {
+    if (!g_hbuf) g_hbuf = st_alloc(0x1000);
+    *(uint32_t *)(uintptr_t)g_hbuf = h;
+    int on = st_svc(c, 0x18, 4, (uint64_t)0, g_hbuf, (uint64_t)1, (uint64_t)0) == 0;
+    st_svc(c, 0x17, 1, (uint64_t)h);   // ResetSignal
+    return on;
+}
+
+// The application's usual set-up: Pro Controller, Handheld, Joy-Cons; No1..No4 and Handheld; activated.
+static void app_setup(void) {
+    static const uint32_t IDS[] = {0, 1, 2, 3, 0x20};
+    hid_npad_set_styles(0x1f);
+    hid_npad_set_ids(IDS, 5);
+    hid_npad_activate();
+}
+
+// ---- the pad script
 static void t_pad_script(Cpu *c) {
     (void)c;
     char dir[1000], path[1100];
@@ -20,87 +106,638 @@ static void t_pad_script(Cpu *c) {
     FILE *f = fopen(path, "w");
     CHECK(f != NULL);
     if (!f) return;
-    fputs("# a tap of A, then up with the left stick half up\n1.0 A\n1.5 -\n2 UP+LY=0.5\n", f);
+    fputs("# a tap of A, then up with the left stick half up\n1.0 A\n1.5 -\n2 UP+LY=0.5\n"
+          "3 GZ=0.25+AX=0.5   # turning about z, tilted\n4 OFF\n5 B\n", f);
     fclose(f);
     PadDevice *d = pad_script_new(path);
     PadState s;
     d->sample(d, 0, &s);
     CHECK_EQ(s.buttons, 0);
-    d->sample(d, 1000000000ull, &s);
+    CHECK_EQ(s.connected, 1);
+    CHECK_EQ(s.motion_valid, 0);   // no motion item: at rest (npad.c reads it flat)
+    CHECK_EQ(s.battery, PAD_BATTERY_UNKNOWN);
+    d->sample(d, 1000 * MS, &s);
     CHECK_EQ(s.buttons, PAD_A);
     d->sample(d, 1499999999ull, &s);
     CHECK_EQ(s.buttons, PAD_A);
-    d->sample(d, 1500000000ull, &s);
+    d->sample(d, 1500 * MS, &s);
     CHECK_EQ(s.buttons, 0);
-    d->sample(d, 9000000000ull, &s);
+    d->sample(d, 2500 * MS, &s);
     CHECK_EQ(s.buttons, PAD_UP);
     CHECK_EQ(s.ly, PAD_STICK_MAX / 2);
-    CHECK_EQ(d->style, 1);   // FullKey
+    d->sample(d, 3500 * MS, &s);
+    CHECK_EQ(s.motion_valid, 1);
+    CHECK(s.motion[0].gyro[2] == 0.25f && s.motion[0].accel[0] == 0.5f && s.motion[0].accel[2] == -1.0f);
+    d->sample(d, 4500 * MS, &s);
+    CHECK_EQ(s.connected, 0);    // OFF
+    d->sample(d, 5500 * MS, &s);
+    CHECK_EQ(s.connected, 1);
+    CHECK_EQ(s.buttons, PAD_B);
+    CHECK_EQ(d->kind, PAD_KIND_FULL);   // a Pro Controller
+    CHECK_EQ(d->sensors, 1);
+    CHECK(d->vibrate == NULL);   // no actuator
 }
 
-static uint64_t rd64(uint64_t a) { return *(volatile uint64_t *)(uintptr_t)a; }
-static uint32_t rd32(uint64_t a) { return *(volatile uint32_t *)(uintptr_t)a; }
+// ---- the keyboard and gamepad maps
+static int g_keys[PLAT_KEY_COUNT];
+static int test_key_down(PlatKey k) { return g_keys[k]; }
 
-// The newest entry of an npad lifo, read as nn::hid::detail::GetNpadStates does: even sequence, unchanged after.
-static int newest(uint64_t lifo, uint64_t *sampling, uint64_t *buttons, uint32_t *attr, uint64_t *count) {
-    for (int tries = 0; tries < 1000; tries++) {
-        uint64_t tail = rd64(lifo + 0x10), at = lifo + 0x20 + tail * 0x30, seq = rd64(at);
-        *count = rd64(lifo + 0x18);
-        if (seq & 1) continue;
-        *sampling = rd64(at + 8), *buttons = rd64(at + 0x10), *attr = rd32(at + 0x28);
-        if (rd64(at) == seq) return 1;
-    }
-    return 0;
+static void t_maps(Cpu *c) {
+    (void)c;
+    KeyMap m;
+    char why[300];
+    PadState s;
+    CHECK(pad_map_keyboard("default", &m, why, sizeof why));
+    memset(g_keys, 0, sizeof g_keys);
+    g_keys[PLAT_KEY_W] = g_keys[PLAT_KEY_D] = g_keys[PLAT_KEY_L] = g_keys[PLAT_KEY_UP] = 1;
+    pad_map_keys_sample(&m, test_key_down, &s);
+    CHECK_EQ(s.buttons, PAD_A | PAD_UP);
+    CHECK_EQ(s.lx, PAD_STICK_MAX);
+    CHECK_EQ(s.ly, PAD_STICK_MAX);   // npad.c holds the diagonal inside the stick's circle
+    g_keys[PLAT_KEY_S] = 1;          // up and down together cancel
+    pad_map_keys_sample(&m, test_key_down, &s);
+    CHECK_EQ(s.ly, 0);
+    memset(g_keys, 0, sizeof g_keys);
+    g_keys[PLAT_KEY_ENTER] = g_keys[PLAT_KEY_ESCAPE] = g_keys[PLAT_KEY_K] = 1;
+    pad_map_keys_sample(&m, test_key_down, &s);
+    CHECK_EQ(s.buttons, PAD_A | PAD_PLUS | PAD_B);
+    // the option's changes: A on SPACE only, B on no key
+    CHECK(pad_map_keyboard("A=SPACE,B=none", &m, why, sizeof why));
+    pad_map_keys_sample(&m, test_key_down, &s);
+    CHECK_EQ(s.buttons, PAD_PLUS);
+    g_keys[PLAT_KEY_SPACE] = 1;
+    pad_map_keys_sample(&m, test_key_down, &s);
+    CHECK_EQ(s.buttons, PAD_PLUS | PAD_A);
+    CHECK(!pad_map_keyboard("A=NOKEY", &m, why, sizeof why));
+    CHECK(!pad_map_keyboard("JUMP=SPACE", &m, why, sizeof why));
+    CHECK(!pad_map_keyboard("A=Q/W/E/R", &m, why, sizeof why));   // three keys at most
+    CHECK(strstr(why, "A=Q/W/E/R") != NULL);
+    memset(g_keys, 0, sizeof g_keys);
+    // the platform's key state: what the window reports, all let go when it loses the focus
+    plat_key_set(PLAT_KEY_Q, 1);
+    CHECK_EQ(plat_key_down(PLAT_KEY_Q), 1);
+    plat_keys_release();
+    CHECK_EQ(plat_key_down(PLAT_KEY_Q), 0);
+
+    // gamepads: by position, an Xbox pad's A (south) is the Switch's B; by label it is A; a Nintendo pad is the same
+    // both ways; a PlayStation pad (shapes, no letters) goes by position
+    GpDesc xbox = {.name = "x", .vendor = 0x045e, .product = 0x0b12, .type = GP_TYPE_XBOXONE, .labels = {'A', 'B', 'X', 'Y'}};
+    GpDesc pro = {.name = "p", .vendor = 0x057e, .product = 0x2009, .type = GP_TYPE_SWITCH_PRO, .labels = {'B', 'A', 'Y', 'X'}};
+    GpDesc ps = {.name = "d", .vendor = 0x054c, .product = 0x0ce6, .type = GP_TYPE_PS5};
+    GpRaw raw = {.buttons = 1u << GP_SOUTH | 1u << GP_START | 1u << GP_GUIDE | 1u << GP_LEFT_PADDLE1, .lt = 30000,
+                 .rt = 10000};
+    pad_map_gamepad(&xbox, PAD_KIND_FULL, GP_FACE_POSITION, &raw, &s);
+    CHECK_EQ(s.buttons, PAD_B | PAD_PLUS | PAD_ZL);   // HOME is the system's; ZR not past half travel; a paddle is none
+    CHECK_EQ(s.battery, PAD_BATTERY_UNKNOWN);
+    pad_map_gamepad(&xbox, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK_EQ(s.buttons, PAD_A | PAD_PLUS | PAD_ZL);
+    pad_map_gamepad(&pro, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK_EQ(s.buttons, PAD_B | PAD_PLUS | PAD_ZL);
+    pad_map_gamepad(&ps, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK_EQ(s.buttons, PAD_B | PAD_PLUS | PAD_ZL);
+    // a Joy-Con's rail buttons: the left one's SL and SR, the right one's SR and SL (SDL's paddle order)
+    raw = (GpRaw){.buttons = 1u << GP_LEFT_PADDLE1 | 1u << GP_LEFT_PADDLE2 | 1u << GP_RIGHT_PADDLE1 | 1u << GP_RIGHT_PADDLE2};
+    pad_map_gamepad(&pro, PAD_KIND_JOY_PAIR, GP_FACE_LABEL, &raw, &s);
+    CHECK_EQ(s.buttons, PAD_LEFT_SL | PAD_LEFT_SR | PAD_RIGHT_SL | PAD_RIGHT_SR);
+    raw = (GpRaw){.buttons = 1u << GP_RIGHT_PADDLE1};
+    pad_map_gamepad(&pro, PAD_KIND_JOY_RIGHT, GP_FACE_LABEL, &raw, &s);
+    CHECK_EQ(s.buttons, PAD_RIGHT_SR);
+    raw = (GpRaw){.lx = 2000, .ly = -2000, .rx = 32767, .ry = 0};   // inside the dead zone (8.6 %); full right
+    pad_map_gamepad(&ps, PAD_KIND_FULL, GP_FACE_POSITION, &raw, &s);
+    CHECK_EQ(s.lx, 0);
+    CHECK_EQ(s.ly, 0);
+    CHECK_EQ(s.rx, PAD_STICK_MAX);
+    CHECK_EQ(s.ry, 0);
+    GpFace face;
+    CHECK(pad_map_face("label", &face) && face == GP_FACE_LABEL);
+    CHECK(pad_map_face("position", &face) && face == GP_FACE_POSITION);
+    CHECK(!pad_map_face("xbox", &face));
+    // batteries: SDL's percent as nn::hid's levels; plain rumble: the left actuator on the heavy motor
+    CHECK_EQ(pad_map_battery(-1), PAD_BATTERY_UNKNOWN);
+    CHECK_EQ(pad_map_battery(0), 0);
+    CHECK_EQ(pad_map_battery(50), 2);
+    CHECK_EQ(pad_map_battery(100), 4);
+    PadVibration vl = {0.5f, 160, 0.25f, 320}, vr = {0, 160, 1.5f, 320};
+    uint16_t lo, hi;
+    pad_map_rumble(&vl, &vr, &lo, &hi);
+    CHECK_EQ(lo, 32768);
+    CHECK_EQ(hi, 65535);                             // clamped
+    // the fallback mapping of a joystick SDL does not know: only what it has, commas out of the name
+    char fb[512];
+    CHECK(pad_map_fallback("03000000790000000600000000000000", "Pad, generic", 10, 4, 1, fb, sizeof fb));
+    CHECK(!strcmp(fb, "03000000790000000600000000000000,Pad  generic,y:b0,b:b1,a:b2,x:b3,leftshoulder:b4,"
+                      "rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,leftx:a0,lefty:a1,rightx:a2,"
+                      "righty:a3,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8"));
+    CHECK(!pad_map_fallback("0300", "wheel", 3, 2, 0, fb, sizeof fb));   // three buttons: not a gamepad
+    // motion: a gamepad lying flat, face up, turning left (counterclockwise seen from above) at 1 rad/s, in SDL's
+    // terms, reads in the console's as gravity down the z axis and a positive turn about z
+    float a[3] = {0, 9.80665f, 0}, g[3] = {0, 1, 0};
+    PadMotion pm;
+    pad_map_motion(a, g, &pm);
+    CHECK(fabsf(pm.accel[0]) < 1e-6f && fabsf(pm.accel[1]) < 1e-6f && fabsf(pm.accel[2] + 1) < 1e-6f);
+    CHECK(fabsf(pm.gyro[2] - 1 / (2 * (float)M_PI)) < 1e-6f && fabsf(pm.gyro[0]) < 1e-6f);
+    // tilted toward the player (the top edge up): SDL's z (toward the player) reads the reaction, the console's y
+    // (away) the gravity: both say the far edge is up
+    float a2[3] = {0, 0, 9.80665f};
+    pad_map_motion(a2, g, &pm);
+    CHECK(fabsf(pm.accel[1] - 1) < 1e-6f);
 }
 
+// ---- the shared memory, mapped as the SDK maps it
 static void t_hid_shmem(Cpu *c) {
+    npad_test_reset();
     uint32_t h;
     CHECK_EQ(kern_handle_add(hid_shmem(), &h), 0);
     uint64_t a = mem_region("stack").base + 0x800000;
     CHECK_EQ(st_svc(c, 0x13, 4, (uint64_t)h, a, (uint64_t)HID_SHMEM_SIZE, (uint64_t)MEM_PERM_R), 0);
+    volatile uint64_t *q = (volatile uint64_t *)(uintptr_t)a;
     // the format: every lifo holds 17 entries, the input detector's 2
-    CHECK_EQ(rd64(a + 0x8), 17);              // the first device lifo
-    CHECK_EQ(rd64(a + 0x3ba08), 17);          // the last
-    CHECK_EQ(rd64(a + 0x9a00 + 0x30), 17);    // npad 0, full key
-    CHECK_EQ(rd64(a + 0x9a00 + 9 * 0x5000 + 0x4230), 17);
-    CHECK_EQ(rd64(a + 0x5208), 2);
-    CHECK_EQ(rd32(a + 0x9a00), 0);            // no controller yet
-    hid_npad_attach(pad_script_new(NULL));
-    KObject *ev = hid_npad_style_event(0);
-    uint32_t eh;
-    CHECK_EQ(kern_handle_add(ev, &eh), 0);
-    kern_obj_unref(ev);
+    CHECK_EQ(q[0x8 / 8], 17);                         // the first device lifo
+    CHECK_EQ(q[0x3ba08 / 8], 17);                     // the last
+    CHECK_EQ(q[(0x9a00 + 0x30) / 8], 17);             // npad 0, full key
+    CHECK_EQ(q[(0x9a00 + 0x1758 + 8) / 8], 17);       // npad 0, full key six-axis
+    CHECK_EQ(q[(0x9a00 + 9 * 0x5000 + 0x4230) / 8], 17);
+    CHECK_EQ(q[0x5208 / 8], 2);
+    TestPad tp;
+    PadDevice *d = test_pad("pad 1", &tp);
+    uint32_t eh = style_event(0);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    CHECK_EQ(hid_npad_style(0), 0);                  // not before the application set the npads up
     hid_npad_set_styles(0x1f);
     uint32_t ids[] = {0, 1, 0x20};
     hid_npad_set_ids(ids, 3);
-    CHECK_EQ(hid_npad_style(0), 0);           // not before ActivateNpad
+    CHECK_EQ(hid_npad_style(0), 0);                  // nor before ActivateNpad
     hid_npad_activate();
     CHECK_EQ(hid_npad_style(0), 1);
-    uint64_t hs = st_alloc(0x1000);
-    *(uint32_t *)(uintptr_t)hs = eh;
-    CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)0), 0);   // the style event was signalled
-    CHECK_EQ(rd32(a + 0x9a00), 1);            // FullKey
-    CHECK_EQ(rd32(a + 0x9a00 + 0x8), 0);      // its colour: Ok
-    CHECK_EQ(rd32(a + 0x9a00 + 0x14), 2);     // Joy-Con colour: no controller
-    CHECK_EQ(rd32(a + 0x9a00 + 0x4188), 1);   // device type FullKey
+    CHECK(signalled(c, eh));                         // the style event
+    volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)a;
+    CHECK_EQ(w[0x9a00 / 4], 1);                      // FullKey, read through the guest's mapping
+    CHECK_EQ(w[(0x9a00 + 0x8) / 4], 0);              // its colour: Ok
+    CHECK_EQ(w[(0x9a00 + 0xc) / 4], 0xFF112233u);
+    CHECK_EQ(w[(0x9a00 + 0x14) / 4], 2);             // Joy-Con colour: no controller
+    CHECK_EQ(w[(0x9a00 + 0x4188) / 4], 1);           // device type FullKey
+    CHECK_EQ(sh32(NPAD(0) + 0x419c), 4);             // battery full
+    CHECK_EQ(sh32(NPAD(0) + 0x4190), 0xe800);        // system properties: ABXY, +/-, d-pad
     CHECK_EQ(hid_npad_style(1), 0);
-    plat_sleep_ns(30000000);                  // several 4 ms samples
-    uint64_t s1, b1, n1, s2, b2, n2;
-    uint32_t a1, a2;
-    CHECK(newest(a + 0x9a00 + 0x28, &s1, &b1, &a1, &n1));
-    CHECK(n1 >= 2);
-    CHECK_EQ(a1, 1);                          // connected
-    CHECK(newest(a + 0x9a00 + 0x378, &s2, &b2, &a2, &n2));   // handheld: sampled, not connected
-    CHECK_EQ(a2, 0);
-    uint64_t tail = rd64(a + 0x9a00 + 0x28 + 0x10), prev = (tail + 16) % 17;
-    uint64_t sp = rd64(a + 0x9a00 + 0x28 + 0x20 + prev * 0x30 + 8), sn = rd64(a + 0x9a00 + 0x28 + 0x20 + tail * 0x30 + 8);
-    CHECK(sn == sp + 1 || sn < sp + 1);       // consecutive (or a new sample landed between the reads)
+    tp.s.buttons = PAD_A | PAD_ZR, tp.s.lx = -PAD_STICK_MAX;
+    for (uint64_t t = 0; t < 5; t++) npad_tick(t * 4 * MS);
+    Common e, h2;
+    CHECK(newest(0, 0x28, &e));
+    CHECK_EQ(e.attr, 1);                             // connected
+    CHECK_EQ(e.buttons, PAD_A | PAD_ZR | 1ull << 16);   // + the left stick's "left" (hid's, past half travel)
+    CHECK_EQ((uint32_t)e.lx, (uint32_t)-PAD_STICK_MAX);
+    CHECK_EQ(e.sampling, 4);
+    CHECK_EQ(sh64(NPAD(0) + 0x28 + 0x18), 5);        // five entries
+    CHECK(newest(0, 0x378, &h2));                    // handheld: sampled, not connected
+    CHECK_EQ(h2.attr, 0);
+    CHECK_EQ(h2.sampling, 4);
+    CHECK(!newest(1, 0x28, &e));                     // No2 never had a controller: nothing written
+    for (uint64_t t = 5; t < 40; t++) npad_tick(t * 4 * MS);
+    CHECK_EQ(sh64(NPAD(0) + 0x28 + 0x18), 17);       // full
+    uint64_t tail = sh64(NPAD(0) + 0x28 + 0x10), prev = (tail + 16) % 17;
+    CHECK_EQ(sh64(NPAD(0) + 0x28 + 0x20 + (uint32_t)tail * 0x30 + 8),
+             sh64(NPAD(0) + 0x28 + 0x20 + (uint32_t)prev * 0x30 + 8) + 1);   // consecutive sampling numbers
+    CHECK_EQ(sh64(NPAD(0) + 0x28 + 0x20 + (uint32_t)tail * 0x30) & 1, 0);     // an even sequence: written whole
     CHECK_EQ(st_svc(c, 0x14, 3, (uint64_t)h, a, (uint64_t)HID_SHMEM_SIZE), 0);
+    st_svc(c, 0x16, 1, (uint64_t)h), st_svc(c, 0x16, 1, (uint64_t)eh);
+    npad_test_reset();
+}
+
+// ---- players: up to 4 controllers assigned as a console does; leaving, coming back, DisconnectNpad, swap, the
+// controller applet's limit, the keyboard feeding player 1
+static void t_players(Cpu *c) {
+    npad_test_reset();
+    TestPad tp[5];
+    PadDevice *d[5];
+    char names[5][16];
+    for (int k = 0; k < 5; k++) snprintf(names[k], sizeof names[k], "pad %d", k + 1), d[k] = test_pad(names[k], &tp[k]);
+    uint32_t ev[4];
+    for (int k = 0; k < 4; k++) ev[k] = style_event((uint32_t)k);
+    for (int k = 0; k < 4; k++) npad_device_add(d[k], NPAD_JOIN_OWN);
+    app_setup();
+    for (int k = 0; k < 4; k++) CHECK_EQ(hid_npad_style((uint32_t)k), 1);   // 4 players on No1..No4, in order
+    for (int k = 0; k < 4; k++) CHECK(signalled(c, ev[k]));
+    uint32_t ids[8];
+    CHECK_EQ(hid_npad_players(ids, 8), 4);
+    CHECK_EQ(ids[3], 3);
+    npad_device_add(d[4], NPAD_JOIN_OWN);            // a fifth: No5 is not supported, it waits
+    CHECK_EQ(hid_npad_waiting(), 1);
+    CHECK_EQ(hid_npad_style(4), 0);
+    // each player's buttons on its own npad
+    for (int k = 0; k < 4; k++) tp[k].s.buttons = 1ull << k;
+    npad_tick(0);
+    Common e;
+    for (int k = 0; k < 4; k++) CHECK(newest(k, 0x28, &e) && e.buttons == 1ull << k && e.attr == 1);
+    // player 2 goes away: No2 empties (its event), the fifth controller takes it (the lowest free npad)
+    tp[1].s.connected = 0;
+    npad_tick(4 * MS);
+    CHECK(signalled(c, ev[1]));
+    CHECK_EQ(hid_npad_style(1), 1);                  // pad 5 now
+    CHECK_EQ(hid_npad_waiting(), 0);
+    tp[4].s.buttons = PAD_X;
+    npad_tick(8 * MS);
+    CHECK(newest(1, 0x28, &e) && e.buttons == PAD_X);
+    tp[1].s.connected = 1;                           // pad 2 comes back: every supported npad is taken
+    npad_tick(12 * MS);
+    CHECK_EQ(hid_npad_waiting(), 1);
+    // DisconnectNpad(No3): off until a button is pressed; pad 2, waiting, takes No3 meanwhile
+    CHECK_EQ(hid_npad_disconnect(2), 1);
+    CHECK(signalled(c, ev[2]));
+    CHECK_EQ(hid_npad_style(2), 1);
+    npad_tick(16 * MS);
+    CHECK_EQ(hid_npad_disconnect(2), 1);             // and off goes pad 2 too
+    CHECK_EQ(hid_npad_style(2), 0);
+    CHECK_EQ(hid_npad_disconnect(5), 0);             // No6: nothing on it
+    tp[2].s.buttons = 0;
+    npad_tick(20 * MS);
+    CHECK(newest(2, 0x28, &e) && e.attr == 0);       // its lifo reads not connected
+    CHECK_EQ(hid_npad_style(2), 0);                  // held buttons do not count; a new press does
+    tp[2].s.buttons = PAD_A;
+    npad_tick(24 * MS);
+    CHECK_EQ(hid_npad_style(2), 1);
+    // SwapNpadAssignment(No1, No2): pad 1's buttons on No2 and pad 5's on No1, both events signalled
+    signalled(c, ev[0]), signalled(c, ev[1]);
+    CHECK_EQ(hid_npad_swap(0, 1), 0);
+    tp[0].s.buttons = PAD_L, tp[4].s.buttons = PAD_R;
+    npad_tick(28 * MS);
+    CHECK(newest(0, 0x28, &e) && e.buttons == PAD_R);
+    CHECK(newest(1, 0x28, &e) && e.buttons == PAD_L);
+    CHECK(signalled(c, ev[0]) && signalled(c, ev[1]));
+    CHECK_EQ(hid_npad_merge(0, 1), R_HID(601));      // not single Joy-Cons
+    CHECK_EQ(hid_npad_merge(5, 6), 0);               // two empty npads
+    // the controller applet keeps one player: the others' npads empty and their buttons feed player 1
+    hid_npad_keep_players(1);
+    CHECK_EQ(hid_npad_players(ids, 8), 1);
+    for (int k = 1; k < 4; k++) CHECK_EQ(hid_npad_style((uint32_t)k), 0);
+    tp[3].s.buttons = PAD_PLUS;
+    npad_tick(32 * MS);
+    CHECK(newest(0, 0x28, &e) && e.buttons == (PAD_R | PAD_PLUS | PAD_L | PAD_A));
+    CHECK_EQ(hid_npad_any_buttons() & PAD_PLUS, PAD_PLUS);
+    hid_npad_keep_players(0);                        // lifted: everyone is back, lowest npads first
+    CHECK_EQ(hid_npad_players(ids, 8), 4);
+    // the application supports No1 and No2 only: players 3 and 4 leave their npads and wait
+    static const uint32_t TWO[] = {0, 1};
+    hid_npad_set_ids(TWO, 2);
+    CHECK_EQ(hid_npad_players(ids, 8), 2);
+    CHECK_EQ(hid_npad_waiting(), 2);                 // pads 3 and 4 (pad 2 is still off)
+    for (int k = 0; k < 5; k++) npad_device_remove(d[k]);
+    CHECK_EQ(hid_npad_players(ids, 8), 0);
+    // the keyboard alone is player 1; a gamepad that connects takes No1 and the keys add to it
+    app_setup();
+    TestPad kb, gp;
+    PadDevice *dk = test_pad("keyboard", &kb), *dg = test_pad("gamepad", &gp);
+    npad_device_add(dk, NPAD_JOIN_PLAYER1);
+    CHECK_EQ(hid_npad_style(0), 1);
+    kb.s.buttons = PAD_A, kb.s.lx = PAD_STICK_MAX;
+    npad_tick(36 * MS);
+    CHECK(newest(0, 0x28, &e) && e.buttons == (PAD_A | 1ull << 18) && e.lx == PAD_STICK_MAX);   // + stick right
+    npad_device_add(dg, NPAD_JOIN_OWN);
+    CHECK_EQ(hid_npad_players(ids, 8), 1);           // the keyboard is no second player
+    gp.s.buttons = PAD_B, gp.s.lx = PAD_STICK_MAX / 2;
+    npad_tick(40 * MS);
+    CHECK(newest(0, 0x28, &e) && e.buttons == (PAD_A | PAD_B | 1ull << 18) && e.lx == PAD_STICK_MAX);   // the stick pushed further
+    gp.s.lx = PAD_STICK_MAX, gp.s.ly = PAD_STICK_MAX;  // a square corner: held on the stick's circle
+    kb.s.lx = 0;
+    npad_tick(44 * MS);
+    CHECK(newest(0, 0x28, &e) && e.lx == e.ly && e.lx > PAD_STICK_MAX * 7 / 10 && e.lx < PAD_STICK_MAX * 71 / 100);
+    npad_device_remove(dg);
+    CHECK_EQ(hid_npad_style(0), 1);                  // the keyboard is player 1 again
+    for (int k = 0; k < 4; k++) st_svc(c, 0x16, 1, (uint64_t)ev[k]);
+    npad_test_reset();
+}
+
+// ---- the six-axis sensor: units, axes, sampling, a turn integrated into the angle and the direction
+static void t_six_axis(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    TestPad tp;
+    PadDevice *d = test_pad("pad 1", &tp);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    app_setup();
+    tp.s.motion_valid = 1, tp.s.motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0.25f}};   // flat, turning left
+    npad_tick(0);
+    SixAxisState s;
+    CHECK(!newest_six(0, 0x1758, &s));               // not started: nothing written
+    hid_npad_six_axis(0x00000003u, 1);               // FullKey, No1, device 0
+    hid_npad_six_axis(0x00000004u, 1);               // Handheld style on No1: started, but No1 shows FullKey
+    for (uint64_t k = 1; k <= 201; k++) npad_tick(k * 5 * MS);
+    CHECK(newest_six(0, 0x1758, &s));
+    CHECK_EQ(s.sampling, 201);
+    CHECK_EQ(s.delta_ns, 5 * MS);
+    CHECK_EQ(s.attributes, 1);                       // connected
+    CHECK(s.accel[2] == -1.0f && s.gyro[2] == 0.25f);
+    CHECK(fabsf(s.angle[2] - 0.25f) < 1e-3f);        // a quarter turn in a second
+    CHECK(fabsf(s.direction[0]) < 0.01f && fabsf(s.direction[1] - 1) < 0.01f);   // x now points where y did
+    CHECK(fabsf(s.direction[8] - 1) < 0.01f);        // z still up
+    CHECK(!newest_six(0, 0x1e60, &s));               // the Handheld sensor: no Handheld controller, no samples
+    // a sensor with no reading this sample reads flat and still
+    tp.s.motion_valid = 0;
+    npad_tick(202 * 5 * MS);
+    CHECK(newest_six(0, 0x1758, &s) && s.accel[2] == -1.0f && s.gyro[2] == 0.0f && s.attributes == 1);
+    hid_npad_six_axis(0x00000003u, 0);               // stopped: no more samples
+    npad_tick(203 * 5 * MS);
+    CHECK(newest_six(0, 0x1758, &s) && s.sampling == 202);
+    CHECK_EQ(hid_shmem_six_axis_lifo(5, 1), 3);      // JoyDual right
+    CHECK_EQ(hid_shmem_six_axis_lifo(3, 1), -1);     // a Pro Controller has one sensor
+    npad_device_remove(d);
+    // a controller without the sensor (an Xbox pad, the keyboard): the samples keep coming, numbered, IsConnected
+    // clear and nothing measured
+    npad_test_reset();
+    d = test_pad("no sensor", &tp);
+    d->sensors = 0;
+    tp.s.motion_valid = 1, tp.s.motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0.25f}};   // ignored: no sensor
+    npad_device_add(d, NPAD_JOIN_OWN);
+    app_setup();
+    hid_npad_six_axis(0x00000003u, 1);
+    for (uint64_t k = 1; k <= 3; k++) npad_tick(k * 5 * MS);
+    CHECK(newest_six(0, 0x1758, &s));
+    CHECK_EQ(s.sampling, 3);
+    CHECK_EQ(s.attributes, 0);
+    CHECK(s.accel[2] == 0.0f && s.gyro[2] == 0.0f && s.direction[0] == 0.0f);
+    npad_device_remove(d);
+    npad_test_reset();
+}
+
+// ---- Joy-Cons as the console assigns them (input.md#joy-cons): a pair is one JoyDual player; single assignment
+// splits it (left stays, right to the lowest free npad, both held sideways); merging joins them again; a lone Joy-Con
+// is half a JoyDual in the Dual mode and JoyLeft / JoyRight in the Single one
+static void t_joycons(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    TestPad tp, tl, tr;
+    PadDevice *pair = kind_pad("pair", &tp, PAD_KIND_JOY_PAIR);
+    npad_device_add(pair, NPAD_JOIN_OWN);
+    app_setup();
+    CHECK_EQ(hid_npad_style(0), 4);                  // JoyDual
+    CHECK_EQ(sh32(NPAD(0) + 0x4188), 0x30);          // device type: JoyLeft | JoyRight
+    CHECK_EQ(sh32(NPAD(0) + 0x14), 0);               // Joy-Con colours Ok: left from the device's first, right second
+    CHECK_EQ(sh32(NPAD(0) + 0x18), 0xFF112233u);
+    CHECK_EQ(sh32(NPAD(0) + 0x20), 0xFF778899u);
+    CHECK_EQ(sh32(NPAD(0) + 0x8), 2);                // no full-key colours
+    CHECK_EQ(sh32(NPAD(0) + 0x4190), 0xe800);        // ABXY, +, -, d-pad
+    tp.s.buttons = PAD_A | PAD_LEFT | PAD_ZL, tp.s.lx = -PAD_STICK_MAX, tp.s.ry = PAD_STICK_MAX;
+    tp.s.battery = 1, tp.s.wired = 1;
+    npad_tick(0);
+    Common e;
+    CHECK(newest(0, 0x6c8, &e));                     // the JoyDual lifo
+    CHECK_EQ(e.attr, 0x1 | 0x4 | 0x8 | 0x10 | 0x20); // connected, left and right connected and wired
+    CHECK_EQ(e.buttons, PAD_A | PAD_LEFT | PAD_ZL | 1ull << 16 | 1ull << 21);   // + left stick left, right stick up
+    CHECK_EQ(sh32(NPAD(0) + 0x41a0), 1);             // each Joy-Con's battery
+    CHECK_EQ(sh32(NPAD(0) + 0x41a4), 1);
+    CHECK_EQ(sh32(NPAD(0) + 0x4190) & 0x38, 0x38);   // powered: dual, left, right
+    CHECK_EQ(tp.player, 1);
+    // the six-axis sensors of a pair: one per Joy-Con, the right one the device's second
+    tp.s.motion_valid = 3, tp.s.motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0}};
+    tp.s.motion[1] = (PadMotion){{0, 0, -1}, {0, 0, 0.5f}};
+    hid_npad_six_axis(0x00000005u, 1), hid_npad_six_axis(0x00010005u, 1);
+    npad_tick(5 * MS);
+    SixAxisState sl, sr;
+    CHECK(newest_six(0, 0x2568, &sl) && newest_six(0, 0x2c70, &sr));
+    CHECK(sl.gyro[2] == 0.0f && sr.gyro[2] == 0.5f && sl.attributes == 1 && sr.attributes == 1);
+    // SetNpadJoyAssignmentModeSingle(No1, left): the right Joy-Con goes to No2; each side's controls on its own npad
+    uint32_t to = 0;
+    CHECK_EQ(hid_npad_joy_single(0, 0, &to), 1);
+    CHECK_EQ(to, 1);
+    CHECK_EQ(hid_npad_style(0), 8);                  // JoyLeft
+    CHECK_EQ(hid_npad_style(1), 16);                 // JoyRight
+    CHECK_EQ(sh32(NPAD(0) + 0x4188), 0x10);
+    CHECK_EQ(sh32(NPAD(1) + 0x4188), 0x20);
+    CHECK_EQ(sh32(NPAD(0) + 0x4190) & 0xf800, 0xd000);   // SL/SR, -, d-pad
+    CHECK_EQ(sh32(NPAD(1) + 0x4190) & 0xf800, 0x3000);   // SL/SR, +
+    npad_tick(8 * MS);
+    CHECK(newest(0, 0xa18, &e) && e.buttons == (PAD_LEFT | PAD_ZL | 1ull << 16) && e.ry == 0);
+    CHECK(newest(1, 0xd68, &e) && e.buttons == (PAD_A | 1ull << 21) && e.lx == 0 && e.ry == PAD_STICK_MAX);
+    CHECK_EQ(tp.player, 1);                          // one device: the lower of its players
+    // vibration: No2's JoyRight handle reaches the pair's right side
+    PadVibration v = {0.5f, 160, 0, 320};
+    CHECK_EQ(hid_npad_vibrate(0x00010107u, &v), 1);
+    CHECK_EQ(tp.vibrations, 1);
+    CHECK(tp.v[1].amp_low == 0.5f);
+    CHECK_EQ(hid_npad_vibrate(0x00000105u, &v), 0);  // a JoyDual handle on an npad showing JoyRight: nothing
+    CHECK_EQ(hid_npad_merge(0, 0), R_HID(601));
+    CHECK_EQ(hid_npad_merge(0, 1), 0);               // joined again: one JoyDual on No1
+    CHECK_EQ(hid_npad_style(0), 4);
+    CHECK_EQ(hid_npad_style(1), 0);
+    npad_tick(12 * MS);
+    CHECK(newest(0, 0x6c8, &e) && e.buttons == (PAD_A | PAD_LEFT | PAD_ZL | 1ull << 16 | 1ull << 21));
+    npad_device_remove(pair);
+    // a lone left Joy-Con: half a JoyDual (Dual), JoyLeft (Single), JoyDual again (Dual)
+    npad_test_reset();
+    PadDevice *jl = kind_pad("left", &tl, PAD_KIND_JOY_LEFT), *jr = kind_pad("right", &tr, PAD_KIND_JOY_RIGHT);
+    npad_device_add(jl, NPAD_JOIN_OWN);
+    app_setup();
+    CHECK_EQ(hid_npad_style(0), 4);
+    CHECK_EQ(sh32(NPAD(0) + 0x4188), 0x10);
+    CHECK_EQ(sh32(NPAD(0) + 0x20), 0);               // no right Joy-Con: its colours stay empty
+    CHECK_EQ(sh32(NPAD(0) + 0x4190) & 0xf800, 0xc800);   // ABXY, -, d-pad (no +)
+    tl.s.buttons = PAD_A | PAD_DOWN;                 // a right-half button from a left Joy-Con cannot be
+    npad_tick(0);
+    CHECK(newest(0, 0x6c8, &e) && e.buttons == PAD_DOWN && e.attr == (0x1 | 0x4));
+    CHECK_EQ(hid_npad_joy_single(0, 0, &to), 0);     // nothing to split: it turns sideways
+    CHECK_EQ(hid_npad_style(0), 8);
+    hid_npad_joy_dual(0);
+    CHECK_EQ(hid_npad_style(0), 4);
+    // two single Joy-Cons on two npads merge into one JoyDual; two of one side cannot
+    npad_device_add(jr, NPAD_JOIN_OWN);
+    CHECK_EQ(hid_npad_style(1), 4);
+    TestPad tl2;
+    PadDevice *jl2 = kind_pad("left 2", &tl2, PAD_KIND_JOY_LEFT);
+    npad_device_add(jl2, NPAD_JOIN_OWN);
+    CHECK_EQ(hid_npad_merge(0, 2), R_HID(602));      // two left Joy-Cons
+    CHECK_EQ(hid_npad_merge(0, 1), 0);
+    CHECK_EQ(hid_npad_style(0), 4);
+    CHECK_EQ(sh32(NPAD(0) + 0x4188), 0x30);
+    CHECK_EQ(hid_npad_style(1), 0);
+    tr.s.buttons = PAD_X;
+    npad_tick(4 * MS);
+    CHECK(newest(0, 0x6c8, &e) && e.buttons == (PAD_DOWN | PAD_X) && e.attr == (0x1 | 0x4 | 0x10));
+    // single again on No1 keeping the right one: the left leaves for the lowest free npad (No2)
+    CHECK_EQ(hid_npad_joy_single(0, 1, &to), 1);
+    CHECK_EQ(to, 1);
+    CHECK_EQ(hid_npad_style(0), 16);
+    CHECK_EQ(hid_npad_style(1), 8);
+    npad_device_remove(jl), npad_device_remove(jr), npad_device_remove(jl2);
+    npad_test_reset();
+}
+
+// ---- the controller table: one synthetic device per family (ids and capabilities written here, as SDL would report
+// them), each to its row, its npad style, its A button, sensors, vibration, battery and player light
+typedef struct {
+    GpReading r;
+    int player, rumbles, hd;
+    uint16_t low, high;
+    int hd_side;
+} Synth;
+static void sy_read(void *ctx, GpReading *out) { *out = ((Synth *)ctx)->r; }
+static void sy_rumble(void *ctx, uint16_t low, uint16_t high, uint32_t ms) {
+    Synth *s = ctx;
+    s->rumbles++, s->low = low, s->high = high;
+    (void)ms;
+}
+static void sy_lights(void *ctx, int player) { ((Synth *)ctx)->player = player; }
+static void sy_hd(void *ctx, int side, const PadVibration *v) {
+    Synth *s = ctx;
+    s->hd++, s->hd_side = side;
+    (void)v;
+}
+
+typedef struct {
+    GpDesc d;
+    const char *family;
+    PadKind kind;
+    int hd;               // the row's controllers take RenHDrum's HD rumble
+    uint32_t style;       // the npad's style (the Dual assignment mode)
+    uint32_t device_type;
+    int a_button;         // the button that is the Switch's A (-1: it has none; GP_DPAD_DOWN is pressed instead)
+} FamilyCase;
+
+#define LBL_XBOX {'A', 'B', 'X', 'Y'}
+#define LBL_NINTENDO {'B', 'A', 'Y', 'X'}
+static const FamilyCase FAMILY_CASES[] = {
+    {{"Xbox 360 Controller", 0x045e, 0x028e, GP_TYPE_XBOX360, LBL_XBOX, 0, 1, 0, "045e:028e:n=1"}, "Xbox 360", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"Xbox Series X Controller", 0x045e, 0x0b12, GP_TYPE_XBOXONE, LBL_XBOX, 0, 1, 0, "045e:0b12:n=1"}, "Xbox One / Series", PAD_KIND_FULL, 1, 1, 1, GP_SOUTH},
+    {{"PS3 Controller", 0x054c, 0x0268, GP_TYPE_PS3, {0}, 0, 1, 1, "054c:0268:n=1"}, "DualShock 3", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
+    {{"PS4 Controller", 0x054c, 0x09cc, GP_TYPE_PS4, {0}, 1, 1, 1, "054c:09cc:n=1"}, "DualShock 4", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
+    {{"DualSense Wireless Controller", 0x054c, 0x0ce6, GP_TYPE_PS5, {0}, 1, 1, 1, "054c:0ce6:n=1"}, "DualSense", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"DualSense Edge", 0x054c, 0x0df2, GP_TYPE_PS5, {0}, 1, 1, 1, "054c:0df2:n=1"}, "DualSense", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"Nintendo Switch Pro Controller", 0x057e, 0x2009, GP_TYPE_SWITCH_PRO, LBL_NINTENDO, 1, 1, 1, "057e:2009:n=1"}, "Switch Pro Controller", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"Nintendo Switch 2 Pro Controller", 0x057e, 0x2069, GP_TYPE_SWITCH_PRO, LBL_NINTENDO, 1, 1, 1, "057e:2069:n=1"}, "Switch 2 Pro Controller", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"Nintendo Switch Joy-Con (L)", 0x057e, 0x2006, GP_TYPE_JOYCON_LEFT, {0}, 1, 1, 1, "057e:2006:n=1"}, "Joy-Con (L)", PAD_KIND_JOY_LEFT, 0, 4, 0x10, -1},
+    {{"Nintendo Switch Joy-Con (R)", 0x057e, 0x2007, GP_TYPE_JOYCON_RIGHT, LBL_NINTENDO, 1, 1, 1, "057e:2007:n=1"}, "Joy-Con (R)", PAD_KIND_JOY_RIGHT, 0, 4, 0x20, GP_EAST},
+    {{"Nintendo Switch Joy-Con Pair", 0x057e, 0x2008, GP_TYPE_JOYCON_PAIR, LBL_NINTENDO, 2, 1, 1, "057e:2008:n=1"}, "Joy-Con pair", PAD_KIND_JOY_PAIR, 0, 4, 0x30, GP_EAST},
+    {{"Nintendo Switch 2 Joy-Con (L)", 0x057e, 0x2067, GP_TYPE_JOYCON_LEFT, {0}, 1, 1, 1, "057e:2067:n=1"}, "Joy-Con 2 (L)", PAD_KIND_JOY_LEFT, 0, 4, 0x10, -1},
+    {{"Nintendo Switch 2 Joy-Con (R)", 0x057e, 0x2066, GP_TYPE_JOYCON_RIGHT, LBL_NINTENDO, 1, 1, 1, "057e:2066:n=1"}, "Joy-Con 2 (R)", PAD_KIND_JOY_RIGHT, 0, 4, 0x20, GP_EAST},
+    {{"Nintendo Switch 2 Joy-Con Pair", 0x057e, 0x2068, GP_TYPE_JOYCON_PAIR, LBL_NINTENDO, 2, 1, 1, "057e:2068:n=1"}, "Joy-Con 2 pair", PAD_KIND_JOY_PAIR, 0, 4, 0x30, GP_EAST},
+    {{"Steam Deck", 0x28de, 0x1205, GP_TYPE_STEAM, LBL_XBOX, 1, 1, 0, "28de:1205:n=1"}, "Steam Deck / Steam Controller", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"USB Gamepad", 0x0079, 0x0006, GP_TYPE_STANDARD, LBL_XBOX, 0, 0, 0, "0079:0006:n=1"}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"GameCube Controller", 0x057e, 0x2073, GP_TYPE_GAMECUBE, {'A', 'X', 'B', 'Y'}, 0, 1, 0, "057e:2073:n=1"}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"Unknown", 0x1234, 0x5678, GP_TYPE_UNKNOWN, {0}, 0, 0, 0, "1234:5678:n=1"}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
+};
+
+static void t_families(Cpu *c) {
+    (void)c;
+    int n = (int)(sizeof FAMILY_CASES / sizeof *FAMILY_CASES);
+    for (int k = 0; k < n; k++) {
+        const FamilyCase *fc = &FAMILY_CASES[k];
+        npad_test_reset();
+        Synth sy = {.r = {.connected = 1, .battery_percent = 50}};
+        GpSource src = {.ctx = &sy, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+        PadDevice *d = pad_gamepad_new(&fc->d, &src, GP_FACE_LABEL);
+        const GpFamily *f = pad_gamepad_family(d);
+        if (strcmp(f->family, fc->family)) printf("    family case %d (%s): row \"%s\"\n", k, fc->d.name, f->family);
+        CHECK(!strcmp(f->family, fc->family));
+        CHECK(!strcmp(d->id, fc->d.id) && pad_map_choice_valid(d->id));   // the identity a player option names
+        CHECK_EQ(d->kind, fc->kind);
+        CHECK_EQ(f->hd_rumble, fc->hd);
+        CHECK_EQ(d->sensors, fc->d.sensors);
+        CHECK_EQ(d->vibration, fc->d.rumble ? PAD_VIB_RUMBLE : PAD_VIB_NONE);
+        CHECK_EQ(d->set_player != NULL, fc->d.player_lights);
+        npad_device_add(d, NPAD_JOIN_OWN);
+        app_setup();
+        CHECK_EQ(hid_npad_style(0), fc->style);
+        CHECK_EQ(sh32(NPAD(0) + 0x4188), fc->device_type);
+        uint32_t lifo = fc->style == 1 ? 0x28 : 0x6c8;
+        // the Switch's A (a left Joy-Con: down on its d-pad), the left stick pushed right, ZR by an analog trigger
+        sy.r.raw.buttons = fc->a_button >= 0 ? 1u << fc->a_button : 1u << GP_DPAD_DOWN;
+        sy.r.raw.lx = 32767, sy.r.raw.rt = 32767;
+        sy.r.motion_valid = 3;
+        sy.r.accel[0][1] = 9.80665f, sy.r.gyro[0][1] = 1;   // flat, face up, turning left
+        sy.r.accel[1][1] = 9.80665f;
+        npad_tick(0);
+        Common e;
+        uint64_t a = fc->a_button >= 0 ? PAD_A : PAD_DOWN;
+        uint64_t zr = fc->kind == PAD_KIND_JOY_LEFT ? 0 : PAD_ZR;   // ZR is a right Joy-Con's
+        int32_t lx = fc->kind == PAD_KIND_JOY_RIGHT ? 0 : PAD_STICK_MAX;
+        CHECK(newest(0, lifo, &e));
+        if (e.buttons != (a | zr | (lx ? 1ull << 18 : 0)) || e.lx != lx)
+            printf("    family case %d (%s): buttons %#llx lx %d\n", k, fc->d.name, (unsigned long long)e.buttons, e.lx);
+        CHECK_EQ(e.buttons, a | zr | (lx ? 1ull << 18 : 0));
+        CHECK_EQ(e.lx, lx);
+        // battery 50 %: level 2 where the console reports it for that controller
+        CHECK_EQ(sh32(NPAD(0) + (fc->style == 1 ? 0x419c : fc->kind == PAD_KIND_JOY_RIGHT ? 0x41a4 : 0x41a0)), 2);
+        CHECK_EQ(sy.player, fc->d.player_lights ? 1 : 0);
+        // six-axis: the sensor where the controller has one, else IsConnected clear
+        uint32_t six = fc->style == 1 ? 0x00000003u : fc->kind == PAD_KIND_JOY_RIGHT ? 0x00010005u : 0x00000005u;
+        hid_npad_six_axis(six, 1);
+        npad_tick(5 * MS);
+        SixAxisState s;
+        CHECK(newest_six(0, fc->style == 1 ? 0x1758 : fc->kind == PAD_KIND_JOY_RIGHT ? 0x2c70 : 0x2568, &s));
+        CHECK_EQ(s.attributes, fc->d.sensors ? 1u : 0u);
+        if (fc->d.sensors) CHECK(fabsf(s.accel[2] + 1) < 1e-4f && fabsf(s.gyro[2] - 1 / (2 * (float)M_PI)) < 1e-4f);
+        // vibration: the game's values on the controller's motors, on the next sample
+        PadVibration v = {1, 160, 0, 320};
+        uint32_t vh = fc->style == 1 ? 0x00000003u : fc->kind == PAD_KIND_JOY_RIGHT ? 0x00010005u : 0x00000005u;
+        CHECK_EQ(hid_npad_vibrate(vh, &v), fc->d.rumble);
+        npad_tick(10 * MS);
+        CHECK_EQ(sy.rumbles, fc->d.rumble);
+        if (fc->d.rumble)
+            CHECK_EQ(fc->kind == PAD_KIND_JOY_RIGHT ? sy.high : sy.low, 65535);
+        npad_device_remove(d);
+        pad_gamepad_free(d);
+    }
+    // face buttons by position: an Xbox pad's south button is the Switch's B
+    npad_test_reset();
+    Synth sy = {.r = {.connected = 1, .battery_percent = -1}};
+    GpSource src = {.ctx = &sy, .read = sy_read, .rumble = sy_rumble};
+    PadDevice *d = pad_gamepad_new(&FAMILY_CASES[1].d, &src, GP_FACE_POSITION);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    app_setup();
+    sy.r.raw.buttons = 1u << GP_SOUTH;
+    npad_tick(0);
+    Common e;
+    CHECK(newest(0, 0x28, &e) && e.buttons == PAD_B);
+    CHECK_EQ(sh32(NPAD(0) + 0x419c), 4);             // no battery reading: full, as a wired controller
+    // a controller that goes away (SDL says not connected): its npad empties
+    sy.r.connected = 0;
+    npad_tick(4 * MS);
+    CHECK_EQ(hid_npad_style(0), 0);
+    npad_device_remove(d);
+    pad_gamepad_free(d);
+    // HD rumble: a source that takes it gets the game's values as they come, on the side they are for
+    npad_test_reset();
+    sy = (Synth){.r = {.connected = 1, .battery_percent = -1}};
+    src = (GpSource){.ctx = &sy, .read = sy_read, .rumble = sy_rumble, .hd = sy_hd};
+    d = pad_gamepad_new(&FAMILY_CASES[6].d, &src, GP_FACE_LABEL);
+    CHECK_EQ(d->vibration, PAD_VIB_HD);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    app_setup();
+    PadVibration v = {0.5f, 160, 0.5f, 320};
+    CHECK_EQ(hid_npad_vibrate(0x00010003u, &v), 1);
+    CHECK_EQ(sy.hd, 1);
+    CHECK_EQ(sy.hd_side, 1);
+    npad_tick(0);
+    CHECK_EQ(sy.rumbles, 0);                         // not as plain rumble too
+    npad_device_remove(d);
+    pad_gamepad_free(d);
+    // four players from four families, mixed: each on its own npad in the order they came
+    npad_test_reset();
+    Synth s4[4];
+    PadDevice *d4[4];
+    static const int PICK[4] = {0, 4, 6, 10};   // Xbox 360, DualSense, Pro Controller, Joy-Con pair
+    for (int k = 0; k < 4; k++) {
+        s4[k] = (Synth){.r = {.connected = 1, .battery_percent = -1}};
+        GpSource s = {.ctx = &s4[k], .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+        d4[k] = pad_gamepad_new(&FAMILY_CASES[PICK[k]].d, &s, GP_FACE_LABEL);
+        npad_device_add(d4[k], NPAD_JOIN_OWN);
+    }
+    app_setup();
+    CHECK_EQ(hid_npad_style(0), 1);
+    CHECK_EQ(hid_npad_style(1), 1);
+    CHECK_EQ(hid_npad_style(2), 1);
+    CHECK_EQ(hid_npad_style(3), 4);
+    npad_tick(0);
+    CHECK_EQ(s4[1].player, 2);
+    CHECK_EQ(s4[2].player, 3);
+    CHECK_EQ(s4[3].player, 4);
+    for (int k = 0; k < 4; k++) npad_device_remove(d4[k]), pad_gamepad_free(d4[k]);
+    npad_test_reset();
 }
 
 static IpcRequest in(const void *data, uint32_t n) { return (IpcRequest){.in = data, .in_size = n}; }
 
+// ---- the hid service's commands
 static void t_hid_service(Cpu *c) {
+    npad_test_reset();
     IpcObject *hid = hid_new();
     IpcResponse rs;
     IpcRequest rq = {0};
@@ -111,20 +748,91 @@ static void t_hid_service(Cpu *c) {
     IpcObject *ar = rs.objects[0];
     CHECK_EQ(st_call(ar, 0, &rq, &rs), 0);    // GetSharedMemoryHandle
     CHECK_EQ(rs.ncopy, 1);
+    st_svc(c, 0x16, 1, (uint64_t)rs.copy[0]);
     ipc_object_unref(ar);
-    uint32_t vib[2] = {0x00000003u, 0};        // full key, npad No1, device 0
+    static const uint32_t QUIET[] = {1, 11, 21, 31, 103, 109};       // activations: nothing to answer
+    for (unsigned i = 0; i < sizeof QUIET / sizeof *QUIET; i++) CHECK_EQ(st_call(hid, QUIET[i], &rq, &rs), 0);
+    uint32_t styles[4] = {0x1f, 0, 0x81, 0};
+    rq = in(styles, 16);
+    CHECK_EQ(st_call(hid, 100, &rq, &rs), 0);       // SetSupportedNpadStyleSet
+    rq = in(&aruid, 8);
+    CHECK_EQ(st_call(hid, 101, &rq, &rs), 0);       // GetSupportedNpadStyleSet
+    CHECK_EQ(rs.out_size, 4);
+    CHECK_EQ(((uint32_t *)(void *)rs.out)[0], 0x1f);
+    uint32_t *ids = (uint32_t *)(uintptr_t)st_alloc(0x1000);
+    ids[0] = 0, ids[1] = 1, ids[2] = 0x20;
+    rq = in(&aruid, 8);
+    rq.x[0] = (IpcBuf){(uint64_t)(uintptr_t)ids, 12}, rq.x_index[0] = 0, rq.nx = 1;
+    CHECK_EQ(st_call(hid, 102, &rq, &rs), 0);       // SetSupportedNpadIdType through its X buffer
+    TestPad tp, tp2;
+    PadDevice *d = test_pad("pad 1", &tp), *d2 = test_pad("pad 2", &tp2);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    CHECK_EQ(hid_npad_style(0), 1);
+    uint32_t vib[2] = {0x00000003u, 0};             // full key, npad No1, device 0
     rq = in(vib, 8);
-    CHECK_EQ(st_call(hid, 200, &rq, &rs), 0);  // GetVibrationDeviceInfo
+    CHECK_EQ(st_call(hid, 200, &rq, &rs), 0);       // GetVibrationDeviceInfo
     CHECK_EQ(rs.out_size, 8);
     CHECK_EQ(((uint32_t *)(void *)rs.out)[0], 1);   // linear resonant actuator
     CHECK_EQ(((uint32_t *)(void *)rs.out)[1], 1);   // left
     vib[0] = 0x00010003u;
     CHECK_EQ(st_call(hid, 200, &rq, &rs), 0);
     CHECK_EQ(((uint32_t *)(void *)rs.out)[1], 2);   // right
-    CHECK_EQ(st_call(hid, 211, &rq, &rs), 0);       // IsVibrationDeviceMounted: No1 has the Pro Controller
+    CHECK_EQ(st_call(hid, 211, &rq, &rs), 0);       // IsVibrationDeviceMounted: No1 has a Pro Controller
     CHECK_EQ(rs.out[0], 1);
-    vib[0] = 0x00000109u;                            // style index 9: no such handle
+    vib[0] = 0x00010004u;                           // its Handheld handle: no Handheld controller
+    CHECK_EQ(st_call(hid, 211, &rq, &rs), 0);
+    CHECK_EQ(rs.out[0], 0);
+    vib[0] = 0x00000103u;                           // No2: nobody
+    CHECK_EQ(st_call(hid, 211, &rq, &rs), 0);
+    CHECK_EQ(rs.out[0], 0);
+    vib[0] = 0x00000109u;                           // style index 9: no such handle
     CHECK_EQ(st_call(hid, 200, &rq, &rs), R_INVALID_ARGUMENT);
+    // vibration values reach the controller on the handle's npad: one (201), several (206, 214)
+    struct { uint32_t h; float v[4]; uint32_t pad; uint64_t aruid; } one = {0x00010003u, {0.5f, 160, 0.25f, 320}, 0, 0x81};
+    rq = in(&one, sizeof one);
+    CHECK_EQ(st_call(hid, 201, &rq, &rs), 0);
+    CHECK_EQ(tp.vibrations, 1);
+    CHECK(tp.v[1].amp_low == 0.5f && tp.v[1].freq_low == 160 && tp.v[1].amp_high == 0.25f && tp.v[1].freq_high == 320);
+    uint32_t *hs = (uint32_t *)(uintptr_t)st_alloc(0x1000);
+    float *vs = (float *)(uintptr_t)st_alloc(0x1000);
+    hs[0] = 0x00000003u, hs[1] = 0x00010003u, hs[2] = 0x00000103u;   // No1 left and right, No2 left (nobody)
+    for (int k = 0; k < 12; k++) vs[k] = (float)(k + 1);
+    uint64_t in214[3] = {aruid, 2, 0};
+    rq = in(in214, 24);
+    rq.x[0] = (IpcBuf){(uint64_t)(uintptr_t)hs, 12}, rq.x[1] = (IpcBuf){(uint64_t)(uintptr_t)vs, 48};
+    rq.x_index[0] = 0, rq.x_index[1] = 1, rq.nx = 2;
+    for (uint32_t cmd = 206; cmd <= 214; cmd += 8) {
+        tp.vibrations = 0;
+        CHECK_EQ(st_call(hid, cmd, &rq, &rs), 0);
+        CHECK_EQ(tp.vibrations, 2);
+        CHECK(tp.v[0].amp_low == 1 && tp.v[0].freq_high == 4 && tp.v[1].amp_low == 5 && tp.v[1].freq_high == 8);
+    }
+    rq.x[1].size = 32;                              // a value short
+    CHECK_EQ(st_call(hid, 214, &rq, &rs), R_INVALID_ARGUMENT);
+    cfg_set("vibration", "0", "self-test");         // vibration off: nothing reaches the controller
+    tp.vibrations = 0;
+    rq = in(&one, sizeof one);
+    CHECK_EQ(st_call(hid, 201, &rq, &rs), 0);
+    CHECK_EQ(tp.vibrations, 0);
+    cfg_set("vibration", "1", "self-test");
+    // the six-axis sensor commands
+    uint32_t sensor[4] = {0x00000003u, 0, 0x81, 0};
+    rq = in(sensor, 16);
+    CHECK_EQ(st_call(hid, 66, &rq, &rs), 0);        // StartSixAxisSensor
+    tp.s.motion_valid = 1, tp.s.motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0}};
+    npad_tick(0);
+    SixAxisState s;
+    CHECK(newest_six(0, 0x1758, &s) && s.sampling == 1);
+    CHECK_EQ(st_call(hid, 67, &rq, &rs), 0);        // StopSixAxisSensor
+    npad_tick(10 * MS);
+    CHECK(newest_six(0, 0x1758, &s) && s.sampling == 1);
+    sensor[1] = 1;                                  // SetGyroscopeZeroDriftMode(Standard)
+    CHECK_EQ(st_call(hid, 79, &rq, &rs), 0);
+    sensor[1] = 3;
+    CHECK_EQ(st_call(hid, 79, &rq, &rs), R_INVALID_ARGUMENT);
+    sensor[0] = 0x00000002u;                        // style index 2: no six-axis sensor handle
+    CHECK_EQ(st_call(hid, 66, &rq, &rs), R_INVALID_ARGUMENT);
+    // npads: assignment modes, swap, merge, disconnect
     uint64_t mode[2] = {aruid, 2};
     rq = in(mode, 16);
     CHECK_EQ(st_call(hid, 128, &rq, &rs), 0);       // SetNpadHandheldActivationMode(None)
@@ -134,48 +842,36 @@ static void t_hid_service(Cpu *c) {
     mode[1] = 5;
     rq = in(mode, 16);
     CHECK_EQ(st_call(hid, 128, &rq, &rs), R_INVALID_ARGUMENT);
-    uint32_t swap[4] = {2, 3, 0x81, 0};             // two npads with no controller: nothing moves
-    rq = in(swap, 16);
-    CHECK_EQ(st_call(hid, 130, &rq, &rs), 0);
-    CHECK_EQ(st_call(hid, 125, &rq, &rs), 0);       // MergeSingleJoyAsDualJoy: the same
     uint32_t bad[4] = {0x11, 0, 0x81, 0};
     rq = in(bad, 16);
     CHECK_EQ(st_call(hid, 124, &rq, &rs), R_INVALID_ARGUMENT);   // npad id 0x11 is none
-    uint32_t no1[4] = {0, 0, 0x81, 0};
-    rq = in(no1, 16);
+    uint32_t no1[6] = {0, 0, 0x81, 0, 0, 0};       // No1, aruid, device type 0 (left)
+    rq = in(no1, 24);
     for (uint32_t cmd = 122; cmd <= 124; cmd++) CHECK_EQ(st_call(hid, cmd, &rq, &rs), 0);   // assignment modes
-    rq = in(&aruid, 8);
-    static const uint32_t QUIET[] = {1, 11, 21, 31, 103, 109};       // activations: nothing to answer
-    for (unsigned i = 0; i < sizeof QUIET / sizeof *QUIET; i++) CHECK_EQ(st_call(hid, QUIET[i], &rq, &rs), 0);
-    CHECK_EQ(st_call(hid, 101, &rq, &rs), 0);       // GetSupportedNpadStyleSet: what input-hid-shmem set
-    CHECK_EQ(rs.out_size, 4);
-    CHECK_EQ(((uint32_t *)(void *)rs.out)[0], 0x1f);
-    uint32_t styles[4] = {0x1f, 0, 0x81, 0};
-    rq = in(styles, 16);
-    CHECK_EQ(st_call(hid, 100, &rq, &rs), 0);
-    uint32_t *ids = (uint32_t *)(uintptr_t)st_alloc(0x1000);
-    ids[0] = 0, ids[1] = 0x20;
-    rq = in(&aruid, 8);
-    rq.x[0] = (IpcBuf){(uint64_t)(uintptr_t)ids, 8}, rq.x_index[0] = 0, rq.nx = 1;
-    CHECK_EQ(st_call(hid, 102, &rq, &rs), 0);       // SetSupportedNpadIdType through its X buffer
-    CHECK_EQ(hid_npad_style(0), 1);                 // No1 is still supported: still connected
+    CHECK_EQ(st_call(hid, 133, &rq, &rs), 0);       // ...SingleWithDestination: a Pro Controller, nothing moves
+    CHECK_EQ(rs.out_size, 8);
+    CHECK_EQ(((uint32_t *)(void *)rs.out)[0], 0);
+    no1[4] = 2;                                     // device type 2: none
+    CHECK_EQ(st_call(hid, 123, &rq, &rs), R_INVALID_ARGUMENT);
+    rq = in(no1, 16);
+    CHECK_EQ(st_call(hid, 123, &rq, &rs), R_INVALID_ARGUMENT);   // no device type
+    CHECK_EQ(st_call(hid, 124, &rq, &rs), 0);       // Dual again (No1)
+    npad_device_add(d2, NPAD_JOIN_OWN);
+    CHECK_EQ(hid_npad_style(1), 1);
+    uint32_t pair[4] = {0, 1, 0x81, 0};
+    rq = in(pair, 16);
+    tp.s.buttons = PAD_A, tp2.s.buttons = PAD_B;
+    CHECK_EQ(st_call(hid, 130, &rq, &rs), 0);       // SwapNpadAssignment(No1, No2)
+    npad_tick(20 * MS);
+    Common e;
+    CHECK(newest(0, 0x28, &e) && e.buttons == PAD_B);
+    CHECK_EQ(st_call(hid, 125, &rq, &rs), R_HID(601));   // MergeSingleJoyAsDualJoy: Pro Controllers
     uint64_t hold[2] = {aruid, 0};
     rq = in(hold, 16);
     CHECK_EQ(st_call(hid, 120, &rq, &rs), 0);       // SetNpadJoyHoldType(Vertical)
     rq = in(&aruid, 8);
     CHECK_EQ(st_call(hid, 121, &rq, &rs), 0);
     CHECK_EQ(rs.out[0], 0);
-    uint32_t sensor[4] = {0x00000003u, 0, 0x81, 0};
-    rq = in(sensor, 16);
-    for (uint32_t cmd = 66; cmd <= 67; cmd++) CHECK_EQ(st_call(hid, cmd, &rq, &rs), 0);
-    CHECK_EQ(st_call(hid, 79, &rq, &rs), 0);
-    sensor[0] = 0x00000002u;                        // style index 2: no six-axis sensor handle
-    CHECK_EQ(st_call(hid, 66, &rq, &rs), R_INVALID_ARGUMENT);
-    uint8_t values[0x20] = {0};
-    rq = in(values, sizeof values);
-    CHECK_EQ(st_call(hid, 201, &rq, &rs), 0);       // vibration values: taken, not played
-    CHECK_EQ(st_call(hid, 206, &rq, &rs), 0);
-    CHECK_EQ(st_call(hid, 214, &rq, &rs), 0);
     rq = in(&aruid, 8);
     CHECK_EQ(st_call(hid, 203, &rq, &rs), 0);       // CreateActiveVibrationDeviceList
     CHECK_EQ(rs.nobjects, 1);
@@ -191,21 +887,22 @@ static void t_hid_service(Cpu *c) {
     CHECK_EQ(st_call(hid, 1004, &rq, &rs), 0);
     rq = in(touch, 4);
     CHECK_EQ(st_call(hid, 1004, &rq, &rs), R_INVALID_SIZE);
-    // the controller leaves npad No1: the npad shows no style and its style event is signalled
+    // DisconnectNpad(No1): the npad shows no style and its style event is signalled
     uint32_t id0[2] = {0, 0};
     rq = in(id0, 8);
     CHECK_EQ(st_call(hid, 106, &rq, &rs), 0);       // AcquireNpadStyleSetUpdateEventHandle
     CHECK_EQ(rs.ncopy, 1);
     uint32_t eh = rs.copy[0];
-    uint64_t hs = st_alloc(0x1000);
-    *(uint32_t *)(uintptr_t)hs = eh;
-    CHECK_EQ(st_svc(c, 0x17, 1, (uint64_t)eh), 0);  // ResetSignal: clear what the connection left
+    signalled(c, eh);                               // clear what the connections left
     uint64_t disc[2] = {0, aruid};
     rq = in(disc, 16);
     CHECK_EQ(st_call(hid, 107, &rq, &rs), 0);       // DisconnectNpad(No1)
     CHECK_EQ(hid_npad_style(0), 0);
-    CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)0), 0);   // signalled
+    CHECK(signalled(c, eh));
+    st_svc(c, 0x16, 1, (uint64_t)eh);
     ipc_object_unref(hid);
+    npad_device_remove(d), npad_device_remove(d2);
+    npad_test_reset();
     IpcObject *fr = friend_u_new();
     rq = (IpcRequest){0};
     CHECK_EQ(st_call(fr, 0, &rq, &rs), 0);          // CreateFriendService
@@ -214,9 +911,239 @@ static void t_hid_service(Cpu *c) {
     ipc_object_unref(fr);
 }
 
+// ---- choosing the players' controllers (player1..player4, input.md#choosing-the-players) and the identities they name
+static int on_npad(int i, const char *name) {   // npad i shows the controller called name
+    const char *h = npad_test_holder(i);
+    return hid_npad_style((uint32_t)i) != 0 && h && !strcmp(h, name);
+}
+
+static void t_choices(Cpu *c) {
+    (void)c;
+    // identities (pad_map_identity): the serial first, then a Windows device path, then a rank among identical ones
+    char id[PAD_ID_MAX];
+    CHECK(pad_map_identity(0x054c, 0x0ce6, "a0:ab:51:01:02:03", "\\\\?\\HID#VID_054C", 1, id, sizeof id));
+    CHECK(!strcmp(id, "054c:0ce6:s=a0_ab_51_01_02_03"));
+    CHECK(pad_map_identity(0x057e, 0x2009, "", "\\\\?\\HID#VID_057E&PID_2009#7&1a2b&0&0000#{4d1e55b2}", 1, id, sizeof id));
+    CHECK(!strncmp(id, "057e:2009:p=", 12) && strlen(id) == 20);
+    char again[PAD_ID_MAX];   // the same path, the same identity; another port, another
+    pad_map_identity(0x057e, 0x2009, NULL, "\\\\?\\HID#VID_057E&PID_2009#7&1a2b&0&0000#{4d1e55b2}", 3, again, sizeof again);
+    CHECK(!strcmp(id, again));
+    pad_map_identity(0x057e, 0x2009, NULL, "\\\\?\\HID#VID_057E&PID_2009#7&1a2b&0&0001#{4d1e55b2}", 1, again, sizeof again);
+    CHECK(strcmp(id, again) != 0);
+    CHECK(pad_map_identity(0x045e, 0x028e, NULL, "XInput#0", 2, id, sizeof id) && !strcmp(id, "045e:028e:n=2"));
+    CHECK(pad_map_identity(0x045e, 0x028e, NULL, "/dev/input/event7", 1, id, sizeof id) && !strcmp(id, "045e:028e:n=1"));
+    CHECK(!pad_map_path_stable("XInput#0") && !pad_map_path_stable("/dev/hidraw3") && !pad_map_path_stable(NULL));
+    static const char *const OK[] = {"auto", "none", "keyboard", "script2", "054c:0ce6:s=a0-ab-51-01-02-03",
+                                     "057e:2009:p=0123abcd", "045e:028e:n=1", "054c:0ce6:s=x.2"};
+    static const char *const BAD[] = {"", "Auto", "keybaord", "script", "script0", "054C:0ce6:s=1", "054c:0ce6:q=1",
+                                      "054c:0ce6:s=", "054c-0ce6:s=1", "054c:0ce6:s=a b"};
+    for (size_t k = 0; k < sizeof OK / sizeof *OK; k++) CHECK(pad_map_choice_valid(OK[k]));
+    for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) CHECK(!pad_map_choice_valid(BAD[k]));
+
+    // the options as the composition root reads them: automatic by default, a typo automatic (said), duplicates refused
+    InputChoice ch[INPUT_PLAYERS];
+    char why[256] = "";
+    const char *v1[INPUT_PLAYERS] = {"auto", "054c:0ce6:s=aa", "none", "keybaord"};
+    CHECK(input_parse_players(v1, ch, why, sizeof why));
+    CHECK(!ch[0].none && !ch[0].id[0] && !strcmp(ch[1].id, "054c:0ce6:s=aa") && ch[2].none && !ch[3].id[0]);
+    const char *v2[INPUT_PLAYERS] = {"045e:028e:n=1", "auto", "045e:028e:n=1", "auto"};
+    CHECK(!input_parse_players(v2, ch, why, sizeof why));
+    CHECK(strstr(why, "player1 and player3") && strstr(why, "--list-controllers"));
+    const char *v3[INPUT_PLAYERS] = {"keyboard", "keyboard", "auto", "auto"};
+    CHECK(!input_parse_players(v3, ch, why, sizeof why));
+    const char *v4[INPUT_PLAYERS] = {"none", "none", "auto", "auto"};   // none twice is no controller twice
+    CHECK(input_parse_players(v4, ch, why, sizeof why));
+
+    TestPad tp[5];
+    PadDevice *d[5];
+    static const char *const NAMES[5] = {"pad A", "pad B", "pad C", "pad X", "pad Z"};
+    static const char *const IDS[5] = {"057e:2009:s=aa", "045e:028e:n=1", "045e:028e:n=2", "054c:0ce6:s=bb",
+                                       "054c:0ce6:s=cc"};
+    for (int k = 0; k < 5; k++) {
+        d[k] = test_pad(NAMES[k], &tp[k]);
+        snprintf(d[k]->id, sizeof d[k]->id, "%s", IDS[k]);
+    }
+
+    // automatic: the order of connection (the console's)
+    npad_test_reset();
+    app_setup();
+    npad_choices_settle();
+    npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
+    CHECK(on_npad(0, "pad A") && on_npad(1, "pad B"));
+    npad_device_remove(d[0]), npad_device_remove(d[1]);
+
+    // fixed: player 1 is pad X; pad A, connecting first, leaves No1 to it; pad X takes No1 when it connects
+    npad_test_reset();
+    app_setup();
+    npad_choose(1, NPAD_CHOICE_DEVICE, IDS[3]);
+    npad_device_add(d[0], NPAD_JOIN_OWN);
+    CHECK(on_npad(1, "pad A") && hid_npad_style(0) == 0);
+    npad_device_add(d[3], NPAD_JOIN_OWN);
+    npad_choices_settle();
+    CHECK(on_npad(0, "pad X") && on_npad(1, "pad A"));
+    CHECK_EQ(tp[3].player, 1);
+    CHECK_EQ(tp[0].player, 2);
+    // replug: pad X goes; pad B connecting meanwhile does not take No1; pad X comes back to No1
+    npad_device_remove(d[3]);
+    CHECK_EQ(hid_npad_style(0), 0);
+    npad_device_add(d[1], NPAD_JOIN_OWN);
+    CHECK(on_npad(2, "pad B") && hid_npad_style(0) == 0);
+    npad_device_add(d[3], NPAD_JOIN_OWN);
+    CHECK(on_npad(0, "pad X"));
+    // turned off and on (a Bluetooth controller asleep): the same
+    tp[3].s.connected = 0;
+    npad_tick(0);
+    CHECK_EQ(hid_npad_style(0), 0);
+    tp[3].s.connected = 1;
+    npad_tick(4 * MS);
+    CHECK(on_npad(0, "pad X"));
+    npad_device_remove(d[0]), npad_device_remove(d[1]), npad_device_remove(d[3]);
+
+    // missing at the start: player 2 named pad Z, which is not connected; pad A and pad B wait on No1 and No3 until
+    // the start's devices are found, then player 2 is automatic: pad B takes No2
+    npad_test_reset();
+    app_setup();
+    npad_choose(2, NPAD_CHOICE_DEVICE, IDS[4]);
+    npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
+    CHECK(on_npad(0, "pad A") && on_npad(2, "pad B") && hid_npad_style(1) == 0);
+    npad_choices_settle();
+    CHECK(on_npad(0, "pad A") && on_npad(1, "pad B") && hid_npad_style(2) == 0);
+    // pad Z connects later: its npad is held, so it takes the next free one; from then on No2 is kept for it
+    npad_device_add(d[4], NPAD_JOIN_OWN);
+    CHECK(on_npad(2, "pad Z"));
+    npad_device_remove(d[1]);   // pad B leaves No2; pad C connecting does not take it (kept for pad Z)
+    npad_device_add(d[2], NPAD_JOIN_OWN);
+    CHECK(on_npad(3, "pad C") && hid_npad_style(1) == 0);
+    npad_device_remove(d[4]), npad_device_add(d[4], NPAD_JOIN_OWN);   // pad Z replugged: its own No2
+    CHECK(on_npad(1, "pad Z"));
+    npad_device_remove(d[0]), npad_device_remove(d[2]), npad_device_remove(d[4]);
+
+    // none: No2 is given to no controller; the keyboard named for player 3 sits there, not feeding player 1
+    npad_test_reset();
+    app_setup();
+    npad_choose(2, NPAD_CHOICE_NONE, NULL);
+    npad_choose(3, NPAD_CHOICE_DEVICE, "keyboard");
+    TestPad kt;
+    PadDevice *kb = test_pad("keys", &kt);
+    snprintf(kb->id, sizeof kb->id, "keyboard");
+    npad_device_add(kb, NPAD_JOIN_OWN);   // input_start adds the keyboard before the gamepads are found
+    npad_choices_settle();
+    npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
+    CHECK(on_npad(2, "keys") && on_npad(0, "pad A") && on_npad(3, "pad B") && hid_npad_style(1) == 0);
+    npad_device_remove(kb), npad_device_remove(d[0]), npad_device_remove(d[1]);
+
+    // player1=none: a player-1 feeder feeds nobody
+    npad_test_reset();
+    app_setup();
+    npad_choose(1, NPAD_CHOICE_NONE, NULL);
+    npad_choices_settle();
+    npad_device_add(kb, NPAD_JOIN_PLAYER1);
+    CHECK_EQ(hid_npad_style(0), 0);
+    npad_device_add(d[0], NPAD_JOIN_OWN);
+    CHECK(on_npad(1, "pad A") && hid_npad_style(0) == 0);
+    npad_device_remove(kb), npad_device_remove(d[0]);
+    npad_test_reset();
+    for (int k = 0; k < 5; k++) free(d[k]);
+    free(kb);
+}
+
+// Player 1's look for the button icons (input.md#for-button-icons): the family of No1's controller as the table names
+// it, the half and the sideways hold of a split pair, the face-buttons option, and one observer call per change.
+static void count_call(void *ctx) { (*(int *)ctx)++; }
+static const FamilyCase *family_case(const char *family) {
+    for (size_t k = 0; k < sizeof FAMILY_CASES / sizeof *FAMILY_CASES; k++)
+        if (!strcmp(FAMILY_CASES[k].family, family)) return &FAMILY_CASES[k];
+    return NULL;
+}
+static int look_is(const char *family, int half, int sideways) {
+    InputLook l;
+    input_player1_look(&l);
+    return (family ? l.family && !strcmp(l.family, family) : !l.family) && l.half == half && l.sideways == sideways;
+}
+
+static void t_look(Cpu *c) {
+    (void)c;
+    // the scripted controller's family is a row of the table; the keyboard's is a row of its own
+    int script_row = 0, keyboard_row = 0;
+    for (int k = 0; k < pad_map_families(); k++) {
+        script_row |= !strcmp(pad_map_family_at(k)->family, PAD_FAMILY_SCRIPT);
+        keyboard_row |= !strcmp(pad_map_family_at(k)->family, PAD_FAMILY_KEYBOARD);
+    }
+    CHECK(script_row && !keyboard_row);
+    PadDevice *script = pad_script_new(NULL);
+    CHECK(!strcmp(script->family, PAD_FAMILY_SCRIPT));
+
+    npad_test_reset();
+    app_setup();
+    int calls = 0;
+    CHECK(input_look_observe(count_call, &calls));
+    CHECK(look_is(NULL, 0, 0));
+    InputLook l;
+    input_player1_look(&l);
+    CHECK_EQ(l.face, INPUT_FACE_LABEL);   // the option's default
+    cfg_set("face-buttons", "position", "self-test");
+    input_player1_look(&l);
+    CHECK_EQ(l.face, INPUT_FACE_POSITION);
+    cfg_set("face-buttons", "label", "self-test");
+    // the keyboard alone is player 1's controller
+    PadDevice *kbd = pad_keyboard_new("default");
+    npad_device_add(kbd, NPAD_JOIN_PLAYER1);
+    npad_tick(0);
+    CHECK_EQ(calls, 1);
+    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
+    input_player1_look(&l);
+    CHECK_EQ(l.generation, 1);
+    // a DualSense connects: it is player 1 (the keyboard feeds it); one call, none in a round without a change
+    const FamilyCase *ds = family_case("DualSense"), *pair = family_case("Joy-Con pair");
+    CHECK(ds && pair);
+    Synth sy = {.r = {.connected = 1}}, sp = {.r = {.connected = 1}};
+    GpSource src = {.ctx = &sy, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+    PadDevice *d = pad_gamepad_new(&ds->d, &src, GP_FACE_LABEL);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_tick(4 * MS);
+    CHECK_EQ(calls, 2);
+    CHECK(look_is("DualSense", 0, 0));
+    npad_tick(8 * MS);
+    CHECK_EQ(calls, 2);
+    // it goes: the keyboard again
+    npad_device_remove(d);
+    npad_tick(12 * MS);
+    CHECK_EQ(calls, 3);
+    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
+    // a Joy-Con pair: player 1; the game splits it (its left Joy-Con, sideways), then merges it again
+    GpSource ps = {.ctx = &sp, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+    PadDevice *jp = pad_gamepad_new(&pair->d, &ps, GP_FACE_LABEL);
+    npad_device_add(jp, NPAD_JOIN_OWN);
+    npad_tick(16 * MS);
+    CHECK(look_is("Joy-Con pair", 0, 0));
+    uint32_t to = 0;
+    CHECK_EQ(hid_npad_joy_single(0, 0, &to), 1);
+    npad_tick(20 * MS);
+    CHECK(look_is("Joy-Con pair", 1, 1));
+    CHECK_EQ(hid_npad_merge(0, to), 0);
+    npad_tick(24 * MS);
+    CHECK(look_is("Joy-Con pair", 0, 0));
+    CHECK_EQ(calls, 6);
+    npad_device_remove(jp), npad_device_remove(kbd);
+    npad_tick(28 * MS);
+    CHECK(look_is(NULL, 0, 0));
+    CHECK_EQ(calls, 7);
+    npad_test_reset();
+    pad_gamepad_free(d), pad_gamepad_free(jp);
+    free(kbd->state), free(kbd);
+    free(script->state), free(script);
+}
+
 const SelfTest st_input[] = {
     {"input-pad-script", NULL, t_pad_script},
+    {"input-maps", NULL, t_maps},
     {"input-hid-shmem", NULL, t_hid_shmem},
+    {"input-players", NULL, t_players},
+    {"input-six-axis", NULL, t_six_axis},
+    {"input-joycons", NULL, t_joycons},
+    {"input-families", NULL, t_families},
     {"input-hid-service", NULL, t_hid_service},
+    {"input-choices", NULL, t_choices},
+    {"input-look", NULL, t_look},
     {NULL, NULL, NULL},
 };

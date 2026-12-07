@@ -39,3 +39,4 @@
 #define R_RO(d) R_MODULE(22, d)
 #define R_ACCOUNT(d) R_MODULE(124, d)
 #define R_AM(d) R_MODULE(128, d)
+#define R_HID(d) R_MODULE(202, d)

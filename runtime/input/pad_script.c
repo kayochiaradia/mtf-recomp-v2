@@ -1,9 +1,11 @@
-// The scripted Pro Controller: buttons and sticks from a text file, by time since the run started.
+// The scripted Pro Controller: buttons, sticks, motion and connection from a text file, by time since the run started.
 // doc: docs/dev/reference/input.md#pad-scripts
 //
-// One step per line: `<seconds> <what>`, where what is `-` (nothing held) or names joined by `+`: A B X Y L R ZL ZR
-// PLUS MINUS LEFT UP RIGHT DOWN LS RS (the buttons) and LX=<v> LY=<v> RX=<v> RY=<v> (sticks, -1..1). A step holds
-// until the next one; `#` starts a comment. Times must not go back. Example: `2.0 A` then `2.1 -` taps A at 2 s.
+// One step per line: `<seconds> <what>`, where what is `-` (nothing held) or items joined by `+`: A B X Y L R ZL ZR
+// PLUS MINUS LEFT UP RIGHT DOWN LS RS (the buttons), LX=<v> LY=<v> RX=<v> RY=<v> (sticks, -1..1), AX= AY= AZ= (the
+// acceleration in G) and GX= GY= GZ= (the angular velocity in revolutions a second) for motion, and OFF (the controller
+// turned off until a later step without OFF). A step holds until the next one; `#` starts a comment. Times must not
+// go back. Example: `2.0 A` then `2.1 -` taps A at 2 s. Without motion items the controller lies flat at rest.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,19 +23,37 @@ static const struct { const char *name; uint64_t bit; } NAMES[] = {
     {"RIGHT", PAD_RIGHT}, {"DOWN", PAD_DOWN}, {"LS", PAD_STICK_L}, {"RS", PAD_STICK_R},
 };
 
+// `name=<v>` with v in [lo, hi]
+static int number(const char *it, const char *name, double lo, double hi, double *v) {
+    size_t n = strlen(name);
+    if (strncmp(it, name, n)) return 0;
+    char *end;
+    *v = strtod(it + n, &end);
+    return !*end && *v >= lo && *v <= hi ? 1 : -1;
+}
+
 static int parse_item(const char *it, PadState *s) {
     for (size_t i = 0; i < sizeof NAMES / sizeof *NAMES; i++)
         if (!strcmp(it, NAMES[i].name)) return s->buttons |= NAMES[i].bit, 1;
+    if (!strcmp(it, "OFF")) return s->connected = 0, 1;
     static const char *const AXES[] = {"LX=", "LY=", "RX=", "RY="};
     int32_t *axis[] = {&s->lx, &s->ly, &s->rx, &s->ry};
-    for (int k = 0; k < 4; k++)
-        if (!strncmp(it, AXES[k], 3)) {
-            char *end;
-            double v = strtod(it + 3, &end);
-            if (*end || v < -1 || v > 1) return 0;
-            *axis[k] = (int32_t)(v * PAD_STICK_MAX);
-            return 1;
-        }
+    double v;
+    for (int k = 0; k < 4; k++) {
+        int r = number(it, AXES[k], -1, 1, &v);
+        if (r) return r > 0 ? (*axis[k] = (int32_t)(v * PAD_STICK_MAX), 1) : 0;
+    }
+    // motion: 16 G and 8 revolutions a second bound what a controller's sensors measure (input.md#six-axis-sensors)
+    static const char *const MOTION[] = {"AX=", "AY=", "AZ=", "GX=", "GY=", "GZ="};
+    for (int k = 0; k < 6; k++) {
+        int r = number(it, MOTION[k], k < 3 ? -16 : -8, k < 3 ? 16 : 8, &v);
+        if (!r) continue;
+        if (r < 0) return 0;
+        if (!s->motion_valid) s->motion_valid = 1, s->motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0}};
+        if (k < 3) s->motion[0].accel[k] = (float)v;
+        else s->motion[0].gyro[k - 3] = (float)v;
+        return 1;
+    }
     return 0;
 }
 
@@ -54,10 +74,10 @@ static void load(Script *sc, const char *path) {
         char *what = strtok(NULL, " \t\r\n");
         if (*end || at < last || !what) rt_fatal("pad script %s:%d: want `<seconds, not going back> <what>`", path, no);
         last = at;
-        Step st = {(uint64_t)(at * 1e9), {0}};
+        Step st = {(uint64_t)(at * 1e9), {.connected = 1, .battery = PAD_BATTERY_UNKNOWN}};
         if (strcmp(what, "-"))
             for (char *it = strtok(what, "+"); it; it = strtok(NULL, "+"))
-                if (!parse_item(it, &st.s)) rt_fatal("pad script %s:%d: `%s` is no button or stick", path, no, it);
+                if (!parse_item(it, &st.s)) rt_fatal("pad script %s:%d: `%s` is no button, stick, motion or OFF", path, no, it);
         if (!(sc->steps = realloc(sc->steps, (size_t)(sc->n + 1) * sizeof *sc->steps))) rt_fatal("pad script: out of memory");
         sc->steps[sc->n++] = st;
     }
@@ -67,7 +87,7 @@ static void load(Script *sc, const char *path) {
 
 static void sample(PadDevice *d, uint64_t t, PadState *out) {
     const Script *sc = d->state;
-    memset(out, 0, sizeof *out);
+    *out = (PadState){.connected = 1, .battery = PAD_BATTERY_UNKNOWN};
     for (int i = 0; i < sc->n && sc->steps[i].at_ns <= t; i++) *out = sc->steps[i].s;
 }
 
@@ -76,8 +96,11 @@ PadDevice *pad_script_new(const char *path) {
     Script *sc = calloc(1, sizeof *sc);
     if (!d || !sc) rt_fatal("input: out of memory");
     if (path && *path) load(sc, path);
-    // A Pro Controller: FullKey style and device type; its colours are the black body and grey buttons of the Switch
-    // Pro Controller (an assumption: no Switch 2 controller was read; input.md#known-problems).
-    *d = (PadDevice){"Pro Controller (script)", 1u << 0, 1u << 0, 0xFF323232u, 0xFFE6E6E6u, sample, sc};
+    // A Pro Controller with its sensor (lying at rest unless the script moves it); its colours are the black body and
+    // grey buttons of the Switch Pro Controller (an assumption: no Switch 2 controller was read;
+    // input.md#known-problems). It has no actuator and no player lights.
+    *d = (PadDevice){.name = "Pro Controller (script)", .family = PAD_FAMILY_SCRIPT, .kind = PAD_KIND_FULL,
+                     .sensors = 1, .colors = {0xFF323232u, 0xFFE6E6E6u}, .sample = sample, .state = sc};
+    snprintf(d->id, sizeof d->id, "script");   // input.c numbers them: "script1", "script2".. in the option's order
     return d;
 }

@@ -28,7 +28,7 @@
 #include "memory/mem.h"
 #include "nvn/nvn_front.h"
 #include "override/overrides.h"
-#include "input/hid_shmem.h"
+#include "input/input.h"
 #include "platform/platform.h"
 #include "services/aud_server.h"
 #include "services/services.h"
@@ -105,7 +105,7 @@ static void on_exit_report(int code) {
         frames_report();
         adsp_report();
         video_report();
-        hid_report();
+        input_stop();
         kern_dump_threads();
     }
 }
@@ -174,6 +174,7 @@ static void usage(void) {
            "  Boots Mario Tennis Fever from build/game/<version> (tools/prepare/extract.py and setup.py prepare it).\n"
            "  --selftest       runs the runtime's own tests (no game needed); --selftest=NAME runs one\n"
            "  --bench-romfs    measures RomFS reads of the archive 42 on the prepared copy (no boot)\n"
+           "  --list-controllers  prints the controllers connected now, one line each, for a launcher (no boot)\n"
            "  --help           this text\n"
            "Options (each also an environment variable):\n");
     cfg_print_help();
@@ -181,7 +182,7 @@ static void usage(void) {
 
 int mtf_main(int argc, char **argv) {
     const char *selftest = NULL;
-    int bench = 0, devices = 0;
+    int bench = 0, devices = 0, controllers = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             find_root();
@@ -193,6 +194,7 @@ int mtf_main(int argc, char **argv) {
         else if (!strncmp(argv[i], "--selftest=", 11)) selftest = argv[i] + 11;
         else if (!strcmp(argv[i], "--bench-romfs")) bench = 1;
         else if (!strcmp(argv[i], "--vk-devices")) devices = 1;
+        else if (!strcmp(argv[i], "--list-controllers")) controllers = 1;
         else if (cfg_is_option(argv[i])) {
             i += cfg_option_words(argv[i], i + 1 < argc ? argv[i + 1] : NULL) - 1;   // its value, if it takes one
         } else {
@@ -247,6 +249,11 @@ int mtf_main(int argc, char **argv) {
         log_flush();
         return n < 0 ? 2 : 0;
     }
+    if (controllers) {   // input.md#for-a-launcher
+        int r = input_list_controllers(stdout);
+        log_flush();
+        return r;
+    }
     if (cfg_str("replay")[0]) {   // a capture through Vulkan, without the game (replay.md)
         gfx_host_set(replay_host());
         const GfxBackend *b = make_vulkan(name);
@@ -263,6 +270,10 @@ int mtf_main(int argc, char **argv) {
                     st.seconds > 0 ? st.frames / st.seconds : 0.0);
         log_flush();
         return r;
+    }
+    if (!input_check_options()) {   // two players naming one controller: refused before anything starts
+        log_flush();
+        return 2;
     }
     const GameGlue *g = game_glue();
     if (!g) {
@@ -290,7 +301,7 @@ int mtf_main(int argc, char **argv) {
     video_register();
     vpool_set_write_hook(nvn_host_wrote);   // decoded pictures: the graphics back end refreshes what a pool holds
     audsrv_register();
-    hid_npad_attach(pad_script_new(cfg_str("pad-script")));
+    input_start();
     nvn_front_register();
     nvn_set_present_hook(frames_on_present);
     frames_start();
