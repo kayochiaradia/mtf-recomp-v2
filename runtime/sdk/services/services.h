@@ -49,5 +49,9 @@ IpcObject *applet_oe_new(void); // applet.c
 IpcObject *hid_new(void);       // hid.c
 IpcObject *friend_u_new(void);  // friends.c
 IpcObject *pctl_new(void);      // pctl.c
+IpcObject *nfp_user_new(void);  // nfp.c
+// nfp.c, for the self-tests: where the NFC readers come from, a function giving the style an npad shows (0: no
+// controller); NULL restores hid's (runtime/input/npad.c)
+void nfp_set_npad_source(uint32_t (*style)(uint32_t npad_id));
 IpcObject *time_u_new(void);    // time.c
 IpcObject *pl_u_new(void);      // pl.c

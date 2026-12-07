@@ -228,6 +228,40 @@ hid.c`). Its session reports a pointer buffer of 0x1000 bytes (`input.md#known-p
 boot reaches it from `nn::friends::Initialize` and sends no command to the friend service yet; its first command will
 stop the run naming it. Talking to Nintendo's online services is not a goal (`ARCHITECTURE.md` section 1).
 
+### nfp:user
+
+The amiibo service (`nfp.c`): `IUserManager` 0 `CreateUserInterface` returns an `nn::nfp::detail::IUser`. The runtime
+answers as a console that has NFC switched on, a reader in each controller that has one, and **no amiibo ever held
+to a reader**; so the service holds a state machine (below) and no tag data.
+
+The measured use (2026-12-07, `avx2`, `--gpu null`, this change): confirming Free Play's rules makes the game send,
+in this order, `GetServiceHandle "nfp:user"` (caller `nro0+0x91be50`), 0 `CreateUserInterface`, 0 `InitializeNfp`,
+23 `AttachAvailabilityChangeEvent`, then about 4 s later 19 `GetState` and 1 `FinalizeNfp`. It sends no
+`ListDevices` and starts no detection on that screen.
+
+| Command (IUser) | Answer | Source |
+|---|---|---|
+| 0 `InitializeNfp(pid, u64 aruid, u64 0, buffer)`, 300 `InitializeWithExtendedApplicationArea` | success; needs the process id (`R_INVALID_HANDLE`, as the other services); the library is Initialized and every device Initialized | switchbrew "NFC services"; the SDK's client (`nn::nfp::Initialize`, sdk+0x4fd5e0, vtable slot 4, aborts on failure) |
+| 1 `FinalizeNfp` | success; every device back to Initialized | the SDK's client (sdk+0x4fd690) |
+| 2 `ListDevices(C buffer DeviceHandle[]) -> s32` | the controllers with a reader (No1..No8, then Handheld; FullKey, Handheld, JoyDual and JoyRight have one, JoyLeft alone has none), at most the buffer's size; none: 2115-0064 (the SDK's own answer when it finds no device, sdk+0x4fe3e0 passes the result on) | switchbrew; assumption for the no-controller case |
+| 3 `StartDetection(handle)` | Initialized or TagRemoved: success, now SearchingForTag; otherwise 2115-0073 | switchbrew's state values (the SDK's retry, sdk+0x4fe420, looks at 2115-0114 only) |
+| 4 `StopDetection(handle)` | success, Initialized (also from Initialized) | |
+| 5 `Mount`, 6 `Unmount`, 7 `OpenApplicationArea`, 8 `GetApplicationArea`, 9 `SetApplicationArea`, 10 `Flush`, 11 `Restore`, 12 `CreateApplicationArea`, 13 `GetTagInfo`, 14 `GetRegisterInfo`, 15 `GetCommonInfo`, 16 `GetModelInfo`, 24 `RecreateApplicationArea`, 301..303 the extended application area | 2115-0073 (wrong device state: no tag is ever found or mounted) | switchbrew; assumption that 0073 is also the answer for the commands that read a tag's data |
+| 17 `AttachActivateEvent(handle)`, 18 `AttachDeactivateEvent(handle)`, 23 `AttachAvailabilityChangeEvent` | a copy handle of an event that is never signalled | switchbrew |
+| 19 `GetState` | 0 NonInitialized, 1 Initialized (0 before `InitializeNfp`) | the SDK aborts when it fails (sdk+0x4fd7a8) |
+| 20 `GetDeviceState(handle)` | 0 Initialized, 1 SearchingForTag; 5 Unavailable for a handle that names no connected controller | switchbrew; Unavailable for an unknown handle is an assumption (the SDK aborts on a failure, sdk+0x4fd83c) |
+| 21 `GetNpadId(handle)`, 22 `GetApplicationAreaSize(handle)` | the npad id; 0xd8 | switchbrew |
+
+A `DeviceHandle` is eight bytes the SDK passes back unchanged; here its low word is `0x4e460000 | npad id` and the high
+word zero (the SDK does not look inside). A device whose controller goes away forgets its state, so a handle that names
+it answers 2115-0064 (Unavailable for `GetDeviceState`). A command that reaches the service before `InitializeNfp`
+stops the run naming it (exit 79): the SDK never sends one, and the console's answer is not known. The commands of
+`nfp:sys` and `nfp:debug` (25 and up) are not served here, and the game does not open those services.
+
+Result module 115: 64 DeviceNotFound, 73 WrongDeviceState. State values: switchbrew's (0 Initialized, 1 SearchingForTag,
+2 TagFound, 3 TagRemoved, 4 TagMounted, 5 Unavailable). The lock order is the service's state, then hid's npad lock
+(`input.md`); hid never calls into nfp.
+
 ### aud:u, auddmg:u
 
 (Phase 5a2.) The audio services: `aud:u` hands out the SDK's own renderer server objects, each command forwarded to
@@ -280,6 +314,7 @@ and domain closes included):
 | `IApplicationFunctions` | 1 PopLaunchParameter, 21 GetDesiredLanguage, 23 GetDisplayVersion, 130 GetGpuErrorDetectedSystemEvent, 210, 320, 321 |
 | `IGraphicsScalingParametersFunctions` | 10 GetGraphicsScalingParameters, 1050 SetGraphicsScaleChangedNotificationEnabled |
 | `IStorage` / `IStorageAccessor` (applet) | 0 Open (twice) / 0 GetSize, 11 Read, domain closes |
+| `nfp:user` / `IUserManager`, `IUser` | 0 CreateUserInterface / 0 InitializeNfp, 23 AttachAvailabilityChangeEvent, 19 GetState, 1 FinalizeNfp |
 | `pctl` / `IParentalControlService` | 1 CreateServiceWithoutInitialize / 1 Initialize |
 | `time:u` | 3 GetTimeZoneService, 20 GetSharedMemoryNativeHandle |
 | `fsp-srv` | 1 SetCurrentProcess, 1005 GetGlobalAccessLogMode, 200 OpenDataStorageByCurrentProcess (twice), 51 OpenSaveDataFileSystem |
@@ -312,6 +347,7 @@ test_ipc.c`:
 | `services-boot` | (phase 5a2) `lm` OpenLogger and SetDestination, `appletOE` 10 with and without the process handle, `time:u` 3 |
 | `services-pl` | (phase 5a2) `pl:u` 2000 and 2010 (`fonts.md#how-to-test-it`) |
 | `audio-*` (`test_audio.c`) | (phase 5a2) `aud:u`, `auddmg:u`, the ADSP, the sinks, transfer memory (`audio.md#self-tests`) |
+| `services-nfp` (`test_nfp.c`) | `nfp:user` through its manager: GetState before and after InitializeNfp, the process id, ListDevices with no controller, with a Pro Controller, a handheld, a left and a right Joy-Con, and a buffer for one handle; StartDetection, GetDeviceState, a second StartDetection, StopDetection, a controller that goes away; every command that needs a tag; the three events never signalled; FinalizeNfp; command 300 |
 | `services-language` | tags to codes: exact codes, regions, Chinese scripts, unknown languages |
 | `saves-fsp-srv` (`test_saves.c`) | `fsp-srv` 51 and the save's file system (`saves.md#how-to-test-it`) |
 | `ro-checks`, `ro-session`, `ro-map-code` (`test_ro.c`) | `ldr:ro`'s checks, the command order, the code mapping (`nro-module.md#how-to-test-it`) |
@@ -326,6 +362,7 @@ test_ipc.c`:
 - `ectx:aw` and `IManagerForApplication` have no commands yet, `ITimeZoneService` only 101; the first other one
   reached stops the run naming it.
 - On Windows the time zone's name is the UTC offset (`+03`), not the console's abbreviation.
+- `nfp:user`: assumptions are the answer of ListDevices with no controller (2115-0064), the wrong-state result for the commands that read a tag, and Unavailable for a handle that names no device; none is measured on a console.
 - Assumption: the game is launched with a preselected user (it opens its user only with `TryOpenPreselectedUser`).
 - Assumption: the user account switch is unlocked (the control data's default; the `.nup` has none).
 - Assumption: every language is supported, so the desired language is the system language (no control data).
@@ -340,5 +377,5 @@ test_ipc.c`:
 
 `runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
 `applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `time.c`, `fsp_srv.c`,
-`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `services.h`); `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
-`runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`.
+`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`); `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
+`runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`.

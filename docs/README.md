@@ -14,7 +14,7 @@ from it; counts measured on it are fine.
 | `dev/reference/memory.md` | (phase 3) The guest's regions, host memory and lazy commit, heap, physical memory, stack moves, module pages, kernel pages, shared memory, QueryMemory, GetInfo's memory ids. |
 | `dev/reference/threads.md` | (phase 3) Threads, the six virtual cores, core masks, WaitSynchronization, mutexes and condition variables, the address arbiter, leaving guest code. |
 | `dev/reference/loader.md` | (phase 3, 5a) NSO loading, relocations and import binding, the rtld lookup slot, host functions, SDK overrides, dispatch, the game glue, the boot sequence. |
-| `dev/reference/services.md` | (phase 3, 4, 5a) IPC messages and control requests, and each service the boot reaches with its commands (hid and friend:u since 5a); result modules. |
+| `dev/reference/services.md` | (phase 3, 4, 5a) IPC messages and control requests, and each service the boot reaches with its commands (hid and friend:u since 5a, nfp:user since phase 10); result modules. |
 | `dev/reference/nro-capture.md` | (phase 3) NRR version 1, the capture of the game's NRO and its checks. |
 | `dev/reference/nro-module.md` | (phase 4) The NRO lifted and mapped at run time: setup order, its hash, mapping, the host's rtld, RoModule. |
 | `dev/reference/fs.md` | (phase 4) Blob readers, the RomFS image, save file systems, fs results. |

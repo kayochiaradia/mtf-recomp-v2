@@ -989,32 +989,32 @@ _ZNK2nn5movie6Buffer14GetBufferFlagsEPNS0_11BufferFlagsE	import	nn::movie	lifted
 _ZNK2nn5movie6Buffer17GetBufferCapacityEPm	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNK2nn5movie6Buffer19GetFilledBufferSizeEPm	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNK2nn5movie6Buffer9GetBufferEPPvPmS4_	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp10InitializeEv	import	nn::nfp	todo			
-_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii	import	nn::nfp	todo			
-_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm	import	nn::nfp	todo			
-_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm	import	nn::nfp	todo			
-_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj	import	nn::nfp	todo			
-_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE	import	nn::nfp	todo			
-_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE	import	nn::nfp	todo			
-_ZN2nn3nfp7RestoreERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp8FinalizeEv	import	nn::nfp	todo			
-_ZN2nn3nfp8GetStateEv	import	nn::nfp	todo			
-_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE	import	nn::nfp	todo			
+_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 13 GetTagInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp10InitializeEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 0 InitializeNfp (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 2 ListDevices (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 16 GetModelInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 15 GetCommonInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted; not entered on the route into Free Play's rules; the amiibo settings applet launcher: not reached here (needs a tag first), see docs/dev/reference/services.md#nfpuser
+_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 4 StopDetection (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 20 GetDeviceState (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 3 StartDetection (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 14 GetRegisterInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 8 GetApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 9 SetApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 17 AttachActivateEvent (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 7 OpenApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted; not entered on the route into Free Play's rules; the amiibo settings applet launcher: not reached here (needs a tag first), see docs/dev/reference/services.md#nfpuser
+_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 18 AttachDeactivateEvent (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 12 CreateApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 23 AttachAvailabilityChangeEvent (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted; not entered on the route into Free Play's rules; the amiibo settings applet launcher: not reached here (needs a tag first), see docs/dev/reference/services.md#nfpuser
+_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 10 Flush (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 5 Mount (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp7RestoreERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 11 Restore (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 6 Unmount (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp8FinalizeEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 1 FinalizeNfp (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp8GetStateEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 19 GetState (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 21 GetNpadId (docs/dev/reference/services.md#nfpuser)
 _ZN2nn3ngc15ProfanityFilter10InitializeEPvm	import	nn::ngc	todo			
 _ZN2nn3ngc15ProfanityFilterC1Ev	import	nn::ngc	todo			
 _ZN2nn4nifm10InitializeEv	import	nn::nifm	todo			
@@ -2289,6 +2289,36 @@ nn::ro::detail::IRoInterface#2	ipc	ldr:ro	service	runtime/sdk/services/ldr_ro.c;
 nn::ro::detail::IRoInterface#4	ipc	ldr:ro	service	runtime/sdk/services/ldr_ro.c;runtime/sdk/services/ro_checks.c;runtime/core/memory/mem.c;runtime/core/loader/nro.c;runtime/core/boot/boot.c	runtime/tests/test_ro.c	RegisterProcessHandle
 nn::lm::ILogService#0	ipc	lm	service	runtime/sdk/services/lm.c	runtime/tests/test_services.c	OpenLogger: an ILogger
 nn::lm::ILogger#1	ipc	lm	service	runtime/sdk/services/lm.c	runtime/tests/test_services.c	SetDestination: kept (the console default)
+nn::nfp::detail::IUserManager#0	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	CreateUserInterface; an IUser per call
+nn::nfp::detail::IUser#0	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	InitializeNfp; InitializeNfp: needs the process id; the library and every device Initialized
+nn::nfp::detail::IUser#1	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	FinalizeNfp; FinalizeNfp
+nn::nfp::detail::IUser#2	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	ListDevices; ListDevices: the controllers with a reader, none is 2115-0064
+nn::nfp::detail::IUser#3	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	StartDetection; StartDetection: SearchingForTag, no tag is ever found
+nn::nfp::detail::IUser#4	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	StopDetection; StopDetection
+nn::nfp::detail::IUser#5	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	Mount; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#6	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	Unmount; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#7	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	OpenApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#8	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#9	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	SetApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#10	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	Flush; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#11	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	Restore; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#12	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	CreateApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#13	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetTagInfo; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#14	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetRegisterInfo; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#15	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetCommonInfo; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#16	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetModelInfo; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#17	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	AttachActivateEvent; AttachActivateEvent: never signalled
+nn::nfp::detail::IUser#18	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	AttachDeactivateEvent; AttachDeactivateEvent: never signalled
+nn::nfp::detail::IUser#19	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetState; GetState: 0 before InitializeNfp, 1 after
+nn::nfp::detail::IUser#20	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetDeviceState; GetDeviceState: 0 Initialized, 1 SearchingForTag, 5 Unavailable for an unknown handle
+nn::nfp::detail::IUser#21	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetNpadId; GetNpadId
+nn::nfp::detail::IUser#22	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetApplicationAreaSize; GetApplicationAreaSize: 0xd8
+nn::nfp::detail::IUser#23	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	AttachAvailabilityChangeEvent; AttachAvailabilityChangeEvent: never signalled
+nn::nfp::detail::IUser#24	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	RecreateApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#300	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	InitializeWithExtendedApplicationArea; InitializeWithExtendedApplicationArea: the handler of 0
+nn::nfp::detail::IUser#301	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetExtendedApplicationAreaInfo; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#302	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetExtendedApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
+nn::nfp::detail::IUser#303	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	SetExtendedApplicationArea; no tag is ever found or mounted: 2115-0073 (wrong device state)
 nn::pctl::detail::ipc::IParentalControlService#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	Initialize; phase 3
 nn::pctl::detail::ipc::IParentalControlServiceFactory#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	CreateServiceWithoutInitialize; phase 3
 nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK)
