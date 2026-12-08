@@ -21,6 +21,29 @@
   ],
   "settings": [
     {
+      "id": "fullscreen",
+      "label": "Full screen",
+      "group": "Graphics",
+      "help": "On fills the monitor the window is on, without a frame (borderless), as the console fills the TV. Off shows the game in a window. F11 switches at any time.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "fullscreen": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "fullscreen": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "fullscreen": "false"
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Graphics",

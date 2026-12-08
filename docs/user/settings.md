@@ -12,10 +12,15 @@ for that run and is not saved.
 
 ### Picture
 
+**Full screen** On fills the monitor the window is on, without a frame (borderless), as the console fills the TV. Off
+shows the game in a window. F11 switches at any time.
+
+Default: Off. Takes effect at once. In `settings.toml`: `fullscreen`.
+
 **V-Sync** On shows the frames at the console's 60 Hz pace, without tearing, as the console does. Off shows each frame
 as soon as it is drawn: the game still runs at 60 frames a second, but the picture can tear.
 
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `vsync`.
+Default: On. Takes effect at once. In `settings.toml`: `vsync`.
 
 ### Graphics card
 
@@ -140,6 +145,34 @@ Default: Automatic. Takes effect the next time the game starts. In `settings.tom
 
 **amiibo** Hold one of your own amiibo dumps to the game's reader, or take it away.
 
+## Interface
+
+### This menu
+
+**Menu language** The language of this menu. The game's own language is in the Game tab.
+
+Default: Automatic. Takes effect at once. In `settings.toml`: `menu-language`.
+
+| Choice | What it does |
+|---|---|
+| Automatic | The game's language when this menu has it, English otherwise. |
+| English | This menu in this language. |
+| Português (Brasil) | This menu in this language. |
+
+**Menu size** How large this menu's text and rows are on the screen.
+
+Default: Medium. Takes effect at once. In `settings.toml`: `menu-size`.
+
+| Choice | What it does |
+|---|---|
+| Small | Smaller text: more rows fit. |
+| Medium | The default. |
+| Large | Larger text, for a TV across the room. |
+
+### About
+
+**About** The version, your graphics card and its driver, where your saves and settings are, and the licences.
+
 ## Advanced
 
 > For testing, or when someone helping you asks for it. A bug report says which of these you changed, and Restore tab
@@ -150,7 +183,7 @@ Default: Automatic. Takes effect the next time the game starts. In `settings.tom
 **Indirect draws** Draws whose size the GPU itself works out, such as the stadium's grass. On, the default, draws them
 as the console does. Off leaves them out: for comparing when the grass or a similar surface looks wrong.
 
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-indirect-draws`.
+Default: On. Takes effect at once. In `settings.toml`: `vk-indirect-draws`.
 
 **Unwritten shader inputs** A shader input no earlier stage writes reads 0, 0, 0, 1, as on the console; this is the
 default. Off leaves it to the driver: for comparing when a surface shows wrong colours.
@@ -160,7 +193,7 @@ Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk
 **Large viewports** A viewport larger than the graphics card allows keeps the game's projection; this is the default.
 Off shrinks it to the card's limits, which moves and stretches what it draws: for comparing only.
 
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-viewport-fix`.
+Default: On. Takes effect at once. In `settings.toml`: `vk-viewport-fix`.
 
 **Load GPU memory when used** Memory only the GPU reads is set up when a draw first uses it; this is the default. Off
 sets it all up as soon as the game makes it: for comparing memory use and loading times.
@@ -170,12 +203,12 @@ Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.
 
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-mem-trim`.
+Default: On. Takes effect at once. In `settings.toml`: `vk-mem-trim`.
 
 **Missing shaders** What happens when a shader was not translated for your graphics card. Setup translates every shader,
 so this matters only on a development PC with the project's tools.
 
-Default: Translate meanwhile. Takes effect the next time the game starts. In `settings.toml`: `vk-translate`.
+Default: Translate meanwhile. Takes effect at once. In `settings.toml`: `vk-translate`.
 
 | Choice | What it does |
 |---|---|
@@ -186,7 +219,7 @@ Default: Translate meanwhile. Takes effect the next time the game starts. In `se
 **Wait for each GPU job** Waits for every graphics job before the next, so one the GPU fails on is named in the log.
 Much slower. Off, the default, lets jobs overlap.
 
-Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-serial`.
+Default: Off. Takes effect at once. In `settings.toml`: `vk-serial`.
 
 ### Diagnostics
 

@@ -455,4 +455,8 @@ void kern_svc_report(void) {
         uint32_t s = first_order[i];
         rt_log("svc report: %#04x %-30s %llu", s, by_num[s] ? by_num[s]->name : "?", (unsigned long long)counts[s]);
     }
+    uint64_t req, yielded;
+    kern_ipc_counts(&req, &yielded);
+    rt_log("svc report: %llu IPC requests, %llu of them with the thread's core given up meanwhile (ipc-yield)",
+           (unsigned long long)req, (unsigned long long)yielded);
 }

@@ -57,6 +57,12 @@ id = "game"
 tab = true
 sections = ["language", "amiibo"]
 
+# The menu itself: its language and size, and the About page.
+[[page]]
+id = "interface"
+tab = true
+sections = ["menu", "about"]
+
 [[page]]
 id = "advanced"
 tab = true
@@ -76,6 +82,11 @@ sections = []
 # The amiibo folder's dumps, hold one to the reader, take it away: nfc_list, nfc_present, nfc_remove (plano-7 M3).
 [[page]]
 id = "amiibo"
+sections = []
+
+# The version, the graphics card and its driver, the data folders and the licences: drawn by the menu (ui_pages.c).
+[[page]]
+id = "about"
 sections = []
 
 # ---- every option of the runtime, in --help's order
@@ -116,6 +127,20 @@ env = "MTF_CONFIG_DIR"
 type = "str"
 default = "@build/config"
 help = "folder of the player's settings file, settings.toml (docs/user/settings.md); not given and RECOMPLAUNCHER_DATA set: <RECOMPLAUNCHER_DATA>/config"
+
+[[option]]
+key = "menu-language"
+env = "MTF_MENU_LANGUAGE"
+type = "str"
+default = "auto"
+help = "the settings menu's language: auto (the console language's, else English), en or pt-BR"
+
+[[option]]
+key = "menu-size"
+env = "MTF_MENU_SIZE"
+type = "str"
+default = "medium"
+help = "the settings menu's size on the screen: small, medium or large"
 
 [[option]]
 key = "language"
@@ -247,6 +272,15 @@ default = "1"
 min = 0
 max = 1
 help = "show the picture in a window (0: drawn off-screen, for screenshots)"
+
+[[option]]
+key = "fullscreen"
+env = "MTF_FULLSCREEN"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "the window without its frame over its whole monitor (borderless full screen; F11 switches)"
 
 [[option]]
 key = "vsync"
@@ -581,11 +615,18 @@ help = "folder of the dumped shaders"
 # must change something (plano-7 section 7, 08/12 ~12:50). It stays an option of the command line.
 
 [[row]]
+setting = "fullscreen"
+page = "graphics"
+section = "picture"
+kind = "toggle"
+applies = "live"
+
+[[row]]
 setting = "vsync"
 page = "graphics"
 section = "picture"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 
 [[row]]
 setting = "vk-device"
@@ -763,11 +804,37 @@ kind = "link"
 opens = "amiibo"
 
 [[row]]
+setting = "menu-language"
+page = "interface"
+section = "menu"
+kind = "choice"
+applies = "live"
+choice_help = "setting.menu-language.choice.help"
+choices = [{ value = "auto" }, { value = "en", label = "language.en" }, { value = "pt-BR", label = "language.pt-BR" }]
+launcher = false   # the launcher has a language of its own
+
+[[row]]
+setting = "menu-size"
+page = "interface"
+section = "menu"
+kind = "choice"
+applies = "live"
+choices = [{ value = "small" }, { value = "medium" }, { value = "large" }]
+launcher = false
+
+[[row]]
+id = "about"
+page = "interface"
+section = "about"
+kind = "link"
+opens = "about"
+
+[[row]]
 setting = "vk-indirect-draws"
 page = "advanced"
 section = "rendering"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 
 [[row]]
 setting = "vk-unwritten-inputs"
@@ -781,7 +848,7 @@ setting = "vk-viewport-fix"
 page = "advanced"
 section = "rendering"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 
 [[row]]
 setting = "vk-pools-lazy"
@@ -795,14 +862,14 @@ setting = "vk-mem-trim"
 page = "advanced"
 section = "rendering"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 
 [[row]]
 setting = "vk-translate"
 page = "advanced"
 section = "rendering"
 kind = "choice"
-applies = "restart"
+applies = "live"
 choices = [{ value = "0", name = "skip" }, { value = "1", name = "background" }, { value = "2", name = "wait" }]
 
 [[row]]
@@ -810,7 +877,7 @@ setting = "vk-serial"
 page = "advanced"
 section = "rendering"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 
 [[row]]
 setting = "vk-validation"
