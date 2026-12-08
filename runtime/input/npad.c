@@ -687,6 +687,13 @@ void npad_choices_settle(void) {
     plat_mutex_unlock(&g.lock);
 }
 
+int npad_choices_settled(void) {
+    lock();
+    int s = g.settled;
+    plat_mutex_unlock(&g.lock);
+    return s;
+}
+
 // ---- sampling (g.lock held)
 // A feeder's keys add to the npad's controller: buttons together; each stick from whichever is pushed further.
 static void merge_into(PadState *to, const PadState *from) {

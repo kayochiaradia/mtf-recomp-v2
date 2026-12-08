@@ -13,6 +13,7 @@
 #include "dispatch.h"
 #include "npad.h"
 #include "pad_map.h"
+#include "platform/platform.h"
 
 static const char *const PLAYER_OPTIONS[INPUT_PLAYERS] = {"player1", "player2", "player3", "player4"};
 
@@ -118,3 +119,13 @@ void input_player1_look(InputLook *out) {
 }
 
 int input_look_observe(void (*fn)(void *ctx), void *ctx) { return npad_look_observe(fn, ctx); }
+
+// Polled every 2 ms: the settle is one event per run, and the gamepads thread signals nothing else.
+int input_wait_start_controllers(unsigned timeout_ms) {
+    uint64_t end = plat_now_ns() + (uint64_t)timeout_ms * 1000000u;
+    while (!npad_choices_settled()) {
+        if (plat_now_ns() >= end) return 0;
+        plat_sleep_ns(2000000u);
+    }
+    return 1;
+}

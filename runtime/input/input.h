@@ -47,6 +47,10 @@ void input_player1_look(InputLook *out);   // any thread
 // pair split or merged), within 4 ms, on hid's sampling thread and outside input's locks: it reads the look with
 // input_player1_look and must not block. Up to 4 observers; 0 when full.
 int input_look_observe(void (*fn)(void *ctx), void *ctx);
+// Waits until the controllers present at the start are known (the gamepads' first scans are done, or there are no
+// gamepads to wait for), at most timeout_ms; 1 when they are, 0 at the timeout. For a reader that takes the look once
+// at the start (the game draws each icon once).
+int input_wait_start_controllers(unsigned timeout_ms);
 
 // The keyboard of the game's window as a Pro Controller (pad_keyboard.c); map_spec is the keyboard-map option.
 PadDevice *pad_keyboard_new(const char *map_spec);
