@@ -119,8 +119,6 @@ static const char FS1_JSON[] =
 #define READBACK3 (A + 0xA0000)        // frame 3's
 #define UBO_GPU (A + 0x20000)          // a uniform block the GPU writes (copied from UBO_SRC), in its own 64 KiB
 #define UBO_SRC (A + 0x21000)
-#define SAMPLES (A + 0x3030)           // frame 1's samples-passed report: the left strip's 16 x 64 pixels
-#define COND (A + 0x3200)              // two counter records the CPU wrote, equal: a condition of mode 1 is false
 #define IND_ARGS (A + 0x3100)          // an indirect draw's record: the bottom-right strip of frames 2 and 3
 
 typedef struct { FILE *f; uint64_t words[64]; int n; } Cap;
@@ -168,17 +166,12 @@ static void commands(void) {
     OP(BindVertexStreamState, 1ull, 8ull);   // stride 8
     OP(BindVertexBuffer, 0ull, A, 256ull);
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2000, 32ull);   // green
-    OP(ResetCounter, (uint64_t)NVN_COUNTER_TYPE_SAMPLES_PASSED);
     OP(DrawElements, 4ull, 0ull, 6ull, A + 0x1000);         // triangles, 8-bit indices: x 0..15
-    OP(ReportCounter, (uint64_t)NVN_COUNTER_TYPE_SAMPLES_PASSED, SAMPLES);
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2100, 32ull);   // blue
     OP(DrawArrays, 7ull, 4ull, 4ull);                       // a quad: the top-right quarter
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);   // the texture
     OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
     OP(DrawArrays, 5ull, 8ull, 4ull);                       // a strip: the bottom-right quarter
-    OP(SetRenderEnableConditional, 1ull, COND);             // render if not equal: they are equal
-    OP(DrawArrays, 7ull, 4ull, 4ull);                       // the quad again, textured: not drawn, it stays blue
-    OP(SetRenderEnable, 1ull);
     OP(Barrier, 0ull);
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), READBACK, 0ull);
     OP(ReportValue, 0xC0FFEEull, A + 0x3000);
@@ -296,8 +289,6 @@ static int write_capture(const char *path) {
     float ubo[3][8] = {{0, 1, 0, 1, 0, 0, 0, 0}, {0, 0, 1, 1, 0, 0, 0, 0}, {0, 0, 0, 0, 1, 0, 0, 0}};
     NvnDescriptor td = {NVN_DESC_TEXTURE, TEX_VIEW, {0}}, sd = {NVN_DESC_SAMPLER, SAMPLER_ID, {0}};
     memory(&c, A, vtx, sizeof vtx), memory(&c, A + 0x1000, idx, sizeof idx);
-    uint64_t cond[4] = {5, 0, 5, 0};   // NVNcounterData twice: counters 5 and 5
-    memory(&c, COND, cond, sizeof cond);
     uint32_t ind[4] = {4, 1, 8, 0};   // NVNdrawArraysIndirectData: count, instances, first, base instance
     memory(&c, IND_ARGS, ind, sizeof ind);
     for (int i = 0; i < 3; i++) memory(&c, A + 0x2000 + 0x100 * (uint64_t)i, ubo[i], sizeof ubo[i]);
@@ -387,17 +378,14 @@ static void t_vk_replay(Cpu *c) {
     uint64_t avail;
     const uint8_t *img = h->gpu_to_host(READBACK, &avail);
     CHECK(img && avail >= 64 * 256);
-    // the condition keeps the textured quad off: blue stays; with --vk-occlusion 0 it is drawn over it
-    int occlusion = cfg_bool("vk-occlusion");
-    uint32_t quad = occlusion ? 0xffff0000u : 0xff204080u;
     if (img) {
         // The upper-left origin (the capture's DEVICE record): NDC y = +1 is the first memory row, so the quad at
         // y 0..1 fills rows 0..31 and the strip at y -1..0 rows 32..63 (vk-backend.md#window-origin).
         CHECK_EQ(pixel(img, 8, 40), 0xff00ff00u);    // green (RGBA8 little endian: A B G R)
         CHECK_EQ(pixel(img, 24, 40), 0xff0000ffu);   // red: the clear
-        CHECK_EQ(pixel(img, 48, 16), quad);          // blue: the quad
+        CHECK_EQ(pixel(img, 48, 16), 0xffff0000u);   // blue: the quad
         CHECK_EQ(pixel(img, 48, 48), 0xff204080u);   // the texture's colour
-        CHECK_EQ(pixel(img, 63, 0), quad);
+        CHECK_EQ(pixel(img, 63, 0), 0xffff0000u);
         CHECK_EQ(pixel(img, 63, 63), 0xff204080u);
         CHECK_EQ(pixel(img, 0, 0), 0xff00ff00u);
     }
@@ -429,12 +417,6 @@ static void t_vk_replay(Cpu *c) {
     CHECK_EQ(value, 0xC0FFEE);
     CHECK(stamp != 0);
     CHECK_EQ(event, 77);
-    uint64_t samples = 0;   // vk-backend.md#counters-and-render-conditions
-    const uint8_t *sp = h->gpu_to_host(SAMPLES, &avail);
-    if (sp) memcpy(&samples, sp, 8);
-    if (!occlusion) CHECK_EQ(samples, 0);   // not counted: written as 0, as before
-    else if (g_vk.caps.occlusion_precise) CHECK_EQ(samples, 16 * 64);
-    else CHECK(samples > 0 && samples <= 16 * 64);
     snprintf(shots, sizeof shots, "%s/synthetic-f00001.png", dir);
     CHECK(plat_file_exists(shots));
     if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);

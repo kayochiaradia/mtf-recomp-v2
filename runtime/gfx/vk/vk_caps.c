@@ -87,7 +87,6 @@ typedef struct {
 T(t_api) { (void)pd, (void)c; return p->p.properties.apiVersion >= VK_API_VERSION_1_3; }
 T(t_dynrender) { (void)pd, (void)c; return p->f13.dynamicRendering && p->f13.synchronization2; }
 T(t_timeline) { (void)pd, (void)c; return p->f12.timelineSemaphore; }
-T(t_host_reset) { (void)pd, (void)c; return p->f12.hostQueryReset; }
 T(t_queue) {
     (void)p, (void)c;
     uint32_t n = 0;
@@ -130,7 +129,6 @@ T(t_u8) { (void)pd; return c->index_u8 = p->u8.indexTypeUint8; }
 T(t_multi_draw) { (void)pd; return c->multi_draw_indirect = p->f.features.multiDrawIndirect; }
 T(t_ind_first) { (void)pd; return c->indirect_first_instance = p->f.features.drawIndirectFirstInstance; }
 T(t_ind_count) { (void)pd; return c->draw_indirect_count = p->f12.drawIndirectCount; }
-T(t_occ_precise) { (void)pd; return c->occlusion_precise = p->f.features.occlusionQueryPrecise; }
 T(t_fault) {
     (void)pd;
     c->fault_binary = p->fault.deviceFaultVendorBinary;
@@ -170,9 +168,6 @@ static const Row ROWS[] = {
     {"vulkan-1.3", "Vulkan 1.3 (the driver's API version)", NULL, 'R', t_api},
     {"dynamic-rendering", "dynamicRendering and synchronization2 (Vulkan 1.3 core)", NULL, 'R', t_dynrender},
     {"timeline-semaphore", "timelineSemaphore (fences of the GPU's progress)", NULL, 'R', t_timeline},
-    // Vulkan 1.2 requires it: listed so a driver that lacks it is named (vk-backend.md#counters-and-render-conditions)
-    {"host-query-reset", "hostQueryReset (the completion thread resets the occlusion queries it read)", NULL, 'R',
-     t_host_reset},
     {"graphics-queue", "a queue family with graphics and compute", NULL, 'R', t_queue},
     {"core-features", "independentBlend, fragment/vertex stores and atomics, imageCubeArray, shaderClipDistance, "
                       "fullDrawIndexUint32", NULL, 'R', t_core_features},
@@ -202,9 +197,6 @@ static const Row ROWS[] = {
      "indirect draw)", 'O', t_ind_first},
     {"draw-indirect-count", "drawIndirectCount (Vulkan 1.2: the number of indirect draws from GPU memory)",
      "MultiDraw...IndirectCount draws are not drawn (logged)", 'O', t_ind_count},
-    {"occlusion-query-precise", "occlusionQueryPrecise (a samples-passed count is the number of samples)",
-     "a samples-passed count is 0 or some non-zero number (enough for the game's visibility tests)", 'O',
-     t_occ_precise},
     {"device-fault", "VK_EXT_device_fault (what the driver says when the GPU is lost)",
      "a lost GPU is reported without the driver's fault addresses", 'O', t_fault},
     {"nv-diagnostics", "VK_NV_device_diagnostics_config (with --vk-serial: shader error details in a lost GPU's dump)",
@@ -265,7 +257,7 @@ void vk_caps_log(const VkCaps *c) {
         {"host-import", c->host_import}, {"depth-clip-control", c->depth_clip_control},
         {"custom-border-color", c->custom_border}, {"robustness2", c->robust2}, {"index-uint8", c->index_u8},
         {"multi-draw-indirect", c->multi_draw_indirect}, {"draw-indirect-first-instance", c->indirect_first_instance},
-        {"draw-indirect-count", c->draw_indirect_count}, {"occlusion-query-precise", c->occlusion_precise},
+        {"draw-indirect-count", c->draw_indirect_count},
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
         {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
         {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},

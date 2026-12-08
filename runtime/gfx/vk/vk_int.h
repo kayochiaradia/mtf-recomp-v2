@@ -43,7 +43,6 @@ typedef struct VkCaps {
     int multi_draw_indirect;          // multiDrawIndirect: several indirect records in one command
     int indirect_first_instance;      // drawIndirectFirstInstance: an indirect record's base instance may be non-zero
     int draw_indirect_count;          // drawIndirectCount (Vulkan 1.2): the number of draws from GPU memory
-    int occlusion_precise;            // occlusionQueryPrecise: a samples-passed count is the number of samples
     int device_fault;                 // VK_EXT_device_fault: the driver's report when the GPU is lost
     int fault_binary;                 // ... with the vendor's binary dump (NVIDIA: an Aftermath crash dump)
     int nv_diag;                      // VK_NV_device_diagnostics_config (used with --vk-serial only)
@@ -377,10 +376,8 @@ void vk_gputime_trace_mark(VkCommandBuffer cb, const char *label);   // --vk-tra
 
 // ---- jobs and threads (vk_sync.c)
 enum { VKJ_SUBMIT = 1, VKJ_PRESENT, VKJ_CALL };
-// COPYBACK: gpu is a host pointer, value the staging; SAMPLES: value a segment of occlusion queries (vk_exec_counter.c)
-enum { VKP_TIMESTAMP = 1, VKP_U32, VKP_ADD32, VKP_COPYBACK, VKP_SAMPLES };
+enum { VKP_TIMESTAMP = 1, VKP_U32, VKP_ADD32, VKP_COPYBACK };   // COPYBACK: gpu is a host pointer, value the staging
 typedef struct VkPost { uint64_t gpu; uint32_t kind, size; uint64_t value; } VkPost;   // CPU work after completion
-void vk_counter_post(const VkPost *p);   // vk_exec_counter.c: a VKP_SAMPLES post (completion thread)
 struct Slot;
 struct VkJob {
     int kind;

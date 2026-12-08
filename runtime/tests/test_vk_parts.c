@@ -1,7 +1,6 @@
 // Self-tests of the Vulkan back end's parts that need no GPU: what they compute, checked on made-up inputs.
 //   gfx-vk-spirv      pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1)
 //   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
-//   gfx-vk-counter    the reports not done yet, render conditions, the running count (vk_exec_counter.c)
 //   gfx-vk-viewport   a viewport past the device's limits: the target's extent and the clip-space correction
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
 #include <stdlib.h>
@@ -174,58 +173,6 @@ static void t_vk_indirect(Cpu *c) {
     CHECK(p.refused != NULL);
 }
 
-// ---- gfx-vk-counter: the counters' and conditions' logic without a GPU (vk_exec_counter.c)
-static void t_vk_counter(Cpu *c) {
-    (void)c;
-    vk_counter_pending_clear();
-    int unknown = 0;
-    // a timestamp report (known: its counter word is 0) and a samples-passed one (unknown) in job 5, none done
-    vk_counter_pending_add(0x1000, 5, 0, 4);
-    vk_counter_pending_add(0x1010, 5, 1, 4);
-    CHECK(vk_counter_pending_find(0x1000, 4, &unknown));
-    CHECK_EQ(unknown, 0);
-    CHECK(vk_counter_pending_find(0x1010, 4, &unknown));
-    CHECK_EQ(unknown, 1);
-    CHECK(!vk_counter_pending_find(0x1020, 4, &unknown));   // never reported: read from memory
-    CHECK(!vk_counter_pending_find(0x1000, 5, &unknown));   // job 5 done: read from memory
-    // a later report to the same address replaces the entry; a done entry's slot is reused
-    vk_counter_pending_add(0x1010, 7, 0, 5);
-    CHECK(vk_counter_pending_find(0x1010, 6, &unknown));
-    CHECK_EQ(unknown, 0);
-    vk_counter_pending_clear();
-    // the condition: mode 0 renders when the counters are equal, mode 1 when they differ; not known or not readable
-    // renders
-    CHECK_EQ(vk_counter_decide(VK_COND_RENDER_IF_EQUAL, VK_WORD_READ, 3, VK_WORD_READ, 3), 1);
-    CHECK_EQ(vk_counter_decide(VK_COND_RENDER_IF_EQUAL, VK_WORD_READ, 3, VK_WORD_READ, 0), 0);
-    CHECK_EQ(vk_counter_decide(VK_COND_RENDER_IF_NOT_EQUAL, VK_WORD_READ, 3, VK_WORD_READ, 3), 0);
-    CHECK_EQ(vk_counter_decide(VK_COND_RENDER_IF_NOT_EQUAL, VK_WORD_READ, 0, VK_WORD_READ, 3), 1);
-    CHECK_EQ(vk_counter_decide(VK_COND_RENDER_IF_NOT_EQUAL, VK_WORD_UNKNOWN, 0, VK_WORD_READ, 0), 1);
-    CHECK_EQ(vk_counter_decide(VK_COND_RENDER_IF_EQUAL, VK_WORD_READ, 0, VK_WORD_UNREADABLE, 1), 1);
-    // the running count: results with their availability; one unavailable after its job counts as a sample
-    uint64_t pairs[6] = {100, 1, 0, 1, 7, 0};
-    uint32_t un = 0;
-    CHECK_EQ(vk_counter_sum(pairs, 3, &un), 101);
-    CHECK_EQ(un, 1);
-    CHECK_EQ(vk_counter_next(50, 10, 0, 0), 60);
-    CHECK_EQ(vk_counter_next(50, 10, 1, 0), 0);    // a reset zeroes it
-    CHECK_EQ(vk_counter_next(0, 0, 0, 1), 1);      // a draw left out: at least 1
-    CHECK_EQ(vk_counter_next(0, 0, 0, 0), 0);      // nothing drawn passed: 0, the object is hidden
-    // when draws are counted: from a reset to its report; twice reported without a reset: from then on, always
-    VkOccState s = {0};
-    vk_counter_on_reset(&s);
-    CHECK(s.counting);
-    CHECK_EQ(vk_counter_on_report(&s), 0);
-    CHECK(!s.counting);
-    vk_counter_on_reset(&s);
-    CHECK_EQ(vk_counter_on_report(&s), 0);
-    CHECK_EQ(vk_counter_on_report(&s), 1);
-    CHECK(s.counting && s.keep);
-    vk_counter_on_reset(&s);
-    CHECK_EQ(vk_counter_on_report(&s), 0);
-    CHECK(s.counting);
-}
-
-
 // ---- gfx-vk-viewport: a viewport past the device's limits (vk_viewport.c)
 static float window_of(float ndc, float origin, float extent) { return origin + (ndc + 1) * extent / 2; }
 
@@ -276,7 +223,6 @@ static void t_vk_viewport(Cpu *c) {
 const SelfTest st_vk_parts[] = {
     {"gfx-vk-spirv", NULL, t_vk_spirv},
     {"gfx-vk-indirect", NULL, t_vk_indirect},
-    {"gfx-vk-counter", NULL, t_vk_counter},
     {"gfx-vk-viewport", NULL, t_vk_viewport},
     {NULL, NULL, NULL},
 };

@@ -184,16 +184,11 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
   for frame: 0.6 to 0.9 of 255 on average, the crowd and a speech bubble), the bladed grass of those close-ups is the
   shell program's, and the traced court pixel of the overview is not written by them. The control program hands one
   per-patch generic to the evaluation program (`sm86-translator.md#attributes`).
-- Render conditions: the route calls `SetRenderEnableConditional` 146,548 times and `ResetCounter` 301,732 times
-  (measured while samples-passed reports wrote 0). Since 2026-12-08 the counts are real
-  (`vk-backend.md#counters-and-render-conditions`). In 97 s runs (2026-12-08): the practice route makes 722,781
-  samples-passed reports, one reset before each, and 74,544 conditions; the tournament route to the first match's
-  introductions 82,858 reports and 186 conditions, where with reports of 0 it made 2,339 to 5,878 (nine runs): the
-  game issues fewer conditional draws once it reads real counts. The main menu route makes none. Every condition
-  measured read a report the GPU had not done when the replay reached it, so every one draws: 0 draws turned off
-  (`vk-backend.md#known-problems`). The pictures of the three routes are the same with `--vk-occlusion 0` (shots
-  matched by scene: what differs is animation, the clouds' shadow and the random opponent). nxnative's notes for
-  this game say a rally looks the same with them off.
+- Render conditions: the route calls `SetRenderEnableConditional` 146,548 times and `ResetCounter` 301,732 times; this
+  back end draws every draw and reads counters as 0 (`vk-backend.md#known-problems`). With real counts (tried on
+  2026-12-08, commit 44b2e56, taken out again) the practice route made 722,781 samples-passed reports and 74,544
+  conditions in 97 s, and every condition read a report the GPU had not done yet, so 0 draws were turned off and the
+  pictures were the same. nxnative's notes for this game say a rally looks the same with them off.
 - 378 distinct shaders and 324 pipelines on the whole route; GPU work 0.5-2 ms a frame (`vk-present.md#measured`).
 
 Screenshots of these scenes are game content: they stay under `build/`.

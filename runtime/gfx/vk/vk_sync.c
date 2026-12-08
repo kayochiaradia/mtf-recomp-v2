@@ -288,10 +288,6 @@ static void finish_posts(VkJob *j) {
     for (uint32_t i = 0; i < j->npost; i++) {
         const VkPost *p = &j->post[i];
         if (p->kind == VKP_COPYBACK) continue;
-        if (p->kind == VKP_SAMPLES) {   // a samples-passed segment: the running count, a report's value
-            vk_counter_post(p);
-            continue;
-        }
         uint64_t avail;
         uint8_t *m = gfx_gpu_to_host(p->gpu, &avail);
         if (!m || avail < p->size) {

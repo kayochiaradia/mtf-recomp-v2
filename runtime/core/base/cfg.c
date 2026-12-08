@@ -91,9 +91,6 @@ static const CfgRow ROWS[] = {
     {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
      "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the console (0: "
      "undefined, as before 2026-12-08; vk-pipelines.md#module-variants)"},
-    {"vk-occlusion", "MTF_VK_OCCLUSION", CFG_BOOL, "1", 0, 1,
-     "samples-passed counts measured with occlusion queries and render conditions evaluated (0: counts written as 0 "
-     "and every draw drawn, as before 2026-12-08; vk-backend.md#counters-and-render-conditions)"},
     {"vk-viewport-fix", "MTF_VK_VIEWPORT_FIX", CFG_BOOL, "1", 0, 1,
      "a viewport past the device's limits drawn by the program that fans out by its viewport mask keeps the game's "
      "projection (0: kept inside the limits, the projection changes, as before 2026-12-08; vk-caps.md#viewport-limits)"},

@@ -21,7 +21,6 @@ int g_depth_minus_one = 0, g_lower_left = 0;
 static VkBuf g_default_attr;     // (0, 0, 0, 1): what an attribute without a format reads
 static int g_ready;               // init() ran for this back end (vk_exec_destroy: the next one runs it again)
 static uint64_t g_draws, g_skipped, g_dispatches, g_passes, g_tess_draws;
-static uint64_t g_cond_skipped;   // draws not drawn by SetRenderEnableConditional
 static uint64_t g_disabled, g_patch_draws, g_tess_binds;   // draws under SetRenderEnable(false); PATCHES draws; binds of
                                                             // programs with tessellation stages
 static uint32_t g_unimpl[NVN_ID_COUNT];   // uses of each procedure this back end does not implement (logged at the first)
@@ -105,7 +104,6 @@ void vk_exec_barrier(VkCommandBuffer cb) {
 
 void vk_exec_end_pass(VkRec *r) {
     if (!r->rendering) return;
-    vk_counter_pass_end(r);   // a query begun in a pass ends in it
     vkCmdEndRendering(r->cb);
     vk_exec_barrier(r->cb);
     r->rendering = 0;
@@ -324,14 +322,7 @@ H(h_line_width) { UNUSED; g_st.line_width = f32w(w[0]); }
 H(h_alpha_ref) { UNUSED; g_st.alpha_ref = f32w(w[0]); }
 H(h_restart) { UNUSED; g_st.restart = (int)(w[0] & 1), g_st.restart_index = (uint32_t)w[1]; }
 H(h_patch) { UNUSED; g_st.patch_size = (int32_t)w[0]; }
-H(h_render_enable) { UNUSED; g_st.render_enable = (int)(w[0] & 1), g_st.render_cond = 0; }
-// doc: docs/dev/reference/vk-backend.md#counters-and-render-conditions
-H(h_render_cond) {   // mode, the counters' address
-    UNUSED;
-    int on = vk_counter_condition((int32_t)w[0], w[1]);
-    g_st.render_enable = on, g_st.render_cond = !on;
-}
-H(h_reset_counter) { UNUSED; vk_counter_reset(r, (int32_t)w[0]); }
+H(h_render_enable) { UNUSED; g_st.render_enable = (int)(w[0] & 1); }
 H(h_tex_pool) { UNUSED; g_st.tex_pool = w[0], g_st.tex_count = w[1]; }
 H(h_smp_pool) { UNUSED; g_st.smp_pool = w[0], g_st.smp_count = w[1]; }
 H(h_copy_row) { UNUSED; g_st.copy_row = w[0]; }
@@ -651,13 +642,11 @@ static void trace_draw(const VkRec *r, const Draw *d, const VkPipe *p, VkPrimiti
     vk_trace_log("  first vertices:%s", n ? line : " none");
 }
 
-static void draw_one(VkRec *r, Draw *d) {
+static void draw(VkRec *r, Draw *d) {
     if (d->mode == NVN_DRAW_PRIMITIVE_PATCHES) g_patch_draws++;
     if (!g_st.render_enable) {
-        vk_trace_log("draw: rendering disabled (%s): not drawn",
-                     g_st.render_cond ? "SetRenderEnableConditional" : "SetRenderEnable");
-        if (g_st.render_cond) g_cond_skipped++;
-        else g_disabled++;
+        vk_trace_log("draw: rendering disabled (SetRenderEnable): not drawn");
+        g_disabled++;
         return;
     }
     VkIndPlan ind = {0};
@@ -730,7 +719,6 @@ static void draw_one(VkRec *r, Draw *d) {
                  d->ind ? " indirect" : "");
         vk_gputime_trace_mark(r->cb, label);
     }
-    vk_counter_draw(r);
     if (d->ind) {
         if (!vk_indirect_record(r, d, &ind)) {
             g_skipped++;
@@ -744,13 +732,6 @@ static void draw_one(VkRec *r, Draw *d) {
     g_draws++;
     note_recent(g_st.program, p->stage[0] ? p->stage[0]->key : NULL, p->stage[1] ? p->stage[1]->key : NULL, &k);
     if (vk_trace_active()) trace_draw(r, d, p, topo), vk_trace_pixel(r, g_draws, p->stage[0], p->stage[1]);
-}
-
-// A draw left out for the replay's own reason says nothing of the object a samples-passed count tests: seen.
-static void draw(VkRec *r, Draw *d) {
-    uint64_t skipped = g_skipped;
-    draw_one(r, d);
-    if (g_skipped != skipped) vk_counter_dropped();
 }
 
 H(h_draw_arrays) { (void)op; Draw d = {(int32_t)w[0], 0, 0, (uint32_t)w[2], (uint32_t)w[1], 1, 0, 0, 0}; draw(r, &d); }
@@ -866,7 +847,7 @@ static void init(void) {
         E(ClearTextureui, h_xfer), E(ClearDepthStencil, h_xfer), E(ClearColor, h_xfer), E(ClearColori, h_xfer),
         E(ClearColorui, h_xfer), E(CopyBufferToBuffer, h_xfer), E(CopyBufferToTexture, h_xfer),
         E(CopyTextureToBuffer, h_xfer), E(CopyTextureToTexture, h_xfer), E(UpdateUniformBuffer, h_xfer),
-        E(ReportCounter, h_xfer), E(ResetCounter, h_reset_counter), E(SetRenderEnableConditional, h_render_cond), E(ReportValue, h_xfer), E(SignalEvent, h_xfer), E(WaitEvent, h_xfer),
+        E(ReportCounter, h_xfer), E(ReportValue, h_xfer), E(SignalEvent, h_xfer), E(WaitEvent, h_xfer),
 #undef E
     };
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) g_handlers[T[i].id] = T[i].h;
@@ -919,10 +900,9 @@ void vk_exec_stats_log(void) {
     rt_log("vk exec: %llu draws (%llu with tessellation stages), %llu dispatches, %llu skipped (logged above by "
            "reason), %llu render passes", (unsigned long long)g_draws, (unsigned long long)g_tess_draws,
            (unsigned long long)g_dispatches, (unsigned long long)g_skipped, (unsigned long long)g_passes);
-    rt_log("vk exec: %llu draws under SetRenderEnable(false) (not drawn), %llu not drawn by a render condition, "
-           "%llu PATCHES draws, %llu binds of programs with tessellation stages", (unsigned long long)g_disabled,
-           (unsigned long long)g_cond_skipped, (unsigned long long)g_patch_draws, (unsigned long long)g_tess_binds);
-    vk_counter_stats_log();
+    rt_log("vk exec: %llu draws under SetRenderEnable(false) (not drawn), %llu PATCHES draws, %llu binds of programs "
+           "with tessellation stages", (unsigned long long)g_disabled, (unsigned long long)g_patch_draws,
+           (unsigned long long)g_tess_binds);
     vk_indirect_stats_log();
     static const char *const VP_WHAT[2] = {"kept inside them (their projection changes)",
                                            "corrected in the program that fans out by its viewport mask"};
@@ -937,4 +917,4 @@ void vk_exec_stats_log(void) {
         if (g_unimpl[i]) rt_log("vk exec: not implemented: %s (%u times)", nvn_cmd_name(i), g_unimpl[i]);
 }
 
-void vk_exec_destroy(void) { vk_buf_free(&g_default_attr), vk_counter_destroy(), g_ready = 0; }
+void vk_exec_destroy(void) { vk_buf_free(&g_default_attr), g_ready = 0; }
