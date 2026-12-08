@@ -36,7 +36,8 @@ timeline semaphore when it is queued; that value is the front end's fence. Three
 - `vk-complete` waits for the values in order, writes what the CPU must see after the GPU's work (`VkPost`: counter
   reports, timestamps, events, copy mode's write-backs), hands the job's command buffer, descriptor pools and arenas
   back and publishes the value as completed;
-- `vk-present` shows frames (`vk-present.md`).
+- `vk-present` shows frames (`vk-present.md`);
+- `vk-close`, only when the window is closed: ends the run (below, "The end of a run").
 
 Lock order and every wait between threads: `runtime/gfx/README.md`. A back end made again in the same process (the
 self-tests make several) starts its queues, counters and its one-shot command buffer from nothing (`vk_sync_start`).
@@ -169,6 +170,14 @@ numbers: shaders loaded and translated, pipelines made and their time, GPU memor
 times, validation messages, mirrors or copies. A fatal error on one of the back end's own threads ends the run without
 waiting for the GPU (waiting would wait for itself).
 
+A closed window ends the run from a thread of its own. The present thread sees the close (the window's events are
+pumped there) and calls `vk_backend_window_closed`, which starts `vk-close` to run the configured `on_close`
+(`app/main.c`: the process exit, as `--seconds` ends it). So the end of the run never runs on `vk-present`: from there
+it would be on one of the back end's own threads and return before the pipeline cache is written. That was the case
+until 2026-12-08: 9 of 9 runs the owner ended by closing the window saved no cache, and the next start made its 775
+pipelines again (4.6 s; `docs/dev/symptoms.md`). `vk_present_close()` asks the same close with no window (the
+self-test `gfx-vk-window-closed`).
+
 ## What the console does
 
 The game records NVN commands into command memory and its driver turns them into the GPU's methods; the GPU executes
@@ -211,7 +220,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
 
 - Self-tests (`--selftest`, no game, any Vulkan device; skipped with the reason without one): `gfx-vk-swizzle`
   (the block-linear order both ways), `gfx-vk-replay` (`replay.md#the-self-test`: a synthetic capture of three
-  frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`; without a
+  frames drawn, copied and read back, CPU writes between frames, reports and events), `gfx-vk-import` and
+  `gfx-vk-window-closed` (the close asked of the present thread ends the run on a thread that is not the back end's,
+  the pipeline cache file exists afterwards and the driver takes it at the next start); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's

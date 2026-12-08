@@ -154,6 +154,28 @@ static void be_finish(void) {
     vk_ctx_destroy();
 }
 
+// The window was closed (the present thread saw it). The run ends on a thread of its own, "vk-close": ended on the
+// present thread, the end of the run would be on one of the back end's threads, which it cannot wait for or stop, and
+// it would return before the pipeline cache is written (be_finish). From vk-close it waits for the GPU, stops the
+// threads and writes the cache, as the end of a run from a guest thread does.
+// doc: docs/dev/reference/vk-backend.md#the-end-of-a-run
+static int g_close_started;
+static void close_main(void *arg) {
+    (void)arg;
+    g_vkcfg.on_close();
+}
+void vk_backend_window_closed(void) {
+    if (!g_vkcfg.on_close || __atomic_exchange_n(&g_close_started, 1, __ATOMIC_ACQ_REL)) return;
+    PlatThread *t = plat_thread_start(close_main, NULL, 1 << 20, "vk-close");
+    if (t) {
+        plat_thread_detach(t);
+        return;
+    }
+    rt_log("vk: no thread could be started for the end of the run: it ends on the present thread (the pipeline cache "
+           "is not written)");
+    g_vkcfg.on_close();
+}
+
 static const GfxBackend g_be = {
     .name = "vulkan",
     .device = be_device, .pool = be_pool, .map = be_map, .texview = be_texview, .sampler = be_sampler,
@@ -164,7 +186,7 @@ static const GfxBackend g_be = {
 
 const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) {
     g_vkcfg = *cfg;
-    g_closing = 0, g_inside = 0, g_submits = g_presents = g_bytes = 0;
+    g_closing = 0, g_inside = 0, g_close_started = 0, g_submits = g_presents = g_bytes = 0;
     vk_trace_set(cfg->trace_frame);
     VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index};
     if (!vk_ctx_init(&o, why, cap)) return NULL;

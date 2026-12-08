@@ -34,7 +34,7 @@ static Slot g_slot[SLOTS];
 static PlatMutex g_lock;
 static PlatCond g_cond;
 static PlatThread *g_thread;
-static int g_stop, g_window_open = 1;
+static int g_stop, g_window_open = 1, g_close;
 static uint64_t g_frames, g_shots, g_dropped, g_present_cpu_ns, g_slot_waits;
 static uint64_t *g_times;      // per frame: present time (ns), and its delay after the frame completed
 static uint32_t g_ntimes;
@@ -393,11 +393,11 @@ static void present_main(void *arg) {
     VK_CHECK(vkCreateFence(g_vk.dev, &fi, NULL, &g_fence));
     uint64_t cpu0 = plat_thread_cpu_ns();
     for (;;) {
-        if (g_win && !plat_window_pump(g_win)) {
+        if ((g_win && !plat_window_pump(g_win)) || __atomic_exchange_n(&g_close, 0, __ATOMIC_ACQ_REL)) {
             rt_say("vk present: the window was closed");
-            plat_window_close(g_win), g_win = NULL;
+            if (g_win) plat_window_close(g_win), g_win = NULL;
             __atomic_store_n(&g_window_open, 0, __ATOMIC_RELEASE);
-            if (g_vkcfg.on_close) g_vkcfg.on_close();
+            vk_backend_window_closed();   // the run ends on a thread of its own (vk-backend.md#the-end-of-a-run)
         }
         Slot *s = next_frame();
         if (!s) {
@@ -426,6 +426,7 @@ static void present_main(void *arg) {
 
 int vk_present_init(const VkPresentOptions *o) {
     g_o = *o;
+    g_stop = 0, g_window_open = 1, g_close = 0;   // a back end made again in the same process (the self-tests)
     g_times = malloc(MAX_TIMES * sizeof *g_times);
     char path[1300];
     snprintf(path, sizeof path, "%s", log_path());
@@ -440,6 +441,7 @@ int vk_present_init(const VkPresentOptions *o) {
 }
 
 int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
+void vk_present_close(void) { __atomic_store_n(&g_close, 1, __ATOMIC_RELEASE); }
 
 void vk_present_stop(void) {
     plat_mutex_lock(&g_lock);

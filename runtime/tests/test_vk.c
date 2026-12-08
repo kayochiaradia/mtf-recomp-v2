@@ -488,9 +488,87 @@ static void t_vk_import(Cpu *c) {
     gfx_backend_set(before);
 }
 
+// The window closed: the present thread sees it and the run must end in full on a thread that is not the back end's,
+// so that the pipeline cache is written (it ended on vk-present and returned before writing it: docs/dev/symptoms.md).
+// The synthetic capture makes pipelines with the replay's own end held back; then the close is asked of the present
+// thread. Afterwards the cache file exists, and the driver takes it when the back end is made again.
+// doc: docs/dev/reference/vk-backend.md#the-end-of-a-run
+static const GfxBackend *g_close_be;
+static int g_closed;
+static const char *g_closed_on;
+static void closed(void) {   // the game's on_close ends the process; this one ends the back end and says so
+    g_closed_on = vk_sync_own_thread();
+    g_close_be->finish();
+    __atomic_store_n(&g_closed, 1, __ATOMIC_RELEASE);
+}
+static void held_finish(void) {}
+
+static void t_vk_window_closed(Cpu *c) {
+    (void)c;
+    char why[512], dir[1000], path[1100], cache[1300];
+    int devices = vk_backend_list_devices(why, sizeof why);
+    if (devices <= 0) {
+        rt_say("selftest: gfx-vk-window-closed skipped: no usable Vulkan device on this PC (%s)", devices < 0 ? why : "none");
+        return;
+    }
+    CHECK(st_folder("vk-close", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
+    CHECK(write_capture(path));
+    gfx_host_set(replay_host());
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir, "close", ".",
+                    closed, 0};
+    cfg.pools = cfg_str("vk-pools");
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) {
+        gfx_host_set(NULL);
+        return;
+    }
+    snprintf(cache, sizeof cache, "%s", vk_pipe_cache_path());
+    plat_file_delete(cache);   // only this run's end may write it
+    uint64_t made0, made, failed, ns, max_ns, loaded;
+    vk_pipe_stats(&made0, &failed, &ns, &max_ns, &loaded);
+    g_close_be = be, g_closed = 0, g_closed_on = NULL;
+    GfxBackend held = *be;
+    held.finish = held_finish;   // the replay's own end held back: the window's close ends this run
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    CHECK_EQ(replay_run(path, &held, &o, &st, why, sizeof why), 0);
+    vk_pipe_stats(&made, &failed, &ns, &max_ns, &loaded);
+    CHECK(made > made0);
+    vk_present_close();
+    uint64_t end = plat_now_ns() + 30000000000ull;
+    while (!__atomic_load_n(&g_closed, __ATOMIC_ACQUIRE) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    CHECK(__atomic_load_n(&g_closed, __ATOMIC_ACQUIRE));
+    if (!__atomic_load_n(&g_closed, __ATOMIC_ACQUIRE)) {   // the close was not seen: end the back end here
+        be->finish();
+        gfx_host_set(NULL);
+        return;
+    }
+    CHECK(g_closed_on == NULL);   // the end ran on a thread of its own, not on vk-present
+    uint64_t n = 0;
+    uint8_t *data = plat_file_read(cache, &n);
+    CHECK(data && n > 0);
+    free(data);
+    cfg.on_close = NULL;   // the next start reads the file: the driver must take it
+    be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (be) {
+        vk_pipe_stats(&made, &failed, &ns, &max_ns, &loaded);
+        CHECK_EQ(loaded, n);
+        be->finish();
+    }
+    gfx_host_set(NULL);
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
     {"gfx-vk-import", NULL, t_vk_import},
+    {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {NULL, NULL, NULL},
 };

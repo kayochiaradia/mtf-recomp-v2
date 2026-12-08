@@ -431,8 +431,12 @@ void vk_present_after_submit(uint64_t seq);   // the frame's work is queued: the
 void vk_present_stop(void);
 void vk_present_stats_log(void);
 int vk_present_window_open(void);   // 0 once the user closed the window
+void vk_present_close(void);        // as if the window's close button was pressed (also with no window)
 
 extern VkConfig g_vkcfg;   // vk_backend.c: the options as the back end was made with
+// The present thread saw the window close: on_close runs on a thread of its own, which can end the run in full.
+void vk_backend_window_closed(void);
+const char *vk_pipe_cache_path(void);   // the pipeline cache's file (after vk_pipe_cache_load)
 
 // A message logged once per `what` (vk_exec.c; any part of the back end may use it).
 void vk_exec_once(const char *what, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

@@ -70,7 +70,7 @@ other way round (the composition root, `app/main.c`, makes it).
 
 `ARCHITECTURE.md` section 6 asks for every such wait to be listed here with its reason. The null back end runs on the
 calling guest thread. The Vulkan back end has three threads of its own (`vk-replay`, `vk-complete`, `vk-present`,
-plus `vk-translate` on a development PC); its waits are in the second table.
+plus `vk-translate` on a development PC, and `vk-close` once the window is closed); its waits are in the second table.
 
 | Wait | Where | Why |
 |---|---|---|
@@ -91,6 +91,7 @@ plus `vk-translate` on a development PC); its waits are in the second table.
 | a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot with V-Sync |
 | a shader translation | `vk_shader.c` (`--vk-translate 1`: the `vk-translate` worker; 2: the replay thread itself) | the worker sleeps until a key is queued and waits for the translator process; with 2 the replay thread runs the translator and waits for it (replays) |
 | the end of a run | `vk_backend.c` `be_finish` | a bounded wait for the queued jobs, then the threads stop (never from the back end's own threads) |
+| the end of a run after the window closed | `vk_backend.c` `vk_backend_window_closed`: the `vk-close` thread runs `on_close` (the process exit, then `be_finish`); the present thread goes on taking frames | the end of a run waits for the present thread and stops it, so it cannot run on it; there it would return before the pipeline cache is written |
 
 Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and presents); the other Vulkan locks
 (`vk_mem.c`, `vk_pool.c`, `vk_tex.c`, `vk_shader.c`, `vk_present.c`) guard their own tables, are taken alone and never
@@ -103,6 +104,6 @@ tables only and are never held across a wait.
 
 Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
 `gfx-sdk-overrides`, `gfx-nvn-procs` (`runtime/tests/test_gfx.c`); `tests/test_gfx_tools.py` for the capture reader
-and the names check. Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import` (`runtime/tests/test_vk.c`;
+and the names check. Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-window-closed` (`runtime/tests/test_vk.c`;
 `docs/dev/reference/vk-backend.md#how-to-test-it`), `gfx-vk-spirv` and the other parts that need no GPU
 (`runtime/tests/test_vk_parts.c`).

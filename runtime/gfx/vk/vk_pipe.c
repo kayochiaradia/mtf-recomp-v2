@@ -308,6 +308,8 @@ void vk_pipe_cache_save(void) {
     vk_pipe_cache_save_to(g_cache_path);
 }
 
+const char *vk_pipe_cache_path(void) { return g_cache_path; }
+
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded) {
     *made = g_made, *failed = g_failed, *ns = g_ns, *max_ns = g_max_ns, *cache_loaded = g_cache_loaded;
 }

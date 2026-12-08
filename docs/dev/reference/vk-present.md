@@ -27,7 +27,8 @@ Opened by the present thread on the first frame (`plat_window_open`), titled "mt
 size; it can be resized and keeps the picture's aspect ratio (black bars, a linear blit when scaled). Never
 full-screen, never exclusive; it does not take the mouse or keyboard (the pad comes from `input.md`). Present mode:
 FIFO with V-Sync, MAILBOX (else IMMEDIATE) without. A swapchain out of date is made again. Closing the window ends
-the run (logged "the window was closed"; `app/main.c` ends it as `--seconds` would). `--window 0` draws off-screen
+the run (logged "the window was closed"; `app/main.c` ends it as `--seconds` would, from the `vk-close` thread so
+that the pipeline cache is written: `vk-backend.md#the-end-of-a-run`). `--window 0` draws off-screen
 (for screenshots and replays).
 
 ### Screenshots
