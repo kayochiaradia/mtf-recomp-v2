@@ -1814,19 +1814,19 @@ ldr:ro	nn::ro::detail::IRoInterface	2	RegisterModuleInfo	type 6, in 0x18, pid	ye
 ldr:ro	nn::ro::detail::IRoInterface	3		type 6, in 0x10, pid	open	missing: no command
 ldr:ro	nn::ro::detail::IRoInterface	4	RegisterProcessHandle	type 6, in 0x8, 1 copy, pid	yes	tested
 ldr:ro	nn::ro::detail::IRoInterface	10		type 6, in 0x18, 1 copy, pid	open	missing: no command
-set	nn::settings::ISettingsServer	0		type 6, in 0x0	yes	missing: no service
-set	nn::settings::ISettingsServer	1		type 6, in 0x0, C3	yes	missing: no service
-set	nn::settings::ISettingsServer	2		type 6, in 0x4	yes	missing: no service
-set	nn::settings::ISettingsServer	3		type 6, in 0x0	yes	missing: no service
+set	nn::settings::ISettingsServer	0		type 6, in 0x0	indirect	missing: no service
+set	nn::settings::ISettingsServer	1		type 6, in 0x0, C3	open	missing: no service
+set	nn::settings::ISettingsServer	2		type 6, in 0x4	open	missing: no service
+set	nn::settings::ISettingsServer	3		type 6, in 0x0	open	missing: no service
 set	nn::settings::ISettingsServer	4		type 6, in 0x0	open	missing: no service
-set	nn::settings::ISettingsServer	5		type 6, in 0x0, B1	yes	missing: no service
-set	nn::settings::ISettingsServer	6		type 6, in 0x0	yes	missing: no service
-set	nn::settings::ISettingsServer	7		type 6, in 0x0, B1	yes	missing: no service
-set	nn::settings::ISettingsServer	8		type 6, in 0x0	yes	missing: no service
-set	nn::settings::ISettingsServer	9		type 6, in 0x0, B1	yes	missing: no service
-set	nn::settings::ISettingsServer	10		type 6, in 0x0, B1	yes	missing: no service
+set	nn::settings::ISettingsServer	5		type 6, in 0x0, B1	open	missing: no service
+set	nn::settings::ISettingsServer	6		type 6, in 0x0	open	missing: no service
+set	nn::settings::ISettingsServer	7		type 6, in 0x0, B1	open	missing: no service
+set	nn::settings::ISettingsServer	8		type 6, in 0x0	open	missing: no service
+set	nn::settings::ISettingsServer	9		type 6, in 0x0, B1	open	missing: no service
+set	nn::settings::ISettingsServer	10		type 6, in 0x0, B1	open	missing: no service
 set	nn::settings::ISettingsServer	11		type 6, in 0x0, B1	open	missing: no service
-set	nn::settings::ISettingsServer	12		type 6, in 0x4, B1	yes	missing: no service
+set	nn::settings::ISettingsServer	12		type 6, in 0x4, B1	open	missing: no service
 sfdnsres	nn::socket::resolver::IResolver	0		type 6, in 0x4, A1	open	missing: no service
 sfdnsres	nn::socket::resolver::IResolver	1		type 6, in 0x4, B1	yes	missing: no service
 sfdnsres	nn::socket::resolver::IResolver	2		type 6, in 0x10, A1, B1, pid	yes	missing: no service

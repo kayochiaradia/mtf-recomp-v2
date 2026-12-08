@@ -185,7 +185,7 @@ As of the survey of 2026-12-07 (main at `8266fea`), for the services the NPDM al
 | `pctl` | 2 | 143 | 0 | 4 | 139 | 3 | 1 |
 | `pl:u` | 2 | 13 | 2 | 0 | 11 | 2 | 0 |
 | `prepo:u` | 2 | 27 | 1 | 0 | 26 | 0 | 1 |
-| `set` | 1 | 13 | 11 | 0 | 2 | 0 | 11 |
+| `set` | 1 | 13 | 0 | 1 | 12 | 0 | 1 |
 | `sfdnsres` | 1 | 16 | 9 | 3 | 4 | 0 | 12 |
 | `ssl` | 5 | 91 | 29 | 27 | 35 | 0 | 56 |
 | `stpl:u` | 2 | 45 | 24 | 0 | 21 | 0 | 24 |
@@ -230,8 +230,12 @@ None at run time. The tool's switches are under [How to regenerate](#how-to-rege
 ## Known problems
 
 - `yes` over-counts (see [Blind spots](#blind-spots)): on `fsp-srv` the low slots of `IFileSystemProxy` are marked
-  by calls that are `IFile`'s and `IFileSystem`'s. Read a service's `yes` rows as "check these first", then confirm
-  with the imports named in `commands.tsv`.
+  by calls that are `IFile`'s and `IFileSystem`'s, and on `appletOE` the twenty-odd interfaces of `nn::am::service`
+  share their slot numbers, so the imports `commands.tsv` names for a command there are often another interface's.
+  Where a library has one interface of its own (`nn::ldn`, `nn::nfp`, `nn::friends`' friend service, `nn::nifm`,
+  `nn::socket`'s client) the match is exact: `nn::ldn::Scan` is named for command 102, `nn::socket::Bind` for 13.
+  The firm facts for a multi-interface service are its row in `services.tsv` (which imports open it) and the list
+  of the library's imported names in `imports.tsv`.
 - 111 reached senders have no recovered message. Outside the overridden display and GPU libraries they are 44
   functions (audio 11, `nn::sf` 4, `aoc` 4, `hid` 4, `fs` 3, ...), not yet read one by one: each may be a control
   request, a close, or a command sent outside a proxy.

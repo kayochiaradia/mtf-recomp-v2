@@ -65,9 +65,7 @@ CLIENTS = {
     "nvdrv": ("nv",),
     "nns": ("vi",),
     "lm": ("diag",),
-    "grcsrv": ("grc", "album", "oe"),
-    "settings": ("settings", "oe"),
-    "notification": ("notification",),
+    "grcsrv": ("grc", "album"),
 }
 
 
