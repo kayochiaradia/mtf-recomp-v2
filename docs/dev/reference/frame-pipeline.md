@@ -47,6 +47,11 @@ the control memory added over them). Since phase 5a3 a handle remembers where it
 control chunk exactly, the cursor after them is the next chunk's first byte, and the game adding that next chunk again
 retired a handle still in use (`docs/dev/symptoms.md`).
 `CallCommands` and `CopyCommands` inline the called recordings.
+The live recordings are found two ways, under one lock: by handle (an open-addressed table) and by the 4 KiB page of
+their control bytes (65,536 buckets), so that control memory added again retires only the recordings inside it. The
+game records from six worker threads at once and adds control memory about 90,000 times in the tournament route;
+walking the whole handle table on each of those, under the lock, made the workers queue behind each other at the
+match's intro cuts (measured with the sampling profiler, `profiler.md`; `docs/dev/symptoms.md`).
 
 ### Queues
 

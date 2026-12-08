@@ -14,6 +14,7 @@
 #include "base/cfg.h"
 #include "base/cpu_account.h"
 #include "base/mem_account.h"
+#include "base/prof.h"
 #include "bench.h"
 #include "base/log.h"
 #include "boot/boot.h"
@@ -102,6 +103,7 @@ static int g_game;   // the game's boot started: its graphics and frames are rep
 
 static void on_exit_report(int code) {
     rt_log("report: exit code %d", code);
+    prof_stop();   // first: the reports below are not the game's time
     kern_svc_report();
     ipc_report();
     write_calls();
@@ -353,6 +355,8 @@ int mtf_main(int argc, char **argv) {
     frames_start();
     g_game = 1;
     ca_namer(kern_thread_label);
+    prof_namer(kern_thread_label);
+    prof_start();   // docs/dev/reference/profiler.md
     ma_start((int)cfg_int("mem-report"));
     boot_game(g, game_dir);
 }

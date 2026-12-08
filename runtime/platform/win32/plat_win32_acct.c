@@ -125,7 +125,7 @@ __attribute__((constructor)) static void cycles_start(void) {
     QueryPerformanceCounter(&q);
     g_tsc0 = __builtin_ia32_rdtsc(), g_qpc0 = (uint64_t)q.QuadPart;
 }
-static double ns_per_cycle(void) {
+double plat_win32_ns_per_cycle(void) {
     LARGE_INTEGER q, f;
     QueryPerformanceCounter(&q), QueryPerformanceFrequency(&f);
     uint64_t dt = __builtin_ia32_rdtsc() - g_tsc0, dq = (uint64_t)q.QuadPart - g_qpc0;
@@ -155,7 +155,7 @@ int plat_threads_list(PlatThreadInfo *out, int cap) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) return -1;
     DWORD pid = GetCurrentProcessId();
-    double per = ns_per_cycle();
+    double per = plat_win32_ns_per_cycle();
     THREADENTRY32 te = {.dwSize = sizeof te};
     int n = 0;
     for (BOOL ok = Thread32First(snap, &te); ok && n < cap; ok = Thread32Next(snap, &te)) {
