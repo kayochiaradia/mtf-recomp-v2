@@ -295,6 +295,7 @@ buttons map, and the side that draws reads it (services read input, never the ot
 |---|---|
 | `input_player1_look(InputLook *)`, any thread | `family`: the controller table's row of npad No1's controller, exactly as the table names it (`pad_map.c` `FAMILIES`: `Switch 2 Pro Controller`, `Joy-Con 2 (L)`, `Joy-Con 2 (R)`, `Joy-Con 2 pair`, `Switch Pro Controller`, `Joy-Con (L)`, `Joy-Con (R)`, `Joy-Con pair`, `DualSense`, `DualShock 4`, `DualShock 3`, `Xbox One / Series`, `Xbox 360`, `Steam Deck / Steam Controller`, `Generic gamepad`; `Keyboard` for the keyboard; a pad script is `Switch Pro Controller`, the virtual Pro Controller it is); `NULL` when player 1 has no controller. `half`: 0 the whole controller, 1 or 2 the left or right Joy-Con of a pair the game split. `sideways`: one Joy-Con held sideways (No1 shows JoyLeft or JoyRight). `face`: the `face-buttons` option (`INPUT_FACE_LABEL`, `INPUT_FACE_POSITION`). `generation`: counted up at each change of the others |
 | `input_look_observe(fn, ctx)` | `fn(ctx)` after each change (a controller connecting or leaving, the players reassigned, a pair split or merged), at the end of hid's next sampling round (within 4 ms), on the sampling thread, outside input's locks; it reads the look again and must not block. One call per round however many changes it saw; up to 4 observers |
+| `input_wait_start_controllers(timeout_ms)` | Waits until the controllers present at the start are known: the gamepads' first scans are done and the choices settled (`#choosing-the-players`: the gamepads found within 1 s of SDL being up), or there are no gamepads to wait for; 1 when they are, 0 at the timeout (polled every 2 ms). For a reader that takes the look once at the start: the button font (`fonts.md#chosen-at-start`), because the game keeps each icon it draws |
 
 What the icon for each of the game's buttons is follows from the three: the game names its buttons as the Switch's
 (A, B, X, Y, L, R, ZL, ZR, +, -, the sticks and the d-pad), and the player presses the button the mapping gives
@@ -457,11 +458,9 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 - One early crash in guest code (worker threads at `sdk+0x149c70` reading address -1, 0.22 s into the boot) in 1 of 20
   runs of 2026-12-07 with this build, 0 of 16 repeats (8 with gamepads off, 8 on); three crashes at the same return
   address are in the main tree's logs of 2026-12-06. Not caused by input as far as measured; reported, not fixed here.
-- No match has been played yet: confirming Free Play's rules (singles or doubles) makes the game call
-  `nn::nfp::Initialize` (amiibo), which opens the service `nfp:user` (caller `nro0+0x91be50`); this runtime does not
-  answer it yet, so the run stops there (exit 79, runs M1 and D1). `nfp` is phase 10 in the plan; until it answers as a
-  console with no amiibo, a match, its serve and its rally cannot be reached, nor the controller applet if the game
-  calls it later.
+- Confirming Free Play's rules (singles or doubles) makes the game call `nn::nfp::Initialize` (amiibo), which opens
+  the service `nfp:user` (caller `nro0+0x91be50`); runs M1 and D1 stopped there (exit 79) until phase 10 answered it as
+  a console with no amiibo (`services.md#nfpuser`).
 - The controller applet (`ShowControllerSupport`) is not answered yet: the game did not call it before the stop above
   (`GetLibraryAppletCreator` at the boot only, no applet created).
 

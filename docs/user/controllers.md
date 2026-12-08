@@ -96,6 +96,9 @@ The game shows A, B, X and Y on screen. `--face-buttons` (or `MTF_FACE_BUTTONS`)
 Nintendo controllers are the same with either value. The default is `label` because the game names the buttons by
 their letters: you press what you read.
 
+The icons the game draws for its buttons are those of player 1's controller when the game starts, following this
+choice ([System fonts and button icons](fonts.md#button-icons)).
+
 The rest is where the Switch has it: the triggers are ZL and ZR (a press past half way), the bumpers L and R, start
 and select (or the menu and view buttons) + and -, the sticks and the d-pad as they are. The guide, PlayStation or
 HOME button and the touchpad belong to your system, not to the game.

@@ -7,8 +7,8 @@ _ZTv0_n24_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev	import		todo
 _ZTv0_n24_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev	import		todo			
 _Z6Abort_v	import	Abort_	todo			no module defines it (main imports it); bound to a trap that names it, a fatal error if called (runtime/core/boot/boot.c); not called on the boot
 LZ4_compress_default	import	C	todo			
-LZ4_decompress_safe	import	C	todo			
-Libz_SigloMiddlewareInfo	import	C	todo			
+LZ4_decompress_safe	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+Libz_SigloMiddlewareInfo	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 MovieCalloc	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 MovieFree	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 MovieMalloc	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
@@ -26,7 +26,7 @@ __cxa_guard_release	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tes
 __cxa_pure_virtual	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 __cxa_rethrow	import	C	todo			
 __cxa_throw	import	C	todo			
-__errno_location	import	C	todo			
+__errno_location	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 __gxx_personality_v0	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 __nnDetailNintendoSdkRuntimeObjectFile	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; not entered on the boot
 __nnmusl_fini_dso	import	C	todo			
@@ -36,48 +36,48 @@ acosf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_d
 aligned_alloc	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; entered 9x on the boot to the NRO capture
 aligned_free	import	C	todo			
 aligned_realloc	import	C	todo			
-asin	import	C	todo			
-asinf	import	C	todo			
+asin	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+asinf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 at_quick_exit	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 4x on the boot to the NRO capture
-atan2	import	C	todo			
+atan2	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 atan2f	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-atanf	import	C	todo			
-atoi	import	C	todo			
-atol	import	C	todo			
+atanf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+atoi	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+atol	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 calloc	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; not entered on the boot
-cbrtf	import	C	todo			
-clock_gettime	import	C	todo			
+cbrtf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+clock_gettime	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 close	import	C	todo			
 closedir	import	C	todo			
-cos	import	C	todo			
+cos	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 cosf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-exp2	import	C	todo			
-exp2f	import	C	todo			
+exp2	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+exp2f	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 expf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 fclose	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-feclearexcept	import	C	todo			
+feclearexcept	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 ferror	import	C	todo			
-fesetround	import	C	todo			
-fetestexcept	import	C	todo			
+fesetround	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+fetestexcept	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 fflush	import	C	todo			
 fgets	import	C	todo			
-fmodf	import	C	todo			
+fmodf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 fopen	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 fprintf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 fputc	import	C	todo			
 fputs	import	C	todo			
 fread	import	C	todo			
 free	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; entered 19x on the boot to the NRO capture
-frexp	import	C	todo			
+frexp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 fseek	import	C	todo			
 fstat	import	C	todo			
 ftell	import	C	todo			
 fwrite	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 g_StartupTick	import	C	todo			
 getentropy	import	C	todo			
-getenv	import	C	todo			
-getpid	import	C	todo			
-gettimeofday	import	C	todo			
+getenv	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+getpid	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+gettimeofday	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 glslcCompile	import	C	todo			
 glslcCompilePreSpecialized	import	C	todo			
 glslcCompileSpecialized	import	C	todo			
@@ -86,57 +86,57 @@ glslcGetDefaultOptions	import	C	todo
 glslcGetVersion	import	C	todo			
 glslcInitialize	import	C	todo			
 glslcSetAllocator	import	C	todo			
-gmtime	import	C	todo			
-gmtime_r	import	C	todo			
-htons	import	C	todo			
+gmtime	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+gmtime_r	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+htons	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 inet_ntop	import	C	todo			
 inet_pton	import	C	todo			
-isalpha	import	C	todo			
-isprint	import	C	todo			
-ldexp	import	C	todo			
-localtime	import	C	todo			
-localtime_r	import	C	todo			
-log10	import	C	todo			
-log10f	import	C	todo			
-log2	import	C	todo			
-logf	import	C	todo			
-longjmp	import	C	todo			
+isalpha	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+isprint	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+ldexp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+localtime	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+localtime_r	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+log10	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+log10f	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+log2	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+logf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+longjmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 malloc	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; entered 22x on the boot to the NRO capture
-mbstowcs	import	C	todo			
+mbstowcs	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 memchr	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 25x on the boot to the NRO capture
-memcmp	import	C	todo			
+memcmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 memcpy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 19x on the boot to the NRO capture
 memmove	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 memset	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 137x on the boot to the NRO capture
-memset_s	import	C	todo			
-mktime	import	C	todo			
-modf	import	C	todo			
-modff	import	C	todo			
-nanosleep	import	C	todo			
+memset_s	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+mktime	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+modf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+modff	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nanosleep	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x0b (kernel rows) (tools/survey/surface.py --prove-lifted)
 nnMain	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
-nnResultGetDescription	import	C	todo			
-nnResultGetModule	import	C	todo			
-nnResultIsFailure	import	C	todo			
-nnResultIsSuccess	import	C	todo			
+nnResultGetDescription	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnResultGetModule	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnResultIsFailure	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnResultIsSuccess	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nndetailDiagAbortNoMessageImpl	import	C	todo			
 nninitStartup	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
-nnosConvertTickToNanoSeconds	import	C	todo			
+nnosConvertTickToNanoSeconds	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnosCreateThread	import	C	todo			
 nnosDestroyThread	import	C	todo			
-nnosFinalizeEvent	import	C	todo			
-nnosFinalizeMutex	import	C	todo			
-nnosGetCurrentThread	import	C	todo			
-nnosGetSystemTick	import	C	todo			
-nnosGetSystemTickFrequency	import	C	todo			
+nnosFinalizeEvent	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnosFinalizeMutex	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnosGetCurrentThread	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnosGetSystemTick	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnosGetSystemTickFrequency	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnosGetThreadCoreMask	import	C	todo			
-nnosGetThreadPriority	import	C	todo			
-nnosInitializeEvent	import	C	todo			
-nnosInitializeMutex	import	C	todo			
+nnosGetThreadPriority	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnosInitializeEvent	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnosInitializeMutex	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnosLockMutex	import	C	todo			
 nnosSetThreadCoreMask	import	C	todo			
-nnosSetThreadNamePointer	import	C	todo			
+nnosSetThreadNamePointer	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnosSignalEvent	import	C	todo			
-nnosSleepThread	import	C	todo			
+nnosSleepThread	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x0b (kernel rows) (tools/survey/surface.py --prove-lifted)
 nnosStartThread	import	C	todo			
 nnosUnlockMutex	import	C	todo			
 nnosWaitEvent	import	C	todo			
@@ -154,10 +154,10 @@ nnsocketGetLastErrno	import	C	todo
 nnsocketGetPeerName	import	C	todo			
 nnsocketGetSockName	import	C	todo			
 nnsocketGetSockOpt	import	C	todo			
-nnsocketInetHtonl	import	C	todo			
-nnsocketInetHtons	import	C	todo			
-nnsocketInetNtohl	import	C	todo			
-nnsocketInetNtohs	import	C	todo			
+nnsocketInetHtonl	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnsocketInetHtons	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnsocketInetNtohl	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+nnsocketInetNtohs	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnsocketListen	import	C	todo			
 nnsocketPoll	import	C	todo			
 nnsocketRecv	import	C	todo			
@@ -173,9 +173,9 @@ nnsocketSocket	import	C	todo
 nnsslConnectionCreate	import	C	todo			
 nnsslConnectionDestroy	import	C	todo			
 nnsslConnectionDoHandshakeWithCertBuffer	import	C	todo			
-nnsslConnectionGetConnectionId	import	C	todo			
+nnsslConnectionGetConnectionId	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnsslConnectionGetNextAlpnProto	import	C	todo			
-nnsslConnectionGetServerCertDetail	import	C	todo			
+nnsslConnectionGetServerCertDetail	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnsslConnectionGetVerifyCertError	import	C	todo			
 nnsslConnectionPeek	import	C	todo			
 nnsslConnectionPending	import	C	todo			
@@ -184,50 +184,50 @@ nnsslConnectionSetHostName	import	C	todo
 nnsslConnectionSetIoMode	import	C	todo			
 nnsslConnectionSetNextAlpnProto	import	C	todo			
 nnsslConnectionSetOption	import	C	todo			
-nnsslConnectionSetServerCertBuffer	import	C	todo			
+nnsslConnectionSetServerCertBuffer	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnsslConnectionSetSessionCacheMode	import	C	todo			
 nnsslConnectionSetSocketDescriptor	import	C	todo			
 nnsslConnectionSetVerifyOption	import	C	todo			
 nnsslConnectionWrite	import	C	todo			
 nnsslContextDestroy	import	C	todo			
-nnsslContextGetContextId	import	C	todo			
+nnsslContextGetContextId	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 nnsslFinalize	import	C	todo			
 nnsslInitialize	import	C	todo			
-ntohs	import	C	todo			
+ntohs	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 open	import	C	todo			
 opendir	import	C	todo			
 powf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 printf	import	C	todo			
 pthread_cond_broadcast	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 30x on the boot to the NRO capture
 pthread_cond_clockwait	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-pthread_cond_destroy	import	C	todo			
-pthread_cond_init	import	C	todo			
-pthread_cond_signal	import	C	todo			
+pthread_cond_destroy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+pthread_cond_init	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+pthread_cond_signal	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x1d (kernel rows) (tools/survey/surface.py --prove-lifted)
 pthread_cond_timedwait	import	C	todo			
 pthread_cond_wait	import	C	todo			
-pthread_condattr_init	import	C	todo			
+pthread_condattr_init	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 pthread_create	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 pthread_join	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-pthread_mutex_destroy	import	C	todo			
-pthread_mutex_init	import	C	todo			
+pthread_mutex_destroy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+pthread_mutex_init	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 pthread_mutex_lock	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 67x on the boot to the NRO capture
 pthread_mutex_unlock	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 128x on the boot to the NRO capture
 pthread_once	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 21x on the boot to the NRO capture
-pthread_rwlock_destroy	import	C	todo			
-pthread_rwlock_init	import	C	todo			
+pthread_rwlock_destroy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+pthread_rwlock_init	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 pthread_rwlock_rdlock	import	C	todo			
 pthread_rwlock_unlock	import	C	todo			
 pthread_rwlock_wrlock	import	C	todo			
 pthread_self	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 pthread_setspecific	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-qsort	import	C	todo			
-rand	import	C	todo			
+qsort	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+rand	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 read	import	C	todo			
 readdir	import	C	todo			
 realloc	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; not entered on the boot
 rewind	import	C	todo			
-setjmp	import	C	todo			
-sin	import	C	todo			
+setjmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+sin	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 sinf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 20x on the boot to the NRO capture
 snprintf	import	C	todo			
 sprintf	import	C	todo			
@@ -237,54 +237,54 @@ stat	import	C	todo
 stderr	import	C	todo			
 stdin	import	C	todo			
 stdout	import	C	todo			
-strcasecmp	import	C	todo			
-strcat	import	C	todo			
-strchr	import	C	todo			
+strcasecmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strcat	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strchr	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 strcmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 strcpy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-strcspn	import	C	todo			
-strdup	import	C	todo			
-strerror	import	C	todo			
-strerror_r	import	C	todo			
+strcspn	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strdup	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strerror	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strerror_r	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 strftime	import	C	todo			
-strlcat	import	C	todo			
+strlcat	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 strlen	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 15x on the boot to the NRO capture
-strncasecmp	import	C	todo			
-strncat	import	C	todo			
+strncasecmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strncat	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 strncmp	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 5x on the boot to the NRO capture
-strncpy	import	C	todo			
-strnlen	import	C	todo			
-strrchr	import	C	todo			
-strspn	import	C	todo			
-strstr	import	C	todo			
-strtod	import	C	todo			
-strtof	import	C	todo			
-strtok	import	C	todo			
-strtol	import	C	todo			
-strtoll	import	C	todo			
-strtoul	import	C	todo			
-strtoull	import	C	todo			
-tanf	import	C	todo			
-time	import	C	todo			
-tolower	import	C	todo			
-toupper	import	C	todo			
+strncpy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strnlen	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strrchr	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strspn	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strstr	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtod	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtof	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtok	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtol	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtoll	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtoul	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+strtoull	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+tanf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+time	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+tolower	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+toupper	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 vfprintf	import	C	todo			
 vsnprintf	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-wcschr	import	C	todo			
-wcslen	import	C	todo			
-wcsncpy	import	C	todo			
-wmemchr	import	C	todo			
-_ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info	import	C++ runtime	todo			
-_ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE	import	C++ runtime	todo			
+wcschr	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+wcslen	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+wcsncpy	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+wmemchr	import	C	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNKSt3__16locale4nameEv	import	C++ runtime	todo			
 _ZNKSt3__16locale9use_facetERNS0_2idE	import	C++ runtime	todo			
-_ZNKSt3__18ios_base6getlocEv	import	C++ runtime	todo			
+_ZNKSt3__18ios_base6getlocEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt11logic_errorC2EPKc	import	C++ runtime	todo			
-_ZNSt11logic_errorC2ERKS_	import	C++ runtime	todo			
-_ZNSt12out_of_rangeD1Ev	import	C++ runtime	todo			
-_ZNSt19bad_optional_accessD1Ev	import	C++ runtime	todo			
+_ZNSt11logic_errorC2ERKS_	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt12out_of_rangeD1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt19bad_optional_accessD1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__111__call_onceERVmPvPFvS2_E	import	C++ runtime	todo			
-_ZNSt3__111this_thread9sleep_forERKNS_6chrono8durationIxNS_5ratioILl1ELl1000000000EEEEE	import	C++ runtime	todo			
+_ZNSt3__111this_thread9sleep_forERKNS_6chrono8durationIxNS_5ratioILl1ELl1000000000EEEEE	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x0b (kernel rows) (tools/survey/surface.py --prove-lifted)
 _ZNSt3__112__next_primeEm	import	C++ runtime	todo			
 _ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE9push_backEc	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 22x on the boot to the NRO capture
 _ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEED2Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
@@ -294,36 +294,36 @@ _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE6sentryC1ERS3_	import	C++ runtime
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE6sentryD1Ev	import	C++ runtime	todo			
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev	import	C++ runtime	todo			
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev	import	C++ runtime	todo			
-_ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED2Ev	import	C++ runtime	todo			
+_ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED2Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv	import	C++ runtime	todo			
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEi	import	C++ runtime	todo			
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEm	import	C++ runtime	todo			
 _ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt	import	C++ runtime	todo			
 _ZNSt3__113random_deviceC2ERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE	import	C++ runtime	todo			
-_ZNSt3__113random_deviceD1Ev	import	C++ runtime	todo			
+_ZNSt3__113random_deviceD1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__113random_deviceclEv	import	C++ runtime	todo			
 _ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev	import	C++ runtime	todo			
 _ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev	import	C++ runtime	todo			
-_ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED2Ev	import	C++ runtime	todo			
-_ZNSt3__115__get_classnameEPKcb	import	C++ runtime	todo			
+_ZNSt3__114basic_iostreamIcNS_11char_traitsIcEEED2Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115__get_classnameEPKcb	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__115__thread_structC1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__115__thread_structD1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE4syncEv	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE5imbueERKNS_6localeE	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE5uflowEv	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6setbufEPcl	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6xsgetnEPcl	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6xsputnEPKcl	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE9showmanycEv	import	C++ runtime	todo			
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE4syncEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE5imbueERKNS_6localeE	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE5uflowEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6setbufEPcl	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6xsgetnEPcl	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE6xsputnEPKcl	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE9showmanycEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev	import	C++ runtime	todo			
-_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEED2Ev	import	C++ runtime	todo			
+_ZNSt3__115basic_streambufIcNS_11char_traitsIcEEED2Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__118condition_variable10notify_oneEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZNSt3__119__shared_weak_count14__release_weakEv	import	C++ runtime	todo			
-_ZNSt3__119__shared_weak_count4lockEv	import	C++ runtime	todo			
-_ZNSt3__119__shared_weak_countD2Ev	import	C++ runtime	todo			
+_ZNSt3__119__shared_weak_count14__release_weakEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__119__shared_weak_count4lockEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__119__shared_weak_countD2Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__119__thread_local_dataEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZNSt3__120__get_collation_nameEPKc	import	C++ runtime	todo			
+_ZNSt3__120__get_collation_nameEPKc	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__120__throw_system_errorEiPKc	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__122__libcpp_verbose_abortEPKcz	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__14clogE	import	C++ runtime	todo			
@@ -332,16 +332,16 @@ _ZNSt3__15ctypeIcE2idE	import	C++ runtime	todo
 _ZNSt3__15mutex4lockEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__15mutex6unlockEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__15stoulERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi	import	C++ runtime	todo			
-_ZNSt3__16__sortIRNS_6__lessIffEEPfEEvT0_S5_T_	import	C++ runtime	todo			
-_ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_	import	C++ runtime	todo			
-_ZNSt3__16__sortIRNS_6__lessImmEEPmEEvT0_S5_T_	import	C++ runtime	todo			
+_ZNSt3__16__sortIRNS_6__lessIffEEPfEEvT0_S5_T_	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__16__sortIRNS_6__lessImmEEPmEEvT0_S5_T_	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__16chrono12steady_clock3nowEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZNSt3__16chrono12system_clock11from_time_tEl	import	C++ runtime	todo			
+_ZNSt3__16chrono12system_clock11from_time_tEl	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__16chrono12system_clock3nowEv	import	C++ runtime	todo			
-_ZNSt3__16localeC1ERKS0_	import	C++ runtime	todo			
+_ZNSt3__16localeC1ERKS0_	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__16localeC1Ev	import	C++ runtime	todo			
-_ZNSt3__16localeD1Ev	import	C++ runtime	todo			
-_ZNSt3__16localeaSERKS0_	import	C++ runtime	todo			
+_ZNSt3__16localeD1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNSt3__16localeaSERKS0_	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNSt3__16thread4joinEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__16threadD1Ev	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNSt3__17collateIcE2idE	import	C++ runtime	todo			
@@ -362,77 +362,77 @@ _ZTVSt12out_of_range	import	C++ runtime	todo
 _ZTVSt19bad_optional_access	import	C++ runtime	todo			
 _ZThn16_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED0Ev	import	C++ runtime	todo			
 _ZThn16_NSt3__114basic_iostreamIcNS_11char_traitsIcEEED1Ev	import	C++ runtime	todo			
-_ZThn48_N2nn5async6detail19TaskCoordinatorBase30GetSynchronousContinuationListEv	import	C++ runtime	todo			
-_ZThn48_N2nn5async6detail24FiberTaskCoordinatorBase30GetSynchronousContinuationListEv	import	C++ runtime	todo			
-_ZdaPv	import	C++ runtime	todo			
+_ZThn48_N2nn5async6detail19TaskCoordinatorBase30GetSynchronousContinuationListEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZThn48_N2nn5async6detail24FiberTaskCoordinatorBase30GetSynchronousContinuationListEv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZdaPv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZdlPv	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 6x on the boot to the NRO capture
-_ZdlPvSt11align_val_t	import	C++ runtime	todo			
+_ZdlPvSt11align_val_t	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _Znam	import	C++ runtime	todo			
 _ZnamRKSt9nothrow_t	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _Znwm	import	C++ runtime	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 7x on the boot to the NRO capture
 _ZnwmRKSt9nothrow_t	import	C++ runtime	todo			
-_ZN9Enlighten22InputLightFalloffTableC1Ev	import	Enlighten	todo			
+_ZN9Enlighten22InputLightFalloffTableC1Ev	import	Enlighten	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN9Enlighten27MultithreadCpuUpdateManager6CreateERKNS_23UpdateManagerPropertiesE	import	Enlighten	todo			
 _ZN9Enlighten32GetPrecomputedVisibilityDataSizeEPKNS_25PrecomputedVisibilityDataE	import	Enlighten	todo			
-_ZNK9Enlighten23MaterialComponentBufferINS_11Rgba32GammaEE7GetSizeEv	import	Enlighten	todo			
-_ZNK9Enlighten23MaterialComponentBufferINS_12Rgba64LinearEE7GetSizeEv	import	Enlighten	todo			
-_ZNK9Enlighten24DynamicMaterialWorkspace7GetSizeEv	import	Enlighten	todo			
-_ZN3Geo10HashLittleEPKvmj	import	Geo	todo			
-_ZN3Geo10RingBuffer12WriteContextC1ERS0_jj	import	Geo	todo			
+_ZNK9Enlighten23MaterialComponentBufferINS_11Rgba32GammaEE7GetSizeEv	import	Enlighten	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK9Enlighten23MaterialComponentBufferINS_12Rgba64LinearEE7GetSizeEv	import	Enlighten	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK9Enlighten24DynamicMaterialWorkspace7GetSizeEv	import	Enlighten	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo10HashLittleEPKvmj	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo10RingBuffer12WriteContextC1ERS0_jj	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN3Geo10RingBuffer12WriteContextD1Ev	import	Geo	todo			
 _ZN3Geo10g_VMaskXYZE	import	Geo	todo			
-_ZN3Geo11AlignedFreeEPvPKciS2_	import	Geo	todo			
-_ZN3Geo13AlignedMallocEmmPKciS1_	import	Geo	todo			
-_ZN3Geo14Geo2DTransform11SetIdentityEv	import	Geo	todo			
+_ZN3Geo11AlignedFreeEPvPKciS2_	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo13AlignedMallocEmmPKciS1_	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo14Geo2DTransform11SetIdentityEv	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN3Geo15GeoAttachLoggerEPFbNS_14eGeoLogMsgTypeEjPKcEh	import	Geo	todo			
-_ZN3Geo18SetMemoryAllocatorEPNS_15MemoryAllocatorE	import	Geo	todo			
+_ZN3Geo18SetMemoryAllocatorEPNS_15MemoryAllocatorE	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN3Geo22GenerateGuidFromStringERKNS_9GeoStringIcEE	import	Geo	todo			
-_ZN3Geo22GeoLogHandler_DebuggerENS_14eGeoLogMsgTypeEjPKc	import	Geo	todo			
+_ZN3Geo22GeoLogHandler_DebuggerENS_14eGeoLogMsgTypeEjPKc	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN3Geo27GeoStatusLogHandler_XmlFileENS_14eGeoLogMsgTypeEjPKc	import	Geo	todo			
 _ZN3Geo8GeoEvent6SignalEb	import	Geo	todo			
 _ZN3Geo9GeoPrintfENS_14eGeoLogMsgTypeEPKcz	import	Geo	todo			
-_ZN3Geo9GeoStringIcE11ForceLengthEi	import	Geo	todo			
-_ZN3Geo9GeoStringIcE11SetCapacityEi	import	Geo	todo			
-_ZN3Geo9GeoStringIcE9GetStringEv	import	Geo	todo			
-_ZN3Geo9GeoStringIcEC1EOS1_	import	Geo	todo			
-_ZN3Geo9GeoStringIcEC1EPKc	import	Geo	todo			
-_ZN3Geo9GeoStringIcEC1Ev	import	Geo	todo			
+_ZN3Geo9GeoStringIcE11ForceLengthEi	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo9GeoStringIcE11SetCapacityEi	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo9GeoStringIcE9GetStringEv	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo9GeoStringIcEC1EOS1_	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo9GeoStringIcEC1EPKc	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN3Geo9GeoStringIcEC1Ev	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN3Geo9GeoStringIcED1Ev	import	Geo	todo			
-_ZN3Geo9GeoStringIcEaSERKS1_	import	Geo	todo			
+_ZN3Geo9GeoStringIcEaSERKS1_	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN3Geo9IffReader12GetNextChunkEb	import	Geo	todo			
 _ZN3Geo9IffReader9BeginFileEv	import	Geo	todo			
 _ZN3Geo9IffReaderC1ERNS_15IGeoInputStreamE	import	Geo	todo			
-_ZNK3Geo9GeoStringIcE10GetCStringEv	import	Geo	todo			
+_ZNK3Geo9GeoStringIcE10GetCStringEv	import	Geo	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZNK3Geo9GeoStringIcEplEPKc	import	Geo	todo			
 _ZTVN3Geo9IffReaderE	import	Geo	todo			
-_Z18GetGlobalAllocatorv	import	GetGlobalAllocator	todo			
+_Z18GetGlobalAllocatorv	import	GetGlobalAllocator	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZTVN10__cxxabiv117__class_type_infoE	import	__cxxabiv1	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZTVN10__cxxabiv120__si_class_type_infoE	import	__cxxabiv1	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZTVN10__cxxabiv121__vmi_class_type_infoE	import	__cxxabiv1	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN5movie10AudioFrame15SetChannelCountEi	import	movie	todo			
-_ZN5movie10AudioFrame9SetBufferEPN2nn5movie6BufferE	import	movie	todo			
-_ZN5movie10AudioFrameC1Ev	import	movie	todo			
-_ZN5movie10VideoFrame12GetTimeStampEPN2nn8TimeSpanE	import	movie	todo			
-_ZN5movie10VideoFrame19GetEndOfStreamStateEPb	import	movie	todo			
-_ZN5movie10VideoFrame19SetEndOfStreamStateEb	import	movie	todo			
-_ZN5movie10VideoFrame19SetPixelStorageTypeENS_16PixelStorageTypeE	import	movie	todo			
-_ZN5movie10VideoFrame20GetNativeImageHandleEPN2nn2gs17NativeImageHandleE	import	movie	todo			
-_ZN5movie10VideoFrame9GetBufferEPPvPm	import	movie	todo			
-_ZN5movie10VideoFrame9SetBufferEPvm	import	movie	todo			
-_ZN5movie10VideoFrameC1Ev	import	movie	todo			
+_ZN5movie10AudioFrame15SetChannelCountEi	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10AudioFrame9SetBufferEPN2nn5movie6BufferE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10AudioFrameC1Ev	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame12GetTimeStampEPN2nn8TimeSpanE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame19GetEndOfStreamStateEPb	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame19SetEndOfStreamStateEb	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame19SetPixelStorageTypeENS_16PixelStorageTypeE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame20GetNativeImageHandleEPN2nn2gs17NativeImageHandleE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame9GetBufferEPPvPm	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrame9SetBufferEPvm	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie10VideoFrameC1Ev	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN5movie12AudioDecoder10InitializeEPvmN2nn5movie13MediaMimeTypeENS_24AudioDecoderOutputFormatENS_14AudioCodecModeE	import	movie	todo			
 _ZN5movie12AudioDecoder11DecodeAsyncEPKN2nn5movie6BufferE	import	movie	todo			
 _ZN5movie12AudioDecoder17AcquireAudioFrameEPPNS_10AudioFrameEPi	import	movie	todo			
 _ZN5movie12AudioDecoder17ReleaseAudioFrameEPNS_10AudioFrameE	import	movie	todo			
-_ZN5movie12AudioDecoder18GetInputReadyEventEPPN2nn2os15SystemEventTypeE	import	movie	todo			
+_ZN5movie12AudioDecoder18GetInputReadyEventEPPN2nn2os15SystemEventTypeE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN5movie12AudioDecoder18RegisterAudioFrameEPPNS_10AudioFrameEi	import	movie	todo			
-_ZN5movie12AudioDecoder19GetOutputReadyEventEPPN2nn2os15SystemEventTypeE	import	movie	todo			
-_ZN5movie12AudioDecoder25GetAudioFrameRequirementsEPN2nn5movie13MediaPropertyE	import	movie	todo			
-_ZN5movie12AudioDecoder4StopEv	import	movie	todo			
+_ZN5movie12AudioDecoder19GetOutputReadyEventEPPN2nn2os15SystemEventTypeE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie12AudioDecoder25GetAudioFrameRequirementsEPN2nn5movie13MediaPropertyE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN5movie12AudioDecoder4StopEv	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN5movie12AudioDecoder5StartEv	import	movie	todo			
 _ZN5movie12AudioDecoder8FinalizeEv	import	movie	todo			
 _ZN5movie12AudioDecoder9ConfigureEPKN2nn5movie13MediaPropertyEPKvm	import	movie	todo			
-_ZN5movie12AudioDecoderC1Ev	import	movie	todo			
+_ZN5movie12AudioDecoderC1Ev	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN5movie12AudioDecoderD1Ev	import	movie	todo			
 _ZN5movie12VideoDecoder10InitializeEPvmN2nn5movie13MediaMimeTypeENS_24VideoDecoderOutputFormatENS_14VideoCodecModeE	import	movie	todo			
 _ZN5movie12VideoDecoder11DecodeAsyncEPKN2nn5movie6BufferE	import	movie	todo			
@@ -446,10 +446,10 @@ _ZN5movie12VideoDecoder4StopEv	import	movie	todo
 _ZN5movie12VideoDecoder5StartEv	import	movie	todo			
 _ZN5movie12VideoDecoder8FinalizeEv	import	movie	todo			
 _ZN5movie12VideoDecoder9ConfigureEPKN2nn5movie13MediaPropertyEPKvm	import	movie	todo			
-_ZN5movie12VideoDecoderC1Ev	import	movie	todo			
+_ZN5movie12VideoDecoderC1Ev	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN5movie12VideoDecoderD1Ev	import	movie	todo			
-_ZNK5movie10AudioFrame19GetEndOfStreamStateEPb	import	movie	todo			
-_ZNK5movie10AudioFrame9GetBufferEPPN2nn5movie6BufferE	import	movie	todo			
+_ZNK5movie10AudioFrame19GetEndOfStreamStateEPb	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK5movie10AudioFrame9GetBufferEPPN2nn5movie6BufferE	import	movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	main's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn7account10InitializeEv	import	nn::account	todo			
 _ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE	import	nn::account	todo			
 _ZN2nn7account12AsyncContext14GetSystemEventEPNS_2os11SystemEventE	import	nn::account	todo			
@@ -481,12 +481,12 @@ _ZN2nn5async15QueuingExecutor13TryExecuteOneEv	import	nn::async	todo
 _ZN2nn5async15QueuingExecutor24RequestLoopExecutionExitEv	import	nn::async	todo			
 _ZN2nn5async15QueuingExecutorC1EPNS_14MemoryResourceE	import	nn::async	todo			
 _ZN2nn5async15QueuingExecutorD1Ev	import	nn::async	todo			
-_ZN2nn5async17EnqueueExecutableEPNS0_8ExecutorENSt3__110shared_ptrINS0_10ExecutableEEERKNS0_17CancellationTokenENS0_16ExecutionBlockerE	import	nn::async	todo			
+_ZN2nn5async17EnqueueExecutableEPNS0_8ExecutorENSt3__110shared_ptrINS0_10ExecutableEEERKNS0_17CancellationTokenENS0_16ExecutionBlockerE	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async18GetCurrentExecutorEv	import	nn::async	todo			
 _ZN2nn5async20CancellationObserverD2Ev	import	nn::async	todo			
-_ZN2nn5async20DumpAllTaskDebugDataEv	import	nn::async	todo			
+_ZN2nn5async20DumpAllTaskDebugDataEv	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async23CancellationTokenSource13RequestCancelEv	import	nn::async	todo			
-_ZN2nn5async23CancellationTokenSourceC1EPNS_14MemoryResourceE	import	nn::async	todo			
+_ZN2nn5async23CancellationTokenSourceC1EPNS_14MemoryResourceE	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async28RegisterCancellationObserverERKNS0_17CancellationTokenEPNS0_20CancellationObserverE	import	nn::async	todo			
 _ZN2nn5async30UnregisterCancellationObserverERKNS0_17CancellationTokenEPNS0_20CancellationObserverE	import	nn::async	todo			
 _ZN2nn5async5AwaitEPNS_2os14TimerEventTypeE	import	nn::async	todo			
@@ -496,23 +496,23 @@ _ZN2nn5async6detail12AwaitAnyImplEPNS0_13ResumeBlockerE	import	nn::async	todo
 _ZN2nn5async6detail15FutureStateBaseC2Ev	import	nn::async	todo			
 _ZN2nn5async6detail17ExecuteTaskInlineEPNS0_10ExecutableEbRKNS0_17CancellationTokenE	import	nn::async	todo			
 _ZN2nn5async6detail18GroupWaitHolderOneD1Ev	import	nn::async	todo			
-_ZN2nn5async6detail19TaskCoordinatorBase30GetSynchronousContinuationListEv	import	nn::async	todo			
+_ZN2nn5async6detail19TaskCoordinatorBase30GetSynchronousContinuationListEv	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async6detail19TaskCoordinatorBase9DoExecuteERKNS0_17CancellationTokenE	import	nn::async	todo			
 _ZN2nn5async6detail19TaskCoordinatorBaseC2EPNS_14MemoryResourceEPNS1_15FutureStateBaseES6_	import	nn::async	todo			
-_ZN2nn5async6detail24FiberTaskCoordinatorBase13FinalizeFiberEv	import	nn::async	todo			
-_ZN2nn5async6detail24FiberTaskCoordinatorBase30GetSynchronousContinuationListEv	import	nn::async	todo			
+_ZN2nn5async6detail24FiberTaskCoordinatorBase13FinalizeFiberEv	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x05 (kernel rows) (tools/survey/surface.py --prove-lifted)
+_ZN2nn5async6detail24FiberTaskCoordinatorBase30GetSynchronousContinuationListEv	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async6detail24FiberTaskCoordinatorBase9DoExecuteERKNS0_17CancellationTokenE	import	nn::async	todo			
 _ZN2nn5async6detail24FiberTaskCoordinatorBaseC2EPNS_14MemoryResourceEPNS1_15FutureStateBaseES6_PvmNS_2os9FiberFlagE	import	nn::async	todo			
-_ZN2nn5async6detail27SynchronousContinuationList15AddContinuationENSt3__110shared_ptrINS0_10ExecutableEEEbRKNS0_17CancellationTokenE	import	nn::async	todo			
+_ZN2nn5async6detail27SynchronousContinuationList15AddContinuationENSt3__110shared_ptrINS0_10ExecutableEEEbRKNS0_17CancellationTokenE	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async6detail27SynchronousContinuationList20ExecuteContinuationsEv	import	nn::async	todo			
 _ZN2nn5async6detail27SynchronousContinuationList21EndAddingContinuationEv	import	nn::async	todo			
 _ZN2nn5async6detail27SynchronousContinuationList23BeginAddingContinuationEv	import	nn::async	todo			
-_ZN2nn5async6detail27SynchronousContinuationListC1EPNS_14MemoryResourceE	import	nn::async	todo			
+_ZN2nn5async6detail27SynchronousContinuationListC1EPNS_14MemoryResourceE	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5async6detail27SynchronousContinuationListD1Ev	import	nn::async	todo			
 _ZN2nn5async6detail9AwaitImplEPNS0_13ResumeBlockerE	import	nn::async	todo			
 _ZN2nn5async6detail9GroupWait21UnlinkGroupWaitHolderEPNS1_15GroupWaitHolderE	import	nn::async	todo			
-_ZNK2nn5async17CancellationToken23IsCancellationRequestedEv	import	nn::async	todo			
-_ZNK2nn5async23CancellationTokenSource8GetTokenEv	import	nn::async	todo			
+_ZNK2nn5async17CancellationToken23IsCancellationRequestedEv	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn5async23CancellationTokenSource8GetTokenEv	import	nn::async	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZTVN2nn5async6detail18GroupWaitHolderOneE	import	nn::async	todo			
 _ZTVN2nn5async6detail19TaskCoordinatorBaseE	import	nn::async	todo			
 _ZTVN2nn5async6detail24FiberTaskCoordinatorBaseE	import	nn::async	todo			
@@ -759,30 +759,30 @@ _ZNK2nn3err18ErrorResultVariant8GetStateEv	import	nn::err	todo
 _ZNK2nn3err18ErrorResultVariantcvNS0_9ErrorCodeEEv	import	nn::err	todo			
 _ZNK2nn3err18ErrorResultVariantcvNS_6ResultEEv	import	nn::err	todo			
 _ZNK2nn3err9ErrorCode7IsValidEv	import	nn::err	todo			
-_ZN2nn6fontll18ScalableFontEngine10GetAdvanceEPsS2_PiS3_jt	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine10GetKerningEPiS2_jj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine10InitializeEPvj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine11SetAutoHintEb	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine13SetBoldWeightEi	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine14GetFontMetricsEPNS0_7MetricsE	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine15AcquireGlyphmapEjt	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine15CheckGlyphExistEj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine15SetOutlineWidthEt	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine17AcquireOtfKerningEPKNS0_15OtfKerningTableEjjj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine21AcquireOtfKerningLastEPKNS0_15OtfKerningTableEjj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine22AcquireOtfKerningFirstEPKNS0_15OtfKerningTableEjj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine22GetPointerToWorkBufferEv	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine23FinalizeOtfKerningTableEPNS0_15OtfKerningTableEPFvPvS4_ES4_	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine25InitializeOtfKerningTableEPFPvmmS2_ES2_b	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine7SetFontEPc	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine8FinalizeEv	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine8GetErrorEv	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine8SetFlagsENS1_5FlagsE	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngine8SetScaleEiiii	import	nn::fontll	todo			
-_ZN2nn6fontll18ScalableFontEngineC1Ev	import	nn::fontll	todo			
-_ZN2nn6fontll24ScalableFontEngineHelper6DecodeEPKvjPFmPvmS3_mS3_mS3_mEPKh	import	nn::fontll	todo			
+_ZN2nn6fontll18ScalableFontEngine10GetAdvanceEPsS2_PiS3_jt	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine10GetKerningEPiS2_jj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine10InitializeEPvj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine11SetAutoHintEb	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine13ReleasesGlyphEPv	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine13SetBoldWeightEi	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine14GetFontMetricsEPNS0_7MetricsE	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine15AcquireGlyphmapEjt	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine15CheckGlyphExistEj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine15SetOutlineWidthEt	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine17AcquireOtfKerningEPKNS0_15OtfKerningTableEjjj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine21AcquireOtfKerningLastEPKNS0_15OtfKerningTableEjj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine22AcquireOtfKerningFirstEPKNS0_15OtfKerningTableEjj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine22GetPointerToWorkBufferEv	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine23FinalizeOtfKerningTableEPNS0_15OtfKerningTableEPFvPvS4_ES4_	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine25InitializeOtfKerningTableEPFPvmmS2_ES2_b	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine7SetFontEPc	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine8FinalizeEv	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine8GetErrorEv	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine8LoadFontEPcPKvjj	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine8SetFlagsENS1_5FlagsE	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngine8SetScaleEiiii	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll18ScalableFontEngineC1Ev	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn6fontll24ScalableFontEngineHelper6DecodeEPKvjPFmPvmS3_mS3_mS3_mEPKh	import	nn::fontll	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn7friends10InitializeEv	import	nn::friends	todo			
 _ZN2nn7friends13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE	import	nn::friends	todo			
 _ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_	import	nn::friends	todo			
@@ -885,12 +885,12 @@ _ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKj	import	nn::hid	lifted	recomp/gen.
 _ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKjNS0_17NpadJoyDeviceTypeE	import	nn::hid	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/hid.c;runtime/input/npad.c	runtime/tests/test_input.c	sdk's own code, lifted; not entered on the route to the main menu; IHidServer 123 (self-test input-hid-service)
 _ZNK2nn3hid15VibrationPlayer9IsPlayingEv	import	nn::hid	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/hid.c;runtime/input/npad.c	runtime/tests/test_input.c	sdk's own code, lifted; entered 72x on the route to the main menu (2026-12-07); the SDK's own vibration graph (no service of its own); the values it makes reach hid through IHidServer 214 (206, 201) and npad.c plays them on the controller (input.md#vibration) (self-test input-hid-service (201, 206, 214))
 _ZNK2nn3hid18SixAxisSensorState13GetQuaternionEPNS_4util4neon12Vector4fTypeE	import	nn::hid	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/input/hid_shmem.c;runtime/input/npad.c	runtime/tests/test_input.c	sdk's own code, lifted; not entered on the route to the main menu; computed from a six-axis state's direction (the SDK's own math) (self-test input-hid-shmem, input-six-axis)
-_ZN2nn5image11JpegDecoder12SetImageDataEPKvm	import	nn::image	todo			
+_ZN2nn5image11JpegDecoder12SetImageDataEPKvm	import	nn::image	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5image11JpegDecoder6DecodeEPvmi	import	nn::image	todo			
 _ZN2nn5image11JpegDecoder7AnalyzeEv	import	nn::image	todo			
-_ZN2nn5image11JpegDecoderC1EPNS_14MemoryResourceE	import	nn::image	todo			
-_ZN2nn5image11JpegDecoderD1Ev	import	nn::image	todo			
-_ZNK2nn5image11JpegDecoder20GetAnalyzedDimensionEv	import	nn::image	todo			
+_ZN2nn5image11JpegDecoderC1EPNS_14MemoryResourceE	import	nn::image	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn5image11JpegDecoderD1Ev	import	nn::image	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn5image11JpegDecoder20GetAnalyzedDimensionEv	import	nn::image	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn3ldn10DisconnectEv	import	nn::ldn	todo			
 _ZN2nn3ldn10InitializeEv	import	nn::ldn	todo			
 _ZN2nn3ldn11OpenStationEv	import	nn::ldn	todo			
@@ -917,10 +917,10 @@ _ZN2nn3ldn6RejectENS0_11Ipv4AddressE	import	nn::ldn	todo
 _ZN2nn3ldn7ConnectERKNS0_11NetworkInfoERKNS0_14SecurityConfigERKNS0_10UserConfigEiNS0_13ConnectOptionE	import	nn::ldn	todo			
 _ZN2nn3ldn8FinalizeEv	import	nn::ldn	todo			
 _ZN2nn3ldn8GetStateEv	import	nn::ldn	todo			
-_ZN2nn4lmem13CreateExpHeapEPvmi	import	nn::lmem	todo			
+_ZN2nn4lmem13CreateExpHeapEPvmi	import	nn::lmem	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn4lmem13FreeToExpHeapEPNS0_6detail8HeapHeadEPv	import	nn::lmem	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn4lmem15CreateFrameHeapEPvmi	import	nn::lmem	todo			
-_ZN2nn4lmem16DestroyFrameHeapEPNS0_6detail8HeapHeadE	import	nn::lmem	todo			
+_ZN2nn4lmem15CreateFrameHeapEPvmi	import	nn::lmem	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4lmem16DestroyFrameHeapEPNS0_6detail8HeapHeadE	import	nn::lmem	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn4lmem19AllocateFromExpHeapEPNS0_6detail8HeapHeadEm	import	nn::lmem	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 13x on the boot to the NRO capture
 _ZN2nn4lmem19AllocateFromExpHeapEPNS0_6detail8HeapHeadEmi	import	nn::lmem	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn4lmem21AllocateFromFrameHeapEPNS0_6detail8HeapHeadEmi	import	nn::lmem	todo			
@@ -955,12 +955,12 @@ _ZN2nn5movie14MediaExtractor18GetTrackPropertiesEPNS0_13MediaPropertyEi	import	n
 _ZN2nn5movie14MediaExtractor19GetSampleBufferSizeEPmi	import	nn::movie	todo			
 _ZN2nn5movie14MediaExtractor20SetUpMediaSourceModeEv	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot (the demuxer); the video decoder it feeds stops the run at nn::codec::video (gsv, not booted here)
 _ZN2nn5movie14MediaExtractor21AppendMediaSourceDataEPKvm	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot (the demuxer); the video decoder it feeds stops the run at nn::codec::video (gsv, not booted here)
-_ZN2nn5movie14MediaExtractor21GetSeekCompletedEventEPPNS_2os15SystemEventTypeE	import	nn::movie	todo			
+_ZN2nn5movie14MediaExtractor21GetSeekCompletedEventEPPNS_2os15SystemEventTypeE	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5movie14MediaExtractor21GetTrackConfigurationEPvmi	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot (the demuxer); the video decoder it feeds stops the run at nn::codec::video (gsv, not booted here)
-_ZN2nn5movie14MediaExtractor23GetSampleAvailableEventEPPNS_2os15SystemEventTypeEi	import	nn::movie	todo			
+_ZN2nn5movie14MediaExtractor23GetSampleAvailableEventEPPNS_2os15SystemEventTypeEi	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5movie14MediaExtractor25GetTrackConfigurationSizeEPmi	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot (the demuxer); the video decoder it feeds stops the run at nn::codec::video (gsv, not booted here)
 _ZN2nn5movie14MediaExtractor27GetEventsForMediaSourceModeEPPNS_2os15SystemEventTypeES5_	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot (the demuxer); the video decoder it feeds stops the run at nn::codec::video (gsv, not booted here)
-_ZN2nn5movie14MediaExtractor30GetMediaSourceModeSeekPositionEPl	import	nn::movie	todo			
+_ZN2nn5movie14MediaExtractor30GetMediaSourceModeSeekPositionEPl	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn5movie14MediaExtractor4StopEv	import	nn::movie	todo			
 _ZN2nn5movie14MediaExtractor5StartEv	import	nn::movie	todo			
 _ZN2nn5movie14MediaExtractor6SeekToENS_8TimeSpanENS0_8SeekModeE	import	nn::movie	todo			
@@ -989,32 +989,32 @@ _ZNK2nn5movie6Buffer14GetBufferFlagsEPNS0_11BufferFlagsE	import	nn::movie	lifted
 _ZNK2nn5movie6Buffer17GetBufferCapacityEPm	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNK2nn5movie6Buffer19GetFilledBufferSizeEPm	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZNK2nn5movie6Buffer9GetBufferEPPvPmS4_	import	nn::movie	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp10InitializeEv	import	nn::nfp	todo			
-_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii	import	nn::nfp	todo			
-_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm	import	nn::nfp	todo			
-_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm	import	nn::nfp	todo			
-_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj	import	nn::nfp	todo			
-_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE	import	nn::nfp	todo			
-_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	todo			
-_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE	import	nn::nfp	todo			
-_ZN2nn3nfp7RestoreERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE	import	nn::nfp	todo			
-_ZN2nn3nfp8FinalizeEv	import	nn::nfp	todo			
-_ZN2nn3nfp8GetStateEv	import	nn::nfp	todo			
-_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE	import	nn::nfp	todo			
+_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 13 GetTagInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp10InitializeEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 0 InitializeNfp (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 2 ListDevices (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 16 GetModelInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 15 GetCommonInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted; not entered on the route into Free Play's rules; the amiibo settings applet launcher: not reached here (needs a tag first), see docs/dev/reference/services.md#nfpuser
+_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 4 StopDetection (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 20 GetDeviceState (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 3 StartDetection (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 14 GetRegisterInfo (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 8 GetApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 9 SetApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 17 AttachActivateEvent (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 7 OpenApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted; not entered on the route into Free Play's rules; the amiibo settings applet launcher: not reached here (needs a tag first), see docs/dev/reference/services.md#nfpuser
+_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 18 AttachDeactivateEvent (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 12 CreateApplicationArea (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 23 AttachAvailabilityChangeEvent (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted; not entered on the route into Free Play's rules; the amiibo settings applet launcher: not reached here (needs a tag first), see docs/dev/reference/services.md#nfpuser
+_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 10 Flush (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 5 Mount (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp7RestoreERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 11 Restore (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 6 Unmount (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp8FinalizeEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 1 FinalizeNfp (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp8GetStateEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; entered once on the route into Free Play's rules (2026-12-07); sends nfp:user IUser command 19 GetState (docs/dev/reference/services.md#nfpuser)
+_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 21 GetNpadId (docs/dev/reference/services.md#nfpuser)
 _ZN2nn3ngc15ProfanityFilter10InitializeEPvm	import	nn::ngc	todo			
 _ZN2nn3ngc15ProfanityFilterC1Ev	import	nn::ngc	todo			
 _ZN2nn4nifm10InitializeEv	import	nn::nifm	todo			
@@ -1053,23 +1053,23 @@ _ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb	import	nn::oe	todo
 _ZN2nn2os10ClearEventEPNS0_9EventTypeE	import	nn::os	todo			
 _ZN2nn2os10WaitThreadEPNS0_10ThreadTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os11FreeTlsSlotENS0_7TlsSlotE	import	nn::os	todo			
-_ZN2nn2os11GetHostArgcEv	import	nn::os	todo			
-_ZN2nn2os11GetHostArgvEv	import	nn::os	todo			
-_ZN2nn2os11GetThreadIdEPKNS0_10ThreadTypeE	import	nn::os	todo			
+_ZN2nn2os11GetHostArgcEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn2os11GetHostArgvEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn2os11GetThreadIdEPKNS0_10ThreadTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os11GetTlsValueENS0_7TlsSlotE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os11SetTlsValueENS0_7TlsSlotEm	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os11SignalEventEPNS0_9EventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2os11SleepThreadENS_8TimeSpanE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os11StartThreadEPNS0_10ThreadTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 7x on the boot to the NRO capture
 _ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 36x on the boot to the NRO capture
-_ZN2nn2os11YieldThreadEv	import	nn::os	todo			
+_ZN2nn2os11YieldThreadEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x0b (kernel rows) (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os12AwaitBarrierEPNS0_11BarrierTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 12x on the boot to the NRO capture
 _ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi	import	nn::os	todo			
 _ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mii	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 7x on the boot to the NRO capture
 _ZN2nn2os12SdkMutexType4LockEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 339x on the boot to the NRO capture
 _ZN2nn2os12SdkMutexType6UnlockEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 400x on the boot to the NRO capture
 _ZN2nn2os12TryWaitEventEPNS0_9EventTypeE	import	nn::os	todo			
-_ZN2nn2os13ConvertToTickENS_8TimeSpanE	import	nn::os	todo			
+_ZN2nn2os13ConvertToTickENS_8TimeSpanE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os13DestroyThreadEPNS0_10ThreadTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 6x on the boot to the NRO capture
 _ZN2nn2os13FinalizeEventEPNS0_9EventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os13FinalizeMutexEPNS0_9MutexTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
@@ -1080,7 +1080,7 @@ _ZN2nn2os14TimedWaitEventEPNS0_9EventTypeENS_8TimeSpanE	import	nn::os	todo
 _ZN2nn2os14WaitLightEventEPNS0_14LightEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os15AcquireReadLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	todo			
 _ZN2nn2os15AllocateTlsSlotEPNS0_7TlsSlotEPFvmE	import	nn::os	todo			
-_ZN2nn2os15ClearLightEventEPNS0_14LightEventTypeE	import	nn::os	todo			
+_ZN2nn2os15ClearLightEventEPNS0_14LightEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os15ClearTimerEventEPNS0_14TimerEventTypeE	import	nn::os	todo			
 _ZN2nn2os15FinalizeBarrierEPNS0_11BarrierTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
 _ZN2nn2os15InitializeEventEPNS0_9EventTypeEbNS0_14EventClearModeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 3x on the boot to the NRO capture
@@ -1092,23 +1092,23 @@ _ZN2nn2os15WaitSystemEventEPNS0_15SystemEventTypeE	import	nn::os	todo
 _ZN2nn2os16AcquireSemaphoreEPNS0_13SemaphoreTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os16AcquireWriteLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	todo			
 _ZN2nn2os16ClearSystemEventEPNS0_15SystemEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os16GetCurrentThreadEv	import	nn::os	todo			
+_ZN2nn2os16GetCurrentThreadEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os16PeekMessageQueueEPmPKNS0_16MessageQueueTypeE	import	nn::os	todo			
 _ZN2nn2os16ReleaseSemaphoreEPNS0_13SemaphoreTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os16ReleaseWriteLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	todo			
 _ZN2nn2os16SendMessageQueueEPNS0_16MessageQueueTypeEm	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os16SignalLightEventEPNS0_14LightEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os17ConvertToTimeSpanENS0_4TickE	import	nn::os	todo			
+_ZN2nn2os17ConvertToTimeSpanENS0_4TickE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
 _ZN2nn2os17FinalizeMultiWaitEPNS0_13MultiWaitTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os17FinalizeSemaphoreEPNS0_13SemaphoreTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os17GetThreadPriorityEPKNS0_10ThreadTypeE	import	nn::os	todo			
+_ZN2nn2os17GetThreadPriorityEPKNS0_10ThreadTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os17InitializeBarrierEPNS0_11BarrierTypeEi	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
 _ZN2nn2os17SetThreadCoreMaskEPNS0_10ThreadTypeEim	import	nn::os	todo			
 _ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os18FinalizeLightEventEPNS0_14LightEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os18FinalizeTimerEventEPNS0_14TimerEventTypeE	import	nn::os	todo			
+_ZN2nn2os18FinalizeTimerEventEPNS0_14TimerEventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os18SdkAllocateTlsSlotEPNS0_7TlsSlotEPFvmE	import	nn::os	todo			
 _ZN2nn2os18TryJamMessageQueueEPNS0_16MessageQueueTypeEm	import	nn::os	todo			
 _ZN2nn2os18TryWaitSystemEventEPNS0_15SystemEventTypeE	import	nn::os	todo			
@@ -1121,10 +1121,10 @@ _ZN2nn2os19ReceiveMessageQueueEPmPNS0_16MessageQueueTypeE	import	nn::os	lifted	r
 _ZN2nn2os19TrySendMessageQueueEPNS0_16MessageQueueTypeEm	import	nn::os	todo			
 _ZN2nn2os20ChangeThreadPriorityEPNS0_10ThreadTypeEi	import	nn::os	todo			
 _ZN2nn2os20FinalizeMessageQueueEPNS0_16MessageQueueTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os20GetCurrentCoreNumberEv	import	nn::os	todo			
+_ZN2nn2os20GetCurrentCoreNumberEv	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and SVCs 0x10 (kernel rows) (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os20InitializeLightEventEPNS0_14LightEventTypeEbNS0_14EventClearModeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os20InitializeTimerEventEPNS0_14TimerEventTypeENS0_14EventClearModeE	import	nn::os	todo			
-_ZN2nn2os20SetThreadNamePointerEPNS0_10ThreadTypeEPKc	import	nn::os	todo			
+_ZN2nn2os20InitializeTimerEventEPNS0_14TimerEventTypeENS0_14EventClearModeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn2os20SetThreadNamePointerEPNS0_10ThreadTypeEPKc	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os20TimedWaitSystemEventEPNS0_15SystemEventTypeENS_8TimeSpanE	import	nn::os	todo			
 _ZN2nn2os21SetDyingMessageRegionEmm	import	nn::os	todo			
 _ZN2nn2os21UnlinkMultiWaitHolderEPNS0_19MultiWaitHolderTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
@@ -1136,19 +1136,19 @@ _ZN2nn2os22TryReceiveMessageQueueEPmPNS0_16MessageQueueTypeE	import	nn::os	todo
 _ZN2nn2os23FinalizeMultiWaitHolderEPNS0_19MultiWaitHolderTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os23SignalConditionVariableEPNS0_21ConditionVariableTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os23StartPeriodicTimerEventEPNS0_14TimerEventTypeENS_8TimeSpanES3_	import	nn::os	todo			
-_ZN2nn2os24FinalizeReaderWriterLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	todo			
+_ZN2nn2os24FinalizeReaderWriterLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os24UnlinkAllMultiWaitHolderEPNS0_13MultiWaitTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os25FinalizeConditionVariableEPNS0_21ConditionVariableTypeE	import	nn::os	todo			
+_ZN2nn2os25FinalizeConditionVariableEPNS0_21ConditionVariableTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_13SemaphoreTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_14TimerEventTypeE	import	nn::os	todo			
 _ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_15SystemEventTypeE	import	nn::os	todo			
 _ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_9EventTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
-_ZN2nn2os26GetMultiWaitHolderUserDataEPKNS0_19MultiWaitHolderTypeE	import	nn::os	todo			
+_ZN2nn2os26GetMultiWaitHolderUserDataEPKNS0_19MultiWaitHolderTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os26GetThreadAvailableCoreMaskEv	import	nn::os	todo			
-_ZN2nn2os26InitializeReaderWriterLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	todo			
-_ZN2nn2os26SetMultiWaitHolderUserDataEPNS0_19MultiWaitHolderTypeEm	import	nn::os	todo			
+_ZN2nn2os26InitializeReaderWriterLockEPNS0_20ReaderWriterLockTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn2os26SetMultiWaitHolderUserDataEPNS0_19MultiWaitHolderTypeEm	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os27InitializeConditionVariableEPNS0_21ConditionVariableTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
-_ZN2nn2os28IsMutexLockedByCurrentThreadEPKNS0_9MutexTypeE	import	nn::os	todo			
+_ZN2nn2os28IsMutexLockedByCurrentThreadEPKNS0_9MutexTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2os32SetMemoryAllocatorForThreadLocalEPFPvmmEPFvS1_mE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2os7WaitAnyEPNS0_13MultiWaitTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
 _ZN2nn2os9LockMutexEPNS0_9MutexTypeE	import	nn::os	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 36x on the boot to the NRO capture
@@ -1157,27 +1157,27 @@ _ZN2nn3pia23ZSTD_trace_compress_endEyPKNS0_10ZSTD_TraceE	import	nn::pia	todo
 _ZN2nn3pia25ZSTD_trace_compress_beginEPKNS0_11ZSTD_CCtx_sE	import	nn::pia	todo			
 _ZN2nn3pia25ZSTD_trace_decompress_endEyPKNS0_10ZSTD_TraceE	import	nn::pia	todo			
 _ZN2nn3pia27ZSTD_trace_decompress_beginEPKNS0_11ZSTD_DCtx_sE	import	nn::pia	todo			
-_ZN2nn2pl17GetSharedFontSizeENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn5prepo10PlayReport3AddEPKcRKNS0_5ArrayE	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport3AddEPKcS3_	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport3AddEPKcb	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport3AddEPKcl	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport9SetBufferEPvm	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReportC2EPKc	import	nn::prepo	todo			
-_ZN2nn5prepo27AddInternetConnectionStatusEPNS0_10PlayReportEPKcS4_S4_	import	nn::prepo	todo			
-_ZN2nn5prepo5Array3AddERKNS0_6StructE	import	nn::prepo	todo			
-_ZN2nn5prepo5Array3AddEb	import	nn::prepo	todo			
-_ZN2nn5prepo5Array3AddEl	import	nn::prepo	todo			
-_ZN2nn5prepo5Array9SetBufferEPvm	import	nn::prepo	todo			
-_ZN2nn5prepo5ArrayC2Ev	import	nn::prepo	todo			
-_ZN2nn5prepo6Struct3AddEPKcb	import	nn::prepo	todo			
-_ZN2nn5prepo6Struct3AddEPKcl	import	nn::prepo	todo			
-_ZN2nn5prepo6Struct9SetBufferEPvm	import	nn::prepo	todo			
-_ZN2nn5prepo6StructC2Ev	import	nn::prepo	todo			
+_ZN2nn2pl17GetSharedFontSizeENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn5prepo10PlayReport3AddEPKcRKNS0_5ArrayE	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport3AddEPKcS3_	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport3AddEPKcb	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport3AddEPKcl	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/prepo.c	runtime/tests/test_system.c	sdk's own code, lifted; sends prepo:u IPrepoService command 10105 SaveReportWithUser (docs/dev/reference/services.md#prepou); the report is checked, counted and dropped
+_ZN2nn5prepo10PlayReport9SetBufferEPvm	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReportC2EPKc	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo27AddInternetConnectionStatusEPNS0_10PlayReportEPKcS4_S4_	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array3AddERKNS0_6StructE	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array3AddEb	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array3AddEl	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array9SetBufferEPvm	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5ArrayC2Ev	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6Struct3AddEPKcb	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6Struct3AddEPKcl	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6Struct9SetBufferEPvm	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6StructC2Ev	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
 _ZN2nn2ro10InitializeEv	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2ro12ProtectRelroEPKvS2_S2_S2_S2_	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
@@ -1247,9 +1247,9 @@ _ZN2nn10streamplay31OpenSessionWithMatchmakeSupportEPNS0_11SessionInfoERKNS0_15M
 _ZN2nn10streamplay8FinalizeEv	import	nn::streamplay	todo			
 _ZN2nn5swkbd10MakePresetEPNS0_14KeyboardConfigENS0_6PresetE	import	nn::swkbd	todo			
 _ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE	import	nn::swkbd	todo			
-_ZN2nn5swkbd13SetHeaderTextEPNS0_14KeyboardConfigEPKDs	import	nn::swkbd	todo			
-_ZN2nn5swkbd25GetRequiredWorkBufferSizeEb	import	nn::swkbd	todo			
-_ZN2nn5swkbd27GetRequiredStringBufferSizeEv	import	nn::swkbd	todo			
+_ZN2nn5swkbd13SetHeaderTextEPNS0_14KeyboardConfigEPKDs	import	nn::swkbd	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn5swkbd25GetRequiredWorkBufferSizeEb	import	nn::swkbd	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn5swkbd27GetRequiredStringBufferSizeEv	import	nn::swkbd	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn6syncpt3sdk20CancelSyncPointEventEPNS1_18SyncPointEventTypeE	import	nn::syncpt	host	runtime/video/ov_syncpt.c;runtime/video/native_sync.c;runtime/video/guest_os.c;runtime/video/video.c	runtime/tests/test_video.c	SDK override: the host's 16-byte sync handles (a decoder buffer filled in its generation); the syncpt library table is set up by nv::InitializeGraphics on the console (decision 0007)
 _ZN2nn6syncpt3sdk20CreateSyncPointEventEPNS1_18SyncPointEventTypeE	import	nn::syncpt	host	runtime/video/ov_syncpt.c;runtime/video/native_sync.c;runtime/video/guest_os.c;runtime/video/video.c	runtime/tests/test_video.c	SDK override: the host's 16-byte sync handles (a decoder buffer filled in its generation); the syncpt library table is set up by nv::InitializeGraphics on the console (decision 0007)
 _ZN2nn6syncpt3sdk21DestroySyncPointEventEPNS1_18SyncPointEventTypeE	import	nn::syncpt	host	runtime/video/ov_syncpt.c;runtime/video/native_sync.c;runtime/video/guest_os.c;runtime/video/video.c	runtime/tests/test_video.c	SDK override: the host's 16-byte sync handles (a decoder buffer filled in its generation); the syncpt library table is set up by nv::InitializeGraphics on the console (decision 0007)
@@ -1274,26 +1274,26 @@ _ZN2nn4time8FinalizeEv	import	nn::time	lifted	recomp/gen.py;runtime/core/loader/
 _ZN2nn4util10Quaternion16ConstantIdentityE	import	nn::util	todo			
 _ZN2nn4util11ReferSymbolEPKv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; not entered on the boot
 _ZN2nn4util12GenerateUuidEv	import	nn::util	todo			
-_ZN2nn4util15RelocationTable10UnrelocateEv	import	nn::util	todo			
-_ZN2nn4util15RelocationTable8RelocateEv	import	nn::util	todo			
-_ZN2nn4util16BinaryFileHeader13GetFirstBlockEv	import	nn::util	todo			
-_ZN2nn4util16BinaryFileHeader18GetRelocationTableEv	import	nn::util	todo			
-_ZN2nn4util27ConvertCharacterUtf8ToUtf32EPjPKc	import	nn::util	todo			
-_ZN2nn4util30PickOutCharacterFromUtf8StringEPcPPKc	import	nn::util	todo			
+_ZN2nn4util15RelocationTable10UnrelocateEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util15RelocationTable8RelocateEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util16BinaryFileHeader13GetFirstBlockEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util16BinaryFileHeader18GetRelocationTableEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util27ConvertCharacterUtf8ToUtf32EPjPKc	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util30PickOutCharacterFromUtf8StringEPcPPKc	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn4util3pmr17NewDeleteResourceEv	import	nn::util	todo			
 _ZN2nn4util3pmr18GetDefaultResourceEv	import	nn::util	todo			
 _ZN2nn4util3pmr18SetDefaultResourceEPNS_14MemoryResourceE	import	nn::util	todo			
-_ZN2nn4util6TinyMt10InitializeEPKji	import	nn::util	todo			
-_ZN2nn4util6TinyMt10InitializeEj	import	nn::util	todo			
-_ZN2nn4util6TinyMt17GenerateRandomU32Ev	import	nn::util	todo			
+_ZN2nn4util6TinyMt10InitializeEPKji	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util6TinyMt10InitializeEj	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util6TinyMt17GenerateRandomU32Ev	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn4util6detail14FloatDegree180E	import	nn::util	todo			
 _ZN2nn4util6detail15CosCoefficientsE	import	nn::util	todo			
 _ZN2nn4util6detail15FloatPiDivided2E	import	nn::util	todo			
 _ZN2nn4util6detail15SinCoefficientsE	import	nn::util	todo			
 _ZN2nn4util6detail16AtanCoefficientsE	import	nn::util	todo			
 _ZN2nn4util6detail16Float1Divided2PiE	import	nn::util	todo			
-_ZN2nn4util6detail16IntrusiveDicImpl8MoveIterEPKNS0_16IntrusiveDicNodeEi	import	nn::util	todo			
-_ZN2nn4util6detail16IntrusiveDicImpl9EraseImplEPNS0_16IntrusiveDicNodeE	import	nn::util	todo			
+_ZN2nn4util6detail16IntrusiveDicImpl8MoveIterEPKNS0_16IntrusiveDicNodeEi	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZN2nn4util6detail16IntrusiveDicImpl9EraseImplEPNS0_16IntrusiveDicNodeE	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn4util6detail17SinCosSampleTableE	import	nn::util	todo			
 _ZN2nn4util6detail19AngleIndexHalfRoundE	import	nn::util	todo			
 _ZN2nn4util6detail22FloatQuaternionEpsilonE	import	nn::util	todo			
@@ -1301,21 +1301,21 @@ _ZN2nn4util6detail7FloatPiE	import	nn::util	todo
 _ZN2nn4util6detail8Float2PiE	import	nn::util	todo			
 _ZN2nn4util6detail8FloatUlpE	import	nn::util	todo			
 _ZN2nn4util7FloatPiE	import	nn::util	todo			
-_ZN2nn4util8BitArray5resetEv	import	nn::util	todo			
+_ZN2nn4util8BitArray5resetEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn4util8SNPrintfEPcmPKcz	import	nn::util	todo			
 _ZN2nn4util8Vector4f12ConstantZeroE	import	nn::util	todo			
 _ZN2nn4util9TSNPrintfEPcmPKcz	import	nn::util	todo			
 _ZN2nn4util9VSNPrintfEPcmPKcSt9__va_list	import	nn::util	todo			
-_ZNK2nn4util16BinaryFileHeader11IsRelocatedEv	import	nn::util	todo			
-_ZNK2nn4util16BinaryFileHeader12GetAlignmentEv	import	nn::util	todo			
-_ZNK2nn4util16BinaryFileHeader13GetFirstBlockEv	import	nn::util	todo			
-_ZNK2nn4util16BinaryFileHeader15IsEndianReverseEv	import	nn::util	todo			
-_ZNK2nn4util16BinaryFileHeader16IsAlignmentValidEv	import	nn::util	todo			
-_ZNK2nn4util16BinaryFileHeader16IsSignatureValidEl	import	nn::util	todo			
-_ZNK2nn4util17BinaryBlockHeader12GetBlockSizeEv	import	nn::util	todo			
-_ZNK2nn4util17BinaryBlockHeader12GetNextBlockEv	import	nn::util	todo			
-_ZNK2nn4util6detail16IntrusiveDicImpl8FindImplERKNS0_17basic_string_viewIcNSt3__111char_traitsIcEEEE	import	nn::util	todo			
-_ZNK2nn4util6detail16IntrusiveDicImpl8FindIterEv	import	nn::util	todo			
+_ZNK2nn4util16BinaryFileHeader11IsRelocatedEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util16BinaryFileHeader12GetAlignmentEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util16BinaryFileHeader13GetFirstBlockEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util16BinaryFileHeader15IsEndianReverseEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util16BinaryFileHeader16IsAlignmentValidEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util16BinaryFileHeader16IsSignatureValidEl	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util17BinaryBlockHeader12GetBlockSizeEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util17BinaryBlockHeader12GetNextBlockEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util6detail16IntrusiveDicImpl8FindImplERKNS0_17basic_string_viewIcNSt3__111char_traitsIcEEEE	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
+_ZNK2nn4util6detail16IntrusiveDicImpl8FindIterEv	import	nn::util	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; its code reaches no IPC request and no SVC (tools/survey/surface.py --prove-lifted)
 _ZN2nn2vi10InitializeEv	import	nn::vi	host	runtime/sdk/override/ov_vi.c;runtime/sdk/override/overrides.c	runtime/tests/test_gfx.c	SDK override: one display, up to 8 layers, a native window per layer; QueryDisplayBufferMaxResolution from cfg tv-lines
 _ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE	import	nn::vi	host	runtime/sdk/override/ov_vi.c;runtime/sdk/override/overrides.c	runtime/tests/test_gfx.c	SDK override: one display, up to 8 layers, a native window per layer; QueryDisplayBufferMaxResolution from cfg tv-lines
 _ZN2nn2vi12CloseDisplayEPNS0_7DisplayE	import	nn::vi	host	runtime/sdk/override/ov_vi.c;runtime/sdk/override/overrides.c	runtime/tests/test_gfx.c	SDK override: one display, up to 8 layers, a native window per layer; QueryDisplayBufferMaxResolution from cfg tv-lines
@@ -2183,6 +2183,8 @@ nn::am::service::IStorageAccessor#10	ipc	appletOE	service	runtime/sdk/services/a
 nn::am::service::IStorageAccessor#11	ipc	appletOE	service	runtime/sdk/services/applet_storage.c	runtime/tests/test_services.c	Read
 nn::am::service::IWindowController#1	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	GetAppletResourceUserId: the process id
 nn::am::service::IWindowController#10	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	AcquireForegroundRights: launched in the foreground
+nn::am::service::IApplicationFunctions#50	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	GetPseudoDeviceId: a stable version 4 UUID made from the user Uid (the console's derivation is not known)
+nn::am::service::IApplicationFunctions#190	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SendServerMaintenanceOverlayNotification(PosixTime, PosixTime): accepted, logged, no overlay
 nn::audio::IUserClientSession#2	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	GetAudioRendererManager: the SDK's own server manager (CreateAudioRendererManagerByDfc) on the system process
 nn::audio::detail::IAudioDevice#0	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	ListAudioDeviceName: forwarded to the SDK's server method (which may ask auddmg:u: a command not served there stops with exit 79)
 nn::audio::detail::IAudioDevice#1	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	SetAudioDeviceOutputVolume: forwarded to the SDK's server method (which may ask auddmg:u: a command not served there stops with exit 79)
@@ -2224,6 +2226,9 @@ nn::audio::detail::IAudioRendererManager#2	ipc	aud:u	service	runtime/sdk/service
 nn::audio::detail::IAudioRendererManager#4	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	GetAudioDeviceServiceWithRevisionInfo: forwarded to the SDK's server method
 nn::audio::devmgr::IUserSession#200	ipc	auddmg:u	service	runtime/sdk/services/auddmg.c	runtime/tests/test_audio.c	IsVirtualDeviceAvailable: MainAudioOut for output is available; any other device is a named fatal (not established)
 nn::audio::devmgr::IUserSessionManager#0	ipc	auddmg:u	service	runtime/sdk/services/auddmg.c	runtime/tests/test_audio.c	opens an IUserSession (the command's name is not in the SDK)
+nn::spl::detail::IRandomInterface#0	ipc	csrng	service	runtime/sdk/services/csrng.c	runtime/tests/test_system.c	GenerateRandomBytes: the buffer filled from the computer's CSPRNG (plat_random); an empty buffer is success
+nn::err::context::IWriterForApplication#0	ipc	ectx:aw	service	runtime/sdk/services/ectx.c	runtime/tests/test_system.c	CreateContextRegistrar: an IContextRegistrar
+nn::err::context::IContextRegistrar#0	ipc	ectx:aw	service	runtime/sdk/services/ectx.c	runtime/tests/test_system.c	Complete(u32 result, context): accepted and dropped; what the console does with a bad context is not documented (unconfirmed)
 nn::friends::detail::ipc::IServiceCreator#0	ipc	friend:u	service	runtime/sdk/services/friends.c	runtime/tests/test_input.c	CreateFriendService; the IFriendService it returns has no command yet
 nn::fssrv::sf::IDirectory#0	ipc	fsp-srv	service	runtime/sdk/services/fsp_fs.c;runtime/sdk/fs/save_store.c;runtime/sdk/fs/host_tree.c	runtime/tests/test_saves.c	Read
 nn::fssrv::sf::IDirectory#1	ipc	fsp-srv	service	runtime/sdk/services/fsp_fs.c;runtime/sdk/fs/save_store.c;runtime/sdk/fs/host_tree.c	runtime/tests/test_saves.c	GetEntryCount
@@ -2289,12 +2294,51 @@ nn::ro::detail::IRoInterface#2	ipc	ldr:ro	service	runtime/sdk/services/ldr_ro.c;
 nn::ro::detail::IRoInterface#4	ipc	ldr:ro	service	runtime/sdk/services/ldr_ro.c;runtime/sdk/services/ro_checks.c;runtime/core/memory/mem.c;runtime/core/loader/nro.c;runtime/core/boot/boot.c	runtime/tests/test_ro.c	RegisterProcessHandle
 nn::lm::ILogService#0	ipc	lm	service	runtime/sdk/services/lm.c	runtime/tests/test_services.c	OpenLogger: an ILogger
 nn::lm::ILogger#1	ipc	lm	service	runtime/sdk/services/lm.c	runtime/tests/test_services.c	SetDestination: kept (the console default)
+nn::nfp::detail::IUserManager#0	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	CreateUserInterface; an IUser per call
+nn::nfp::detail::IUser#0	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	InitializeNfp; InitializeNfp: needs the process id; the library and every device Initialized
+nn::nfp::detail::IUser#1	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	FinalizeNfp; FinalizeNfp
+nn::nfp::detail::IUser#2	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	ListDevices; ListDevices: the controllers with a reader, none is 2115-0064
+nn::nfp::detail::IUser#3	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c	runtime/tests/test_nfp.c	StartDetection; StartDetection: SearchingForTag, no tag is ever found (a tag presented: found, signalled; services-nfp-tag)
+nn::nfp::detail::IUser#4	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	StopDetection; StopDetection
+nn::nfp::detail::IUser#5	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	Mount; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#6	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	Unmount; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#7	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	OpenApplicationArea; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#8	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	GetApplicationArea; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#9	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	SetApplicationArea; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#10	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	Flush; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#11	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	Restore; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
+nn::nfp::detail::IUser#12	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	CreateApplicationArea; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#13	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	GetTagInfo; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#14	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	GetRegisterInfo; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#15	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	GetCommonInfo; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#16	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	GetModelInfo; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#17	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c	runtime/tests/test_nfp.c	AttachActivateEvent; AttachActivateEvent: never signalled (a tag presented: found, signalled; services-nfp-tag)
+nn::nfp::detail::IUser#18	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c	runtime/tests/test_nfp.c	AttachDeactivateEvent; AttachDeactivateEvent: never signalled (a tag presented: found, signalled; services-nfp-tag)
+nn::nfp::detail::IUser#19	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetState; GetState: 0 before InitializeNfp, 1 after
+nn::nfp::detail::IUser#20	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetDeviceState; GetDeviceState: 0 Initialized, 1 SearchingForTag, 5 Unavailable for an unknown handle
+nn::nfp::detail::IUser#21	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetNpadId; GetNpadId
+nn::nfp::detail::IUser#22	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetApplicationAreaSize; GetApplicationAreaSize: 0xd8
+nn::nfp::detail::IUser#23	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	AttachAvailabilityChangeEvent; AttachAvailabilityChangeEvent: never signalled
+nn::nfp::detail::IUser#24	ipc	nfp:user	service	runtime/sdk/services/nfp.c;runtime/nfc/nfc.c;runtime/nfc/amiibo_record.c	runtime/tests/test_nfp.c	RecreateApplicationArea; 2115-0073 with no tag; with a virtual amiibo the results of docs/dev/reference/amiibo.md#the-tag-source (self-tests services-nfp, services-nfp-tag)
+nn::nfp::detail::IUser#300	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	InitializeWithExtendedApplicationArea; InitializeWithExtendedApplicationArea: the handler of 0
+nn::nfp::detail::IUser#301	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetExtendedApplicationAreaInfo; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
+nn::nfp::detail::IUser#302	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetExtendedApplicationArea; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
+nn::nfp::detail::IUser#303	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	SetExtendedApplicationArea; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
+nn::nsd::detail::IManager#11	ipc	nsd:u	service	runtime/sdk/services/nsd.c	runtime/tests/test_system.c	GetEnvironmentIdentifier: "lp1" (8 bytes)
+nn::nsd::detail::IManager#21	ipc	nsd:u	service	runtime/sdk/services/nsd.c	runtime/tests/test_system.c	ResolveEx: "%" replaced by the environment, no settings file, inner result 0 (a difference: services.md#nsdu)
 nn::pctl::detail::ipc::IParentalControlService#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	Initialize; phase 3
 nn::pctl::detail::ipc::IParentalControlServiceFactory#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	CreateServiceWithoutInitialize; phase 3
-nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK)
-nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2010	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	GetBuiltInFontData: loaded, type, flag, offset, size; a stand-in font for types 0..5 (docs/dev/reference/fonts.md)
+nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c;runtime/sdk/services/pl_buttons.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK); the set's six fonts, the button font's glyphs set for player 1's controller before it is mapped
+nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2010	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	GetBuiltInFontData: loaded, type, flag, offset, size; the project's own font for each of types 0..5 (Noto-made text fonts, MTFR Buttons), or the shared-font option's (docs/dev/reference/fonts.md)
+nn::prepo::detail::ipc::IPrepoService#10105	ipc	prepo:u	service	runtime/sdk/services/prepo.c	runtime/tests/test_system.c	SaveReportWithUser: the report is checked as the console checks it (user, event id 1-31 characters, 1-0x4000 bytes), counted and dropped; never stored or sent
+nn::settings::ISettingsServer#0	ipc	set	service	runtime/sdk/services/set.c;runtime/sdk/services/system_settings.c	runtime/tests/test_services.c	GetLanguageCode: the system language, the value appletOE GetDesiredLanguage gives
 sm:#0	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	RegisterClient (TIPC); phase 3
 sm:#1	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	GetServiceHandle (TIPC): the NPDM access check; phase 3
 nn::timesrv::detail::service::IStaticService#20	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_ipc.c	GetSharedMemoryNativeHandle: the time shared memory; phase 3
 nn::timesrv::detail::service::IStaticService#3	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_services.c	GetTimeZoneService: an ITimeZoneService (command 101)
 nn::timesrv::detail::service::ITimeZoneService#101	ipc	time:u	service	runtime/sdk/services/time.c;runtime/platform/win32/plat_win32.c;runtime/platform/linux/plat_linux.c	runtime/tests/test_services.c	ToCalendarTimeWithMyRule; the device's zone is the computer's (Windows: numeric abbreviation, an assumption)
+nn::timesrv::detail::service::IStaticService#0	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetStandardUserSystemClock: an ISystemClock on the computer's wall clock
+nn::timesrv::detail::service::IStaticService#1	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetStandardNetworkSystemClock: an ISystemClock that was never set (no network time)
+nn::timesrv::detail::service::IStaticService#200	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	IsStandardNetworkSystemClockAccuracySufficient: false (never set)
+nn::timesrv::detail::service::ISystemClock#0	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetCurrentTime: the user clock the wall clock; the network clock 116-103 UninitializedClock
+nn::timesrv::detail::service::ISystemClock#2	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetSystemClockContext: the user clock's; the network clock's is all zero

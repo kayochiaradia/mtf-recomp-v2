@@ -265,7 +265,6 @@ and events are written by the GPU as it reaches them; the display shows a presen
   dispatch writes from the query results), not written.
 - A `samplerCube` binding over a 2D texture binds the dummy texture.
 - Transform feedback is not translated (`sm86-translator.md#known-problems`).
-- `?` boxes in a few texts come from the stand-in font (`fonts.md`), not from this back end.
 
 ## Code files
 

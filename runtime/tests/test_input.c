@@ -1128,6 +1128,11 @@ static void t_look(Cpu *c) {
     npad_tick(28 * MS);
     CHECK(look_is(NULL, 0, 0));
     CHECK_EQ(calls, 7);
+    // the controllers present at the start: not known until the gamepads' first scans settle the choices
+    CHECK_EQ(input_wait_start_controllers(0), 0);
+    CHECK_EQ(input_wait_start_controllers(5), 0);
+    npad_choices_settle();
+    CHECK_EQ(input_wait_start_controllers(0), 1);
     npad_test_reset();
     pad_gamepad_free(d), pad_gamepad_free(jp);
     free(kbd->state), free(kbd);

@@ -108,6 +108,12 @@ static const CfgRow ROWS[] = {
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"},
     {"pad-script", "MTF_PAD_SCRIPT", CFG_STR, "", 0, 0,
      "';'-separated scripts, one Pro Controller each, players 1, 2... in order (input.md#pad-scripts); empty: none"},
+    {"amiibo-dir", "MTF_AMIIBO_DIR", CFG_STR, "@build/amiibo", 0, 0,
+     "the folder of the player's own amiibo dumps (NTAG215, 532, 540 or 572 bytes); nothing is downloaded "
+     "(docs/user/amiibo.md)"},
+    {"amiibo", "MTF_AMIIBO", CFG_STR, "", 0, 0,
+     "an amiibo dump (a path, or a file name inside amiibo-dir) held to the reader at the first search for a tag; "
+     "empty: none (docs/user/amiibo.md)"},
     {"keyboard", "MTF_KEYBOARD", CFG_STR, "player1", 0, 0,
      "the keyboard as a controller: player1 (its keys add to player 1's, or are player 1's controller when none is "
      "connected), own (a player of its own) or off (docs/user/controllers.md)"},
@@ -142,7 +148,13 @@ static const CfgRow ROWS[] = {
     {"audio-capture", "MTF_AUDIO_CAPTURE", CFG_INT, "0", 0, 3600,
      "seconds of the game's mixed audio to write to <capture-dir>/<run>.wav (0: none)"},
     {"shared-font", "MTF_SHARED_FONT", CFG_STR, "", 0, 0,
-     "a TrueType or OpenType font file for the console's built-in fonts (empty: the system's; docs/user/fonts.md)"},
+     "other fonts in place of the project's for the console's built-in fonts: a TrueType or OpenType file for every "
+     "type, system (the system's font), or <type>=<file> items joined by ';' (docs/user/fonts.md#options)"},
+    {"font-dir", "MTF_FONT_DIR", CFG_STR, "@build/fonts", 0, 0,
+     "folder of the project's fonts (tools/fonts/build_fonts.py); fonts/ beside the executable when it has none"},
+    {"button-glyphs", "MTF_BUTTON_GLYPHS", CFG_STR, "auto", 0, 0,
+     "the buttons drawn on screen: auto (those of player 1's controller), nintendo, xbox, xbox360, playstation, "
+     "dualshock3, steam, generic or keyboard (docs/user/fonts.md#button-icons)"},
     {"capture", "MTF_CAPTURE", CFG_INT, "0", 0, 100000,
      "write the graphics work of the first N presented frames to <capture-dir>/<run>.nvncap; 0: off"},
     {"capture-dir", "MTF_CAPTURE_DIR", CFG_STR, "@build/captures", 0, 0, "folder of the graphics captures"},

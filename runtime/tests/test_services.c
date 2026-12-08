@@ -12,6 +12,8 @@
 #include "platform/platform.h"
 #include "selftest.h"
 #include "memory/mem.h"
+#include "input/pad_map.h"
+#include "services/pl_buttons.h"
 #include "services/pl_fonts.h"
 #include "services/services.h"
 
@@ -357,6 +359,38 @@ static void t_launch_parameter(Cpu *c) {
     IpcRequest tr = {.in = (const uint8_t *)&result, .in_size = 4};
     CHECK_EQ(st_call(af, 22, &tr, &rs), 0);
     CHECK_EQ(rs.out_size, 0);
+    // 50 GetPseudoDeviceId: 16 bytes, the same on every call, a version 4 UUID, not all zero
+    CHECK_EQ(st_call(af, 50, &rq, &rs), 0);
+    CHECK_EQ(rs.out_size, 16);
+    uint8_t pseudo[16];
+    memcpy(pseudo, rs.out, 16);
+    static const uint8_t zero16[16] = {0};
+    CHECK(memcmp(pseudo, zero16, 16) != 0);
+    CHECK_EQ(pseudo[6] >> 4, 4);
+    CHECK_EQ(pseudo[8] >> 6, 2);
+    CHECK_EQ(st_call(af, 50, &rq, &rs), 0);
+    CHECK(!memcmp(pseudo, rs.out, 16));
+    // 190 SendServerMaintenanceOverlayNotification(PosixTime, PosixTime): accepted, no output; the second may be 0
+    int64_t window[2] = {1700000000, 1700003600};
+    IpcRequest mn = {.in = (const uint8_t *)window, .in_size = 16};
+    CHECK_EQ(st_call(af, 190, &mn, &rs), 0);
+    CHECK_EQ(rs.out_size, 0);
+    window[1] = 0;
+    CHECK_EQ(st_call(af, 190, &mn, &rs), 0);
+    mn.in_size = 8;
+    CHECK_EQ(st_call(af, 190, &mn, &rs), R_INVALID_SIZE);   // two times are asked
+    // set 0 GetLanguageCode is the very value GetDesiredLanguage gave
+    CHECK_EQ(st_call(af, 21, &rq, &rs), 0);
+    uint8_t lang[8];
+    memcpy(lang, rs.out, 8);
+    IpcObject *set = ipc_service_open("set");
+    CHECK(set != NULL);
+    if (set) {
+        CHECK_EQ(st_call(set, 0, &rq, &rs), 0);
+        CHECK_EQ(rs.out_size, 8);
+        CHECK(!memcmp(rs.out, lang, 8));
+        ipc_object_unref(set);
+    }
     ipc_object_unref(af);
 }
 
@@ -464,16 +498,135 @@ static void t_settings_language(Cpu *c) {
     CHECK_EQ(settings_language(), settings_language_index("fr-CA"));   // the option, set by the runner
 }
 
-// pl:u: the built-in fonts' shared memory, made from a font file of the test's own (an sfnt header and some bytes):
-// the record of a type, the shared memory's handle and size, the header before the font and the font's bytes.
+// pl:u's parts: the shared-font option, the layout of six fonts (each behind its header, 4-byte aligned, a font given
+// for several types once), and the button glyphs: a made-up font with a format 4 character map whose code points
+// address a glyph id array and a four-component composite glyph, rewritten for a family and for the keyboard.
+static void put_be16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v; }
+static void put_be32(uint8_t *p, uint32_t v) { put_be16(p, v >> 16), put_be16(p + 2, v & 0xffff); }
+
+// A font of 4 tables: cmap (U+E000..E002 -> glyphs 1, 2, 3 through the glyph id array), glyf (glyph 3 a composite of
+// glyph 1 four times), head (short loca), loca. 0x100 bytes; offsets: cmap 0x50, glyf 0x90, head 0xc0, loca 0xf8.
+enum { TF_SIZE = 0x100, TF_CMAP = 0x50, TF_GLYF = 0x90, TF_HEAD = 0xc0, TF_LOCA = 0xf8 };
+static void test_font(uint8_t f[TF_SIZE]) {
+    memset(f, 0, TF_SIZE);
+    put_be32(f, 0x00010000u);
+    put_be16(f + 4, 4);
+    static const struct { const char *tag; uint32_t off, len; } T[4] = {
+        {"cmap", TF_CMAP, 0x40}, {"glyf", TF_GLYF, 0x30}, {"head", TF_HEAD, 54}, {"loca", TF_LOCA, 8}};
+    for (int i = 0; i < 4; i++) {
+        memcpy(f + 12 + 16 * i, T[i].tag, 4);
+        put_be32(f + 12 + 16 * i + 8, T[i].off);
+        put_be32(f + 12 + 16 * i + 12, T[i].len);
+    }
+    uint8_t *c = f + TF_CMAP;   // version 0, one record (3, 1) at 12
+    put_be16(c + 2, 1);
+    put_be16(c + 4, 3), put_be16(c + 6, 1), put_be32(c + 8, 12);
+    uint8_t *s = c + 12;   // format 4, 2 segments: E000..E002 by the array, FFFF
+    put_be16(s, 4), put_be16(s + 2, 16 + 4 * 2 * 2 + 6), put_be16(s + 6, 4);
+    put_be16(s + 14, 0xE002), put_be16(s + 16, 0xFFFF);           // ends
+    put_be16(s + 20, 0xE000), put_be16(s + 22, 0xFFFF);           // starts (after the pad at 18)
+    put_be16(s + 26, 1);                                          // deltas: 0, 1
+    put_be16(s + 28, 4), put_be16(s + 30, 0);                     // range offsets: 4 bytes on to the array
+    put_be16(s + 32, 1), put_be16(s + 34, 2), put_be16(s + 36, 3);   // the glyph id array
+    uint8_t *g = f + TF_GLYF;   // glyph 3 at 0: numberOfContours -1, then 4 components (words args, more)
+    put_be16(g, 0xFFFF);
+    for (int i = 0; i < 4; i++) {
+        uint8_t *k = g + 10 + 8 * i;
+        put_be16(k, 0x0001 | (i < 3 ? 0x0020 : 0));
+        put_be16(k + 2, 1);
+    }
+    put_be16(f + TF_HEAD + 50, 0);   // short loca (offsets / 2): glyphs 0..2 empty at 42, glyph 3 at 0
+    for (int i = 0; i < 3; i++) put_be16(f + TF_LOCA + 2 * i, 21);
+}
+
+static void t_pl_parts(Cpu *c) {
+    (void)c;
+    char path[PL_FONT_TYPES][PL_FONT_PATH], why[256];
+    CHECK(pl_fonts_parse_override("", path, why, sizeof why) && !path[0][0] && !path[5][0]);
+    CHECK(pl_fonts_parse_override("C:/f/a.ttf", path, why, sizeof why) && !strcmp(path[3], "C:/f/a.ttf"));
+    CHECK(pl_fonts_parse_override("1=a.otf;5=b.ttf", path, why, sizeof why));
+    CHECK(!path[0][0] && !strcmp(path[1], "a.otf") && !strcmp(path[5], "b.ttf") && !path[4][0]);
+    CHECK(!pl_fonts_parse_override("7=x.ttf", path, why, sizeof why) && !path[1][0]);
+    CHECK(!pl_fonts_parse_override("1=a.ttf;1=b.ttf", path, why, sizeof why));
+    uint8_t a[10], b[100], e[5];
+    memset(a, 0xaa, sizeof a), memset(b, 0xbb, sizeof b), memset(e, 0xee, sizeof e);
+    const uint8_t *font[PL_FONT_TYPES] = {a, b, a, e, b, e};
+    const uint32_t size[PL_FONT_TYPES] = {10, 100, 10, 5, 100, 5};
+    PlFont at[PL_FONT_TYPES];
+    uint32_t total = 0;
+    uint8_t *img = pl_fonts_layout(font, size, &total, at);
+    CHECK(img != NULL);
+    if (!img) return;
+    CHECK(at[0].offset == 8 && at[1].offset == 8 + 12 + 8 && at[3].offset == 28 + 100 + 8 && total == 0x1000);
+    CHECK(at[2].offset == at[0].offset && at[4].offset == at[1].offset && at[5].offset == at[3].offset);
+    for (int t = 0; t < PL_FONT_TYPES; t++) {
+        uint8_t want[8];
+        pl_font_header(want, size[t]);
+        CHECK(at[t].offset % 4 == 0 && at[t].size == size[t] && !memcmp(img + at[t].offset - 8, want, 8));
+        CHECK(!memcmp(img + at[t].offset, font[t], size[t]));
+    }
+    free(img);
+    for (int t = 0; t < PL_FONT_TYPES; t++) CHECK(pl_font_file(t) != NULL);
+    CHECK(pl_font_file(6) == NULL);
+    // the button glyphs
+    static uint8_t ttf[TF_SIZE], work[TF_SIZE];
+    test_font(ttf);
+    CHECK_EQ(pl_buttons_slot(ttf, TF_SIZE, 0xE001), TF_CMAP + 12 + 34);
+    CHECK_EQ(pl_buttons_slot(ttf, TF_SIZE, 0xE003), 0);
+    uint32_t comp[4];
+    CHECK_EQ(pl_buttons_components(ttf, TF_SIZE, 3, comp, 4), 4);
+    CHECK(comp[0] == TF_GLYF + 12 && comp[3] == TF_GLYF + 12 + 24);
+    CHECK_EQ(pl_buttons_components(ttf, TF_SIZE, 1, comp, 4), 0);
+    static PlButtonMap m;
+    static const char MAP[] = "# a comment\nmtfr-buttons 1\nfont 256 0\nfamily xbox label E001=7\n"
+                              "family xbox position E000=8 E001=7\nkeycap L 20 21\nkeycap W 30 31\nkeycap S 32 33\n"
+                              "keyfn E000 A\nkeycluster E002 3 LS_UP LS_LEFT LS_DOWN LS_RIGHT\n";
+    CHECK(pl_buttons_parse(MAP, &m, why, sizeof why));
+    CHECK(m.font_size == 256 && m.nfam == 2 && m.fam[1].position && m.fam[1].n == 2 && m.nkey == 3 && m.ncl == 1);
+    CHECK(!pl_buttons_parse("mtfr-buttons 2\n", &m, why, sizeof why));
+    CHECK(!pl_buttons_parse("mtfr-buttons 1\nfont 256 0\nfamily xbox sideways E000=1\n", &m, why, sizeof why));
+    CHECK(pl_buttons_parse(MAP, &m, why, sizeof why));
+    const char *keys[MAP_TARGETS] = {0};
+    for (int t = 0; t < MAP_TARGETS; t++) {
+        const char *n = pad_map_target_name(t);
+        keys[t] = !strcmp(n, "A") ? "L" : !strcmp(n, "LS_UP") ? "W" : !strcmp(n, "LS_DOWN") ? "S" : NULL;
+    }
+    CHECK(pl_buttons_apply(work, ttf, TF_SIZE, &m, "xbox", 1, keys, why, sizeof why));
+    CHECK(work[TF_CMAP + 12 + 33] == 8 && work[TF_CMAP + 12 + 35] == 7 && work[TF_CMAP + 12 + 37] == 3);
+    CHECK(pl_buttons_apply(work, ttf, TF_SIZE, &m, "xbox", 0, keys, why, sizeof why));
+    CHECK(work[TF_CMAP + 12 + 33] == 1 && work[TF_CMAP + 12 + 35] == 7);   // by label the game's A stays A
+    CHECK(pl_buttons_apply(work, ttf, TF_SIZE, &m, "keyboard", 0, keys, why, sizeof why));
+    CHECK(work[TF_CMAP + 12 + 33] == 20 && work[TF_CMAP + 12 + 35] == 2);   // A is the L key; U+E001 untouched
+    CHECK(work[TF_GLYF + 13] == 31 && work[TF_GLYF + 21] == 1 && work[TF_GLYF + 29] == 33 && work[TF_GLYF + 37] == 1);
+    CHECK(pl_buttons_apply(work, ttf, TF_SIZE, &m, "nintendo", 0, keys, why, sizeof why));
+    CHECK(!memcmp(work, ttf, TF_SIZE));
+    CHECK(!pl_buttons_apply(work, ttf, TF_SIZE, &m, "steam", 0, keys, why, sizeof why) && !memcmp(work, ttf, TF_SIZE));
+    CHECK(!strcmp(pl_buttons_family_of(NULL), "nintendo") && !strcmp(pl_buttons_family_of("DualSense"), "playstation"));
+    CHECK(!strcmp(pl_buttons_family_of("Xbox 360"), "xbox360") && !strcmp(pl_buttons_family_of("Keyboard"), "keyboard"));
+    CHECK(!strcmp(pl_buttons_family_of("Some new pad"), "generic"));
+}
+
+// pl:u: the built-in fonts' shared memory, made from six font files of the test's own in a font folder (sfnt headers
+// and some bytes; type 5 the made-up font above with its glyph map): the record of a type, the shared memory's handle
+// and size, the header before each font and the font's bytes.
 static void t_pl(Cpu *c) {
     char dir[1100], path[1200];
     CHECK(st_folder("fonts", dir, sizeof dir) && plat_mkdir_p(dir));
-    snprintf(path, sizeof path, "%s/stand-in.ttf", dir);
-    uint8_t font[100] = {0, 1, 0, 0};
-    for (int i = 4; i < 100; i++) font[i] = (uint8_t)i;
-    CHECK(plat_file_write(path, font, sizeof font));
-    cfg_set("shared-font", path, "self-tests");
+    static uint8_t font[PL_FONT_TYPES][TF_SIZE];
+    for (int t = 0; t < PL_FONT_TYPES; t++) {
+        if (t == 5) test_font(font[t]);
+        else {
+            memset(font[t], 0x10 * t + 1, TF_SIZE);
+            memcpy(font[t], t % 2 ? "OTTO" : "\0\1\0\0", 4);
+        }
+        snprintf(path, sizeof path, "%s/%s", dir, pl_font_file(t));
+        CHECK(plat_file_write(path, font[t], 100 + 4 * t + (t == 5 ? TF_SIZE - 120 : 0)));
+    }
+    snprintf(path, sizeof path, "%s/buttons.map", dir);
+    static const char MAP[] = "mtfr-buttons 1\nfont 256 0\nfamily xbox label E001=7\n";
+    CHECK(plat_file_write(path, MAP, sizeof MAP - 1));
+    cfg_set("font-dir", dir, "self-tests");
+    cfg_set("button-glyphs", "nintendo", "self-tests");
     IpcObject *pl = ipc_service_open("pl:u");
     uint8_t ask[2] = {3, 0};   // type 3, flag 0
     IpcRequest rq = {.in = ask, .in_size = 2};
@@ -483,7 +636,8 @@ static void t_pl(Cpu *c) {
     uint32_t offset = 0, size = 0;
     memcpy(&offset, rs.out + 8, 4);
     memcpy(&size, rs.out + 12, 4);
-    CHECK(rs.out[0] == 1 && rs.out[4] == 3 && rs.out[5] == 0 && offset == 8 && size == 100);
+    CHECK(rs.out[0] == 1 && rs.out[4] == 3 && rs.out[5] == 0 && size == 112);
+    CHECK_EQ(offset, 8 + 100 + 8 + 104 + 8 + 108 + 8);
     IpcRequest none = {0};
     CHECK_EQ(st_call(pl, 2000, &none, &rs), 0);   // the shared memory: a copy handle and its size
     CHECK(rs.ncopy == 1 && rs.out_size == 4);
@@ -493,10 +647,14 @@ static void t_pl(Cpu *c) {
     if (rs.ncopy == 1) {
         uint64_t a = mem_region("stack").base + 0xc00000;
         CHECK_EQ(st_svc(c, 0x13, 4, (uint64_t)rs.copy[0], a, (uint64_t)shm_size, (uint64_t)MEM_PERM_R), 0);
-        uint8_t want[8];
-        pl_font_header(want, 100);
         const uint8_t *m = (const uint8_t *)(uintptr_t)a;
-        CHECK(!memcmp(m, want, 8) && !memcmp(m + offset, font, 100));
+        for (int t = 0; t < PL_FONT_TYPES; t++) {
+            PlFont f;
+            CHECK(pl_font(t, &f));
+            uint8_t want[8];
+            pl_font_header(want, f.size);
+            CHECK(!memcmp(m + f.offset - 8, want, 8) && !memcmp(m + f.offset, font[t], f.size));
+        }
         // the decoder's marker (little-endian 0x18029a7f) and the size XOR the key, big-endian
         CHECK(m[0] == 0x7f && m[1] == 0x9a && m[2] == 0x02 && m[3] == 0x18);
         CHECK(m[4] == 0x49 && m[5] == 0x62 && m[6] == 0x18 && m[7] == (uint8_t)(0x06 ^ 100));
@@ -505,8 +663,10 @@ static void t_pl(Cpu *c) {
     }
     ask[0] = 5;
     ask[1] = 1;
-    CHECK_EQ(st_call(pl, 2010, &rq, &rs), 0);   // every type stands in with the same font; the flag comes back
+    CHECK_EQ(st_call(pl, 2010, &rq, &rs), 0);   // the flag comes back
     CHECK(rs.out[0] == 1 && rs.out[4] == 5 && rs.out[5] == 1);
+    memcpy(&size, rs.out + 12, 4);
+    CHECK_EQ(size, TF_SIZE);
     uint8_t short_in[1] = {0};
     IpcRequest cut = {.in = short_in, .in_size = 1};
     CHECK_EQ(st_call(pl, 2010, &cut, &rs), R_INVALID_SIZE);
@@ -521,5 +681,6 @@ const SelfTest st_services[] = {
     {"services-boot", NULL, t_boot_services},
     {"services-language", NULL, t_settings_language},
     {"services-pl", NULL, t_pl},
+    {"services-pl-parts", NULL, t_pl_parts},
     {NULL, NULL, NULL},
 };

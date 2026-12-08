@@ -15,6 +15,7 @@ checks those anchors exist.
 | `threads.md` | Threads, virtual cores, core masks and the synchronization SVCs; leaving guest code. |
 | `loader.md` | Modules, relocations and import binding, the rtld lookup slot, host functions, SDK overrides, dispatch, the boot sequence. |
 | `services.md` | IPC messages and the system services the boot reaches: sm, lm, appletOE, applet storages, acc:u0, aoc:u, system settings, pctl, time, fsp-srv, ldr:ro, hid (pointer), friend:u; services not implemented yet; result modules. |
+| `system-surface.md` | Everything the game can ask of the system, read from its code: service names, interfaces, commands, request shapes, SVCs; the `game` and `host` columns of `docs/system-surface.tsv`; blind spots; how to regenerate. |
 | `nro-capture.md` | NRR version 1, the capture of the game's NRO. |
 | `nro-module.md` | (phase 4) The NRO as a module: setup order, the lifted module and its hash, mapping, the host's rtld, RoModule. |
 | `fs.md` | (phase 4) File systems: blob readers, the RomFS image, save file systems, fs results. |
@@ -27,7 +28,7 @@ checks those anchors exist.
 | `input.md` | (phase 5a) hid: the shared memory, sampling, what each device shows, pad scripts, the service's commands. |
 | `audio.md` | (phase 5a2) aud:u and the SDK's own renderer server, what it leaves out, auddmg:u, the ADSP, the speaker layout. |
 | `audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
-| `fonts.md` | (phase 5a2) pl:u and the built-in fonts made on the PC: the commands, the shared memory, the stand-in font. |
+| `fonts.md` | (phase 5a2) pl:u and the built-in fonts: the commands, the shared memory, the project's own font set (decision 0011), the button icons of player 1's controller chosen at the start, the build. |
 | `movies.md` | (phase 5a3) `nn::codec`'s video API on the host: the client's layout, the decoder service, events, image pools, sync handles, coverage, measurements. |
 | `video-decoder.md` | (phase 5a3) The `VideoDecoder` seam: its contract, libvpx, the scripted decoder, measurements. |
 | `sm86-shaders.md` | (phase 5b) The game's shaders: the NVN2 control section, the key the runtime and the translator share, the BNSH walk that finds all 35,045, the static extraction. |

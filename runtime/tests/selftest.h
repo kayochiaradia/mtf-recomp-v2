@@ -39,6 +39,11 @@ uint32_t st_call(IpcObject *o, uint32_t cmd, const IpcRequest *rq, IpcResponse *
 // <exe dir>/selftest-<name> into out, removed when it was there (each run starts empty); 1 on success.
 int st_folder(const char *name, char *out, size_t cap);
 
+// A synthetic NTAG215 image for the amiibo tests (test_amiibo.c): UID 04 a1 b2 c3 d4 e5 <seed>, the usual capability
+// container and the given model block; not a real figure.
+void st_amiibo_dump(uint8_t *d, size_t size, uint8_t seed, uint16_t character, uint8_t variant, uint8_t type,
+                    uint16_t number, uint8_t series);
+
 typedef struct {
     const char *name;
     void (*setup)(void);   // before the dispatch table is built: register guest functions
