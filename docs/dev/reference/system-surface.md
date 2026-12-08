@@ -215,7 +215,7 @@ None at run time. The tool's switches are under [How to regenerate](#how-to-rege
 
 ## How to test it
 
-- `uv run python -m unittest tests.test_surface`: the NPDM list, the names, the three message framings, the constant
+- `uv run python -m unittest discover -s tests -p test_surface.py`: the NPDM list, the names, the three message framings, the constant
   before a thunk's branch, the walk and the senders on a made-up module, the runtime's tables and coverage rows as
   host states, a run's report, and the table's check (stale after the runtime gains a command, fresh after
   `--refresh-host`'s rule).

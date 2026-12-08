@@ -8,7 +8,7 @@ runtime's tables and coverage rows as the host's answers, a run's end report, an
 The emulated part (the request shapes) needs the real SDK's builders and is exercised by the survey's own run, which
 compares itself with what real runs reached (docs/dev/reference/system-surface.md#how-to-test-it).
 
-Run: uv run python -m unittest tests.test_surface   (from the repository root, as the gate does)
+Run: uv run python -m unittest discover -s tests -p test_surface.py   (from the repository root)
 """
 
 import struct
