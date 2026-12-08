@@ -67,6 +67,52 @@
       }
     },
     {
+      "id": "cursor-hide",
+      "label": "Hide mouse pointer",
+      "group": "Graphics",
+      "help": "On hides the mouse pointer over the game as soon as you use a controller, or when the mouse rests for 2.5 seconds; moving the mouse shows it again, and this menu always shows it. Off keeps it shown.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cursor-hide": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cursor-hide": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cursor-hide": "true"
+      }
+    },
+    {
+      "id": "keep-awake",
+      "label": "Keep screen awake",
+      "group": "Graphics",
+      "help": "On keeps the screen from dimming or going to sleep while the game's window is in front, since playing with a controller alone does not count as using the computer. Off leaves it to the system's power settings.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "keep-awake": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "keep-awake": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "keep-awake": "true"
+      }
+    },
+    {
       "id": "audio-output",
       "label": "Speaker layout",
       "group": "Sound",

@@ -13,6 +13,7 @@ typedef enum {
     CFG_CAP_SEVERAL_GPUS,   // more than one GPU can draw the game (owner: runtime/gfx/vk)
     CFG_CAP_GAMEPAD,        // a gamepad is connected (owner: runtime/input)
     CFG_CAP_HD_RUMBLE,      // this build can play HD rumble (RenHDrum; owner: runtime/input)
+    CFG_CAP_KEEP_AWAKE,     // this system can keep the display awake (owner: runtime/app/desktop.c)
     CFG_CAP_COUNT
 } CfgCapability;
 

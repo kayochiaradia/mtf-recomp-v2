@@ -382,18 +382,19 @@ def runtime_stage() -> bool:
     exe_name = "mtf-recomp-selftest" + (".exe" if os.name == "nt" else "")
     bins = {v: ROOT / "build" / "bin" / (v if os.name == "nt" else f"linux-{v}") / exe_name for v in ("avx2", "noavx2")}
     level = cpu_level()
+    behind = ["--window-focus", "0"]   # a window never takes the keyboard (docs/dev/reference/window.md#the-focus)
     for v, exe in bins.items():
         if v == "avx2" and level < 3:
             print(f"selftest avx2: this PC is x86-64-v{level}: not run (the refusal is checked below)")
             continue
-        ok &= run(f"selftest {v}", [str(exe), "--selftest", "--timeout", "60"], timeout=180)
-        ok &= run(f"vk replay under validation {v}",
-                  [str(exe), "--selftest=gfx-vk-replay", "--vk-validation", "1", "--timeout", "60"], timeout=120)
+        ok &= run(f"selftest {v}", [str(exe), "--selftest", *behind, "--timeout", "60"], timeout=180)
+        replay = [str(exe), "--selftest=gfx-vk-replay", "--vk-validation", "1", *behind, "--timeout", "60"]
+        ok &= run(f"vk replay under validation {v}", replay, timeout=120)
     env = {**os.environ, "MTF_TEST_CPU_LEVEL": "2"}
     print(f"== cpu check: {bins['avx2']} --selftest with MTF_TEST_CPU_LEVEL=2", flush=True)
     try:
-        r = subprocess.run([str(bins["avx2"]), "--selftest"], cwd=ROOT, env=env, capture_output=True, text=True,
-                           timeout=30, check=False)  # fmt: skip
+        r = subprocess.run([str(bins["avx2"]), "--selftest", *behind], cwd=ROOT, env=env, capture_output=True,
+                           text=True, timeout=30, check=False)  # fmt: skip
         refused = r.returncode == 4 and "noavx2" in r.stderr
         detail = f"exit {r.returncode}: {r.stderr.strip().splitlines()[0] if r.stderr.strip() else '(no message)'}"
     except subprocess.TimeoutExpired:

@@ -8,8 +8,10 @@ the outputs differ.
 What it writes into --out (build/brand by default; nothing of it is versioned):
   - mtf-recomp.ico: 16 to 256 px, one PNG entry per size (the small sizes from their own master with a thicker seam
     and a shorter trail, so the ball still reads at 16 px);
-  - mtf-recomp.rc: the resource script that puts the .ico in the Windows executable as icon 1
-    (tools/build/build.py compiles it with the toolchain's windres);
+  - mtf-recomp.rc: the resource script that puts the .ico in the Windows executable as icon 1 and the application
+    manifest as resource 24/1 (tools/build/build.py compiles it with the toolchain's windres);
+  - mtf-recomp.manifest: a copy of tools/brand/mtf-recomp.manifest, the versioned one (per-monitor DPI awareness, UTF-8
+    code page: docs/dev/reference/window.md#the-manifest);
   - logo-<size>.png for the same sizes and 512;
   - logo_rgba.h: the logo at 128, 96 and 48 px as straight RGBA bytes for the menu's header (runtime/ui/ui_image.c).
 Small sizes are drawn from their own master with a thicker seam and a shorter trail.
@@ -30,6 +32,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = Path(__file__).resolve().parent / "mtf-recomp.manifest"   # versioned: copied beside the .rc
 SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
 LOGOS = (128, 96, 48)   # the menu's logo (logo_rgba.h): 46 virtual units, 92 px on a 4K window
 MASTER = 1024
@@ -183,10 +186,13 @@ def make(out: Path) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     big, small = crop_square(draw(256)), crop_square(draw(16))
     images = [(small if s <= 32 else big).resize((s, s), Image.LANCZOS) for s in SIZES]
-    written = [out / "mtf-recomp.ico", out / "mtf-recomp.rc", out / "logo_rgba.h"]
+    written = [out / "mtf-recomp.ico", out / "mtf-recomp.rc", out / "logo_rgba.h", out / MANIFEST.name]
     write_ico(images, written[0])
-    written[1].write_text('// The executable\'s icon (tools/brand/make_icon.py)\n1 ICON "mtf-recomp.ico"\n',
-                          encoding="utf-8")
+    written[1].write_text("// The executable's icon and manifest (tools/brand/make_icon.py)\n"
+                          '1 ICON "mtf-recomp.ico"\n'
+                          '1 24 "mtf-recomp.manifest"\n',   # 24: RT_MANIFEST; 1: the process's own
+                          encoding="utf-8")  # fmt: skip
+    written[3].write_bytes(MANIFEST.read_bytes())
     logos = [big.resize((s, s), Image.LANCZOS) for s in LOGOS]
     written[2].write_text(c_header(logos), encoding="utf-8")
     for s, im in [*zip(SIZES, images, strict=True), (512, big.resize((512, 512), Image.LANCZOS))]:

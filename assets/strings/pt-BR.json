@@ -1,6 +1,7 @@
 {
   "page.graphics": "Gráficos",
   "section.graphics.picture": "Imagem",
+  "section.graphics.window": "Janela",
   "section.graphics.gpu": "Placa de vídeo",
   "page.sound": "Som",
   "section.sound.speakers": "Alto-falantes",
@@ -175,6 +176,10 @@
 
   "setting.fullscreen.label": "Tela cheia",
   "setting.fullscreen.help": "Ligado ocupa o monitor onde está a janela, sem borda, como o console ocupa a TV. Desligado mostra o jogo numa janela. F11 alterna a qualquer momento.",
+  "setting.cursor-hide.label": "Esconder o ponteiro do mouse",
+  "setting.cursor-hide.help": "Ligado esconde o ponteiro do mouse sobre o jogo assim que você usa um controle, ou quando o mouse fica parado por 2,5 segundos; mexer o mouse mostra de novo, e este menu sempre o mostra. Desligado mantém o ponteiro à vista.",
+  "setting.keep-awake.label": "Manter a tela acesa",
+  "setting.keep-awake.help": "Ligado impede que a tela escureça ou entre em descanso enquanto a janela do jogo está na frente, já que jogar só com o controle não conta como uso do computador. Desligado deixa isso com as opções de energia do sistema.",
   "setting.menu-language.label": "Idioma do menu",
   "setting.menu-language.help": "O idioma deste menu. O idioma do próprio jogo fica na aba Jogo.",
   "setting.menu-language.choice.auto": "Automático",
@@ -270,5 +275,6 @@
 
   "capability.several-gpus": "este PC tem mais de uma placa de vídeo que roda o jogo",
   "capability.gamepad": "há um controle conectado",
-  "capability.hd-rumble": "esta versão toca vibração HD"
+  "capability.hd-rumble": "esta versão toca vibração HD",
+  "capability.keep-awake": "este sistema deixa o jogo manter a tela acesa"
 }

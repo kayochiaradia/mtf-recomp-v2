@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app/desktop.h"
 #include "base/cfg.h"
 #include "base/cfg_file.h"
 #include "base/cfg_menu.h"
@@ -563,6 +564,7 @@ static CfgStore *start_with(const char *path, CfgStore **made) {
     CfgStore *was = cfg_main_swap(*made);
     input_settings();
     kern_ipc_settings();
+    desktop_settings();
     cfg_store_load(*made, path);
     return was;
 }
@@ -573,6 +575,7 @@ static void back_to(CfgStore *was) {
     cfg_main_swap(was);
     input_settings();
     kern_ipc_settings();
+    desktop_settings();
 }
 
 // ---- the modules' checks on the run's own table: no setting makes the next start refuse to begin
@@ -652,12 +655,17 @@ static void t_next_start(Cpu *c) {
     CHECK_EQ(look.face, INPUT_FACE_POSITION);
     CHECK_EQ(input_check_options(), 1);
     CHECK_EQ(cfg_bool("vk-mem-trim"), 0);
+    int cursor = -1, awake = -1;   // the desktop's copies (cursor-hide, keep-awake), both changed to 0
+    desktop_options(&cursor, &awake);
+    CHECK(cursor == 0 && awake == 0);
     char why[128];
     CHECK_EQ(cfg_menu_set(next, cfg_menu_row(next, "vibration"), "1", why, sizeof why), CFG_SET_DONE);
     CHECK_EQ(hid_npad_vibration_on(), 1);   // the applier on the new start's store
     back_to(was);
     CHECK_EQ(hid_npad_vibration_on(), cfg_bool("vibration"));
     CHECK_EQ(kern_ipc_yield_on(), cfg_bool("ipc-yield"));
+    desktop_options(&cursor, &awake);
+    CHECK(cursor == cfg_bool("cursor-hide") && awake == cfg_bool("keep-awake"));
 }
 
 const SelfTest st_settings[] = {

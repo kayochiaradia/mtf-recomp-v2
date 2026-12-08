@@ -162,6 +162,8 @@ def one_run(args, route: str, folder: Path) -> dict:
         "vulkan",
         "--audio",
         "null",
+        "--window-focus",   # behind what the owner works in (docs/dev/reference/window.md#the-focus)
+        "0",
         "--pad-script",
         str(ROOT / script),
         "--save-dir",

@@ -51,6 +51,9 @@ void input_player1_look(InputLook *out);   // any thread
 // pair split or merged), within 4 ms, on hid's sampling thread and outside input's locks: it reads the look with
 // input_player1_look and must not block. Up to 4 observers; 0 when full.
 int input_look_observe(void (*fn)(void *ctx), void *ctx);
+// How long every controller has been left alone (no button held, no stick tilted past a quarter), in the sampling
+// rounds' time; UINT64_MAX when none was used yet. Any thread. doc: docs/dev/reference/window.md#the-pointer
+uint64_t input_idle_ns(void);
 // Waits until the controllers present at the start are known (the gamepads' first scans are done, or there are no
 // gamepads to wait for), at most timeout_ms; 1 when they are, 0 at the timeout. For a reader that takes the look once
 // at the start (the game draws each icon once).

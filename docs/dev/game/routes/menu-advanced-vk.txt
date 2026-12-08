@@ -2,7 +2,7 @@
 # menu changes the Advanced tab's live rows and Vibration, then the first match of the tournament as in
 # menu-match-vk.txt, 10 s later. Each change is logged with its module's counter so far ("so far ..."), and the end of
 # the run gives each counter again: docs/tested/settings.md. Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
-# Run: mtf-recomp --gpu vulkan --gamepads 0 --vk-viewport-max 16384 --pad-script docs/dev/game/routes/menu-advanced-vk.txt
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --vk-viewport-max 16384 --pad-script docs/dev/game/routes/menu-advanced-vk.txt
 #      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 125
 # (--vk-viewport-max 16384: the tournament's sun shadow pass is past that limit, so the viewport fix has draws to fix;
 # and, for Missing shaders to have shaders to translate, --vk-shaders <a shader folder without some the match needs>.)

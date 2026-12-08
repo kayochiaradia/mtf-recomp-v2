@@ -18,6 +18,7 @@
 #include "base/log.h"
 #include "boot/boot.h"
 #include "cpucheck.h"
+#include "desktop.h"
 #include "fnprof.h"
 #include "frames.h"
 #include "backend/gfx_backends.h"
@@ -111,6 +112,7 @@ static void on_exit_report(int code) {
         ca_report();
         nvn_front_report();
         frames_report();
+        desktop_report();
         adsp_report();
         video_report();
         input_stop();
@@ -164,7 +166,10 @@ static int choose_gpu(const char *run) {
         b = gfx_capture_wrap(b, path, frames);
     }
     gfx_backend_set(b);
-    if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) gfx_overlay_set(vk_overlay());   // the settings menu's
+    if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) {
+        gfx_overlay_set(vk_overlay());   // the settings menu's
+        desktop_start();                 // the pointer and the display while the window is open (window.md)
+    }
     rt_log("gpu: %s back end%s", b->name, frames ? " (captured)" : "");
     return 1;
 }
@@ -253,11 +258,18 @@ int mtf_main(int argc, char **argv) {
     vk_present_settings();
     vk_live_settings();
     ui_settings();
+    desktop_settings();
     // The player's settings file, once its warnings can go to the log; the self-tests never read the developer's
     // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
     if (!selftest && !ui_render) cfg_settings_load();   // the docs' pictures show the defaults
     cfg_log();
     rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
+    int dpi_v2, utf8;   // docs/dev/reference/window.md#the-manifest
+    if (plat_manifest_in_effect(&dpi_v2, &utf8))
+        rt_log("host: the manifest made the process %sper-monitor DPI aware (v2), its code page %s", dpi_v2 ? "" : "NOT ",
+               utf8 ? "UTF-8" : "NOT UTF-8");
+    // A window opened from now on takes the focus or not (window.md#the-focus): the player's yes, automated runs' no
+    plat_window_focus_on_open(cfg_bool("window-focus"));
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
     kern_set_exit_hook(on_exit_report);

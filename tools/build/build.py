@@ -215,12 +215,14 @@ def synth_guest(out: Path) -> Path:
 
 
 def brand() -> Path | None:
-    """build/brand: the icon and the logo (tools/brand/make_icon.py), drawn again when older than the script. None,
-    said once, when Pillow or NumPy is missing (the program then has no icon and the menu no logo)."""
+    """build/brand: the icon, the logo and the manifest (tools/brand/make_icon.py), made again when older than the
+    script or the versioned manifest. None, said once, when Pillow or NumPy is missing (the program then has no icon,
+    no manifest and the menu no logo)."""
     out = ROOT / "build" / "brand"
     tool = ROOT / "tools" / "brand" / "make_icon.py"
-    marks = [out / "mtf-recomp.ico", out / "mtf-recomp.rc", out / "logo_rgba.h"]
-    if all(m.is_file() and m.stat().st_mtime >= tool.stat().st_mtime for m in marks):
+    newest = max(tool.stat().st_mtime, (ROOT / "tools" / "brand" / "mtf-recomp.manifest").stat().st_mtime)
+    marks = [out / "mtf-recomp.ico", out / "mtf-recomp.rc", out / "logo_rgba.h", out / "mtf-recomp.manifest"]
+    if all(m.is_file() and m.stat().st_mtime >= newest for m in marks):
         return out
     r = subprocess.run([sys.executable, str(tool), "--out", str(out)], cwd=ROOT, capture_output=True, text=True,
                        check=False)  # fmt: skip
@@ -231,10 +233,12 @@ def brand() -> Path | None:
 
 
 def icon_resource(clang: str, brand_dir: Path, obj: Path) -> Path | None:
-    """The Windows icon resource compiled with the toolchain's llvm-windres (beside its clang) into an object."""
+    """The Windows resources (the icon, the manifest) compiled with the toolchain's llvm-windres (beside its clang)
+    into an object."""
     o = obj / "brand" / "mtf-recomp-res.o"
     rc = brand_dir / "mtf-recomp.rc"
-    if o.is_file() and o.stat().st_mtime >= max(rc.stat().st_mtime, (brand_dir / "mtf-recomp.ico").stat().st_mtime):
+    inputs = [rc, brand_dir / "mtf-recomp.ico", brand_dir / "mtf-recomp.manifest"]
+    if o.is_file() and o.stat().st_mtime >= max(p.stat().st_mtime for p in inputs):
         return o
     tools = Path(clang).parent
     names = ("llvm-windres.exe", "llvm-windres", "x86_64-w64-mingw32-windres")

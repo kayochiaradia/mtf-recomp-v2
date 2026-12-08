@@ -3,7 +3,9 @@
 // The window is an X11 window through Xlib (also served by XWayland), opened from libX11.so.6 at run time, so the
 // executable needs no X11 library to start (a self-test or an off-screen replay runs without a display). Like the
 // Windows one it never grabs the pointer or the keyboard; full screen, when asked, is the window manager's
-// _NET_WM_STATE_FULLSCREEN (borderless over its monitor, the display mode unchanged).
+// _NET_WM_STATE_FULLSCREEN (borderless over its monitor, the display mode unchanged). The desktop's side
+// (docs/dev/reference/window.md): mapped without the focus when asked, the pointer hidden over it when asked; the
+// display is not kept awake here yet.
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -83,7 +85,9 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
 #define XLIB_FNS(X)                                                                                                    \
     X(XOpenDisplay) X(XCloseDisplay) X(XCreateSimpleWindow) X(XDestroyWindow) X(XMapWindow) X(XStoreName)              \
     X(XSelectInput) X(XPending) X(XNextEvent) X(XInternAtom) X(XSetWMProtocols) X(XGetWindowAttributes) X(XFlush)      \
-    X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)                  X(XSendEvent) X(XChangeProperty)
+    X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)                \
+    X(XSendEvent) X(XChangeProperty) X(XCreateBitmapFromData) X(XCreatePixmapCursor) X(XFreePixmap)                    \
+    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor)
 static struct {
     void *lib;
 #define X(f) __typeof__(f) *f;
@@ -161,6 +165,8 @@ static PlatKey key_of(KeySym s) {
 // doc: docs/dev/reference/ui.md#input
 static int g_mx, g_my, g_minside, g_mwheel;
 static unsigned g_mbuttons;
+static uint64_t g_moved_ns;   // the pointer's last real movement over the window (plat_now_ns)
+static int g_cursor_hide;     // asked: the pointer hidden over the window until it moves (plat_cursor_hide)
 
 void plat_mouse(PlatMouse *out) {
     out->x = __atomic_load_n(&g_mx, __ATOMIC_RELAXED), out->y = __atomic_load_n(&g_my, __ATOMIC_RELAXED);
@@ -177,7 +183,11 @@ void plat_mouse_set(int x, int y, int inside, unsigned buttons, int wheel) {
 
 static void mouse_event(const XEvent *e) {
     unsigned held = __atomic_load_n(&g_mbuttons, __ATOMIC_RELAXED);
-    if (e->type == MotionNotify) plat_mouse_set(e->xmotion.x, e->xmotion.y, 1, held, 0);
+    if (e->type == MotionNotify) {   // a motion event is a real movement: the pointer shows again at once
+        __atomic_store_n(&g_moved_ns, plat_now_ns(), __ATOMIC_RELAXED);
+        __atomic_store_n(&g_cursor_hide, 0, __ATOMIC_RELAXED);
+        plat_mouse_set(e->xmotion.x, e->xmotion.y, 1, held, 0);
+    }
     else if (e->type == LeaveNotify) plat_mouse_set(e->xcrossing.x, e->xcrossing.y, 0, 0, 0);
     else if (e->type == EnterNotify) plat_mouse_set(e->xcrossing.x, e->xcrossing.y, 1, held, 0);
     else {   // ButtonPress / ButtonRelease
@@ -207,11 +217,58 @@ struct PlatWindow {
     Window win;
     Atom wm_delete;
     int closed, focused, w, h, fullscreen;
+    int cursor_hidden;   // what the pump last applied
+    Cursor blank;        // an empty 1x1 cursor, made at the first hide
 };
 static int g_windows, g_focused;   // windows open, of them with the focus (atomic: read from any thread)
+static int g_focus_on_open;
 
 int plat_input_focused(void) {
     return !__atomic_load_n(&g_windows, __ATOMIC_RELAXED) || __atomic_load_n(&g_focused, __ATOMIC_RELAXED) > 0;
+}
+
+void plat_window_focus_on_open(int focus) { __atomic_store_n(&g_focus_on_open, focus != 0, __ATOMIC_RELAXED); }
+
+void plat_window_state(PlatWindowState *out) {
+    out->open = __atomic_load_n(&g_windows, __ATOMIC_RELAXED) > 0;
+    out->focused = __atomic_load_n(&g_focused, __ATOMIC_RELAXED) > 0;
+    out->minimized = 0;   // not followed here (nothing on Linux reads it: the display is not kept awake here)
+    out->moved_ns = __atomic_load_n(&g_moved_ns, __ATOMIC_RELAXED);
+    out->cursor_hidden = __atomic_load_n(&g_cursor_hide, __ATOMIC_RELAXED);
+}
+
+void plat_cursor_hide(int hide) { __atomic_store_n(&g_cursor_hide, hide != 0, __ATOMIC_RELAXED); }
+
+// The window's own cursor: an empty one while hidden, the parent's (the desktop's arrow) otherwise. X11 shows a
+// window's cursor only while the pointer is over it, so nothing else on the desktop changes.
+// doc: docs/dev/reference/window.md#the-pointer
+static void cursor_apply(PlatWindow *w) {
+    int hide = __atomic_load_n(&g_cursor_hide, __ATOMIC_RELAXED);
+    if (hide == w->cursor_hidden) return;
+    if (hide && !w->blank) {
+        static const char zero[1] = {0};
+        Pixmap p = xl.XCreateBitmapFromData(w->dpy, w->win, zero, 1, 1);
+        XColor black = {0};
+        w->blank = xl.XCreatePixmapCursor(w->dpy, p, p, &black, &black, 0, 0);
+        xl.XFreePixmap(w->dpy, p);
+    }
+    if (hide) xl.XDefineCursor(w->dpy, w->win, w->blank);
+    else xl.XUndefineCursor(w->dpy, w->win);
+    xl.XFlush(w->dpy);
+    w->cursor_hidden = hide;
+}
+
+// ---- the display kept awake: not done on Linux yet (the desktop's inhibitor, org.freedesktop.ScreenSaver.Inhibit over
+// D-Bus, would be the way; under gamescope Steam sees the controllers itself). doc: docs/dev/reference/window.md#keep-awake
+int plat_display_awake_supported(void) { return 0; }
+int plat_display_awake(int on) {
+    (void)on;
+    return 0;
+}
+
+int plat_manifest_in_effect(int *dpi_v2, int *utf8) {   // executables carry no manifest here
+    *dpi_v2 = *utf8 = 0;
+    return 0;
 }
 
 PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t cap) {
@@ -239,6 +296,14 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
                            (const unsigned char *)g_icon, g_icon_n);
     pw->wm_delete = xl.XInternAtom(d, "WM_DELETE_WINDOW", False);
     xl.XSetWMProtocols(d, pw->win, &pw->wm_delete, 1);
+    if (!__atomic_load_n(&g_focus_on_open, __ATOMIC_RELAXED)) {
+        // EWMH's _NET_WM_USER_TIME 0: "do not focus this window when it is mapped" (window managers then leave the
+        // focus where it is); with the focus asked for, the window manager's usual rule for a new window applies.
+        // doc: docs/dev/reference/window.md#the-focus
+        long zero = 0;
+        xl.XChangeProperty(d, pw->win, xl.XInternAtom(d, "_NET_WM_USER_TIME", False), XA_CARDINAL, 32,
+                           PropModeReplace, (const unsigned char *)&zero, 1);
+    }
     xl.XMapWindow(d, pw->win);
     xl.XFlush(d);
     __atomic_add_fetch(&g_windows, 1, __ATOMIC_RELAXED);
@@ -262,6 +327,7 @@ int plat_window_pump(PlatWindow *w) {
                  e.type == LeaveNotify)
             mouse_event(&e);
     }
+    cursor_apply(w);
     return !w->closed;
 }
 
@@ -302,6 +368,7 @@ void plat_window_close(PlatWindow *w) {
     if (!w) return;
     if (w->focused) __atomic_sub_fetch(&g_focused, 1, __ATOMIC_RELAXED);
     __atomic_sub_fetch(&g_windows, 1, __ATOMIC_RELAXED);
+    if (w->blank) xl.XFreeCursor(w->dpy, w->blank);
     xl.XDestroyWindow(w->dpy, w->win);
     xl.XCloseDisplay(w->dpy);
     free(w);

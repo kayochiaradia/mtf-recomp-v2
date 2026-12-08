@@ -22,6 +22,19 @@ as soon as it is drawn: the game still runs at 60 frames a second, but the pictu
 
 Default: On. Takes effect at once. In `settings.toml`: `vsync`.
 
+### Window
+
+**Hide mouse pointer** On hides the mouse pointer over the game as soon as you use a controller, or when the mouse rests
+for 2.5 seconds; moving the mouse shows it again, and this menu always shows it. Off keeps it shown.
+
+Default: On. Takes effect at once. In `settings.toml`: `cursor-hide`.
+
+**Keep screen awake** On keeps the screen from dimming or going to sleep while the game's window is in front, since
+playing with a controller alone does not count as using the computer. Off leaves it to the system's power settings.
+
+Default: On. Takes effect at once. In `settings.toml`: `keep-awake`. Shown when: this system lets the game keep the
+screen awake.
+
 ### Graphics card
 
 **Graphics card** The graphics card that draws the game, when this PC has more than one that can.

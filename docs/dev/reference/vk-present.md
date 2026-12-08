@@ -25,7 +25,9 @@ number is in `--shots`, and shows it.
 
 Opened by the present thread on the first frame (`plat_window_open`), titled "mtf-recomp (Vulkan)", the picture's
 size; it can be resized and keeps the picture's aspect ratio (black bars, a linear blit when scaled). Never
-exclusive full screen; it does not take the mouse or keyboard (the pad comes from `input.md`). A swapchain out of date
+exclusive full screen; it does not capture the mouse or grab the keyboard (the pad comes from `input.md`). It opens in
+front with the focus unless `--window-focus 0`, hides the pointer over the picture and keeps the display awake while
+in front: `window.md`. A swapchain out of date
 is made again. Closing the window ends the run (logged "the window was closed"; `app/main.c` ends it as `--seconds`
 would). `--window 0` draws off-screen (for screenshots and replays). The settings menu is drawn over the picture after
 the blit (`ui.md#the-vulkan-overlay`): the swapchain's images are also colour attachments for it.

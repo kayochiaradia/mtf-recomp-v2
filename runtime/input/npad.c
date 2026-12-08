@@ -119,6 +119,8 @@ static struct {
     NpadFilter filter;   // the overlay menu's hold on the controllers (npad_filter_set)
     void *filter_ctx;
     uint64_t withheld;   // samples the filter took from the game
+    uint64_t round_ns, used_ns;   // the last round's time; the last round that found a controller in use
+    int used;                     // used_ns holds such a round
 } g = {.lock = PLAT_MUTEX_INIT};
 
 static void lock(void) {
@@ -789,6 +791,21 @@ static void six_axis(int i, uint64_t now) {
     }
 }
 
+// A controller in use: a button held or a stick tilted past a quarter of its range (a resting stick's drift stays well
+// inside that). doc: docs/dev/reference/window.md#the-pointer
+static int in_use(const PadState *s) {
+    const int32_t q = PAD_STICK_MAX / 4;
+    return s->connected && (s->buttons || s->lx > q || s->lx < -q || s->ly > q || s->ly < -q || s->rx > q ||
+                            s->rx < -q || s->ry > q || s->ry < -q);
+}
+
+uint64_t npad_idle_ns(void) {
+    lock();
+    uint64_t idle = g.used ? g.round_ns - g.used_ns : UINT64_MAX;
+    plat_mutex_unlock(&g.lock);
+    return idle;
+}
+
 void npad_tick(uint64_t now) {
     lock();
     int changed = 0;
@@ -803,6 +820,7 @@ void npad_tick(uint64_t now) {
             v->pad->sample(v->pad, now, &s);
             stick_circle(&s.lx, &s.ly), stick_circle(&s.rx, &s.ry);
             s.buttons &= ~0xff0000ull;   // the stick directions are hid's
+            if (in_use(&s)) g.used_ns = now, g.used = 1;
             NpadSample f = {v->pad->family, d, s.connected, s.buttons, s.lx, s.ly};
             if (g.filter && s.connected && g.filter(g.filter_ctx, &f)) {   // the menu holds it: nothing for the game
                 s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
@@ -846,6 +864,7 @@ void npad_tick(uint64_t now) {
     }
     hid_shmem_batch(0);
     g.rounds++;
+    g.round_ns = now;
     // player 1's look changed since the observers were last told: they are called after the lock is let go
     int tell = g.look.generation != g.told ? g.nobservers : 0;
     g.told = g.look.generation;
@@ -935,6 +954,7 @@ void npad_test_reset(void) {
     memset(g.choice, 0, sizeof g.choice);
     g.settled = 0;
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
+    g.used = 0, g.used_ns = g.round_ns = 0;
     plat_mutex_unlock(&g.lock);
 }
 

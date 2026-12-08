@@ -25,6 +25,10 @@ owner = "runtime/input"
 name = "hd-rumble"
 owner = "runtime/input"
 
+[[capability]]
+name = "keep-awake"
+owner = "runtime/app"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -40,7 +44,7 @@ owner = "runtime/input"
 [[page]]
 id = "graphics"
 tab = true
-sections = ["picture", "gpu"]
+sections = ["picture", "window", "gpu"]
 
 [[page]]
 id = "sound"
@@ -281,6 +285,33 @@ default = "0"
 min = 0
 max = 1
 help = "the window without its frame over its whole monitor (borderless full screen; F11 switches)"
+
+[[option]]
+key = "window-focus"
+env = "MTF_WINDOW_FOCUS"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "the window opens in front with the keyboard focus, so a controller works at once (0: behind, for automated runs)"
+
+[[option]]
+key = "cursor-hide"
+env = "MTF_CURSOR_HIDE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "hide the mouse pointer over the picture when a controller is used or the mouse rests 2.5 s (window.md)"
+
+[[option]]
+key = "keep-awake"
+env = "MTF_KEEP_AWAKE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "keep the display from sleeping while the window is in front (Windows; window.md#keep-awake)"
 
 [[option]]
 key = "vsync"
@@ -627,6 +658,21 @@ page = "graphics"
 section = "picture"
 kind = "toggle"
 applies = "live"
+
+[[row]]
+setting = "cursor-hide"
+page = "graphics"
+section = "window"
+kind = "toggle"
+applies = "live"
+
+[[row]]
+setting = "keep-awake"
+page = "graphics"
+section = "window"
+kind = "toggle"
+applies = "live"
+visible = [{ capability = "keep-awake" }]
 
 [[row]]
 setting = "vk-device"

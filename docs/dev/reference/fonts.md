@@ -197,7 +197,7 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
 - `uv run python tools/fonts/specimen.py` draws `build/fonts-specimen.png`: each family's icons in rows, every code
   point of U+E000 to U+E15F, a line in each of the game's 14 languages with its fallback font. Look at it after a change
   to `buttons.toml`.
-- In the game: `--gpu vulkan --pad-script docs/dev/game/routes/main-menu.txt --save-dir <a save with the tutorial done>
+- In the game: `--gpu vulkan --window-focus 0 --pad-script docs/dev/game/routes/main-menu.txt --save-dir <a save with the tutorial done>
   --shots 1000-1650/50` and the title screen's prompt, once per `button-glyphs` value to check.
 
 ## Known problems

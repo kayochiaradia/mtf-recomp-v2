@@ -156,9 +156,10 @@ void *plat_lib_open(const char *name);      // "vulkan-1.dll", "libvulkan.so.1"
 void *plat_lib_sym(void *lib, const char *name);
 void plat_lib_close(void *lib);
 
-// ---- a window for the picture (the Vulkan back end's present thread). The window never takes the mouse or the
-// keyboard away from other programs and never changes display settings; it goes full screen (borderless, over its
-// monitor) only when asked; the thread that opened it pumps its events. doc: docs/dev/reference/vk-present.md#the-window
+// ---- a window for the picture (the Vulkan back end's present thread). The window never captures the mouse or grabs
+// the keyboard and never changes display settings; it takes the focus when it opens only when asked
+// (plat_window_focus_on_open); it goes full screen (borderless, over its monitor) only when asked; the thread that
+// opened it pumps its events. doc: docs/dev/reference/vk-present.md#the-window
 typedef struct PlatWindow PlatWindow;
 // A window whose drawable area is w x h pixels (smaller when the screen's work area is), with title. NULL when the
 // system has no display (why says so).
@@ -177,6 +178,29 @@ int plat_window_fullscreen(PlatWindow *w, int on);
 // The icon windows opened from now on show, RGBA rows of size x size pixels (copied). Linux sets it on the window;
 // Windows shows the program's own icon resource and ignores this.
 void plat_window_icon(const uint8_t *rgba, int size);
+// How windows opened from now on are shown: 1 in front with the keyboard focus, as a program the player started (a
+// controller then works without a click; the system may refuse while the user works in another program, and flashes
+// the window's taskbar button instead), 0 behind what has the focus (automated runs). Default 0.
+// doc: docs/dev/reference/window.md#the-focus
+void plat_window_focus_on_open(int focus);
+// The window as the desktop rules see it (runtime/app/desktop.c), from any thread: one is open; it has the keyboard
+// focus; it is minimized (Windows; 0 elsewhere); when the pointer last moved over it (plat_now_ns; 0: never); the
+// pointer is hidden over it now.
+typedef struct { int open, focused, minimized; uint64_t moved_ns; int cursor_hidden; } PlatWindowState;
+void plat_window_state(PlatWindowState *out);
+// The pointer over the window's drawable area hidden until it next moves (1), or shown again (0). Any thread; the
+// window's thread applies it at its next pump, and shows it again itself at the first movement.
+// doc: docs/dev/reference/window.md#the-pointer
+void plat_cursor_hide(int hide);
+// The display (and the computer) kept awake (1), or left to the system's idle timers again (0). Called from one thread
+// only, which stays for the run (Windows ties the request to the calling thread). 1 when done; 0 when this system has
+// no way to do it here (plat_display_awake_supported says so beforehand). doc: docs/dev/reference/window.md#keep-awake
+int plat_display_awake(int on);
+int plat_display_awake_supported(void);
+// What the executable's manifest made of this process (Windows): *dpi_v2 1 when the system runs it per-monitor DPI
+// aware (v2), *utf8 1 when its code page is UTF-8. Returns 1 on Windows, 0 where executables carry no manifest (Linux).
+// doc: docs/dev/reference/window.md#the-manifest
+int plat_manifest_in_effect(int *dpi_v2, int *utf8);
 
 // ---- the mouse over the picture's window, from its own messages (no capture, no clipping, nothing taken from other
 // programs): the pointer in the window's pixels, the buttons held, the wheel's notches since the last read. Any
