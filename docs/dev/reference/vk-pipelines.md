@@ -156,8 +156,10 @@ file deleted before each and the list kept (it grows when a run meets pipelines 
 |---|---|---|---|---|---|
 | practice (100 s) | 186.5, 263.0, 381.4 ms (287-288 made) | 7.8, 14.6, 6.7 ms (6 made) | 282 of 282 in 45-94 ms | 3 (one run) / 0 | 4-5 / 1 |
 | tournament (150 s) | 372.3, 372.9, 333.9 ms (581-619 made) | 15.9, 19.8, 6.9 ms (27, 29, 7 made) | 611-653 of 611-653 in 168-190 ms | 0 / 0 | 18-23 / 2-3 |
+| adventure (380 s) | 924.8, 90.1, 90.3 ms (129-130 made) | 5.3, 6.4, 5.5 ms (6 made) | 124 of 124 in 39-41 ms | 15 (the first run) / 0 | 4-7 / 1 |
 
-With 1 the replay thread makes the compute pipelines, which are not listed (6 on the court, 7 in the tournament), and
+With 1 the replay thread makes the compute pipelines, which are not listed (6 on the court and in the adventure, 7 in
+the tournament), and
 those graphics pipelines the earlier runs had not met; no draw waited for one being made ahead, and the threads were
 done before the first frame was shown, so no frame of the opening movie ran beside them. The cache file was there
 after each window closed.
