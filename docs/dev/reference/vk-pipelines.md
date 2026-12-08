@@ -91,6 +91,33 @@ no file. The route run to its end afterwards made its 286 pipelines in 28.8 ms (
 saved cache and in 185.3 ms (longest 15.0 ms) with the second's empty folder; its saver wrote nothing in the first case
 (the data never grew past the file read at the start).
 
+### The key list
+
+The driver's cache makes a pipeline made before cheaper, but the replay thread still asks for each one at its first
+draw. To make them before their draws, a start needs to know which: the key list,
+`<vk-cache-dir>/vk-pipeline-keys-<vendor>-<device>.bin` (`vk_pipe_keys.c`), holds one record per graphics pipeline a
+run made for a draw.
+
+- A record names its shaders by key (the SHA-256 of `sm86-shaders.md#the-key`, the same in every run), not by the
+  run's ids, and holds the rest of the pipeline's key (`VkGfxKey`) with those ids zeroed, then the FNV-1a hash of its
+  384 bytes: 392 bytes. The file starts with a 24-byte header: `MTFPKEYS`, the version (1), the record size and the
+  record count.
+- Records are kept in the order their pipelines were first made, without repeats (a set of record hashes), at most
+  32,768 (12.8 MB); past that new ones are not listed (logged once).
+- Validated where it enters, when the file is read: the header's magic, version and record size (another one: the
+  file is refused and written again from this run's pipelines); the count against the file's size (a cut file keeps
+  its whole records); each record's hash; each field's range (a known format, a topology class, a power-of-two sample
+  count, 1 to 32 patch points, booleans, no run's shader id, a finite point size). A refused or repeated record is
+  dropped and the file written again.
+- Written whole and atomically (`plat_file_replace`) when it has something new: by the cache saver after each of its
+  rounds (`#saved-during-the-run`; new keys even when the driver's cache already held their pipelines) and at the end
+  of the run. The log says how many were listed at the start, written, and new at the end.
+- Per vendor and device, not per driver: a driver update keeps the list (its pipelines are made again from it).
+
+`tools/gfx/pipe_keys.py FILE [--list] [--json]` reads it without the runtime (the format's second reader) and counts
+pipelines per vertex and fragment shader pair. The list holds the game's draw state and shader keys: it stays in the
+cache folder, never in git or a release.
+
 ## What the console does
 
 NVN has no pipelines: the GPU's state is set by methods and shaders are bound per stage; nothing is compiled at draw
@@ -115,7 +142,8 @@ time (the game's shaders are already machine code).
 ## Options
 
 `--vk-cache-dir DIR` (default `build/cache`); `--vk-cache-autosave 0|1` (default 1: the cache saved during the run;
-0: written at the end of the run only, as before 2026-12-08); `--vk-skip KEYS` for debugging;
+0: written at the end of the run only, as before 2026-12-08); `--vk-prewarm 0|1` (default 1: the key list read and
+written; 0: neither, as before 2026-12-08); `--vk-skip KEYS` for debugging;
 `--vk-unwritten-inputs 0|1` (default 1: a demoted input starts at (0, 0, 0, 1); 0 leaves it undefined, the behaviour
 before 2026-12-08).
 
@@ -127,7 +155,11 @@ none with the option off, none on a demoted output. `gfx-vk-replay` makes graphi
 textured) under the validation layer. `gfx-vk-cache-autosave` (`runtime/tests/test_vk.c`): with the saver's quiet
 time made 100 ms, the cache file is written once while the back end still runs and not again with nothing new;
 `gfx-vk-window-closed`: the file written when the window closes and taken by the driver at the next start; `rwlock`
-(`runtime/tests/test_base.c`): the shared/exclusive lock. The
+(`runtime/tests/test_base.c`): the shared/exclusive lock. `gfx-vk-pipe-keys` (no GPU, `test_vk_parts.c`): records
+name their shaders by key and keep no run's ids; a file of them reads back whole; a cut file, bytes past its count, a
+changed byte, a repeated record and each field out of range keep the valid records and ask for the file again;
+another magic, version or record size keeps none. `tests/test_gfx_tools.py` checks `tools/gfx/pipe_keys.py` on files
+written by Python, and the self-tests' own key files read with it agree. The
 live route under `--vk-validation 1` checks every pipeline the game makes (run L91: 0 messages); a cold run with a new
 `--vk-cache-dir` measures creation.
 
@@ -143,5 +175,7 @@ live route under `--vk-validation 1` checks every pipeline the game makes (run L
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines, the cache file and its saver |
+| `runtime/gfx/vk/vk_pipe_keys.c` | the key list: records, the file, its checks |
+| `tools/gfx/pipe_keys.py` | the key list read without the runtime |
 | `runtime/gfx/vk/vk_spirv.c` | module variants |
 | `runtime/gfx/vk/vk_shader.c` | modules and their variants per translation |

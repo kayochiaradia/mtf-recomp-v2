@@ -56,6 +56,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
+| `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
 | `vk_present.c`, `vk_gputime.c` | Presenting, screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
@@ -102,7 +103,7 @@ Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and 
 and its saver's `g_saver_lock` held across neither; `vk_shader.c`'s `g_lock` (its tables) and a translation's
 `var_lock` (its module variants, held while one is rewritten and made: `vk_spirv_change`, `vkCreateShaderModule`) are
 never held together, nor across a call into the front end; the other Vulkan locks (`vk_mem.c`, `vk_pool.c`, `vk_tex.c`,
-`vk_present.c`) guard their own tables, are taken alone and never held across a wait or a call into the front end.
+`vk_present.c`, `vk_pipe_keys.c`: its list, released before the file is written) guard their own tables, are taken alone and never held across a wait or a call into the front end.
 
 Other locks (`nvn_obj.c`, `nvn_pool.c`, `nvn_shader.c`, `nvn_intern.c`, `nvn_cmdbuf.c`, `gfx_capture.c`) guard their own
 tables only and are never held across a wait.

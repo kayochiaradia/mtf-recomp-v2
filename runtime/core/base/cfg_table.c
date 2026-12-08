@@ -146,6 +146,11 @@ static const CfgOption OPTIONS[] = {
         "none for 5 s, so a run that crashes keeps them (0: written at the end of the run only, as "
         "before 2026-12-08; vk-pipelines.md#saved-during-the-run)",
      -1},
+    {"vk-prewarm", "MTF_VK_PREWARM", CFG_BOOL, "1", 0, 1,
+     "keep the list of the graphics pipelines made for draws beside the pipeline cache "
+        "(vk-pipeline-keys-<vendor>-<device>.bin), for the next start (0: no list read or written, as "
+        "before 2026-12-08; vk-pipelines.md#the-key-list)",
+     -1},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits "
         "it",
@@ -269,7 +274,7 @@ static const CfgChoice CHOICES_keyboard[] = {
 };
 static const char *const VALUES_keyboard_map_0[] = {"off"};
 static const CfgRule RULES_keyboard_map[] = {
-    {CFG_RULE_SETTING, 41 /* keyboard */, VALUES_keyboard_map_0, 1, 1, 0},
+    {CFG_RULE_SETTING, 42 /* keyboard */, VALUES_keyboard_map_0, 1, 1, 0},
 };
 
 static const CfgChoice CHOICES_face_buttons[] = {
@@ -303,7 +308,7 @@ static const CfgChoice CHOICES_hd_rumble[] = {
 };
 static const char *const VALUES_hd_rumble_0[] = {"1"};
 static const CfgRule RULES_hd_rumble[] = {
-    {CFG_RULE_SETTING, 43 /* vibration */, VALUES_hd_rumble_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 44 /* vibration */, VALUES_hd_rumble_0, 1, 0, 0},
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
 };
 
@@ -412,7 +417,7 @@ static const CfgRow ROWS[] = {
      .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_vk_device, .nrules = 1,
      .label = "setting.vk-device.label", .help = "setting.vk-device.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "audio-output", .option = 54 /* audio-output */, .page = 1, .section = 2, .order = 0,
+    {.id = "audio-output", .option = 55 /* audio-output */, .page = 1, .section = 2, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_audio_output, .nchoices = 4,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.audio-output.label", .help = "setting.audio-output.help", .value_default = NULL,
@@ -421,32 +426,32 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = 5 /* players */, .rules = NULL, .nrules = 0, .label = "setting.players.label",
      .help = "setting.players.help", .value_default = NULL, .value_changed = NULL, .flags = 0},
-    {.id = "keyboard", .option = 41 /* keyboard */, .page = 2, .section = 4, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "keyboard", .option = 42 /* keyboard */, .page = 2, .section = 4, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_keyboard, .nchoices = 3, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.keyboard.label",
      .help = "setting.keyboard.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "keyboard-map", .option = 42 /* keyboard-map */, .page = 2, .section = 4, .order = 1,
+    {.id = "keyboard-map", .option = 43 /* keyboard-map */, .page = 2, .section = 4, .order = 1,
      .kind = CFG_KIND_LINK, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 0, .step = 0, .unit = NULL, .opens = 6 /* keys */, .rules = RULES_keyboard_map, .nrules = 1,
      .label = "setting.keyboard-map.label", .help = "setting.keyboard-map.help",
      .value_default = "setting.keyboard-map.value.default", .value_changed = "setting.keyboard-map.value.changed",
      .flags = 0},
-    {.id = "face-buttons", .option = 45 /* face-buttons */, .page = 2, .section = 5, .order = 0,
+    {.id = "face-buttons", .option = 46 /* face-buttons */, .page = 2, .section = 5, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_face_buttons, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_face_buttons, .nrules = 1,
      .label = "setting.face-buttons.label", .help = "setting.face-buttons.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "button-glyphs", .option = 58 /* button-glyphs */, .page = 2, .section = 5, .order = 1,
+    {.id = "button-glyphs", .option = 59 /* button-glyphs */, .page = 2, .section = 5, .order = 1,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_button_glyphs, .nchoices = 9,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.button-glyphs.label", .help = "setting.button-glyphs.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "vibration", .option = 43 /* vibration */, .page = 2, .section = 6, .order = 0, .kind = CFG_KIND_TOGGLE,
+    {.id = "vibration", .option = 44 /* vibration */, .page = 2, .section = 6, .order = 0, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vibration, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.vibration.label",
      .help = "setting.vibration.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "hd-rumble", .option = 47 /* hd-rumble */, .page = 2, .section = 6, .order = 1, .kind = CFG_KIND_TOGGLE,
+    {.id = "hd-rumble", .option = 48 /* hd-rumble */, .page = 2, .section = 6, .order = 1, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_hd_rumble, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hd_rumble, .nrules = 2, .label = "setting.hd-rumble.label",
      .help = "setting.hd-rumble.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
@@ -509,22 +514,22 @@ static const CfgRow ROWS[] = {
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.ipc-yield.label",
      .help = "setting.ipc-yield.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "player1", .option = 48 /* player1 */, .page = 5, .section = 11, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "player1", .option = 49 /* player1 */, .page = 5, .section = 11, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player1, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player1.label", .help = "setting.player1.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player2", .option = 49 /* player2 */, .page = 5, .section = 11, .order = 1, .kind = CFG_KIND_CHOICE,
+    {.id = "player2", .option = 50 /* player2 */, .page = 5, .section = 11, .order = 1, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player2, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player2.label", .help = "setting.player2.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player3", .option = 50 /* player3 */, .page = 5, .section = 11, .order = 2, .kind = CFG_KIND_CHOICE,
+    {.id = "player3", .option = 51 /* player3 */, .page = 5, .section = 11, .order = 2, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player3, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player3.label", .help = "setting.player3.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player4", .option = 51 /* player4 */, .page = 5, .section = 11, .order = 3, .kind = CFG_KIND_CHOICE,
+    {.id = "player4", .option = 52 /* player4 */, .page = 5, .section = 11, .order = 3, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player4, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player4.label", .help = "setting.player4.help", .value_default = NULL, .value_changed = NULL,

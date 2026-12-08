@@ -213,6 +213,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-shaders`, `--vk-translate` | where translated shaders are and what a missing one does (`vk-shaders.md`) |
 | `--vk-cache-dir` | the pipeline cache's folder (`vk-pipelines.md`) |
 | `--vk-cache-autosave 0` | the pipeline cache written at the end of the run only, as before 2026-12-08 (default 1: also saved during the run, `vk-pipelines.md#saved-during-the-run`) |
+| `--vk-prewarm 0` | no pipeline key list read or written, as before 2026-12-08 (default 1: `vk-pipelines.md#the-key-list`) |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
@@ -232,7 +233,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's
-  viewport does). The gate
+  viewport does) and `gfx-vk-pipe-keys` (the pipeline key list's format, `vk-pipelines.md#the-key-list`). The gate
   runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).

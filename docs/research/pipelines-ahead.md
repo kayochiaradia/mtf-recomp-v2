@@ -28,6 +28,33 @@ quiet window is 5 s with no minimum spacing (the plan's number; a save costs 0.4
 and 3 to 5 ms of writing on a 4 MB cache here, measured: `vk-pipelines.md#saved-during-the-run`); the file is replaced
 atomically (`plat_file_replace`) as before; the platform gained `PlatRwLock` and `plat_thread_background` for it.
 
+## Shaders loaded by key
+
+- mkw-recomp `pipe/vk_pipe_keys.c` loads each listed record's shaders from their prepared files before the guest
+  runs (`gfx_shader_prewarm`), by the program key the record holds, and drops a record whose shader is missing.
+
+Taken (`runtime/gfx/vk/vk_shader.c`, written anew): a translation loaded by key and stage alone, on any thread. Ours
+splits the translation (one per key and stage) from the game's shaders, which take it when they are made, so a
+shader made after its translation was loaded ahead does not read its files again; mkw-recomp keeps one table. The
+module variants of a translation got a lock of their own (pipelines are made on more than one thread now).
+
+## The key list
+
+- mkw-recomp `pipe/vk_pipe_keys.c`: a `KeyRec` per graphics pipeline built for a draw: the `VkPipeState` with its
+  shader pointers zeroed and the shaders named by their 32-byte program keys; a header (magic, version, record size);
+  an open-addressed set of record hashes to drop repeats; records collected by the thread that built the pipeline and
+  appended by the present thread's autosave or at exit; a file of another format rewritten, a torn append's whole
+  records kept and the file rewritten.
+- totk-pc-recomp `runtime/vk_pipeline.c` (`keys_note`, `keys_flush`): the same design (mkw-recomp's is its port),
+  `pipeline-keys.bin` beside the cache, appended with a sync after each append.
+
+Taken (`runtime/gfx/vk/vk_pipe_keys.c`, written anew): the record (shader keys, the state with per-run ids zeroed),
+the header, the hash set, the cut-file rule, writing from the saver and at the end. Different: each record carries
+its own hash, checked when read, and each field's range is checked there too (a record that would make an invalid
+pipeline is dropped, not passed to the driver); the list is bounded (32,768 records); the file is written whole and
+atomically (`plat_file_replace`) instead of appended (a list of a few hundred records is under 200 KB); one file per
+vendor and device; `--vk-prewarm 0` keeps no list.
+
 ## The end of the run when the window closes
 
 Neither project has this problem in this form: totk-pc-recomp's game never shuts the device down and relies on the

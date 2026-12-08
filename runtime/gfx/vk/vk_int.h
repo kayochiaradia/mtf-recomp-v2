@@ -363,6 +363,26 @@ void vk_pipe_saver_quiet(uint64_t ns);   // self-tests: the saver's quiet time (
 uint64_t vk_pipe_saves(void);            // saves of the cache during the run, by the saver
 enum { VK_STAGE_BINDINGS = 64 };   // bindings a stage may have in the pipeline's set (its own, renumbered)
 
+// ---- the pipeline key list (vk_pipe_keys.c): the graphics pipelines a run made for draws, kept beside the cache for
+// the next start. doc: docs/dev/reference/vk-pipelines.md#the-key-list
+enum { VK_KEYS_MAX = 32768 };      // records the list keeps
+typedef struct {
+    uint8_t key[5][32];            // the stages' shader keys, VS FS GS TCS TES (SHA-256: the same in every run); zeros: none
+    VkGfxKey state;                // the rest of the pipeline's key, its shader ids (per run) zeroed
+    uint64_t hash;                 // FNV-1a of the bytes before it
+} VkKeyRec;
+int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap);   // 1: a record this build can use (no device needed)
+void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[5]);
+// A key file's bytes: its whole, valid, distinct records in *out (malloc'd; *bad: those refused). 1 when the file was
+// whole and current; 0 when it must be written again (why says why: another format, cut, a bad or repeated record).
+int vk_keys_parse(const uint8_t *data, size_t size, VkKeyRec **out, size_t *n, uint64_t *bad, char *why, size_t cap);
+uint8_t *vk_keys_bytes(const VkKeyRec *r, size_t n, size_t *size);   // a key file of these records (malloc'd)
+void vk_keys_open(void);           // the start (the cache's load): reads the list
+void vk_keys_note(const VkGfxKey *k, VkShader *const st[5]);   // a pipeline made for a draw (any thread)
+int vk_keys_flush(void);           // writes the list when it has something new (the cache saver; the end of the run)
+VkKeyRec *vk_keys_list(size_t *n); // a copy of the records read at the start (malloc'd), in the order first made
+void vk_keys_close(void);
+
 // ---- the replay of a submission (vk_exec*.c)
 typedef struct VkJob VkJob;
 // Records job's commands into cb (replay thread). CPU work after completion goes to the job (vk_job_post).

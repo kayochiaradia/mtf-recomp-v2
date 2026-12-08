@@ -258,6 +258,7 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     LayoutEntry *l = layout_for(st);
     fill_pipe(&e->p, l, st);
     e->p.pipe = make_graphics(k, st, l->layout);
+    if (e->p.pipe) vk_keys_note(k, st);   // listed for the next start (vk-pipelines.md#the-key-list)
     return &e->p;
 }
 
@@ -305,6 +306,7 @@ void vk_pipe_cache_load(void) {
     g_cache_bytes = (size_t)g_cache_loaded;
     rt_log("vk pipe: pipeline cache %s: %llu bytes read", g_cache_path, (unsigned long long)g_cache_loaded);
     free(data);
+    if (cfg_bool("vk-prewarm")) vk_keys_open();   // 0: no list read or written (vk-pipelines.md#the-key-list)
     saver_start();
 }
 
@@ -399,6 +401,7 @@ static void saver_main(void *arg) {
             continue;
         plat_mutex_unlock(&g_saver_lock);
         if (cache_save(1)) saved = made;
+        vk_keys_flush();   // the key list too: new keys even when the driver's cache already held their pipelines
         plat_mutex_lock(&g_saver_lock);
     }
     plat_mutex_unlock(&g_saver_lock);
@@ -433,6 +436,8 @@ void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max
 void vk_pipe_destroy(void) {
     saver_stop();
     vk_pipe_cache_save();
+    vk_keys_flush();
+    vk_keys_close();
     for (int b = 0; b < BUCKETS; b++)
         while (g_pipes[b]) {
             PipeEntry *e = g_pipes[b];
