@@ -1,0 +1,268 @@
+# The settings menu over the game (runtime/ui)
+
+## What it is
+
+(Plan 7, stages M2 and M3.) The player's settings menu, drawn over the running game: F1 on the keyboard, or Plus and
+Minus together on a controller, opens it. It shows the settings table's rows (`settings.md`) in tabs, changes them
+through the menu's interface (`cfg_menu.h`), and says which changes apply at once and which wait for a restart, which
+it offers. It is a layer of its own, `runtime/ui`, at the top of the dependency order (`ARCHITECTURE.md`): it reads
+the settings, the controllers and the window, and draws through a small overlay interface that a graphics back end
+implements; nothing below it knows the menu.
+
+![The Graphics tab](../../images/menu-graphics.png)
+
+The pictures on this page are drawn by the CPU rasteriser of this layer (`#the-cpu-rasteriser`) over a plain
+gradient, not over the game: they hold nothing of the game's.
+
+## How it works
+
+### The overlay interface
+
+`runtime/gfx/backend/gfx_overlay.h`. A list of triangles in window pixels (`OvVertex`: position, texture coordinates,
+an sRGB colour with straight alpha), index runs with a clip rectangle and a texture each (`OvCmd`), and two textures:
+the glyph atlas (one channel, coverage) and the image sheet (RGBA). A texture is written in bands of 16 rows with a
+version per band; a reader copies only the bands newer than what it has, and pixels once written never change until
+the texture's epoch changes. `GfxOverlay` is the Strategy: `show(list)` (copies what it needs and returns at once;
+`NULL` hides), `target(w, h)` (the window's size now) and `stats`. `gfx_null_overlay` ignores every list; the
+composition root (`app/main.c`) sets Vulkan's when the run has a window.
+
+The hand-over is `OvMailbox`, three copies of a list: the producer copies into its own copy and swaps it with the
+middle one (one atomic exchange); the consumer takes the middle one when it is marked fresh. Neither side waits, and
+a copy's arrays only grow, so a steady menu allocates nothing.
+
+### The Vulkan overlay
+
+`runtime/gfx/vk/vk_overlay.c`, recorded by the present thread (`vk_present.c` `show`) after the game's picture is
+blitted into the swapchain image and before the image goes to the display: dynamic rendering onto that image (loaded,
+not cleared), one pipeline with alpha blending, two textures (the atlas as R8, the sheet as RGBA8, sampled
+bilinearly), a host-visible vertex and index buffer. The shaders are 345 and some words of SPIR-V embedded in the file
+(their GLSL is beside them). Everything is made on first use; the present thread waits for its own submission before
+the next picture, so nothing the overlay owns is in use when it changes it. Plain Vulkan 1.3: no extension, no vendor
+path.
+
+The cost of a closed menu: one atomic load per picture shown (`vk_overlay_visible`), counted as "present-path
+checks". While the menu is open and the game sends no new picture (the game paused, or slow), the present thread
+shows the last picture again with the newest list over it (counted as "pictures shown again under the overlay").
+
+### The draw list
+
+`ui_draw.c/.h`. The menu draws in virtual units, a 1920 x 1080 screen scaled to fit the window and centred (the menu
+size setting multiplies the scale: Small 0.85, Medium 1, Large 1.25). Rectangles (solid, horizontal and vertical
+gradients, edges snapped to whole pixels), soft-edged convex shapes (rounded rectangles, circles, ellipses; the soft
+edge one pixel wide, or wider for a glow), lines, glyph and image quads, and a clip rectangle. Solid shapes sample the
+atlas's white corner, so one pipeline draws everything. The arrays are kept between frames (`allocs` counts their
+growths).
+
+### Text
+
+`ui_font.c/.h`, `ui_text.c/.h`. The project's font set (`build/fonts`, made by `tools/fonts/build_fonts.py` in every
+build, `fonts.md`): the standard font (Latin, Greek, Cyrillic, Japanese) first, then the Chinese and Korean fonts in
+the order the menu's language prefers; the button font for controller icons and key caps. stb_truetype rasterises a
+glyph the first time it is drawn at a size (in window pixels, so text is sharp at any window size) into a 2048 x 2048
+coverage atlas; bold is the regular outline drawn thicker. A full atlas starts again (counted: "atlas restarts").
+`ui_text.c` lays UTF-8 on a baseline with the mock's styles (size, weight, letter spacing, upper case), measures it
+and wraps paragraphs at spaces, or anywhere between CJK characters.
+
+### Theme
+
+`ui_theme.h`: the mock's colours, sizes and spacing (the mock is `build/ui-mock/menu.html`, plan 7 section 7: not
+versioned) as named constants in virtual units. `ui_view.c` reads only these.
+
+### Logo and icon
+
+`tools/brand/make_icon.py` (ported from the first project's, `THIRD_PARTY_NOTICES.md`) draws the project's icon, a
+tennis ball with a fever trail, from shapes and gradients: nothing of Nintendo's art. Every build runs it into
+`build/brand` when it is newer than its outputs: `mtf-recomp.ico` (16 to 256 px), the resource script that puts it in
+the Windows executable as icon 1 (compiled with the toolchain's `llvm-windres`), the logo as PNGs, and `logo_rgba.h`
+(the logo at 128, 96 and 48 px for the menu's header, `ui_image.c`). The window takes the executable's icon
+(`plat_win32_window.c`). Without Pillow or NumPy the build says so once and the program has no icon and the menu no
+logo.
+
+### Texts
+
+`ui_strings.c/.h`. Every word the menu shows is a text key: the table's (`setting.<key>.label`, `.help`, choices)
+and the menu's own (`ui.*`), in `assets/strings/<language>.json`, compiled into the program by
+`tools/settings/strings_c.py`. English and Brazilian Portuguese are written; a key missing in the menu's language is
+shown in English. The menu's language is the `menu-language` setting: `auto` follows the console's language
+(`language`, `services.md`) when the strings have it (both Portuguese: pt-BR), else English. A module's refusal comes
+with a code in brackets (`[controller-taken] ...`); the menu shows its own text for the code (`ui.refused.<code>`).
+
+### The menu
+
+`ui_menu.c/.h`: the model, without drawing or devices. The tabs are the table's pages that have rows to show; a link
+row opens its page over the tab (up to 4 deep); the items of a page are its sections and rows (and, for the pages the
+menu fills itself, `#the-pages`). Actions: move, change a value (left / right step it, select toggles or opens a list
+or a link), back, close, the row's default, restore the tab, change tab, click, scroll. A change goes through
+`cfg_menu_set`: a live row is applied at once by its module's applier, a restart row is saved and waits; a refused
+change shows the module's reason in the footer.
+
+Two questions: Restore tab (Cancel focused first; Restore puts the tab's rows, and its links' pages, back to the
+game's defaults) and, on closing with a change waiting for a restart, Restart now / Later. Restart now starts the
+program again with the same command line (`plat_process_start`) and ends this run; Later closes and the footer keeps
+saying a restart is pending.
+
+### The pages
+
+`ui_pages.c/.h`, the pages the menu fills itself: the keyboard's keys (one row per button, from `keyboard-map`;
+select, then press the key: Esc cancels), amiibo (the files of the amiibo folder: select holds one to the reader,
+again takes it away, `nfc.md`) and About (the version and build, the GPU and its driver, the save folder, the settings
+file, the licences: `THIRD_PARTY_NOTICES.md`).
+
+![Players](../../images/menu-players.png)
+
+### The view
+
+`ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
+with the logo, "MTF RECOMP · V2", the title and the breadcrumbs ("Game paused · Graphics"); the tabs with the prompt
+icons for the previous and next tab; the page's list (sections, rows with their value and arrows, a toggle's pips, a
+slider, a link's arrow; the focused row lit with a lime bar); the detail pane (the row's name, its help, the chosen
+value's help, then Chosen, Game's default and Takes effect: at once, or after a restart in amber); the footer's
+prompts; the questions. It also notes where it drew what the mouse can point at.
+
+### Input
+
+`ui_input.c/.h` turns the devices into the model's actions each frame:
+
+| | Keyboard | Controller (the Switch's buttons) | Mouse |
+|---|---|---|---|
+| Open, close | F1, Esc (on the first level) | Plus and Minus together | |
+| Move | arrows | d-pad, left stick past half | point |
+| Change | left, right | left, right | click a value's arrows, drag a slider |
+| Select | Enter, Space | A | click |
+| Back | Esc | B | right button |
+| Row to default | Backspace | X | |
+| Restore tab | R | Y | |
+| Tabs | Q, E, Tab, Shift+Tab | L, R, ZL, ZR | click a tab |
+| Scroll | | | wheel |
+
+A held direction repeats after 380 ms, every 90 ms. The prompts follow the device used last: key caps for the
+keyboard and mouse, the controller family's icons for a controller (`pl_buttons_family_of`, `face-buttons`).
+
+#### The menu's hold
+
+While the menu is open the game gets no controller input: `ui_main.c` installs input's filter
+(`input.md#the-menus-hold`), which reads each controller's sample for the menu and keeps it from the game. A
+controller still holding a button when the menu closes stays held until it is let go, so the B that closed the menu
+does not reach the game. The keyboard is read from the window's key state, which the game's keyboard controller also
+reads; it is held the same way (it is one of input's devices).
+
+### The menu's thread
+
+`ui_main.c/.h`. The menu's thread waits on a condition while the menu is closed: nothing of the menu runs per frame.
+F1 (the window's key observer, on the present thread) and Plus with Minus (input's filter, on hid's thread) wake it.
+While open it reads the devices, acts, draws the menu into a draw list and hands a copy to the overlay about 60 times
+a second, never waiting for the picture. F11 (also through the key observer) changes the full-screen setting.
+
+### Pause
+
+On the console HOME takes the game out of focus. Opening the menu does what the console's applet manager tells an
+application whose focus changes: `applet_focus_set(3)` queues AppletOE message 15 (FocusStateChanged) and
+`GetCurrentFocusState` then answers 3 (Background); closing queues it again with 1 (InFocus). A LAN or online session
+(`services_net_session_active`) opens the menu without that message, as the console keeps such a game running; this
+build has no LAN or online service, so it is never active yet. What the console does for this game:
+[What the console does](#what-the-console-does); what the game does with the message (it stops its match and draws
+black until the focus comes back, measured): [How to test it](#how-to-test-it).
+
+### The CPU rasteriser
+
+`ui_raster.c/.h` draws an overlay list into an RGB picture as the Vulkan overlay does (pixel centres at +0.5, the
+top-left fill rule, colours and texture coordinates interpolated, bilinear sampling clamped to the edge, the same
+blend), within rounding. `ui_render.c/.h` uses it for:
+
+- the golden picture: a fixed scene of every kind of shape, the logo at two sizes, text in Latin with accents,
+  Cyrillic and Greek, Japanese, Chinese and Korean, upper-case tracked text, a clipped line, controller icons, a key
+  cap and a wrapped paragraph, 960 x 540 (`docs/images/ui-golden.png`);
+- `mtf-recomp --ui-render=DIR`: each page of the menu and both questions at 1920 x 1080, in English, over a gradient.
+  `tools/ui/render_pages.py` runs it and writes the compressed copies in `docs/images` (1280 x 720); `--golden` also
+  replaces the golden picture (only for a deliberate change of the drawing: look at it first).
+
+![The golden picture](../../images/ui-golden.png)
+
+## What the console does
+
+HOME opens the system's HOME menu over the game. What the game is told depends on the focus handling it asked for at
+its start: this game calls `ISelfController::SetFocusHandlingMode(0, 0, 1)` and `SetOutOfFocusSuspendingEnabled(0)`
+(logged at every start: "focus handling mode set: 0 0 1", "out-of-focus suspending set: 0"). In libnx's reading of
+these flags that is `AppletFocusHandlingMode_SuspendHomeSleep`: the system suspends the game while HOME's menu or
+sleep has it out of focus, and the game is not asked to pause itself (not measured on a console). The settings of
+the system (language, controllers, vibration) are changed in the system's settings, outside the game; a language
+change restarts the game.
+
+## What we do the same and where we differ
+
+- Same: the menu opens over a game that keeps its state; the controllers are held from the game while it is open;
+  the language and the other restart rows take effect at the next start, as the console's do.
+- Different: the console suspends this game while HOME's menu is shown (the focus handling it asked for); here the
+  game keeps running and is told it lost the focus (message 15, focus 3), which is what the console tells a game that
+  asked to be told. The game answers it by itself: it draws black pictures while out of focus and its match stands
+  still until the focus comes back (measured: [How to test it](#how-to-test-it)). We do not stop the game's threads
+  (the brief: no freeze of our own invention).
+- The menu is ours, over the game, in the game's window: the console has no such menu. It changes the PC's settings
+  (graphics, sound, controllers, the program's own) and the few system settings the game reads (language, vibration).
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `menu-language` | `auto` | the menu's language: `auto` (the console's when the strings have it, else English), `en`, `pt-BR`; live |
+| `menu-size` | `medium` | `small`, `medium`, `large`: the menu's scale over the window; live |
+| `fullscreen` | `0` | borderless over the window's monitor (F11); live (`vk-present.md#full-screen`) |
+| `--ui-render=DIR` | | draws every page into DIR as PNG and exits (no game files needed) |
+
+The settings the menu shows, and which are live, are `docs/user/settings.md`.
+
+## How to test it
+
+Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
+
+- `ui-golden`: the golden scene drawn now against `docs/images/ui-golden.png`: at most 0.2% of the pixels may differ
+  by more than 24 in a channel, and the mean difference must stay under 0.6 (another compiler's or CPU's rounding
+  moves an edge pixel, never the picture). Needs the font set (`build/fonts`: every build makes it).
+- `ui-menu`: the model on the run's table: the first tab and its first row, a toggle changed and put back to its
+  default, a live row with nothing waiting, Restore tab (Cancel first, then Restore), a restart row on another tab,
+  Close asking Restart now / Later, tabs wrapping, a link opening its page, a module's refusal shown with the menu's
+  own text, Restart now.
+- `ui-input`: each key, button and click to its action; a held direction's repeat; Plus with Minus closing; the
+  prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.
+- `ui-mailbox`: the producer's newest list taken once, a hidden list, no allocation for a steady list; the null
+  overlay.
+- `ui-appliers`: each live row set through the menu's interface reaches its module (V-Sync and the swapchain remade,
+  full screen, the five Vulkan switches, the menu size), and restoring the defaults brings each back.
+
+Game runs: a pad script can open the menu (`PLUS+MINUS`), move, change a row and close it like a player, and press a
+key (`KEY=F1`, `KEY=F11`: `input.md#pad-scripts`). The routes `docs/dev/game/routes/menu-*-vk.txt` drive the checks
+of `docs/tested/settings.md`; pictures of the window are taken with `PrintWindow(PW_RENDERFULLCONTENT)` (a copy of
+the screen gives whatever covers the window), the game's own frames with `--shots`. Measured on 2026-12-08 (the
+details and the other rows: `docs/tested/settings.md`):
+
+- Pause: the game takes message 15 at once (`ReceiveMessage`, then `GetCurrentFocusState` 3), draws black pictures
+  while out of focus, and its match stands still: over a rally the menu was open 3.8 s and about 1 s of play passed
+  (the game's few frames before it stops); over the introduction the introduction went on after closing.
+- Closed: the menu's thread waits (0 lists while closed in every run); the present path checks one atomic per
+  picture (R1: 10,394 checks, 663 pictures drawn over while open, 21 allocations in the whole run, none per frame).
+  Open: about 60 lists a second; 176 to 439 glyphs rasterised once, no atlas restart.
+- V-Sync off at once: FIFO to MAILBOX in 20 ms; the present thread's wait for the display slot from 7 to 15 ms a
+  frame to 0.2 ms; still 60 frames a second (the game paces itself). F11: the swapchain at the monitor's 2560 x 1440
+  in 30 ms, and back.
+- The menu's language and size change at once (English, 1.25 times larger); Restore tab empties `settings.toml`;
+  Restart now starts the same command line, whose run reads the new language.
+
+## Known problems
+
+- The game's reaction to message 15 is what the runs measured (`#how-to-test-it`), not what the console does for this
+  game (`#what-the-console-does`).
+- While the menu is open the game draws black (its own answer to focus 3, measured): the menu is over black, not over
+  the game's picture as in the mock. Not tried: focus 2 (out of focus, as when a library applet covers the game),
+  which the game may answer differently.
+- Strings: English and Brazilian Portuguese only; the other 12 of the game's languages show the menu in English.
+- The amiibo page lists the files; it has not been driven through a game that reads an amiibo (no route yet).
+- The keyboard's key page changes `keyboard-map`, a restart row: the keys change at the next start.
+- On Linux the window has no icon yet (the executable's resource is Windows only).
+
+## Code files
+
+`runtime/ui/`: `ui_draw.c/.h`, `ui_font.c/.h`, `ui_text.c/.h`, `ui_theme.h`, `ui_image.c/.h`, `ui_raster.c/.h`,
+`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_view.c/.h`, `ui_input.c/.h`, `ui_main.c/.h`,
+`ui_render.c/.h`, `ui_stb.c` (`runtime/ui/README.md`); `runtime/gfx/backend/gfx_overlay.c/.h`;
+`runtime/gfx/vk/vk_overlay.c`, `vk_live.c`; `runtime/tests/test_ui.c`; `tools/brand/make_icon.py`,
+`tools/ui/render_pages.py`, `tools/settings/strings_c.py`; `assets/strings/`.

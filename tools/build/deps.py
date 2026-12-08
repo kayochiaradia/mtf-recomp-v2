@@ -1,7 +1,8 @@
 """Fetches the runtime's third-party libraries at pinned versions and builds them with the project's clang, once per
 CPU variant: libvpx (the VP9 decoder that stands in for the console's hardware decoder, decision 0009) and the Khronos
 Vulkan headers (header-only: the Vulkan back end loads the system's Vulkan loader at run time,
-runtime/gfx/vk/vk_load.c).
+runtime/gfx/vk/vk_load.c), SDL3's headers and library, RenHDrum, and stb_truetype and stb_image (the settings menu's
+text, its golden test).
 
 Why: the movies are VP9 (measured: all 164, tools/survey/movies.py), decoded on the PC below `nn::codec`'s API. The
 library is built from its release source with the same compiler and CPU flags as the runtime, so both variants
@@ -86,6 +87,15 @@ RENHDRUM_SRC = Pin('RenHDrum', '0.7.2', 'https://github.com/trzz1214/RenHDrum/ar
 RENHDRUM_DLL = Pin('renhdrum.dll', '0.7.2',
                    'https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2/renhdrum.dll',
                    '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d', '', 'MIT OR Apache-2.0')
+# stb_truetype (the settings menu's text, runtime/ui/ui_font.c): one header at a fixed commit of nothings/stb, its
+# implementation compiled once (runtime/ui/ui_stb.c). Single file (folder ''); the hash measured at the first download.
+STB_TRUETYPE = Pin('stb_truetype.h', '1.26', 'https://raw.githubusercontent.com/nothings/stb/'
+                   'f58f558c120e9b32c217290b80bad1a0729fbb2c/stb_truetype.h',
+                   'ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab', '', 'MIT OR Unlicense')
+# stb_image (the settings menu's golden-image self-test reads its PNG; PNG only), the same commit.
+STB_IMAGE = Pin('stb_image.h', '2.30', 'https://raw.githubusercontent.com/nothings/stb/'
+                'f58f558c120e9b32c217290b80bad1a0729fbb2c/stb_image.h',
+                '594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3', '', 'MIT OR Unlicense')
 # The sources of the project's own font set (tools/fonts/build_fonts.py, decision 0011): Noto Sans 2.015 (unhinted
 # TrueType, from the Noto project's release site at a fixed commit) and the regional subsets of Noto Sans CJK 2.004
 # (OpenType/CFF, from noto-cjk at a fixed commit), with their licence texts. Single files (folder ''); hashes measured
@@ -479,6 +489,18 @@ def sdl3_include() -> Path:
     return fetch(SDL3, DEPS / 'src') / 'x86_64-w64-mingw32' / 'include'
 
 
+def stb_include() -> Path:
+    """The folder holding stb_truetype.h and stb_image.h (build/deps/src/stb-<commit>), fetched once and checked."""
+    out = DEPS / 'src' / 'stb-f58f558c'
+    for pin in (STB_TRUETYPE, STB_IMAGE):
+        dst = out / pin.name
+        src = download(pin)
+        if not dst.is_file() or _sha256(dst) != pin.sha256:
+            out.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+    return out
+
+
 def runtime_files(target: str) -> list[Path]:
     """The libraries that go beside a Windows executable: SDL3.dll and renhdrum.dll (none on Linux: the
     distribution's libSDL3.so.0 is opened, and the HD rumble bridge is Windows-only)."""
@@ -511,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         print(f'deps: {vulkan_include()}')
         print(f'deps: {sdl3_include()}')
+        print(f'deps: {stb_include()}')
         for f in runtime_files(args.target):
             print(f'deps: {f}')
         for v in (['avx2', 'noavx2'] if args.variant == 'both' else [args.variant]):

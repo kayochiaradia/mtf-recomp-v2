@@ -1,0 +1,349 @@
+// The settings menu's model (see ui_menu.h): pages, focus, dialogs and what each action changes.
+// doc: docs/dev/reference/ui.md#the-menu
+#include "ui_menu.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ui_pages.h"
+#include "ui_strings.h"
+
+static const CfgTable *table(const UiMenu *m) { return cfg_store_table(m->store); }
+static UiLevel *top(UiMenu *m) { return &m->level[m->depth - 1]; }
+
+int ui_menu_page(const UiMenu *m) { return m->level[m->depth - 1].page; }
+
+UiPageKind ui_menu_page_kind(const UiMenu *m) {
+    const char *id = table(m)->pages[ui_menu_page(m)].id;
+    return !strcmp(id, "keys") ? UI_PAGE_KEYS : !strcmp(id, "amiibo") ? UI_PAGE_AMIIBO :
+           !strcmp(id, "about") ? UI_PAGE_ABOUT : UI_PAGE_TABLE;
+}
+
+int ui_menu_focusable(const UiMenu *m, int i) {
+    return i >= 0 && i < m->nitems && m->items[i].kind != UI_IT_SECTION && m->items[i].kind != UI_IT_FACT;
+}
+
+static void note(UiMenu *m, uint64_t now, const char *text) {
+    snprintf(m->note, sizeof m->note, "%s", text);
+    m->note_until_ns = now + 4000000000ull;
+}
+
+void ui_menu_init(UiMenu *m, CfgStore *store) {
+    UiAmiibo *a = m->amiibo;
+    memset(m, 0, sizeof *m);
+    m->amiibo = a;
+    m->store = store;
+    m->ntabs = cfg_menu_tabs(store, m->tabs, UI_MAX_TABS);
+    m->depth = 1;
+    m->level[0] = (UiLevel){m->ntabs ? m->tabs[0] : 0, -1, 0};
+    m->follow = 1;
+}
+
+void ui_menu_free(UiMenu *m) { ui_pages_free(m); }
+
+void ui_menu_opened(UiMenu *m) {
+    m->dialog = UI_DLG_NONE, m->restart_later = 0, m->want_close = m->want_restart = 0, m->note[0] = 0;
+    m->follow = 1;
+}
+
+// ---- the items of the page shown
+static void push(UiMenu *m, UiItemKind k, int index) {
+    if (m->nitems < UI_MAX_ITEMS) m->items[m->nitems++] = (UiItem){(uint8_t)k, (int16_t)index};
+}
+
+static void table_items(UiMenu *m) {
+    int secs[32], ns = cfg_menu_page_sections(m->store, ui_menu_page(m), secs, 32);
+    for (int k = 0; k < ns; k++) {
+        int rows[64], nr = cfg_menu_section_rows(m->store, secs[k], rows, 64), titled = 0;
+        for (int r = 0; r < nr; r++) {
+            CfgRowState st;
+            cfg_menu_row_state(m->store, rows[r], &st);
+            if (st.shown != CFG_SHOWN) continue;
+            if (!titled && table(m)->sections[secs[k]].label) push(m, UI_IT_SECTION, secs[k]);
+            titled = 1;
+            push(m, UI_IT_ROW, rows[r]);
+        }
+    }
+}
+
+void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
+    m->nitems = 0;
+    switch (ui_menu_page_kind(m)) {
+    case UI_PAGE_KEYS: ui_pages_keys(m); break;
+    case UI_PAGE_AMIIBO: ui_pages_amiibo(m); break;
+    case UI_PAGE_ABOUT: ui_pages_about(m); break;
+    default: table_items(m); break;
+    }
+    UiLevel *l = top(m);
+    if (!ui_menu_focusable(m, l->focus)) {   // the focused row went away (or none yet): the nearest one
+        int f = l->focus < 0 ? 0 : l->focus >= m->nitems ? m->nitems - 1 : l->focus;
+        while (f < m->nitems && !ui_menu_focusable(m, f)) f++;
+        if (f >= m->nitems)
+            for (f = m->nitems - 1; f >= 0 && !ui_menu_focusable(m, f); f--) {}
+        l->focus = f;
+    }
+    if (m->note[0] && now_ns >= m->note_until_ns) m->note[0] = 0;
+}
+
+// ---- values
+static int same(const char *a, const char *b) {
+    char *ea, *eb;
+    long long x = strtoll(a, &ea, 0), y = strtoll(b, &eb, 0);
+    return *a && *b && !*ea && !*eb ? x == y : !strcmp(a, b);
+}
+
+// The row's values (its choices then its list's items) and which one is current; how many.
+static int choices(UiMenu *m, int row, CfgChoiceItem *c, int cap, int *cur) {
+    CfgRowState st;
+    cfg_menu_row_state(m->store, row, &st);
+    int n = cfg_menu_choices(m->store, row, c, cap);
+    if (n > cap) n = cap;
+    *cur = -1;
+    for (int i = 0; i < n; i++)
+        if (same(c[i].value, st.value)) *cur = i;
+    return n;
+}
+
+void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap) {
+    const CfgRow *r = &table(m)->rows[row];
+    CfgRowState st;
+    cfg_menu_row_state(m->store, row, &st);
+    out[0] = 0;
+    if (r->kind == CFG_KIND_TOGGLE) {
+        snprintf(out, cap, "%s", ui_str(same(st.value, "0") ? "value.off" : "value.on"));
+    } else if (r->kind == CFG_KIND_SLIDER) {
+        snprintf(out, cap, "%s%s%s", st.value, r->unit ? " " : "", r->unit ? ui_str(r->unit) : "");
+    } else if (st.value_text) {
+        snprintf(out, cap, "%s", ui_str(st.value_text));
+    } else if (r->kind == CFG_KIND_CHOICE) {
+        CfgChoiceItem c[40];
+        int cur, n = choices(m, row, c, 40, &cur);
+        snprintf(out, cap, "%s", cur >= 0 && cur < n ? (c[cur].label ? ui_str(c[cur].label) : c[cur].name) : st.value);
+    }
+}
+
+const char *ui_menu_value_help(UiMenu *m, int row) {
+    const CfgRow *r = &table(m)->rows[row];
+    if (r->kind != CFG_KIND_CHOICE) return "";
+    CfgChoiceItem c[40];
+    int cur, n = choices(m, row, c, 40, &cur);
+    if (cur < 0 || cur >= n) return "";
+    return c[cur].help ? ui_str(c[cur].help) : "";
+}
+
+void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap) {
+    const CfgRow *r = &table(m)->rows[row];
+    out[0] = 0;
+    if (r->option < 0) return;
+    const char *d = cfg_store_default(m->store, r->option);
+    if (r->kind == CFG_KIND_TOGGLE) {
+        snprintf(out, cap, "%s", ui_str(same(d, "0") ? "value.off" : "value.on"));
+        return;
+    }
+    if (r->kind == CFG_KIND_LINK) {
+        snprintf(out, cap, "%s", r->value_default ? ui_str(r->value_default) : d);
+        return;
+    }
+    for (int c = 0; c < r->nchoices; c++)
+        if (same(r->choices[c].value, d)) {
+            snprintf(out, cap, "%s", ui_str(r->choices[c].label));
+            return;
+        }
+    snprintf(out, cap, "%s", d);
+}
+
+int ui_menu_restart_count(UiMenu *m) {
+    int rows[64];
+    return cfg_menu_restart_list(m->store, rows, 64);
+}
+
+// A refusal's text: "[code] English sentence" from a module's check shows ui.refused.<code> in the menu's language;
+// without a code, or a code with no text, the sentence as it is.
+static void refusal(UiMenu *m, const char *why, uint64_t now) {
+    char key[96], text[320];
+    const char *end = why[0] == '[' ? strchr(why, ']') : NULL;
+    if (end && end - why < 60) {
+        snprintf(key, sizeof key, "ui.refused.%.*s", (int)(end - why - 1), why + 1);
+        const char *t = ui_str(key);
+        snprintf(text, sizeof text, "%s", t != key ? t : end[1] == ' ' ? end + 2 : end + 1);
+    } else {
+        snprintf(text, sizeof text, "%s", why);
+    }
+    note(m, now, text);
+}
+
+int ui_menu_set(UiMenu *m, int row, const char *value, uint64_t now) {
+    char why[256] = "";
+    CfgSetResult r = cfg_menu_set(m->store, row, value, why, sizeof why);
+    if (r == CFG_SET_DONE) m->changes++;
+    else if (r == CFG_SET_BAD_VALUE) refusal(m, why, now);
+    return r == CFG_SET_DONE;
+}
+
+static void open_page(UiMenu *m, int page) {
+    if (m->depth >= UI_DEPTH || page < 0) return;
+    m->level[m->depth++] = (UiLevel){page, -1, 0};
+    m->follow = 1;
+    ui_pages_opened(m);
+}
+
+// One step of a row's value: dir -1 / +1 (a choice wraps around, a slider stops at its ends); 0: what A does.
+static void change(UiMenu *m, int row, int dir, uint64_t now) {
+    const CfgRow *r = &table(m)->rows[row];
+    CfgRowState st;
+    cfg_menu_row_state(m->store, row, &st);
+    if (r->kind == CFG_KIND_LINK) {
+        if (dir >= 0) open_page(m, r->opens);
+        return;
+    }
+    if (r->kind == CFG_KIND_TOGGLE) {
+        ui_menu_set(m, row, same(st.value, "0") ? "1" : "0", now);
+    } else if (r->kind == CFG_KIND_SLIDER) {
+        long long v = strtoll(st.value, NULL, 0) + (dir ? dir : 1) * (r->step ? r->step : 1);
+        char s[32];
+        snprintf(s, sizeof s, "%lld", v < r->lo ? r->lo : v > r->hi ? r->hi : v);
+        ui_menu_set(m, row, s, now);
+    } else if (r->kind == CFG_KIND_CHOICE) {
+        CfgChoiceItem c[40];
+        int cur, n = choices(m, row, c, 40, &cur);
+        if (n <= 0) return;
+        int next = cur < 0 ? 0 : ((cur + (dir ? dir : 1)) % n + n) % n;
+        ui_menu_set(m, row, c[next].value, now);
+    }
+}
+
+static void slide(UiMenu *m, int row, int thousandths, uint64_t now) {
+    const CfgRow *r = &table(m)->rows[row];
+    if (r->kind != CFG_KIND_SLIDER) return;
+    long long step = r->step ? r->step : 1;
+    long long v = r->lo + ((r->hi - r->lo) * thousandths + 500) / 1000;
+    v = r->lo + (v - r->lo + step / 2) / step * step;
+    char s[32];
+    snprintf(s, sizeof s, "%lld", v < r->lo ? r->lo : v > r->hi ? r->hi : v);
+    ui_menu_set(m, row, s, now);
+}
+
+// ---- navigation
+static void move(UiMenu *m, int dir, int steps) {
+    UiLevel *l = top(m);
+    int f = l->focus;
+    for (int s = 0; s < steps; s++) {
+        int g = f + dir;
+        while (g >= 0 && g < m->nitems && !ui_menu_focusable(m, g)) g += dir;
+        if (g < 0 || g >= m->nitems) break;
+        f = g;
+    }
+    l->focus = f, m->follow = 1;
+}
+
+static void go_tab(UiMenu *m, int t) {
+    if (!m->ntabs) return;
+    m->tab = (t % m->ntabs + m->ntabs) % m->ntabs;
+    m->depth = 1;
+    m->level[0] = (UiLevel){m->tabs[m->tab], -1, 0};
+    m->follow = 1;
+    ui_pages_opened(m);
+}
+
+static void back(UiMenu *m) {
+    if (m->depth > 1) {
+        m->depth--, m->follow = 1;
+        return;
+    }
+    if (ui_menu_restart_count(m) && !m->restart_later) {
+        m->dialog = UI_DLG_RESTART, m->answer = 0;
+        return;
+    }
+    m->want_close = 1;
+}
+
+static void answer(UiMenu *m, int a, uint64_t now) {
+    UiDialog d = m->dialog;
+    m->dialog = UI_DLG_NONE;
+    if (d == UI_DLG_RESTORE && a == 0) {
+        int n = cfg_menu_restore(m->store, CFG_RESTORE_PAGE, m->level[0].page);
+        m->changes += (uint32_t)n;
+        char text[160], num[16];
+        snprintf(num, sizeof num, "%d", n);
+        note(m, now, ui_strf(text, sizeof text, "ui.note.restored", "n", num, NULL));
+    } else if (d == UI_DLG_RESTART) {
+        if (a == 0) m->want_restart = 1;
+        else m->restart_later = 1;
+        m->want_close = 1;
+    }
+}
+
+// What A, a click and X do to the focused item.
+static void accept(UiMenu *m, int item, int dir, uint64_t now) {
+    UiItem it = m->items[item];
+    if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
+    else if (it.kind == UI_IT_KEY) m->dialog = UI_DLG_KEY, m->capture = it.index;
+    else if (it.kind == UI_IT_AMIIBO) ui_pages_amiibo_hold(m, it.index, now);
+}
+
+static void to_default(UiMenu *m, int item, uint64_t now) {
+    UiItem it = m->items[item];
+    if (it.kind == UI_IT_ROW && table(m)->rows[it.index].option >= 0) {
+        m->changes += (uint32_t)cfg_menu_restore(m->store, CFG_RESTORE_ROW, it.index);
+    } else if (it.kind == UI_IT_KEY) {
+        ui_pages_key_set(m, it.index, -1, now);
+    }
+}
+
+static void dialog_act(UiMenu *m, UiAct a, uint64_t now) {
+    if (m->dialog == UI_DLG_KEY) {
+        if (a.kind == UI_ACT_KEY) ui_pages_key_set(m, m->capture, a.arg, now);
+        if (a.kind == UI_ACT_KEY || a.kind == UI_ACT_BACK || a.kind == UI_ACT_ANSWER || a.kind == UI_ACT_CLOSE)
+            m->dialog = UI_DLG_NONE;
+        return;
+    }
+    switch (a.kind) {
+    case UI_ACT_LEFT: case UI_ACT_UP: m->answer = 0; break;
+    case UI_ACT_RIGHT: case UI_ACT_DOWN: m->answer = 1; break;
+    case UI_ACT_ACCEPT: answer(m, m->answer, now); break;
+    case UI_ACT_ANSWER: answer(m, a.arg, now); break;
+    case UI_ACT_BACK: case UI_ACT_CLOSE: answer(m, 1, now); break;
+    default: break;
+    }
+}
+
+void ui_menu_act(UiMenu *m, UiAct a, uint64_t now) {
+    if (m->dialog) {
+        dialog_act(m, a, now);
+        return;
+    }
+    UiLevel *l = top(m);
+    int f = l->focus;
+    switch (a.kind) {
+    case UI_ACT_UP: move(m, -1, 1); break;
+    case UI_ACT_DOWN: move(m, 1, 1); break;
+    case UI_ACT_PAGE_UP: move(m, -1, 8); break;
+    case UI_ACT_PAGE_DOWN: move(m, 1, 8); break;
+    case UI_ACT_LEFT:
+    case UI_ACT_RIGHT:
+        if (ui_menu_focusable(m, f) && m->items[f].kind == UI_IT_ROW)
+            change(m, m->items[f].index, a.kind == UI_ACT_LEFT ? -1 : 1, now);
+        break;
+    case UI_ACT_ACCEPT: if (ui_menu_focusable(m, f)) accept(m, f, 0, now); break;
+    case UI_ACT_BACK: back(m); break;
+    case UI_ACT_CLOSE: m->depth = 1, back(m); break;
+    case UI_ACT_TAB_PREV: go_tab(m, m->tab - 1); break;
+    case UI_ACT_TAB_NEXT: go_tab(m, m->tab + 1); break;
+    case UI_ACT_TAB: go_tab(m, a.arg); break;
+    case UI_ACT_DEFAULT: if (ui_menu_focusable(m, f)) to_default(m, f, now); break;
+    case UI_ACT_RESTORE_TAB: m->dialog = UI_DLG_RESTORE, m->answer = 1; break;
+    case UI_ACT_POINT: if (ui_menu_focusable(m, a.arg)) l->focus = a.arg, m->follow = 0; break;
+    case UI_ACT_CLICK:
+        if (!ui_menu_focusable(m, a.arg)) break;
+        l->focus = a.arg, m->follow = 0;
+        accept(m, a.arg, a.arg2, now);
+        break;
+    case UI_ACT_SLIDE:
+        if (ui_menu_focusable(m, a.arg) && m->items[a.arg].kind == UI_IT_ROW)
+            l->focus = a.arg, slide(m, m->items[a.arg].index, a.arg2, now);
+        break;
+    case UI_ACT_SCROLL: l->scroll -= (float)a.arg * 92.0f, m->follow = 0; break;
+    default: break;
+    }
+}

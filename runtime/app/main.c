@@ -21,6 +21,7 @@
 #include "fnprof.h"
 #include "frames.h"
 #include "backend/gfx_backends.h"
+#include "backend/gfx_overlay.h"
 #include "replay/replay.h"
 #include "vk/vk_backend.h"
 #include "hostfn.h"
@@ -34,6 +35,8 @@
 #include "platform/platform.h"
 #include "services/aud_server.h"
 #include "services/services.h"
+#include "ui/ui_main.h"
+#include "ui/ui_render.h"
 #include "video/image_pool.h"
 #include "video/video.h"
 
@@ -104,6 +107,7 @@ static void on_exit_report(int code) {
     write_calls();
     if (g_game) {
         ma_report("end");   // before the back end gives its memory back
+        ui_stop();          // before the controllers stop: the menu holds them through input's filter
         ca_report();
         nvn_front_report();
         frames_report();
@@ -136,7 +140,7 @@ static const GfxBackend *make_vulkan(const char *run) {
     VkConfig c = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), cfg_bool("window"), cfg_bool("vsync"), dirs,
                   dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
                   run, g_root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
-                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools")};
+                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen")};
     char why[512];
     const GfxBackend *b = vk_backend_make(&c, why, sizeof why);
     if (!b) rt_say("--gpu vulkan: %s", why);
@@ -160,8 +164,22 @@ static int choose_gpu(const char *run) {
         b = gfx_capture_wrap(b, path, frames);
     }
     gfx_backend_set(b);
+    if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) gfx_overlay_set(vk_overlay());   // the settings menu's
     rt_log("gpu: %s back end%s", b->name, frames ? " (captured)" : "");
     return 1;
+}
+
+static void restart_exit(void) { kern_exit_process(0, "restarted from the settings menu"); }
+
+// The settings menu over the game (ui.md), with what its About page shows.
+static void start_menu(int argc, char **argv, const char *game_version) {
+    UiStart s = {.argc = argc, .argv = argv, .exit_run = restart_exit};
+    UiAbout *a = &s.about;
+    snprintf(a->version, sizeof a->version, "mtf-recomp v2, %s build, game %s", MTF_VARIANT, game_version);
+    vk_ctx_device_text(a->gpu, sizeof a->gpu, a->driver, sizeof a->driver);
+    snprintf(a->data_dir, sizeof a->data_dir, "%s", cfg_str("save-dir"));
+    cfg_settings_path(cfg_main(), a->settings, sizeof a->settings);
+    ui_start(&s);
 }
 
 static uint64_t g_timeout;
@@ -179,6 +197,7 @@ static void usage(void) {
            "  --selftest       runs the runtime's own tests (no game needed); --selftest=NAME runs one\n"
            "  --bench-romfs    measures RomFS reads of the archive 42 on the prepared copy (no boot)\n"
            "  --list-controllers  prints the controllers connected now, one line each, for a launcher (no boot)\n"
+           "  --ui-render=DIR  draws the settings menu's pages on the CPU into DIR as PNGs (no boot; ui.md)\n"
            "  --help           this text\n"
            "Options (each also an environment variable):\n");
     cfg_print_help();
@@ -187,6 +206,7 @@ static void usage(void) {
 int mtf_main(int argc, char **argv) {
     const char *selftest = NULL;
     int bench = 0, devices = 0, controllers = 0;
+    const char *ui_render = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             find_root();
@@ -199,6 +219,7 @@ int mtf_main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--bench-romfs")) bench = 1;
         else if (!strcmp(argv[i], "--vk-devices")) devices = 1;
         else if (!strcmp(argv[i], "--list-controllers")) controllers = 1;
+        else if (!strncmp(argv[i], "--ui-render=", 12)) ui_render = argv[i] + 12;
         else if (cfg_is_option(argv[i])) {
             i += cfg_option_words(argv[i], i + 1 < argc ? argv[i + 1] : NULL) - 1;   // its value, if it takes one
         } else {
@@ -229,9 +250,12 @@ int mtf_main(int argc, char **argv) {
     // checked and reach the copies. doc: docs/dev/reference/settings.md#appliers-and-capabilities
     input_settings();
     kern_ipc_settings();
+    vk_present_settings();
+    vk_live_settings();
+    ui_settings();
     // The player's settings file, once its warnings can go to the log; the self-tests never read the developer's
     // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
-    if (!selftest) cfg_settings_load();
+    if (!selftest && !ui_render) cfg_settings_load();   // the docs' pictures show the defaults
     cfg_log();
     rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
     rt_set_fatal_hook(on_fatal);
@@ -257,6 +281,16 @@ int mtf_main(int argc, char **argv) {
         char why[512];
         int n = vk_backend_list_devices(why, sizeof why);
         if (n < 0) rt_say("--vk-devices: %s", why);
+        log_flush();
+        return n < 0 ? 2 : 0;
+    }
+    if (ui_render) {   // ui.md#the-cpu-rasteriser
+        char why[256], empty[1200];
+        snprintf(empty, sizeof empty, "%s/no-amiibo", ui_render);   // the pictures name none of the developer's
+        cfg_set("amiibo-dir", empty, "--ui-render");
+        int n = ui_render_pages(ui_render, why, sizeof why);
+        if (n < 0) rt_say("--ui-render: %s", why);
+        else rt_say("--ui-render: %d pictures in %s", n, ui_render);
         log_flush();
         return n < 0 ? 2 : 0;
     }
@@ -313,6 +347,7 @@ int mtf_main(int argc, char **argv) {
     vpool_set_write_hook(nvn_host_wrote);   // decoded pictures: the graphics back end refreshes what a pool holds
     audsrv_register();
     input_start();
+    start_menu(argc, argv, g->version);
     nvn_front_register();
     nvn_set_present_hook(frames_on_present);
     frames_start();
