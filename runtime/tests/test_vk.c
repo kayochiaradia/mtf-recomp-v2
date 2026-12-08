@@ -624,6 +624,26 @@ static void t_vk_cache_autosave(Cpu *c) {
     vk_pipe_saver_quiet(5000000000ull);
 }
 
+// A texture view stays where it is when later view ids are described: the replay thread keeps pointers to an open
+// pass's attachment views while guest threads describe new ids (one array grown by realloc moved them, and a draw read
+// a freed view: docs/dev/symptoms.md). doc: docs/dev/reference/vk-backend.md#textures
+static void t_vk_view_ids(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300];
+    if (vk_skipped("gfx-vk-view-ids")) return;
+    VkConfig cfg;
+    const GfxBackend *be = replayed("vk-view-ids", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    const VkTexView *before = vk_tex_view(RT_VIEW, "target", "selftest");
+    CHECK(before != NULL);
+    NvnTexView none = {0};
+    for (uint32_t id = 3; id < (1u << 20); id = id * 2 + 1) vk_tex_note_view(id, &none);   // the table grown 10 times
+    CHECK(vk_tex_view(RT_VIEW, "target", "selftest") == before);
+    CHECK(vk_tex_view((1u << 21) + 5, "target", "selftest") == NULL);   // never described
+    be->finish();
+    gfx_host_set(NULL);
+}
+
 // Translations loaded by key ahead of their first use (for pipelines made ahead of their draws), on any thread: a key with its files loads once however many threads ask at once; a wrong stage, a key with no files and a
 // key that is not 64 lower-case hex digits give none. The replay's front-end shaders with those keys then take the
 // loaded translation (the same module) instead of loading it again. Eight threads asking for a module's variants at
@@ -714,5 +734,6 @@ const SelfTest st_vk[] = {
     {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},
     {"gfx-vk-shader-by-key", NULL, t_vk_shader_by_key},
+    {"gfx-vk-view-ids", NULL, t_vk_view_ids},
     {NULL, NULL, NULL},
 };

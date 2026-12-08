@@ -120,7 +120,9 @@ destination) it is the texture and memory is not read again. A texture the GPU n
 write is checked once a submission by a hash of its storage in 64 KiB chunks and changed chunks are uploaded again; a
 host write (a movie picture) and a GPU write into its storage through a buffer mark it too. Textures over one storage
 (same address, shape and tiling) whose colour formats have the same block size share one image, viewed in each
-format (`formats_alias`: the game's sRGB and UNORM pair of its final picture).
+format (`formats_alias`: the game's sRGB and UNORM pair of its final picture). The views of each texture view id are
+kept in pages of 1,024 ids that never move (`id_entry`): the replay thread holds pointers to an open pass's attachment
+views while guest threads describe new ids (one array grown by `realloc` before 2026-12-08 freed them under it).
 
 ### Transfers, reports and events
 
@@ -225,7 +227,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
   frames drawn, copied and read back, CPU writes between frames, reports and events), `gfx-vk-import` and
   `gfx-vk-window-closed` (the close asked of the present thread ends the run on a thread that is not the back end's,
   the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
-  (`vk-pipelines.md#saved-during-the-run`) and `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`); without a
+  (`vk-pipelines.md#saved-during-the-run`), `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`) and
+  `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's

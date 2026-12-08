@@ -54,10 +54,15 @@ typedef struct { char type[24]; VkTexView v; int bad; } ViewSlot;   // bad: this
 // failed: the description has no storage (logged once); a view type that cannot be made fails alone (ViewSlot.bad)
 typedef struct { NvnTexView desc; int known; VkTex *tex; ViewSlot views[MAX_VIEWS]; int nviews; int failed; } IdEntry;
 
-static IdEntry *g_ids;
-static uint32_t g_nids;
+// The view ids' entries, in pages of ID_PAGE that never move. The replay thread keeps pointers to views (an open
+// pass's attachments, VkRec color and depth) across later calls while a guest thread describes new ids; one array
+// grown by realloc moved them, and the next draw read a freed view (a crash in vk_exec_bind.c note_feedback, measured
+// 2026-12-08; docs/dev/symptoms.md).
+enum { ID_PAGE = 1024 };
+static IdEntry **g_pages;
+static uint32_t g_npages;
 static VkTex *g_texs;               // every storage (a list: tens to a few thousand in a run)
-static PlatMutex g_lock;            // g_ids, g_texs: the guest thread notes views, the replay thread uses them
+static PlatMutex g_lock;            // g_pages, g_texs: the guest thread notes views, the replay thread uses them
 static int g_x1;
 static uint64_t g_frame = 1;
 static uint64_t g_images, g_bytes, g_uploads, g_upload_bytes, g_hashed_bytes, g_hash_ns, g_reuploads, g_aliases;
@@ -74,17 +79,28 @@ int vk_tex_astc_decoded(int nvn_format) {   // an ASTC format this device cannot
     return !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
 }
 
+// Id's entry, with g_lock held: NULL when its page was never made (make 0) or cannot be (make 1, logged by the caller).
+static IdEntry *id_entry(uint32_t id, int make) {
+    uint32_t p = id / ID_PAGE;
+    if (p >= g_npages) {
+        if (!make) return NULL;
+        uint32_t n = g_npages ? g_npages : 16;
+        while (n <= p) n *= 2;   // p < 2^22
+        IdEntry **pages = realloc(g_pages, n * sizeof *pages);   // only the page list moves
+        if (!pages) return NULL;
+        memset(pages + g_npages, 0, (n - g_npages) * sizeof *pages);
+        g_pages = pages, g_npages = n;
+    }
+    if (!g_pages[p] && make) g_pages[p] = calloc(ID_PAGE, sizeof **g_pages);
+    return g_pages[p] ? &g_pages[p][id % ID_PAGE] : NULL;
+}
+
 void vk_tex_note_view(uint32_t id, const NvnTexView *v) {
     plat_mutex_lock(&g_lock);
-    if (id >= g_nids) {
-        uint32_t n = g_nids ? g_nids : 1024;
-        while (n <= id) n *= 2;
-        g_ids = realloc(g_ids, n * sizeof *g_ids);
-        memset(g_ids + g_nids, 0, (n - g_nids) * sizeof *g_ids);
-        g_nids = n;
-    }
-    g_ids[id].desc = *v, g_ids[id].known = 1;
+    IdEntry *e = id_entry(id, 1);
+    if (e) e->desc = *v, e->known = 1;
     plat_mutex_unlock(&g_lock);
+    if (!e) rt_fatal("vk tex: no memory for texture view %u", id);
 }
 
 // ---- the shape of an image for a texture
@@ -340,7 +356,8 @@ static int make_view(IdEntry *e, const char *type, VkTexView *out, const char *w
 
 const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
     plat_mutex_lock(&g_lock);
-    IdEntry *e = id < g_nids && g_ids[id].known ? &g_ids[id] : NULL;
+    IdEntry *e = id_entry(id, 0);
+    if (e && !e->known) e = NULL;
     const VkTexView *r = NULL;
     if (!e) {
         plat_mutex_unlock(&g_lock);
@@ -715,9 +732,10 @@ void vk_tex_stats_log(void) {
 }
 
 void vk_tex_destroy(void) {
-    for (uint32_t i = 0; i < g_nids; i++)
-        for (int k = 0; k < g_ids[i].nviews; k++)
-            if (!g_ids[i].views[k].bad) vkDestroyImageView(g_vk.dev, g_ids[i].views[k].v.view, NULL);
+    for (uint32_t p = 0; p < g_npages; p++)
+        for (uint32_t i = 0; g_pages[p] && i < ID_PAGE; i++)
+            for (int k = 0; k < g_pages[p][i].nviews; k++)
+                if (!g_pages[p][i].views[k].bad) vkDestroyImageView(g_vk.dev, g_pages[p][i].views[k].v.view, NULL);
     while (g_texs) {
         VkTex *t = g_texs;
         g_texs = t->next;
@@ -726,8 +744,9 @@ void vk_tex_destroy(void) {
         free(t->chunk_hash);
         free(t);
     }
-    free(g_ids);
-    g_ids = NULL, g_nids = 0;
+    for (uint32_t p = 0; p < g_npages; p++) free(g_pages[p]);
+    free(g_pages);
+    g_pages = NULL, g_npages = 0;
     for (int i = 0; i < g_dummy.nviews; i++) vkDestroyImageView(g_vk.dev, g_dummy.views[i].v.view, NULL);
     if (g_dummy.t.image) vkDestroyImage(g_vk.dev, g_dummy.t.image, NULL), vk_mem_free(&g_dummy.t.a);
     if (g_dummy.img3d) vkDestroyImage(g_vk.dev, g_dummy.img3d, NULL), vk_mem_free(&g_dummy.a3d);
