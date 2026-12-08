@@ -57,6 +57,11 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      holds); and, when a developer's specification is on this machine, tools/sm86table/compare.py --glsl on the
      dumped shaders as the checker (no word differs where the translator reads, every program translates to the same
      GLSL or fails the same way with both). docs/dev/reference/sm86-table.md#how-to-test-it
+ 13. system surface: tools/survey/surface.py --check-host: docs/system-surface.tsv (every command the SDK can send
+     on the services the game may open) has its shape, and its `name` and `host` columns are what this tree's
+     command tables and coverage rows give, so a service written or removed shows there. It reads no game copy; the
+     survey itself (the commands, the request shapes, what the game's imports lead to) is rerun by hand with one.
+     docs/dev/reference/system-surface.md#how-to-regenerate
 
 Prints a count per state and exits non-zero on any failure. `--strict` also fails while any row is `todo`
 (for later phases). Without the survey the coverage rows are still validated, but completeness is skipped.
@@ -470,7 +475,8 @@ def main(argv: list[str] | None = None) -> int:
     print("== sm86 table", flush=True)
     results["sm86 table"] = sm86_table_stage()
     print(f"-- sm86 table: {'ok' if results['sm86 table'] else 'FAILED'}", flush=True)
-    failed = [k for k, ok in results.items() if not ok]
+    results["system surface"] = run("system surface", [py, "tools/survey/surface.py", "--check-host"])
+    failed =[k for k, ok in results.items() if not ok]
     print(f"GATE {'FAILED: ' + ', '.join(failed) if failed else 'PASSED'}")
     return 1 if failed else 0
 
