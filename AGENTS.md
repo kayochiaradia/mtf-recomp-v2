@@ -27,7 +27,11 @@ built by `tools/build/build.py`); the rest is skeleton.
   differ from the console by default when the PC result is measurably better; the console's way stays as an option,
   the measurement is written beside the choice, and graphics quality is never lowered to get there.
 - **Licences.** Copy code only from MIT-compatible projects, naming source and commit in `THIRD_PARTY_NOTICES.md` in
-  the same change. Longshot (GPL-3) and nxnative: ideas and facts only, no code. The old project
+  the same change. nxnative: ideas and facts only, no code. Longshot (GPL-3): ideas and
+  facts by default; the owner allows moving this project to GPL-3 when a piece of its code is worth bringing. That
+  move is one deliberate change (the `LICENSE` file, the notices and the docs in the same commit, with the reason and
+  the measurement), proposed to the owner with the case before any Longshot code enters the tree; until then no
+  Longshot code is copied. The old project
   (`MarioTennisFeverRecomp`) gives measured facts, never code without review.
 - **Every GPU.** Nothing may depend on NVIDIA alone: the default path works on any Vulkan 1.3 GPU (NVIDIA, AMD,
   Intel, integrated); DLSS/Reflex and similar are optional extras. Do not assume subgroup size 32, `float64` or ASTC.
