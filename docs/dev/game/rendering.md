@@ -170,11 +170,14 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
   frame of the route has one.
 - The court's grass is a shell program (vertex `c56e6fdc...`, fragment `c3c90137...` / `8386419e...`) drawn as 4
   instances: 0 the ground, 1-3 the blades, an alpha test per layer (the game's constants 4, 0.69, 0.01, 0.7, 0.43,
-  0.14, 0.72, 0). The game makes the tessellated grass programs (control `d2c0871c...`, evaluation `5db2b7a4...`) at the
-  court's load but never binds them in the tutorial: 0 binds, 0 patch draws, 0 draws under `SetRenderEnable(false)`,
-  0 indirect draws, over 1,671,682 draws of the route. The old project's Free Play match (its plano-13) used one
-  tessellation control and one evaluation module: the tessellated grass may belong to the stadium courts (not run
-  here).
+  0.14, 0.72, 0). The tessellated grass programs (vertex `143c6493...`, control `d2c0871c...`, evaluation
+  `5db2b7a4...`, geometry `bf00a0b1...`, fragment `61f2a451...`) belong to the stadium courts: the tutorial's court
+  makes them at its load and never binds them (0 binds, 0 patch draws, 0 indirect draws over 1,671,682 draws of the
+  route); the tournament's stadium draws them only with `DrawElementsIndirect`, one quad patch (4 16-bit indices) as
+  447 instances in the record the game wrote, 479 to 934 such draws in a run of the tournament route to the first
+  match's player introductions (the number follows how far the run gets; `vk-backend.md#indirect-draws`). Their
+  blades are what the introductions' close-ups show on the court. The control program hands one per-patch generic to
+  the evaluation program (`sm86-translator.md#attributes`).
 - Render conditions: the route calls `SetRenderEnableConditional` 146,548 times and `ResetCounter` 301,732 times; this
   back end draws every draw and reads counters as 0 (`vk-backend.md#known-problems`). nxnative's notes for this game
   say a rally looks the same with them off.
@@ -207,10 +210,6 @@ The binding and state counts are read from the descriptions under `build/sm86/ou
 
 - The tables above `To the main menu` are from before the game's first shader and first frame.
 - `nvnDeviceGetInteger`'s 92 calls are counted, not listed by item.
-- (Phase 5c) The tessellated grass is never drawn in the tutorial: what decides on the CPU not to bind it was not
-  found. Ruled out (each measured): samples-passed counts (all reported as 2^20 in an experiment: still 0 binds),
-  render enables, indirect draws, device information answers, the operation and performance modes. Next: a Free Play
-  run on a stadium court, then the binding site in the game's code.
 - (Phase 5c) Next to the old project's picture of the same tutorial moment, our near grass blades look smeared along
   the court's depth axis (diagonal streaks) where the old picture has upright tufts. Ruled out: the shell normals
   (model up, read right), the vertex formats, the samplers (as the game wrote them: anisotropy 1, lod bias 0.6) and a

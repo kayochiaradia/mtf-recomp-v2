@@ -110,6 +110,7 @@ static const char FS_JSON[] =
 #define READBACK3 (A + 0xA0000)        // frame 3's
 #define UBO_GPU (A + 0x20000)          // a uniform block the GPU writes (copied from UBO_SRC), in its own 64 KiB
 #define UBO_SRC (A + 0x21000)
+#define IND_ARGS (A + 0x3100)          // an indirect draw's record: the bottom-right strip of frames 2 and 3
 
 typedef struct { FILE *f; uint64_t words[64]; int n; } Cap;
 
@@ -170,7 +171,8 @@ static void commands(void) {
 }
 
 // Frames 2 and 3: the left strip with the uniform block at A + 0x2000 (green, yellow in frame 3), the top-right quad
-// with UBO_GPU after a GPU copy into it (white, magenta in frame 3), the textured strip; the picture to readback.
+// with UBO_GPU after a GPU copy into it (white, magenta in frame 3), the textured strip as an indirect draw
+// (vk-backend.md#indirect-draws); the picture to readback.
 static void commands_later(uint64_t readback) {
     g_nops = g_count = 0;
     OP(SetTexturePool, A + 0x10000, 16ull);
@@ -191,7 +193,7 @@ static void commands_later(uint64_t readback) {
     OP(DrawArrays, 7ull, 4ull, 4ull);
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);
     OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
-    OP(DrawArrays, 5ull, 8ull, 4ull);
+    OP(DrawArraysIndirect, 5ull, IND_ARGS);   // the same strip, its arguments read by the GPU
     OP(Barrier, 0ull);
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), readback, 0ull);
 }
@@ -273,6 +275,8 @@ static int write_capture(const char *path) {
     float ubo[3][8] = {{0, 1, 0, 1, 0, 0, 0, 0}, {0, 0, 1, 1, 0, 0, 0, 0}, {0, 0, 0, 0, 1, 0, 0, 0}};
     NvnDescriptor td = {NVN_DESC_TEXTURE, TEX_VIEW, {0}}, sd = {NVN_DESC_SAMPLER, SAMPLER_ID, {0}};
     memory(&c, A, vtx, sizeof vtx), memory(&c, A + 0x1000, idx, sizeof idx);
+    uint32_t ind[4] = {4, 1, 8, 0};   // NVNdrawArraysIndirectData: count, instances, first, base instance
+    memory(&c, IND_ARGS, ind, sizeof ind);
     for (int i = 0; i < 3; i++) memory(&c, A + 0x2000 + 0x100 * (uint64_t)i, ubo[i], sizeof ubo[i]);
     memory(&c, A + 0x10000 + 5 * 32, &td, 32), memory(&c, A + 0x11000 + 3 * 32, &sd, 32);
     uint8_t *tex = malloc(tex_size);
@@ -375,7 +379,7 @@ static void t_vk_replay(Cpu *c) {
     if (img2 && img3) {
         CHECK_EQ(pixel(img2, 8, 40), 0xff00ff00u);    // green
         CHECK_EQ(pixel(img2, 48, 16), 0xffffffffu);   // white: the uniform block the GPU copied before the draw
-        CHECK_EQ(pixel(img2, 48, 48), 0xff204080u);
+        CHECK_EQ(pixel(img2, 48, 48), 0xff204080u);   // the strip drawn indirectly (red if it was not)
         CHECK_EQ(pixel(img3, 8, 40), 0xff00ffffu);    // yellow: the CPU's rewrite between the frames
         CHECK_EQ(pixel(img3, 48, 16), 0xffff00ffu);   // magenta: the GPU's copy of the rewritten source
         CHECK_EQ(pixel(img3, 48, 48), 0xff204080u);

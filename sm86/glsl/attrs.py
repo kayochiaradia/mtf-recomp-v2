@@ -22,8 +22,12 @@ from .common import RZ, URZ, Unsupported
 GENERIC_LO, GENERIC_HI = 0x80, 0x280
 PATCH_GENERIC = 0x18  # per-patch generic words from here (Ryujinx UserAttributePerPatchBase)
 # Per-patch generic k sits at location PATCH_LOCATION_TOP - k: per-patch and per-vertex locations may not overlap, and
-# the TCS and TES are translated apart, so both take this rule (Ryujinx picks free locations at link time instead).
-PATCH_LOCATION_TOP = 31
+# the TCS and TES are translated apart, so both take this rule (Ryujinx picks free locations at link time instead). The
+# top keeps locations 0..29 inside the 120 per-patch output components Vulkan guarantees
+# (maxTessellationControlPerPatchOutputComponents: 30 vec4 locations). At 31 the stadium grass's program lost the RTX
+# 5080 seconds after its first draw, a page fault with no shader named (measured 2026-12-08,
+# sm86-translator.md#attributes).
+PATCH_LOCATION_TOP = 29
 # Outputs dropped by name: 0x5c is written by many vertex programs and has no known meaning (mkw-recomp guessed a
 # shading rate, nxnative drops it too); the interface lists it so the back end sees it went.
 DROPPED_OUTPUTS = {0x5C: "unknown vertex output (no documented meaning; nxnative and mkw-recomp drop it)"}

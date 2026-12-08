@@ -1,11 +1,13 @@
 // Self-tests of the Vulkan back end's parts that need no GPU: what they compute, checked on made-up inputs.
-//   gfx-vk-spirv   pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1)
+//   gfx-vk-spirv      pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1)
+//   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
 #include <stdlib.h>
 #include <string.h>
 
+#include "nvn/nvn.h"
 #include "selftest.h"
-#include "vk/vk_int.h"
+#include "vk/vk_exec.h"
 
 // Two modules compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
 //   fragment: layout(location = 2) in vec4 a; layout(location = 0) out vec4 o; void main() { o = a; }
@@ -115,7 +117,63 @@ static void t_vk_spirv(Cpu *c) {
     free(v);
 }
 
+// What an indirect draw needs from the device (vk_exec_indirect.c), on made-up capabilities.
+static void t_vk_indirect(Cpu *c) {
+    (void)c;
+    VkCaps all = {.index_u8 = 1, .multi_draw_indirect = 1, .indirect_first_instance = 1, .draw_indirect_count = 1};
+    all.limits.maxDrawIndirectCount = 0xffffffffu;
+    VkCaps few = {0};
+    few.limits.maxDrawIndirectCount = 1;
+    VkIndPlan p;
+    // DrawElementsIndirect (the grass): one VkDrawIndexedIndirectCommand of 20 bytes
+    Draw d = {.mode = NVN_DRAW_PRIMITIVE_PATCHES, .indexed = 1, .type = NVN_INDEX_TYPE_UNSIGNED_SHORT, .ind = 0x1000,
+              .max = 1};
+    vk_indirect_plan(&d, &all, &p);
+    CHECK(!p.refused);
+    CHECK_EQ(p.form, VK_IND_ONE);
+    CHECK_EQ(p.one, 20);
+    CHECK_EQ(p.stride, 20);
+    CHECK_EQ(p.bytes, 20);
+    CHECK_EQ(p.records, 1);
+    // MultiDrawArraysIndirectCount, 8 records 32 bytes apart: 7 strides and one 16-byte record
+    Draw m = {.mode = NVN_DRAW_PRIMITIVE_TRIANGLES, .ind = 0x2000, .count_addr = 0x3000, .max = 8, .stride = 32};
+    vk_indirect_plan(&m, &all, &p);
+    CHECK(!p.refused);
+    CHECK_EQ(p.form, VK_IND_COUNT);
+    CHECK_EQ(p.one, 16);
+    CHECK_EQ(p.bytes, 7 * 32 + 16);
+    vk_indirect_plan(&m, &few, &p);   // no drawIndirectCount: refused, not guessed
+    CHECK(p.refused != NULL);
+    m.count_addr = 0;   // no count, no multiDrawIndirect: one command per record
+    vk_indirect_plan(&m, &few, &p);
+    CHECK(!p.refused);
+    CHECK_EQ(p.form, VK_IND_LOOP);
+    CHECK_EQ(p.records, 8);
+    vk_indirect_plan(&m, &all, &p);
+    CHECK_EQ(p.form, VK_IND_ONE);
+    m.stride = 18;   // not a multiple of 4
+    vk_indirect_plan(&m, &all, &p);
+    CHECK(p.refused != NULL);
+    m.stride = 8;   // shorter than a record
+    vk_indirect_plan(&m, &all, &p);
+    CHECK(p.refused != NULL);
+    m.stride = 0, m.max = 0;   // nothing to draw
+    vk_indirect_plan(&m, &all, &p);
+    CHECK(!p.refused);
+    CHECK_EQ(p.records, 0);
+    CHECK_EQ(p.form, 0);
+    d.mode = NVN_DRAW_PRIMITIVE_QUADS;   // quads' indices are rebuilt on the CPU
+    vk_indirect_plan(&d, &all, &p);
+    CHECK(p.refused != NULL);
+    d.mode = NVN_DRAW_PRIMITIVE_TRIANGLES, d.type = NVN_INDEX_TYPE_UNSIGNED_BYTE;
+    vk_indirect_plan(&d, &all, &p);
+    CHECK(!p.refused);
+    vk_indirect_plan(&d, &few, &p);   // 8-bit indices without index-uint8
+    CHECK(p.refused != NULL);
+}
+
 const SelfTest st_vk_parts[] = {
     {"gfx-vk-spirv", NULL, t_vk_spirv},
+    {"gfx-vk-indirect", NULL, t_vk_indirect},
     {NULL, NULL, NULL},
 };

@@ -63,7 +63,7 @@ ALD / AST (load and store of attribute words, per vertex and per patch), IPA (fr
 | Address | Meaning | GLSL |
 |---|---|---|
 | 0x00..0x0f, 0x10..0x17 (per patch) | tessellation levels | `gl_TessLevelOuter[k]`, `gl_TessLevelInner[k]` |
-| 0x18.. (per patch) | per-patch generic k | `patch_attr<k>` at location 31 - k |
+| 0x18.. (per patch) | per-patch generic k | `patch_attr<k>` at location 29 - k (below) |
 | 0x60 | primitive id | `gl_PrimitiveIDIn` (geometry) or `gl_PrimitiveID` |
 | 0x64, 0x68 | layer, viewport index | `gl_Layer`, `gl_ViewportIndex` |
 | 0x6c | point size | `gl_PointSize` |
@@ -81,9 +81,15 @@ ALD / AST (load and store of attribute words, per vertex and per patch), IPA (fr
 Rules: a fragment perspective input arrives multiplied by w; the pattern `IPA a[0x7c]`, `MUFU.RCP`, `IPA` generic,
 `FMUL` by 1 / w is folded to the interpolated value (mkw-recomp), otherwise the input is multiplied by
 `gl_FragCoord.w` as Ryujinx does. Vertex indices from ISBERD are bounded (`index < gl_in.length() ? index : 0`). A
-tessellation control program writes its own invocation's outputs. Per-patch generics take locations from 31 down so
+tessellation control program writes its own invocation's outputs. Per-patch generics take locations from 29 down so
 the control and evaluation programs, translated apart, agree; a collision with a per-vertex location is refused by
-name. The vertex stage writes `gl_PointSize = POINT_SIZE` (a specialization constant) first and `gl_Position =
+name. From 29, locations 0..29 stay inside the 120 per-patch output components Vulkan guarantees
+(`maxTessellationControlPerPatchOutputComponents`, the RTX 5080's too: 30 vec4 locations). With 31 the stadium
+grass (control `d2c0871c...` writes patch generic 0, evaluation `5db2b7a4...` reads it) lost the RTX 5080 two to four
+seconds after its first draw, a page fault with no shader named, in every run; with 29 it draws (`symptoms.md`). The
+old project's translator picked free locations when it linked the stages (Ryujinx's way), low ones. Whether the
+validation layers flag a per-patch location of 31 was not checked (their location table names the per-vertex
+limits). The vertex stage writes `gl_PointSize = POINT_SIZE` (a specialization constant) first and `gl_Position =
 (0, 0, 0, 1)` before the program: components a program leaves unwritten are 0, 0, 0, 1 on the console. The same holds
 for generics: every generic output a vertex, tessellation or geometry program declares starts at (0, 0, 0, 1) before
 its body (`initial_outputs`; a tessellation control program its own invocation's vertex), so a component the program

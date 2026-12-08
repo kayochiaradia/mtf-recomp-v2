@@ -55,3 +55,28 @@ int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t gro
 
 // vk_exec_xfer.c
 void vk_exec_xfer(VkRec *r, const NvnOp *op);   // copies, clears, fills, updates, reports, events
+
+// A draw. Direct: count .. index_addr. Indirect (ind != 0): the GPU reads up to `max` records of `stride` bytes (0:
+// tightly packed) at GPU address ind, and the number of them to draw from count_addr when it is not 0.
+typedef struct {
+    int mode, indexed, type;
+    uint32_t count, first, instances, base_instance;
+    int32_t base_vertex;
+    uint64_t index_addr;
+    uint64_t ind, count_addr;
+    uint32_t max, stride;
+} Draw;
+
+// vk_exec_indirect.c: indirect draws (docs/dev/reference/vk-backend.md#indirect-draws)
+enum { VK_IND_ONE = 1, VK_IND_LOOP, VK_IND_COUNT };   // one command for all records, one per record, a GPU count
+typedef struct {
+    uint32_t one, stride, records;   // bytes of a record; bytes from one record to the next; records at most
+    uint64_t bytes;                  // the arguments' range: stride * (records - 1) + one
+    int form;                        // VK_IND_*; 0 with records 0 (nothing to draw)
+    const char *refused;             // why the draw cannot be made in Vulkan here (NULL: it can)
+} VkIndPlan;
+// What a draw needs from the device, decided without a GPU (the self-test's subject).
+void vk_indirect_plan(const Draw *d, const VkCaps *c, VkIndPlan *out);
+int vk_indirect_check(const Draw *d, VkIndPlan *pl);   // logs a refusal once and counts it; 0: not drawn
+int vk_indirect_record(VkRec *r, const Draw *d, const VkIndPlan *pl);   // indices bound, commands recorded; 0: none
+void vk_indirect_stats_log(void);

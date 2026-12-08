@@ -335,9 +335,7 @@ H(h_conservative) {
 }
 H(h_xfer) { vk_exec_xfer(r, op); (void)w; }
 
-// ---- draws
-typedef struct { int mode, indexed, type; uint32_t count, first, instances, base_instance; int32_t base_vertex; uint64_t index_addr; } Draw;
-
+// ---- draws (Draw: vk_exec.h)
 static void key_targets(VkGfxKey *k, VkRec *r) {
     for (int i = 0; i < 8; i++)
         if (r->color[i]) {
@@ -632,6 +630,11 @@ static void draw(VkRec *r, Draw *d) {
         g_disabled++;
         return;
     }
+    VkIndPlan ind = {0};
+    if (d->ind && !vk_indirect_check(d, &ind)) {   // logged and counted there
+        g_skipped += ind.records != 0;
+        return;
+    }
     int restart_ok;
     VkPrimitiveTopology topo = vk_state_topology(d->mode, &restart_ok);
     if ((int)topo < 0 && d->mode != NVN_DRAW_PRIMITIVE_QUADS) {
@@ -680,7 +683,7 @@ static void draw(VkRec *r, Draw *d) {
         return;
     }
     vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipe);
-    if (!indices(r, d, &topo)) {
+    if (!d->ind && !indices(r, d, &topo)) {   // an indirect draw binds its indices as it records
         vk_trace_log("draw of program %#llx: indices unusable: skipped", (unsigned long long)g_st.program);
         g_skipped++;
         return;
@@ -690,12 +693,21 @@ static void draw(VkRec *r, Draw *d) {
     uint32_t inst = d->instances ? d->instances : 1;
     if (vk_trace_active()) {
         char label[96];
-        snprintf(label, sizeof label, "draw %llu: vs %.8s fs %.8s, %u x %u", (unsigned long long)g_draws,
-                 p->stage[0] ? p->stage[0]->key : "-", p->stage[1] ? p->stage[1]->key : "-", d->count, inst);
+        snprintf(label, sizeof label, "draw %llu: vs %.8s fs %.8s, %u x %u%s", (unsigned long long)g_draws,
+                 p->stage[0] ? p->stage[0]->key : "-", p->stage[1] ? p->stage[1]->key : "-", d->count, inst,
+                 d->ind ? " indirect" : "");
         vk_gputime_trace_mark(r->cb, label);
     }
-    if (d->indexed) vkCmdDrawIndexed(r->cb, d->count, inst, d->first, d->base_vertex, d->base_instance);
-    else vkCmdDraw(r->cb, d->count, inst, d->first, d->base_instance);
+    if (d->ind) {
+        if (!vk_indirect_record(r, d, &ind)) {
+            g_skipped++;
+            return;
+        }
+    } else if (d->indexed) {
+        vkCmdDrawIndexed(r->cb, d->count, inst, d->first, d->base_vertex, d->base_instance);
+    } else {
+        vkCmdDraw(r->cb, d->count, inst, d->first, d->base_instance);
+    }
     g_draws++;
     note_recent(g_st.program, p->stage[0] ? p->stage[0]->key : NULL, p->stage[1] ? p->stage[1]->key : NULL, &k);
     if (vk_trace_active()) trace_draw(r, d, p, topo), vk_trace_pixel(r, g_draws, p->stage[0], p->stage[1]);
@@ -717,6 +729,29 @@ H(h_draw_elements_inst) {   // mode, type, count, indices, base vertex, base ins
     (void)op;
     Draw d = {(int32_t)w[0], 1, (int32_t)w[1], (uint32_t)w[2], 0, (uint32_t)w[6], (uint32_t)w[5], (int32_t)w[4], w[3]};
     draw(r, &d);
+}
+// doc: docs/dev/reference/vk-backend.md#indirect-draws
+static void draw_indirect(VkRec *r, Draw *d) {
+    if (d->ind) draw(r, d);
+    else vk_exec_once("indirect 0", "vk exec: an indirect draw with its arguments at address 0: skipped");
+}
+H(h_draw_arrays_ind) { (void)op; Draw d = {.mode = (int32_t)w[0], .ind = w[1], .max = 1}; draw_indirect(r, &d); }
+H(h_draw_elements_ind) {   // mode, index type, index buffer, arguments
+    (void)op;
+    Draw d = {.mode = (int32_t)w[0], .indexed = 1, .type = (int32_t)w[1], .index_addr = w[2], .ind = w[3], .max = 1};
+    draw_indirect(r, &d);
+}
+static uint32_t positive(uint64_t w) { return (int32_t)w > 0 ? (uint32_t)w : 0; }
+H(h_multi_draw_arrays_ind) {   // mode, arguments, count, max draws, stride
+    (void)op;
+    Draw d = {.mode = (int32_t)w[0], .ind = w[1], .count_addr = w[2], .max = positive(w[3]), .stride = positive(w[4])};
+    draw_indirect(r, &d);
+}
+H(h_multi_draw_elements_ind) {   // mode, index type, index buffer, arguments, count, max draws, stride
+    (void)op;
+    Draw d = {.mode = (int32_t)w[0], .indexed = 1, .type = (int32_t)w[1], .index_addr = w[2], .ind = w[3],
+              .count_addr = w[4], .max = positive(w[5]), .stride = positive(w[6])};
+    draw_indirect(r, &d);
 }
 
 H(h_dispatch) {
@@ -784,6 +819,9 @@ static void init(void) {
         E(DiscardColor, h_nothing), E(DiscardDepthStencil, h_nothing), E(DrawArrays, h_draw_arrays),
         E(DrawArraysInstanced, h_draw_arrays_inst), E(DrawElements, h_draw_elements),
         E(DrawElementsBaseVertex, h_draw_elements_bv), E(DrawElementsInstanced, h_draw_elements_inst),
+        E(DrawArraysIndirect, h_draw_arrays_ind), E(DrawElementsIndirect, h_draw_elements_ind),
+        E(MultiDrawArraysIndirectCount, h_multi_draw_arrays_ind),
+        E(MultiDrawElementsIndirectCount, h_multi_draw_elements_ind),
         E(DispatchCompute, h_dispatch), E(ClearBuffer, h_xfer), E(ClearTexture, h_xfer), E(ClearTexturei, h_xfer),
         E(ClearTextureui, h_xfer), E(ClearDepthStencil, h_xfer), E(ClearColor, h_xfer), E(ClearColori, h_xfer),
         E(ClearColorui, h_xfer), E(CopyBufferToBuffer, h_xfer), E(CopyBufferToTexture, h_xfer),
@@ -844,6 +882,7 @@ void vk_exec_stats_log(void) {
     rt_log("vk exec: %llu draws under SetRenderEnable(false) (not drawn), %llu PATCHES draws, %llu binds of programs "
            "with tessellation stages", (unsigned long long)g_disabled, (unsigned long long)g_patch_draws,
            (unsigned long long)g_tess_binds);
+    vk_indirect_stats_log();
     if (g_vp_draws)
         rt_log("vk exec: %llu draws in %llu frames (frames %llu to %llu) had a viewport past the device's limits, kept "
                "inside them (vk-caps.md#viewport-limits)", (unsigned long long)g_vp_draws, (unsigned long long)g_vp_frames,

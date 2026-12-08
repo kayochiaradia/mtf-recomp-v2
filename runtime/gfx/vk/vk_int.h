@@ -40,6 +40,9 @@ typedef struct VkCaps {
     int robust2;                      // VK_EXT_robustness2: robustBufferAccess2 (reads past a range give 0)
     int null_descriptor;              // VK_EXT_robustness2 nullDescriptor
     int index_u8;                     // VK_EXT/KHR_index_type_uint8
+    int multi_draw_indirect;          // multiDrawIndirect: several indirect records in one command
+    int indirect_first_instance;      // drawIndirectFirstInstance: an indirect record's base instance may be non-zero
+    int draw_indirect_count;          // drawIndirectCount (Vulkan 1.2): the number of draws from GPU memory
     int device_fault;                 // VK_EXT_device_fault: the driver's report when the GPU is lost
     int fault_binary;                 // ... with the vendor's binary dump (NVIDIA: an Aftermath crash dump)
     int nv_diag;                      // VK_NV_device_diagnostics_config (used with --vk-serial only)

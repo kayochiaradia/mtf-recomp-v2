@@ -128,6 +128,23 @@ as the console's GPU writes them when it gets there; the front end's syncs only 
 front end's clock. Every range the GPU writes is told to the pools (`vk_pool_wrote`), which is what keeps mirrors and
 copies right (`vk-memory.md`).
 
+### Indirect draws
+
+`vk_exec_indirect.c`: `DrawArraysIndirect`, `DrawElementsIndirect` and the `MultiDraw...IndirectCount` forms go
+through the same draw path as the direct ones (pipeline, descriptors, dynamic state) and end in
+`vkCmdDraw(Indexed)Indirect(Count)` on the game's memory: the GPU reads the arguments, and the number of draws, where
+the game or an earlier dispatch of the same submission wrote them. NVN's records (`NVNdrawArraysIndirectData`,
+`NVNdrawElementsIndirectData`) are Vulkan's `VkDrawIndirectCommand` and `VkDrawIndexedIndirectCommand` word for word.
+The ranges are bound as a read-only binding is (`vk_pool_read`): the mirror, or the import where the GPU wrote
+(`vk-memory.md#mirrors`), so arguments a dispatch wrote are read where it wrote them; the index buffer runs to the
+end of its pool (the count is the GPU's). The vertex program reads the base instance as `gl_BaseInstance`
+(`sm86-interface.md`), so a record's own base instance reaches it. What a draw needs from the device is decided first
+(`vk_indirect_plan`): quads (their indices are rebuilt on the CPU) and 8-bit indices without `index-uint8` are not
+drawn and logged once; without `multi-draw-indirect` each record is its own command; without `draw-indirect-count`
+the count forms are not drawn (`vk-caps.md`). Ported from the old project's `op_draw_idx_ind` and
+`op_draw_ind_multi` (`THIRD_PARTY_NOTICES.md`). The end of a run logs the indirect draws, the records at most, those
+with a GPU count and those not drawn.
+
 ### The frame trace
 
 `--vk-trace N` logs what the back end did with each command of frame N (each draw's shaders, targets, viewport,
@@ -185,6 +202,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
+| `--vk-indirect-draws 0` | indirect draws not drawn, as before 2026-12-08 (to compare pictures; default 1) |
 | `--window`, `--vsync`, `--shots`, `--shot-dir` | presenting (`vk-present.md`) |
 
 ## How to test it
@@ -192,7 +210,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
 - Self-tests (`--selftest`, no game, any Vulkan device; skipped with the reason without one): `gfx-vk-swizzle`
   (the block-linear order both ways), `gfx-vk-replay` (`replay.md#the-self-test`: a synthetic capture of three
   frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`; without a
-  GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`). The gate
+  GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
+  (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals). The gate
   runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).
@@ -203,11 +222,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
 
 ## Known problems
 
-- The court's tessellated grass is never drawn: the game makes the grass programs at the court's load and never binds
-  them in the practice match (0 binds, 0 patch draws; not gated by occlusion counts, render enables, indirect draws,
-  device information or the performance mode). The court's grass is the shell program, right since the EXIT fix
-  (`sm86-translator.md#exit`); its blades look smeared along the court's depth axis next to the old project's
-  picture. Open (`docs/dev/game/rendering.md#known-problems`).
+- The practice court's grass (the shell program, right since the EXIT fix, `sm86-translator.md#exit`) has blades that
+  look smeared along the court's depth axis next to the old project's picture. Open
+  (`docs/dev/game/rendering.md#known-problems`).
 - A viewport larger than the device's limits (seen once: 54,391 x 61,604 at the court's load) is clamped, which
   changes the projection of that draw; the clip-space correction is not written (`vk-caps.md#viewport-limits`).
 - Render conditions (`SetRenderEnable` by a counter) and samples-passed counts are not evaluated: every draw is drawn
@@ -225,10 +242,11 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_caps.c` | the capability table (`vk-caps.md`) |
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |
+| `runtime/gfx/vk/vk_exec_indirect.c` | indirect draws |
 | `runtime/gfx/vk/vk_state.c`, `vk_sampler.c` | NVN state objects; samplers |
 | `runtime/gfx/vk/vk_tex.c`, `vk_swz.c`, `vk_astc.c`, `vk_format.c` | textures, block-linear order, ASTC, formats |
 | `runtime/gfx/vk/vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | shaders, module variants, pipelines |
 | `runtime/gfx/vk/vk_mem.c`, `vk_pool.c` | device memory, arenas, pools (`vk-memory.md`) |
 | `runtime/gfx/vk/vk_present.c`, `vk_gputime.c` | presenting, GPU time (`vk-present.md`) |
 | `runtime/gfx/vk/vk_trace.c` | the frame trace |
-| `runtime/tests/test_vk.c` | the self-tests |
+| `runtime/tests/test_vk.c`, `test_vk_parts.c` | the self-tests (on a device; without a GPU) |

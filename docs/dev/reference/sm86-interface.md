@@ -31,7 +31,7 @@ A JSON object (`FORMAT = 1`; a back end refuses a format it does not know):
 | `io.outputs` | `{location, generic}`, fragment `{location, target}` (colour target k at location k) |
 | `io.builtins_written` | `Layer`, `ViewportIndex`, `PointSize` when the program writes them |
 | `io.clip_distances` | how many clip distances the program writes |
-| `io.patch` | `{location, patch_generic, direction}`: per-patch generic k at location 31 - k (`sm86-translator.md#attributes`) |
+| `io.patch` | `{location, patch_generic, direction}`: per-patch generic k at location 29 - k (`sm86-translator.md#attributes`) |
 | `io.dropped_outputs` | outputs written but not translated, with why (address 0x5c; none in the game) |
 | `state` | the stage's fixed state from the shader (below) |
 | `specialization` | options and constants (below) |

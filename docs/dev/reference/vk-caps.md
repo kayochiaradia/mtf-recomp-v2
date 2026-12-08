@@ -38,6 +38,9 @@ no translated shader asks for stay off).
 | custom-border-color | border colours become the closest of transparent black, opaque black, opaque white |
 | robustness2 | `robustBufferAccess`: reads past a binding stay inside it (not zero, as the console's banks give) |
 | index-uint8 | 8-bit indices widened to 16 bits on the replay thread |
+| multi-draw-indirect | one indirect draw command per record (`vk-backend.md#indirect-draws`) |
+| draw-indirect-first-instance | an indirect record's base instance must be 0: the arguments are the GPU's, so it is not checked (logged at the first indirect draw) |
+| draw-indirect-count | `MultiDraw...IndirectCount` draws are not drawn (logged) |
 | device-fault | a lost GPU is reported without the driver's fault addresses |
 | nv-diagnostics | (debugging, with `--vk-serial`) a lost GPU's dump has no shader error details |
 | swapchain | off-screen only |

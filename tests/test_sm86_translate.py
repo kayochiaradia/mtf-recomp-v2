@@ -14,6 +14,7 @@ import _sm86
 
 from sm86.front.program import ProgramDecoder
 from sm86.glsl import Options, Unsupported, translate
+from sm86.glsl.attrs import PATCH_LOCATION_TOP
 from sm86.spirv import features
 from sm86.spirv.sdk import SdkMissing
 
@@ -190,7 +191,9 @@ class TranslateTest(unittest.TestCase):
         ], header)  # fmt: skip
         self.assertIn("gl_TessLevelOuter[3] = uintBitsToFloat(r3);", tr.glsl)
         self.assertIn("gl_TessLevelInner[1] = uintBitsToFloat(r5);", tr.glsl)
-        self.assertIn("layout(location = 31) patch out vec4 patch_attr0;", tr.glsl)
+        # per-patch generic 0 at the last location every device has for per-patch outputs (120 components)
+        self.assertIn("layout(location = 29) patch out vec4 patch_attr0;", tr.glsl)
+        self.assertLessEqual((PATCH_LOCATION_TOP + 1) * 4, 120)
         self.assertIn("gl_out[gl_InvocationID].gl_Position[0]", tr.glsl)
         self.assertIn("layout(vertices = 4) out;", tr.glsl)
         self.compiles(tr, "tess_control")

@@ -125,6 +125,9 @@ T(t_robust2) {
     return c->robust2 = p->robust2.robustBufferAccess2;
 }
 T(t_u8) { (void)pd; return c->index_u8 = p->u8.indexTypeUint8; }
+T(t_multi_draw) { (void)pd; return c->multi_draw_indirect = p->f.features.multiDrawIndirect; }
+T(t_ind_first) { (void)pd; return c->indirect_first_instance = p->f.features.drawIndirectFirstInstance; }
+T(t_ind_count) { (void)pd; return c->draw_indirect_count = p->f12.drawIndirectCount; }
 T(t_fault) {
     (void)pd;
     c->fault_binary = p->fault.deviceFaultVendorBinary;
@@ -185,6 +188,14 @@ static const Row ROWS[] = {
                     "constant banks)", "robustBufferAccess: reads past a binding stay inside it (not zero)", 'O',
      t_robust2},
     {"index-uint8", "VK_EXT_index_type_uint8", "8-bit indices widened to 16 bits on the replay thread", 'O', t_u8},
+    // vk-backend.md#indirect-draws: the grass courts' blades
+    {"multi-draw-indirect", "multiDrawIndirect (several records in one indirect draw)",
+     "one indirect draw command per record", 'O', t_multi_draw},
+    {"draw-indirect-first-instance", "drawIndirectFirstInstance (an indirect record's base instance)",
+     "a record's base instance must be 0 there: the arguments are the GPU's, not checked (logged once at the first "
+     "indirect draw)", 'O', t_ind_first},
+    {"draw-indirect-count", "drawIndirectCount (Vulkan 1.2: the number of indirect draws from GPU memory)",
+     "MultiDraw...IndirectCount draws are not drawn (logged)", 'O', t_ind_count},
     {"device-fault", "VK_EXT_device_fault (what the driver says when the GPU is lost)",
      "a lost GPU is reported without the driver's fault addresses", 'O', t_fault},
     {"nv-diagnostics", "VK_NV_device_diagnostics_config (with --vk-serial: shader error details in a lost GPU's dump)",
@@ -239,6 +250,8 @@ void vk_caps_log(const VkCaps *c) {
     struct { const char *name; int on; } r[] = {
         {"host-import", c->host_import}, {"depth-clip-control", c->depth_clip_control},
         {"custom-border-color", c->custom_border}, {"robustness2", c->robust2}, {"index-uint8", c->index_u8},
+        {"multi-draw-indirect", c->multi_draw_indirect}, {"draw-indirect-first-instance", c->indirect_first_instance},
+        {"draw-indirect-count", c->draw_indirect_count},
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
         {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
         {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
