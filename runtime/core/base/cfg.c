@@ -112,7 +112,13 @@ static const CfgRow ROWS[] = {
     {"audio-capture", "MTF_AUDIO_CAPTURE", CFG_INT, "0", 0, 3600,
      "seconds of the game's mixed audio to write to <capture-dir>/<run>.wav (0: none)"},
     {"shared-font", "MTF_SHARED_FONT", CFG_STR, "", 0, 0,
-     "a TrueType or OpenType font file for the console's built-in fonts (empty: the system's; docs/user/fonts.md)"},
+     "other fonts in place of the project's for the console's built-in fonts: a TrueType or OpenType file for every "
+     "type, system (the system's font), or <type>=<file> items joined by ';' (docs/user/fonts.md#options)"},
+    {"font-dir", "MTF_FONT_DIR", CFG_STR, "@build/fonts", 0, 0,
+     "folder of the project's fonts (tools/fonts/build_fonts.py); fonts/ beside the executable when it has none"},
+    {"button-glyphs", "MTF_BUTTON_GLYPHS", CFG_STR, "auto", 0, 0,
+     "the buttons drawn on screen: auto (those of player 1's controller), nintendo, xbox, xbox360, playstation, "
+     "dualshock3, steam, generic or keyboard (docs/user/fonts.md#button-icons)"},
     {"capture", "MTF_CAPTURE", CFG_INT, "0", 0, 100000,
      "write the graphics work of the first N presented frames to <capture-dir>/<run>.nvncap; 0: off"},
     {"capture-dir", "MTF_CAPTURE_DIR", CFG_STR, "@build/captures", 0, 0, "folder of the graphics captures"},

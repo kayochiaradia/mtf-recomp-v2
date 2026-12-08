@@ -1157,10 +1157,10 @@ _ZN2nn3pia23ZSTD_trace_compress_endEyPKNS0_10ZSTD_TraceE	import	nn::pia	todo
 _ZN2nn3pia25ZSTD_trace_compress_beginEPKNS0_11ZSTD_CCtx_sE	import	nn::pia	todo			
 _ZN2nn3pia25ZSTD_trace_decompress_endEyPKNS0_10ZSTD_TraceE	import	nn::pia	todo			
 _ZN2nn3pia27ZSTD_trace_decompress_beginEPKNS0_11ZSTD_DCtx_sE	import	nn::pia	todo			
-_ZN2nn2pl17GetSharedFontSizeENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
+_ZN2nn2pl17GetSharedFontSizeENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
+_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC with the project's own font set (docs/dev/reference/fonts.md)
 _ZN2nn5prepo10PlayReport3AddEPKcRKNS0_5ArrayE	import	nn::prepo	todo			
 _ZN2nn5prepo10PlayReport3AddEPKcS3_	import	nn::prepo	todo			
 _ZN2nn5prepo10PlayReport3AddEPKcb	import	nn::prepo	todo			
@@ -2291,8 +2291,8 @@ nn::lm::ILogService#0	ipc	lm	service	runtime/sdk/services/lm.c	runtime/tests/tes
 nn::lm::ILogger#1	ipc	lm	service	runtime/sdk/services/lm.c	runtime/tests/test_services.c	SetDestination: kept (the console default)
 nn::pctl::detail::ipc::IParentalControlService#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	Initialize; phase 3
 nn::pctl::detail::ipc::IParentalControlServiceFactory#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	CreateServiceWithoutInitialize; phase 3
-nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK)
-nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2010	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	GetBuiltInFontData: loaded, type, flag, offset, size; a stand-in font for types 0..5 (docs/dev/reference/fonts.md)
+nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c;runtime/sdk/services/pl_buttons.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK); the set's six fonts, the button font's glyphs set for player 1's controller before it is mapped
+nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2010	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	GetBuiltInFontData: loaded, type, flag, offset, size; the project's own font for each of types 0..5 (Noto-made text fonts, MTFR Buttons), or the shared-font option's (docs/dev/reference/fonts.md)
 sm:#0	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	RegisterClient (TIPC); phase 3
 sm:#1	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	GetServiceHandle (TIPC): the NPDM access check; phase 3
 nn::timesrv::detail::service::IStaticService#20	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_ipc.c	GetSharedMemoryNativeHandle: the time shared memory; phase 3
