@@ -1,4 +1,4 @@
-# 0011. Virtual amiibo without Nintendo's keys
+# 0012. Virtual amiibo without Nintendo's keys
 
 Status: accepted (phase 10, 2026-12-07). Follows `0004-services-at-the-ipc-boundary.md` (nfp:user is answered at the IPC
 boundary) and the project rule that no key, firmware or anything of Nintendo's is asked for, stored or shipped

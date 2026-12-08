@@ -89,9 +89,37 @@ Per family:
   the face buttons as `docs/user/controllers.md#other-gamepads` says; a corrected line in `--gamepad-mappings` fixes
   them.
 
+## Fonts
+
+The project's own font set and button icons (decision 0011, `docs/dev/reference/fonts.md`), branch `own-fonts` on main
+8266fea, `avx2`, on the test PC above (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200). No gamepad was
+connected in any run, so `button-glyphs=auto` was only seen choosing the keyboard; the other families were forced with
+the option.
+
+| Set | In the game | On the specimen sheet only |
+|---|---|---|
+| `nintendo` | 2026-12-08, Vulkan: the title screen's "Aperte L + R" with our L and R icons (`--gamepads 0`, a pad script) | |
+| `playstation` | 2026-12-08, Vulkan: the title screen with L1 and R1 (`--button-glyphs playstation`) | |
+| `keyboard` | 2026-12-08, Vulkan: the title screen with the Q and O key caps (`--button-glyphs keyboard`); null graphics: chosen by `auto` with no gamepad, after a 0.56 s wait | the d-pad and stick clusters (four small keys) |
+| `xbox` (`label` and `position`), `xbox360`, `dualshock3`, `steam`, `generic` | not seen | `build/fonts-specimen.png` (`tools/fonts/specimen.py`), 2026-12-08 |
+| every set | | the face buttons, the sticks, the d-pad and its directions, + and -, HOME, capture (the title screen shows only L and R) |
+
+The game's own screens on the route to the main menu show icons only on the title screen; the five first-visit cards
+and the main menu show none (run of 2026-12-08, `--button-glyphs playstation`, 57.8 fps on the main menu).
+
+Languages (2026-12-07, null graphics, 30 s each on `routes/main-menu-new-save.txt`, a scratch trace of the font engine
+not kept): ja, ko, zh-Hans and zh-Hant: every `LoadFont` of the set returned error 0 (168 to 170 loads each of MTFR
+Sans, MTFR Buttons and the language's font); pt-BR the same in its runs. Their text was not looked at on the game's
+screen; on the specimen sheet a line in each of the 14 languages draws with no missing glyph.
+
+To check with a real controller of each family: start with it connected and see the log line `pl: button icons:
+<family> (<layout>) for player 1's <controller>` and the title screen's L and R in its style (Xbox LB and RB,
+PlayStation, Steam and generic L1 and R1).
+
 ## Not tested
 
-- Every gamepad family on a real device (the controller table above).
+- Every gamepad family on a real device (the controller table above), and the button icons `auto` chooses for each
+  (Fonts above).
 - AMD and Intel GPUs (discrete and integrated), on any driver: nothing on the default path is NVIDIA-only (the
   capability table tests features, not vendors: `docs/dev/reference/vk-caps.md`), but no run proves it.
 - A driver without `VK_EXT_external_memory_host`: the copy mode was run by forcing it on NVIDIA.

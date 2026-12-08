@@ -86,6 +86,31 @@ RENHDRUM_SRC = Pin('RenHDrum', '0.7.2', 'https://github.com/trzz1214/RenHDrum/ar
 RENHDRUM_DLL = Pin('renhdrum.dll', '0.7.2',
                    'https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2/renhdrum.dll',
                    '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d', '', 'MIT OR Apache-2.0')
+# The sources of the project's own font set (tools/fonts/build_fonts.py, decision 0011): Noto Sans 2.015 (unhinted
+# TrueType, from the Noto project's release site at a fixed commit) and the regional subsets of Noto Sans CJK 2.004
+# (OpenType/CFF, from noto-cjk at a fixed commit), with their licence texts. Single files (folder ''); hashes measured
+# at the first download.
+_NOTO = 'https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts/'
+_CJK = 'https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/'
+FONT_PINS = (
+    Pin('NotoSans-Regular.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Regular.ttf',
+        'f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8', '', 'OFL-1.1'),
+    Pin('NotoSans-Bold.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Bold.ttf',
+        '87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9', '', 'OFL-1.1'),
+    Pin('NotoSansJP-Regular.otf', '2.004', _CJK + 'SubsetOTF/JP/NotoSansJP-Regular.otf',
+        'dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073', '', 'OFL-1.1'),
+    Pin('NotoSansSC-Regular.otf', '2.004', _CJK + 'SubsetOTF/SC/NotoSansSC-Regular.otf',
+        'faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9', '', 'OFL-1.1'),
+    Pin('NotoSansTC-Regular.otf', '2.004', _CJK + 'SubsetOTF/TC/NotoSansTC-Regular.otf',
+        '5bab0cb3c1cf89dde07c4a95a4054b195afbcfe784d69d75c340780712237537', '', 'OFL-1.1'),
+    Pin('NotoSansKR-Regular.otf', '2.004', _CJK + 'SubsetOTF/KR/NotoSansKR-Regular.otf',
+        '69975a0ac8472717870aefeab0a4d52739308d90856b9955313b2ad5e0148d68', '', 'OFL-1.1'),
+    Pin('Noto Sans OFL.txt', 'ffaec0a7', 'https://raw.githubusercontent.com/notofonts/latin-greek-cyrillic/'
+        'ffaec0a756877220dbf718ce08b8479a0be82479/OFL.txt',
+        'cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a', '', 'OFL-1.1'),
+    Pin('Noto Sans CJK LICENSE', 'f8d15753', _CJK + 'LICENSE',
+        '6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2', '', 'OFL-1.1'),
+)
 
 # The decoder only: VP9 decoding, 8-bit (every movie is profile 0), threads, the CPU's SIMD found at run time; no
 # encoder, VP8, post-processing (the console's decoder does none), tools, tests or WebM I/O (the SDK demuxes).

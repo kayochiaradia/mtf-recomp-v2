@@ -374,7 +374,7 @@ them; `auddmg:u` answers the server's device question. `audio.md#audu`, `audio.m
 
 ### pl:u
 
-(Phase 5a2.) The built-in fonts: 2000 the shared memory, 2010 `GetBuiltInFontData`. `fonts.md`.
+(Phase 5a2.) The built-in fonts: 2000 the shared memory, 2010 `GetBuiltInFontData`, served with the project's own font set (decision 0011). `fonts.md`.
 
 ### Services not implemented yet
 

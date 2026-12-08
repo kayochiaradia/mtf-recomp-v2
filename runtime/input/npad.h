@@ -63,6 +63,7 @@ void npad_choose(int player, NpadChoice choice, const char *id);
 // in the log and its player is automatic until it connects; the automatic controllers seated meanwhile take the lowest
 // free npads again. Once per run; the later calls do nothing.
 void npad_choices_settle(void);
+int npad_choices_settled(void);   // 1 once npad_choices_settle ran
 
 // ---- player 1's controller, for the button icons (input.c, input_player1_look; input.md#for-button-icons)
 typedef struct {

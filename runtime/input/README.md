@@ -19,7 +19,7 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 | `pad_sdl.c` | SDL3 loaded at run time on a thread of its own ("gamepads"): hot-plug, readings every 2 ms, rumble and player numbers applied, unknown joysticks' fallback mapping, identities, RenHDrum's HD rumble on one controller, the player options settled once the start's gamepads are found; `--list-controllers`' lines |
 | `pad_script.c` | The scripted Pro Controller: `--pad-script <file>[;<file>...]`, steps by time since the run started (buttons, sticks, motion, OFF) |
 | `pad_keyboard.c` | The keyboard of the game's window as a Pro Controller |
-| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`) |
+| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`, `input_wait_start_controllers`) |
 
 Self-tests: `input-pad-script`, `input-maps`, `input-hid-shmem`, `input-players`, `input-six-axis`,
 `input-joycons`, `input-families`, `input-hid-service`, `input-choices`, `input-look` (`runtime/tests/test_input.c`).

@@ -26,7 +26,6 @@ flowchart LR
     B --> C["lift main, sdk"] --> D["capture the game's NRO"] --> E["lift the NRO"] --> F["compile game library"]
     B --> G["extract shaders"] --> H["translate SM86 to SPIR-V"] --> I["shader pack"]
     B --> J["index the archive 42"]
-    K["make system fonts"]
   end
   subgraph BOOT["Boot: every launch"]
     direction TB
@@ -87,7 +86,7 @@ import from each other's internals: they share `tools/common/`. The gate checks 
 | Controller | `PadDevice` (state, rumble, motion, identity) | SDL gamepad, keyboard, Steam Deck, scripted (tests) |
 | Network transport | `LanTransport` (announce, scan, session) | UDP/TCP on the LAN, loopback (tests) |
 | Setting | one declarative table: key, type, values, default (the game's), live or restart, where shown | the menu, the ini file, `recomplauncher.json` and the docs are generated from it |
-| Setup step | `Step` (key, current, run) | check, extract, lift, capture, compile, shaders, fonts, index, warm |
+| Setup step | `Step` (key, current, run) | check, extract, lift, capture, compile, shaders, index, warm |
 
 Every engine and device reports *why* it is unavailable in words the menu can show. Nothing is silently replaced: a
 saved choice that cannot run here stays saved and its row says why.
@@ -187,11 +186,11 @@ The gate (`tools/gate.py`) runs every level that needs no game on each change, a
 ```
 <install>/
   mtf-recomp(.exe)          the runtime, without the game
+  fonts/                    the project's own font set and its licences (decision 0011), shipped with the runtime
   game/                     everything made from the player's copy
     exefs/  code/           extracted modules; the compiled game library
     shaders/                the shader pack and the driver's pipeline cache (per GPU and driver)
     romfs/                  the archive's index and side file (the .nup is read in place)
-    fonts/                  system fonts made on this PC
     setup-state.json        the steps' keys
   save/  config/  logs/     the player's data; never touched by an update or a rebuild
 ```

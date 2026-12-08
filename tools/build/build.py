@@ -15,7 +15,8 @@ The default is this PC's level (CPUID, through a small probe built once); `--var
 A game build follows the setup order of docs/dev/reference/nro-module.md#setup-order: when no NRO was captured for
 the version yet, it builds without one, boots that build once until ldr:ro captures the NRO (tools/build/nro_setup.py),
 lifts the NRO into its slot and builds again with it (--no-capture stops after the first build). It also runs the NVN
-driver survey (tools/survey/nvn_driver.py) when its tables are missing or older than sdk.
+driver survey (tools/survey/nvn_driver.py) when its tables are missing or older than sdk, and makes the project's
+font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged).
 
 Usage: uv run python tools/build/build.py [--variant auto|avx2|noavx2|both] [--no-game] [--version 1.1.1]
                                           [--target windows|linux] [--jobs N] [--clean] [--no-capture]
@@ -41,6 +42,9 @@ sys.path.insert(0, str(ROOT / "tools" / "build"))
 import deps  # noqa: E402
 import nro_setup  # noqa: E402
 from toolchain import NO_CLANG, find_clang  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "tools" / "fonts"))
+from build_fonts import main as fonts_main  # noqa: E402
 
 VARIANTS = {"avx2": ("-march=x86-64-v3", 3), "noavx2": ("-march=x86-64-v2", 2)}
 COMMON = ["-std=gnu11", "-fno-strict-aliasing", "-g1"]
@@ -332,6 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     via_wsl = args.target == "linux" and os.name == "nt"
     print(f"build: clang {'clang (WSL ' + WSL_DISTRO + ')' if via_wsl else clang}", flush=True)
     if not args.no_game and not (regenerate(args.version) and driver_survey(args.version)):
+        return 1
+    if not args.no_game and fonts_main(["--jobs", str(min(4, args.jobs))]) != 0:   # the set the game reads (pl:u)
         return 1
     ok, exes = True, {}
     for v in variants:

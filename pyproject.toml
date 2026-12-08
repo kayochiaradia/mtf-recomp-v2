@@ -4,11 +4,14 @@ version = "0.0.0"
 description = "Static recompilation of Mario Tennis Fever (Switch 2) to PC: tools and gate"
 requires-python = ">=3.14"
 dependencies = [
+    "fonttools>=4.60",
     "numpy>=2.5.5",
+    "skia-pathops>=0.9",
 ]
 
 [dependency-groups]
 dev = [
+    "pillow>=11",
     "ruff>=0.14",
     "unicorn>=2.1.4",
 ]

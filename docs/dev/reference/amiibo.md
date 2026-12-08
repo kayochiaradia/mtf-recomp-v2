@@ -8,7 +8,7 @@ machine over the NFC readers of the controllers; what is held to a reader comes 
 presented. The second source is a **virtual amiibo**: the player points at a dump of a figure they own and the
 service behaves as if that figure were on the reader. There is one code path in the service for both.
 
-No key of Nintendo's is used, asked for or stored (decision `0011-virtual-amiibo-without-keys.md`).
+No key of Nintendo's is used, asked for or stored (decision `0012-virtual-amiibo-without-keys.md`).
 
 ## How it works
 
@@ -87,7 +87,7 @@ mounts the tag and reads the structures `ModelInfo`, `CommonInfo`, `RegisterInfo
 |---|---|---|
 | Device states, events, commands, structure layouts | switchbrew's | |
 | The tag's UID and model block | read from the player's dump | |
-| Owner settings, write counter, application area | the same results through the same commands | kept in the runtime's record, not in the dump: no key is used (decision 0011); a dump's own encrypted data is ignored, so a figure's saved progress does not come from the dump |
+| Owner settings, write counter, application area | the same results through the same commands | kept in the runtime's record, not in the dump: no key is used (decision 0012); a dump's own encrypted data is ignored, so a figure's saved progress does not come from the dump |
 | One reader per tag | | the tag is held at the first reader that exists |
 | Tag removal | the deactivate event, the mount ends | a person cannot remove the tag by hand: `remove` in `present.txt` or `nfc_remove` |
 | The owner Mii | | built, not the console's default (above) |
