@@ -12,6 +12,8 @@ Routes (pad scripts under docs/dev/game/routes/, each from a fixed save state so
   practice   an empty save: title movie, title screen, then 60 s standing on the practice court (the tutorial)
   tournament a save that finished the tutorial: main menu, Torneio with the defaults, then 60 s in the first match
              on the stadium grass court, waiting to serve
+  adventure  a save that finished the tutorial: main menu, Aventura, a new game, then the story's opening movie
+             (2560x1440 VP9) through its captions to its end
 A run opens the game's window (never full screen), without sound (`--audio null`: the console's timing is kept),
 and ends by itself (`--seconds`). While another mtf-recomp is running the tool waits: two runs at once would
 measure each other.
@@ -42,6 +44,7 @@ ROUTES = {
     "menu": ("docs/dev/game/routes/main-menu.txt", True, 100, "5400,5700"),
     "practice": ("docs/dev/game/routes/practice-vk.txt", False, 100, "5400,5700"),
     "tournament": ("docs/dev/game/routes/tournament-vk.txt", True, 150, "8000,8600"),
+    "adventure": ("docs/dev/game/routes/adventure-story-vk.txt", True, 380, "4800,12600,18000"),
 }
 EXE_NAME = "mtf-recomp.exe" if os.name == "nt" else "mtf-recomp"
 
