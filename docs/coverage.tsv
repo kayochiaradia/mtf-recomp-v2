@@ -1161,23 +1161,23 @@ _ZN2nn2pl17GetSharedFontSizeENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/g
 _ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
 _ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
 _ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE	import	nn::pl	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; entered on the boot; pl:u answered at IPC (docs/dev/reference/fonts.md)
-_ZN2nn5prepo10PlayReport3AddEPKcRKNS0_5ArrayE	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport3AddEPKcS3_	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport3AddEPKcb	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport3AddEPKcl	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReport9SetBufferEPvm	import	nn::prepo	todo			
-_ZN2nn5prepo10PlayReportC2EPKc	import	nn::prepo	todo			
-_ZN2nn5prepo27AddInternetConnectionStatusEPNS0_10PlayReportEPKcS4_S4_	import	nn::prepo	todo			
-_ZN2nn5prepo5Array3AddERKNS0_6StructE	import	nn::prepo	todo			
-_ZN2nn5prepo5Array3AddEb	import	nn::prepo	todo			
-_ZN2nn5prepo5Array3AddEl	import	nn::prepo	todo			
-_ZN2nn5prepo5Array9SetBufferEPvm	import	nn::prepo	todo			
-_ZN2nn5prepo5ArrayC2Ev	import	nn::prepo	todo			
-_ZN2nn5prepo6Struct3AddEPKcb	import	nn::prepo	todo			
-_ZN2nn5prepo6Struct3AddEPKcl	import	nn::prepo	todo			
-_ZN2nn5prepo6Struct9SetBufferEPvm	import	nn::prepo	todo			
-_ZN2nn5prepo6StructC2Ev	import	nn::prepo	todo			
+_ZN2nn5prepo10PlayReport3AddEPKcRKNS0_5ArrayE	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport3AddEPKcS3_	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport3AddEPKcb	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport3AddEPKcl	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/prepo.c	runtime/tests/test_system.c	sdk's own code, lifted; sends prepo:u IPrepoService command 10105 SaveReportWithUser (docs/dev/reference/services.md#prepou); the report is checked, counted and dropped
+_ZN2nn5prepo10PlayReport9SetBufferEPvm	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo10PlayReportC2EPKc	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo27AddInternetConnectionStatusEPNS0_10PlayReportEPKcS4_S4_	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array3AddERKNS0_6StructE	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array3AddEb	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array3AddEl	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5Array9SetBufferEPvm	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo5ArrayC2Ev	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6Struct3AddEPKcb	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6Struct3AddEPKcl	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6Struct9SetBufferEPvm	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
+_ZN2nn5prepo6StructC2Ev	import	nn::prepo	lifted	recomp/gen.py;runtime/core/loader/link.c		sdk's own code, lifted: builds the report in the caller's buffer, sends nothing
 _ZN2nn2ro10InitializeEv	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2ro12ProtectRelroEPKvS2_S2_S2_S2_	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
@@ -2323,6 +2323,7 @@ nn::pctl::detail::ipc::IParentalControlService#1	ipc	pctl	service	runtime/sdk/se
 nn::pctl::detail::ipc::IParentalControlServiceFactory#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	CreateServiceWithoutInitialize; phase 3
 nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK)
 nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2010	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	GetBuiltInFontData: loaded, type, flag, offset, size; a stand-in font for types 0..5 (docs/dev/reference/fonts.md)
+nn::prepo::detail::ipc::IPrepoService#10105	ipc	prepo:u	service	runtime/sdk/services/prepo.c	runtime/tests/test_system.c	SaveReportWithUser: the report is checked as the console checks it (user, event id 1-31 characters, 1-0x4000 bytes), counted and dropped; never stored or sent
 sm:#0	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	RegisterClient (TIPC); phase 3
 sm:#1	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	GetServiceHandle (TIPC): the NPDM access check; phase 3
 nn::timesrv::detail::service::IStaticService#20	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_ipc.c	GetSharedMemoryNativeHandle: the time shared memory; phase 3

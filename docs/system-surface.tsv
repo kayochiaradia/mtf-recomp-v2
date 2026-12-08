@@ -1781,33 +1781,33 @@ pl:u	nn::pl::sharedresource::detail::IPlatformSharedResourceManager	2000	GetShar
 pl:u	nn::pl::sharedresource::detail::IPlatformSharedResourceManager	2010	GetBuiltInFontData	type 6, in 0x4	yes	tested
 pl:u	nn::pl::sharedresource::detail::IPlatformSharedResourceManager	2020		type 6, in 0xc, A1, B1	open	missing: no command
 pl:u	nn::pl::sharedresource::detail::IPlatformSharedResourceManager	2100		type 6, in 0x8, 1 copy	open	missing: no command
-prepo:u	nn::prepo::detail::ipc::IAsyncContext	0		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IAsyncContext	1		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IAsyncContext	2		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10100		type 6, in 0x8, X1, A1, pid, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10101		type 6, in 0x18, X1, A1, pid, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10102		type 6, in 0x8, X1, A1, pid, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10103		type 6, in 0x18, X1, A1, pid, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10104		type 6, in 0x8, X1, A1, pid, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10105		type 6, in 0x18, X1, A1, pid, domain	yes	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10200		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10300		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10400		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	10500		type 6, in 0x28, X1, 1 copy, pid, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	20100		type 6, in 0x8, X1, A1, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	20101		type 6, in 0x18, X1, A1, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	20200		type 6, in 0x8, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30100		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30200		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30300		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30400		type 6, in 0x0, B1, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30401		type 6, in 0x0, B1, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30500		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	30600		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	40100		type 6, in 0x0, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	40101		type 6, in 0x1, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	50100		type 6, in 0x0, B1, domain	open	missing: no service
-prepo:u	nn::prepo::detail::ipc::IPrepoService	90100		type 6, in 0x0, B1, domain	open	missing: no service
+prepo:u	nn::prepo::detail::ipc::IAsyncContext	0		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IAsyncContext	1		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IAsyncContext	2		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10100		type 6, in 0x8, X1, A1, pid, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10101		type 6, in 0x18, X1, A1, pid, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10102		type 6, in 0x8, X1, A1, pid, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10103		type 6, in 0x18, X1, A1, pid, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10104		type 6, in 0x8, X1, A1, pid, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10105	SaveReportWithUser	type 6, in 0x18, X1, A1, pid, domain	yes	tested
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10200		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10300		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10400		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	10500		type 6, in 0x28, X1, 1 copy, pid, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	20100		type 6, in 0x8, X1, A1, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	20101		type 6, in 0x18, X1, A1, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	20200		type 6, in 0x8, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30100		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30200		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30300		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30400		type 6, in 0x0, B1, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30401		type 6, in 0x0, B1, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30500		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	30600		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	40100		type 6, in 0x0, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	40101		type 6, in 0x1, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	50100		type 6, in 0x0, B1, domain	open	missing: no command
+prepo:u	nn::prepo::detail::ipc::IPrepoService	90100		type 6, in 0x0, B1, domain	open	missing: no command
 ldr:ro	nn::ro::detail::IRoInterface	0	MapManualLoadModuleMemory	type 6, in 0x28, pid	yes	tested
 ldr:ro	nn::ro::detail::IRoInterface	1		type 6, in 0x10, pid	open	missing: no command
 ldr:ro	nn::ro::detail::IRoInterface	2	RegisterModuleInfo	type 6, in 0x18, pid	yes	tested

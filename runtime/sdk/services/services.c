@@ -21,5 +21,6 @@ void services_register_all(void) {
     ipc_service_register("nfp:user", nfp_user_new);
     ipc_service_register("pctl", pctl_new);
     ipc_service_register("pl:u", pl_u_new);
+    ipc_service_register("prepo:u", prepo_u_new);
     ipc_service_register("time:u", time_u_new);
 }

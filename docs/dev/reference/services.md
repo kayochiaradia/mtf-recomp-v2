@@ -151,11 +151,41 @@ Atmosphère's result headers for `fs` and `ro`, values only):
 | 22 | `ldr:ro` | 3 AlreadyLoaded, 4 InvalidNro, 6 InvalidNrr, 7 TooManyNro, 9 NotAuthorized, 11 InvalidBssSize, 1025 InvalidAddress, 1026 InvalidSize, 1029 NotRegistered, 1030 InvalidSession (`ro_checks.h`) |
 | 124 | `acc:u0` | 20 NullArgument, 100 UserNotFound |
 | 128 | `appletOE` | 2 NoStorage, 502 storage already opened, 503 out of bounds |
+| 129 | `prepo:u` | 1 a refused report (assumed: `#prepou`) |
 
 ### pctl
 
 0 `CreateService` and 1 `CreateServiceWithoutInitialize` give an `IParentalControlService`; 1 `Initialize`. A console
 with no parental controls set: nothing is restricted.
+
+### prepo:u
+
+`IPrepoService` (`prepo.c`): only 10105 `SaveReportWithUser`, the one command the game's code reaches (`nn::prepo::
+PlayReport::Save`, called from 7 functions of the NRO). Its request: the user's Uid (16 bytes) and a reserved `u64`, the
+client's process id, the event id in a pointer (X) buffer and the report in a map alias (A) buffer.
+
+What the console does: it keeps the report locally and sends it to Nintendo later, when the player allows it and the
+console is online. What this host does: the same checks, then the report is counted and dropped. Nothing is written to
+disk and nothing leaves the process, whatever the options; an offline console never sends one either, so the game
+cannot tell. The checks, all answered 129-1:
+
+- the user must be the console's user (`account_is_user`);
+- the event id buffer is 1 to 0x20 bytes and holds a string of 1 to 31 characters with its NUL;
+- the report is 1 to 0x4000 bytes of guest memory. Its contents are the SDK's (a MessagePack map written by
+  `PlayReport::Add`) and are not parsed: the host has no use for them.
+
+A request without the process id is `R_INVALID_HANDLE` (the same as the other services that need it), one with
+fewer than 0x18 bytes of arguments `R_INVALID_SIZE`. The log has one line per report with its event id and size.
+
+Name: switchbrew (BCAT services, checked 2026-12-08) lists 10105 as `SaveReportWithUser` on firmware 10.0.0-20.5.0 and
+`SaveReportWithUserOld3` from 21.0.0 (where 10107 takes the name); the request layout and the result codes are not on
+that page and are not confirmed.
+
+Assumptions (none measured on a console): the result 129-1 for every refused report (the SDK's own client uses
+129-5 for a report with no buffer and 129-106 as "try again", so the module is right and the description is a guess);
+that the console refuses an unknown user (it may accept it); the largest report, 0x4000 (switchbrew's figure, the
+SDK's `BufferSizeMax` was not read); the event id buffer, 0x20. The other 23 commands of the interface have no caller
+reachable from the game and stay unanswered: the first one sent stops the run naming it.
 
 ### time:u
 
@@ -351,6 +381,7 @@ test_ipc.c`:
 | `services-pl` | (phase 5a2) `pl:u` 2000 and 2010 (`fonts.md#how-to-test-it`) |
 | `audio-*` (`test_audio.c`) | (phase 5a2) `aud:u`, `auddmg:u`, the ADSP, the sinks, transfer memory (`audio.md#self-tests`) |
 | `services-nfp` (`test_nfp.c`) | `nfp:user` through its manager: GetState before and after InitializeNfp, the process id, ListDevices with no controller, with a Pro Controller, a handheld, a left and a right Joy-Con, and a buffer for one handle; StartDetection, GetDeviceState, a second StartDetection, StopDetection, a controller that goes away; every command that needs a tag; the three events never signalled; FinalizeNfp; command 300 |
+| `services-prepo` (`test_system.c`) | `prepo:u` 10105: a valid report and the largest, one byte too many, an empty report, event ids of 0, 0x21 bytes, without a NUL and empty, an unknown and a zero user, no event id buffer, no process id, short arguments, a report that is not guest memory; only the two valid ones are counted |
 | `services-language` | tags to codes: exact codes, regions, Chinese scripts, unknown languages |
 | `saves-fsp-srv` (`test_saves.c`) | `fsp-srv` 51 and the save's file system (`saves.md#how-to-test-it`) |
 | `ro-checks`, `ro-session`, `ro-map-code` (`test_ro.c`) | `ldr:ro`'s checks, the command order, the code mapping (`nro-module.md#how-to-test-it`) |
@@ -379,6 +410,6 @@ test_ipc.c`:
 ## Code files
 
 `runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
-`applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `time.c`, `fsp_srv.c`,
+`applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `prepo.c`, `time.c`, `fsp_srv.c`,
 `fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`), `runtime/nfc/`; `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
-`runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`.
+`runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`, `test_system.c`.

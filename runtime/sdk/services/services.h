@@ -53,5 +53,9 @@ IpcObject *nfp_user_new(void);  // nfp.c
 // nfp.c, for the self-tests: where the NFC readers come from, a function giving the style an npad shows (0: no
 // controller); NULL restores hid's (runtime/input/npad.c)
 void nfp_set_npad_source(uint32_t (*style)(uint32_t npad_id));
+IpcObject *prepo_u_new(void);   // prepo.c
+// prepo.c, for the self-tests: reports accepted since the start, and the event id of the last one
+uint64_t prepo_saved_count(void);
+const char *prepo_last_event(void);
 IpcObject *time_u_new(void);    // time.c
 IpcObject *pl_u_new(void);      // pl.c
