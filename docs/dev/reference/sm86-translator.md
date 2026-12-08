@@ -84,7 +84,14 @@ Rules: a fragment perspective input arrives multiplied by w; the pattern `IPA a[
 tessellation control program writes its own invocation's outputs. Per-patch generics take locations from 31 down so
 the control and evaluation programs, translated apart, agree; a collision with a per-vertex location is refused by
 name. The vertex stage writes `gl_PointSize = POINT_SIZE` (a specialization constant) first and `gl_Position =
-(0, 0, 0, 1)` before the program: components a program leaves unwritten are 0, 0, 0, 1 on the console.
+(0, 0, 0, 1)` before the program: components a program leaves unwritten are 0, 0, 0, 1 on the console. The same holds
+for generics: every generic output a vertex, tessellation or geometry program declares starts at (0, 0, 0, 1) before
+its body (`initial_outputs`; a tessellation control program its own invocation's vertex), so a component the program
+never writes reaches the next stage as on the console, not undefined (the old project's 621e5b0: the ball trail's
+fragment program multiplies its opacity by an input w the vertex program does not write). A geometry program's outputs
+start so once, not again after each `EmitVertex` (GLSL leaves them undefined after an emit; what the console keeps there
+is not known; none of the game's geometry programs was seen to rely on it). An input no stage writes at all is the
+pipeline's part (`vk-pipelines.md#module-variants`).
 
 The passthrough geometry program (header word 0 bit 24, 7 of the game's) hands its input primitive on: without
 NV_geometry_shader_passthrough the translator emits it itself, copying all 32 generics and the position, applying the
@@ -206,14 +213,16 @@ state (topology, tessellation mode, point size, transform feedback).
 
 ## Options
 
-`sm86.glsl.Options` (`gs_input`, `tess_domain`, `tess_spacing`, `tess_winding`). `translate_all.py`: `--shaders`
-(default `build/shaders`), `--out` (default `build/sm86/out/<folder>`), `--jobs`, `--flow-seeds`, `--cli N`,
-`--only PREFIX`, `--glsl` (also write the GLSL of each, under `build/`), `--spec`, `--check`.
+`sm86.glsl.Options` (`gs_input`, `tess_domain`, `tess_spacing`, `tess_winding`; `init_outputs`, default True: generic
+outputs start at (0, 0, 0, 1), False only to compare pictures with the translation before 2026-12-08).
+`translate_all.py`: `--shaders` (default `build/shaders`), `--out` (default `build/sm86/out/<folder>`), `--jobs`,
+`--flow-seeds`, `--cli N`, `--only PREFIX`, `--glsl` (also write the GLSL of each, under `build/`), `--spec`, `--check`.
 
 ## How to test it
 
 `python -m unittest discover -s tests -p "test_sm86_*.py"`: the translator on synthetic programs built from field
-names (`tests/test_sm86_translate.py`: vertex outputs and the dropped word, carries and 64-bit shifts without int64,
+names (`tests/test_sm86_translate.py`: vertex outputs and the dropped word, unwritten output components starting at
+(0, 0, 0, 1), carries and 64-bit shifts without int64,
 the w fold, geometry inputs and emission, the passthrough program and a refused at-exit handler, tessellation levels
 and patch locations, tessellation coordinates, texture handles and the descriptor limit, the needs table on made-up
 modules, the validator against the program, a vertex program's interface), the flow structuring and its refusals

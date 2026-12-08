@@ -38,8 +38,18 @@ is made once per shader and change, and the shader's own module is used when not
   demotes to private variables the inputs the vertex program does not write and the outputs nothing reads after it.
   (The old project's translator patch 0019 did the same in its translator; here it is per pipeline, so one module
   serves every vertex program.)
-- **Fragment programs** reading inputs no stage before writes (the console reads zeros there) and writing outputs to
-  targets that are not set (the console drops them): those inputs and outputs become private variables.
+- **Fragment programs** reading inputs no stage before writes and writing outputs to targets that are not set (the
+  console drops them): those inputs and outputs become private variables.
+
+A demoted input starts at (0, 0, 0, 1), the value a generic the stage before did not write has on the console (the
+old project's 621e5b0 and its `vk_pipeline.c`: the ball trail's fragment program multiplies its opacity by such a w;
+this page said "zeros" until 2026-12-08, and the variant left the variable undefined). The w is the bits of 1.0f in an
+integer-typed input too: the console's attribute memory holds those bits whatever type the next stage reads them as.
+The variant adds one `OpConstant` 0 and 1 per component type and an `OpConstantComposite` per vector or array type
+(a geometry input is an array of vertices), and gives the private variable that initializer.
+`--vk-unwritten-inputs 0` leaves it undefined as before, only to compare pictures. Components of a written generic
+that the stage before leaves unwritten are the translator's part: it starts every generic output at (0, 0, 0, 1)
+(`sm86-translator.md#attributes`).
 
 A variant that cannot be made (a use of the variable the rewrite does not handle) is logged with the reason and the
 shader's own module is used. The rewrite follows the SPIR-V 1.6 specification; for SPIR-V before 1.4 demoted
@@ -74,11 +84,15 @@ time (the game's shaders are already machine code).
 
 ## Options
 
-`--vk-cache-dir DIR` (default `build/cache`); `--vk-skip KEYS` for debugging.
+`--vk-cache-dir DIR` (default `build/cache`); `--vk-skip KEYS` for debugging; `--vk-unwritten-inputs 0|1` (default 1:
+a demoted input starts at (0, 0, 0, 1); 0 leaves it undefined, the behaviour before 2026-12-08).
 
 ## How to test it
 
-`gfx-vk-replay` makes graphics pipelines (indexed 8-bit, quads, textured) under the validation layer. The
+`gfx-vk-spirv` (no GPU, `runtime/tests/test_vk_parts.c`): the variant of a fragment and a geometry module compiled
+from GLSL, its demoted input a private variable with the (0, 0, 0, 1) initializer (the array one for each vertex),
+none with the option off, none on a demoted output. `gfx-vk-replay` makes graphics pipelines (indexed 8-bit, quads,
+textured) under the validation layer. The
 live route under `--vk-validation 1` checks every pipeline the game makes (run L91: 0 messages); a cold run with a new
 `--vk-cache-dir` measures creation.
 

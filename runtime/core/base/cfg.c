@@ -88,6 +88,9 @@ static const CfgRow ROWS[] = {
     {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_BOOL, "1", 0, 1,
      "a pool the CPU cannot access is imported when a command first addresses it as a buffer (0: when it is made, as "
      "before; vk-memory.md#lazy-import)"},
+    {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
+     "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the console (0: "
+     "undefined, as before 2026-12-08; vk-pipelines.md#module-variants)"},
     {"vk-cache-dir", "MTF_VK_CACHE_DIR", CFG_STR, "@build/cache", 0, 0, "folder of the Vulkan pipeline cache"},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"},

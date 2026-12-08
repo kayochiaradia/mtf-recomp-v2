@@ -62,6 +62,26 @@ class TranslateTest(unittest.TestCase):
         self.assertEqual(tr.builder.dropped, {0x5C})
         self.compiles(tr, "vertex")
 
+    def test_unwritten_output_components_start_at_0001(self) -> None:
+        """A generic the program writes in part (x, y, z here) starts at (0, 0, 0, 1), before the program's own
+        stores, as on the console (the ball trail's w); the old translation stays available as an option."""
+        prog = [word("mov__RI", Rd=0, Sb=0x3F800000),
+                word("ast", sz="32", Ra=RZ, Ra_offset=0x90, Rb=0, Rc=RZ),
+                word("ast", sz="64", Ra=RZ, Ra_offset=0x94, Rb=0, Rc=RZ),
+                word("exit")]  # fmt: skip
+        tr = glsl_of("vertex", prog)
+        init = "out_attr1 = vec4(0.0, 0.0, 0.0, 1.0);"
+        self.assertIn(init, tr.glsl)
+        self.assertLess(tr.glsl.index(init), tr.glsl.index("out_attr1[0] = uintBitsToFloat(r0);"))
+        self.compiles(tr, "vertex")
+        self.assertNotIn(init, glsl_of("vertex", prog, opts=Options(init_outputs=False)).glsl)
+        tcs = glsl_of("tess_control", [word("ast", sz="32", Ra=RZ, Ra_offset=0x80, Rb=0, Rc=RZ), word("exit")],
+                      _sm86.sph("tess_control", w2=4 << 24))  # fmt: skip
+        self.assertIn("out_attr0[gl_InvocationID] = vec4(0.0, 0.0, 0.0, 1.0);", tcs.glsl)
+        self.compiles(tcs, "tess_control")
+        fs = glsl_of("fragment", [word("exit")], _sm86.sph("fragment", w18=0xF))
+        self.assertNotIn("vec4(0.0, 0.0, 0.0, 1.0)", fs.glsl)
+
     def test_carry_and_64_bit_shifts_without_int64(self) -> None:
         tr = glsl_of("compute", [
             word("iadd3__RRR", Rd=2, Pu=0, Pv=7, Ra=0, Rb=1, Rc=RZ),

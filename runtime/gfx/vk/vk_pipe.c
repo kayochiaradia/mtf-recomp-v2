@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "vk_int.h"
 
 typedef struct PipeEntry { VkGfxKey key; uint64_t cs; VkPipe p; struct PipeEntry *next; } PipeEntry;
@@ -101,7 +102,9 @@ static void timed(uint64_t t0, VkResult r, const char *what, const char *key) {
 // The module stage i uses in this pipeline: a variant when the vertex formats or the stage before need one
 // (vk-pipelines.md#module-variants).
 static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey *k) {
-    VkSpirvChange c = {0};
+    static int init_in = -1;   // --vk-unwritten-inputs: a demoted input reads (0, 0, 0, 1), as on the console
+    if (init_in < 0) init_in = (int)cfg_int("vk-unwritten-inputs");
+    VkSpirvChange c = {.init_in = (uint32_t)init_in};
     if (i == 0) {   // integer attribute formats: integer inputs
         for (uint32_t loc = 0; loc < 16; loc++) {
             if (!(st[0]->inputs_mask >> loc & 1)) continue;

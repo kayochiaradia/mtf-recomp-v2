@@ -41,6 +41,9 @@ class Options:
     tess_domain: str = "quads"
     tess_spacing: str = "equal_spacing"
     tess_winding: str = "ccw"
+    # every generic output of a stage before the fragment stage starts at (0, 0, 0, 1), as on the console; False: left
+    # undefined (the translation before 2026-12-08), only to compare pictures (sm86-translator.md#attributes)
+    init_outputs: bool = True
 
     def check(self) -> None:
         if self.gs_input not in GS_INPUT_VERTICES:
@@ -260,7 +263,7 @@ class _Body:
             return None
 
 
-def prologue(b: Builder) -> list[str]:
+def prologue(b: Builder, opts: Options) -> list[str]:
     regs = ", ".join([f"r{n} = 0u" for n in sorted(b.regs)] + [f"ur{n} = 0u" for n in sorted(b.uregs)]) or "rdummy = 0u"
     preds = ", ".join([f"p{n} = false" for n in range(7)] + [f"up{n} = false" for n in range(7)])
     # precise: no FMUL + FADD fused into an FMA by the compiler, so two programs computing one position (a depth
@@ -274,7 +277,22 @@ def prologue(b: Builder) -> list[str]:
         # the position components a program does not write are (0, 0, 0, 1) on the console; Vulkan leaves them
         # undefined (mkw-recomp: full-screen passes writing only x and y came out wrong on Intel and Adreno)
         out.append("    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);")
-    return out
+    return out + initial_outputs(b, opts)
+
+
+# doc: docs/dev/reference/sm86-translator.md#attributes
+def initial_outputs(b: Builder, opts: Options) -> list[str]:
+    """The generic outputs a stage hands the next one start at (0, 0, 0, 1): on the console a component the program
+    does not write reads so in the next stage (the old project, 621e5b0: the ball trail's vertex program writes x, y
+    and z of a generic and its fragment program multiplies the opacity by w); Vulkan leaves it undefined, and NVIDIA's
+    driver hands on what an earlier draw left there. A tessellation control program starts its own invocation's
+    vertex. A passthrough geometry program copies its inputs instead (passthrough_main)."""
+    if not opts.init_outputs or b.stage not in ("vertex", "tess_control", "tess_eval", "geometry"):
+        return []
+    if getattr(b, "passthrough", False):
+        return []
+    mine = "[gl_InvocationID]" if b.stage == "tess_control" else ""
+    return [f"    out_attr{g}{mine} = vec4(0.0, 0.0, 0.0, 1.0);" for g in sorted(b.out_attrs)]
 
 
 def passthrough_main(b: Builder, opts: Options) -> list[str]:
@@ -339,7 +357,7 @@ def translate(sph: Sph | None, insns: list[Insn], stage: str, shape: tuple[int, 
             raise Unsupported("viewport mask in a passthrough geometry program with invocations")
     head = declarations(b, opts, extra)
     entry = "void sm_main() {" if getattr(b, "passthrough", False) else "void main() {"
-    decl = prologue(b)
+    decl = prologue(b, opts)
     if structured is not None:
         prog = [entry, *decl, *structured, "}"]
     else:

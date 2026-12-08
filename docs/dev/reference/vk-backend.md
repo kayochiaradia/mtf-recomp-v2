@@ -191,7 +191,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
 
 - Self-tests (`--selftest`, no game, any Vulkan device; skipped with the reason without one): `gfx-vk-swizzle`
   (the block-linear order both ways), `gfx-vk-replay` (`replay.md#the-self-test`: a synthetic capture of three
-  frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`. The gate
+  frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`; without a
+  GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`). The gate
   runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).

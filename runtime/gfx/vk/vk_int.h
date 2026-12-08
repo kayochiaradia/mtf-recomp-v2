@@ -272,9 +272,10 @@ typedef struct VkShader {
 } VkShader;
 // ---- pipeline variants of a module (vk_spirv.c): locations demoted to private variables (a passthrough geometry
 // program's copies of generics the stage before does not write, a fragment program's inputs nothing writes and its
-// outputs to targets that are not set), vertex inputs read as integers (an integer attribute format).
+// outputs to targets that are not set), vertex inputs read as integers (an integer attribute format). init_in: a
+// demoted input starts at (0, 0, 0, 1), as on the console (--vk-unwritten-inputs; 0: undefined, as before).
 // doc: docs/dev/reference/vk-pipelines.md#module-variants
-typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in; } VkSpirvChange;
+typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in, init_in; } VkSpirvChange;
 uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, size_t *out_n, char *why, size_t cap);
 // The module of s with change c (the shader's own when c changes nothing; made once per change; the replay thread).
 VkShaderModule vk_shader_module(VkShader *s, const VkSpirvChange *c);
