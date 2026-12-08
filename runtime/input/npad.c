@@ -116,6 +116,9 @@ static struct {
         void *ctx;
     } observers[NPAD_LOOK_OBSERVERS];
     int nobservers;
+    NpadFilter filter;   // the overlay menu's hold on the controllers (npad_filter_set)
+    void *filter_ctx;
+    uint64_t withheld;   // samples the filter took from the game
 } g = {.lock = PLAT_MUTEX_INIT};
 
 static void lock(void) {
@@ -548,10 +551,14 @@ void hid_npad_six_axis(uint32_t h, int started) {
 }
 
 static int g_vibration = -1;   // atomic: npad's copy of the vibration setting; -1 before hid_npad_settings
+static uint64_t g_vib_off;     // atomic: vibration values the game sent that the setting held back
 
 static void on_vibration(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
-    __atomic_store_n(&g_vibration, strtoll(value, NULL, 0) != 0, __ATOMIC_RELAXED);
+    int on = strtoll(value, NULL, 0) != 0;
+    if (__atomic_exchange_n(&g_vibration, on, __ATOMIC_RELAXED) != on)
+        rt_log("hid: vibration %s (the setting); so far %llu vibration values held back", on ? "on" : "off",
+               (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
 }
 
 void hid_npad_settings(void) {
@@ -566,7 +573,8 @@ int hid_npad_vibration_on(void) {
 
 int hid_npad_vibrate(uint32_t h, const PadVibration *v) {
     int i = handle_npad(h), style_index = (int)(h & 0xff), side = (int)((h >> 16) & 0xff), played = 0;
-    if (i < 0 || side > 1 || style_index < 3 || style_index > 7 || !hid_npad_vibration_on()) return 0;
+    if (i < 0 || side > 1 || style_index < 3 || style_index > 7) return 0;
+    if (!hid_npad_vibration_on()) return __atomic_add_fetch(&g_vib_off, 1, __ATOMIC_RELAXED), 0;
     lock();
     Npad *n = &g.np[i];
     if (n->style && n->style == 1u << (style_index - 3)) {   // a handle of the style the npad shows
@@ -795,6 +803,11 @@ void npad_tick(uint64_t now) {
             v->pad->sample(v->pad, now, &s);
             stick_circle(&s.lx, &s.ly), stick_circle(&s.rx, &s.ry);
             s.buttons &= ~0xff0000ull;   // the stick directions are hid's
+            NpadSample f = {v->pad->family, d, s.connected, s.buttons, s.lx, s.ly};
+            if (g.filter && s.connected && g.filter(g.filter_ctx, &f)) {   // the menu holds it: nothing for the game
+                s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
+                g.withheld++;
+            }
         }
         if ((!s.connected) != v->off) v->off = !s.connected, v->benched = 0, changed = 1;
         uint64_t mine = is_joy(v) && v->half != HALF_BOTH ? (v->half == HALF_LEFT ? PAD_LEFT_HALF : PAD_RIGHT_HALF) :
@@ -843,6 +856,12 @@ void npad_tick(uint64_t now) {
     for (int k = 0; k < tell; k++) fn[k](ctx[k]);
 }
 
+void npad_filter_set(NpadFilter fn, void *ctx) {
+    lock();
+    g.filter = fn, g.filter_ctx = ctx;
+    plat_mutex_unlock(&g.lock);
+}
+
 void npad_player1_look(NpadLook *out) {
     lock();
     *out = g.look;
@@ -885,8 +904,8 @@ void npad_start(void) {
 void hid_report(void) {
     g.stop = 1;
     lock();
-    rt_log("hid: %llu sampling rounds, supported styles %#x, %d supported npad ids", (unsigned long long)g.rounds,
-           g.styles, g.nids);
+    rt_log("hid: %llu sampling rounds, supported styles %#x, %d supported npad ids, %llu samples held by the menu",
+           (unsigned long long)g.rounds, g.styles, g.nids, (unsigned long long)g.withheld);
     for (int i = 0; i < HID_NPADS; i++)
         if (g.np[i].touched)
             rt_log("hid: npad %s: %llu samples, %s", npad_name(i), (unsigned long long)g.np[i].sampling,
@@ -895,6 +914,8 @@ void hid_report(void) {
         if (g.devs[d].pad)
             rt_log("hid: %s: %llu vibration values played", g.devs[d].pad->name,
                    (unsigned long long)g.devs[d].vibrations);
+    rt_log("hid: %llu vibration values held back by the vibration setting",
+           (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
     plat_mutex_unlock(&g.lock);
 }
 

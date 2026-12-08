@@ -110,23 +110,27 @@ int input_list_controllers(FILE *out) {
 // A player's value from the menu or the settings file, read as input_check_options reads the four at the start: a
 // value that is not a player's choice, or a controller another player already names (with the others as the next
 // start will have them), is refused before it is saved, so no setting makes the next start refuse to begin.
+// The reason starts with its code in brackets: the menu shows its own text for it (ui.refused.<code>, ui_menu.c).
 static int check_player(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
     (void)ctx;
     if (!pad_map_choice_valid(value))
-        return snprintf(why, cap, "not auto, none, keyboard or a controller's identity"), 0;
-    char held[INPUT_PLAYERS][256];
+        return snprintf(why, cap, "[not-a-player-choice] not auto, none, keyboard or a controller's identity"), 0;
+    char held[INPUT_PLAYERS][256], text[256];
     const char *v[INPUT_PLAYERS];
     for (int p = 0; p < INPUT_PLAYERS; p++)
         v[p] = strcmp(PLAYER_OPTIONS[p], key) ? cfg_next(s, PLAYER_OPTIONS[p], held[p], sizeof held[p]) : value;
     InputChoice c[INPUT_PLAYERS];
-    return input_parse_players(v, c, why, cap);
+    if (input_parse_players(v, c, text, sizeof text)) return 1;
+    return snprintf(why, cap, "[controller-taken] %s", text), 0;
 }
 
 // The keyboard's keys, read as pad_keyboard_new and the button icons read them (pad_map_keyboard).
 static int check_keys(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
     (void)ctx, (void)s, (void)key;
     KeyMap km;
-    return pad_map_keyboard(value, &km, why, cap);
+    char text[256];
+    if (pad_map_keyboard(value, &km, text, sizeof text)) return 1;
+    return snprintf(why, cap, "[keys] %s", text), 0;
 }
 
 void input_settings(void) {
@@ -148,6 +152,19 @@ void input_player1_look(InputLook *out) {
 }
 
 int input_look_observe(void (*fn)(void *ctx), void *ctx) { return npad_look_observe(fn, ctx); }
+
+// The menu's filter seen through npad's sample type (the same fields; nothing above input sees a device).
+_Static_assert(sizeof(InputSample) == sizeof(NpadSample), "InputSample mirrors NpadSample");
+static InputFilter g_filter;
+static int filter_bridge(void *ctx, const NpadSample *s) {
+    const InputSample in = {s->family, s->slot, s->connected, s->buttons, s->lx, s->ly};
+    return g_filter(ctx, &in);
+}
+
+void input_filter_set(InputFilter fn, void *ctx) {
+    g_filter = fn;
+    npad_filter_set(fn ? filter_bridge : NULL, ctx);
+}
 
 // Polled every 2 ms: the settle is one event per run, and the gamepads thread signals nothing else.
 int input_wait_start_controllers(unsigned timeout_ms) {

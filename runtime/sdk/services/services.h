@@ -46,6 +46,18 @@ IpcObject *fsp_save_fs_new(SaveFs *s);   // fsp_fs.c: an IFileSystem over an ope
 IpcObject *ldr_ro_new(void);    // ldr_ro.c
 IpcObject *lm_new(void);        // lm.c
 IpcObject *applet_oe_new(void); // applet.c
+// applet.c: the application's focus, as the console's HOME menu changes it (the settings menu stands for HOME):
+// 1 in focus, 3 in the background (switchbrew's AppletFocusState). A change queues message 15 (FocusStateChanged) and
+// signals the message event, as AM does; GetCurrentFocusState then answers it. doc: docs/dev/reference/ui.md#pause
+void applet_focus_set(int focus);
+int applet_focus(void);
+// What the application asked of its focus handling (ISelfController 13 SetFocusHandlingMode's three flags, 16
+// SetOutOfFocusSuspendingEnabled); 0 before it asked.
+int applet_focus_handling(uint8_t mode[3], uint8_t *suspending);
+// 1 while the game plays a local wireless (LAN) or online session: this build answers no ldn or nifm service, so a
+// session never starts (always 0). The settings menu opens without taking the focus then, as the console's HOME menu
+// keeps a session's game running. doc: docs/dev/reference/ui.md#pause
+int services_net_session_active(void);
 IpcObject *hid_new(void);       // hid.c
 IpcObject *friend_u_new(void);  // friends.c
 IpcObject *pctl_new(void);      // pctl.c

@@ -17,6 +17,7 @@ enum {
 #define MAP_KEYS_PER_TARGET 3
 const char *pad_map_target_name(int target);   // "A", "ZL", "LS_UP"... (the names of the keyboard-map option)
 const char *pad_map_key_name(PlatKey k);       // "W", "ENTER", "UP"...
+PlatKey pad_map_key_named(const char *name);   // the key of such a name; PLAT_KEY_NONE for none
 
 // ---- the keyboard
 typedef struct {

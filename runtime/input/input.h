@@ -56,6 +56,20 @@ int input_look_observe(void (*fn)(void *ctx), void *ctx);
 // at the start (the game draws each icon once).
 int input_wait_start_controllers(unsigned timeout_ms);
 
+// ---- the overlay menu's hold on the controllers (docs/dev/reference/input.md#the-menus-hold): every controller's
+// sample of every sampling round (hid's thread, every 4 ms) goes past one filter, which returns 1 to take it from the
+// game: the game then reads nothing held and the sticks centred from that controller. The filter runs with input's
+// lock held: it must only record what it saw and decide. A scripted controller (a route's) passes too.
+typedef struct {
+    const char *family;   // the controller table's row (PAD_FAMILY_KEYBOARD, PAD_FAMILY_SCRIPT, a gamepad's family)
+    int slot;             // which controller (stable while it is connected)
+    int connected;
+    uint64_t buttons;     // PAD_* bits
+    int32_t lx, ly;       // the left stick, up and right positive (-PAD_STICK_MAX..PAD_STICK_MAX)
+} InputSample;
+typedef int (*InputFilter)(void *ctx, const InputSample *s);
+void input_filter_set(InputFilter fn, void *ctx);   // NULL: none
+
 // The keyboard of the game's window as a Pro Controller (pad_keyboard.c); map_spec is the keyboard-map option.
 PadDevice *pad_keyboard_new(const char *map_spec);
 // The computer's gamepads through SDL3 (pad_sdl.c), on a thread of their own: each a player as it connects. Without

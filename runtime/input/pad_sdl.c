@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/cpu_account.h"
 #include "base/log.h"
 #include "dispatch.h"
@@ -110,6 +111,11 @@ static struct {
     int ntried;
     int rh_loaded;                       // RenHDrum's library is up
     Slot *rh_owner;                      // the one controller RenHDrum drives (input.md#vibration)
+    // under g.lock: the gamepads open now, for the settings menu's controllers list (cfg_hooks.h CFG_LIST_CONTROLLERS)
+    struct {
+        char id[PAD_ID_MAX], name[96];
+    } listed[MAX_OPEN];
+    int nlisted;
 } g = {.lock = PLAT_MUTEX_INIT};
 
 #define POLL_NS 2000000ull       // SDL is read every 2 ms (hid samples every 4)
@@ -284,6 +290,55 @@ static void say_unopened(SDL_JoystickID id) {
            sdl.SDL_GetJoystickVendorForID(id), sdl.SDL_GetJoystickProductForID(id), sdl.SDL_GetError());
 }
 
+// ---- the settings' view of the gamepads: is one connected, which ones (docs/dev/reference/settings.md#appliers-and-
+// capabilities). Kept under g.lock by the gamepads thread; read by the menu's thread.
+static void listed_update(void) {
+    plat_mutex_lock(&g.lock);
+    g.nlisted = 0;
+    for (Slot *o = g.slots; o && g.nlisted < MAX_OPEN; o = o->next, g.nlisted++) {
+        snprintf(g.listed[g.nlisted].id, sizeof g.listed[0].id, "%s", o->dev->id);
+        snprintf(g.listed[g.nlisted].name, sizeof g.listed[0].name, "%s", o->dev->name);
+    }
+    plat_mutex_unlock(&g.lock);
+}
+
+static void listed_remove(Slot *s) {
+    plat_mutex_lock(&g.lock);
+    for (int i = 0; i < g.nlisted; i++)
+        if (!strcmp(g.listed[i].id, s->dev->id)) {
+            memmove(&g.listed[i], &g.listed[i + 1], sizeof g.listed[0] * (size_t)(g.nlisted - i - 1));
+            g.nlisted--;
+            break;
+        }
+    plat_mutex_unlock(&g.lock);
+}
+
+static int cap_gamepad(void *ctx) {
+    (void)ctx;
+    plat_mutex_lock(&g.lock);
+    int n = g.nlisted;
+    plat_mutex_unlock(&g.lock);
+    return n > 0;
+}
+
+static int cap_hd_rumble(void *ctx) {   // this build has the RenHDrum bridge (renhdrum.dll is loaded at the start)
+    (void)ctx;
+#if MTF_RENHDRUM
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+static int list_controllers(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
+    (void)ctx;
+    plat_mutex_lock(&g.lock);
+    int ok = i >= 0 && i < g.nlisted;
+    if (ok) snprintf(value, vcap, "%s", g.listed[i].id), snprintf(name, ncap, "%s", g.listed[i].name);
+    plat_mutex_unlock(&g.lock);
+    return ok;
+}
+
 static void open_gamepad(SDL_JoystickID id) {
     SDL_Gamepad *p = sdl.SDL_OpenGamepad(id);
     if (!p) {
@@ -319,10 +374,12 @@ static void open_gamepad(SDL_JoystickID id) {
            s->dev->set_player ? "player lights" : "no player lights");
     s->next = g.slots, g.slots = s;
     npad_device_add(s->dev, NPAD_JOIN_OWN);
+    listed_update();
 }
 
 static void close_slot(Slot *s) {
     npad_device_remove(s->dev);   // hid's sampler no longer calls it once this returns
+    listed_remove(s);
 #if MTF_RENHDRUM
     if (s->hd) {
         rh_detach(s->pad);
@@ -533,6 +590,9 @@ int pad_sdl_start(void) {
         rt_say("input: face-buttons=\"%s\" is neither label nor position: by label", cfg_str("face-buttons"));
         g.face = GP_FACE_LABEL;
     }
+    cfg_capability_provide(CFG_CAP_GAMEPAD, cap_gamepad, NULL);
+    cfg_capability_provide(CFG_CAP_HD_RUMBLE, cap_hd_rumble, NULL);
+    cfg_list_provide(CFG_LIST_CONTROLLERS, list_controllers, NULL);
     g.thread = plat_thread_start(gamepads_thread, NULL, 0, "gamepads");
     if (!g.thread) rt_say("input: the gamepads thread did not start: no gamepads");
     return g.thread != NULL;

@@ -6,6 +6,9 @@
 // acceleration in G) and GX= GY= GZ= (the angular velocity in revolutions a second) for motion, and OFF (the controller
 // turned off until a later step without OFF). A step holds until the next one; `#` starts a comment. Times must not
 // go back. Example: `2.0 A` then `2.1 -` taps A at 2 s. Without motion items the controller lies flat at rest.
+// KEY=<name> (a key of the keyboard-map option's names: F1, F11, ESCAPE, ENTER...) holds that keyboard key during the
+// step, as the window reports a key: what a route needs to drive the settings menu and full screen
+// (docs/dev/reference/input.md#pad-scripts).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,9 +16,11 @@
 #include "base/log.h"
 #include "dispatch.h"
 #include "pad.h"
+#include "pad_map.h"
 
-typedef struct { uint64_t at_ns; PadState s; } Step;
-typedef struct { Step *steps; int n; } Script;
+#define STEP_KEYS 4
+typedef struct { uint64_t at_ns; PadState s; PlatKey keys[STEP_KEYS]; } Step;
+typedef struct { Step *steps; int n, at; } Script;   // at: the step whose keys are held now (-1: none yet)
 
 static const struct { const char *name; uint64_t bit; } NAMES[] = {
     {"A", PAD_A}, {"B", PAD_B}, {"X", PAD_X}, {"Y", PAD_Y}, {"L", PAD_L}, {"R", PAD_R}, {"ZL", PAD_ZL},
@@ -30,6 +35,13 @@ static int number(const char *it, const char *name, double lo, double hi, double
     char *end;
     *v = strtod(it + n, &end);
     return !*end && *v >= lo && *v <= hi ? 1 : -1;
+}
+
+static int parse_key(const char *it, Step *st) {
+    PlatKey k = pad_map_key_named(it + 4);
+    for (int i = 0; k != PLAT_KEY_NONE && i < STEP_KEYS; i++)
+        if (st->keys[i] == PLAT_KEY_NONE) return st->keys[i] = k, 1;
+    return 0;
 }
 
 static int parse_item(const char *it, PadState *s) {
@@ -74,10 +86,11 @@ static void load(Script *sc, const char *path) {
         char *what = strtok(NULL, " \t\r\n");
         if (*end || at < last || !what) rt_fatal("pad script %s:%d: want `<seconds, not going back> <what>`", path, no);
         last = at;
-        Step st = {(uint64_t)(at * 1e9), {.connected = 1, .battery = PAD_BATTERY_UNKNOWN}};
+        Step st = {.at_ns = (uint64_t)(at * 1e9), .s = {.connected = 1, .battery = PAD_BATTERY_UNKNOWN}};
         if (strcmp(what, "-"))
             for (char *it = strtok(what, "+"); it; it = strtok(NULL, "+"))
-                if (!parse_item(it, &st.s)) rt_fatal("pad script %s:%d: `%s` is no button, stick, motion or OFF", path, no, it);
+                if (!(strncmp(it, "KEY=", 4) ? parse_item(it, &st.s) : parse_key(it, &st)))
+                    rt_fatal("pad script %s:%d: `%s` is no button, stick, motion, key or OFF", path, no, it);
         if (!(sc->steps = realloc(sc->steps, (size_t)(sc->n + 1) * sizeof *sc->steps))) rt_fatal("pad script: out of memory");
         sc->steps[sc->n++] = st;
     }
@@ -85,16 +98,29 @@ static void load(Script *sc, const char *path) {
     rt_log("input: pad script %s, %d steps", path, sc->n);
 }
 
+// The keys of the step in force are held from its first sample to the next step's (hid's sampling thread).
+static void keys_follow(Script *sc, int at) {
+    if (at == sc->at) return;
+    for (int k = 0; sc->at >= 0 && k < STEP_KEYS; k++)
+        if (sc->steps[sc->at].keys[k] != PLAT_KEY_NONE) plat_key_set(sc->steps[sc->at].keys[k], 0);
+    for (int k = 0; at >= 0 && k < STEP_KEYS; k++)
+        if (sc->steps[at].keys[k] != PLAT_KEY_NONE) plat_key_set(sc->steps[at].keys[k], 1);
+    sc->at = at;
+}
+
 static void sample(PadDevice *d, uint64_t t, PadState *out) {
-    const Script *sc = d->state;
+    Script *sc = d->state;
     *out = (PadState){.connected = 1, .battery = PAD_BATTERY_UNKNOWN};
-    for (int i = 0; i < sc->n && sc->steps[i].at_ns <= t; i++) *out = sc->steps[i].s;
+    int at = -1;
+    for (int i = 0; i < sc->n && sc->steps[i].at_ns <= t; i++) *out = sc->steps[i].s, at = i;
+    keys_follow(sc, at);
 }
 
 PadDevice *pad_script_new(const char *path) {
     PadDevice *d = calloc(1, sizeof *d);
     Script *sc = calloc(1, sizeof *sc);
     if (!d || !sc) rt_fatal("input: out of memory");
+    sc->at = -1;
     if (path && *path) load(sc, path);
     // A Pro Controller with its sensor (lying at rest unless the script moves it); its colours are the black body and
     // grey buttons of the Switch Pro Controller (an assumption: no Switch 2 controller was read;

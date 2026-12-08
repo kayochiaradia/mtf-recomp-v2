@@ -109,8 +109,9 @@ uint8_t *pl_fonts_layout(const uint8_t *const font[PL_FONT_TYPES], const uint32_
 }
 
 // The folder of the project's set: the font-dir option (a checkout's build/fonts by default), else fonts/ beside the
-// executable (an installed game). Empty when neither has the standard font.
-static void find_dir(char *out, size_t cap) {
+// executable (an installed game). Empty when neither has the standard font. (The settings menu reads the same set:
+// runtime/ui/ui_font.c.)
+void pl_fonts_dir(char *out, size_t cap) {
     snprintf(out, cap, "%s", cfg_str("font-dir"));
     char probe[PL_FONT_PATH + 64];
     snprintf(probe, sizeof probe, "%s/%s", out, FILES[0]);
@@ -133,7 +134,7 @@ static void make_locked(void) {
     int own[PL_FONT_TYPES], from_set = 0;   // own[t]: the type's font is the set's
     for (int t = 0; t < PL_FONT_TYPES; t++) from_set |= own[t] = !path[t][0];
     if (from_set) {
-        find_dir(dir, sizeof dir);
+        pl_fonts_dir(dir, sizeof dir);
         if (!dir[0])
             rt_fatal("pl: the project's fonts are in neither %s nor fonts/ beside the executable: build them with `uv run "
                      "python tools/fonts/build_fonts.py` (docs/user/fonts.md)", cfg_str("font-dir"));

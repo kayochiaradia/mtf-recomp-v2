@@ -25,6 +25,9 @@ int pl_font(int type, PlFont *out);
 // The 8-byte header the font engine's decoder looks for in front of a font: the "already decoded" marker and the
 // size as the console's obfuscated header carries it.
 void pl_font_header(uint8_t out[8], uint32_t size);
+// The folder of the project's set: the font-dir option, else fonts/ beside the executable; empty when neither has
+// the standard font.
+void pl_fonts_dir(char *out, size_t cap);
 // The file of a type in the project's set ("standard.ttf" ... "buttons.ttf"); NULL outside 0..5.
 const char *pl_font_file(int type);
 // The shared-font option: "" (the project's set), "system" (the system's font for every type), "<file>" (that file for
