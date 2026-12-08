@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "../platform.h"
+#include "plat_linux_int.h"
 
 _Static_assert(sizeof(pthread_mutex_t) <= PLAT_SYNC_BYTES, "pthread_mutex_t");
 _Static_assert(sizeof(pthread_cond_t) <= PLAT_SYNC_BYTES, "pthread_cond_t");
@@ -25,12 +26,13 @@ _Static_assert(sizeof(pthread_cond_t) <= PLAT_SYNC_BYTES, "pthread_cond_t");
 // ---- threads
 // The PlatThread is the caller's (detach frees it at once); the start block is the new thread's, freed by it.
 struct PlatThread { pthread_t t; };
-typedef struct { PlatThreadFn fn; void *arg; } Start;
+typedef struct { PlatThreadFn fn; void *arg; char name[48]; } Start;
 
 static void *thread_entry(void *p) {
     Start s = *(Start *)p;
     free(p);
     s.fn(s.arg);
+    plat_linux_thread_ended(s.name);   // its CPU time stays in the run's report (plat_threads_list)
     return NULL;
 }
 
@@ -44,6 +46,7 @@ PlatThread *plat_thread_start(PlatThreadFn fn, void *arg, size_t stack, const ch
     }
     s->fn = fn;
     s->arg = arg;
+    snprintf(s->name, sizeof s->name, "%s", name ? name : "");
     pthread_attr_t a;
     pthread_attr_init(&a);
     if (stack) pthread_attr_setstacksize(&a, stack);

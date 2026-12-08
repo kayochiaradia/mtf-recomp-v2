@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "base/json.h"
+#include "base/mem_account.h"
 #include "vk_int.h"
 
 #if defined(_WIN32)
@@ -180,6 +181,7 @@ static int make_module(VkShader *s, uint32_t *w, size_t nwords, char *why, size_
     if (s->stage <= 1 || s->passthrough) {   // kept for the pipeline variants (vk_spirv.c)
         s->spv = malloc(nwords * 4);
         if (s->spv) memcpy(s->spv, w, nwords * 4), s->nspv = nwords;
+        if (s->spv) ma_add(ma_row(MA_HOST, "Vulkan back end: SPIR-V kept for pipeline variants", MA_OTHER), (int64_t)nwords * 4);
     }
     uint32_t *own = NULL;
     size_t nown = 0;

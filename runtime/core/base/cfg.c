@@ -41,10 +41,22 @@ static const CfgRow ROWS[] = {
      "end the run (exit 0) after this many presented frames; 0: no limit (frame-pipeline.md)"},
     {"seconds", "MTF_SECONDS", CFG_INT, "0", 0, 86400,
      "end the run (exit 0) at the first present this many seconds after the start; 0: no limit"},
+    {"mem-report", "MTF_MEM_REPORT", CFG_INT, "0", 0, 86400,
+     "write the memory account to the log every this many seconds, besides the one at the end of a run; 0: only at "
+     "the end (memory-budget.md)"},
+    {"mem-scan-pools", "MTF_MEM_SCAN_POOLS", CFG_BOOL, "0", 0, 1,
+     "measuring: the memory account also counts the pages of CPU-inaccessible pools that hold data (it reads every "
+     "such page at each report; memory-budget.md)"},
+    {"hid-batch", "MTF_HID_BATCH", CFG_BOOL, "1", 0, 1,
+     "hid writes a sampling round into the game's read-only shared memory as one run (0: each write changes the "
+     "pages' protection twice, as before; input.md)"},
     {"gpu", "MTF_GPU", CFG_STR, "null", 0, 0,
      "the graphics back end: null (no GPU; gfx-backend.md) or vulkan (vk-backend.md; docs/user/graphics.md)"},
     {"vk-device", "MTF_VK_DEVICE", CFG_INT, "-1", -1, 63,
      "the GPU to draw with: its number in --vk-devices' list; -1: automatic (a discrete GPU first)"},
+    {"vk-mem-trim", "MTF_VK_MEM_TRIM", CFG_BOOL, "1", 0, 1,
+     "give Vulkan memory back during a run: empty 64 MiB blocks and upload arena chunks idle for 10 s (0: kept until "
+     "the end of the run; vk-memory.md)"},
     {"vk-validation", "MTF_VK_VALIDATION", CFG_BOOL, "0", 0, 1,
      "the Khronos validation layer checks every Vulkan call (slow; the Vulkan SDK or its layer must be installed)"},
     {"window", "MTF_WINDOW", CFG_BOOL, "1", 0, 1, "show the picture in a window (0: drawn off-screen, for screenshots)"},
@@ -73,6 +85,9 @@ static const CfgRow ROWS[] = {
     {"vk-pools", "MTF_VK_POOLS", CFG_STR, "auto", 0, 0,
      "how the GPU reads the game's memory pools: auto (a device-local mirror on a discrete GPU, in place otherwise; "
      "copies when the driver cannot import host memory), import (in place), mirror, or copy (vk-memory.md#copy-mode)"},
+    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_BOOL, "1", 0, 1,
+     "a pool the CPU cannot access is imported when a command first addresses it as a buffer (0: when it is made, as "
+     "before; vk-memory.md#lazy-import)"},
     {"vk-cache-dir", "MTF_VK_CACHE_DIR", CFG_STR, "@build/cache", 0, 0, "folder of the Vulkan pipeline cache"},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"},

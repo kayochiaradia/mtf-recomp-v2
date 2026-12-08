@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "base/log.h"
+#include "base/mem_account.h"
 #include "base/result.h"
 #include "kern_int.h"
 #include "memory/mem.h"
@@ -161,6 +162,8 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
         plat_cond_wait_ns(&t->cv, &G, end - now);
     }
     int woke = t->woken;
+    if (t->wait_kind == WK_SLEEP) t->n_sleep++;
+    else t->n_wait++, t->n_timeout += !woke;
     t->wait_kind = WK_NONE;
     core_take_locked(t);
     return woke;
@@ -175,6 +178,7 @@ void thread_wake_locked(RtThread *t, uint32_t result) {
 void thread_yield(RtThread *t, int kind) {
     (void)kind;   // 0, -1 and -2 differ in core migration, which the virtual cores do not model
     kern_lock();
+    t->n_yield++;
     int c = t->cur_core, other = 0;
     for (RtThread *w = core_wait; w && c >= 0; w = w->cnext)
         if ((w->mask >> c & 1) && w->prio <= t->prio) other = 1;
@@ -258,9 +262,64 @@ uint32_t thread_create(int sys, uint64_t entry, uint64_t arg, uint64_t stack_top
     return R_OK;
 }
 
+// ---- the CPU account's labels. doc: docs/dev/reference/memory-budget.md#cpu-time
+// The name the game gave the thread: the SDK keeps a pointer to the thread's nn::os::ThreadType at TLR + 0x1f8 and
+// the type holds a pointer to its name. The offset of that pointer is not measured on this SDK: the two places the
+// Switch 1 layouts put it (Atmosphere's os::ThreadType) are tried, and a name counts only when it is printable text
+// in mapped guest memory; otherwise the thread has no name here.
+static void guest_name(const RtThread *t, char *out, size_t n) {
+    out[0] = 0;
+    uint64_t type = 0, p = 0;
+    if (!t->tlr || !mem_guest_ok(t->tlr + 0x1f8, 8, 0)) return;
+    memcpy(&type, (void *)(uintptr_t)(t->tlr + 0x1f8), 8);
+    static const uint32_t AT[] = {0x1a0, 0x1a8};
+    for (int k = 0; k < 2 && !out[0]; k++) {
+        if (!type || !mem_guest_ok(type + AT[k], 8, 0)) return;
+        memcpy(&p, (void *)(uintptr_t)(type + AT[k]), 8);
+        if (!p || !mem_guest_ok(p, 32, 0)) continue;
+        const char *s = (const char *)(uintptr_t)p;
+        size_t len = 0;
+        while (len < 31 && s[len] >= 0x20 && s[len] < 0x7f) len++;
+        if (len >= 2 && !s[len]) snprintf(out, n, "%s", s);
+    }
+}
+
+static void label_of(const RtThread *t, char *out, size_t n) {   // G held
+    char name[40];
+    guest_name(t, name, sizeof name);
+    uint64_t com = 0, res = 0;
+    if (t->host_stack_hi) plat_mem_usage(t->host_stack_lo, t->host_stack_hi - t->host_stack_lo, &com, &res);
+    snprintf(out, n, "game thread %#llx%s%s%s%s prio %d: %llu SVCs, %llu sleeps, %llu yields, %llu waits (%llu timed out), "
+                     "host stack %llu KiB committed %llu in RAM",
+             (unsigned long long)t->id, t->sys ? " (system)" : "", name[0] ? " '" : "", name, name[0] ? "'" : "", t->prio,
+             (unsigned long long)t->nsvc, (unsigned long long)t->n_sleep, (unsigned long long)t->n_yield,
+             (unsigned long long)t->n_wait, (unsigned long long)t->n_timeout, (unsigned long long)(com >> 10),
+             (unsigned long long)(res >> 10));
+}
+
+enum { MAX_ENDED = 256 };
+static struct { uint32_t host_id; char label[200]; } g_ended[MAX_ENDED];   // guest threads that exited (G)
+static int g_nended;
+
+int kern_thread_label(uint32_t os_id, char *out, size_t n) {
+    int found = 0;
+    kern_lock();
+    for (RtThread *t = g_threads; t && !found; t = t->all_next)
+        if (t->host_id == os_id && t->state != TS_EXITED) label_of(t, out, n), found = 1;
+    for (int i = 0; i < g_nended && !found; i++)
+        if (g_ended[i].host_id == os_id) snprintf(out, n, "%s", g_ended[i].label), found = 1;
+    kern_unlock();
+    return found;
+}
+
 static void host_main(void *p) {
     RtThread *t = p;
     tls_self = t;
+    t->host_id = plat_thread_id();
+    uint64_t stack_lo = 0, stack_hi = 0;   // the host stack this thread runs generated C on: a row of the account
+    if (plat_thread_stack(&stack_lo, &stack_hi))
+        ma_range(ma_row(MA_HOST, "host stacks of the guest threads", NULL), stack_lo, stack_hi - stack_lo);
+    t->host_stack_lo = stack_lo, t->host_stack_hi = stack_hi;
     Cpu *c = t->cpu;
     rt_fpcr_sync(c);
     if (!plat_setjmp(t->exit_jb)) {
@@ -276,6 +335,8 @@ static void host_main(void *p) {
         kern_exit_process(71, "a guest thread returned from its entry");
     }
     // ExitThread came here through plat_longjmp: the host thread ends
+    // Nothing is done here: no local of this function survives the jump back (plat_setjmp restores the frame and
+    // the stack pointer only; `t` read here was a null pointer in the self-tests). The exit path does the bookkeeping.
 }
 
 uint32_t thread_start_locked(RtThread *t) {
@@ -298,12 +359,18 @@ uint32_t thread_start_locked(RtThread *t) {
 void thread_exit_self(void) {
     RtThread *t = kern_self();
     kern_lock();
+    if (g_nended < MAX_ENDED) {   // its label stays for the CPU account
+        g_ended[g_nended].host_id = t->host_id;
+        label_of(t, g_ended[g_nended].label, sizeof g_ended[g_nended].label);
+        g_nended++;
+    }
     t->state = TS_EXITED;
     if (!t->sys) g_alive--;
     sync_forget_locked(t);
     core_put_locked(t);
     obj_wake_waiters(&t->obj);
     kern_unlock();
+    if (t->host_stack_hi) ma_range_gone(t->host_stack_lo);   // the host stack leaves the memory account with its thread
     kern_obj_unref(&t->obj);   // the reference the running thread held (thread_start_locked)
     plat_longjmp(t->exit_jb);
 }

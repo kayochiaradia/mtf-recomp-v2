@@ -31,6 +31,9 @@ enum {
 };
 // One sample of an npad: each of its seven style lifos gets an entry numbered `sampling`; the lifo of `style` (the one
 // the controller shows) carries ps with `attributes`, the others an idle entry. ps NULL: all idle.
+// A sampling round's writes as one run (kernel.h, kern_shmem_batch): begin 1 before them, 0 after. --hid-batch 0
+// leaves each write on its own, as before.
+void hid_shmem_batch(int begin);
 void hid_shmem_npad_sample(int npad, uint32_t style, uint64_t sampling, const PadState *ps, uint32_t attributes);
 
 // nn::hid::SixAxisSensorState, as the SDK copies it out of the lifo (0x60 bytes; input.md#six-axis-sensors);

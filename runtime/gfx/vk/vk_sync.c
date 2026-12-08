@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cpu_account.h"
+#include "base/mem_account.h"
 #include "vk_int.h"
 
 typedef struct Slot {
@@ -211,7 +213,12 @@ static void replay_main(void *arg) {
     VK_CHECK(vkCreateCommandPool(g_vk.dev, &ci, NULL, &g_pool));
     plat_mutex_lock(&g_lock);
     for (;;) {
-        while (!g_head && !g_stop) plat_cond_wait(&g_cond, &g_lock);
+        static CaSite site;
+        if (!site) site = ca_site("vk-replay: the job queue");
+        while (!g_head && !g_stop) {   // g_cond also announces completed jobs and finished calls: woken for those too
+            plat_cond_wait(&g_cond, &g_lock);
+            ca_wake(site, g_head != NULL);
+        }
         if (!g_head) break;
         VkJob *j = g_head;
         g_head = j->next;
@@ -303,7 +310,12 @@ static void completion_main(void *arg) {
     vk_sync_thread_mark("vk-complete");
     plat_mutex_lock(&g_lock);
     for (;;) {
-        while (!g_chead && !(g_stop && !g_head)) plat_cond_wait(&g_cond, &g_lock);
+        static CaSite site;
+        if (!site) site = ca_site("vk-complete: the submitted jobs");
+        while (!g_chead && !(g_stop && !g_head)) {
+            plat_cond_wait(&g_cond, &g_lock);
+            ca_wake(site, g_chead != NULL);
+        }
         if (!g_chead) break;
         VkJob *j = g_chead;
         plat_mutex_unlock(&g_lock);
@@ -326,6 +338,7 @@ static void completion_main(void *arg) {
         g_completed = j->seq;
         plat_cond_broadcast(&g_cond);
         plat_mutex_unlock(&g_lock);
+        if (j->kind == VKJ_SUBMIT) ma_add(vk_job_records_row(), -(int64_t)j->bytes);
         free(j->ops), free(j->post), free(j);
         plat_mutex_lock(&g_lock);
     }

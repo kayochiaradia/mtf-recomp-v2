@@ -19,6 +19,7 @@
 #include "abi.h"
 #include "hostfn.h"
 #include "base/cfg.h"
+#include "base/cpu_account.h"
 #include "base/log.h"
 #include "boot/boot.h"
 #include "kernel/kernel.h"
@@ -260,6 +261,9 @@ static void dsp_wait(Cpu *c) {
         uint64_t ahead = g.written - played - keep;
         uint64_t ns = ahead * 1000000000ull / RATE;
         plat_sleep_ns(ns < 2000000 ? ns : 2000000);
+        static CaSite site;
+        if (!site) site = ca_site("audio: the ADSP's wait for the sink (sleeps of up to 2 ms)");
+        ca_wake(site, ns <= 2000000);   // a sleep cut at 2 ms looks again with nothing to do
     }
     kern_core_enter();
 }

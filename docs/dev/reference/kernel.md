@@ -55,7 +55,10 @@ A shared memory object holds its bytes in host memory. `MapSharedMemory` maps a 
 map region; each view is a copy of the object's bytes, and a host write (`kern_shmem_write`, the service that owns the
 object) updates the object and every view. `UnmapSharedMemory` checks as mesosphere's `KSharedMemory::Unmap` does: a
 size other than the object's (in pages) is InvalidSize; no view of this object at that address is
-InvalidCurrentMemory. The one shared memory the boot maps is the time service's (`services.md#the-time-shared-memory`),
+InvalidCurrentMemory. A view the guest may only read is write-protected on the host, so a host write makes its pages
+writable and read-only again; a service that writes many times in a row brackets the run with `kern_shmem_batch`,
+which changes the protection once for the whole run (hid's sampler: about a hundred writes a round, 250 rounds a
+second). The one shared memory the boot maps is the time service's (`services.md#the-time-shared-memory`),
 read only.
 
 ### Transfer memory

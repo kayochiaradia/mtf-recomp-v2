@@ -161,6 +161,18 @@ galáxia", "Nova partida especial!"), each closed with A, and is clean from abou
 `--vk-validation 1` the game runs about half as fast: `routes/main-menu-vk-validation.txt` puts the steps from the
 PLUS 14 s later and 1.6 times further apart (run L91 reached the clean menu).
 
+Routes of the hardware measurements and the flicker captures (2026-12-07, `--gpu vulkan`;
+`../reference/memory-budget.md#how-to-measure`):
+
+- `routes/practice-vk.txt`, an empty `save-dir`: the practice court and nothing more (it stays on the court);
+- `routes/practice-pause-vk.txt`, an empty `save-dir`: the same with a PLUS at 48 s, which opens "Quer encerrar a
+  sessão?" and leaves it open;
+- `routes/tournament-vk.txt`, a save past the tutorial: RIGHT at 40 s (Aventura to Torneio), then A every 4 s from
+  42 s to 82 s: Torneio, De simples, Copa Cogumelo, Mario, Raquete padrão, the bracket, the controls card, the
+  match's introduction skipped; the first match (against Goomba, the stadium grass court) is on screen from about
+  87 s (frame 5200) with Mario waiting to serve. A real match without the amiibo service that Free Play asks for;
+- `routes/tournament-serve-vk.txt`: the same, then A at 100 s (toss) and at 100.8 s (hit): a rally follows.
+
 Each step is a press of 0.15 s (`-` releases). nxnative's notes for this game give the same way (A through the movie
 into the practice, then Plus to leave it), which this route measured again on this runtime
 (`docs/research/nxnative-movies-and-cra.md`).

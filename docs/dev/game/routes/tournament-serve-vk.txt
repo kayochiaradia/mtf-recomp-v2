@@ -1,0 +1,39 @@
+# Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: main menu -> Torneio -> De simples
+# -> Copa Cogumelo -> Mario -> Raquete padrao -> the bracket -> the controls card -> the first match (against Goomba,
+# on the stadium grass court). The match's introduction is skipped; the court with the score board shows from about
+# 87 s (frame 5200) and Mario waits to serve; at 100 s he serves (a rally follows). Measured 2026-12-07 with A every 4 s (docs/dev/game/boot.md#routes).
+# This is the "real match" route of the hardware measurements (docs/dev/reference/memory-budget.md#how-to-measure)
+# and a flicker capture route (tools/gfx/flicker.py).
+# Run: mtf-recomp --gpu vulkan --pad-script docs/dev/game/routes/tournament-vk.txt --save-dir <a copy of such a save>
+20 A       # the title movie: skipped
+20.15 -
+30 A       # the title screen: the main menu
+30.15 -
+40 RIGHT   # Aventura -> Torneio
+40.15 -
+42 A       # Torneio
+42.15 -
+46 A       # De simples
+46.15 -
+50 A       # Copa Cogumelo
+50.15 -
+54 A       # Mario
+54.15 -
+58 A       # Raquete padrao
+58.15 -
+62 A       # the bracket
+62.15 -
+66 A       # the controls card
+66.15 -
+70 A       # loading (white)
+70.15 -
+74 A       # the introduction: skipped
+74.15 -
+78 A
+78.15 -
+82 A
+82.15 -
+100 A      # toss the ball
+100.15 -
+100.8 A    # hit the serve: a rally follows
+100.95 -

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
+#include "base/mem_account.h"
 #include "vk_int.h"
 
 enum { BLOCK = 64u << 20, DEDICATED = 16u << 20, MAX_BLOCKS = 256, MAX_FREE = 512 };
@@ -23,6 +25,18 @@ static Block g_blocks[MAX_BLOCKS];
 static int g_nblocks;
 static PlatMutex g_lock;
 static uint64_t g_device_bytes, g_dedicated;
+// --vk-mem-trim: memory the back end no longer uses goes back to the system during the run (an empty block, an upload
+// arena chunk idle for TRIM_IDLE_NS); 0 keeps everything until the end of the run, as before.
+// doc: docs/dev/reference/vk-memory.md#giving-memory-back
+static int g_trim = -1;
+static uint64_t g_blocks_freed, g_chunks_trimmed;
+#define TRIM_IDLE_NS 10000000000ull   // a spare chunk not taken again for 10 s: a load's burst is over
+#define TRIM_KEEP (32ull << 20)       // spare bytes per kind (banks, staging) kept whatever their age
+
+static int trim_on(void) {
+    if (g_trim < 0) g_trim = (int)cfg_int("vk-mem-trim");
+    return g_trim;
+}
 
 int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
     for (uint32_t i = 0; i < g_vk.memp.memoryTypeCount; i++)
@@ -30,14 +44,72 @@ int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
     return -1;
 }
 
+static int local_type(uint32_t type) {
+    return (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+}
+static int heap_of(uint32_t type) { return (int)g_vk.memp.memoryTypes[type].heapIndex; }
+
+// The account's row of the CPU's view of mapped device memory: the pages of a mapped block are in the process's
+// address space, and the report's walk finds them there.
+static MaRow map_row(uint32_t type) {
+    return ma_row(MA_HOST, local_type(type) ? "Vulkan memory mapped: the GPU's own (through its BAR)"
+                                            : "Vulkan memory mapped: host memory (staging, arenas)", NULL);
+}
+
 static int raw_alloc(VkDeviceSize size, uint32_t type, VkDeviceMemory *mem, void **map) {
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, size, type};
     if (vkAllocateMemory(g_vk.dev, &ai, NULL, mem) != VK_SUCCESS) return 0;
     *map = NULL;
-    if (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+    if (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
         VK_CHECK(vkMapMemory(g_vk.dev, *mem, 0, VK_WHOLE_SIZE, 0, map));
-    if (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) g_device_bytes += size;
+        ma_range(map_row(type), (uint64_t)(uintptr_t)*map, size);
+    }
+    if (local_type(type)) g_device_bytes += size;
     return 1;
+}
+
+static void raw_free(VkDeviceMemory mem, VkDeviceSize size, uint32_t type, void *map) {
+    if (map) ma_range_gone((uint64_t)(uintptr_t)map);
+    vkFreeMemory(g_vk.dev, mem, NULL);
+    if (local_type(type)) g_device_bytes -= size;
+}
+
+// The free bytes inside the blocks, per heap: a row of the account measured at each report.
+static void account_probe(void) {
+    uint64_t free_bytes[VK_MAX_MEMORY_HEAPS] = {0};
+    int has[VK_MAX_MEMORY_HEAPS] = {0};
+    plat_mutex_lock(&g_lock);
+    for (int i = 0; i < g_nblocks; i++)
+        if (g_blocks[i].mem) free_bytes[heap_of(g_blocks[i].type)] += BLOCK - g_blocks[i].used, has[heap_of(g_blocks[i].type)] = 1;
+    plat_mutex_unlock(&g_lock);
+    for (int h = 0; h < MA_HEAPS; h++)
+        if (has[h]) ma_set(ma_row(h, "free inside the back end's 64 MiB blocks", NULL), free_bytes[h], 0);
+}
+
+uint32_t vk_mem_budget(uint64_t usage[VK_MAX_MEMORY_HEAPS], uint64_t budget[VK_MAX_MEMORY_HEAPS]) {
+    memset(usage, 0, sizeof(uint64_t) * VK_MAX_MEMORY_HEAPS), memset(budget, 0, sizeof(uint64_t) * VK_MAX_MEMORY_HEAPS);
+    if (!g_vk.dev) return 0;
+    if (g_vk.caps.memory_budget) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT b = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &b};
+        vkGetPhysicalDeviceMemoryProperties2(g_vk.pd, &mp);
+        for (uint32_t h = 0; h < g_vk.memp.memoryHeapCount; h++) usage[h] = b.heapUsage[h], budget[h] = b.heapBudget[h];
+    }
+    return g_vk.memp.memoryHeapCount;
+}
+
+static int account_heaps(MaHeap *out, int cap) {
+    uint64_t usage[VK_MAX_MEMORY_HEAPS], budget[VK_MAX_MEMORY_HEAPS];
+    int n = (int)vk_mem_budget(usage, budget);
+    for (int h = 0; h < n && h < cap; h++)
+        out[h] = (MaHeap){g_vk.memp.memoryHeaps[h].size, usage[h], budget[h],
+                          (g_vk.memp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0};
+    return n < cap ? n : cap;
+}
+
+void vk_mem_account_start(void) {
+    ma_probe(account_probe);
+    ma_heaps(account_heaps);
 }
 
 static int block_take(Block *b, VkDeviceSize size, VkDeviceSize align, VkDeviceSize *off) {
@@ -105,13 +177,19 @@ int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, V
                 out->map = b->map ? (uint8_t *)b->map + out->off : NULL;
             }
         }
-        if (!ok && g_nblocks < MAX_BLOCKS) {
-            Block *b = &g_blocks[g_nblocks];
+        int slot = g_nblocks;   // a slot whose block was given back is used again first
+        for (int i = 0; i < g_nblocks; i++)
+            if (!g_blocks[i].mem) {
+                slot = i;
+                break;
+            }
+        if (!ok && slot < MAX_BLOCKS) {
+            Block *b = &g_blocks[slot];
             if (raw_alloc(BLOCK, (uint32_t)type, &b->mem, &b->map)) {
                 b->type = (uint32_t)type, b->free[0] = (Range){0, BLOCK}, b->nfree = 1, b->used = 0;
-                g_nblocks++;
+                if (slot == g_nblocks) g_nblocks++;
                 if (block_take(b, reqs->size, reqs->alignment ? reqs->alignment : 1, &out->off)) {
-                    out->mem = b->mem, out->size = reqs->size, out->block = (uint32_t)(g_nblocks - 1), ok = 1;
+                    out->mem = b->mem, out->size = reqs->size, out->block = (uint32_t)slot, ok = 1;
                     out->map = b->map ? (uint8_t *)b->map + out->off : NULL;
                 }
             }
@@ -119,16 +197,32 @@ int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, V
     }
     plat_mutex_unlock(&g_lock);
     if (!ok) rt_log("vk mem: out of memory for %s (%llu bytes)", what, (unsigned long long)reqs->size);
+    if (ok) {   // the account: a row per purpose in the heap of the memory type it landed in
+        out->type = (uint32_t)type, out->row = ma_row(heap_of((uint32_t)type), what, NULL);
+        ma_add(out->row, (int64_t)out->size);
+    }
     return ok;
 }
 
 void vk_mem_free(VkAlloc *a) {
     if (!a->mem) return;
+    ma_add(a->row, -(int64_t)a->size);
     plat_mutex_lock(&g_lock);
     if (a->block == UINT32_MAX) {
-        vkFreeMemory(g_vk.dev, a->mem, NULL);
+        raw_free(a->mem, a->size, a->type, a->map);
     } else {
-        block_give(&g_blocks[a->block], a->off, a->size);
+        Block *b = &g_blocks[a->block];
+        block_give(b, a->off, a->size);
+        if (!b->used && trim_on()) {   // empty: given back, unless it is the type's only empty block (kept for the next use)
+            int other_empty = 0;
+            for (int i = 0; i < g_nblocks; i++)
+                other_empty |= &g_blocks[i] != b && g_blocks[i].mem && g_blocks[i].type == b->type && !g_blocks[i].used;
+            if (other_empty) {
+                raw_free(b->mem, BLOCK, b->type, b->map);
+                b->mem = VK_NULL_HANDLE, b->map = NULL, b->nfree = 0;
+                g_blocks_freed++;
+            }
+        }
     }
     plat_mutex_unlock(&g_lock);
     memset(a, 0, sizeof *a);
@@ -164,6 +258,7 @@ struct VkArenaChunk {
     VkBuf b;
     VkDeviceSize used;
     int local;                    // made for a banks arena (VkArena::local)
+    uint64_t spare_ns;            // when it was handed back (the spare list is in this order, newest first)
     VkArenaChunk *next;
 };
 static VkArenaChunk *g_spare;   // chunks handed back, for any arena (lock: g_lock)
@@ -226,13 +321,40 @@ void *vk_arena_get(VkArena *a, VkDeviceSize n, VkDeviceSize align, VkBuffer *buf
 }
 
 void vk_arena_reset(VkArena *a) {
+    uint64_t now = plat_now_ns();
+    VkArenaChunk *gone = NULL;
     plat_mutex_lock(&g_lock);
     while (a->chunks) {
         VkArenaChunk *c = a->chunks;
         a->chunks = c->next;
+        c->spare_ns = now;
         c->next = g_spare, g_spare = c;
     }
+    // Trim: a load leaves hundreds of MiB of chunks that no later job needs. The list is newest first and a taker
+    // takes the first chunk that fits, so what sits past TRIM_KEEP bytes of its kind and is older than TRIM_IDLE_NS
+    // was not needed by any job since. doc: docs/dev/reference/vk-memory.md#giving-memory-back
+    if (trim_on()) {
+        uint64_t kept[2] = {0, 0};
+        for (VkArenaChunk **p = &g_spare; *p;) {
+            VkArenaChunk *c = *p;
+            int k = c->local != 0;
+            if (kept[k] >= TRIM_KEEP && now - c->spare_ns > TRIM_IDLE_NS) {
+                *p = c->next;
+                c->next = gone, gone = c;
+                continue;
+            }
+            kept[k] += c->b.size;
+            p = &c->next;
+        }
+    }
     plat_mutex_unlock(&g_lock);
+    while (gone) {   // outside the lock: freeing takes it
+        VkArenaChunk *c = gone;
+        gone = c->next;
+        vk_buf_free(&c->b);
+        free(c);
+        g_chunks_trimmed++;
+    }
 }
 
 void vk_arena_free(VkArena *a) { vk_arena_reset(a); }
@@ -246,7 +368,10 @@ void vk_mem_destroy(void) {
         free(c);
     }
     for (int i = 0; i < g_nblocks; i++)
-        if (g_blocks[i].mem) vkFreeMemory(g_vk.dev, g_blocks[i].mem, NULL), g_blocks[i].mem = VK_NULL_HANDLE;
+        if (g_blocks[i].mem) {
+            raw_free(g_blocks[i].mem, BLOCK, g_blocks[i].type, g_blocks[i].map);
+            g_blocks[i].mem = VK_NULL_HANDLE;
+        }
     g_nblocks = 0, g_device_bytes = 0;
 }
 
@@ -255,4 +380,6 @@ void vk_mem_stats_log(void) {
            g_device_bytes / 1048576.0, (unsigned long long)g_dedicated);
     rt_log("vk mem: upload arena chunks: %llu in device-local host-visible memory, %llu in host memory",
            (unsigned long long)g_chunks_local, (unsigned long long)g_chunks_host);
+    rt_log("vk mem: given back during the run: %llu upload arena chunks idle for 10 s, %llu empty 64 MiB blocks%s",
+           (unsigned long long)g_chunks_trimmed, (unsigned long long)g_blocks_freed, trim_on() ? "" : " (--vk-mem-trim 0)");
 }

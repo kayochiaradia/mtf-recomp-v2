@@ -54,6 +54,35 @@ uint64_t plat_process_cpu_ns(void);         // the same for the whole process
 // The process's memory: bytes in use now (private commit on Windows, resident on Linux) and its peak.
 void plat_process_memory(uint64_t *now, uint64_t *peak);
 
+// ---- accounting: what the system says about this process, for the run's memory and CPU reports.
+// doc: docs/dev/reference/memory-budget.md#what-the-system-reports
+typedef struct {
+    uint64_t commit, commit_peak;      // private commit (Windows: the commit charge; Linux: VmData + VmStk)
+    uint64_t private_ws;               // private bytes in RAM now (Windows: private working set; Linux: RssAnon)
+    uint64_t ws, ws_peak;              // every byte in RAM now, shared pages included (working set; VmRSS, VmHWM)
+    uint64_t ram_total, ram_free;      // the computer's RAM and what is available now
+    uint64_t commit_limit, commit_used;   // the system's commit limit and charge (0 where the system has none)
+} PlatProcMem;
+void plat_process_memory_ex(PlatProcMem *m);   // a figure the system does not give is 0
+// The committed regions of the process, lowest address first: each run of pages of one kind inside one allocation,
+// with the bytes of it in RAM now (resident; 0 when want_resident is 0, which is much faster). fn returns 0 to stop.
+enum { PLAT_MEM_PRIVATE, PLAT_MEM_IMAGE, PLAT_MEM_MAPPED };
+typedef struct { uint64_t base, size, resident, alloc_base; int kind; } PlatMemRegion;
+typedef int (*PlatMemWalkFn)(void *ctx, const PlatMemRegion *r);
+void plat_mem_walk(PlatMemWalkFn fn, void *ctx, int want_resident);
+// The committed and the resident bytes of [addr, addr+n). 0 when the system cannot say.
+int plat_mem_usage(uint64_t addr, uint64_t n, uint64_t *committed, uint64_t *resident);
+int plat_exe_image(uint64_t *base, uint64_t *size);         // the running program's own image; 0 when unknown
+int plat_thread_stack(uint64_t *lo, uint64_t *hi);          // the calling thread's whole stack reservation
+// Every thread of the process and the CPU time it used (user and kernel), threads the runtime did not start included
+// (a driver's, the system's); a thread started with plat_thread_start that has ended is listed with alive 0. Returns
+// how many were written (at most cap); -1 when the system cannot list them.
+// run_ns: the time the thread was on a processor by the processor's cycle counter, where the system counts it
+// (Windows); 0 otherwise. user_ns and kernel_ns are sampled at the system's clock tick on Windows: a thread that wakes
+// in step with the clock (a periodic sleeper) is charged whole ticks it did not use, so run_ns is the one to trust.
+typedef struct { uint32_t id; int alive; uint64_t user_ns, kernel_ns, run_ns; char name[48]; } PlatThreadInfo;
+int plat_threads_list(PlatThreadInfo *out, int cap);
+
 // ---- memory. Guest address = host address: the guest's regions are reservations at fixed addresses, committed
 // page by page. A decommitted page reads zero when committed again.
 enum { PLAT_PROT_NONE = 0, PLAT_PROT_READ = 1, PLAT_PROT_RW = 3, PLAT_PROT_RX = 5 };

@@ -25,10 +25,11 @@ extern const uint64_t synth_fn_count;
 #define WINDOW 0x100000ull   // the synthetic module's slot; the next WINDOW bytes are a free module slot (test_ro.c)
 
 extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_blob[],
-    st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_audio[], st_video[], st_vk[];
-static const SelfTest *const GROUPS[] = {st_base,  st_memory, st_sync,     st_threads, st_guest, st_ipc,   st_fs,    st_blob,
-                                         st_saves, st_services, st_system, st_nfp, st_amiibo, st_ro,     st_gfx,     st_input, st_audio, st_video,
-                                         st_vk};
+    st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_audio[],
+    st_video[], st_vk[], st_account[];
+static const SelfTest *const GROUPS[] = {st_base,  st_memory,   st_sync,   st_threads, st_guest,  st_ipc, st_fs,
+                                         st_blob,  st_saves,    st_services, st_system, st_nfp,   st_amiibo, st_ro,
+                                         st_gfx,   st_input,    st_audio,  st_video,   st_vk,     st_account};
 
 int st_failures, st_checks;
 static const char *g_only;

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "base/log.h"
+#include "base/mem_account.h"
 #include "base/result.h"
 #include "dispatch.h"
 #include "platform/platform.h"
@@ -61,7 +62,7 @@ static uint8_t *alias_pages;                 // one byte per 4 KiB page of the a
 static StackMap stack_maps[MAX_STACK_MAPS];
 static unsigned nstack_maps;
 #define MAX_SHM_MAPS 256
-typedef struct { uint64_t addr, size; uint32_t perm; } ShmMap;
+typedef struct { uint64_t addr, size; uint32_t perm; int open; } ShmMap;   // open: mem_shared_open's run of writes
 static ShmMap shm_maps[MAX_SHM_MAPS];   // shared memory mapped by the guest (state Shared)
 static unsigned nshm_maps;
 
@@ -103,8 +104,16 @@ int mem_init(uint64_t lo, uint64_t hi) {
         }
         rt_log("memory: %-7s [%#llx, %#llx) %llu MiB reserved", want[i].name, (unsigned long long)want[i].base,
                (unsigned long long)(want[i].base + want[i].size), (unsigned long long)(want[i].size >> 20));
+        // doc: docs/dev/reference/memory-budget.md#host-ram
+        static const char *const ROW[NREG + 1] = {
+            MEM_ROW_ALIAS, MEM_ROW_HEAP, "guest stack region", "guest kernel pages (thread local regions)",
+            "guest map region (shared and transfer memory)", NULL, "guest modules (main, sdk, the NRO slot)"};
+        if (ROW[i]) ma_range(ma_row(MA_HOST, ROW[i], NULL), want[i].base, want[i].size);
     }
     alias_pages = plat_mem_alloc(REGIONS[R_ALIAS].size / PAGE);
+    if (alias_pages)
+        ma_range(ma_row(MA_HOST, "runtime: the alias region's page map", NULL), (uint64_t)(uintptr_t)alias_pages,
+                 REGIONS[R_ALIAS].size / PAGE);
     if (!alias_pages) {
         rt_say("memory: no host memory for the alias region's page map");
         return 0;
@@ -367,7 +376,7 @@ uint32_t mem_map_shared(uint64_t a, uint64_t n, uint32_t perm, const void *conte
         must(plat_mem_commit(a, n), "shared memory", a, n);
         memcpy((void *)(uintptr_t)a, contents, n);
         if (perm != MEM_PERM_RW) must(plat_mem_protect(a, n, PLAT_PROT_READ), "shared memory", a, n);
-        shm_maps[nshm_maps++] = (ShmMap){a, n, perm};
+        shm_maps[nshm_maps++] = (ShmMap){a, n, perm, 0};
     }
     plat_mutex_unlock(&g_lock);
     rt_log("memory: MapSharedMemory %#llx+%#llx perm %u -> %#x", (unsigned long long)a, (unsigned long long)n, perm, r);
@@ -396,11 +405,27 @@ void mem_shared_write(uint64_t a, const void *src, uint64_t n) {
     for (unsigned i = 0; i < nshm_maps; i++)
         if (inside(a, n, shm_maps[i].addr, shm_maps[i].size)) {
             const ShmMap *m = &shm_maps[i];
-            if (m->perm != MEM_PERM_RW) must(plat_mem_protect(m->addr, m->size, PLAT_PROT_RW), "shared memory", a, n);
+            int closed = m->perm != MEM_PERM_RW && !m->open;
+            if (closed) must(plat_mem_protect(m->addr, m->size, PLAT_PROT_RW), "shared memory", a, n);
             memcpy((void *)(uintptr_t)a, src, n);
-            if (m->perm != MEM_PERM_RW) must(plat_mem_protect(m->addr, m->size, PLAT_PROT_READ), "shared memory", a, n);
+            if (closed) must(plat_mem_protect(m->addr, m->size, PLAT_PROT_READ), "shared memory", a, n);
             break;
         }
+    plat_mutex_unlock(&g_lock);
+}
+
+// A run of host writes into a mapping the guest may only read: the pages are made writable once for the whole run
+// (open 1) and read-only again at its end (open 0), instead of twice per write. A protection change is a system call
+// that interrupts every processor the process runs on: hid's sampler made about a hundred a round, 250 rounds a
+// second. doc: docs/dev/reference/kernel.md#shared-memory
+void mem_shared_open(uint64_t a, int open) {
+    plat_mutex_lock(&g_lock);
+    for (unsigned i = 0; i < nshm_maps; i++) {
+        ShmMap *m = &shm_maps[i];
+        if (m->addr != a || m->perm == MEM_PERM_RW || m->open == (open != 0)) continue;
+        must(plat_mem_protect(m->addr, m->size, open ? PLAT_PROT_RW : PLAT_PROT_READ), "shared memory", a, m->size);
+        m->open = open != 0;
+    }
     plat_mutex_unlock(&g_lock);
 }
 

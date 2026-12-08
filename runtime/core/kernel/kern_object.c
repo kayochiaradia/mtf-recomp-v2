@@ -276,6 +276,13 @@ void kern_shmem_write(KObject *o, uint64_t off, const void *src, uint64_t n) {
     kern_unlock();
 }
 
+void kern_shmem_batch(KObject *o, int begin) {
+    SharedMem *m = (SharedMem *)o;
+    kern_lock();
+    for (int i = 0; i < m->nmaps; i++) mem_shared_open(m->maps[i], begin);
+    kern_unlock();
+}
+
 // svcMapSharedMemory: the checks of mesosphere's svc::MapSharedMemory and KSharedMemory::Map (the process maps an
 // object it does not own: the user permission bounds it).
 uint32_t shm_map(uint32_t h, uint64_t a, uint64_t size, uint32_t perm) {

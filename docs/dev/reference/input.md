@@ -371,6 +371,7 @@ applet decides which players stay; the system lights each controller's player nu
 | `pad-script` | `MTF_PAD_SCRIPT` | (none) | `;`-separated scripts, one Pro Controller each, players 1, 2... |
 | `keyboard` | `MTF_KEYBOARD` | `player1` | the keyboard: feeds player 1, `own` (a player of its own) or `off` |
 | `keyboard-map` | `MTF_KEYBOARD_MAP` | `default` | the keys: `button=key[/key]` changes joined by `,` |
+| `hid-batch` | `MTF_HID_BATCH` | `1` | a sampling round is written into the game's read-only shared memory as one run: the pages' protection changes once a round (0: twice per write, as before; `kernel.md#shared-memory`) |
 | `gamepads` | `MTF_GAMEPADS` | `1` | the computer's gamepads through SDL3 (0: none) |
 | `face-buttons` | `MTF_FACE_BUTTONS` | `label` | a gamepad's A, B, X, Y by `label` or by `position` |
 | `gamepad-mappings` | `MTF_GAMEPAD_MAPPINGS` | (none) | a file of SDL mappings adding to or correcting SDL's own |

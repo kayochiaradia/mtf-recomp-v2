@@ -60,6 +60,9 @@ struct RtThread {
     // reports
     uint32_t last_svc;
     uint64_t last_pc, nsvc;
+    uint64_t host_stack_lo, host_stack_hi;   // the host stack's reserved range (the account measures its use)
+    uint32_t host_id;                  // the host thread's OS id (the CPU account names it)
+    uint64_t n_sleep, n_yield, n_wait, n_timeout;   // SleepThread with a time, yields, waits and those that timed out
     RtThread *all_next;
 };
 

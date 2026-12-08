@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/mem_account.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
 
@@ -29,6 +30,12 @@ static int enter(void) {
     return 0;
 }
 static void leave(void) { __atomic_sub_fetch(&g_inside, 1, __ATOMIC_SEQ_CST); }
+
+MaRow vk_job_records_row(void) {   // a submission's records, from its copy at the submit until the GPU finished it
+    static MaRow r;
+    if (!r) r = ma_row(MA_HOST, "Vulkan back end: submissions' records until the GPU is done", MA_OTHER);
+    return r;
+}
 
 static void be_device(const GfxDevice *d) {
     int minus_one = d->depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W, lower_left = d->window_origin == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
@@ -65,6 +72,7 @@ static void be_submit(const GfxSubmit *s) {
     j->ops = malloc(s->s.bytes ? s->s.bytes : 1);
     if (!j || !j->ops) rt_fatal("vk: out of host memory for a submission of %llu bytes", (unsigned long long)s->s.bytes);
     memcpy(j->ops, s->s.ops, s->s.bytes);
+    ma_add(vk_job_records_row(), (int64_t)j->bytes);
     g_submits++, g_bytes += s->s.bytes;
     vk_sync_enqueue(j);
     leave();
@@ -160,6 +168,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     vk_trace_set(cfg->trace_frame);
     VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index};
     if (!vk_ctx_init(&o, why, cap)) return NULL;
+    vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
     vk_pipe_cache_load();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a
     // capture's DEVICE record, says what the game set; a version-1 capture has none.

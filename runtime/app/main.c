@@ -12,6 +12,8 @@
 
 #include "audio/adsp.h"
 #include "base/cfg.h"
+#include "base/cpu_account.h"
+#include "base/mem_account.h"
 #include "bench.h"
 #include "base/log.h"
 #include "boot/boot.h"
@@ -101,6 +103,8 @@ static void on_exit_report(int code) {
     ipc_report();
     write_calls();
     if (g_game) {
+        ma_report("end");   // before the back end gives its memory back
+        ca_report();
         nvn_front_report();
         frames_report();
         adsp_report();
@@ -306,5 +310,7 @@ int mtf_main(int argc, char **argv) {
     nvn_set_present_hook(frames_on_present);
     frames_start();
     g_game = 1;
+    ca_namer(kern_thread_label);
+    ma_start((int)cfg_int("mem-report"));
     boot_game(g, game_dir);
 }

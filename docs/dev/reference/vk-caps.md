@@ -33,6 +33,7 @@ no translated shader asks for stay off).
 | Row | Without it |
 |---|---|
 | host-import | pools are device copies (`vk-memory.md#copy-mode`) |
+| memory-budget | `VK_EXT_memory_budget`: without it the memory account shows the heaps' sizes and no driver usage (`memory-budget.md#gpu-memory`) |
 | depth-clip-control | draws in NVN's -1..1 depth mode are drawn with 0..1 depth (wrong depth range; logged) |
 | custom-border-color | border colours become the closest of transparent black, opaque black, opaque white |
 | robustness2 | `robustBufferAccess`: reads past a binding stay inside it (not zero, as the console's banks give) |

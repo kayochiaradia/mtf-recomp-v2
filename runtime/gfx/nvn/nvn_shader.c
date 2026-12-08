@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/mem_account.h"
 #include "base/sha256.h"
 #include "gfx_backend.h"
 #include "nvn_obj.h"
@@ -88,6 +89,7 @@ static Shader *shader_new(const uint8_t *control, const uint8_t *code, uint32_t 
     Shader *e = calloc(1, sizeof *e);
     uint8_t *bytes = malloc(CONTROL_BYTES + (len ? len : 1));
     if (!e || !bytes) rt_fatal("nvn: out of host memory for shaders");
+    ma_add(ma_row(MA_HOST, "NVN front end: shader code kept by key", MA_OTHER), (int64_t)(CONTROL_BYTES + len));
     memcpy(bytes, control, CONTROL_BYTES);
     memcpy(bytes + CONTROL_BYTES, code, len);
     sha256(bytes, CONTROL_BYTES + len, e->s.key);

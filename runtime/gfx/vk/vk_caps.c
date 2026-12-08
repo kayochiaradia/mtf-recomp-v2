@@ -131,6 +131,7 @@ T(t_fault) {
     return c->device_fault = p->fault.deviceFault;
 }
 T(t_nvdiag) { (void)pd; return c->nv_diag = p->nvdiag.diagnosticsConfig; }
+T(t_budget) { (void)pd; return c->memory_budget = has_ext(p, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); }
 T(t_swapchain) { (void)pd; return c->swapchain = has_ext(p, VK_KHR_SWAPCHAIN_EXTENSION_NAME); }
 T(t_d24s8) {
     VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
@@ -189,6 +190,9 @@ static const Row ROWS[] = {
     {"nv-diagnostics", "VK_NV_device_diagnostics_config (with --vk-serial: shader error details in a lost GPU's dump)",
      "a lost GPU's dump has no shader error details", 'O', t_nvdiag},
     {"swapchain", "VK_KHR_swapchain (a window)", "off-screen only (no window)", 'O', t_swapchain},
+    {"memory-budget", "VK_EXT_memory_budget (the driver's usage and budget per memory heap)",
+     "the memory account shows what the back end holds without the driver's own count; budgets are the heaps' sizes",
+     'O', t_budget},
     {"d24s8", "D24_UNORM_S8_UINT as depth attachment and sampled",
      "D32_SFLOAT_S8_UINT (depth values keep their meaning; depth bias steps differ)", 'O', t_d24s8},
     {"geometry-shader", "geometryShader", "draws whose program has a geometry stage are skipped (logged)", 'O',
@@ -236,7 +240,7 @@ void vk_caps_log(const VkCaps *c) {
         {"host-import", c->host_import}, {"depth-clip-control", c->depth_clip_control},
         {"custom-border-color", c->custom_border}, {"robustness2", c->robust2}, {"index-uint8", c->index_u8},
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
-        {"swapchain", c->swapchain}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
+        {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
         {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
         {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines}, {"subgroup-size-control", c->subgroup_ctl},
@@ -316,6 +320,7 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char **
                                                           NULL, VK_TRUE};
         LINK(g_u8)
     }
+    if (caps->memory_budget) g_ext[n++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     if (caps->device_fault) {
         g_ext[n++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
         g_fault = (VkPhysicalDeviceFaultFeaturesEXT){VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, NULL, VK_TRUE,

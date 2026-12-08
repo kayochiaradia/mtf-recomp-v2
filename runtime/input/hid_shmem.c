@@ -16,6 +16,7 @@
 
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/log.h"
 #include "dispatch.h"
 #include "memory/mem.h"
@@ -73,6 +74,16 @@ KObject *hid_shmem(void) {
     ensure();
     plat_mutex_unlock(&g.lock);
     return g.shm;
+}
+
+void hid_shmem_batch(int begin) {
+    static int on = -1;
+    if (on < 0) on = (int)cfg_int("hid-batch");
+    if (!on) return;
+    plat_mutex_lock(&g.lock);
+    ensure();
+    kern_shmem_batch(g.shm, begin);
+    plat_mutex_unlock(&g.lock);
 }
 
 // ---- lifos
