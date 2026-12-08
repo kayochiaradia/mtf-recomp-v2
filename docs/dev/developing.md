@@ -24,7 +24,7 @@ Runs are always bounded: every run of `mtf-recomp` has a watchdog (`--timeout`, 
 | a service or a command | `runtime/sdk/services/<service>.c` (one row per command), the registry `services.c` | `runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`; the boot's `ipc report`; an `ipc` row in `docs/coverage.tsv` |
 | the OS layer | `runtime/platform/platform.h` and both `win32/` and `linux/` | the self-tests on both hosts |
 | a lifted instruction | `recomp/lifter.py` (`reference/lifter.md`) | `tests/test_lift_diff.py`, `tools/cpu/lift_coverage.py` |
-| an option | a row of `runtime/core/base/cfg.c` and `reference/build.md#options` | the log's `cfg:` lines |
+| an option | an `[[option]]` of `runtime/core/base/cfg_table.toml` (with a `[[row]]` and its texts in `assets/strings/` for a player setting), then `uv run python tools/settings/gen.py`; `reference/build.md#options` | the log's `cfg:` lines; `gen.py --check`; a player setting's row in `docs/tested/settings.md` |
 
 Then: the rows of `docs/coverage.tsv` that the change moves (state, where, test), a `// doc:` anchor where the code
 keeps a rule of a page, and a row in `symptoms.md` if it fixes a bug.

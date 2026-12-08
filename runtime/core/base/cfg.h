@@ -1,15 +1,32 @@
-// The runtime's options: one declarative table (cfg.c), read from the command line and the environment.
-// doc: docs/dev/reference/build.md#options
+// The run's settings: the options of the one declarative table (cfg_table.toml), read from the command line, the
+// environment and, for the player's settings, the settings file. What every module reads.
+// doc: docs/dev/reference/settings.md
 #pragma once
+#include <stddef.h>
+
+typedef struct CfgStore CfgStore;
 
 // Applies "--key value" / "--key=value" for the table's keys (other arguments are left for the caller) and the
 // environment. Bad values warn and fall back to the default. root: the project folder the defaults are relative to.
 void cfg_init(int argc, char **argv, const char *root);
+// Reads the player's settings file (settings.toml in config-dir: cfg_settings_path) under the environment and the
+// command line, and saves the player's changes there from then on. Called once the log is open.
+void cfg_settings_load(void);
+// The settings file of a store: <config-dir>/settings.toml; with config-dir at its default and RECOMPLAUNCHER_DATA set
+// (the RecompLauncher's data folder), <RECOMPLAUNCHER_DATA>/config/settings.toml.
+void cfg_settings_path(const CfgStore *s, char *out, size_t cap);
+CfgStore *cfg_main(void);   // the run's store, for the menu (cfg_menu.h)
+// Makes s the run's store and returns the one it was, not freed: the self-tests run a second start's settings in
+// this process (a new start reads the file the first one saved). A thread reading meanwhile reads one store or the
+// other: the caller keeps both alive.
+CfgStore *cfg_main_swap(CfgStore *s);
+
 long long cfg_int(const char *key);
 int cfg_bool(const char *key);
-const char *cfg_str(const char *key);
-// Sets an option after cfg_init (the self-tests point save-dir at their own folder); a bad value warns and keeps
-// the old one, as at start-up. from says who set it, for the log.
+const char *cfg_str(const char *key);   // valid for the whole run
+// Sets an option for this run after cfg_init (the self-tests point save-dir at their own folder; a module corrects a
+// value it cannot use): not saved; its appliers hear of a change. A bad value warns and keeps the old one. from: who
+// set it, for the log.
 void cfg_set(const char *key, const char *value, const char *from);
 void cfg_log(void);                   // every option, its value and where the value came from
 int cfg_is_option(const char *arg);   // 1 when arg names one of the table's keys ("--timeout", "--timeout=5")

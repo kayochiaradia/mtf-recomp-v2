@@ -34,8 +34,13 @@ void hid_npad_joy_dual(uint32_t npad_id);   // SetNpadJoyAssignmentModeDual: a s
 // Start/StopSixAxisSensor and vibration: handles are {u8 style index 3..7, u8 npad id, u8 device 0..2, u8 0}.
 void hid_npad_six_axis(uint32_t handle, int started);
 // SendVibrationValue(s): plays v on the actuator the handle names when its npad has a controller with one and the
-// vibration option is on; 1 when a device took it.
+// vibration setting is on; 1 when a device took it.
 int hid_npad_vibrate(uint32_t handle, const PadVibration *v);
+// The vibration setting is npad's own copy: taken from the settings here and changed by npad's applier when the
+// setting changes (the menu, the settings file), not read from the settings on every rumble. Called at the start.
+// doc: docs/dev/reference/settings.md#appliers-and-capabilities
+void hid_npad_settings(void);
+int hid_npad_vibration_on(void);   // npad's copy of the vibration setting
 
 // ---- players: what the controller applet needs (the applet itself is not answered yet: input.md#known-problems)
 int hid_npad_players(uint32_t *ids, int cap);   // the npad ids that show a controller, No1 first; how many

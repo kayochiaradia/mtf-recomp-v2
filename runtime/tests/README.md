@@ -6,7 +6,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 
 | File | Tests |
 |---|---|
-| `selftest.c/.h` | The runner (groups, `CHECK`, guest-side helpers: `st_svc`, `st_alloc`, `st_call` for a service command, `st_folder` for a scratch folder beside the executable, guest workers as host functions); the self-tests' language is `fr-CA` and their saves go to `selftest-saves` |
+| `selftest.c/.h` | The runner (groups, `CHECK`, guest-side helpers: `st_svc`, `st_alloc`, `st_call` for a service command, `st_folder` for a scratch folder beside the executable, guest workers as host functions); the self-tests' language is `fr-CA` and their saves go to `selftest-saves`; before the tests, each settings row that applies at once without its module's applier counts as a failure |
 | `test_account.c` | `mem-account` (rows and parts, a range measured by the report, the system's figures), `cpu-account` (an ended thread's CPU time kept, a wait site's counts) |
 | `test_base.c` | `sha256` (FIPS 180-4 vectors), `ticks` (31.25 MHz), `sleep` |
 | `test_memory.c` | `memory-physical`, `memory-heap-query`, `memory-permission`, `memory-map-stack`, `memory-map-from-data`, `memory-shared` |
@@ -26,4 +26,5 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | `test_gfx.c` | (phase 5a) `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`, `gfx-sdk-overrides`, `gfx-nvn-procs`: the NVN2 front end through its host procedures on the null back end, inside a capture read back record by record; the `nv::`/`nn::vi` overrides; the procedure table |
 | `test_input.c` | (phase 5a) `input-pad-script`, `input-hid-shmem`, `input-hid-service`: pad scripts, hid's shared memory read with the SDK's protocol, every hid command, friend:u |
 | `test_vk.c` | (phase 5b) `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import`: the Vulkan back end on a device (skipped with the reason without one): the block-linear order, a synthetic capture replayed and read back, imported pools (`docs/dev/reference/vk-backend.md#how-to-test-it`) |
+| `test_settings.c` | (plano-7 M1) `settings-toml`, `settings-precedence`, `settings-bad-values`, `settings-round-trip`, `settings-unknown-kept`, `settings-not-written`, `settings-visibility`, `settings-appliers`, `settings-checks`, `settings-restore`, `settings-lists`, `settings-menu`, `settings-unreadable` (a made-up table), `settings-live-rows`, `settings-players`, `settings-next-start` (the run's own table: live rows' appliers, the modules' checks, persistence to a second start); `docs/dev/reference/settings.md#how-to-test-it` |
 | `test_vk_parts.c` | `gfx-vk-spirv`: the Vulkan back end's parts that need no GPU: a module variant's demoted input starting at (0, 0, 0, 1) (`docs/dev/reference/vk-pipelines.md#how-to-test-it`) |

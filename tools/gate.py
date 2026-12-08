@@ -62,6 +62,11 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      command tables and coverage rows give, so a service written or removed shows there. It reads no game copy; the
      survey itself (the commands, the request shapes, what the game's imports lead to) is rerun by hand with one.
      docs/dev/reference/system-surface.md#how-to-regenerate
+ 14. settings: tools/settings/gen.py --check: runtime/core/base/cfg_table.c, docs/user/settings.md and
+     recomplauncher.json's settings are what runtime/core/base/cfg_table.toml gives, every text a row names is in
+     assets/strings/en.json and pt-BR.json, and the table's capabilities and lists are cfg_hooks.h's. (The runtime's
+     own check that every row applying at once has its module's applier runs with the self-tests of step 7.)
+     docs/dev/reference/settings.md#the-generator
 
 Prints a count per state and exits non-zero on any failure. `--strict` also fails while any row is `todo`
 (for later phases). Without the survey the coverage rows are still validated, but completeness is skipped.
@@ -476,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
     results["sm86 table"] = sm86_table_stage()
     print(f"-- sm86 table: {'ok' if results['sm86 table'] else 'FAILED'}", flush=True)
     results["system surface"] = run("system surface", [py, "tools/survey/surface.py", "--check-host"])
+    results["settings"] = run("settings", [py, "tools/settings/gen.py", "--check"])
     failed =[k for k, ok in results.items() if not ok]
     print(f"GATE {'FAILED: ' + ', '.join(failed) if failed else 'PASSED'}")
     return 1 if failed else 0

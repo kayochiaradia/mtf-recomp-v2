@@ -1,0 +1,48 @@
+// What a module that owns a player setting gives the settings: an applier called when its setting changes (Observer:
+// no module reads a setting every frame to notice a change), its own check of a value, and the facts of this PC the
+// menu's rules ask about.
+// doc: docs/dev/reference/settings.md#appliers-and-capabilities
+#pragma once
+#include <stddef.h>
+
+// The facts of this PC a row's visibility can depend on (cfg_table.toml's [[capability]]; the generator checks the two
+// lists agree). Each is answered by a hook its owner module provides; one nobody provides counts as absent. A new one
+// is a line here, a [[capability]] in cfg_table.toml and its owner's cfg_capability_provide call: never a test of a
+// vendor or a device in the middle of the code.
+typedef enum {
+    CFG_CAP_SEVERAL_GPUS,   // more than one GPU can draw the game (owner: runtime/gfx/vk)
+    CFG_CAP_GAMEPAD,        // a gamepad is connected (owner: runtime/input)
+    CFG_CAP_HD_RUMBLE,      // this build can play HD rumble (RenHDrum; owner: runtime/input)
+    CFG_CAP_COUNT
+} CfgCapability;
+
+// Lists of values only this PC knows, offered after a row's own choices (cfg_table.toml's [[list]]).
+typedef enum {
+    CFG_LIST_GPUS,          // the GPUs that can draw the game: value their number, name the device's (runtime/gfx/vk)
+    CFG_LIST_CONTROLLERS,   // the controllers connected: value their identity, name the device's (runtime/input)
+    CFG_LIST_COUNT
+} CfgList;
+
+// Called with the new value when the setting's value for this run changes (the menu, restore defaults), on the
+// changing thread, with no settings lock held; never for a set that leaves the value as it was.
+typedef void (*CfgApplier)(void *ctx, const char *key, const char *value);
+// 1 when this PC has the capability now. Called from the menu's thread; keep it cheap and lock-free or short.
+typedef int (*CfgCapabilityFn)(void *ctx);
+// Item i of the list: its value and the name to show; 0 past the last one.
+typedef int (*CfgListFn)(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap);
+
+typedef struct CfgStore CfgStore;
+// The owner module's own check of a value the menu or the settings file gives, for what the table's rules cannot
+// say: the value read the module's way, or against the module's other settings (two players naming one controller,
+// which would make the next start refuse to begin). cfg_next gives another setting as the next start will have it.
+// 0 refuses, with the reason in why. Called on the changing thread, with no settings lock held.
+typedef int (*CfgCheckFn)(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap);
+const char *cfg_next(const CfgStore *s, const char *key, char *out, size_t cap);   // "" for an unknown key
+
+// On the run's settings (cfg.h). cfg_watch, cfg_check_provide: 1 when registered, 0 (said in the log) for an unknown
+// key or a full table. Register before the settings file is read (main.c): its values are checked, and the appliers
+// hear of the values it changes.
+int cfg_watch(const char *key, CfgApplier fn, void *ctx);
+int cfg_check_provide(const char *key, CfgCheckFn fn, void *ctx);
+void cfg_capability_provide(CfgCapability cap, CfgCapabilityFn fn, void *ctx);
+void cfg_list_provide(CfgList list, CfgListFn fn, void *ctx);

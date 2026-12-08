@@ -125,4 +125,4 @@ The dumps are built in the tests from nothing: no real amiibo data is in the rep
 ## Code files
 
 `runtime/nfc/` (`nfc.h/.c`, `amiibo_dump.h/.c`, `amiibo_record.h/.c`, `README.md`), `runtime/sdk/services/nfp.c`,
-`runtime/core/base/cfg.c` (the two options), `runtime/tests/test_amiibo.c`, `test_nfp.c`.
+`runtime/core/base/cfg_table.toml` (the two options), `runtime/tests/test_amiibo.c`, `test_nfp.c`.

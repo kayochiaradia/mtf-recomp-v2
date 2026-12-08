@@ -116,6 +116,10 @@ To check with a real controller of each family: start with it connected and see 
 <family> (<layout>) for player 1's <controller>` and the title screen's L and R in its style (Xbox LB and RB,
 PlayStation, Steam and generic L1 and R1).
 
+## Settings (plano-7 M1)
+
+Each setting of the menu, where its module reads it and what proved its effect: `settings.md`.
+
 ## Not tested
 
 - Every gamepad family on a real device (the controller table above), and the button icons `auto` chooses for each

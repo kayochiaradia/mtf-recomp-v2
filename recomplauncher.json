@@ -1,0 +1,607 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "MTF Recomp",
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/config/settings.toml"
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "id": "Advanced",
+      "advanced": true
+    }
+  ],
+  "settings": [
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Graphics",
+      "help": "On shows the frames at the console's 60 Hz pace, without tearing, as the console does. Off shows each frame as soon as it is drawn: the game still runs at 60 frames a second, but the picture can tear.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vsync": "true"
+      }
+    },
+    {
+      "id": "audio-output",
+      "label": "Speaker layout",
+      "group": "Sound",
+      "help": "How many channels the game's sound is played on. The game mixes for 5.1 surround, as on the console, and folds it down for fewer speakers.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "audio-output": "\"auto\""
+          }
+        },
+        {
+          "label": "Stereo",
+          "set": {
+            "audio-output": "\"stereo\""
+          }
+        },
+        {
+          "label": "5.1 surround",
+          "set": {
+            "audio-output": "\"5.1\""
+          }
+        },
+        {
+          "label": "Mono",
+          "set": {
+            "audio-output": "\"mono\""
+          }
+        }
+      ],
+      "defaults": {
+        "audio-output": "\"auto\""
+      }
+    },
+    {
+      "id": "keyboard",
+      "label": "Keyboard",
+      "group": "Controls",
+      "help": "How the keyboard plays.",
+      "choices": [
+        {
+          "label": "With player 1",
+          "set": {
+            "keyboard": "\"player1\""
+          }
+        },
+        {
+          "label": "A player of its own",
+          "set": {
+            "keyboard": "\"own\""
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "keyboard": "\"off\""
+          }
+        }
+      ],
+      "defaults": {
+        "keyboard": "\"player1\""
+      }
+    },
+    {
+      "id": "face-buttons",
+      "label": "A, B, X, Y",
+      "group": "Controls",
+      "help": "Which button of a gamepad is the game's A, B, X and Y. Nintendo controllers are the same either way.",
+      "choices": [
+        {
+          "label": "By letter",
+          "set": {
+            "face-buttons": "\"label\""
+          }
+        },
+        {
+          "label": "By position",
+          "set": {
+            "face-buttons": "\"position\""
+          }
+        }
+      ],
+      "defaults": {
+        "face-buttons": "\"label\""
+      }
+    },
+    {
+      "id": "button-glyphs",
+      "label": "Button icons",
+      "group": "Controls",
+      "help": "The buttons the game draws on screen.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "button-glyphs": "\"auto\""
+          }
+        },
+        {
+          "label": "Nintendo",
+          "set": {
+            "button-glyphs": "\"nintendo\""
+          }
+        },
+        {
+          "label": "Xbox",
+          "set": {
+            "button-glyphs": "\"xbox\""
+          }
+        },
+        {
+          "label": "Xbox 360",
+          "set": {
+            "button-glyphs": "\"xbox360\""
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "button-glyphs": "\"playstation\""
+          }
+        },
+        {
+          "label": "DualShock 3",
+          "set": {
+            "button-glyphs": "\"dualshock3\""
+          }
+        },
+        {
+          "label": "Steam",
+          "set": {
+            "button-glyphs": "\"steam\""
+          }
+        },
+        {
+          "label": "Any gamepad",
+          "set": {
+            "button-glyphs": "\"generic\""
+          }
+        },
+        {
+          "label": "Keyboard",
+          "set": {
+            "button-glyphs": "\"keyboard\""
+          }
+        }
+      ],
+      "defaults": {
+        "button-glyphs": "\"auto\""
+      }
+    },
+    {
+      "id": "vibration",
+      "label": "Vibration",
+      "group": "Controls",
+      "help": "Controllers vibrate when the game asks, as on the console. Off: they never vibrate.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vibration": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vibration": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vibration": "true"
+      }
+    },
+    {
+      "id": "hd-rumble",
+      "label": "HD rumble",
+      "group": "Controls",
+      "help": "The Switch's fine vibration on one controller that can play it (a Switch Pro Controller, a DualSense, an Xbox One S controller). Off: ordinary rumble on every controller.",
+      "when": {
+        "vibration": "true"
+      },
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hd-rumble": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hd-rumble": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "hd-rumble": "true"
+      }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "The console's language, which the game's texts and voices follow.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "language": "\"auto\""
+          }
+        },
+        {
+          "label": "日本語",
+          "set": {
+            "language": "\"ja\""
+          }
+        },
+        {
+          "label": "English (US)",
+          "set": {
+            "language": "\"en-US\""
+          }
+        },
+        {
+          "label": "English (UK)",
+          "set": {
+            "language": "\"en-GB\""
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "language": "\"fr\""
+          }
+        },
+        {
+          "label": "Français (Canada)",
+          "set": {
+            "language": "\"fr-CA\""
+          }
+        },
+        {
+          "label": "Deutsch",
+          "set": {
+            "language": "\"de\""
+          }
+        },
+        {
+          "label": "Italiano",
+          "set": {
+            "language": "\"it\""
+          }
+        },
+        {
+          "label": "Español",
+          "set": {
+            "language": "\"es\""
+          }
+        },
+        {
+          "label": "Español (Latinoamérica)",
+          "set": {
+            "language": "\"es-419\""
+          }
+        },
+        {
+          "label": "Nederlands",
+          "set": {
+            "language": "\"nl\""
+          }
+        },
+        {
+          "label": "Português",
+          "set": {
+            "language": "\"pt\""
+          }
+        },
+        {
+          "label": "Português (Brasil)",
+          "set": {
+            "language": "\"pt-BR\""
+          }
+        },
+        {
+          "label": "Русский",
+          "set": {
+            "language": "\"ru\""
+          }
+        },
+        {
+          "label": "한국어",
+          "set": {
+            "language": "\"ko\""
+          }
+        },
+        {
+          "label": "简体中文",
+          "set": {
+            "language": "\"zh-Hans\""
+          }
+        },
+        {
+          "label": "繁體中文",
+          "set": {
+            "language": "\"zh-Hant\""
+          }
+        }
+      ],
+      "defaults": {
+        "language": "\"auto\""
+      }
+    },
+    {
+      "id": "vk-indirect-draws",
+      "label": "Indirect draws",
+      "group": "Advanced",
+      "help": "Draws whose size the GPU itself works out, such as the stadium's grass. On, the default, draws them as the console does. Off leaves them out: for comparing when the grass or a similar surface looks wrong.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-indirect-draws": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-indirect-draws": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-indirect-draws": "true"
+      }
+    },
+    {
+      "id": "vk-unwritten-inputs",
+      "label": "Unwritten shader inputs",
+      "group": "Advanced",
+      "help": "A shader input no earlier stage writes reads 0, 0, 0, 1, as on the console; this is the default. Off leaves it to the driver: for comparing when a surface shows wrong colours.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-unwritten-inputs": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-unwritten-inputs": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-unwritten-inputs": "true"
+      }
+    },
+    {
+      "id": "vk-viewport-fix",
+      "label": "Large viewports",
+      "group": "Advanced",
+      "help": "A viewport larger than the graphics card allows keeps the game's projection; this is the default. Off shrinks it to the card's limits, which moves and stretches what it draws: for comparing only.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-viewport-fix": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-viewport-fix": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-viewport-fix": "true"
+      }
+    },
+    {
+      "id": "vk-pools-lazy",
+      "label": "Load GPU memory when used",
+      "group": "Advanced",
+      "help": "Memory only the GPU reads is set up when a draw first uses it; this is the default. Off sets it all up as soon as the game makes it: for comparing memory use and loading times.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-pools-lazy": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-pools-lazy": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-pools-lazy": "true"
+      }
+    },
+    {
+      "id": "vk-mem-trim",
+      "label": "Give GPU memory back",
+      "group": "Advanced",
+      "help": "Graphics memory the game no longer uses goes back to your PC while you play; this is the default. Off keeps it until the game closes: for comparing.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-mem-trim": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-mem-trim": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-mem-trim": "true"
+      }
+    },
+    {
+      "id": "vk-translate",
+      "label": "Missing shaders",
+      "group": "Advanced",
+      "help": "What happens when a shader was not translated for your graphics card. Setup translates every shader, so this matters only on a development PC with the project's tools.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Skip",
+          "set": {
+            "vk-translate": "0"
+          }
+        },
+        {
+          "label": "Translate meanwhile",
+          "set": {
+            "vk-translate": "1"
+          }
+        },
+        {
+          "label": "Translate first",
+          "set": {
+            "vk-translate": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-translate": "1"
+      }
+    },
+    {
+      "id": "vk-serial",
+      "label": "Wait for each GPU job",
+      "group": "Advanced",
+      "help": "Waits for every graphics job before the next, so one the GPU fails on is named in the log. Much slower. Off, the default, lets jobs overlap.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-serial": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-serial": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-serial": "false"
+      }
+    },
+    {
+      "id": "vk-validation",
+      "label": "Vulkan validation",
+      "group": "Advanced",
+      "help": "Checks every Vulkan call and writes each problem found to the log. Slow, and it needs the Vulkan SDK installed. Off by default.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-validation": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-validation": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-validation": "false"
+      }
+    },
+    {
+      "id": "hid-batch",
+      "label": "Batch controller updates",
+      "group": "Advanced",
+      "help": "Each round of controller readings is written into the game's memory in one go; this is the default. Off writes each reading on its own, which is slower: for comparing only.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hid-batch": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hid-batch": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "hid-batch": "true"
+      }
+    },
+    {
+      "id": "ipc-yield",
+      "label": "Yield while waiting for the system",
+      "group": "Advanced",
+      "help": "A game thread waiting for a system service lets another thread run, as on the console; this is the default. Off keeps the waiting thread on its core: for comparing.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "ipc-yield": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "ipc-yield": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "ipc-yield": "true"
+      }
+    }
+  ]
+}

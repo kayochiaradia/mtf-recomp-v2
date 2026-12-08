@@ -1,0 +1,59 @@
+// The settings' values: one store over a table, its layers (default, settings file, environment, command line, the
+// player's changes) and the settings file it saves the player's settings to. cfg.c holds the run's store; the
+// self-tests make their own. doc: docs/dev/reference/settings.md#how-it-works
+#pragma once
+#include <stddef.h>
+
+#include "cfg_hooks.h"   // also declares CfgStore
+#include "cfg_table.h"
+
+// Where a store's values come from besides the table's defaults. env: NULL for the process's environment.
+typedef struct {
+    int argc;
+    char **argv;
+    const char *root;   // the project folder '@' defaults are relative to
+    const char *(*env)(void *ctx, const char *name);
+    void *env_ctx;
+} CfgSources;
+
+// The defaults, then the environment over them, then the command line over that. Bad values warn and are not taken.
+CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src);
+void cfg_store_free(CfgStore *s);
+const CfgTable *cfg_store_table(const CfgStore *s);
+const char *cfg_store_env(const CfgStore *s, const char *name);   // through the store's environment; NULL when unset
+
+// Reads the settings file at path into the layer under the environment and the command line, and remembers path for
+// saving. A missing file is no error. Returns 0 when the file is there but cannot be read, and then never writes it.
+// A value its module's check refuses is not used (warned with its line); the appliers of the values that change the
+// run's are called.
+int cfg_store_load(CfgStore *s, const char *path);
+const char *cfg_store_path(const CfgStore *s);   // "" without a settings file
+
+int cfg_store_find(const CfgStore *s, const char *key);   // the option's index; -1
+// The run's value of option i: never NULL, kept valid while the store lives (a change makes a new string).
+const char *cfg_store_get(const CfgStore *s, int i);
+long long cfg_store_num(const CfgStore *s, int i);   // that value as a number (CFG_INT, CFG_BOOL)
+const char *cfg_store_default(const CfgStore *s, int i);   // the table's default, '@' made a path
+const char *cfg_store_from(const CfgStore *s, int i, char *out, size_t cap);   // where it came from, for the log
+// A value for this run only (the self-tests' folders, a module correcting a value): not saved; the option's appliers
+// are called when the value changes, so a module's own copy follows. A bad value warns and keeps the old one.
+void cfg_store_override(CfgStore *s, int i, const char *value, const char *from);
+
+// What a player row shows (cfg_menu.h): the value a restart is waiting for, else the run's. 1 when one waits.
+int cfg_store_shown(const CfgStore *s, int i, char *out, size_t cap);
+// 1 when value is one option i may take from the settings file or the menu; else 0 with why. The table's rules
+// (type, range, the listed choices) and then the owner module's checks (cfg_store_check).
+int cfg_store_valid(const CfgStore *s, int i, const char *value, char *why, size_t cap);
+// The player sets option i (a player setting) to value, already valid: saved (in the file, unless it is the default),
+// and for a row that applies live, the run's value too, with its appliers called. Returns 1 when anything changed.
+int cfg_store_choose(CfgStore *s, int i, const char *value);
+
+int cfg_store_watch(CfgStore *s, const char *key, CfgApplier fn, void *ctx);
+int cfg_store_watchers(CfgStore *s, int i);   // how many appliers option i has
+int cfg_store_check(CfgStore *s, const char *key, CfgCheckFn fn, void *ctx);
+void cfg_store_capability(CfgStore *s, CfgCapability cap, CfgCapabilityFn fn, void *ctx);
+void cfg_store_list(CfgStore *s, CfgList list, CfgListFn fn, void *ctx);
+// -1: no hook provided; else what the hook answers now.
+int cfg_store_has(CfgStore *s, CfgCapability cap);
+// Item i of a list (the hook's answer); 0 past the end or without a hook.
+int cfg_store_list_item(CfgStore *s, CfgList list, int i, char *value, size_t vcap, char *name, size_t ncap);

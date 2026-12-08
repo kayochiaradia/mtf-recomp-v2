@@ -1,0 +1,681 @@
+// The settings: the TOML subset, the four sources and their precedence, the file kept and written, the menu's
+// interface (rows, states, set, restore, the lists), the appliers, and the run's own table: every live row's module
+// changes when the row does, and what one start saves is what the next start's modules read.
+// doc: docs/dev/reference/settings.md#how-to-test-it
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "base/cfg_file.h"
+#include "base/cfg_menu.h"
+#include "base/cfg_store.h"
+#include "base/log.h"
+#include "dispatch.h"
+#include "input/input.h"
+#include "input/npad.h"
+#include "kernel/kernel.h"
+#include "platform/platform.h"
+#include "selftest.h"
+
+// ---- a made-up table: two tabs (main, adv), a page a link opens (sub)
+//   main/top: speed (int slider 1..10, live), mode (str a/b/c, strict, restart), a link to sub
+//   adv/diag: loud (bool toggle, live, advanced), extra (bool toggle, restart, advanced; shown when mode is b and a
+//             gamepad is connected)
+//   sub/"":   who (str, auto/none and the controllers' list, restart, left alone by restore)
+//   name: an option of the command line and the environment only
+enum { O_SPEED, O_MODE, O_LOUD, O_NAME, O_EXTRA, O_WHO };
+enum { R_SPEED, R_MODE, R_LINK, R_LOUD, R_EXTRA, R_WHO };
+static const CfgOption T_OPTIONS[] = {
+    {"speed", "ST_SPEED", CFG_INT, "5", 1, 10, "a number", R_SPEED},
+    {"mode", "ST_MODE", CFG_STR, "a", 0, 0, "a word", R_MODE},
+    {"loud", "ST_LOUD", CFG_BOOL, "1", 0, 1, "a switch", R_LOUD},
+    {"name", "ST_NAME", CFG_STR, "x", 0, 0, "not a player's", -1},
+    {"extra", "ST_EXTRA", CFG_BOOL, "0", 0, 1, "an advanced switch", R_EXTRA},
+    {"who", "ST_WHO", CFG_STR, "auto", 0, 0, "a controller", R_WHO},
+};
+static const CfgChoice T_MODE[] = {{"a", "m.a", "m.a.help"}, {"b", "m.b", "m.b.help"}, {"c", "m.c", "m.c.help"}};
+static const CfgChoice T_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
+static const CfgChoice T_WHO[] = {{"auto", "w.auto", NULL}, {"none", "w.none", NULL}};
+static const char *const T_IS_B[] = {"b"};
+static const CfgRule T_EXTRA_RULES[] = {{CFG_RULE_SETTING, O_MODE, T_IS_B, 1, 0, 0},
+                                        {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_GAMEPAD}};
+static const CfgRow T_ROWS[] = {
+    {.id = "speed", .option = O_SPEED, .page = 0, .section = 0, .order = 0, .kind = CFG_KIND_SLIDER,
+     .applies = CFG_APPLIES_LIVE, .list = -1, .lo = 1, .hi = 10, .step = 1, .opens = -1, .label = "s", .help = "s.h"},
+    {.id = "mode", .option = O_MODE, .page = 0, .section = 0, .order = 1, .kind = CFG_KIND_CHOICE,
+     .applies = CFG_APPLIES_RESTART, .choices = T_MODE, .nchoices = 3, .list = -1, .opens = -1, .label = "m",
+     .help = "m.h", .flags = CFG_ROW_STRICT},
+    {.id = "more", .option = -1, .page = 0, .section = 0, .order = 2, .kind = CFG_KIND_LINK, .list = -1, .opens = 2,
+     .label = "l", .help = "l.h"},
+    {.id = "loud", .option = O_LOUD, .page = 1, .section = 1, .order = 0, .kind = CFG_KIND_TOGGLE,
+     .applies = CFG_APPLIES_LIVE, .choices = T_TOGGLE, .nchoices = 2, .list = -1, .opens = -1, .label = "o",
+     .help = "o.h", .flags = CFG_ROW_ADVANCED},
+    {.id = "extra", .option = O_EXTRA, .page = 1, .section = 1, .order = 1, .kind = CFG_KIND_TOGGLE,
+     .applies = CFG_APPLIES_RESTART, .choices = T_TOGGLE, .nchoices = 2, .list = -1, .opens = -1,
+     .rules = T_EXTRA_RULES, .nrules = 2, .label = "e", .help = "e.h", .flags = CFG_ROW_ADVANCED},
+    {.id = "who", .option = O_WHO, .page = 2, .section = 2, .order = 0, .kind = CFG_KIND_CHOICE,
+     .applies = CFG_APPLIES_RESTART, .choices = T_WHO, .nchoices = 2, .list = CFG_LIST_CONTROLLERS, .opens = -1,
+     .label = "w", .help = "w.h", .flags = CFG_ROW_NO_RESTORE},
+};
+static const CfgPage T_PAGES[] = {{"main", "p.main", NULL, CFG_PAGE_TAB},
+                                  {"adv", "p.adv", "p.adv.notice", CFG_PAGE_TAB},
+                                  {"sub", "p.sub", NULL, 0}};
+static const CfgSection T_SECTIONS[] = {{"top", "s.top", 0}, {"diag", "s.diag", 1}, {"", NULL, 2}};
+static const CfgTable T = {T_OPTIONS, 6, T_ROWS, 6, T_PAGES, 3, T_SECTIONS, 3};
+
+// ---- the environment a test gives: name=value pairs
+static const char *const *g_env;
+static const char *fake_env(void *ctx, const char *name) {
+    (void)ctx;
+    for (const char *const *e = g_env; e && *e; e += 2)
+        if (!strcmp(e[0], name)) return e[1];
+    return NULL;
+}
+
+static char g_dir[1100];   // the tests' folder, made by the first test that needs it
+static void path_of(const char *name, char *out, size_t cap) {
+    if (!g_dir[0] && (!st_folder("settings", g_dir, sizeof g_dir) || !plat_mkdir_p(g_dir)))
+        rt_fatal("selftest: the settings tests' folder cannot be made");
+    snprintf(out, cap, "%s/%s", g_dir, name);
+}
+
+static void write_file(const char *path, const char *text) {
+    plat_mkdir_p(g_dir);
+    CHECK(plat_file_write(path, text, strlen(text)));
+}
+
+static char *read_file(const char *path) {
+    uint64_t n = 0;
+    char *t = (char *)plat_file_read(path, &n);
+    return t ? t : calloc(1, 1);
+}
+
+// A store over the made-up table from argv (NULL-terminated, after a program name), env and a settings file (NULL:
+// none; text "" or more: written first).
+static CfgStore *store_with(const char *const *argv, const char *const *env, const char *file, const char *text) {
+    char *args[16] = {"mtf-recomp"};
+    int argc = 1;
+    for (; argv && *argv && argc < 15; argv++) args[argc++] = (char *)*argv;
+    g_env = env;
+    char root[1200];
+    path_of("root", root, sizeof root);
+    CfgSources src = {argc, args, root, fake_env, NULL};
+    CfgStore *s = cfg_store_new(&T, &src);
+    if (file) {
+        char path[1200];
+        path_of(file, path, sizeof path);
+        if (text) write_file(path, text);
+        cfg_store_load(s, path);
+    }
+    return s;
+}
+
+static int is(const char *a, const char *b) { return a && b && !strcmp(a, b); }
+
+static void from_of(CfgStore *s, int i, char *out) { cfg_store_from(s, i, out, 96); }
+
+// ---- the TOML subset
+typedef struct { int entries, tables, bad, bad_line[16]; char text[16][64], key[16][64], table[16][64]; } Seen;
+static void seen_entry(void *ctx, const CfgTomlEntry *e) {
+    Seen *s = ctx;
+    if (s->entries < 16) {
+        snprintf(s->text[s->entries], 64, "%s", e->text);
+        snprintf(s->key[s->entries], 64, "%s", e->key);
+        snprintf(s->table[s->entries], 64, "%s", e->table);
+    }
+    s->entries++;
+}
+static void seen_table(void *ctx, int line, const char *name, const char *raw) {
+    (void)line, (void)name, (void)raw;
+    ((Seen *)ctx)->tables++;
+}
+static void seen_bad(void *ctx, int line, const char *table, const char *raw, const char *why) {
+    (void)table, (void)raw, (void)why;
+    Seen *s = ctx;
+    if (s->bad < 16) s->bad_line[s->bad] = line;
+    s->bad++;
+}
+
+static void t_toml(Cpu *c) {
+    (void)c;
+    static const char text[] = "\xef\xbb\xbf# a comment\r\n"
+                               "a = \"tab\\there \\u00e9\\\"\" # after\r\n"
+                               "'b c' = 'C:\\no\\escapes'\n"
+                               "\"d\" = -1_000\n"
+                               "e = true\n"
+                               "\n"
+                               "[t]\n"
+                               "f = false\n"
+                               "g = 1.5\n"            // 9: a float
+                               "h = [1, 2]\n"         // 10: an array
+                               "i = { j = 1 }\n"      // 11: an inline table
+                               "k.l = 1\n"            // 12: a dotted key
+                               "[[m]]\n"              // 13: an array of tables
+                               "n = \"\"\"x\"\"\"\n"  // 14: a multi-line string
+                               "o = 007\n"            // 15: a leading zero
+                               "p = \"open\n"         // 16: no closing quote
+                               "q = 1 2\n"            // 17: text after the value
+                               "r = 99999999999999999999\n";   // 18: too large
+    Seen s = {0};
+    CfgTomlSink sink = {seen_entry, seen_table, seen_bad, &s};
+    cfg_toml_parse(text, sizeof text - 1, &sink);
+    CHECK_EQ(s.entries, 5);
+    CHECK_EQ(s.tables, 1);
+    CHECK(is(s.key[0], "a") && is(s.text[0], "tab\there \xc3\xa9\""));
+    CHECK(is(s.key[1], "b c") && is(s.text[1], "C:\\no\\escapes"));
+    CHECK(is(s.key[2], "d") && is(s.text[2], "-1000"));
+    CHECK(is(s.key[3], "e") && is(s.text[3], "1"));
+    CHECK(is(s.key[4], "f") && is(s.text[4], "0") && is(s.table[4], "t"));
+    CHECK_EQ(s.bad, 10);
+    for (int i = 0; i < 10; i++) CHECK_EQ(s.bad_line[i], 9 + i);
+}
+
+// ---- precedence: command line > environment > file > default, each with where it came from
+static void t_precedence(Cpu *c) {
+    (void)c;
+    const char *argv[] = {"--speed", "6", NULL}, *env[] = {"ST_SPEED", "4", NULL};
+    const char *file = "speed = 3\n";
+    char from[96];
+    CfgStore *s = store_with(argv, env, "p1.toml", file);
+    CHECK(is(cfg_store_get(s, O_SPEED), "6"));
+    from_of(s, O_SPEED, from);
+    CHECK(is(from, "command line"));
+    cfg_store_free(s);
+    s = store_with(NULL, env, "p1.toml", NULL);
+    CHECK(is(cfg_store_get(s, O_SPEED), "4"));
+    from_of(s, O_SPEED, from);
+    CHECK(is(from, "ST_SPEED"));
+    cfg_store_free(s);
+    s = store_with(NULL, NULL, "p1.toml", NULL);
+    CHECK(is(cfg_store_get(s, O_SPEED), "3"));
+    CHECK_EQ(cfg_store_num(s, O_SPEED), 3);
+    from_of(s, O_SPEED, from);
+    CHECK(is(from, "p1.toml:1"));
+    cfg_store_free(s);
+    s = store_with(NULL, NULL, "p-none.toml", NULL);   // no such file: no error, the default
+    CHECK(is(cfg_store_get(s, O_SPEED), "5"));
+    from_of(s, O_SPEED, from);
+    CHECK(is(from, "default"));
+    CHECK(is(cfg_store_get(s, O_NAME), "x"));
+    cfg_store_free(s);
+    // "--loud" alone is 1, "--loud 0" takes the 0, "--mode=b" the value after '='
+    const char *argv2[] = {"--loud", "0", "--mode=b", NULL};
+    s = store_with(argv2, NULL, NULL, NULL);
+    CHECK(is(cfg_store_get(s, O_LOUD), "0") && is(cfg_store_get(s, O_MODE), "b"));
+    cfg_store_free(s);
+}
+
+// ---- a bad value in each source warns and leaves the source below
+static void t_bad_values(Cpu *c) {
+    (void)c;
+    const char *argv[] = {"--speed", "99", NULL}, *env[] = {"ST_SPEED", "abc", "ST_MODE", "", NULL};
+    CfgStore *s = store_with(argv, env, "b1.toml", "speed = 11\nmode = \"z\"\nloud = 1\n");
+    CHECK(is(cfg_store_get(s, O_SPEED), "5"));   // the command line's 99, the environment's abc, the file's 11
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));    // the environment's "" and the file's "z" (not a choice)
+    CHECK(is(cfg_store_get(s, O_LOUD), "1"));    // a number where true or false belongs
+    cfg_store_free(s);
+    const char *argv2[] = {"--speed", "0x8", NULL};   // the command line keeps its old reading: any base
+    s = store_with(argv2, NULL, "b2.toml", "speed = 2\n");
+    CHECK(is(cfg_store_get(s, O_SPEED), "0x8"));
+    CHECK_EQ(cfg_store_num(s, O_SPEED), 8);
+    cfg_store_free(s);
+}
+
+// ---- what one store saves another reads; the file holds only the player's changed settings
+static void t_round_trip(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    path_of("r1.toml", path, sizeof path);
+    CfgStore *a = store_with(NULL, NULL, "r1.toml", NULL);   // no file yet
+    CHECK_EQ(cfg_menu_set(a, R_SPEED, "7", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(a, R_MODE, "b", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(a, R_LOUD, "0", why, sizeof why), CFG_SET_DONE);
+    char *text = read_file(path);
+    CHECK(strstr(text, "\nspeed = 7\n") && strstr(text, "\nmode = \"b\"\n") && strstr(text, "\nloud = false\n"));
+    CHECK(!strstr(text, "extra") && !strstr(text, "who") && !strstr(text, "name"));   // at their defaults
+    free(text);
+    CfgStore *b = store_with(NULL, NULL, "r1.toml", NULL);
+    CHECK(is(cfg_store_get(b, O_SPEED), "7") && is(cfg_store_get(b, O_MODE), "b") && is(cfg_store_get(b, O_LOUD), "0"));
+    cfg_store_free(a), cfg_store_free(b);
+}
+
+// ---- lines this version does not use are kept, and written back as they were
+static void t_unknown_kept(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    path_of("u1.toml", path, sizeof path);
+    CfgStore *s = store_with(NULL, NULL, "u1.toml",
+                             "# old comment\nfuture = 1\nname = \"y\"\nspeed = 12\nbad line\n[window]\nx = 2\n");
+    CHECK(is(cfg_store_get(s, O_NAME), "x"));   // not a player setting: the file does not set it
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "2", why, sizeof why), CFG_SET_DONE);
+    char *text = read_file(path);
+    CHECK(strstr(text, "\nfuture = 1\n") && strstr(text, "\nname = \"y\"\n") && strstr(text, "\nbad line\n"));
+    CHECK(strstr(text, "\n[window]\nx = 2\n"));
+    CHECK(strstr(text, "\nspeed = 2\n") && !strstr(text, "speed = 12"));   // a bad value of a known key is dropped
+    CHECK(!strstr(text, "old comment"));                                   // comments are not kept
+    free(text);
+    cfg_store_free(s);
+}
+
+// ---- a setting put back to its default leaves the file; a command-line value is never written
+static void t_default_and_cmd_not_written(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    path_of("d1.toml", path, sizeof path);
+    const char *argv[] = {"--mode", "c", NULL};
+    CfgStore *s = store_with(argv, NULL, "d1.toml", "speed = 7\n");
+    CHECK(is(cfg_store_get(s, O_MODE), "c"));
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "5", why, sizeof why), CFG_SET_DONE);   // the default
+    CHECK_EQ(cfg_menu_set(s, R_LOUD, "0", why, sizeof why), CFG_SET_DONE);    // makes the file be written
+    char *text = read_file(path);
+    CHECK(!strstr(text, "speed") && !strstr(text, "mode") && strstr(text, "loud = false"));
+    free(text);
+    CHECK(is(cfg_store_get(s, O_MODE), "c"));
+    cfg_store_free(s);
+}
+
+// ---- visibility: another setting's value, then a capability a fake hook answers
+static int g_has;
+static int fake_cap(void *ctx) {
+    (void)ctx;
+    return g_has;
+}
+
+static void t_visibility(Cpu *c) {
+    (void)c;
+    char why[128];
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    CfgRowState st;
+    cfg_menu_row_state(s, R_EXTRA, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_SETTING);   // mode is a
+    CHECK_EQ(st.rule, 0);
+    CHECK_EQ(st.about, O_MODE);
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "b", why, sizeof why), CFG_SET_DONE);   // after a restart; the menu shows b
+    cfg_menu_row_state(s, R_EXTRA, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_CAPABILITY);   // no hook: counted as absent
+    CHECK_EQ(st.about, CFG_CAP_GAMEPAD);
+    cfg_store_capability(s, CFG_CAP_GAMEPAD, fake_cap, NULL);
+    g_has = 0;
+    cfg_menu_row_state(s, R_EXTRA, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_CAPABILITY);
+    g_has = 1;
+    cfg_menu_row_state(s, R_EXTRA, &st);
+    CHECK_EQ(st.shown, CFG_SHOWN);
+    CHECK_EQ(st.rule, -1);
+    cfg_store_free(s);
+}
+
+// ---- appliers: called once per change of the run's value, never for an equal set nor for a restart row's change
+static int g_calls;
+static char g_last[64];
+static void applier(void *ctx, const char *key, const char *value) {
+    (void)key;
+    (*(int *)ctx)++;
+    snprintf(g_last, sizeof g_last, "%s", value);
+}
+
+static void t_appliers(Cpu *c) {
+    (void)c;
+    char why[128];
+    int mode_calls = 0;
+    g_calls = 0;
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    int unwatched[4];
+    CHECK_EQ(cfg_menu_live_unwatched(s, unwatched, 4), 2);   // speed and loud say live: the start check refuses
+    CHECK(cfg_store_watch(s, "speed", applier, &g_calls));
+    CHECK_EQ(cfg_menu_live_unwatched(s, unwatched, 4), 1);
+    CHECK_EQ(unwatched[0], R_LOUD);
+    CHECK(cfg_store_watch(s, "speed", applier, &g_calls));   // the same one again: still one
+    CHECK_EQ(cfg_store_watchers(s, O_SPEED), 1);
+    CHECK(cfg_store_watch(s, "mode", applier, &mode_calls));
+    CHECK(!cfg_store_watch(s, "nothing", applier, &g_calls));
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "7", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(g_calls, 1);
+    CHECK(is(g_last, "7") && is(cfg_store_get(s, O_SPEED), "7"));
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "7", why, sizeof why), CFG_SET_SAME);
+    CHECK_EQ(g_calls, 1);
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "b", why, sizeof why), CFG_SET_DONE);   // restart: saved, not applied
+    CHECK_EQ(mode_calls, 0);
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));
+    cfg_store_override(s, O_SPEED, "8", "test");   // a module's correction: the copies follow
+    CHECK_EQ(g_calls, 2);
+    cfg_store_override(s, O_SPEED, "8", "test");
+    CHECK_EQ(g_calls, 2);
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ROW, R_SPEED), 1);
+    CHECK_EQ(g_calls, 3);
+    CHECK(is(g_last, "5"));
+    cfg_store_free(s);
+}
+
+// ---- an owner module's check: it reads another setting as the next start will have it; the file's values pass it
+static int g_checks;
+static int check_who(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
+    (void)ctx, (void)key;
+    g_checks++;
+    char mode[64];
+    if (!strcmp(value, "pad-1") && is(cfg_next(s, "mode", mode, sizeof mode), "c"))
+        return snprintf(why, cap, "pad-1 is not for mode c"), 0;
+    return 1;
+}
+
+static void t_checks(Cpu *c) {
+    (void)c;
+    char why[128], from[96];
+    g_checks = 0, g_calls = 0;
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    CHECK(cfg_store_check(s, "who", check_who, NULL));
+    CHECK(cfg_store_check(s, "who", check_who, NULL));   // once
+    CHECK(!cfg_store_check(s, "nothing", check_who, NULL));
+    CHECK_EQ(cfg_menu_set(s, R_WHO, "pad-1", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(g_checks, 1);
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "c", why, sizeof why), CFG_SET_DONE);   // waits for the restart: next start's c
+    CHECK_EQ(cfg_menu_set(s, R_WHO, "pad-1", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(is(why, "pad-1 is not for mode c"));
+    CHECK_EQ(cfg_menu_set(s, R_WHO, "x", why, sizeof why), CFG_SET_DONE);
+    cfg_store_free(s);
+    // a file: the checks and the appliers registered first, as main.c does; a value refused falls to the default
+    s = store_with(NULL, NULL, NULL, NULL);
+    CHECK(cfg_store_check(s, "who", check_who, NULL));
+    CHECK(cfg_store_watch(s, "speed", applier, &g_calls));
+    CHECK(cfg_store_watch(s, "loud", applier, &g_calls));
+    char path[1200];
+    path_of("c1.toml", path, sizeof path);
+    write_file(path, "mode = \"c\"\nwho = \"pad-1\"\nspeed = 3\nloud = true\n");
+    CHECK(cfg_store_load(s, path));
+    CHECK(is(cfg_store_get(s, O_MODE), "c") && is(cfg_store_get(s, O_WHO), "auto"));
+    CHECK(is(cfg_store_from(s, O_WHO, from, sizeof from), "default"));
+    CHECK_EQ(g_calls, 1);   // speed's 3; loud's true is the value it had
+    CHECK(is(g_last, "3"));
+    cfg_store_free(s);
+}
+
+// ---- restore one row, one tab (with the pages its links open), everything; rows marked to stay, stay
+static void t_restore(Cpu *c) {
+    (void)c;
+    char why[128];
+    const char *argv[] = {"--extra", NULL};
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "7", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "b", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, R_LOUD, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, R_EXTRA, "1", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, R_WHO, "pad-1", why, sizeof why), CFG_SET_DONE);   // a controller's identity: open row
+    CfgRowState st;
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ROW, R_SPEED), 1);
+    cfg_menu_row_state(s, R_SPEED, &st);
+    CHECK(is(st.value, "5") && st.at_default);
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_PAGE, 1), 2);   // adv: loud and extra
+    cfg_menu_row_state(s, R_LOUD, &st);
+    CHECK(is(st.value, "1"));
+    cfg_menu_row_state(s, R_MODE, &st);
+    CHECK(is(st.value, "b"));   // main's: untouched
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_PAGE, 0), 1);   // main and sub (its link): mode; who stays
+    cfg_menu_row_state(s, R_WHO, &st);
+    CHECK(is(st.value, "pad-1"));
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "c", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ALL, 0), 1);
+    cfg_menu_row_state(s, R_WHO, &st);
+    CHECK(is(st.value, "pad-1"));
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ROW, R_WHO), 1);   // the row itself: back to auto
+    cfg_menu_row_state(s, R_WHO, &st);
+    CHECK(is(st.value, "auto"));
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ALL, 0), 0);   // nothing left to change
+    cfg_store_free(s);
+    s = store_with(argv, NULL, NULL, NULL);   // --extra: the run's value stays the command line's
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ALL, 0), 0);
+    CHECK(is(cfg_store_get(s, O_EXTRA), "1"));
+    cfg_store_free(s);
+}
+
+// ---- the restart list, and the changed advanced rows for the bug report
+static void t_lists(Cpu *c) {
+    (void)c;
+    char why[128];
+    int rows[8];
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    CHECK_EQ(cfg_menu_restart_list(s, rows, 8), 0);
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "9", why, sizeof why), CFG_SET_DONE);   // live: no restart
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "c", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, R_EXTRA, "1", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_restart_list(s, rows, 8), 2);
+    CHECK(rows[0] == R_MODE && rows[1] == R_EXTRA);
+    CfgRowState st;
+    cfg_menu_row_state(s, R_MODE, &st);
+    CHECK(st.pending_restart && is(st.value, "c") && is(st.value_text, "m.c") && !st.at_default);
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "a", why, sizeof why), CFG_SET_DONE);   // back as the run has it: nothing waits
+    CHECK_EQ(cfg_menu_restart_list(s, rows, 8), 1);
+    CHECK_EQ(rows[0], R_EXTRA);
+    CHECK_EQ(cfg_menu_advanced_changed(s, rows, 8), 0);   // extra waits for the restart: this run's is the default
+    CHECK_EQ(cfg_menu_set(s, R_LOUD, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_advanced_changed(s, rows, 8), 1);
+    CHECK_EQ(rows[0], R_LOUD);
+    cfg_store_free(s);
+    const char *argv[] = {"--extra", "1", "--mode", "c", NULL};   // whoever changed it: the command line too
+    s = store_with(argv, NULL, NULL, NULL);
+    CHECK_EQ(cfg_menu_advanced_changed(s, rows, 8), 1);
+    CHECK_EQ(rows[0], R_EXTRA);
+    // the command line's value holds for the run: the player's choice is saved for the next start without it, and
+    // nothing is said to wait (the next start given the same command line has the same value again)
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "b", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_restart_list(s, rows, 8), 0);
+    CfgRowState st2;
+    cfg_menu_row_state(s, R_MODE, &st2);
+    CHECK(is(st2.value, "c") && is(st2.from, "command line"));
+    cfg_store_free(s);
+}
+
+// ---- the menu's reading of the table: tabs, sections, rows, states, choices with a list's items, refusals
+static int fake_list(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
+    (void)ctx;
+    if (i >= 2) return 0;
+    snprintf(value, vcap, "pad-%d", i), snprintf(name, ncap, "Pad %d", i);
+    return 1;
+}
+
+static void t_menu(Cpu *c) {
+    (void)c;
+    char why[128];
+    int ids[8];
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    CHECK_EQ(cfg_menu_tabs(s, ids, 8), 2);
+    CHECK(ids[0] == 0 && ids[1] == 1);
+    CHECK(is(T.pages[1].notice, "p.adv.notice"));
+    CHECK_EQ(cfg_menu_page_sections(s, 0, ids, 8), 1);
+    CHECK_EQ(cfg_menu_section_rows(s, 0, ids, 8), 3);
+    CHECK(ids[0] == R_SPEED && ids[1] == R_MODE && ids[2] == R_LINK);
+    CHECK_EQ(cfg_menu_row(s, "loud"), R_LOUD);
+    CHECK_EQ(cfg_menu_row(s, "name"), -1);   // not a player setting: no row
+    CHECK_EQ(cfg_menu_page(s, "sub"), 2);
+    CfgRowState st;
+    cfg_menu_row_state(s, R_LOUD, &st);
+    CHECK(is(st.value, "1") && is(st.value_text, "value.on") && st.at_default && !st.pending_restart);
+    CHECK(is(st.from, "default") && st.shown == CFG_SHOWN);
+    cfg_menu_row_state(s, R_LINK, &st);
+    CHECK(is(st.value, "") && st.shown == CFG_SHOWN);
+    CfgChoiceItem items[8];
+    CHECK_EQ(cfg_menu_choices(s, R_WHO, items, 8), 2);   // no list hook yet: the row's own
+    cfg_store_list(s, CFG_LIST_CONTROLLERS, fake_list, NULL);
+    CHECK_EQ(cfg_menu_choices(s, R_WHO, items, 8), 4);
+    CHECK(is(items[0].value, "auto") && is(items[0].label, "w.auto"));
+    CHECK(is(items[3].value, "pad-1") && is(items[3].name, "Pad 1") && !items[3].label);
+    CHECK_EQ(cfg_menu_set(s, R_MODE, "z", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(is(why, "not one of a, b, c"));
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "11", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "0x7", why, sizeof why), CFG_SET_BAD_VALUE);   // the menu writes decimal
+    CHECK_EQ(cfg_menu_set(s, R_LOUD, "2", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(cfg_menu_set(s, R_LINK, "x", why, sizeof why), CFG_SET_NO_VALUE);
+    CHECK_EQ(cfg_menu_set(s, 99, "x", why, sizeof why), CFG_SET_NO_ROW);
+    cfg_store_free(s);
+}
+
+// ---- a settings file that cannot be read is never replaced in that run
+static void t_unreadable(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    path_of("folder.toml", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    CfgStore *s = store_with(NULL, NULL, NULL, NULL);
+    CHECK_EQ(cfg_store_load(s, path), 0);
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "3", why, sizeof why), CFG_SET_DONE);   // holds for the run
+    CHECK(is(cfg_store_get(s, O_SPEED), "3"));
+    CHECK_EQ(plat_path_kind(path), 2);
+    cfg_store_free(s);
+}
+
+// ---- the run's own table: each live row's module changes at once (its applier), and what a start saves is what the
+// next start's modules read
+static void t_live_rows(Cpu *c) {
+    (void)c;
+    char why[128];
+    CfgStore *run = cfg_main();
+    int live[16], n = cfg_menu_live_unwatched(run, live, 16);
+    CHECK_EQ(n, 0);
+    int vib = cfg_menu_row(run, "vibration"), yield = cfg_menu_row(run, "ipc-yield");
+    CHECK(vib >= 0 && yield >= 0);
+    CHECK_EQ(CFG_TABLE.rows[vib].applies, CFG_APPLIES_LIVE);
+    CHECK_EQ(hid_npad_vibration_on(), 1);
+    CHECK_EQ(cfg_menu_set(run, vib, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(hid_npad_vibration_on(), 0);   // npad's own copy, which hid_npad_vibrate reads
+    CHECK_EQ(cfg_menu_restore(run, CFG_RESTORE_ROW, vib), 1);
+    CHECK_EQ(hid_npad_vibration_on(), 1);
+    CHECK_EQ(kern_ipc_yield_on(), 1);
+    CHECK_EQ(cfg_menu_set(run, yield, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(kern_ipc_yield_on(), 0);   // the kernel's copy, which each IPC request reads
+    CHECK_EQ(cfg_menu_restore(run, CFG_RESTORE_ROW, yield), 1);
+    CHECK_EQ(kern_ipc_yield_on(), 1);
+}
+
+static const char *no_env(void *ctx, const char *name) {
+    (void)ctx, (void)name;
+    return NULL;
+}
+
+// A store over the run's own table, as a start makes it (no command line, no environment), made the run's store with
+// the modules' part registered on it (their appliers, copies and checks: what main.c does before reading the file),
+// then the file at path read. Returns the store it replaced.
+static CfgStore *start_with(const char *path, CfgStore **made) {
+    char *argv[] = {"mtf-recomp"}, root[1200];
+    path_of("root", root, sizeof root);
+    CfgSources src = {1, argv, root, no_env, NULL};
+    *made = cfg_store_new(&CFG_TABLE, &src);
+    CfgStore *was = cfg_main_swap(*made);
+    input_settings();
+    kern_ipc_settings();
+    cfg_store_load(*made, path);
+    return was;
+}
+
+// Back on the run's store; the modules' copies taken from it again (their appliers were registered there: once). The
+// test's store is kept, not freed: a thread that read one of its strings during the swap may still hold it.
+static void back_to(CfgStore *was) {
+    cfg_main_swap(was);
+    input_settings();
+    kern_ipc_settings();
+}
+
+// ---- the modules' checks on the run's own table: no setting makes the next start refuse to begin
+static void t_players(Cpu *c) {
+    (void)c;
+    char path[1200], why[256];
+    path_of("players/settings.toml", path, sizeof path);
+    CfgStore *s, *was = start_with(path, &s);
+    int p1 = cfg_menu_row(s, "player1"), p2 = cfg_menu_row(s, "player2"), keys = cfg_menu_row(s, "keyboard-map");
+    CHECK_EQ(cfg_menu_set(s, p1, "keyboard", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, p2, "keyboard", why, sizeof why), CFG_SET_BAD_VALUE);   // player1 has it at the next start
+    CHECK(strstr(why, "player1 and player2 both name the controller keyboard") != NULL);
+    CHECK_EQ(cfg_menu_set(s, p2, "a pad", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(cfg_menu_set(s, p2, "none", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_set(s, keys, "A=NOSUCHKEY", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(cfg_menu_set(s, keys, "A=SPACE", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(input_check_options(), 1);
+    back_to(was);
+    // a file that names one controller twice (written by hand): the second is refused, and the start goes on
+    path_of("players/twice.toml", path, sizeof path);
+    write_file(path, "player1 = \"keyboard\"\nplayer2 = \"keyboard\"\nkeyboard-map = \"A=NOSUCHKEY\"\n");
+    was = start_with(path, &s);
+    char from[96];
+    CHECK(is(cfg_str("player1"), "keyboard") && is(cfg_str("player2"), "auto"));
+    CHECK(is(cfg_store_from(s, cfg_store_find(s, "player2"), from, sizeof from), "default"));
+    CHECK(is(cfg_str("keyboard-map"), "default"));
+    CHECK_EQ(input_check_options(), 1);
+    back_to(was);
+}
+
+// A value of row r other than its default that the menu accepts (the first such of its choices, or a key changed for
+// keyboard-map); NULL when it has none. Recorded in out.
+static const char *change_row(CfgStore *s, int r, char *out, size_t cap) {
+    const CfgRow *row = &CFG_TABLE.rows[r];
+    const char *def = cfg_store_default(s, row->option);
+    char why[256];
+    for (int k = 0; k < row->nchoices; k++)
+        if (strcmp(row->choices[k].value, def) && cfg_menu_set(s, r, row->choices[k].value, why, sizeof why) == CFG_SET_DONE)
+            return snprintf(out, cap, "%s", row->choices[k].value), out;
+    if (CFG_TABLE.options[row->option].type == CFG_STR && cfg_menu_set(s, r, "A=SPACE", why, sizeof why) == CFG_SET_DONE)
+        return snprintf(out, cap, "A=SPACE"), out;
+    return NULL;
+}
+
+// ---- persistence end to end: one start's menu changes every row that has a value; the next start reads the file
+// with the modules registered as main.c registers them, and each module sees the value
+static void t_next_start(Cpu *c) {
+    (void)c;
+    char path[1200];
+    path_of("next/settings.toml", path, sizeof path);
+    static char chosen[256][128];
+    int changed = 0;
+    CfgStore *first, *next, *was = start_with(path, &first);
+    for (int r = 0; r < CFG_TABLE.nrows && r < 256; r++) {
+        chosen[r][0] = 0;
+        if (CFG_TABLE.rows[r].option >= 0 && change_row(first, r, chosen[r], sizeof chosen[r])) changed++;
+    }
+    CHECK(changed >= 20);
+    back_to(was);
+    was = start_with(path, &next);
+    for (int r = 0; r < CFG_TABLE.nrows && r < 256; r++) {
+        const CfgRow *row = &CFG_TABLE.rows[r];
+        if (!chosen[r][0]) continue;
+        char from[96];
+        cfg_store_from(next, row->option, from, sizeof from);
+        int ok = is(cfg_store_get(next, row->option), chosen[r]) && !strncmp(from, "settings.toml:", 14);
+        if (!ok) rt_say("selftest: settings-next-start: %s is %s (%s), not %s", row->id, cfg_store_get(next, row->option),
+                        from, chosen[r]);
+        CHECK(ok);
+    }
+    // what the modules read at this start: input's and the kernel's copies (set by their appliers as the file was
+    // read), player 1's button look (face-buttons), the players' check of the start, a Vulkan option's value
+    CHECK_EQ(hid_npad_vibration_on(), 0);
+    CHECK_EQ(kern_ipc_yield_on(), 0);
+    InputLook look;
+    input_player1_look(&look);
+    CHECK_EQ(look.face, INPUT_FACE_POSITION);
+    CHECK_EQ(input_check_options(), 1);
+    CHECK_EQ(cfg_bool("vk-mem-trim"), 0);
+    char why[128];
+    CHECK_EQ(cfg_menu_set(next, cfg_menu_row(next, "vibration"), "1", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(hid_npad_vibration_on(), 1);   // the applier on the new start's store
+    back_to(was);
+    CHECK_EQ(hid_npad_vibration_on(), cfg_bool("vibration"));
+    CHECK_EQ(kern_ipc_yield_on(), cfg_bool("ipc-yield"));
+}
+
+const SelfTest st_settings[] = {
+    {"settings-toml", NULL, t_toml},
+    {"settings-precedence", NULL, t_precedence},
+    {"settings-bad-values", NULL, t_bad_values},
+    {"settings-round-trip", NULL, t_round_trip},
+    {"settings-unknown-kept", NULL, t_unknown_kept},
+    {"settings-not-written", NULL, t_default_and_cmd_not_written},
+    {"settings-visibility", NULL, t_visibility},
+    {"settings-appliers", NULL, t_appliers},
+    {"settings-checks", NULL, t_checks},
+    {"settings-restore", NULL, t_restore},
+    {"settings-lists", NULL, t_lists},
+    {"settings-menu", NULL, t_menu},
+    {"settings-unreadable", NULL, t_unreadable},
+    {"settings-live-rows", NULL, t_live_rows},
+    {"settings-players", NULL, t_players},
+    {"settings-next-start", NULL, t_next_start},
+    {NULL, NULL, NULL},
+};

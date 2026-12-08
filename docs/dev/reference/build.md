@@ -218,9 +218,10 @@ Build (`tools/build/build.py`):
 | `--no-capture` | off | a game build stops after the first build when no NRO was captured yet (`nro-module.md#setup-order`) |
 | `MTF_CLANG` | found | the clang to use |
 
-Runtime (`runtime/core/base/cfg.c`; each is `--key value`, `--key=value` or the environment variable; the command
-line wins over the environment, which wins over the default; a bad value warns and keeps the default; the log lists
-every value and where it came from):
+Runtime (the table `runtime/core/base/cfg_table.toml`, `settings.md#the-table`; each is `--key value`,
+`--key=value` or the environment variable; the command line wins over the environment, which wins over the player's
+`settings.toml` for the player settings, which wins over the default; a bad value warns and keeps the default; the log
+lists every value and where it came from; `mtf-recomp --help` lists every option and marks the player settings):
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
@@ -228,6 +229,7 @@ every value and where it came from):
 | `log-dir` | `MTF_LOG_DIR` | `build/logs` | folder of the run's log |
 | `game-dir` | `MTF_GAME_DIR` | `build/game/1.1.1` | the prepared game: `exefs/`, `romfs/`; `nro/` is written here |
 | `save-dir` | `MTF_SAVE_DIR` | `build/save` | the console's own storage: the user account and the game's save data (`saves.md`) |
+| `config-dir` | `MTF_CONFIG_DIR` | `build/config` | the folder of the player's `settings.toml` (`settings.md#where-the-file-is`) |
 | `language` | `MTF_LANGUAGE` | `auto` | the console's system language: a LanguageCode (`en-US`, `pt-BR`, `ja`...) or `auto`, the computer's (`services.md#system-settings`) |
 | `trace-svc` | `MTF_TRACE_SVC` | 0 | log every SVC with its arguments and result |
 | `trace-ipc` | `MTF_TRACE_IPC` | 0 | log every IPC request (the first of each service and command is always logged) and each RomFS read with its offset and size; `tools/survey/cra.py reads <log>` names the files of `42` read, with the time of their first read |
@@ -276,5 +278,5 @@ every value and where it came from):
 - `tools/cpu/toolchain.py`: clang search, variant flags, `FMA_C`.
 - `runtime/app/cpucheck.c`, `runtime/app/cpucheck.h`: the start-up check and the CPUID probe.
 - `runtime/app/main.c`: options, log, watchdog, self-tests or boot.
-- `runtime/core/base/cfg.c`: the options table.
+- `runtime/core/base/cfg_table.toml`: the options table (`settings.md`); `cfg.c`: the reads.
 - `tests/test_build.py`.

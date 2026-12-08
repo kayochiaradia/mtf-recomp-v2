@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "dispatch.h"
 #include "npad.h"
@@ -104,6 +105,34 @@ int input_list_controllers(FILE *out) {
     pad_sdl_list(out);
     fflush(out);
     return 0;
+}
+
+// A player's value from the menu or the settings file, read as input_check_options reads the four at the start: a
+// value that is not a player's choice, or a controller another player already names (with the others as the next
+// start will have them), is refused before it is saved, so no setting makes the next start refuse to begin.
+static int check_player(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
+    (void)ctx;
+    if (!pad_map_choice_valid(value))
+        return snprintf(why, cap, "not auto, none, keyboard or a controller's identity"), 0;
+    char held[INPUT_PLAYERS][256];
+    const char *v[INPUT_PLAYERS];
+    for (int p = 0; p < INPUT_PLAYERS; p++)
+        v[p] = strcmp(PLAYER_OPTIONS[p], key) ? cfg_next(s, PLAYER_OPTIONS[p], held[p], sizeof held[p]) : value;
+    InputChoice c[INPUT_PLAYERS];
+    return input_parse_players(v, c, why, cap);
+}
+
+// The keyboard's keys, read as pad_keyboard_new and the button icons read them (pad_map_keyboard).
+static int check_keys(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
+    (void)ctx, (void)s, (void)key;
+    KeyMap km;
+    return pad_map_keyboard(value, &km, why, cap);
+}
+
+void input_settings(void) {
+    for (int p = 0; p < INPUT_PLAYERS; p++) cfg_check_provide(PLAYER_OPTIONS[p], check_player, NULL);
+    cfg_check_provide("keyboard-map", check_keys, NULL);
+    hid_npad_settings();
 }
 
 // Player 1's controller for the button icons (input.md#for-button-icons): npad.c's look and the face-buttons option,
