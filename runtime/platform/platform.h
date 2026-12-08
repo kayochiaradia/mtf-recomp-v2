@@ -157,8 +157,8 @@ void *plat_lib_sym(void *lib, const char *name);
 void plat_lib_close(void *lib);
 
 // ---- a window for the picture (the Vulkan back end's present thread). The window never takes the mouse or the
-// keyboard away from other programs, never goes full screen and never changes display settings; the thread that
-// opened it pumps its events. doc: docs/dev/reference/vk-present.md#the-window
+// keyboard away from other programs and never changes display settings; it goes full screen (borderless, over its
+// monitor) only when asked; the thread that opened it pumps its events. doc: docs/dev/reference/vk-present.md#the-window
 typedef struct PlatWindow PlatWindow;
 // A window whose drawable area is w x h pixels (smaller when the screen's work area is), with title. NULL when the
 // system has no display (why says so).
@@ -171,6 +171,24 @@ int plat_window_focused(PlatWindow *w);     // 1 while it has the keyboard focus
 const char *plat_window_vk_extension(void);
 int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64_t *surface, char *why, size_t cap);
 void plat_window_close(PlatWindow *w);
+// Full screen: the window without its frame covering the monitor it is on (the display mode unchanged), or back to
+// the frame and place it had. On the thread that opened it. 1 on success.
+int plat_window_fullscreen(PlatWindow *w, int on);
+// The icon windows opened from now on show, RGBA rows of size x size pixels (copied). Linux sets it on the window;
+// Windows shows the program's own icon resource and ignores this.
+void plat_window_icon(const uint8_t *rgba, int size);
+
+// ---- the mouse over the picture's window, from its own messages (no capture, no clipping, nothing taken from other
+// programs): the pointer in the window's pixels, the buttons held, the wheel's notches since the last read. Any
+// thread. doc: docs/dev/reference/ui.md#input
+typedef struct {
+    int x, y, inside;    // inside: the pointer is over the window's drawable area
+    unsigned buttons;    // bit 0 left, bit 1 right
+    int wheel;           // notches since the last plat_mouse (up positive)
+} PlatMouse;
+void plat_mouse(PlatMouse *out);   // the wheel's count is taken (reset to 0)
+// The window's messages report the mouse (and the self-tests); wheel is added to the count.
+void plat_mouse_set(int x, int y, int inside, unsigned buttons, int wheel);
 
 // ---- the keyboard, as the picture's window receives it: its own key messages (no hook, no raw input, nothing taken
 // from other programs). A key is down from its press in the window to its release; losing the focus lets every key go.
@@ -191,6 +209,9 @@ typedef enum {
 } PlatKey;
 int plat_key_down(PlatKey k);   // 1 while k is held in the focused window
 void plat_key_set(PlatKey k, int down);   // the window's own key messages (and the self-tests) report a key
+// fn(ctx, k) at each press of a key (not at its repeats), on the thread that reports it (the window's pump: the
+// present thread): it must not block. One observer (the settings menu's F1 and F11); NULL: none.
+void plat_key_observe(void (*fn)(void *ctx, PlatKey k), void *ctx);
 void plat_keys_release(void);   // every key let go (the window lost the focus)
 // 1 while the picture's window has the keyboard focus, and in a run with no window (null graphics, the self-tests):
 // gamepads, which the system lets every program read, count for the game only then. Read from any thread.
@@ -201,6 +222,10 @@ int plat_input_focused(void);
 // is kept in out, the last cap - 1 bytes. Returns its exit code, -1 when it could not start.
 int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t cap);
 uint32_t plat_process_id(void);
+// Starts argv[0] (a path) with argv as a process of its own, not waited for and not tied to this one (the settings
+// menu's "restart now"). 1 when it started.
+int plat_process_start(const char *const *argv);
+int plat_exe_path(char *out, size_t cap);   // the running executable's path
 int plat_random(void *out, size_t n);       // cryptographically random bytes; 1 on success
 // The user's language as a BCP 47 tag ("pt-BR", "en-US"); 0 when the system names none.
 int plat_user_language(char *out, size_t cap);

@@ -166,6 +166,13 @@ int plat_mkdir_p(const char *path) {
     return ok;
 }
 
+int plat_exe_path(char *out, size_t cap) {
+    ssize_t n = readlink("/proc/self/exe", out, cap - 1);
+    if (n <= 0) return 0;
+    out[n] = 0;
+    return 1;
+}
+
 int plat_exe_dir(char *out, size_t cap) {
     ssize_t n = readlink("/proc/self/exe", out, cap - 1);
     if (n <= 0) return 0;

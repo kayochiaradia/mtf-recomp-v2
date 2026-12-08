@@ -1,9 +1,10 @@
 // Windows: shared libraries, child processes and the picture's window. doc: docs/dev/reference/vk-present.md#the-window
 //
-// The window is a plain Win32 top-level window: no raw input, no mouse capture or clipping, no full screen and no
-// display mode change, so it never takes anything away from other programs; it reports whether it has the keyboard
-// focus and the keys pressed in it. Its messages are pumped by the thread that opened it (the Vulkan back end's
-// present thread).
+// The window is a plain Win32 top-level window: no raw input, no mouse capture or clipping and no display mode change,
+// so it never takes anything away from other programs; it reports whether it has the keyboard focus, the keys pressed
+// in it and the mouse over it. Full screen is the window without its frame over its monitor (borderless), when asked.
+// It shows the program's icon (resource 1, tools/brand). Its messages are pumped by the thread that opened it (the
+// Vulkan back end's present thread).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -94,14 +95,32 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
     return (int)code;
 }
 
+int plat_process_start(const char *const *argv) {
+    STARTUPINFOW si = {.cb = sizeof si};
+    PROCESS_INFORMATION pi;
+    char *cl = command_line(argv);
+    wchar_t *wcl = cl ? widen(cl) : NULL, *app = widen(argv[0]);
+    BOOL ok = wcl && app && CreateProcessW(app, wcl, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    free(cl), free(wcl), free(app);
+    if (ok) CloseHandle(pi.hProcess), CloseHandle(pi.hThread);
+    return ok != 0;
+}
+
 // ---- the keyboard: which keys are down, from the window's own WM_KEYDOWN / WM_KEYUP (and their WM_SYS forms, which
 // Alt and F10 produce). No hook and no raw input: a key pressed while another program has the focus never arrives.
 // doc: docs/dev/reference/input.md#the-keyboard
 static volatile LONG g_keys[PLAT_KEY_COUNT];
 
 int plat_key_down(PlatKey k) { return k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT && InterlockedCompareExchange(&g_keys[k], 0, 0); }
+static void (*volatile g_key_fn)(void *, PlatKey);
+static void *volatile g_key_ctx;
+void plat_key_observe(void (*fn)(void *ctx, PlatKey k), void *ctx) { g_key_ctx = ctx, g_key_fn = fn; }
+
 void plat_key_set(PlatKey k, int down) {
-    if (k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT) InterlockedExchange(&g_keys[k], down != 0);
+    if (k <= PLAT_KEY_NONE || k >= PLAT_KEY_COUNT) return;
+    LONG was = InterlockedExchange(&g_keys[k], down != 0);
+    void (*fn)(void *, PlatKey) = g_key_fn;
+    if (down && !was && fn) fn(g_key_ctx, k);
 }
 void plat_keys_release(void) {
     for (int k = 0; k < PLAT_KEY_COUNT; k++) InterlockedExchange(&g_keys[k], 0);
@@ -132,11 +151,48 @@ static PlatKey key_of(WPARAM vk, LPARAM lp) {
     }
 }
 
+// ---- the mouse: the window's own WM_MOUSEMOVE, button and wheel messages. doc: docs/dev/reference/ui.md#input
+static volatile LONG g_mx, g_my, g_minside, g_mbuttons, g_mwheel;
+
+void plat_mouse(PlatMouse *out) {
+    out->x = InterlockedCompareExchange(&g_mx, 0, 0), out->y = InterlockedCompareExchange(&g_my, 0, 0);
+    out->inside = InterlockedCompareExchange(&g_minside, 0, 0);
+    out->buttons = (unsigned)InterlockedCompareExchange(&g_mbuttons, 0, 0);
+    out->wheel = InterlockedExchange(&g_mwheel, 0);
+}
+
+void plat_mouse_set(int x, int y, int inside, unsigned buttons, int wheel) {
+    InterlockedExchange(&g_mx, x), InterlockedExchange(&g_my, y), InterlockedExchange(&g_minside, inside);
+    InterlockedExchange(&g_mbuttons, (LONG)buttons), InterlockedExchangeAdd(&g_mwheel, wheel);
+}
+
+static void mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    unsigned b = (wp & MK_LBUTTON ? 1u : 0u) | (wp & MK_RBUTTON ? 2u : 0u);
+    if (m == WM_MOUSEWHEEL) {   // its position is the screen's
+        POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
+        ScreenToClient(h, &p);
+        plat_mouse_set(p.x, p.y, 1, b, GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA);
+        return;
+    }
+    if (m == WM_MOUSELEAVE) {
+        plat_mouse_set(InterlockedCompareExchange(&g_mx, 0, 0), InterlockedCompareExchange(&g_my, 0, 0), 0, 0, 0);
+        return;
+    }
+    if (!InterlockedCompareExchange(&g_minside, 0, 0)) {   // entering: ask for the leave message
+        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
+        TrackMouseEvent(&t);
+    }
+    plat_mouse_set((short)LOWORD(lp), (short)HIWORD(lp), 1, b, 0);
+}
+
 // ---- the window
 struct PlatWindow {
     HWND hwnd;
     volatile LONG closed, focused;
+    int fullscreen;
+    WINDOWPLACEMENT placement;   // the framed window's, while full screen
 };
+static HICON g_icon, g_icon_small;
 static volatile LONG g_windows, g_focused;   // windows open, of them with the focus
 
 int plat_input_focused(void) {
@@ -166,6 +222,15 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == VK_MENU || wp == VK_F10) return 0;   // Alt and F10 alone would open the window menu and hold keys
         break;
     }
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_MOUSEWHEEL:
+    case WM_MOUSELEAVE:
+        mouse_message(h, m, wp, lp);
+        return 0;
     case WM_ERASEBKGND:   // the swapchain covers it
         return 1;
     default:
@@ -178,9 +243,14 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
     HINSTANCE inst = GetModuleHandleW(NULL);
     static ATOM cls;
     if (!cls) {
+        // the program's icon (resource 1, linked in by tools/build/build.py; none: the system's default)
+        g_icon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                                   GetSystemMetrics(SM_CYICON), 0);
+        g_icon_small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                         GetSystemMetrics(SM_CYSMICON), 0);
         WNDCLASSEXW wc = {.cbSize = sizeof wc, .style = CS_HREDRAW | CS_VREDRAW, .lpfnWndProc = wnd_proc,
-                          .hInstance = inst, .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
-                          .lpszClassName = L"MtfRecompWindow"};
+                          .hInstance = inst, .hIcon = g_icon, .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
+                          .lpszClassName = L"MtfRecompWindow", .hIconSm = g_icon_small};
         cls = RegisterClassExW(&wc);
         if (!cls) {
             snprintf(why, cap, "RegisterClassEx failed (error %lu)", GetLastError());
@@ -250,6 +320,29 @@ int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64
     *surface = (uint64_t)s;
     return 1;
 }
+
+int plat_window_fullscreen(PlatWindow *w, int on) {
+    if (!w || !!on == w->fullscreen) return 1;
+    if (on) {
+        MONITORINFO mi = {.cbSize = sizeof mi};
+        w->placement.length = sizeof w->placement;
+        if (!GetWindowPlacement(w->hwnd, &w->placement) ||
+            !GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+            return 0;
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, (GetWindowLongPtrW(w->hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+        SetWindowPos(w->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    } else {
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, (GetWindowLongPtrW(w->hwnd, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW);
+        SetWindowPlacement(w->hwnd, &w->placement);
+        SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    }
+    w->fullscreen = !!on;
+    return 1;
+}
+
+void plat_window_icon(const uint8_t *rgba, int size) { (void)rgba, (void)size; }
 
 void plat_window_close(PlatWindow *w) {
     if (!w) return;
