@@ -36,9 +36,9 @@ buffers and the guest caller's frames (exit 79). `trace-ipc` logs every request.
 The named port `sm:` (TIPC since firmware 12). 0 `RegisterClient` (with the process id), 1 `GetServiceHandle(name)`:
 checks the name against the NPDM's service access list (46 names for this game; a trailing `*` matches a prefix) and
 returns a move handle to a new session. A name the NPDM does not allow gets NotAllowed, as on the console; a name it
-allows that this host does not implement is a fatal error naming it (exit 79), never a made-up answer. One service the
-boot opens has no commands yet (`ectx:aw`): its session opens as on the console (domains and control requests work)
-and its first command would be a fatal error naming it.
+allows that this host does not implement is a fatal error naming it (exit 79), never a made-up answer. A service that
+is opened but has no commands yet would open as on the console (domains and control requests work) and its first
+command would be a fatal error naming it; none is left in that state.
 
 ### lm
 
@@ -96,6 +96,21 @@ After the NRO is mapped, the game's start-up asks for more of the same state:
 - `ISelfController` 2000 (Switch 2, switchbrew: "No input. Returns an output TIPC handle to GraphicsSupervisor") is
   **not implemented**; since phase 5a it is not reached (`nv::InitializeGraphics` is an SDK override,
   `vi.md#the-graphics-system`).
+
+Added with the system services batch (2026-12-08), both on `IApplicationFunctions`:
+
+- 50 `GetPseudoDeviceId` (switchbrew: no input, a 0x10-byte `nn::util::Uuid`). The same on every call and run: made
+  from the user's Uid (kept by the host) and a label, written as a version 4 UUID. Differences: the console's value is
+  its own per-application id; the derivation and the version bits are not known (assumed), so it is stable for the
+  saves' lifetime and a new data folder is a new "console". Nothing reveals the computer.
+- 190 `SendServerMaintenanceOverlayNotification(PosixTime start, PosixTime end)` (switchbrew: two times in, nothing
+  out, the second may be 0): accepted and logged; the HOME overlay does not exist here. A request shorter than 0x10
+  bytes is `R_INVALID_SIZE`.
+
+`nn::oe::GetProgramTotalActiveTime` is not answered: the command it sends could not be identified (the survey's
+slot-based match names ICommonStateGetter 300, which switchbrew documents as `GetSettingsPlatformRegion`, and
+IApplicationFunctions 121, `ClearUserChannel`). If it sends a command, the first one reaching the host stops the run
+naming it.
 
 ### Applet storages
 
@@ -187,10 +202,49 @@ that the console refuses an unknown user (it may accept it); the largest report,
 SDK's `BufferSizeMax` was not read); the event id buffer, 0x20. The other 23 commands of the interface have no caller
 reachable from the game and stay unanswered: the first one sent stops the run naming it.
 
+### csrng
+
+`IRandomInterface` (`csrng.c`) 0 `GenerateRandomBytes` (switchbrew "SPL services": one output buffer, type 0xA). The
+console fills it from its hardware generator; this host from the computer's CSPRNG through `plat_random`
+(`BCryptGenRandom` on Windows, `getrandom` on Linux), in pieces of 0x1000 bytes. An empty buffer is success with
+nothing written; a buffer that is not guest memory is `R_INVALID_ADDRESS` (an assumption: the kernel would refuse the
+mapping). If the computer's generator fails the run stops naming it: weak random bytes are never handed out. The
+SDK reaches it through `nn::crypto::GenerateCryptographicallyRandomBytes` and `std::random_device`.
+
+### ectx:aw
+
+`IWriterForApplication` 0 `CreateContextRegistrar` returns an `IContextRegistrar`; the registrar's 0 `Complete(u32
+result, A buffer: the context)` (`ectx.c`; names from switchbrew "Glue services", which gives no layouts: the request
+shapes are measured from the game's code). The console keeps the context to enrich the error report it shows and may
+send. Here it is accepted and dropped; nothing is stored or sent, and no result other than success is given for any
+input (the console's answer to a bad context is not documented). `IWriterForApplication` 1 `CommitContext` has no
+caller reachable from the game and stays unanswered.
+
+### set
+
+`ISettingsServer` 0 `GetLanguageCode` (`set.c`; switchbrew "Settings services": no input, a `LanguageCode` out) gives
+the system language, the same value as `IApplicationFunctions` 21 (this host takes every language as supported). The
+other 12 commands have no caller reachable from the game.
+
+### nsd:u
+
+`IManager` (`nsd.c`; switchbrew "Sockets services") 11 `GetEnvironmentIdentifier`: the 8-byte string `lp1` (a retail
+console's environment) in the output buffer, `R_INVALID_SIZE` for a buffer of another size. 21 `ResolveEx(Fqdn)`:
+a 0x100-byte name in, the name out (0x100 bytes) with every `%` replaced by `lp1`, and a `u32` inner result 0. A
+name without a NUL in its 0x100 bytes, or one that does not fit once expanded, is `R_INVALID_SIZE` (an assumption:
+the console's code is not known here).
+
+Differences: the console also maps names through the settings it keeps for the environment (a file of its own that
+this host does not have), so a name without `%` comes back as it was. Nothing is looked up on any network: the
+resolution of the real address is the socket layer's, not this service's. The other 27 commands have no caller
+reachable from the game.
+
 ### time:u
 
 `IStaticService` 3 `GetTimeZoneService` and 20 `GetSharedMemoryNativeHandle` (a copy handle to the time shared
-memory, below). The SDK reads its clocks from that memory, not through commands.
+memory, below). The SDK reads its clocks from that memory, not through commands. Also 0 `GetStandardUserSystemClock`
+and 1 `GetStandardNetworkSystemClock` (each an `ISystemClock`) and 200
+`IsStandardNetworkSystemClockAccuracySufficient`; see "The network clock".
 
 `ITimeZoneService` (phase 5a3) 101 `ToCalendarTimeWithMyRule(s64 POSIX time)`: 0x20 bytes out, a `CalendarTime`
 `{s16 year, s8 month 1-12, day, hour, minute, second, pad}` then a `CalendarAdditionalInfo` `{u32 day of the week
@@ -201,6 +255,24 @@ local time (`plat_local_time`: `localtime_r` and `tm_gmtoff`/`tm_zone` on Linux;
 `+0530` (an assumption: the console names it from its time zone rule, `-03` for São Paulo; a console trace would give
 the exact text). A time the PC cannot convert stops the run naming it. The game asks it at the tutorial, the first
 time 2026-12-07 06:18:58, `-03`, UTC-10800 s in the measured run.
+
+### The network clock
+
+A console that has never reached a time server (or has no internet connection) has a network system clock that was
+never set. This host answers for that console, whatever the computer's connection: the network clock's context in the
+shared memory is all zero, so its source id is not the steady clock's and the SDK takes the clock as unset;
+`ISystemClock` 0 `GetCurrentTime` on it is 116-103 (`UninitializedClock`, switchbrew "Error codes"), 2
+`GetSystemClockContext` is the zero context, and `IStaticService` 200
+`IsStandardNetworkSystemClockAccuracySufficient` is false. The user clock (`GetStandardUserSystemClock`) is the
+computer's wall clock: 0 gives its POSIX time, 2 its context. A game that needs network time asks the time server
+through `ntc`, which this host does not serve yet (batch E of the plan). Unconfirmed against a console: that 116-103 is
+the very result of an unset network clock (switchbrew names the code, not the situation), and the order of the two
+checks in the SDK's own reader.
+
+Not answered (no way yet to give the console's value): `ITimeZoneService` 0 `GetDeviceLocationName`, 3
+`LoadLocationNameList`, 6 `GetDeviceLocationNameAndUpdatedTime` and 201 `ToPosixTime`. The computer gives an offset
+and an abbreviation, not the IANA name of its zone, so the name the console would give cannot be made without
+inventing one.
 
 ### The time shared memory
 
@@ -327,7 +399,7 @@ between the client's TLS and the server's buffers; domains multiplex objects ove
 | Time zone | the PC's | the zone's name on Windows is the offset (`+03`), not an abbreviation |
 | appletOE state | in focus, docked, the launch messages | commands 320/321 answered enabled, DisplayVersion the generated version, every language supported (the console reads the control data) |
 | Users | one user, preselected at launch | made by the host at the first run, nickname "Player" (the person makes them on a console) |
-| time | the SDK's own layout | the steady clock counts from the process start; the network clock equals the user clock (no network time) |
+| time | the SDK's own layout | the steady clock counts from the process start; the network clock was never set (no network time, `#the-network-clock`) |
 | Shared memory views | | a copy per view (`kernel.md#shared-memory`) |
 
 Measured on the boot to the stop (`boot.md`; Intel Core i9-11900K, Windows 11 Pro 26200, `avx2`, 2026-12-07, tree
@@ -382,6 +454,11 @@ test_ipc.c`:
 | `audio-*` (`test_audio.c`) | (phase 5a2) `aud:u`, `auddmg:u`, the ADSP, the sinks, transfer memory (`audio.md#self-tests`) |
 | `services-nfp` (`test_nfp.c`) | `nfp:user` through its manager: GetState before and after InitializeNfp, the process id, ListDevices with no controller, with a Pro Controller, a handheld, a left and a right Joy-Con, and a buffer for one handle; StartDetection, GetDeviceState, a second StartDetection, StopDetection, a controller that goes away; every command that needs a tag; the three events never signalled; FinalizeNfp; command 300 |
 | `services-prepo` (`test_system.c`) | `prepo:u` 10105: a valid report and the largest, one byte too many, an empty report, event ids of 0, 0x21 bytes, without a NUL and empty, an unknown and a zero user, no event id buffer, no process id, short arguments, a report that is not guest memory; only the two valid ones are counted |
+| `services-csrng` (`test_system.c`) | `csrng` 0: two buffers of 0x3000 bytes differ and are not mostly zero, nothing past the size is written, an empty buffer, an odd size, an address that is not guest memory |
+| `services-ectx` (`test_system.c`) | `ectx:aw` 0 returns a registrar; `Complete` with a context of 0x1800 bytes, with an empty one and with no buffer |
+| `services-nsd` (`test_system.c`) | `nsd:u` 11 and its wrong size; 21 with `%`, with several, with none, an empty name, no NUL, an expansion past 0x100, wrong buffer sizes |
+| `services-time-clocks` (`test_system.c`) | `time:u` 200 false; the user clock gives the wall clock and a context, the network clock 116-103 and a zero context |
+| `services-application` (`test_services.c`) | also `appletOE` 50 (stable, version 4), 190 (two times, short request) and `set` 0 equal to command 21 |
 | `services-language` | tags to codes: exact codes, regions, Chinese scripts, unknown languages |
 | `saves-fsp-srv` (`test_saves.c`) | `fsp-srv` 51 and the save's file system (`saves.md#how-to-test-it`) |
 | `ro-checks`, `ro-session`, `ro-map-code` (`test_ro.c`) | `ldr:ro`'s checks, the command order, the code mapping (`nro-module.md#how-to-test-it`) |
@@ -392,9 +469,9 @@ test_ipc.c`:
 - QueryPointerBufferSize answers 0 everywhere but `hid` (0x1000) and `fsp-srv` (0x800); none is measured on a
   console.
 - Commands 320 and 321 are answered enabled without the title's control data.
-- The steady clock counts from the process start, and the network clock is the user clock.
-- `ectx:aw` and `IManagerForApplication` have no commands yet, `ITimeZoneService` only 101; the first other one
-  reached stops the run naming it.
+- The steady clock counts from the process start, and the network clock is never set.
+- `IManagerForApplication` has no commands yet, `ITimeZoneService` only 101; the first other one reached stops the
+  run naming it. `GetProgramTotalActiveTime` and the time zone name commands are not answered (`#appletoe`, `#the-network-clock`).
 - On Windows the time zone's name is the UTC offset (`+03`), not the console's abbreviation.
 - `nfp:user`: assumptions are the answer of ListDevices with no controller (2115-0064), the wrong-state result for the commands that read a tag, and Unavailable for a handle that names no device; none is measured on a console.
 - Assumption: the game is launched with a preselected user (it opens its user only with `TryOpenPreselectedUser`).
@@ -410,6 +487,6 @@ test_ipc.c`:
 ## Code files
 
 `runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
-`applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `prepo.c`, `time.c`, `fsp_srv.c`,
+`applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `prepo.c`, `csrng.c`, `ectx.c`, `set.c`, `nsd.c`, `time.c`, `fsp_srv.c`,
 `fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`), `runtime/nfc/`; `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
 `runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`, `test_system.c`.

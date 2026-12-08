@@ -357,6 +357,38 @@ static void t_launch_parameter(Cpu *c) {
     IpcRequest tr = {.in = (const uint8_t *)&result, .in_size = 4};
     CHECK_EQ(st_call(af, 22, &tr, &rs), 0);
     CHECK_EQ(rs.out_size, 0);
+    // 50 GetPseudoDeviceId: 16 bytes, the same on every call, a version 4 UUID, not all zero
+    CHECK_EQ(st_call(af, 50, &rq, &rs), 0);
+    CHECK_EQ(rs.out_size, 16);
+    uint8_t pseudo[16];
+    memcpy(pseudo, rs.out, 16);
+    static const uint8_t zero16[16] = {0};
+    CHECK(memcmp(pseudo, zero16, 16) != 0);
+    CHECK_EQ(pseudo[6] >> 4, 4);
+    CHECK_EQ(pseudo[8] >> 6, 2);
+    CHECK_EQ(st_call(af, 50, &rq, &rs), 0);
+    CHECK(!memcmp(pseudo, rs.out, 16));
+    // 190 SendServerMaintenanceOverlayNotification(PosixTime, PosixTime): accepted, no output; the second may be 0
+    int64_t window[2] = {1700000000, 1700003600};
+    IpcRequest mn = {.in = (const uint8_t *)window, .in_size = 16};
+    CHECK_EQ(st_call(af, 190, &mn, &rs), 0);
+    CHECK_EQ(rs.out_size, 0);
+    window[1] = 0;
+    CHECK_EQ(st_call(af, 190, &mn, &rs), 0);
+    mn.in_size = 8;
+    CHECK_EQ(st_call(af, 190, &mn, &rs), R_INVALID_SIZE);   // two times are asked
+    // set 0 GetLanguageCode is the very value GetDesiredLanguage gave
+    CHECK_EQ(st_call(af, 21, &rq, &rs), 0);
+    uint8_t lang[8];
+    memcpy(lang, rs.out, 8);
+    IpcObject *set = ipc_service_open("set");
+    CHECK(set != NULL);
+    if (set) {
+        CHECK_EQ(st_call(set, 0, &rq, &rs), 0);
+        CHECK_EQ(rs.out_size, 8);
+        CHECK(!memcmp(rs.out, lang, 8));
+        ipc_object_unref(set);
+    }
     ipc_object_unref(af);
 }
 

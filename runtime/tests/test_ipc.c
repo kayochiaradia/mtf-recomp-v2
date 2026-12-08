@@ -255,7 +255,8 @@ static void t_time(Cpu *c) {
     memcpy(&offset, p + 0x40, 8);   // user system clock, copy 0: its offset (s since 1970 at steady time 0)
     CHECK(offset > 1700000000ll);
     CHECK(!memcmp(p + 0x40 + 0x10, p + 0xD8 + 0x28, 16));   // the user clock's time point is on the steady clock
-    CHECK(!memcmp(p + 0x88, p + 0x40, 0x20));                // the network clock reads the same
+    uint8_t zero_ctx[0x20] = {0};
+    CHECK(!memcmp(p + 0x88, zero_ctx, 0x20));                // the network clock was never set: a zero context
     CHECK_EQ(p[0xCC], 1);                                     // automatic correction on
     uint8_t zero[16] = {0};
     CHECK(memcmp(p + 0xD8 + 0x28, zero, 16) != 0);           // the steady clock's source id is set

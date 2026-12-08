@@ -2183,6 +2183,8 @@ nn::am::service::IStorageAccessor#10	ipc	appletOE	service	runtime/sdk/services/a
 nn::am::service::IStorageAccessor#11	ipc	appletOE	service	runtime/sdk/services/applet_storage.c	runtime/tests/test_services.c	Read
 nn::am::service::IWindowController#1	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	GetAppletResourceUserId: the process id
 nn::am::service::IWindowController#10	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	AcquireForegroundRights: launched in the foreground
+nn::am::service::IApplicationFunctions#50	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	GetPseudoDeviceId: a stable version 4 UUID made from the user Uid (the console's derivation is not known)
+nn::am::service::IApplicationFunctions#190	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SendServerMaintenanceOverlayNotification(PosixTime, PosixTime): accepted, logged, no overlay
 nn::audio::IUserClientSession#2	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	GetAudioRendererManager: the SDK's own server manager (CreateAudioRendererManagerByDfc) on the system process
 nn::audio::detail::IAudioDevice#0	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	ListAudioDeviceName: forwarded to the SDK's server method (which may ask auddmg:u: a command not served there stops with exit 79)
 nn::audio::detail::IAudioDevice#1	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	SetAudioDeviceOutputVolume: forwarded to the SDK's server method (which may ask auddmg:u: a command not served there stops with exit 79)
@@ -2224,6 +2226,9 @@ nn::audio::detail::IAudioRendererManager#2	ipc	aud:u	service	runtime/sdk/service
 nn::audio::detail::IAudioRendererManager#4	ipc	aud:u	service	runtime/sdk/services/aud.c;runtime/sdk/services/aud_server.c	runtime/tests/test_audio.c	GetAudioDeviceServiceWithRevisionInfo: forwarded to the SDK's server method
 nn::audio::devmgr::IUserSession#200	ipc	auddmg:u	service	runtime/sdk/services/auddmg.c	runtime/tests/test_audio.c	IsVirtualDeviceAvailable: MainAudioOut for output is available; any other device is a named fatal (not established)
 nn::audio::devmgr::IUserSessionManager#0	ipc	auddmg:u	service	runtime/sdk/services/auddmg.c	runtime/tests/test_audio.c	opens an IUserSession (the command's name is not in the SDK)
+nn::spl::detail::IRandomInterface#0	ipc	csrng	service	runtime/sdk/services/csrng.c	runtime/tests/test_system.c	GenerateRandomBytes: the buffer filled from the computer's CSPRNG (plat_random); an empty buffer is success
+nn::err::context::IWriterForApplication#0	ipc	ectx:aw	service	runtime/sdk/services/ectx.c	runtime/tests/test_system.c	CreateContextRegistrar: an IContextRegistrar
+nn::err::context::IContextRegistrar#0	ipc	ectx:aw	service	runtime/sdk/services/ectx.c	runtime/tests/test_system.c	Complete(u32 result, context): accepted and dropped; what the console does with a bad context is not documented (unconfirmed)
 nn::friends::detail::ipc::IServiceCreator#0	ipc	friend:u	service	runtime/sdk/services/friends.c	runtime/tests/test_input.c	CreateFriendService; the IFriendService it returns has no command yet
 nn::fssrv::sf::IDirectory#0	ipc	fsp-srv	service	runtime/sdk/services/fsp_fs.c;runtime/sdk/fs/save_store.c;runtime/sdk/fs/host_tree.c	runtime/tests/test_saves.c	Read
 nn::fssrv::sf::IDirectory#1	ipc	fsp-srv	service	runtime/sdk/services/fsp_fs.c;runtime/sdk/fs/save_store.c;runtime/sdk/fs/host_tree.c	runtime/tests/test_saves.c	GetEntryCount
@@ -2319,13 +2324,21 @@ nn::nfp::detail::IUser#300	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runti
 nn::nfp::detail::IUser#301	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetExtendedApplicationAreaInfo; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
 nn::nfp::detail::IUser#302	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	GetExtendedApplicationArea; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
 nn::nfp::detail::IUser#303	ipc	nfp:user	service	runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	SetExtendedApplicationArea; 2115-0073 with no tag or not mounted; on a mounted tag a named stop (the console's answer is not known)
+nn::nsd::detail::IManager#11	ipc	nsd:u	service	runtime/sdk/services/nsd.c	runtime/tests/test_system.c	GetEnvironmentIdentifier: "lp1" (8 bytes)
+nn::nsd::detail::IManager#21	ipc	nsd:u	service	runtime/sdk/services/nsd.c	runtime/tests/test_system.c	ResolveEx: "%" replaced by the environment, no settings file, inner result 0 (a difference: services.md#nsdu)
 nn::pctl::detail::ipc::IParentalControlService#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	Initialize; phase 3
 nn::pctl::detail::ipc::IParentalControlServiceFactory#1	ipc	pctl	service	runtime/sdk/services/pctl.c	runtime/tests/test_ipc.c	CreateServiceWithoutInitialize; phase 3
 nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2000	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	the built-in fonts' shared memory: copy handle + u32 size (name not in the SDK)
 nn::pl::sharedresource::detail::IPlatformSharedResourceManager#2010	ipc	pl:u	service	runtime/sdk/services/pl.c;runtime/sdk/services/pl_fonts.c	runtime/tests/test_services.c	GetBuiltInFontData: loaded, type, flag, offset, size; a stand-in font for types 0..5 (docs/dev/reference/fonts.md)
 nn::prepo::detail::ipc::IPrepoService#10105	ipc	prepo:u	service	runtime/sdk/services/prepo.c	runtime/tests/test_system.c	SaveReportWithUser: the report is checked as the console checks it (user, event id 1-31 characters, 1-0x4000 bytes), counted and dropped; never stored or sent
+nn::settings::ISettingsServer#0	ipc	set	service	runtime/sdk/services/set.c;runtime/sdk/services/system_settings.c	runtime/tests/test_services.c	GetLanguageCode: the system language, the value appletOE GetDesiredLanguage gives
 sm:#0	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	RegisterClient (TIPC); phase 3
 sm:#1	ipc	sm:	service	runtime/sdk/services/sm.c	runtime/tests/test_ipc.c	GetServiceHandle (TIPC): the NPDM access check; phase 3
 nn::timesrv::detail::service::IStaticService#20	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_ipc.c	GetSharedMemoryNativeHandle: the time shared memory; phase 3
 nn::timesrv::detail::service::IStaticService#3	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_services.c	GetTimeZoneService: an ITimeZoneService (command 101)
 nn::timesrv::detail::service::ITimeZoneService#101	ipc	time:u	service	runtime/sdk/services/time.c;runtime/platform/win32/plat_win32.c;runtime/platform/linux/plat_linux.c	runtime/tests/test_services.c	ToCalendarTimeWithMyRule; the device's zone is the computer's (Windows: numeric abbreviation, an assumption)
+nn::timesrv::detail::service::IStaticService#0	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetStandardUserSystemClock: an ISystemClock on the computer's wall clock
+nn::timesrv::detail::service::IStaticService#1	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetStandardNetworkSystemClock: an ISystemClock that was never set (no network time)
+nn::timesrv::detail::service::IStaticService#200	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	IsStandardNetworkSystemClockAccuracySufficient: false (never set)
+nn::timesrv::detail::service::ISystemClock#0	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetCurrentTime: the user clock the wall clock; the network clock 116-103 UninitializedClock
+nn::timesrv::detail::service::ISystemClock#2	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetSystemClockContext: the user clock's; the network clock's is all zero

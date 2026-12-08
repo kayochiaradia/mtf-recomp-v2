@@ -384,12 +384,49 @@ static void af_set_terminate_result(IpcObject *self, const IpcRequest *rq, IpcRe
            (r >> 9) & 0x1fff);
 }
 
+// Command 50 GetPseudoDeviceId() -> Uuid: an identifier of this console for this application, the same on every
+// call and every run, that tells nothing about the console (switchbrew: no input, a 0x10-byte nn::util::Uuid).
+// Made from the user's Uid, which the host keeps (account_store.c), so it is stable for as long as the saves are and
+// a new data folder is a new "console"; written as a version 4 UUID (an assumption: the console's version bits are
+// not known). doc: docs/dev/reference/services.md#appletoe
+static void af_get_pseudo_device_id(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    (void)rq;
+    uint8_t id[16];
+    for (int half = 0; half < 2; half++) {   // FNV-1a over the Uid and a label, with a different seed per half
+        uint64_t h = 0xcbf29ce484222325ull ^ (uint64_t)(half * 0x9e3779b97f4a7c15ull);
+        const uint8_t *uid = account_user()->uid;
+        for (int i = 0; i < 16; i++) h = (h ^ uid[i]) * 0x100000001b3ull;
+        for (const char *p = "pseudo-device-id"; *p; p++) h = (h ^ (uint8_t)*p) * 0x100000001b3ull;
+        memcpy(id + half * 8, &h, 8);
+    }
+    id[6] = (uint8_t)((id[6] & 0x0f) | 0x40);
+    id[8] = (uint8_t)((id[8] & 0x3f) | 0x80);
+    ipc_out(rs, id, sizeof id);
+}
+
+// Command 190 SendServerMaintenanceOverlayNotification(PosixTime start, PosixTime end): the application tells the
+// system a server maintenance window to show in the HOME menu overlay (switchbrew: two PosixTime in, nothing out; the
+// second may be 0). The overlay does not exist on this host: accepted, logged, nothing shown.
+static void af_send_server_maintenance_overlay_notification(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    int64_t t[2] = {0, 0};
+    if (!ipc_in(rq, t, 0, sizeof t)) {
+        rs->result = R_INVALID_SIZE;
+        return;
+    }
+    rt_log("appletOE: server maintenance notice from %lld to %lld (POSIX time) accepted, not shown", (long long)t[0],
+           (long long)t[1]);
+}
+
 static const IpcCommand APPFUNCS_CMDS[] = {
     {1, "PopLaunchParameter", af_pop_launch_parameter},
     {21, "GetDesiredLanguage", af_get_desired_language},
     {22, "SetTerminateResult", af_set_terminate_result},
     {23, "GetDisplayVersion", af_get_display_version},
+    {50, "GetPseudoDeviceId", af_get_pseudo_device_id},
     {130, "GetGpuErrorDetectedSystemEvent", af_get_gpu_error_detected_system_event},
+    {190, "SendServerMaintenanceOverlayNotification", af_send_server_maintenance_overlay_notification},
     {210, "GetOperationModeChangedEvent (our name)", af_get_operation_mode_changed_event},
     {320, "GetScreenShotAndContinuousRecordingInitiallyEnabled (our name)", af_get_capture_initially_enabled},
     {321, "GetScreenSharingEnabled (our name)", af_get_screen_sharing_enabled},

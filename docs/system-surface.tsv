@@ -94,7 +94,7 @@ appletOE	nn::am::service::IApplicationFunctions	35		type 6, in 0x0, domain	open	
 appletOE	nn::am::service::IApplicationFunctions	36		type 6, in 0x0, domain	open	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	37		type 6, in 0x0, domain	indirect	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	40		type 6, in 0x0, domain	open	missing: no command
-appletOE	nn::am::service::IApplicationFunctions	50		type 6, in 0x0, domain	yes	missing: no command
+appletOE	nn::am::service::IApplicationFunctions	50	GetPseudoDeviceId	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::IApplicationFunctions	60		type 6, in 0x1, domain	open	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	65		type 6, in 0x0, domain	open	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	66		type 6, in 0x8, 1 copy, domain	yes	missing: no command
@@ -127,7 +127,7 @@ appletOE	nn::am::service::IApplicationFunctions	160		type 6, in 0x0, domain	yes	
 appletOE	nn::am::service::IApplicationFunctions	170		type 6, in 0x1, domain	open	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	180		type 6, in 0x10, pid, domain	open	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	181		type 6, in 0x50, pid, domain	open	missing: no command
-appletOE	nn::am::service::IApplicationFunctions	190		type 6, in 0x10, domain	yes	missing: no command
+appletOE	nn::am::service::IApplicationFunctions	190	SendServerMaintenanceOverlayNotification	type 6, in 0x10, domain	yes	tested
 appletOE	nn::am::service::IApplicationFunctions	200		type 6, in 0x0, domain	open	missing: no command
 appletOE	nn::am::service::IApplicationFunctions	210	GetOperationModeChangedEvent (our name)	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::IApplicationFunctions	220		type 6, in 0x1, domain	indirect	missing: no command
@@ -695,8 +695,8 @@ aoc:u	nn::ec::IPurchaseEventManager	4		type 6, in 0x10	open	missing: no command
 aoc:u	nn::ec::detail::IAsyncData	0		type 6, in 0x0	open	missing: no command
 aoc:u	nn::ec::detail::IAsyncData	1		type 6, in 0x8, B1	open	missing: no command
 aoc:u	nn::ec::detail::IAsyncData	2		type 6, in 0x0	open	missing: no command
-ectx:aw	nn::err::context::IContextRegistrar	0		type 6, in 0x4, A1, domain	yes	missing: no command
-ectx:aw	nn::err::context::IWriterForApplication	0		type 6, in 0x0, domain	yes	missing: no command
+ectx:aw	nn::err::context::IContextRegistrar	0	Complete	type 6, in 0x4, A1, domain	yes	tested
+ectx:aw	nn::err::context::IWriterForApplication	0	CreateContextRegistrar	type 6, in 0x0, domain	yes	tested
 ectx:aw	nn::err::context::IWriterForApplication	1		type 6, in 0xc, A1, domain	open	missing: no command
 friend:u	nn::friends::detail::ipc::IFriendService	0		type 6, in 0x0, domain	yes	missing: no command
 friend:u	nn::friends::detail::ipc::IFriendService	1		type 6, in 0x0, domain	yes	missing: no command
@@ -1590,32 +1590,32 @@ notif:a	nn::notification::server::INotificationServicesForApplication	520		type 
 notif:a	nn::notification::server::INotificationServicesForApplication	530		type 6, in 0x2, B1, domain	no	missing: no service
 notif:a	nn::notification::server::INotificationServicesForApplication	540		type 6, in 0x2, domain	no	missing: no service
 notif:a	nn::notification::server::INotificationServicesForApplication	1000		type 6, in 0x8, pid, domain	no	missing: no service
-nsd:u	nn::nsd::detail::IManager	5		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	10		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	11		type 6, in 0x0, B1	yes	missing: no service
-nsd:u	nn::nsd::detail::IManager	12		type 6, in 0x0	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	13		type 6, in 0x4	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	14		type 6, in 0x4, A1, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	15		type 6, in 0x4	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	20		type 6, in 0x0, A1, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	21		type 6, in 0x0, A1, B1	yes	missing: no service
-nsd:u	nn::nsd::detail::IManager	30		type 6, in 0x0, A1, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	31		type 6, in 0x0, A1, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	40		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	41		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	42		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	43		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	50		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	51		type 6, in 0x0, A1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	52		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	60		type 6, in 0x0, B1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	61		type 6, in 0x0, A1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	62		type 6, in 0x0	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	63		type 6, in 0x0	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	64		type 6, in 0x0, A1	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	100		type 6, in 0x0	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	101		type 6, in 0x4	open	missing: no service
-nsd:u	nn::nsd::detail::IManager	102		type 6, in 0x0	open	missing: no service
+nsd:u	nn::nsd::detail::IManager	5		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	10		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	11	GetEnvironmentIdentifier	type 6, in 0x0, B1	yes	tested
+nsd:u	nn::nsd::detail::IManager	12		type 6, in 0x0	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	13		type 6, in 0x4	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	14		type 6, in 0x4, A1, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	15		type 6, in 0x4	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	20		type 6, in 0x0, A1, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	21	ResolveEx	type 6, in 0x0, A1, B1	yes	tested
+nsd:u	nn::nsd::detail::IManager	30		type 6, in 0x0, A1, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	31		type 6, in 0x0, A1, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	40		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	41		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	42		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	43		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	50		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	51		type 6, in 0x0, A1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	52		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	60		type 6, in 0x0, B1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	61		type 6, in 0x0, A1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	62		type 6, in 0x0	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	63		type 6, in 0x0	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	64		type 6, in 0x0, A1	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	100		type 6, in 0x0	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	101		type 6, in 0x4	open	missing: no command
+nsd:u	nn::nsd::detail::IManager	102		type 6, in 0x0	open	missing: no command
 ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	0		type 6, in 0x0	yes	missing: no service
 ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	1		type 6, in 0x0	indirect	missing: no service
 ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	2		type 6, in 0x0	indirect	missing: no service
@@ -1814,19 +1814,19 @@ ldr:ro	nn::ro::detail::IRoInterface	2	RegisterModuleInfo	type 6, in 0x18, pid	ye
 ldr:ro	nn::ro::detail::IRoInterface	3		type 6, in 0x10, pid	open	missing: no command
 ldr:ro	nn::ro::detail::IRoInterface	4	RegisterProcessHandle	type 6, in 0x8, 1 copy, pid	yes	tested
 ldr:ro	nn::ro::detail::IRoInterface	10		type 6, in 0x18, 1 copy, pid	open	missing: no command
-set	nn::settings::ISettingsServer	0		type 6, in 0x0	indirect	missing: no service
-set	nn::settings::ISettingsServer	1		type 6, in 0x0, C3	open	missing: no service
-set	nn::settings::ISettingsServer	2		type 6, in 0x4	open	missing: no service
-set	nn::settings::ISettingsServer	3		type 6, in 0x0	open	missing: no service
-set	nn::settings::ISettingsServer	4		type 6, in 0x0	open	missing: no service
-set	nn::settings::ISettingsServer	5		type 6, in 0x0, B1	open	missing: no service
-set	nn::settings::ISettingsServer	6		type 6, in 0x0	open	missing: no service
-set	nn::settings::ISettingsServer	7		type 6, in 0x0, B1	open	missing: no service
-set	nn::settings::ISettingsServer	8		type 6, in 0x0	open	missing: no service
-set	nn::settings::ISettingsServer	9		type 6, in 0x0, B1	open	missing: no service
-set	nn::settings::ISettingsServer	10		type 6, in 0x0, B1	open	missing: no service
-set	nn::settings::ISettingsServer	11		type 6, in 0x0, B1	open	missing: no service
-set	nn::settings::ISettingsServer	12		type 6, in 0x4, B1	open	missing: no service
+set	nn::settings::ISettingsServer	0	GetLanguageCode	type 6, in 0x0	indirect	tested
+set	nn::settings::ISettingsServer	1		type 6, in 0x0, C3	open	missing: no command
+set	nn::settings::ISettingsServer	2		type 6, in 0x4	open	missing: no command
+set	nn::settings::ISettingsServer	3		type 6, in 0x0	open	missing: no command
+set	nn::settings::ISettingsServer	4		type 6, in 0x0	open	missing: no command
+set	nn::settings::ISettingsServer	5		type 6, in 0x0, B1	open	missing: no command
+set	nn::settings::ISettingsServer	6		type 6, in 0x0	open	missing: no command
+set	nn::settings::ISettingsServer	7		type 6, in 0x0, B1	open	missing: no command
+set	nn::settings::ISettingsServer	8		type 6, in 0x0	open	missing: no command
+set	nn::settings::ISettingsServer	9		type 6, in 0x0, B1	open	missing: no command
+set	nn::settings::ISettingsServer	10		type 6, in 0x0, B1	open	missing: no command
+set	nn::settings::ISettingsServer	11		type 6, in 0x0, B1	open	missing: no command
+set	nn::settings::ISettingsServer	12		type 6, in 0x4, B1	open	missing: no command
 sfdnsres	nn::socket::resolver::IResolver	0		type 6, in 0x4, A1	open	missing: no service
 sfdnsres	nn::socket::resolver::IResolver	1		type 6, in 0x4, B1	yes	missing: no service
 sfdnsres	nn::socket::resolver::IResolver	2		type 6, in 0x10, A1, B1, pid	yes	missing: no service
@@ -1886,7 +1886,7 @@ bsd:u	nn::socket::sf::IClient	39		type 6, in 0x10	open	missing: no service
 bsd:u	nn::socket::sf::IClient	40		type 6, in 0x4, X1, A1	open	missing: no service
 bsd:u	nn::socket::sf::IClient	200		type 6, in 0x8	open	missing: no service
 bsd:u	nn::socket::sf::IClient	201		type 6, in 0x0	open	missing: no service
-csrng	nn::spl::detail::IRandomInterface	0		type 6, in 0x0, B1	yes	missing: no service
+csrng	nn::spl::detail::IRandomInterface	0	GenerateRandomBytes	type 6, in 0x0, B1	yes	tested
 ssl	nn::ssl::sf::ISslConnection	0		type 6, in 0x4, domain	yes	missing: no service
 ssl	nn::ssl::sf::ISslConnection	1		type 6, in 0x0, A1, domain	indirect	missing: no service
 ssl	nn::ssl::sf::ISslConnection	2		type 6, in 0x4, domain	yes	missing: no service
@@ -2023,8 +2023,8 @@ stpl:u	nn::streamplay::IUserShimScopedObject	507		type 6, in 0x0	yes	missing: no
 stpl:u	nn::streamplay::IUserShimScopedObject	508		type 6, in 0x4	open	missing: no service
 stpl:u	nn::streamplay::IUserShimScopedObject	509		type 6, in 0x0	yes	missing: no service
 stpl:u	nn::streamplay::IUserShimScopedObject	510		type 6, in 0x10	yes	missing: no service
-time:u	nn::timesrv::detail::service::IStaticService	0		type 6, in 0x0, domain	yes	missing: no command
-time:u	nn::timesrv::detail::service::IStaticService	1		type 6, in 0x0, domain	open	missing: no command
+time:u	nn::timesrv::detail::service::IStaticService	0	GetStandardUserSystemClock	type 6, in 0x0, domain	yes	tested
+time:u	nn::timesrv::detail::service::IStaticService	1	GetStandardNetworkSystemClock	type 6, in 0x0, domain	open	tested
 time:u	nn::timesrv::detail::service::IStaticService	2		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::IStaticService	3	GetTimeZoneService	type 6, in 0x0, domain	yes	tested
 time:u	nn::timesrv::detail::service::IStaticService	4		type 6, in 0x0, domain	open	missing: no command
@@ -2035,7 +2035,7 @@ time:u	nn::timesrv::detail::service::IStaticService	51		type 6, in 0x0, domain	o
 time:u	nn::timesrv::detail::service::IStaticService	100		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::IStaticService	101		type 6, in 0x1, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::IStaticService	102		type 6, in 0x0, domain	yes	missing: no command
-time:u	nn::timesrv::detail::service::IStaticService	200		type 6, in 0x0, domain	yes	missing: no command
+time:u	nn::timesrv::detail::service::IStaticService	200	IsStandardNetworkSystemClockAccuracySufficient	type 6, in 0x0, domain	yes	tested
 time:u	nn::timesrv::detail::service::IStaticService	201		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::IStaticService	300		type 6, in 0x20, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::IStaticService	400		type 6, in 0x1, C3, domain	open	missing: no command
@@ -2050,9 +2050,9 @@ time:u	nn::timesrv::detail::service::ISteadyClock	100		type 6, in 0x0, domain	op
 time:u	nn::timesrv::detail::service::ISteadyClock	101		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::ISteadyClock	102		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::ISteadyClock	200		type 6, in 0x0, domain	open	missing: no command
-time:u	nn::timesrv::detail::service::ISystemClock	0		type 6, in 0x0, domain	yes	missing: no command
+time:u	nn::timesrv::detail::service::ISystemClock	0	GetCurrentTime	type 6, in 0x0, domain	yes	tested
 time:u	nn::timesrv::detail::service::ISystemClock	1		type 6, in 0x8, domain	open	missing: no command
-time:u	nn::timesrv::detail::service::ISystemClock	2		type 6, in 0x0, domain	open	missing: no command
+time:u	nn::timesrv::detail::service::ISystemClock	2	GetSystemClockContext	type 6, in 0x0, domain	open	tested
 time:u	nn::timesrv::detail::service::ISystemClock	3		type 6, in 0x20, domain	yes	missing: no command
 time:u	nn::timesrv::detail::service::ISystemClock	4		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::ITimeZoneService	0		type 6, in 0x0, domain	yes	missing: no command

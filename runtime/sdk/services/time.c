@@ -38,7 +38,7 @@ static struct {
     PlatMutex lock;
     KObject *shm;
     uint8_t source_id[16];
-    SystemClockContext user;   // also the network clock's: a console whose time was set from the network
+    SystemClockContext user;
 } g_time = {PLAT_MUTEX_INIT, NULL, {0}, {0, {0, {0}}}};
 
 static void put(uint8_t *mem, uint32_t at, const void *v, uint32_t n, uint32_t first) {
@@ -58,7 +58,8 @@ static void time_init_locked(void) {
     memcpy(steady.source_id, g_time.source_id, 16);
     put(mem, OFF_STEADY, &steady, sizeof steady, 8);
     put(mem, OFF_USER, &g_time.user, sizeof g_time.user, 8);
-    put(mem, OFF_NETWORK, &g_time.user, sizeof g_time.user, 8);
+    // The network clock has not been set from a time server: its context stays zero, whose source id is not the steady
+    // clock's, which is how the SDK tells an unset clock (docs/dev/reference/services.md#the-network-clock).
     uint8_t automatic = 1;   // the console's default: the clock follows the network time
     put(mem, OFF_AUTO, &automatic, 1, 4);
     g_time.shm = kern_shmem_new(SHM_SIZE, MEM_PERM_R);
@@ -107,7 +108,64 @@ static const IpcCommand TZ_CMDS[] = {
 static const IpcInterface TZ = {"nn::timesrv::detail::service::ITimeZoneService", TZ_CMDS, COUNT(TZ_CMDS), 0, 0,
                                 NULL};
 
+// ---- ISystemClock: the user clock follows the computer's wall clock; the network clock was never set from a time
+// server, as on a console with no internet connection. doc: docs/dev/reference/services.md#the-network-clock
+#define R_TIME_UNINITIALIZED_CLOCK R_MODULE(116, 103)   // switchbrew "Error codes": 116-103 UninitializedClock
+typedef struct { int network; } ClockState;
+
+// 0 GetCurrentTime() -> s64 POSIX time. The network clock answers the console's "clock not set" result.
+static void clock_get_current_time(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)rq;
+    if (((ClockState *)self->state)->network) {
+        rs->result = R_TIME_UNINITIALIZED_CLOCK;
+        return;
+    }
+    int64_t now = (int64_t)(plat_unix_time_ns() / 1000000000ull);
+    IPC_OUT(rs, now);
+}
+
+// 2 GetSystemClockContext() -> SystemClockContext: the user clock's, or the network clock's, which is all zero.
+static void clock_get_context(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)rq;
+    SystemClockContext ctx = {0};
+    if (!((ClockState *)self->state)->network) {
+        plat_mutex_lock(&g_time.lock);
+        time_init_locked();
+        ctx = g_time.user;
+        plat_mutex_unlock(&g_time.lock);
+    }
+    IPC_OUT(rs, ctx);
+}
+
+static const IpcCommand CLOCK_CMDS[] = {
+    {0, "GetCurrentTime", clock_get_current_time},
+    {2, "GetSystemClockContext", clock_get_context},
+};
+static const IpcInterface CLOCK = {"nn::timesrv::detail::service::ISystemClock", CLOCK_CMDS, COUNT(CLOCK_CMDS), 0, 0,
+                                   NULL};
+static ClockState USER_CLOCK = {0}, NETWORK_CLOCK = {1};
+
 // ---- IStaticService (time:u)
+static void st_get_standard_user_system_clock(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    (void)rq;
+    ipc_object_return(rs, ipc_object_new(&CLOCK, &USER_CLOCK));
+}
+
+static void st_get_standard_network_system_clock(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    (void)rq;
+    ipc_object_return(rs, ipc_object_new(&CLOCK, &NETWORK_CLOCK));
+}
+
+// 200 IsStandardNetworkSystemClockAccuracySufficient() -> bool: false, the network clock was never set.
+static void st_is_network_accuracy_sufficient(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    (void)rq;
+    uint8_t sufficient = 0;
+    IPC_OUT(rs, sufficient);
+}
+
 static void st_get_time_zone_service(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self;
     (void)rq;
@@ -126,8 +184,11 @@ static void st_get_shared_memory_native_handle(IpcObject *self, const IpcRequest
 }
 
 static const IpcCommand STATIC_CMDS[] = {
+    {0, "GetStandardUserSystemClock", st_get_standard_user_system_clock},
+    {1, "GetStandardNetworkSystemClock", st_get_standard_network_system_clock},
     {3, "GetTimeZoneService", st_get_time_zone_service},
     {20, "GetSharedMemoryNativeHandle", st_get_shared_memory_native_handle},
+    {200, "IsStandardNetworkSystemClockAccuracySufficient", st_is_network_accuracy_sufficient},
 };
 static const IpcInterface STATIC = {"time:u (nn::timesrv::detail::service::IStaticService)", STATIC_CMDS,
                                     COUNT(STATIC_CMDS), 0, 0, NULL};

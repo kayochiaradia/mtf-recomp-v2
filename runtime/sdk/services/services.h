@@ -57,5 +57,10 @@ IpcObject *prepo_u_new(void);   // prepo.c
 // prepo.c, for the self-tests: reports accepted since the start, and the event id of the last one
 uint64_t prepo_saved_count(void);
 const char *prepo_last_event(void);
+IpcObject *csrng_new(void);     // csrng.c
+IpcObject *ectx_aw_new(void);   // ectx.c
+uint64_t ectx_completed_count(void);   // ectx.c, for the self-tests: contexts completed since the start
+IpcObject *nsd_u_new(void);     // nsd.c
+IpcObject *set_new(void);       // set.c
 IpcObject *time_u_new(void);    // time.c
 IpcObject *pl_u_new(void);      // pl.c
