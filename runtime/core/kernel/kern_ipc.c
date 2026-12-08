@@ -79,11 +79,22 @@ uint32_t ipc_connect_named(uint64_t name_addr, uint32_t *out) {
     kern_exit_process(72, "an unimplemented named port was reached");
 }
 
-static int g_yield = -1;   // atomic: the kernel's copy of ipc-yield; -1 before kern_ipc_settings
+static int g_yield = -1;            // atomic: the kernel's copy of ipc-yield; -1 before kern_ipc_settings
+static uint64_t g_requests, g_yields;   // atomic: requests sent, and those whose thread gave its core up meanwhile
 
 static void on_yield(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
-    __atomic_store_n(&g_yield, strtoll(value, NULL, 0) != 0, __ATOMIC_RELAXED);
+    int on = strtoll(value, NULL, 0) != 0;
+    if (__atomic_exchange_n(&g_yield, on, __ATOMIC_RELAXED) == on) return;
+    uint64_t n, y;
+    kern_ipc_counts(&n, &y);
+    rt_log("ipc: a request's thread gives its core up %s (ipc-yield); so far %llu of %llu requests did",
+           on ? "on" : "off", (unsigned long long)y, (unsigned long long)n);
+}
+
+void kern_ipc_counts(uint64_t *requests, uint64_t *yielded) {
+    *requests = __atomic_load_n(&g_requests, __ATOMIC_RELAXED);
+    *yielded = __atomic_load_n(&g_yields, __ATOMIC_RELAXED);
 }
 
 void kern_ipc_settings(void) {
@@ -105,6 +116,8 @@ uint32_t ipc_send_sync(RtThread *t, uint32_t h, uint64_t msg, uint64_t size) {
     }
     Session *s = (Session *)o;
     int yield = kern_ipc_yield_on() && t;   // once per request: a change waits for the next one
+    __atomic_add_fetch(&g_requests, 1, __ATOMIC_RELAXED);
+    if (yield) __atomic_add_fetch(&g_yields, 1, __ATOMIC_RELAXED);
     if (yield) {
         kern_lock();
         t->wait_kind = WK_IPC;

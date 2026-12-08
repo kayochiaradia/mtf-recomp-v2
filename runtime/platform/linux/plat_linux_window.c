@@ -2,8 +2,10 @@
 //
 // The window is an X11 window through Xlib (also served by XWayland), opened from libX11.so.6 at run time, so the
 // executable needs no X11 library to start (a self-test or an off-screen replay runs without a display). Like the
-// Windows one it never grabs the pointer or the keyboard and never goes full screen.
+// Windows one it never grabs the pointer or the keyboard; full screen, when asked, is the window manager's
+// _NET_WM_STATE_FULLSCREEN (borderless over its monitor, the display mode unchanged).
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -27,6 +29,22 @@ void plat_lib_close(void *lib) {
 }
 
 // ---- child processes
+int plat_process_start(const char *const *argv) {
+    pid_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {   // a grandchild, so the new run outlives this process without being its child
+        setsid();
+        if (fork() == 0) {
+            execv(argv[0], (char *const *)argv);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    int st;
+    waitpid(pid, &st, 0);
+    return 1;
+}
+
 int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t cap) {
     if (out && cap) out[0] = 0;
     int fd[2];
@@ -65,7 +83,7 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
 #define XLIB_FNS(X)                                                                                                    \
     X(XOpenDisplay) X(XCloseDisplay) X(XCreateSimpleWindow) X(XDestroyWindow) X(XMapWindow) X(XStoreName)              \
     X(XSelectInput) X(XPending) X(XNextEvent) X(XInternAtom) X(XSetWMProtocols) X(XGetWindowAttributes) X(XFlush)      \
-    X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)
+    X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)                  X(XSendEvent) X(XChangeProperty)
 static struct {
     void *lib;
 #define X(f) __typeof__(f) *f;
@@ -97,8 +115,17 @@ static int xlib_load(char *why, size_t cap) {
 static volatile int g_keys[PLAT_KEY_COUNT];
 
 int plat_key_down(PlatKey k) { return k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT && __atomic_load_n(&g_keys[k], __ATOMIC_RELAXED); }
+static void (*g_key_fn)(void *, PlatKey);
+static void *g_key_ctx;
+void plat_key_observe(void (*fn)(void *ctx, PlatKey k), void *ctx) {
+    __atomic_store_n(&g_key_ctx, ctx, __ATOMIC_RELAXED), __atomic_store_n(&g_key_fn, fn, __ATOMIC_RELEASE);
+}
+
 void plat_key_set(PlatKey k, int down) {
-    if (k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT) __atomic_store_n(&g_keys[k], down != 0, __ATOMIC_RELAXED);
+    if (k <= PLAT_KEY_NONE || k >= PLAT_KEY_COUNT) return;
+    int was = __atomic_exchange_n(&g_keys[k], down != 0, __ATOMIC_RELAXED);
+    void (*fn)(void *, PlatKey) = __atomic_load_n(&g_key_fn, __ATOMIC_ACQUIRE);
+    if (down && !was && fn) fn(__atomic_load_n(&g_key_ctx, __ATOMIC_RELAXED), k);
 }
 void plat_keys_release(void) {
     for (int k = 0; k < PLAT_KEY_COUNT; k++) __atomic_store_n(&g_keys[k], 0, __ATOMIC_RELAXED);
@@ -130,11 +157,56 @@ static PlatKey key_of(KeySym s) {
     }
 }
 
+// ---- the mouse: the window's pointer, button and crossing events (buttons 4 and 5 are the wheel's notches)
+// doc: docs/dev/reference/ui.md#input
+static int g_mx, g_my, g_minside, g_mwheel;
+static unsigned g_mbuttons;
+
+void plat_mouse(PlatMouse *out) {
+    out->x = __atomic_load_n(&g_mx, __ATOMIC_RELAXED), out->y = __atomic_load_n(&g_my, __ATOMIC_RELAXED);
+    out->inside = __atomic_load_n(&g_minside, __ATOMIC_RELAXED);
+    out->buttons = __atomic_load_n(&g_mbuttons, __ATOMIC_RELAXED);
+    out->wheel = __atomic_exchange_n(&g_mwheel, 0, __ATOMIC_RELAXED);
+}
+
+void plat_mouse_set(int x, int y, int inside, unsigned buttons, int wheel) {
+    __atomic_store_n(&g_mx, x, __ATOMIC_RELAXED), __atomic_store_n(&g_my, y, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_minside, inside, __ATOMIC_RELAXED), __atomic_store_n(&g_mbuttons, buttons, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_mwheel, wheel, __ATOMIC_RELAXED);
+}
+
+static void mouse_event(const XEvent *e) {
+    unsigned held = __atomic_load_n(&g_mbuttons, __ATOMIC_RELAXED);
+    if (e->type == MotionNotify) plat_mouse_set(e->xmotion.x, e->xmotion.y, 1, held, 0);
+    else if (e->type == LeaveNotify) plat_mouse_set(e->xcrossing.x, e->xcrossing.y, 0, 0, 0);
+    else if (e->type == EnterNotify) plat_mouse_set(e->xcrossing.x, e->xcrossing.y, 1, held, 0);
+    else {   // ButtonPress / ButtonRelease
+        unsigned b = e->xbutton.button, bit = b == Button1 ? 1u : b == Button3 ? 2u : 0u;
+        int wheel = e->type == ButtonPress ? (b == Button4 ? 1 : b == Button5 ? -1 : 0) : 0;
+        held = e->type == ButtonPress ? held | bit : held & ~bit;
+        plat_mouse_set(e->xbutton.x, e->xbutton.y, 1, held, wheel);
+    }
+}
+
+static unsigned long *g_icon;   // _NET_WM_ICON's data: width, height, then ARGB pixels as longs
+static int g_icon_n;
+
+void plat_window_icon(const uint8_t *rgba, int size) {
+    free(g_icon);
+    g_icon_n = 2 + size * size;
+    g_icon = malloc(sizeof *g_icon * (size_t)g_icon_n);
+    if (!g_icon) return;
+    g_icon[0] = g_icon[1] = (unsigned long)size;
+    for (int i = 0; i < size * size; i++)
+        g_icon[2 + i] = (unsigned long)rgba[4 * i + 3] << 24 | (unsigned long)rgba[4 * i] << 16 |
+                        (unsigned long)rgba[4 * i + 1] << 8 | rgba[4 * i + 2];
+}
+
 struct PlatWindow {
     Display *dpy;
     Window win;
     Atom wm_delete;
-    int closed, focused, w, h;
+    int closed, focused, w, h, fullscreen;
 };
 static int g_windows, g_focused;   // windows open, of them with the focus (atomic: read from any thread)
 
@@ -159,7 +231,12 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
     pw->win = xl.XCreateSimpleWindow(d, xl.XRootWindow(d, scr), 0, 0, (unsigned)w, (unsigned)h, 0,
                                      xl.XBlackPixel(d, scr), xl.XBlackPixel(d, scr));
     xl.XStoreName(d, pw->win, title);
-    xl.XSelectInput(d, pw->win, StructureNotifyMask | FocusChangeMask | KeyPressMask | KeyReleaseMask);
+    xl.XSelectInput(d, pw->win, StructureNotifyMask | FocusChangeMask | KeyPressMask | KeyReleaseMask |
+                                    ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask |
+                                    LeaveWindowMask);
+    if (g_icon)
+        xl.XChangeProperty(d, pw->win, xl.XInternAtom(d, "_NET_WM_ICON", False), XA_CARDINAL, 32, PropModeReplace,
+                           (const unsigned char *)g_icon, g_icon_n);
     pw->wm_delete = xl.XInternAtom(d, "WM_DELETE_WINDOW", False);
     xl.XSetWMProtocols(d, pw->win, &pw->wm_delete, 1);
     xl.XMapWindow(d, pw->win);
@@ -181,6 +258,9 @@ int plat_window_pump(PlatWindow *w) {
         else if (e.type == KeyPress || e.type == KeyRelease)
             plat_key_set(key_of(xl.XLookupKeysym(&e.xkey, 0)), e.type == KeyPress);
         else if (e.type == ConfigureNotify) w->w = e.xconfigure.width, w->h = e.xconfigure.height;
+        else if (e.type == MotionNotify || e.type == ButtonPress || e.type == ButtonRelease || e.type == EnterNotify ||
+                 e.type == LeaveNotify)
+            mouse_event(&e);
     }
     return !w->closed;
 }
@@ -203,6 +283,21 @@ int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64
     *surface = (uint64_t)s;
     return 1;
 }
+int plat_window_fullscreen(PlatWindow *w, int on) {
+    if (!w || !!on == w->fullscreen) return 1;
+    XEvent e = {0};   // the window manager's _NET_WM_STATE request (EWMH): 1 add, 0 remove
+    e.xclient.type = ClientMessage, e.xclient.window = w->win, e.xclient.format = 32;
+    e.xclient.message_type = xl.XInternAtom(w->dpy, "_NET_WM_STATE", False);
+    e.xclient.data.l[0] = on ? 1 : 0;
+    e.xclient.data.l[1] = (long)xl.XInternAtom(w->dpy, "_NET_WM_STATE_FULLSCREEN", False);
+    e.xclient.data.l[3] = 1;
+    xl.XSendEvent(w->dpy, xl.XRootWindow(w->dpy, xl.XDefaultScreen(w->dpy)), False,
+                  SubstructureRedirectMask | SubstructureNotifyMask, &e);
+    xl.XFlush(w->dpy);
+    w->fullscreen = !!on;
+    return 1;
+}
+
 void plat_window_close(PlatWindow *w) {
     if (!w) return;
     if (w->focused) __atomic_sub_fetch(&g_focused, 1, __ATOMIC_RELAXED);

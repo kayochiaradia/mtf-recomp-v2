@@ -34,8 +34,16 @@ static uint64_t g_blocks_freed, g_chunks_trimmed;
 #define TRIM_KEEP (32ull << 20)       // spare bytes per kind (banks, staging) kept whatever their age
 
 static int trim_on(void) {
-    if (g_trim < 0) g_trim = (int)cfg_int("vk-mem-trim");
-    return g_trim;
+    int t = __atomic_load_n(&g_trim, __ATOMIC_RELAXED);
+    if (t < 0) __atomic_store_n(&g_trim, t = (int)cfg_int("vk-mem-trim"), __ATOMIC_RELAXED);
+    return t;
+}
+
+int vk_mem_trim_set(int on) {   // the setting's applier (vk_live.c); -1 only reads
+    if (on >= 0 && __atomic_exchange_n(&g_trim, on, __ATOMIC_RELAXED) != on)
+        rt_log("vk mem: giving memory back %s (vk-mem-trim); so far %llu upload arena chunks and %llu blocks given back",
+               on ? "on" : "off", (unsigned long long)g_chunks_trimmed, (unsigned long long)g_blocks_freed);
+    return trim_on();
 }
 
 int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want) {

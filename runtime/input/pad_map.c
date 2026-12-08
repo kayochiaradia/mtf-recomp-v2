@@ -32,6 +32,8 @@ static PlatKey key_of(const char *s, size_t n) {
     return PLAT_KEY_NONE;
 }
 
+PlatKey pad_map_key_named(const char *name) { return key_of(name, strlen(name)); }
+
 // ---- the keyboard's default keys (docs/user/controllers.md#the-keyboard). The left hand moves (W A S D, the left
 // stick) with the shoulders beside it (Q L, E ZL); the right hand has the face buttons where the Switch has them
 // (I X on top, J Y left, K B bottom, L A right) with O R and U ZR beside them; the arrows are the d-pad, T F G H the

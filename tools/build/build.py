@@ -15,8 +15,9 @@ The default is this PC's level (CPUID, through a small probe built once); `--var
 A game build follows the setup order of docs/dev/reference/nro-module.md#setup-order: when no NRO was captured for
 the version yet, it builds without one, boots that build once until ldr:ro captures the NRO (tools/build/nro_setup.py),
 lifts the NRO into its slot and builds again with it (--no-capture stops after the first build). It also runs the NVN
-driver survey (tools/survey/nvn_driver.py) when its tables are missing or older than sdk, and makes the project's
-font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged).
+driver survey (tools/survey/nvn_driver.py) when its tables are missing or older than sdk. Every build makes the
+project's font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged): the game reads it, and so do
+the settings menu and its golden-image self-test (docs/dev/reference/ui.md#text).
 
 Usage: uv run python tools/build/build.py [--variant auto|avx2|noavx2|both] [--no-game] [--version 1.1.1]
                                           [--target windows|linux] [--jobs N] [--clean] [--no-capture]
@@ -46,6 +47,9 @@ from toolchain import NO_CLANG, find_clang  # noqa: E402
 sys.path.insert(0, str(ROOT / "tools" / "fonts"))
 from build_fonts import main as fonts_main  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tools" / "settings"))
+import strings_c  # noqa: E402
+
 VARIANTS = {"avx2": ("-march=x86-64-v3", 3), "noavx2": ("-march=x86-64-v2", 2)}
 COMMON = ["-std=gnu11", "-fno-strict-aliasing", "-g1"]
 RUNTIME_FLAGS = ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter"]
@@ -60,7 +64,7 @@ CAPTURE_TIMEOUT = 300   # seconds; the measured capture boot takes under 10 (doc
 def runtime_sources(target: str, game: bool) -> list[Path]:
     rt = ROOT / "runtime"
     out = []
-    for sub in ("cpu", "core", "sdk", "audio", "input", "nfc", "video", "gfx", "app", "tests"):
+    for sub in ("cpu", "core", "sdk", "audio", "input", "nfc", "video", "gfx", "ui", "app", "tests"):
         out += sorted((rt / sub).rglob("*.c"))
     plat = "win32" if target == "windows" else "linux"
     out += sorted((rt / "platform" / plat).glob("*.c"))
@@ -210,6 +214,43 @@ def synth_guest(out: Path) -> Path:
     return src
 
 
+def brand() -> Path | None:
+    """build/brand: the icon and the logo (tools/brand/make_icon.py), drawn again when older than the script. None,
+    said once, when Pillow or NumPy is missing (the program then has no icon and the menu no logo)."""
+    out = ROOT / "build" / "brand"
+    tool = ROOT / "tools" / "brand" / "make_icon.py"
+    marks = [out / "mtf-recomp.ico", out / "mtf-recomp.rc", out / "logo_rgba.h"]
+    if all(m.is_file() and m.stat().st_mtime >= tool.stat().st_mtime for m in marks):
+        return out
+    r = subprocess.run([sys.executable, str(tool), "--out", str(out)], cwd=ROOT, capture_output=True, text=True,
+                       check=False)  # fmt: skip
+    if r.returncode:
+        print(f"build: no icon or logo (tools/brand/make_icon.py: {r.stderr.strip().splitlines()[-1:]})", flush=True)
+        return None
+    return out
+
+
+def icon_resource(clang: str, brand_dir: Path, obj: Path) -> Path | None:
+    """The Windows icon resource compiled with the toolchain's llvm-windres (beside its clang) into an object."""
+    o = obj / "brand" / "mtf-recomp-res.o"
+    rc = brand_dir / "mtf-recomp.rc"
+    if o.is_file() and o.stat().st_mtime >= max(rc.stat().st_mtime, (brand_dir / "mtf-recomp.ico").stat().st_mtime):
+        return o
+    tools = Path(clang).parent
+    names = ("llvm-windres.exe", "llvm-windres", "x86_64-w64-mingw32-windres")
+    windres = next((tools / n for n in names if (tools / n).is_file()), None)
+    if not windres:
+        print("build: no llvm-windres beside clang: the executable has no icon", flush=True)
+        return None
+    o.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([str(windres), "--target=x86_64-w64-mingw32", "-i", str(rc), "-o", str(o)], cwd=brand_dir,
+                       capture_output=True, text=True, check=False)  # fmt: skip
+    if r.returncode:
+        print(f"build: the icon resource did not compile: {r.stderr.strip()[-400:]}", flush=True)
+        return None
+    return o
+
+
 def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
     t0 = time.perf_counter()
     march, level = VARIANTS[variant]
@@ -242,12 +283,19 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         # SDL3's headers (the library is opened at run time: runtime/input/pad_sdl.c) and, on Windows, RenHDrum's
         # bridge, built from its pinned source with its own flags (third-party code: its warnings are not ours)
         rt = [*rt, "-isystem", b.path(deps.sdl3_include())]
+        # stb_truetype (the settings menu's text; its implementation is runtime/ui/ui_stb.c, built with -w)
+        rt = [*rt, "-isystem", b.path(deps.stb_include())]
         hd = deps.renhdrum_bridge(args.target)
         runtime_files = deps.runtime_files(args.target)
     except deps.DepsError as e:
         print(f"error: {e}")
         return False, time.perf_counter() - t0, ""
     hd_flags = ["-DMTF_RENHDRUM=1", *(f for d in (hd[1] if hd else []) for f in ("-isystem", b.path(d)))]
+    brand_dir = brand()   # the logo's pixels for runtime/ui/ui_image.c, the icon for the Windows executable
+    if brand_dir:
+        rt = [*rt, f"-I{b.path(brand_dir)}"]
+    # the menu's texts, from assets/strings (runtime/ui/ui_strings.c)
+    rt = [*rt, f"-I{b.path(strings_c.write(ROOT / 'build' / 'gen-ui').parent)}"]
     units = []
     for src in runtime_sources(args.target, not args.no_game):
         rel = src.relative_to(ROOT / "runtime").with_suffix(".o")
@@ -258,6 +306,8 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
             flags = [*rt, *vpx_cflags]
         elif src.name == "pad_sdl.c" and hd:
             flags = [*rt, *hd_flags]
+        elif src.name == "ui_stb.c":   # third-party code: its warnings are not ours
+            flags = [*rt, "-w"]
         units.append((src, obj / "runtime" / rel, flags))
     if hd:
         units.append((hd[0], obj / "third_party" / "renhdrum_recomp_bridge.o", [*COMMON, "-O2", "-w", march, *defs,
@@ -280,6 +330,9 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     exe = out_dir / name
     objs = [u[1] for u in units]
+    res = icon_resource(clang, brand_dir, obj) if brand_dir and args.target == "windows" else None
+    if res:
+        objs.append(res)
     libs = [b.path(x) if not x.startswith("-") else x for x in vpx_libs]
     # user32: the window of the Vulkan back end (runtime/platform/win32/plat_win32_window.c); on Linux the X11 client
     # library is opened at run time (plat_linux_window.c), so a build needs only its headers
@@ -337,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"build: clang {'clang (WSL ' + WSL_DISTRO + ')' if via_wsl else clang}", flush=True)
     if not args.no_game and not (regenerate(args.version) and driver_survey(args.version)):
         return 1
-    if not args.no_game and fonts_main(["--jobs", str(min(4, args.jobs))]) != 0:   # the set the game reads (pl:u)
+    if fonts_main(["--jobs", str(min(4, args.jobs))]) != 0:   # the game's (pl:u) and the menu's
         return 1
     ok, exes = True, {}
     for v in variants:

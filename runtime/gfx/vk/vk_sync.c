@@ -167,7 +167,14 @@ static void submit_cb(VkCommandBuffer cb, uint64_t value) {
 
 // --vk-serial: the job is waited for at once; one the GPU fails is named with its last programs.
 // doc: docs/dev/reference/vk-backend.md#a-lost-gpu
+static uint64_t g_serial_waits;   // jobs waited for at once (vk-serial, which the menu can change during the run)
+void vk_sync_serial_set(int on) {
+    if (__atomic_exchange_n(&g_vkcfg.serial, on, __ATOMIC_RELAXED) != on)
+        rt_log("vk sync: each job waited for at once %s (vk-serial); so far %llu jobs waited for", on ? "on" : "off",
+               (unsigned long long)__atomic_load_n(&g_serial_waits, __ATOMIC_RELAXED));
+}
 static void serial_wait(const VkJob *j) {
+    __atomic_add_fetch(&g_serial_waits, 1, __ATOMIC_RELAXED);
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &g_timeline, &j->seq};
     VkResult r = vkWaitSemaphores(g_vk.dev, &wi, 10ull * 1000000000ull);
     if (r == VK_SUCCESS) return;
@@ -192,7 +199,7 @@ static void run_job(VkJob *j) {
     vk_gputime_mark(s->cb, s->qp, 1);
     VK_CHECK(vkEndCommandBuffer(s->cb));
     submit_cb(s->cb, j->seq);
-    if (g_vkcfg.serial && j->seq) serial_wait(j);
+    if (__atomic_load_n(&g_vkcfg.serial, __ATOMIC_RELAXED) && j->seq) serial_wait(j);
     if (j->kind == VKJ_PRESENT) vk_present_after_submit(j->seq), vk_trace_present(&j->present);
     g_record_ns += plat_now_ns() - t0, g_jobs++;
     j->t_recorded = plat_now_ns();
@@ -382,9 +389,9 @@ void vk_sync_stop(void) {
     if (g_pool) vkDestroyCommandPool(g_vk.dev, g_pool, NULL);
     if (g_timeline) vkDestroySemaphore(g_vk.dev, g_timeline, NULL);
     g_pool = VK_NULL_HANDLE, g_timeline = VK_NULL_HANDLE, g_one_shot = VK_NULL_HANDLE;
-    rt_log("vk sync: %llu jobs, recording %.1f ms in all (%.3f ms a job), completion thread waited %.1f ms",
-           (unsigned long long)g_jobs, g_record_ns / 1e6, g_jobs ? g_record_ns / 1e6 / (double)g_jobs : 0.0,
-           g_wait_ns / 1e6);
+    rt_log("vk sync: %llu jobs, recording %.1f ms in all (%.3f ms a job), completion thread waited %.1f ms, %llu jobs "
+           "waited for at once (vk-serial)", (unsigned long long)g_jobs, g_record_ns / 1e6,
+           g_jobs ? g_record_ns / 1e6 / (double)g_jobs : 0.0, g_wait_ns / 1e6, (unsigned long long)g_serial_waits);
     rt_log("vk sync: the game's threads waited for the GPU %llu times, %.1f ms in all (longest %.1f ms); %llu calls "
            "on the replay thread (texel reads and writes) took %.1f ms", (unsigned long long)g_guest_waits,
            g_guest_wait_ns / 1e6, g_guest_wait_max / 1e6, (unsigned long long)g_calls, g_call_ns / 1e6);

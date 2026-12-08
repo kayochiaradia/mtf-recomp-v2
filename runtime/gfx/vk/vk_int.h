@@ -423,6 +423,7 @@ typedef struct {
     const char *shots;             // "120,300,600": frames to save as PNG
     const char *shot_dir;
     const char *shot_prefix;
+    int fullscreen;                // the window starts full screen (borderless, on its monitor)
 } VkPresentOptions;
 int vk_present_init(const VkPresentOptions *o);
 // Replay thread: records the copy of the presented texture into a frame image of the back end (job j's commands).
@@ -431,8 +432,29 @@ void vk_present_after_submit(uint64_t seq);   // the frame's work is queued: the
 void vk_present_stop(void);
 void vk_present_stats_log(void);
 int vk_present_window_open(void);   // 0 once the user closed the window
+// What the V-Sync and full-screen appliers asked of the present thread (the self-tests): the V-Sync now, the full
+// screen the window should be in (-1: as opened), whether the swapchain is still to be made again.
+void vk_present_wanted(int *vsync, int *fullscreen, int *remake);
+
+// ---- the overlay (vk_overlay.c), on the present thread (vk_overlay() itself is in vk_backend.h)
+// The newest list handed to the overlay taken (one atomic load when none came); 1 when it shows something.
+int vk_overlay_visible(void);
+// Draws the shown list over img (fmt, w x h pixels, now in `layout`) in cb; returns the layout img is left in (the
+// same when nothing was drawn). The present thread waits for cb before the next picture.
+VkImageLayout vk_overlay_record(VkCommandBuffer cb, VkImage img, VkFormat fmt, uint32_t w, uint32_t h,
+                                VkImageLayout layout);
+void vk_overlay_target_size(uint32_t w, uint32_t h);   // the swapchain's size (0 x 0: none)
+void vk_overlay_forget_targets(void);                   // before the swapchain's images go away
+void vk_overlay_destroy(void);
+void vk_overlay_stats_log(void);
 
 extern VkConfig g_vkcfg;   // vk_backend.c: the options as the back end was made with
+// The setters vk_live.c's appliers call (the Advanced tab's settings applied at once): on 0 or 1 sets the value its
+// module reads at each use; -1 only reads it. Each returns the value in force.
+int vk_mem_trim_set(int on);
+int vk_indirect_set(int on);
+int vk_viewport_fix_set(int on);
+void vk_sync_serial_set(int on);   // vk-serial: each job waited for at once (vk_sync.c)
 
 // A message logged once per `what` (vk_exec.c; any part of the back end may use it).
 void vk_exec_once(const char *what, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

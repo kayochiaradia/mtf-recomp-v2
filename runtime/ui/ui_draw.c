@@ -1,0 +1,258 @@
+// The draw list (see ui_draw.h). doc: docs/dev/reference/ui.md#the-draw-list
+//
+// Shapes become triangles with per-vertex colours; solid ones sample the atlas's full-coverage corner, so one pipeline
+// draws everything. Soft edges are a fringe of triangles whose outer vertices are transparent (anti-aliasing without
+// multisampling, and glows with a wider fringe). A command starts where the texture or the clip rectangle changes.
+#include "ui_draw.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define UI_PI 3.14159265358979f
+
+uint32_t ui_alpha(uint32_t rgba, float k) {
+    float a = (float)(rgba >> 24) * k;
+    uint32_t ai = a <= 0 ? 0 : a >= 255 ? 255 : (uint32_t)(a + 0.5f);
+    return (rgba & 0xffffffu) | ai << 24;
+}
+
+uint32_t ui_mix(uint32_t a, uint32_t b, float t) {
+    uint32_t out = 0;
+    for (int s = 0; s < 32; s += 8) {
+        float x = (float)((a >> s) & 0xff), y = (float)((b >> s) & 0xff);
+        out |= (uint32_t)(x + (y - x) * t + 0.5f) << s;
+    }
+    return out;
+}
+
+static int grow(void **p, uint32_t *cap, uint32_t n, size_t size, uint64_t *allocs) {
+    if (n <= *cap) return 1;
+    uint32_t c = *cap ? *cap : 1024;
+    while (c < n) c *= 2;
+    void *q = realloc(*p, (size_t)c * size);
+    if (!q) return 0;
+    *p = q, *cap = c, ++*allocs;
+    return 1;
+}
+
+void ui_list_begin(UiList *l, uint32_t w, uint32_t h, float zoom) {
+    l->nv = l->ni = l->ncmd = 0;
+    l->w = w ? w : 1, l->h = h ? h : 1;
+    float sx = (float)l->w / UI_VW, sy = (float)l->h / UI_VH;
+    l->scale = (sx < sy ? sx : sy) * (zoom > 0 ? zoom : 1.0f);
+    l->ox = ((float)l->w - UI_VW * l->scale) * 0.5f, l->oy = ((float)l->h - UI_VH * l->scale) * 0.5f;
+    l->tex = OV_TEX_ATLAS;
+    ui_clip_none(l);
+}
+
+OvList ui_list_view(const UiList *l) {
+    OvList o = {l->w, l->h, l->v, l->idx, l->cmd, l->nv, l->ni, l->ncmd, {l->texture[0], l->texture[1]}};
+    return o;
+}
+
+void ui_list_free(UiList *l) {
+    free(l->v), free(l->idx), free(l->cmd);
+    memset(l, 0, sizeof *l);
+}
+
+void ui_list_textures(UiList *l, const OvTexture *atlas, const OvTexture *image) {
+    l->texture[OV_TEX_ATLAS] = atlas, l->texture[OV_TEX_IMAGE] = image;
+}
+
+float ui_px(const UiList *l, float v) { return v * l->scale; }
+float ui_to_px_x(const UiList *l, float x) { return l->ox + x * l->scale; }
+float ui_to_px_y(const UiList *l, float y) { return l->oy + y * l->scale; }
+float ui_from_px_x(const UiList *l, float px) { return (px - l->ox) / l->scale; }
+float ui_from_px_y(const UiList *l, float py) { return (py - l->oy) / l->scale; }
+
+UiRect ui_screen(const UiList *l) {
+    float x0 = ui_from_px_x(l, 0), y0 = ui_from_px_y(l, 0);
+    return (UiRect){x0, y0, ui_from_px_x(l, (float)l->w) - x0, ui_from_px_y(l, (float)l->h) - y0};
+}
+
+void ui_clip(UiList *l, UiRect r) {
+    int32_t x0 = (int32_t)floorf(ui_to_px_x(l, r.x)), y0 = (int32_t)floorf(ui_to_px_y(l, r.y));
+    int32_t x1 = (int32_t)ceilf(ui_to_px_x(l, r.x + r.w)), y1 = (int32_t)ceilf(ui_to_px_y(l, r.y + r.h));
+    l->clip[0] = x0 < 0 ? 0 : x0, l->clip[1] = y0 < 0 ? 0 : y0;
+    l->clip[2] = x1 > (int32_t)l->w ? (int32_t)l->w : x1, l->clip[3] = y1 > (int32_t)l->h ? (int32_t)l->h : y1;
+    if (l->clip[2] < l->clip[0]) l->clip[2] = l->clip[0];
+    if (l->clip[3] < l->clip[1]) l->clip[3] = l->clip[1];
+}
+
+void ui_clip_none(UiList *l) {
+    l->clip[0] = l->clip[1] = 0, l->clip[2] = (int32_t)l->w, l->clip[3] = (int32_t)l->h;
+}
+
+// Room for nv vertices and ni indices in a command of texture tex; the index of the first new vertex, or -1.
+static int64_t reserve(UiList *l, uint32_t nv, uint32_t ni, uint32_t tex) {
+    if (l->clip[2] <= l->clip[0] || l->clip[3] <= l->clip[1]) return -1;   // clipped away
+    if (!grow((void **)&l->v, &l->cap_v, l->nv + nv, sizeof *l->v, &l->allocs) ||
+        !grow((void **)&l->idx, &l->cap_i, l->ni + ni, sizeof *l->idx, &l->allocs))
+        return -1;
+    OvCmd *c = l->ncmd ? &l->cmd[l->ncmd - 1] : NULL;
+    if (!c || c->tex != tex || memcmp(c->clip, l->clip, sizeof c->clip)) {
+        if (!grow((void **)&l->cmd, &l->cap_c, l->ncmd + 1, sizeof *l->cmd, &l->allocs)) return -1;
+        c = &l->cmd[l->ncmd++];
+        c->first = l->ni, c->count = 0, c->tex = tex;
+        memcpy(c->clip, l->clip, sizeof c->clip);
+    }
+    c->count += ni;
+    return l->nv;
+}
+
+static void vtx(UiList *l, float x, float y, float u, float v, uint32_t rgba) {
+    l->v[l->nv++] = (OvVertex){x, y, u, v, rgba};
+}
+
+static void tri(UiList *l, uint32_t a, uint32_t b, uint32_t c) {
+    l->idx[l->ni++] = a, l->idx[l->ni++] = b, l->idx[l->ni++] = c;
+}
+
+// A quad of pixel corners with a colour per corner (top-left, top-right, bottom-right, bottom-left).
+static void quad4(UiList *l, float x0, float y0, float x1, float y1, const uint32_t c[4]) {
+    int64_t b = reserve(l, 4, 6, OV_TEX_ATLAS);
+    if (b < 0) return;
+    vtx(l, x0, y0, UI_WHITE_UV, UI_WHITE_UV, c[0]), vtx(l, x1, y0, UI_WHITE_UV, UI_WHITE_UV, c[1]);
+    vtx(l, x1, y1, UI_WHITE_UV, UI_WHITE_UV, c[2]), vtx(l, x0, y1, UI_WHITE_UV, UI_WHITE_UV, c[3]);
+    tri(l, (uint32_t)b, (uint32_t)b + 1, (uint32_t)b + 2), tri(l, (uint32_t)b, (uint32_t)b + 2, (uint32_t)b + 3);
+}
+
+// r in pixels, its edges snapped to whole pixels; 0 when nothing is left.
+static int snap(const UiList *l, UiRect r, float out[4]) {
+    if (r.w <= 0 || r.h <= 0) return 0;
+    float x0 = roundf(ui_to_px_x(l, r.x)), x1 = roundf(ui_to_px_x(l, r.x + r.w));
+    float y0 = roundf(ui_to_px_y(l, r.y)), y1 = roundf(ui_to_px_y(l, r.y + r.h));
+    if (x1 <= x0) x1 = x0 + 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    out[0] = x0, out[1] = y0, out[2] = x1, out[3] = y1;
+    return 1;
+}
+
+void ui_rect(UiList *l, UiRect r, uint32_t rgba) {
+    float p[4];
+    if ((rgba >> 24) && snap(l, r, p)) quad4(l, p[0], p[1], p[2], p[3], (const uint32_t[4]){rgba, rgba, rgba, rgba});
+}
+
+void ui_rect_hgrad(UiList *l, UiRect r, uint32_t left, uint32_t right) {
+    float p[4];
+    if (snap(l, r, p)) quad4(l, p[0], p[1], p[2], p[3], (const uint32_t[4]){left, right, right, left});
+}
+
+void ui_rect_vgrad(UiList *l, UiRect r, uint32_t top, uint32_t bottom) {
+    float p[4];
+    if (snap(l, r, p)) quad4(l, p[0], p[1], p[2], p[3], (const uint32_t[4]){top, top, bottom, bottom});
+}
+
+void ui_quad_px(UiList *l, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
+                uint32_t rgba, uint32_t tex) {
+    int64_t b = reserve(l, 4, 6, tex);
+    if (b < 0) return;
+    vtx(l, x0, y0, u0, v0, rgba), vtx(l, x1, y0, u1, v0, rgba), vtx(l, x1, y1, u1, v1, rgba);
+    vtx(l, x0, y1, u0, v1, rgba);
+    tri(l, (uint32_t)b, (uint32_t)b + 1, (uint32_t)b + 2), tri(l, (uint32_t)b, (uint32_t)b + 2, (uint32_t)b + 3);
+}
+
+enum { MAX_POINTS = 256 };
+
+// A convex polygon of pixel points: the solid part, then a fringe `fringe` pixels wide fading to nothing. A fringe of
+// one pixel or less straddles the edge (anti-aliasing); a wider one lies outside it (a glow).
+static void convex_px(UiList *l, const float *p, int n, uint32_t rgba, float fringe) {
+    if (n < 3 || n > MAX_POINTS) return;
+    float area = 0;
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        area += p[2 * i] * p[2 * j + 1] - p[2 * j] * p[2 * i + 1];
+    }
+    float side = area >= 0 ? 1.0f : -1.0f;   // the outward normal of an edge (dx, dy) is side * (dy, -dx)
+    float nx[MAX_POINTS], ny[MAX_POINTS];
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        float dx = p[2 * j] - p[2 * i], dy = p[2 * j + 1] - p[2 * i + 1], len = sqrtf(dx * dx + dy * dy);
+        if (len > 0) dx /= len, dy /= len;
+        nx[i] = side * dy, ny[i] = -side * dx;
+    }
+    float in = fringe <= 1 ? 0.5f * fringe : 0, out = fringe <= 1 ? 0.5f * fringe : fringe;
+    int64_t b = reserve(l, (uint32_t)(2 * n), (uint32_t)(3 * (n - 2) + 6 * n), OV_TEX_ATLAS);
+    if (b < 0) return;
+    uint32_t clear = rgba & 0xffffffu;
+    for (int i = 0; i < n; i++) {   // vertex i: the average of its two edges' normals, scaled to keep the width
+        int h = (i + n - 1) % n;
+        float mx = (nx[h] + nx[i]) * 0.5f, my = (ny[h] + ny[i]) * 0.5f, d2 = mx * mx + my * my;
+        if (d2 > 1e-6f) {
+            float k = 1.0f / d2;
+            if (k > 100.0f) k = 100.0f;
+            mx *= k, my *= k;
+        }
+        vtx(l, p[2 * i] - mx * in, p[2 * i + 1] - my * in, UI_WHITE_UV, UI_WHITE_UV, rgba);
+        vtx(l, p[2 * i] + mx * out, p[2 * i + 1] + my * out, UI_WHITE_UV, UI_WHITE_UV, clear);
+    }
+    uint32_t s = (uint32_t)b;
+    for (int i = 2; i < n; i++) tri(l, s, s + 2 * (uint32_t)(i - 1), s + 2 * (uint32_t)i);
+    for (int i = 0; i < n; i++) {
+        uint32_t a = s + 2 * (uint32_t)i, c = s + 2 * (uint32_t)((i + 1) % n);
+        tri(l, a, c, c + 1), tri(l, a, c + 1, a + 1);
+    }
+}
+
+void ui_convex(UiList *l, const float *xy, int n, uint32_t rgba, float fringe) {
+    float p[2 * MAX_POINTS];
+    if (n > MAX_POINTS) return;
+    for (int i = 0; i < n; i++) p[2 * i] = ui_to_px_x(l, xy[2 * i]), p[2 * i + 1] = ui_to_px_y(l, xy[2 * i + 1]);
+    convex_px(l, p, n, rgba, fringe);
+}
+
+// The points of a rounded rectangle in pixels (corners of `rad` pixels, clockwise from the top-left arc); their count.
+static int round_points(float x0, float y0, float x1, float y1, float rad, float *p) {
+    float half = (x1 - x0 < y1 - y0 ? x1 - x0 : y1 - y0) * 0.5f;
+    if (rad > half) rad = half;
+    int k = rad < 1 ? 1 : rad > 16 ? 8 : (int)(rad / 2) + 1, n = 0;
+    const float cx[4] = {x0 + rad, x1 - rad, x1 - rad, x0 + rad}, cy[4] = {y0 + rad, y0 + rad, y1 - rad, y1 - rad};
+    for (int c = 0; c < 4; c++)
+        for (int i = 0; i <= k; i++) {
+            float a = UI_PI * (1.0f + 0.5f * (float)c + 0.5f * (float)i / (float)k);
+            p[2 * n] = cx[c] + cosf(a) * rad, p[2 * n + 1] = cy[c] + sinf(a) * rad, n++;
+        }
+    return n;
+}
+
+void ui_round_rect(UiList *l, UiRect r, float radius, uint32_t rgba) {
+    float p[2 * MAX_POINTS];
+    int n = round_points(ui_to_px_x(l, r.x), ui_to_px_y(l, r.y), ui_to_px_x(l, r.x + r.w), ui_to_px_y(l, r.y + r.h),
+                         ui_px(l, radius), p);
+    convex_px(l, p, n, rgba, 1.0f);
+}
+
+void ui_circle(UiList *l, float cx, float cy, float radius, uint32_t rgba) {
+    float p[2 * MAX_POINTS], r = ui_px(l, radius), x = ui_to_px_x(l, cx), y = ui_to_px_y(l, cy);
+    int n = r < 4 ? 12 : r > 40 ? 64 : (int)(r * 1.6f);
+    for (int i = 0; i < n; i++) {
+        float a = 2.0f * UI_PI * (float)i / (float)n;
+        p[2 * i] = x + cosf(a) * r, p[2 * i + 1] = y + sinf(a) * r;
+    }
+    convex_px(l, p, n, rgba, 1.0f);
+}
+
+void ui_glow(UiList *l, UiRect r, float spread, uint32_t rgba) {
+    float x0 = ui_to_px_x(l, r.x), y0 = ui_to_px_y(l, r.y), x1 = ui_to_px_x(l, r.x + r.w), y1 = ui_to_px_y(l, r.y + r.h);
+    const float p[8] = {x0, y0, x1, y0, x1, y1, x0, y1};
+    float f = ui_px(l, spread);
+    convex_px(l, p, 4, rgba, f > 1.5f ? f : 1.5f);
+}
+
+void ui_ellipse_ring(UiList *l, float cx, float cy, float rx0, float ry0, float rx1, float ry1, uint32_t inner,
+                     uint32_t outer) {
+    enum { N = 64 };
+    int64_t b = reserve(l, 2 * N, 6 * N, OV_TEX_ATLAS);
+    if (b < 0) return;
+    for (int i = 0; i < N; i++) {
+        float a = 2.0f * UI_PI * (float)i / N, c = cosf(a), s = sinf(a);
+        vtx(l, ui_to_px_x(l, cx + c * rx0), ui_to_px_y(l, cy + s * ry0), UI_WHITE_UV, UI_WHITE_UV, inner);
+        vtx(l, ui_to_px_x(l, cx + c * rx1), ui_to_px_y(l, cy + s * ry1), UI_WHITE_UV, UI_WHITE_UV, outer);
+    }
+    uint32_t s0 = (uint32_t)b;
+    for (uint32_t i = 0; i < N; i++) {
+        uint32_t a = s0 + 2 * i, c = s0 + 2 * ((i + 1) % N);
+        tri(l, a, c, c + 1), tri(l, a, c + 1, a + 1);
+    }
+}

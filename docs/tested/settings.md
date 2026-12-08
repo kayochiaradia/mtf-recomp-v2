@@ -1,66 +1,117 @@
 # The player's settings: how each one's effect was proven
 
 One row per setting of the menu (`../dev/reference/settings.md`): whether it applies at once or after a restart, where
-its module reads it, and what was run to prove it. Literal: a test named here ran and passed on the date and tree
-given; anything else says "not proven yet". The game was not run for any row: every proof below is a self-test
-(`mtf-recomp-selftest --selftest`) with no game files.
+its module reads it, and what was run to prove it. Literal: a test or run named here ran on the date and tree given,
+with the result given; anything else says "not proven". Two kinds of proof:
 
-Ran 2026-12-08 on commit ab79381 (branch `menu-settings`), both CPU variants through the gate (`avx2` 103 self-tests,
-3,585 checks; `noavx2` 103, 3,580; 0 failed), on the Windows PC of this folder's `README.md` (i9-11900K, RTX 5080,
-Windows 11 Pro 10.0.26200). The two kinds of proof:
+- **Through the menu, in the game** (plano-7 M3, `#through-the-menu-in-the-game`): the game run with a pad script
+  that opens the settings menu, changes the row like a player and closes it; the log's lines with their times, the
+  module's own counters (logged at the change, "so far ...", and at the end of the run) and pictures of the window.
+- **Self-tests** (plano-7 M1, `#self-tests`): `settings-next-start` (the value saved through the menu's interface and
+  read at the next start), `settings-live-rows` and `ui-appliers` (a live row's change reaches its module's copy at
+  once), and each module's own self-tests.
 
-- **Saved, read at the next start**: `settings-next-start` sets the row through the menu (`cfg_menu_set`), makes a
-  second store as a start makes it (the modules' part registered as `main.c` does, then the file read) and finds the
-  value there, from `settings.toml:N`. It proves the value reaches what the module reads (`cfg_int`, `cfg_bool`,
-  `cfg_str`, or the module's copy); it does not prove what the module does with it.
-- **Its effect**: a self-test that runs the module's own code with the value. Where none exists the row says what
-  would prove it.
+## Through the menu, in the game
 
-| Setting | Applies | Read where | Saved, read at the next start | Its effect in the module |
-|---|---|---|---|---|
-| `vsync` | restart | `runtime/app/main.c` (the Vulkan back end's `VkConfig` at the start; the replay's options), then `vk_present.c` | `settings-next-start` | not proven yet: needs a game run through the menu (M3) |
-| `vk-device` | restart | `main.c` (`VkConfig`), then `vk_ctx.c` `pick` | not proven: its only own choice is the default, and no GPU list is provided yet | not proven yet: needs a PC with two GPUs and the list hook (M2) |
-| `audio-output` | restart | `runtime/audio/adsp.c` `adsp_register` | `settings-next-start` | partly: `audio-layout` reads each value (`layout_parse`, the channel counts); `audio-adsp` mixes for stereo and 5.1 given the layout directly, not through the setting. Through the setting: not proven yet, needs a game run (M3) |
-| `keyboard` | restart | `runtime/input/input.c` `input_start` | `settings-next-start` | not proven yet: needs a game run through the menu (M3) |
-| `keyboard-map` | restart | `input.c` `input_start` (`pad_keyboard_new`), `runtime/sdk/services/pl_buttons.c` (the keys' icons) | `settings-next-start` | partly: `input-maps` reads a map's text (`pad_map_keyboard`); `settings-players` shows a map that does not read refused by the menu and by the file. The keys playing: not proven yet (M3) |
-| `face-buttons` | restart | `runtime/input/pad_sdl.c` (a gamepad's buttons, at the start), `input.c` `input_player1_look` (the button icons) | `settings-next-start` (also `input_player1_look` gives `position` at the next start) | partly: `input-look` (player 1's look follows the value). A gamepad's buttons: not proven yet, no gamepad on the test PC |
-| `button-glyphs` | restart | `pl_buttons.c`, once when the game first asks for the fonts | `settings-next-start` | partly: `services-pl` serves the fonts with `nintendo` set through the setting; `services-pl-parts` applies the other families directly, not through the setting. Not proven yet through the menu (M3) |
-| `vibration` | live | `runtime/input/npad.c`: npad's copy, set by its applier, read by `hid_npad_vibrate` at each rumble; `pad_sdl.c` at the start (with `hd-rumble`, whether to load RenHDrum) | `settings-next-start` (npad's copy is 0 after the file is read) | `settings-live-rows` (the menu's change reaches npad's copy at once, restore brings it back); `input-hid-service` (with vibration off no rumble value reaches the test's pad). A real controller: not proven yet, no gamepad on the test PC |
-| `hd-rumble` | restart | `pad_sdl.c` `load_renhdrum` | `settings-next-start` | not proven yet: needs RenHDrum and a controller with HD rumble |
-| `player1`..`player4` | restart | `input.c` `read_players` (`input_check_options`, `input_start`) | `settings-next-start` (player 1 the keyboard, players 2 to 4 nobody; `input_check_options` accepts that start) | partly: `input-players` (the values read, two players naming one controller refused); `settings-players` (the menu and the file refuse a controller another player names, and the start that follows is accepted). Who plays which player: not proven yet (M3) |
-| `language` | restart | `runtime/sdk/services/system_settings.c` `settings_language`, once | `settings-next-start` | `services-language` (the option set by the self-tests' runner, `fr-CA`, is the system language) and `services-application` (`GetDesiredLanguage` answers it); the language tags and the console's codes. Through the menu: not proven yet (M3) |
-| `vk-indirect-draws` | restart | `runtime/gfx/vk/vk_exec_indirect.c` `vk_indirect_check` (a static copy at the first draw) | `settings-next-start` | not proven yet: needs a game run through the menu (M3) |
-| `vk-unwritten-inputs` | restart | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven yet (M3) |
-| `vk-viewport-fix` | restart | `vk_exec.c` `viewports` (a static copy at the first draw) | `settings-next-start` | not proven yet (M3) |
-| `vk-pools-lazy` | restart | `vk_pool.c` `vk_pool_made` (a static copy at the first pool) | `settings-next-start` | not proven yet (M3) |
-| `vk-mem-trim` | restart | `vk_mem.c` `trim_on` (a static copy) | `settings-next-start` (`cfg_bool` gives 0 at the next start) | not proven yet (M3) |
-| `vk-translate` | restart | `main.c` (`VkConfig`), then `vk_shader.c` | `settings-next-start` | not proven yet (M3) |
-| `vk-serial` | restart | `main.c` (`VkConfig`), then `vk_sync.c`, `vk_caps.c` | `settings-next-start` | not proven yet (M3) |
-| `vk-validation` | restart | `main.c` (`VkConfig`): the Vulkan instance | `settings-next-start` | the gate's step 7 runs `gfx-vk-replay` with `--vk-validation 1` (the command line, not the setting). Through the setting: not proven yet (M3) |
-| `hid-batch` | restart | `runtime/input/hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven yet (M3) |
-| `ipc-yield` | live | `runtime/core/kernel/kern_ipc.c`: the kernel's copy, set by its applier, read once per IPC request (`ipc_send_sync`) | `settings-next-start` (the kernel's copy is 0 after the file is read) | `settings-live-rows` (the menu's change reaches the kernel's copy at once). What the yield changes in a run: not proven yet (M3) |
+Ran 2026-12-08 on branch `menu-ui` (the code of its commits; only the restart question's wording changed after the
+runs), `avx2`, Mario Tennis Fever 1.1.1 with a copy of a save past the tutorial, `--gpu vulkan --audio null
+--gamepads 0`, windowed (2405 x 1353 on a 2560 x 1440 monitor), each run with an empty settings folder
+(`--config-dir`), on the Windows PC of this folder's `README.md` (i9-11900K, RTX 5080, NVIDIA 621.47). The routes are
+`docs/dev/game/routes/menu-*-vk.txt`; the menu's pictures were taken of the window (`PrintWindow`), the game's own
+frames with `--shots`; both stay under `build/` (they show the game).
 
-The rows `players` (the players' page), `amiibo` (the amiibo page, M3) and the keyboard's keys page are links with no
+| Run | Route | Menu |
+|---|---|---|
+| R1 | an earlier `menu-match-vk.txt` (the menu once; with a DualSense connected) | over the match's start, 103.2 to 111.2 s: V-Sync off; F11 at 116 and 121 s |
+| R2 | `menu-advanced-vk.txt`, `--vk-viewport-max 16384`, a shader folder without 10 shaders the match asks for | on the title screen, 22.3 to 36.5 s: the Advanced tab's live rows, Vibration |
+| R3 | `menu-restore-vk.txt`, `--vk-viewport-max 16384`, the same shader folder | over the match's introduction, 103.2 to 112.7 s: V-Sync off, Missing shaders 2; F1 at 120 s, Restore tab on Advanced and on Graphics |
+| R4 | `menu-restart-vk.txt` | on the title screen: Language, Restart now at 27.2 s; the new run |
+| R7 | `menu-match-vk.txt`, `--shots 5600-6900/40` | over the players' introduction, 103.2 to 111.2 s: V-Sync off; over a rally, 115.4 to 119.2 s; F11 at 121 and 124 s; F1 at 126.2 s: Menu language and Menu size |
+
+| Setting | Applies | Proof (run: what was measured) |
+|---|---|---|
+| `vsync` | at once | R1: `cfg: vsync = 0 (menu)` at 108.22 s, then `vk present: swapchain 2405x1353, 3 images, MAILBOX` at 108.24 (FIFO before). The present thread's wait for the display slot, mean per frame: 7.1 ms (95-103 s), 14.9 ms (103-108 s, menu open), 0.16 to 0.23 ms from 111 s on. Frames shown: 57.5 to 60 a second before and 60.0 after: the game paces itself at 60 Hz, V-Sync off shows each frame sooner, not more often. R3: MAILBOX at 108.23 s, FIFO again at 124.45 s after Restore tab. R7: MAILBOX at 108.22 s. |
+| `fullscreen` | at once | R1, F11 (which sets this row through the menu, `cfg: fullscreen = 1 (menu)`): `the window is full screen (borderless, on its monitor)` at 116.23 s and `swapchain 2560x1440` at 116.26 (the monitor's size; 2405x1353 before); the window's client area 2560 x 1440 at 0,0 at 118 s; F11 again: `a window again` at 121.23 s, `swapchain 2405x1353` at 121.24. R7: full screen at 121.21 s (2560x1440 at 121.24), a window at 124.22 s (2405x1353 at 124.23). |
+| `vk-indirect-draws` | at once | R3 (on): `1830 indirect draws ..., 0 not drawn`. R2 (off at 23.27 s, before the first indirect draw): `0 indirect draws ..., 1576 not drawn`, `indirect draws not drawn: --vk-indirect-draws 0` at 92.6 s. (R1 had none: their shaders were still being translated.) |
+| `vk-viewport-fix` | at once | R3 (on, `--vk-viewport-max 16384`): 3,886 draws past the limit corrected by the program, 59,398 kept inside. R2 (off at 24.48 s, "so far 0 ... fixed, 0 kept"): 0 corrected, 97,650 kept. |
+| `vk-mem-trim` | at once | R2: off at 25.68 s, "so far 4 upload arena chunks and 0 blocks given back"; at the end 4 chunks (`--vk-mem-trim 0`). With it on: 84 chunks (R3), 30 (R1). |
+| `vk-translate` | at once | R3 (1): at 78.7 to 78.9 s eleven `is not translated: translating it now; its draws are skipped until then`, translated on the worker. R2 (2 from 26.47 s): the same shaders translated on the replay thread one after another (85.8 to 92.1 s, 0.47 to 0.60 s each) with no "skipped until then" line: their draws waited. The value 0 was not run. |
+| `vk-serial` | at once | R2: on at 27.27 s ("so far 0 jobs waited for"), off at 28.87 s ("380"); at the end `380 jobs waited for at once`. R3 (off): 0. |
+| `ipc-yield` | at once | R2: off at 30.47 s ("10404 of 10404 requests" gave their core up), on at 32.48 s ("10404 of 11205"): 801 requests in those 2 s without; at the end 42,441 requests, 41,640 with the core given up (all but those 801). |
+| `vibration` | at once | R2: off at 35.87 s ("so far 0 vibration values held back"); at the end `41388 vibration values held back by the vibration setting`, none played to any device. R3 (on): 0 held back. No real controller in these runs: the values stop at npad, before any device. |
+| `language` | restart | R4: `cfg: language = ja (menu), after a restart` at 25.79 s; closing asked Restart now / Later; Restart now: `a new run started with the same arguments; this one ends` at 27.19 s. The new run (the same command line): `cfg: language = ja (settings.toml:4)`, `settings: system language ja (option ja, ...)`, the game asks `GetDesiredLanguage`. |
+| `menu-language` | at once | R4's new run: `ui: menu language en (menu-language=auto)` (automatic follows the console's language; the menu has no Japanese strings). R7: `cfg: menu-language = en (menu)` and `ui: menu language en (menu-language=en)` at 128.00 s; the window's picture at 129.6 s has the menu in English (Portuguese at 116.5 s: automatic follows these runs' system language, pt-BR). |
+| `menu-size` | at once | R7: `cfg: menu-size = large (menu)` at 128.91 s; in the window's pictures the tabs' L key cap is 33 x 31 pixels at 116.5 s (Medium) and 41 x 39 at 129.6 s (Large): 1.25 times, Large's 125%. |
+| Restore tab | (both) | R3: Restore on Advanced (`cfg: vk-translate = 1 (menu)` at 122.31 s) and on Graphics (`cfg: vsync = 1 (menu)` at 124.42, FIFO at 124.45): `settings.toml` left with its three comment lines and no setting. |
+| Restart now | | R4 (above). In a first R4 attempt the new run died 0.5 s into its start in the known early crash (`sdk+0x149c70`, `../dev/reference/input.md#known-problems`); the second attempt's new run started and ran its 45 s. |
+
+The pause: [The game's pause](#the-games-pause).
+
+Not proven through the menu in a game run (only by the self-tests below): `vk-device` (one GPU in this PC),
+`audio-output` (every run had `--audio null`), `keyboard`, `keyboard-map` (the keys page), `face-buttons`,
+`button-glyphs`, `hd-rumble`, `player1`..`player4` (no real controller was used: `--gamepads 0`), `vk-unwritten-inputs`,
+`vk-pools-lazy`, `vk-validation`, `hid-batch` (restart rows not changed in these runs), the amiibo page.
+
+### The game's pause
+
+The menu tells the game it lost the focus (AppletOE message 15, `GetCurrentFocusState` 3), as the system tells an
+application that HOME's menu covers it (`../dev/reference/ui.md#pause`). Measured:
+
+- The game takes the message (`ReceiveMessage` then `GetCurrentFocusState`, R1) and, while it is out of focus,
+  presents black pictures, identical frame to frame (R3: frames 5640 to 5880, and 6360 to 6440 at the second
+  opening, mean difference 0.00), at 59 to 60 a second. The menu is therefore drawn over black, not over the game.
+- The match stands still and goes on from where it was. R7, the menu over a rally (open 115.40 s, closed 119.21 s):
+  the game's last picture before the black (frame 6200, about 115.7 s) has Mario's serve reaching Toad; its first
+  picture after it (frame 6440, about 119.7 s) has Toad's return just past Mario; the point (0-15) is shown at
+  120.4 s. About 1 s of play in the 3.8 s the menu was open: the game draws a few more frames after the message
+  before it stops, and starts again at once after the second one. Had it kept playing, the point would have ended
+  about 3 s before the menu closed. R3, the menu over the introduction: Daisy's introduction at 102.5 s, the menu
+  open from 103.2 to 112.7 s, Mario's introduction after it (114 and 116 s), as without the menu.
+- What the console does for this game is not this: it asks `SetFocusHandlingMode(0, 0, 1)` with out-of-focus
+  suspending off, which in libnx's reading is "suspended by the system while HOME's menu or sleep has it", not told
+  by a message. The run shows the game handles the message anyway; nothing of ours stops the game's threads.
+
+## Self-tests
+
+Ran 2026-12-08 on branch `menu-ui`, `avx2` (108 self-tests, 0 failed; the gate's numbers for both variants are in
+its output). `settings-next-start` sets the row through the menu's interface (`cfg_menu_set`), makes a second store as
+a start makes it (the modules' part registered as `main.c` does, then the file read) and finds the value there, from
+`settings.toml:N`: it proves the value reaches what the module reads, not what the module does with it.
+
+| Setting | Read where | Saved, read at the next start | Its effect in the module (self-tests) |
+|---|---|---|---|
+| `vsync` | `vk_present.c`: `g_o.vsync`, set at the start and by its applier | `settings-next-start` | `ui-appliers` (the applier asks for the swapchain to be made again) |
+| `fullscreen` | `vk_present.c`: `g_fullscreen`, the window's mode changed on the present thread | (default) | `ui-appliers` |
+| `vk-device` | `main.c` (`VkConfig`), then `vk_ctx.c` `pick`; the menu lists the GPUs (`CFG_LIST_GPUS`) when there are two or more | not proven: one GPU | not proven: needs a PC with two GPUs |
+| `audio-output` | `runtime/audio/adsp.c` `adsp_register` | `settings-next-start` | partly: `audio-layout` reads each value; `audio-adsp` mixes for stereo and 5.1 given the layout directly |
+| `keyboard` | `runtime/input/input.c` `input_start` | `settings-next-start` | not proven |
+| `keyboard-map` | `input.c` `input_start` (`pad_keyboard_new`), `pl_buttons.c` (the keys' icons) | `settings-next-start` | partly: `input-maps` reads a map's text; `settings-players` shows a map that does not read refused |
+| `face-buttons` | `pad_sdl.c` (at the start), `input.c` `input_player1_look` | `settings-next-start` | partly: `input-look` |
+| `button-glyphs` | `pl_buttons.c`, once when the game first asks for the fonts | `settings-next-start` | partly: `services-pl`, `services-pl-parts` |
+| `vibration` | `npad.c`: npad's copy, set by its applier, read at each rumble | `settings-next-start` | `settings-live-rows`; `input-hid-service` (with vibration off no rumble value reaches the test's pad) |
+| `hd-rumble` | `pad_sdl.c` `load_renhdrum` | `settings-next-start` | not proven: needs RenHDrum and a controller with HD rumble |
+| `player1`..`player4` | `input.c` `read_players` | `settings-next-start` | partly: `input-players`, `settings-players` |
+| `language` | `system_settings.c` `settings_language`, once | `settings-next-start` | `services-language`, `services-application` |
+| `menu-language`, `menu-size` | `ui_main.c`: the menu's appliers | `settings-next-start` | `ui-appliers` (size); `ui-menu` (texts in the language set) |
+| `vk-indirect-draws` | `vk_exec_indirect.c`: `vk_indirect_set`, at each indirect draw | `settings-next-start` | `ui-appliers` |
+| `vk-viewport-fix` | `vk_exec.c`: `vk_viewport_fix_set`, at each draw's viewports | `settings-next-start` | `ui-appliers` |
+| `vk-mem-trim` | `vk_mem.c`: `vk_mem_trim_set`, at each sweep | `settings-next-start` | `ui-appliers` |
+| `vk-translate` | `vk_shader.c`: `g_vkcfg.translate`, at each missing shader | `settings-next-start` | `ui-appliers` |
+| `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
+| `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |
+| `vk-pools-lazy` | `vk_pool.c` `vk_pool_made` (a static copy at the first pool) | `settings-next-start` | not proven |
+| `vk-validation` | `main.c` (`VkConfig`): the Vulkan instance | `settings-next-start` | the gate's step 7 runs `gfx-vk-replay` with `--vk-validation 1` (the command line) |
+| `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |
+| `ipc-yield` | `kern_ipc.c`: the kernel's copy, read once per IPC request | `settings-next-start` | `settings-live-rows` |
+
+The rows `players` (the players' page), `amiibo` (the amiibo page) and the keyboard's keys page are links with no
 value of their own.
 
 ## Could become live
 
-The modules of `runtime/gfx` and `runtime/video` were not edited in this stage, so their settings apply after a
-restart. With a small applier on their side (an atomic copy taken at the start and set by `cfg_watch`, in place of the
-static copy), these could apply at once; each needs its owner's check that work already made with the old value stays
-right:
-
-| Setting | File, function | What to check |
-|---|---|---|
-| `vk-indirect-draws` | `vk_exec_indirect.c`, `vk_indirect_check` | a draw already recorded keeps its plan |
-| `vk-viewport-fix` | `vk_exec.c`, `viewports` | programs already built with the viewport fix binding |
-| `vk-mem-trim` | `vk_mem.c`, `trim_on` | none known |
-| `vk-translate` | `vk_shader.c` (`g_vkcfg.translate`) | whether the translator's worker exists when the run started with 0 |
-| `vk-serial` | `vk_sync.c` (`g_vkcfg.serial`) | `vk_caps.c` reads it once at the device's creation (NVIDIA's diagnostics) |
-| `vsync` | `vk_present.c` (`g_o.vsync`) | the swapchain's present mode is chosen at its creation: a change means recreating it |
-
-Not live without a new start: `vk-device` and `vk-validation` (the device and the instance), `vk-unwritten-inputs`
-(programs already compiled), `vk-pools-lazy` (pools already imported), `hid-batch` (a change between a batch's start
-and its end would leave the shared memory's batch open), `audio-output` (the sink is opened for its layout),
-`language` (the game reads it once), the players, the keyboard and its keys, `face-buttons`, `button-glyphs` and
-`hd-rumble` (made into devices, fonts and the vibration library at the start).
+The rows that still apply after a restart, and why: `vk-device` and `vk-validation` (the device and the instance),
+`vk-unwritten-inputs` (programs already compiled), `vk-pools-lazy` (pools already imported), `hid-batch` (a change
+between a batch's start and its end would leave the shared memory's batch open), `audio-output` (the sink is opened
+for its layout), `language` (the game reads it once), the players, the keyboard and its keys, `face-buttons`,
+`button-glyphs` and `hd-rumble` (made into devices, fonts and the vibration library at the start). What the live rows
+leave as it was when they change: `../dev/reference/vk-backend.md#settings-applied-at-once`.

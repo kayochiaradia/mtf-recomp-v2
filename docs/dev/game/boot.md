@@ -178,6 +178,12 @@ Routes of the hardware measurements and the flicker captures (2026-12-07, `--gpu
   at the times of the session that built the route one look at a time (2026-12-08). It is the route of the owner's
   report that the story mode stalls (`../reference/movies.md#the-decoder`).
 
+Routes of the settings menu (2026-12-08, `--gpu vulkan --gamepads 0`; `../reference/ui.md#how-to-test-it`, the results
+in `../../tested/settings.md`): `routes/menu-match-vk.txt` (the menu over the match's introduction and over a rally,
+V-Sync, F11, the menu's language and size), `routes/menu-advanced-vk.txt` (the Advanced tab's live rows and Vibration
+on the title screen, then the match), `routes/menu-restore-vk.txt` (Restore tab on two tabs), `routes/menu-restart-vk.txt`
+(Language, then Restart now). Each file's head says how to run it.
+
 Each step is a press of 0.15 s (`-` releases). nxnative's notes for this game give the same way (A through the movie
 into the practice, then Plus to leave it), which this route measured again on this runtime
 (`docs/research/nxnative-movies-and-cra.md`).

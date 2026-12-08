@@ -162,6 +162,28 @@ A lost device (`VK_ERROR_DEVICE_LOST`) ends the run with a report: the driver's 
 after a 56-byte header) and, with `--vk-serial 1` (each job waited for after its submission), the job and the
 programs it drew with. There is no automatic device rebuild (see "What we do the same and where we differ").
 
+### Settings applied at once
+
+Six of the back end's settings can be changed from the settings menu while the game runs (`ui.md`); each has an
+applier (`settings.md#appliers-and-capabilities`) that sets the copy its module reads at each use, so the change
+takes effect at the next use, and logs the module's counter at that moment ("so far ..."), which the end of the run
+gives again:
+
+| Setting | Applier, copy | From when | Counter (change line, end of run) |
+|---|---|---|---|
+| `vsync` | `vk_present.c` `on_vsync`: `g_o.vsync`, and the swapchain made again with the other present mode | the next picture shown | `vk present: swapchain ..., FIFO (V-Sync)` or `MAILBOX` / `IMMEDIATE` (`vk-present.md#v-sync`) |
+| `fullscreen` | `vk_present.c` `on_fullscreen`: the window's mode, changed on the present thread | the next picture shown | `vk present: the window is full screen ...`, then the swapchain's extent (`vk-present.md#full-screen`) |
+| `vk-indirect-draws` | `vk_live.c` -> `vk_indirect_set` (`vk_exec_indirect.c`) | the next indirect draw recorded | indirect draws, not drawn |
+| `vk-viewport-fix` | `vk_live.c` -> `vk_viewport_fix_set` (`vk_exec.c`) | the next draw's viewports | draws past the limits fixed, kept inside them |
+| `vk-mem-trim` | `vk_live.c` -> `vk_mem_trim_set` (`vk_mem.c`) | the next sweep | upload arena chunks and blocks given back |
+| `vk-translate` | `vk_live.c`: `g_vkcfg.translate`, read at each shader the loader cannot find | the next missing shader (one queued or being translated finishes as it started) | shaders translated at run time, unusable |
+| `vk-serial` | `vk_live.c` -> `vk_sync_serial_set` (`vk_sync.c`) | the next job | jobs waited for at once |
+
+What a change leaves as it was: a draw already recorded keeps its plan; NVIDIA's diagnostic checkpoints
+(`vk_caps.c`) exist only when the run started with `vk-serial` on. `vk-device`, `vk-validation`,
+`vk-unwritten-inputs` and `vk-pools-lazy` need a restart (the device, the instance, programs already compiled, pools
+already imported). Each change's proof in a game run: `docs/tested/settings.md`.
+
 ### The end of a run
 
 `be_finish` waits (bounded) for the queued jobs, stops the threads, saves the pipeline cache and logs the run's

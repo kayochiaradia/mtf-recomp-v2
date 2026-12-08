@@ -11,6 +11,7 @@ checks those anchors exist.
 | `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
 | `build.md` | Building the runtime: the CPU variants and the start-up check, 64-bit only, running, exit codes, options. |
 | `settings.md` | (plano-7 M1) The settings: the one table (`cfg_table.toml`) and its generator, text keys, appliers, checks and capabilities, `settings.toml` (the TOML subset, precedence, where it is, saving), the menu's interface (rows, states, set, restore, the restart and advanced lists). |
+| `ui.md` | (plano-7 M2, M3) The settings menu over the game: the overlay interface and its Vulkan implementation, the draw list, text, theme, logo and icon, texts, the menu's model, pages, view, controls and hold on the controllers, the game's pause (focus), the CPU rasteriser of its golden test and doc pictures. |
 | `kernel.md` | The kernel: the process, SVCs, results, handles, events, shared memory, GetInfo, time, IPC, crash reports, log, platform, self-tests. |
 | `memory.md` | The guest's address space and the memory SVCs. |
 | `threads.md` | Threads, virtual cores, core masks and the synchronization SVCs; leaving guest code. |
@@ -44,5 +45,5 @@ checks those anchors exist.
 | `vk-pipelines.md` | (phase 5c) Dynamic state and the pipeline key, layouts, module variants, the pipeline cache on disk; creation measured. |
 | `vk-shaders.md` | (phase 5c) Translated modules by key: folders, interface files, loading, a shader not translated yet. |
 | `vk-formats.md` | (phase 5c) NVN formats as Vulkan's, ASTC on the CPU, the block-linear order. |
-| `vk-present.md` | (phase 5c) Presenting: frame images, the window, V-Sync, screenshots, frame statistics; frame times measured. |
+| `vk-present.md` | (phase 5c) Presenting: frame images, the window, V-Sync, screenshots, frame statistics; frame times measured; (plano-7 M3) V-Sync and full screen changed while the game runs. |
 | `replay.md` | (phase 5c) Replaying a capture without the game; the `gfx-vk-replay` self-test; a 600-frame replay measured. |

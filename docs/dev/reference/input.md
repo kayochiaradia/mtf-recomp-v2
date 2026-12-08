@@ -320,9 +320,17 @@ is held on the stick's circle. No sensor (six-axis unconnected), no actuator.
 `--pad-script <file>[;<file>...]` drives one Pro Controller per file, players 1, 2... in order
 (`runtime/input/pad_script.c`). One step per line: `<seconds> <what>`, where `what` is `-` (nothing held), `OFF` (the
 controller disconnected) or names joined by `+`: `A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LS RS`,
-`LX=<v> LY=<v> RX=<v> RY=<v>` (sticks, -1..1) and `AX AY AZ` (G), `GX GY GZ` (revolutions/s) for the sensor. A step
-holds until the next; `#` starts a comment; times must not go back; a bad line is fatal with its number. Without a
-script no scripted controller is connected.
+`LX=<v> LY=<v> RX=<v> RY=<v>` (sticks, -1..1) and `AX AY AZ` (G), `GX GY GZ` (revolutions/s) for the sensor, and
+`KEY=<name>` (up to 4 a step): a key of the window's keyboard held as if typed (`F1`, `F11`, `ESCAPE`, `ENTER`, `Q`,
+... as `pad_map.c` names them), through the platform's key state and its key observer, so the settings menu's F1 and
+F11 and the keyboard controller see it. A step holds until the next (its keys are let go when the next step starts);
+`#` starts a comment; times must not go back; a bad line is fatal with its number. Without a script no scripted
+controller is connected.
+
+A script drives the settings menu like a player: `PLUS+MINUS` opens it, the d-pad moves, `A` selects or changes, `B`
+goes back or closes, `L` and `R` change tabs, `X` puts a row back to its default, `Y` restores the tab (`ui.md#input`).
+The routes `docs/dev/game/routes/menu-*-vk.txt` open it in a match and on the title screen, change rows and close it;
+each change is in the log (`cfg: <setting> = <value> (menu)`), with the module's counters (`docs/tested/settings.md`).
 
 ```
 # tap A at 2 s, then hold the left stick half up from 3 s
@@ -333,6 +341,15 @@ script no scripted controller is connected.
 
 Two scripts take the game from the start to the main menu (`docs/dev/game/routes/main-menu-new-save.txt`,
 `main-menu.txt`); what each step does on screen is `docs/dev/game/boot.md#routes`.
+
+### The menu's hold
+
+While the settings menu is open (`ui.md`) the game gets no controller input. `input_filter_set` installs one filter,
+called on hid's sampling thread for each device's sample before it reaches an npad: the menu's (`ui_main.c`) reads
+the sample (its buttons and left stick: the menu's controls) and keeps it from the game while the menu is open, and
+while a button held when the menu closed is still held (so the B that closed the menu does not reach the game). The
+npad keeps its last state meanwhile; the end of the run counts the samples held ("samples held by the menu"). The
+same filter sees Plus and Minus pressed together, which opens the menu.
 
 ### The hid service
 

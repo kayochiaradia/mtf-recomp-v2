@@ -1,0 +1,96 @@
+# Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: on the title screen the settings
+# menu changes the Advanced tab's live rows and Vibration, then the first match of the tournament as in
+# menu-match-vk.txt, 10 s later. Each change is logged with its module's counter so far ("so far ..."), and the end of
+# the run gives each counter again: docs/tested/settings.md. Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
+# Run: mtf-recomp --gpu vulkan --gamepads 0 --vk-viewport-max 16384 --pad-script docs/dev/game/routes/menu-advanced-vk.txt
+#      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 125
+# (--vk-viewport-max 16384: the tournament's sun shadow pass is past that limit, so the viewport fix has draws to fix;
+# and, for Missing shaders to have shaders to translate, --vk-shaders <a shader folder without some the match needs>.)
+20 A       # the title movie: skipped
+20.15 -
+22 PLUS+MINUS   # the menu opens on Graphics
+22.3 -
+22.6 L     # Graphics -> Advanced (the tabs wrap): Indirect draws focused
+22.75 -
+23 A       # Indirect draws: off
+23.15 -
+23.4 DOWN  # Unwritten shader inputs
+23.55 -
+23.8 DOWN  # Large viewports
+23.95 -
+24.2 A     # the viewport fix: off for the rest of the run
+24.35 -
+24.6 DOWN  # Load GPU memory when used
+24.75 -
+25 DOWN    # Give GPU memory back
+25.15 -
+25.4 A     # off for the rest of the run
+25.55 -
+25.8 DOWN  # Missing shaders
+25.95 -
+26.2 RIGHT # translated before their draw (2), for the rest of the run
+26.35 -
+26.6 DOWN  # Wait for each GPU job
+26.75 -
+27 A       # on ...
+27.15 -
+28.6 A     # ... and off again 1.6 s later (its counter: the jobs waited for meanwhile)
+28.75 -
+29 DOWN    # Vulkan validation
+29.15 -
+29.4 DOWN  # Batch controller updates
+29.55 -
+29.8 DOWN  # Yield while waiting for the system
+29.95 -
+30.2 A     # off ...
+30.35 -
+32.2 A     # ... and on again 2 s later (its counter: requests sent meanwhile without yielding)
+32.35 -
+32.8 R     # Advanced -> Graphics
+32.95 -
+33.2 R     # Sound
+33.35 -
+33.6 R     # Controls: Players focused
+33.75 -
+34 DOWN    # Keyboard
+34.15 -
+34.4 DOWN  # Keys
+34.55 -
+34.8 DOWN  # Button icons
+34.95 -
+35.2 DOWN  # Vibration
+35.35 -
+35.6 A     # vibration off for the rest of the run
+35.75 -
+36.2 B     # the menu closes (nothing waits for a restart)
+36.35 -
+40 A       # the title screen: the main menu
+40.15 -
+50 RIGHT   # Aventura -> Torneio
+50.15 -
+52 A       # Torneio
+52.15 -
+56 A       # De simples
+56.15 -
+60 A       # Copa Cogumelo
+60.15 -
+64 A       # Mario
+64.15 -
+68 A       # Raquete padrao
+68.15 -
+72 A       # the bracket
+72.15 -
+76 A       # the controls card
+76.15 -
+80 A       # loading (white)
+80.15 -
+84 A       # the introduction: skipped
+84.15 -
+88 A
+88.15 -
+92 A
+92.15 -
+110 A      # toss the ball
+110.15 -
+110.8 A    # hit the serve: a rally follows
+110.95 -

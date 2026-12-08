@@ -83,6 +83,19 @@ void npad_player1_look(NpadLook *out);
 // npad.c's lock: it may read the look; it must not block. 0 when NPAD_LOOK_OBSERVERS are registered already.
 int npad_look_observe(void (*fn)(void *ctx), void *ctx);
 
+// ---- the overlay menu's hold (input.h input_filter_set): each device's sample of a round, before the npads read it
+typedef struct {
+    const char *family;   // PadDevice.family
+    int slot;             // the device's entry (stable while it is connected)
+    int connected;
+    uint64_t buttons;     // PAD_* bits
+    int32_t lx, ly;       // the left stick, up and right positive
+} NpadSample;
+// 1: the sample is taken from the game (nothing held, sticks centred). Called on the sampling thread with npad.c's
+// lock held: it must only record and decide.
+typedef int (*NpadFilter)(void *ctx, const NpadSample *s);
+void npad_filter_set(NpadFilter fn, void *ctx);   // NULL: none
+
 // ---- sampling
 void npad_start(void);           // the sampling thread (the game run; the self-tests sample by hand)
 void npad_tick(uint64_t now_ns); // one sampling round at now_ns since the run started (what the thread runs)

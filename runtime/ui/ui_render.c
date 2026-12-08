@@ -1,0 +1,173 @@
+// The menu drawn by the CPU (see ui_render.h). doc: docs/dev/reference/ui.md#the-cpu-rasteriser
+#include "ui_render.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "base/png.h"
+#include "platform/platform.h"
+#include "ui_font.h"
+#include "ui_image.h"
+#include "ui_menu.h"
+#include "ui_pages.h"
+#include "ui_raster.h"
+#include "ui_strings.h"
+#include "ui_text.h"
+#include "ui_theme.h"
+#include "ui_view.h"
+
+// A plain backdrop where the game's picture would be: a dark blue to teal gradient with a lighter band (no game art).
+static void backdrop(uint8_t *rgb, uint32_t w, uint32_t h) {
+    for (uint32_t y = 0; y < h; y++) {
+        float t = (float)y / (float)(h > 1 ? h - 1 : 1);
+        for (uint32_t x = 0; x < w; x++) {
+            float s = (float)x / (float)(w > 1 ? w - 1 : 1), band = s + t > 0.9f && s + t < 1.1f ? 18.0f : 0.0f;
+            uint8_t *p = rgb + ((size_t)y * w + x) * 3;
+            p[0] = (uint8_t)(20 + 30 * s + band), p[1] = (uint8_t)(40 + 70 * t + band), p[2] = (uint8_t)(70 + 60 * t);
+        }
+    }
+}
+
+static UiStyle style(float size, UiWeight w, uint32_t rgba) { return (UiStyle){size, w, 0, 0, rgba}; }
+
+// Every kind of thing the menu draws, at fixed places: shapes, gradients, the logo, clipped text in Latin, Cyrillic,
+// Han and Hangul with each weight, button icons of two families and a key cap.
+static void golden_scene(UiList *l) {
+    ui_rect(l, (UiRect){0, 0, UI_VW, UI_VH}, UI_C_SHADE2);
+    ui_rect_hgrad(l, (UiRect){80, 80, 760, 120}, UI_C_FLAME1, UI_C_FLAME2);
+    ui_rect_vgrad(l, (UiRect){880, 80, 200, 300}, UI_C_BALL, UI_RGBA(30, 60, 120, 255));
+    ui_round_rect(l, (UiRect){1140, 80, 300, 120}, 18, UI_C_KEY_BG);
+    ui_circle(l, 1580, 140, 60, UI_C_AMBER);
+    ui_glow(l, (UiRect){1180, 260, 220, 90}, 30, UI_C_BALL_GLOW);
+    ui_rect(l, (UiRect){1180, 260, 220, 90}, UI_C_DIALOG);
+    const float tri[6] = {1520, 380, 1700, 260, 1760, 400};
+    ui_convex(l, tri, 3, UI_C_FLAME_GLOW, 1.5f);
+    ui_logo(l, (UiRect){80, 240, 128, 128});
+    ui_logo(l, (UiRect){230, 270, 46, 46});
+    static const struct { UiWeight w; float size; const char *s; } LINES[] = {
+        {UI_EXTRABOLD, 56, "Settings · Configurações"},
+        {UI_BOLD, 40, "Vibração · Größe · Ñandú · Œuvre"},
+        {UI_SEMIBOLD, 40, "Русский · Ελληνικά"},
+        {UI_REGULAR, 40, "日本語 · 简体中文 · 繁體中文 · 한국어"},
+    };
+    float y = 470;
+    for (unsigned i = 0; i < sizeof LINES / sizeof LINES[0]; i++, y += 84) {
+        UiStyle st = style(LINES[i].size, LINES[i].w, UI_C_TEXT);
+        ui_text(l, 80, y, LINES[i].s, &st);
+    }
+    UiStyle up = {22, UI_BOLD, 3, 1, UI_C_DIM};
+    ui_text(l, 80, y, "upper case · letter spacing", &up);
+    ui_clip(l, (UiRect){80, y + 30, 400, 60});
+    UiStyle big = style(64, UI_BOLD, UI_C_AMBER);
+    ui_text(l, 80, y + 100, "Clipped text", &big);
+    ui_clip_none(l);
+    float x = 1140;
+    for (uint32_t cp = 0xE0E0; cp <= 0xE0E3; cp++) x += ui_icon(l, x + 24, 520, cp, "nintendo", 0, NULL, 48, UI_C_KEY_BG) + 16;
+    x = 1140;
+    for (uint32_t cp = 0xE0E0; cp <= 0xE0E3; cp++) x += ui_icon(l, x + 24, 600, cp, "xbox", 0, NULL, 48, UI_C_KEY_BG) + 16;
+    ui_icon(l, 1160, 680, 0, NULL, 0, "ENTER", 48, UI_C_KEY_BG);
+    UiStyle para = style(24, UI_REGULAR, UI_C_PARA);
+    ui_text_wrap(l, 1140, 740, 640, 34, 0,
+                 "A paragraph wraps at spaces into this column, and anywhere between 漢字の文字 like these.", &para, 1);
+}
+
+int ui_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap) {
+    if (!ui_fonts_open(why, cap)) return 0;
+    ui_fonts_language("en");
+    backdrop(rgb, w, h);
+    UiList l = {0};
+    ui_list_begin(&l, w, h, 1.0f);
+    ui_list_textures(&l, ui_atlas(), ui_image_sheet());
+    golden_scene(&l);
+    OvList v = ui_list_view(&l);
+    ui_raster(&v, rgb, w, h, (uint64_t)w * 3);
+    ui_list_free(&l);
+    return 1;
+}
+
+// ---- the pages for the docs
+typedef struct {
+    const char *dir;
+    uint8_t *rgb;
+    UiList list;
+    int written;
+} Out;
+
+static void shot(Out *o, UiMenu *m, const char *name) {
+    const uint32_t w = 1920, h = 1080;
+    ui_menu_refresh(m, 0);
+    UiViewOptions vo = {1, "keyboard", 0};
+    for (int pass = 0; pass < 2; pass++) {   // twice: the first frame's scroll settles on the focus
+        ui_list_begin(&o->list, w, h, 1.0f);
+        ui_list_textures(&o->list, ui_atlas(), ui_image_sheet());
+        ui_view_draw(&o->list, m, &vo);
+    }
+    OvList v = ui_list_view(&o->list);
+    backdrop(o->rgb, w, h);
+    ui_raster(&v, o->rgb, w, h, (uint64_t)w * 3);
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s.png", o->dir, name);
+    if (png_write_rgb(path, o->rgb, w, h, (uint64_t)w * 3)) o->written++;
+}
+
+static void open_page(UiMenu *m, const char *id) {
+    const CfgTable *t = cfg_store_table(m->store);
+    for (int p = 0; p < t->npages; p++)
+        if (!strcmp(t->pages[p].id, id)) {
+            m->level[m->depth++] = (UiLevel){p, -1, 0};
+            ui_pages_opened(m);
+            return;
+        }
+}
+
+int ui_render_pages(const char *dir, char *why, size_t cap) {
+    if (!plat_mkdir_p(dir)) return snprintf(why, cap, "%s cannot be made", dir), -1;
+    Out o = {dir, malloc((size_t)1920 * 1080 * 3), {0}, 0};
+    if (!o.rgb) return snprintf(why, cap, "out of memory"), -1;
+    uint8_t *g = malloc((size_t)UI_GOLDEN_W * UI_GOLDEN_H * 3);
+    int ok = g && ui_render_golden(g, UI_GOLDEN_W, UI_GOLDEN_H, why, cap);
+    if (ok) {
+        char path[1200];
+        snprintf(path, sizeof path, "%s/ui-golden.png", dir);
+        o.written += png_write_rgb(path, g, UI_GOLDEN_W, UI_GOLDEN_H, (uint64_t)UI_GOLDEN_W * 3) != 0;
+    }
+    free(g);
+    if (!ok) {
+        free(o.rgb);
+        return -1;
+    }
+    ui_strings_language("en");   // the docs are in English
+    UiMenu m = {0};
+    ui_menu_init(&m, cfg_main());
+    snprintf(m.about.version, sizeof m.about.version, "mtf-recomp v2, %s build", MTF_VARIANT);
+    snprintf(m.about.data_dir, sizeof m.about.data_dir, "<your data folder>");
+    snprintf(m.about.settings, sizeof m.about.settings, "<your settings folder>/settings.toml");
+    char name[96];
+    for (int t = 0; t < m.ntabs; t++) {
+        ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
+        snprintf(name, sizeof name, "menu-%s", cfg_store_table(m.store)->pages[m.tabs[t]].id);
+        shot(&o, &m, name);
+    }
+    static const char *const LINKED[][2] = {{"controls", "players"}, {"controls", "keys"}, {"game", "amiibo"},
+                                            {"interface", "about"}};
+    for (unsigned i = 0; i < sizeof LINKED / sizeof LINKED[0]; i++) {
+        for (int t = 0; t < m.ntabs; t++)
+            if (!strcmp(cfg_store_table(m.store)->pages[m.tabs[t]].id, LINKED[i][0])) ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
+        open_page(&m, LINKED[i][1]);
+        snprintf(name, sizeof name, "menu-%s", LINKED[i][1]);
+        shot(&o, &m, name);
+    }
+    ui_menu_act(&m, (UiAct){UI_ACT_TAB, 0, 0}, 0);
+    ui_menu_act(&m, (UiAct){UI_ACT_RESTORE_TAB, 0, 0}, 0);
+    shot(&o, &m, "menu-dialog-restore");
+    ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 0);   // cancel
+    ui_menu_set(&m, cfg_menu_row(m.store, "audio-output"), "stereo", 0);   // one change waiting for a restart
+    ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 0);
+    shot(&o, &m, "menu-dialog-restart");
+    ui_menu_free(&m);
+    ui_list_free(&o.list);
+    free(o.rgb);
+    return o.written;
+}

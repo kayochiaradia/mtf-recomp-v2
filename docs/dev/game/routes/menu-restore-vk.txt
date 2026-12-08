@@ -1,0 +1,81 @@
+# Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: the first match of the
+# tournament as in menu-match-vk.txt, then the settings menu over the rally: does the match pause (pictures of the
+# game's frames while the menu is open), V-Sync off, Missing shaders "translate before the draw", closed; then F1
+# opens it again and Restore tab puts back the Advanced tab and the Graphics tab: settings.toml is left with no
+# setting. The checks of docs/tested/settings.md. Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
+# Run: mtf-recomp --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-restore-vk.txt
+#      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 132
+#      (and, for Missing shaders to have shaders to translate, --vk-shaders <a shader folder without the shaders the
+#      rally first asks for>)
+20 A       # the title movie: skipped
+20.15 -
+30 A       # the title screen: the main menu
+30.15 -
+40 RIGHT   # Aventura -> Torneio
+40.15 -
+42 A       # Torneio
+42.15 -
+46 A       # De simples
+46.15 -
+50 A       # Copa Cogumelo
+50.15 -
+54 A       # Mario
+54.15 -
+58 A       # Raquete padrao
+58.15 -
+62 A       # the bracket
+62.15 -
+66 A       # the controls card
+66.15 -
+70 A       # loading (white)
+70.15 -
+74 A       # the introduction: skipped
+74.15 -
+78 A
+78.15 -
+82 A
+82.15 -
+100 A      # toss the ball
+100.15 -
+100.8 A    # hit the serve: a rally follows
+100.95 -
+103 PLUS+MINUS   # the settings menu opens on Graphics, Full screen focused; the game loses the focus
+103.3 -
+107 DOWN   # V-Sync
+107.15 -
+108 A      # V-Sync off
+108.15 -
+109 L      # Graphics -> Advanced (the tabs wrap): Indirect draws focused
+109.15 -
+109.5 DOWN # Unwritten shader inputs
+109.65 -
+109.9 DOWN # Large viewports
+110.05 -
+110.3 DOWN # Load GPU memory when used
+110.45 -
+110.7 DOWN # Give GPU memory back
+110.85 -
+111.1 DOWN # Missing shaders
+111.25 -
+111.6 RIGHT   # Translate before the draw (2)
+111.75 -
+112.5 B    # the menu closes; the game has the focus again
+112.65 -
+120 KEY=F1    # the menu opens again where it was: Advanced, Missing shaders
+120.15 -
+121 Y      # Restore tab: the question, Cancel focused
+121.15 -
+121.6 LEFT # Restore
+121.75 -
+122.1 A    # the Advanced tab restored: Missing shaders back to "translate meanwhile"
+122.25 -
+122.7 R    # Advanced -> Graphics
+122.85 -
+123.2 Y    # Restore tab
+123.35 -
+123.7 LEFT
+123.85 -
+124.2 A    # the Graphics tab restored: V-Sync on again; settings.toml holds no setting
+124.35 -
+125 B      # the menu closes
+125.15 -

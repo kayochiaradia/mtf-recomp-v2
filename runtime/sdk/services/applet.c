@@ -107,7 +107,31 @@ static void csg_get_performance_mode(IpcObject *self, const IpcRequest *rq, IpcR
 static void csg_get_current_focus_state(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self;
     (void)rq;
-    IPC_OUT(rs, g_am.focus);
+    plat_mutex_lock(&g_am.lock);
+    uint8_t f = g_am.focus;
+    plat_mutex_unlock(&g_am.lock);
+    IPC_OUT(rs, f);
+}
+
+// HOME's focus change (the settings menu standing for it): the message the application finds, as at launch.
+// Before the application opened AM, only the state changes: the launch's own message 15 then reports it.
+void applet_focus_set(int focus) {
+    plat_mutex_lock(&g_am.lock);
+    int changed = g_am.focus != (uint8_t)focus;
+    g_am.focus = (uint8_t)focus;
+    if (changed && g_am.msg_event && g_am.count < 32) {
+        g_am.queue[(g_am.head + g_am.count++) % 32] = MSG_FOCUS_STATE_CHANGED;
+        kern_event_signal(g_am.msg_event);
+    }
+    plat_mutex_unlock(&g_am.lock);
+    if (changed) rt_log("appletOE: focus %d (message 15 queued)", focus);
+}
+
+int applet_focus(void) {
+    plat_mutex_lock(&g_am.lock);
+    int f = g_am.focus;
+    plat_mutex_unlock(&g_am.lock);
+    return f;
 }
 
 static void csg_set_exit_to_la_at_next_program(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
@@ -236,9 +260,34 @@ static void fn(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {        
 SC_SETTER(sc_set_screenshot_permission, screenshot_permission, "screenshot permission set")
 SC_SETTER(sc_set_op_mode_notification, op_mode_notification, "operation-mode notification set")
 SC_SETTER(sc_set_perf_mode_notification, perf_mode_notification, "performance-mode notification set")
-SC_SETTER(sc_set_focus_handling_mode, focus_mode, "focus handling mode set")
+static uint8_t g_focus_asked;   // SetFocusHandlingMode was called
+
+// SetFocusHandlingMode(bool, bool, bool) and SetOutOfFocusSuspendingEnabled(bool): logged with their values (what the
+// console would do with the application when it leaves the focus: docs/dev/reference/ui.md#pause).
+static void sc_set_focus_handling_mode(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    if (!ipc_in(rq, &g_sc.focus_mode, 0, sizeof g_sc.focus_mode)) {
+        rs->result = R_INVALID_SIZE;
+        return;
+    }
+    g_focus_asked = 1;
+    rt_log("appletOE: focus handling mode set: %u %u %u", g_sc.focus_mode[0], g_sc.focus_mode[1], g_sc.focus_mode[2]);
+}
 SC_SETTER(sc_set_restart_message_enabled, restart_message, "restart message set")
-SC_SETTER(sc_set_out_of_focus_suspending, out_of_focus_suspending, "out-of-focus suspending set")
+static void sc_set_out_of_focus_suspending(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    if (!ipc_in(rq, &g_sc.out_of_focus_suspending, 0, sizeof g_sc.out_of_focus_suspending)) {
+        rs->result = R_INVALID_SIZE;
+        return;
+    }
+    rt_log("appletOE: out-of-focus suspending set: %u", g_sc.out_of_focus_suspending);
+}
+
+int applet_focus_handling(uint8_t mode[3], uint8_t *suspending) {
+    memcpy(mode, g_sc.focus_mode, 3);
+    *suspending = g_sc.out_of_focus_suspending;
+    return g_focus_asked;
+}
 SC_SETTER(sc_set_rtc_screen_sharing_audio, rtc_screen_sharing_audio, "GameChat screen-sharing audio set")
 // SetIdleTimeDetectionExtension (switchbrew ISelfController 62: a u32, 0 none, 1 extended, 2 extended without limit):
 // how much longer the console waits without input before it dims the screen and sleeps. A PC has no such idle

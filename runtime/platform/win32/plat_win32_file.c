@@ -227,6 +227,13 @@ int plat_system_font(char *out, size_t cap) {
     return 0;
 }
 
+int plat_exe_path(char *out, size_t cap) {
+    wchar_t w[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(NULL, w, MAX_PATH * 2);
+    if (!n || n >= MAX_PATH * 2) return 0;
+    return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL) > 0;
+}
+
 int plat_exe_dir(char *out, size_t cap) {
     wchar_t w[MAX_PATH * 2];
     DWORD n = GetModuleFileNameW(NULL, w, MAX_PATH * 2);

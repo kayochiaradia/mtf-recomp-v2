@@ -25,10 +25,27 @@ number is in `--shots`, and shows it.
 
 Opened by the present thread on the first frame (`plat_window_open`), titled "mtf-recomp (Vulkan)", the picture's
 size; it can be resized and keeps the picture's aspect ratio (black bars, a linear blit when scaled). Never
-full-screen, never exclusive; it does not take the mouse or keyboard (the pad comes from `input.md`). Present mode:
-FIFO with V-Sync, MAILBOX (else IMMEDIATE) without. A swapchain out of date is made again. Closing the window ends
-the run (logged "the window was closed"; `app/main.c` ends it as `--seconds` would). `--window 0` draws off-screen
-(for screenshots and replays).
+exclusive full screen; it does not take the mouse or keyboard (the pad comes from `input.md`). A swapchain out of date
+is made again. Closing the window ends the run (logged "the window was closed"; `app/main.c` ends it as `--seconds`
+would). `--window 0` draws off-screen (for screenshots and replays). The settings menu is drawn over the picture after
+the blit (`ui.md#the-vulkan-overlay`): the swapchain's images are also colour attachments for it.
+
+### V-Sync
+
+Present mode FIFO with V-Sync (the default), MAILBOX (else IMMEDIATE) without, logged with each swapchain
+(`vk present: swapchain 2405x1353, 3 images, FIFO (V-Sync), BGRA8`). With V-Sync the present thread also waits for
+the frame's display slot (`#the-frame`); without, it shows the frame when its job is done. The setting is live: its
+applier (`on_vsync`) sets the present thread's copy and asks for the swapchain to be made again, which the present
+thread does before the next picture (`vk-backend.md#settings-applied-at-once`). The game paces itself at 60 Hz either
+way: without V-Sync the frames are shown sooner, not more often. Measured: `docs/tested/settings.md`.
+
+### Full screen
+
+The `fullscreen` setting, and F11 (which changes the setting through the menu: the same applier), makes the window
+borderless over the whole monitor it is on, and back to the window it was (`plat_window_fullscreen`): never an
+exclusive mode, so the desktop's resolution and refresh rate stay. The present thread changes the window's mode
+(`window_mode`, before the next picture: it owns the window) and logs "the window is full screen (borderless, on its
+monitor)" or "a window again"; the swapchain is then made again at the new size. `--fullscreen 1` starts so.
 
 ### Screenshots
 
@@ -88,7 +105,8 @@ uploaded).
 | Option | What it does |
 |---|---|
 | `--window 0\|1` | a window (default) or off-screen |
-| `--vsync 0\|1` | shown at the console's display times with FIFO (default), or at once |
+| `--vsync 0\|1` | shown at the console's display times with FIFO (default), or at once; live from the menu |
+| `--fullscreen 0\|1` | borderless over the window's monitor; F11 and the menu change it while the game runs |
 | `--shots`, `--shot-dir` | frames saved as PNG and where |
 | `--frames N`, `--seconds N` | end the run after N frames or seconds |
 
