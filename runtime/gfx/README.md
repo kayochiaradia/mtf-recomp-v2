@@ -52,6 +52,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts |
 | `vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c`, `vk_exec.h` | The replay of NVN commands: state and draws, descriptors and banks, transfers and reports |
 | `vk_exec_counter.c` | Samples-passed counts with occlusion queries, and render conditions decided from the game's memory |
+| `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the fan-out program applies |
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |

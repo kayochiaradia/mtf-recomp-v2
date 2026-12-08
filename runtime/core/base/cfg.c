@@ -94,6 +94,12 @@ static const CfgRow ROWS[] = {
     {"vk-occlusion", "MTF_VK_OCCLUSION", CFG_BOOL, "1", 0, 1,
      "samples-passed counts measured with occlusion queries and render conditions evaluated (0: counts written as 0 "
      "and every draw drawn, as before 2026-12-08; vk-backend.md#counters-and-render-conditions)"},
+    {"vk-viewport-fix", "MTF_VK_VIEWPORT_FIX", CFG_BOOL, "1", 0, 1,
+     "a viewport past the device's limits drawn by the program that fans out by its viewport mask keeps the game's "
+     "projection (0: kept inside the limits, the projection changes, as before 2026-12-08; vk-caps.md#viewport-limits)"},
+    {"vk-viewport-max", "MTF_VK_VIEWPORT_MAX", CFG_INT, "0", 0, 32768,
+     "debugging: the viewport limit taken as this many pixels when the device's is larger, as on devices with 16,384 "
+     "(0: the device's; vk-caps.md#viewport-limits)"},
     {"vk-indirect-draws", "MTF_VK_INDIRECT_DRAWS", CFG_BOOL, "1", 0, 1,
      "indirect draws (the grass courts' blades) drawn with the GPU's own arguments (0: not drawn, as before "
      "2026-12-08; vk-backend.md#indirect-draws)"},

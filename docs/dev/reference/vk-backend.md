@@ -229,6 +229,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
+| `--vk-viewport-fix 0`, `--vk-viewport-max N` | a viewport past the device's limits kept inside them, as before 2026-12-08; the limit taken as N (`vk-caps.md#viewport-limits`) |
 | `--vk-occlusion 0` | samples-passed reports write 0 and render conditions are not evaluated, as before 2026-12-08 (default 1) |
 | `--vk-indirect-draws 0` | indirect draws not drawn, as before 2026-12-08 (to compare pictures; default 1) |
 | `--window`, `--vsync`, `--shots`, `--shot-dir` | presenting (`vk-present.md`) |
@@ -240,7 +241,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
   frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`; without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
-  `gfx-vk-counter` (the reports not done yet, the condition, the running count, when draws are counted). The gate
+  `gfx-vk-counter` (the reports not done yet, the condition, the running count, when draws are counted) and
+  `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's
+  viewport does). The gate
   runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).
@@ -254,8 +257,6 @@ and events are written by the GPU as it reaches them; the display shows a presen
 - The practice court's grass (the shell program, right since the EXIT fix, `sm86-translator.md#exit`) has blades that
   look smeared along the court's depth axis next to the old project's picture. Open
   (`docs/dev/game/rendering.md#known-problems`).
-- A viewport larger than the device's limits (seen once: 54,391 x 61,604 at the court's load) is clamped, which
-  changes the projection of that draw; the clip-space correction is not written (`vk-caps.md#viewport-limits`).
 - A render condition on a samples-passed report the GPU has not done when the replay reaches it draws. In this game
   that is every condition measured (`docs/dev/game/rendering.md#the-pictures-phase-5c`): its report was made earlier
   in the same submission or in one still on the GPU (which of the two was not traced), so no draw is turned off and
@@ -277,6 +278,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |
 | `runtime/gfx/vk/vk_exec_indirect.c` | indirect draws |
 | `runtime/gfx/vk/vk_exec_counter.c` | samples-passed counts, render conditions |
+| `runtime/gfx/vk/vk_viewport.c` | a viewport past the device's limits (`vk-caps.md#viewport-limits`) |
 | `runtime/gfx/vk/vk_state.c`, `vk_sampler.c` | NVN state objects; samplers |
 | `runtime/gfx/vk/vk_tex.c`, `vk_swz.c`, `vk_astc.c`, `vk_format.c` | textures, block-linear order, ASTC, formats |
 | `runtime/gfx/vk/vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | shaders, module variants, pipelines |

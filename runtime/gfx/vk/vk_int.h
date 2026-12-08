@@ -238,7 +238,8 @@ void vk_sampler_describe(uint32_t id, char *out, size_t cap);   // the state's f
 void vk_sampler_destroy(void);
 
 // ---- shaders (vk_shader.c)
-enum { VKB_UNIFORM_BANK = 1, VKB_BANK_WORDS, VKB_STORAGE, VKB_TEXTURE, VKB_IMAGE };
+// VIEWPORT_FIX: the back end's own 16 vec4, each viewport's clip-space correction (vk-caps.md#viewport-limits)
+enum { VKB_UNIFORM_BANK = 1, VKB_BANK_WORDS, VKB_STORAGE, VKB_TEXTURE, VKB_IMAGE, VKB_VIEWPORT_FIX };
 typedef struct {
     uint8_t kind;           // VKB_*
     uint8_t bank;           // uniform/words: the bank; storage: the bank of the address (0); texture/image: handle's

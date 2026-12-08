@@ -48,6 +48,7 @@ Bindings, numbered from 0 in this order:
 | `storage` | `address {bank, byte}`, `written` | global memory as a storage buffer whose 64-bit address is at that bank-0 byte (low word, then high word); `written`: the program stores to it |
 | `texture` | `type`, `handle {bank, byte}`, `bindless` | a combined image sampler (`sampler2D`, `sampler2DArray`, `samplerCube`, their `Shadow` forms, `sampler3D`...) whose NVN texture and sampler handle is the word at that bank byte |
 | `image` | `type`, `handle`, `format`, `atomic`, `bindless` | a storage image; `format` `r32ui` for atomics, else none (read / write without format) |
+| `viewport_fix` | none | a uniform buffer of 16 `vec4`, the back end's own: per viewport, the clip-space correction of one past the device's limits (`vk-caps.md#viewport-limits`); only a passthrough program that fans out by its viewport mask has it (last of its bindings) |
 
 `state` per stage: compute `workgroup` [x, y, z] and `shared_bytes` (control +0x58, +0x64); every graphics stage
 `local_memory_bytes`; fragment `targets_mask` (4 bits per target), `writes_depth`, `writes_sample_mask`, `kills`;

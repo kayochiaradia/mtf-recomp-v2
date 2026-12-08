@@ -167,7 +167,9 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
   copy k into layer k (`docs/dev/reference/sm86-translator.md#viewport-mask-and-layer`). The court's first frame after
   its load (frame 2118 in run L94, 2441 in L95: the number depends on the run) has a 54,391 x 61,604 viewport in one
   shadow pass (690 draws in both runs): larger than Vulkan devices allow (`vk-caps.md#viewport-limits`); no later
-  frame of the route has one.
+  frame of the route has one. The tournament's stadium has such passes over its overview and the players'
+  introductions (about 300 frames). Since 2026-12-08 the fan-out program corrects its copies; the casters drawn
+  without it (vertex programs only) are kept inside the limits (`vk-caps.md#known-problems`).
 - The court's grass is a shell program (vertex `c56e6fdc...`, fragment `c3c90137...` / `8386419e...`) drawn as 4
   instances: 0 the ground, 1-3 the blades, an alpha test per layer (the game's constants 4, 0.69, 0.01, 0.7, 0.43,
   0.14, 0.72, 0). The tessellated grass programs (vertex `143c6493...`, control `d2c0871c...`, evaluation

@@ -2,6 +2,7 @@
 //   gfx-vk-spirv      pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1)
 //   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
 //   gfx-vk-counter    the reports not done yet, render conditions, the running count (vk_exec_counter.c)
+//   gfx-vk-viewport   a viewport past the device's limits: the target's extent and the clip-space correction
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
 #include <stdlib.h>
 #include <string.h>
@@ -224,9 +225,58 @@ static void t_vk_counter(Cpu *c) {
     CHECK(s.counting);
 }
 
+
+// ---- gfx-vk-viewport: a viewport past the device's limits (vk_viewport.c)
+static float window_of(float ndc, float origin, float extent) { return origin + (ndc + 1) * extent / 2; }
+
+// Each clip-space point, moved by k, lands where the game's viewport g puts it in the host viewport v.
+static int same_windows(const VkViewport *g, const VkViewport *v, const float k[4]) {
+    static const float P[4][3] = {{-1, -1, 1}, {0.25f, -0.5f, 2}, {1, 1, 0.5f}, {-0.7f, 0.9f, 3}};   // x, y, w
+    for (int i = 0; i < 4; i++) {
+        float x = P[i][0] * P[i][2], y = P[i][1] * P[i][2], w = P[i][2];
+        float hx = x * k[0] + w * k[2], hy = y * k[1] + w * k[3];
+        float dx = window_of(hx / w, v->x, v->width) - window_of(x / w, g->x, g->width);
+        float dy = window_of(hy / w, v->y, v->height) - window_of(y / w, g->y, g->height);
+        if (dx * dx + dy * dy > 0.05f * 0.05f) return 0;
+    }
+    return 1;
+}
+
+static void t_vk_viewport(Cpu *c) {
+    (void)c;
+    float k[4];
+    VkVpLimits l16 = {16384, 16384, -32768, 32767}, l32 = {32768, 32768, -65536, 65535};
+    VkViewport in = {0, 0, 1024, 1024, 0, 1}, v = in;
+    CHECK_EQ(vk_viewport_correct(&v, k, &l16, 1024, 1024), 0);   // inside the limits: as it is, k the identity
+    CHECK(!memcmp(&v, &in, sizeof v));
+    CHECK(k[0] == 1 && k[1] == 1 && k[2] == 0 && k[3] == 0);
+    // the tutorial's sun shadow pass (15,582 x 20,353 at -5,653, -19,329 into 1024 x 1024), upper-left flipped
+    VkViewport sun = {-5653, -19329 + 20353, 15582, -20353, 0, 1};
+    v = sun;
+    CHECK_EQ(vk_viewport_correct(&v, k, &l16, 1024, 1024), 1);
+    CHECK(v.x == sun.x && v.width == sun.width);   // x is inside: kept
+    CHECK(v.y == 1024 && v.height == -1024);       // y is past 16,384: the target's rows, flipped as the game's
+    CHECK(same_windows(&sun, &v, k));
+    v = sun;
+    CHECK_EQ(vk_viewport_correct(&v, k, &l32, 1024, 1024), 0);   // a device with 32,768: nothing to do
+    // a court's first frame: 54,391 x 61,604 (both axes past 32,768)
+    VkViewport court = {-26683, -30301 + 61604, 54391, -61604, 0, 1};
+    v = court;
+    CHECK_EQ(vk_viewport_correct(&v, k, &l32, 2048, 2048), 1);
+    CHECK(v.x == 0 && v.width == 2048 && v.y == 2048 && v.height == -2048);
+    CHECK(same_windows(&court, &v, k));
+    // the old answer: kept inside the limits, so the windows differ
+    v = sun;
+    CHECK_EQ(vk_viewport_clamp(&v, &l16), 1);
+    CHECK(v.height == -16384 && v.y + v.height == -19329);
+    float id[4] = {1, 1, 0, 0};
+    CHECK(!same_windows(&sun, &v, id));
+}
+
 const SelfTest st_vk_parts[] = {
     {"gfx-vk-spirv", NULL, t_vk_spirv},
     {"gfx-vk-indirect", NULL, t_vk_indirect},
     {"gfx-vk-counter", NULL, t_vk_counter},
+    {"gfx-vk-viewport", NULL, t_vk_viewport},
     {NULL, NULL, NULL},
 };

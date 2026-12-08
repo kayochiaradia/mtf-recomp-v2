@@ -39,7 +39,8 @@ static uint64_t key_hash(const void *k, size_t n) {
 
 static VkDescriptorType desc_type(int kind) {
     switch (kind) {
-    case VKB_UNIFORM_BANK: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    case VKB_UNIFORM_BANK:
+    case VKB_VIEWPORT_FIX: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     case VKB_TEXTURE: return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     case VKB_IMAGE: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     default: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;   // bank words, storage

@@ -114,7 +114,9 @@ and to the layer of the same number (NVIDIA's viewport-relative layer). Measured
 single-layer draws into layers 1-3 of the 4-layer cascade array; with every copy in layer 0 Mario's shadow lay about
 600 pixels beside him. So a program that writes the mask and no layer writes `gl_Layer = gl_InvocationID % N` as well
 (`passthrough_main`; its interface says `layer_is_viewport`; a geometry stage may write the layer in core Vulkan).
-The back end logs once when a pass has fewer layers than the viewports used.
+The back end logs once when a pass has fewer layers than the viewports used. Each copy's position is then moved by
+its viewport's coefficients (`vec4 vpfix.k[16]`, the `viewport_fix` binding): the identity unless the game's viewport
+is past the device's limits (`vk-caps.md#viewport-limits`); `Options.viewport_fix = False` leaves both out.
 
 ### Control flow
 
@@ -220,7 +222,9 @@ state (topology, tessellation mode, point size, transform feedback).
 ## Options
 
 `sm86.glsl.Options` (`gs_input`, `tess_domain`, `tess_spacing`, `tess_winding`; `init_outputs`, default True: generic
-outputs start at (0, 0, 0, 1), False only to compare pictures with the translation before 2026-12-08).
+outputs start at (0, 0, 0, 1), False only to compare pictures with the translation before 2026-12-08;
+`viewport_fix`, default True: a passthrough program that fans out by its viewport mask corrects each copy's position,
+`#viewport-mask-and-layer`).
 `translate_all.py`: `--shaders` (default `build/shaders`), `--out` (default `build/sm86/out/<folder>`), `--jobs`,
 `--flow-seeds`, `--cli N`, `--only PREFIX`, `--glsl` (also write the GLSL of each, under `build/`), `--spec`, `--check`.
 

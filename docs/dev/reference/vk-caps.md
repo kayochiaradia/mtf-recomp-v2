@@ -71,14 +71,35 @@ was run on the game with `--vk-pools copy` on a driver that has the extension; n
 
 ### Viewport limits
 
-NVN allows viewports larger than a Vulkan device's `maxViewportDimensions` and `viewportBoundsRange`. A viewport past
-them is kept inside them (`viewport_limit` in `vk_exec.c`), which changes that pass's projection, logged once with
-the viewport and counted at the end of the run. Measured on the RTX 5080 (limits 32,768, bounds +-65,536): the
+NVN allows viewports larger than a Vulkan device's `maxViewportDimensions` and `viewportBoundsRange`; the game's
+shadow cascades zoom part of the sun's view with one. Measured on the RTX 5080 (limits 32,768, bounds +-65,536): the
 practice court's first frame after its load (frame 2118 in run L94, 2441 in L95) has one shadow pass with a
-54,391 x 61,604 viewport (690 draws); no other frame of the route does (runs L94 and L95, 2026-12-07). The sun shadow pass of the tutorial's frames is
-15,582 x 20,353, inside this device's limits but over 16,384, a common limit elsewhere: on such a device it would be
-clamped every frame. The exact answer is a position correction in the last vertex stage (each vertex moved so its
-window position is the one the game's viewport gives); it is not written.
+54,391 x 61,604 viewport (690 draws); no other frame of the route does (runs L94 and L95, 2026-12-07). The sun shadow
+pass of the tutorial's frames is 15,582 x 20,353: inside this device's limits, past the 16,384 of many others, where
+it happens every frame.
+
+Those passes are drawn by the passthrough geometry program that fans each caster out by its viewport mask
+(`sm86-translator.md#viewport-mask-and-layer`), and that program corrects them (`vk_viewport.c`, the old project's
+idea, `THIRD_PARTY_NOTICES.md`): on an axis past the limits the Vulkan viewport is the render target's own extent,
+and the program moves each vertex so its window position is the one the game's viewport gives,
+`x' = x k.x + w k.z`, `y' = y k.y + w k.w` with `k = {gw/hw, gh/hh, (2(gx-hx)+gw-hw)/hw, (2(gy-hy)+gh-hh)/hh}`
+(g the game's viewport, h Vulkan's, heights signed by the window origin's flip). The 16 coefficients, one per
+viewport, reach it through a binding of its own (`viewport_fix`, `sm86-interface.md#the-format`): no other program
+has it, so they cost nothing; inside the limits they are the identity. A draw past the limits without that program
+keeps the older answer, the viewport kept inside the limits (its projection changes); each case is logged once and
+counted at the end of the run. `--vk-viewport-fix 0` keeps every viewport inside the limits, as before 2026-12-08;
+`--vk-viewport-max N` takes the device's limit as N (and the bounds as +-2N) to see a smaller device's case on a
+larger one. A viewport kept inside the limits is logged once per program, with its vertex and geometry keys.
+
+Measured 2026-12-08 (RTX 5080, 97 s runs). Practice: on this GPU the court's first frame has 684 draws corrected and
+6 kept inside (vertex program `487651b2...`, no geometry stage). With `--vk-viewport-max 16384`, the sun's pass is
+past the limit every frame: 1,452,767 to 1,587,767 draws corrected in 3,306 to 3,613 frames and 33,056 to 36,126
+kept inside (about 10 a frame, all `487651b2...`). With `--vk-viewport-fix 0` on that limit Mario has no shadow under
+his feet on the court; with the correction he has it, as with this GPU's own limits (frames 3300, 4100, 4500, runs
+r4-clamp, r4-fix, r4-ref). Tournament, the stadium's overview and the introductions (frames 4,240-5,371): 2,932 to
+2,991 draws corrected and 16,950 to 24,433 kept inside (vertex programs `487651b2...`, `47754d50...`,
+`b11776a0...`, none with a geometry stage); its overview frames, matched by scene, look the same with and without the
+correction.
 
 ## What the console does
 
@@ -97,7 +118,8 @@ viewports.
 ## Options
 
 `--vk-devices` lists the devices with the table's verdict; `--vk-device N` picks one; `--vk-pools copy` runs the
-host-import fallback on any device.
+host-import fallback on any device; `--vk-viewport-max N` a smaller viewport limit, `--vk-viewport-fix 0` the
+clamp instead of the correction (above).
 
 ## How to test it
 
@@ -111,7 +133,10 @@ host-import fallback on any device.
 ## Known problems
 
 - No CPU decode of BC textures: a device without `textureCompressionBC` is refused.
-- The viewport correction (above).
+- A draw past the limits whose program does not fan out by its viewport mask (vertex programs without a geometry
+  stage, above) is still kept inside them: most such draws in the stadium, about 10 a frame on the practice court on
+  a 16,384 device. Correcting them would take the same coefficients in their last vertex stage, which every program
+  would then carry; not written.
 - A device whose subgroups cannot be 32 lanes refuses the `warp32` programs (5 in the game's shaders known so far).
 - Not run on AMD, Intel, Apple or mobile drivers: their verdicts are not tested.
 
@@ -121,4 +146,4 @@ host-import fallback on any device.
 |---|---|
 | `runtime/gfx/vk/vk_caps.c` | the table, the probe, the device features, shader needs |
 | `runtime/gfx/vk/vk_ctx.c` | device choice, `--vk-devices` |
-| `runtime/gfx/vk/vk_exec.c` | `viewport_limit` |
+| `runtime/gfx/vk/vk_viewport.c` | a viewport past the limits: the target's extent and the correction (`vk_exec.c` `viewports` applies it) |

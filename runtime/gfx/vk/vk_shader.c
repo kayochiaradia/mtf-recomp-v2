@@ -83,7 +83,7 @@ int vk_program_get(uint64_t serial, uint32_t *mask, uint64_t shader[8]) {
 // ---- the interface description
 static const struct { const char *name; uint8_t kind; } KINDS[] = {
     {"uniform_bank", VKB_UNIFORM_BANK}, {"bank_words", VKB_BANK_WORDS}, {"storage", VKB_STORAGE},
-    {"texture", VKB_TEXTURE}, {"image", VKB_IMAGE}};
+    {"texture", VKB_TEXTURE}, {"image", VKB_IMAGE}, {"viewport_fix", VKB_VIEWPORT_FIX}};
 
 static int parse_binding(const Json *b, VkBinding *o, char *why, size_t cap) {
     const char *kind = json_str(b, "kind");
@@ -91,6 +91,7 @@ static int parse_binding(const Json *b, VkBinding *o, char *why, size_t cap) {
         if (!strcmp(kind, KINDS[i].name)) o->kind = KINDS[i].kind;
     if (!o->kind) return snprintf(why, cap, "binding kind %s unknown here", kind ? kind : "(none)"), 0;
     o->binding = (uint16_t)json_int(b, "binding", 0);
+    if (o->kind == VKB_VIEWPORT_FIX) return 1;   // no field of its own
     if (o->kind == VKB_UNIFORM_BANK || o->kind == VKB_BANK_WORDS) {
         o->bank = (uint8_t)json_int(b, "bank", 0);
         const Json *fx = json_get(b, "fixed_bytes");

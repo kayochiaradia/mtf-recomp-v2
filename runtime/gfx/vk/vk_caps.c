@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "vk_int.h"
 
 // What the device offers, read once.
@@ -237,6 +238,11 @@ int vk_caps_probe(VkPhysicalDevice pd, VkCaps *caps, char *why, unsigned cap) {
     memset(caps, 0, sizeof *caps);
     caps->api = p.p.properties.apiVersion;
     caps->limits = p.p.properties.limits;
+    uint32_t vmax = (uint32_t)cfg_int("vk-viewport-max");   // debugging: a smaller viewport limit (vk-caps.md)
+    for (int k = 0; vmax && k < 2; k++)
+        if (caps->limits.maxViewportDimensions[k] > vmax) caps->limits.maxViewportDimensions[k] = vmax;
+    if (vmax && caps->limits.viewportBoundsRange[1] > 2.0f * (float)vmax)   // the least Vulkan allows with that limit
+        caps->limits.viewportBoundsRange[0] = -2.0f * (float)vmax, caps->limits.viewportBoundsRange[1] = 2.0f * (float)vmax - 1;
     caps->feat = p.f.features;
     caps->draw_params = p.f11.shaderDrawParameters;
     caps->output_layer = p.f12.shaderOutputLayer, caps->output_viewport = p.f12.shaderOutputViewportIndex;
@@ -274,11 +280,14 @@ void vk_caps_log(const VkCaps *c) {
         else rt_log("vk caps: %s: no -> %s", r[i].name, fb);
     }
     rt_log("vk caps: subgroups %u lanes (%u-%u, size control stages %#x, operations %#x, stages %#x); import alignment "
-           "%llu; uniform range %u, storage range %u, per-stage sampled images %u, storage buffers %u, bound sets %u",
+           "%llu; uniform range %u, storage range %u, per-stage sampled images %u, storage buffers %u, bound sets %u; viewports %u x %u "
+           "(bounds %g..%g)",
            c->subgroup_size, c->subgroup_min, c->subgroup_max, c->subgroup_req_stages, c->subgroup_ops,
            c->subgroup_stages, (unsigned long long)c->import_align, c->limits.maxUniformBufferRange,
            c->limits.maxStorageBufferRange, c->limits.maxPerStageDescriptorSampledImages,
-           c->limits.maxPerStageDescriptorStorageBuffers, c->limits.maxBoundDescriptorSets);
+           c->limits.maxPerStageDescriptorStorageBuffers, c->limits.maxBoundDescriptorSets,
+           c->limits.maxViewportDimensions[0], c->limits.maxViewportDimensions[1], c->limits.viewportBoundsRange[0],
+           c->limits.viewportBoundsRange[1]);
 }
 
 // ---- what the device is created with: every feature the table found and the shaders may use.

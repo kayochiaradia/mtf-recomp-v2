@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
@@ -23,7 +24,6 @@ static uint64_t g_draws, g_skipped, g_dispatches, g_passes, g_tess_draws;
 static uint64_t g_cond_skipped;   // draws not drawn by SetRenderEnableConditional
 static uint64_t g_disabled, g_patch_draws, g_tess_binds;   // draws under SetRenderEnable(false); PATCHES draws; binds of
                                                             // programs with tessellation stages
-static uint64_t g_vp_draws, g_vp_frames, g_vp_first, g_vp_last;   // draws whose viewport was kept inside the limits
 static uint32_t g_unimpl[NVN_ID_COUNT];   // uses of each procedure this back end does not implement (logged at the first)
 // The current job's last programs (--vk-serial names them when the GPU fails the job): stage keys, ring of 24.
 static struct { const char *k[2]; uint64_t program; VkGfxKey key; uint32_t n; } g_recent[24];
@@ -415,59 +415,78 @@ static int make_key(VkGfxKey *k, VkRec *r, VkPrimitiveTopology topo, VkShader **
     return 1;
 }
 
-// A viewport past the device's limits (maxViewportDimensions, viewportBoundsRange) is not valid Vulkan. The game's sun
-// shadow cascade asks 15,582 x 20,353 in the tutorial (over 16,384, a common limit) and, by the old project's note,
-// 54,392 x 59,493 in a Free Play intro (over NVIDIA's 32,768). Kept inside the limits here, which changes that pass's
-// projection; the exact answer (a clip-space correction in the last vertex stage) is open: docs/dev/reference/vk-caps.md#viewport-limits.
-static void viewport_limit(VkViewport *v, int i) {
-    const VkPhysicalDeviceLimits *l = &g_vk.props.limits;
-    float lo = l->viewportBoundsRange[0], hi = l->viewportBoundsRange[1];
-    float mw = (float)l->maxViewportDimensions[0], mh = (float)l->maxViewportDimensions[1];
-    VkViewport o = *v;
-    float y0 = v->height < 0 ? v->y + v->height : v->y, h = v->height < 0 ? -v->height : v->height;   // rows y0..y0+h
-    if (v->x < lo) v->width -= lo - v->x, v->x = lo;
-    if (v->width > mw) v->width = mw;
-    if (v->x + v->width > hi) v->width = hi - v->x;
-    if (y0 < lo) h -= lo - y0, y0 = lo;
-    if (h > mh) h = mh;
-    if (y0 + h > hi) h = hi - y0;
-    if (v->height < 0) v->y = y0 + h, v->height = -h;
-    else v->y = y0, v->height = h;
-    if (!memcmp(&o, v, sizeof o)) return;
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
+typedef struct { uint64_t draws, frames, first, last; } VpCount;   // draws whose viewport was past the limits
+static VpCount g_vp_kept, g_vp_fixed;
+
+static void vp_note(VpCount *c) {
     uint64_t f = vk_trace_frame();
-    if (!g_vp_draws++) g_vp_first = f;
-    if (f != g_vp_last || g_vp_draws == 1) g_vp_frames++;
-    g_vp_last = f;
-    vk_exec_once("viewport limit", "vk exec: viewport %d (%g,%g %gx%g) past this device's limits (%gx%g, bounds %g..%g): "
-                     "kept inside them, that pass's projection changes (docs/dev/reference/vk-caps.md#viewport-limits)",
-                     i, o.x, o.y, o.width, o.height, mw, mh, lo, hi);
+    if (!c->draws++) c->first = f;
+    if (f != c->last || c->draws == 1) c->frames++;
+    c->last = f;
+}
+
+static int has_viewport_fix(const VkShader *s) {
+    for (int i = 0; s && i < s->nbind; i++)
+        if (s->bind[i].kind == VKB_VIEWPORT_FIX) return 1;
+    return 0;
+}
+
+// The draw's viewports as the device takes them (vk_viewport.c), with the window origin's flip. fix: the program
+// fans out by its viewport mask and corrects each vertex itself (its viewport_fix binding, r->vp_k), so a viewport
+// past the limits becomes the target's extent and keeps the game's projection; any other is kept inside them, logged
+// once per program (vs, gs: its keys) so the programs a correction would need are named.
+static void viewports(VkRec *r, int fix, const char *vs, const char *gs) {
+    static int on = -1;   // --vk-viewport-fix 0: every viewport kept inside the limits, as before 2026-12-08
+    if (on < 0) on = (int)cfg_int("vk-viewport-fix");
+    const VkPhysicalDeviceLimits *l = &g_vk.caps.limits;
+    VkVpLimits lim = {(float)l->maxViewportDimensions[0], (float)l->maxViewportDimensions[1], l->viewportBoundsRange[0],
+                      l->viewportBoundsRange[1]};
+    uint32_t nvp = g_st.nvp ? (uint32_t)g_st.nvp : 1, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;
+    if (!g_vk.caps.feat.multiViewport) nvp = nsc = 1;
+    if (nvp < nsc) nvp = nsc;
+    int kept = 0, fixed = 0;
+    for (uint32_t i = 0; i < 16; i++) r->vp_k[i][0] = r->vp_k[i][1] = 1, r->vp_k[i][2] = r->vp_k[i][3] = 0;
+    for (uint32_t i = 0; i < nvp; i++) {
+        VkViewport *v = &r->vp[i];
+        *v = g_st.nvp ? g_st.vp[i] : (VkViewport){0, 0, (float)r->width, (float)r->height, 0, 1};
+        float n = g_st.depth[i][0], f = g_st.depth[i][1];   // Vulkan's range is 0..1 (no depth_range_unrestricted)
+        v->minDepth = n < 0 ? 0 : n > 1 ? 1 : n;
+        v->maxDepth = f < 0 ? 0 : f > 1 ? 1 : f;
+        // doc: docs/dev/reference/vk-backend.md#window-origin
+        if (!g_lower_left) v->y += v->height, v->height = -v->height;   // upper left: NDC +1 on row y
+        if (v->width <= 0) v->width = 1;
+        VkViewport game = *v;
+        int corrected = fix && on && vk_viewport_correct(v, r->vp_k[i], &lim, (float)r->width, (float)r->height);
+        if (corrected) fixed = 1;
+        else if (vk_viewport_clamp(v, &lim)) kept = 1;
+        else continue;
+        char what[24];
+        snprintf(what, sizeof what, "vp %.8s %.8s", vs, gs);
+        vk_exec_once(corrected ? "viewport fix" : what, "vk exec: viewport %u (%g,%g %gx%g) past this device's limits "
+                     "(%gx%g, bounds %g..%g): %s (vs %.12s gs %.12s; docs/dev/reference/vk-caps.md#viewport-limits)", i,
+                     game.x, game.y, game.width, game.height, lim.max_w, lim.max_h, lim.lo, lim.hi, corrected ? "corrected "
+                     "in the program that fans out by its viewport mask" : "kept inside them, that pass's projection "
+                     "changes", vs, gs);
+    }
+    r->nvp = nvp;
+    if (fixed) vp_note(&g_vp_fixed);
+    if (kept) vp_note(&g_vp_kept);
 }
 
 static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
     VkCommandBuffer cb = r->cb;
-    VkViewport vp[16];
     VkRect2D sc[16];
-    uint32_t nvp = g_st.nvp ? (uint32_t)g_st.nvp : 1, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;
-    if (!g_vk.caps.feat.multiViewport) nvp = nsc = 1;
+    uint32_t nvp = r->nvp, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;   // viewports(): nvp is at least nsc
+    if (!g_vk.caps.feat.multiViewport) nsc = 1;
     if (nsc < nvp) nsc = nvp;
-    if (nvp < nsc) nvp = nsc;
-    for (uint32_t i = 0; i < nvp; i++) {
-        vp[i] = g_st.nvp ? g_st.vp[i] : (VkViewport){0, 0, (float)r->width, (float)r->height, 0, 1};
-        float n = g_st.depth[i][0], f = g_st.depth[i][1];   // Vulkan's range is 0..1 (no depth_range_unrestricted)
-        vp[i].minDepth = n < 0 ? 0 : n > 1 ? 1 : n;
-        vp[i].maxDepth = f < 0 ? 0 : f > 1 ? 1 : f;
-        // doc: docs/dev/reference/vk-backend.md#window-origin
-        if (!g_lower_left) vp[i].y += vp[i].height, vp[i].height = -vp[i].height;   // upper left: NDC +1 on row y
-        if (vp[i].width <= 0) vp[i].width = 1;
-        viewport_limit(&vp[i], (int)i);
-    }
     for (uint32_t i = 0; i < nsc; i++) {
         VkRect2D s = g_st.nsc ? g_st.sc[i] : (VkRect2D){{0, 0}, {r->width, r->height}};
         if (s.offset.x < 0) s.extent.width = (uint32_t)((int32_t)s.extent.width + s.offset.x > 0 ? (int32_t)s.extent.width + s.offset.x : 0), s.offset.x = 0;
         if (s.offset.y < 0) s.extent.height = (uint32_t)((int32_t)s.extent.height + s.offset.y > 0 ? (int32_t)s.extent.height + s.offset.y : 0), s.offset.y = 0;
         sc[i] = s;
     }
-    vkCmdSetViewportWithCount(cb, nvp, vp);
+    vkCmdSetViewportWithCount(cb, nvp, r->vp);
     vkCmdSetScissorWithCount(cb, nsc, sc);
     static const VkCullModeFlags CULL[4] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT,
                                             VK_CULL_MODE_FRONT_AND_BACK};
@@ -683,6 +702,8 @@ static void draw_one(VkRec *r, Draw *d) {
             rt_log("vk exec: first draw with tessellation stages: program %#llx, primitive %d, patch size %d",
                    (unsigned long long)g_st.program, d->mode, k.patch_points);
     }
+    viewports(r, has_viewport_fix(p->stage[2]), p->stage[0] ? p->stage[0]->key : "-",
+              p->stage[2] ? p->stage[2]->key : "-");   // before binding: the fan-out program reads r->vp_k
     if (!vk_exec_bind(r, p, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, d->base_instance)) {
         vk_trace_log("draw of program %#llx: binding failed: skipped", (unsigned long long)g_st.program);
         g_skipped++;
@@ -903,10 +924,15 @@ void vk_exec_stats_log(void) {
            (unsigned long long)g_cond_skipped, (unsigned long long)g_patch_draws, (unsigned long long)g_tess_binds);
     vk_counter_stats_log();
     vk_indirect_stats_log();
-    if (g_vp_draws)
-        rt_log("vk exec: %llu draws in %llu frames (frames %llu to %llu) had a viewport past the device's limits, kept "
-               "inside them (vk-caps.md#viewport-limits)", (unsigned long long)g_vp_draws, (unsigned long long)g_vp_frames,
-               (unsigned long long)g_vp_first, (unsigned long long)g_vp_last);
+    static const char *const VP_WHAT[2] = {"kept inside them (their projection changes)",
+                                           "corrected in the program that fans out by its viewport mask"};
+    for (int k = 0; k < 2; k++) {
+        const VpCount *c = k ? &g_vp_fixed : &g_vp_kept;
+        if (c->draws)
+            rt_log("vk exec: %llu draws in %llu frames (frames %llu to %llu) had a viewport past the device's limits, "
+                   "%s (vk-caps.md#viewport-limits)", (unsigned long long)c->draws, (unsigned long long)c->frames,
+                   (unsigned long long)c->first, (unsigned long long)c->last, VP_WHAT[k]);
+    }
     for (int i = 0; i < NVN_ID_COUNT; i++)
         if (g_unimpl[i]) rt_log("vk exec: not implemented: %s (%u times)", nvn_cmd_name(i), g_unimpl[i]);
 }

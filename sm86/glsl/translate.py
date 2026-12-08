@@ -44,6 +44,10 @@ class Options:
     # every generic output of a stage before the fragment stage starts at (0, 0, 0, 1), as on the console; False: left
     # undefined (the translation before 2026-12-08), only to compare pictures (sm86-translator.md#attributes)
     init_outputs: bool = True
+    # a passthrough program that fans out by its viewport mask moves each vertex by its viewport's coefficients (the
+    # `viewport_fix` binding) so a viewport past the device's limits keeps the game's picture; False: no binding (the
+    # translation before 2026-12-08; sm86-translator.md#viewport-mask-and-layer)
+    viewport_fix: bool = True
 
     def check(self) -> None:
         if self.gs_input not in GS_INPUT_VERTICES:
@@ -308,8 +312,12 @@ def passthrough_main(b: Builder, opts: Options) -> list[str]:
     lines = ["void main() {", "    sm_main();"]
     if b.viewport_fanout:
         lines.append(f"    if (((pt_vmask >> uint(gl_InvocationID % {b.viewport_fanout})) & 1u) == 0u) return;")
+    if b.viewport_fix:
+        lines.append(f"    vec4 vpk = vpfix.k[gl_InvocationID % {b.viewport_fanout}];")
     for v in verts:
         lines.append(f"    gl_Position = gl_in[{v}].gl_Position;")
+        if b.viewport_fix:
+            lines.append("    gl_Position.xy = gl_Position.xy * vpk.xy + gl_Position.w * vpk.zw;")
         lines += [f"    out_attr{g} = in_attr{g}[{v}];" for g in range(32)]
         if "Layer" in b.pt_written:
             lines.append("    gl_Layer = pt_layer;")
@@ -355,6 +363,7 @@ def translate(sph: Sph | None, insns: list[Insn], stage: str, shape: tuple[int, 
         b.needs.update(("maxGeometryInputComponents>=128", "maxGeometryOutputComponents>=128"))
         if b.viewport_fanout and sph.gs_invocations > 1:
             raise Unsupported("viewport mask in a passthrough geometry program with invocations")
+        b.viewport_fix = bool(b.viewport_fanout) and opts.viewport_fix
     head = declarations(b, opts, extra)
     entry = "void sm_main() {" if getattr(b, "passthrough", False) else "void main() {"
     decl = prologue(b, opts)

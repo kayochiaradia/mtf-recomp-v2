@@ -70,6 +70,7 @@ class Builder(AluOps, AttrOps, MemOps, TexOps, ThreadOps):
         self.zombie = False  # a compute program with BAR: a predicated EXIT keeps the lane going (translate)
         self.emits = self.atexit = False
         self.viewport_fanout = 0  # geometry: viewport mask emulated by invocations (translate.passthrough_main)
+        self.viewport_fix = False  # that program also corrects each viewport's position (the viewport_fix binding)
         self.images: dict[tuple[int, int], str] = {}
         self.images_written: set[tuple[int, int]] = set()   # stored to (SUST, SURED, SUATOM)
         self.textures: dict[tuple[int, int], str] = {}

@@ -172,6 +172,29 @@ class TranslateTest(unittest.TestCase):
         self.assertEqual(tr.glsl.count("gl_ViewportIndex = gl_InvocationID % 16;"), 3)
         self.compiles(tr, "geometry")
 
+    def test_passthrough_viewport_mask_corrects_each_viewport(self) -> None:
+        # vk-caps.md#viewport-limits: the back end's 16 coefficients move each copy for its viewport
+        header = _sm86.sph("geometry", w0=1 << 24)
+        code = [
+            word("lepc", Rd=0),
+            word("bmov_dst64_reg", Rb=0),
+            word("mov__RI", Rd=1, Sb=6),
+            word("ast", sz="32", Ra=RZ, Ra_offset=0x3A0, Rb=1, Rc=0),
+            word("exit"),
+            word("out", type="FINAL", Rd=RZ, Ra=0, Rb=RZ),
+            word("bmov_dst64_imm"),
+            word("exit"),
+        ]  # fmt: skip
+        tr = glsl_of("geometry", code, header)
+        self.assertIn("uniform VPFIX { vec4 k[16]; } vpfix;", tr.glsl)
+        self.assertIn("vec4 vpk = vpfix.k[gl_InvocationID % 16];", tr.glsl)
+        self.assertEqual(tr.glsl.count("gl_Position.xy = gl_Position.xy * vpk.xy + gl_Position.w * vpk.zw;"), 3)
+        self.assertEqual([b["kind"] for b in tr.builder.bindings][-1:], ["viewport_fix"])
+        self.compiles(tr, "geometry")
+        old = glsl_of("geometry", code, header, Options(viewport_fix=False))
+        self.assertNotIn("vpfix", old.glsl)
+        self.assertNotIn("viewport_fix", [b["kind"] for b in old.builder.bindings])
+
     def test_at_exit_handler_doing_more_is_refused(self) -> None:
         header = _sm86.sph("geometry", w0=1 << 24)
         with self.assertRaisesRegex(Unsupported, "at-exit handler runs MOV"):

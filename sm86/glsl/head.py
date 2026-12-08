@@ -37,7 +37,7 @@ SAMPLER_DIMS = {"sampler1D": 1, "sampler2D": 2, "sampler3D": 3, "samplerCube": 2
 # Per-stage descriptor counts Vulkan guarantees (the specification's "Required Limits" table): a program with more of a
 # kind records the limit it needs (docs/dev/reference/sm86-interface.md#needs). A combined sampler counts as a sampler
 # and as a sampled image; a bank's word view is a storage buffer.
-STAGE_LIMITS = (("maxPerStageDescriptorUniformBuffers", ("uniform_bank",), 12),
+STAGE_LIMITS = (("maxPerStageDescriptorUniformBuffers", ("uniform_bank", "viewport_fix"), 12),
                 ("maxPerStageDescriptorStorageBuffers", ("storage", "bank_words"), 4),
                 ("maxPerStageDescriptorSampledImages", ("texture",), 16),
                 ("maxPerStageDescriptorSamplers", ("texture",), 16),
@@ -183,6 +183,12 @@ def resources(b) -> list[str]:
         binds.append({"binding": nb, "kind": "image", "type": t, "handle": {"bank": bank, "byte": idx * 4},
                       "format": "r32ui" if fmt else None, "atomic": bool(fmt), "bindless": bank >= 3,
                       "written": (bank, idx) in b.images_written})  # fmt: skip
+        nb += 1
+    if b.viewport_fix:
+        # the back end's own 16 vec4: per viewport, the clip-space correction of one past the device's limits
+        # (docs/dev/reference/vk-caps.md#viewport-limits); identity (1, 1, 0, 0) for one inside them
+        head.append(f"layout(std140, binding = {nb}) uniform VPFIX {{ vec4 k[16]; }} vpfix;")
+        binds.append({"binding": nb, "kind": "viewport_fix"})
         nb += 1
     for bank, idx in sorted(b.txq_tex):
         n = SAMPLER_DIMS.get(b.textures[(bank, idx)].replace("Shadow", ""), 2)

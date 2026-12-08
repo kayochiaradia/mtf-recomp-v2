@@ -96,9 +96,9 @@ static void zero_buffer(Binds *B, const VkBinding *b, VkDescriptorType t) {
     add_buffer(B, b, t, z, 0, n < lim ? n : lim);
 }
 
-// Bank data the back end makes (driver banks, inline constants): copied to the job's arena.
+// Bank data the back end makes (driver banks, inline constants, viewport corrections): copied to the job's arena.
 static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data, uint32_t size) {
-    VkDescriptorType t = b->kind == VKB_UNIFORM_BANK ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    VkDescriptorType t = b->kind == VKB_BANK_WORDS ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     uint32_t n = size > b->bank_need ? size : b->bank_need;
     n = (n + 15) & ~15u;
     if (n > g_vk.caps.limits.maxUniformBufferRange) n = g_vk.caps.limits.maxUniformBufferRange;
@@ -238,6 +238,9 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
             if (!guest_buffer(r, B, b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, g, "storage buffer")) return 0;
             break;
         }
+        case VKB_VIEWPORT_FIX:   // doc: docs/dev/reference/vk-caps.md#viewport-limits
+            arena_bank(r, B, b, r->vp_k, sizeof r->vp_k);
+            break;
         default: bind_texture(B, s, b); break;
         }
     }

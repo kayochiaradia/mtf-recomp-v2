@@ -42,6 +42,9 @@ typedef struct {
     uint32_t layers;               // the open pass's layers (a layered target: a clear covers them all)
     const VkTexView *color[8], *depth;
     uint64_t draws, skipped, dispatches;
+    VkViewport vp[16];             // the draw's viewports as the device takes them (vk_viewport.c)
+    uint32_t nvp;
+    float vp_k[16][4];             // per viewport: the clip-space correction of the program that fans out (identity)
 } VkRec;
 
 extern VkNvnState g_st;
@@ -56,6 +59,14 @@ int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t gro
 
 // vk_exec_xfer.c
 void vk_exec_xfer(VkRec *r, const NvnOp *op);   // copies, clears, fills, updates, reports, events
+
+// vk_viewport.c: a viewport past the device's limits (docs/dev/reference/vk-caps.md#viewport-limits). Heights keep
+// their sign (the upper-left flip is in them).
+typedef struct { float max_w, max_h, lo, hi; } VkVpLimits;   // maxViewportDimensions, viewportBoundsRange
+int vk_viewport_clamp(VkViewport *v, const VkVpLimits *l);   // kept inside the limits (the projection changes); 1: was not
+// On an axis past the limits the viewport becomes the target's extent and k the clip-space correction that keeps the
+// game's window positions (x' = x k0 + w k2, y' = y k1 + w k3); k is the identity and 0 returned when it fits.
+int vk_viewport_correct(VkViewport *v, float k[4], const VkVpLimits *l, float target_w, float target_h);
 
 // A draw. Direct: count .. index_addr. Indirect (ind != 0): the GPU reads up to `max` records of `stride` bytes (0:
 // tightly packed) at GPU address ind, and the number of them to draw from count_addr when it is not 0.
