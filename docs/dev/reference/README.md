@@ -15,6 +15,7 @@ checks those anchors exist.
 | `threads.md` | Threads, virtual cores, core masks and the synchronization SVCs; leaving guest code. |
 | `loader.md` | Modules, relocations and import binding, the rtld lookup slot, host functions, SDK overrides, dispatch, the boot sequence. |
 | `services.md` | IPC messages and the system services the boot reaches: sm, lm, appletOE, applet storages, acc:u0, aoc:u, system settings, pctl, time, fsp-srv, ldr:ro, hid (pointer), friend:u; services not implemented yet; result modules. |
+| `system-surface.md` | Everything the game can ask of the system, read from its code: service names, interfaces, commands, request shapes, SVCs; the `game` and `host` columns of `docs/system-surface.tsv`; blind spots; how to regenerate. |
 | `nro-capture.md` | NRR version 1, the capture of the game's NRO. |
 | `nro-module.md` | (phase 4) The NRO as a module: setup order, the lifted module and its hash, mapping, the host's rtld, RoModule. |
 | `fs.md` | (phase 4) File systems: blob readers, the RomFS image, save file systems, fs results. |

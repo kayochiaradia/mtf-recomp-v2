@@ -6,6 +6,7 @@ from it; counts measured on it are fine.
 | File | Contents |
 |---|---|
 | `coverage.tsv` | One row per name the game uses (symbol, kind, namespace, state, where, test, note); `kind` is `import` (the names the game imports, generated and merged by `tools/coverage/make.py`), `svc` (the kernel's SVCs), `ipc` (a service command the host answers: `<interface>#<command id>`, the port name as namespace), later `nvn`. Checked by `tools/gate.py`. |
+| `system-surface.tsv` | One row per command the SDK's clients can send on the services the game may open (service, interface, command, name, request, game, host): whether the game's imports lead to it and whether this host answers it. Written by `tools/survey/surface.py`; the gate keeps `name` and `host` true (`dev/reference/system-surface.md`). |
 | `dev/` | For developers: `setup.md` (from nothing to the boot on this machine), `developing.md` (the everyday loop: build, self-tests, run, measure, debug), `symptoms.md` (fixed bugs: what was seen, first check, cause, fix), `reference/` (one page per subject) and `game/` (what was learnt about the game, as facts). |
 | `dev/reference/lifter.md` | The lifter (AArch64 to C): discovery, instruction classes, memory order, pointer authentication, MTE, system registers, traps, spin waits; the coverage tool, the differential test, the compile check. |
 | `dev/reference/layout.md` | Module bases, the NSO and NRO kinds behind one loader, the NRO slot, lifting one module alone, the generated-file marker. |
@@ -15,6 +16,7 @@ from it; counts measured on it are fine.
 | `dev/reference/threads.md` | (phase 3) Threads, the six virtual cores, core masks, WaitSynchronization, mutexes and condition variables, the address arbiter, leaving guest code. |
 | `dev/reference/loader.md` | (phase 3, 5a) NSO loading, relocations and import binding, the rtld lookup slot, host functions, SDK overrides, dispatch, the game glue, the boot sequence. |
 | `dev/reference/services.md` | (phase 3, 4, 5a) IPC messages and control requests, and each service the boot reaches with its commands (hid and friend:u since 5a); result modules. |
+| `dev/reference/system-surface.md` | The system surface found without running the game: service names, interfaces, commands and request shapes read from `sdk`, what the game's imports lead to, what the host answers, the blind spots, how to regenerate `system-surface.tsv`. |
 | `dev/reference/nro-capture.md` | (phase 3) NRR version 1, the capture of the game's NRO and its checks. |
 | `dev/reference/nro-module.md` | (phase 4) The NRO lifted and mapped at run time: setup order, its hash, mapping, the host's rtld, RoModule. |
 | `dev/reference/fs.md` | (phase 4) Blob readers, the RomFS image, save file systems, fs results. |
