@@ -1,0 +1,24 @@
+# Mario Tennis Fever 1.1.1, with --gpu vulkan: on the title screen the settings menu changes Language (a restart
+# row: Automatic -> Japanese) and closes; "Restart now" starts the program again with the same command line and ends
+# this run. The new run reads the language from settings.toml: its log says so, and the menu's own language
+# (menu-language automatic) follows it. Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
+# Run: mtf-recomp --gpu vulkan --gamepads 0 --pad-script <a copy of this file> --save-dir <a copy of a save>
+#      --config-dir <an empty folder> --seconds 45
+# The new run gets the same --pad-script and would restart again: once the first run has started, replace the copy's
+# content with "0 -" (nothing pressed), which the new run reads.
+20 A       # the title movie: skipped
+20.15 -
+23 PLUS+MINUS   # the menu opens on Graphics
+23.3 -
+24 R       # Sound
+24.15 -
+24.5 R     # Controls
+24.65 -
+25 R       # Game: Language focused
+25.15 -
+25.6 RIGHT # Automatic -> Japanese; a restart waits
+25.75 -
+26.3 B     # closing asks: Restart now (focused) or Later
+26.45 -
+27 A       # Restart now
+27.15 -

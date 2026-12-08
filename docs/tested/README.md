@@ -116,9 +116,11 @@ To check with a real controller of each family: start with it connected and see 
 <family> (<layout>) for player 1's <controller>` and the title screen's L and R in its style (Xbox LB and RB,
 PlayStation, Steam and generic L1 and R1).
 
-## Settings (plano-7 M1)
+## Settings (plano-7 M1, M3)
 
-Each setting of the menu, where its module reads it and what proved its effect: `settings.md`.
+Each setting of the menu, where its module reads it and what proved its effect: `settings.md`; the game runs that
+change them through the settings menu (V-Sync, full screen, the Advanced switches, vibration, language and restart,
+Restore tab, the menu's own rows) and the game's pause while the menu is open.
 
 ## Not tested
 
@@ -130,3 +132,5 @@ Each setting of the menu, where its module reads it and what proved its effect: 
 - A GPU whose subgroups cannot be 32 lanes running the game (llvmpipe has 8 lanes; it ran the self-tests only).
 - Steam Deck, macOS (MoltenVK), ARM PCs.
 - Linux running the game; Linux with a hardware GPU.
+- The settings menu with a real controller (Plus and Minus, the prompts' icons, the hold), and on a PC with two GPUs
+  (the GPU list): the runs drove it with a pad script and the keyboard.
