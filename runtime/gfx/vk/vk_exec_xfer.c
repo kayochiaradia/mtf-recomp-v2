@@ -6,7 +6,7 @@
 // from then on. Clears of the current render targets (ClearColor, ClearDepthStencil) stay inside the pass:
 // vkCmdClearAttachments over the first scissor rectangle. Counter reports, ReportValue and SignalEvent are written by
 // the completion thread once the GPU finished the submission (VkPost), as the console's GPU writes them when it gets
-// there; the front end's syncs only signal after that.
+// there; the front end's syncs only signal after that. Samples-passed counts: vk_exec_counter.c.
 #include <string.h>
 
 #include "nvn/nvn.h"
@@ -288,11 +288,8 @@ static void update_ubo(VkRec *r, const uint64_t *w) {
 // ---- reports and events (written by the completion thread)
 static void reports(VkRec *r, const NvnOp *op, const uint64_t *w) {
     if (op->proc == NVN_ID_nvnCommandBufferReportCounter) {
-        int counter = (int32_t)w[0];
-        if (counter != NVN_COUNTER_TYPE_TIMESTAMP && counter != NVN_COUNTER_TYPE_TIMESTAMP_TOP)
-            vk_exec_once("counter", "vk exec: counter %d is reported as 0 (only timestamps are measured)", counter);
-        vk_trace_log("ReportCounter %d to GPU %#llx", counter, (unsigned long long)w[1]);
-        vk_job_post(r->job, VKP_TIMESTAMP, w[1], 16, 0);
+        vk_trace_log("ReportCounter %d to GPU %#llx", (int32_t)w[0], (unsigned long long)w[1]);
+        vk_counter_report(r, (int32_t)w[0], w[1]);   // vk-backend.md#counters-and-render-conditions
     } else if (op->proc == NVN_ID_nvnCommandBufferReportValue) {
         vk_job_post(r->job, VKP_U32, w[1], 4, (uint32_t)w[0]);
     } else if (op->proc == NVN_ID_nvnCommandBufferSignalEvent) {

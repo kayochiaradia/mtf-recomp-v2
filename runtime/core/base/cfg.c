@@ -91,6 +91,9 @@ static const CfgRow ROWS[] = {
     {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
      "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the console (0: "
      "undefined, as before 2026-12-08; vk-pipelines.md#module-variants)"},
+    {"vk-occlusion", "MTF_VK_OCCLUSION", CFG_BOOL, "1", 0, 1,
+     "samples-passed counts measured with occlusion queries and render conditions evaluated (0: counts written as 0 "
+     "and every draw drawn, as before 2026-12-08; vk-backend.md#counters-and-render-conditions)"},
     {"vk-indirect-draws", "MTF_VK_INDIRECT_DRAWS", CFG_BOOL, "1", 0, 1,
      "indirect draws (the grass courts' blades) drawn with the GPU's own arguments (0: not drawn, as before "
      "2026-12-08; vk-backend.md#indirect-draws)"},

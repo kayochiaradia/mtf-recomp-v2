@@ -22,6 +22,7 @@ no translated shader asks for stay off).
 | vulkan-1.3 | the driver's API version |
 | dynamic-rendering | `dynamicRendering` and `synchronization2` |
 | timeline-semaphore | the fences of the GPU's progress |
+| host-query-reset | the completion thread resets the occlusion queries it read (`vk-backend.md#counters-and-render-conditions`; Vulkan 1.2 requires it) |
 | graphics-queue | a queue family with graphics and compute |
 | core-features | `independentBlend`, fragment and vertex stores and atomics, `imageCubeArray`, `shaderClipDistance`, `fullDrawIndexUint32` |
 | storage-image-without-format | `shaderStorageImageRead/WriteWithoutFormat` (the translation declares images without a format) |
@@ -41,6 +42,7 @@ no translated shader asks for stay off).
 | multi-draw-indirect | one indirect draw command per record (`vk-backend.md#indirect-draws`) |
 | draw-indirect-first-instance | an indirect record's base instance must be 0: the arguments are the GPU's, so it is not checked (logged at the first indirect draw) |
 | draw-indirect-count | `MultiDraw...IndirectCount` draws are not drawn (logged) |
+| occlusion-query-precise | a samples-passed count is 0 or some non-zero number: enough for the game's visibility tests, not for a count it would scale by |
 | device-fault | a lost GPU is reported without the driver's fault addresses |
 | nv-diagnostics | (debugging, with `--vk-serial`) a lost GPU's dump has no shader error details |
 | swapchain | off-screen only |

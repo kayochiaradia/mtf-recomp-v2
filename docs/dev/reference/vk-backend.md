@@ -146,6 +146,32 @@ the count forms are not drawn (`vk-caps.md`). Ported from the old project's `op_
 `op_draw_ind_multi` (`THIRD_PARTY_NOTICES.md`). The end of a run logs the indirect draws, the records at most, those
 with a GPU count and those not drawn.
 
+### Counters and render conditions
+
+`vk_exec_counter.c`. Samples passed (`NVN_COUNTER_TYPE_SAMPLES_PASSED`) is a running count on the queue:
+`ResetCounter` zeroes it, every draw after it adds the samples that passed the depth and stencil tests, `ReportCounter`
+writes the running value. Counted with Vulkan occlusion queries: after a reset the first draw of a pass begins one
+(precise where the device has `occlusion-query-precise`), which ends with the pass, or at the next report or reset.
+The game resets, draws what it tests, reports: counting stops at a report and starts again at the next reset; once the
+game reports twice without a reset between them every draw is counted from then on. The queries closed since the last
+report or reset form a segment, posted with the job (`VKP_SAMPLES`): the completion thread reads their results once
+the GPU finished it, adds them to the running count (a reset zeroes it) and writes a report's `{count, time}`. A draw
+the replay leaves out for a reason of its own while counting (a refused pipeline, a full query ring) makes that count
+at least 1, so the object it tests stays visible; a draw the game itself turned off adds nothing, as on the console.
+The ring's 4,096 slots are reset from the host by the completion thread (`host-query-reset`, which Vulkan 1.2
+requires).
+
+`SetRenderEnableConditional` is decided on the replay thread from the game's memory, not with
+`VK_EXT_conditional_rendering` (which compares one 32-bit word with zero; NVN compares the counters at `addr` and
+`addr + 16`: mode 0 draws when they are equal, mode 1 when they differ). A report not done yet (recorded earlier in
+the same job, or in a job the GPU has not finished) reads as 0 when it is a timestamp's (its counter word is 0) and
+as not known when it is a samples-passed count: such a condition, and one whose words are in no pool, draws, which
+costs at most the work the condition would have saved. The reports not done yet are found by address in a table of
+65,536 entries (the game reports hundreds of counters a frame and conditions on them later in the same submission;
+a report missing from it would read an older count). Draws and dispatches under a false condition are not recorded.
+Ported from the old project's `vk_exec_xfer.c` (`THIRD_PARTY_NOTICES.md`). The end of a run logs the reports, resets,
+queries and the conditions' outcomes; the draws a condition turned off are counted in the `SetRenderEnable` line.
+
 ### The frame trace
 
 `--vk-trace N` logs what the back end did with each command of frame N (each draw's shaders, targets, viewport,
@@ -203,6 +229,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
+| `--vk-occlusion 0` | samples-passed reports write 0 and render conditions are not evaluated, as before 2026-12-08 (default 1) |
 | `--vk-indirect-draws 0` | indirect draws not drawn, as before 2026-12-08 (to compare pictures; default 1) |
 | `--window`, `--vsync`, `--shots`, `--shot-dir` | presenting (`vk-present.md`) |
 
@@ -212,7 +239,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
   (the block-linear order both ways), `gfx-vk-replay` (`replay.md#the-self-test`: a synthetic capture of three
   frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`; without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
-  (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals). The gate
+  (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
+  `gfx-vk-counter` (the reports not done yet, the condition, the running count, when draws are counted). The gate
   runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).
@@ -228,8 +256,12 @@ and events are written by the GPU as it reaches them; the display shows a presen
   (`docs/dev/game/rendering.md#known-problems`).
 - A viewport larger than the device's limits (seen once: 54,391 x 61,604 at the court's load) is clamped, which
   changes the projection of that draw; the clip-space correction is not written (`vk-caps.md#viewport-limits`).
-- Render conditions (`SetRenderEnable` by a counter) and samples-passed counts are not evaluated: every draw is drawn
-  and counters read 0.
+- A render condition on a samples-passed report the GPU has not done when the replay reaches it draws. In this game
+  that is every condition measured (`docs/dev/game/rendering.md#the-pictures-phase-5c`): its report was made earlier
+  in the same submission or in one still on the GPU (which of the two was not traced), so no draw is turned off and
+  the GPU work the conditions would save is not saved.
+  Deciding them needs the comparison made on the GPU (`VK_EXT_conditional_rendering` reading a word a copy or a
+  dispatch writes from the query results), not written.
 - A `samplerCube` binding over a 2D texture binds the dummy texture.
 - Transform feedback is not translated (`sm86-translator.md#known-problems`).
 - `?` boxes in a few texts come from the stand-in font (`fonts.md`), not from this back end.
@@ -244,6 +276,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |
 | `runtime/gfx/vk/vk_exec_indirect.c` | indirect draws |
+| `runtime/gfx/vk/vk_exec_counter.c` | samples-passed counts, render conditions |
 | `runtime/gfx/vk/vk_state.c`, `vk_sampler.c` | NVN state objects; samplers |
 | `runtime/gfx/vk/vk_tex.c`, `vk_swz.c`, `vk_astc.c`, `vk_format.c` | textures, block-linear order, ASTC, formats |
 | `runtime/gfx/vk/vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | shaders, module variants, pipelines |
