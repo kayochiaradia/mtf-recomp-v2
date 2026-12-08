@@ -27,7 +27,8 @@ into its stage's range), one layout per program (its shaders), shared by every p
 
 Vulkan checks the interface between stages and the vertex input types, where the console's driver does not. Three
 cases in this game's shaders need the module changed for one pipeline (`vk_spirv.c`, on the SPIR-V words; a variant
-is made once per shader and change, and the shader's own module is used when nothing changes):
+is made once per translation and change, under the translation's lock (`vk-shaders.md#translations-and-front-end-shaders`),
+and the shader's own module is used when nothing changes):
 
 - **Integer vertex formats.** The translation reads every attribute as `vec4`; an attribute whose format is an
   integer (`R8G8B8A8_UINT`, ...) must be read by an integer input (the validation layer's 08733). The variant retypes
@@ -143,4 +144,4 @@ live route under `--vk-validation 1` checks every pipeline the game makes (run L
 |---|---|
 | `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines, the cache file and its saver |
 | `runtime/gfx/vk/vk_spirv.c` | module variants |
-| `runtime/gfx/vk/vk_shader.c` | modules and their variants per shader |
+| `runtime/gfx/vk/vk_shader.c` | modules and their variants per translation |

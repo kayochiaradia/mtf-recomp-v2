@@ -492,8 +492,8 @@ static void t_vk_import(Cpu *c) {
 // the synthetic capture replayed with the replay's own end held back: the back end is still running, with pipelines
 // made. NULL when it could not be made (the reason checked and logged).
 static void held_finish(void) {}
-static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_close)(void), char *dir, size_t dcap,
-                                  char *cache, size_t ccap) {
+static const GfxBackend *made_over(const char *name, VkConfig *cfg, void (*on_close)(void), char *dir, size_t dcap,
+                                   char *cache, size_t ccap) {
     char why[512], path[1100];
     CHECK(st_folder(name, dir, dcap));
     CHECK(plat_mkdir_p(dir));
@@ -515,6 +515,12 @@ static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_clo
     }
     snprintf(cache, ccap, "%s", vk_pipe_cache_path());
     plat_file_delete(cache);
+    return be;
+}
+
+static void replay_held(const GfxBackend *be, const char *dir) {
+    char why[512], path[1100];
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
     uint64_t made0, made, failed, ns, max_ns, loaded;
     vk_pipe_stats(&made0, &failed, &ns, &max_ns, &loaded);
     GfxBackend held = *be;
@@ -524,6 +530,12 @@ static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_clo
     CHECK_EQ(replay_run(path, &held, &o, &st, why, sizeof why), 0);
     vk_pipe_stats(&made, &failed, &ns, &max_ns, &loaded);
     CHECK(made > made0);
+}
+
+static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_close)(void), char *dir, size_t dcap,
+                                  char *cache, size_t ccap) {
+    const GfxBackend *be = made_over(name, cfg, on_close, dir, dcap, cache, ccap);
+    if (be) replay_held(be, dir);
     return be;
 }
 
@@ -612,11 +624,95 @@ static void t_vk_cache_autosave(Cpu *c) {
     vk_pipe_saver_quiet(5000000000ull);
 }
 
+// Translations loaded by key ahead of their first use (for pipelines made ahead of their draws), on any thread: a key with its files loads once however many threads ask at once; a wrong stage, a key with no files and a
+// key that is not 64 lower-case hex digits give none. The replay's front-end shaders with those keys then take the
+// loaded translation (the same module) instead of loading it again. Eight threads asking for a module's variants at
+// once get one variant per change (the variant list was grown without a lock before 2026-12-08).
+// doc: docs/dev/reference/vk-shaders.md#translations-and-front-end-shaders
+typedef struct { const char *key; int stage; VkShader *got; } ByKey;
+static void by_key_thread(void *arg) {
+    ByKey *k = arg;
+    k->got = vk_shader_by_key(k->key, k->stage);
+}
+
+enum { NCHANGE = 16 };
+static VkSpirvChange change_n(int i) {   // integer inputs, then outputs demoted one location each
+    return (VkSpirvChange){0, i < 2 ? 0 : 1u << (i - 2), i == 0, i == 1, 1};
+}
+typedef struct { VkShader *s; VkShaderModule m[NCHANGE]; int same; } VarCtx;
+static void variant_thread(void *arg) {
+    VarCtx *v = arg;
+    v->same = 1;
+    for (int i = 0; i < 20 * NCHANGE; i++) {
+        VkSpirvChange c = change_n(i % NCHANGE);
+        VkShaderModule m = vk_shader_module(v->s, &c);
+        if (i < NCHANGE) v->m[i] = m;
+        else v->same &= m == v->m[i % NCHANGE];
+    }
+}
+
+static void t_vk_shader_by_key(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300], a1[65], b2[65], dd[65], bad[65];
+    if (vk_skipped("gfx-vk-shader-by-key")) return;
+    VkConfig cfg;
+    const GfxBackend *be = made_over("vk-by-key", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    for (int i = 0; i < 32; i++)
+        snprintf(a1 + 2 * i, 3, "a1"), snprintf(b2 + 2 * i, 3, "b2"), snprintf(dd + 2 * i, 3, "dd");
+    uint64_t ahead0, adopted0, ahead, adopted;
+    vk_shader_stats_ahead(&ahead0, &adopted0);
+    ByKey k[8];
+    PlatThread *t[8];
+    for (int i = 0; i < 8; i++) k[i] = (ByKey){i < 4 ? a1 : b2, i < 4 ? 0 : 1, NULL};
+    for (int i = 0; i < 8; i++) t[i] = plat_thread_start(by_key_thread, &k[i], 1 << 18, "by-key");
+    for (int i = 0; i < 8; i++)
+        if (t[i]) plat_thread_join(t[i]);
+    VkShader *vs = k[0].got, *fs = k[4].got;
+    CHECK(vs && vs->module && fs && fs->module);
+    for (int i = 1; i < 8; i++) CHECK(k[i].got == (i < 4 ? vs : fs));
+    vk_shader_stats_ahead(&ahead, &adopted);
+    CHECK_EQ(ahead - ahead0, 2);   // once each
+    CHECK(vk_shader_by_key(a1, 0) == vs);
+    CHECK(vk_shader_by_key(a1, 1) == NULL);   // its description says vertex
+    CHECK(vk_shader_by_key(dd, 0) == NULL);   // no files
+    snprintf(bad, sizeof bad, "%s", a1);
+    bad[5] = 'A';
+    CHECK(vk_shader_by_key(bad, 0) == NULL);
+    snprintf(bad, sizeof bad, "../%s", a1 + 3);
+    CHECK(vk_shader_by_key(bad, 0) == NULL);
+    CHECK(vk_shader_by_key(a1 + 1, 0) == NULL);   // 63 digits
+    CHECK(vk_shader_by_key(a1, 6) == NULL && vk_shader_by_key(a1, -1) == NULL && vk_shader_by_key(NULL, 0) == NULL);
+    VarCtx v[8];
+    for (int i = 0; i < 8; i++) v[i] = (VarCtx){vs, {0}, 0};
+    for (int i = 0; i < 8; i++) t[i] = plat_thread_start(variant_thread, &v[i], 1 << 18, "variants");
+    for (int i = 0; i < 8; i++)
+        if (t[i]) plat_thread_join(t[i]);
+    int agree = 1;
+    for (int i = 0; i < 8; i++) {
+        agree &= v[i].same;
+        for (int j = 0; j < NCHANGE; j++) agree &= v[i].m[j] && v[i].m[j] == v[0].m[j];
+    }
+    CHECK(agree);
+    CHECK_EQ(vs->nvar, NCHANGE);
+    CHECK(v[0].m[0] != vs->module);   // an integer input: a module of its own
+    replay_held(be, dir);
+    vk_shader_stats_ahead(&ahead, &adopted);
+    CHECK_EQ(adopted - adopted0, 2);   // the vertex and the first fragment program; the other was loaded as before
+    const VkShader *fvs = vk_shader_get(VS_ID), *ffs = vk_shader_get(FS_ID), *ff1 = vk_shader_get(FS1_ID);
+    CHECK(fvs && fvs->module == vs->module && fvs->tid == vs->tid && fvs->tr == vs);
+    CHECK(ffs && ffs->module == fs->module && ffs->tid == fs->tid);
+    CHECK(ff1 && ff1->module && ff1->tid != fs->tid && ff1->c1 != NULL);
+    be->finish();
+    gfx_host_set(NULL);
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
     {"gfx-vk-import", NULL, t_vk_import},
     {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},
+    {"gfx-vk-shader-by-key", NULL, t_vk_shader_by_key},
     {NULL, NULL, NULL},
 };

@@ -224,7 +224,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
   (the block-linear order both ways), `gfx-vk-replay` (`replay.md#the-self-test`: a synthetic capture of three
   frames drawn, copied and read back, CPU writes between frames, reports and events), `gfx-vk-import` and
   `gfx-vk-window-closed` (the close asked of the present thread ends the run on a thread that is not the back end's,
-  the pipeline cache file exists afterwards and the driver takes it at the next start); without a
+  the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
+  (`vk-pipelines.md#saved-during-the-run`) and `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's

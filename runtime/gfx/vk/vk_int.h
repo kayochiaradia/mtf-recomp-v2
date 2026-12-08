@@ -249,7 +249,9 @@ typedef struct {
     char type[24];          // texture/image: the GLSL type ("sampler2DArrayShadow", "image2D", ...)
 } VkBinding;
 typedef struct VkShader {
-    uint64_t id;            // the front end's id (gfx_shader)
+    uint64_t id;            // the front end's id (gfx_shader); 0 on a translation
+    uint64_t tid;           // its translation's number: one per key and stage, the same for every front-end shader
+    struct VkShader *tr;    // a front-end shader's translation (whose module variants it uses); NULL on a translation
     int stage;              // NVN stage: VS 0, FS 1, GS 2, TCS 3, TES 4, CS 5
     char key[65];
     VkShaderModule module;  // NULL: not usable (missing says why)
@@ -281,16 +283,22 @@ typedef struct VkShader {
 // doc: docs/dev/reference/vk-pipelines.md#module-variants
 typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in, init_in; } VkSpirvChange;
 uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, size_t *out_n, char *why, size_t cap);
-// The module of s with change c (the shader's own when c changes nothing; made once per change; the replay thread).
+// The module of s with change c (the shader's own when c changes nothing; made once per change of its translation,
+// under the translation's lock: any thread that makes pipelines).
 VkShaderModule vk_shader_module(VkShader *s, const VkSpirvChange *c);
 void vk_shader_note(const GfxShader *s);      // the front end made it (its bytes stay valid for the run)
 // The usable shader of front-end shader id: loaded on first use (translated first on a dev machine); NULL while a
 // translation runs or for an unknown id; a shader with module NULL cannot be used (missing says why, logged once).
 VkShader *vk_shader_get(uint64_t id);
+// The translation of key (64 hex digits) and stage, loaded ahead of any front-end shader with that key (any thread);
+// NULL when it has no translation file yet, is refused, or key or stage are not valid. A front-end shader with that
+// key made later adopts it. doc: docs/dev/reference/vk-shaders.md#translations-and-front-end-shaders
+VkShader *vk_shader_by_key(const char *key, int stage);
 VkShaderStageFlagBits vk_shader_vk_stage(int nvn_stage);
 void vk_program_note(const GfxProgram *p, int alive);
 int vk_program_get(uint64_t serial, uint32_t *mask, uint64_t shader[8]);   // 0 unknown program
 void vk_shader_stats(uint64_t *loaded, uint64_t *translated, uint64_t *missing, uint64_t *translate_ns);
+void vk_shader_stats_ahead(uint64_t *ahead, uint64_t *adopted);   // loaded by key ahead; front-end shaders adopting
 void vk_shader_destroy(void);
 
 // ---- NVN state objects (vk_state.c): the driver's bit layout, tools/survey/nvn_state_layout.py
