@@ -1436,36 +1436,36 @@ nfc:user	nn::nfc::detail::IUser	1300		type 6, in 0x10, A1, B1, domain	no	missing
 nfc:user	nn::nfc::detail::IUser	1301		type 6, in 0x8, domain	no	missing: no service
 nfc:user	nn::nfc::detail::IUser	1302		type 6, in 0x8, domain	no	missing: no service
 nfc:user	nn::nfc::detail::IUserManager	0		type 6, in 0x0, domain	no	missing: no service
-nfp:user	nn::nfp::detail::IUser	0		type 6, in 0x10, A1, pid, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	1		type 6, in 0x0, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	2		type 6, in 0x0, C3, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	3		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	4		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	5		type 6, in 0x10, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	6		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	7		type 6, in 0xc, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	8		type 6, in 0x8, B1, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	9		type 6, in 0x8, A1, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	10		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	11		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	12		type 6, in 0xc, A1, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	13		type 6, in 0x8, C3, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	14		type 6, in 0x8, C3, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	15		type 6, in 0x8, C3, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	16		type 6, in 0x8, C3, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	17		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	18		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	19		type 6, in 0x0, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	20		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	21		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	22		type 6, in 0x8, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	23		type 6, in 0x0, domain	yes	missing: no service
-nfp:user	nn::nfp::detail::IUser	24		type 6, in 0xc, A1, domain	open	missing: no service
-nfp:user	nn::nfp::detail::IUser	300		type 6, in 0x18, A1, pid, domain	open	missing: no service
-nfp:user	nn::nfp::detail::IUser	301		type 6, in 0x8, C3, domain	open	missing: no service
-nfp:user	nn::nfp::detail::IUser	302		type 6, in 0x8, B1, domain	open	missing: no service
-nfp:user	nn::nfp::detail::IUser	303		type 6, in 0x8, A1, domain	open	missing: no service
-nfp:user	nn::nfp::detail::IUserManager	0		type 6, in 0x0, domain	yes	missing: no service
+nfp:user	nn::nfp::detail::IUser	0	InitializeNfp	type 6, in 0x10, A1, pid, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	1	FinalizeNfp	type 6, in 0x0, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	2	ListDevices	type 6, in 0x0, C3, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	3	StartDetection	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	4	StopDetection	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	5	Mount	type 6, in 0x10, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	6	Unmount	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	7	OpenApplicationArea	type 6, in 0xc, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	8	GetApplicationArea	type 6, in 0x8, B1, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	9	SetApplicationArea	type 6, in 0x8, A1, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	10	Flush	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	11	Restore	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	12	CreateApplicationArea	type 6, in 0xc, A1, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	13	GetTagInfo	type 6, in 0x8, C3, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	14	GetRegisterInfo	type 6, in 0x8, C3, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	15	GetCommonInfo	type 6, in 0x8, C3, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	16	GetModelInfo	type 6, in 0x8, C3, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	17	AttachActivateEvent	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	18	AttachDeactivateEvent	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	19	GetState	type 6, in 0x0, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	20	GetDeviceState	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	21	GetNpadId	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	22	GetApplicationAreaSize	type 6, in 0x8, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	23	AttachAvailabilityChangeEvent	type 6, in 0x0, domain	yes	tested
+nfp:user	nn::nfp::detail::IUser	24	RecreateApplicationArea	type 6, in 0xc, A1, domain	open	tested
+nfp:user	nn::nfp::detail::IUser	300	InitializeWithExtendedApplicationArea	type 6, in 0x18, A1, pid, domain	open	tested
+nfp:user	nn::nfp::detail::IUser	301	GetExtendedApplicationAreaInfo	type 6, in 0x8, C3, domain	open	tested
+nfp:user	nn::nfp::detail::IUser	302	GetExtendedApplicationArea	type 6, in 0x8, B1, domain	open	tested
+nfp:user	nn::nfp::detail::IUser	303	SetExtendedApplicationArea	type 6, in 0x8, A1, domain	open	tested
+nfp:user	nn::nfp::detail::IUserManager	0	CreateUserInterface	type 6, in 0x0, domain	yes	tested
 ngc:u	nn::ngc::detail::IService	0		type 6, in 0x0	yes	missing: no service
 ngc:u	nn::ngc::detail::IService	1		type 6, in 0x18, A1	yes	missing: no service
 ngc:u	nn::ngc::detail::IService	2		type 6, in 0x18, A1, B1	yes	missing: no service
