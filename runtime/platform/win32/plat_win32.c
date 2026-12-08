@@ -66,6 +66,7 @@ void plat_thread_detach(PlatThread *t) {
 
 uint32_t plat_thread_id(void) { return GetCurrentThreadId(); }
 void plat_yield(void) { SwitchToThread(); }
+void plat_thread_background(void) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
 
 uint32_t plat_cpu_count(void) {
     DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
@@ -90,6 +91,13 @@ int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns) {
 
 void plat_cond_signal(PlatCond *c) { WakeConditionVariable((PCONDITION_VARIABLE)c->o); }
 void plat_cond_broadcast(PlatCond *c) { WakeAllConditionVariable((PCONDITION_VARIABLE)c->o); }
+
+_Static_assert(sizeof(SRWLOCK) <= PLAT_RWLOCK_BYTES, "SRWLOCK (shared)");
+void plat_rw_lock_shared(PlatRwLock *l) { AcquireSRWLockShared((PSRWLOCK)l->o); }
+void plat_rw_unlock_shared(PlatRwLock *l) { ReleaseSRWLockShared((PSRWLOCK)l->o); }
+void plat_rw_lock(PlatRwLock *l) { AcquireSRWLockExclusive((PSRWLOCK)l->o); }
+int plat_rw_trylock(PlatRwLock *l) { return TryAcquireSRWLockExclusive((PSRWLOCK)l->o) != 0; }
+void plat_rw_unlock(PlatRwLock *l) { ReleaseSRWLockExclusive((PSRWLOCK)l->o); }
 
 // ---- time
 static uint64_t qpc_hz;

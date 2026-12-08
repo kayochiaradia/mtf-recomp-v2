@@ -379,6 +379,15 @@ default = "@build/cache"
 help = "folder of the Vulkan pipeline cache"
 
 [[option]]
+key = "vk-cache-autosave"
+env = "MTF_VK_CACHE_AUTOSAVE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "save the pipeline cache during the run, on a background thread, once pipelines were made and none for 5 s, so a run that crashes keeps them (0: written at the end of the run only, as before 2026-12-08; vk-pipelines.md#saved-during-the-run)"
+
+[[option]]
 key = "replay"
 env = "MTF_REPLAY"
 type = "str"

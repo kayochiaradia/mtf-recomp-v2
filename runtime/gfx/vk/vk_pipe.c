@@ -29,6 +29,14 @@ static LayoutEntry *g_layouts;
 static VkPipelineCache g_cache;
 static uint64_t g_made, g_failed, g_ns, g_max_ns, g_cache_loaded;
 static char g_cache_path[1200];
+// Pipelines are made into g_cache holding g_cache_use shared; a save copies the cache's data holding it exclusive, so
+// no pipeline is being made into the cache while the driver reads it. Vulkan allows both at once, but Intel's Windows
+// driver crashed on it (totk-pc-recomp issue 681): the lock is taken on every driver. Lock order: g_save_lock, then
+// g_cache_use; the saver's g_saver_lock is never held across either.
+static PlatRwLock g_cache_use;
+static PlatMutex g_save_lock;            // one save at a time
+static uint64_t g_last_new_ns;           // when the last pipeline was made (plat_now_ns)
+static size_t g_cache_bytes;             // the cache's size as last read from the file or written to it
 
 static uint64_t key_hash(const void *k, size_t n) {
     const uint8_t *p = k;
@@ -92,7 +100,8 @@ static void timed(uint64_t t0, VkResult r, const char *what, const char *key) {
     g_ns += ns;
     if (ns > g_max_ns) g_max_ns = ns;
     if (r == VK_SUCCESS) {
-        g_made++;
+        __atomic_store_n(&g_last_new_ns, plat_now_ns(), __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_made, 1, __ATOMIC_RELAXED);
         if (ns > 17000000) rt_log("vk pipe: a %s pipeline (%s) took %.1f ms to make: a hitch", what, key, ns / 1e6);
     } else {
         g_failed++;
@@ -222,7 +231,9 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     ci.layout = layout;
     VkPipeline pipe = VK_NULL_HANDLE;
     uint64_t t0 = plat_now_ns();
+    plat_rw_lock_shared(&g_cache_use);
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, &ci, NULL, &pipe);
+    plat_rw_unlock_shared(&g_cache_use);
     char name[64];
     snprintf(name, sizeof name, "vs %.12s fs %.12s", st[0]->key, st[1] ? st[1]->key : "-");
     timed(t0, r, "graphics", name);
@@ -266,13 +277,16 @@ VkPipe *vk_pipe_compute(VkShader *cs) {
     ci.stage = stage_info(cs, cs->module, NULL, &sub), ci.layout = l->layout;
     if (ci.stage.pNext && cs->workgroup[0] % 32 == 0) ci.stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     uint64_t t0 = plat_now_ns();
+    plat_rw_lock_shared(&g_cache_use);
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, &e->p.pipe);
+    plat_rw_unlock_shared(&g_cache_use);
     timed(t0, r, "compute", cs->key);
     if (r != VK_SUCCESS) e->p.pipe = VK_NULL_HANDLE;
     return &e->p;
 }
 
 // ---- the driver's pipeline cache on disk, one file per device and driver (the driver checks its own header too)
+static void saver_start(void);
 void vk_pipe_cache_load(void) {
     const uint8_t *u = g_vk.props.pipelineCacheUUID;
     snprintf(g_cache_path, sizeof g_cache_path,
@@ -288,8 +302,10 @@ void vk_pipe_cache_load(void) {
         n = 0;
     }
     g_cache_loaded = data ? n : 0;
+    g_cache_bytes = (size_t)g_cache_loaded;
     rt_log("vk pipe: pipeline cache %s: %llu bytes read", g_cache_path, (unsigned long long)g_cache_loaded);
     free(data);
+    saver_start();
 }
 
 void vk_pipe_cache_save_to(const char *path) {
@@ -303,10 +319,110 @@ void vk_pipe_cache_save_to(const char *path) {
     free(data);
 }
 
-void vk_pipe_cache_save(void) {
-    plat_mkdir_p(g_vkcfg.cache_dir);
-    vk_pipe_cache_save_to(g_cache_path);
+// One save of the cache to its file. At the end of the run (during 0) it queues for g_cache_use and always writes;
+// during the run it only tries for it, for about 2 s (a queued exclusive request on an SRW lock holds back new shared
+// ones: the replay thread's next pipeline would wait for it), then puts the save off, and writes only when the data
+// grew since the last write (the size, as mkw-recomp's cache_written). Only the copy holds g_cache_use; the file is
+// written after (plat_file_replace: a torn write never replaces the last whole file). 1: written or nothing new.
+// doc: docs/dev/reference/vk-pipelines.md#saved-during-the-run
+static uint64_t g_saves, g_save_put_off;
+static int cache_save(int during) {
+    plat_mutex_lock(&g_save_lock);
+    if (!g_cache) {
+        plat_mutex_unlock(&g_save_lock);
+        return 1;
+    }
+    uint64_t t0 = plat_now_ns();
+    int got = 1;
+    if (!during) plat_rw_lock(&g_cache_use);
+    else
+        for (int i = 0; i < 1000 && !(got = plat_rw_trylock(&g_cache_use)); i++) plat_sleep_ns(2000000);
+    if (!got) {
+        g_save_put_off++;
+        rt_log("vk pipe: the pipeline cache's save put off: pipelines were being made for %.0f ms",
+               (plat_now_ns() - t0) / 1e6);
+        plat_mutex_unlock(&g_save_lock);
+        return 0;
+    }
+    uint64_t t1 = plat_now_ns();
+    size_t n = 0;
+    uint8_t *data = NULL;
+    int ok = vkGetPipelineCacheData(g_vk.dev, g_cache, &n, NULL) == VK_SUCCESS && n;
+    if (ok && during && n == g_cache_bytes) {   // nothing new in it
+        plat_rw_unlock(&g_cache_use);
+        plat_mutex_unlock(&g_save_lock);
+        return 1;
+    }
+    if (ok) ok = (data = malloc(n)) && vkGetPipelineCacheData(g_vk.dev, g_cache, &n, data) == VK_SUCCESS;
+    plat_rw_unlock(&g_cache_use);
+    uint64_t t2 = plat_now_ns();
+    if (ok) {
+        plat_mkdir_p(g_vkcfg.cache_dir);
+        ok = plat_file_replace(g_cache_path, data, n);
+    }
+    if (ok) g_cache_bytes = n, g_saves += (uint64_t)during;
+    if (!ok) rt_log("vk pipe: the pipeline cache could not be written to %s", g_cache_path);
+    else if (during)
+        rt_log("vk pipe: pipeline cache saved during the run: %zu bytes, %llu pipelines made so far; the copy held "
+               "pipeline making %.1f ms after %.1f ms waiting for it, written in %.1f ms", n,
+               (unsigned long long)__atomic_load_n(&g_made, __ATOMIC_RELAXED), (t2 - t1) / 1e6, (t1 - t0) / 1e6,
+               (plat_now_ns() - t2) / 1e6);
+    else rt_log("vk pipe: pipeline cache written: %zu bytes to %s", n, g_cache_path);
+    free(data);
+    plat_mutex_unlock(&g_save_lock);
+    return ok;
 }
+
+void vk_pipe_cache_save(void) { cache_save(0); }
+
+// The saver (--vk-cache-autosave 1): a background thread that saves the cache once pipelines were made and none for
+// 5 s (the 500 ms poll is the resolution), so a run that ends without its end (a crash, the process killed) keeps what
+// it made. Never the replay or the present thread: the copy and the write take tens of ms on a large cache.
+// doc: docs/dev/reference/vk-pipelines.md#saved-during-the-run
+enum { SAVER_POLL_NS = 500000000 };
+static uint64_t g_quiet_ns = 5000000000ull;
+static PlatThread *g_saver;
+static PlatMutex g_saver_lock;
+static PlatCond g_saver_cond;
+static int g_saver_stop;
+
+static void saver_main(void *arg) {
+    (void)arg;
+    plat_thread_background();
+    uint64_t saved = __atomic_load_n(&g_made, __ATOMIC_RELAXED);   // pipelines made by the last save (or the start)
+    plat_mutex_lock(&g_saver_lock);
+    while (!g_saver_stop) {
+        plat_cond_wait_ns(&g_saver_cond, &g_saver_lock, SAVER_POLL_NS);
+        uint64_t made = __atomic_load_n(&g_made, __ATOMIC_RELAXED);
+        if (g_saver_stop || made == saved ||
+            plat_now_ns() - __atomic_load_n(&g_last_new_ns, __ATOMIC_RELAXED) < g_quiet_ns)
+            continue;
+        plat_mutex_unlock(&g_saver_lock);
+        if (cache_save(1)) saved = made;
+        plat_mutex_lock(&g_saver_lock);
+    }
+    plat_mutex_unlock(&g_saver_lock);
+}
+
+static void saver_start(void) {
+    g_saver_stop = 0, g_saves = g_save_put_off = 0;
+    if (!cfg_bool("vk-cache-autosave")) return;
+    if (!(g_saver = plat_thread_start(saver_main, NULL, 1 << 18, "vk-cache-save")))
+        rt_log("vk pipe: the cache saver could not be started: the pipeline cache is written at the end of the run only");
+}
+
+static void saver_stop(void) {
+    if (!g_saver) return;
+    plat_mutex_lock(&g_saver_lock);
+    g_saver_stop = 1;
+    plat_cond_broadcast(&g_saver_cond);
+    plat_mutex_unlock(&g_saver_lock);
+    plat_thread_join(g_saver);
+    g_saver = NULL;
+}
+
+void vk_pipe_saver_quiet(uint64_t ns) { g_quiet_ns = ns; }
+uint64_t vk_pipe_saves(void) { return g_saves; }
 
 const char *vk_pipe_cache_path(void) { return g_cache_path; }
 
@@ -315,6 +431,7 @@ void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max
 }
 
 void vk_pipe_destroy(void) {
+    saver_stop();
     vk_pipe_cache_save();
     for (int b = 0; b < BUCKETS; b++)
         while (g_pipes[b]) {
@@ -332,6 +449,7 @@ void vk_pipe_destroy(void) {
     }
     if (g_cache) vkDestroyPipelineCache(g_vk.dev, g_cache, NULL);
     g_cache = VK_NULL_HANDLE;
-    rt_log("vk pipe: %llu pipelines made in %.1f ms (longest %.1f ms), %llu failed", (unsigned long long)g_made,
-           g_ns / 1e6, g_max_ns / 1e6, (unsigned long long)g_failed);
+    rt_log("vk pipe: %llu pipelines made in %.1f ms (longest %.1f ms), %llu failed; the cache saved %llu times during "
+           "the run, %llu saves put off", (unsigned long long)g_made, g_ns / 1e6, g_max_ns / 1e6,
+           (unsigned long long)g_failed, (unsigned long long)g_saves, (unsigned long long)g_save_put_off);
 }

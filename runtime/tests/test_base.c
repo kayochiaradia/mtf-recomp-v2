@@ -88,11 +88,50 @@ static void t_png(Cpu *c) {
     free(f);
 }
 
+// The shared/exclusive lock (the pipeline cache's: vk-pipelines.md#saved-during-the-run): an exclusive try fails while
+// another thread holds it shared and succeeds once it let go; a background thread holds it shared like any other.
+typedef struct { PlatRwLock *l; int held, release; } RwCtx;
+static void rw_holder(void *arg) {
+    RwCtx *x = arg;
+    plat_thread_background();
+    plat_rw_lock_shared(x->l);
+    __atomic_store_n(&x->held, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&x->release, __ATOMIC_ACQUIRE)) plat_sleep_ns(1000000);
+    plat_rw_unlock_shared(x->l);
+}
+
+static void t_rwlock(Cpu *c) {
+    (void)c;
+    static PlatRwLock l;   // zero: ready
+    plat_rw_lock_shared(&l);
+    CHECK(!plat_rw_trylock(&l));
+    plat_rw_unlock_shared(&l);
+    CHECK(plat_rw_trylock(&l));
+    plat_rw_unlock(&l);
+    RwCtx x = {&l, 0, 0};
+    PlatThread *t = plat_thread_start(rw_holder, &x, 0, "rw-holder");
+    CHECK(t != NULL);
+    if (!t) return;
+    uint64_t end = plat_now_ns() + 5000000000ull;
+    while (!__atomic_load_n(&x.held, __ATOMIC_ACQUIRE) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    CHECK(__atomic_load_n(&x.held, __ATOMIC_ACQUIRE));
+    CHECK(!plat_rw_trylock(&l));   // shared by the other thread
+    plat_rw_lock_shared(&l);       // shared holders do not wait for each other
+    plat_rw_unlock_shared(&l);
+    __atomic_store_n(&x.release, 1, __ATOMIC_RELEASE);
+    plat_thread_join(t);
+    CHECK(plat_rw_trylock(&l));
+    plat_rw_unlock(&l);
+    plat_rw_lock(&l);
+    plat_rw_unlock(&l);
+}
+
 const SelfTest st_base[] = {
     {"sha256", NULL, t_sha256},
     {"ticks", NULL, t_ticks},
     {"sleep", NULL, t_sleep},
     {"cfg-words", NULL, t_cfg_words},
     {"png", NULL, t_png},
+    {"rwlock", NULL, t_rwlock},
     {NULL, NULL, NULL},
 };

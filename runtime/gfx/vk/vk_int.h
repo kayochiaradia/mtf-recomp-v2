@@ -351,6 +351,8 @@ void vk_pipe_cache_save(void);
 void vk_pipe_cache_save_to(const char *path);   // the cache's data to another file
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded);
 void vk_pipe_destroy(void);
+void vk_pipe_saver_quiet(uint64_t ns);   // self-tests: the saver's quiet time (default 5 s)
+uint64_t vk_pipe_saves(void);            // saves of the cache during the run, by the saver
 enum { VK_STAGE_BINDINGS = 64 };   // bindings a stage may have in the pipeline's set (its own, renumbered)
 
 // ---- the replay of a submission (vk_exec*.c)

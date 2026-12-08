@@ -37,7 +37,8 @@ timeline semaphore when it is queued; that value is the front end's fence. Three
   reports, timestamps, events, copy mode's write-backs), hands the job's command buffer, descriptor pools and arenas
   back and publishes the value as completed;
 - `vk-present` shows frames (`vk-present.md`);
-- `vk-close`, only when the window is closed: ends the run (below, "The end of a run").
+- `vk-close`, only when the window is closed: ends the run (below, "The end of a run");
+- `vk-cache-save`, below normal priority: saves the pipeline cache during the run (`vk-pipelines.md#saved-during-the-run`).
 
 Lock order and every wait between threads: `runtime/gfx/README.md`. A back end made again in the same process (the
 self-tests make several) starts its queues, counters and its one-shot command buffer from nothing (`vk_sync_start`).
@@ -209,6 +210,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-pools auto\|import\|mirror\|copy` | how the GPU reads the game's pools (`vk-memory.md`) |
 | `--vk-shaders`, `--vk-translate` | where translated shaders are and what a missing one does (`vk-shaders.md`) |
 | `--vk-cache-dir` | the pipeline cache's folder (`vk-pipelines.md`) |
+| `--vk-cache-autosave 0` | the pipeline cache written at the end of the run only, as before 2026-12-08 (default 1: also saved during the run, `vk-pipelines.md#saved-during-the-run`) |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
