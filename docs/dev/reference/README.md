@@ -10,6 +10,7 @@ checks those anchors exist.
 | `lifter.md` | The AArch64-to-C lifter and its checks (coverage, differential test, compile check, spin waits). |
 | `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
 | `build.md` | Building the runtime: the CPU variants and the start-up check, 64-bit only, running, exit codes, options. |
+| `settings.md` | (plano-7 M1) The settings: the one table (`cfg_table.toml`) and its generator, text keys, appliers, checks and capabilities, `settings.toml` (the TOML subset, precedence, where it is, saving), the menu's interface (rows, states, set, restore, the restart and advanced lists). |
 | `kernel.md` | The kernel: the process, SVCs, results, handles, events, shared memory, GetInfo, time, IPC, crash reports, log, platform, self-tests. |
 | `memory.md` | The guest's address space and the memory SVCs. |
 | `threads.md` | Threads, virtual cores, core masks and the synchronization SVCs; leaving guest code. |

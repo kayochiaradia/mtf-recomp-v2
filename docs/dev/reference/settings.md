@@ -1,0 +1,267 @@
+# Settings: the table, settings.toml and the menu's interface
+
+## What it is
+
+Every option of the runtime comes from one declarative table, `runtime/core/base/cfg_table.toml`: the command line's
+`--key`, the environment's `MTF_...` variable, the default (what the console does), the check, the `--help` line.
+Options with a **row** are the player's settings. A player setting is:
+
+- saved in `settings.toml`;
+- shown by the in-game menu (plano-7 M3) through the interface of `cfg_menu.h`;
+- described for players in `docs/user/settings.md`;
+- offered by the RecompLauncher through `recomplauncher.json`.
+
+Those last two files and the C table the runtime is built with (`cfg_table.c`) are generated from the TOML file by
+`tools/settings/gen.py`. Options without a row (traces, dumps, folders, test switches) stay command-line and
+environment only. Decision `0013-settings-table-as-data.md` says why the table is data and not C.
+
+## How it works
+
+### The table
+
+`cfg_table.toml` holds five kinds of entries; the generator refuses a table that breaks a rule below and names every
+error at once.
+
+| Entry | Fields | Rules |
+|---|---|---|
+| `[[capability]]` | `name`, `owner` | a fact of this PC a row's visibility can depend on; same names and order as `CfgCapability` in `cfg_hooks.h` |
+| `[[list]]` | `name`, `owner` | values only this PC knows (its GPUs, its controllers), offered after a row's own choices; same as `CfgList` |
+| `[[page]]` | `id`, `tab`, `notice`, `advanced`, `sections` | the tabs in order, then the pages links open. `notice`: a warning shown at the page's top (text `page.<id>.notice`). `advanced`: every row of the page is advanced; advanced tabs come after the others. A section no row uses is refused; a page that is not a tab must be opened by a link |
+| `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder |
+| `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore` | one row of the menu, in menu order within its section (file order). Below |
+
+A row:
+
+- `kind`: `toggle` (a bool; its choices are on and off), `choice` (`choices = [{ value, name?, label?, help? }]`, a
+  `list` after them), `slider` (an int from `lo` to `hi` in steps of `step`, with a `unit` text), `button`, or `link`
+  (`opens` a page; with a `setting`, the page edits that setting, as the keys page edits `keyboard-map`).
+- `applies`: `live` or `restart`, required for a row with a setting. A row says `live` only when its owner module
+  registers an applier that changes the module's behaviour at once (below); the self-tests refuse to start otherwise.
+- `visible`: a list of rules, all of which must hold: `{ setting = "x", is = [...] }`, `{ setting = "x", is_not = [...] }`
+  (another player setting's value) or `{ capability = "name" }` (a fact of this PC, answered by its owner module's hook).
+  There is no other way to hide a row: no test of a vendor or a device in the code.
+- `launcher` (default: a setting on a tab that is not a slider): the row is in `recomplauncher.json`. Its visibility
+  must then be one `is` rule on another launcher setting (the launcher's `when`); capability rules are left out there.
+- `restore = false`: "restore defaults" of all rows or of the row's page leaves it alone (who plays with which
+  controller); restoring the row itself still does.
+- A choice row's default must be one of its choices. Without a `list` its choices are the only values the file and
+  the menu accept (the row is strict); with one, any value the type accepts, and the owner module's check decides.
+
+The C side (`cfg_table.h`) holds the same in arrays: `CfgOption`, `CfgRow` (flags `CFG_ROW_STRICT`,
+`CFG_ROW_NO_RESTORE`, `CFG_ROW_LAUNCHER`, `CFG_ROW_ADVANCED`), `CfgPage` (`CFG_PAGE_TAB`, its notice key), `CfgSection`.
+Adding a setting later (the FPS counter of plano-7 M4) is an `[[option]]`, a `[[row]]`, its section in its page's list
+and its texts: nothing else in the table changes.
+
+### Text keys
+
+Rows hold no text: the menu, the player page and the launcher take every text from `assets/strings/<language>.json`,
+by keys that follow from the ids.
+
+| Key | Text |
+|---|---|
+| `page.<id>`, `page.<id>.notice` | a page's title; its notice |
+| `section.<page>.<id>` | a section's title (none for the section `""`) |
+| `setting.<row>.label`, `setting.<row>.help` | a row's name and its explanation: what it does, what the default is (what the console does), when someone would change it |
+| `setting.<row>.choice.<name>`, `...<name>.help` | a choice's name and explanation; `<name>` is the choice's `name` or its value |
+| a choice's own `label` | shared texts: `value.on` / `value.off` for toggles, `player.choice.*` for the four players, `language.<code>` (each language's own name, the same in every file) with the row's `choice_help` |
+| `setting.<row>.value.default`, `...value.changed` | a link's value: unchanged, or changed (the keyboard's keys) |
+| `capability.<name>` | the capability as a condition, in lower case, for "Shown when" |
+| `ui.*` | the menu's own texts (M3): allowed in the files, required in both |
+
+The generator refuses a key named by the table that a language file lacks, a key no row names (other than `ui.*`), a
+`ui.*` key only one file has, placeholders (`{n}`) that differ between the files, and a language's own name that
+differs between them. English (`en`) and Brazilian Portuguese (`pt-BR`) are the two files.
+
+### Appliers and capabilities
+
+What a module that owns a player setting gives the settings (`cfg_hooks.h`), registered on the run's store:
+
+- **An applier** (`cfg_watch`, Observer): called with the new value when the run's value changes (the menu, restore
+  defaults, a value the settings file brings, a module's correction through `cfg_set`), never for a set that leaves
+  it as it was. The module keeps its own copy of the value and reads that copy: no module reads a setting on every
+  frame to notice a change. Today: `vibration` (npad's copy, read by `hid_npad_vibrate`) and `ipc-yield` (the
+  kernel's copy, read once per IPC request).
+- **A check** (`cfg_check_provide`): the owner's own reading of a value the menu or the file gives, for what the
+  table cannot say. `cfg_next` gives another setting as the next start will have it. Today: `player1`..`player4`
+  (a value input reads as a player's choice, and not a controller another player already names: two players naming
+  one controller make the start refuse to begin, exit code 2) and `keyboard-map` (the keys parse).
+- **A capability** (`cfg_capability_provide`) and **a list** (`cfg_list_provide`): answered when the menu asks. One
+  nobody provides counts as absent, and the row it hides stays hidden, saying why (`CFG_HIDDEN_CAPABILITY`).
+
+`main.c` calls `input_settings()` and `kern_ipc_settings()` before reading the settings file, so the file's values
+are checked and reach the modules' copies. A row marked `live` whose setting has no applier is a bug:
+`cfg_menu_live_unwatched` lists such rows, and the self-tests count each as a failure before running.
+
+Hooks M2 and M3 still need (none is provided yet; their rows say so):
+
+| Hook | Owner | Call site |
+|---|---|---|
+| `CFG_CAP_SEVERAL_GPUS`, `CFG_LIST_GPUS` | `runtime/gfx/vk` | after the device survey (`vk_ctx.c`, `pick`), before the menu opens |
+| `CFG_CAP_GAMEPAD`, `CFG_LIST_CONTROLLERS` | `runtime/input` | the controller table (`pad_sdl.c`), as gamepads connect and leave |
+| `CFG_CAP_HD_RUMBLE` | `runtime/input` | where RenHDrum is loaded (`pad_sdl.c` `load_renhdrum`) |
+
+### The file format
+
+`settings.toml` is read by a hand-written reader of a subset of TOML 1.0 (`cfg_file.c`): the file holds a few dozen
+`key = value` lines, and the subset is all the menu or the RecompLauncher writes.
+
+- In the subset: bare keys (letters, digits, `-`, `_`) and quoted keys; basic strings with the escapes `\b \t \n \f
+  \r \" \\ \uXXXX \UXXXXXXXX`; literal strings (`'...'`); decimal integers with a sign and `_` between digits (no
+  leading zero, no overflow); `true` and `false`; one level of `[table]` headers; `#` comments, also after a value;
+  blank lines; a UTF-8 byte-order mark; LF or CRLF.
+- Not in the subset, reported line by line and never guessed at: floats, dates and times, hexadecimal, octal and
+  binary integers, arrays, inline tables, dotted keys, `[[arrays of tables]]`, multi-line strings, text after a value,
+  a NUL byte.
+
+The settings are top-level keys named as the options (`vsync = false`): moving a row to another tab never changes its
+key. Values: a `bool` option takes `true` or `false`, an `int` a whole number, a `str` a quoted string.
+
+### Values the file and the menu accept
+
+The file and the menu are strict: true or false; a whole number in base 10 within the option's range and, for a
+slider, on its steps; a string that is not empty and, for a strict row, one of its choices. Then the owner module's
+checks, if it registered any. The command line and the environment keep their checks from before the settings file
+(any base `strtoll` reads, the range, a string not empty), so no existing invocation changes meaning.
+
+### Precedence
+
+Highest first: the command line, the environment, the settings file, the table's default (ARCHITECTURE.md section
+7). Each value remembers where it came from (`command line`, `MTF_...`, `settings.toml:12`, `menu`, `default`), and
+the log's `cfg:` lines at the start say it for every option. A bad value in any source warns, with the file and line
+for the file, and the source below is used. When reading the file:
+
+- a key that is not an option, a key under a `[table]`, a line outside the subset, and an option without a row (a
+  command-line option) are not used and are kept in the file as written, each warned about once;
+- a bad value of a player setting is not used and is dropped when the file is next written;
+- a key given twice: the last one is used, with a warning;
+- the owner modules' checks run in the table's order, each against the values before it: of two players naming one
+  controller the second is refused, so the start that follows is not refused;
+- a file larger than 1 MiB, one that cannot be read, or a folder in its place: the defaults are used and the file is
+  never written in that run.
+
+### Where the file is
+
+`<config-dir>/settings.toml`. `config-dir` (`MTF_CONFIG_DIR`) defaults to `build/config` in the project folder. When
+`config-dir` is at its default and `RECOMPLAUNCHER_DATA` is set (the RecompLauncher starts the game), the file is
+`<RECOMPLAUNCHER_DATA>/config/settings.toml`: the file the launcher's `config` entry names (`{data}/config/...`). The
+self-tests never read it: their stores are their own.
+
+### Changing a setting
+
+`cfg_menu_set` checks the value, then the store saves it (`cfg_store_choose`):
+
+- the player's value goes in the file's layer and the file is written at once, unless nothing changed;
+- a `live` row's run value changes at once and its appliers are called;
+- a `restart` row's run value stays; the row shows the chosen value with `pending_restart` until the next start,
+  and `cfg_menu_restart_list` lists it. When the command line or the environment holds the run's value, the choice is
+  saved for a start without them and nothing is said to wait;
+- a value equal to the default is removed from the file, not written.
+
+### Saving
+
+The file is rewritten whole on each change, atomically (`plat_file_replace` after `plat_mkdir_p`): a header comment,
+then the player's changed settings in the table's order, then the kept top-level lines, then each kept `[table]` with
+its lines. Comments are not kept. Only player settings changed from their defaults are written; a value from the
+command line or the environment is never written. A write that fails is said in the log, and the change holds for
+the run.
+
+### The menu's interface
+
+`cfg_menu.h`, on a store (`cfg_main()` for the run's), testable without a GPU:
+
+- `cfg_menu_tabs`, `cfg_menu_page_sections`, `cfg_menu_section_rows`, `cfg_menu_row`, `cfg_menu_page`: the pages,
+  sections and rows in menu order.
+- `cfg_menu_row_state`: the value shown and its text key, shown or hidden and why (the rule and the setting or
+  capability), `pending_restart`, `at_default`, where the run's value came from.
+- `cfg_menu_choices`: the row's own choices, then its list's items with their names.
+- `cfg_menu_set`: `CFG_SET_DONE`, `SAME`, `NO_VALUE` (a link), `BAD_VALUE` with the reason, `NO_ROW`.
+- `cfg_menu_restore`: one row, one page (with the pages its links open), or every row; returns how many changed.
+- `cfg_menu_restart_list`: the rows waiting for a restart.
+- `cfg_menu_advanced_changed`: the advanced rows whose run value is not the default, whoever set it, for the bug
+  report's "advanced settings changed" line.
+- `cfg_menu_live_unwatched`: the self-tests' start check.
+
+### When a row is shown
+
+All of a row's `visible` rules must hold. A setting rule reads the other setting's shown value (a waiting change
+counts); a capability rule asks the owner's hook now, and no hook counts as absent. The state names the first rule
+that fails, so the menu can say why ("shown when the keyboard plays", "shown when this PC has more than one graphics
+card").
+
+### Restoring defaults
+
+`CFG_RESTORE_ROW` puts one row back. `CFG_RESTORE_PAGE` does every row of a page and of the pages its links open
+(the Advanced tab's "restore this tab"); `CFG_RESTORE_ALL` every row. The last two leave `restore = false` rows alone.
+A restore is a set to the default: a `live` row applies at once, a `restart` row waits. A value the command line holds
+stays the run's.
+
+### The generator
+
+`uv run python tools/settings/gen.py` writes `runtime/core/base/cfg_table.c`, `docs/user/settings.md` (English) and
+`recomplauncher.json`'s `config`, `groups` and `settings` (other keys of that file are kept; a new file gets `$schema`,
+`format` and `name`). `--check` writes nothing and fails when an output differs from what the table gives, a string
+is missing (above), or the capabilities and lists differ from `cfg_hooks.h`; the gate runs it (step 14).
+
+The launcher's block: `config` names `{data}/config/settings.toml` in TOML; each setting has its tab's English name as
+`group` (the Advanced tab's group is marked `advanced`), its label and help, `when` from its visibility rule, and
+`choices` whose `set` writes the option's TOML value (`true`, `5`, `"auto"`), as the RecompLauncher's schema says.
+
+## What the console does
+
+The console's own settings (language, controllers, vibration) live in the system settings, not in the game. The
+game has no settings of its own beyond its saves. Every default here is what the console does, so a player who
+changes nothing gets the console's behaviour; the texts say so for each setting.
+
+## What we do the same and where we differ
+
+- Same: the defaults. The players come in the order their controllers connect, and the language is the system's
+  (here the PC's, `language = auto`), as on the console.
+- Different: these are PC settings the console does not have (V-Sync, the GPU, the keyboard, the button icons, the
+  Advanced tab). Most apply after a restart because their modules read them once at the start; that is what the code
+  does today, not a choice of the table (`docs/tested/settings.md` lists where each is read).
+
+## Options
+
+| Option | Variable | Default | Meaning |
+|---|---|---|---|
+| `config-dir` | `MTF_CONFIG_DIR` | `build/config` | the folder of `settings.toml` (with `RECOMPLAUNCHER_DATA`: above) |
+
+Every option, with its `--help` line, is in `cfg_table.toml`; the player settings are in `docs/user/settings.md`.
+
+## How to test it
+
+- Self-tests `settings-*` (`runtime/tests/test_settings.c`), on a made-up table and on the run's own:
+  - `settings-toml`: the subset read, and ten lines outside it reported with their numbers;
+  - `settings-precedence`, `settings-bad-values`: the four sources in order, a bad value in each;
+  - `settings-round-trip`, `settings-unknown-kept`, `settings-not-written`, `settings-unreadable`: the file written
+    and read back, lines kept, defaults and command-line values not written, an unreadable file never replaced;
+  - `settings-visibility`, `settings-appliers`, `settings-checks`, `settings-restore`, `settings-lists`,
+    `settings-menu`: the menu's interface with fake hooks;
+  - `settings-live-rows`: on the run's table, no live row without an applier, and each live row's module copy
+    changing through the menu;
+  - `settings-players`: the players' and keys' checks on the run's table, through the menu and through a file;
+  - `settings-next-start`: one start changes every row through the menu, a second start (a new store, the modules
+    registered as `main.c` does, the file read) has each value from the file, and the modules read it.
+- `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
+  hooks checks, the three outputs, check mode) and the real table's outputs against the committed files.
+- `uv run python tools/settings/gen.py --check` (gate step 14).
+
+What each setting's proof is, and what is not proven yet: `docs/tested/settings.md`.
+
+## Known problems
+
+- Most settings apply after a restart. Those of `runtime/gfx` and `runtime/video` could become live with an applier
+  on their side; none is wired (`docs/tested/settings.md` lists the candidates).
+- No capability or list hook is provided yet: the GPU row and the players' controllers list show only their own
+  choices, and the rows that need a gamepad or HD rumble stay hidden in the menu.
+- The refusal reasons (`why`) are English text for the log; the menu (M3) needs text keys for the ones it shows.
+- The launcher block has no slider kind (no slider row exists yet) and leaves out capability rules.
+- The file's comments are not kept when the runtime rewrites it.
+
+## Code files
+
+`runtime/core/base/cfg_table.toml` (the table), `cfg_table.h`, `cfg_table.c` (generated), `cfg_hooks.h`,
+`cfg_file.c/.h` (the TOML subset), `cfg_store.c/.h` (layers, the file, hooks), `cfg_menu.c/.h` (the menu's
+interface), `cfg.c/.h` (the run's store and the reads every module makes); `runtime/input/npad.c`, `input.c` and
+`runtime/core/kernel/kern_ipc.c` (appliers and checks); `tools/settings/` (the generator); `assets/strings/`;
+`runtime/tests/test_settings.c`, `tests/test_settings.py`.

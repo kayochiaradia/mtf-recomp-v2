@@ -85,7 +85,7 @@ import from each other's internals: they share `tools/common/`. The gate checks 
 | Frame generation | `FrameGenEngine` | built-in optical flow, DLSS FG, FSR FG |
 | Controller | `PadDevice` (state, rumble, motion, identity) | SDL gamepad, keyboard, Steam Deck, scripted (tests) |
 | Network transport | `LanTransport` (announce, scan, session) | UDP/TCP on the LAN, loopback (tests) |
-| Setting | one declarative table: key, type, values, default (the game's), live or restart, where shown | the menu, the ini file, `recomplauncher.json` and the docs are generated from it |
+| Setting | one declarative table (`runtime/core/base/cfg_table.toml`): key, type, values, default (the game's), live or restart, where shown; the owner module's applier, check and capability hooks | the runtime's C table, the player's docs and `recomplauncher.json` are generated from it; the menu reads it through `cfg_menu.h`; the player's values in `settings.toml` |
 | Setup step | `Step` (key, current, run) | check, extract, lift, capture, compile, shaders, index, warm |
 
 Every engine and device reports *why* it is unavailable in words the menu can show. Nothing is silently replaced: a
@@ -139,9 +139,11 @@ flowchart LR
 
 ## 7. Configuration
 
-Precedence, highest first: environment variable, the installation's ini file, a device profile (Steam Deck), the
-table's default. The default is always what the console does. A setting is either live or applies after a restart,
-and the table says which. Unknown keys and bad values warn and fall back to the default.
+Precedence, highest first: command line, environment variable, the player's `settings.toml`, a device profile
+(Steam Deck, when one exists), the table's default. The default is always what the console does. A setting is either
+live or applies after a restart, and the table says which: live only when its module registers an applier. Unknown
+keys are kept and warned about; bad values warn and fall back to the default (decision 0013,
+`docs/dev/reference/settings.md`).
 
 ## 8. Failure handling
 
