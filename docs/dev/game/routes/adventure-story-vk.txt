@@ -1,0 +1,48 @@
+# Mario Tennis Fever 1.1.1 with a save past the tutorial (build/save-vk, the five first-visit cards closed): main
+# menu, Aventura, a new game on the first file, then through the story's opening movie (2560x1440 VP9, about 250 s:
+# the picture plays and stops at each caption; A shows the next one). Route built 2026-12-08 one press at a time,
+# each press after looking at a screenshot (docs/dev/game/boot.md#routes); the times are that session's.
+20 A       # the title movie: skipped; the title screen loads
+20.15 -
+30 A       # the title screen: the main menu, Aventura highlighted
+30.15 -
+46.1 A     # Aventura: the file select (three files, "Novo jogo")
+46.25 -
+55.1 A     # Novo jogo on the first file: the opening movie starts at once (the stadium, then the castle)
+55.25 -
+86.3 A     # each A from here shows the movie's next caption (Daisy ill in bed, Mario and friends beside her)
+86.45 -
+97.1 A
+97.25 -
+111.7 A
+111.85 -
+121.4 A
+121.55 -
+130.3 A    # Wario and Waluigi come in with a book
+130.45 -
+140 A
+140.15 -
+151 A      # the book: the golden fruit
+151.15 -
+181.4 A
+181.55 -
+192.9 A
+193.05 -
+196.6 A    # Luigi, Peach and Mario
+196.75 -
+210.9 A
+211.05 -
+215.2 A    # the airship in the sky
+215.35 -
+248.1 A    # the island with the great tree
+248.25 -
+289.8 A
+289.95 -
+294.1 A    # Mario and Luigi in the balloon's basket: the movie's last caption
+294.25 -
+305.7 A    # the movie ends
+305.85 -
+310.2 A
+310.35 -
+355.6 A
+355.75 -

@@ -171,7 +171,12 @@ Routes of the hardware measurements and the flicker captures (2026-12-07, `--gpu
   42 s to 82 s: Torneio, De simples, Copa Cogumelo, Mario, Raquete padrão, the bracket, the controls card, the
   match's introduction skipped; the first match (against Goomba, the stadium grass court) is on screen from about
   87 s (frame 5200) with Mario waiting to serve. A real match without the amiibo service that Free Play asks for;
-- `routes/tournament-serve-vk.txt`: the same, then A at 100 s (toss) and at 100.8 s (hit): a rally follows.
+- `routes/tournament-serve-vk.txt`: the same, then A at 100 s (toss) and at 100.8 s (hit): a rally follows;
+- `routes/adventure-story-vk.txt` (`hw_measure.py --route adventure`), a save past the tutorial: A at 46 s on
+  Aventura (the file select), A at 55 s on "Novo jogo" of the first file; the story's opening movie (VP9 2560x1440)
+  starts at once at about 56 s and stops at each caption until A shows the next one, 18 presses from 86 s to 356 s
+  at the times of the session that built the route one look at a time (2026-12-08). It is the route of the owner's
+  report that the story mode stalls (`../reference/movies.md#the-decoder`).
 
 Each step is a press of 0.15 s (`-` releases). nxnative's notes for this game give the same way (A through the movie
 into the practice, then Plus to leave it), which this route measured again on this runtime
