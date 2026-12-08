@@ -105,9 +105,11 @@ walk had found a caller.
 `surface.py --prove-lifted` turns an `import` row of `docs/coverage.tsv` from `todo` to `lifted` when all of this
 holds: the name is a function `sdk` or `main` defines (the loader binds it to that module's lifted code); no override
 replaces it and its row is not a trap; nothing the walk reaches from it writes a request; every SVC it can reach has
-a `kernel` row; nothing it can reach is a virtual call made by a library that holds service proxies; and the name is
-not of such a library itself. The last two are there because of the blind spot above: a function of a client library
-could send a command the walk does not see, so those rows stay `todo` for a person.
+a `kernel` row; nothing it can reach is a virtual call made by a library that holds service proxies; the name is
+not of such a library itself; and it is not an `nvn*` name (the host is the NVN2 driver, decision 0007). The two
+about proxies are there because of the blind spot below: a function of a client library could send a command the
+walk does not see, so those rows stay `todo` for a person. The row's test is the lifter's differential test, as on
+the rows written by hand; its note says what the function was found to reach.
 
 ### Blind spots
 

@@ -601,7 +601,8 @@ def prove_lifted(s: Surface, table: Path) -> int:
         it can reach has a `kernel` row;
       - nothing it can reach is a virtual call made by a library that holds service proxies (a call through a
         proxy's vtable is not an edge the walk sees, so such a call could be a command: those rows stay `todo`
-        for a person), and the name itself is not of such a library.
+        for a person), and the name itself is not of such a library;
+      - it is not an `nvn*` name: the host is the NVN2 driver, so sdk's own code for one is not what runs.
     Returns the number of rows changed."""
     import make as coverage_make  # noqa: PLC0415
 
@@ -614,6 +615,8 @@ def prove_lifted(s: Surface, table: Path) -> int:
         if kind != "import" or row["state"] != "todo" or f is None or f["override"] or f["kind"] != "code":
             continue
         if "trap" in row["note"] or f["library"] in client_libs:
+            continue
+        if re.match(r"(_Z\d+)?nvn", symbol):       # the graphics boundary is the host's (decision 0007), not sdk's
             continue
         svcs = [int(x, 16) for x in f["svcs"].split()]
         if f["ipc"] or any(s.host.svcs.get(n, ("", "todo"))[1] != "kernel" for n in svcs):
