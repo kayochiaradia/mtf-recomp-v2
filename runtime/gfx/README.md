@@ -57,6 +57,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
 | `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
+| `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start (`vk-pipelines.md#made-ahead`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
 | `vk_present.c`, `vk_gputime.c` | Presenting, screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
@@ -71,8 +72,8 @@ other way round (the composition root, `app/main.c`, makes it).
 
 `ARCHITECTURE.md` section 6 asks for every such wait to be listed here with its reason. The null back end runs on the
 calling guest thread. The Vulkan back end has three threads of its own (`vk-replay`, `vk-complete`, `vk-present`,
-plus `vk-translate` on a development PC, `vk-cache-save` with `--vk-cache-autosave 1`, and `vk-close` once the window
-is closed); its waits are in the second table.
+plus `vk-translate` on a development PC, `vk-cache-save` with `--vk-cache-autosave 1`, up to six `vk-prewarm` at the
+start with `--vk-prewarm 1`, and `vk-close` once the window is closed); its waits are in the second table.
 
 | Wait | Where | Why |
 |---|---|---|
@@ -96,11 +97,14 @@ is closed); its waits are in the second table.
 | a pipeline being made, and the cache's copy | `vk_pipe.c`: pipelines are made holding `g_cache_use` shared; the saver (`vk-cache-save`) copies the cache's data holding it exclusive, trying for it in 2 ms steps for about 2 s (put off otherwise); the end of the run queues for it | no pipeline is made into the cache while the driver reads it (Intel's Windows driver crashed on that); a queued exclusive request would hold back the replay thread's next pipeline, so the saver never queues; the copy holds it 0.4 to 0.8 ms (`vk-pipelines.md#saved-during-the-run`) |
 | the saver's next round | `vk_pipe.c` `saver_main`: a 500 ms condition wait, ended at once by the end of the run | it saves 5 s after the last new pipeline; the end of the run stops it before its own write |
 | the end of a run after the window closed | `vk_backend.c` `vk_backend_window_closed`: the `vk-close` thread runs `on_close` (the process exit, then `be_finish`); the present thread goes on taking frames | the end of a run waits for the present thread and stops it, so it cannot run on it; there it would return before the pipeline cache is written |
+| a pipeline being made ahead | `vk_pipe.c` `made_for_draw` (replay thread): a condition wait (`g_made_cond` with `g_made_lock`) | a draw needs a pipeline a `vk-prewarm` thread is making: waiting is shorter than making it again; counted, logged as a hitch past 17 ms (`vk-pipelines.md#made-ahead`) |
+| the prewarm's threads at the end | `vk_pipe_prewarm.c` `vk_prewarm_stop` (`vk_pipe_destroy`) | each finishes the pipeline it is making, then the cache is written |
 | a translation another thread is loading | `vk_shader.c` `tr_load`: a condition wait (`g_loaded_cond` with `g_lock`) | a translation is loaded once, whichever thread asks first (the replay thread, or a load by key ahead); the loader holds no lock while it reads the files and makes the module |
 
 Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and presents); `vk_pipe.c`'s `g_save_lock`
 (one save at a time) before `g_cache_use` (shared while a pipeline is made, exclusive while the cache's data is copied),
-and its saver's `g_saver_lock` held across neither; `vk_shader.c`'s `g_lock` (its tables) and a translation's
+and its saver's `g_saver_lock` held across neither; its `g_made_lock` (the made table, the layouts) is taken alone and
+never held while a pipeline is made; `vk_shader.c`'s `g_lock` (its tables) and a translation's
 `var_lock` (its module variants, held while one is rewritten and made: `vk_spirv_change`, `vkCreateShaderModule`) are
 never held together, nor across a call into the front end; the other Vulkan locks (`vk_mem.c`, `vk_pool.c`, `vk_tex.c`,
 `vk_present.c`, `vk_pipe_keys.c`: its list, released before the file is written) guard their own tables, are taken alone and never held across a wait or a call into the front end.
@@ -112,6 +116,6 @@ tables only and are never held across a wait.
 
 Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
 `gfx-sdk-overrides`, `gfx-nvn-procs` (`runtime/tests/test_gfx.c`); `tests/test_gfx_tools.py` for the capture reader
-and the names check. Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids` (`runtime/tests/test_vk.c`;
+and the names check. Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-prewarm` (`runtime/tests/test_vk.c`;
 `docs/dev/reference/vk-backend.md#how-to-test-it`), `gfx-vk-spirv` and the other parts that need no GPU
 (`runtime/tests/test_vk_parts.c`).

@@ -55,6 +55,25 @@ pipeline is dropped, not passed to the driver); the list is bounded (32,768 reco
 atomically (`plat_file_replace`) instead of appended (a list of a few hundred records is under 200 KB); one file per
 vendor and device; `--vk-prewarm 0` keeps no list.
 
+## Made ahead
+
+- mkw-recomp `pipe/vk_pipe_keys.c` (`vk_pipeline_prewarm`, `pipe_worker`, `workers_start`, `promote`): at boot, before
+  the guest runs, each record's shaders are loaded and its pipeline entered as being built under the key a draw
+  would compute, queued to a low queue that workers take only when draws' misses are not waiting, at below-normal
+  priority; a draw that finds its pipeline queued moves it to the draws' queue, one that finds it running raises
+  that worker to normal priority. Workers: a quarter of the logical processors, 2 to 4, one when the PC has under
+  14 GiB of RAM (RADV held gigabytes while compiling one of that game's large pipelines).
+- totk-pc-recomp `runtime/vk_pipeline.c`: the same two queues (mkw-recomp's is its port), up to 4 workers; draws skip a
+  pipeline still being built (asynchronous pipelines).
+
+Taken (`runtime/gfx/vk/vk_pipe_prewarm.c` and the made table in `vk_pipe.c`, written anew): the list's pipelines made
+at the start on below-normal background threads, each entered as being made under the key a draw computes, so the
+draw finds it. Different: a draw never skips one being made, it waits (the owner's rule: nothing drawn otherwise),
+and the wait is counted and logged; the key a draw computes uses translation numbers, since our game shaders do not
+exist yet when the prewarm runs; the device's limits and formats are checked before a record is made; the threads
+are `clamp(logical processors / 2 - 1, 1, 6)` (the plan's number), with no RAM rule (not measured on AMD); a waiting
+draw does not raise the thread it waits for, and a record not yet taken is made by its draw (no queue to move).
+
 ## The end of the run when the window closes
 
 Neither project has this problem in this form: totk-pc-recomp's game never shuts the device down and relies on the

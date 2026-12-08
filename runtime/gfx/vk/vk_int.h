@@ -357,6 +357,7 @@ VkPipe *vk_pipe_compute(VkShader *cs);
 void vk_pipe_cache_load(void);
 void vk_pipe_cache_save(void);
 void vk_pipe_cache_save_to(const char *path);   // the cache's data to another file
+// The replay thread's pipelines: made there, failed, its time on them (making, or waiting for one made ahead).
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded);
 void vk_pipe_destroy(void);
 void vk_pipe_saver_quiet(uint64_t ns);   // self-tests: the saver's quiet time (default 5 s)
@@ -382,6 +383,19 @@ void vk_keys_note(const VkGfxKey *k, VkShader *const st[5]);   // a pipeline mad
 int vk_keys_flush(void);           // writes the list when it has something new (the cache saver; the end of the run)
 VkKeyRec *vk_keys_list(size_t *n); // a copy of the records read at the start (malloc'd), in the order first made
 void vk_keys_close(void);
+
+// ---- pipelines made ahead of their draws from the key list (vk_pipe_prewarm.c; the made table in vk_pipe.c).
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+void vk_prewarm_start(void);       // the start, after the list was read: its threads begin
+void vk_prewarm_stop(void);        // the end: they stop after the one they are making; the counts logged
+uint64_t vk_prewarm_made(void);    // pipelines made ahead so far
+// Made ahead, skipped for a shader that cannot be loaded, for this device, failed; 1 when every thread is done.
+int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_device, uint64_t *failed);
+// The pipeline of translation key tk (shader[]: VkShader.tid) made ahead by a prewarm thread into the made table:
+// 1 made (*ns its time), 0 made or being made already, -1 failed (its draw makes it).
+int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns);
+// Draws that waited for a pipeline being made ahead, the time and the longest wait; draws that took one made ahead.
+void vk_pipe_ahead_stats(uint64_t *waits, uint64_t *wait_ns, uint64_t *wait_max, uint64_t *used);
 
 // ---- the replay of a submission (vk_exec*.c)
 typedef struct VkJob VkJob;

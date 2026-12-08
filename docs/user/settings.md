@@ -172,6 +172,12 @@ default. Off keeps it until the game closes: for comparing.
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-mem-trim`.
 
+**Prepare graphics ahead** At the start, prepares in the background the graphics states earlier sessions used, so a
+scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for
+comparing when a scene stutters or looks wrong.
+
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-prewarm`.
+
 **Missing shaders** What happens when a shader was not translated for your graphics card. Setup translates every shader,
 so this matters only on a development PC with the project's tools.
 

@@ -7,6 +7,11 @@
 // formats the vertex shader reads, the attachments' formats, blending per target, the channel masks, the sample count
 // and mask, alpha to coverage, depth clamp, the polygon mode, the point size and the device's depth range mode.
 // A pipeline layout has one descriptor set: each stage's bindings in its own range (vk_shader.c renumbers them).
+//
+// Graphics pipelines are kept by translation (the made table): the key with each stage's translation number
+// (VkShader.tid) for the game shader's id, so that one made ahead of its draw from the key list (vk_pipe_prewarm.c),
+// before any of the game's shaders exists, is the one the draw finds. The draws' table (g_pipes, by the game's shader
+// ids, the replay thread's alone) points into it. doc: docs/dev/reference/vk-pipelines.md#made-ahead
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,11 +28,26 @@ typedef struct LayoutEntry {
     struct LayoutEntry *next;
 } LayoutEntry;
 
+// A graphics pipeline by translation: being made by one thread (others wait), or made (its pipeline, or none when
+// making it failed: retry when that was ahead of its draw, which then makes it itself). It owns the pipeline.
+typedef struct MadeEntry {
+    VkGfxKey key;                        // shader[]: translation numbers
+    VkPipeline pipe;
+    uint8_t making, ahead, used, retry;  // being made; made ahead of its draw; a draw took it; failed ahead
+    struct MadeEntry *next;
+} MadeEntry;
+
 enum { BUCKETS = 4096 };
 static PipeEntry *g_pipes[BUCKETS];
+static MadeEntry *g_made_tab[BUCKETS];
 static LayoutEntry *g_layouts;
+static PlatMutex g_made_lock;            // g_made_tab, g_layouts, the counters of waits; never held while making one
+static PlatCond g_made_cond;             // an entry was made
+static uint64_t g_waits, g_wait_ns, g_wait_max, g_used;   // draws that waited for one being made ahead; took one
 static VkPipelineCache g_cache;
-static uint64_t g_made, g_failed, g_ns, g_max_ns, g_cache_loaded;
+// The replay thread's own pipelines: made, failed, their time and the longest (vk_pipe_stats). g_made_all counts
+// every pipeline put into the cache, ahead too (the saver's).
+static uint64_t g_made, g_made_all, g_failed, g_ns, g_max_ns, g_cache_loaded;
 static char g_cache_path[1200];
 // Pipelines are made into g_cache holding g_cache_use shared; a save copies the cache's data holding it exclusive, so
 // no pipeline is being made into the cache while the driver reads it. Vulkan allows both at once, but Intel's Windows
@@ -55,25 +75,32 @@ static VkDescriptorType desc_type(int kind) {
     }
 }
 
+// The layout of a program, by its translations (their bindings are the same for every game shader with the key);
+// the replay thread and the prewarm's threads ask for it.
 static LayoutEntry *layout_for(VkShader *const st[6]) {
     uint64_t ids[6] = {0};
-    for (int k = 0; k < 6; k++) ids[k] = st[k] ? st[k]->id : 0;
-    for (LayoutEntry *e = g_layouts; e; e = e->next)
-        if (!memcmp(e->shader, ids, sizeof ids)) return e;
-    VkDescriptorSetLayoutBinding b[6 * VK_STAGE_BINDINGS];
-    uint32_t n = 0;
-    for (int k = 0; k < 6; k++)
-        for (int i = 0; st[k] && i < st[k]->nbind; i++)
-            b[n++] = (VkDescriptorSetLayoutBinding){st[k]->bind[i].binding, desc_type(st[k]->bind[i].kind), 1,
-                                                    vk_shader_vk_stage(st[k]->stage), NULL};
-    LayoutEntry *e = calloc(1, sizeof *e);
-    memcpy(e->shader, ids, sizeof ids);
-    VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, n, b};
-    VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &si, NULL, &e->set));
-    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &e->set};
-    VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &li, NULL, &e->layout));
-    e->nwrites = n;
-    e->next = g_layouts, g_layouts = e;
+    for (int k = 0; k < 6; k++) ids[k] = st[k] ? st[k]->tid : 0;
+    plat_mutex_lock(&g_made_lock);
+    LayoutEntry *e = g_layouts;
+    while (e && memcmp(e->shader, ids, sizeof ids)) e = e->next;
+    if (!e) {
+        VkDescriptorSetLayoutBinding b[6 * VK_STAGE_BINDINGS];
+        uint32_t n = 0;
+        for (int k = 0; k < 6; k++)
+            for (int i = 0; st[k] && i < st[k]->nbind; i++)
+                b[n++] = (VkDescriptorSetLayoutBinding){st[k]->bind[i].binding, desc_type(st[k]->bind[i].kind), 1,
+                                                        vk_shader_vk_stage(st[k]->stage), NULL};
+        e = calloc(1, sizeof *e);
+        if (!e) rt_fatal("vk pipe: no memory for a pipeline layout");
+        memcpy(e->shader, ids, sizeof ids);
+        VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, n, b};
+        VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &si, NULL, &e->set));
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &e->set};
+        VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &li, NULL, &e->layout));
+        e->nwrites = n;
+        e->next = g_layouts, g_layouts = e;
+    }
+    plat_mutex_unlock(&g_made_lock);
     return e;
 }
 
@@ -95,13 +122,24 @@ static VkPipelineShaderStageCreateInfo stage_info(VkShader *s, VkShaderModule m,
     return i;
 }
 
-static void timed(uint64_t t0, VkResult r, const char *what, const char *key) {
+// After making a pipeline. ahead: on a prewarm thread (counted there; its failure is made again by the draw);
+// otherwise on the replay thread (its own counts, a hitch past 17 ms).
+static void timed(uint64_t t0, VkResult r, const char *what, const char *key, int ahead) {
     uint64_t ns = plat_now_ns() - t0;
+    if (r == VK_SUCCESS) {
+        __atomic_store_n(&g_last_new_ns, plat_now_ns(), __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_made_all, 1, __ATOMIC_RELAXED);
+    }
+    if (ahead) {
+        if (r != VK_SUCCESS)
+            rt_log("vk pipe: making a %s pipeline (%s) ahead of its draw failed: %s; its draw makes it", what, key,
+                   vk_result_name(r));
+        return;
+    }
     g_ns += ns;
     if (ns > g_max_ns) g_max_ns = ns;
     if (r == VK_SUCCESS) {
-        __atomic_store_n(&g_last_new_ns, plat_now_ns(), __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_made, 1, __ATOMIC_RELAXED);
+        g_made++;
         if (ns > 17000000) rt_log("vk pipe: a %s pipeline (%s) took %.1f ms to make: a hitch", what, key, ns / 1e6);
     } else {
         g_failed++;
@@ -113,8 +151,9 @@ static void timed(uint64_t t0, VkResult r, const char *what, const char *key) {
 // (vk-pipelines.md#module-variants).
 static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey *k) {
     static int init_in = -1;   // --vk-unwritten-inputs: a demoted input reads (0, 0, 0, 1), as on the console
-    if (init_in < 0) init_in = (int)cfg_int("vk-unwritten-inputs");
-    VkSpirvChange c = {.init_in = (uint32_t)init_in};
+    int in = __atomic_load_n(&init_in, __ATOMIC_RELAXED);   // the replay and the prewarm's threads
+    if (in < 0) __atomic_store_n(&init_in, in = (int)cfg_int("vk-unwritten-inputs"), __ATOMIC_RELAXED);
+    VkSpirvChange c = {.init_in = (uint32_t)in};
     if (i == 0) {   // integer attribute formats: integer inputs
         for (uint32_t loc = 0; loc < 16; loc++) {
             if (!(st[0]->inputs_mask >> loc & 1)) continue;
@@ -168,7 +207,7 @@ static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, cons
                                                   bd, nat, at};
 }
 
-static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipelineLayout layout) {
+static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipelineLayout layout, int ahead) {
     VkPipelineShaderStageCreateInfo stages[5];
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub[5];
     VkSpecializationMapEntry me = {0, 0, 4};
@@ -236,9 +275,81 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     plat_rw_unlock_shared(&g_cache_use);
     char name[64];
     snprintf(name, sizeof name, "vs %.12s fs %.12s", st[0]->key, st[1] ? st[1]->key : "-");
-    timed(t0, r, "graphics", name);
+    timed(t0, r, "graphics", name, ahead);
     if (r == VK_SUCCESS) vk_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipe, "%s", name);
     return r == VK_SUCCESS ? pipe : VK_NULL_HANDLE;
+}
+
+static MadeEntry *made_find(const VkGfxKey *tk, uint64_t h) {   // g_made_lock held
+    for (MadeEntry *e = g_made_tab[h & (BUCKETS - 1)]; e; e = e->next)
+        if (!memcmp(&e->key, tk, sizeof *tk)) return e;
+    return NULL;
+}
+
+static void made_done(MadeEntry *e, VkPipeline p, int ahead) {
+    plat_mutex_lock(&g_made_lock);
+    e->pipe = p, e->making = 0, e->retry = ahead && !p;
+    plat_cond_broadcast(&g_made_cond);
+    plat_mutex_unlock(&g_made_lock);
+}
+
+// The pipeline of translation key tk for a draw (the replay thread): made before or ahead, waited for while a prewarm
+// thread makes it, or made here.
+static VkPipeline made_for_draw(const VkGfxKey *tk, VkShader *const st[6], VkPipelineLayout layout) {
+    uint64_t h = key_hash(tk, sizeof *tk), waited = 0;
+    plat_mutex_lock(&g_made_lock);
+    MadeEntry *e = made_find(tk, h);
+    if (e && e->making) {
+        uint64_t t0 = plat_now_ns();
+        while (e->making) plat_cond_wait(&g_made_cond, &g_made_lock);
+        waited = plat_now_ns() - t0;
+        g_waits++, g_wait_ns += waited;
+        if (waited > g_wait_max) g_wait_max = waited;
+    }
+    VkPipeline p = VK_NULL_HANDLE;
+    int make = !e || e->retry;
+    if (!make) {
+        g_used += e->ahead && !e->used;
+        e->used = 1, p = e->pipe;
+    } else {
+        if (!e && (e = calloc(1, sizeof *e))) e->key = *tk, e->next = g_made_tab[h & (BUCKETS - 1)], g_made_tab[h & (BUCKETS - 1)] = e;
+        if (e) e->making = 1, e->retry = 0, e->ahead = 0, e->used = 1;
+    }
+    plat_mutex_unlock(&g_made_lock);
+    if (waited > 17000000)
+        rt_log("vk pipe: a draw waited %.1f ms for its pipeline (vs %.12s fs %.12s) being made ahead: a hitch",
+               waited / 1e6, st[0]->key, st[1] ? st[1]->key : "-");
+    if (!make) return p;
+    if (!e) rt_fatal("vk pipe: no memory for a pipeline's entry");
+    p = make_graphics(tk, st, layout, 0);
+    made_done(e, p, 0);
+    return p;
+}
+
+int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns) {
+    LayoutEntry *l = layout_for(st);
+    uint64_t h = key_hash(tk, sizeof *tk);
+    plat_mutex_lock(&g_made_lock);
+    MadeEntry *e = made_find(tk, h);
+    if (e) {
+        plat_mutex_unlock(&g_made_lock);
+        return 0;
+    }
+    if ((e = calloc(1, sizeof *e)))
+        e->key = *tk, e->making = 1, e->ahead = 1, e->next = g_made_tab[h & (BUCKETS - 1)], g_made_tab[h & (BUCKETS - 1)] = e;
+    plat_mutex_unlock(&g_made_lock);
+    if (!e) return -1;
+    uint64_t t0 = plat_now_ns();
+    VkPipeline p = make_graphics(tk, st, l->layout, 1);
+    *ns = plat_now_ns() - t0;
+    made_done(e, p, 1);
+    return p ? 1 : -1;
+}
+
+void vk_pipe_ahead_stats(uint64_t *waits, uint64_t *wait_ns, uint64_t *wait_max, uint64_t *used) {
+    plat_mutex_lock(&g_made_lock);
+    *waits = g_waits, *wait_ns = g_wait_ns, *wait_max = g_wait_max, *used = g_used;
+    plat_mutex_unlock(&g_made_lock);
 }
 
 VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
@@ -257,7 +368,9 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     if (!st[0]) return &e->p;
     LayoutEntry *l = layout_for(st);
     fill_pipe(&e->p, l, st);
-    e->p.pipe = make_graphics(k, st, l->layout);
+    VkGfxKey tk = *k;   // the made table's key: the shaders' translations (vk-pipelines.md#made-ahead)
+    for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
+    e->p.pipe = made_for_draw(&tk, st, l->layout);
     if (e->p.pipe) vk_keys_note(k, st);   // listed for the next start (vk-pipelines.md#the-key-list)
     return &e->p;
 }
@@ -281,7 +394,7 @@ VkPipe *vk_pipe_compute(VkShader *cs) {
     plat_rw_lock_shared(&g_cache_use);
     VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, &e->p.pipe);
     plat_rw_unlock_shared(&g_cache_use);
-    timed(t0, r, "compute", cs->key);
+    timed(t0, r, "compute", cs->key, 0);
     if (r != VK_SUCCESS) e->p.pipe = VK_NULL_HANDLE;
     return &e->p;
 }
@@ -306,8 +419,10 @@ void vk_pipe_cache_load(void) {
     g_cache_bytes = (size_t)g_cache_loaded;
     rt_log("vk pipe: pipeline cache %s: %llu bytes read", g_cache_path, (unsigned long long)g_cache_loaded);
     free(data);
+    g_waits = g_wait_ns = g_wait_max = g_used = 0;
     if (cfg_bool("vk-prewarm")) vk_keys_open();   // 0: no list read or written (vk-pipelines.md#the-key-list)
     saver_start();
+    if (cfg_bool("vk-prewarm")) vk_prewarm_start();   // the listed pipelines made ahead (vk-pipelines.md#made-ahead)
 }
 
 void vk_pipe_cache_save_to(const char *path) {
@@ -367,7 +482,7 @@ static int cache_save(int during) {
     else if (during)
         rt_log("vk pipe: pipeline cache saved during the run: %zu bytes, %llu pipelines made so far; the copy held "
                "pipeline making %.1f ms after %.1f ms waiting for it, written in %.1f ms", n,
-               (unsigned long long)__atomic_load_n(&g_made, __ATOMIC_RELAXED), (t2 - t1) / 1e6, (t1 - t0) / 1e6,
+               (unsigned long long)__atomic_load_n(&g_made_all, __ATOMIC_RELAXED), (t2 - t1) / 1e6, (t1 - t0) / 1e6,
                (plat_now_ns() - t2) / 1e6);
     else rt_log("vk pipe: pipeline cache written: %zu bytes to %s", n, g_cache_path);
     free(data);
@@ -391,11 +506,11 @@ static int g_saver_stop;
 static void saver_main(void *arg) {
     (void)arg;
     plat_thread_background();
-    uint64_t saved = __atomic_load_n(&g_made, __ATOMIC_RELAXED);   // pipelines made by the last save (or the start)
+    uint64_t saved = __atomic_load_n(&g_made_all, __ATOMIC_RELAXED);   // pipelines made by the last save (or the start)
     plat_mutex_lock(&g_saver_lock);
     while (!g_saver_stop) {
         plat_cond_wait_ns(&g_saver_cond, &g_saver_lock, SAVER_POLL_NS);
-        uint64_t made = __atomic_load_n(&g_made, __ATOMIC_RELAXED);
+        uint64_t made = __atomic_load_n(&g_made_all, __ATOMIC_RELAXED);
         if (g_saver_stop || made == saved ||
             plat_now_ns() - __atomic_load_n(&g_last_new_ns, __ATOMIC_RELAXED) < g_quiet_ns)
             continue;
@@ -429,22 +544,34 @@ uint64_t vk_pipe_saves(void) { return g_saves; }
 
 const char *vk_pipe_cache_path(void) { return g_cache_path; }
 
+// The replay thread's pipelines: made there, and the time it spent on them, making them or waiting for one being made
+// ahead (the frame table's pipelines and pipeline_ms).
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded) {
-    *made = g_made, *failed = g_failed, *ns = g_ns, *max_ns = g_max_ns, *cache_loaded = g_cache_loaded;
+    uint64_t wait_ns = __atomic_load_n(&g_wait_ns, __ATOMIC_RELAXED), wait_max = __atomic_load_n(&g_wait_max, __ATOMIC_RELAXED);
+    *made = g_made, *failed = g_failed, *ns = g_ns + wait_ns, *max_ns = g_max_ns > wait_max ? g_max_ns : wait_max;
+    *cache_loaded = g_cache_loaded;
 }
 
 void vk_pipe_destroy(void) {
+    vk_prewarm_stop();   // first: its threads make pipelines into the cache
     saver_stop();
     vk_pipe_cache_save();
     vk_keys_flush();
     vk_keys_close();
-    for (int b = 0; b < BUCKETS; b++)
+    for (int b = 0; b < BUCKETS; b++) {
         while (g_pipes[b]) {
             PipeEntry *e = g_pipes[b];
             g_pipes[b] = e->next;
-            if (e->p.pipe) vkDestroyPipeline(g_vk.dev, e->p.pipe, NULL);
+            if (e->cs && e->p.pipe) vkDestroyPipeline(g_vk.dev, e->p.pipe, NULL);   // a graphics one is the made table's
             free(e);
         }
+        while (g_made_tab[b]) {
+            MadeEntry *e = g_made_tab[b];
+            g_made_tab[b] = e->next;
+            if (e->pipe) vkDestroyPipeline(g_vk.dev, e->pipe, NULL);
+            free(e);
+        }
+    }
     while (g_layouts) {
         LayoutEntry *l = g_layouts;
         g_layouts = l->next;
@@ -454,7 +581,8 @@ void vk_pipe_destroy(void) {
     }
     if (g_cache) vkDestroyPipelineCache(g_vk.dev, g_cache, NULL);
     g_cache = VK_NULL_HANDLE;
-    rt_log("vk pipe: %llu pipelines made in %.1f ms (longest %.1f ms), %llu failed; the cache saved %llu times during "
-           "the run, %llu saves put off", (unsigned long long)g_made, g_ns / 1e6, g_max_ns / 1e6,
-           (unsigned long long)g_failed, (unsigned long long)g_saves, (unsigned long long)g_save_put_off);
+    rt_log("vk pipe: %llu pipelines made in %.1f ms (longest %.1f ms), %llu failed, %llu made in all with those made "
+           "ahead; the cache saved %llu times during the run, %llu saves put off", (unsigned long long)g_made,
+           g_ns / 1e6, g_max_ns / 1e6, (unsigned long long)g_failed, (unsigned long long)g_made_all,
+           (unsigned long long)g_saves, (unsigned long long)g_save_put_off);
 }

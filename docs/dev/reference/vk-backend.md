@@ -196,8 +196,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
   mirrors on a discrete GPU, or device copies when the driver cannot import (`vk-memory.md`), measured on the court:
   ~21 ms of GPU work a frame read in place over PCIe, ~2 ms with mirrors.
 - Ordering: a full memory barrier wherever a pass ends: correct, coarser than the console.
-- Pipelines are made on the replay thread on first use (`vk-pipelines.md`), not on a worker: with the disk cache the
-  practice scene's 324 take 32 ms in all, 230 ms with an empty cache, almost all inside the court's load screen.
+- Pipelines earlier runs listed are made on background threads at the start, before their draws
+  (`vk-pipelines.md#made-ahead`); the others on the replay thread on first use: with the list the practice route's
+  replay thread spent 7-15 ms on pipelines, 186-381 ms without it and with an empty cache (2026-12-08).
 - A lost GPU is reported, not recovered: `ARCHITECTURE.md` section 8 asks for one automatic device rebuild, not
   written in this phase.
 
@@ -213,7 +214,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-shaders`, `--vk-translate` | where translated shaders are and what a missing one does (`vk-shaders.md`) |
 | `--vk-cache-dir` | the pipeline cache's folder (`vk-pipelines.md`) |
 | `--vk-cache-autosave 0` | the pipeline cache written at the end of the run only, as before 2026-12-08 (default 1: also saved during the run, `vk-pipelines.md#saved-during-the-run`) |
-| `--vk-prewarm 0` | no pipeline key list read or written, as before 2026-12-08 (default 1: `vk-pipelines.md#the-key-list`) |
+| `--vk-prewarm 0` | no pipeline key list read or written and no pipeline made ahead, as before 2026-12-08 (default 1: `vk-pipelines.md#made-ahead`) |
+| `--vk-prewarm-threads N` | threads that make pipelines ahead (default 0: half the logical processors less one, 1 to 6) |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
@@ -229,7 +231,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
   `gfx-vk-window-closed` (the close asked of the present thread ends the run on a thread that is not the back end's,
   the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
   (`vk-pipelines.md#saved-during-the-run`), `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`) and
-  `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`); without a
+  `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`) and
+  `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's

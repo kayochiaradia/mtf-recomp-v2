@@ -478,6 +478,30 @@
       }
     },
     {
+      "id": "vk-prewarm",
+      "label": "Prepare graphics ahead",
+      "group": "Advanced",
+      "help": "At the start, prepares in the background the graphics states earlier sessions used, so a scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-prewarm": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-prewarm": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-prewarm": "true"
+      }
+    },
+    {
       "id": "vk-translate",
       "label": "Missing shaders",
       "group": "Advanced",

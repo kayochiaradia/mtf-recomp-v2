@@ -34,6 +34,7 @@ Windows 11 Pro 10.0.26200). The two kinds of proof:
 | `vk-viewport-fix` | restart | `vk_exec.c` `viewports` (a static copy at the first draw) | `settings-next-start` | not proven yet (M3) |
 | `vk-pools-lazy` | restart | `vk_pool.c` `vk_pool_made` (a static copy at the first pool) | `settings-next-start` | not proven yet (M3) |
 | `vk-mem-trim` | restart | `vk_mem.c` `trim_on` (a static copy) | `settings-next-start` (`cfg_bool` gives 0 at the next start) | not proven yet (M3) |
+| `vk-prewarm` | restart | `vk_pipe.c` `vk_pipe_cache_load` (at the back end's start: the key list read, the prewarm's threads started) | `settings-next-start` | `gfx-vk-prewarm` (2026-12-08): with 1 the listed pipelines are made before the draws and the draws take them; game runs on three routes with 0 and 1 (`../dev/reference/vk-pipelines.md#made-ahead`) |
 | `vk-translate` | restart | `main.c` (`VkConfig`), then `vk_shader.c` | `settings-next-start` | not proven yet (M3) |
 | `vk-serial` | restart | `main.c` (`VkConfig`), then `vk_sync.c`, `vk_caps.c` | `settings-next-start` | not proven yet (M3) |
 | `vk-validation` | restart | `main.c` (`VkConfig`): the Vulkan instance | `settings-next-start` | the gate's step 7 runs `gfx-vk-replay` with `--vk-validation 1` (the command line, not the setting). Through the setting: not proven yet (M3) |

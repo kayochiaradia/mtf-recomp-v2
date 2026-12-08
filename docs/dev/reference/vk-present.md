@@ -44,7 +44,9 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   buffer, summed per frame).
 - `<log>-vk-frames.tsv`, one line per frame shown: frame, display time, queued-to-done and done-to-shown times, the
   time shown, the frame's GPU work, and what the back end did since the previous line: pipelines made and their
-  time, MiB of texture uploads, recording time, the game's waits for the GPU. That names a slow frame's cause.
+  time, MiB of texture uploads, recording time, the game's waits for the GPU, pipelines made ahead (`prewarm`) and
+  the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`: `vk-pipelines.md#made-ahead`). That
+  names a slow frame's cause.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
   `<log>-frames.tsv`, and the longest gaps with those columns.

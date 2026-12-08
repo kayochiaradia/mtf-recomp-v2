@@ -352,15 +352,18 @@ static Slot *next_frame(void) {   // the oldest submitted frame, or NULL after 1
 // line (pipelines made and their time, texture uploads, recording, the game's waits for the GPU): a slow frame's cause.
 // doc: docs/dev/reference/vk-present.md#frame-statistics
 static void table_line(const Slot *s, uint64_t done, uint64_t t) {
-    static uint64_t last[5];
-    uint64_t now[5], failed, max_ns, cache;
+    static uint64_t last[7];
+    uint64_t now[7], failed, max_ns, cache, waits, wait_max, used;
     vk_pipe_stats(&now[0], &failed, &now[1], &max_ns, &cache);
     now[2] = vk_tex_upload_total();
     vk_sync_counters(&now[3], &now[4]);
-    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\n", (unsigned long long)s->frame,
-            (unsigned long long)s->display_ns, (done - s->t_queued) / 1e6, (t - done) / 1e6, t / 1e6,
-            vk_gputime_frame(s->frame), (unsigned long long)(now[0] - last[0]), (now[1] - last[1]) / 1e6,
-            (now[2] - last[2]) / 1048576.0, (now[3] - last[3]) / 1e6, (now[4] - last[4]) / 1e6);
+    now[5] = vk_prewarm_made();   // pipelines made ahead, and the replay thread's waits for them (in pipeline_ms too)
+    vk_pipe_ahead_stats(&waits, &now[6], &wait_max, &used);
+    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\t%llu\t%.2f\n",
+            (unsigned long long)s->frame, (unsigned long long)s->display_ns, (done - s->t_queued) / 1e6,
+            (t - done) / 1e6, t / 1e6, vk_gputime_frame(s->frame), (unsigned long long)(now[0] - last[0]),
+            (now[1] - last[1]) / 1e6, (now[2] - last[2]) / 1048576.0, (now[3] - last[3]) / 1e6,
+            (now[4] - last[4]) / 1e6, (unsigned long long)(now[5] - last[5]), (now[6] - last[6]) / 1e6);
     memcpy(last, now, sizeof last);
 }
 
@@ -435,7 +438,7 @@ int vk_present_init(const VkPresentOptions *o) {
     strcat(path, "-vk-frames.tsv");   // app/frames.c writes <log>-frames.tsv (the front end's presents)
     if ((g_tsv = fopen(path, "w")))
         fprintf(g_tsv, "frame\tdisplay_ns\tqueued_to_done_ms\tdone_to_shown_ms\tshown_ms\tgpu_ms\tpipelines\tpipeline_ms"
-                       "\tupload_mib\trecord_ms\tgame_wait_ms\n");
+                       "\tupload_mib\trecord_ms\tgame_wait_ms\tprewarm\tprewarm_wait_ms\n");
     g_thread = plat_thread_start(present_main, NULL, 1 << 20, "vk-present");
     return g_thread != NULL;
 }

@@ -644,6 +644,92 @@ static void t_vk_view_ids(Cpu *c) {
     gfx_host_set(NULL);
 }
 
+static void rehash(VkKeyRec *r) {   // the record's FNV-1a, as vk_pipe_keys.c writes it
+    const uint8_t *p = (const uint8_t *)r;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < offsetof(VkKeyRec, hash); i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    r->hash = h ? h : 1;
+}
+
+// Pipelines made ahead of their draws from the key list: a first back end replays the capture and writes the list; a
+// second one over the same folder, its pipeline cache deleted, makes the listed pipelines on its prewarm threads
+// before any draw, skipping one record whose shader has no files and one with a sample count no device has; then the
+// capture's draws take those pipelines (none made on the replay thread) and draw the same picture.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static void t_vk_prewarm(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300], keys[1300], why[512], path[1100];
+    if (vk_skipped("gfx-vk-prewarm")) return;
+    if (!cfg_bool("vk-prewarm")) {
+        rt_say("selftest: gfx-vk-prewarm skipped: --vk-prewarm 0");
+        return;
+    }
+    VkConfig cfg;
+    const GfxBackend *be = replayed("vk-prewarm", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    snprintf(keys, sizeof keys, "%s", cache);   // beside the cache, named by the device (known before the finish)
+    char *slash = strrchr(keys, '/');
+    if (slash)
+        snprintf(slash + 1, sizeof keys - (size_t)(slash + 1 - keys), "vk-pipeline-keys-%04x-%04x.bin",
+                 g_vk.props.vendorID, g_vk.props.deviceID);
+    be->finish();   // the list written
+    gfx_host_set(NULL);
+    uint64_t size = 0, bad = 0;
+    uint8_t *data = plat_file_read(keys, &size);
+    VkKeyRec *rec = NULL;
+    size_t n = 0;
+    CHECK(data && vk_keys_parse(data, (size_t)size, &rec, &n, &bad, why, sizeof why));
+    free(data);
+    CHECK(n >= 2);
+    if (n < 2) return free(rec);
+    VkKeyRec *more = realloc(rec, (n + 2) * sizeof *rec);
+    CHECK(more != NULL);
+    if (!more) return free(rec);
+    rec = more;
+    rec[n] = rec[0], memset(rec[n].key[0], 0xdd, 32), rehash(&rec[n]);   // no files with that key
+    rec[n + 1] = rec[0], rec[n + 1].state.samples = 64, rehash(&rec[n + 1]);   // no device has 64 samples
+    size_t bytes = 0;
+    uint8_t *file = vk_keys_bytes(rec, n + 2, &bytes);
+    CHECK(file && plat_file_replace(keys, file, bytes));
+    free(file), free(rec);
+    plat_file_delete(cache);
+    gfx_host_set(replay_host());
+    be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) return gfx_host_set(NULL);
+    uint64_t made, skip_shader, skip_device, failed, end = plat_now_ns() + 10000000000ull;
+    while (!vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    CHECK(vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed));
+    CHECK_EQ(made, n);
+    CHECK_EQ(skip_shader, 1);
+    CHECK_EQ(skip_device, 1);
+    CHECK_EQ(failed, 0);
+    uint64_t r0, r1, pfailed, ns, max_ns, loaded, waits, wait_ns, wait_max, used;
+    vk_pipe_stats(&r0, &pfailed, &ns, &max_ns, &loaded);
+    GfxBackend held = *be;
+    held.finish = held_finish;
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
+    CHECK_EQ(replay_run(path, &held, &o, &st, why, sizeof why), 0);
+    vk_pipe_stats(&r1, &pfailed, &ns, &max_ns, &loaded);
+    vk_pipe_ahead_stats(&waits, &wait_ns, &wait_max, &used);
+    CHECK_EQ(r1 - r0, 0);   // no graphics pipeline made on the replay thread
+    CHECK_EQ(used, n);
+    CHECK_EQ(waits, 0);     // all made before the replay began
+    uint64_t avail;
+    const uint8_t *img = replay_host()->gpu_to_host(READBACK, &avail);
+    CHECK(img && avail >= 64 * 256);
+    if (img) {   // the picture of gfx-vk-replay
+        CHECK_EQ(pixel(img, 8, 40), 0xff00ff00u);
+        CHECK_EQ(pixel(img, 24, 40), 0xff0000ffu);
+        CHECK_EQ(pixel(img, 48, 16), 0xffff0000u);
+        CHECK_EQ(pixel(img, 48, 48), 0xff204080u);
+    }
+    be->finish();
+    gfx_host_set(NULL);
+}
+
 // Translations loaded by key ahead of their first use (for pipelines made ahead of their draws), on any thread: a key with its files loads once however many threads ask at once; a wrong stage, a key with no files and a
 // key that is not 64 lower-case hex digits give none. The replay's front-end shaders with those keys then take the
 // loaded translation (the same module) instead of loading it again. Eight threads asking for a module's variants at
@@ -735,5 +821,6 @@ const SelfTest st_vk[] = {
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},
     {"gfx-vk-shader-by-key", NULL, t_vk_shader_by_key},
     {"gfx-vk-view-ids", NULL, t_vk_view_ids},
+    {"gfx-vk-prewarm", NULL, t_vk_prewarm},
     {NULL, NULL, NULL},
 };
