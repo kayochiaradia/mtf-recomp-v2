@@ -3,7 +3,8 @@
 // textured draw through the texture and sampler pools, a copy to a buffer, reports and an event, and the screenshot.
 // Frames 2 and 3 check what the GPU reads as the pools change between and within submissions: a uniform block the
 // CPU rewrites before frame 3 (a pool mirror's page copy), one the GPU writes by a copy before the draw reading it
-// (read where the GPU wrote it), whatever --vk-pools chose (vk-memory.md#mirrors).
+// (read where the GPU wrote it), whatever --vk-pools chose (vk-memory.md#mirrors); and a strip coloured by its fragment
+// program's own constants (bank 1), which the capture's SHADER record carries (nvn-objects.md#programs).
 // Skipped, with the reason, on a PC without a usable Vulkan device. doc: docs/dev/reference/replay.md#the-self-test
 #include <stdarg.h>
 #include <stdio.h>
@@ -95,6 +96,12 @@ static const char FS_JSON[] =
     "{\"binding\": 0, \"kind\": \"uniform_bank\", \"bank\": 3, \"fixed_bytes\": [0, 16]}, "
     "{\"binding\": 1, \"kind\": \"texture\", \"type\": \"sampler2D\", \"handle\": {\"bank\": 2, \"byte\": 32}}], "
     "\"state\": {\"targets_mask\": \"0xf\"}}";
+// The same fragment program reading its block from bank 1, the shader's own constants
+static const char FS1_JSON[] =
+    "{\"format\": 1, \"stage\": \"fragment\", \"bindings\": ["
+    "{\"binding\": 0, \"kind\": \"uniform_bank\", \"bank\": 1, \"fixed_bytes\": [0, 16]}, "
+    "{\"binding\": 1, \"kind\": \"texture\", \"type\": \"sampler2D\", \"handle\": {\"bank\": 2, \"byte\": 32}}], "
+    "\"state\": {\"targets_mask\": \"0xf\"}}";
 
 #define A 0x100000000ull   // pool A: CPU-visible (vertices, indices, uniforms, pools, a texture, the read-back)
 #define B 0x200000000ull   // pool B: GPU only (the render target)
@@ -104,7 +111,9 @@ static const char FS_JSON[] =
 #define SAMPLER_ID 1
 #define VS_ID 101
 #define FS_ID 102
+#define FS1_ID 103                     // FS1_JSON: its colour from its own constants
 #define PROGRAM 7
+#define PROGRAM1 8                     // VS and FS1
 #define READBACK (A + 0x80000)
 #define READBACK2 (A + 0x90000)        // frame 2's picture
 #define READBACK3 (A + 0xA0000)        // frame 3's
@@ -194,6 +203,8 @@ static void commands_later(uint64_t readback) {
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);
     OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
     OP(DrawArraysIndirect, 5ull, IND_ARGS);   // the same strip, its arguments read by the GPU
+    OP(BindProgram, (uint64_t)PROGRAM1, 3ull);
+    OP(DrawArrays, 5ull, 12ull, 4ull);        // x 16..31, y -1..0: cyan from the shader's own constants
     OP(Barrier, 0ull);
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), readback, 0ull);
 }
@@ -227,18 +238,18 @@ static void memory(Cap *c, uint64_t gpu, const void *p, uint64_t n) {
     rec(c, 9, h, 16, p, (uint32_t)n);
 }
 
-static void shader(Cap *c, uint64_t id, int stage, uint8_t key_byte) {
+static void shader(Cap *c, uint64_t id, int stage, uint8_t key_byte, const void *c1, uint32_t c1_size) {
     uint8_t body[52 + 0x100 + 16] = {0};
     int32_t st[3] = {stage, 0x100, 16};
     memcpy(body, &id, 8), memcpy(body + 8, st, 12), memset(body + 20, key_byte, 32);
-    rec(c, 5, body, sizeof body, NULL, 0);
+    rec(c, 5, body, sizeof body, c1, c1_size);   // version 3: the shader's own constants end the record
 }
 
 static int write_capture(const char *path) {
     Cap c = {fopen(path, "wb")};
     if (!c.f) return 0;
     fwrite("NVNCAP01", 1, 8, c.f);
-    uint32_t v[2] = {2, 0};
+    uint32_t v[2] = {3, 0};
     fwrite(v, 4, 2, c.f);
     uint8_t nb[256];
     for (int id = 0; id < NVN_ID_COUNT; id++) {
@@ -264,13 +275,16 @@ static int write_capture(const char *path) {
     memcpy(smp, &sid, 4), memcpy(smp + 4 + 4, &maxlod, 4), memcpy(smp + 4 + 12, &aniso, 4);
     smp[4 + 36] = 0x77, smp[4 + 37] = 0x07;   // clamp to edge; nearest filters
     rec(&c, 4, smp, sizeof smp, NULL, 0);
-    shader(&c, VS_ID, 0, 0xa1), shader(&c, FS_ID, 1, 0xb2);
-    uint64_t prog[10] = {PROGRAM, 3 | (uint64_t)1 << 32, VS_ID, FS_ID};
-    rec(&c, 6, prog, 80, NULL, 0);
+    float cyan[8] = {0, 1, 1, 1, 0, 0, 0, 0};   // FS1's constants: colour, mode
+    shader(&c, VS_ID, 0, 0xa1, NULL, 0), shader(&c, FS_ID, 1, 0xb2, NULL, 0), shader(&c, FS1_ID, 1, 0xc3, cyan, 32);
+    uint64_t prog[10] = {PROGRAM, 3 | (uint64_t)1 << 32, VS_ID, FS_ID}, prog1[10] = {PROGRAM1, 3 | (uint64_t)1 << 32,
+                                                                                     VS_ID, FS1_ID};
+    rec(&c, 6, prog, 80, NULL, 0), rec(&c, 6, prog1, 80, NULL, 0);
     // pool A's contents
-    float vtx[12][2] = {{-1, -1}, {-0.5f, -1}, {-0.5f, 1}, {-1, 1},   // left strip, x 0..15
-                        {0, 0},   {1, 0},      {1, 1},     {0, 1},    // quad: x 0..1, y 0..1
-                        {0, -1},  {1, -1},     {0, 0},     {1, 0}};   // strip: x 0..1, y -1..0
+    float vtx[16][2] = {{-1, -1},    {-0.5f, -1}, {-0.5f, 1},   {-1, 1},   // left strip, x 0..15
+                        {0, 0},      {1, 0},      {1, 1},       {0, 1},    // quad: x 0..1, y 0..1
+                        {0, -1},     {1, -1},     {0, 0},       {1, 0},    // strip: x 0..1, y -1..0
+                        {-0.5f, -1}, {0, -1},     {-0.5f, 0},   {0, 0}};   // strip: x 16..31, y -1..0 (FS1)
     uint8_t idx[6] = {0, 1, 2, 0, 2, 3};
     float ubo[3][8] = {{0, 1, 0, 1, 0, 0, 0, 0}, {0, 0, 1, 1, 0, 0, 0, 0}, {0, 0, 0, 0, 1, 0, 0, 0}};
     NvnDescriptor td = {NVN_DESC_TEXTURE, TEX_VIEW, {0}}, sd = {NVN_DESC_SAMPLER, SAMPLER_ID, {0}};
@@ -340,6 +354,7 @@ static void t_vk_replay(Cpu *c) {
     CHECK(plat_mkdir_p(dir));
     CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
     CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
     snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
     CHECK(write_capture(path));
     gfx_host_set(replay_host());
@@ -383,6 +398,9 @@ static void t_vk_replay(Cpu *c) {
         CHECK_EQ(pixel(img3, 8, 40), 0xff00ffffu);    // yellow: the CPU's rewrite between the frames
         CHECK_EQ(pixel(img3, 48, 16), 0xffff00ffu);   // magenta: the GPU's copy of the rewritten source
         CHECK_EQ(pixel(img3, 48, 48), 0xff204080u);
+        CHECK_EQ(pixel(img2, 24, 40), 0xffffff00u);   // cyan: bank 1, the shader's own constants (black if not bound)
+        CHECK_EQ(pixel(img3, 24, 40), 0xffffff00u);
+        CHECK_EQ(pixel(img2, 24, 8), 0xff0000ffu);    // red above it: the clear
     }
     int mode;
     uint64_t mirrors, copied, back;

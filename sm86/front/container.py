@@ -96,7 +96,7 @@ class Shader:
 
 def from_area(control: bytes, area: bytes) -> Shader:
     """A shader from its control section and the whole code area the control section declares (instructions, padding,
-    c1): the extraction's view, which has the c1 bytes a run's dump does not keep."""
+    c1): the extraction's view. The runtime takes c1 the same way (runtime/gfx/nvn/nvn_shader.c own_constants)."""
     check_control(control)
     size = struct.unpack_from("<I", control, 0x44)[0]
     if len(area) < size:
@@ -108,7 +108,8 @@ def from_area(control: bytes, area: bytes) -> Shader:
 
 
 def from_dump(control: bytes, code: bytes, c1: bytes = b"") -> Shader:
-    """A shader as a run dumped it (`<key>.ctl`, `<key>.code`: already cut at the padding, without c1)."""
+    """A shader as a run dumped it (`<key>.ctl`, `<key>.code` already cut at the padding, `<key>.c1` when it has
+    constants)."""
     check_control(control)
     return Shader(shader_key(control, code), control[:CONTROL_BYTES], code, c1)
 

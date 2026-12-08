@@ -4,8 +4,10 @@
 // CPU pointer to its control section; the driver reads the control section and keeps what binding needs.
 // What we do: every stage is checked (control magic 0x98761234, stage at +0x56, code size at +0x44, code inside a
 // pool); its bytes are copied once per distinct shader and named by its key, sha256(control section + code trimmed
-// as mkw-recomp's tools/shaders cut it), the name a later translation uses. The back end gets each shader once, then
-// programs by serial. With shader-dump on, each new shader is written to <shader-dir>/<key>.ctl and .code.
+// as mkw-recomp's tools/shaders cut it), the name a later translation uses. The shader's own constants (bank 1, the
+// control section's +0x3c size and +0x40 offset in the code area) sit past the cut, where the padding is: they are
+// kept beside the code, outside the key. The back end gets each shader once, then programs by serial. With shader-dump
+// on, each new shader is written to <shader-dir>/<key>.ctl, .code and, when it has constants, .c1.
 // The layout of NVNshaderData ({code GPU address, control pointer}, 16 bytes) and of the control section (0xd8 bytes)
 // is NVN1's, which mkw-recomp checked on another NVN2 game; each program is checked against it here, and a program
 // that does not fit stops the run.
@@ -59,7 +61,7 @@ typedef struct Shader {
 static Shader **g_shaders;   // by id - 1
 static uint64_t g_nshaders, g_cap;
 static PlatMutex g_lock;
-static uint64_t g_lookups, g_new;
+static uint64_t g_lookups, g_new, g_with_c1, g_c1_outside;
 
 static uint64_t fingerprint(const uint8_t *control, const uint8_t *code, uint32_t size) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -76,6 +78,8 @@ static void dump(const GfxShader *s) {
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", s->key[i]);
     const char *dir = cfg_str("shader-dir");
     plat_mkdir_p(dir);
+    snprintf(path, sizeof path, "%s/%s.c1", dir, hex);   // also beside a dump made before constants were kept
+    if (s->c1_size && !plat_file_exists(path)) plat_file_write(path, s->c1, s->c1_size);
     snprintf(path, sizeof path, "%s/%s.code", dir, hex);
     if (plat_file_exists(path)) return;
     snprintf(path, sizeof path, "%s/%s.ctl", dir, hex);
@@ -84,18 +88,42 @@ static void dump(const GfxShader *s) {
     plat_file_write(path, s->code, s->code_size);
 }
 
+// The shader's own constants (bank 1): +0x3c their size, +0x40 where they start in the code area, which the game's
+// size (+0x44) covers, padding and constants included. Their size (0: none); *at their offset. Constants that do not
+// fit in the area are logged and not kept (none of this game's).
+static uint32_t own_constants(const uint8_t *control, uint32_t size, uint32_t *at) {
+    uint32_t n, off;
+    memcpy(&n, control + 0x3c, 4), memcpy(&off, control + 0x40, 4);
+    if (n && (uint64_t)off + n > size) {
+        __atomic_add_fetch(&g_c1_outside, 1, __ATOMIC_RELAXED);
+        rt_log("nvn: a stage-%u shader declares %u bytes of its own constants at +%#x, past its code area of %u bytes: "
+               "not kept, its bank 1 reads zeros", control[0x56], n, off, size);
+        return 0;
+    }
+    *at = off;
+    return n;
+}
+
 static Shader *shader_new(const uint8_t *control, const uint8_t *code, uint32_t size, int stage) {
-    uint32_t len = code_length(code, size);
+    uint32_t len = code_length(code, size), c1_at = 0, c1 = own_constants(control, size, &c1_at);
     Shader *e = calloc(1, sizeof *e);
-    uint8_t *bytes = malloc(CONTROL_BYTES + (len ? len : 1));
+    uint8_t *bytes = malloc(CONTROL_BYTES + len + c1 + 1);
     if (!e || !bytes) rt_fatal("nvn: out of host memory for shaders");
-    ma_add(ma_row(MA_HOST, "NVN front end: shader code kept by key", MA_OTHER), (int64_t)(CONTROL_BYTES + len));
+    ma_add(ma_row(MA_HOST, "NVN front end: shader code kept by key", MA_OTHER), (int64_t)(CONTROL_BYTES + len + c1));
     memcpy(bytes, control, CONTROL_BYTES);
     memcpy(bytes + CONTROL_BYTES, code, len);
-    sha256(bytes, CONTROL_BYTES + len, e->s.key);
+    memcpy(bytes + CONTROL_BYTES + len, code + c1_at, c1);
+    sha256(bytes, CONTROL_BYTES + len, e->s.key);   // the key leaves the constants out (sm86/front/container.py)
     e->s.stage = stage, e->s.control = bytes, e->s.control_size = CONTROL_BYTES;
     e->s.code = bytes + CONTROL_BYTES, e->s.code_size = len;
+    if (c1) e->s.c1 = bytes + CONTROL_BYTES + len, e->s.c1_size = c1;
     return e;
+}
+
+// One shader: the same key and the same constants (two shaders of one key with other constants keep their own ids).
+static int same_shader(const GfxShader *a, const GfxShader *b) {
+    if (memcmp(a->key, b->key, 32) || a->c1_size != b->c1_size) return 0;
+    return !a->c1_size || !memcmp(a->c1, b->c1, a->c1_size);
 }
 
 // The shader id for one stage of a program (fatal when the stage does not fit the layout this runtime knows).
@@ -125,7 +153,7 @@ static uint64_t shader_of(uint64_t data, const uint8_t *control, const char *pro
     e->src_control = control, e->src_code = data, e->fp = fp;
     plat_mutex_lock(&g_lock);
     for (uint64_t i = 0; i < g_nshaders; i++)   // the same shader loaded at another place: one id
-        if (!memcmp(g_shaders[i]->s.key, e->s.key, 32)) {
+        if (same_shader(&g_shaders[i]->s, &e->s)) {
             uint64_t id = g_shaders[i]->s.id;
             g_shaders[i]->src_control = control, g_shaders[i]->src_code = data, g_shaders[i]->fp = fp;
             plat_mutex_unlock(&g_lock);
@@ -137,6 +165,7 @@ static uint64_t shader_of(uint64_t data, const uint8_t *control, const char *pro
     e->s.id = g_nshaders + 1;
     g_shaders[g_nshaders++] = e;
     g_new++;
+    g_with_c1 += e->s.c1_size != 0;
     plat_mutex_unlock(&g_lock);
     gfx_backend()->shader(&e->s);
     dump(&e->s);
@@ -240,6 +269,7 @@ NVN_HOST(nvnProgramInitializeFromBuilder) {
 }
 
 void nvn_shader_report(void) {
-    rt_log("nvn: shaders: %llu distinct, %llu program stages looked up", (unsigned long long)g_new,
-           (unsigned long long)g_lookups);
+    rt_log("nvn: shaders: %llu distinct, %llu program stages looked up; %llu with their own constants (bank 1), %llu "
+           "whose constants lie outside their code area (not kept)", (unsigned long long)g_new,
+           (unsigned long long)g_lookups, (unsigned long long)g_with_c1, (unsigned long long)g_c1_outside);
 }

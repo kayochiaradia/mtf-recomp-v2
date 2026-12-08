@@ -152,8 +152,14 @@ A program is up to 8 stages, each `{code GPU address, control section pointer}` 
 checked (control magic `0x98761234`, stage at +0x56, code size at +0x44, code inside a pool). A shader is kept once
 per distinct content, named by its key, the SHA-256 of the 0xd8-byte control section and the code cut where the game's
 padding starts; it gets a run-unique id and goes to the back end once; each program goes as `{serial, stage mask,
-shader ids}`. With `shader-dump` on, a new shader is written to `<shader-dir>/<key>.ctl` and `.code`; the files are the
-game's and stay under `build/`.
+shader ids}`. A shader's own constants (bank 1: +0x3c their size, +0x40 where they start in the code area) lie past
+the cut, where the padding is; they are copied from the code area the game's size (+0x44) covers and handed on beside
+the code (`GfxShader.c1`), outside the key (`sm86-shaders.md#the-key`); constants that do not fit in the area are
+logged and not kept. Until 2026-12-08 they were cut off with the padding: 107 of the 1,628 shaders of a tournament run
+read zeros for them, jump tables among them (`docs/dev/symptoms.md`). The end of a run logs the shaders with constants
+and those whose constants lie outside their area. With `shader-dump` on, a new shader is written to
+`<shader-dir>/<key>.ctl`, `.code` and, when it has constants, `.c1`; the files are the game's and stay under
+`build/`.
 
 ## What the console does
 
@@ -174,7 +180,7 @@ driver's state in the game's memory.
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
-| `shader-dump` | `MTF_SHADER_DUMP` | 1 | write each new shader to `<shader-dir>/<key>.ctl` and `.code` |
+| `shader-dump` | `MTF_SHADER_DUMP` | 1 | write each new shader to `<shader-dir>/<key>.ctl`, `.code` and `.c1` (its own constants, when it has any) |
 | `shader-dir` | `MTF_SHADER_DIR` | `build/shaders` | folder of the dumped shaders |
 
 ## How to test it
@@ -184,7 +190,9 @@ Self-tests (`runtime/tests/test_gfx.c`, no game; the tests run in order and shar
 - `gfx-nvn-pools`: a device; a CPU-visible pool (GPU address = memory, Map, flags, size), a CPU_NO_ACCESS pool (an
   address in the window, Map NULL, GPU-to-host lookups, one past the end); a physical page mapped into a virtual pool,
   read and written through the GPU address, a misaligned request refused with nothing changed, the page unmapped.
-- `gfx-nvn-programs`: two programs of one fragment shader give one shader, its code cut at the padding.
+- `gfx-nvn-programs`: two programs of one fragment shader give one shader, its code cut at the padding; a shader
+  with constants after its padding keeps them beside its code (its key without them); constants declared past the
+  code area are not kept.
 - `gfx-nvn-procs`: `nvnBootstrapLoader` through the override registry hands out `nvnDeviceGetProcAddress`, whose
   answers match; an unknown name is NULL; a call through the handed-out address reaches the host function and is
   counted; every `nv::` and `nn::vi` override is registered.

@@ -6,14 +6,15 @@ Why: the capture is what the Vulkan back end of a later phase replays without th
 independent check of its format and the quick way to see what a run asked of the GPU: per frame, the submissions,
 their commands by name, the guest memory they read, the objects made, and the shaders seen.
 
-The file: 8 bytes "NVNCAP01", u32 version (1 or 2), u32 0, then records {u32 type, u32 size, size bytes}, little endian.
+The file: 8 bytes "NVNCAP01", u32 version (1 to 3), u32 0, then records {u32 type, u32 size, size bytes}, little endian.
   1 NAMES    u16 id, u8 name length, u8 signature length, name, signature (nvn_cmd.h letters)
   2 POOL     u64 serial, gpu, size; u32 flags, alive (0: finalized)
   3 TEXVIEW  i32 id, target, format, flags, samples, width, height, depth, levels, stride, view target, view format,
              depth-stencil mode, swizzle[4], base level, levels, first layer, layers, bytes per block,
              tile height | tile depth << 8 | linear << 16, layers, alignment; u64 gpu, size, layer size
   4 SAMPLER  u32 id, 40 bytes of state
-  5 SHADER   u64 id; i32 stage, control size, code size; 32-byte sha256 key; control; code
+  5 SHADER   u64 id; i32 stage, control size, code size; 32-byte sha256 key; control; code; (version 3) the shader's
+             own constants (bank 1), the rest of the record
   6 PROGRAM  u64 serial; u32 stage mask, alive; u64 shader ids[8]
   7 SUBMIT   u64 queue serial; u32 command count, 0; the commands (8-byte head {u16 id, u16 words, u32 flags}, then
              words - 1 argument words)
@@ -43,7 +44,7 @@ from pathlib import Path
 MAGIC = b"NVNCAP01"
 (NAMES, POOL, TEXVIEW, SAMPLER, SHADER, PROGRAM, SUBMIT, PRESENT, MEMORY, TEXELS, END, MAP, HOSTWRITE,
  DEVICE) = range(1, 15)
-VERSIONS = (1, 2)
+VERSIONS = (1, 2, 3)
 STAGES = ("vertex", "fragment", "geometry", "tess-control", "tess-eval", "compute", "task", "mesh")
 
 
@@ -146,7 +147,8 @@ def read(path: Path) -> Capture:
             _need(body, 52, "SHADER")
             sid, stage, csize, code = struct.unpack_from("<QiII", body)
             _need(body, 52 + csize + code, "SHADER")
-            cap.shaders[sid] = {"stage": stage, "control": csize, "code": code, "key": body[20:52].hex()}
+            cap.shaders[sid] = {"stage": stage, "control": csize, "code": code, "key": body[20:52].hex(),
+                                "c1": len(body) - 52 - csize - code}
             frame.new_objects["shader"] += 1
         elif kind == PROGRAM:
             _need(body, 80, "PROGRAM")

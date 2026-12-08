@@ -22,6 +22,8 @@ typedef struct {
     const uint8_t *code;         // the code as the game stored it (graphics code starts with its 0x80-byte header)
     uint32_t control_size, code_size;
     uint8_t key[32];             // sha256 of control and code: the shader's name in build/shaders/
+    const uint8_t *c1;           // bank 1: the shader's own constants, from its code area past the trim (NULL: none)
+    uint32_t c1_size;
 } GfxShader;
 typedef struct { uint64_t serial; uint32_t stage_mask; uint64_t shader[8]; } GfxProgram;
 typedef struct {

@@ -262,7 +262,7 @@ typedef struct VkShader {
     int layer_is_viewport;  // geometry: a viewport mask's copy k goes to layer k as well (sm86-translator.md)
     uint32_t workgroup[3], shared_bytes;
     struct { uint8_t ubo, ssbo, tex, sep_tex, sep_smp, img, push_words; } cs;   // NVN2 compute bank-0 table
-    const uint8_t *c1;      // bank 1: the inline constants in the code blob, or NULL
+    const uint8_t *c1;      // bank 1: the shader's own constants (GfxShader's, kept by the front end), or NULL
     uint32_t c1_size;
     const uint8_t *control, *code;
     uint32_t control_size, code_size;

@@ -32,6 +32,7 @@ static Prog *g_prog[BUCKETS];
 static PlatMutex g_lock;         // both tables; the translation queue
 static PlatCond g_cond;
 static uint64_t g_loaded, g_translated, g_missing, g_translate_ns;
+static uint64_t g_bank1, g_bank1_none;   // loaded shaders that read bank 1; those of them with no constants
 static PlatThread *g_worker;
 static ShEntry *g_queue[256];
 static int g_qhead, g_qtail, g_stop;
@@ -50,6 +51,7 @@ void vk_shader_note(const GfxShader *g) {
     ShEntry *e = calloc(1, sizeof *e);
     e->s.id = g->id, e->s.stage = g->stage, e->s.control = g->control, e->s.code = g->code;
     e->s.code_size = g->code_size, e->s.control_size = g->control_size;
+    e->s.c1 = g->c1, e->s.c1_size = g->c1_size;   // kept by the front end (nvn-objects.md#programs)
     for (int i = 0; i < 32; i++) snprintf(e->s.key + 2 * i, 3, "%02x", g->key[i]);
     plat_mutex_lock(&g_lock);
     e->next = g_sh[bucket(g->id)], g_sh[bucket(g->id)] = e;
@@ -208,11 +210,20 @@ static void control_fields(VkShader *s) {
         s->cs.push_words = c[0xa9], s->cs.ubo = c[0xb1], s->cs.ssbo = c[0xb2], s->cs.tex = c[0xb3];
         s->cs.sep_tex = c[0xb4], s->cs.sep_smp = c[0xb5], s->cs.img = c[0xb6];
     }
-    if (s->control_size >= 0x48) {
-        uint32_t size, off;
-        memcpy(&size, c + 0x3c, 4), memcpy(&off, c + 0x40, 4);
-        if (size && (uint64_t)off + size <= s->code_size) s->c1 = s->code + off, s->c1_size = size;
-    }
+}
+
+// A shader whose interface reads bank 1 (its own constants) and that has none reads zeros there: a jump table of
+// zeros, a colour of 0 (docs/dev/symptoms.md). Counted, and said once per shader.
+static void bank1_check(const VkShader *s) {
+    int reads = 0;
+    for (int i = 0; i < s->nbind; i++)
+        reads |= (s->bind[i].kind == VKB_UNIFORM_BANK || s->bind[i].kind == VKB_BANK_WORDS) && s->bind[i].bank == 1;
+    if (!reads) return;
+    __atomic_add_fetch(&g_bank1, 1, __ATOMIC_RELAXED);
+    if (s->c1) return;
+    __atomic_add_fetch(&g_bank1_none, 1, __ATOMIC_RELAXED);
+    rt_say("vk: shader %s (%s) reads bank 1, its own constants, and has none: it reads zeros there", s->key,
+           STAGE[s->stage]);
 }
 
 static int load(VkShader *s, char *why, size_t cap) {
@@ -229,7 +240,7 @@ static int load(VkShader *s, char *why, size_t cap) {
         int ok = js && parse_json(s, js, njson, why, cap) && make_module(s, (uint32_t *)spv, nspv / 4, why, cap);
         if (!js) snprintf(why, cap, "%s.spv has no .json beside it in %s", s->key, d);
         free(spv), free(js);
-        if (ok) control_fields(s);
+        if (ok) control_fields(s), bank1_check(s);
         return ok;
     }
     snprintf(why, cap, "no translation in %s", g_vkcfg.shader_dirs ? g_vkcfg.shader_dirs : "(no shader folder)");
@@ -248,6 +259,9 @@ static int translate(VkShader *s) {
     plat_mkdir_p(dump);
     if (!plat_file_exists(ctl)) plat_file_write(ctl, s->control, s->control_size);
     if (!plat_file_exists(code)) plat_file_write(code, s->code, s->code_size);
+    char c1[1200];   // the shader's own constants: what the translator reads a jump table from
+    snprintf(c1, sizeof c1, "%s/%s.c1", dump, s->key);
+    if (s->c1_size && !plat_file_exists(c1)) plat_file_write(c1, s->c1, s->c1_size);
     const char *argv[] = {"uv", "run", "python", "tools/shaders/translate_all.py", "--shaders", dump, "--out", outdir,
                           "--flow-seeds", "0", "--only", s->key, NULL};
     uint64_t t0 = plat_now_ns();
@@ -380,6 +394,8 @@ void vk_shader_destroy(void) {
             free(p);
         }
     }
-    rt_log("vk shader: %llu loaded, %llu translated at run time (%.1f s), %llu unusable", (unsigned long long)g_loaded,
-           (unsigned long long)g_translated, g_translate_ns / 1e9, (unsigned long long)g_missing);
+    rt_log("vk shader: %llu loaded, %llu translated at run time (%.1f s), %llu unusable; %llu read bank 1 (their own "
+           "constants), %llu of them have none (read zeros: should be 0)", (unsigned long long)g_loaded,
+           (unsigned long long)g_translated, g_translate_ns / 1e9, (unsigned long long)g_missing,
+           (unsigned long long)g_bank1, (unsigned long long)g_bank1_none);
 }

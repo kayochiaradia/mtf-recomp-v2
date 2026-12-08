@@ -21,7 +21,7 @@
 
 enum { R_NAMES = 1, R_POOL, R_TEXVIEW, R_SAMPLER, R_SHADER, R_PROGRAM, R_SUBMIT, R_PRESENT, R_MEMORY, R_TEXELS, R_END, R_MAP,
        R_HOST_WRITE, R_DEVICE };
-#define CAPTURE_VERSION 2   // 2: R_DEVICE (the device's flags and modes)
+#define CAPTURE_VERSION 3   // 2: R_DEVICE (the device's flags and modes); 3: a shader's own constants in R_SHADER
 #define PAGE 4096ull
 #define RANGE_CAP (64ull << 20)
 
@@ -235,8 +235,9 @@ static void c_shader(const GfxShader *s) {
     if (on()) {
         uint64_t id = s->id;
         int32_t st[3] = {s->stage, (int32_t)s->control_size, (int32_t)s->code_size};
-        head(R_SHADER, 8 + 12 + 32 + s->control_size + s->code_size);
+        head(R_SHADER, 8 + 12 + 32 + s->control_size + s->code_size + s->c1_size);   // the constants: the rest
         put(&id, 8), put(st, 12), put(s->key, 32), put(s->control, s->control_size), put(s->code, s->code_size);
+        if (s->c1_size) put(s->c1, s->c1_size);
     }
     plat_mutex_unlock(&g_lock);
     g_in->shader(s);

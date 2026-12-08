@@ -34,7 +34,9 @@ code is bare. Instructions are 16 bytes.
 (`code_length`) is the first all-zero instruction, or the start of another program's header right after a NOP
 (low 16 bits `0x7918`). The runtime computes the same key (`runtime/gfx/nvn/nvn_shader.c` `code_length`) and names a
 dumped shader `<key>.ctl` / `<key>.code`; the translator writes `<key>.spv` / `<key>.json`. So a shader the runtime
-meets is found by name, with no table between them.
+meets is found by name, with no table between them. The shader's own constants (bank 1, +0x3c / +0x40) are not in the
+key: they lie past the cut, in the padding's place (107 of the 1,628 shaders of a tournament run), and both the runtime
+and `from_area` take them from the whole code area when they fit in it (`<key>.c1`).
 
 nxnative keys a shader differently (facts, its `shader_split.py` / `shader_binary.py`): the first 16 hex digits of
 SHA-256(the first 0x48 control bytes with +0x30..+0x33 as zero + the whole code area, c1 and padding included). Over
@@ -52,8 +54,8 @@ the control length (u32) at +0x1c. A descriptor whose control section has no mag
 the control section's +0x44, is an error naming the BNSH and the variation.
 
 `tools/shaders/extract.py` writes every distinct shader into `build/shaders-static` through `ShaderStore` (the same
-`<key>.ctl` / `<key>.code` as a dump, plus `<key>.c1` when the shader has constants: the dump does not keep them, and
-BRX jump tables live there) and `index.tsv` (key, stage, folder, first file, nxnative's key). `ShaderStore.load`
+`<key>.ctl` / `<key>.code` / `<key>.c1` as a run's dump: `.c1` when the shader has constants, where BRX jump tables
+live) and `index.tsv` (key, stage, folder, first file, nxnative's key). `ShaderStore.load`
 refuses a file whose bytes do not hash to its name.
 
 ## What the console does

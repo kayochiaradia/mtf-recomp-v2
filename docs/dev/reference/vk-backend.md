@@ -61,7 +61,8 @@ checks the table), and maps NVN enums to Vulkan's. Everything Vulkan 1.3 can set
 
 `vk_exec_bind.c` makes each draw's or dispatch's descriptor set: the constant banks the translated shader reads
 (`sm86-interface.md`), storage buffers, textures and images. The banks the back end makes itself (the driver's banks
-0 and 2, the shader's inline constants in bank 1) are written at record time into the job's banks arena
+0 and 2, the shader's own constants in bank 1, which the front end keeps: `nvn-objects.md#programs`) are written at
+record time into the job's banks arena
 (device-local host-visible memory first: `vk-memory.md#upload-arenas`), with the values the replay state holds at that
 command. The game's uniform buffers (bank 3 + k) and storage buffers (their `{address, size}` read from the driver
 bank) are bound as ranges of their pool's buffer: the mirror when the binding only reads, the import when the shader

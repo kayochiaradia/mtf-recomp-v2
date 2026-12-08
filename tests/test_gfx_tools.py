@@ -92,6 +92,14 @@ class CaptureReadTest(unittest.TestCase):
         self.assertEqual(cap.frames[0].new_objects["shader"], 1)   # objects count in the frame that made them
         self.assertEqual(cap.maps[0]["physical"], 1)
 
+    def test_shader_constants(self):
+        # version 3: a SHADER record ends with the shader's own constants (bank 1), the rest of the record
+        data = b"NVNCAP01" + struct.pack("<II", 3, 0) + names()
+        data += rec(5, struct.pack("<QiII", 9, 1, 4, 8) + bytes(32) + bytes(12) + bytes(range(16)))
+        data += rec(5, struct.pack("<QiII", 10, 0, 4, 8) + bytes(32) + bytes(12))
+        cap = capture_read.read(self.write(data))
+        self.assertEqual((cap.shaders[9]["c1"], cap.shaders[10]["c1"]), (16, 0))
+
     def test_main_prints(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -113,7 +121,7 @@ class CaptureReadTest(unittest.TestCase):
         with self.assertRaises(capture_read.CaptureError):
             capture_read.read(self.write(b"NOTACAPT" + bytes(8)))
         with self.assertRaises(capture_read.CaptureError):
-            capture_read.read(self.write(b"NVNCAP01" + struct.pack("<II", 3, 0)))   # versions 1 and 2 are known
+            capture_read.read(self.write(b"NVNCAP01" + struct.pack("<II", 4, 0)))   # versions 1 to 3 are known
         base = b"NVNCAP01" + struct.pack("<II", 1, 0)
         bad_count = rec(7, struct.pack("<QII", 1, 2, 0) + op(3, 1, 2))
         with self.assertRaises(capture_read.CaptureError):

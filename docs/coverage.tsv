@@ -1805,8 +1805,8 @@ nvnProgramInitialize	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/te
 nvnProgramInitializeFromBuilder	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; no self-test of its own
 nvnProgramSetDebugLabel	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; no self-test of its own
 nvnProgramSetSampleShading	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; no self-test of its own
-nvnProgramSetShaders	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; called by the self-tests
-nvnProgramSetShadersExt	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; no self-test of its own
+nvnProgramSetShaders	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; called by the self-tests (gfx-nvn-programs: the trim, the constants); keeps each stage's own constants (bank 1) beside its code (nvn-objects.md#programs)
+nvnProgramSetShadersExt	nvn	NVNprogram	host	runtime/gfx/nvn/nvn_shader.c	runtime/tests/test_gfx.c	host function; no self-test of its own; keeps each stage's own constants (bank 1) beside its code (nvn-objects.md#programs)
 nvnProgramSetSubroutineLinkage	nvn	NVNprogram	todo			a trap (nvn_names.inc kind T): ends the run naming the procedure
 nvnProgramBuilderGetDebugDataHashes	nvn	NVNprogramBuilder	lifted	recomp/gen.py;runtime/gfx/nvn/nvn_procs.c;tools/survey/nvn_driver.py	tests/test_lift_diff.py	the driver's own code in sdk: a pure accessor of plain data (tools/survey/nvn_driver.py)
 nvnProgramBuilderGetDevice	nvn	NVNprogramBuilder	lifted	recomp/gen.py;runtime/gfx/nvn/nvn_procs.c;tools/survey/nvn_driver.py	tests/test_lift_diff.py	the driver's own code in sdk: a pure accessor of plain data (tools/survey/nvn_driver.py)

@@ -64,13 +64,14 @@ draw.
 what a back end needs to run the frames again without the game:
 
 ```
-"NVNCAP01", u32 version 2 (1: before the DEVICE record), u32 0, then records {u32 type, u32 size, size bytes},
-little endian
+"NVNCAP01", u32 version 3 (1: before the DEVICE record; 2: before a shader's own constants), u32 0, then records
+{u32 type, u32 size, size bytes}, little endian
  1 NAMES    every command procedure's id, name and signature (first)
  2 POOL     pool serial, GPU address, size, flags, alive
  3 TEXVIEW  an interned texture view: description, view, layout, GPU address and sizes
  4 SAMPLER  an interned sampler state (40 bytes)
- 5 SHADER   id, stage, control section and code sizes, SHA-256 key, control section, code
+ 5 SHADER   id, stage, control section and code sizes, SHA-256 key, control section, code, then (version 3) the
+            shader's own constants (bank 1), the rest of the record
  6 PROGRAM  serial, stage mask, alive, 8 shader ids
  7 SUBMIT   queue serial, command count, the resolved records
  8 PRESENT  window serial, frame, texture view, crop, interval, display time

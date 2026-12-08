@@ -208,9 +208,11 @@ static void shader(R *r, const uint8_t *b, uint32_t n) {
     memcpy(&s->id, b, 8), memcpy(st, b + 8, 12), memcpy(s->key, b + 20, 32);
     s->stage = st[0], s->control_size = (uint32_t)st[1], s->code_size = (uint32_t)st[2];
     if (52ull + s->control_size + s->code_size > n) rt_fatal("replay: a SHADER record is cut");
-    uint8_t *c = malloc(s->control_size + s->code_size + 1);
-    memcpy(c, b + 52, s->control_size + s->code_size);
+    uint32_t c1 = n - 52 - s->control_size - s->code_size;   // version 3: the shader's own constants (else 0)
+    uint8_t *c = malloc(s->control_size + s->code_size + c1 + 1);
+    memcpy(c, b + 52, s->control_size + s->code_size + c1);
     s->control = c, s->code = c + s->control_size;
+    if (c1) s->c1 = c + s->control_size + s->code_size, s->c1_size = c1;
     g_shaders = realloc(g_shaders, (g_nshaders + 1) * sizeof *g_shaders);
     g_shaders[g_nshaders++] = s;
     r->be->shader(s);
@@ -332,7 +334,7 @@ int replay_run(const char *path, const GfxBackend *be, const ReplayOptions *o, R
     if (!r.f) return snprintf(why, cap, "cannot open %s", path), 1;
     uint8_t h[16];
     uint32_t version = 0;
-    if (fread(h, 1, 16, r.f) != 16 || memcmp(h, "NVNCAP01", 8) || (memcpy(&version, h + 8, 4), version < 1 || version > 2)) {
+    if (fread(h, 1, 16, r.f) != 16 || memcmp(h, "NVNCAP01", 8) || (memcpy(&version, h + 8, 4), version < 1 || version > 3)) {
         fclose(r.f);
         return snprintf(why, cap, "%s is not a capture this build reads (version %u)", path, version), 1;
     }

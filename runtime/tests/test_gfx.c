@@ -6,6 +6,7 @@
 
 #include "backend/gfx_backends.h"
 #include "base/log.h"
+#include "base/sha256.h"
 #include "dispatch.h"
 #include "loader/override.h"
 #include "nvn/gfx_backend.h"
@@ -164,7 +165,39 @@ static void t_submit(Cpu *c) {
 }
 
 // A program of one fragment shader: the shader is kept once by its bytes, whichever program or place names it, and
-// its code is cut where the game's padding starts.
+// its code is cut where the game's padding starts. A shader with its own constants (bank 1) past the padding keeps
+// them beside its code, outside its key; constants declared past the code area are not kept.
+static const GfxShader *one_stage(Cpu *c, const uint8_t *ctl, uint64_t code_gpu) {
+    uint64_t *sd = (uint64_t *)(uintptr_t)st_alloc(0x10);
+    uint8_t *prog = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    sd[0] = code_gpu, sd[1] = P(ctl);
+    CHECK_EQ(CALL(c, nvnProgramInitialize, P(prog), P(g.dev)), 1);
+    CHECK_EQ(CALL(c, nvnProgramSetShaders, P(prog), 1, P(sd)), 1);
+    return nvn_shader(nvn_shader_count());
+}
+
+static void own_constants(Cpu *c, const uint8_t *ctl) {
+    uint8_t *ctl2 = (uint8_t *)(uintptr_t)st_alloc(0x100), *ctl3 = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    uint32_t n = 0x20, at = 0xc0, past = 0xf0;   // the area is 0x100 bytes: 0xf0 + 0x20 runs past it
+    memcpy(ctl2, ctl, 0x100), memcpy(ctl2 + 0x3c, &n, 4), memcpy(ctl2 + 0x40, &at, 4);
+    memcpy(ctl3, ctl2, 0x100), memcpy(ctl3 + 0x40, &past, 4);
+    for (int i = 0; i < 0x40; i++) g.amem[0x31000 + i] = (uint8_t)(0x80 + i);   // code, zeros, then the constants
+    for (int i = 0; i < 0x20; i++) g.amem[0x310c0 + i] = (uint8_t)(0x40 + i);
+    const GfxShader *s2 = one_stage(c, ctl2, g.agpu + 0x31000);
+    CHECK(s2 != NULL);
+    if (s2) {
+        uint8_t bytes[0xd8 + 0x40], key[32];
+        memcpy(bytes, ctl2, 0xd8), memcpy(bytes + 0xd8, g.amem + 0x31000, 0x40);
+        sha256(bytes, sizeof bytes, key);
+        CHECK_EQ(s2->code_size, 0x40);
+        CHECK(!memcmp(s2->key, key, 32));   // the key: control section and trimmed code, the constants left out
+        CHECK_EQ(s2->c1_size, 0x20);
+        CHECK(s2->c1 && !memcmp(s2->c1, g.amem + 0x310c0, 0x20));
+    }
+    const GfxShader *s3 = one_stage(c, ctl3, g.agpu + 0x31000);
+    CHECK(s3 && s3 != s2 && !s3->c1 && !s3->c1_size);
+}
+
 static void t_programs(Cpu *c) {
     uint8_t *ctl = (uint8_t *)(uintptr_t)st_alloc(0x100);
     uint32_t magic = 0x98761234u, size = 0x100;
@@ -187,6 +220,8 @@ static void t_programs(Cpu *c) {
     CHECK_EQ(sh->code_size, 0x40);
     CHECK_EQ(sh->control_size, 0xd8);
     CHECK(!memcmp(sh->code, g.amem + 0x30000, 0x40));
+    CHECK(!sh->c1 && !sh->c1_size);
+    own_constants(c, ctl);
 }
 
 static uint64_t g_hook_frames, g_hook_when[4];
@@ -240,7 +275,8 @@ static void t_window(Cpu *c) {
     CHECK_EQ(g_hook_when[3] - g_hook_when[2], 16666667);   // one 60 Hz period after the previous present
 }
 
-// The capture of the run so far: names, objects, the submission, the memory it read and two presents, then its end.
+// The capture of the run so far: names, objects, the submission, the memory it read and two presents, then its end;
+// the shader with its own constants carries them at the end of its record (version 3).
 static void t_capture(Cpu *c) {
     (void)c;
     FILE *f = fopen(g.capture, "rb");
@@ -251,8 +287,8 @@ static void t_capture(Cpu *c) {
     CHECK_EQ(fread(magic, 1, 8, f), 8);
     CHECK(!memcmp(magic, "NVNCAP01", 8));
     CHECK_EQ(fread(ver, 4, 2, f), 2);
-    CHECK_EQ(ver[0], 2);
-    int seen[16] = {0}, order_ok = 1, last = 0;
+    CHECK_EQ(ver[0], 3);
+    int seen[16] = {0}, order_ok = 1, last = 0, with_c1 = 0;
     uint64_t end_frames = 0, copied_source = 0;
     uint32_t h[2];
     static uint8_t body[1 << 20];
@@ -267,6 +303,12 @@ static void t_capture(Cpu *c) {
             memcpy(&gpu, body, 8);
             if (gpu <= g.agpu + 0x200 && g.agpu + 0x200 < gpu + 0x1000) copied_source = 1;
         }
+        if (h[0] == 5 && h[1] >= 52) {   // R_SHADER {id, stage, control size, code size, key, control, code, c1}
+            int32_t st[3];
+            memcpy(st, body + 8, 12);
+            uint32_t rest = h[1] - 52 - (uint32_t)st[1] - (uint32_t)st[2];
+            if (rest == 0x20 && !memcmp(body + 52 + st[1] + st[2], g.amem + 0x310c0, 0x20)) with_c1++;
+        }
         if (h[0] == 11) memcpy(&end_frames, body, 8);
         if (h[0] == 1 && last > 1) order_ok = 0;   // the names come first
         last = (int)h[0];
@@ -275,8 +317,9 @@ static void t_capture(Cpu *c) {
     CHECK(seen[1] > 100);   // R_NAMES: every recorded command
     CHECK(seen[2] >= 4);    // R_POOL
     CHECK_EQ(seen[12], 2);  // R_MAP: the map and the unmap (the refused request changed nothing)
-    CHECK_EQ(seen[5], 1);   // R_SHADER: once
-    CHECK_EQ(seen[6], 2);   // R_PROGRAM: two programs
+    CHECK_EQ(seen[5], 3);   // R_SHADER: once each (gfx-nvn-programs: one shared, one with constants, one without)
+    CHECK_EQ(with_c1, 1);   // the constants after the code
+    CHECK_EQ(seen[6], 4);   // R_PROGRAM: four programs
     CHECK_EQ(seen[7], 1);   // R_SUBMIT
     CHECK_EQ(seen[8], 2);   // R_PRESENT: the file ends after 2 frames
     CHECK_EQ(seen[11], 1);  // R_END

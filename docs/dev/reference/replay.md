@@ -28,7 +28,8 @@ GLSL in the test's comment, a 64x64 picture) and replays it through Vulkan, then
 - frames 2 and 3: what the GPU reads as the pools change between and within submissions: a uniform block the CPU
   rewrites before frame 3 (a mirror's page copy, or copy mode's upload) and one the GPU writes by a copy just before
   the draw that reads it (read where the GPU wrote it); the textured strip is an indirect draw, its record in pool A
-  (`vk-backend.md#indirect-draws`).
+  (`vk-backend.md#indirect-draws`); a strip whose fragment program reads its colour from bank 1, the shader's own
+  constants, which the capture's SHADER record carries (cyan; black if they were lost on the way).
 
 It runs in each pool mode (`--vk-pools`) and under `--vk-validation 1`, where it must report nothing. Skipped, with
 the reason, on a PC without a usable Vulkan device.
