@@ -67,6 +67,9 @@ KObject *kern_event_readable(KObject *ev);               // a new reference to t
 // doc: docs/dev/reference/kernel.md#shared-memory
 KObject *kern_shmem_new(uint64_t size, uint32_t user_perm);
 void kern_shmem_write(KObject *shm, uint64_t off, const void *src, uint64_t n);
+// A run of kern_shmem_write calls: begin 1 before the first, 0 after the last (the guest's read-only mappings are
+// made writable once for the run, not once per write).
+void kern_shmem_batch(KObject *shm, int begin);
 
 // ---- IPC: named ports and sessions to services the host implements. doc: docs/dev/reference/kernel.md#ipc
 typedef struct {
@@ -85,6 +88,9 @@ void kern_port_register(const char *name, KPortConnect connect);
 // The platform's crash hook (plat_fault_hooks): a guest fault no memory rule explains ends the process with a report.
 void kern_fault_crash(const PlatFault *f) __attribute__((noreturn));
 void kern_dump_threads(void);
+// The CPU account's name for a host thread (base/cpu_account.h): 1 with the label when os_id is a guest thread's.
+// doc: docs/dev/reference/memory-budget.md#cpu-time
+int kern_thread_label(uint32_t os_id, char *out, size_t n);
 void kern_backtrace(const char *tag);   // the calling guest thread's frame chain, each line headed by tag
 uint64_t kern_svc_count(uint32_t svc);
 void kern_svc_report(void);    // every SVC reached, with its count, to the log

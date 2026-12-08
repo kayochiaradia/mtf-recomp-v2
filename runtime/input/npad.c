@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cpu_account.h"
 #include "base/log.h"
 #include "base/result.h"
 #include "dispatch.h"
@@ -782,6 +783,7 @@ void npad_tick(uint64_t now) {
     int six = now >= g.next_six_ns;
     if (six) g.next_six_ns = (g.next_six_ns ? g.next_six_ns : now) + SIX_AXIS_NS;
     if (six && g.next_six_ns <= now) g.next_six_ns = now + SIX_AXIS_NS;   // late: no burst of catch-up samples
+    hid_shmem_batch(1);   // the round's samples are one run of writes into the game's read-only mapping
     for (int i = 0; i < HID_NPADS; i++) {
         Npad *n = &g.np[i];
         if (!n->touched) continue;
@@ -803,6 +805,7 @@ void npad_tick(uint64_t now) {
         hid_shmem_npad_sample(i, n->style, n->sampling++, ps, attributes(n));
         if (six && ps) six_axis(i, now);
     }
+    hid_shmem_batch(0);
     g.rounds++;
     // player 1's look changed since the observers were last told: they are called after the lock is let go
     int tell = g.look.generation != g.told ? g.nobservers : 0;
@@ -837,6 +840,9 @@ static void sampler(void *arg) {
         uint64_t now = plat_now_ns();
         if (next > now) plat_sleep_ns(next - now);
         else next = now;   // late (a stalled host): no burst of catch-up samples
+        static CaSite site;
+        if (!site) site = ca_site("hid sampler: every 4 ms (a sample each time)");
+        ca_wake(site, 1);
     }
 }
 

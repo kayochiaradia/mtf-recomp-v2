@@ -1,0 +1,10 @@
+# Mario Tennis Fever 1.1.1, a new save, with --gpu vulkan: the first-boot practice court, then PLUS opens the
+# "end the session?" menu at 48 s and it stays open (a flicker capture route: the owner saw the area of that menu's
+# buttons flicker; tools/gfx/flicker.py). Measured 2026-12-07 (docs/dev/game/boot.md#routes).
+# Run: mtf-recomp --gpu vulkan --pad-script docs/dev/game/routes/practice-pause-vk.txt --save-dir <an empty folder>
+20 A       # the title movie: skipped; the title screen loads
+20.15 -
+30 A       # the title screen: a new save starts the beginner tutorial (the practice court)
+30.15 -
+48 PLUS    # the tutorial: "Quer encerrar a sessao?" (end the session?): left open
+48.15 -

@@ -7,6 +7,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | File | Tests |
 |---|---|
 | `selftest.c/.h` | The runner (groups, `CHECK`, guest-side helpers: `st_svc`, `st_alloc`, `st_call` for a service command, `st_folder` for a scratch folder beside the executable, guest workers as host functions); the self-tests' language is `fr-CA` and their saves go to `selftest-saves` |
+| `test_account.c` | `mem-account` (rows and parts, a range measured by the report, the system's figures), `cpu-account` (an ended thread's CPU time kept, a wait site's counts) |
 | `test_base.c` | `sha256` (FIPS 180-4 vectors), `ticks` (31.25 MHz), `sleep` |
 | `test_memory.c` | `memory-physical`, `memory-heap-query`, `memory-permission`, `memory-map-stack`, `memory-map-from-data`, `memory-shared` |
 | `test_sync.c` | `handles-events`, `events-cancel-debug`, `mutex`, `condvar`, `arbiter` |

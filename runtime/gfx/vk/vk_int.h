@@ -44,6 +44,7 @@ typedef struct VkCaps {
     int fault_binary;                 // ... with the vendor's binary dump (NVIDIA: an Aftermath crash dump)
     int nv_diag;                      // VK_NV_device_diagnostics_config (used with --vk-serial only)
     int swapchain;                    // VK_KHR_swapchain (with a window)
+    int memory_budget;                // VK_EXT_memory_budget: the driver's usage and budget per memory heap
     int d24s8, x8d24;                 // packed 24-bit depth formats usable as attachments and sampled
     int geometry, tess, float64, int64, int16, aniso, depth_bounds, wide_lines, logic_op, dual_src;
     int bc;                           // textureCompressionBC
@@ -101,12 +102,24 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char **
 int vk_caps_need(const VkCaps *caps, const char *need, uint32_t stage);
 
 // ---- memory (vk_mem.c)
-typedef struct { VkDeviceMemory mem; VkDeviceSize off, size; void *map; uint32_t block; } VkAlloc;
+typedef struct {
+    VkDeviceMemory mem;
+    VkDeviceSize off, size;
+    void *map;
+    uint32_t block;
+    uint32_t type;   // its memory type
+    int row;         // its row of the memory account (base/mem_account.h)
+} VkAlloc;
 // Memory for reqs with the wanted properties (falling back to any allowed type for want_any); 0 when none is left.
 int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, VkAlloc *out, const char *what);
 void vk_mem_free(VkAlloc *a);
 int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want);   // -1 none
 uint64_t vk_mem_device_bytes(void);                         // device-local bytes the back end holds
+// The memory account's rows of device memory, and what the driver says of each heap (VK_EXT_memory_budget).
+// doc: docs/dev/reference/memory-budget.md#gpu-memory
+void vk_mem_account_start(void);
+// The driver's usage and budget of each heap now (0 without VK_EXT_memory_budget); returns the heap count.
+uint32_t vk_mem_budget(uint64_t usage[VK_MAX_MEMORY_HEAPS], uint64_t budget[VK_MAX_MEMORY_HEAPS]);
 void vk_mem_stats_log(void);
 void vk_mem_destroy(void);   // after every other part was destroyed
 // A buffer with its own memory (host-visible ones mapped).
@@ -142,6 +155,10 @@ void vk_pool_job_end(VkCommandBuffer cb, struct VkJob *j);   // copy mode: the j
 void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, uint64_t *bytes_back);
 void vk_pool_gc(uint64_t completed);   // frees the buffers of finalized pools the GPU no longer uses
 VkBuffer vk_pool_zero(VkDeviceSize *size);   // a buffer of zeros for absent bindings
+uint64_t vk_pool_serial(uint64_t gpu);   // the serial of the live pool whose memory backs gpu; 0 none
+int vk_pool_untouched(const uint8_t *host, uint64_t n);   // never-imported pool memory no one touched: reads zeros
+void vk_pool_account_start(void);         // the memory account's pool rows (memory-budget.md#host-ram)
+int vk_job_records_row(void);             // the account's row of submissions' records (vk_backend.c)
 int vk_pool_flags(uint64_t gpu);    // NVNmemoryPoolFlags of the pool whose memory backs gpu; -1 none
 void vk_pool_destroy(void);
 
@@ -207,6 +224,7 @@ void vk_tex_write_texels(const GfxTexels *t);
 // A view of a 1x1 image of zeros of the type, for bindings with no texture.
 const VkTexView *vk_tex_dummy(const char *type);
 void vk_tex_stats_log(void);
+void vk_tex_account_start(void);    // the memory account's texture rows (memory-budget.md#gpu-memory)
 void vk_tex_destroy(void);
 void vk_tex_set_gob_order(int x1);
 

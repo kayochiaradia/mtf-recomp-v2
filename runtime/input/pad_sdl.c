@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cpu_account.h"
 #include "base/log.h"
 #include "dispatch.h"
 #include "npad.h"
@@ -515,6 +516,9 @@ static void gamepads_thread(void *arg) {
         }
         uint64_t spent = plat_now_ns() - now;
         if (spent < POLL_NS) plat_sleep_ns(POLL_NS - spent);
+        static CaSite site;
+        if (!site) site = ca_site("gamepads: SDL read every 2 ms (idle: no gamepad connected)");
+        ca_wake(site, g.slots != NULL);
     }
     quiet();
     g.done = 1;

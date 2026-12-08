@@ -23,6 +23,9 @@ typedef struct { uint64_t base, size; } MemRange;
 // Reserves every region (the modules' window [mods_lo, mods_hi) included) at its fixed address. 1 on success; on
 // failure the log names the region and what holds it.
 int mem_init(uint64_t mods_lo, uint64_t mods_hi);
+// The memory account's rows of the heap and the alias region (base/mem_account.h): parts of them are named by others.
+#define MEM_ROW_HEAP "guest heap"
+#define MEM_ROW_ALIAS "guest alias region (memory the game maps)"
 MemRange mem_region(const char *name);   // "aslr", "alias", "heap", "stack", "kernel", "map", "hostfn"
 
 // Modules: the loader commits an image read-write, fills it, then seals it (text RX, rodata R, data+bss RW). An
@@ -49,6 +52,7 @@ void mem_query(uint64_t a, MemInfo *out);                                     //
 // kernel's (handle, size, permission against the object's).
 uint32_t mem_map_shared(uint64_t a, uint64_t n, uint32_t perm, const void *contents);
 uint32_t mem_unmap_shared(uint64_t a, uint64_t n, void *contents);
+void mem_shared_open(uint64_t a, int open);   // a run of mem_shared_write into the mapping at a: writable once
 void mem_shared_write(uint64_t a, const void *src, uint64_t n);   // host writes into a mapped shared page range
 // 0x15/0x51/0x52 for the kernel's transfer memory objects: the owner's pages [a, a+n) locked with the permission it
 // keeps (None only: R_NOT_IMPLEMENTED otherwise), mapped at dst (state Transfered, read-write) as a copy that goes back

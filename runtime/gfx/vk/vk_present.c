@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cpu_account.h"
 #include "base/log.h"
 #include "base/png.h"
 #include "vk_int.h"
@@ -333,7 +334,14 @@ static Slot *next_frame(void) {   // the oldest submitted frame, or NULL after 1
     for (int tries = 0; !s && tries < 2; tries++) {
         for (int i = 0; i < SLOTS; i++)
             if (g_slot[i].state == 2 && (!s || g_slot[i].seq < s->seq)) s = &g_slot[i];
-        if (!s && !g_stop && !tries) plat_cond_wait_ns(&g_cond, &g_lock, 10000000ull);
+        if (!s && !g_stop && !tries) {
+            static CaSite site;
+            if (!site) site = ca_site("vk-present: the next frame (10 ms poll)");
+            plat_cond_wait_ns(&g_cond, &g_lock, 10000000ull);
+            int ready = 0;
+            for (int i = 0; i < SLOTS; i++) ready |= g_slot[i].state == 2;
+            ca_wake(site, ready);
+        }
     }
     if (s) s->state = 3;
     plat_mutex_unlock(&g_lock);

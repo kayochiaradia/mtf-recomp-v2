@@ -37,6 +37,7 @@ checks those anchors exist.
 | `sm86-interface.md` | (phase 5b) What the Vulkan back end reads beside each module: the key, the description's format (bindings, I/O, state), specialization (options and constants), the device needs. |
 | `vk-backend.md` | (phase 5c) The Vulkan back end: device choice, loading Vulkan, its threads, the replay of commands, state, banks and descriptors (the driver's banks), render targets, the window origin, samplers, textures, transfers, the frame trace, a lost GPU, the end of a run. |
 | `vk-caps.md` | (phase 5c) The capability table: required and optional rows and their fallbacks, shader needs, host import, viewport limits, the verdicts measured. |
+| `memory-budget.md` | The memory and CPU accounts: host RAM by row, GPU memory per heap beside the driver's count, CPU time per thread, idle wake-ups; how to measure a change; measurements. |
 | `vk-memory.md` | (phase 5c) Device memory, upload arenas, the game's pools on the GPU: import, mirrors, copy mode; measurements. |
 | `vk-pipelines.md` | (phase 5c) Dynamic state and the pipeline key, layouts, module variants, the pipeline cache on disk; creation measured. |
 | `vk-shaders.md` | (phase 5c) Translated modules by key: folders, interface files, loading, a shader not translated yet. |

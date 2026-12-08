@@ -6,7 +6,7 @@ services. Includes only `cpu/` and `platform/` below it. References: `docs/dev/r
 
 | Folder | Files |
 |---|---|
-| `base/` | `log.c/.h` (the run's log), `cfg.c/.h` (the options table), `result.h` (Horizon's kernel results, the result modules of the services), `sha256.c/.h` (FIPS 180-4) |
+| `base/` | `log.c/.h` (the run's log), `cfg.c/.h` (the options table), `result.h` (Horizon's kernel results, the result modules of the services), `sha256.c/.h` (FIPS 180-4), `mem_account.c/.h` (the memory account: rows, address ranges, probes, the report beside the system's figures), `cpu_account.c/.h` (CPU time per thread and idle wake-ups per wait; `docs/dev/reference/memory-budget.md`) |
 | `kernel/` | `kernel.h` (what layers above use), `kern_int.h` (the kernel's own state and its locking rule), `svc.c` (the SVC table, GetInfo, Break, OutputDebugString), `kern_object.c` (handles, events, shared memory), `kern_thread.c` (threads, virtual cores, core masks, the process), `kern_sync.c` (WaitSynchronization, mutexes, condition variables, the address arbiter), `kern_ipc.c` (named ports, sessions, SendSyncRequest), `kern_time.c` (the 31.25 MHz tick), `kern_crash.c` (crash reports) |
 | `memory/` | `mem.c/.h`: the guest's regions, lazy commit, the memory SVCs, QueryMemory, GetInfo's memory ids, kernel pages |
 | `loader/` | `nso.c` (NSO reading, LZ4, segment hashes), `nro.c` (the game's NRO moved into its slot and sealed), `link.c` (relocations, import binding, symbol lookup), `npdm.c/.h` (the process from `main.npdm`), `module.h` |

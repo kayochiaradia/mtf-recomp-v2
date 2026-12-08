@@ -11,6 +11,7 @@
 #include <time.h>
 
 #include "../platform.h"
+#include "plat_win32_int.h"
 
 _Static_assert(sizeof(SRWLOCK) <= PLAT_SYNC_BYTES, "SRWLOCK");
 _Static_assert(sizeof(CONDITION_VARIABLE) <= PLAT_SYNC_BYTES, "CONDITION_VARIABLE");
@@ -18,12 +19,13 @@ _Static_assert(sizeof(CONDITION_VARIABLE) <= PLAT_SYNC_BYTES, "CONDITION_VARIABL
 // ---- threads
 // The PlatThread is the caller's (detach frees it at once); the start block is the new thread's, freed by it.
 struct PlatThread { HANDLE h; };
-typedef struct { PlatThreadFn fn; void *arg; } Start;
+typedef struct { PlatThreadFn fn; void *arg; char name[48]; } Start;
 
 static DWORD WINAPI thread_entry(LPVOID p) {
     Start s = *(Start *)p;
     free(p);
     s.fn(s.arg);
+    plat_win32_thread_ended(s.name);   // its CPU time stays in the run's report (plat_threads_list)
     return 0;
 }
 
@@ -37,6 +39,7 @@ PlatThread *plat_thread_start(PlatThreadFn fn, void *arg, size_t stack, const ch
     }
     s->fn = fn;
     s->arg = arg;
+    snprintf(s->name, sizeof s->name, "%s", name ? name : "");
     t->h = CreateThread(NULL, stack, thread_entry, s, stack ? STACK_SIZE_PARAM_IS_A_RESERVATION : 0, NULL);
     if (!t->h) {
         free(t);

@@ -148,6 +148,13 @@ because it is what the console does, not because a measurement still needs it.
 | `handles-events`, `events-cancel-debug` | waits on events, a zero timeout, CancelSynchronization's order |
 | `synthetic-guest` | a tiny generated guest program (`tools/build/synth_guest.py`) that creates a thread, waits on an event and calls through `rt_dispatch` |
 
+## What a thread costs
+
+Each guest thread's host thread is listed at the end of a run with its CPU time, the game's name for it, its
+counts of SVCs, sleeps, yields and waits (and waits that timed out), and its host stack's committed size
+(`memory-budget.md#cpu-time`). The host stacks are a row of the memory account ("host stacks of the guest
+threads"): 256 MiB are reserved per thread and only what the thread's deepest call chain touched is committed.
+
 ## Known problems
 
 - No timer preemption or round-robin among equal priorities; a later phase adds them if a game depends on them.

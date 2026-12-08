@@ -129,6 +129,12 @@ and 22 (heap + mapped physical pages + the system resource in use), ASLR region 
 region 14/15, system resource 16 (32 MiB) / 17 (0x10000, the kernel's page tables, not modelled), alias extra size 28
 (0), and the Switch 2 ids 29 (end of the alias region), 30-32 (0) and 33 (the page size). Every answer is logged.
 
+### The memory account
+
+Each region is a row of the memory account (`memory-budget.md#host-ram`): the heap, the alias region, the stack
+region, the kernel pages, the map region and the modules register their reservations at `mem_init`, and the report
+measures the committed and the resident bytes inside each. The alias region's page map is a row of its own.
+
 ## What the console does
 
 Horizon's page tables map each region; the heap and physical memory come from the application's pool; MapMemory

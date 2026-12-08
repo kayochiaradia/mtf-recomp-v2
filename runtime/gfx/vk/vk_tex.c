@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/mem_account.h"
 #include "nvn/nvn.h"
 #include "vk_astc.h"
 #include "vk_int.h"
@@ -43,6 +44,8 @@ struct VkTex {
     int astc;                     // ASTC blocks decoded to RGBA8 on upload (the device cannot sample ASTC)
     uint64_t checked_frame, *chunk_hash, dirty_lo, dirty_hi;
     uint64_t wait_seq;            // a GPU buffer write into the storage: read again once this job completed
+    uint64_t pool_serial;         // the pool its storage was in when the image was made (0: none)
+    uint64_t used_frame;          // the last job that looked one of its views up (the account's idle rows)
     uint32_t nchunks;
     VkTex *next;
 };
@@ -169,6 +172,7 @@ static VkTex *make_tex(const NvnTexView *v, const char *what) {
     t->cube = t->type == VK_IMAGE_TYPE_2D && t->w == t->h && t->layers >= 6;
     t->fresh = 1;
     int pf = vk_pool_flags(v->gpu);
+    t->pool_serial = vk_pool_serial(v->gpu), t->used_frame = g_frame;
     t->cpu_visible = pf >= 0 && !(pf & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
     t->skip_upload = (fmt->flags & (VKF_DEPTH | VKF_STENCIL)) || t->samples > 1 || !fmt->bpb;
     if (t->format == VK_FORMAT_UNDEFINED || v->d.target == NVN_TEXTURE_TARGET_BUFFER) {
@@ -349,6 +353,7 @@ const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
     const char *key = type ? type : "";
     int i = 0;
     while (i < e->nviews && strcmp(e->views[i].type, key)) i++;
+    if (e->tex) e->tex->used_frame = g_frame;
     if (i < e->nviews) {
         r = e->views[i].bad ? NULL : &e->views[i].v;
     } else if (!e->failed) {
@@ -509,6 +514,14 @@ void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
         clear_new(cb, t);
     } else {
         if (avail > t->size) avail = t->size;
+        // Storage in a pool that was never imported and that no one touched reads as zeros: the upload takes the
+        // zeros from a buffer of its own, so the pool's pages stay out of RAM (vk-memory.md#lazy-import).
+        static uint8_t *zeros;
+        static uint64_t nzeros;
+        if (!t->cpu_visible && avail <= (64u << 20) && vk_pool_untouched(mem, avail)) {
+            if (avail > nzeros) free(zeros), zeros = calloc(1, (size_t)avail), nzeros = zeros ? avail : 0;
+            if (zeros) mem = zeros;
+        }
         if (t->cpu_visible && !t->chunk_hash) rehash(t);   // the hashes the next checks compare with
         for (uint32_t layer = 0; layer < t->layers; layer++)
             for (uint32_t level = 0; level < t->levels; level++) upload_level(cb, t, ar, level, layer, mem, avail);
@@ -658,6 +671,35 @@ void vk_tex_write_texels(const GfxTexels *t) {
     TexelJob j = {t, 1};
     vk_sync_on_replay(texels_run, &j);
 }
+
+// The account's parts of the "texture" rows: what kind of image holds the bytes, measured at each report. A texture
+// is in one class: its storage's pool is gone (the game finalized it: nothing can use the image again unless a new
+// pool takes the same address), else decoded ASTC, else GPU-written (render targets, storage images, copy
+// destinations), else sampled from a CPU-visible or a CPU-invisible pool. And, across the classes, the bytes of images
+// no job looked up for IDLE_JOBS jobs. doc: docs/dev/reference/memory-budget.md#gpu-memory
+enum { IDLE_JOBS = 1800 };   // about 10 s at 3 jobs a frame
+static void account_probe(void) {
+    enum { DEAD, ASTC, WRITTEN, VISIBLE, INVISIBLE, IDLE, NCLASS };
+    static const char *const NAME[NCLASS] = {
+        "storage's pool finalized by the game", "ASTC decoded to RGBA8", "GPU-written (targets, storage images)",
+        "sampled, from a CPU-visible pool", "sampled, from a CPU-invisible pool", "(any class) not used for 1800 jobs",
+    };
+    uint64_t sum[VK_MAX_MEMORY_HEAPS][NCLASS] = {{0}};
+    int has[VK_MAX_MEMORY_HEAPS] = {0};
+    plat_mutex_lock(&g_lock);
+    for (const VkTex *t = g_texs; t; t = t->next) {
+        uint32_t h = g_vk.memp.memoryTypes[t->a.type].heapIndex;
+        int c = t->pool_serial != vk_pool_serial(t->gpu) ? DEAD : t->astc ? ASTC : t->gpu_written || t->skip_upload ? WRITTEN
+              : t->cpu_visible ? VISIBLE : INVISIBLE;
+        sum[h][c] += t->a.size, has[h] = 1;
+        if (g_frame - t->used_frame > IDLE_JOBS) sum[h][IDLE] += t->a.size;
+    }
+    plat_mutex_unlock(&g_lock);
+    for (int h = 0; h < MA_HEAPS; h++)
+        for (int c = 0; has[h] && c < NCLASS; c++) ma_set(ma_row(h, NAME[c], "texture"), sum[h][c], 0);
+}
+
+void vk_tex_account_start(void) { ma_probe(account_probe); }
 
 void vk_tex_stats_log(void) {
     rt_log("vk tex: %llu images (%.1f MiB), %llu uploads (%.1f MiB), %llu re-uploads after CPU writes; hashed %.1f MiB "

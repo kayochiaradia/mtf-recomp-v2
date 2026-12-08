@@ -81,6 +81,57 @@ writes is written back whole, so CPU writes into the same range made while the j
 copy of the older bytes. It costs more than mirrors (below). Copy mode needs write tracking: on Linux, which has none
 yet, it stops with advice.
 
+### Lazy import
+
+The driver holds every page of an imported range in RAM from the import on, written or not (measured with NVIDIA
+621.47: the working set holds all of a pool the moment it is imported). Most of the game's pools without CPU
+access (`CPU_NO_ACCESS`: 770 pools, 2,434 MiB, on the way to the practice court) are storage of render targets and
+of textures the game fills with texture commands: on a PC those exist as Vulkan images, and nothing ever addresses
+the pool as a buffer. With `--vk-pools-lazy` (on by default; import and mirror modes):
+
+- a pool without CPU access is recorded when it is made and **imported when a command first addresses it as a
+  buffer** (a copy into or out of it, a binding): `span_of` imports it there, on the replay thread, before the
+  command is recorded. On the practice route 1 of the 770 pools was ever imported;
+- a texture upload whose storage lies in such a pool, not imported, **takes zeros from a buffer of its own when
+  the system says no page of that storage was ever touched** (`vk_pool_untouched`): an untouched committed page
+  reads as zeros, so the upload is the same bytes and the pool's pages stay out of RAM. Storage that anything
+  touched is read as before.
+
+Nothing is released and nothing is restored: the pool's memory is the game's and stays committed, the import is
+only made later, and from the import on everything is as before. What the GPU could not have written before the
+import (no buffer existed) and the CPU may not write (no access) is zeros either way. `--vk-pools-lazy 0` imports
+every pool when it is made.
+
+### Giving memory back
+
+Until `--vk-mem-trim` (on by default) nothing went back to the system before the end of a run: a block stayed
+allocated when its last image was destroyed, and every upload arena chunk a load's burst of texture uploads made
+stayed in the spare list (the practice court's load leaves about 160 chunks, 777 MiB of host memory, of which the
+court's own frames use a few). With it:
+
+- **an empty 64 MiB block is freed**, except one empty block per memory type, kept for the next allocation so
+  that an image made and destroyed in turns does not allocate and free a block each time. Its slot in the block
+  table is used again;
+- **a spare upload arena chunk idle for 10 s is freed**, past 32 MiB of spare chunks of its kind (banks,
+  staging) that stay whatever their age. The spare list is newest first and a taker takes the first chunk that
+  fits, so a chunk that old was not needed by any job since.
+
+Neither changes what a job reads: a chunk is spare only after the GPU finished the job that used it, a block is
+empty only after every image and buffer in it was destroyed. The end-of-run line `vk mem: given back during the
+run` counts both. What this does not give back: the game's pools (the rule for their host pages is below) and
+textures of a finished scene (`Known problems`).
+
+### The rule for a pool's host pages
+
+A pool's host pages are the game's memory: the back end holds no second copy that is the truth, except a mirror
+of pages the CPU wrote and a copy-mode buffer. No path releases host pages of a pool today (lazy import, above,
+releases nothing: it leaves untouched pages untouched). One may be written
+only when all of this holds for the pages released: the pool has no CPU access (`CPU_NO_ACCESS`), the back end
+holds their bytes (a device buffer that is the truth), and every reader restores or redirects first: a GPU copy
+out of the pool, a texel read, a second texture over the same storage, the pool's unmap and remap, a capture and
+its replay. The memory account measures what such a path could give back (`memory-budget.md#host-ram`: the row
+"NVN pools the CPU cannot access").
+
 ## What the console does
 
 The console's CPU and GPU share one memory: what the CPU wrote before a submission is what the GPU reads, what the
@@ -89,6 +140,9 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 ## What we do the same and where we differ
 
 - Import: the same bytes, read over the bus by a discrete GPU (slow, above).
+- Lazy import: the console's pool is GPU memory from its creation; here the host pages of a pool without CPU access
+  become the GPU's (an import) only when a command needs them as a buffer. The game cannot observe the difference:
+  it may not read or write such a pool from the CPU.
 - Mirror: a job sees the CPU's writes made before its start (the console: before the GPU reads them; a CPU write made
   after a submission and before the GPU reached the draw is seen by the console's GPU, not by the mirror). The game's
   own synchronisation does not rely on that window on the routes measured. GPU writes stay in the import: same as the
@@ -106,6 +160,12 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 ## Options
 
 `--vk-pools auto|import|mirror|copy` (`MTF_VK_POOLS`).
+
+`--vk-pools-lazy 0|1` (`MTF_VK_POOLS_LAZY`, default 1): import a pool without CPU access at the first command
+that addresses it as a buffer (`#lazy-import`); 0 imports every pool when it is made, as before.
+
+`--vk-mem-trim 0|1` (`MTF_VK_MEM_TRIM`, default 1): give empty blocks and idle upload arena chunks back during a
+run (`#giving-memory-back`); 0 keeps everything until the end, as before.
 
 ## How to test it
 

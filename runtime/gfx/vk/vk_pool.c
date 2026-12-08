@@ -22,6 +22,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
+#include "base/mem_account.h"
+#include "memory/mem.h"
+#include "nvn/nvn.h"
 #include "vk_int.h"
 
 typedef struct {
@@ -38,6 +42,7 @@ typedef struct {
     int fresh;                 // copy mode: uploaded whole at the next job
     uint64_t *dirty;           // copy mode: a bit per 4 KiB page the CPU wrote and the GPU has not been given
     uint64_t *wb;              // copy mode: per 4 KiB page, the last job that writes it back (pending until done)
+    int lazy;                  // not imported yet (buf and mem are null): imported when a command first addresses it
 } Import;
 
 enum { M_NONE, M_WANTED, M_ON, M_REFUSED };
@@ -67,6 +72,14 @@ static const VkBufferUsageFlags USAGE =
     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
     VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
 
+// --vk-pools-lazy: a pool the CPU cannot access is imported when a command first addresses it as a buffer, not when
+// it is made. The driver holds every page of an import in RAM; most of such pools are storage of render targets and
+// of textures, which exist as images and are never addressed as buffers. doc: docs/dev/reference/vk-memory.md#lazy-import
+static int g_lazy = -1;
+static uint64_t g_lazy_pools, g_lazy_bytes, g_lazy_imported, g_lazy_imported_bytes, g_untouched_reads, g_untouched_bytes;
+
+static int g_import_heap = -1;   // the heap the driver counts imported host memory in (the account's row); -1 none yet
+
 static int import_range(uint8_t *lo, uint64_t size, VkBuffer *buf, VkDeviceMemory *mem) {
     VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     VkResult r = vkGetMemoryHostPointerPropertiesEXT(g_vk.dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
@@ -93,6 +106,7 @@ static int import_range(uint8_t *lo, uint64_t size, VkBuffer *buf, VkDeviceMemor
                                            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, lo};
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ii, size, (uint32_t)type};
     r = vkAllocateMemory(g_vk.dev, &ai, NULL, mem);
+    if (r == VK_SUCCESS) g_import_heap = (int)g_vk.memp.memoryTypes[type].heapIndex;
     if (r != VK_SUCCESS) {
         rt_log("vk pool: importing %llu bytes at %p failed (%s)", (unsigned long long)size, (void *)lo,
                vk_result_name(r));
@@ -169,7 +183,10 @@ void vk_pool_made(const GfxPool *p) {
     VkBuf own = {0};
     int copy = g_mode == POOLS_COPY;
     uint64_t n = (uint64_t)(hi - lo);
-    if (copy ? !copy_make(lo, n, &own) : !import_range(lo, n, &buf, &mem)) {
+    if (g_lazy < 0) g_lazy = (int)cfg_int("vk-pools-lazy");
+    int lazy = g_lazy && !copy && (p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
+    if (lazy) g_lazy_pools++, g_lazy_bytes += n;
+    else if (copy ? !copy_make(lo, n, &own) : !import_range(lo, n, &buf, &mem)) {
         g_failed++;
         rt_say("vk: pool %llu (%llu bytes, flags %#x) could not be %s: draws reading it read zeros",
                (unsigned long long)p->serial, (unsigned long long)p->size, p->flags, copy ? "copied" : "imported");
@@ -181,7 +198,7 @@ void vk_pool_made(const GfxPool *p) {
         dirty = calloc((size_t)((n >> 12) + 63) / 64, 8), wb = calloc((size_t)(n >> 12) + 1, 8);
         if (!dirty || !wb) rt_fatal("vk: out of host memory for a pool copy's page lists");
     }
-    vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)buf, "pool %llu flags %#x", (unsigned long long)p->serial, p->flags);
+    if (buf) vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)buf, "pool %llu flags %#x", (unsigned long long)p->serial, p->flags);
     plat_mutex_lock(&g_lock);
     if (g_nimp == g_cap) {
         g_cap = g_cap ? g_cap * 2 : 256;
@@ -190,7 +207,7 @@ void vk_pool_made(const GfxPool *p) {
     uint32_t i = 0;
     while (i < g_nimp && g_imp[i].lo < lo) i++;
     memmove(&g_imp[i + 1], &g_imp[i], (g_nimp - i) * sizeof *g_imp);
-    g_imp[i] = (Import){lo, hi, p->serial, p->flags, buf, mem, 0, M_NONE, own, NULL, copy, copy, dirty, wb};
+    g_imp[i] = (Import){lo, hi, p->serial, p->flags, buf, mem, 0, M_NONE, own, NULL, copy, copy, dirty, wb, lazy};
     g_nimp++;
     g_bytes += (uint64_t)(hi - lo);
     plat_mutex_unlock(&g_lock);
@@ -262,6 +279,18 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
     plat_mutex_lock(&g_lock);
     Import *m = find(host);
     int ok = m != NULL;
+    if (ok && m->lazy) {   // the first command that addresses this pool as a buffer: imported now (replay thread)
+        m->lazy = 0;
+        if (import_range(m->lo, (uint64_t)(m->hi - m->lo), &m->buf, &m->mem)) {
+            vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)m->buf, "pool %llu flags %#x", (unsigned long long)m->serial, m->flags);
+            g_lazy_imported++, g_lazy_imported_bytes += (uint64_t)(m->hi - m->lo);
+        } else {
+            g_failed++;
+            rt_say("vk: pool %llu (%llu bytes, flags %#x) could not be imported: draws reading it read zeros",
+                   (unsigned long long)m->serial, (unsigned long long)(m->hi - m->lo), m->flags);
+        }
+    }
+    ok = ok && m->buf != VK_NULL_HANDLE;
     if (ok) {
         uint64_t to_end = (uint64_t)(m->hi - host);
         *out = (VkSpan){m->buf, (VkDeviceSize)(host - m->lo), host, run < to_end ? run : to_end};
@@ -273,6 +302,21 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
     }
     plat_mutex_unlock(&g_lock);
     return ok;
+}
+
+// Whether [host, host+n) lies in a pool that was never imported and none of its pages was ever touched: such pages
+// read as zeros (the system gives a committed page its memory at the first touch), so a reader may take zeros from
+// anywhere else and leave them untouched. doc: docs/dev/reference/vk-memory.md#lazy-import
+int vk_pool_untouched(const uint8_t *host, uint64_t n) {
+    plat_mutex_lock(&g_lock);
+    Import *m = find(host);
+    int lazy = m && m->lazy && host + n <= m->hi;
+    plat_mutex_unlock(&g_lock);
+    uint64_t com = 0, res = 0;
+    if (!lazy || !plat_mem_usage((uint64_t)(uintptr_t)host, n, &com, &res) || res) return 0;
+    // the pool became an import meanwhile (another thread cannot: only the replay thread, which is the caller's)
+    g_untouched_reads++, g_untouched_bytes += n;
+    return 1;
 }
 
 int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, 0); }
@@ -317,6 +361,74 @@ void vk_pool_wrote(uint64_t gpu, uint64_t size) {
         plat_mutex_unlock(&g_lock);
         gpu += n, size -= n;
     }
+}
+
+// The account's rows of the game's pools: parts of the guest heap and alias region rows, by what the CPU may do with
+// them, as the committed and the resident bytes the system reports for their ranges now; and how much of them a
+// mirror duplicates in GPU memory. doc: docs/dev/reference/memory-budget.md#host-ram
+static void account_probe(void) {
+    enum { NO_ACCESS, VISIBLE, MIRRORED, HOLDS, NCLASS };
+    static const char *const NAME[NCLASS] = {"NVN pools the CPU cannot access (textures)", "NVN pools the CPU can access",
+                                             "(either) pools with a mirror in GPU memory",
+                                             "(CPU cannot access) pages that hold data (--mem-scan-pools)"};
+    // --mem-scan-pools: a page of a pool the CPU cannot access holds something only if the GPU wrote it as a buffer (a
+    // streamed texture's bytes); a page that is still all zero is storage only the GPU's images stand for (a render
+    // target, a texture never copied through the pool). The count is what importing such pools page by need could
+    // leave out of RAM. Reading the pages changes nothing (the import already holds them in RAM); a pool the game
+    // frees while it is being read would fault, so this is for measuring on a scene at rest only.
+    static int scan = -1;
+    if (scan < 0) scan = (int)cfg_int("mem-scan-pools");
+    MemRange heap = mem_region("heap");
+    uint64_t c[2][NCLASS] = {{0}}, r[2][NCLASS] = {{0}};
+    uint64_t imported = 0;
+    typedef struct { uint64_t lo, n; int cls, mirrored, imported; } P;
+    plat_mutex_lock(&g_lock);
+    uint32_t n = g_nimp;
+    P *p = malloc((n ? n : 1) * sizeof *p);
+    for (uint32_t i = 0; p && i < n; i++)
+        p[i] = (P){(uint64_t)(uintptr_t)g_imp[i].lo, (uint64_t)(g_imp[i].hi - g_imp[i].lo),
+                   g_imp[i].flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS ? NO_ACCESS : VISIBLE, g_imp[i].mstate == M_ON,
+                   g_imp[i].mem != VK_NULL_HANDLE};
+    plat_mutex_unlock(&g_lock);
+    for (uint32_t i = 0; p && i < n; i++) {   // outside the lock: asking the system for a pool's pages takes a while
+        uint64_t com, res;
+        if (!plat_mem_usage(p[i].lo, p[i].n, &com, &res)) continue;
+        int where = p[i].lo >= heap.base && p[i].lo - heap.base < heap.size ? 0 : 1;
+        c[where][p[i].cls] += com, r[where][p[i].cls] += res;
+        if (p[i].mirrored) c[where][MIRRORED] += com, r[where][MIRRORED] += res;
+        if (p[i].imported) imported += p[i].n;
+        if (scan && p[i].cls == NO_ACCESS && p[i].imported) {
+            uint64_t holds = 0;
+            for (uint64_t o = 0; o + 4096 <= p[i].n; o += 4096) {
+                const uint64_t *q = (const uint64_t *)(uintptr_t)(p[i].lo + o);
+                uint64_t any = 0;
+                for (int k = 0; k < 512 && !any; k++) any |= q[k];
+                holds += any ? 4096 : 0;
+            }
+            c[where][HOLDS] += holds, r[where][HOLDS] += holds;
+        }
+    }
+    free(p);
+    // An import is the game's own memory, not more memory: the driver counts it in a heap all the same.
+    if (g_import_heap >= 0)
+        ma_set(ma_row(g_import_heap, "NVN pools imported (the game's own memory, no copy: counted by the driver)", NULL),
+               imported, imported);
+    for (int w = 0; w < 2; w++)
+        for (int k = 0; k < NCLASS; k++)
+            if (c[w][k] || ma_bytes(ma_row(MA_HOST, NAME[k], w ? MEM_ROW_ALIAS : MEM_ROW_HEAP)))
+                ma_set(ma_row(MA_HOST, NAME[k], w ? MEM_ROW_ALIAS : MEM_ROW_HEAP), c[w][k], r[w][k]);
+}
+
+void vk_pool_account_start(void) { ma_probe(account_probe); }
+
+uint64_t vk_pool_serial(uint64_t gpu) {   // the live pool holding that GPU address (0: none)
+    uint8_t *host = gfx_gpu_to_host(gpu, NULL);
+    if (!host) return 0;
+    plat_mutex_lock(&g_lock);
+    const Import *m = find(host);
+    uint64_t s = m ? m->serial : 0;
+    plat_mutex_unlock(&g_lock);
+    return s;
 }
 
 int vk_pool_flags(uint64_t gpu) {
@@ -552,6 +664,14 @@ VkBuffer vk_pool_zero(VkDeviceSize *size) {
 
 void vk_pool_destroy(void) {
     uint32_t mirrored = 0, copies = 0;
+    if (g_lazy_pools)
+        rt_log("vk pool: %llu pools the CPU cannot access (%.1f MiB) were not imported when made; %llu of them (%.1f "
+               "MiB) were imported when a command first addressed them as buffers, the rest never; %llu texture "
+               "uploads (%.1f MiB) took zeros for storage no one had touched instead of reading it",
+               (unsigned long long)g_lazy_pools, g_lazy_bytes / 1048576.0, (unsigned long long)g_lazy_imported,
+               g_lazy_imported_bytes / 1048576.0, (unsigned long long)g_untouched_reads, g_untouched_bytes / 1048576.0);
+    g_lazy_pools = g_lazy_bytes = g_lazy_imported = g_lazy_imported_bytes = 0, g_lazy = -1;
+    g_untouched_reads = g_untouched_bytes = 0;
     for (uint32_t i = 0; i < g_nimp; i++) {
         if (g_imp[i].mstate == M_ON) vk_buf_free(&g_imp[i].mirror), mirrored++;
         free(g_imp[i].gw), free(g_imp[i].dirty), free(g_imp[i].wb);
