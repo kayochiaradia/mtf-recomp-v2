@@ -1,8 +1,8 @@
 // Indirect draws: DrawArraysIndirect, DrawElementsIndirect and MultiDraw{Arrays,Elements}IndirectCount. The GPU reads
 // the arguments, and the number of draws, from the game's memory, where the game or an earlier dispatch of the same
-// submission wrote them: the stadium grass courts' blades are DrawElementsIndirect draws of the tessellated grass
-// program, one quad patch drawn as many instances as the record says (the game wrote 4 indices, 447 instances; about
-// 900 such draws in the tournament's first match, docs/dev/game/rendering.md).
+// submission wrote them: the stadium's tessellated grass is drawn only with DrawElementsIndirect, one quad patch as
+// many instances as the record says (the game wrote 4 indices, 447 instances; about 500 to 1,150 such draws on the
+// tournament route; what they add to the picture: docs/dev/game/rendering.md).
 // doc: docs/dev/reference/vk-backend.md#indirect-draws
 //
 // Ported from the old project's op_draw_idx_ind and op_draw_ind_multi (MarioTennisFeverRecomp

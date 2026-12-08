@@ -199,7 +199,7 @@ static void set_shaders(NvnProgram *p, int n, const ShaderData *sd, const char *
         p->shader[stage] = id, p->stage_mask |= 1u << stage;
     }
     p->h.serial = nvn_serial_next();   // a new program for the back ends: its bindings changed
-    if (p->stage_mask & (1u << 3 | 1u << 4)) {   // the grass courts' blades and the sea of clouds: which and when
+    if (p->stage_mask & (1u << 3 | 1u << 4)) {   // the stadium's tessellated grass, the sea of clouds: which, when
         static int logged;
         const GfxShader *tc = p->shader[3] ? gfx_shader(p->shader[3]) : NULL, *te = p->shader[4] ? gfx_shader(p->shader[4]) : NULL;
         if (logged++ < 16)

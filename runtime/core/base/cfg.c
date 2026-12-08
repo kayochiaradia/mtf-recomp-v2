@@ -101,7 +101,7 @@ static const CfgRow ROWS[] = {
      "debugging: the viewport limit taken as this many pixels when the device's is larger, as on devices with 16,384 "
      "(0: the device's; vk-caps.md#viewport-limits)"},
     {"vk-indirect-draws", "MTF_VK_INDIRECT_DRAWS", CFG_BOOL, "1", 0, 1,
-     "indirect draws (the grass courts' blades) drawn with the GPU's own arguments (0: not drawn, as before "
+     "indirect draws (the stadium's tessellated grass) drawn with the GPU's own arguments (0: not drawn, as before "
      "2026-12-08; vk-backend.md#indirect-draws)"},
     {"vk-cache-dir", "MTF_VK_CACHE_DIR", CFG_STR, "@build/cache", 0, 0, "folder of the Vulkan pipeline cache"},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,

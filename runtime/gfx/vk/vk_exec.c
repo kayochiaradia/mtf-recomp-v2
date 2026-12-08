@@ -697,7 +697,7 @@ static void draw_one(VkRec *r, Draw *d) {
     if (p->stage[2] && p->stage[2]->layer_is_viewport && (uint32_t)g_st.nvp > r->layers)
         vk_exec_once("viewport layer", "vk exec: a viewport mask over %d viewports into %u layers (fs %.12s): copies past "
                      "the last layer are not defined in Vulkan", g_st.nvp, r->layers, p->stage[1] ? p->stage[1]->key : "-");
-    if (k.shader[3] || k.shader[4]) {   // the grass courts' blades and the sea of clouds (docs/dev/game/rendering.md)
+    if (k.shader[3] || k.shader[4]) {   // the stadium's grass, the sea of clouds (docs/dev/game/rendering.md)
         if (!g_tess_draws++)
             rt_log("vk exec: first draw with tessellation stages: program %#llx, primitive %d, patch size %d",
                    (unsigned long long)g_st.program, d->mode, k.patch_points);

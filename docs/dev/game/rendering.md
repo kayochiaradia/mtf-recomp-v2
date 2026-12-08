@@ -176,10 +176,14 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
   `5db2b7a4...`, geometry `bf00a0b1...`, fragment `61f2a451...`) belong to the stadium courts: the tutorial's court
   makes them at its load and never binds them (0 binds, 0 patch draws, 0 indirect draws over 1,671,682 draws of the
   route); the tournament's stadium draws them only with `DrawElementsIndirect`, one quad patch (4 16-bit indices) as
-  447 instances in the record the game wrote, 479 to 934 such draws in a run of the tournament route to the first
-  match's player introductions (the number follows how far the run gets; `vk-backend.md#indirect-draws`). Their
-  blades are what the introductions' close-ups show on the court. The control program hands one per-patch generic to
-  the evaluation program (`sm86-translator.md#attributes`).
+  447 instances in the record the game wrote, 479 to 1,152 such draws in a run of the tournament route to the first
+  match's player introductions (the number follows how far the run gets; `vk-backend.md#indirect-draws`). Traced
+  (2026-12-08): one such draw in a frame of the stadium's overview, into the G-buffer with the depth test on, and none
+  in a close-up of Mario's introduction. What they add to the picture is not known: the introductions' close-ups
+  are the same with them and without them (`--vk-indirect-draws 0`, the one still scene of both runs matched frame
+  for frame: 0.6 to 0.9 of 255 on average, the crowd and a speech bubble), the bladed grass of those close-ups is the
+  shell program's, and the traced court pixel of the overview is not written by them. The control program hands one
+  per-patch generic to the evaluation program (`sm86-translator.md#attributes`).
 - Render conditions: the route calls `SetRenderEnableConditional` 146,548 times and `ResetCounter` 301,732 times
   (measured while samples-passed reports wrote 0). Since 2026-12-08 the counts are real
   (`vk-backend.md#counters-and-render-conditions`). In 97 s runs (2026-12-08): the practice route makes 722,781

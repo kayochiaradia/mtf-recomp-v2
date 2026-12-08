@@ -194,7 +194,7 @@ static const Row ROWS[] = {
                     "constant banks)", "robustBufferAccess: reads past a binding stay inside it (not zero)", 'O',
      t_robust2},
     {"index-uint8", "VK_EXT_index_type_uint8", "8-bit indices widened to 16 bits on the replay thread", 'O', t_u8},
-    // vk-backend.md#indirect-draws: the grass courts' blades
+    // vk-backend.md#indirect-draws: the stadium's tessellated grass
     {"multi-draw-indirect", "multiDrawIndirect (several records in one indirect draw)",
      "one indirect draw command per record", 'O', t_multi_draw},
     {"draw-indirect-first-instance", "drawIndirectFirstInstance (an indirect record's base instance)",
