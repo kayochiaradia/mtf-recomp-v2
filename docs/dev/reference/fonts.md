@@ -1,13 +1,24 @@
-# The built-in fonts (pl:u)
+# The built-in fonts (pl:u) and the button icons
 
 ## What it is
 
 The console's built-in fonts, which a game reaches through `nn::pl` (`GetSharedFontLoadState`,
 `GetSharedFontAddress`, `GetSharedFontSize`, which call `GetBuiltInFontData` in this SDK) and the service `pl:u`
-(`nn::pl::sharedresource::detail::IPlatformSharedResourceManager`): a shared memory holding the fonts, and where each
-lies. The console's fonts are part of its firmware, which this host does not have; the fonts here are made on the PC.
+(`nn::pl::sharedresource::detail::IPlatformSharedResourceManager`): a shared memory holding six fonts, and where each
+lies. The console's fonts are part of its firmware, which this project never reads. The project ships its own set
+instead (decision `0011-own-font-set.md`): five text fonts made from free fonts (Noto Sans and Noto Sans CJK, SIL Open
+Font License 1.1) and a button-icon font drawn for the project, which can show the buttons of the controller in the
+player's hands.
+
+What the game does with them (measured, `docs/research/own-fonts.md`): its text engines load its own fonts from the
+game's files and the built-in ones behind them; a character its own fonts lack is looked up in the built-in fonts in
+turn (`CheckGlyphExist` font by font). That is how the substitute `?`, a few symbols and every button icon reach the
+screen: the icons are private-use code points (U+E000 to U+F1FF) that only type 5 draws. Before this set the game drew
+`?` where its texts name a button ("Aperte ? + ?" on the title screen).
 
 ## How it works
+
+### The shared memory
 
 `runtime/sdk/services/pl.c` serves two commands, read from the SDK's client (`GetPlatformSharedResourceManager` at
 `sdk+0x521e30` and the proxy's methods):
@@ -18,51 +29,192 @@ lies. The console's fonts are part of its firmware, which this host does not hav
   font's record: u8 type, u8 flag, at 8 the u32 offset in the shared memory, at 12 the u32 size. The client turns the
   record into `{type, flag, address = base + offset, size}` (`sdk+0x520ff0`).
 
-`runtime/sdk/services/pl_fonts.c` makes the shared memory once, at the first command: one stand-in font, the file of
-the option `shared-font` or else the system's (`plat_system_font`: Arial on Windows, DejaVu Sans where the common Linux
-distributions put it), as an 8-byte header and the font:
+`runtime/sdk/services/pl_fonts.c` makes the shared memory once, at the first command (0.55 to 1.10 s into the boot
+on the test PC): the six files of the set (or the `shared-font` option's), each behind an 8-byte header, in type
+order, at 4-byte aligned offsets, the whole rounded up to a page. Before the image is copied into the shared memory,
+the button font's character map is set for the run's controller family (below). Then the game maps it.
 
-- the header is what the font engine's decoder (`nn::fontll::ScalableFontEngineHelper::Decode`) takes as "already
+- The header is what the font engine's decoder (`nn::fontll::ScalableFontEngineHelper::Decode`) takes as "already
   decoded": the marker `7f 9a 02 18`, then the size XOR `0x49621806`, big-endian (nxnative's notes,
-  `docs/reference/services.md` "Shared font address");
-- the offset given is past the header (as the console's: the offset and size do not count the header), so a reader
-  that hands the address to the font engine or FreeType gets the font itself.
+  `docs/reference/services.md` "Shared font address").
+- The offset given is past the header (as the console's: the offset and size do not count the header), so a reader
+  that hands the address to the font engine gets the font itself.
+- A type outside 0 to 5 is a fatal error naming it (the console's answer is not established).
 
-Every type 0 to 5 gets the same font. A type outside 0 to 5 is a fatal error naming it (the console's answer is not
-established). The file must be one TrueType or OpenType font (a `.ttc` collection is not), at most 64 MiB.
+### What we ship
+
+One font per type, each with names of its own (the font engine reports a family name; the game loads several fonts
+into one engine). Built by `tools/fonts/build_fonts.py` into `build/fonts/` (measured 2026-12-08, fontTools 4.69.1,
+skia-pathops 0.9.2):
+
+| Type | The console's role | Our file | Family | Made from | Glyphs | Code points | Bytes |
+|---|---|---|---|---|---|---|---|
+| 0 | standard: Latin, Greek, Cyrillic, Japanese and symbols | `standard.ttf` | MTFR Sans | TrueType drawn from Noto Sans (Latin, Greek, Cyrillic) and Noto Sans CJK JP (its kanji within the cp932 repertoire, every kana and symbol it has) | 11,833 | 12,142 | 2,800,392 |
+| 1 | Chinese simplified | `chinese-simplified.otf` | MTFR Sans SC | Noto Sans CJK SC cut to what it has (GB 18030), its CFF outlines kept | 30,708 | 30,890 | 6,872,276 |
+| 2 | Chinese simplified extension | `chinese-simplified-ext.ttf` | MTFR Sans SC Ext | Noto Sans (TrueType) | 2,966 | 2,965 | 328,892 |
+| 3 | Chinese traditional | `chinese-traditional.otf` | MTFR Sans TC | Noto Sans CJK TC within the cp950 (Big5) repertoire with every symbol, kana and Latin letter, CFF kept | 16,099 | 16,060 | 3,551,644 |
+| 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept | 19,211 | 19,406 | 2,583,084 |
+| 5 | Nintendo extension: button and system icons | `buttons.ttf` | MTFR Buttons | our drawings (`tools/fonts/buttons.toml`), letters from Noto Sans Bold | 358 | 1,028 | 66,916 |
+
+The six take 0xF74000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
+keep their CFF outlines because TrueType made them 24.5 MB together, over 0x1100000 (measured on the first build). The
+font engine loads CFF: every `LoadFont` of the set returned error 0 in ja, ko, zh-Hans and zh-Hant (below). With the
+`shared-font` option the files may be anything the engine loads; at most 64 MiB each, not a collection (`.ttc`).
+
+Also in `build/fonts/`: `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`, `OFL-Noto-Sans-CJK.txt`,
+`OFL-MTFR-Buttons.txt`) and `stamp.json` (what the build was made from and each file's SHA-256).
+
+### Metrics
+
+The console's built-in fonts put the ascent at 901 and the descent at 123 of 1024 units (types 0, 1, 2, 4 and 5; type
+3 is 880 and 120 of 1000, the same proportions), the typographic line gap at half an em, and the Windows ascent and
+descent at 1158 and 378 of 1024. The game places a fallback glyph by these, so ours keep the proportions: the text
+fonts on a 1000-unit em, 880 / -120, gap 500, Windows 1131 / 369 (more where a glyph reaches further); the button font
+on 1024 units with the console's values, each icon centred on y = 390, the middle of that line box. No hinting: the
+engine renders the game's own fonts, which are unhinted CFF.
+
+### Button glyphs
+
+The icons sit at the code points the console's extension font uses, each with the meaning it has there
+(`buttons.toml` `[code]`: `f` the function, the game's button it names; `g` the glyph of the Nintendo set; `s = "o"`
+the outlined style). Of the 1,022 code points of the console's range (U+E000 to U+E1FF, U+F000, U+F003 to U+F1FF), 224
+are drawn; 54 where the console has legacy pictographs show a box with three dots, and the 744 the console leaves
+empty a box with one dot. Every drawing is a recipe of `buttons.toml`: a base (disc, ring, plate, trigger, stick, d-pad,
+key cap...) and a mark (letters of Noto Sans Bold or a shape of the file's library), combined with path booleans; no
+outline comes from the console.
+
+The same font carries one glyph set per controller family. `buttons.map` (written with the font) says, for each family
+and face layout, which glyph each code point shows. The font's character map is one format 4 subtable written by hand
+so that every icon code point goes through its glyph id array: choosing a family writes one 16-bit glyph id per code
+point (`pl_buttons_slot`, `pl_buttons_apply`). The keyboard shows the key the keyboard map gives each button (its first
+key), and the sticks and the d-pad as four small keys: composite glyphs whose four component glyph ids are pointed at
+the small key caps (`pl_buttons_components`). `tools/fonts/glyph_map.py` is the Python twin of that code, used by the
+tests and the specimen sheet.
+
+| `button-glyphs` | Controllers (`input.md#for-button-icons` names) | The game's A, B, X, Y | L, R, ZL, ZR | +, - |
+|---|---|---|---|---|
+| `nintendo` | Switch 2 Pro Controller, Joy-Con 2, Switch Pro Controller, Joy-Con; no controller | A, B, X, Y | L, R, ZL, ZR | +, - |
+| `xbox` | Xbox One / Series | `label`: A, B, X, Y; `position`: B, A, Y, X | LB, RB, LT, RT | menu, view |
+| `xbox360` | Xbox 360 | as `xbox` | LB, RB, LT, RT | start (forward), back |
+| `playstation` | DualSense, DualShock 4 | circle, cross, triangle, square (by position either way) | L1, R1, L2, R2 | options, share |
+| `dualshock3` | DualShock 3 | as `playstation` | L1, R1, L2, R2 | START, SELECT |
+| `steam` | Steam Deck / Steam Controller | as `xbox` | L1, R1, L2, R2 | menu, view |
+| `generic` | Generic gamepad, any other | the four face buttons with the pressed one marked | L1, R1, L2, R2 | START, SELECT |
+| `keyboard` | Keyboard | the keyboard map's keys (L, K, I, J by default) | Q, O, E, U | ESC, TAB |
+
+The face layout is the `face-buttons` option (`../../user/controllers.md#face-buttons`): with `label` the game's A is
+the button printed A, with `position` the button where a Switch controller has A. Sticks, stick clicks and the d-pad have
+one drawing for every gamepad family.
+
+### Chosen at start
+
+The game draws its first icons 0.59 s into the boot (U+E0B5, E0B6, E0EF, E0F0, while it lays its texts out, before the
+title movie), then the title's L and R at 21.1 s and two more at 32.1 s, and it asks the engine for each glyph once and
+keeps the image (measured with null graphics, pt-BR, 2026-12-07). A family changed after 0.59 s would leave the icons
+drawn so far in the old one, so the family is chosen once, when the shared memory is made, and stays for the run:
+
+1. With `button-glyphs=auto`, `pl_buttons_attach` first waits for the controllers present at the start
+   (`input_wait_start_controllers`: SDL's first scans of the gamepads, or nothing to wait for without gamepads), at
+   most 6 s: SDL's gamepad layer took 0.03 to 5.03 s to start on the test PC and input gives the scans 1 s after it
+   (`input.md#choosing-the-players`). Measured: 0.56 s of wait (SDL up in 0.07 s); none with `--gamepads 0`.
+2. Player 1's controller (`input_player1_look`) gives the family by the table above; a named value of the option is
+   used as it is.
+3. The glyph ids are written into the image; the log says `pl: button icons: <family> (<layout>) for player 1's
+   <controller>, for the whole run`.
+4. With `auto`, a later change of player 1's controller is only logged: `pl: player 1 now holds <controller>; the
+   button icons stay <family> for this run (the next start shows <family>)`.
+
+### Rebuild
+
+`uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]`; `tools/build/build.py` runs it for a game
+build. It fetches the pinned sources once into `build/deps/dl/` (`tools/build/deps.py` `FONT_PINS`: Noto Sans 2.015
+Regular and Bold from the Noto project's site at commit 28b15b4b, the regional subsets of Noto Sans CJK 2.004 from
+noto-cjk at f8d15753, both licence texts; each SHA-256 checked, a mismatch refused), builds the five text fonts in
+parallel (`text_fonts.py`) and the button font with its map (`button_font.py`), copies the licences, refuses a set
+that does not fit the console's 0x1100000 bytes, and writes `stamp.json`. A build is kept while its stamp (the pins,
+the scripts, `buttons.toml`, fontTools' and skia-pathops' versions) is unchanged. Measured: 26.8 s with 4 jobs, the
+Chinese simplified font the longest (25.9 s); 0.5 s when up to date.
+
+### Install
+
+The fonts are made from free fonts and the project's drawings, nothing of the game or the console, so they travel with
+the runtime: an installation has them in `fonts/` beside the executable, with the three licence texts. The runtime
+looks in the `font-dir` option's folder (a checkout's `build/fonts` by default), then in `fonts/` beside the
+executable; with neither holding `standard.ttf` it stops and says how to build them.
 
 ## What the console does
 
 The system's font data (standard, Chinese simplified and its extension, Chinese traditional, Korean, and the Nintendo
-extension with the controller button icons) sits in the shared memory `pl:u` gives, each font at an offset.
+extension with the controller button icons) sits in the shared memory `pl:u` gives, each font at an offset. Only
+Nintendo controllers connect to the console, and the icons are always Nintendo's.
 
 ## What we do the same and where we differ
 
-- Same: the commands, their layouts, a read-only shared memory, the offset past the header.
-- Different: the fonts. The stand-in has no Chinese, Japanese or Korean glyphs where a Latin system font is used, and
-  no button icons (the Nintendo extension font's private-use glyphs): text that uses them draws nothing or a
-  replacement glyph. The shared memory's size is the font's, page aligned (the console's size is not known).
+- Same: the commands, their layouts, a read-only shared memory, the header, the offset past it, the six types and
+  the role of each (which scripts it covers), the vertical metrics' proportions, the icons' code points and what each
+  depicts. With a Nintendo controller, a pad script or no controller, the icons are Nintendo's buttons.
+- Different: the shapes. The letters are Noto's, not the console's typefaces, so a fallback character's width can
+  differ from the console's (line breaks in system text were not compared); the icons are our drawings.
+- Different (a PC improvement, the owner's decision, 0011): with another controller in player 1's hands the icons show
+  its buttons. `button-glyphs=nintendo` gives the console's behaviour.
+- Different: the shared memory is the set's size, page aligned (0xF74000), not the console's 0x1100000.
 - Assumption: the record's flag repeats the flag asked with (the game asks with 0); a Switch 2 trace of command 2010
   would verify it.
 - Assumption: the types the Switch 2 has (`BuiltInFontTypeOunce`, at most 6 by `GetBuiltInFontDataSet`) are 0 to 5;
-  this game asks only for type 0 in the measured run.
+  the game asks for 0 and 5 in every language, 1 and 2 in zh-Hans, 3 in zh-Hant, 4 in ko (trace of 2026-12-07).
+
+## Measurements
+
+i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-fonts` on main 8266fea; `avx2`.
+
+| Date | Run | Result |
+|---|---|---|
+| 2026-12-07 | null graphics, ja, ko, zh-Hans, zh-Hant, 30 s each, `routes/main-menu-new-save.txt`, a scratch trace of `nn::fontll` (not kept) | every `LoadFont` of the set error 0: 168 to 170 loads each of MTFR Sans, MTFR Buttons and the language's font (ko: KR; zh-Hans: SC and SC Ext; zh-Hant: TC), the files whose SHA-256 `stamp.json` holds |
+| 2026-12-07 | null graphics, pt-BR, 40 s, the same trace | the icon code points checked and drawn at 0.59, 21.1 and 32.1 s (above); each found in MTFR Buttons after MTFR Sans |
+| 2026-12-08 | null graphics, pt-BR, gamepads on, no controller connected | the start's controllers known after a 0.56 s wait; keyboard icons; the boot went on (644 presents in 12 s) |
+| 2026-12-08 | Vulkan, windowed, pt-BR, `routes/main-menu.txt` on a save with the tutorial done, `--gamepads 0` | the title screen's "Aperte L + R" with our L and R icons (`nintendo`); with `--button-glyphs playstation` L1 and R1; with `keyboard` the Q and O key caps. Screenshots under `build/screens-fonts-v1`, `-v3`, `-v4` (not in git: they show the game) |
+| 2026-12-08 | Vulkan, the same with the five first-visit cards closed, `--button-glyphs playstation`, 63 s | the clean main menu at 57.8 fps; neither the cards nor the main menu show a button prompt |
 
 ## Options
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
-| `shared-font` | `MTF_SHARED_FONT` | empty | a TrueType or OpenType file for every built-in font type (empty: the system's) |
+| `button-glyphs` | `MTF_BUTTON_GLYPHS` | `auto` | the buttons drawn on screen: `auto` (player 1's controller at the start), `nintendo`, `xbox`, `xbox360`, `playstation`, `dualshock3`, `steam`, `generic`, `keyboard`; another value warns and is `auto` |
+| `font-dir` | `MTF_FONT_DIR` | `build/fonts` | the folder of the project's set; `fonts/` beside the executable when it has none |
+| `shared-font` | `MTF_SHARED_FONT` | empty | other fonts in place of the set's: a TrueType or OpenType file for every type, `system` (the system's font for every type: Arial on Windows, DejaVu Sans on Linux), or `<type>=<file>` items joined by `;` for those types only; a type 5 that is not the set's `buttons.ttf` shows its own icons, whatever the controller |
 
 ## How to test it
 
-`services-pl` (`runtime/tests/test_services.c`): with a made-up font file, command 2010 for two types (record, flag),
-command 2000 (handle and size), the mapped header's bytes and the font after it, a short request refused.
+- `uv run python -m unittest tests.test_fonts` (no download, no build: made-up data): the text fonts' choice of code
+  points, the metrics, every code point of the console's range listed once in `buttons.toml`, every glyph, shape and
+  base it names, the face layouts, the keyboard names against `runtime/input/pad_map.c`, the hand-written character
+  map read back by fontTools, a family and the keyboard applied as the runtime applies them, the shared memory's
+  layout and the file names against `pl_fonts.c`.
+- Self-tests (`runtime/tests/test_services.c`, `test_input.c`): `services-pl` (six made-up fonts in a font folder:
+  records, the shared memory, each header and font), `services-pl-parts` (the `shared-font` forms, the layout, a
+  made-up font's character map slots and composite rewritten for a family and the keyboard, the families of the
+  controller names), `input-look` (the wait for the start's controllers).
+- `uv run python tools/fonts/specimen.py` draws `build/fonts-specimen.png`: each family's icons in rows, every code
+  point of U+E000 to U+E15F, a line in each of the game's 14 languages with its fallback font. Look at it after a change
+  to `buttons.toml`.
+- In the game: `--gpu vulkan --pad-script docs/dev/game/routes/main-menu.txt --save-dir <a save with the tutorial done>
+  --shots 1000-1650/50` and the title screen's prompt, once per `button-glyphs` value to check.
 
 ## Known problems
 
-- The glyph coverage of a stand-in font (above). A build of free fonts per type (Noto CJK, an icon font of our own) is
-  not made yet.
+- A controller connected after the start does not change the icons until the next start (the game keeps the icons it
+  has drawn); the log says so.
+- The start waits up to 6 s for SDL's gamepads with `button-glyphs=auto` on a PC where SDL starts slowly (0.56 s
+  measured on the test PC).
+- Seen in the game: the `nintendo`, `playstation` and `keyboard` sets on the title screen. `xbox`, `xbox360`,
+  `dualshock3`, `steam` and `generic` were seen on the specimen sheet only (`docs/tested/README.md#fonts`), and no
+  real controller was connected.
+- The Chinese, Japanese and Korean fonts were checked by the engine's `LoadFont` results and on the specimen sheet,
+  not on the game's screen.
 
 ## Code files
 
-`runtime/sdk/services/pl.c`, `pl_fonts.c/.h`; `plat_system_font` in `runtime/platform/*/plat_*_file.c`.
+`runtime/sdk/services/pl.c`, `pl_fonts.c/.h` (the shared memory), `pl_buttons.c/.h` (the button families);
+`runtime/input/input.h` (`input_player1_look`, `input_wait_start_controllers`); `tools/fonts/` (the set's build,
+`buttons.toml`, the specimen sheet); `tests/test_fonts.py`; `plat_system_font` in
+`runtime/platform/*/plat_*_file.c` (the `system` value).

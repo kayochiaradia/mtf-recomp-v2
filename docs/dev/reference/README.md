@@ -27,7 +27,7 @@ checks those anchors exist.
 | `input.md` | (phase 5a) hid: the shared memory, sampling, what each device shows, pad scripts, the service's commands. |
 | `audio.md` | (phase 5a2) aud:u and the SDK's own renderer server, what it leaves out, auddmg:u, the ADSP, the speaker layout. |
 | `audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
-| `fonts.md` | (phase 5a2) pl:u and the built-in fonts made on the PC: the commands, the shared memory, the stand-in font. |
+| `fonts.md` | (phase 5a2) pl:u and the built-in fonts: the commands, the shared memory, the project's own font set (decision 0011), the button icons of player 1's controller chosen at the start, the build. |
 | `movies.md` | (phase 5a3) `nn::codec`'s video API on the host: the client's layout, the decoder service, events, image pools, sync handles, coverage, measurements. |
 | `video-decoder.md` | (phase 5a3) The `VideoDecoder` seam: its contract, libvpx, the scripted decoder, measurements. |
 | `sm86-shaders.md` | (phase 5b) The game's shaders: the NVN2 control section, the key the runtime and the translator share, the BNSH walk that finds all 35,045, the static extraction. |

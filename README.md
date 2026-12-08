@@ -18,7 +18,7 @@ setup and lifted, the archive `42` and saves. No renderer yet (phase 5c). Docume
 ## Input policy
 
 - Only an **already decrypted dump**: a `.nup` or a folder with `exefs`/`romfs`. No keys, no firmware, no tool that
-  decrypts. System fonts are made on the player's PC.
+  decrypts. The console's system fonts are not used: the project ships its own, made from free fonts (decision 0011).
 - **Nothing of the game is ever in git.** Everything generated from the player's copy lives in `build/` (ignored).
   `tools/git/check_content.py` enforces it (hook and gate).
 

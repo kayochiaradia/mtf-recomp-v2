@@ -19,7 +19,8 @@ map 64 GiB, the modules) and the game's pool alone is 9.6 GiB, far beyond the 4 
    `recomp/*.py`), `recomp/gen.py` runs first. It rewrites only the chunks whose text changed, so an unchanged chunk
    keeps its object. Then the NVN driver survey (`tools/survey/nvn_driver.py`, under 2 s) runs when its tables under
    `build/game/<version>/nvn/` are missing or older than `sdk` or the survey (`nvn-objects.md#the-drivers-procedure-table`);
-   it needs Unicorn (`uv sync --group dev`).
+   it needs Unicorn (`uv sync --group dev`). A game build also makes the project's font set into `build/fonts/`
+   (`tools/fonts/build_fonts.py`, `fonts.md#rebuild`: 27 s the first time, kept while unchanged).
 3. **Compile in parallel with cached objects.** One object per source in `build/obj/<target>-<variant>[-nogame]/`, as
    many jobs as logical processors (`--jobs`). An object is rebuilt when its source, a header it includes (from
    clang's `-MD` dependency files) or its flags change (a flags hash is stored beside each object).
@@ -87,6 +88,10 @@ way:
 
 Neither needs a driver or anything installed on the player's computer. On Linux the player's user must be allowed to
 read the controllers' devices (the udev rules distributions and Steam install).
+
+(Decision 0011.) The fonts the runtime serves as the console's built-in fonts are made from pinned Noto fonts (OFL),
+fetched and hash-checked the same way (`deps.py` `FONT_PINS`), by `tools/fonts/build_fonts.py`; nothing of them is
+linked or compiled (`fonts.md#rebuild`).
 
 ### Running
 
@@ -240,7 +245,9 @@ every value and where it came from):
 | `audio` | `MTF_AUDIO` | `device` | (phase 5a2) the audio sink: `device` (the default output device; `null` with a warning when none opens) or `null` (no sound, the console's timing kept) (`audio-sink.md`) |
 | `audio-output` | `MTF_AUDIO_OUTPUT` | `auto` | the speaker layout the console reports: `auto` (the device's), `stereo`, `5.1`, `mono` (`audio.md#speaker-layout`) |
 | `audio-capture` | `MTF_AUDIO_CAPTURE` | 0 | seconds of the mixed output to write to `<capture-dir>/<run>.wav` (`audio-sink.md#capture`) |
-| `shared-font` | `MTF_SHARED_FONT` | (none) | a TrueType or OpenType file for the console's built-in fonts; none: the system's (`fonts.md`) |
+| `shared-font` | `MTF_SHARED_FONT` | (none) | other fonts for the console's built-in fonts: one TrueType or OpenType file, `system`, or `<type>=<file>` items; none: the project's set (`fonts.md#options`) |
+| `font-dir` | `MTF_FONT_DIR` | `build/fonts` | the folder of the project's font set; `fonts/` beside the executable when it has none (`fonts.md#install`) |
+| `button-glyphs` | `MTF_BUTTON_GLYPHS` | `auto` | the button icons: player 1's controller at the start, or `nintendo`, `xbox`, `xbox360`, `playstation`, `dualshock3`, `steam`, `generic`, `keyboard` (`fonts.md#button-glyphs`) |
 
 ## How to test it
 
