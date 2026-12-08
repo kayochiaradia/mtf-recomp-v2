@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "base/result.h"
 #include "kern_int.h"
@@ -78,6 +79,23 @@ uint32_t ipc_connect_named(uint64_t name_addr, uint32_t *out) {
     kern_exit_process(72, "an unimplemented named port was reached");
 }
 
+static int g_yield = -1;   // atomic: the kernel's copy of ipc-yield; -1 before kern_ipc_settings
+
+static void on_yield(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    __atomic_store_n(&g_yield, strtoll(value, NULL, 0) != 0, __ATOMIC_RELAXED);
+}
+
+void kern_ipc_settings(void) {
+    cfg_watch("ipc-yield", on_yield, NULL);
+    __atomic_store_n(&g_yield, cfg_bool("ipc-yield"), __ATOMIC_RELAXED);
+}
+
+int kern_ipc_yield_on(void) {
+    int on = __atomic_load_n(&g_yield, __ATOMIC_RELAXED);
+    return on < 0 ? cfg_bool("ipc-yield") : on;
+}
+
 uint32_t ipc_send_sync(RtThread *t, uint32_t h, uint64_t msg, uint64_t size) {
     KObject *o = kern_handle_get(h, KO_SESSION);
     if (!o) return R_INVALID_HANDLE;
@@ -86,7 +104,7 @@ uint32_t ipc_send_sync(RtThread *t, uint32_t h, uint64_t msg, uint64_t size) {
         return R_INVALID_CURRENT_MEMORY;
     }
     Session *s = (Session *)o;
-    int yield = cfg_bool("ipc-yield") && t;
+    int yield = kern_ipc_yield_on() && t;   // once per request: a change waits for the next one
     if (yield) {
         kern_lock();
         t->wait_kind = WK_IPC;

@@ -2,7 +2,7 @@
 
 | Folder / file | Contents |
 |---|---|
-| `gate.py` | The project gate: ruff, unit tests, content check, coverage check, `doc:` references, lifter checks (compile check in both CPU variants), the runtime's self-tests in both variants and the CPU refusal, the NVN names check, the dumped shaders, the SDK overrides, (phase 5b) the SM86 translation check over a dump |
+| `gate.py` | The project gate: ruff, unit tests, content check, coverage check, `doc:` references, lifter checks (compile check in both CPU variants), the runtime's self-tests in both variants and the CPU refusal, the NVN names check, the dumped shaders, the SDK overrides, (phase 5b) the SM86 translation check over a dump, the system surface, (plano-7 M1) the settings table's outputs and strings |
 | `build/` | (phase 3) `build.py`: the runtime and the game's C, compiled in parallel with cached objects, one executable per CPU variant; `synth_guest.py` |
 | `cpu/` | (phase 2) Checks of the lifter: coverage, differential test against Unicorn, compile check, spin-wait finder |
 | `git/` | `check_content.py` and the `pre-commit` hook that keep game content out of git |
@@ -12,4 +12,5 @@
 | `shaders/` | (phase 5b) The SM86 translator over the game's shaders: the static extraction, the translation with its results table, the instruction class census, one program's decodes (each with the model `MTF_SM86_ENCODING` picks: a specification or the own table) |
 | `sm86table/` | The project's own SM86 encoding table: its pinned sources, its coverage of the game's shaders and the game's evidence for its rows (no specification needed), and its check against a developer's specification, decode and GLSL |
 | `fonts/` | The project's own font set for the built-in fonts (decision 0011): the text fonts made from pinned Noto fonts, the button-icon font drawn from `buttons.toml` with its per-controller glyph map, the specimen sheet |
+| `settings/` | (plano-7 M1) `gen.py`: from `runtime/core/base/cfg_table.toml`, the runtime's C table, `docs/user/settings.md` and `recomplauncher.json`'s settings; checks the table, the strings of `assets/strings/` and the hooks' enums (`--check`, gate step 14) |
 | `prepare/` | (phase 1) reading the player's copy: `.nup` reader, game source check, ExeFS extraction; (phase 3) the RomFS map (`romfs.py`) |

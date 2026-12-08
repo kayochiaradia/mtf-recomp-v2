@@ -1,0 +1,834 @@
+# The runtime's settings: the one declarative table (AGENTS.md; docs/dev/reference/settings.md).
+#
+# Every option of the runtime is an [[option]] here: the command line's --key, the environment's variable, the default
+# (what the console does), the check, the --help line. A [[row]] that names an option makes it a player setting: it is
+# saved in settings.toml, shown in the in-game menu, listed in docs/user/settings.md and, unless it says otherwise, in
+# recomplauncher.json. A [[row]] without a setting is a link to a page.
+#
+# tools/settings/gen.py writes runtime/core/base/cfg_table.c, docs/user/settings.md and recomplauncher.json's settings
+# from this file, and checks that every text it names is in assets/strings/en.json and pt-BR.json. After an edit:
+#   uv run python tools/settings/gen.py
+# Text keys follow from the ids (docs/dev/reference/settings.md#text-keys); a row's texts are written in the strings
+# files, never here.
+
+# ---- facts of this PC a row can depend on (runtime/core/base/cfg_hooks.h CfgCapability: same names, same order)
+
+[[capability]]
+name = "several-gpus"
+owner = "runtime/gfx/vk"
+
+[[capability]]
+name = "gamepad"
+owner = "runtime/input"
+
+[[capability]]
+name = "hd-rumble"
+owner = "runtime/input"
+
+# ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
+
+[[list]]
+name = "gpus"
+owner = "runtime/gfx/vk"
+
+[[list]]
+name = "controllers"
+owner = "runtime/input"
+
+# ---- pages: the tabs in order, then the pages links open
+
+[[page]]
+id = "graphics"
+tab = true
+sections = ["picture", "gpu"]
+
+[[page]]
+id = "sound"
+tab = true
+sections = ["speakers"]
+
+[[page]]
+id = "controls"
+tab = true
+sections = ["players", "keyboard", "buttons", "vibration"]
+
+[[page]]
+id = "game"
+tab = true
+sections = ["language", "amiibo"]
+
+[[page]]
+id = "advanced"
+tab = true
+notice = true
+advanced = true
+sections = ["rendering", "diagnostics"]
+
+[[page]]
+id = "players"
+sections = [""]
+
+# The keyboard's keys, one row per button: drawn from the keyboard-map setting by the menu (plano-7 M3).
+[[page]]
+id = "keys"
+sections = []
+
+# The amiibo folder's dumps, hold one to the reader, take it away: nfc_list, nfc_present, nfc_remove (plano-7 M3).
+[[page]]
+id = "amiibo"
+sections = []
+
+# ---- every option of the runtime, in --help's order
+
+[[option]]
+key = "timeout"
+env = "MTF_TIMEOUT"
+type = "int"
+default = "30"
+min = 1
+max = 86400
+help = "seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the log"
+
+[[option]]
+key = "log-dir"
+env = "MTF_LOG_DIR"
+type = "str"
+default = "@build/logs"
+help = "folder of the run's log"
+
+[[option]]
+key = "game-dir"
+env = "MTF_GAME_DIR"
+type = "str"
+default = "@build/game/1.1.1"
+help = "the prepared game folder: exefs/, romfs/ (tools/prepare), nro/ (written here)"
+
+[[option]]
+key = "save-dir"
+env = "MTF_SAVE_DIR"
+type = "str"
+default = "@build/save"
+help = "the console's own storage: the user account (account/) and the game's save data (saves.md)"
+
+[[option]]
+key = "config-dir"
+env = "MTF_CONFIG_DIR"
+type = "str"
+default = "@build/config"
+help = "folder of the player's settings file, settings.toml (docs/user/settings.md); not given and RECOMPLAUNCHER_DATA set: <RECOMPLAUNCHER_DATA>/config"
+
+[[option]]
+key = "language"
+env = "MTF_LANGUAGE"
+type = "str"
+default = "auto"
+help = "the console's system language: a LanguageCode (en-US, pt-BR, ja...) or auto, the computer's (services.md)"
+
+[[option]]
+key = "trace-svc"
+env = "MTF_TRACE_SVC"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "log every SVC with its arguments and result"
+
+[[option]]
+key = "trace-ipc"
+env = "MTF_TRACE_IPC"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "log every IPC request, RomFS reads with their offset and size (the first of each service and command is always logged; tools/survey/cra.py reads names the files read)"
+
+[[option]]
+key = "fnprof"
+env = "MTF_FNPROF"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "record every guest function entered, in first-entry order with counts (build/logs/<run>-calls.tsv)"
+
+[[option]]
+key = "ipc-yield"
+env = "MTF_IPC_YIELD"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a guest thread waiting for a system service gives its core up, as on the console (threads.md)"
+
+[[option]]
+key = "frames"
+env = "MTF_FRAMES"
+type = "int"
+default = "0"
+min = 0
+max = 100000000
+help = "end the run (exit 0) after this many presented frames; 0: no limit (frame-pipeline.md)"
+
+[[option]]
+key = "seconds"
+env = "MTF_SECONDS"
+type = "int"
+default = "0"
+min = 0
+max = 86400
+help = "end the run (exit 0) at the first present this many seconds after the start; 0: no limit"
+
+[[option]]
+key = "mem-report"
+env = "MTF_MEM_REPORT"
+type = "int"
+default = "0"
+min = 0
+max = 86400
+help = "write the memory account to the log every this many seconds, besides the one at the end of a run; 0: only at the end (memory-budget.md)"
+
+[[option]]
+key = "mem-scan-pools"
+env = "MTF_MEM_SCAN_POOLS"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "measuring: the memory account also counts the pages of CPU-inaccessible pools that hold data (it reads every such page at each report; memory-budget.md)"
+
+[[option]]
+key = "hid-batch"
+env = "MTF_HID_BATCH"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "hid writes a sampling round into the game's read-only shared memory as one run (0: each write changes the pages' protection twice, as before; input.md)"
+
+[[option]]
+key = "gpu"
+env = "MTF_GPU"
+type = "str"
+default = "null"
+help = "the graphics back end: null (no GPU; gfx-backend.md) or vulkan (vk-backend.md; docs/user/graphics.md)"
+
+[[option]]
+key = "vk-device"
+env = "MTF_VK_DEVICE"
+type = "int"
+default = "-1"
+min = -1
+max = 63
+help = "the GPU to draw with: its number in --vk-devices' list; -1: automatic (a discrete GPU first)"
+
+[[option]]
+key = "vk-mem-trim"
+env = "MTF_VK_MEM_TRIM"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "give Vulkan memory back during a run: empty 64 MiB blocks and upload arena chunks idle for 10 s (0: kept until the end of the run; vk-memory.md)"
+
+[[option]]
+key = "vk-validation"
+env = "MTF_VK_VALIDATION"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "the Khronos validation layer checks every Vulkan call (slow; the Vulkan SDK or its layer must be installed)"
+
+[[option]]
+key = "window"
+env = "MTF_WINDOW"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "show the picture in a window (0: drawn off-screen, for screenshots)"
+
+[[option]]
+key = "vsync"
+env = "MTF_VSYNC"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "V-Sync: frames shown at the console's 60 Hz display times, FIFO presents (0: shown as soon as drawn)"
+
+[[option]]
+key = "shots"
+env = "MTF_SHOTS"
+type = "str"
+default = ""
+help = "frames to save as PNG in <shot-dir>: \"120,300\", \"100-200\" or \"100-600/100\" (empty: none)"
+
+[[option]]
+key = "shot-dir"
+env = "MTF_SHOT_DIR"
+type = "str"
+default = "@build/screens"
+help = "folder of the screenshots"
+
+[[option]]
+key = "vk-shaders"
+env = "MTF_VK_SHADERS"
+type = "str"
+default = "@build/sm86/out/shaders;@build/sm86/out/shaders-static"
+help = "';'-separated folders of translated shaders (<key>.spv and .json), searched in order"
+
+[[option]]
+key = "vk-translate"
+env = "MTF_VK_TRANSLATE"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "a shader not translated yet: 0 its draws are skipped (logged), 1 translated on a worker (a development PC with the tools), 2 translated before the draw"
+
+[[option]]
+key = "vk-trace"
+env = "MTF_VK_TRACE"
+type = "int"
+default = "0"
+min = 0
+max = 100000000
+help = "log what the Vulkan back end did with each command of this frame and save every texture it used as PNG (vk-backend.md#the-frame-trace); 0: none"
+
+[[option]]
+key = "vk-serial"
+env = "MTF_VK_SERIAL"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "debugging a lost GPU: each GPU job is waited for after its submission, and one the GPU fails is named with the programs it drew with (vk-backend.md#a-lost-gpu); slow"
+
+[[option]]
+key = "vk-trace-pixel"
+env = "MTF_VK_TRACE_PIXEL"
+type = "str"
+default = ""
+help = "debugging, with --vk-trace: \"x,y[,key]\", x and y fractions (0..1) of each render target; that pixel's colour (target 0) and depth are logged after every draw of the traced frame, and the uniform banks of the fragment shaders whose key starts with key (vk-backend.md#the-frame-trace)"
+
+[[option]]
+key = "vk-skip"
+env = "MTF_VK_SKIP"
+type = "str"
+default = ""
+help = "debugging: ','-separated shader key prefixes; draws and dispatches using such a shader are not drawn (logged)"
+
+[[option]]
+key = "vk-pools"
+env = "MTF_VK_POOLS"
+type = "str"
+default = "auto"
+help = "how the GPU reads the game's memory pools: auto (a device-local mirror on a discrete GPU, in place otherwise; copies when the driver cannot import host memory), import (in place), mirror, or copy (vk-memory.md#copy-mode)"
+
+[[option]]
+key = "vk-pools-lazy"
+env = "MTF_VK_POOLS_LAZY"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a pool the CPU cannot access is imported when a command first addresses it as a buffer (0: when it is made, as before; vk-memory.md#lazy-import)"
+
+[[option]]
+key = "vk-unwritten-inputs"
+env = "MTF_VK_UNWRITTEN_INPUTS"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the console (0: undefined, as before 2026-12-08; vk-pipelines.md#module-variants)"
+
+[[option]]
+key = "vk-viewport-fix"
+env = "MTF_VK_VIEWPORT_FIX"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a viewport past the device's limits drawn by the program that fans out by its viewport mask keeps the game's projection (0: kept inside the limits, the projection changes, as before 2026-12-08; vk-caps.md#viewport-limits)"
+
+[[option]]
+key = "vk-viewport-max"
+env = "MTF_VK_VIEWPORT_MAX"
+type = "int"
+default = "0"
+min = 0
+max = 32768
+help = "debugging: the viewport limit taken as this many pixels when the device's is larger, as on devices with 16,384 (0: the device's; vk-caps.md#viewport-limits)"
+
+[[option]]
+key = "vk-indirect-draws"
+env = "MTF_VK_INDIRECT_DRAWS"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "indirect draws (the stadium's tessellated grass) drawn with the GPU's own arguments (0: not drawn, as before 2026-12-08; vk-backend.md#indirect-draws)"
+
+[[option]]
+key = "vk-cache-dir"
+env = "MTF_VK_CACHE_DIR"
+type = "str"
+default = "@build/cache"
+help = "folder of the Vulkan pipeline cache"
+
+[[option]]
+key = "replay"
+env = "MTF_REPLAY"
+type = "str"
+default = ""
+help = "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"
+
+[[option]]
+key = "pad-script"
+env = "MTF_PAD_SCRIPT"
+type = "str"
+default = ""
+help = "';'-separated scripts, one Pro Controller each, players 1, 2... in order (input.md#pad-scripts); empty: none"
+
+[[option]]
+key = "amiibo-dir"
+env = "MTF_AMIIBO_DIR"
+type = "str"
+default = "@build/amiibo"
+help = "the folder of the player's own amiibo dumps (NTAG215, 532, 540 or 572 bytes); nothing is downloaded (docs/user/amiibo.md)"
+
+[[option]]
+key = "amiibo"
+env = "MTF_AMIIBO"
+type = "str"
+default = ""
+help = "an amiibo dump (a path, or a file name inside amiibo-dir) held to the reader at the first search for a tag; empty: none (docs/user/amiibo.md)"
+
+[[option]]
+key = "keyboard"
+env = "MTF_KEYBOARD"
+type = "str"
+default = "player1"
+help = "the keyboard as a controller: player1 (its keys add to player 1's, or are player 1's controller when none is connected), own (a player of its own) or off (docs/user/controllers.md)"
+
+[[option]]
+key = "keyboard-map"
+env = "MTF_KEYBOARD_MAP"
+type = "str"
+default = "default"
+help = "the keyboard's keys: default, or changes as button=key[/key] pairs joined by ',', e.g. \"A=SPACE,B=X\" (docs/user/controllers.md#the-keyboard)"
+
+[[option]]
+key = "vibration"
+env = "MTF_VIBRATION"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "controllers vibrate when the game asks, as on the console (0: never)"
+
+[[option]]
+key = "gamepads"
+env = "MTF_GAMEPADS"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "the computer's gamepads (through SDL3) as controllers, each a player as it connects (docs/user/controllers.md)"
+
+[[option]]
+key = "face-buttons"
+env = "MTF_FACE_BUTTONS"
+type = "str"
+default = "label"
+help = "a gamepad's A, B, X, Y: label (the button printed with that letter; shapes by position) or position (where the Switch has it) (docs/user/controllers.md#face-buttons)"
+
+[[option]]
+key = "gamepad-mappings"
+env = "MTF_GAMEPAD_MAPPINGS"
+type = "str"
+default = ""
+help = "a file of SDL gamepad mappings (gamecontrollerdb.txt lines) adding to or correcting SDL's own (docs/user/controllers.md#other-gamepads)"
+
+[[option]]
+key = "hd-rumble"
+env = "MTF_HD_RUMBLE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "HD rumble through RenHDrum on one controller that takes it (docs/user/controllers.md#vibration); 0: plain rumble"
+
+[[option]]
+key = "player1"
+env = "MTF_PLAYER1"
+type = "str"
+default = "auto"
+help = "player 1's controller: auto (the order controllers connect, as on the console), keyboard, none, or an identity --list-controllers prints (docs/user/controllers.md#choosing-who-plays)"
+
+[[option]]
+key = "player2"
+env = "MTF_PLAYER2"
+type = "str"
+default = "auto"
+help = "player 2's controller, as player1"
+
+[[option]]
+key = "player3"
+env = "MTF_PLAYER3"
+type = "str"
+default = "auto"
+help = "player 3's controller, as player1"
+
+[[option]]
+key = "player4"
+env = "MTF_PLAYER4"
+type = "str"
+default = "auto"
+help = "player 4's controller, as player1"
+
+[[option]]
+key = "tv-lines"
+env = "MTF_TV_LINES"
+type = "int"
+default = "1440"
+min = 720
+max = 2160
+help = "the docked console's TV output: 720, 1080, 1440 or 2160 lines (vi.md; what QueryDisplayBufferMaxResolution says)"
+
+[[option]]
+key = "audio"
+env = "MTF_AUDIO"
+type = "str"
+default = "device"
+help = "the audio back end: device (the default output device) or null (no sound, the console's timing kept)"
+
+[[option]]
+key = "audio-output"
+env = "MTF_AUDIO_OUTPUT"
+type = "str"
+default = "auto"
+help = "speaker layout: auto (the device's), stereo, 5.1 or mono (docs/user/audio.md)"
+
+[[option]]
+key = "audio-capture"
+env = "MTF_AUDIO_CAPTURE"
+type = "int"
+default = "0"
+min = 0
+max = 3600
+help = "seconds of the game's mixed audio to write to <capture-dir>/<run>.wav (0: none)"
+
+[[option]]
+key = "shared-font"
+env = "MTF_SHARED_FONT"
+type = "str"
+default = ""
+help = "other fonts in place of the project's for the console's built-in fonts: a TrueType or OpenType file for every type, system (the system's font), or <type>=<file> items joined by ';' (docs/user/fonts.md#options)"
+
+[[option]]
+key = "font-dir"
+env = "MTF_FONT_DIR"
+type = "str"
+default = "@build/fonts"
+help = "folder of the project's fonts (tools/fonts/build_fonts.py); fonts/ beside the executable when it has none"
+
+[[option]]
+key = "button-glyphs"
+env = "MTF_BUTTON_GLYPHS"
+type = "str"
+default = "auto"
+help = "the buttons drawn on screen: auto (those of player 1's controller), nintendo, xbox, xbox360, playstation, dualshock3, steam, generic or keyboard (docs/user/fonts.md#button-icons)"
+
+[[option]]
+key = "capture"
+env = "MTF_CAPTURE"
+type = "int"
+default = "0"
+min = 0
+max = 100000
+help = "write the graphics work of the first N presented frames to <capture-dir>/<run>.nvncap; 0: off"
+
+[[option]]
+key = "capture-dir"
+env = "MTF_CAPTURE_DIR"
+type = "str"
+default = "@build/captures"
+help = "folder of the graphics captures"
+
+[[option]]
+key = "shader-dump"
+env = "MTF_SHADER_DUMP"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "write each new shader's control section and code to <shader-dir>/<key>.ctl and .code"
+
+[[option]]
+key = "shader-dir"
+env = "MTF_SHADER_DIR"
+type = "str"
+default = "@build/shaders"
+help = "folder of the dumped shaders"
+
+# ---- the menu's rows, in menu order. `applies` says what is true of the code today: "restart" when the module reads
+# the value once (at the start, or cached at first use), "live" when it reads it at every use or registers an applier.
+
+# tv-lines has no row: the game draws 2560x1440 whatever the display answers (docs/dev/reference/vi.md), and a menu row
+# must change something (plano-7 section 7, 08/12 ~12:50). It stays an option of the command line.
+
+[[row]]
+setting = "vsync"
+page = "graphics"
+section = "picture"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-device"
+page = "graphics"
+section = "gpu"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "-1", name = "auto" }]
+list = "gpus"
+visible = [{ capability = "several-gpus" }]
+launcher = false   # the GPUs are known only to the game
+
+[[row]]
+setting = "audio-output"
+page = "sound"
+section = "speakers"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "auto" }, { value = "stereo" }, { value = "5.1", name = "surround" }, { value = "mono" }]
+
+[[row]]
+id = "players"
+page = "controls"
+section = "players"
+kind = "link"
+opens = "players"
+
+[[row]]
+setting = "keyboard"
+page = "controls"
+section = "keyboard"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "player1" }, { value = "own" }, { value = "off" }]
+
+[[row]]
+setting = "keyboard-map"
+page = "controls"
+section = "keyboard"
+kind = "link"
+opens = "keys"
+applies = "restart"
+visible = [{ setting = "keyboard", is_not = ["off"] }]
+launcher = false   # one value for every key: the launcher's key bindings are one setting per action
+
+[[row]]
+setting = "face-buttons"
+page = "controls"
+section = "buttons"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "label" }, { value = "position" }]
+visible = [{ capability = "gamepad" }]
+
+[[row]]
+setting = "button-glyphs"
+page = "controls"
+section = "buttons"
+kind = "choice"
+applies = "restart"
+choices = [
+    { value = "auto" }, { value = "nintendo" }, { value = "xbox" }, { value = "xbox360" }, { value = "playstation" },
+    { value = "dualshock3" }, { value = "steam" }, { value = "generic" }, { value = "keyboard" },
+]
+
+[[row]]
+setting = "vibration"
+page = "controls"
+section = "vibration"
+kind = "toggle"
+applies = "live"
+
+[[row]]
+setting = "hd-rumble"
+page = "controls"
+section = "vibration"
+kind = "toggle"
+applies = "restart"
+visible = [{ setting = "vibration", is = ["1"] }, { capability = "hd-rumble" }]
+
+[[row]]
+setting = "player1"
+page = "players"
+section = ""
+kind = "choice"
+applies = "restart"
+choices = [
+    { value = "auto", label = "player.choice.auto", help = "player.choice.auto.help" },
+    { value = "keyboard", label = "player.choice.keyboard", help = "player.choice.keyboard.help" },
+    { value = "none", label = "player.choice.none", help = "player.choice.none.help" },
+]
+list = "controllers"
+restore = false    # who plays with which controller stays when the rest goes back to the console's settings
+launcher = false   # the controllers are known only to the game (plano-1 4o: the launcher's own screen)
+
+[[row]]
+setting = "player2"
+page = "players"
+section = ""
+kind = "choice"
+applies = "restart"
+choices = [
+    { value = "auto", label = "player.choice.auto", help = "player.choice.auto.help" },
+    { value = "keyboard", label = "player.choice.keyboard", help = "player.choice.keyboard.help" },
+    { value = "none", label = "player.choice.none", help = "player.choice.none.help" },
+]
+list = "controllers"
+restore = false
+launcher = false
+
+[[row]]
+setting = "player3"
+page = "players"
+section = ""
+kind = "choice"
+applies = "restart"
+choices = [
+    { value = "auto", label = "player.choice.auto", help = "player.choice.auto.help" },
+    { value = "keyboard", label = "player.choice.keyboard", help = "player.choice.keyboard.help" },
+    { value = "none", label = "player.choice.none", help = "player.choice.none.help" },
+]
+list = "controllers"
+restore = false
+launcher = false
+
+[[row]]
+setting = "player4"
+page = "players"
+section = ""
+kind = "choice"
+applies = "restart"
+choices = [
+    { value = "auto", label = "player.choice.auto", help = "player.choice.auto.help" },
+    { value = "keyboard", label = "player.choice.keyboard", help = "player.choice.keyboard.help" },
+    { value = "none", label = "player.choice.none", help = "player.choice.none.help" },
+]
+list = "controllers"
+restore = false
+launcher = false
+
+# The console's system languages a player can pick on a console (zh-CN and zh-TW, the older Chinese codes, are not
+# offered there; the command line still takes them). Each is named in its own language.
+[[row]]
+setting = "language"
+page = "game"
+section = "language"
+kind = "choice"
+applies = "restart"
+choice_help = "setting.language.choice.help"
+choices = [
+    { value = "auto" },
+    { value = "ja", label = "language.ja" },
+    { value = "en-US", label = "language.en-US" },
+    { value = "en-GB", label = "language.en-GB" },
+    { value = "fr", label = "language.fr" },
+    { value = "fr-CA", label = "language.fr-CA" },
+    { value = "de", label = "language.de" },
+    { value = "it", label = "language.it" },
+    { value = "es", label = "language.es" },
+    { value = "es-419", label = "language.es-419" },
+    { value = "nl", label = "language.nl" },
+    { value = "pt", label = "language.pt" },
+    { value = "pt-BR", label = "language.pt-BR" },
+    { value = "ru", label = "language.ru" },
+    { value = "ko", label = "language.ko" },
+    { value = "zh-Hans", label = "language.zh-Hans" },
+    { value = "zh-Hant", label = "language.zh-Hant" },
+]
+
+[[row]]
+id = "amiibo"
+page = "game"
+section = "amiibo"
+kind = "link"
+opens = "amiibo"
+
+[[row]]
+setting = "vk-indirect-draws"
+page = "advanced"
+section = "rendering"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-unwritten-inputs"
+page = "advanced"
+section = "rendering"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-viewport-fix"
+page = "advanced"
+section = "rendering"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-pools-lazy"
+page = "advanced"
+section = "rendering"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-mem-trim"
+page = "advanced"
+section = "rendering"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-translate"
+page = "advanced"
+section = "rendering"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "0", name = "skip" }, { value = "1", name = "background" }, { value = "2", name = "wait" }]
+
+[[row]]
+setting = "vk-serial"
+page = "advanced"
+section = "rendering"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-validation"
+page = "advanced"
+section = "diagnostics"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "hid-batch"
+page = "advanced"
+section = "diagnostics"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "ipc-yield"
+page = "advanced"
+section = "diagnostics"
+kind = "toggle"
+applies = "live"

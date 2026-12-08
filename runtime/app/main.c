@@ -225,6 +225,13 @@ int mtf_main(int argc, char **argv) {
     }
     rt_say("mtf-recomp %s build (x86-64-v%d; this CPU x86-64-v%d), log %s", MTF_VARIANT, cpu_build_level(),
            cpu_level(), log_path());
+    // The modules' part of the settings first (their appliers, their copies, their checks), so the file's values are
+    // checked and reach the copies. doc: docs/dev/reference/settings.md#appliers-and-capabilities
+    input_settings();
+    kern_ipc_settings();
+    // The player's settings file, once its warnings can go to the log; the self-tests never read the developer's
+    // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
+    if (!selftest) cfg_settings_load();
     cfg_log();
     rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
     rt_set_fatal_hook(on_fatal);

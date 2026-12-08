@@ -1,0 +1,292 @@
+"""Tests for tools/settings (the settings table's generator), on made-up tables and a made-up repository, and on the
+real table: it loads, its strings are complete, and what is committed is what it gives."""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from _load import ROOT, load
+
+table = load("tools/settings/settings_table.py", "settings_table")
+emit = load("tools/settings/settings_emit.py", "settings_emit")
+gen = load("tools/settings/gen.py", "settings_gen")
+
+HOOKS = """typedef enum {
+    CFG_CAP_GAMEPAD,   // a gamepad
+    CFG_CAP_COUNT
+} CfgCapability;
+typedef enum {
+    CFG_LIST_CONTROLLERS,
+    CFG_LIST_COUNT
+} CfgList;
+"""
+
+TABLE = """
+[[capability]]
+name = "gamepad"
+owner = "runtime/input"
+
+[[list]]
+name = "controllers"
+owner = "runtime/input"
+
+[[page]]
+id = "main"
+tab = true
+sections = ["top"]
+
+[[page]]
+id = "adv"
+tab = true
+notice = true
+advanced = true
+sections = ["diag"]
+
+[[page]]
+id = "sub"
+sections = [""]
+
+[[option]]
+key = "speed"
+env = "MTF_SPEED"
+type = "int"
+default = "5"
+min = 1
+max = 10
+help = "a number"
+
+[[option]]
+key = "mode"
+env = "MTF_MODE"
+type = "str"
+default = "a"
+help = "a word"
+
+[[option]]
+key = "loud"
+env = "MTF_LOUD"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a switch"
+
+[[option]]
+key = "who"
+env = "MTF_WHO"
+type = "str"
+default = "auto"
+help = "a controller"
+
+[[option]]
+key = "dir"
+env = "MTF_DIR"
+type = "str"
+default = "@build/x"
+help = "a folder, command line only"
+
+[[row]]
+setting = "loud"
+page = "adv"
+section = "diag"
+kind = "toggle"
+applies = "live"
+visible = [{ setting = "mode", is = ["b"] }]
+
+[[row]]
+setting = "who"
+page = "sub"
+section = ""
+kind = "choice"
+applies = "restart"
+choices = [{ value = "auto" }]
+list = "controllers"
+restore = false
+
+[[row]]
+setting = "mode"
+page = "main"
+section = "top"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "a" }, { value = "b", name = "bee" }]
+
+[[row]]
+setting = "speed"
+page = "main"
+section = "top"
+kind = "slider"
+applies = "live"
+lo = 1
+hi = 10
+step = 1
+
+[[row]]
+id = "more"
+page = "main"
+section = "top"
+kind = "link"
+opens = "sub"
+"""
+
+
+def strings_for(t) -> dict[str, str]:
+    return {k: f"text of {k}" for k in table.text_keys(t)}
+
+
+class TableTests(unittest.TestCase):
+    def test_loads_in_menu_order(self):
+        t = table.load(TABLE)
+        self.assertEqual([r.id for r in t.rows], ["mode", "speed", "more", "loud", "who"])
+        self.assertEqual([r.order for r in t.rows], [0, 1, 2, 0, 0])
+        self.assertEqual({o.key: o.row for o in t.options}, {"speed": 1, "mode": 0, "loud": 3, "who": 4, "dir": -1})
+        mode, _, _, loud, who = t.rows
+        self.assertTrue(mode.strict and not who.strict)      # fixed choices; a list's row is open
+        self.assertTrue(loud.advanced and not mode.advanced)  # from its page
+        self.assertTrue(mode.launcher and not who.launcher)   # on a tab, or not
+        self.assertFalse(who.restore)
+        self.assertEqual([c.value for c in loud.choices], ["1", "0"])
+        self.assertEqual(mode.choices[1].label, "setting.mode.choice.bee")
+
+    def test_text_keys(self):
+        keys = table.text_keys(table.load(TABLE))
+        for k in ("page.adv.notice", "section.main.top", "setting.mode.choice.bee.help", "setting.more.label",
+                  "value.on", "capability.gamepad"):
+            self.assertIn(k, keys)
+        self.assertNotIn("section.sub.", keys)   # an untitled section has no text
+
+    def bad(self, *pairs: str) -> str:
+        text = TABLE
+        for old, new in zip(pairs[::2], pairs[1::2], strict=True):
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        with self.assertRaises(table.TableError) as e:
+            table.load(text)
+        return str(e.exception)
+
+    def test_refusals(self):
+        self.assertIn("unknown fields", self.bad('kind = "slider"', 'kind = "slider"\ncolour = 1'))
+        self.assertIn("is not one of the choices", self.bad('default = "a"', 'default = "c"'))
+        self.assertIn("applies must be", self.bad('applies = "live"\nlo', 'lo'))
+        self.assertIn("not a player setting", self.bad('is = ["b"]', 'is = ["b"] }, { setting = "dir", is = ["x"]'))
+        self.assertIn("has no row", self.bad('sections = ["top"]', 'sections = ["top", "empty"]'))
+        first_advanced = ('id = "main"\ntab = true', 'id = "main"\ntab = true\nadvanced = true',
+                          'notice = true\nadvanced = true', 'notice = true')
+        self.assertIn("advanced tabs come after", self.bad(*first_advanced))
+        self.assertIn("not a tab", self.bad('opens = "sub"', 'opens = "main"'))
+        lost = 'opens = "sub"\n[[page]]\nid = "lost"\nsections = []\n'
+        self.assertIn("no link opens it", self.bad('opens = "sub"\n', lost))
+        self.assertIn("default is not on the slider", self.bad("step = 1", "step = 3"))
+        self.assertIn("cannot show a int", self.bad('kind = "slider"', 'kind = "toggle"'))
+        self.assertIn("capability 'mouse'", self.bad('{ setting = "mode", is = ["b"] }', '{ capability = "mouse" }'))
+        self.assertIn("cannot be the launcher's", self.bad('is = ["b"]', 'is_not = ["b"]'))
+
+
+class StringsAndHooksTests(unittest.TestCase):
+    def setUp(self):
+        self.t = table.load(TABLE)
+        self.en = strings_for(self.t)
+
+    def test_complete(self):
+        self.assertEqual(gen.check_strings(self.t, {"en": self.en, "pt-BR": dict(self.en)}), [])
+
+    def test_problems(self):
+        pt = dict(self.en)
+        del pt["setting.mode.label"]
+        pt["ui.back"] = "Voltar"                 # a menu text of its own: allowed, but in both files
+        pt["stray"] = "x"                        # named by nothing
+        pt["value.on"] = "Ligado {n}"            # a placeholder the English has not
+        errors = "\n".join(gen.check_strings(self.t, {"en": self.en, "pt-BR": pt}))
+        self.assertIn("pt-BR.json: no text for setting.mode.label", errors)
+        self.assertIn("ui.back: in en.json or pt-BR.json only", errors)
+        self.assertIn("pt-BR.json: stray is named by no row", errors)
+        self.assertIn("value.on: the placeholders differ", errors)
+
+    def test_language_names_alike(self):
+        en = {**self.en, "language.ja": "日本語"}
+        pt = {**self.en, "language.ja": "Japonês"}
+        errors = gen.check_strings(self.t, {"en": en, "pt-BR": pt})
+        self.assertTrue(any("own name is the same" in e for e in errors))
+
+    def test_hooks(self):
+        self.assertEqual(gen.check_hooks(self.t, HOOKS), [])
+        errors = gen.check_hooks(self.t, HOOKS.replace("CFG_CAP_GAMEPAD", "CFG_CAP_MOUSE"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("capability", errors[0])
+
+
+class OutputTests(unittest.TestCase):
+    def setUp(self):
+        self.t = table.load(TABLE)
+        self.en = strings_for(self.t)
+
+    def test_c_source(self):
+        c = emit.c_source(self.t)
+        self.assertIn('{"dir", "MTF_DIR", CFG_STR, "@build/x", 0, 0,', c)
+        self.assertIn(".flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED", c)
+        self.assertIn(".flags = CFG_ROW_NO_RESTORE", c)
+        self.assertIn(".list = CFG_LIST_CONTROLLERS", c)
+        self.assertIn('{CFG_RULE_SETTING, 1 /* mode */, VALUES_loud_0, 1, 0, 0}', c)
+        self.assertIn('{"adv", "page.adv", "page.adv.notice", CFG_PAGE_TAB}', c)
+        self.assertIn('{"", NULL, 2 /* sub */}', c)
+        self.assertEqual(emit.c_str('say "hi" \\ there'), '"say \\"hi\\" \\\\ there"')
+
+    def test_launcher(self):
+        doc = emit.launcher(self.t, self.en, {"format": 1, "start": {"program": ["x"]}})
+        self.assertEqual(doc["start"], {"program": ["x"]})   # what the table does not make is kept
+        self.assertEqual(doc["config"][0]["file"][0]["path"], "{data}/config/settings.toml")
+        by_id = {s["id"]: s for s in doc["settings"]}
+        self.assertEqual(sorted(by_id), ["loud", "mode"])   # the slider is not a choice; who is on a page
+        self.assertEqual(by_id["loud"]["choices"][0]["set"], {"loud": "true"})
+        self.assertEqual(by_id["loud"]["defaults"], {"loud": "true"})
+        self.assertEqual(by_id["loud"]["when"], {"mode": '"b"'})
+        self.assertTrue(by_id["loud"]["advanced"])
+        self.assertEqual(by_id["mode"]["choices"][1]["set"], {"mode": '"b"'})
+        self.assertEqual(doc["groups"], [{"id": "text of page.adv", "advanced": True}])
+
+    def test_user_page(self):
+        page = emit.user_page(self.t, self.en)
+        self.assertIn("## text of page.adv\n\n> text of page.adv.notice", page)
+        flat = " ".join(page.split())
+        self.assertIn("Takes effect at once.", flat)
+        self.assertIn("Takes effect the next time the game starts.", flat)
+        self.assertIn("Shown when: text of setting.mode.label is text of setting.mode.choice.bee.", flat)
+        self.assertTrue(all(len(line) <= 120 for line in page.splitlines() if not line.startswith(("|", "<!--"))))
+
+
+def run_gen(*args: str) -> int:
+    with contextlib.redirect_stdout(io.StringIO()):
+        return gen.main(list(args))
+
+
+class RepositoryTests(unittest.TestCase):
+    def test_write_then_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "runtime/core/base").mkdir(parents=True)
+            (root / "runtime/core/base/cfg_table.toml").write_text(TABLE, encoding="utf-8")
+            (root / "runtime/core/base/cfg_hooks.h").write_text(HOOKS, encoding="utf-8")
+            (root / "assets/strings").mkdir(parents=True)
+            en = strings_for(table.load(TABLE))
+            for lang in ("en", "pt-BR"):
+                (root / f"assets/strings/{lang}.json").write_text(json.dumps(en), encoding="utf-8")
+            self.assertEqual(run_gen("--check", "--root", str(root)), 1)   # nothing written yet
+            self.assertEqual(run_gen("--root", str(root)), 0)
+            self.assertEqual(run_gen("--check", "--root", str(root)), 0)
+            self.assertTrue((root / "recomplauncher.json").exists() and (root / "docs/user/settings.md").exists())
+            src = root / "runtime/core/base/cfg_table.toml"
+            src.write_text(TABLE.replace('help = "a number"', 'help = "a count"'), encoding="utf-8")
+            self.assertEqual(run_gen("--check", "--root", str(root)), 1)   # the C table is stale
+
+    def test_real_table(self):
+        made, errors = gen.outputs(ROOT)
+        self.assertEqual(errors, [])
+        for rel, text in made.items():
+            self.assertEqual((ROOT / rel).read_text(encoding="utf-8"), text, f"{rel}: run tools/settings/gen.py")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -38,9 +38,10 @@ uv run python recomp/gen.py --exefs build/game/1.1.1/exefs   # C to build/genera
 uv run python tools/prepare/romfs.py   # the RomFS map the boot reads (build/game/1.1.1/romfs)
 uv run python tools/build/build.py     # build/bin/<avx2|noavx2>/mtf-recomp.exe (needs MTF_CLANG on Windows)
 build/bin/avx2/mtf-recomp.exe --timeout 20   # boot to the NRO capture; log in build/logs/
+uv run python tools/settings/gen.py    # after editing runtime/core/base/cfg_table.toml or assets/strings/
 uv run python tools/gate.py            # ruff, tests, content, coverage, doc references, lifter, runtime self-tests
 git config core.hooksPath tools/git    # install the content hook
 ```
 
 Rules for contributors and agents: [AGENTS.md](AGENTS.md). Folder map: `recomp/`, `runtime/`, `sm86/`,
-`tools/`, `docs/`, each with its own README. Licence: MIT.
+`tools/`, `docs/`, `assets/`, each with its own README. Licence: MIT.

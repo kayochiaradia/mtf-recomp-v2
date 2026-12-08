@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cfg_menu.h"
 #include "base/log.h"
 #include "dispatch.h"
 #include "fs/host_tree.h"
@@ -26,11 +27,11 @@ extern const uint64_t synth_fn_count;
 
 extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_blob[],
     st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_audio[],
-    st_video[], st_vk[], st_vk_parts[], st_account[];
+    st_video[], st_vk[], st_vk_parts[], st_account[], st_settings[];
 static const SelfTest *const GROUPS[] = {st_base,  st_memory,   st_sync,     st_threads, st_guest,  st_ipc,
                                          st_fs,    st_blob,     st_saves,    st_services, st_system, st_nfp,
                                          st_amiibo, st_ro,      st_gfx,      st_input,   st_audio,  st_video,
-                                         st_vk,    st_vk_parts, st_account};
+                                         st_vk,    st_vk_parts, st_account,  st_settings};
 
 int st_failures, st_checks;
 static const char *g_only;
@@ -112,6 +113,14 @@ static void selftest_main_thread(Cpu *c) {
     heap = c->x[1];
     g_heap = heap;
     g_heap_size = 64ull << 20;
+    // Every row the menu says applies at once has its module's applier registered (main.c registers them before the
+    // self-tests): a "live" row without one would show a change that changes nothing.
+    int live[16], nlive = cfg_menu_live_unwatched(cfg_main(), live, 16);
+    for (int k = 0; k < nlive && k < 16; k++) {
+        st_failures++;
+        rt_say("selftest: FAILED settings: the row %s applies live but no module registered an applier for it "
+               "(docs/dev/reference/settings.md#appliers-and-capabilities)", CFG_TABLE.rows[live[k]].id);
+    }
     int ran = 0;
     for (unsigned gi = 0; gi < sizeof GROUPS / sizeof GROUPS[0]; gi++)
         for (const SelfTest *t = GROUPS[gi]; t->name; t++) {

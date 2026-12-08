@@ -10,6 +10,10 @@
 // after the IPC layer is up and before the game boots, and input_stop at exit (the report of what was sampled;
 // vibration stops).
 int input_check_options(void);
+// Input's part of the settings: the appliers of what applies at once (vibration) with their copies taken, and the
+// checks of the players' and the keys' values. Before the settings file is read, and before the self-tests or the
+// game (docs/dev/reference/settings.md#appliers-and-capabilities).
+void input_settings(void);
 void input_start(void);
 void input_stop(void);
 

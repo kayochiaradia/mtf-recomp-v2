@@ -83,6 +83,11 @@ KObject *kern_session_new(const KSessionOps *ops, void *obj);   // one reference
 void *kern_session_obj(KObject *session, const KSessionOps **ops);
 typedef uint32_t (*KPortConnect)(KObject **session);           // a new session to the port's service
 void kern_port_register(const char *name, KPortConnect connect);
+// The ipc-yield setting is the kernel's own copy: taken from the settings here and changed by the kernel's applier
+// when the setting changes (the menu, the settings file); each request reads it once. Called at the start.
+// doc: docs/dev/reference/settings.md#appliers-and-capabilities
+void kern_ipc_settings(void);
+int kern_ipc_yield_on(void);   // the kernel's copy of ipc-yield
 
 // ---- for the watchdog and crash reports
 // The platform's crash hook (plat_fault_hooks): a guest fault no memory rule explains ends the process with a report.

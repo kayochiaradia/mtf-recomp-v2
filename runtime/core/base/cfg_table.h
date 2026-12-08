@@ -1,0 +1,86 @@
+// The settings table's shape: every option of the runtime (command line, environment) and, for the player's settings,
+// their rows in the menu. The data is cfg_table.c, written by tools/settings/gen.py from cfg_table.toml.
+// doc: docs/dev/reference/settings.md#the-table
+#pragma once
+
+typedef enum { CFG_INT, CFG_BOOL, CFG_STR } CfgType;
+
+// One option: what the command line (--key), the environment (env) and the settings file (key, player settings only)
+// set. A default starting with '@' is a path relative to the project folder.
+typedef struct {
+    const char *key, *env;
+    CfgType type;
+    const char *def;
+    long long min, max;   // CFG_INT and CFG_BOOL: the range the command line and the environment accept
+    const char *help;     // --help's line (English)
+    int row;              // its row in CfgTable.rows: a player setting; -1: command line and environment only
+} CfgOption;
+
+typedef enum { CFG_KIND_TOGGLE, CFG_KIND_CHOICE, CFG_KIND_SLIDER, CFG_KIND_BUTTON, CFG_KIND_LINK } CfgKind;
+typedef enum { CFG_APPLIES_LIVE, CFG_APPLIES_RESTART } CfgApplies;
+
+// A value a row offers. label and help are text keys (assets/strings/<language>.json).
+typedef struct { const char *value, *label, *help; } CfgChoice;
+
+typedef enum { CFG_RULE_SETTING, CFG_RULE_CAPABILITY } CfgRuleKind;
+// A row is shown while every one of its rules holds. CFG_RULE_SETTING: option's value (the one its row shows) is one
+// of values (none of them with negate). CFG_RULE_CAPABILITY: this PC has capability (a CfgCapability, cfg_hooks.h).
+typedef struct {
+    CfgRuleKind kind;
+    int option;
+    const char *const *values;
+    int nvalues, negate;
+    int capability;
+} CfgRule;
+
+enum {
+    CFG_ROW_STRICT = 1,       // the file and the menu accept only the listed choices (the command line keeps its checks)
+    CFG_ROW_NO_RESTORE = 2,   // restoring every row, or its page, leaves it alone (restoring the row itself does not)
+    CFG_ROW_LAUNCHER = 4,     // in recomplauncher.json's settings
+    CFG_ROW_ADVANCED = 8,     // an advanced setting: a run that changed one says so in its bug report
+};
+
+typedef struct {
+    const char *id;           // the setting's key, or a link's or button's own id
+    int option;               // the option it shows and sets; -1: a link or button without a value
+    int page, section, order; // where: CfgTable.pages, .sections; order within the section, increasing
+    CfgKind kind;
+    CfgApplies applies;
+    const CfgChoice *choices;
+    int nchoices;
+    int list;                 // a CfgList whose items follow the choices (cfg_hooks.h); -1: none
+    long long lo, hi, step;   // CFG_KIND_SLIDER
+    const char *unit;         // CFG_KIND_SLIDER: a text key, or NULL
+    int opens;                // CFG_KIND_LINK: the page it opens; -1 none
+    const CfgRule *rules;
+    int nrules;
+    const char *label, *help; // text keys
+    const char *value_default, *value_changed;   // a link with a value: its value's text keys
+    unsigned flags;           // CFG_ROW_*
+} CfgRow;
+
+enum { CFG_PAGE_TAB = 1 };
+typedef struct {
+    const char *id, *label;   // label: a text key
+    const char *notice;       // a text key shown at the page's top (the Advanced tab's warning); NULL none
+    unsigned flags;           // CFG_PAGE_TAB: a tab of the menu, in table order; else a page a link opens
+} CfgPage;
+
+typedef struct {
+    const char *id, *label;   // label: a text key; NULL for a page's untitled top
+    int page;
+} CfgSection;
+
+// The rows are in menu order: by page, then section, then order. Sections are by page, in the page's order.
+typedef struct {
+    const CfgOption *options;
+    int noptions;
+    const CfgRow *rows;
+    int nrows;
+    const CfgPage *pages;
+    int npages;
+    const CfgSection *sections;
+    int nsections;
+} CfgTable;
+
+extern const CfgTable CFG_TABLE;   // cfg_table.c (generated)

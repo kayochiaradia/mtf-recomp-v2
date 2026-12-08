@@ -11,7 +11,7 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 | File | Contents |
 |---|---|
 | `pad.h` | `PadDevice`: one controller as hid sees it (style, device type, colours, its state with motion, its vibration), the Controller seam of `ARCHITECTURE.md` section 4 |
-| `npad.c/.h` | The npads and the players on them: assignment as the console does it (lowest free supported npad), the player options' choices (a chosen device's npad kept for it), hot-plug, DisconnectNpad, swap, merge and the Joy-Con modes, the controller applet's player limit, the keyboard feeding player 1, six-axis sensors started per handle, vibration routed to the device, the 4 ms sampling thread |
+| `npad.c/.h` | The npads and the players on them: assignment as the console does it (lowest free supported npad), the player options' choices (a chosen device's npad kept for it), hot-plug, DisconnectNpad, swap, merge and the Joy-Con modes, the controller applet's player limit, the keyboard feeding player 1, six-axis sensors started per handle, vibration routed to the device (its own copy of the `vibration` setting, kept by an applier), the 4 ms sampling thread |
 | `hid_shmem.c/.h` | The 0x40000-byte shared memory: the console's format, an npad's fixed fields, its seven style lifos and six six-axis lifos, written as the SDK's readers expect |
 | `motion.c/.h` | The six-axis fusion: angle and direction from accelerometer and gyro (ported from mkw-recomp, `THIRD_PARTY_NOTICES.md`) |
 | `pad_map.c/.h` | The one mapping table: the keyboard's default keys and the keyboard-map option, the controller table (a row per gamepad family), a gamepad's buttons by position or label, the dead zone and trigger threshold, SDL's sensor axes to the console's, battery levels, plain rumble's motors, the fallback mapping, a controller's identity and the values a player option takes |
@@ -19,7 +19,7 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 | `pad_sdl.c` | SDL3 loaded at run time on a thread of its own ("gamepads"): hot-plug, readings every 2 ms, rumble and player numbers applied, unknown joysticks' fallback mapping, identities, RenHDrum's HD rumble on one controller, the player options settled once the start's gamepads are found; `--list-controllers`' lines |
 | `pad_script.c` | The scripted Pro Controller: `--pad-script <file>[;<file>...]`, steps by time since the run started (buttons, sticks, motion, OFF) |
 | `pad_keyboard.c` | The keyboard of the game's window as a Pro Controller |
-| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`, `input_wait_start_controllers`) |
+| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; input's part of the settings (`input_settings`: the players' and keys' checks, npad's applier); the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`, `input_wait_start_controllers`) |
 
 Self-tests: `input-pad-script`, `input-maps`, `input-hid-shmem`, `input-players`, `input-six-axis`,
 `input-joycons`, `input-families`, `input-hid-service`, `input-choices`, `input-look` (`runtime/tests/test_input.c`).

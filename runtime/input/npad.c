@@ -13,9 +13,11 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/cpu_account.h"
 #include "base/log.h"
 #include "base/result.h"
@@ -545,9 +547,26 @@ void hid_npad_six_axis(uint32_t h, int started) {
     plat_mutex_unlock(&g.lock);
 }
 
+static int g_vibration = -1;   // atomic: npad's copy of the vibration setting; -1 before hid_npad_settings
+
+static void on_vibration(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    __atomic_store_n(&g_vibration, strtoll(value, NULL, 0) != 0, __ATOMIC_RELAXED);
+}
+
+void hid_npad_settings(void) {
+    cfg_watch("vibration", on_vibration, NULL);
+    __atomic_store_n(&g_vibration, cfg_bool("vibration"), __ATOMIC_RELAXED);
+}
+
+int hid_npad_vibration_on(void) {
+    int on = __atomic_load_n(&g_vibration, __ATOMIC_RELAXED);
+    return on < 0 ? cfg_bool("vibration") : on;   // a test that runs npad without the run's start
+}
+
 int hid_npad_vibrate(uint32_t h, const PadVibration *v) {
     int i = handle_npad(h), style_index = (int)(h & 0xff), side = (int)((h >> 16) & 0xff), played = 0;
-    if (i < 0 || side > 1 || style_index < 3 || style_index > 7 || !cfg_bool("vibration")) return 0;
+    if (i < 0 || side > 1 || style_index < 3 || style_index > 7 || !hid_npad_vibration_on()) return 0;
     lock();
     Npad *n = &g.np[i];
     if (n->style && n->style == 1u << (style_index - 3)) {   // a handle of the style the npad shows
