@@ -7,11 +7,12 @@
 //
 // Packets and the submission-ready event (facts from nxnative docs/reference/movies.md, "The submission-ready event
 // counted as packets"): the game's player sends one packet each time the event is signalled. Waiting work counts the
-// packets queued, the one in decode and a decoded picture that waits for a buffer. A submission is taken while fewer
-// than VDEC_HOLD wait (else nn::codec 3603, which the movie library turns into a retry); after it, the event is
+// packets queued, the one in decode and a decoded picture that waits for a buffer. After a submission the event is
 // signalled while fewer than VDEC_READY wait, cleared otherwise; when the decoder's thread finishes a packet and fewer
-// than VDEC_READY wait, it signals again. Start signals. The two thresholds are nxnative's host choices, not console
-// measurements (an assumption, docs/dev/reference/movies.md#assumptions).
+// than VDEC_READY wait, it signals again. Start signals. The game does not always wait for the event: after a jump in
+// the stream (the story's opening movie, a caption skipped) it sends up to 16 packets at once (measured), and it
+// drops a packet that is refused (nn::codec 3603). So the queue takes packets up to VDEC_HOLD_BYTES of input; both
+// numbers are host choices, the console's input capacity was not measured (docs/dev/reference/movies.md#assumptions).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -21,7 +22,7 @@
 
 #define VDEC_BUFFERS 8   // output buffer indices (the SDK's FIFO and per-buffer arrays hold 8)
 #define VDEC_READY 4
-#define VDEC_HOLD 12
+#define VDEC_HOLD_BYTES ((size_t)64 << 20)   // waiting input past which a packet is refused
 
 #define VDEC_RESULT_BUSY 0x1c266fu       // nn::codec 3603: the decoder takes no more input now
 #define VDEC_RESULT_NOT_READY 0x1c286fu  // nn::codec 3604: no output (empty FIFO, buffer not filled)
@@ -61,7 +62,7 @@ int vdec_idle(VidDec *d, uint64_t timeout_ns);
 
 // Counts for the report and the tests.
 typedef struct {
-    uint64_t packets, pictures, refused, errors, waited, eos_outputs;
+    uint64_t packets, pictures, refused, errors, waited, eos_outputs, pending_max;
     uint64_t decode_ns, decode_max_ns;
 } VidStats;
 void vdec_stats(const VidDec *d, VidStats *out);

@@ -34,7 +34,7 @@ and the overrides keep it, so the SDK's lifted functions that only read it run a
 | `InitializeVp9Decoder` (work-buffer and remote-memory forms) | clears the type, makes a host decoder (`vdec_open`) and its kernel event, binds the event to +0x08 with the SDK's own `AttachReadableHandleToSystemEvent`, stores the decoder's id at +0x00 |
 | `StartVp9Decoder` | the decoder accepts packets; the event is signalled |
 | `StopVp9Decoder` | drops the queued packets and a picture waiting for a buffer; the next packet starts a new stream |
-| `SubmitVp9DecoderInputBuffer` | copies the packet (time in microseconds, toward zero, as the SDK sends it) into the decoder's queue; 3603 (`0x1c266f`) while 12 packets and pictures wait; stores the bytes taken at `*out` |
+| `SubmitVp9DecoderInputBuffer` | copies the packet (time in microseconds, toward zero, as the SDK sends it) into the decoder's queue; 3603 (`0x1c266f`) only past 64 MiB of waiting input (`#the-input-queue`); stores the bytes taken at `*out` |
 | `RegisterVp9DecoderBuffer` | marks index i registered with its pool's native image, gives the buffer to the decoder to fill, stores its new sync handle, pushes i on the FIFO; an index registered already answers `0xfa26f` (the SDK's own answer) |
 | `ReleaseVp9DecoderOutputBuffer` | the buffer goes back to the decoder (after its `after` handle, which must be reached), with a new sync handle, onto the FIFO; its cached properties are dropped |
 | `GetVp9DecoderOutputBufferProperties` | 3604 (`0x1c286f`) until the buffer holds an output; then its sizes (twice), time and end-of-stream flag, cached in the type |
@@ -52,12 +52,13 @@ into the oldest buffer given to fill, then marks the buffer filled and its sync 
 nothing gives no output, unless it carries the end-of-stream flag, which then gets an output of its own with the last
 size.
 
-What waits is counted together: packets queued, the packet in decode, a decoded picture waiting for a buffer. A
-submission is refused (3603) at 12 waiting (`VDEC_HOLD`); after a submission the event is signalled while fewer than 4
-wait (`VDEC_READY`) and cleared otherwise; when the thread finishes a packet with fewer than 4 waiting it signals
+### The input queue
+
+What waits is counted together: packets queued, the packet in decode, a decoded picture waiting for a buffer. After a
+submission the event is signalled while fewer than 4 wait (`VDEC_READY`) and cleared otherwise; when the thread finishes a packet with fewer than 4 waiting it signals
 again; `Start` signals. A picture never waits for room: the thread holds it until the game gives a buffer back, so no
 picture is dropped. `Stop` raises the decoder's epoch: the thread drops what belongs to the old stream and resets the
-codec before the next packet. These rules are nxnative's (facts, `docs/research/nxnative-movies-and-cra.md`); the
+codec before the next packet. The game does not always wait for the event: after a jump in the stream (a caption skipped in the story's opening movie) its player sends up to 16 packets at once, and it never sends a refused packet again (measured 2026-12-08, the `adventure` route: 548 refusals, 0 sent again). A VP9 stream with a packet missing fails to decode until its next key frame, and a refused end-of-stream packet leaves the game waiting for the movie's end for ever. So the queue grows as needed and a packet is refused only when more than 64 MiB of input waits (`VDEC_HOLD_BYTES`, a guard for memory; the log says so once); the end-of-stream packet, which has no bytes, is always taken. Until 2026-12-08 the queue refused at 12 waiting, nxnative's host choice. These rules are nxnative's (facts, `docs/research/nxnative-movies-and-cra.md`); the
 thresholds are its host choices, not console measurements (`Assumptions`).
 
 ### Events
@@ -125,8 +126,8 @@ pictures into native images the graphics service allocated in the GPU's layout, 
 
 Each is a host choice the references or the game did not settle; what would verify it is given.
 
-- The queue thresholds (12 refused, signalled below 4) are nxnative's host choices; the console's queue depth was not
-  measured. Verify: the console's service, or a game that depends on a different depth.
+- The event's threshold (signalled below 4) is nxnative's host choice and the input limit (64 MiB) is ours; the
+  console's input capacity was not measured. Verify: the console's service.
 - `CalculateDecoderImagePoolBuffer`'s answer (the image size rounded up to 4 KiB, 4 KiB alignment) is ours; the
   console's (gsv command 1007) was not measured. The game only gives back the buffer it was told to make. Verify: the
   console's answer for 2560x1440 NV12.
@@ -177,7 +178,7 @@ None. `trace-ipc` (`build.md#options`) also logs the RomFS reads, which show the
 | `video-decoders` | libvpx on an embedded 64x48 lossless VP9 key frame (exact planes), the codecs it refuses, a bad packet, the scripted decoder, `vdec_threads_for` |
 | `video-pools` | image sizes, pool registration, the YCbCr-to-RGBA conversion (both matrices, both ranges), writes, NV12 and RGBA reads and their refusals, the write hook's addresses and sizes |
 | `video-sync` | handles, reached rules, generations, sync point events armed before and after, cancel, forget |
-| `video-service` | the decoder on the scripted codec: `Start` signals, outputs in the order buffers were given, a hidden packet, end of stream alone, 12 taken and the 13th refused, the event down at 4, a held picture going into a buffer given back, `Stop` |
+| `video-service` | the decoder on the scripted codec: `Start` signals, outputs in the order buffers were given, a hidden packet, end of stream alone, 40 packets taken with no buffer to fill and none refused, the event down at 4, input past the byte limit refused and the end-of-stream packet taken all the same, a held picture going into a buffer given back, `Stop` |
 | `video-codec` | the overrides on the SDK's 0x260-byte type as the movie library calls them: 27 traps, pools, `Register` (and `0xfa26f`), properties (3604 then the values), a sync point event and its holder, `Submit` (time in microseconds), the NV12 read, `Release`, end of stream, `Stop`, `Finalize`, both `Initialize` forms |
 
 ### In the game

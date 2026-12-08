@@ -38,8 +38,9 @@ struct VidDec {
     PlatThread *thread;
     int started, quit, reset;
     uint32_t epoch;              // a new stream (stop): the thread drops what belongs to the old one
-    Packet q[VDEC_HOLD];
-    int qhead, qn, in_decode, held;
+    Packet *q;                   // the waiting packets, a ring of qcap entries that grows; qbytes their sizes' sum
+    int qcap, qhead, qn, in_decode, held;
+    size_t qbytes;
     Buffer buf[VDEC_BUFFERS];
     uint32_t gen[VDEC_BUFFERS];  // last generation handed out per index (monotonic across give)
     int fill[VDEC_BUFFERS];      // buffers given to fill, oldest first
@@ -77,11 +78,25 @@ static void room(VidDec *d) {
     if (pending(d) < VDEC_READY) kern_event_signal(d->event);
 }
 
+static Packet pop(VidDec *d) {
+    Packet p = d->q[d->qhead];
+    d->qhead = (d->qhead + 1) % d->qcap, d->qn--, d->qbytes -= p.size;
+    return p;
+}
+
 static void drop_queue(VidDec *d) {
-    while (d->qn) {
-        free(d->q[d->qhead].data);
-        d->qhead = (d->qhead + 1) % VDEC_HOLD, d->qn--;
-    }
+    while (d->qn) free(pop(d).data);
+}
+
+// Under d->lock: room for one more packet in the ring (doubled when full, the waiting packets kept in order).
+static void grow(VidDec *d) {
+    if (d->qn < d->qcap) return;
+    int cap = d->qcap ? d->qcap * 2 : 16;
+    Packet *q = malloc(sizeof *q * (size_t)cap);
+    if (!q) rt_fatal("video: out of memory for a queue of %d packets", cap);
+    for (int i = 0; i < d->qn; i++) q[i] = d->q[(d->qhead + i) % d->qcap];
+    free(d->q);
+    d->q = q, d->qcap = cap, d->qhead = 0;
 }
 
 // Under d->lock: waits for a buffer to fill. -1 when the stream ended meanwhile (stop, close).
@@ -130,8 +145,7 @@ static void decode_thread(void *arg) {
     for (;;) {
         while (!d->quit && !d->qn) plat_cond_wait(&d->cv, &d->lock);
         if (d->quit) break;
-        Packet p = d->q[d->qhead];
-        d->qhead = (d->qhead + 1) % VDEC_HOLD, d->qn--;
+        Packet p = pop(d);
         d->in_decode = 1;
         uint32_t epoch = d->epoch;
         int reset = d->reset;
@@ -206,16 +220,18 @@ void vdec_close(VidDec *d) {
     plat_mutex_unlock(&d->lock);
     plat_thread_join(d->thread);
     drop_queue(d);
+    free(d->q), d->q = NULL, d->qcap = 0;
     d->cls->close(d->vd);
     nsync_forget(d->id);
     kern_obj_unref(d->event);
     const VidStats *s = &d->st;
     rt_log("video: %s decoder %u closed: %llu packets (%llu failed), %llu pictures, %llu end-of-stream outputs, "
-           "%llu refusals, %llu pictures waited for a buffer; decode %.2f ms a packet, %.2f ms the longest",
+           "%llu refusals, %llu pictures waited for a buffer, %llu waiting at most; decode %.2f ms a packet, %.2f ms the "
+           "longest",
            vcodec_name(d->codec), d->id, (unsigned long long)s->packets, (unsigned long long)s->errors,
            (unsigned long long)s->pictures, (unsigned long long)s->eos_outputs, (unsigned long long)s->refused,
-           (unsigned long long)s->waited, s->packets ? (double)s->decode_ns / (double)s->packets / 1e6 : 0.0,
-           (double)s->decode_max_ns / 1e6);
+           (unsigned long long)s->waited, (unsigned long long)s->pending_max,
+           s->packets ? (double)s->decode_ns / (double)s->packets / 1e6 : 0.0, (double)s->decode_max_ns / 1e6);
     plat_mutex_lock(&g_table);
     g_closed.packets += s->packets, g_closed.pictures += s->pictures, g_closed.refused += s->refused;
     g_closed.errors += s->errors, g_closed.waited += s->waited, g_closed.eos_outputs += s->eos_outputs;
@@ -247,14 +263,24 @@ uint32_t vdec_submit(VidDec *d, const void *data, size_t size, int64_t time_us, 
     if (size && !(copy = malloc(size))) rt_fatal("video: out of memory for a %zu-byte packet", size);
     if (size) memcpy(copy, data, size);
     plat_mutex_lock(&d->lock);
-    if (pending(d) >= VDEC_HOLD) {
-        d->st.refused++;
+    // doc: docs/dev/reference/movies.md#the-input-queue
+    // The game's movie library does not send a refused packet again (measured 2026-12-08: 548 refusals, 0 sent
+    // again), and a VP9 stream with a packet missing fails to decode until its next key frame. So a packet is refused
+    // only past VDEC_HOLD_BYTES of waiting input, and the end-of-stream packet (no bytes) never: refused, the game
+    // waits for the movie's end for ever.
+    if (size && d->qbytes + size > VDEC_HOLD_BYTES) {
+        if (!d->st.refused++)
+            rt_log("video: decoder %u: a packet refused (nn::codec 3603) with %zu bytes in %d packets waiting: the "
+                   "game drops it, the picture breaks until the next key frame (movies.md#the-input-queue)",
+                   d->id, d->qbytes, d->qn);
         plat_mutex_unlock(&d->lock);
         free(copy);
         return VDEC_RESULT_BUSY;
     }
-    d->q[(d->qhead + d->qn) % VDEC_HOLD] = (Packet){copy, size, time_us, eos};
-    d->qn++;
+    grow(d);
+    d->q[(d->qhead + d->qn) % d->qcap] = (Packet){copy, size, time_us, eos};
+    d->qn++, d->qbytes += size;
+    if ((uint64_t)pending(d) > d->st.pending_max) d->st.pending_max = (uint64_t)pending(d);
     if (pending(d) < VDEC_READY) kern_event_signal(d->event);
     else kern_event_clear(d->event);
     plat_cond_broadcast(&d->cv);

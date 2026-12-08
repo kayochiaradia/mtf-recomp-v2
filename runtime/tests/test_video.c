@@ -1,6 +1,6 @@
 // Self-tests of the video area without the game: the scripted and libvpx decoders (a 64x48 VP9 key frame, lossless,
 // decoded to its exact pattern), the YCbCr conversion, image pools and their reads, native sync handles and sync point
-// events, the decoder service (pictures into buffers in order, the event, the refusal at 12, end of stream, stop),
+// events, the decoder service (pictures into buffers in order, the event, the queue past 12 packets and its byte limit, end of stream, stop),
 // and nn::codec's overrides on the SDK's own layout of the decoder type, as the game's movie library calls them.
 // doc: docs/dev/reference/movies.md#self-tests
 #include <stdio.h>
@@ -269,21 +269,35 @@ static void t_service(Cpu *c) {
     packet(d, 4, 0, 4000, 1, 0);
     CHECK(vdec_idle(d, 2000000000ull));
     CHECK(vdec_props(d, 2, &pr) && pr.eos && pr.w == 16 && pr.time_ns == 4000000);
-    // no buffer to fill: one picture is held, 11 packets queue, the 13th is refused; the event goes down at 4
+    // no buffer to fill: one picture is held and the packets queue, none refused (the game drops a refused packet:
+    // 40 is past the 16 it sends at once after a jump); the event goes down at 4
+    enum { BURST = 40 };
     st_svc(c, SVC_RESET, 1, eh);
     int taken = 0;
-    for (int i = 0; i < 13; i++) taken += vdec_submit(d, (uint8_t[12]){'M', 'T', 'F', 'V', 16, 0, 8, 0, 5, 1}, 12, 5000 + i, 0) == 0;
-    CHECK_EQ(taken, VDEC_HOLD);
-    CHECK_EQ(vdec_pending(d), VDEC_HOLD);
+    for (int i = 0; i < BURST; i++) taken += vdec_submit(d, (uint8_t[12]){'M', 'T', 'F', 'V', 16, 0, 8, 0, 5, 1}, 12, 5000 + i, 0) == 0;
+    CHECK_EQ(taken, BURST);
+    CHECK_EQ(vdec_pending(d), BURST);
     CHECK(!signalled(c, eh));
     VidStats st;
     vdec_stats(d, &st);
-    CHECK_EQ(st.refused, 1);
+    CHECK_EQ(st.refused, 0);
+    CHECK_EQ(st.pending_max, BURST);
     // a buffer given back: the held picture goes in, one fewer waits
     CHECK_EQ(vdec_give(d, 0, p.image_handle), 2);
-    for (int i = 0; i < 200 && vdec_pending(d) == VDEC_HOLD; i++) plat_sleep_ns(1000000);
-    CHECK_EQ(vdec_pending(d), VDEC_HOLD - 1);
+    for (int i = 0; i < 200 && vdec_pending(d) == BURST; i++) plat_sleep_ns(1000000);
+    CHECK_EQ(vdec_pending(d), BURST - 1);
     CHECK(vdec_props(d, 0, &pr) && pr.time_ns == 5000000);
+    // the byte limit: input past VDEC_HOLD_BYTES is refused (3603); the end-of-stream packet, which has no bytes, never
+    size_t big = VDEC_HOLD_BYTES / 2;
+    uint8_t *junk = calloc(1, big);
+    CHECK(junk != NULL);
+    memcpy(junk, (uint8_t[12]){'M', 'T', 'F', 'V', 16, 0, 8, 0, 6, 1}, 12);
+    CHECK_EQ(vdec_submit(d, junk, big, 9000, 0), 0);
+    CHECK_EQ(vdec_submit(d, junk, big, 9001, 0), VDEC_RESULT_BUSY);
+    CHECK_EQ(vdec_submit(d, NULL, 0, 9002, 1), 0);
+    free(junk);
+    vdec_stats(d, &st);
+    CHECK_EQ(st.refused, 1);
     // stop: the waiting packets and the held picture are dropped
     vdec_stop(d);
     for (int i = 0; i < 200 && vdec_pending(d); i++) plat_sleep_ns(1000000);

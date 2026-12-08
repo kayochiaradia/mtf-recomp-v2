@@ -45,8 +45,9 @@ The game's movie library (in `main`, `NintendoSDK_movie`'s player) calls, per mo
 2. three image pools of one image each (`MakeDecodeImagePreference`, `CalculateDecoderImagePoolBuffer`,
    `InitializeDecoderImagePool`), and `RegisterVp9DecoderBuffer` for indices 0 to 2, one pool each;
 3. `CreateSyncPointEvent` and its `MultiWait` holder; `StartVp9Decoder`;
-4. per packet: waits on the submission-ready event, then `SubmitVp9DecoderInputBuffer` (a refusal, 3603, is the
-   library's retry: nxnative's facts);
+4. per packet: waits on the submission-ready event, then `SubmitVp9DecoderInputBuffer` (the library does not
+   send a refused packet, 3603, again: measured, `docs/dev/reference/movies.md#the-input-queue`; after a jump in
+   the stream it sends up to 16 packets without waiting for the event);
 5. per frame shown: `AcquireVp9DecoderOutputBuffer` (lifted), `GetVp9DecoderOutputBufferProperties`, a sync point event
    armed on the buffer's handle (`Cancel`, `Request`, `WaitAny`) or `TryWaitNativeSync`, `ReadDecoderOutputImageNv12`
    of the whole picture, then `ReleaseVp9DecoderOutputBuffer` with a sync handle that is already reached (the override
