@@ -26,6 +26,7 @@ typedef struct NvnRec {
     uint64_t bytes, serial;
     uint32_t count;
     const uint8_t *ctl;   // the control memory it was ended in: adding that memory again retires it
+    struct NvnRec *page_next;   // the next recording whose ctl hashes to the same page bucket (nvn_cmdbuf.c)
 } NvnRec;
 
 NvnCmdBuf *nvn_cmdbuf_of(const void *guest, const char *proc);

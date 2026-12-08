@@ -32,6 +32,16 @@ static uint64_t g_rec_cap, g_rec_live;
 static struct { uint64_t handle; const uint8_t *ctl, *base; uint64_t size, ns; } g_retired[RETIRED];
 static uint64_t g_retired_n;
 
+// The live recordings also by the 4 KiB page of their control bytes, so that control memory added again retires the
+// recordings inside it without looking at the others. Walking every slot of the handle table instead, under the
+// lock, on each nvnCommandBufferAddControlMemory, made the game's six command-recording workers queue behind each
+// other at the match's intro cuts (the sampling profiler, 2026-12-08: up to half of their busy samples in that walk,
+// most of the rest waiting for the lock in EndRecording). doc: docs/dev/reference/frame-pipeline.md#command-buffers
+#define PAGE_BUCKETS (1u << 16)
+static NvnRec *g_by_page[PAGE_BUCKETS];   // chains through NvnRec.page_next; g_rec_lock held
+
+static uint32_t page_bucket(uint64_t page) { return (uint32_t)((page * 0x9E3779B97F4A7C15ull) >> 48); }
+
 static uint64_t rec_hash(uint64_t h) { return (h >> 4) * 0x9E3779B97F4A7C15ull; }
 
 static void rec_insert(NvnRec *r) {   // g_rec_lock held
@@ -51,6 +61,8 @@ static void rec_insert(NvnRec *r) {   // g_rec_lock held
     uint64_t j = rec_hash((uintptr_t)r) & (g_rec_cap - 1);
     while (g_recs[j] && g_recs[j] != (NvnRec *)1) j = (j + 1) & (g_rec_cap - 1);
     g_recs[j] = r, g_rec_live++;
+    uint32_t b = page_bucket((uintptr_t)r->ctl >> 12);
+    r->page_next = g_by_page[b], g_by_page[b] = r;
 }
 
 static uint64_t rec_slot(uint64_t handle) {   // g_rec_lock held; g_rec_cap when absent
@@ -85,18 +97,34 @@ int nvn_rec_is_live(uint64_t handle) {
     return live;
 }
 
-// The console reuses the memory of a handle when the game adds its control memory again: the handle dies.
-static void retire_recordings(const uint8_t *ctl, uint64_t size) {
-    plat_mutex_lock(&g_rec_lock);
-    for (uint64_t j = 0; j < g_rec_cap; j++) {
-        NvnRec *r = g_recs[j];
-        if (!r || r == (NvnRec *)1 || r->ctl < ctl || r->ctl >= ctl + size) continue;
-        g_recs[j] = (NvnRec *)1, g_rec_live--;   // a tombstone keeps the probe chains
+// The recordings of one page bucket whose control bytes lie in [ctl, ctl + size) die; g_rec_lock held.
+static void retire_bucket(uint32_t b, const uint8_t *ctl, uint64_t size) {
+    for (NvnRec **pp = &g_by_page[b]; *pp;) {
+        NvnRec *r = *pp;
+        if (r->ctl < ctl || r->ctl >= ctl + size) {
+            pp = &r->page_next;
+            continue;
+        }
+        *pp = r->page_next;
+        uint64_t j = rec_slot((uint64_t)(uintptr_t)r);
+        if (j < g_rec_cap) g_recs[j] = (NvnRec *)1, g_rec_live--;   // a tombstone keeps the probe chains
         uint64_t k = g_retired_n++ % RETIRED;
         g_retired[k].handle = (uint64_t)(uintptr_t)r, g_retired[k].ctl = r->ctl, g_retired[k].base = ctl;
         g_retired[k].size = size, g_retired[k].ns = plat_now_ns();
         free(r->ops);
         free(r);
+    }
+}
+
+// The console reuses the memory of a handle when the game adds its control memory again: the handle dies.
+static void retire_recordings(const uint8_t *ctl, uint64_t size) {
+    if (!size) return;
+    uint64_t first = (uintptr_t)ctl >> 12, last = ((uintptr_t)ctl + size - 1) >> 12;
+    plat_mutex_lock(&g_rec_lock);
+    if (last - first + 1 >= PAGE_BUCKETS) {   // more pages than buckets: each bucket once
+        for (uint32_t b = 0; b < PAGE_BUCKETS; b++) retire_bucket(b, ctl, size);
+    } else {
+        for (uint64_t p = first; p <= last; p++) retire_bucket(page_bucket(p), ctl, size);
     }
     plat_mutex_unlock(&g_rec_lock);
 }
