@@ -7,7 +7,7 @@ decision `0013-settings-table-as-data.md`). Ideas only: no code, no text and no 
 
 | Project | Where | Version or commit | Licence | Use |
 |---|---|---|---|---|
-| Longshot (Mario Tennis Fever on PC) | the reference checkout under the main tree's `build/reference/longshot` (ignored by git) | its working tree at local `main` 802ab11 (the clone's `origin/main` is 02d8671; the files were read in the working tree, not through git) | GPL-3.0 | ideas about the menu's settings, below. No code, no text, no key list |
+| Longshot (a static recompilation of another console game, an adventure game, not this one) | the reference checkout under the main tree's `build/reference/longshot` (ignored by git) | its working tree at local `main` 802ab11 (the clone's `origin/main` is 02d8671; the files were read in the working tree, not through git) | GPL-3.0 | ideas about the menu's settings, below. No code, no text, no key list |
 | RecompLauncher's schema | https://recomplauncher.com/schema/recomplauncher.json | fetched 2026-12-08 | (a published schema) | the shape of `recomplauncher.json`'s `config`, `groups` and `settings`: `config` formats (toml, ini, json) and `{data}`, a TOML value written as given (strings keep their quotes), `when`, `defaults`, `group`, `advanced`, `slider` |
 | the old project (`<home>\MarioTennisFeverRecomp`), mk8-pc-recomp, totk-pc-recomp | their `recomplauncher.json` files | read 2026-12-08 | (the projects' own) | how a recompilation's launcher file looks in practice; nothing taken beyond the schema's shape |
 
