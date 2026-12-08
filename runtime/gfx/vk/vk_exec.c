@@ -427,9 +427,21 @@ static int has_viewport_fix(const VkShader *s) {
 // fans out by its viewport mask and corrects each vertex itself (its viewport_fix binding, r->vp_k), so a viewport
 // past the limits becomes the target's extent and keeps the game's projection; any other is kept inside them, logged
 // once per program (vs, gs: its keys) so the programs a correction would need are named.
-static void viewports(VkRec *r, int fix, const char *vs, const char *gs) {
-    static int on = -1;   // --vk-viewport-fix 0: every viewport kept inside the limits, as before 2026-12-08
+static int g_vp_fix = -1;   // --vk-viewport-fix 0: every viewport kept inside the limits, as before 2026-12-08;
+                            // set at once by vk_live.c's applier
+int vk_viewport_fix_set(int on) {
+    if (on < 0) on = __atomic_load_n(&g_vp_fix, __ATOMIC_RELAXED);
     if (on < 0) on = (int)cfg_int("vk-viewport-fix");
+    int was = __atomic_exchange_n(&g_vp_fix, on, __ATOMIC_RELAXED);
+    if (was >= 0 && was != on)
+        rt_log("vk exec: the viewport fix %s (vk-viewport-fix); so far %llu draws past the limits fixed, %llu kept "
+               "inside them", on ? "on" : "off", (unsigned long long)g_vp_fixed.draws,
+               (unsigned long long)g_vp_kept.draws);
+    return on;
+}
+
+static void viewports(VkRec *r, int fix, const char *vs, const char *gs) {
+    int on = vk_viewport_fix_set(-1);
     const VkPhysicalDeviceLimits *l = &g_vk.caps.limits;
     VkVpLimits lim = {(float)l->maxViewportDimensions[0], (float)l->maxViewportDimensions[1], l->viewportBoundsRange[0],
                       l->viewportBoundsRange[1]};

@@ -144,6 +144,7 @@ static void be_finish(void) {
     vk_present_stop();
     vk_sync_stop();
     stats_log();
+    vk_overlay_destroy();
     vk_pipe_destroy();
     vk_shader_destroy();
     vk_sampler_destroy();
@@ -177,7 +178,8 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
         snprintf(why, cap, "the back end's threads could not be started");
         return NULL;
     }
-    VkPresentOptions po = {cfg->window && g_vk.caps.swapchain, cfg->vsync, cfg->shots, cfg->shot_dir, cfg->shot_prefix};
+    VkPresentOptions po = {cfg->window && g_vk.caps.swapchain, cfg->vsync, cfg->shots, cfg->shot_dir, cfg->shot_prefix,
+                           cfg->fullscreen};
     if (!vk_present_init(&po)) {
         snprintf(why, cap, "the present thread could not be started");
         return NULL;

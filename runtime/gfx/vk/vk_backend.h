@@ -1,6 +1,7 @@
 // The Vulkan back end as the rest of the runtime sees it: its options and the GfxBackend it makes.
 // doc: docs/dev/reference/vk-backend.md
 #pragma once
+#include "backend/gfx_overlay.h"
 #include "nvn/gfx_backend.h"
 
 typedef struct {
@@ -19,6 +20,7 @@ typedef struct {
     const char *skip;          // --vk-skip: ','-separated shader key prefixes whose draws are not drawn (debugging)
     const char *trace_pixel;   // --vk-trace-pixel "x,y" (fractions of each target): its value after each traced draw
     const char *pools;         // --vk-pools: auto, import or mirror (vk-memory.md#mirrors)
+    int fullscreen;            // the window starts full screen (the fullscreen setting; vk-present.md#full-screen)
 } VkConfig;
 
 // Opens Vulkan, picks the device, starts the back end's threads. NULL with why filled (what the PC or GPU lacks, or
@@ -28,3 +30,13 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap);
 int vk_backend_list_devices(char *why, unsigned cap);
 // Errors and warnings the validation layer reported in this process so far (--vk-validation).
 uint64_t vk_backend_validation_count(void);
+// The overlay this back end draws over the window's picture (the settings menu's lists): gfx_overlay.h's GfxOverlay.
+// doc: docs/dev/reference/ui.md#the-vulkan-overlay
+const GfxOverlay *vk_overlay(void);
+// The device in use and its driver, as text (the settings menu's About page); "" before the device is made.
+void vk_ctx_device_text(char *name, size_t ncap, char *driver, size_t dcap);
+// The settings the present thread applies at once (vsync, fullscreen): their appliers registered. Before the settings
+// file is read (app/main.c), made back end or not. doc: docs/dev/reference/vk-present.md#v-sync
+void vk_present_settings(void);
+// The Advanced tab's Vulkan settings that apply at once (vk_live.c): their appliers registered, likewise early.
+void vk_live_settings(void);

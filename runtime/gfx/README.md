@@ -36,6 +36,7 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `gfx_backends.h` | The back ends this build has (`--gpu`) and the capture decorator |
 | `gfx_null.c` | No GPU: every submission completes at once; only the effects the CPU can see are carried out |
 | `gfx_capture.c` | `--capture N`: everything handed to the back end written to `<capture-dir>/<run>.nvncap`, then forwarded |
+| `gfx_overlay.c/.h` | The overlay interface the settings menu draws through (`ui.md#the-overlay-interface`): the list format, the mailbox that hands the newest list to the present path, the null overlay |
 
 ## vk/: the Vulkan back end (phase 5c)
 
@@ -58,6 +59,8 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
 | `vk_present.c`, `vk_gputime.c` | Presenting, screenshots, frame statistics, GPU time (`vk-present.md`) |
+| `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
+| `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
 | `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
 
 ## replay/: captures without the game

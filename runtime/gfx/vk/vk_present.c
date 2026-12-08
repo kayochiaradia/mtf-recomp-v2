@@ -9,10 +9,15 @@
 // the front end's 60 Hz slots: V-Sync on), saves it as a PNG when its number is in --shots, and shows it: a window
 // that keeps the picture's aspect ratio (black bars), FIFO present mode with V-Sync, MAILBOX or IMMEDIATE without.
 // The window is opened by the present thread, which pumps its events; it never takes the mouse or keyboard.
+// After the picture is scaled into the swapchain image the overlay (vk_overlay.c: the settings menu) is drawn over it;
+// while the overlay shows something and no new frame comes, the last picture is shown again so the menu stays live.
+// V-Sync and full screen change at once: the swapchain is made again on this thread (vk-present.md#v-sync).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/cpu_account.h"
 #include "base/log.h"
 #include "base/png.h"
@@ -51,6 +56,11 @@ static VkSemaphore g_acquired;
 static VkFence g_fence;
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;
+static Slot *g_last;            // the slot shown last (shown again while the overlay is up and no frame comes)
+static uint64_t g_last_seq, g_reshown;
+static int g_remake;            // atomic: V-Sync changed, the swapchain is made again before the next picture
+static int g_fullscreen = -1;   // atomic: the full-screen setting the window should be in (-1: as opened)
+static int g_window_fullscreen; // what the window is in (present thread)
 
 // ---- the replay thread's side
 static int is_rgba8(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB; }
@@ -203,6 +213,8 @@ static void screenshot(const Slot *s) {
 // ---- the window and its swapchain (present thread)
 static void swapchain_destroy(void) {
     vkDeviceWaitIdle(g_vk.dev);
+    vk_overlay_forget_targets();
+    vk_overlay_target_size(0, 0);
     for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
     if (g_swap) vkDestroySwapchainKHR(g_vk.dev, g_swap, NULL);
     g_swap = VK_NULL_HANDLE, g_nimages = 0;
@@ -228,7 +240,8 @@ static int swapchain_make(void) {
     VkPresentModeKHR pm[16], mode = VK_PRESENT_MODE_FIFO_KHR;
     uint32_t np = 16;
     VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.pd, g_surface, &np, pm));
-    for (uint32_t i = 0; !g_o.vsync && i < np; i++)
+    int vsync = __atomic_load_n(&g_o.vsync, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; !vsync && i < np; i++)
         if (pm[i] == VK_PRESENT_MODE_MAILBOX_KHR || (pm[i] == VK_PRESENT_MODE_IMMEDIATE_KHR && mode == VK_PRESENT_MODE_FIFO_KHR))
             mode = pm[i];
     uint32_t count = sc.minImageCount + 1;
@@ -236,12 +249,13 @@ static int swapchain_make(void) {
     if (count > MAX_IMAGES) count = MAX_IMAGES;
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = g_surface, ci.minImageCount = count, ci.imageFormat = f.format, ci.imageColorSpace = f.colorSpace;
-    ci.imageExtent = ex, ci.imageArrayLayers = 1, ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.imageExtent = ex, ci.imageArrayLayers = 1, ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;   // the overlay draws
     ci.preTransform = sc.currentTransform, ci.presentMode = mode, ci.clipped = VK_TRUE, ci.oldSwapchain = g_swap;
     ci.compositeAlpha = sc.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                             ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                             : (VkCompositeAlphaFlagBitsKHR)(sc.supportedCompositeAlpha & -sc.supportedCompositeAlpha);
     VkSwapchainKHR old = g_swap;
+    vk_overlay_forget_targets();   // its views of the old images
     VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_swap));
     if (old) {
         for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
@@ -252,6 +266,7 @@ static int swapchain_make(void) {
     VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (uint32_t i = 0; i < g_nimages; i++) VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &g_done[i]));
     g_sw = ex.width, g_sh = ex.height, g_swap_fmt = f.format;
+    vk_overlay_target_size(g_sw, g_sh);
     rt_log("vk present: swapchain %ux%u, %u images, %s, %s", g_sw, g_sh, g_nimages,
            mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "IMMEDIATE",
            f.format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : f.format == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "another format");
@@ -286,6 +301,7 @@ static void window_open(const Slot *s) {
 }
 
 static void show(const Slot *s) {
+    if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) vkDeviceWaitIdle(g_vk.dev), swapchain_make();
     if (!g_swap && !swapchain_make()) return;
     uint32_t i;
     VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, 1000000000ull, g_acquired, VK_NULL_HANDLE, &i);
@@ -316,7 +332,9 @@ static void show(const Slot *s) {
                      {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{x0, y0, 0}, {x0 + (int32_t)dw, y0 + (int32_t)dh, 1}}};
     vkCmdBlitImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                    dw == s->w && dh == s->h ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-    image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    if (vk_overlay_visible()) layout = vk_overlay_record(cb, g_images[i], g_swap_fmt, g_sw, g_sh, layout);
+    image_barrier(cb, g_images[i], layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     submit_wait(g_acquired, g_done[i]);
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done[i], 1, &g_swap, &i};
     plat_mutex_lock(&g_qlock);
@@ -325,6 +343,32 @@ static void show(const Slot *s) {
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));   // the frame image may be reused
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) vkDeviceWaitIdle(g_vk.dev), swapchain_make();
     else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
+}
+
+// The last picture shown again (no new frame came while the overlay shows something: the game paused, or slow), so
+// the menu over it keeps answering. Skipped when its slot was taken for a new frame meanwhile.
+// doc: docs/dev/reference/ui.md#the-vulkan-overlay
+static void reshow(void) {
+    plat_mutex_lock(&g_lock);
+    Slot *s = g_last && g_last->img && !g_last->state && g_last->seq == g_last_seq ? g_last : NULL;
+    if (s) s->state = 3;
+    plat_mutex_unlock(&g_lock);
+    if (!s) return;
+    show(s);
+    g_reshown++;
+    plat_mutex_lock(&g_lock);
+    s->state = 0;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+}
+
+// The window put in (or out of) full screen as the setting now says. doc: docs/dev/reference/vk-present.md#full-screen
+static void window_mode(void) {
+    int want = __atomic_load_n(&g_fullscreen, __ATOMIC_RELAXED);
+    if (want < 0 || want == g_window_fullscreen) return;
+    plat_window_fullscreen(g_win, want);
+    g_window_fullscreen = want;
+    rt_log("vk present: the window is %s", want ? "full screen (borderless, on its monitor)" : "a window again");
 }
 
 // ---- the present thread
@@ -367,13 +411,13 @@ static void table_line(const Slot *s, uint64_t done, uint64_t t) {
 static void frame(Slot *s) {
     vk_sync_wait(s->seq, ~0ull);
     uint64_t done = plat_now_ns();
-    if (g_o.vsync) {   // the console's display slot: when it would show this picture
+    if (__atomic_load_n(&g_o.vsync, __ATOMIC_RELAXED)) {   // the console's display slot: when it would show this picture
         uint64_t now = gfx_now_ns();
         if (s->display_ns > now) plat_sleep_ns(s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull);
     }
     if (wanted(s->frame)) screenshot(s);
     if (g_o.window && !g_win && g_window_open) window_open(s);
-    if (g_win) show(s);
+    if (g_win) show(s), g_last = s, g_last_seq = s->seq;
     uint64_t t = plat_now_ns();
     if (g_ntimes < MAX_TIMES) g_times[g_ntimes++] = t;
     if (g_tsv) table_line(s, done, t);
@@ -399,8 +443,10 @@ static void present_main(void *arg) {
             __atomic_store_n(&g_window_open, 0, __ATOMIC_RELEASE);
             if (g_vkcfg.on_close) g_vkcfg.on_close();
         }
+        if (g_win) window_mode();
         Slot *s = next_frame();
         if (!s) {
+            if (g_win && vk_overlay_visible()) reshow();
             plat_mutex_lock(&g_lock);
             int stop = g_stop;
             int busy = 0;
@@ -426,6 +472,9 @@ static void present_main(void *arg) {
 
 int vk_present_init(const VkPresentOptions *o) {
     g_o = *o;
+    g_last = NULL, g_reshown = 0, g_window_fullscreen = 0;
+    __atomic_store_n(&g_remake, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_fullscreen, o->fullscreen, __ATOMIC_RELEASE);
     g_times = malloc(MAX_TIMES * sizeof *g_times);
     char path[1300];
     snprintf(path, sizeof path, "%s", log_path());
@@ -440,6 +489,30 @@ int vk_present_init(const VkPresentOptions *o) {
 }
 
 int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
+
+// ---- the settings that apply at once: V-Sync (the swapchain made again with the other present mode) and full
+// screen (the window's style). doc: docs/dev/reference/vk-present.md#v-sync
+static void on_vsync(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    int on = strtol(value, NULL, 0) != 0;
+    if (__atomic_exchange_n(&g_o.vsync, on, __ATOMIC_ACQ_REL) != on) __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
+}
+
+static void on_fullscreen(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    __atomic_store_n(&g_fullscreen, strtol(value, NULL, 0) != 0, __ATOMIC_RELEASE);
+}
+
+void vk_present_settings(void) {
+    cfg_watch("vsync", on_vsync, NULL);
+    cfg_watch("fullscreen", on_fullscreen, NULL);
+}
+
+void vk_present_wanted(int *vsync, int *fullscreen, int *remake) {
+    *vsync = __atomic_load_n(&g_o.vsync, __ATOMIC_RELAXED);
+    *fullscreen = __atomic_load_n(&g_fullscreen, __ATOMIC_RELAXED);
+    *remake = __atomic_load_n(&g_remake, __ATOMIC_RELAXED);
+}
 
 void vk_present_stop(void) {
     plat_mutex_lock(&g_lock);
@@ -460,9 +533,11 @@ static int cmp_u64(const void *a, const void *b) {
 
 void vk_present_stats_log(void) {
     rt_log("vk present: %llu frames shown or saved, %llu screenshots, %llu dropped, the replay thread waited for a free "
-           "frame image %llu times; present thread CPU %.1f ms (%.3f ms a frame)",
-           (unsigned long long)g_frames, (unsigned long long)g_shots, (unsigned long long)g_dropped,
-           (unsigned long long)g_slot_waits, g_present_cpu_ns / 1e6, g_frames ? g_present_cpu_ns / 1e6 / (double)g_frames : 0.0);
+           "frame image %llu times; present thread CPU %.1f ms (%.3f ms a frame); %llu pictures shown again under the "
+           "overlay", (unsigned long long)g_frames, (unsigned long long)g_shots, (unsigned long long)g_dropped,
+           (unsigned long long)g_slot_waits, g_present_cpu_ns / 1e6,
+           g_frames ? g_present_cpu_ns / 1e6 / (double)g_frames : 0.0, (unsigned long long)g_reshown);
+    vk_overlay_stats_log();
     if (g_ntimes < 3) return;
     uint32_t n = g_ntimes - 1;
     uint64_t *d = malloc(n * sizeof *d);

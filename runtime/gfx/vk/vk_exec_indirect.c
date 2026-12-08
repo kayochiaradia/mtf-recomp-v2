@@ -56,9 +56,19 @@ void vk_indirect_plan(const Draw *d, const VkCaps *c, VkIndPlan *out) {
     out->bytes = (uint64_t)out->stride * (out->records - 1) + out->one;
 }
 
-int vk_indirect_check(const Draw *d, VkIndPlan *pl) {
-    static int on = -1;   // --vk-indirect-draws 0: not drawn, as before 2026-12-08
+static int g_on = -1;   // --vk-indirect-draws 0: not drawn, as before 2026-12-08; set at once by vk_live.c's applier
+int vk_indirect_set(int on) {
+    if (on < 0) on = __atomic_load_n(&g_on, __ATOMIC_RELAXED);
     if (on < 0) on = (int)cfg_int("vk-indirect-draws");
+    int was = __atomic_exchange_n(&g_on, on, __ATOMIC_RELAXED);
+    if (was >= 0 && was != on)
+        rt_log("vk exec: indirect draws %s (vk-indirect-draws); so far %llu indirect draws, %llu not drawn",
+               on ? "drawn" : "left out", (unsigned long long)g_cmds, (unsigned long long)g_refused);
+    return on;
+}
+
+int vk_indirect_check(const Draw *d, VkIndPlan *pl) {
+    int on = vk_indirect_set(-1);
     vk_indirect_plan(d, &g_vk.caps, pl);
     const char *why = !on ? "--vk-indirect-draws 0" : pl->refused;
     if (!why && pl->records) return 1;

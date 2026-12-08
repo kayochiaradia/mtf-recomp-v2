@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg_hooks.h"
 #include "vk_int.h"
 
 VkCtx g_vk;
@@ -206,6 +207,31 @@ int vk_ctx_list_devices(void) {
     return (int)n;
 }
 
+// The devices that can run the game, for the settings menu's graphics card row (cfg_hooks.h CFG_LIST_GPUS: value
+// the device's number, name its own; CFG_CAP_SEVERAL_GPUS: more than one). Written once by pick, before the menu runs.
+static struct {
+    int n, index[16];
+    char name[16][VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
+} g_usable;
+
+static int several_gpus(void *ctx) {
+    (void)ctx;
+    return g_usable.n > 1;
+}
+
+static int list_gpus(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
+    (void)ctx;
+    if (i < 0 || i >= g_usable.n) return 0;
+    snprintf(value, vcap, "%d", g_usable.index[i]), snprintf(name, ncap, "%s", g_usable.name[i]);
+    return 1;
+}
+
+void vk_ctx_device_text(char *name, size_t ncap, char *driver, size_t dcap) {
+    snprintf(name, ncap, "%s", g_vk.pd ? g_vk.props.deviceName : "");
+    snprintf(driver, dcap, "%s%s%s", g_vk.pd ? g_vk.driver.driverName : "", g_vk.pd ? " " : "",
+             g_vk.pd ? g_vk.driver.driverInfo : "");
+}
+
 static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
     VkPhysicalDevice pd[16];
     uint32_t n = list(pd, 16);
@@ -217,18 +243,24 @@ static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
     int best = -1, best_rank = -1;
     char reasons[512] = "";
     for (uint32_t i = 0; i < n; i++) {
-        if (o->device_index >= 0 && (uint32_t)o->device_index != i) continue;
+        int chosen = o->device_index < 0 || (uint32_t)o->device_index == i;
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pd[i], &p);
         VkCaps c;
         char r[256];
         if (!vk_caps_probe(pd[i], &c, r, sizeof r)) {
             size_t l = strlen(reasons);
-            snprintf(reasons + l, sizeof reasons - l, "%s%s", l ? "; " : "", r);
+            if (chosen) snprintf(reasons + l, sizeof reasons - l, "%s%s", l ? "; " : "", r);
             continue;
         }
-        if (rank(p.deviceType) > best_rank) best = (int)i, best_rank = rank(p.deviceType);
+        if (g_usable.n < 16) {
+            g_usable.index[g_usable.n] = (int)i;
+            snprintf(g_usable.name[g_usable.n++], sizeof g_usable.name[0], "%s", p.deviceName);
+        }
+        if (chosen && rank(p.deviceType) > best_rank) best = (int)i, best_rank = rank(p.deviceType);
     }
+    cfg_capability_provide(CFG_CAP_SEVERAL_GPUS, several_gpus, NULL);
+    cfg_list_provide(CFG_LIST_GPUS, list_gpus, NULL);
     if (best < 0) {
         if (o->device_index >= 0 && (uint32_t)o->device_index >= n)
             snprintf(why, cap, "--vk-device %d: this PC has %u Vulkan devices (0-%u)", o->device_index, n, n - 1);
