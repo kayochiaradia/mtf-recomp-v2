@@ -22,7 +22,10 @@ built by `tools/build/build.py`); the rest is skeleton.
   `docs/coverage.tsv` with state `lifted`, `host`, `kernel` or `service` (there is no "stub"). A service that does not
   exist on PC (friends, telemetry, NFC without reader) answers what the console answers in that situation, with the
   right error code, and the row says so. `host` and `service` rows need a test. The same holds for the NVN2 names and
-  the SVCs. Defaults are what the console does; PC improvements are options.
+  the SVCs. What the game sees is what the console gives it.
+- **PC first where the player feels it.** Frame pacing, waits, latency, loading, pausing and window behaviour may
+  differ from the console by default when the PC result is measurably better; the console's way stays as an option,
+  the measurement is written beside the choice, and graphics quality is never lowered to get there.
 - **Licences.** Copy code only from MIT-compatible projects, naming source and commit in `THIRD_PARTY_NOTICES.md` in
   the same change. Longshot (GPL-3) and nxnative: ideas and facts only, no code. The old project
   (`MarioTennisFeverRecomp`) gives measured facts, never code without review.
