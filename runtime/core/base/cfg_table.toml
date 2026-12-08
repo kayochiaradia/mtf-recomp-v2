@@ -99,10 +99,19 @@ sections = []
 key = "timeout"
 env = "MTF_TIMEOUT"
 type = "int"
-default = "30"
-min = 1
+default = "0"
+min = 0
 max = 86400
-help = "seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the log"
+help = "seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the log; 0: no limit (tests and measuring tools pass one)"
+
+[[option]]
+key = "hang"
+env = "MTF_HANG"
+type = "int"
+default = "120"
+min = 0
+max = 86400
+help = "seconds without a presented frame, once the game has drawn one, before the watchdog calls the run stuck and ends it (exit code 3) with each guest thread's state in the log; the settings menu's time is not counted; 0: off"
 
 [[option]]
 key = "log-dir"

@@ -84,16 +84,29 @@ request that keeps the display on), and could move the pointer (`SetCursorPos`).
 |---|---|---|
 | W1 | `--pad-script` pressing ZL at 14 s, `--seconds 22`; the defaults (`window-focus 1`) | the pointer onto the window at 8 s, moved 8 pixels at 13 s, back where it was at 19 s; before the run the terminal was in front |
 | W2 | `--window-focus 0`, ZL at 6 s, `--seconds 12` | nothing moved |
+| H1 | the watchdog's run (`#the-watchdog`), `--window-focus 0`; by then a mouse was connected and someone at the PC clicked the window twice (the pointer came over it just before the window took the focus, at 19.9 and 37.3 s) | the window minimized from 11.7 to 19.7 s |
 
 | Option | Applies | Proof (run: what was measured) |
 |---|---|---|
 | `window-focus` | when the window opens | W1 (1): the window in front from its first sighting (1.90 s) to the end; the log's `desktop: the window is open, in front with the keyboard focus (window-focus 1)` at 2.02 s. Windows' foreground lock did not refuse it there (`window.md#the-focus` says when it can). W2 (0): another window in front all along; `without the keyboard focus (window-focus 0)` at 1.69 s. |
-| `cursor-hide` | at once | W1: `pointer hidden (the mouse rested 2.5 s)` at 4.78 s (the window opened at 2.02 s), `shown (the mouse moved)` at 8.03 (the probe moved it at 8.01), hidden at 10.54, shown at 13.04 (moved at 13.00), `hidden (a controller was used)` at 14.29 (ZL at 14 s), shown at 19.05, hidden at 21.55; the end report: 1 by a controller, 3 by the mouse resting, 3 shown by a movement. W2: ZL with the window behind hid nothing. **Not proven: the pointer disappearing on the screen.** This PC has no mouse (`GetSystemMetrics(SM_MOUSEPRESENT)` 0), so Windows draws no pointer at all (`GetCursorInfo` gives no cursor, with or without the game); what was proven is the window's own movement tracking and the rule's hide and show calls at the right times. |
-| `keep-awake` | at once | W1: the execution state 0x1 before, 0x3 (the display request) at 2.11 s, 0x1 at the exit (22.61 s); the log's `display kept awake (the window is in front)` at 2.02 s and `display kept awake 20.3 s` at the end. W2 (window behind): never 0x2, `kept awake 0.0 s`. The value 0, and losing the focus in the middle of a run, were not run in the game (the self-tests below). |
+| `cursor-hide` | at once | W1: `pointer hidden (the mouse rested 2.5 s)` at 4.78 s (the window opened at 2.02 s), `shown (the mouse moved)` at 8.03 (the probe moved it at 8.01), hidden at 10.54, shown at 13.04 (moved at 13.00), `hidden (a controller was used)` at 14.29 (ZL at 14 s), shown at 19.05, hidden at 21.55; the end report: 1 by a controller, 3 by the mouse resting, 3 shown by a movement. W2: ZL with the window behind hid nothing. During W1 and W2 the PC had no mouse (`GetSystemMetrics(SM_MOUSEPRESENT)` 0) and Windows drew no pointer at all; in H1 one was connected: with the window in front, `pointer hidden (the mouse rested 2.5 s)` at 22.23 s and the probe's `GetCursorInfo` saw the pointer gone at 22.33 s; `shown (the mouse moved)` at 25.23 s, the pointer back at 25.31 s. Not seen on screen: the hide by a controller (W1's had no pointer to hide). |
+| `keep-awake` | at once | W1: the execution state 0x1 before, 0x3 (the display request) at 2.11 s, 0x1 at the exit (22.61 s); the log's `display kept awake (the window is in front)` at 2.02 s and `display kept awake 20.3 s` at the end. W2 (window behind): never 0x2, `kept awake 0.0 s`. H1, the focus taken and lost twice in the middle of the run: 0x3 at 20.06 s and 37.36 s, 0x1 at 26.57 s and 39.33 s, each within 0.1 s of the log's `display kept awake` / `display left to the system's idle timers again (the window lost the focus)`. The value 0 was not run in the game (the self-tests below). |
 | the manifest (no option) | at the start | W1 and W2: `host: the manifest made the process per-monitor DPI aware (v2), its code page UTF-8`. Not run on a display scaled above 100 % (this monitor is at 100 %), nor with a path outside ASCII. |
 
 The menu's rows `cursor-hide` and `keep-awake` were not changed through the menu in a game run; their appliers are
 the self-tests' (below).
+
+## The watchdog
+
+Not menu rows: the options of `../dev/reference/build.md#the-watchdog`. Run H1 (above, branch `pc-window`, the
+code of its second commit): no `--timeout`, `--hang 5`; the probe minimized the window from 11.7 to 19.7 s and, at
+35.6 s, suspended the game's main thread (the host thread `guest-51`, the guest's `MainThread`, which presents the
+frames) with `SuspendThread`.
+
+| Option | Proof (run: what was measured) |
+|---|---|
+| `timeout` | H1: `cfg: timeout = 0 (default)`, the start line `watchdog: no limit on the run's length (--timeout)`, and the run went on to 41 s (it would have ended at 30 s before). The gate's self-tests still end within their `--timeout 60`. |
+| `hang` | H1: 8 s minimized with `--hang 5` and no hang: the frames went on at 60 a second (frame 571 at 11.0 s, 1110 at 20.0 s). Main thread suspended at 35.6 s: `watchdog: no frame presented for 5 s after frame 2035 (--hang; ...): the game is stuck; the threads:` at 41.01 s, the threads' states (thread 0x51 among them), `kernel: process exit 3: watchdog: hang` at 41.02 s. The settings menu's time and a sleep gap: self-test `watchdog-hang-rule` only. The path where the threads' states cannot be written (the kernel's lock held) was not reached in a run. |
 
 ## Self-tests
 

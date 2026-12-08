@@ -35,6 +35,10 @@ menu's Graphics tab, Window, turns either off. Closing the window ends the game.
 - The first time a scene appears it can take a moment longer: the GPU's pipelines are being made and are kept on
   disk (`build/cache`) for the next time.
 - The log (`build/logs`) says which GPU was chosen and every feature it lacks, with what the game does instead.
+- The picture freezes and, two minutes later, the game closes by itself: the game got stuck, and the program wrote
+  what each of its threads was waiting for in the log (`watchdog: no frame presented ...`) before closing it. That log
+  is what a bug report needs. `--hang 0` keeps a stuck game open; `--hang N` waits N seconds. The settings menu's
+  time never counts.
 
 ## Known limits
 

@@ -116,9 +116,9 @@ beforehand: it takes the keyboard from whoever uses the PC).
 
 ## Known problems
 
-- The pointer actually disappearing was not seen: the PC the runs were made on has no mouse, so Windows draws no
-  pointer at all. What was measured is the window's movement tracking and the rule's hide and show calls at the right
-  times (`../../tested/settings.md#the-window-on-the-desktop`).
+- The pointer hidden by a controller was not seen on screen (the run that pressed one had no mouse connected, so no
+  pointer to hide); hidden after 2.5 s at rest and shown again at a movement were
+  (`../../tested/settings.md#the-window-on-the-desktop`).
 - Windows' foreground lock can refuse the focus at the start (above): the taskbar button flashes and a controller
   waits for a click. Not seen in the runs (started from a terminal in front).
 - Linux: the display is not kept awake (above); the X11 parts (the focus hint, the blank pointer) were only checked by

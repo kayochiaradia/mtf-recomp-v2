@@ -19,6 +19,7 @@
 #include "boot/boot.h"
 #include "cpucheck.h"
 #include "desktop.h"
+#include "watchdog.h"
 #include "fnprof.h"
 #include "frames.h"
 #include "backend/gfx_backends.h"
@@ -120,6 +121,12 @@ static void on_exit_report(int code) {
     }
 }
 
+// Each frame the game presents: the watchdog's hang rule (build.md#the-watchdog), then the frame counters and limits.
+static void on_present(uint64_t frames, uint64_t display_ns) {
+    watchdog_presented();
+    frames_on_present(frames, display_ns);
+}
+
 static void on_window_closed(void) { kern_exit_process(0, "the window was closed"); }
 
 // "@a;@b": each '@' part relative to the project folder.
@@ -185,15 +192,6 @@ static void start_menu(int argc, char **argv, const char *game_version) {
     snprintf(a->data_dir, sizeof a->data_dir, "%s", cfg_str("save-dir"));
     cfg_settings_path(cfg_main(), a->settings, sizeof a->settings);
     ui_start(&s);
-}
-
-static uint64_t g_timeout;
-static void watchdog(void *arg) {
-    (void)arg;
-    plat_sleep_ns(g_timeout * 1000000000ull);
-    rt_say("watchdog: the run did not end within %llu s (--timeout); the threads:", (unsigned long long)g_timeout);
-    kern_dump_threads();
-    kern_exit_process(3, "watchdog timeout");
 }
 
 static void usage(void) {
@@ -273,9 +271,7 @@ int mtf_main(int argc, char **argv) {
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
     kern_set_exit_hook(on_exit_report);
-    g_timeout = (uint64_t)cfg_int("timeout");
-    PlatThread *w = plat_thread_start(watchdog, NULL, 1 << 20, "watchdog");
-    if (w) plat_thread_detach(w);
+    watchdog_start((uint64_t)cfg_int("timeout"), (uint64_t)cfg_int("hang"));
     if (cfg_bool("fnprof")) fnprof_enable();
     if (selftest) {
         int r = selftest_main(selftest);   // returns only when no test ran
@@ -361,7 +357,7 @@ int mtf_main(int argc, char **argv) {
     input_start();
     start_menu(argc, argv, g->version);
     nvn_front_register();
-    nvn_set_present_hook(frames_on_present);
+    nvn_set_present_hook(on_present);
     frames_start();
     g_game = 1;
     ca_namer(kern_thread_label);

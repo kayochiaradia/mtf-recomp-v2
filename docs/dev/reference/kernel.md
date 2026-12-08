@@ -171,8 +171,8 @@ IPC commands.
 
 ## Options
 
-`trace-svc` (every SVC with its arguments and result), `trace-ipc`, `fnprof`, `ipc-yield`, `timeout`
-(`build.md#options`).
+`trace-svc` (every SVC with its arguments and result), `trace-ipc`, `fnprof`, `ipc-yield`, `timeout`, `hang`
+(`build.md#options`, `build.md#the-watchdog`).
 
 ## How to test it
 

@@ -101,15 +101,16 @@ build/bin/avx2/mtf-recomp.exe [--selftest[=NAME]] [--OPTION VALUE ...]
 
 `--bench-romfs` (no boot) opens the prepared RomFS and measures reads of the archive `42` (`archive-42.md#measurements`).
 
-Every run writes one log to `build/logs/<boot|selftest>-<date>-<time>-<variant>-<pid>.log` and ends within the
-watchdog's time (`--timeout`, default 30 s). It opens no window. The exit code says how it ended:
+Every run writes one log to `build/logs/<boot|selftest>-<date>-<time>-<variant>-<pid>.log`. A run has no time limit
+unless it is given one (`--timeout N`); the watchdog ends a game that stops drawing (`#the-watchdog`). The exit code
+says how it ended:
 
 | Code | Meaning |
 |---|---|
 | 0 | the NRO was captured (setup's restricted boot ends here), the game exited, or `--frames` / `--seconds` was reached |
 | 1 | a self-test failed |
 | 2 | the game folder, the NPDM or a module cannot be read; the address space cannot be reserved; no such self-test |
-| 3 | the watchdog ended the run (each guest thread's state is in the log) |
+| 3 | the watchdog ended the run: `--timeout` reached or the game hung (each guest thread's state is in the log) |
 | 4 | the CPU lacks instructions this build needs (above) |
 | 70 | a fatal runtime error (the log names it) |
 | 71 | a guest thread returned from its entry function |
@@ -119,6 +120,32 @@ watchdog's time (`--timeout`, default 30 s). It opens no window. The exit code s
 | 79 | an IPC request this build does not answer: unknown service, command or control request; malformed message |
 | 80-81 | a RomFS read this build cannot serve, or a host read error |
 | 82-84 | the NRO capture failed: not an NRO, cannot be written, not registered by the NRR |
+
+### The watchdog
+
+The thread `watchdog` (`runtime/app/watchdog.c`) looks once a second and has two rules (plano-10 T9):
+
+- **A run limit**, only when one is given: `--timeout N` ends the run N seconds after its start. The default is 0, no
+  limit: a player's session lasts as long as the player plays. Automated runs pass one: the gate's self-tests
+  (`--timeout 60`), `tools/build/nro_setup.py`, `tools/gfx/hw_measure.py`, `tools/ui/render_pages.py` (120), every
+  route's `Run:` line (`../game/boot.md#routes`). Before plano-10 every run ended at 30 s unless told otherwise.
+- **A hang**: once the game has presented a frame, `--hang N` seconds (default 120) without another. A game that
+  draws stops drawing when it is stuck: a thread that waits forever, a deadlock, a GPU wait that never ends. Not
+  counted: the time before the first frame (the boot draws nothing for its first seconds), the time the settings menu
+  is open (it holds the game) and the time between two looks more than 5 s apart (the computer asleep, the process
+  stopped in a debugger). A minimized window still counts: the game keeps presenting then (the present thread drops
+  the pictures, `vk-present.md`). `--hang 0` turns it off.
+
+Either rule writes `watchdog: ...` with the reason, each guest thread's state (`kern_dump_threads`: the SVC it waits
+in, its core) and ends the run with exit code 3. The threads' states need the kernel's lock, which a deadlocked thread
+may hold: a helper thread writes them, and after 3 s without them the run ends anyway (`the threads' states could not
+be written ...`) without the end-of-run report, which needs the same lock. The start line says what applies:
+`watchdog: no limit on the run's length (--timeout); a hang is 120 s without a frame`.
+
+Why 120 s: the longest gaps between two presented frames in 174 earlier game logs of this tree were 38.0 s (a
+measuring run writing screenshots), 35.6 s (the last frame of runs capturing 2,500 frames: the capture's end) and
+26.5 s (a stall of the Vulkan replay in a run with no capture, 2026-12-07 14:21); the owner's play sessions, 7.6 s.
+A run that captures or traces many frames may need more: `--hang 0` or a larger N.
 
 ### Measurements
 
@@ -225,7 +252,8 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
-| `timeout` | `MTF_TIMEOUT` | 30 | seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the log |
+| `timeout` | `MTF_TIMEOUT` | 0 | seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the log; 0: no limit (`#the-watchdog`) |
+| `hang` | `MTF_HANG` | 120 | seconds without a presented frame, after the first, before the watchdog calls the game stuck and ends the run (exit code 3); the settings menu's time not counted; 0: off |
 | `log-dir` | `MTF_LOG_DIR` | `build/logs` | folder of the run's log |
 | `game-dir` | `MTF_GAME_DIR` | `build/game/1.1.1` | the prepared game: `exefs/`, `romfs/`; `nro/` is written here |
 | `save-dir` | `MTF_SAVE_DIR` | `build/save` | the console's own storage: the user account and the game's save data (`saves.md`) |
@@ -277,6 +305,6 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 - `tools/build/deps.py`: the pinned third-party libraries (libvpx, and nasm on Windows; SDL3 and RenHDrum).
 - `tools/cpu/toolchain.py`: clang search, variant flags, `FMA_C`.
 - `runtime/app/cpucheck.c`, `runtime/app/cpucheck.h`: the start-up check and the CPUID probe.
-- `runtime/app/main.c`: options, log, watchdog, self-tests or boot.
+- `runtime/app/main.c`: options, log, self-tests or boot; `runtime/app/watchdog.c`: the run limit and the hang rule.
 - `runtime/core/base/cfg_table.toml`: the options table (`settings.md`); `cfg.c`: the reads.
 - `tests/test_build.py`.

@@ -140,7 +140,9 @@ Stops met on the way, each answered as the console does (`docs/dev/reference/ser
 Pad scripts (`input.md#pad-scripts`) that take the game to the main menu, timed with room for slower PCs. Measured
 2026-12-07 (`avx2`, null graphics); the console's language Portuguese (Brazil), so the texts below are the game's
 Portuguese. Each route's `Run:` line passes `--window-focus 0`: an automated run opens its window behind what the
-PC's user works in, never taking the keyboard (`../reference/window.md#the-focus`).
+PC's user works in, never taking the keyboard (`../reference/window.md#the-focus`). A run has no time limit of its
+own (`../reference/build.md#the-watchdog`): add `--seconds N` (the route's end and a margin) or `--timeout N`, as
+`tools/gfx/hw_measure.py` does.
 
 `routes/main-menu-new-save.txt`, with an empty `save-dir` (no save): the main menu at 44.76 s.
 
