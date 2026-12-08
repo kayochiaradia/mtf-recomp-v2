@@ -41,6 +41,7 @@ checks those anchors exist.
 | `vk-backend.md` | (phase 5c) The Vulkan back end: device choice, loading Vulkan, its threads, the replay of commands, state, banks and descriptors (the driver's banks), render targets, the window origin, samplers, textures, transfers, the frame trace, a lost GPU, the end of a run. |
 | `vk-caps.md` | (phase 5c) The capability table: required and optional rows and their fallbacks, shader needs, host import, viewport limits, the verdicts measured. |
 | `memory-budget.md` | The memory and CPU accounts: host RAM by row, GPU memory per heap beside the driver's count, CPU time per thread, idle wake-ups; how to measure a change; measurements. |
+| `profiler.md` | The sampling profiler (`--prof`): how a thread is sampled on Windows and Linux, frame windows and slow frames, the file, reading a profile with `tools/perf/prof_report.py`, what it costs (measured). |
 | `vk-memory.md` | (phase 5c) Device memory, upload arenas, the game's pools on the GPU: import, mirrors, copy mode; measurements. |
 | `vk-pipelines.md` | (phase 5c) Dynamic state and the pipeline key, layouts, module variants, the pipeline cache on disk; creation measured. |
 | `vk-shaders.md` | (phase 5c) Translated modules by key: folders, interface files, loading, a shader not translated yet. |

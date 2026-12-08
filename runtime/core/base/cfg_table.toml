@@ -177,6 +177,40 @@ max = 1
 help = "record every guest function entered, in first-entry order with counts (build/logs/<run>-calls.tsv)"
 
 [[option]]
+key = "prof"
+env = "MTF_PROF"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "sampling profiler: every prof-interval each thread's call chain, with the frame being made, to <log>-prof.bin; tools/perf/prof_report.py names it (profiler.md)"
+
+[[option]]
+key = "prof-interval"
+env = "MTF_PROF_INTERVAL"
+type = "int"
+default = "1000"
+min = 100
+max = 100000
+help = "microseconds between the profiler's rounds"
+
+[[option]]
+key = "prof-frames"
+env = "MTF_PROF_FRAMES"
+type = "str"
+default = ""
+help = "profile only while the game makes frames LO to HI-1 (LO-HI, the numbers of <log>-frames.tsv); empty: the whole run"
+
+[[option]]
+key = "prof-slow"
+env = "MTF_PROF_SLOW"
+type = "int"
+default = "0"
+min = 0
+max = 60000
+help = "keep only the samples of frames at least this many ms after the previous present (and of the 50 ms before each); 0: every sample"
+
+[[option]]
 key = "ipc-yield"
 env = "MTF_IPC_YIELD"
 type = "bool"

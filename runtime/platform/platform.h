@@ -83,6 +83,34 @@ int plat_thread_stack(uint64_t *lo, uint64_t *hi);          // the calling threa
 typedef struct { uint32_t id; int alive; uint64_t user_ns, kernel_ns, run_ns; char name[48]; } PlatThreadInfo;
 int plat_threads_list(PlatThreadInfo *out, int cap);
 
+// ---- sampling: what every other thread of the process is running, for the profiler.
+// doc: docs/dev/reference/profiler.md#how-a-thread-is-sampled
+// A round visits each thread of the process but the caller: a thread that used CPU since its previous sample is
+// stopped for an instant and its call chain read (the address it runs at, then its callers' return addresses,
+// innermost first); one that used none is not stopped, and its previous chain stands. The sampler never takes a lock
+// or allocates while a thread is stopped: fn runs after the thread runs again. New threads are found within ~50 ms.
+enum { PLAT_SAMPLE_DEPTH = 64 };
+enum {
+    PLAT_SAMPLE_IDLE = 1,   // no CPU used since the previous sample: not stopped, the previous chain repeated
+    PLAT_SAMPLE_CUT = 2,    // the unwind stopped before the thread's first frame (stack past the copy, no unwind data)
+};
+typedef struct {
+    uint32_t id;       // the thread's OS id
+    uint32_t flags;    // PLAT_SAMPLE_*
+    uint32_t depth;    // pcs used, 1 to PLAT_SAMPLE_DEPTH
+    uint64_t cpu_ns;   // the thread's CPU time so far (Windows: its cycle count turned into ns), 0 where unknown
+    uint64_t pcs[PLAT_SAMPLE_DEPTH];
+} PlatSample;
+typedef struct PlatSampler PlatSampler;
+typedef void (*PlatSampleFn)(void *ctx, const PlatSample *s);
+// NULL when this system cannot sample threads: why says so (and what to do).
+PlatSampler *plat_sampler_open(char *why, size_t cap);
+int plat_sampler_round(PlatSampler *s, PlatSampleFn fn, void *ctx);   // one round; returns the threads visited
+void plat_sampler_close(PlatSampler *s);
+// The executable and the libraries loaded now: fn(ctx, base, size, path) for each (path UTF-8). Returns the count.
+typedef void (*PlatModuleFn)(void *ctx, uint64_t base, uint64_t size, const char *path);
+int plat_modules(PlatModuleFn fn, void *ctx);
+
 // ---- memory. Guest address = host address: the guest's regions are reservations at fixed addresses, committed
 // page by page. A decommitted page reads zero when committed again.
 enum { PLAT_PROT_NONE = 0, PLAT_PROT_READ = 1, PLAT_PROT_RW = 3, PLAT_PROT_RX = 5 };

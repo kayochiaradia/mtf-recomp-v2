@@ -8,6 +8,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 |---|---|
 | `selftest.c/.h` | The runner (groups, `CHECK`, guest-side helpers: `st_svc`, `st_alloc`, `st_call` for a service command, `st_folder` for a scratch folder beside the executable, guest workers as host functions); the self-tests' language is `fr-CA` and their saves go to `selftest-saves`; before the tests, each settings row that applies at once without its module's applier counts as a failure |
 | `test_account.c` | `mem-account` (rows and parts, a range measured by the report, the system's figures), `cpu-account` (an ended thread's CPU time kept, a wait site's counts) |
+| `test_prof.c` | `prof-sample` (the platform's rounds: a busy thread's chain names its function and both callers, a waiting thread is not stopped), `prof-file` (the profiler end to end: the file read back, threads, frames, modules; a slow-frame window keeps only its samples; what sampling every 1 ms costs a busy thread) |
 | `test_base.c` | `sha256` (FIPS 180-4 vectors), `ticks` (31.25 MHz), `sleep` |
 | `test_memory.c` | `memory-physical`, `memory-heap-query`, `memory-permission`, `memory-map-stack`, `memory-map-from-data`, `memory-shared` |
 | `test_sync.c` | `handles-events`, `events-cancel-debug`, `mutex`, `condvar`, `arbiter` |
