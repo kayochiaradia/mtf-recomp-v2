@@ -22,6 +22,7 @@
 #include "watchdog.h"
 #include "fnprof.h"
 #include "frames.h"
+#include "fs/save_store.h"
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
 #include "replay/replay.h"
@@ -127,7 +128,37 @@ static void on_present(uint64_t frames, uint64_t display_ns) {
     frames_on_present(frames, display_ns);
 }
 
-static void on_window_closed(void) { kern_exit_process(0, "the window was closed"); }
+// The player closed the window (called on the present thread, which must not wait). As the console's HOME menu does,
+// the game is asked to close: with its exit locked (it locks it early and keeps it), message 4, which it answers by
+// finishing what it does and unlocking. A thread "close-wait" waits for that answer and then for a save commit under
+// way, CLOSE_WAIT_NS in all, says which happened, and ends the run. doc: docs/dev/reference/window.md#closing
+#define CLOSE_WAIT_NS 3000000000ull
+
+static void close_wait(void *arg) {
+    (void)arg;
+    uint64_t t0 = plat_now_ns();
+    int asked = applet_exit_request(), unlocked = asked ? applet_exit_wait(CLOSE_WAIT_NS) : 1;
+    uint64_t t1 = plat_now_ns(), spent = t1 - t0;
+    int commit = save_commit_wait(spent < CLOSE_WAIT_NS ? CLOSE_WAIT_NS - spent : 0);
+    uint64_t t2 = plat_now_ns();
+    if (!asked) rt_log("close: the game was not asked (its exit not locked, or no message could be queued)");
+    else if (unlocked) rt_log("close: the game answered the close request (UnlockExit) after %.0f ms", spent / 1e6);
+    else rt_say("close: the game did not answer the close request within %.0f s: the run ends anyway",
+                CLOSE_WAIT_NS / 1e9);
+    if (commit == 1) rt_log("close: no save commit under way");
+    else if (commit == 2) rt_log("close: a save commit under way ended after %.0f ms", (t2 - t1) / 1e6);
+    else rt_say("close: a save commit is still under way after %.0f ms: the run ends anyway (the save keeps its last "
+                "whole commit, saves.md)", (t2 - t1) / 1e6);
+    kern_exit_process(0, "the window was closed");
+}
+
+static void on_window_closed(void) {
+    static int closing;
+    if (__atomic_exchange_n(&closing, 1, __ATOMIC_ACQ_REL)) return;   // one request, one wait
+    PlatThread *t = plat_thread_start(close_wait, NULL, 1 << 20, "close-wait");
+    if (!t) kern_exit_process(0, "the window was closed");
+    plat_thread_detach(t);
+}
 
 // "@a;@b": each '@' part relative to the project folder.
 static void expand_dirs(const char *in, char *out, size_t cap) {

@@ -27,7 +27,9 @@ copies `working/` to `c<N+1>/` with every file flushed to the disk, replaces `cu
 removes `c<N>/`. Closing a save without Commit drops the working copy's changes: they are gone at the next open, as on
 the console. A save is mounted once (a second open is TargetLocked); its tree-changing operations run under its lock,
 so two guest threads creating one file get one success and one PathAlreadyExists. Folder trees are copied, emptied and
-removed by `host_tree.c`.
+removed by `host_tree.c`. (plano-10) The commits under way, of every save, are counted (`save_commit_wait`): closing
+the window waits for one to end, within its 3 s (`window.md#closing`); cut anyway, the save keeps its last whole
+commit.
 
 ### Atomic writes
 
@@ -90,6 +92,8 @@ setup with a nickname and an icon the person chooses.
 - `saves-store`: files and folders and the misuse results in one save; Commit; a close without Commit dropped; a
   crash's leftovers (an old commit folder, a half-written `current.tmp`) removed at the next open; the committed bytes
   read back; a delete committed.
+- `saves-commit-wait`: none under way answers at once; one held gives up after its time (50 ms); one released from
+  another thread ends the wait then; a real commit leaves none under way.
 - `saves-fsp-srv`: `fsp-srv` 51 refuses the System space and an unknown user, mounts once, then CreateFile, OpenFile,
   Write, Read, GetSize, Commit refused with a write-mode file open and accepted once it closes, OpenDirectory, Read
   of entries, GetEntryCount, a bad path, and the save found again after a close, where this page says it is.

@@ -54,6 +54,12 @@ int applet_focus(void);
 // What the application asked of its focus handling (ISelfController 13 SetFocusHandlingMode's three flags, 16
 // SetOutOfFocusSuspendingEnabled); 0 before it asked.
 int applet_focus_handling(uint8_t mode[3], uint8_t *suspending);
+// applet.c: the player closed the window (app/main.c, docs/dev/reference/window.md#closing). With the application's
+// exit locked (LockExit), the close becomes message 4 (ExitRequest) for it to answer, as the console's HOME menu asks:
+// 1 when queued, 0 when the exit is not locked (the run may end at once). applet_exit_wait: 1 once the application
+// unlocked it (UnlockExit, its answer), 0 after ns.
+int applet_exit_request(void);
+int applet_exit_wait(uint64_t ns);
 // 1 while the game plays a local wireless (LAN) or online session: this build answers no ldn or nifm service, so a
 // session never starts (always 0). The settings menu opens without taking the focus then, as the console's HOME menu
 // keeps a session's game running. doc: docs/dev/reference/ui.md#pause

@@ -18,7 +18,7 @@
 #define R_AM_NO_STORAGE R_AM(2)   // switchbrew Error codes: 128-2, IStorage not available
 
 // AppletMessage numbers (switchbrew)
-enum { MSG_CHANGE_INTO_FOREGROUND = 1, MSG_FOCUS_STATE_CHANGED = 15 };
+enum { MSG_CHANGE_INTO_FOREGROUND = 1, MSG_EXIT_REQUEST = 4, MSG_FOCUS_STATE_CHANGED = 15 };
 
 // ---- the application's state, shared by every interface (one application per process)
 static struct {
@@ -295,22 +295,49 @@ SC_SETTER(sc_set_rtc_screen_sharing_audio, rtc_screen_sharing_audio, "GameChat s
 SC_SETTER(sc_set_idle_time_detection_extension, idle_extension, "idle-time detection extension set")
 
 // LockExit: a request to close the application becomes message 4 (ExitRequested) for the application to answer, not
-// an immediate end; UnlockExit undoes it (switchbrew ISelfController 1, 2). This host never asks the application to
-// close (the run ends with the process), so the state is kept and logged.
+// an immediate end; UnlockExit undoes it (switchbrew ISelfController 1, 2). The game locks the exit early in its boot
+// and keeps it locked; its answer to message 4 is to finish what it does and unlock (nn::oe's exit-request handling
+// section). This host asks when the player closes the window (applet_exit_request, app/main.c), then waits for the
+// unlock a bounded time (applet_exit_wait). doc: docs/dev/reference/window.md#closing
+static int g_exit_asked;   // message 4 was queued
 
 static void sc_lock_exit(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self;
     (void)rq;
     (void)rs;
-    g_sc.exit_locked = 1;
-    rt_log("appletOE: exit locked (a close request would come as a message)");
+    __atomic_store_n(&g_sc.exit_locked, 1, __ATOMIC_RELEASE);
+    rt_log("appletOE: exit locked (a close request comes as message 4)");
 }
 static void sc_unlock_exit(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self;
     (void)rq;
     (void)rs;
-    g_sc.exit_locked = 0;
-    rt_log("appletOE: exit unlocked");
+    __atomic_store_n(&g_sc.exit_locked, 0, __ATOMIC_RELEASE);
+    rt_log("appletOE: exit unlocked%s", __atomic_load_n(&g_exit_asked, __ATOMIC_ACQUIRE) ? " (the answer to message 4)" : "");
+}
+
+int applet_exit_request(void) {
+    if (!__atomic_load_n(&g_sc.exit_locked, __ATOMIC_ACQUIRE)) return 0;
+    plat_mutex_lock(&g_am.lock);
+    int queued = g_am.msg_event && g_am.count < 32;
+    if (queued) {
+        g_am.queue[(g_am.head + g_am.count++) % 32] = MSG_EXIT_REQUEST;
+        kern_event_signal(g_am.msg_event);
+    }
+    plat_mutex_unlock(&g_am.lock);
+    if (queued) __atomic_store_n(&g_exit_asked, 1, __ATOMIC_RELEASE);
+    rt_log(queued ? "appletOE: exit requested (message 4 queued)"
+                  : "appletOE: exit requested, but no message can be queued (the queue is full or not open)");
+    return queued;
+}
+
+int applet_exit_wait(uint64_t ns) {
+    uint64_t until = plat_now_ns() + ns;
+    while (__atomic_load_n(&g_sc.exit_locked, __ATOMIC_ACQUIRE)) {
+        if (plat_now_ns() >= until) return 0;
+        plat_sleep_ns(2000000ull);
+    }
+    return 1;
 }
 
 static const IpcCommand SELF_CMDS[] = {

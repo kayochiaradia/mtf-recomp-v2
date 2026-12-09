@@ -3,7 +3,8 @@
 The game's window as a player's window (plano-10, PC adaptations D1, D3, D4, D5): it opens in front so a controller
 works at once, the mouse pointer gets out of the way, the display does not go to sleep in the middle of a match, and
 the executable tells Windows it draws at the monitor's own scale. The window itself (its size, the picture's blit, full
-screen, closing) is `vk-present.md#the-window`; the controllers are `input.md`.
+screen) is `vk-present.md#the-window`; closing it asks the game to close first (`#closing`); the controllers are
+`input.md`.
 
 | Option | Default | Menu | What it does |
 |---|---|---|---|
@@ -99,6 +100,35 @@ not shown, and the log says once `desktop: the display is not kept awake: not do
 The log says what Windows made of it: `host: the manifest made the process per-monitor DPI aware (v2), its code page
 UTF-8`. Linux executables carry no manifest.
 
+## Closing
+
+Closing the window (its close button, Alt+F4) asks the game to close, as the console's HOME menu does when the player
+closes the software, instead of cutting it off (plano-10 D9). The game locks its exit early in its boot
+(`ISelfController` 1 `LockExit`, from `nn::oe::EnterExitRequestHandlingSection`) and keeps it locked: on the console a
+close then comes to it as message 4 (ExitRequest), and the game answers by finishing what it does and unlocking
+(`UnlockExit`). Here:
+
+1. The present thread sees the window closed and starts the thread `close-wait` (it must not wait itself: it keeps
+   taking the game's frames).
+2. `applet_exit_request` (`runtime/sdk/services/applet.c`) queues message 4 and signals the message event, as the
+   focus messages are (`services.md`): `appletOE: exit requested (message 4 queued)`.
+3. `applet_exit_wait` waits for the unlock: `appletOE: exit unlocked (the answer to message 4)`.
+4. `save_commit_wait` (`runtime/sdk/fs/save_store.c`) waits for a save commit under way to end.
+5. The run ends (exit code 0, `the window was closed`).
+
+Steps 3 and 4 have 3 s together. The log says which way it went:
+
+| Line | When |
+|---|---|
+| `close: the game answered the close request (UnlockExit) after N ms` | the unlock came |
+| `close: the game did not answer the close request within 3 s: the run ends anyway` | it did not (a stuck game, a scene that does not read its messages) |
+| `close: the game was not asked (its exit not locked, or no message could be queued)` | closed before the game locked it (its first 1.4 s, before the window appears: not met from the window), or its message queue full or not open (the line before says which) |
+| `close: no save commit under way` / `a save commit under way ended after N ms` | the commit's wait |
+| `close: a save commit is still under way after N ms: the run ends anyway ...` | the 3 s ran out during one; the save keeps its last whole commit (`saves.md`) |
+
+A second close (the button pressed again during the wait) does nothing more. `--seconds`, `--frames`, the watchdog and
+a fatal error end the run without asking (`build.md#the-watchdog`).
+
 ## How to test it
 
 Self-tests (`runtime/tests/test_app.c`, no window, no game):
@@ -109,10 +139,14 @@ Self-tests (`runtime/tests/test_app.c`, no window, no game):
 - `window-appliers`: the menu's change of each row, and Restore, reach the copies the thread reads; `settings-next-start`
   finds them changed at the next start;
 - `window-manifest`: on Windows, the self-test executable itself runs per-monitor DPI aware (v2) with code page 65001
-  (`plat_manifest_in_effect`); elsewhere there is nothing to check.
+  (`plat_manifest_in_effect`); elsewhere there is nothing to check;
+- closing (`runtime/tests/test_services.c`, `services-application`): the close request with the exit not locked asks
+  nothing; locked, the wait gives up after its time (50 ms); the request queues message 4, which `ReceiveMessage`
+  gives; an `UnlockExit` from another thread 100 ms later ends the wait then, not at its 3 s;
+- `saves-commit-wait` (`runtime/tests/test_saves.c`): the same for a save commit under way.
 
 In the game: `../../tested/settings.md#the-window-on-the-desktop` (the run with the focus taken is short and said
-beforehand: it takes the keyboard from whoever uses the PC).
+beforehand: it takes the keyboard from whoever uses the PC) and `../../tested/settings.md#closing-the-window`.
 
 ## Known problems
 
@@ -123,6 +157,8 @@ beforehand: it takes the keyboard from whoever uses the PC).
   waits for a click. Not seen in the runs (started from a terminal in front).
 - Linux: the display is not kept awake (above); the X11 parts (the focus hint, the blank pointer) were only checked by
   the compiler (clang in WSL's Ubuntu 24.04, `-fsyntax-only -Wall -Wextra`, no warning), not run.
+- Closing: the game answers message 4 on its own message thread (thread 0x74) in under a millisecond; a save commit
+  under way at the close was not met in a run, only in the self-test.
 
 ## Files
 
@@ -130,4 +166,6 @@ beforehand: it takes the keyboard from whoever uses the PC).
 `runtime/platform/platform.h` (`plat_window_focus_on_open`, `plat_window_state`, `plat_cursor_hide`,
 `plat_display_awake`, `plat_manifest_in_effect`), `win32/plat_win32_window.c`, `linux/plat_linux_window.c`;
 `runtime/input/npad.c` (`npad_idle_ns`, behind `input_idle_ns`); `tools/brand/mtf-recomp.manifest`, `make_icon.py`;
-`tools/build/build.py` (`brand`, `icon_resource`); `runtime/tests/test_app.c`.
+`tools/build/build.py` (`brand`, `icon_resource`); `runtime/tests/test_app.c`. Closing: `runtime/app/main.c`
+(`on_window_closed`, `close_wait`), `runtime/sdk/services/applet.c` (`applet_exit_request`, `applet_exit_wait`),
+`runtime/sdk/fs/save_store.c` (`save_commit_wait`).

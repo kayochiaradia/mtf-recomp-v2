@@ -2168,12 +2168,12 @@ nn::am::service::ICommonStateGetter#9	ipc	appletOE	service	runtime/sdk/services/
 nn::am::service::ICommonStateGetter#900	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetRequestExitToLibraryAppletAtExecuteNextProgramEnabled: kept
 nn::am::service::IGraphicsScalingParametersFunctions#10	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	GetGraphicsScalingParameters; {10, 0, 0}: scale 0; words 2 and 3 unknown, zero (assumption)
 nn::am::service::IGraphicsScalingParametersFunctions#1050	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetGraphicsScaleChangedNotificationEnabled
-nn::am::service::ISelfController#1	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	LockExit; kept (this host never asks the application to close)
+nn::am::service::ISelfController#1	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	LockExit; closing the window then queues message 4 and waits for UnlockExit (window.md#closing)
 nn::am::service::ISelfController#11	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetOperationModeChangedNotification
 nn::am::service::ISelfController#12	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetPerformanceModeChangedNotification
 nn::am::service::ISelfController#13	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetFocusHandlingMode: kept
 nn::am::service::ISelfController#16	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetOutOfFocusSuspendingEnabled: kept
-nn::am::service::ISelfController#2	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	UnlockExit
+nn::am::service::ISelfController#2	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	UnlockExit: the answer to message 4 that closing the window waits for
 nn::am::service::ISelfController#2400	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetRtcScreenSharingAudioEnabled (Switch 2): kept
 nn::am::service::ISelfController#62	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	SetIdleTimeDetectionExtension; kept and logged (a PC has no idle dimming); the game sets 0 after 30 s idle in the main menu
 nn::am::service::ISelfController#91	ipc	appletOE	service	runtime/sdk/services/applet.c	runtime/tests/test_services.c	GetAccumulatedSuspendedTickChangedEvent: never signalled (never suspended)

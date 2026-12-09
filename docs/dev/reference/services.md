@@ -85,8 +85,10 @@ After the NRO is mapped, the game's start-up asks for more of the same state:
   the console it says how much longer to wait without input before the screen dims and the console sleeps (0 none,
   1 extended, 2 extended without limit); a PC has no such idle detection. The game sets 0 after 30 s without input in
   the main menu.
-- `ISelfController` 1 `LockExit`, 2 `UnlockExit` (phase 5a2): stored. On the console a close request then comes as
-  a message for the application to answer; this host never asks the application to close.
+- `ISelfController` 1 `LockExit`, 2 `UnlockExit` (phase 5a2): stored. With the exit locked, a close request comes as
+  message 4 (ExitRequest) for the application to answer, as on the console; (plano-10) closing the window is that
+  request: `applet_exit_request` queues message 4, `applet_exit_wait` waits for the `UnlockExit` that answers it
+  (`window.md#closing`).
 - `ISelfController` 11 `SetOperationModeChangedNotification`, 12 `SetPerformanceModeChangedNotification`: stored (a
   message would be queued on a change; none happens).
 - `IGraphicsScalingParametersFunctions` (Switch 2) 1050 `SetGraphicsScaleChangedNotificationEnabled`: stored; 10
@@ -448,7 +450,7 @@ test_ipc.c`:
 | `services-account` (`test_services.c`) | `acc:u0` through sm: InitializeApplicationInfoV2 without and with the process id, the user count, existence, ListAllUsers with a zero tail, GetProfile and IProfile 0/1 (the nickname "Player"), an unknown user, GetBaasAccountManagerForApplication, IsUserAccountSwitchLocked; the same user read back from `profile.bin` |
 | `services-aoc` | `aoc:u` 50 with and without the process id |
 | `services-applet-storage` | one accessor at a time (502), GetSize, Write and Read inside and past the end (503) |
-| `services-application` | PopLaunchParameter: UserChannel empty, PreselectedUser once with the user's id; GetDesiredLanguage `fr-CA` (the self-tests' language); operation and performance modes, their notifications, 210's event, the graphics scale `{10, 0, 0}`, GetDisplayVersion; (phase 5a2) the default display resolution and its event, LockExit and UnlockExit, the message queue at launch (15, 1, then 128-3, the event cleared), the focus, SetCpuBoostMode, the window controller (the process id, foreground rights), the stored settings, 91's and 130's events never signalled, 320 and 321, every proxy getter |
+| `services-application` | PopLaunchParameter: UserChannel empty, PreselectedUser once with the user's id; GetDesiredLanguage `fr-CA` (the self-tests' language); operation and performance modes, their notifications, 210's event, the graphics scale `{10, 0, 0}`, GetDisplayVersion; (phase 5a2) the default display resolution and its event, LockExit and UnlockExit (plano-10: the close request with the exit not locked, locked and timing out, message 4 received, the wait ended by an UnlockExit from another thread), the message queue at launch (15, 1, then 128-3, the event cleared), the focus, SetCpuBoostMode, the window controller (the process id, foreground rights), the stored settings, 91's and 130's events never signalled, 320 and 321, every proxy getter |
 | `services-boot` | (phase 5a2) `lm` OpenLogger and SetDestination, `appletOE` 10 with and without the process handle, `time:u` 3 |
 | `services-pl` | (phase 5a2) `pl:u` 2000 and 2010 (`fonts.md#how-to-test-it`) |
 | `audio-*` (`test_audio.c`) | (phase 5a2) `aud:u`, `auddmg:u`, the ADSP, the sinks, transfer memory (`audio.md#self-tests`) |

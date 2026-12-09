@@ -17,7 +17,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | `test_ipc.c` | `ipc` (a test service: TIPC, CMIF, domains, clones, user buffers), `ipc-time`, `ipc-pctl` |
 | `test_fs.c` | `fs-romfs-map`: the RomFS map reader, unread pieces, gaps; (phase 5a2) `fs-data-storage`: `fsp-srv` serving an image as the game's data storage |
 | `test_blob.c` | `blob-file`, `blob-zidx`: a file range; a block index written by hand (raw, RLE, side records), threads, damaged indexes |
-| `test_saves.c` | `saves-platform-files`, `saves-paths`, `saves-store`, `saves-fsp-srv`: the platform's file calls, path rules, the save store and its journal, `fsp-srv` 51 and the save's file system |
+| `test_saves.c` | `saves-platform-files`, `saves-paths`, `saves-store`, `saves-commit-wait`, `saves-fsp-srv`: the platform's file calls, path rules, the save store and its journal, the wait for a commit under way (closing the window), `fsp-srv` 51 and the save's file system |
 | `test_services.c` | `services-account`, `services-aoc`, `services-applet-storage`, `services-application`, `services-boot`, `services-language`, `services-pl` |
 | `test_system.c` | `services-prepo`, `services-csrng`, `services-ectx`, `services-nsd`, `services-time-clocks`: the small system services, each driven through its IPC interface as the SDK's client drives it |
 | `test_nfp.c` | `services-nfp`, `services-nfp-tag`: `nfp:user` with its manager, the device state machine, the events, the commands that need a tag, and with a virtual amiibo presented: found, mounted, written, removed |

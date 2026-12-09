@@ -118,7 +118,7 @@ void save_close(SaveFs *s) {
     free(s);
 }
 
-uint32_t save_commit(SaveFs *s) {
+static uint32_t commit(SaveFs *s) {
     plat_mutex_lock(&s->lock);
     for (SaveFile *f = s->open; f; f = f->next) {
         if (f->mode & SAVE_OPEN_WRITE) {
@@ -142,6 +142,28 @@ uint32_t save_commit(SaveFs *s) {
     if (!ok) rt_fatal("save: the commit of %s could not be written (disk full?)", s->dir);
     rt_log("save: %s committed (%s)", s->dir, name);
     return 0;
+}
+
+static int g_committing;   // commits under way, every save's (closing the window waits for them)
+
+void save_commit_hold(int delta) { __atomic_add_fetch(&g_committing, delta, __ATOMIC_ACQ_REL); }
+
+uint32_t save_commit(SaveFs *s) {
+    save_commit_hold(1);
+    uint32_t r = commit(s);
+    save_commit_hold(-1);
+    return r;
+}
+
+// doc: docs/dev/reference/window.md#closing
+int save_commit_wait(uint64_t ns) {
+    if (!__atomic_load_n(&g_committing, __ATOMIC_ACQUIRE)) return 1;
+    uint64_t until = plat_now_ns() + ns;
+    while (__atomic_load_n(&g_committing, __ATOMIC_ACQUIRE)) {
+        if (plat_now_ns() >= until) return 0;
+        plat_sleep_ns(2000000ull);
+    }
+    return 2;
 }
 
 uint32_t save_path_ok(const char *in, char *out) {

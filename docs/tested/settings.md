@@ -108,6 +108,22 @@ frames) with `SuspendThread`.
 | `timeout` | H1: `cfg: timeout = 0 (default)`, the start line `watchdog: no limit on the run's length (--timeout)`, and the run went on to 41 s (it would have ended at 30 s before). The gate's self-tests still end within their `--timeout 60`. |
 | `hang` | H1: 8 s minimized with `--hang 5` and no hang: the frames went on at 60 a second (frame 571 at 11.0 s, 1110 at 20.0 s). Main thread suspended at 35.6 s: `watchdog: no frame presented for 5 s after frame 2035 (--hang; ...): the game is stuck; the threads:` at 41.01 s, the threads' states (thread 0x51 among them), `kernel: process exit 3: watchdog: hang` at 41.02 s. The settings menu's time and a sleep gap: self-test `watchdog-hang-rule` only. The path where the threads' states cannot be written (the kernel's lock held) was not reached in a run. |
 
+## Closing the window
+
+No option: the behaviour of `../dev/reference/window.md#closing`. Ran 2026-12-08 on branch `pc-window` (the code of
+its third commit), as the runs above, `--window-focus 0`; the probe posted `WM_CLOSE` to the window (what its close
+button sends).
+
+| Run | What | Log |
+|---|---|---|
+| C1 | `WM_CLOSE` 25 s after the window appeared | `vk present: the window was closed` at 26.542 s; `appletOE: exit requested (message 4 queued)` 26.544; `appletOE: message 4 delivered` 26.544 on the game's message thread; `ISelfController cmd 2 UnlockExit` and `exit unlocked (the answer to message 4)` 26.544; `close: the game answered the close request (UnlockExit) after 2 ms`, `close: no save commit under way`, `kernel: process exit 0: the window was closed` 26.546. The process was gone 0.4 s after the close (the end-of-run report). |
+| C2 | every guest thread suspended at 20 s (the probe, 32 threads: a game that cannot answer), `WM_CLOSE` 1 s later; `--hang 30` | `the window was closed` at 22.596 s, `exit requested (message 4 queued)` 22.598, nothing from the game, `close: the game did not answer the close request within 3 s: the run ends anyway` 25.599, `no save commit under way`, `process exit 0` 25.599. The thread that answers message 4 is the game's thread 0x74 (prio 33), not its `MainThread`: `message 1 delivered` came on it at the boot. |
+
+The first try of C2 died at 0.98 s with the known start-up fault (`sdk+0x149c70`, exit 78) before any window; the
+second is the one above. A save commit under way at the close was not met in a run (a commit lasts milliseconds and
+the game commits rarely): self-test `saves-commit-wait` only. The close before the game locked its exit (the first
+1.4 s of the boot, before the window appears) cannot happen from the window: self-test `services-application`.
+
 ## Self-tests
 
 Ran 2026-12-08 on branch `menu-ui`, `avx2` (108 self-tests, 0 failed; the gate's numbers for both variants are in
