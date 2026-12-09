@@ -59,6 +59,42 @@ The game binds NVN state objects by value; their bytes are the console driver's 
 table of where each field is, measured by running the game's driver (`tools/survey/nvn_state_layout.py`, which also
 checks the table), and maps NVN enums to Vulkan's. Everything Vulkan 1.3 can set at draw time is dynamic state.
 
+### State sent when changed
+
+A draw's state goes to the command buffer as 26 calls (the dynamic state's 25 `vkCmdSet*` and the pipeline bind) and
+one vertex buffer bind per stream it reads plus the default attribute's. With `--vk-dyn-diff 1` (the default) the
+draw's values are recorded first, through the same code that makes the calls with 0 (`vk_exec.c` `dynamic_state`,
+`bind_vertex_buffers`, a `Sink` that records instead of calling), and `send_changed` makes only the calls whose value
+the command buffer does not hold already (`VkRec.held`: what this recording sent, empty at its start). That record
+stays true because every graphics pipeline has the same dynamic states (`vk_pipe.c`), so binding another one keeps
+them; dynamic rendering's passes and barriers do not reset them; a compute bind is another bind point; and only
+`vk_exec.c` makes these calls. `--vk-dyn-diff 0` makes every call at every draw, as before 2026-12-08.
+
+`--vk-dyn-diff 2` (check) makes every call as 0 does, takes 1's decisions beside them without making its calls, and
+compares field by field what the command buffer would then hold with the draw's state (`held_wrong`, written apart
+from the comparison 1 decides with); a draw that 1 would have drawn with a stale value is counted and the first one
+logged. Proven on purpose: with the comparison made to say "the same" for every call, 1 drew `gfx-vk-replay`'s pictures
+wrong and 2 found 5 draws (2026-12-08). The end of the run logs the calls and how many of them 1 does not make.
+
+Measured on 2026-12-08 (i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440; this change on
+c9eafc9; `tools/gfx/hw_measure.py` routes in a window, `--audio null`, a copy of the save; runs with 0 and 1
+interleaved). The replay thread's CPU time (`<log>-cpu.tsv`) over the draws of the run:
+
+| route | state calls at draws with 1 | not made | CPU time a draw, 0 | 1 |
+|---|---|---|---|---|
+| tournament (150 s, 3 runs a side) | 214.7-220.9 million | 90.8-91.0 % | 4.99, 4.79, 5.18 µs | 4.80, 4.68, 4.96 µs |
+| practice (100 s, 2 runs a side) | 192.4-192.9 million | 87.2 % | 4.76, 4.56 µs | 4.31, 4.39 µs |
+
+All runs of a side together: 3.4 % less on the tournament, 6.7 % on the court. The court's third pair ran after the
+display went off, which held windowed presents to about four a second, and is left out. A 600-frame replay of the boot
+(the intro movie, about 37 draws a frame) left out 92.4 % of 583,303 calls; off-screen without V-Sync its recording
+took 437.9 ms with 0 and 434.1 ms with 1 (medians of 5), a difference inside the runs' spread. The replay's frames 100,
+300 and 599 were the same pictures in every run with 0, 1 and 2; the route shots differ from run to run with the
+game's timing, no more between 0 and 1 than between two runs of one value (mean absolute difference 4.1-8.1 against
+6.6-8.6 of 255 on the tournament). The replay with 1 under `--vk-validation 1`: 0 messages. The check (2) over the
+practice, tournament and adventure routes, off-screen (`--window 0`, after the display went off), compared 143.1,
+180.6 and 89.7 million calls: none that 1 would have left stale.
+
 ### Banks and descriptors
 
 `vk_exec_bind.c` makes each draw's or dispatch's descriptor set: the constant banks the translated shader reads
@@ -219,6 +255,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
+| `--vk-dyn-diff 0\|1\|2` | a draw's state calls made at every draw, as before 2026-12-08 (0); only those the command buffer does not hold (1, the default); 2: as 0, with 1's decisions checked at every draw (`#state-sent-when-changed`) |
 | `--vk-viewport-fix 0`, `--vk-viewport-max N` | a viewport past the device's limits kept inside them, as before 2026-12-08; the limit taken as N (`vk-caps.md#viewport-limits`) |
 | `--vk-indirect-draws 0` | indirect draws not drawn, as before 2026-12-08 (to compare pictures; default 1) |
 | `--window`, `--vsync`, `--shots`, `--shot-dir` | presenting (`vk-present.md`) |
@@ -232,7 +269,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
   the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
   (`vk-pipelines.md#saved-during-the-run`), `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`) and
   `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`) and
-  `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`); without a
+  `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`) and `gfx-vk-dyn-diff` (the synthetic capture's pictures with each
+  value of `--vk-dyn-diff`, calls left out with 1, none found wrong with 2: `#state-sent-when-changed`); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's

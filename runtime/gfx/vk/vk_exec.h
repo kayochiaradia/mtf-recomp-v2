@@ -32,6 +32,30 @@ typedef struct {
     uint64_t copy_row, copy_img;
 } VkNvnState;
 
+// The graphics state a command buffer holds, by the calls that set it (vk_exec.c, --vk-dyn-diff:
+// docs/dev/reference/vk-backend.md#state-sent-when-changed). set: a bit per DS_* call made; vb_set: a bit per vertex
+// binding bound (16: the default attribute's). Only the fields of the calls made are meaningful.
+enum {
+    DS_VP, DS_SC, DS_CULL, DS_FRONT, DS_TOPO, DS_DEPTH_TEST, DS_DEPTH_WRITE, DS_DEPTH_OP, DS_BOUNDS_TEST,
+    DS_STENCIL_TEST, DS_DISCARD, DS_BIAS_ON, DS_RESTART,                   // one value each (VkCbState.one)
+    DS_STENCIL_OP = DS_RESTART + 1,                                        // front, back
+    DS_STENCIL_REF = DS_STENCIL_OP + 2, DS_STENCIL_WRITE = DS_STENCIL_REF + 2,
+    DS_STENCIL_COMPARE = DS_STENCIL_WRITE + 2,                             // front, back each
+    DS_BOUNDS = DS_STENCIL_COMPARE + 2, DS_BIAS, DS_BLEND, DS_LINE_WIDTH, DS_PIPE, DS_COUNT
+};
+typedef struct {
+    uint32_t set, vb_set;
+    struct { uint32_t n; VkViewport v[16]; } vp;
+    struct { uint32_t n; VkRect2D r[16]; } sc;
+    uint32_t one[DS_RESTART - DS_CULL + 1];
+    uint32_t stencil_op[2][4];         // per face: fail, pass, depth fail, compare
+    uint32_t stencil[3][2];            // reference, write mask, compare mask; per face
+    float bounds[2], bias[3], blend[4], line_width;   // bias as vkCmdSetDepthBias takes it: constant, clamp, slope
+    VkPipeline pipe;
+    VkBuffer vb[17];
+    VkDeviceSize voff[17], vsize[17], vstride[17];
+} VkCbState;
+
 typedef struct {
     VkJob *job;
     VkCommandBuffer cb;
@@ -44,6 +68,7 @@ typedef struct {
     VkViewport vp[16];             // the draw's viewports as the device takes them (vk_viewport.c)
     uint32_t nvp;
     float vp_k[16][4];             // per viewport: the clip-space correction of the program that fans out (identity)
+    VkCbState held;                // what the command buffer holds as --vk-dyn-diff 1 sends it (zero: nothing yet)
 } VkRec;
 
 extern VkNvnState g_st;

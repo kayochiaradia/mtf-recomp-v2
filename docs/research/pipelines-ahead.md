@@ -79,3 +79,21 @@ draw does not raise the thread it waits for, and a record not yet taken is made 
 Neither project has this problem in this form: totk-pc-recomp's game never shuts the device down and relies on the
 autosave; mkw-recomp saves from its exit path. Here the close was seen on the present thread, which ran the process
 exit and so ended the run on one of the back end's own threads (`vk-backend.md#the-end-of-a-run`); the fix is ours.
+
+## A draw's state sent when changed
+
+- mkw-recomp `pipe/vk_pipeline.c` `vk_pipeline_set_dynamic(cb, s, last)`: each `vkCmdSet*` recorded only when its value
+  differs from the state the command buffer's dynamic state was last set from, kept across pipeline binds because
+  every graphics pipeline lists the same dynamic states; a task/mesh pipeline lists fewer, so a change of kind sets them
+  all. Its measurement: a race frame on the Steam Deck (2,659 draws) made 19,643 of these calls, 1,385 of which changed
+  a value.
+- totk-pc-recomp `runtime/vk_pipeline.c` `vk_pipeline_set_dynamic_delta`: the same, with the values the command buffer
+  holds per replay thread (a new command buffer, or one whose state something else set, sends everything), the vertex
+  bindings included; its `docs/performance.md` asks every "this did not change, skip it" to come with a check mode that
+  runs both paths and compares them.
+
+Taken (`runtime/gfx/vk/vk_exec.c`, written anew): the calls made only when the command buffer does not hold the value,
+the record emptied at each recording, the pipeline bind and the vertex buffers included, and a check mode. Different:
+the draw's values come from the very code that makes the calls with the switch off (a sink records instead of calling),
+so the two paths cannot compute different values; the check compares field by field, apart from the comparison that
+decides, and was shown to catch a broken comparison.

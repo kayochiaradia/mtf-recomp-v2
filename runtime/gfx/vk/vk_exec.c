@@ -7,6 +7,7 @@
 // when none is open. A pass closes when the render targets change, at a barrier, before a copy or clear outside it,
 // and at the end of the submission, each time with a full memory barrier: coarse ordering that is always correct.
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -465,8 +466,98 @@ static void viewports(VkRec *r, int fix, const char *vs, const char *gs) {
     if (kept) vp_note(&g_vp_kept);
 }
 
-static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
-    VkCommandBuffer cb = r->cb;
+// ---- the graphics state sent at a draw (--vk-dyn-diff)
+// doc: docs/dev/reference/vk-backend.md#state-sent-when-changed
+// dynamic_state, bind_vertex_buffers and the pipeline bind make their calls through a Sink. 0 makes them on the command
+// buffer at every draw, as before 2026-12-08. 1 records them in the draw's VkCbState without making them, then
+// send_changed makes only those whose value the command buffer does not hold (r->held: every graphics pipeline has the
+// same dynamic states, vk_pipe.c, so a pipeline bind keeps them, and only this file sets them). 2 (check) makes them as
+// 0, decides and records as 1 without making them, and compares what 1 would leave with the draw's state.
+static int g_diff;
+static uint64_t g_calls, g_avoided, g_mismatch;   // the full path's calls; those 1 does not make; the check's differences
+
+typedef struct { VkCommandBuffer cb; VkCbState *st; } Sink;   // calls made on cb (NULL: not), recorded in st (NULL: not)
+
+static void c_viewports(const Sink *s, uint32_t n, const VkViewport *v) {
+    if (s->cb) vkCmdSetViewportWithCount(s->cb, n, v);
+    if (s->st) s->st->vp.n = n, memcpy(s->st->vp.v, v, n * sizeof *v), s->st->set |= 1u << DS_VP;
+}
+
+static void c_scissors(const Sink *s, uint32_t n, const VkRect2D *r) {
+    if (s->cb) vkCmdSetScissorWithCount(s->cb, n, r);
+    if (s->st) s->st->sc.n = n, memcpy(s->st->sc.r, r, n * sizeof *r), s->st->set |= 1u << DS_SC;
+}
+
+static void c_one(const Sink *s, int b, uint32_t v) {   // the calls with one value: DS_CULL .. DS_RESTART
+    if (s->cb) switch (b) {
+        case DS_CULL: vkCmdSetCullMode(s->cb, v); break;
+        case DS_FRONT: vkCmdSetFrontFace(s->cb, (VkFrontFace)v); break;
+        case DS_TOPO: vkCmdSetPrimitiveTopology(s->cb, (VkPrimitiveTopology)v); break;
+        case DS_DEPTH_TEST: vkCmdSetDepthTestEnable(s->cb, v); break;
+        case DS_DEPTH_WRITE: vkCmdSetDepthWriteEnable(s->cb, v); break;
+        case DS_DEPTH_OP: vkCmdSetDepthCompareOp(s->cb, (VkCompareOp)v); break;
+        case DS_BOUNDS_TEST: vkCmdSetDepthBoundsTestEnable(s->cb, v); break;
+        case DS_STENCIL_TEST: vkCmdSetStencilTestEnable(s->cb, v); break;
+        case DS_DISCARD: vkCmdSetRasterizerDiscardEnable(s->cb, v); break;
+        case DS_BIAS_ON: vkCmdSetDepthBiasEnable(s->cb, v); break;
+        default: vkCmdSetPrimitiveRestartEnable(s->cb, v); break;
+        }
+    if (s->st) s->st->one[b - DS_CULL] = v, s->st->set |= 1u << b;
+}
+
+static const VkStencilFaceFlags FACE[2] = {VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_FACE_BACK_BIT};
+
+static void c_stencil_op(const Sink *s, int f, VkStencilOp fail, VkStencilOp pass, VkStencilOp dfail, VkCompareOp op) {
+    if (s->cb) vkCmdSetStencilOp(s->cb, FACE[f], fail, pass, dfail, op);
+    if (s->st) {
+        uint32_t *o = s->st->stencil_op[f];
+        o[0] = fail, o[1] = pass, o[2] = dfail, o[3] = op, s->st->set |= 1u << (DS_STENCIL_OP + f);
+    }
+}
+
+static void c_stencil(const Sink *s, int b, int f, uint32_t v) {   // b: DS_STENCIL_REF, _WRITE or _COMPARE; f: face
+    if (s->cb) switch (b) {
+        case DS_STENCIL_REF: vkCmdSetStencilReference(s->cb, FACE[f], v); break;
+        case DS_STENCIL_WRITE: vkCmdSetStencilWriteMask(s->cb, FACE[f], v); break;
+        default: vkCmdSetStencilCompareMask(s->cb, FACE[f], v); break;
+        }
+    if (s->st) s->st->stencil[(b - DS_STENCIL_REF) / 2][f] = v, s->st->set |= 1u << (b + f);
+}
+
+static void c_bounds(const Sink *s, float lo, float hi) {
+    if (s->cb) vkCmdSetDepthBounds(s->cb, lo, hi);
+    if (s->st) s->st->bounds[0] = lo, s->st->bounds[1] = hi, s->st->set |= 1u << DS_BOUNDS;
+}
+
+static void c_bias(const Sink *s, float constant, float clamp, float slope) {
+    if (s->cb) vkCmdSetDepthBias(s->cb, constant, clamp, slope);
+    if (s->st) s->st->bias[0] = constant, s->st->bias[1] = clamp, s->st->bias[2] = slope, s->st->set |= 1u << DS_BIAS;
+}
+
+static void c_blend(const Sink *s, const float c[4]) {
+    if (s->cb) vkCmdSetBlendConstants(s->cb, c);
+    if (s->st) memcpy(s->st->blend, c, sizeof s->st->blend), s->st->set |= 1u << DS_BLEND;
+}
+
+static void c_line_width(const Sink *s, float w) {
+    if (s->cb) vkCmdSetLineWidth(s->cb, w);
+    if (s->st) s->st->line_width = w, s->st->set |= 1u << DS_LINE_WIDTH;
+}
+
+static void c_pipeline(const Sink *s, VkPipeline p) {
+    if (s->cb) vkCmdBindPipeline(s->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    if (s->st) s->st->pipe = p, s->st->set |= 1u << DS_PIPE;
+}
+
+static void c_vb(const Sink *s, uint32_t i, VkBuffer b, VkDeviceSize off, VkDeviceSize size, VkDeviceSize stride) {
+    if (s->cb) vkCmdBindVertexBuffers2(s->cb, i, 1, &b, &off, &size, &stride);
+    if (s->st) {
+        VkCbState *t = s->st;
+        t->vb[i] = b, t->voff[i] = off, t->vsize[i] = size, t->vstride[i] = stride, t->vb_set |= 1u << i;
+    }
+}
+
+static void dynamic_state(VkRec *r, VkPrimitiveTopology topo, const Sink *sk) {
     VkRect2D sc[16];
     uint32_t nvp = r->nvp, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;   // viewports(): nvp is at least nsc
     if (!g_vk.caps.feat.multiViewport) nsc = 1;
@@ -477,51 +568,51 @@ static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
         if (s.offset.y < 0) s.extent.height = (uint32_t)((int32_t)s.extent.height + s.offset.y > 0 ? (int32_t)s.extent.height + s.offset.y : 0), s.offset.y = 0;
         sc[i] = s;
     }
-    vkCmdSetViewportWithCount(cb, nvp, r->vp);
-    vkCmdSetScissorWithCount(cb, nsc, sc);
+    c_viewports(sk, nvp, r->vp);
+    c_scissors(sk, nsc, sc);
     static const VkCullModeFlags CULL[4] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT,
                                             VK_CULL_MODE_FRONT_AND_BACK};
-    vkCmdSetCullMode(cb, CULL[vk_state_field(VKS_POLY_CULL, (const uint8_t *)&g_st.poly) & 3]);
-    vkCmdSetFrontFace(cb, vk_state_field(VKS_POLY_FRONT_CCW, (const uint8_t *)&g_st.poly) ? VK_FRONT_FACE_COUNTER_CLOCKWISE
-                                                                                         : VK_FRONT_FACE_CLOCKWISE);
-    vkCmdSetPrimitiveTopology(cb, topo);
+    c_one(sk, DS_CULL, CULL[vk_state_field(VKS_POLY_CULL, (const uint8_t *)&g_st.poly) & 3]);
+    c_one(sk, DS_FRONT, vk_state_field(VKS_POLY_FRONT_CCW, (const uint8_t *)&g_st.poly) ? VK_FRONT_FACE_COUNTER_CLOCKWISE
+                                                                                       : VK_FRONT_FACE_CLOCKWISE);
+    c_one(sk, DS_TOPO, topo);
     const uint8_t *ds = g_st.ds;
-    vkCmdSetDepthTestEnable(cb, vk_state_field(VKS_DS_DEPTH_TEST, ds));
-    vkCmdSetDepthWriteEnable(cb, vk_state_field(VKS_DS_DEPTH_WRITE, ds));
-    vkCmdSetDepthCompareOp(cb, vk_state_compare((int)vk_state_field(VKS_DS_DEPTH_FUNC, ds)));
-    vkCmdSetDepthBoundsTestEnable(cb, g_st.depth_bounds && g_vk.caps.depth_bounds);
-    vkCmdSetDepthBounds(cb, g_st.bounds[0], g_st.bounds[1] < g_st.bounds[0] ? g_st.bounds[0] : g_st.bounds[1]);
-    vkCmdSetStencilTestEnable(cb, vk_state_field(VKS_DS_STENCIL_TEST, ds));
-    vkCmdSetStencilOp(cb, VK_STENCIL_FACE_FRONT_BIT, vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_FAIL, ds)),
-                      vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_PASS, ds)),
-                      vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_DFAIL, ds)),
-                      vk_state_compare((int)vk_state_field(VKS_DS_FRONT_FUNC, ds)));
-    vkCmdSetStencilOp(cb, VK_STENCIL_FACE_BACK_BIT, vk_state_stencil_op((int)vk_state_field(VKS_DS_BACK_FAIL, ds)),
-                      vk_state_stencil_op((int)vk_state_field(VKS_DS_BACK_PASS, ds)),
-                      vk_state_stencil_op((int)vk_state_field(VKS_DS_BACK_DFAIL, ds)),
-                      vk_state_compare((int)vk_state_field(VKS_DS_BACK_FUNC, ds)));
-    vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_BIT, g_st.stencil_ref[0]);
-    vkCmdSetStencilReference(cb, VK_STENCIL_FACE_BACK_BIT, g_st.stencil_ref[1]);
-    vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_BIT, g_st.stencil_mask[0]);
-    vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_BACK_BIT, g_st.stencil_mask[1]);
-    vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_BIT, g_st.stencil_vmask[0]);
-    vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_BACK_BIT, g_st.stencil_vmask[1]);
-    vkCmdSetRasterizerDiscardEnable(cb, g_st.discard);
+    c_one(sk, DS_DEPTH_TEST, vk_state_field(VKS_DS_DEPTH_TEST, ds));
+    c_one(sk, DS_DEPTH_WRITE, vk_state_field(VKS_DS_DEPTH_WRITE, ds));
+    c_one(sk, DS_DEPTH_OP, vk_state_compare((int)vk_state_field(VKS_DS_DEPTH_FUNC, ds)));
+    c_one(sk, DS_BOUNDS_TEST, g_st.depth_bounds && g_vk.caps.depth_bounds);
+    c_bounds(sk, g_st.bounds[0], g_st.bounds[1] < g_st.bounds[0] ? g_st.bounds[0] : g_st.bounds[1]);
+    c_one(sk, DS_STENCIL_TEST, vk_state_field(VKS_DS_STENCIL_TEST, ds));
+    c_stencil_op(sk, 0, vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_FAIL, ds)),
+                 vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_PASS, ds)),
+                 vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_DFAIL, ds)),
+                 vk_state_compare((int)vk_state_field(VKS_DS_FRONT_FUNC, ds)));
+    c_stencil_op(sk, 1, vk_state_stencil_op((int)vk_state_field(VKS_DS_BACK_FAIL, ds)),
+                 vk_state_stencil_op((int)vk_state_field(VKS_DS_BACK_PASS, ds)),
+                 vk_state_stencil_op((int)vk_state_field(VKS_DS_BACK_DFAIL, ds)),
+                 vk_state_compare((int)vk_state_field(VKS_DS_BACK_FUNC, ds)));
+    c_stencil(sk, DS_STENCIL_REF, 0, g_st.stencil_ref[0]);
+    c_stencil(sk, DS_STENCIL_REF, 1, g_st.stencil_ref[1]);
+    c_stencil(sk, DS_STENCIL_WRITE, 0, g_st.stencil_mask[0]);
+    c_stencil(sk, DS_STENCIL_WRITE, 1, g_st.stencil_mask[1]);
+    c_stencil(sk, DS_STENCIL_COMPARE, 0, g_st.stencil_vmask[0]);
+    c_stencil(sk, DS_STENCIL_COMPARE, 1, g_st.stencil_vmask[1]);
+    c_one(sk, DS_DISCARD, g_st.discard);
     uint32_t pm = vk_state_field(VKS_POLY_MODE, (const uint8_t *)&g_st.poly) & 3;
     uint32_t offs = vk_state_field(VKS_POLY_OFFSET, (const uint8_t *)&g_st.poly);
-    vkCmdSetDepthBiasEnable(cb, (offs >> (pm < 3 ? pm : 2) & 1) != 0);
-    vkCmdSetDepthBias(cb, g_st.bias[1], g_st.bias[2], g_st.bias[0]);
-    vkCmdSetBlendConstants(cb, g_st.blend_color);
+    c_one(sk, DS_BIAS_ON, (offs >> (pm < 3 ? pm : 2) & 1) != 0);
+    c_bias(sk, g_st.bias[1], g_st.bias[2], g_st.bias[0]);
+    c_blend(sk, g_st.blend_color);
     float lw = g_st.line_width > 0 ? g_st.line_width : 1.0f;
-    vkCmdSetLineWidth(cb, g_vk.caps.wide_lines ? lw : 1.0f);
+    c_line_width(sk, g_vk.caps.wide_lines ? lw : 1.0f);
     int restart_ok;
     vk_state_topology(0, &restart_ok);
-    vkCmdSetPrimitiveRestartEnable(cb, g_st.restart && (topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP ||
-                                                        topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP ||
-                                                        topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN));
+    c_one(sk, DS_RESTART, g_st.restart && (topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP ||
+                                          topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP ||
+                                          topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN));
 }
 
-static void bind_vertex_buffers(VkRec *r, const VkGfxKey *k) {
+static void bind_vertex_buffers(const VkGfxKey *k, const Sink *sink) {
     VkBuffer b[17];
     VkDeviceSize off[17], size[17], stride[17];
     uint32_t used = 0;
@@ -539,13 +630,107 @@ static void bind_vertex_buffers(VkRec *r, const VkGfxKey *k) {
             b[s] = vk_pool_zero(&zn), off[s] = 0, size[s] = zn, stride[s] = 0;
             vk_exec_once("vertex buffer", "vk exec: vertex stream %u has no buffer in a memory pool: zeros", s);
         }
-        vkCmdBindVertexBuffers2(r->cb, s, 1, &b[s], &off[s], &size[s], &stride[s]);
+        c_vb(sink, s, b[s], off[s], size[s], stride[s]);
     }
-    VkDeviceSize zoff = 0, zsize = 16, zstride = 0;
-    vkCmdBindVertexBuffers2(r->cb, 16, 1, &g_default_attr.buf, &zoff, &zsize, &zstride);
+    c_vb(sink, 16, g_default_attr.buf, 0, 16, 0);
 }
 
-// Indices the draw needs in another form: quads as triangle pairs, 8-bit indices where the device lacks them.
+// Where each recorded call's value is (DS_VP and DS_SC: their count, then that many entries).
+#define AT(f) {(uint16_t)offsetof(VkCbState, f), (uint16_t)sizeof(((VkCbState *)0)->f)}
+static const struct { uint16_t off, size; } FIELD[DS_COUNT] = {
+    [DS_VP] = AT(vp.n), [DS_SC] = AT(sc.n), [DS_CULL] = AT(one[0]), [DS_FRONT] = AT(one[1]), [DS_TOPO] = AT(one[2]),
+    [DS_DEPTH_TEST] = AT(one[3]), [DS_DEPTH_WRITE] = AT(one[4]), [DS_DEPTH_OP] = AT(one[5]),
+    [DS_BOUNDS_TEST] = AT(one[6]), [DS_STENCIL_TEST] = AT(one[7]), [DS_DISCARD] = AT(one[8]), [DS_BIAS_ON] = AT(one[9]),
+    [DS_RESTART] = AT(one[10]), [DS_STENCIL_OP] = AT(stencil_op[0]), [DS_STENCIL_OP + 1] = AT(stencil_op[1]),
+    [DS_STENCIL_REF] = AT(stencil[0][0]), [DS_STENCIL_REF + 1] = AT(stencil[0][1]),
+    [DS_STENCIL_WRITE] = AT(stencil[1][0]), [DS_STENCIL_WRITE + 1] = AT(stencil[1][1]),
+    [DS_STENCIL_COMPARE] = AT(stencil[2][0]), [DS_STENCIL_COMPARE + 1] = AT(stencil[2][1]), [DS_BOUNDS] = AT(bounds),
+    [DS_BIAS] = AT(bias), [DS_BLEND] = AT(blend), [DS_LINE_WIDTH] = AT(line_width), [DS_PIPE] = AT(pipe)};
+#undef AT
+
+// 1 when h does not hold w's value of call b.
+static int differs(const VkCbState *h, const VkCbState *w, int b) {
+    if (!(h->set >> b & 1)) return 1;
+    size_t n = b == DS_VP   ? sizeof w->vp.n + w->vp.n * sizeof *w->vp.v
+               : b == DS_SC ? sizeof w->sc.n + w->sc.n * sizeof *w->sc.r
+                            : FIELD[b].size;
+    return memcmp((const char *)h + FIELD[b].off, (const char *)w + FIELD[b].off, n) != 0;
+}
+
+static int vb_differs(const VkCbState *h, const VkCbState *w, uint32_t i) {
+    return !(h->vb_set >> i & 1) || h->vb[i] != w->vb[i] || h->voff[i] != w->voff[i] || h->vsize[i] != w->vsize[i] ||
+           h->vstride[i] != w->vstride[i];
+}
+
+// Call b with w's value.
+static void c_call(const Sink *s, int b, const VkCbState *w) {
+    if (b >= DS_CULL && b <= DS_RESTART) {
+        c_one(s, b, w->one[b - DS_CULL]);
+    } else if (b == DS_STENCIL_OP || b == DS_STENCIL_OP + 1) {
+        const uint32_t *o = w->stencil_op[b - DS_STENCIL_OP];
+        c_stencil_op(s, b - DS_STENCIL_OP, (VkStencilOp)o[0], (VkStencilOp)o[1], (VkStencilOp)o[2], (VkCompareOp)o[3]);
+    } else if (b >= DS_STENCIL_REF && b <= DS_STENCIL_COMPARE + 1) {
+        int k = (b - DS_STENCIL_REF) / 2, f = (b - DS_STENCIL_REF) % 2;
+        c_stencil(s, DS_STENCIL_REF + 2 * k, f, w->stencil[k][f]);
+    } else {
+        switch (b) {
+        case DS_VP: c_viewports(s, w->vp.n, w->vp.v); break;
+        case DS_SC: c_scissors(s, w->sc.n, w->sc.r); break;
+        case DS_BOUNDS: c_bounds(s, w->bounds[0], w->bounds[1]); break;
+        case DS_BIAS: c_bias(s, w->bias[0], w->bias[1], w->bias[2]); break;
+        case DS_BLEND: c_blend(s, w->blend); break;
+        case DS_LINE_WIDTH: c_line_width(s, w->line_width); break;
+        default: c_pipeline(s, w->pipe); break;
+        }
+    }
+}
+
+// --vk-dyn-diff 2: what part of the draw's state w the record h of the command buffer does not hold (-1: none), field by
+// field, apart from FIELD and differs (which it checks): a call's number, DS_COUNT + a vertex binding.
+static int held_wrong(const VkCbState *h, const VkCbState *w) {
+    if ((h->set & w->set) != w->set) return DS_COUNT + 17;
+    if (h->vp.n != w->vp.n || memcmp(h->vp.v, w->vp.v, w->vp.n * sizeof *w->vp.v)) return DS_VP;
+    if (h->sc.n != w->sc.n || memcmp(h->sc.r, w->sc.r, w->sc.n * sizeof *w->sc.r)) return DS_SC;
+    for (int i = 0; i <= DS_RESTART - DS_CULL; i++)
+        if (h->one[i] != w->one[i]) return DS_CULL + i;
+    if (memcmp(h->stencil_op, w->stencil_op, sizeof w->stencil_op)) return DS_STENCIL_OP;
+    if (memcmp(h->stencil, w->stencil, sizeof w->stencil)) return DS_STENCIL_REF;
+    if (memcmp(h->bounds, w->bounds, sizeof w->bounds)) return DS_BOUNDS;
+    if (memcmp(h->bias, w->bias, sizeof w->bias)) return DS_BIAS;
+    if (memcmp(h->blend, w->blend, sizeof w->blend)) return DS_BLEND;
+    if (memcmp(&h->line_width, &w->line_width, sizeof w->line_width)) return DS_LINE_WIDTH;
+    if (h->pipe != w->pipe) return DS_PIPE;
+    for (uint32_t i = 0; i < 17; i++)
+        if (w->vb_set >> i & 1 && (!(h->vb_set >> i & 1) || h->vb[i] != w->vb[i] || h->voff[i] != w->voff[i] ||
+                                   h->vsize[i] != w->vsize[i] || h->vstride[i] != w->vstride[i]))
+            return DS_COUNT + (int)i;
+    return -1;
+}
+
+// --vk-dyn-diff 1 and 2: the draw's state w (every call the full path made, recorded) sent where the command buffer does
+// not hold it; 2 makes no call and checks that r->held then holds w.
+static void send_changed(VkRec *r, const VkCbState *w) {
+    Sink s = {g_diff == 1 ? r->cb : VK_NULL_HANDLE, &r->held};
+    for (int b = 0; b < DS_COUNT; b++) {
+        if (!(w->set >> b & 1)) continue;
+        g_calls++;
+        if (differs(&r->held, w, b)) c_call(&s, b, w);
+        else g_avoided++;
+    }
+    for (uint32_t i = 0; i < 17; i++) {
+        if (!(w->vb_set >> i & 1)) continue;
+        g_calls++;
+        if (vb_differs(&r->held, w, i)) c_vb(&s, i, w->vb[i], w->voff[i], w->vsize[i], w->vstride[i]);
+        else g_avoided++;
+    }
+    int bad = g_diff == 2 ? held_wrong(&r->held, w) : -1;
+    if (bad < 0) return;
+    g_mismatch++;
+    vk_exec_once("dyn diff", "vk exec: --vk-dyn-diff 2: draw %llu: the command buffer would not hold the draw's %s %d "
+                 "with 1 (a wrong picture: report it)", (unsigned long long)g_draws, bad < DS_COUNT ? "call" : "vertex "
+                 "binding", bad < DS_COUNT ? bad : bad - DS_COUNT);
+}
+
 static int indices(VkRec *r, Draw *d, VkPrimitiveTopology *topo) {
     int quads = d->mode == NVN_DRAW_PRIMITIVE_QUADS;
     if (quads) *topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -642,6 +827,8 @@ static void trace_draw(const VkRec *r, const Draw *d, const VkPipe *p, VkPrimiti
     vk_trace_log("  first vertices:%s", n ? line : " none");
 }
 
+// One draw in the order Vulkan needs it: targets, key and pipeline, viewports, bindings, state, the call. Over 80
+// lines: each step that can fail skips the draw with its own reason and count, and the steps share the key and topology.
 static void draw(VkRec *r, Draw *d) {
     if (d->mode == NVN_DRAW_PRIMITIVE_PATCHES) g_patch_draws++;
     if (!g_st.render_enable) {
@@ -703,14 +890,18 @@ static void draw(VkRec *r, Draw *d) {
         g_skipped++;
         return;
     }
-    vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipe);
+    VkCbState want;   // the draw's state, recorded for --vk-dyn-diff 1 and 2
+    want.set = want.vb_set = 0;
+    Sink full = {g_diff == 1 ? VK_NULL_HANDLE : r->cb, g_diff ? &want : NULL};
+    c_pipeline(&full, p->pipe);
     if (!d->ind && !indices(r, d, &topo)) {   // an indirect draw binds its indices as it records
         vk_trace_log("draw of program %#llx: indices unusable: skipped", (unsigned long long)g_st.program);
         g_skipped++;
         return;
     }
-    dynamic_state(r, topo);
-    bind_vertex_buffers(r, &k);
+    dynamic_state(r, topo, &full);
+    bind_vertex_buffers(&k, &full);
+    if (g_diff) send_changed(r, &want);
     uint32_t inst = d->instances ? d->instances : 1;
     if (vk_trace_active()) {
         char label[96];
@@ -810,6 +1001,8 @@ H(h_dispatch) {
 
 // ---- the table
 static void init(void) {
+    g_diff = (int)cfg_int("vk-dyn-diff");
+    g_calls = g_avoided = g_mismatch = 0;
     static const struct { int id; Handler h; } T[] = {
 #define E(n, h) {NVN_ID_nvnCommandBuffer##n, h}
         E(BindProgram, h_bind_program), E(BindUniformBuffer, h_bind_ubo), E(BindUniformBuffers, h_bind_ubos),
@@ -896,6 +1089,10 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     vkCmdPipelineBarrier2(cb, &di);
 }
 
+void vk_exec_diff_counts(uint64_t *calls, uint64_t *avoided, uint64_t *mismatch) {
+    *calls = g_calls, *avoided = g_avoided, *mismatch = g_mismatch;
+}
+
 void vk_exec_stats_log(void) {
     rt_log("vk exec: %llu draws (%llu with tessellation stages), %llu dispatches, %llu skipped (logged above by "
            "reason), %llu render passes", (unsigned long long)g_draws, (unsigned long long)g_tess_draws,
@@ -904,6 +1101,12 @@ void vk_exec_stats_log(void) {
            "with tessellation stages", (unsigned long long)g_disabled, (unsigned long long)g_patch_draws,
            (unsigned long long)g_tess_binds);
     vk_indirect_stats_log();
+    if (g_diff)
+        rt_log("vk exec: --vk-dyn-diff %d: %llu state calls at draws, %llu of them not made (%.1f %%: the command "
+               "buffer held their values)%s", g_diff, (unsigned long long)g_calls, (unsigned long long)g_avoided,
+               g_calls ? 100.0 * (double)g_avoided / (double)g_calls : 0.0, g_diff == 2 ? (g_mismatch ? "; the "
+               "check found draws whose state 1 would not have sent (logged above)" : "; the check found none "
+               "that 1 would not have sent") : "");
     static const char *const VP_WHAT[2] = {"kept inside them (their projection changes)",
                                            "corrected in the program that fans out by its viewport mask"};
     for (int k = 0; k < 2; k++) {
