@@ -154,7 +154,7 @@ def reach(font: TTFont, cps) -> tuple[float, float]:
     u, gs, cmap = font['head'].unitsPerEm, font.getGlyphSet(), font.getBestCmap()
     top = bottom = 0.0
     for name in {cmap[c] for c in cps if c in cmap}:
-        pen = BoundsPen(gs)
+        pen = BoundsPen(gs, ignoreSinglePoints=True)
         gs[name].draw(pen)
         if pen.bounds:
             top, bottom = max(top, pen.bounds[3] / u), max(bottom, -pen.bounds[1] / u)
@@ -165,7 +165,7 @@ def glyph_box(font: TTFont, cp: int) -> tuple[float, float, float, float] | None
     name = font.getBestCmap().get(cp)
     if name is None:
         return None
-    pen = BoundsPen(font.getGlyphSet())
+    pen = BoundsPen(font.getGlyphSet(), ignoreSinglePoints=True)
     font.getGlyphSet()[name].draw(pen)
     return pen.bounds
 
@@ -232,8 +232,9 @@ def compare_text(t: int, con: TTFont, ours: TTFont, r: Report, list_all: bool) -
     r.say(f'   cap height {hc["cap"]:.3f}/{ho["cap"]:.3f}  x height {hc["x"]:.3f}/{ho["x"]:.3f} (console/ours, '
           'measured on H and x)')
     for k in ('cap', 'x'):
-        r.check(abs(hc[k] - ho[k]) <= THRESHOLDS['height'], f'type {t}: {k} height {ho[k]:.3f}, the console '
-                f'{hc[k]:.3f}')
+        if hc[k] == hc[k]:   # the console's font has the letter (its type 2 has no ASCII letters)
+            r.check(abs(hc[k] - ho[k]) <= THRESHOLDS['height'], f'type {t}: {k} height {ho[k]:.3f}, the console '
+                    f'{hc[k]:.3f}')
     ac, ao = advances(con), advances(ours)
     table = class_table(ac, ao)
     r.say('   class               n   console  ours   full: console  ours')
@@ -269,7 +270,7 @@ def icon_facts(font: TTFont) -> dict[int, tuple[tuple[float, float, float, float
     gs = font.getGlyphSet()
     out = {}
     for cp, name in font.getBestCmap().items():
-        b, a, p = BoundsPen(gs), AreaPen(gs), PerimeterPen(gs)
+        b, a, p = BoundsPen(gs, ignoreSinglePoints=True), AreaPen(gs), PerimeterPen(gs)
         for pen in (b, a, p):
             gs[name].draw(pen)
         if b.bounds is None or p.value == 0:

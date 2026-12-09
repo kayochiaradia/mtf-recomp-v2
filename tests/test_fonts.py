@@ -7,15 +7,22 @@ and the game runs check the built set: docs/dev/reference/fonts.md#how-to-test-i
 """
 
 import struct
+import tempfile
 import unittest
 from io import BytesIO
+from pathlib import Path
 
 from _load import ROOT, load
+from fontTools.cffLib import SubrsIndex
 from fontTools.fontBuilder import FontBuilder
+from fontTools.misc.psCharStrings import T2CharString
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
+cff_glyphs = load("tools/fonts/cff_glyphs.py", "cff_glyphs")   # text_fonts imports it by name
 text_fonts = load("tools/fonts/text_fonts.py", "text_fonts")
 button_font = load("tools/fonts/button_font.py", "button_font")
 glyph_map = load("tools/fonts/glyph_map.py", "glyph_map")
@@ -64,6 +71,75 @@ def tiny_font(mapping: dict[int, str]) -> bytes:
     return out.getvalue()
 
 
+def box_pen(pen, x0, y0, x1, y1):
+    """A clockwise rectangle (TrueType's direction for an outer contour)."""
+    pen.moveTo((x0, y0)), pen.lineTo((x0, y1)), pen.lineTo((x1, y1)), pen.lineTo((x1, y0)), pen.closePath()
+
+
+def latin_font(cap: int = 700) -> bytes:
+    """A stand-in for Noto Sans: H `cap` tall, x 500 tall, a zero 500 wide, a space 250 wide, A and alpha 600 wide,
+    and at U+0E3F (beyond every code page here) a glyph 1500 tall."""
+    glyphs = {".notdef": (500, None), "space": (250, None), "zero": (500, (50, 0, 450, cap)),
+              "H": (650, (50, 0, 600, cap)), "x": (500, (40, 0, 460, 500)), "A": (600, (20, 0, 580, cap)),
+              "alpha": (600, (40, 0, 560, 500)), "baht": (600, (40, -300, 560, 1500))}
+    cmap = {0x20: "space", 0x30: "zero", 0x48: "H", 0x78: "x", 0x41: "A", 0x3B1: "alpha", 0xE3F: "baht"}
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(list(glyphs))
+    fb.setupCharacterMap(cmap)
+    drawn = {}
+    for name, (_, rect) in glyphs.items():
+        pen = TTGlyphPen(None)
+        if rect:
+            box_pen(pen, *rect)
+        drawn[name] = pen.glyph()
+    fb.setupGlyf(drawn)
+    fb.setupHorizontalMetrics({n: (adv, rect[0] if rect else 0) for n, (adv, rect) in glyphs.items()})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    fb.setupNameTable({"familyName": "Stand-in", "styleName": "Regular"}, mac=False)
+    fb.setupOS2()
+    fb.setupPost()
+    out = BytesIO()
+    fb.font.save(out)
+    return out.getvalue()
+
+
+def tiny_cff() -> TTFont:
+    """A CFF font: glyph a draws a 300 x 500 box through local subroutine 0, its first move inside it (default width
+    500); glyph b the same with an explicit width of 600; glyph c moves first itself and then draws through
+    subroutine 1."""
+    subrs = SubrsIndex()
+    subrs.append(T2CharString(program=[100, 0, "rmoveto", 0, 500, 300, 0, 0, -500, "rlineto", "return"]))
+    subrs.append(T2CharString(program=[0, 500, 300, 0, 0, -500, "rlineto", "return"]))
+    fb = FontBuilder(1000, isTTF=False)
+    fb.setupGlyphOrder([".notdef", "a", "b", "c"])
+    fb.setupCharacterMap({0x61: "a", 0x62: "b", 0x63: "c"})
+    fb.setupCFF("Tiny", {"FullName": "Tiny"}, {".notdef": T2CharString(program=["endchar"]),
+                                                "a": T2CharString(program=[-107, "callsubr", "endchar"]),
+                                                "b": T2CharString(program=[600, -107, "callsubr", "endchar"]),
+                                                "c": T2CharString(program=[100, "hmoveto", -106, "callsubr",
+                                                                           "endchar"])},
+                {"defaultWidthX": 500, "nominalWidthX": 0, "Subrs": subrs})
+    fb.setupHorizontalMetrics({".notdef": (500, 0), "a": (500, 100), "b": (600, 100), "c": (500, 100)})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    fb.setupNameTable({"familyName": "Tiny", "styleName": "Regular"}, mac=False)
+    fb.setupOS2()
+    fb.setupPost()
+    return reload(fb.font)
+
+
+def reload(font: TTFont) -> TTFont:
+    out = BytesIO()
+    font.save(out)
+    return TTFont(BytesIO(out.getvalue()))
+
+
+def bounds(font: TTFont, name: str):
+    """The glyph's ink bounds (a lone move is not ink)."""
+    pen = BoundsPen(font.getGlyphSet(), ignoreSinglePoints=True)
+    font.getGlyphSet()[name].draw(pen)
+    return pen.bounds
+
+
 class TextFontTests(unittest.TestCase):
     def test_the_types_are_the_consoles_six_minus_the_buttons(self):
         self.assertEqual([t.type for t in text_fonts.TYPES], [0, 1, 2, 3, 4])
@@ -96,11 +172,96 @@ class TextFontTests(unittest.TestCase):
         self.assertEqual(text_fonts.keep_subset(whole, cjk), set(cjk))
 
     def test_the_metrics_keep_the_consoles_proportions(self):
-        # 901 / 123 / 1158 / 378 of 1024 units on a 1000-unit em (docs/dev/reference/fonts.md#metrics)
+        # 901 / 123 of 1024 units on a 1000-unit em; the Windows ascent and descent of types 0, 2 and 4 are 1158 and
+        # 378 of 1024 (docs/dev/reference/fonts.md#metrics)
         self.assertEqual(text_fonts.ASCENT, round(901 * 1000 / 1024))
         self.assertEqual(-text_fonts.DESCENT, round(123 * 1000 / 1024))
-        self.assertEqual(text_fonts.WIN_ASCENT, round(1158 * 1000 / 1024))
-        self.assertEqual(text_fonts.WIN_DESCENT, round(378 * 1000 / 1024))
+        wins = {t.type: t.win for t in text_fonts.TYPES}
+        for t in (0, 2, 4):
+            self.assertEqual(wins[t], (round(1158 * 1000 / 1024), round(378 * 1000 / 1024)))
+        self.assertEqual({t.type for t in text_fonts.TYPES if t.line_gap}, {3})
+
+    def test_the_full_em_characters(self):
+        gb = text_fonts.full_em(text_fonts.TYPES[1])
+        for cp in (0x3B1, 0x416, 0x101, 0x1D8, 0x2018, 0x4E00):   # Greek, Cyrillic, pinyin, a quote, an ideograph
+            self.assertIn(cp, gb)
+        self.assertNotIn(0x41, gb)                                 # ASCII: one byte
+        self.assertNotIn(0xE7, gb)                                 # c-cedilla: not in GB 2312
+        hangul = text_fonts.full_em(text_fonts.TYPES[4])
+        self.assertTrue({0xAC00, 0xD7A3, 0x3131, 0x3200, 0x327F} <= hangul)
+        self.assertNotIn(0x1100, hangul)                            # conjoining jamo stay as the font draws them
+        self.assertEqual(text_fonts.full_em(text_fonts.TYPES[0]), frozenset())
+
+    def test_the_latin_part_is_scaled_to_the_consoles_heights_and_set_in_its_cells(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = text_fonts.TextFont(1, "s.otf", "S", "sc", "subset", None, latin="stand-in.ttf",
+                                       full_em="gb2312")
+            (Path(d) / "stand-in.ttf").write_bytes(latin_font())
+            latin = text_fonts.Latin(spec, Path(d))
+        s = (788 + 589) / (700 + 500)
+        self.assertAlmostEqual(latin.scale, s)
+        self.assertEqual(latin.heights(), (round(700 * s), round(500 * s)))
+        self.assertEqual(latin.cell(0x30, "zero"), ((660 - 500 * s) / 2, 660))      # digits: tabular, centred
+        self.assertEqual(latin.cell(0x20, "space"), ((333 - 250 * s) / 2, 333))
+        self.assertEqual(latin.cell(0x3B1, "alpha"), ((1000 - 600 * s) / 2, 1000))   # GB 2312's Greek: a full em
+        self.assertEqual(latin.cell(0x41, "A"), (0.0, round(600 * s)))              # the rest: its own advance
+        pen = RecordingPen()
+        latin.drawing("A", 10)(pen)
+        self.assertEqual(pen.value[0], ("moveTo", ((20 * s + 10, 0),)))
+
+    def test_the_windows_box_holds_the_code_pages_glyphs_only(self):
+        spec = text_fonts.TextFont(0, "x.ttf", "X", None, "merged", None)
+        for cap, ascent in ((700, 1131), (1200, 1200)):
+            font = TTFont(BytesIO(latin_font(cap)))
+            text_fonts._vertical(font, spec, (1, 2))
+            # U+0E3F reaches 1500 up and 300 down, but cp932 has no such character: only H can raise the box
+            self.assertEqual((font["OS/2"].usWinAscent, font["OS/2"].usWinDescent), (ascent, 369))
+            self.assertEqual((font["OS/2"].sCapHeight, font["OS/2"].sxHeight), (1, 2))
+            self.assertEqual(font["hhea"].lineGap, 0)
+
+
+class CffGlyphsTests(unittest.TestCase):
+    def test_a_glyph_moved_sideways_keeps_its_subroutine(self):
+        font = tiny_cff()
+        glyphs = cff_glyphs.CffGlyphs(font)
+        glyphs.shift("a", 50, 600)    # from the default width to an explicit one
+        glyphs.shift("b", 50, 500)    # from an explicit width to the default
+        glyphs.shift("c", 50, 500)
+        font = reload(font)
+        cs = font["CFF "].cff.topDictIndex[0].CharStrings
+        for name, width in (("a", 600), ("b", 500), ("c", 500)):
+            self.assertEqual(bounds(font, name), (150, 0, 450, 500))
+            self.assertEqual(font["hmtx"][name], (width, 150))
+            cs[name].decompile()
+            self.assertIn("callsubr", cs[name].program)
+        self.assertEqual(cs["a"].program[:4], [600, 50, 0, "rmoveto"])   # the first move is the subroutine's
+        self.assertEqual(cs["b"].program[:3], [50, 0, "rmoveto"])
+        self.assertEqual(cs["c"].program[:2], [150, "hmoveto"])          # the glyph's own first move takes dx
+
+    def test_a_glyph_drawn_anew_and_one_added(self):
+        font = tiny_cff()
+        glyphs = cff_glyphs.CffGlyphs(font)
+        glyphs.draw_new("a", lambda pen: box_pen(pen, 10, -20, 210, 380), 300)
+        new = glyphs.add(lambda pen: box_pen(pen, 0, 0, 100, 100), 120, like="a")
+        glyphs.map({0x63: new})
+        font = reload(font)
+        self.assertEqual(bounds(font, "a"), (10, -20, 210, 380))
+        self.assertEqual(font["hmtx"]["a"], (300, 10))
+        self.assertEqual(font.getBestCmap()[0x63], new)
+        self.assertEqual((bounds(font, new), font["hmtx"][new]), ((0, 0, 100, 100), (120, 0)))
+        pen = RecordingPen()
+        font.getGlyphSet()["a"].draw(pen)
+        points = [p for op, args in pen.value if op in ("moveTo", "lineTo") for p in args]
+        area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True))
+        self.assertGreater(area, 0)   # counter-clockwise: PostScript's direction for an outer contour
+
+    def test_a_glyph_with_hints_is_not_moved(self):
+        font = tiny_cff()
+        cs = font["CFF "].cff.topDictIndex[0].CharStrings
+        cs["a"].decompile()
+        cs["a"].program[:0] = [0, 500, "hstem"]
+        with self.assertRaises(cff_glyphs.CffEditError):
+            cff_glyphs.CffGlyphs(font).shift("a", 10, 500)
 
 
 class ButtonSourceTests(unittest.TestCase):

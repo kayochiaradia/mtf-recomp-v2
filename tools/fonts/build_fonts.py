@@ -41,7 +41,7 @@ import text_fonts  # noqa: E402
 SHARED_MEMORY = 0x1100000
 HEADER = 8
 LICENCES = {'Noto Sans OFL.txt': 'OFL-Noto-Sans.txt', 'Noto Sans CJK LICENSE': 'OFL-Noto-Sans-CJK.txt'}
-SCRIPTS = ('build_fonts.py', 'text_fonts.py', 'button_font.py', 'buttons.toml')
+SCRIPTS = ('build_fonts.py', 'text_fonts.py', 'cff_glyphs.py', 'button_font.py', 'buttons.toml')
 BUTTONS_COPYRIGHT = ('Copyright 2026 the mtf-recomp-v2 contributors (MTFR Buttons: the drawings).\n'
                      'Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) '
                      '(the letters, from Noto Sans Bold).\n')

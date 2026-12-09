@@ -16,31 +16,45 @@ How, two ways (docs/dev/reference/fonts.md#what-we-ship):
   they are (half the size of TrueType for the same glyphs: the six fonts must fit the console's 17 MiB of shared
   memory, decision 0011). Chinese simplified keeps all the regional font has (GB 18030); Chinese traditional the cp950
   (Big5) repertoire and Korean the cp949 one, each with every symbol, kana and Latin letter of the font.
-Vertical metrics are set to the console's proportions (docs/dev/reference/fonts.md#metrics); names are our own (Noto
-is a trademark; the OFL names no Reserved Font Name for these fonts, renaming is still the clean way for a Modified
-Version); no hinting (the engine renders the unhinted CFF fonts of the game itself, measured).
+In both ways the Latin, Greek and Cyrillic letters are Noto Sans' (in the subsets they replace the letters the CJK font
+draws narrower than an em), scaled to the console's cap and x height, with the console's widths for the classes it
+sets alike (every digit, the space, and in the Chinese simplified and Korean fonts the characters set in a full em),
+and the console's vertical metrics (docs/dev/reference/fonts.md#metrics); names are our own (Noto is a trademark; the
+OFL names no Reserved Font Name for these fonts, renaming is still the clean way for a Modified Version); no hinting
+(the engine renders the unhinted CFF fonts of the game itself, measured).
 
 Used by build_fonts.py (`uv run python tools/fonts/build_fonts.py`).
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
+from cff_glyphs import CffGlyphs
 from fontTools import subset
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
+LATIN = 'NotoSans-Regular.ttf'
+LATIN_NARROW = 'NotoSans-SemiCondensed.ttf'
 # doc: docs/dev/reference/fonts.md#metrics
-# The console's built-in fonts put the ascent at 901 and the descent at 123 of 1024 units (types 0, 1, 2, 4 and 5;
-# type 3 is 880 and 120 of 1000, the same proportions), the typographic line gap at half an em, and the Windows
-# ascent and descent at 1158 and 378 of 1024. The same proportions on our 1000-unit em:
-ASCENT, DESCENT, TYPO_GAP, WIN_ASCENT, WIN_DESCENT = 880, -120, 500, 1131, 369
+# The console's built-in text fonts put the ascent at 880 and the descent at 120 of 1000 (901 and 123 of 1024 in the
+# fonts on a 1024-unit em) and the typographic line gap at half an em; ours the same.
+ASCENT, DESCENT, TYPO_GAP = 880, -120, 500
 UPM = 1000
+# The console's Latin letters, cap and x height per 1000: types 0, 1, 2 and 4 share one design, type 3 has its own
+HEIGHTS, HEIGHTS_TC = (788, 589), (765, 559)
+SPACES = (0x20, 0xA0)
+# Hangul syllables, compatibility jamo, parenthesised and circled Hangul: set in a full em in the Korean font
+HANGUL = ((0xAC00, 0xD7A3), (0x3131, 0x318E), (0x3200, 0x321E), (0x3260, 0x327F))
 # Latin, Greek, Cyrillic and their marks: taken from Noto Sans, so the merged fonts write them the same way
 LGC_RANGES = ((0x0000, 0x036F), (0x0370, 0x03FF), (0x0400, 0x052F), (0x1E00, 0x1EFF), (0x2C60, 0x2C7F),
               (0xA720, 0xA7FF))
@@ -53,31 +67,54 @@ OFL_URL = 'https://openfontlicense.org'
 
 @dataclass(frozen=True)
 class TextFont:
-    """One built-in font type of the set: its file, its own names, its sources and the code points it keeps."""
+    """One built-in font type of the set: its file, its own names, its sources, the code points it keeps and the
+    console's metrics it takes (docs/dev/reference/fonts.md#metrics)."""
     type: int
     file: str
     family: str        # the name the font engine reports (unique per type: the game loads several into one engine)
     cjk: str | None    # the region's Noto Sans CJK file, or None
     way: str           # 'merged' (TrueType drawn from Noto Sans and the CJK font) or 'subset' (the CJK font, CFF kept)
     charset: str | None   # the legacy code page whose repertoire limits the CJK part (None: all the CJK font has)
+    latin: str = LATIN    # the width of Noto Sans its Latin, Greek and Cyrillic letters are drawn from
+    heights: tuple[int, int] = HEIGHTS   # the cap and x height those letters are scaled to (the console's)
+    digit: int = 660      # every digit's advance (tabular, each digit centred)
+    space: int = 333      # the space's and the no-break space's advance
+    line_gap: int = 0     # hhea's line gap
+    win: tuple[int, int] = (1131, 369)   # the console's Windows ascent and descent, the least ours has
+    core: str = 'cp932'   # the code page whose characters' glyphs the Windows ascent and descent hold whole
+    full_em: str = ''     # set in a full em and centred: 'gb2312' (its two-byte characters), 'hangul' (HANGUL)
 
 
 # doc: docs/dev/reference/fonts.md#what-we-ship
 TYPES = (
     TextFont(0, 'standard.ttf', 'MTFR Sans', 'NotoSansJP-Regular.otf', 'merged', 'cp932'),
-    TextFont(1, 'chinese-simplified.otf', 'MTFR Sans SC', 'NotoSansSC-Regular.otf', 'subset', None),
-    TextFont(2, 'chinese-simplified-ext.ttf', 'MTFR Sans SC Ext', None, 'merged', None),
-    TextFont(3, 'chinese-traditional.otf', 'MTFR Sans TC', 'NotoSansTC-Regular.otf', 'subset', 'cp950'),
-    TextFont(4, 'korean.otf', 'MTFR Sans KR', 'NotoSansKR-Regular.otf', 'subset', 'cp949'),
+    TextFont(1, 'chinese-simplified.otf', 'MTFR Sans SC', 'NotoSansSC-Regular.otf', 'subset', None,
+             win=(991, 509), core='gbk', full_em='gb2312'),
+    TextFont(2, 'chinese-simplified-ext.ttf', 'MTFR Sans SC Ext', None, 'merged', None, core='gbk'),
+    TextFont(3, 'chinese-traditional.otf', 'MTFR Sans TC', 'NotoSansTC-Regular.otf', 'subset', 'cp950',
+             latin=LATIN_NARROW, heights=HEIGHTS_TC, digit=529, space=283, line_gap=500, win=(1135, 365),
+             core='cp950'),
+    TextFont(4, 'korean.otf', 'MTFR Sans KR', 'NotoSansKR-Regular.otf', 'subset', 'cp949', core='cp949',
+             full_em='hangul'),
 )
-LATIN = 'NotoSans-Regular.ttf'
 
 
 def in_ranges(cp: int, ranges: tuple[tuple[int, int], ...]) -> bool:
     return any(lo <= cp <= hi for lo, hi in ranges)
 
 
-def repertoire(codec: str) -> set[int]:
+def full_em(spec: TextFont) -> frozenset[int]:
+    """The code points the type sets in a full em, centred: what GB 2312 encodes in two bytes (its symbols, pinyin,
+    Greek and Cyrillic: a Chinese font draws them a full em wide) or the Hangul blocks."""
+    if spec.full_em == 'gb2312':
+        return frozenset(repertoire('gb2312') - set(range(0x20, 0x7F)))
+    if spec.full_em == 'hangul':
+        return frozenset(c for lo, hi in HANGUL for c in range(lo, hi + 1))
+    return frozenset()
+
+
+@cache
+def repertoire(codec: str) -> frozenset[int]:
     """The code points a legacy double-byte code page encodes (its single bytes and every lead/trail pair)."""
     out = set(range(0x20, 0x7F))
     for a in range(0x80, 0x100):
@@ -90,7 +127,7 @@ def repertoire(codec: str) -> set[int]:
                 out.update(ord(ch) for ch in bytes([a, b]).decode(codec))
             except UnicodeDecodeError:
                 pass
-    return out
+    return frozenset(out)
 
 
 def plan(spec: TextFont, latin: dict[int, str], cjk: dict[int, str] | None) -> dict[int, tuple[str, str]]:
@@ -129,6 +166,56 @@ def _draw(glyphset, name: str, cubic: bool):
     return pen.glyph()
 
 
+def _bounds(glyphset, name: str):
+    """The glyph's ink bounds (a lone move, cff_glyphs' shift in front of a subroutine, is not ink)."""
+    pen = BoundsPen(glyphset, ignoreSinglePoints=True)
+    glyphset[name].draw(pen)
+    return pen.bounds
+
+
+class Latin:
+    """The type's Noto Sans scaled to the console's cap and x height (one factor for both axes, so the letters keep
+    their shapes and side bearings), and the cell each scaled glyph takes: its own advance, or the console's width for
+    the classes the console sets alike (the digits, the space, the full-em characters), centred in it."""
+
+    def __init__(self, spec: TextFont, sources: Path):
+        self.spec, self.font = spec, TTFont(sources / spec.latin)
+        self.glyphs, self.cmap = self.font.getGlyphSet(), self.font.getBestCmap()
+        self.cap, self.x = (_bounds(self.glyphs, self.cmap[c])[3] for c in (0x48, 0x78))
+        self.scale = sum(spec.heights) / (self.cap + self.x)
+        self.full = full_em(spec)
+
+    def cell(self, cp: int, name: str) -> tuple[float, int]:
+        """(shift right, advance) of the code point's glyph once scaled."""
+        advance = self.font['hmtx'][name][0] * self.scale
+        if 0x30 <= cp <= 0x39:
+            target = self.spec.digit
+        elif cp in SPACES:
+            target = self.spec.space
+        elif cp in self.full:
+            target = UPM
+        else:
+            return 0.0, round(advance)
+        return (target - advance) / 2, target
+
+    def drawing(self, name: str, dx: float):
+        """A function drawing the glyph scaled and shifted right by dx into a pen (TrueType contours)."""
+        def draw(pen):
+            rec = DecomposingRecordingPen(self.glyphs)
+            self.glyphs[name].draw(rec)
+            rec.replay(TransformPen(pen, (self.scale, 0, 0, self.scale, dx, 0)))
+        return draw
+
+    def glyph(self, name: str, dx: float):
+        pen = TTGlyphPen(None)
+        self.drawing(name, dx)(pen)
+        return pen.glyph()
+
+    def heights(self) -> tuple[int, int]:
+        """The scaled cap and x height, for OS/2."""
+        return round(self.cap * self.scale), round(self.x * self.scale)
+
+
 def _names(spec: TextFont, copyright_: str, description: str) -> dict:
     ps = spec.family.replace(' ', '') + '-Regular'
     return {'copyright': copyright_, 'familyName': spec.family, 'styleName': 'Regular',
@@ -137,53 +224,68 @@ def _names(spec: TextFont, copyright_: str, description: str) -> dict:
             'licenseInfoURL': OFL_URL}
 
 
-def _vertical(font: TTFont, ymax: int, ymin: int) -> None:
-    font['hhea'].ascent, font['hhea'].descent, font['hhea'].lineGap = ASCENT, DESCENT, 0
+def reach(font: TTFont, cps) -> tuple[float, float]:
+    """How far above and below the baseline (font units) the glyphs of the given code points reach."""
+    gs, cmap = font.getGlyphSet(), font.getBestCmap()
+    top = bottom = 0.0
+    for name in {cmap[c] for c in cps if c in cmap}:
+        b = _bounds(gs, name)
+        if b:
+            top, bottom = max(top, b[3]), max(bottom, -b[1])
+    return top, bottom
+
+
+def _vertical(font: TTFont, spec: TextFont, heights: tuple[int, int]) -> None:
+    """The console's vertical metrics; the Windows ascent and descent raised where a glyph of the type's code page
+    reaches further (a glyph beyond the code page may reach past them, as none like it is in the console's font)."""
+    font['hhea'].ascent, font['hhea'].descent, font['hhea'].lineGap = ASCENT, DESCENT, spec.line_gap
     os2 = font['OS/2']
     os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = ASCENT, DESCENT, TYPO_GAP
-    os2.usWinAscent, os2.usWinDescent = max(WIN_ASCENT, ymax), max(WIN_DESCENT, -ymin)
+    top, bottom = reach(font, repertoire(spec.core))
+    os2.usWinAscent, os2.usWinDescent = max(spec.win[0], math.ceil(top)), max(spec.win[1], math.ceil(bottom))
+    os2.sCapHeight, os2.sxHeight = heights
     os2.fsType, os2.achVendID = 0, 'NONE'
 
 
 def build_merged(spec: TextFont, sources: Path, out: Path) -> Path:
-    latin_font = TTFont(sources / LATIN)
-    latin_set = latin_font.getGlyphSet()
+    latin = Latin(spec, sources)
     cjk_font = TTFont(sources / spec.cjk) if spec.cjk else None
     cjk_set = cjk_font.getGlyphSet() if cjk_font else None
-    chosen = plan(spec, latin_font.getBestCmap(), cjk_font.getBestCmap() if cjk_font else None)
+    chosen = plan(spec, latin.cmap, cjk_font.getBestCmap() if cjk_font else None)
     order = ['.notdef']
-    glyphs = {'.notdef': _draw(latin_set, '.notdef', False)}
-    advances = {'.notdef': latin_font['hmtx']['.notdef'][0]}
-    named: dict[tuple[str, str], str] = {}
+    glyphs = {'.notdef': _draw(latin.glyphs, '.notdef', False)}
+    advances = {'.notdef': latin.font['hmtx']['.notdef'][0]}
+    named: dict[tuple, str] = {}
     cmap: dict[int, str] = {}
     for cp in sorted(chosen):
         src, name = chosen[cp]
-        if (src, name) not in named:
+        cell = latin.cell(cp, name) if src == 'latin' else None
+        if (src, name, cell) not in named:
             new = f'g{len(order)}'
-            named[(src, name)] = new
+            named[(src, name, cell)] = new
             order.append(new)
             if src == 'latin':
-                glyphs[new], advances[new] = _draw(latin_set, name, False), latin_font['hmtx'][name][0]
+                glyphs[new], advances[new] = latin.glyph(name, cell[0]), cell[1]
             else:
                 glyphs[new], advances[new] = _draw(cjk_set, name, True), cjk_font['hmtx'][name][0]
-        cmap[cp] = named[(src, name)]
+        cmap[cp] = named[(src, name, cell)]
     fb = FontBuilder(UPM, isTTF=True)
     fb.setupGlyphOrder(order)
     fb.setupCharacterMap(cmap)
     fb.setupGlyf(glyphs)
     glyf = fb.font['glyf']
     fb.setupHorizontalMetrics({g: (advances[g], getattr(glyf[g], 'xMin', 0)) for g in order})
-    fb.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT, lineGap=0)
-    copyright_lines = [latin_font['name'].getDebugName(0)] + ([cjk_font['name'].getDebugName(0)] if cjk_font else [])
+    fb.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT, lineGap=spec.line_gap)
+    copyright_lines = [latin.font['name'].getDebugName(0)] + ([cjk_font['name'].getDebugName(0)] if cjk_font else [])
     fb.setupNameTable(_names(spec, ' '.join(c for c in copyright_lines if c),
                              'Modified Version (OFL-1.1) of Noto Sans' + (' and Noto Sans CJK' if cjk_font else '')
-                             + ': subset, merged and converted to TrueType by mtf-recomp-v2 tools/fonts'), mac=False)
-    src_os2 = (cjk_font or latin_font)['OS/2']
-    fb.setupOS2(usWeightClass=400, sxHeight=src_os2.sxHeight, sCapHeight=src_os2.sCapHeight, fsSelection=0x40,
-                ulCodePageRange1=src_os2.ulCodePageRange1, ulCodePageRange2=src_os2.ulCodePageRange2)
+                             + ': subset, merged, scaled and converted to TrueType by mtf-recomp-v2 tools/fonts'),
+                      mac=False)
+    src_os2 = (cjk_font or latin.font)['OS/2']
+    fb.setupOS2(usWeightClass=400, fsSelection=0x40, ulCodePageRange1=src_os2.ulCodePageRange1,
+                ulCodePageRange2=src_os2.ulCodePageRange2)
     fb.setupPost(keepGlyphNames=False)
-    _vertical(fb.font, max(getattr(glyf[g], 'yMax', 0) for g in order),
-              min(getattr(glyf[g], 'yMin', 0) for g in order))
+    _vertical(fb.font, spec, latin.heights())
     fb.font['OS/2'].recalcUnicodeRanges(fb.font)
     path = out / spec.file
     fb.save(str(path))
@@ -203,8 +305,8 @@ def build_subset(spec: TextFont, sources: Path, out: Path) -> Path:
     s = subset.Subsetter(opts)
     s.populate(unicodes=sorted(keep))
     s.subset(font)
-    names = _names(spec, copyright_, 'Modified Version (OFL-1.1) of Noto Sans CJK: subset by mtf-recomp-v2 '
-                                     'tools/fonts')
+    names = _names(spec, copyright_, 'Modified Version (OFL-1.1) of Noto Sans CJK and Noto Sans: subset, letters '
+                                     'redrawn and spaced by mtf-recomp-v2 tools/fonts')
     font['name'].names = []
     ids = {'copyright': 0, 'familyName': 1, 'styleName': 2, 'uniqueFontIdentifier': 3, 'fullName': 4, 'version': 5,
            'psName': 6, 'description': 10, 'licenseDescription': 13, 'licenseInfoURL': 14}
@@ -216,11 +318,37 @@ def build_subset(spec: TextFont, sources: Path, out: Path) -> Path:
     top.FullName, top.FamilyName = spec.family, spec.family
     for i, fd in enumerate(getattr(top, 'FDArray', None) or []):
         fd.FontName = f"{names['psName']}-{i}"
-    src_os2 = TTFont(sources / spec.cjk, lazy=True)['OS/2']
-    _vertical(font, src_os2.usWinAscent, -src_os2.usWinDescent)
+    latin = Latin(spec, sources)
+    redraw_letters(font, latin)
+    _vertical(font, spec, latin.heights())
     path = out / spec.file
     font.save(str(path))
     return path
+
+
+def redraw_letters(font: TTFont, latin: Latin) -> dict[str, int]:
+    """A subset's letters as the merged fonts': each Latin, Greek or Cyrillic character the CJK font draws narrower
+    than an em drawn anew from the type's Noto Sans in its cell; each full-em character it draws narrower moved to
+    the middle of an em (its outline and subroutines kept). Returns how many of each."""
+    glyphs = CffGlyphs(font)
+    hmtx = font['hmtx']
+    done: set[str] = set()
+    counts = {'drawn': 0, 'centred': 0}
+    for cp, name in sorted(font.getBestCmap().items()):
+        width = hmtx[name][0]
+        if name in done or width >= UPM:
+            continue
+        if in_ranges(cp, LGC_RANGES) and cp in latin.cmap:
+            dx, advance = latin.cell(cp, latin.cmap[cp])
+            glyphs.draw_new(name, latin.drawing(latin.cmap[cp], dx), advance)
+            counts['drawn'] += 1
+        elif cp in latin.full:
+            glyphs.shift(name, round((UPM - width) / 2), UPM)
+            counts['centred'] += 1
+        else:
+            continue
+        done.add(name)
+    return counts
 
 
 def build(spec: TextFont, sources: Path, out: Path) -> dict:
@@ -230,4 +358,4 @@ def build(spec: TextFont, sources: Path, out: Path) -> dict:
     made = TTFont(path, lazy=True)
     return {'type': spec.type, 'file': spec.file, 'family': spec.family, 'way': spec.way,
             'glyphs': made['maxp'].numGlyphs, 'code_points': len(made.getBestCmap()), 'bytes': path.stat().st_size,
-            'sources': [LATIN] * (spec.way == 'merged') + ([spec.cjk] if spec.cjk else [])}
+            'sources': [spec.latin] + ([spec.cjk] if spec.cjk else [])}

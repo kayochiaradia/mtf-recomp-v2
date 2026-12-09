@@ -49,14 +49,14 @@ skia-pathops 0.9.2):
 
 | Type | The console's role | Our file | Family | Made from | Glyphs | Code points | Bytes |
 |---|---|---|---|---|---|---|---|
-| 0 | standard: Latin, Greek, Cyrillic, Japanese and symbols | `standard.ttf` | MTFR Sans | TrueType drawn from Noto Sans (Latin, Greek, Cyrillic) and Noto Sans CJK JP (its kanji within the cp932 repertoire, every kana and symbol it has) | 11,833 | 12,142 | 2,800,392 |
-| 1 | Chinese simplified | `chinese-simplified.otf` | MTFR Sans SC | Noto Sans CJK SC cut to what it has (GB 18030), its CFF outlines kept | 30,708 | 30,890 | 6,872,276 |
-| 2 | Chinese simplified extension | `chinese-simplified-ext.ttf` | MTFR Sans SC Ext | Noto Sans (TrueType) | 2,966 | 2,965 | 328,892 |
-| 3 | Chinese traditional | `chinese-traditional.otf` | MTFR Sans TC | Noto Sans CJK TC within the cp950 (Big5) repertoire with every symbol, kana and Latin letter, CFF kept | 16,099 | 16,060 | 3,551,644 |
-| 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept | 19,211 | 19,406 | 2,583,084 |
+| 0 | standard: Latin, Greek, Cyrillic, Japanese and symbols | `standard.ttf` | MTFR Sans | TrueType drawn from Noto Sans (Latin, Greek, Cyrillic) and Noto Sans CJK JP (its kanji within the cp932 repertoire, every kana and symbol it has) | 11,833 | 12,142 | 2,801,640 |
+| 1 | Chinese simplified | `chinese-simplified.otf` | MTFR Sans SC | Noto Sans CJK SC cut to what it has (GB 18030), its CFF outlines kept; its Latin, Greek and Cyrillic from Noto Sans | 30,708 | 30,890 | 6,914,860 |
+| 2 | Chinese simplified extension | `chinese-simplified-ext.ttf` | MTFR Sans SC Ext | Noto Sans (TrueType) | 2,966 | 2,965 | 330,152 |
+| 3 | Chinese traditional | `chinese-traditional.otf` | MTFR Sans TC | Noto Sans CJK TC within the cp950 (Big5) repertoire with every symbol, kana and Latin letter, CFF kept; its Latin, Greek and Cyrillic from Noto Sans SemiCondensed | 16,099 | 16,060 | 3,591,880 |
+| 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept; its Latin, Greek and Cyrillic from Noto Sans | 19,211 | 19,406 | 2,669,232 |
 | 5 | Nintendo extension: button and system icons | `buttons.ttf` | MTFR Buttons | our drawings (`tools/fonts/buttons.toml`), letters from Noto Sans Bold | 358 | 1,028 | 66,916 |
 
-The six take 0xF74000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
+The six take 0xF9E000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
 keep their CFF outlines because TrueType made them 24.5 MB together, over 0x1100000 (measured on the first build). The
 font engine loads CFF: every `LoadFont` of the set returned error 0 in ja, ko, zh-Hans and zh-Hant (below). With the
 `shared-font` option the files may be anything the engine loads; at most 64 MiB each, not a collection (`.ttc`).
@@ -66,12 +66,32 @@ Also in `build/fonts/`: `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`
 
 ### Metrics
 
-The console's built-in fonts put the ascent at 901 and the descent at 123 of 1024 units (types 0, 1, 2, 4 and 5; type
-3 is 880 and 120 of 1000, the same proportions), the typographic line gap at half an em, and the Windows ascent and
-descent at 1158 and 378 of 1024. The game places a fallback glyph by these, so ours keep the proportions: the text
-fonts on a 1000-unit em, 880 / -120, gap 500, Windows 1131 / 369 (more where a glyph reaches further); the button font
-on 1024 units with the console's values, each icon centred on y = 390, the middle of that line box. No hinting: the
-engine renders the game's own fonts, which are unhinted CFF.
+The numbers are the console's, measured on the owner's firmware dump with `tools/fonts/compare_console.py` (below);
+ours are on a 1000-unit em (`tools/fonts/text_fonts.py` `TYPES`).
+
+- Vertical: the console's text fonts put the ascent at 880 and the descent at 120 of 1000 (901 and 123 of 1024 in those
+  on a 1024-unit em), the typographic line gap at half an em and hhea's at 0 (type 3: half an em), and the Windows
+  ascent and descent at each font's box: 1131 / 369 for types 0, 2 and 4, 991 / 509 for type 1, 1135 / 365 for type
+  3. The game places a fallback glyph by these, so ours are the same, the Windows pair raised only where a glyph of the
+  type's code page (cp932; GBK for types 1 and 2; Big5; cp949) reaches further, so none the role needs is cut: type 1's
+  ascent is 994. Glyphs beyond the code page may reach past them, as the console's fonts have none like them: the
+  vertical kana repeat marks U+3031 and U+3032 (1.323 em up, 0.549 down) in types 0, 1, 3 and 4, Latin capitals with
+  stacked marks, and in type 2 U+210A (0.429 down).
+- Letters: Latin, Greek and Cyrillic are Noto Sans' scaled to the console's cap and x height, measured on `H` and `x`
+  (one factor for both axes, so the shapes and side bearings keep their proportions). The console's types 0, 1, 2 and
+  4 share one Latin design, 0.788 and 0.589 em: Noto Sans times 1.1016. Its type 3 has its own, narrower, 0.765 and
+  0.559: Noto Sans SemiCondensed times 1.0592 (its small letters average 0.508 em wide, the console's 0.516; Noto
+  Sans' would be 0.561).
+- Widths of the classes the console sets alike: every digit 0.660 em (type 3: 0.529), centred; the space and the
+  no-break space 0.333 (0.283); in type 1 every character GB 2312 encodes in two bytes (its symbols, quotes, pinyin,
+  Greek and Cyrillic) a full em, centred; in type 4 the Hangul syllables, compatibility jamo, parenthesised and
+  circled Hangul a full em (Noto Sans CJK KR draws them 0.92), centred. Every other advance is the glyph's own: no
+  width is copied glyph by glyph.
+- In the subsets (types 1, 3, 4) the Latin, Greek and Cyrillic letters the CJK font draws narrower than an em are drawn
+  anew from Noto Sans; those it draws a full em wide (type 3's §, ±, ×, ÷) stay its own. Full-em characters are moved
+  to the middle of the em with their outlines and subroutines kept (`tools/fonts/cff_glyphs.py`).
+- The button font is on 1024 units with the console's values, each icon centred on y = 390, the middle of that line box.
+- No hinting: the engine renders the game's own fonts, which are unhinted CFF.
 
 ### Button glyphs
 
@@ -128,12 +148,12 @@ drawn so far in the old one, so the family is chosen once, when the shared memor
 
 `uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]`; `tools/build/build.py` runs it for a game
 build. It fetches the pinned sources once into `build/deps/dl/` (`tools/build/deps.py` `FONT_PINS`: Noto Sans 2.015
-Regular and Bold from the Noto project's site at commit 28b15b4b, the regional subsets of Noto Sans CJK 2.004 from
-noto-cjk at f8d15753, both licence texts; each SHA-256 checked, a mismatch refused), builds the five text fonts in
-parallel (`text_fonts.py`) and the button font with its map (`button_font.py`), copies the licences, refuses a set
-that does not fit the console's 0x1100000 bytes, and writes `stamp.json`. A build is kept while its stamp (the pins,
-the scripts, `buttons.toml`, fontTools' and skia-pathops' versions) is unchanged. Measured: 26.8 s with 4 jobs, the
-Chinese simplified font the longest (25.9 s); 0.5 s when up to date.
+Regular, SemiCondensed and Bold from the Noto project's site at commit 28b15b4b, the regional subsets of Noto Sans CJK
+2.004 from noto-cjk at f8d15753, both licence texts; each SHA-256 checked, a mismatch refused), builds the five text
+fonts in parallel (`text_fonts.py`, with `cff_glyphs.py` for the subsets' glyphs) and the button font with its map
+(`button_font.py`), copies the licences, refuses a set that does not fit the console's 0x1100000 bytes, and writes
+`stamp.json`. A build is kept while its stamp (the pins, the scripts, `buttons.toml`, fontTools' and skia-pathops'
+versions) is unchanged. Measured: 26.5 s with 4 jobs, the Chinese simplified font the longest; 0.5 s when up to date.
 
 ### Install
 
@@ -151,13 +171,15 @@ Nintendo controllers connect to the console, and the icons are always Nintendo's
 ## What we do the same and where we differ
 
 - Same: the commands, their layouts, a read-only shared memory, the header, the offset past it, the six types and
-  the role of each (which scripts it covers), the vertical metrics' proportions, the icons' code points and what each
-  depicts. With a Nintendo controller, a pad script or no controller, the icons are Nintendo's buttons.
+  the role of each (which scripts it covers), the vertical metrics, the letters' cap and x height, the widths of the
+  classes the console sets alike (Metrics), the icons' code points and what each depicts. With a Nintendo
+  controller, a pad script or no controller, the icons are Nintendo's buttons.
 - Different: the shapes. The letters are Noto's, not the console's typefaces, so a fallback character's width can
-  differ from the console's (line breaks in system text were not compared); the icons are our drawings.
+  differ from the console's outside those classes (measured: in the standard font, 231 code points below U+0250
+  differ by more than 2 % of an em; line breaks in system text were not compared); the icons are our drawings.
 - Different (a PC improvement, the owner's decision, 0011): with another controller in player 1's hands the icons show
   its buttons. `button-glyphs=nintendo` gives the console's behaviour.
-- Different: the shared memory is the set's size, page aligned (0xF74000), not the console's 0x1100000.
+- Different: the shared memory is the set's size, page aligned (0xF9E000), not the console's 0x1100000.
 - Assumption: the record's flag repeats the flag asked with (the game asks with 0); a Switch 2 trace of command 2010
   would verify it.
 - Assumption: the types the Switch 2 has (`BuiltInFontTypeOunce`, at most 6 by `GetBuiltInFontDataSet`) are 0 to 5;

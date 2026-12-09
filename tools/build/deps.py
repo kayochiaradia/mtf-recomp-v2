@@ -107,6 +107,8 @@ FONT_PINS = (
         'f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8', '', 'OFL-1.1'),
     Pin('NotoSans-Bold.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Bold.ttf',
         '87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9', '', 'OFL-1.1'),
+    Pin('NotoSans-SemiCondensed.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-SemiCondensed.ttf',
+        '502ac6468c79fb85d181cff3048a9fc8a6f46213e74187c4b13ee74c01bc40a6', '', 'OFL-1.1'),
     Pin('NotoSansJP-Regular.otf', '2.004', _CJK + 'SubsetOTF/JP/NotoSansJP-Regular.otf',
         'dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073', '', 'OFL-1.1'),
     Pin('NotoSansSC-Regular.otf', '2.004', _CJK + 'SubsetOTF/SC/NotoSansSC-Regular.otf',

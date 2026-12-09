@@ -47,23 +47,29 @@ and is OFL too (`OFL-MTFR-Buttons.txt`).
 The owner, looking at the game (2026-12-09): some of our fonts look different from the console's. Measured with
 `tools/fonts/compare_console.py` (`fonts.md#comparing-with-the-console`) against the owner's firmware dump of the six
 shared fonts, read on the developer's machine with the owner's permission; nothing of it entered the project, only the
-numbers below. Per em, console / ours; the set of main fa794bb (`build/fonts` as built by `build_fonts.py`).
+numbers below. Per em, console / ours; before: the set of main fa794bb (`build/fonts` as built by `build_fonts.py`);
+after: the set as changed below (`fonts.md#metrics`).
 
-| # | What | Before |
-|---|---|---|
-| 1 | cap height on `H` (types 0, 1, 4; 3) | 0.788 / 0.714 (type 0), 0.788 / 0.733 (1, 4); 0.765 / 0.733 (3) |
-| 1 | x height on `x` | 0.589 / 0.536 (0), 0.589 / 0.543 (1, 4); 0.559 / 0.543 (3) |
-| 1 | digits' advance (tabular on both) | 0.660 / 0.572 (0), 0.660 / 0.555 (1, 4); 0.529 / 0.555 (3) |
-| 1 | space's advance | 0.333 / 0.260 (0, 2), 0.333 / 0.224 (1, 4); 0.283 / 0.224 (3) |
-| 1 | code points below U+0250 whose advance differs by more than 2 % of an em | 265 (0), 106 (1), 192 (2), 168 (3), 169 (4) |
-| 2 | Hangul syllables at a full em (type 4) | 100 % / 0 % (ours 0.920) |
-| 2 | Hangul compatibility jamo at a full em (type 4) | 100 % / 0 % |
-| 3 | hhea line gap, type 3 | 0.500 / 0 |
-| 3 | Windows ascent / descent | type 0 1.131 0.369 / 1.323 0.549; 1: 0.991 0.509 / 1.160 0.369; 2: 1.131 0.369 / 1.131 0.389; 3: 1.135 0.365 / 1.160 0.369; 4: 1.131 0.369 / 1.160 0.369 |
-| 4 | code points the console maps that ours lacks | 17 (0), 1 (1), 330 (2), 626 (3), 344 (4) |
-| 5 | Greek / Cyrillic letters at a full em, type 1 | 100 % / 0 %; 100 % / 2 % |
-| 6 | icons whose box differs by more than 60 of 1024 units | 135 of 1,024 drawn by both |
-| 6 | the main menu's icons, largest box difference (units) | E0A4, E0A5, E0E4, E0E5 45; E0AB 47; E0AE 51; E0B5, E0B6 32; E0EF, E0F0 10 |
+The changes, in the order made: the comparison tool; the letters scaled to the console's cap and x height (Noto Sans
+times 1.1016; type 3, whose Latin is narrower on the console, from Noto Sans SemiCondensed times 1.0592), the console's
+widths for the digits, the space, GB 2312's two-byte characters in type 1 and the Hangul in type 4, its vertical
+metrics.
+
+| # | What | Before | After |
+|---|---|---|---|
+| 1 | cap height on `H` (types 0, 1, 4; 3) | 0.788 / 0.714 (type 0), 0.788 / 0.733 (1, 4); 0.765 / 0.733 (3) | 0.788 / 0.787 (0, 1, 2, 4); 0.765 / 0.756 (3) |
+| 1 | x height on `x` | 0.589 / 0.536 (0), 0.589 / 0.543 (1, 4); 0.559 / 0.543 (3) | 0.589 / 0.590; 0.559 / 0.568 (3) |
+| 1 | digits' advance (tabular on both) | 0.660 / 0.572 (0), 0.660 / 0.555 (1, 4); 0.529 / 0.555 (3) | 0.660 / 0.660; 0.529 / 0.529 (3) |
+| 1 | space's advance | 0.333 / 0.260 (0, 2), 0.333 / 0.224 (1, 4); 0.283 / 0.224 (3) | 0.333 / 0.333; 0.283 / 0.283 (3) |
+| 1 | code points below U+0250 whose advance differs by more than 2 % of an em | 265 (0), 106 (1), 192 (2), 168 (3), 169 (4) | 231, 67, 168, 154, 143 (letters drawn differently: no width table) |
+| 2 | Hangul syllables at a full em (type 4) | 100 % / 0 % (ours 0.920) | 100 % / 100 % |
+| 2 | Hangul compatibility jamo at a full em (type 4) | 100 % / 0 % | 100 % / 100 % |
+| 3 | hhea line gap, type 3 | 0.500 / 0 | 0.500 / 0.500 |
+| 3 | Windows ascent / descent | type 0 1.131 0.369 / 1.323 0.549; 1: 0.991 0.509 / 1.160 0.369; 2: 1.131 0.369 / 1.131 0.389; 3: 1.135 0.365 / 1.160 0.369; 4: 1.131 0.369 / 1.160 0.369 | the console's in every type, but type 1's ascent 0.994 (a GBK glyph needs it) |
+| 4 | code points the console maps that ours lacks | 17 (0), 1 (1), 330 (2), 626 (3), 344 (4) | |
+| 5 | Greek / Cyrillic letters at a full em, type 1 | 100 % / 0 %; 100 % / 2 % | 100 % / 100 %; 100 % / 100 % (with pinyin, quotes and GB 2312's other symbols) |
+| 6 | icons whose box differs by more than 60 of 1024 units | 135 of 1,024 drawn by both | |
+| 6 | the main menu's icons, largest box difference (units) | E0A4, E0A5, E0E4, E0E5 45; E0AB 47; E0AE 51; E0B5, E0B6 32; E0EF, E0F0 10 | |
 
 Facts learnt on the way (numbers and words only): the console's types 0, 1, 2 and 4 share one Latin design (the same
 heights and advances), type 3 has its own; the console's type 2 holds no ASCII letters or digits (its role is the
