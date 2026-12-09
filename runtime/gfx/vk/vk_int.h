@@ -361,6 +361,8 @@ void vk_exec_recent_log(void);   // the last programs the job being recorded dre
 void vk_exec_set_device_modes(int depth_minus_one, int lower_left);
 void vk_exec_barrier(VkCommandBuffer cb);   // every write before it seen by every access after it
 void vk_exec_stats_log(void);
+// The draw counters since the start (the performance monitor's, gfx_perf.h; any thread).
+void vk_exec_counts(uint64_t *draws, uint64_t *dispatches, uint64_t *passes, uint64_t *skipped);
 void vk_exec_destroy(void);
 
 // ---- the GPU's time per job and per frame (vk_gputime.c)
@@ -369,6 +371,7 @@ void vk_gputime_mark(VkCommandBuffer cb, VkQueryPool qp, int end);   // at a job
 void vk_gputime_done(VkQueryPool qp, uint64_t present);       // completion thread: the job finished (present: frame + 1)
 float vk_gputime_frame(uint64_t frame);
 uint64_t vk_tex_upload_total(void);                           // bytes uploaded to textures so far
+void vk_tex_counts(uint64_t *images, uint64_t *bytes);         // the images held now and their memory (any thread)
 void vk_sync_counters(uint64_t *record_ns, uint64_t *guest_wait_ns);                       // that frame's GPU work in ms; -1 unknown
 void vk_gputime_log(void);
 void vk_gputime_destroy(VkQueryPool qp);                    // NULL: the trace's pool
@@ -432,6 +435,11 @@ void vk_present_after_submit(uint64_t seq);   // the frame's work is queued: the
 void vk_present_stop(void);
 void vk_present_stats_log(void);
 int vk_present_window_open(void);   // 0 once the user closed the window
+// The last picture shown: its size and the size it was scaled to in the window; 0 before the first (any thread).
+void vk_present_sizes(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h);
+// The host display's refresh rate under the window when the swapchain was last made (0: not told) and whether it
+// presents with V-Sync (FIFO); 0, 0 before the first (any thread).
+void vk_present_pace(uint32_t *refresh_hz, uint32_t *vsync);
 // What the V-Sync and full-screen appliers asked of the present thread (the self-tests): the V-Sync now, the full
 // screen the window should be in (-1: as opened), whether the swapchain is still to be made again.
 void vk_present_wanted(int *vsync, int *fullscreen, int *remake);

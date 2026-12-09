@@ -908,6 +908,11 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     vkCmdPipelineBarrier2(cb, &di);
 }
 
+void vk_exec_counts(uint64_t *draws, uint64_t *dispatches, uint64_t *passes, uint64_t *skipped) {
+    *draws = __atomic_load_n(&g_draws, __ATOMIC_RELAXED), *dispatches = __atomic_load_n(&g_dispatches, __ATOMIC_RELAXED);
+    *passes = __atomic_load_n(&g_passes, __ATOMIC_RELAXED), *skipped = __atomic_load_n(&g_skipped, __ATOMIC_RELAXED);
+}
+
 void vk_exec_stats_log(void) {
     rt_log("vk exec: %llu draws (%llu with tessellation stages), %llu dispatches, %llu skipped (logged above by "
            "reason), %llu render passes", (unsigned long long)g_draws, (unsigned long long)g_tess_draws,

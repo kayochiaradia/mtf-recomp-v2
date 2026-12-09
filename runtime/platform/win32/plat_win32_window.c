@@ -304,6 +304,15 @@ void plat_window_size(PlatWindow *w, int *width, int *height) {
 
 int plat_window_focused(PlatWindow *w) { return InterlockedCompareExchange(&w->focused, 0, 0) != 0; }
 
+uint32_t plat_window_refresh_hz(PlatWindow *w) {
+    MONITORINFOEXW mi = {.cbSize = sizeof mi};
+    DEVMODEW dm = {.dmSize = sizeof dm};
+    if (!w || !GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi) ||
+        !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
+        return 0;
+    return dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 0;   // 0 and 1: "the hardware's default", not a rate
+}
+
 const char *plat_window_vk_extension(void) { return VK_KHR_WIN32_SURFACE_EXTENSION_NAME; }
 
 int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64_t *surface, char *why, size_t cap) {

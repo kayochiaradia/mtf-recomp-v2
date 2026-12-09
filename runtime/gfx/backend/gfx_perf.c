@@ -4,7 +4,8 @@
 
 static float null_gpu_ms(uint64_t frame) { return (void)frame, -1.0f; }
 static uint64_t null_pipelines(void) { return 0; }
-const GfxPerf gfx_null_perf = {"none", null_gpu_ms, null_pipelines};
+static int null_counters(GfxPerfCounters *c) { return (void)c, 0; }
+const GfxPerf gfx_null_perf = {"none", null_gpu_ms, null_pipelines, null_counters};
 
 static const GfxPerf *g_perf = &gfx_null_perf;
 const GfxPerf *gfx_perf(void) { return __atomic_load_n(&g_perf, __ATOMIC_ACQUIRE); }

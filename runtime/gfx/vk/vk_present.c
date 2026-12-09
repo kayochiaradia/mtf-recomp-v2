@@ -61,6 +61,8 @@ static uint64_t g_last_seq, g_reshown;
 static int g_remake;            // atomic: V-Sync changed, the swapchain is made again before the next picture
 static int g_fullscreen = -1;   // atomic: the full-screen setting the window should be in (-1: as opened)
 static int g_window_fullscreen; // what the window is in (present thread)
+static uint64_t g_sizes;        // atomic: the last picture's width, height, and the size shown (16 bits each)
+static uint32_t g_pace;         // atomic: the display's refresh in Hz under the window, bit 31 V-Sync (FIFO)
 
 // ---- the replay thread's side
 static int is_rgba8(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB; }
@@ -266,10 +268,13 @@ static int swapchain_make(void) {
     VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (uint32_t i = 0; i < g_nimages; i++) VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &g_done[i]));
     g_sw = ex.width, g_sh = ex.height, g_swap_fmt = f.format;
+    uint32_t hz = plat_window_refresh_hz(g_win);
+    __atomic_store_n(&g_pace, (hz & 0x7fffffffu) | (mode == VK_PRESENT_MODE_FIFO_KHR ? 0x80000000u : 0), __ATOMIC_RELAXED);
     vk_overlay_target_size(g_sw, g_sh);
     rt_log("vk present: swapchain %ux%u, %u images, %s, %s", g_sw, g_sh, g_nimages,
            mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "IMMEDIATE",
            f.format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : f.format == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "another format");
+    if (hz) rt_log("vk present: the window's display refreshes at %u Hz", hz);
     return 1;
 }
 
@@ -328,6 +333,7 @@ static void show(const Slot *s) {
     uint64_t dw = g_sw, dh = (uint64_t)g_sw * s->h / s->w;
     if (dh > g_sh) dh = g_sh, dw = (uint64_t)g_sh * s->w / s->h;
     int32_t x0 = (int32_t)((g_sw - dw) / 2), y0 = (int32_t)((g_sh - dh) / 2);
+    __atomic_store_n(&g_sizes, (uint64_t)s->w << 48 | (uint64_t)s->h << 32 | dw << 16 | dh, __ATOMIC_RELAXED);
     VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)s->w, (int32_t)s->h, 1}},
                      {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{x0, y0, 0}, {x0 + (int32_t)dw, y0 + (int32_t)dh, 1}}};
     vkCmdBlitImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
@@ -489,6 +495,17 @@ int vk_present_init(const VkPresentOptions *o) {
 }
 
 int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
+
+void vk_present_pace(uint32_t *refresh_hz, uint32_t *vsync) {
+    uint32_t v = __atomic_load_n(&g_pace, __ATOMIC_RELAXED);
+    *refresh_hz = v & 0x7fffffffu, *vsync = v >> 31;
+}
+
+void vk_present_sizes(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h) {
+    uint64_t v = __atomic_load_n(&g_sizes, __ATOMIC_RELAXED);
+    *in_w = (uint32_t)(v >> 48), *in_h = (uint32_t)(v >> 32 & 0xffff), *out_w = (uint32_t)(v >> 16 & 0xffff);
+    *out_h = (uint32_t)(v & 0xffff);
+}
 
 // ---- the settings that apply at once: V-Sync (the swapchain made again with the other present mode) and full
 // screen (the window's style). doc: docs/dev/reference/vk-present.md#v-sync

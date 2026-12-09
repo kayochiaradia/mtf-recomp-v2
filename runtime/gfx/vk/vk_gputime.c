@@ -84,8 +84,21 @@ static uint64_t perf_pipelines(void) {
     return made;
 }
 
+// The Dev level's counters: the draw counters, the textures, the pool write-backs, the picture's sizes.
+static int perf_counters(GfxPerfCounters *c) {
+    vk_exec_counts(&c->draws, &c->dispatches, &c->passes, &c->skipped);
+    vk_tex_counts(&c->textures, &c->texture_bytes);
+    c->upload_bytes = vk_tex_upload_total();
+    int mode;
+    uint64_t mirrors, copied;
+    vk_pool_counts(&mode, &mirrors, &copied, &c->write_back_bytes);
+    vk_present_sizes(&c->in_w, &c->in_h, &c->out_w, &c->out_h);
+    vk_present_pace(&c->refresh_hz, &c->vsync);
+    return 1;
+}
+
 const GfxPerf *vk_perf(void) {
-    static const GfxPerf p = {"vulkan", vk_gputime_frame, perf_pipelines};
+    static const GfxPerf p = {"vulkan", vk_gputime_frame, perf_pipelines, perf_counters};
     return &p;
 }
 

@@ -83,6 +83,25 @@ uint32_t plat_cpu_count(void) {
     return n > 0 ? (uint32_t)n : 1;
 }
 
+int plat_cpu_name(char *out, size_t n) {
+    char line[256];
+    if (n) out[0] = 0;
+    FILE *f = n ? fopen("/proc/cpuinfo", "r") : NULL;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "model name", 10)) continue;
+        const char *v = strchr(line, ':');
+        if (!v) continue;
+        for (v++; *v == ' ' || *v == '\t'; v++) {}
+        snprintf(out, n, "%s", v);
+        size_t k = strlen(out);
+        while (k && (out[k - 1] == '\n' || out[k - 1] == ' ')) out[--k] = 0;
+        break;
+    }
+    fclose(f);
+    return out[0] != 0;
+}
+
 // ---- locks
 void plat_mutex_lock(PlatMutex *m) { pthread_mutex_lock((pthread_mutex_t *)m->o); }
 void plat_mutex_unlock(PlatMutex *m) { pthread_mutex_unlock((pthread_mutex_t *)m->o); }
