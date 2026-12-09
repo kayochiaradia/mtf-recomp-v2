@@ -13,3 +13,4 @@ skia-pathops are dependencies in `pyproject.toml`, Pillow a development one).
 | `buttons.toml` | The icons' source: the shape library, the bases, the glyphs, every code point of the console's extension range with its function, the controller families and the keyboard |
 | `glyph_map.py` | Reads `buttons.map` and applies a family to the font as `runtime/sdk/services/pl_buttons.c` does (its Python twin, for the tests and the specimen sheet) |
 | `specimen.py` | Draws `build/fonts-specimen.png`: each family's icons in rows, every code point of U+E000 to U+E15F, a line in each of the game's 14 languages |
+| `compare_console.py` | Developer-only: measures the set against the console's fonts (a firmware dump the developer has; decoded in memory, nothing of it written but comparison pictures under `build/`) and exits 1 over its thresholds. Not run by the build or the gate |

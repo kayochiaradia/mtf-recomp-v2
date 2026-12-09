@@ -42,6 +42,36 @@ and is OFL too (`OFL-MTFR-Buttons.txt`).
   `buttons.toml` `[code]` table's functions and meanings). No outline, glyph image, character map or file of it was
   copied, traced or kept; every icon is drawn from geometric primitives and Noto letters.
 
+## Compared with the console's fonts (2026-12-09)
+
+The owner, looking at the game (2026-12-09): some of our fonts look different from the console's. Measured with
+`tools/fonts/compare_console.py` (`fonts.md#comparing-with-the-console`) against the owner's firmware dump of the six
+shared fonts, read on the developer's machine with the owner's permission; nothing of it entered the project, only the
+numbers below. Per em, console / ours; the set of main fa794bb (`build/fonts` as built by `build_fonts.py`).
+
+| # | What | Before |
+|---|---|---|
+| 1 | cap height on `H` (types 0, 1, 4; 3) | 0.788 / 0.714 (type 0), 0.788 / 0.733 (1, 4); 0.765 / 0.733 (3) |
+| 1 | x height on `x` | 0.589 / 0.536 (0), 0.589 / 0.543 (1, 4); 0.559 / 0.543 (3) |
+| 1 | digits' advance (tabular on both) | 0.660 / 0.572 (0), 0.660 / 0.555 (1, 4); 0.529 / 0.555 (3) |
+| 1 | space's advance | 0.333 / 0.260 (0, 2), 0.333 / 0.224 (1, 4); 0.283 / 0.224 (3) |
+| 1 | code points below U+0250 whose advance differs by more than 2 % of an em | 265 (0), 106 (1), 192 (2), 168 (3), 169 (4) |
+| 2 | Hangul syllables at a full em (type 4) | 100 % / 0 % (ours 0.920) |
+| 2 | Hangul compatibility jamo at a full em (type 4) | 100 % / 0 % |
+| 3 | hhea line gap, type 3 | 0.500 / 0 |
+| 3 | Windows ascent / descent | type 0 1.131 0.369 / 1.323 0.549; 1: 0.991 0.509 / 1.160 0.369; 2: 1.131 0.369 / 1.131 0.389; 3: 1.135 0.365 / 1.160 0.369; 4: 1.131 0.369 / 1.160 0.369 |
+| 4 | code points the console maps that ours lacks | 17 (0), 1 (1), 330 (2), 626 (3), 344 (4) |
+| 5 | Greek / Cyrillic letters at a full em, type 1 | 100 % / 0 %; 100 % / 2 % |
+| 6 | icons whose box differs by more than 60 of 1024 units | 135 of 1,024 drawn by both |
+| 6 | the main menu's icons, largest box difference (units) | E0A4, E0A5, E0E4, E0E5 45; E0AB 47; E0AE 51; E0B5, E0B6 32; E0EF, E0F0 10 |
+
+Facts learnt on the way (numbers and words only): the console's types 0, 1, 2 and 4 share one Latin design (the same
+heights and advances), type 3 has its own; the console's type 2 holds no ASCII letters or digits (its role is the
+symbols and accented letters GB 2312 lacks); its types 2 and 4 map the C0 controls to an empty glyph a space wide; its
+Windows ascent and descent equal each font's box; the box of 828 units (x 103 to 931) first taken as typical of the
+console's icons is that of its legacy pictographs and empty squares: its face buttons are 976 units wide, wider than
+ours (940).
+
 ## Measured in the game (this project's runtime)
 
 With a scratch trace of `nn::fontll::ScalableFontEngine` (not kept, `fonts.md#measurements`): the game has a 512 KB

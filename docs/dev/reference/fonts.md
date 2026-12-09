@@ -189,7 +189,8 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
   points, the metrics, every code point of the console's range listed once in `buttons.toml`, every glyph, shape and
   base it names, the face layouts, the keyboard names against `runtime/input/pad_map.c`, the hand-written character
   map read back by fontTools, a family and the keyboard applied as the runtime applies them, the shared memory's
-  layout and the file names against `pl_fonts.c`.
+  layout and the file names against `pl_fonts.c`. `tests.test_font_compare`: the comparison tool below on tiny made-up
+  fonts.
 - Self-tests (`runtime/tests/test_services.c`, `test_input.c`): `services-pl` (six made-up fonts in a font folder:
   records, the shared memory, each header and font), `services-pl-parts` (the `shared-font` forms, the layout, a
   made-up font's character map slots and composite rewritten for a family and the keyboard, the families of the
@@ -199,6 +200,41 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
   to `buttons.toml`.
 - In the game: `--gpu vulkan --window-focus 0 --pad-script docs/dev/game/routes/main-menu.txt --save-dir <a save with the tutorial done>
   --shots 1000-1650/50` and the title screen's prompt, once per `button-glyphs` value to check.
+- Against the console's fonts, on a developer's machine that has a firmware dump of them: below.
+
+### Comparing with the console
+
+`uv run python tools/fonts/compare_console.py --console <dump folder> [--ours build/fonts] [--sheets
+build/fonts-compare] [--no-sheets] [--list]` measures the set against the console's six fonts and exits 1 when a
+number is over its threshold (each one printed as `over: ...`), 2 when a file is missing. Developer-only: neither the
+build nor the gate runs it, because it needs a dump of the console's firmware fonts that the project never asks for
+(decision 0011). The console's fonts are a measuring reference: decoded in memory (each little-endian word XOR
+`0x06186249`, then the 8-byte header dropped; a bare TrueType file is taken as it is), never copied into the repository
+or the build, and the only files the tool writes are the comparison pictures, refused inside the repository outside
+`build/` (git-ignored). The dump's files are found by type: `0-standard.bfttf` ... `5-nintendo-extension.bfttf`, or the
+firmware's names (`FontStandard.bfttf` ...).
+
+What it prints, per text type (console / ours, per em): the code points the console maps and ours lacks (beyond
+`KNOWN_GAPS`, each with its reason), the vertical metrics and the font's box, how far our glyphs at the console's code
+points reach, the cap and x height measured on the outlines of `H` and `x`, the mean advance and the share at a full em
+of each class (digits, space, Latin capitals and small letters, Greek, Cyrillic, kana, Hangul syllables and jamo,
+ideographs, full-width forms), and how many shared code points differ in advance by more than 2 % of an em. For the
+icons: each code point's box on a 1024-unit em and its stroke (twice the ink area over the outline's length), the
+medians per drawing class of `buttons.toml` (the recipe's base), and the ten icons the game draws up to the main menu.
+
+| Threshold | Value | Why |
+|---|---|---|
+| cap and x height | 0.01 em | the Latin part is scaled to the console's proportions (Metrics) |
+| digits, space | 0.01 em | the two classes whose width the console sets for every glyph alike |
+| full-width classes | at most 5 % short of the console's share | a class the console sets at a full em is ours at a full em |
+| hhea and typographic metrics | 0.002 em | the console's, as numbers |
+| Windows ascent and descent | from the console's to what our glyphs at the console's code points need | never below the console's; above it only where a glyph the console also maps would be cut (Metrics) |
+| missing code points | none outside `KNOWN_GAPS` | each gap has a written reason (What we ship) |
+| icon boxes | none more than 60 units of 1024 from the console's; the ten main-menu icons within 40 | Button glyphs |
+
+The sheets (`--sheets`, default `build/fonts-compare/`): `text.png`, sample lines of each type with the console's line
+in black above ours in blue at the same size, and `buttons-<n>.png`, every icon the console draws, its drawing on the
+left in black and ours on the right in blue. They show the console's drawings: they stay in `build/`.
 
 ## Known problems
 
