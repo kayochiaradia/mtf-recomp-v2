@@ -9,6 +9,7 @@ only; no game files.
 | `_fake.py` | Builders of made-up game files: tiny NSOs (raw and lz4) and NROs, optionally holding given instruction words, an npdm, a game folder; puts `recomp/` and `tools/prepare/` on the path |
 | `test_check_content.py` | `tools/git/check_content.py` |
 | `test_coverage_make.py` | `tools/coverage/make.py` (merge, kinds, migration of a table without `kind`) |
+| `test_launcher.py` | `tools/build/launcher_exe.py`: the pinned Rust toolchain found by path, the build and gate commands, the version (the launcher's Rust tests run in the gate's launcher step) |
 | `test_gate.py` | the coverage check and the `doc:` reference check of `tools/gate.py` |
 | `test_nup.py` | `tools/prepare/nup.py`: base only, base + update, zstd entries, hash mismatch, truncated or damaged packages, CLI |
 | `test_nso_versions.py` | `recomp/nso.py` (lz4 decoder, segments, MOD0, symbols, errors) and `recomp/versions.py` (detection and its errors) |
