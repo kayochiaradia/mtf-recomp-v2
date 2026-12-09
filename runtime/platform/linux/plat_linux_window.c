@@ -333,6 +333,7 @@ int plat_window_pump(PlatWindow *w) {
 
 void plat_window_size(PlatWindow *w, int *width, int *height) { *width = w->w, *height = w->h; }
 int plat_window_focused(PlatWindow *w) { return w->focused; }
+uint32_t plat_window_refresh_hz(PlatWindow *w) { return (void)w, 0; }   // not read on Linux (XRandR not used)
 const char *plat_window_vk_extension(void) { return VK_KHR_XLIB_SURFACE_EXTENSION_NAME; }
 
 int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64_t *surface, char *why, size_t cap) {

@@ -182,6 +182,35 @@ Default: Medium. Takes effect at once. In `settings.toml`: `menu-size`.
 | Medium | The default. |
 | Large | Larger text, for a TV across the room. |
 
+### Performance monitor
+
+**Performance monitor** Numbers over the game, laid out as Longshot's FPS counter: the frame rate, and as much more as
+you choose. F10 steps through these levels while you play. Off by default: the console shows none.
+
+Default: Off. Takes effect at once. In `settings.toml`: `perf-monitor`.
+
+| Choice | What it does |
+|---|---|
+| Off | Nothing over the game. The default. |
+| FPS | The frame rate: frames shown a second over the last half second. |
+| Frame time | And the frame time, with its 1% low: the mean time of the slowest 1% of frames of the last 10 seconds. |
+| Graph | And a graph of the last 4 seconds' frame times, with a dashed line at the game's 60 frames a second. |
+| Breakdown | And the graphics card's time per frame, the shaders built and the draws left out in the last 4 seconds (red dots mark them in the graph). The frame's parts show - : this game does not measure them. |
+| Dev | And, for debugging, the renderer's own numbers (video memory, textures, draws, dispatches and render passes a frame, draws skipped, texture uploads, pipelines built) and the version, processor, graphics card, driver and render size. |
+
+**Monitor position** The corner of the window the monitor sits in. While this menu is open it shows its frame rate and
+frame time at the top right, under the menu's tabs.
+
+Default: Top right. Takes effect at once. In `settings.toml`: `perf-position`. Shown when: Performance monitor is not
+Off.
+
+| Choice | What it does |
+|---|---|
+| Top right | The window's top right corner. The default. |
+| Top left | The window's top left corner. |
+| Bottom right | The window's bottom right corner. |
+| Bottom left | The window's bottom left corner. |
+
 ### About
 
 **About** The version, your graphics card and its driver, where your saves and settings are, and the licences.

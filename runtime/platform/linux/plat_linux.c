@@ -83,6 +83,25 @@ uint32_t plat_cpu_count(void) {
     return n > 0 ? (uint32_t)n : 1;
 }
 
+int plat_cpu_name(char *out, size_t n) {
+    char line[256];
+    if (n) out[0] = 0;
+    FILE *f = n ? fopen("/proc/cpuinfo", "r") : NULL;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "model name", 10)) continue;
+        const char *v = strchr(line, ':');
+        if (!v) continue;
+        for (v++; *v == ' ' || *v == '\t'; v++) {}
+        snprintf(out, n, "%s", v);
+        size_t k = strlen(out);
+        while (k && (out[k - 1] == '\n' || out[k - 1] == ' ')) out[--k] = 0;
+        break;
+    }
+    fclose(f);
+    return out[0] != 0;
+}
+
 // ---- locks
 void plat_mutex_lock(PlatMutex *m) { pthread_mutex_lock((pthread_mutex_t *)m->o); }
 void plat_mutex_unlock(PlatMutex *m) { pthread_mutex_unlock((pthread_mutex_t *)m->o); }
@@ -227,6 +246,7 @@ static uint64_t clock_ns(clockid_t id) {
 }
 
 uint64_t plat_thread_cpu_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
+uint64_t plat_thread_run_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
 uint64_t plat_process_cpu_ns(void) { return clock_ns(CLOCK_PROCESS_CPUTIME_ID); }
 
 void plat_process_memory(uint64_t *now, uint64_t *peak) {   // VmRSS and VmHWM of /proc/self/status

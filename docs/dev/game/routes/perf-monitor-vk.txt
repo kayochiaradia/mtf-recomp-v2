@@ -1,0 +1,54 @@
+# Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: the performance monitor over the
+# title screen at Longshot's levels. F10 five times, 3 s apart (fps, frametime, graph, breakdown, dev); then the
+# settings menu (Plus and Minus) with the monitor's head over it at the top right; on the Interface tab its position
+# goes to Bottom right (over the menu it stays at the top right, as Longshot's) and its level to Breakdown, through the
+# rows; B closes the menu and the monitor is drawn alone again, the breakdown at bottom right; F10 twice more (dev,
+# off); then the main menu with the monitor hidden. Each change is logged (`ui: F10: ...`, `cfg: perf-monitor = ...
+# (menu)`, then `ui: performance monitor <level> at <corner>: <what it shows>`), and the end of the run gives its cost:
+# docs/tested/settings.md. Built 2026-12-08, levels 2026-12-09 (docs/dev/reference/perf-monitor.md#how-to-test-it).
+# Run: mtf-recomp --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/perf-monitor-vk.txt
+#      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 66
+20 A       # the title movie: skipped
+20.15 -
+24 KEY=F10 # off -> fps
+24.15 -
+27 KEY=F10 # fps -> frametime
+27.15 -
+30 KEY=F10 # frametime -> graph
+30.15 -
+33 KEY=F10 # graph -> breakdown
+33.15 -
+36 KEY=F10 # breakdown -> dev
+36.15 -
+40 PLUS+MINUS   # the menu opens on Graphics: the monitor's head over it, top right
+40.3 -
+40.6 R     # Sound
+40.75 -
+41 R       # Controls
+41.15 -
+41.4 R     # Game
+41.55 -
+41.8 R     # Interface: Menu language focused
+41.95 -
+42.2 DOWN  # Menu size
+42.35 -
+42.6 DOWN  # Performance monitor (Dev)
+42.75 -
+43 DOWN    # Monitor position (Top right)
+43.15 -
+43.4 RIGHT # Top left
+43.55 -
+43.8 RIGHT # Bottom right: over the menu the head stays at the top right
+43.95 -
+45.4 UP    # Performance monitor
+45.55 -
+45.8 LEFT  # Dev -> Breakdown
+45.95 -
+47 B       # the menu closes: the monitor alone, the breakdown at bottom right
+47.15 -
+51 KEY=F10 # breakdown -> dev
+51.15 -
+55 KEY=F10 # dev -> off
+55.15 -
+57 A       # the title screen: the main menu, the monitor hidden
+57.15 -

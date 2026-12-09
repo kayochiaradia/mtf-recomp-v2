@@ -61,11 +61,11 @@ id = "game"
 tab = true
 sections = ["language", "amiibo"]
 
-# The menu itself: its language and size, and the About page.
+# The menu itself: its language and size, the performance monitor, and the About page.
 [[page]]
 id = "interface"
 tab = true
-sections = ["menu", "about"]
+sections = ["menu", "performance", "about"]
 
 [[page]]
 id = "advanced"
@@ -154,6 +154,20 @@ env = "MTF_MENU_SIZE"
 type = "str"
 default = "medium"
 help = "the settings menu's size on the screen: small, medium or large"
+
+[[option]]
+key = "perf-monitor"
+env = "MTF_PERF_MONITOR"
+type = "str"
+default = "off"
+help = "the performance monitor over the game, Longshot's FPS counter's levels (F10 cycles them): off, fps, frametime, graph, breakdown or dev (perf-monitor.md)"
+
+[[option]]
+key = "perf-position"
+env = "MTF_PERF_POSITION"
+type = "str"
+default = "top-right"
+help = "the performance monitor's corner of the window: top-right, top-left, bottom-right or bottom-left"
 
 [[option]]
 key = "language"
@@ -909,6 +923,27 @@ section = "menu"
 kind = "choice"
 applies = "live"
 choices = [{ value = "small" }, { value = "medium" }, { value = "large" }]
+launcher = false
+
+# The performance monitor (docs/dev/reference/perf-monitor.md): F10 cycles the first row's values in this order.
+[[row]]
+setting = "perf-monitor"
+page = "interface"
+section = "performance"
+kind = "choice"
+applies = "live"
+choices = [{ value = "off" }, { value = "fps" }, { value = "frametime" }, { value = "graph" }, { value = "breakdown" },
+           { value = "dev" }]
+launcher = false   # drawn by the game over its own picture, with F10 at hand there
+
+[[row]]
+setting = "perf-position"
+page = "interface"
+section = "performance"
+kind = "choice"
+applies = "live"
+choices = [{ value = "top-right" }, { value = "top-left" }, { value = "bottom-right" }, { value = "bottom-left" }]
+visible = [{ setting = "perf-monitor", is_not = ["off"] }]
 launcher = false
 
 [[row]]

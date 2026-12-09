@@ -13,6 +13,7 @@
 
 #include "base/cfg.h"
 #include "base/log.h"
+#include "base/mem_account.h"
 #include "memory/mem.h"
 #include "nvn/gfx_backend.h"
 #include "nvn/nvn.h"
@@ -342,6 +343,24 @@ static void t_vk_swizzle(Cpu *c) {
     }
 }
 
+// The performance monitor's VRAM line and footer, read as a run reads them, from the device just made (the PC's GPU,
+// never a console number): the budget the driver gives of the device-local heaps is above 64 MiB and at most their
+// size (the Vulkan specification's bound on heapBudget), this process's use at most that size; the device's name and
+// driver are told. doc: docs/dev/reference/perf-monitor.md#the-sources
+static void perf_figures_check(void) {
+    uint64_t used = 0, budget = 0, local = 0;
+    for (uint32_t i = 0; i < g_vk.memp.memoryHeapCount; i++)
+        if (g_vk.memp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local += g_vk.memp.memoryHeaps[i].size;
+    int told = ma_gpu_memory(&used, &budget);
+    CHECK_EQ(told, g_vk.caps.memory_budget ? 1 : 0);   // told exactly when the driver has VK_EXT_memory_budget
+    if (told) CHECK(budget >= (64ull << 20) && budget <= local && used <= local);
+    char name[160], driver[64];
+    vk_ctx_device_text(name, sizeof name, driver, sizeof driver);
+    CHECK(name[0] && driver[0]);
+    rt_log("selftest: gfx-vk-replay: the monitor's VRAM %.3f of %.3f GiB (device-local heaps %.3f GiB), GPU \"%s\", "
+           "driver \"%s\"", used / 1073741824.0, budget / 1073741824.0, local / 1073741824.0, name, driver);
+}
+
 static void t_vk_replay(Cpu *c) {
     (void)c;
     char why[512], dir[1000], path[1100], shots[1100];
@@ -368,6 +387,7 @@ static void t_vk_replay(Cpu *c) {
         gfx_host_set(NULL);
         return;
     }
+    perf_figures_check();   // while the device is up (the replay's end takes it down)
     ReplayOptions o = {0, 0};
     ReplayStats st;
     uint64_t validation_before = vk_backend_validation_count();

@@ -2,6 +2,7 @@
 // doc: docs/dev/reference/vk-backend.md
 #pragma once
 #include "backend/gfx_overlay.h"
+#include "backend/gfx_perf.h"
 #include "nvn/gfx_backend.h"
 
 typedef struct {
@@ -33,6 +34,8 @@ uint64_t vk_backend_validation_count(void);
 // The overlay this back end draws over the window's picture (the settings menu's lists): gfx_overlay.h's GfxOverlay.
 // doc: docs/dev/reference/ui.md#the-vulkan-overlay
 const GfxOverlay *vk_overlay(void);
+// What the performance monitor reads of this back end (gfx_perf.h): vk_gputime.c's GPU time per frame, the pipelines.
+const GfxPerf *vk_perf(void);
 // The device in use and its driver, as text (the settings menu's About page); "" before the device is made.
 void vk_ctx_device_text(char *name, size_t ncap, char *driver, size_t dcap);
 // The settings the present thread applies at once (vsync, fullscreen): their appliers registered. Before the settings

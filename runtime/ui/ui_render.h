@@ -12,6 +12,6 @@
 // The golden scene (every kind of shape, the logo, text in each script the menu shows, button and key icons) drawn
 // into rgb (w x h, 3 bytes a pixel, rows w * 3 apart). 0 with why when the fonts cannot be read.
 int ui_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap);
-// The golden scene and the menu's pages written into dir as PNGs (ui-golden.png, menu-<page>.png, the dialogs);
-// returns how many, or -1 with why.
+// The golden scene and the menu's pages written into dir as PNGs (ui-golden.png, menu-<page>.png, the dialogs), with
+// the performance monitor's (perf-over-menu.png here, the rest by ui_perf_render.h); returns how many, or -1 with why.
 int ui_render_pages(const char *dir, char *why, size_t cap);

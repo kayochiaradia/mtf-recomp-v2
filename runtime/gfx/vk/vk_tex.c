@@ -375,7 +375,10 @@ const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
 }
 
 // ---- contents
-uint64_t vk_tex_upload_total(void) { return g_upload_bytes; }   // read by the frame table (vk_present.c)
+uint64_t vk_tex_upload_total(void) { return __atomic_load_n(&g_upload_bytes, __ATOMIC_RELAXED); }   // the frame table's
+void vk_tex_counts(uint64_t *images, uint64_t *bytes) {   // (images are made, never let go before the end)
+    *images = __atomic_load_n(&g_images, __ATOMIC_RELAXED), *bytes = __atomic_load_n(&g_bytes, __ATOMIC_RELAXED);
+}
 
 static uint64_t hash64(const uint8_t *p, uint64_t n) {
     uint64_t h = 0x9E3779B97F4A7C15ull ^ n, w;

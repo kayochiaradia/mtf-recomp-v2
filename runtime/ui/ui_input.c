@@ -80,9 +80,11 @@ static void directions(UiInput *in, const UiDevices *now, uint64_t t, UiAct *out
 
 static void keys(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct *out, int *n, int cap) {
 #define PRESS(k) (now->key[k] && !in->last.key[k])
-    if (m->dialog == UI_DLG_KEY) {   // the next key pressed is the button's (Esc cancels, F1 is the menu's)
+    // The next key pressed is the button's (Esc cancels; F1 is the menu's, F10 the performance monitor's).
+    if (m->dialog == UI_DLG_KEY) {
         for (int k = 1; k < PLAT_KEY_COUNT; k++)
-            if (PRESS(k) && k != PLAT_KEY_F1) push(out, n, cap, k == PLAT_KEY_ESCAPE ? UI_ACT_BACK : UI_ACT_KEY, k, 0);
+            if (PRESS(k) && k != PLAT_KEY_F1 && k != PLAT_KEY_F10)
+                push(out, n, cap, k == PLAT_KEY_ESCAPE ? UI_ACT_BACK : UI_ACT_KEY, k, 0);
         return;
     }
     int shift = now->key[PLAT_KEY_LSHIFT] || now->key[PLAT_KEY_RSHIFT];

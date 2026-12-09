@@ -5,6 +5,11 @@
 // thread) wake it. While open it reads the devices, acts, draws the menu into a draw list and hands an immutable copy
 // to the overlay about 60 times a second; the controllers are held from the game, and the game is told it lost the
 // focus as the console's HOME tells it (applet.c), unless a LAN or online session is active.
+//
+// The performance monitor (perf-monitor.md) is drawn by the same thread on the same list: alone while the menu is
+// closed (the thread then wakes 30 times a second for the graph, 4 for the texts), its head alone at the top right
+// while the menu is open.
+// Hidden, it costs nothing here: the thread waits as before. F10 cycles it through the perf-monitor setting.
 #include "ui_main.h"
 
 #include <stdio.h>
@@ -15,6 +20,7 @@
 #include "base/cfg.h"
 #include "base/cfg_hooks.h"
 #include "base/log.h"
+#include "base/perf_frames.h"
 #include "input/input.h"
 #include "input/pad.h"
 #include "platform/platform.h"
@@ -23,15 +29,20 @@
 #include "ui_font.h"
 #include "ui_image.h"
 #include "ui_input.h"
+#include "ui_perf.h"
+#include "ui_perf_source.h"
 #include "ui_strings.h"
 #include "ui_view.h"
 
 #define FRAME_NS 16666667ull
+#define PERF_GRAPH_NS 33333333ull    // the graph moves 30 times a second
+#define PERF_TEXTS_NS 250000000ull   // the texts change 4 times a second (ui_perf_model.c)
+#define PERF_LOG_NS 10000000000ull   // what the monitor shows, in the log every 10 s while shown
 
 static struct {
     PlatMutex lock;              // the requests below
     PlatCond cond;
-    int want_open, want_fullscreen, stop;
+    int want_open, want_fullscreen, want_cycle, perf_changed, stop;
     int open;                    // atomic: the menu is open (the filter holds the controllers)
     PlatMutex pads_lock;         // the controllers' last samples (the filter writes them on hid's thread)
     UiPad pads[UI_PADS];
@@ -47,6 +58,12 @@ static struct {
     uint32_t tid;                // the menu thread's id: "restart now" ends the run from it
     int started;
     uint64_t opens, frames, lists;
+    // the performance monitor: its settings (atomic), then the menu thread's own state
+    int perf_mode, perf_corner;
+    UiPerfModel perf;
+    int perf_ready, perf_last, shown;   // its model's buffers; the mode last drawn; a list is shown now
+    uint64_t perf_next, perf_since, perf_logged;
+    uint64_t perf_shows, perf_shown_ns, perf_lists, perf_lines, perf_busy_ns, perf_waits, perf_waits_hidden;
 } g = {.lock = PLAT_MUTEX_INIT, .pads_lock = PLAT_MUTEX_INIT, .zoom_pct = 100};
 
 int ui_is_open(void) { return __atomic_load_n(&g.open, __ATOMIC_ACQUIRE); }
@@ -78,10 +95,33 @@ static void on_size(void *ctx, const char *key, const char *value) {
 
 int ui_size_percent(void) { return __atomic_load_n(&g.zoom_pct, __ATOMIC_RELAXED); }
 
+// The monitor's settings: its copy, the frame ring on or off, and its thread woken to show or hide it at once.
+// doc: docs/dev/reference/perf-monitor.md#options
+static void on_perf_mode(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    UiPerfMode m = ui_perf_mode_of(value);
+    __atomic_store_n(&g.perf_mode, (int)m, __ATOMIC_RELAXED);
+    perf_frames_enable(m != UI_PERF_OFF);
+    if (g.started) wake(&g.perf_changed);
+}
+
+static void on_perf_corner(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    __atomic_store_n(&g.perf_corner, (int)ui_perf_corner_of(value), __ATOMIC_RELAXED);
+    if (g.started) wake(&g.perf_changed);
+}
+
+UiPerfMode ui_perf_mode(void) { return (UiPerfMode)__atomic_load_n(&g.perf_mode, __ATOMIC_RELAXED); }
+UiPerfCorner ui_perf_corner(void) { return (UiPerfCorner)__atomic_load_n(&g.perf_corner, __ATOMIC_RELAXED); }
+
 void ui_settings(void) {
     cfg_watch("menu-language", on_language, NULL);
     cfg_watch("menu-size", on_size, NULL);
+    cfg_watch("perf-monitor", on_perf_mode, NULL);
+    cfg_watch("perf-position", on_perf_corner, NULL);
     on_size(NULL, "menu-size", cfg_str("menu-size"));
+    on_perf_mode(NULL, "perf-monitor", cfg_str("perf-monitor"));
+    on_perf_corner(NULL, "perf-position", cfg_str("perf-position"));
 }   // the language is resolved at ui_start: "auto" asks the console's, which is fixed once asked (system_settings.c)
 
 // ---- the controllers' hold (hid's sampling thread, input's lock held: record and decide only)
@@ -108,6 +148,7 @@ static void on_key(void *ctx, PlatKey k) {   // the window's pump (present threa
     (void)ctx;
     if (k == PLAT_KEY_F1) ui_request_open();
     else if (k == PLAT_KEY_F11) wake(&g.want_fullscreen);
+    else if (k == PLAT_KEY_F10) wake(&g.want_cycle);   // perf-monitor.md#options: MK8DX's key
 }
 
 // ---- open, close
@@ -150,6 +191,91 @@ static void restart(void) {
     if (g.start.exit_run) g.start.exit_run();
 }
 
+// ---- the performance monitor (the menu's thread). doc: docs/dev/reference/perf-monitor.md#how-it-works
+static float zoom(void) { return (float)__atomic_load_n(&g.zoom_pct, __ATOMIC_RELAXED) / 100.0f; }
+
+// The mode now, and what a change of it means: shown again (its model starts empty), hidden (its time counted).
+static UiPerfMode monitor_mode(uint64_t now) {
+    UiPerfMode m = g.perf_ready ? ui_perf_mode() : UI_PERF_OFF;
+    if (m == (UiPerfMode)g.perf_last) return m;
+    if (g.perf_last == UI_PERF_OFF) ui_perf_model_reset(&g.perf), g.perf_since = now, g.perf_shows++;
+    if (m == UI_PERF_OFF) g.perf_shown_ns += now - g.perf_since;
+    g.perf_last = (int)m, g.perf_logged = 0;
+    return m;
+}
+
+// What the monitor shows, in the log: its first numbers after a change (once a frame came, or 3 s without one), then
+// every 10 s while shown: the proof runs read it (docs/tested/settings.md).
+static void monitor_log(UiPerfMode m, uint64_t now) {
+    const UiPerfStats *s = &g.perf.s;
+    if (g.perf_logged ? now - g.perf_logged < PERF_LOG_NS : !s->shown && now - g.perf_since < 3000000000ull) return;
+    g.perf_logged = now;
+    char graph[96] = "", more[640] = "";
+    int over = ui_is_open();
+    if (m >= UI_PERF_GRAPH && !over) {
+        int with = 0;
+        for (int i = 0; i < s->ncols; i++) with += s->cols[i].ms > 0;
+        snprintf(graph, sizeof graph, "; graph %d of %d columns with a frame, top %.1f ms", with, s->ncols, s->top_ms);
+    }
+    if (m >= UI_PERF_BREAKDOWN && !over)
+        snprintf(more, sizeof more, "; GPU %.2f ms, shaders built %u, draws left out %u in 4 s; frame thread %.2f ms, "
+                 "%.2f cores", s->gpu_ms, s->shaders_built, s->left_out, s->thread_ms, s->cores);
+    if (m == UI_PERF_DEV && !over)
+        snprintf(more + strlen(more), sizeof more - strlen(more), "; VRAM %s, RAM %s, CPU %s, textures %s, draws %s, "
+                 "dispatches %s, passes %s, skipped %s, uploads %s, pipelines %s, write-backs %s; %s, %s", s->dev[0],
+                 s->dev[UI_PERF_DEV_RAM], s->dev[UI_PERF_DEV_CPU], s->dev[1], s->dev[2], s->dev[3], s->dev[4],
+                 s->dev[5], s->dev[6], s->dev[7], s->dev[10], s->render[0], s->render[1]);
+    rt_log("ui: performance monitor %s at %s%s: %d FPS (%.1f measured), %.2f ms, 1%% low %.2f ms%s%s",
+           ui_perf_mode_name(m), ui_perf_corner_name(over ? UI_PERF_TOP_RIGHT : ui_perf_corner()),
+           over ? " (its head under the menu's banner)" : "", s->rate, s->fps, s->have_ms ? s->frame_ms : -1.0f,
+           s->low_ms, graph, more);
+}
+
+// The footer's names: the processor's and the GPU's without their marks (ui_perf_hardware_name), made once.
+static void monitor_stats(void) {
+    static char cpu[64], gpu[160];
+    UiPerfStats *s = &g.perf.s;
+    if (!cpu[0] && g.menu.about.cpu[0]) ui_perf_hardware_name(cpu, sizeof cpu, g.menu.about.cpu, 1);
+    if (!gpu[0] && g.menu.about.gpu[0]) ui_perf_hardware_name(gpu, sizeof gpu, g.menu.about.gpu, 0);
+    s->version = g.menu.about.version, s->cpu = cpu, s->gpu = gpu, s->driver = g.menu.about.driver;
+}
+
+// The monitor alone on the list while the menu is closed, or nothing when it is hidden.
+static void monitor_frame(void) {
+    uint64_t now = plat_now_ns();
+    UiPerfMode m = monitor_mode(now);
+    if (m == UI_PERF_OFF) {
+        if (g.shown) gfx_overlay()->show(NULL), g.shown = 0;
+        return;
+    }
+    g.perf_next = now + (m >= UI_PERF_GRAPH ? PERF_GRAPH_NS : PERF_TEXTS_NS);
+    uint32_t w = 0, h = 0;
+    if (!gfx_overlay()->target(&w, &h)) return;   // no picture yet (or the window is minimised)
+    ui_perf_model_update(&g.perf, ui_perf_source(), m, now);
+    monitor_stats();
+    if (!g.perf.s.shown) {   // no rate yet (or no frame for half a second): nothing drawn, as Longshot's
+        if (g.shown) gfx_overlay()->show(NULL), g.shown = 0;
+        monitor_log(m, now);
+        return;
+    }
+    ui_list_begin(&g.list, w, h, zoom());
+    ui_list_textures(&g.list, ui_atlas(), ui_image_sheet());
+    ui_perf_draw(&g.list, &g.perf.s, m, ui_perf_corner(), 0);
+    OvList v = ui_list_view(&g.list);
+    gfx_overlay()->show(&v);
+    g.shown = 1, g.perf_lists++;
+    g.perf_busy_ns += plat_now_ns() - now;
+    monitor_log(m, now);
+}
+
+// F10: the next mode, set through the menu's interface (saved and applied as a change of the row would be).
+static void cycle_monitor(void) {
+    int row = cfg_menu_row(g.menu.store, "perf-monitor");
+    UiPerfMode was = ui_perf_mode(), next = (UiPerfMode)((was + 1) % UI_PERF_MODES);
+    rt_log("ui: F10: performance monitor %s -> %s", ui_perf_mode_name(was), ui_perf_mode_name(next));
+    if (row >= 0) ui_menu_set(&g.menu, row, ui_perf_mode_name(next), plat_now_ns());
+}
+
 static void menu_close(void) {
     uint32_t held = 0;
     plat_mutex_lock(&g.pads_lock);
@@ -158,7 +284,7 @@ static void menu_close(void) {
     plat_mutex_unlock(&g.pads_lock);
     __atomic_store_n(&g.guard, held, __ATOMIC_RELAXED);
     __atomic_store_n(&g.open, 0, __ATOMIC_RELEASE);
-    gfx_overlay()->show(NULL);
+    monitor_frame();   // the monitor alone at once, or nothing (the menu's list was shown)
     if (g.paused) applet_focus_set(1);   // InFocus again
     rt_log("ui: the menu closed%s (%u settings changed through it so far)", g.paused ? "; the game has the focus again"
                                                                                   : "", g.menu.changes);
@@ -196,12 +322,25 @@ static void frame(void) {
     if (!gfx_overlay()->target(&w, &h)) return;   // no picture yet (or the window is minimised)
     UiViewOptions o;
     prompts(&o);
-    ui_list_begin(&g.list, w, h, (float)__atomic_load_n(&g.zoom_pct, __ATOMIC_RELAXED) / 100.0f);
+    ui_list_begin(&g.list, w, h, zoom());
     ui_list_textures(&g.list, ui_atlas(), ui_image_sheet());
     ui_view_draw(&g.list, &g.menu, &o);
+    UiPerfMode pm = monitor_mode(now);
+    if (pm != UI_PERF_OFF) {   // its head under the menu's header at the top right (the frame time at most)
+        ui_perf_model_update(&g.perf, ui_perf_source(), pm < UI_PERF_FRAMETIME ? pm : UI_PERF_FRAMETIME, now);
+        monitor_stats();
+        ui_perf_draw(&g.list, &g.perf.s, pm, ui_perf_corner(), 1);
+        g.perf_lines++;
+        monitor_log(pm, now);
+    }
     OvList v = ui_list_view(&g.list);
     gfx_overlay()->show(&v);
-    g.frames++, g.lists++;
+    g.shown = 1, g.frames++, g.lists++;
+}
+
+// A request, or the menu open (the caller holds g.lock).
+static int requested(void) {
+    return g.stop || g.want_open || g.want_fullscreen || g.want_cycle || g.perf_changed || ui_is_open();
 }
 
 static void thread_main(void *arg) {
@@ -209,18 +348,32 @@ static void thread_main(void *arg) {
     __atomic_store_n(&g.tid, plat_thread_id(), __ATOMIC_RELEASE);
     for (;;) {
         plat_mutex_lock(&g.lock);
-        while (!g.stop && !g.want_open && !g.want_fullscreen && !ui_is_open()) plat_cond_wait(&g.cond, &g.lock);
-        int stop = g.stop, open = g.want_open, fs = g.want_fullscreen;
-        g.want_open = g.want_fullscreen = 0;
+        while (!requested()) {
+            if (ui_perf_mode() == UI_PERF_OFF || !g.perf_ready) {   // the monitor hidden: wait as without it
+                plat_cond_wait(&g.cond, &g.lock);
+                if (!requested() && ui_perf_mode() == UI_PERF_OFF) g.perf_waits_hidden++;   // woke for nothing
+                continue;
+            }
+            uint64_t now = plat_now_ns();
+            if (now >= g.perf_next) break;   // the monitor's next picture
+            g.perf_waits++;
+            plat_cond_wait_ns(&g.cond, &g.lock, g.perf_next - now);
+        }
+        int stop = g.stop, open = g.want_open, fs = g.want_fullscreen, cycle = g.want_cycle, moved = g.perf_changed;
+        g.want_open = g.want_fullscreen = g.want_cycle = g.perf_changed = 0;
         plat_mutex_unlock(&g.lock);
         if (stop) break;
         if (fs) toggle_fullscreen();
+        if (cycle) cycle_monitor();
         if (open && !ui_is_open()) menu_open();
-        if (!ui_is_open()) continue;
-        uint64_t t0 = plat_now_ns();
-        frame();
-        uint64_t spent = plat_now_ns() - t0;
-        if (spent < FRAME_NS) plat_sleep_ns(FRAME_NS - spent);
+        if (ui_is_open()) {
+            uint64_t t0 = plat_now_ns();
+            frame();
+            uint64_t spent = plat_now_ns() - t0;
+            if (spent < FRAME_NS) plat_sleep_ns(FRAME_NS - spent);
+            continue;
+        }
+        if (cycle || moved || plat_now_ns() >= g.perf_next) monitor_frame();
     }
 }
 
@@ -240,6 +393,7 @@ int ui_start(const UiStart *s) {
     g.start = *s;
     ui_menu_init(&g.menu, cfg_main());
     g.menu.about = s->about;
+    if (!(g.perf_ready = ui_perf_model_init(&g.perf))) rt_say("ui: the performance monitor is off: out of memory");
     input_filter_set(filter, NULL);
     plat_key_observe(on_key, NULL);
     g.thread = plat_thread_start(thread_main, NULL, 1 << 20, "settings menu");
@@ -248,19 +402,39 @@ int ui_start(const UiStart *s) {
         return 0;
     }
     g.started = 1;
-    rt_log("ui: the settings menu is ready (F1, or Plus and Minus together on a controller)");
+    rt_log("ui: the settings menu is ready (F1, or Plus and Minus together on a controller); the performance monitor "
+           "%s at %s (F10 cycles it)", ui_perf_mode_name(ui_perf_mode()), ui_perf_corner_name(ui_perf_corner()));
     return 1;
+}
+
+// The monitor's end-of-run line: how long it was shown and what that cost, and what hidden cost (perf-monitor.md#what-it-costs).
+static void monitor_report(int joined) {
+    uint64_t recorded = 0, hidden = 0;
+    perf_frames_counts(&recorded, &hidden);
+    // the menu's thread has ended (joined), or this is it ("restart now"): its fields are this thread's to read
+    if (g.perf_last != UI_PERF_OFF) g.perf_shown_ns += plat_now_ns() - g.perf_since;
+    rt_log("ui: performance monitor: shown %llu times, %.1f s in all; %llu pictures of it alone (the menu thread's "
+           "work %.3f ms each, wall clock) and %llu heads over the open menu; %llu frames recorded while shown; %llu "
+           "presents while hidden, each one flag read and nothing recorded; its thread waited %llu times for its next "
+           "picture while shown and woke %llu times for nothing while hidden",
+           (unsigned long long)g.perf_shows, g.perf_shown_ns / 1e9, (unsigned long long)g.perf_lists,
+           g.perf_lists ? g.perf_busy_ns / 1e6 / (double)g.perf_lists : 0.0, (unsigned long long)g.perf_lines,
+           (unsigned long long)recorded, (unsigned long long)hidden, (unsigned long long)g.perf_waits,
+           (unsigned long long)g.perf_waits_hidden);
+    if (joined) ui_perf_model_free(&g.perf), g.perf_ready = 0;   // the menu's own thread may still be drawing
 }
 
 // From the menu's own thread (its "restart now" ends the run) the thread is told to stop but not waited for.
 void ui_stop(void) {
     if (!g.started) return;
     g.started = 0;
+    int joined = 0;
     if (g.thread) {
         wake(&g.stop);
-        if (plat_thread_id() != __atomic_load_n(&g.tid, __ATOMIC_ACQUIRE)) plat_thread_join(g.thread);
+        if (plat_thread_id() != __atomic_load_n(&g.tid, __ATOMIC_ACQUIRE)) plat_thread_join(g.thread), joined = 1;
         g.thread = NULL;
     }
+    monitor_report(joined);
     uint64_t glyphs = 0, resets = 0;
     ui_font_counts(&glyphs, &resets);
     rt_log("ui: the menu opened %llu times; %llu frames drawn and %llu lists handed over while open, 0 while closed "

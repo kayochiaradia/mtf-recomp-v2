@@ -20,6 +20,9 @@ void plat_thread_detach(PlatThread *t);     // frees t; the thread runs on
 uint32_t plat_thread_id(void);              // the calling thread's OS id
 void plat_yield(void);                      // gives the rest of the time slice to another ready thread
 uint32_t plat_cpu_count(void);              // logical processors of the host
+// The host processor's name as the system gives it (Windows: the registry's ProcessorNameString, what Task Manager
+// shows; Linux: /proc/cpuinfo's "model name"); 0 and "" when it gives none. doc: docs/dev/reference/perf-monitor.md#the-sources
+int plat_cpu_name(char *out, size_t n);
 
 // ---- locks. Zero-initialised objects are ready (PLAT_MUTEX_INIT / PLAT_COND_INIT).
 #define PLAT_SYNC_BYTES 48
@@ -50,6 +53,9 @@ typedef struct {
 int plat_local_time(int64_t unix_s, PlatLocalTime *out);
 void plat_sleep_ns(uint64_t ns);            // returns no earlier than ns later
 uint64_t plat_thread_cpu_ns(void);          // CPU time (user + kernel) the calling thread used so far
+// The same by the processor's cycle counter where the system's own count moves in whole clock ticks (Windows:
+// QueryThreadCycleTime, 15.6 ms ticks otherwise; Linux: the thread clock, already precise). For short intervals.
+uint64_t plat_thread_run_ns(void);
 uint64_t plat_process_cpu_ns(void);         // the same for the whole process
 // The process's memory: bytes in use now (private commit on Windows, resident on Linux) and its peak.
 void plat_process_memory(uint64_t *now, uint64_t *peak);
@@ -195,6 +201,9 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
 int plat_window_pump(PlatWindow *w);        // handles pending events; 0 once the user closed it
 void plat_window_size(PlatWindow *w, int *width, int *height);   // the drawable area now
 int plat_window_focused(PlatWindow *w);     // 1 while it has the keyboard focus (input reads only then)
+// The refresh rate of the display the window is on now, in Hz (Windows: the monitor's current display mode); 0 when
+// the system does not say (Linux: not read). doc: docs/dev/reference/perf-monitor.md#the-sources
+uint32_t plat_window_refresh_hz(PlatWindow *w);
 // The Vulkan surface of the window: the instance extension it needs ("VK_KHR_win32_surface"), and the surface made
 // with it (instance: a VkInstance, get_proc: its vkGetInstanceProcAddr; *surface: a VkSurfaceKHR). 1 on success.
 const char *plat_window_vk_extension(void);

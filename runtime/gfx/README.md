@@ -37,6 +37,7 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `gfx_null.c` | No GPU: every submission completes at once; only the effects the CPU can see are carried out |
 | `gfx_capture.c` | `--capture N`: everything handed to the back end written to `<capture-dir>/<run>.nvncap`, then forwarded |
 | `gfx_overlay.c/.h` | The overlay interface the settings menu draws through (`ui.md#the-overlay-interface`): the list format, the mailbox that hands the newest list to the present path, the null overlay |
+| `gfx_perf.c/.h` | What the performance monitor reads of the back end (`perf-monitor.md#the-sources`): a frame's GPU time, the pipelines made, the back end's counters (draws, textures, uploads, write-backs, the picture's sizes, the display's pace); the null one, Vulkan's `vk_perf` |
 
 ## vk/: the Vulkan back end (phase 5c)
 

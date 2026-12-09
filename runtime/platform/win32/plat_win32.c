@@ -72,6 +72,21 @@ uint32_t plat_cpu_count(void) {
     return n ? n : 1;
 }
 
+int plat_cpu_name(char *out, size_t n) {
+    wchar_t w[128];
+    DWORD size = sizeof w;
+    if (n) out[0] = 0;
+    if (!n || RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                           L"ProcessorNameString", RRF_RT_REG_SZ, NULL, w, &size) != ERROR_SUCCESS)
+        return 0;
+    const wchar_t *s = w;
+    while (*s == L' ') s++;   // some processors pad their name at the front
+    if (!WideCharToMultiByte(CP_UTF8, 0, s, -1, out, (int)n, NULL, NULL)) out[0] = 0;
+    size_t k = strlen(out);
+    while (k && out[k - 1] == ' ') out[--k] = 0;
+    return out[0] != 0;
+}
+
 // ---- locks
 void plat_mutex_lock(PlatMutex *m) { AcquireSRWLockExclusive((PSRWLOCK)m->o); }
 void plat_mutex_unlock(PlatMutex *m) { ReleaseSRWLockExclusive((PSRWLOCK)m->o); }

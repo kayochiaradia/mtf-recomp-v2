@@ -99,3 +99,25 @@
 #define UI_FOOT_GAP 30.0f
 #define UI_KEY 24.0f
 #define UI_KEY_GAP 9.0f
+
+// ---- the performance monitor (perf-monitor.md#how-it-looks): Longshot's FPS counter's look, no plate, every text
+// outlined (docs/research/perf-monitor-longshot.md has each element's colour, size and place)
+#define UI_C_PERF_GREEN UI_HEX(0x48ff6e, 255)     // a rate at the target (95 % of it or more)
+#define UI_C_PERF_AMBER UI_HEX(0xffc83c, 255)     // under it, two thirds or more
+#define UI_C_PERF_RED UI_HEX(0xff5f50, 255)       // under two thirds; a count that should be 0
+#define UI_C_PERF_INK UI_HEX(0xf2f2f2, 255)       // the values
+#define UI_C_PERF_SOFT UI_HEX(0xd2d2d2, 255)      // the names, the 1% low, the footer
+#define UI_C_PERF_DIM UI_HEX(0x9a9a9a, 255)       // "in parallel", a count of 0
+#define UI_C_PERF_HEADING UI_HEX(0xffffff, 0xc8)  // "GPU"
+#define UI_C_PERF_RULE UI_HEX(0xffffff, 0x28)
+#define UI_C_PERF_FLOOR UI_HEX(0xffffff, 0x3c)    // the graph's floor
+#define UI_C_PERF_RING UI_HEX(0x000000, 0xe6)     // the number's and "FPS"'s outline
+#define UI_C_PERF_LINE UI_HEX(0x82f096, 255)      // the graph's line
+#define UI_C_PERF_LINE_UNDER UI_HEX(0x000000, 0x96)
+#define UI_C_PERF_AREA UI_HEX(0x78e18c, 0x50)     // under the line, fading to nothing at the floor
+#define UI_C_PERF_CAP UI_HEX(0xffffff, 0xe6)      // the dashes at the target's frame time
+#define UI_C_PERF_CAP_UNDER UI_HEX(0x000000, 0x8c)
+#define UI_C_PERF_TOP_LABEL UI_HEX(0xc8c8c8, 255) // the scale's top value
+#define UI_C_PERF_CAP_LABEL UI_HEX(0xebebeb, 255) // the target's value
+#define UI_C_PERF_SPIKE UI_HEX(0xf06455, 255)
+#define UI_C_PERF_SPIKE_UNDER UI_HEX(0x000000, 0x78)

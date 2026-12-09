@@ -26,6 +26,7 @@
 #include "fs/save_store.h"
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
+#include "backend/gfx_perf.h"
 #include "replay/replay.h"
 #include "vk/vk_backend.h"
 #include "hostfn.h"
@@ -206,6 +207,7 @@ static int choose_gpu(const char *run) {
         b = gfx_capture_wrap(b, path, frames);
     }
     gfx_backend_set(b);
+    if (!strcmp(cfg_str("gpu"), "vulkan")) gfx_perf_set(vk_perf());   // the performance monitor's GPU numbers
     if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) {
         gfx_overlay_set(vk_overlay());   // the settings menu's
         desktop_start();                 // the pointer and the display while the window is open (window.md)
@@ -222,6 +224,7 @@ static void start_menu(int argc, char **argv, const char *game_version) {
     UiAbout *a = &s.about;
     snprintf(a->version, sizeof a->version, "mtf-recomp v2, %s build, game %s", MTF_VARIANT, game_version);
     vk_ctx_device_text(a->gpu, sizeof a->gpu, a->driver, sizeof a->driver);
+    plat_cpu_name(a->cpu, sizeof a->cpu);
     snprintf(a->data_dir, sizeof a->data_dir, "%s", cfg_str("save-dir"));
     cfg_settings_path(cfg_main(), a->settings, sizeof a->settings);
     ui_start(&s);

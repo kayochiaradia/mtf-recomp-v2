@@ -76,6 +76,32 @@ float vk_gputime_frame(uint64_t frame) {
     return g_ring_frame[(frame + 1) % RING] == frame + 1 ? g_ring_ms[(frame + 1) % RING] : -1.0f;
 }
 
+// The performance monitor's read-only view (gfx_perf.h): the ring above and the pipelines made.
+// doc: docs/dev/reference/perf-monitor.md#the-sources
+static uint64_t perf_pipelines(void) {
+    uint64_t made, failed, ns, max_ns, cache;
+    vk_pipe_stats(&made, &failed, &ns, &max_ns, &cache);
+    return made;
+}
+
+// The Dev level's counters: the draw counters, the textures, the pool write-backs, the picture's sizes.
+static int perf_counters(GfxPerfCounters *c) {
+    vk_exec_counts(&c->draws, &c->dispatches, &c->passes, &c->skipped);
+    vk_tex_counts(&c->textures, &c->texture_bytes);
+    c->upload_bytes = vk_tex_upload_total();
+    int mode;
+    uint64_t mirrors, copied;
+    vk_pool_counts(&mode, &mirrors, &copied, &c->write_back_bytes);
+    vk_present_sizes(&c->in_w, &c->in_h, &c->out_w, &c->out_h);
+    vk_present_pace(&c->refresh_hz, &c->vsync);
+    return 1;
+}
+
+const GfxPerf *vk_perf(void) {
+    static const GfxPerf p = {"vulkan", vk_gputime_frame, perf_pipelines, perf_counters};
+    return &p;
+}
+
 static int cmp_f(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
     return (x > y) - (x < y);

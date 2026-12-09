@@ -52,6 +52,7 @@ typedef enum { UI_FACT_VERSION, UI_FACT_GPU, UI_FACT_DRIVER, UI_FACT_DATA, UI_FA
 // What the About page shows, given by the composition root (main.c) and the graphics back end.
 typedef struct {
     char version[96], gpu[160], driver[64], data_dir[512], settings[512];
+    char cpu[64];   // the processor's name (the performance monitor's Dev footer)
 } UiAbout;
 
 typedef enum { UI_DLG_NONE, UI_DLG_RESTORE, UI_DLG_RESTART, UI_DLG_KEY } UiDialog;

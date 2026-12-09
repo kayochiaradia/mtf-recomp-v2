@@ -38,6 +38,10 @@ uint64_t st_guest_fn(const char *name, GuestFn fn);
 uint32_t st_call(IpcObject *o, uint32_t cmd, const IpcRequest *rq, IpcResponse *rs);
 // <exe dir>/selftest-<name> into out, removed when it was there (each run starts empty); 1 on success.
 int st_folder(const char *name, char *out, size_t cap);
+// The golden pictures (test_ui.c): the project's font set for a drawing; then the drawing `now` (w x h RGB, or NULL
+// when it failed) against the PNG at `rel` in the project, within the tolerance written there.
+void st_golden_fonts(void);
+void st_golden_check(const char *name, const uint8_t *now, uint32_t w, uint32_t h, const char *rel);
 
 // A synthetic NTAG215 image for the amiibo tests (test_amiibo.c): UID 04 a1 b2 c3 d4 e5 <seed>, the usual capability
 // container and the given model block; not a real figure.

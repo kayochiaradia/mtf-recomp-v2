@@ -132,6 +132,12 @@ double plat_win32_ns_per_cycle(void) {
     return dt && dq ? (double)dq * 1e9 / (double)f.QuadPart / (double)dt : 0;
 }
 
+uint64_t plat_thread_run_ns(void) {
+    ULONG64 cycles = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &cycles)) return 0;
+    return (uint64_t)((double)cycles * plat_win32_ns_per_cycle());
+}
+
 void plat_win32_thread_ended(const char *name) {
     FILETIME c, e, k, u;
     if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return;

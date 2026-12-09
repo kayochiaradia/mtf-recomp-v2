@@ -10,6 +10,7 @@
 #include "base/cfg_menu.h"
 #include "base/cfg_store.h"
 #include "base/log.h"
+#include "base/perf_frames.h"
 #include "input/pad.h"
 #include "platform/platform.h"
 #include "selftest.h"
@@ -43,26 +44,22 @@ static int project_file(const char *rel, char *out, size_t cap) {
     return 0;
 }
 
-static void t_golden(Cpu *c) {
-    (void)c;
-    char path[1200], why[256];
-    uint8_t *now = malloc((size_t)UI_GOLDEN_W * UI_GOLDEN_H * 3);
-    CHECK(now != NULL);
-    if (!now) return;
+void st_golden_fonts(void) {
     CfgStore *run = cfg_main();   // the project's font set (an earlier test points font-dir at its own fonts)
     cfg_set("font-dir", cfg_store_default(run, cfg_store_find(run, "font-dir")), "self-tests");
-    int drawn = ui_render_golden(now, UI_GOLDEN_W, UI_GOLDEN_H, why, sizeof why);
-    if (!drawn) rt_say("selftest: ui-golden: %s (the font set: uv run python tools/fonts/build_fonts.py)", why);
-    CHECK(drawn);
+}
+
+void st_golden_check(const char *name, const uint8_t *now, uint32_t want_w, uint32_t want_h, const char *rel) {
+    char path[1200];
     uint64_t n = 0;
-    uint8_t *file = project_file("docs/images/ui-golden.png", path, sizeof path) ? plat_file_read(path, &n) : NULL;
+    uint8_t *file = project_file(rel, path, sizeof path) ? plat_file_read(path, &n) : NULL;
     int w = 0, h = 0, comp = 0;
     uint8_t *gold = file ? stbi_load_from_memory(file, (int)n, &w, &h, &comp, 3) : NULL;
-    if (!gold) rt_say("selftest: ui-golden: docs/images/ui-golden.png cannot be read");
+    if (!gold) rt_say("selftest: %s: %s cannot be read", name, rel);
     CHECK(gold != NULL);
-    CHECK_EQ(w, UI_GOLDEN_W);
-    CHECK_EQ(h, UI_GOLDEN_H);
-    if (drawn && gold && w == UI_GOLDEN_W && h == UI_GOLDEN_H) {
+    CHECK_EQ(w, want_w);
+    CHECK_EQ(h, want_h);
+    if (now && gold && w == (int)want_w && h == (int)want_h) {
         uint64_t off = 0, sum = 0, px = (uint64_t)w * (uint64_t)h;
         for (uint64_t i = 0; i < px; i++) {
             int worst = 0;
@@ -74,13 +71,26 @@ static void t_golden(Cpu *c) {
             off += worst > GOLDEN_MAX_OFF;
         }
         double mean = (double)sum / (double)(px * 3);
-        rt_log("selftest: ui-golden: %llu of %llu pixels off by more than %d, mean difference %.3f",
+        rt_log("selftest: %s: %llu of %llu pixels off by more than %d, mean difference %.3f", name,
                (unsigned long long)off, (unsigned long long)px, GOLDEN_MAX_OFF, mean);
         CHECK((double)off <= GOLDEN_OFF_SHARE * (double)px);
         CHECK(mean <= GOLDEN_MEAN);
     }
     stbi_image_free(gold);
     free(file);
+}
+
+static void t_golden(Cpu *c) {
+    (void)c;
+    char why[256];
+    uint8_t *now = malloc((size_t)UI_GOLDEN_W * UI_GOLDEN_H * 3);
+    CHECK(now != NULL);
+    if (!now) return;
+    st_golden_fonts();
+    int drawn = ui_render_golden(now, UI_GOLDEN_W, UI_GOLDEN_H, why, sizeof why);
+    if (!drawn) rt_say("selftest: ui-golden: %s (the font set: uv run python tools/fonts/build_fonts.py)", why);
+    CHECK(drawn);
+    st_golden_check("ui-golden", drawn ? now : NULL, UI_GOLDEN_W, UI_GOLDEN_H, "docs/images/ui-golden.png");
     free(now);
 }
 
@@ -312,12 +322,17 @@ static void t_appliers(Cpu *c) {
     CHECK_EQ(g_vkcfg.serial, 1);
     SET("menu-size", "large");
     CHECK_EQ(ui_size_percent(), 125);
+    SET("perf-monitor", "breakdown");   // the monitor's level, and its frame ring recording
+    CHECK(ui_perf_mode() == UI_PERF_BREAKDOWN && perf_frames_on() == 1);
+    SET("perf-position", "bottom-left");
+    CHECK_EQ(ui_perf_corner(), UI_PERF_BOTTOM_LEFT);
     // back to the defaults, which the modules then hold again
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     vk_present_wanted(&vsync, &full, &remake);
     CHECK(vsync == 1 && full == 0);
     CHECK(vk_mem_trim_set(-1) == 1 && vk_indirect_set(-1) == 1 && vk_viewport_fix_set(-1) == 1);
     CHECK(g_vkcfg.translate == 1 && g_vkcfg.serial == 0 && ui_size_percent() == 100);
+    CHECK(ui_perf_mode() == UI_PERF_OFF && ui_perf_corner() == UI_PERF_TOP_RIGHT && perf_frames_on() == 0);
 #undef SET
     cfg_main_swap(was);   // the test's store is kept: a module may still hold one of its strings
 }
