@@ -147,6 +147,7 @@ its first commit (both variants).
 | `button-glyphs` | `pl_buttons.c`, once when the game first asks for the fonts | `settings-next-start` | partly: `services-pl`, `services-pl-parts` |
 | `vibration` | `npad.c`: npad's copy, set by its applier, read at each rumble | `settings-next-start` | `settings-live-rows`; `input-hid-service` (with vibration off no rumble value reaches the test's pad) |
 | `hd-rumble` | `pad_sdl.c` `load_renhdrum` | `settings-next-start` | not proven: needs RenHDrum and a controller with HD rumble |
+| `rumble-strength` (plano-14, 2026-12-09) | `rumble.c`: its copy, set at the start and by its applier, read at each round of plain rumble | `settings-next-start` | `settings-live-rows` (the menu's change and Restore reach the copy; a value off the slider's steps refused); `input-rumble` (0 keeps the motors still, 200 % doubles the drive) |
 | `player1`..`player4` | `input.c` `read_players` | `settings-next-start` | partly: `input-players`, `settings-players` |
 | `language` | `system_settings.c` `settings_language`, once | `settings-next-start` | `services-language`, `services-application` |
 | `menu-language`, `menu-size` | `ui_main.c`: the menu's appliers | `settings-next-start` | `ui-appliers` (size); `ui-menu` (texts in the language set) |

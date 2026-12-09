@@ -4,6 +4,11 @@
 // What the device is to the console comes from the controller table (pad_map.c, its family's row): a Nintendo
 // controller its own kind, any other a Pro Controller. What it has comes from its description: sensors, rumble, player
 // lights. No family is named in code here: every difference between families is a row or a capability.
+//
+// Vibration goes one of two ways (input.md#vibration): to RenHDrum while it drives this controller (pad_hd.c switches
+// that, pad_gamepad_set_hd), else to the controller's motors through plain rumble (rumble.c), played by hid's
+// sampling rounds. The values are kept for the motors either way, so the motors take over at once when RenHDrum lets
+// the controller go.
 #include "pad_gamepad.h"
 
 #include <stdio.h>
@@ -12,6 +17,7 @@
 
 #include "base/log.h"
 #include "dispatch.h"
+#include "rumble.h"
 
 typedef struct {
     PadDevice dev;
@@ -20,11 +26,11 @@ typedef struct {
     const GpFamily *family;
     GpSource src;
     GpFace face;
+    int motors;          // it has motors plain rumble can drive
+    int hd;              // atomic: RenHDrum drives its vibration now (pad_gamepad_set_hd)
     // set under npad.c's lock (vibrate, set_player) and read by sample(), also under it
-    PadVibration vib[2];
-    int vib_new, player, player_shown;
-    uint64_t rumble_ns;
-    uint16_t rumble[2];
+    Rumble rumble;
+    int player, player_shown;
 } Gamepad;
 
 static void sample(PadDevice *d, uint64_t now, PadState *out) {
@@ -44,25 +50,17 @@ static void sample(PadDevice *d, uint64_t now, PadState *out) {
         g->src.lights(g->src.ctx, g->player);
         g->player_shown = g->player;
     }
-    if (d->vibration == PAD_VIB_RUMBLE) {
-        uint16_t low, high;
-        pad_map_rumble(&g->vib[0], &g->vib[1], &low, &high);
-        int changed = low != g->rumble[0] || high != g->rumble[1];
-        if (changed || ((low || high) && now - g->rumble_ns >= GP_RUMBLE_REFRESH_NS)) {
-            g->src.rumble(g->src.ctx, low, high, GP_RUMBLE_MS);
-            g->rumble[0] = low, g->rumble[1] = high, g->rumble_ns = now;
-        }
-    }
+    uint16_t low, high;
+    uint32_t ms;
+    if (g->motors && rumble_round(&g->rumble, now, __atomic_load_n(&g->hd, __ATOMIC_ACQUIRE), &low, &high, &ms))
+        g->src.rumble(g->src.ctx, low, high, ms);
 }
 
 static void vibrate(PadDevice *d, int side, const PadVibration *v) {
     Gamepad *g = d->state;
     if (side < 0 || side > 1) return;
-    if (d->vibration == PAD_VIB_HD) {
-        g->src.hd(g->src.ctx, side, v);
-        return;
-    }
-    g->vib[side] = *v;
+    if (__atomic_load_n(&g->hd, __ATOMIC_ACQUIRE)) g->src.hd(g->src.ctx, side, v);   // RenHDrum: the values as they come
+    rumble_value(&g->rumble, side, v);
 }
 
 static void set_player(PadDevice *d, int player) { ((Gamepad *)d->state)->player = player; }
@@ -78,7 +76,8 @@ PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face)
              desc->product);
     int sensors = desc->sensors < 0 ? 0 : desc->sensors > 2 ? 2 : desc->sensors;
     if (g->family->kind != PAD_KIND_JOY_PAIR && sensors > 1) sensors = 1;
-    PadVibKind vib = src->hd ? PAD_VIB_HD : desc->rumble && src->rumble ? PAD_VIB_RUMBLE : PAD_VIB_NONE;
+    g->motors = desc->rumble && src->rumble;
+    PadVibKind vib = src->hd ? PAD_VIB_HD : g->motors ? PAD_VIB_RUMBLE : PAD_VIB_NONE;
     g->dev = (PadDevice){.name = g->name, .family = g->family->family, .kind = g->family->kind, .sensors = sensors,
                          .vibration = vib, .sample = sample, .vibrate = vib != PAD_VIB_NONE ? vibrate : NULL,
                          .set_player = desc->player_lights && src->lights ? set_player : NULL, .state = g};
@@ -92,3 +91,11 @@ PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face)
 void pad_gamepad_free(PadDevice *d) { free(d ? d->state : NULL); }
 
 const GpFamily *pad_gamepad_family(const PadDevice *d) { return ((const Gamepad *)d->state)->family; }
+
+void pad_gamepad_set_hd(PadDevice *d, int on) {
+    Gamepad *g = d->state;
+    if (on && !g->src.hd) return;   // a source without RenHDrum's sink
+    __atomic_store_n(&g->hd, on != 0, __ATOMIC_RELEASE);
+}
+
+int pad_gamepad_hd(const PadDevice *d) { return __atomic_load_n(&((Gamepad *)d->state)->hd, __ATOMIC_ACQUIRE); }

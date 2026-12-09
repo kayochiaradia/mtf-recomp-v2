@@ -368,6 +368,7 @@ static void open_gamepad(SDL_JoystickID id) {
 #endif
     read_now(s, &s->reading);   // connected from its first sample
     s->dev = pad_gamepad_new(&d, &src, g.face);
+    if (s->hd) pad_gamepad_set_hd(s->dev, 1);
     rt_log("input: %s [%s]: style of %s, %s, %s, %s", s->dev->name, s->dev->id, kind_text(f->kind),
            d.sensors ? "motion sensors" : "no motion sensor",
            s->dev->vibration == PAD_VIB_HD ? "HD rumble (RenHDrum)" :

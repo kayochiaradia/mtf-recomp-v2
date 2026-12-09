@@ -149,14 +149,38 @@ What a device plays:
   Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list). RenHDrum
   plays the same vibration on every controller it drives, so one controller gets it: the first of those that
   connects; the others rumble plainly. `hd-rumble=0` turns it off; so does RenHDrum's own `HOS_RENHDRUM=0`.
-- Plain rumble (SDL's two motors, every other controller with motors): the left actuator drives the low-frequency
-  motor and the right one the high-frequency motor, each at the stronger of its two bands; sent on the sampling
-  thread when it changes, and again every 100 ms while not zero (each with 250 ms of life, so a stopped game stops it).
+- Plain rumble (SDL's two motors, every other controller with motors): [below](#plain-rumble).
 - None (the keyboard, pad scripts, a controller without motors): `IsVibrationDeviceMounted` still answers as for the
   console controller the npad shows; the values are counted in the exit report.
 
-`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `pad_sdl.c` (`hd_vibrate`, the host hooks RenHDrum's bridge
-calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `rumble.c`, `pad_sdl.c` (`hd_vibrate`, the host hooks
+RenHDrum's bridge calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+
+### Plain rumble
+
+A PC controller's rumble is two motors with a weight on each (ERM): the heavy one turns slowly (the low-frequency
+motor), the light one fast. The console's controllers have a linear actuator per side that plays two bands of
+amplitude and frequency each, and a Switch 2 game sends those in the small, audio-range amplitudes the actuator needs:
+a motor driven linearly by them barely turns. `rumble.c` plays them as mkw-recomp, also a Switch 2 game's
+recompilation, does (MIT, ported: `THIRD_PARTY_NOTICES.md`, `docs/research/controls-plano-14.md`):
+
+- **The mixer.** Each band goes to the light motor by its frequency's share, none at 160 Hz and below (the low band's
+  neutral frequency), all at 320 Hz and above (the high band's), on a log scale between, and the rest to the heavy
+  motor; a motor's two bands of one side add as energy (the root of the summed squares); the stronger side drives
+  each motor. So the side the game vibrates does not choose the motor; the pitch does.
+- **The curve and the strength.** A motor's value is amplitude^0.6 x the strength of its range, saturating: 0.1
+  becomes 0.25 before the strength, and at the default 130 % (`rumble-strength`, live, 0 to 300 %: mkw-recomp's
+  default and range) the motor is at full drive from 0.66 up. The strength is plain rumble's only: RenHDrum takes the
+  values raw and has its own (`gain`, on its page), so the intensity is applied in one place per controller (RenHDrum
+  0.7.2's checklist, item 2). A weak value of 0.05 at 160 Hz drives the
+  heavy motor at 14,119 of 65,535, against 3,277 when the stronger band was played as it came (before plano-14).
+- **The timing**, in hid's sampling rounds (`npad.c`, every 4 ms): a side not updated for 250 ms is silent; each send
+  lasts 250 ms and an unchanged value is sent again every 50 ms while it plays, so the motors stop by themselves when
+  the game stops sending (a pause, a freeze, the program gone); a changed value goes at most every 10 ms, a stop at
+  once.
+
+While RenHDrum plays a controller its motors stay still; the values are kept, so the motors take over at once when
+RenHDrum lets it go.
 
 ### Gamepads
 
@@ -412,6 +436,7 @@ applet decides which players stay; the system lights each controller's player nu
 | `gamepad-mappings` | `MTF_GAMEPAD_MAPPINGS` | (none) | a file of SDL mappings adding to or correcting SDL's own |
 | `vibration` | `MTF_VIBRATION` | `1` | controllers vibrate when the game asks (0: never) |
 | `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum where a controller takes it (0: plain rumble) |
+| `rumble-strength` | `MTF_RUMBLE_STRENGTH` | `130` | plain rumble's strength in percent, 0 to 300 in steps of 10 in the menu (0: the motors stay still); live; RenHDrum's controllers are not scaled by it ([Plain rumble](#plain-rumble)) |
 | `player1`..`player4` | `MTF_PLAYER1`..`MTF_PLAYER4` | `auto` | the player's controller: `auto`, `none`, `keyboard` or an identity ([Choosing the players](#choosing-the-players)) |
 
 `--list-controllers` (a mode, not an option) prints the controllers connected and exits ([For a
@@ -424,7 +449,7 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
 - `input-pad-script`: a script's steps at their times, a stick value, motion, OFF, the device's kind and sensor.
 - `input-maps`: the keyboard's defaults and the option's changes, opposite keys, the platform's key state; a gamepad's
   face buttons by label and by position for Xbox, Nintendo and PlayStation descriptions, a Joy-Con's rails, the dead
-  zone; SDL's sensor axes into the console's; battery levels; plain rumble's motors; the fallback mapping.
+  zone; SDL's sensor axes into the console's; battery levels; the fallback mapping.
 - `input-hid-shmem`: the shared memory mapped as the SDK maps it; the format's capacities; no controller before
   ActivateNpad; then FullKey on No1, its event, colours, device type, battery and system properties; the newest entry
   read with the SDK's protocol, with the stick's direction bit; consecutive sampling numbers.
@@ -443,7 +468,13 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   GameCube controller, an unknown one): its row, kind, sensors, vibration kind, lights; on the npad: style, device type,
   the button that is A, ZR from an analog trigger, the stick's direction bit, battery, player light, the six-axis
   answer with and without the sensor, vibration on its motors. Then face buttons by position, a controller that goes
-  away, HD rumble routed to its source and not doubled as plain rumble, four players of four families.
+  away, HD rumble routed to its source while RenHDrum drives it and not doubled as plain rumble, its motors taking
+  over when RenHDrum lets it go, four players of four families.
+- `input-rumble`: plain rumble (`#plain-rumble`): the light motor's share of a band by its frequency; a motor's value
+  (zero, saturation, the linear case, the curve lifting weak values, the strength); the mixer (each band to its motor,
+  two bands as energy, the stronger side, a silent side); the timing in sampling time (sent at once, refreshed after
+  50 ms, a change held to 10 ms, a stop at once, a side stale after 250 ms, quiet while RenHDrum plays, a value that is
+  not a number); a DualShock 4's motors through the npad.
 - `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
   values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
   `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller

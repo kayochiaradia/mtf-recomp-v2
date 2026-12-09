@@ -14,6 +14,7 @@
 #include "input/npad.h"
 #include "input/pad_gamepad.h"
 #include "input/pad_map.h"
+#include "input/rumble.h"
 #include "kernel/kernel.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
@@ -212,16 +213,11 @@ static void t_maps(Cpu *c) {
     CHECK(pad_map_face("label", &face) && face == GP_FACE_LABEL);
     CHECK(pad_map_face("position", &face) && face == GP_FACE_POSITION);
     CHECK(!pad_map_face("xbox", &face));
-    // batteries: SDL's percent as nn::hid's levels; plain rumble: the left actuator on the heavy motor
+    // batteries: SDL's percent as nn::hid's levels (plain rumble's motors: input-rumble)
     CHECK_EQ(pad_map_battery(-1), PAD_BATTERY_UNKNOWN);
     CHECK_EQ(pad_map_battery(0), 0);
     CHECK_EQ(pad_map_battery(50), 2);
     CHECK_EQ(pad_map_battery(100), 4);
-    PadVibration vl = {0.5f, 160, 0.25f, 320}, vr = {0, 160, 1.5f, 320};
-    uint16_t lo, hi;
-    pad_map_rumble(&vl, &vr, &lo, &hi);
-    CHECK_EQ(lo, 32768);
-    CHECK_EQ(hi, 65535);                             // clamped
     // the fallback mapping of a joystick SDL does not know: only what it has, commas out of the name
     char fb[512];
     CHECK(pad_map_fallback("03000000790000000600000000000000", "Pad, generic", 10, 4, 1, fb, sizeof fb));
@@ -664,14 +660,14 @@ static void t_families(Cpu *c) {
         CHECK(newest_six(0, fc->style == 1 ? 0x1758 : fc->kind == PAD_KIND_JOY_RIGHT ? 0x2c70 : 0x2568, &s));
         CHECK_EQ(s.attributes, fc->d.sensors ? 1u : 0u);
         if (fc->d.sensors) CHECK(fabsf(s.accel[2] + 1) < 1e-4f && fabsf(s.gyro[2] - 1 / (2 * (float)M_PI)) < 1e-4f);
-        // vibration: the game's values on the controller's motors, on the next sample
+        // vibration: the game's values on the controller's motors, on the next sample (a low band at 160 Hz: the
+        // heavy motor, whichever side sent it; input-rumble)
         PadVibration v = {1, 160, 0, 320};
         uint32_t vh = fc->style == 1 ? 0x00000003u : fc->kind == PAD_KIND_JOY_RIGHT ? 0x00010005u : 0x00000005u;
         CHECK_EQ(hid_npad_vibrate(vh, &v), fc->d.rumble);
         npad_tick(10 * MS);
         CHECK_EQ(sy.rumbles, fc->d.rumble);
-        if (fc->d.rumble)
-            CHECK_EQ(fc->kind == PAD_KIND_JOY_RIGHT ? sy.high : sy.low, 65535);
+        if (fc->d.rumble) CHECK(sy.low == 65535 && sy.high == 0);
         npad_device_remove(d);
         pad_gamepad_free(d);
     }
@@ -693,12 +689,15 @@ static void t_families(Cpu *c) {
     CHECK_EQ(hid_npad_style(0), 0);
     npad_device_remove(d);
     pad_gamepad_free(d);
-    // HD rumble: a source that takes it gets the game's values as they come, on the side they are for
+    // HD rumble: a source that takes it gets the game's values as they come, on the side they are for, while RenHDrum
+    // drives it; let go, the same controller's motors play them
     npad_test_reset();
     sy = (Synth){.r = {.connected = 1, .battery_percent = -1}};
     src = (GpSource){.ctx = &sy, .read = sy_read, .rumble = sy_rumble, .hd = sy_hd};
     d = pad_gamepad_new(&FAMILY_CASES[6].d, &src, GP_FACE_LABEL);
     CHECK_EQ(d->vibration, PAD_VIB_HD);
+    CHECK_EQ(pad_gamepad_hd(d), 0);                  // not until RenHDrum takes it
+    pad_gamepad_set_hd(d, 1);
     npad_device_add(d, NPAD_JOIN_OWN);
     app_setup();
     PadVibration v = {0.5f, 160, 0.5f, 320};
@@ -707,7 +706,19 @@ static void t_families(Cpu *c) {
     CHECK_EQ(sy.hd_side, 1);
     npad_tick(0);
     CHECK_EQ(sy.rumbles, 0);                         // not as plain rumble too
+    pad_gamepad_set_hd(d, 0);
+    CHECK_EQ(hid_npad_vibrate(0x00010003u, &v), 1);
+    npad_tick(4 * MS);
+    CHECK_EQ(sy.hd, 1);
+    CHECK(sy.rumbles == 1 && sy.low > 0 && sy.high > 0);
     npad_device_remove(d);
+    pad_gamepad_free(d);
+    // a source without an HD sink is never switched to it
+    sy = (Synth){.r = {.connected = 1}};
+    src = (GpSource){.ctx = &sy, .read = sy_read, .rumble = sy_rumble};
+    d = pad_gamepad_new(&FAMILY_CASES[6].d, &src, GP_FACE_LABEL);
+    pad_gamepad_set_hd(d, 1);
+    CHECK(d->vibration == PAD_VIB_RUMBLE && !pad_gamepad_hd(d));
     pad_gamepad_free(d);
     // four players from four families, mixed: each on its own npad in the order they came
     npad_test_reset();
@@ -730,6 +741,104 @@ static void t_families(Cpu *c) {
     CHECK_EQ(s4[2].player, 3);
     CHECK_EQ(s4[3].player, 4);
     for (int k = 0; k < 4; k++) npad_device_remove(d4[k]), pad_gamepad_free(d4[k]);
+    npad_test_reset();
+}
+
+// ---- plain rumble (rumble.c, mkw-recomp's mixer): the bands split by frequency, the curve and strength, the timing
+static void t_rumble(Cpu *c) {
+    (void)c;
+    const float K = RUMBLE_STRENGTH / 100.0f;   // the default strength
+    // the light motor's share of a band: none at 160 Hz and below, all at 320 Hz and above, log scale between
+    CHECK(rumble_light_share(100) == 0 && rumble_light_share(160) == 0);
+    CHECK(rumble_light_share(320) == 1 && rumble_light_share(1250) == 1);
+    CHECK(fabsf(rumble_light_share(226.27417f) - 0.5f) < 1e-4f);
+    // a motor's value: zero or no strength is still; it saturates; curve 1 at 100 % is linear; the curve lifts weak
+    // values and the strength scales them (mkw-recomp's probe checks)
+    CHECK(rumble_motor(0, 0.6f, 1.3f) == 0 && rumble_motor(0.5f, 0.6f, 0) == 0 && rumble_motor(NAN, 1, 1) == 0);
+    CHECK(rumble_motor(1, 0.6f, 3) == 65535 && rumble_motor(5, 1, 1) == 65535);
+    CHECK(rumble_motor(0.25f, 1, 1) > 16000 && rumble_motor(0.25f, 1, 1) < 16800);
+    CHECK(rumble_motor(0.1f, 0.6f, 1.3f) > rumble_motor(0.1f, 1, 1.3f));
+    CHECK(rumble_motor(0.3f, 0.6f, 1.3f) > rumble_motor(0.3f, 0.6f, 1));
+    // a weak Switch 2 value (0.05 at 160 Hz) is more than four times what the linear mapping gave it before
+    CHECK(rumble_motor(0.05f, RUMBLE_CURVE, K) > 4 * 3277);
+    // the mixer: a low band at 160 Hz drives only the heavy motor, a high band at 320 Hz only the light one; two
+    // bands on one motor add as energy (0.6 and 0.8: 1); the stronger side drives each motor; a silent side counts not
+    PadVibration v[2] = {{0.6f, 160, 0.8f, 160}, {0, 160, 0.3f, 320}};
+    int both[2] = {1, 1}, left[2] = {1, 0}, none[2] = {0, 0};
+    float heavy, light;
+    rumble_mix(v, both, &heavy, &light);
+    CHECK(fabsf(heavy - 1) < 1e-5f && fabsf(light - 0.3f) < 1e-5f);
+    rumble_mix(v, left, &heavy, &light);
+    CHECK(fabsf(heavy - 1) < 1e-5f && light == 0);
+    rumble_mix(v, none, &heavy, &light);
+    CHECK(heavy == 0 && light == 0);
+    v[0] = (PadVibration){0.5f, 226.27417f, 0, 320};   // half way: half the amplitude on each motor
+    rumble_mix(v, left, &heavy, &light);
+    CHECK(fabsf(heavy - 0.25f) < 1e-4f && fabsf(light - 0.25f) < 1e-4f);
+    // the timing, in sampling time: sent at once, unchanged again every 50 ms while it plays (each send lasts
+    // 250 ms), a change at most every 10 ms, a stop at once; a side not updated for 250 ms goes silent
+    Rumble r = {0};
+    uint16_t lo, hi;
+    uint32_t ms;
+    uint64_t t = 1000 * MS;
+    PadVibration on = {0.5f, 160, 0, 320}, more = {0.7f, 160, 0, 320};
+    CHECK(!rumble_round(&r, t, 0, &lo, &hi, &ms));           // nothing from the game yet: nothing sent
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t, 0, &lo, &hi, &ms));
+    CHECK(lo == rumble_motor(0.5f, RUMBLE_CURVE, K) && hi == 0 && ms == RUMBLE_SEND_MS);
+    rumble_value(&r, 0, &on);
+    CHECK(!rumble_round(&r, t + 20 * MS, 0, &lo, &hi, &ms));   // unchanged, 20 ms later
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 52 * MS, 0, &lo, &hi, &ms) && ms == RUMBLE_SEND_MS);   // the refresh
+    rumble_value(&r, 0, &more);
+    CHECK(!rumble_round(&r, t + 56 * MS, 0, &lo, &hi, &ms));   // changed 4 ms after the last send: waits
+    CHECK(rumble_round(&r, t + 64 * MS, 0, &lo, &hi, &ms) && lo == rumble_motor(0.7f, RUMBLE_CURVE, K));
+    rumble_value(&r, 0, &(PadVibration){0, 160, 0, 320});
+    CHECK(rumble_round(&r, t + 66 * MS, 0, &lo, &hi, &ms) && lo == 0 && hi == 0 && ms == 0);   // a stop at once
+    CHECK(!rumble_round(&r, t + 200 * MS, 0, &lo, &hi, &ms));   // still: nothing more
+    rumble_value(&r, 1, &on);
+    CHECK(rumble_round(&r, t + 300 * MS, 0, &lo, &hi, &ms) && lo > 0);   // the other side, alone
+    CHECK(rumble_round(&r, t + 352 * MS, 0, &lo, &hi, &ms) && lo > 0);   // refreshed: not stale yet
+    CHECK(rumble_round(&r, t + 551 * MS, 0, &lo, &hi, &ms) && lo == 0 && ms == 0);   // 251 ms without a value
+    // quiet (RenHDrum drives the controller): a running rumble stops once, then nothing
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 600 * MS, 0, &lo, &hi, &ms) && lo > 0);
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 604 * MS, 1, &lo, &hi, &ms) && lo == 0 && ms == 0);
+    rumble_value(&r, 0, &on);
+    CHECK(!rumble_round(&r, t + 700 * MS, 1, &lo, &hi, &ms));
+    // a value that is not a number is the console's neutral one
+    rumble_value(&r, 0, &(PadVibration){NAN, 160, 0, 320});
+    CHECK(!rumble_round(&r, t + 800 * MS, 0, &lo, &hi, &ms));
+    // the rumble-strength setting (its applier keeps rumble.c's copy): 0 keeps the motors still, 200 % doubles
+    char was[16];
+    snprintf(was, sizeof was, "%d", rumble_strength_percent());
+    cfg_set("rumble-strength", "0", "self-test");
+    CHECK_EQ(rumble_strength_percent(), 0);
+    rumble_value(&r, 0, &on);
+    CHECK(!rumble_round(&r, t + 900 * MS, 0, &lo, &hi, &ms));
+    cfg_set("rumble-strength", "200", "self-test");
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 904 * MS, 0, &lo, &hi, &ms) && lo == rumble_motor(0.5f, RUMBLE_CURVE, 2.0f));
+    cfg_set("rumble-strength", was, "self-test");
+    CHECK_EQ(rumble_strength_percent(), RUMBLE_STRENGTH);
+    // through a controller: the game's value on hid's next round, the motors' values the mixer's
+    npad_test_reset();
+    Synth sy = {.r = {.connected = 1, .battery_percent = -1}};
+    GpSource src = {.ctx = &sy, .read = sy_read, .rumble = sy_rumble};
+    PadDevice *d = pad_gamepad_new(&FAMILY_CASES[3].d, &src, GP_FACE_LABEL);   // a DualShock 4
+    npad_device_add(d, NPAD_JOIN_OWN);
+    app_setup();
+    npad_tick(1000 * MS);
+    CHECK_EQ(sy.rumbles, 0);
+    PadVibration w = {0.05f, 160, 0.2f, 320};
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &w), 1);
+    npad_tick(1004 * MS);
+    CHECK_EQ(sy.rumbles, 1);
+    CHECK_EQ(sy.low, rumble_motor(0.05f, RUMBLE_CURVE, K));
+    CHECK_EQ(sy.high, rumble_motor(0.2f, RUMBLE_CURVE, K));
+    npad_device_remove(d);
+    pad_gamepad_free(d);
     npad_test_reset();
 }
 
@@ -1147,6 +1256,7 @@ const SelfTest st_input[] = {
     {"input-six-axis", NULL, t_six_axis},
     {"input-joycons", NULL, t_joycons},
     {"input-families", NULL, t_families},
+    {"input-rumble", NULL, t_rumble},
     {"input-hid-service", NULL, t_hid_service},
     {"input-choices", NULL, t_choices},
     {"input-look", NULL, t_look},

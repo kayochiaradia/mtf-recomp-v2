@@ -25,15 +25,20 @@ typedef struct {
     void (*read)(void *ctx, GpReading *out);
     void (*rumble)(void *ctx, uint16_t low, uint16_t high, uint32_t ms);   // NULL: it has no plain rumble
     void (*lights)(void *ctx, int player);                                 // NULL: it shows no player number
-    void (*hd)(void *ctx, int side, const PadVibration *v);                // non-NULL: its vibration is HD rumble
+    // Non-NULL: RenHDrum has an engine for it (its row's hd_rumble, the library loaded): while pad_gamepad_set_hd has
+    // it on, the game's values go here as they come instead of to the motors.
+    void (*hd)(void *ctx, int side, const PadVibration *v);
 } GpSource;
 
 // A device for the gamepad `desc` describes (copied; the name too), read through `src` (copied), its face buttons
-// by `face`. Its family is the controller table's row for desc.
+// by `face`. Its family is the controller table's row for desc. Its vibration kind is PAD_VIB_HD when the source has
+// an HD sink (it may still rumble plainly while RenHDrum drives another controller), else PAD_VIB_RUMBLE with motors.
+// Plain rumble (rumble.c) is played by the sampling thread's rounds.
 PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face);
 void pad_gamepad_free(PadDevice *d);   // after npad_device_remove
 const GpFamily *pad_gamepad_family(const PadDevice *d);
-// Plain rumble is played by the sampling thread: the values the game sent since the last sample, and every 100 ms
-// again while one is not zero (the library stops a rumble after the time it was given).
-#define GP_RUMBLE_MS 250u
-#define GP_RUMBLE_REFRESH_NS 100000000ull
+// Whether RenHDrum plays this controller's vibration now (pad_hd.c, on the gamepads thread; any thread may read it).
+// On: the values go to the source's hd sink and the motors are stopped; off: the motors play them. Ignored for a
+// source without an hd sink.
+void pad_gamepad_set_hd(PadDevice *d, int on);
+int pad_gamepad_hd(const PadDevice *d);

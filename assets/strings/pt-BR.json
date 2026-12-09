@@ -98,6 +98,10 @@
   "setting.hd-rumble.label": "Vibração HD",
   "setting.hd-rumble.help": "A vibração fina do Switch em um controle que consegue tocá-la (Pro Controller do Switch, DualSense, controle de Xbox One S). Desligado: vibração comum em todos os controles.",
 
+  "setting.rumble-strength.label": "Força da vibração",
+  "setting.rumble-strength.help": "Com que força os motores de vibração comum tocam a vibração do jogo, em todo controle que a vibração HD não está tocando. O console não tem esses motores: em 130 % os toques leves do jogo ficam claros neles. Diminua se a vibração parecer forte demais; 0 deixa os motores parados.",
+  "unit.percent": "%",
+
   "setting.language.label": "Idioma",
   "setting.language.help": "O idioma do console, que os textos e as vozes do jogo seguem.",
   "setting.language.choice.auto": "Automático",

@@ -265,15 +265,6 @@ int pad_map_battery(int percent) {
     return level > 4 ? 4 : level;
 }
 
-static float band_max(const PadVibration *v) {
-    float a = v->amp_low > v->amp_high ? v->amp_low : v->amp_high;
-    return a < 0 ? 0 : a > 1 ? 1 : a;
-}
-void pad_map_rumble(const PadVibration *left, const PadVibration *right, uint16_t *low, uint16_t *high) {
-    *low = (uint16_t)lroundf(band_max(left) * 65535.0f);
-    *high = (uint16_t)lroundf(band_max(right) * 65535.0f);
-}
-
 // SDL's frame (x right, y up, z toward the player) to the console's (x right, y away from the player, z up): a
 // rotation, x = x, y = -z, z = y. The console's accelerometer reads gravity itself (face up: z = -1 G) where SDL's
 // reads the reaction to it (face up: y = +9.81), hence the sign.

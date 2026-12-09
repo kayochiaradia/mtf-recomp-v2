@@ -79,8 +79,9 @@ What a module that owns a player setting gives the settings (`cfg_hooks.h`), reg
 - **An applier** (`cfg_watch`, Observer): called with the new value when the run's value changes (the menu, restore
   defaults, a value the settings file brings, a module's correction through `cfg_set`), never for a set that leaves
   it as it was. The module keeps its own copy of the value and reads that copy: no module reads a setting on every
-  frame to notice a change. Today: `vibration` (npad's copy, read by `hid_npad_vibrate`) and `ipc-yield` (the
-  kernel's copy, read once per IPC request).
+  frame to notice a change. Today: `vibration` (npad's copy, read by `hid_npad_vibrate`), `rumble-strength` (plain
+  rumble's copy, `rumble.c`, read at each of its rounds) and `ipc-yield` (the kernel's copy, read once per IPC
+  request).
 - **A check** (`cfg_check_provide`): the owner's own reading of a value the menu or the file gives, for what the
   table cannot say. `cfg_next` gives another setting as the next start will have it. Today: `player1`..`player4`
   (a value input reads as a player's choice, and not a controller another player already names: two players naming

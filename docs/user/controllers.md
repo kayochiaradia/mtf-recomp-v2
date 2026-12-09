@@ -132,6 +132,12 @@ HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro C
 (USB), a DualSense or an Xbox One S controller: one controller at a time, the first of them you connect; any other
 controller rumbles with its ordinary motors. `--hd-rumble 0` uses the ordinary rumble everywhere.
 
+On ordinary motors (an Xbox or PlayStation 4 pad, a generic one, any controller HD rumble is not playing) the game's
+fine vibration is turned into the two motors' rumble: its low notes on the heavy motor, its high notes on the light
+one, its weak touches lifted so a motor can feel them. A controller stops rumbling within a quarter of a second when
+the game stops vibrating. **Rumble strength** (Controls, `--rumble-strength`, 130 % by default, 0 to 300 %) sets how
+hard those motors play; it changes at once, and does not touch the controller HD rumble plays.
+
 ## Other gamepads
 
 A gamepad the library does not know gets a common layout (buttons 1 top, 2 right, 3 bottom, 4 left, then the

@@ -98,6 +98,10 @@
   "setting.hd-rumble.label": "HD rumble",
   "setting.hd-rumble.help": "The Switch's fine vibration on one controller that can play it (a Switch Pro Controller, a DualSense, an Xbox One S controller). Off: ordinary rumble on every controller.",
 
+  "setting.rumble-strength.label": "Rumble strength",
+  "setting.rumble-strength.help": "How strongly ordinary rumble motors play the game's vibration, on every controller HD rumble is not playing. The console has no such motors: at 130 % the game's light touches are clear on them. Lower it if the rumble feels too strong; 0 keeps the motors still.",
+  "unit.percent": "%",
+
   "setting.language.label": "Language",
   "setting.language.help": "The console's language, which the game's texts and voices follow.",
   "setting.language.choice.auto": "Automatic",

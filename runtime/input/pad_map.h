@@ -109,8 +109,5 @@ int pad_map_path_stable(const char *path);
 int pad_map_choice_valid(const char *v);
 
 // A battery reading (percent 0..100, or -1 unknown) as nn::hid's levels 0..4 (PAD_BATTERY_UNKNOWN when unknown).
+// (Plain rumble's motors are rumble.h's.)
 int pad_map_battery(int percent);
-// The two motors of a plain rumble (the library's low- and high-frequency ones, 0..65535) for the console's two
-// actuators: the left one drives the low-frequency (left, heavier) motor, the right one the other; each at the
-// stronger of its two bands.
-void pad_map_rumble(const PadVibration *left, const PadVibration *right, uint16_t *low, uint16_t *high);
