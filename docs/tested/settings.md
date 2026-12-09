@@ -42,6 +42,8 @@ frames with `--shots`; both stay under `build/` (they show the game).
 | `language` | restart | R4: `cfg: language = ja (menu), after a restart` at 25.79 s; closing asked Restart now / Later; Restart now: `a new run started with the same arguments; this one ends` at 27.19 s. The new run (the same command line): `cfg: language = ja (settings.toml:4)`, `settings: system language ja (option ja, ...)`, the game asks `GetDesiredLanguage`. |
 | `menu-language` | at once | R4's new run: `ui: menu language en (menu-language=auto)` (automatic follows the console's language; the menu has no Japanese strings). R7: `cfg: menu-language = en (menu)` and `ui: menu language en (menu-language=en)` at 128.00 s; the window's picture at 129.6 s has the menu in English (Portuguese at 116.5 s: automatic follows these runs' system language, pt-BR). |
 | `menu-size` | at once | R7: `cfg: menu-size = large (menu)` at 128.91 s; in the window's pictures the tabs' L key cap is 33 x 31 pixels at 116.5 s (Medium) and 41 x 39 at 129.6 s (Large): 1.25 times, Large's 125%. |
+| `perf-monitor` | at once | A1 (`#the-performance-monitor`): F10 at 24.20, 27.20, 30.20, 33.20 and 36.20 s (`cfg: perf-monitor = fps (menu)` ... `dev`), each followed by the monitor's line (`ui: performance monitor fps at top-right: 60 FPS ...`); the row moved from Dev to Breakdown at 46.01 s; F10 at 51.20 (dev) and 55.20 (off). The pictures at 26.5 to 38.5 s show each level, at 22, 56.5 and 60 s nothing of it. |
+| `perf-position` | at once | A1: `cfg: perf-position = top-left (menu)` at 43.61 s, `bottom-right` at 44.02; over the open menu the head stays at the top right (pictures at 41.5 and 44.5 s), after it closes the monitor is at the bottom right (49.5, 53.5 s). |
 | Restore tab | (both) | R3: Restore on Advanced (`cfg: vk-translate = 1 (menu)` at 122.31 s) and on Graphics (`cfg: vsync = 1 (menu)` at 124.42, FIFO at 124.45): `settings.toml` left with its three comment lines and no setting. |
 | Restart now | | R4 (above). In a first R4 attempt the new run died 0.5 s into its start in the known early crash (`sdk+0x149c70`, `../dev/reference/input.md#known-problems`); the second attempt's new run started and ran its 45 s. |
 
@@ -70,6 +72,64 @@ application that HOME's menu covers it (`../dev/reference/ui.md#pause`). Measure
 - What the console does for this game is not this: it asks `SetFocusHandlingMode(0, 0, 1)` with out-of-focus
   suspending off, which in libnx's reading is "suspended by the system while HOME's menu or sleep has it", not told
   by a message. The run shows the game handles the message anyway; nothing of ours stops the game's threads.
+
+### The performance monitor
+
+Ran 2026-12-09 on branch `perf-overlay` (the code of the commit that adds this section, built at 07:48; nothing of
+the runtime changed after it), `avx2`, the same PC (i9-11900K with 16 logical processors and 63.8 GiB, RTX 5080,
+NVIDIA 621.47, one 2560 x 1440 display at 165 Hz), windowed (2405 x 1353), `--gpu vulkan --audio null --gamepads 0`,
+a copy of a save past the tutorial, an empty settings folder each run. The display was on and unlocked: every run
+presented about 60 frames a second (a locked display gives about 258 ms a frame). The window's pictures
+(`PrintWindow`) stay under `build/` (they show the game); each was looked at cut to its corner at full size.
+
+| Run | Route | What |
+|---|---|---|
+| A1 | `../dev/game/routes/perf-monitor-vk.txt`, 66 s, the default corner | each level at the top right, the head over the open menu, the bottom right, off |
+| T1 | the title movie skipped (A at 20 s), the main menu (A at 30 s); `MTF_PERF_MONITOR=dev`, 62 s | pictures at 25, 35, 45 and 55 s, each followed at once by Task Manager's figures |
+| D1-D3 | as T1, 60 s, with the monitor off and at `dev` (the most it does), alternating | the cost |
+
+**A1** (25-39 s: 60.00 presents a second, gap mean 16.67 ms): at 26.5 s FPS, 29.5 Frame time, 32.5 Graph, 35.5
+Breakdown and 38.5 Dev, each at the top right, its margin 34 px (2.5 % of 1353 lines); at 26.5 s the ink of "FPS"
+ends 35 px from the right edge and the number's starts 40 px from the top (a glyph's top is under its em box's); at 41.5 and 44.5 s (the menu open, the second after the position went to Bottom
+right) the head alone at the top right under the menu's "game paused · tab" line; at 49.5 s Breakdown and 53.5 s Dev at
+the bottom right; at 22, 56.5 and 60 s (off) nothing of the monitor. The end of the run: 522 pictures of it alone,
+0.155 ms of the menu thread's work each, 412 heads over the open menu; 2,039 presents while hidden, each one flag read.
+
+**T1**, the monitor's figures (read off the picture) beside Task Manager's, read 0.15 to 0.25 s after it from the
+counters Task Manager shows (`Working Set - Private`, `% Processor Time` over the last second, `GPU Process Memory`
+and `GPU Adapter Memory` Dedicated Usage, `Available Bytes`, `Modified Page List Bytes`; the names from the registry
+and `Win32_VideoController`):
+
+| Figure | Monitor at 25 / 35 / 45 / 55 s | Task Manager at the same moments |
+|---|---|---|
+| RAM, this process | 1.1 / 1.1 / 1.1 / 1.1 GB | private working set (the Details tab's Memory) 1.074 / 1.103 / 1.103 / 1.103 GiB |
+| RAM, the PC | 14.0 / 14.1 / 14.0 / 14.0 of 63.8 GB | total less available 14.05 / 14.11 / 14.05 / 14.04 of 63.80 GiB; Task Manager's "In use" also leaves out the modified list (0.44 GiB): 13.61 / 13.67 / 13.61 / 13.59; its "64 GB" is the installed size |
+| CPU, this process | 3 / 7 / 4 / 7 % of 16 logical CPUs | 3.23 / 8.03 / 5.41 / 5.36 % of all 16 (51.6 / 128.5 / 86.6 / 85.8 % of one). The monitor's is the last half second, the counter's the last second: single readings scatter; over 22-60 s the run's frame table gives 0.884 processors, 5.5 % |
+| VRAM | 0.8 of 14.9 GB at all four | the process's dedicated GPU memory 0.696 / 0.704 / 0.704 / 0.704 GiB; all processes' 1.99 to 2.01; the card's 15.92 GiB (Task Manager's 16.0 GB). The monitor's is Vulkan's `heapUsage` (780 MiB at the end of the run), the driver's own count, about 60 MiB over the per-process counter; 14.9 is the budget the driver gives this process now, not the card's size |
+| Processor | 11th Gen Intel Core i9-11900K | 11th Gen Intel(R) Core(TM) i9-11900K @ 3.50GHz, 16 logical processors (the monitor drops the marks and the clock, as Longshot does) |
+| GPU, driver | NVIDIA GeForce RTX 5080, NVIDIA 621.47 | NVIDIA GeForce RTX 5080, driver 32.0.16.2147 (Windows' form of 621.47) |
+| The display's refresh (the target's check) | 165 Hz (log); the target stays the game's 16.7 ms | 164 Hz (`Win32_VideoController`) |
+
+**D1-D3**, the cost, 35-59 s of each run (the main menu); started at 08:24:56, each run about a minute after the one
+before:
+
+| Run | Presents a second | Gaps over 20 ms (game; shown) | p99 gap | The process's CPU | Present thread a frame | Pictures shown again | The menu thread a picture |
+|---|---|---|---|---|---|---|---|
+| D1 off | 59.17 | 313; 20 | 31.9 ms | 0.902 processors | 0.383 ms | 0 | - |
+| D1 dev | 59.83 | 107; 5 | 28.0 ms | 1.004 | 0.455 ms | 112 | 0.276 ms, 1,424 pictures |
+| D2 off | 59.67 | 144; 8 | 30.1 ms | 0.952 | 0.539 ms | 0 | - |
+| D2 dev | 59.00 | 330; 24 | 31.3 ms | 1.005 | 0.369 ms | 251 | 0.284 ms, 1,341 |
+| D3 off | 59.92 | 85; 3 | 26.4 ms | 1.018 | 0.208 ms | 0 | - |
+| D3 dev | 59.25 | 287; 18 | 31.4 ms | 0.902 | 0.200 ms | 184 | 0.275 ms, 1,362 |
+
+The process's CPU: off 0.902 to 1.018 processors (mean 0.957), at Dev 0.902 to 1.005 (mean 0.970): within the runs'
+spread. The menu thread's own work is about 0.28 ms a picture at about 23 pictures a second (0.006 processors). The
+frame pacing is within the spread too. "Pictures shown again" is the present thread's re-show while an overlay list is
+up (`../dev/reference/perf-monitor.md#known-problems`). An earlier pair on the same build (07:54-08:01) gave 0.962 /
+0.963 / 0.921 off and 1.077 / 0.987 / 1.019 at Dev.
+
+Seen in every one of these runs, with the monitor off or on, and not looked into: in the main menu the game's presents
+have 85 to 330 gaps over 20 ms in 24 s (p99 26 to 32 ms) while the display's shows have 3 to 24.
 
 ## Self-tests
 
@@ -102,6 +162,7 @@ a start makes it (the modules' part registered as `main.c` does, then the file r
 | `vk-pools-lazy` | `vk_pool.c` `vk_pool_made` (a static copy at the first pool) | `settings-next-start` | not proven |
 | `vk-validation` | `main.c` (`VkConfig`): the Vulkan instance | `settings-next-start` | the gate's step 7 runs `gfx-vk-replay` with `--vk-validation 1` (the command line) |
 | `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |
+| `perf-monitor`, `perf-position` | `ui_main.c`: the monitor's level and corner, set by their appliers; the frame ring turned on with the level (`perf_frames_enable`) | `settings-next-start` | `ui-appliers`; `perf-place` (the corners) |
 | `ipc-yield` | `kern_ipc.c`: the kernel's copy, read once per IPC request | `settings-next-start` | `settings-live-rows` |
 
 The rows `players` (the players' page), `amiibo` (the amiibo page) and the keyboard's keys page are links with no

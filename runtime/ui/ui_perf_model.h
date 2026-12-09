@@ -1,95 +1,121 @@
 // The performance monitor's model: the numbers it shows, made from its sources (UiPerfSource: the frame ring, the
-// back end's GPU time and pipelines, the memory and CPU accounts) at paces a reader can follow. It reads nothing but
-// its sources, so the self-tests give it fixed ones. doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+// back end's GPU time, pipelines and counters, the host's GPU memory, RAM and CPU) at Longshot's paces: the rate every half second, the
+// texts four times a second, the graph at every update, the Dev lines every half second. It reads nothing but its
+// sources, so the self-tests give it fixed ones. doc: docs/dev/reference/perf-monitor.md#what-each-number-means
 #pragma once
 #include <stdint.h>
 
+#include "backend/gfx_perf.h"
 #include "base/perf_frames.h"
 
-typedef enum { UI_PERF_OFF, UI_PERF_FPS, UI_PERF_FRAMETIME, UI_PERF_GRAPH, UI_PERF_FULL, UI_PERF_MODES } UiPerfMode;
-typedef enum { UI_PERF_TOP_LEFT, UI_PERF_TOP_RIGHT, UI_PERF_BOTTOM_LEFT, UI_PERF_BOTTOM_RIGHT } UiPerfCorner;
-// The perf-monitor and perf-position settings' values; anything else is off / top-right (the table checks them).
+// The levels and corners in Longshot's order (perf-monitor and perf-position): F10 steps through the levels.
+typedef enum {
+    UI_PERF_OFF, UI_PERF_FPS, UI_PERF_FRAMETIME, UI_PERF_GRAPH, UI_PERF_BREAKDOWN, UI_PERF_DEV, UI_PERF_MODES
+} UiPerfMode;
+typedef enum { UI_PERF_TOP_RIGHT, UI_PERF_TOP_LEFT, UI_PERF_BOTTOM_RIGHT, UI_PERF_BOTTOM_LEFT, UI_PERF_CORNERS } UiPerfCorner;
+#define UI_PERF_LEFT(c) (((c) & 1) != 0)     // bit 0: the left side
+#define UI_PERF_BOTTOM(c) (((c) & 2) != 0)   // bit 1: the bottom
+// The settings' values; anything else is off / top-right (the table checks them).
 UiPerfMode ui_perf_mode_of(const char *value);
 const char *ui_perf_mode_name(UiPerfMode m);
 UiPerfCorner ui_perf_corner_of(const char *value);
 const char *ui_perf_corner_name(UiPerfCorner c);
 
-#define UI_PERF_TARGET_MS 16.6667f   // the console's 60 Hz display: one frame per slot
-#define UI_PERF_GRAPH_S 4.0f         // the graph's width in seconds
-enum { UI_PERF_THREADS = 3, UI_PERF_BARS = 1024, UI_PERF_TICKS = 64, UI_PERF_MAX_THREADS = 512 };
-
-typedef struct {
-    uint32_t id;
-    uint64_t cpu_ns;   // CPU time so far (cpu_account's rule)
-    char name[40];     // the game's name for its thread, the runtime's name for its own, "" for others
-} UiPerfThread;
+// The game's own pace: it asks for a frame every display period at 60 Hz (swap interval 1), Longshot's frame rate cap.
+// With V-Sync on and the PC's display slower, the display's period instead (Longshot's rule): s->target_ms.
+#define UI_PERF_GAME_HZ 60.0f
+#define UI_PERF_TARGET_MS (1000.0f / UI_PERF_GAME_HZ)
+#define UI_PERF_SLOT_NS 62500000ull  // a graph column: 62.5 ms, 64 of them in 4 s
+enum {
+    UI_PERF_COLS = 64,               // the graph's columns
+    UI_PERF_KEEP = 68,               // kept: the one sliding out at the left, two waiting past the right edge, one filling
+    UI_PERF_DEV_LINES = 13,          // VRAM, Textures, Draws, Dispatches, Passes, Skipped, Uploads, Pipelines, Slot
+    UI_PERF_DEV_RAM = 11,            // waits, Submits, Write-backs (Longshot's order), then the PC's RAM and CPU
+    UI_PERF_DEV_CPU = 12,            // (the owner's: the machine's own figures, rows of their own under VRAM)
+};
 
 // Where the numbers come from: ui_perf_source() in a run (ui_perf_source.c), fixed ones in the self-tests.
 typedef struct UiPerfSource {
-    int (*frames)(PerfFrame *out, int cap);                         // perf_frames_copy
-    float (*gpu_ms)(uint64_t frame);                                 // GfxPerf.frame_gpu_ms (< 0: not measured)
-    uint64_t (*pipelines)(void);                                     // GfxPerf.pipelines_made
-    int (*gpu_memory)(uint64_t *used, uint64_t *budget);             // ma_gpu_memory (0: not told)
-    int (*ram)(uint64_t *game, uint64_t *used, uint64_t *total);     // 0: not told
-    int (*threads)(UiPerfThread *out, int cap);                      // -1: the system does not list them
-    uint32_t (*cpus)(void);                                          // logical processors
+    int (*frames)(PerfFrame *out, int cap);                 // perf_frames_copy
+    float (*gpu_ms)(uint64_t frame);                         // GfxPerf.frame_gpu_ms (< 0: not measured)
+    uint64_t (*pipelines)(void);                             // GfxPerf.pipelines_made
+    int (*counters)(GfxPerfCounters *c);                     // GfxPerf.counters (0: none)
+    int (*gpu_memory)(uint64_t *used, uint64_t *budget);     // ma_gpu_memory: the host's VK_EXT_memory_budget (0: not told)
+    // The PC's RAM: this process's private working set, the PC's physical memory in use and its total (0: not told)
+    int (*ram)(uint64_t *process, uint64_t *used, uint64_t *total);
+    uint64_t (*process_cpu_ns)(void);                        // this process's CPU time so far, all its threads
+    uint32_t (*cpus)(void);                                  // the PC's logical processors
 } UiPerfSource;
 
+// A graph column: the slowest frame presented in its 62.5 ms slot.
 typedef struct {
-    float x0, x1;          // seconds before now where the frame's bar starts (its previous present) and ends
-    float ms, gpu_ms;      // the frame's time; its GPU time (< 0: none)
-} UiPerfBar;
+    float age;          // slots from the column's start to now (the newest complete column: 1 to 2)
+    float ms;           // its slowest frame's time; 0: no frame in it
+    uint8_t spike;      // a red dot over it (decided once, when its first frame came)
+    uint8_t marked;     // pipelines built or draws left out while it filled (a dot at the Breakdown)
+} UiPerfCol;
 
-typedef struct {
-    char name[40];
-    float pct;             // of one processor
-} UiPerfShare;
-
-// What the view draws. The texts change four times a second, the graph at every update, the full mode's machine
-// lines twice a second.
+// What the view draws.
 typedef struct UiPerfStats {
-    int frames;                    // frames in the last half second (0 with have: the game shows none now)
-    int have;                      // a frame was presented since the monitor was shown
-    float fps, frame_ms;           // over the last half second (frame_ms: the wait so far when none came)
-    float low1_ms, low01_ms;       // the 99th and 99.9th percentile frame times of the last 30 s; < 0: too few
+    int shown;                     // a rate was measured and is above 0: Longshot shows nothing until then
+    int rate;                      // the number: frames presented a second over the last half second, held (Steady)
+    float fps;                     // that rate as measured (the colours' grade)
+    int have_ms;                   // frames in the last half second: the frame time's row
+    float frame_ms;                // their mean
+    float low_ms;                  // the 1% low: the mean of the slowest 1% (at least one) of the last 10 s; < 0: none
+    float target_ms;               // the pace the colours and the graph's dashed line compare with
+    // Breakdown
     float gpu_ms;                  // the mean GPU time of the half second's frames that have one; < 0: none
-    float thread_ms;               // the presenting thread's mean CPU per frame; < 0: not one thread
-    float cores;                   // the process's CPU time per second of the half second, in processors
-    int nbars;                     // the last four seconds' frames, oldest first
-    UiPerfBar bars[UI_PERF_BARS];
-    float top_ms;                  // the graph's scale: its top
-    int nticks;                    // when pipelines were made (seconds before now), the last four seconds
-    float ticks[UI_PERF_TICKS];
-    int sampled;                   // the lines below were sampled (full mode)
-    uint64_t pipes_total;
-    uint32_t pipes_recent;         // made in the last four seconds
-    int ram_known, vram_known;
-    uint64_t ram_game, ram_used, ram_total, vram_used, vram_budget;
-    int nthreads;                  // the busiest threads of the last half second
-    UiPerfShare threads[UI_PERF_THREADS];
-    uint32_t cpus;
-    // given by the caller: the window, the V-Sync setting, the build, the GPU
-    uint32_t win_w, win_h;
-    int vsync;
-    const char *version, *gpu;
+    uint32_t shaders_built;        // pipelines built in the graph's 4 s
+    uint32_t left_out;             // draws not drawn in those 4 s
+    int counts_known;              // the back end keeps the draw counters (else "Draws left out" shows "-")
+    // the graph (every update): the complete columns, oldest first
+    int ncols;
+    UiPerfCol cols[UI_PERF_KEEP];
+    float top_ms;                  // the scale's top
+    // Dev (every half second): the lines' values as Longshot formats them ("-": not measured, or no frame yet)
+    char dev[UI_PERF_DEV_LINES][40];
+    int vram_over;                 // the game uses more video memory than the driver allows it: VRAM in red
+    char render[2][96];            // the footer's render lines ("" before the first picture)
+    // the log's (perf-monitor.md#what-it-costs): the presenting thread's CPU a frame, the process's in processors
+    float thread_ms, cores;
+    // given by the caller: the footer's version, CPU, GPU and driver
+    const char *version, *cpu, *gpu, *driver;
 } UiPerfStats;
+
+typedef struct {
+    uint64_t at, pipes, skipped;   // an update's time and counts
+} UiPerfSample;
+typedef struct {
+    uint64_t slot;                 // the slot's number + 1 (0: a free entry)
+    uint8_t spike, marked;         // spike: 0 not decided yet, 1 no dot, 2 a dot
+} UiPerfSlot;
 
 typedef struct UiPerfModel {
     PerfFrame *frames;             // PERF_FRAMES: the ring's copy
-    float *sorted;                 // PERF_FRAMES: frame times sorted for the percentiles
-    UiPerfThread *prev, *cur;      // UI_PERF_MAX_THREADS each: the last thread sample and the new one
-    int nprev, have_texts, have_slow;
-    uint64_t prev_at, texts_at, slow_at;
-    struct { uint64_t at, made; } pipes[256];   // pipeline counts sampled at each full-mode update (a ring)
-    int npipes, pipes_head;
-    uint64_t tick_at[UI_PERF_TICKS];            // when a sample saw new pipelines (a ring)
-    int nticks_all, ticks_head;
+    float *sorted;                 // PERF_FRAMES: frame times for the 1% low
+    uint64_t rate_at;              // the last rate's reading (0: none yet: the next starts the first half second)
+    int have_texts, have_dev;
+    uint64_t texts_at, dev_at, last_frame;
+    UiPerfSample samples[256];     // the counts at each update (a ring)
+    int nsamples, samples_head;
+    UiPerfSlot slots[UI_PERF_KEEP];   // the columns' dots, by slot number modulo UI_PERF_KEEP
+    float top_ms;                  // the scale shown; a lower one waits 2 s
+    uint64_t lower_since;
+    GfxPerfCounters dev_last;      // the counters at the last Dev reading
+    uint64_t dev_cpu_ns;           // and the process's CPU time
     UiPerfStats s;
 } UiPerfModel;
 
 int ui_perf_model_init(UiPerfModel *m);   // 0: out of memory
 void ui_perf_model_free(UiPerfModel *m);
-void ui_perf_model_reset(UiPerfModel *m);   // shown again: no texts, samples or ticks kept
-// Brings m->s up to date at `now` (plat_now_ns's clock) for `mode`: the graph every call, the texts when a quarter of a
-// second passed, the full mode's lines when half a second passed.
+void ui_perf_model_reset(UiPerfModel *m);   // shown again: nothing kept
+// Brings m->s up to date at `now` (plat_now_ns's clock) for `mode`.
 void ui_perf_model_update(UiPerfModel *m, const UiPerfSource *src, UiPerfMode mode, uint64_t now);
+// Longshot's rules, exposed for the self-tests: the number held between readings (it moves once the rate is 0.75
+// past it); the colour grade of a rate against a target (0 green, 1 amber, 2 red); the graph's top for the usual
+// (90th percentile) column; a processor's or GPU's name without its marks ("(R)", "(TM)", the clock, " Processor").
+int ui_perf_steady(int shown, float rate);
+int ui_perf_grade(float fps, float target_ms);
+float ui_perf_graph_top(float target_ms, float typical_ms);
+void ui_perf_hardware_name(char *out, unsigned long n, const char *raw, int cpu);

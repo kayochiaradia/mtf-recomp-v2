@@ -1,5 +1,5 @@
 // The performance monitor's self-tests: its frame ring (alone and with a writer racing a reader), its model on a
-// fake source with known answers, where its plate sits, and its golden picture.
+// fake source with known answers (Longshot's rules), where its column sits, and its golden picture.
 // doc: docs/dev/reference/perf-monitor.md#how-to-test-it
 #include <math.h>
 #include <stdio.h>
@@ -15,6 +15,7 @@
 #include "ui/ui_perf.h"
 #include "ui/ui_perf_model.h"
 #include "ui/ui_perf_render.h"
+#include "ui/ui_perf_source.h"
 #include "ui/ui_strings.h"
 #include "ui/ui_theme.h"
 
@@ -97,41 +98,42 @@ static void t_ring_race(Cpu *c) {
     free(f);
 }
 
-// ---- the model on a fake source: 1200 frames 20 ms apart (50 a second) but twelve at 40 ms and two at 100 ms
+// ---- the model on a fake source: 1200 frames 20 ms apart (50 a second) but twelve at 40 ms and two at 100 ms; the
+// source answers as of g_fnow (the frames presented by then, counters that grew with them)
 enum { NF = 1200 };
 static PerfFrame g_ff[NF];
 static uint64_t g_fnow, g_fpipes;
-static int g_fcpu_zero = -1;   // a frame whose thread time is g_fcpu (another thread's: PERF_NO_CPU), or -1
-static uint64_t g_fcpu = PERF_NO_CPU;
+static uint32_t g_fhz = 144;   // the PC display's refresh under the window
 
-static int ff_frames(PerfFrame *out, int cap) {
-    int n = NF < cap ? NF : cap;
-    memcpy(out, g_ff + (NF - n), sizeof *out * (size_t)n);
-    if (g_fcpu_zero >= NF - n) out[g_fcpu_zero - (NF - n)].cpu_ns = g_fcpu;
+static int ff_count(void) {
+    int n = 0;
+    while (n < NF && g_ff[n].at_ns <= g_fnow) n++;
     return n;
+}
+static int ff_frames(PerfFrame *out, int cap) {
+    int n = ff_count(), first = n > cap ? n - cap : 0;
+    memcpy(out, g_ff + first, sizeof *out * (size_t)(n - first));
+    return n - first;
 }
 static float ff_gpu(uint64_t frame) { return frame + 2 > g_ff[NF - 1].frame ? -1.0f : 9.0f; }
 static uint64_t ff_pipes(void) { return g_fpipes; }
-static int ff_vram(uint64_t *used, uint64_t *budget) {
-    *used = 2ull << 30, *budget = 8ull << 30;
+static int ff_counters(GfxPerfCounters *c) {
+    uint64_t k = (uint64_t)ff_count();
+    *c = (GfxPerfCounters){100 * k, 3 * k, 20 * k, k / 400, 50, 3ull << 30, k << 20, 0, 1920, 1080, 2560, 1440,
+                           g_fhz, 1};
     return 1;
 }
-static int ff_ram(uint64_t *game, uint64_t *used, uint64_t *total) {
-    (void)game, (void)used, (void)total;
-    return 0;   // not told: the line says so
+static int ff_vram(uint64_t *used, uint64_t *budget) {
+    *used = 9ull << 30, *budget = 8ull << 30;   // over the budget: VRAM in red
+    return 1;
 }
-static int ff_threads(UiPerfThread *out, int cap) {
-    static const struct { const char *name; double share; } T[] = {
-        {"main", 0.50}, {"replay", 0.25}, {"", 0.10}, {"", 0.20}, {"audio", 0.05}};
-    int n = 0;
-    for (; n < 5 && n < cap; n++) {
-        out[n].id = 10 + (uint32_t)n, out[n].cpu_ns = (uint64_t)(T[n].share * (double)g_fnow);
-        snprintf(out[n].name, sizeof out[n].name, "%s", T[n].name);
-    }
-    return n;
+static int ff_ram(uint64_t *process, uint64_t *used, uint64_t *total) {
+    *process = 3ull << 29, *used = 21ull << 30, *total = 64ull << 30;   // 1.5 GiB; 21 of 64 GiB
+    return 1;
 }
-static uint32_t ff_cpus(void) { return 8; }
-static const UiPerfSource FAKE = {ff_frames, ff_gpu, ff_pipes, ff_vram, ff_ram, ff_threads, ff_cpus};
+static uint64_t ff_cpu_ns(void) { return g_fnow / 8 * 3; }   // 3/8 of a processor of 12: 3 %
+static uint32_t ff_cpus(void) { return 12; }
+static const UiPerfSource FAKE = {ff_frames, ff_gpu, ff_pipes, ff_counters, ff_vram, ff_ram, ff_cpu_ns, ff_cpus};
 
 static int near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
@@ -145,56 +147,92 @@ static void t_model(Cpu *c) {
     }
     UiPerfModel m;
     CHECK(ui_perf_model_init(&m));
-    uint64_t t = g_ff[NF - 1].at_ns + MS;   // 1 ms after the last present
-    g_fnow = t, g_fpipes = 10;
-    ui_perf_model_update(&m, &FAKE, UI_PERF_FULL, t);
     const UiPerfStats *s = &m.s;
-    CHECK(s->have && s->frames == 25);   // the last half second: 25 frames of 20 ms
-    CHECK(near(s->frame_ms, 20.0f) && near(s->fps, 50.0f));
-    CHECK(near(s->low1_ms, 40.0f) && near(s->low01_ms, 100.0f));   // nearest rank of 1200: the 1188th and 1199th
-    CHECK(near(s->gpu_ms, 9.0f) && near(s->thread_ms, 6.0f) && near(s->cores, 1.5f));
-    CHECK(s->nbars > 190 && s->nbars <= 200 && s->top_ms == 25.0f);   // 95th percentile 20 x 1.2: the 25 ms step
-    CHECK(s->bars[s->nbars - 1].x1 < 0.002f && near(s->bars[s->nbars - 1].ms, 20.0f));
-    CHECK(s->bars[s->nbars - 1].gpu_ms < 0 && s->bars[0].gpu_ms == 9.0f);   // the newest two not completed yet
-    CHECK(s->sampled && s->nthreads == 0 && s->cpus == 8);   // one thread sample: no shares yet
-    CHECK(!s->ram_known && s->vram_known && s->vram_budget == 8ull << 30);
-    CHECK(s->pipes_total == 10 && s->pipes_recent == 0 && s->nticks == 0);
-    // half a second later: shares of that half second, and three pipelines made
+    // A: 600 ms before the last present. The first reading starts the rate's first half second: nothing shown yet
+    uint64_t t = g_ff[NF - 1].at_ns - 600 * MS;
+    g_fnow = t, g_fpipes = 10;
+    ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
+    CHECK(!s->shown && s->rate == 0);
+    CHECK(s->have_ms && near(s->frame_ms, 20.8333f));   // 24 frames in the half second, one of them 40 ms
+    CHECK(near(s->low_ms, 52.0f));   // 491 frames in 10 s: the slowest 5 (one of 100 ms, four of 40) a mean of 52
+    CHECK(!strcmp(s->dev[2], "-") && !strcmp(s->dev[6], "-"));   // Dev's first reading: no stretch yet
+    CHECK(!strcmp(s->dev[0], "9.0 of 8.0 GB") && s->vram_over && !strcmp(s->dev[1], "50, 3.0 GB"));
+    CHECK(!strcmp(s->dev[7], "10") && !strcmp(s->dev[8], "-") && !strcmp(s->dev[9], "-"));   // slot waits, submits
+    CHECK(!strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 of 64.0 GB") && !strcmp(s->dev[UI_PERF_DEV_CPU], "-"));
+    CHECK(near(s->target_ms, UI_PERF_TARGET_MS));   // a 144 Hz display: the game's own 60
+    CHECK(!strcmp(s->render[0], "Resolution 1920x1080 to 2560x1440 (75%)"));
+    CHECK(!strcmp(s->render[1], "Upscaling: off (stretched)"));
+    // B: half a second later, 25 frames came: 50 a second; three pipelines were built
     t += 500 * MS, g_fnow = t, g_fpipes = 13;
-    ui_perf_model_update(&m, &FAKE, UI_PERF_FULL, t);
-    CHECK_EQ(s->nthreads, 3);   // main 50 %, the unnamed two together 30 %, replay 25 %; audio 5 % left out
-    CHECK(s->nthreads == 3 && !strcmp(s->threads[0].name, "main") && near(s->threads[0].pct, 50.0f));
-    CHECK(s->nthreads == 3 && !s->threads[1].name[0] && near(s->threads[1].pct, 30.0f));
-    CHECK(s->nthreads == 3 && !strcmp(s->threads[2].name, "replay") && near(s->threads[2].pct, 25.0f));
-    CHECK(s->pipes_total == 13 && s->pipes_recent == 3 && s->nticks == 1 && s->ticks[0] == 0.0f);
-    // no present for 500 ms by now: the frame being made counts, late (10 frames in the window, then 500 ms open)
-    CHECK(s->frames == 0 && near(s->frame_ms, 501.0f) && s->fps < 2.0f);
-    // a frame presented from another thread: no game-thread time (not a mean of some frames)
-    ui_perf_model_reset(&m);
-    t = g_ff[NF - 1].at_ns + MS, g_fnow = t, g_fcpu_zero = NF - 3;
+    ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
+    CHECK(s->shown && s->rate == 50 && near(s->fps, 50.0f));
+    CHECK(s->have_ms && near(s->frame_ms, 20.0f) && near(s->low_ms, 52.0f));
+    CHECK(near(s->gpu_ms, 9.0f) && s->shaders_built == 3 && s->counts_known && s->left_out == 0);
+    CHECK(near(s->thread_ms, 6.0f) && near(s->cores, 1.5f));   // the log's: 6 ms of the thread, 30 of the process
+    CHECK(!strcmp(s->dev[2], "100") && !strcmp(s->dev[3], "3") && !strcmp(s->dev[4], "20") && !strcmp(s->dev[5], "0"));
+    CHECK(!strcmp(s->dev[6], "50.0 MB/s") && !strcmp(s->dev[10], "0.0 MB"));   // 25 frames' MiB in half a second
+    CHECK(!strcmp(s->dev[UI_PERF_DEV_CPU], "3% of 12 logical CPUs"));   // 3/8 of a processor's time of 12
+    // the graph: 67 complete columns, the newest 1.8 slots old, each a slot's slowest frame; two of 40 ms, spikes
+    CHECK_EQ(s->ncols, UI_PERF_KEEP - 1);
+    CHECK(near(s->cols[s->ncols - 1].age, 1.8f) && near(s->cols[s->ncols - 1].ms, 20.0f));
+    CHECK(near(s->top_ms, 2 * UI_PERF_TARGET_MS));   // the usual column 20 ms: twice the target
+    int spikes = 0, forties = 0, marked = 0;
+    for (int i = 0; i < s->ncols; i++) {
+        spikes += s->cols[i].spike, forties += near(s->cols[i].ms, 40.0f), marked += s->cols[i].marked;
+        if (s->cols[i].spike) CHECK(near(s->cols[i].ms, 40.0f));
+    }
+    CHECK(spikes == 2 && forties == 2 && marked == 0);   // the pipelines grew since A: the filling column, not shown yet
+    // C: the last present was 400 ms ago, 100 ms after B's reading: no present half a second past it, so no reading
+    // (Longshot reads at a present); the texts go on: 5 frames in the half second
+    t += 500 * MS, g_fnow = t;
+    ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
+    CHECK(s->rate == 50 && s->have_ms && near(s->frame_ms, 20.0f) && near(s->low_ms, 40.0f));
+    CHECK(near(s->top_ms, 2 * UI_PERF_TARGET_MS) && !strcmp(s->dev[5], "0"));
+    marked = 0;
+    for (int i = 0; i < s->ncols; i++) marked += s->cols[i].marked;
+    CHECK_EQ(marked, 1);   // B's column complete now: its dot (pipelines built while it filled) at the Breakdown
+    // D: a second past B's reading with no present after the half: read at the moment, 5 frames in 1.5 s
+    t += 1000 * MS, g_fnow = t;
     ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
-    CHECK(s->thread_ms < 0 && s->nbars == 0 && !s->sampled);   // frametime: no graph, no machine lines
-    // a frame whose thread used no time is a measured 0, not an unknown one
-    g_fcpu = 0;
-    ui_perf_model_reset(&m);   // its texts are made every 250 ms: a new start makes them at once
+    CHECK(s->shown && s->rate == 3 && !s->have_ms);
+    // E: a second more with none: the rate 0, nothing shown (as Longshot's)
+    t += 1000 * MS, g_fnow = t;
     ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
-    CHECK(s->frames > 1 && near(s->thread_ms, 6.0f * (float)(s->frames - 1) / (float)s->frames));
-    g_fcpu = PERF_NO_CPU;
-    // late: 300 ms after the last present, 10 frames in the window and the open one counted
-    g_fcpu_zero = -1;
-    ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t + 299 * MS);
-    CHECK(s->frames == 10 && near(s->frame_ms, (200.0f + 300.0f) / 11.0f));
+    CHECK(!s->shown && s->rate == 0 && !s->have_ms);
+    g_fhz = 50;   // a 50 Hz display with V-Sync: its period is the target (Longshot's rule)
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
+    CHECK(near(s->target_ms, 20.0f));
+    g_fhz = 144;
     ui_perf_model_free(&m);
-    CHECK(ui_perf_mode_of("graph") == UI_PERF_GRAPH && ui_perf_mode_of("nonsense") == UI_PERF_OFF);
+    // Longshot's rules
+    CHECK(ui_perf_steady(50, 50.6f) == 50 && ui_perf_steady(50, 50.8f) == 51 && ui_perf_steady(50, 49.3f) == 50);
+    CHECK(ui_perf_steady(0, 49.5f) == 50 && ui_perf_steady(50, 0) == 0 && ui_perf_steady(50, 44.2f) == 44);
+    CHECK(ui_perf_grade(57.1f, UI_PERF_TARGET_MS) == 0 && ui_perf_grade(56.9f, UI_PERF_TARGET_MS) == 1);
+    CHECK(ui_perf_grade(40.1f, UI_PERF_TARGET_MS) == 1 && ui_perf_grade(39.9f, UI_PERF_TARGET_MS) == 2);
+    CHECK(ui_perf_grade(57.1f, 0) == 0);   // no target: graded against the game's own 60
+    CHECK(near(ui_perf_graph_top(UI_PERF_TARGET_MS, 31.0f), 4 * UI_PERF_TARGET_MS));   // 31 x 1.1 past twice
+    CHECK(near(ui_perf_graph_top(UI_PERF_TARGET_MS, 200.0f), 4 * UI_PERF_TARGET_MS));  // four times at most
+    CHECK(near(ui_perf_graph_top(0, 5.0f), 8.0f) && near(ui_perf_graph_top(0, 0), 4.0f));
+    char name[64];
+    ui_perf_hardware_name(name, sizeof name, "Intel(R) Core(TM) i9-11900K CPU @ 3.50GHz", 1);
+    CHECK(!strcmp(name, "Intel Core i9-11900K"));
+    ui_perf_hardware_name(name, sizeof name, "AMD Ryzen 5 5600X 6-Core Processor", 1);
+    CHECK(!strcmp(name, "AMD Ryzen 5 5600X"));
+    ui_perf_hardware_name(name, sizeof name, "AMD Radeon RX 6750 XT (RADV NAVI22)", 0);
+    CHECK(!strcmp(name, "AMD Radeon RX 6750 XT"));
+    ui_perf_hardware_name(name, sizeof name, "NVIDIA GeForce RTX 5080", 0);
+    CHECK(!strcmp(name, "NVIDIA GeForce RTX 5080"));
+    CHECK(ui_perf_mode_of("breakdown") == UI_PERF_BREAKDOWN && ui_perf_mode_of("full") == UI_PERF_OFF);
     CHECK(ui_perf_corner_of("bottom-left") == UI_PERF_BOTTOM_LEFT && ui_perf_corner_of(NULL) == UI_PERF_TOP_RIGHT);
+    CHECK(UI_PERF_LEFT(UI_PERF_TOP_LEFT) && UI_PERF_BOTTOM(UI_PERF_BOTTOM_RIGHT) && !UI_PERF_LEFT(UI_PERF_TOP_RIGHT));
 }
 
-// ---- where it sits: top right by default, MK8DX's 16 px of a 1080-line window from the edges, following the menu size
+// ---- where it sits: Longshot's corner (top right by default), margin and size, following the window and menu size
 static float px_right(const UiList *l, UiRect r) { return ui_to_px_x(l, r.x + r.w); }
 static float px_bottom(const UiList *l, UiRect r) { return ui_to_px_y(l, r.y + r.h); }
 
 // Every pixel the list's commands can draw (each triangle's box cut by its command's clip) lies in the pixel box
-// [x0, x1] x [y0, y1], give or take `slack` (a rounded plate's soft edge): nothing of the monitor outside its plate.
+// [x0, x1] x [y0, y1], give or take `slack`: nothing of the monitor outside its column.
 static int drawn_inside(const UiList *l, float x0, float y0, float x1, float y1, float slack) {
     for (uint32_t c = 0; c < l->ncmd; c++) {
         const OvCmd *k = &l->cmd[c];
@@ -214,7 +252,7 @@ static void t_place(Cpu *c) {
     for (int i = 0; i < CFG_TABLE.noptions; i++)
         if (!strcmp(CFG_TABLE.options[i].key, "perf-position")) def = CFG_TABLE.options[i].def;
     CHECK(def && !strcmp(def, "top-right") && ui_perf_corner_of(def) == UI_PERF_TOP_RIGHT);
-    st_golden_fonts();   // the fps plate is as wide as its text
+    st_golden_fonts();
     char why[256], was[16];
     int fonts = ui_fonts_open(why, sizeof why);
     if (!fonts) rt_say("selftest: perf-place: %s", why);
@@ -223,8 +261,9 @@ static void t_place(Cpu *c) {
     snprintf(was, sizeof was, "%s", ui_strings_code());
     static UiPerfStats S[UI_PERF_MODES];   // the docs pictures' numbers (large: not on the stack)
     for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) ui_perf_fixed_stats(&S[mode], (UiPerfMode)mode);
-    static const char *const LANG[2] = {"en", "pt-BR"};   // pt-BR: the longest labels of the two
+    static const char *const LANG[2] = {"en", "pt-BR"};   // pt-BR: the longer names
     static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+    static const float UNIT[3] = {0.78f, 0.9f, 1.2f}, EDGE[3] = {0.025f, 0.025f, 0.05f};   // Longshot's Auto size
     // 720p and 1440p (the owner's two checks), 1080p, 4K, and a 21:9 window
     static const uint32_t WIN[5][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {2560, 1080}};
     UiList l = {0};
@@ -233,34 +272,42 @@ static void t_place(Cpu *c) {
         ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
         for (int w = 0; w < 5; w++) {
             ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
-            const float m = UI_PERF_MARGIN * l.scale, W = (float)WIN[w][0], H = (float)WIN[w][1];
+            const float W = (float)WIN[w][0], H = (float)WIN[w][1], m = roundf(H * EDGE[z]);
+            CHECK(near(ui_perf_point(&l) * l.scale, H / 720.0f * UNIT[z]) && near(ui_perf_margin(&l) * l.scale, m));
+            const float room = ui_perf_room(&l) * l.scale;
             for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) {
-                UiRect r = ui_perf_rect(&l, (UiPerfMode)mode, UI_PERF_TOP_RIGHT);
+                UiRect r = ui_perf_rect(&l, &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
                 CHECK(r.w > 0 && r.h > 0);
                 CHECK(near(px_right(&l, r), W - m) && near(ui_to_px_y(&l, r.y), m));
-                CHECK(ui_to_px_x(&l, r.x) >= m && px_bottom(&l, r) <= H - m);   // the whole plate in the window
-                // what the mode draws stays on its plate: the frame time and the graph end at its right padding
+                CHECK(ui_to_px_x(&l, r.x) >= m && px_bottom(&l, r) <= H - m + 1.0f);   // the whole column in the window
+                // what the level draws stays in its column (its outlines and glyph tops within Longshot's room), and
+                // it reaches the right margin: something is drawn in the column's last 3 px on the right
                 ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
                 ui_perf_draw(&l, &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
-                CHECK(l.ncmd > 0 && drawn_inside(&l, ui_to_px_x(&l, r.x), ui_to_px_y(&l, r.y), px_right(&l, r),
-                                                 px_bottom(&l, r), 1.5f));
-                // and the plate reaches the margin: something is drawn in its last 3 px on the right
-                CHECK(!drawn_inside(&l, ui_to_px_x(&l, r.x), ui_to_px_y(&l, r.y), px_right(&l, r) - 3.0f,
-                                    px_bottom(&l, r), 1.5f));
-                r = ui_perf_rect(&l, (UiPerfMode)mode, UI_PERF_BOTTOM_LEFT);
+                float x0 = ui_to_px_x(&l, r.x), y0 = ui_to_px_y(&l, r.y), x1 = px_right(&l, r), y1 = px_bottom(&l, r);
+                CHECK(l.ncmd > 0 && drawn_inside(&l, x0, y0, x1, y1, room));
+                CHECK(!drawn_inside(&l, x0, y0 - room, x1 - 3.0f, y1 + room, 0));
+                r = ui_perf_rect(&l, &S[mode], (UiPerfMode)mode, UI_PERF_BOTTOM_LEFT, 0);
                 CHECK(near(ui_to_px_x(&l, r.x), m) && near(px_bottom(&l, r), H - m));
             }
         }
     }
-    ui_list_begin(&l, 1920, 1080, 1.0f);   // 1080 lines at medium: 16 px, as MK8DX
-    UiRect r = ui_perf_rect(&l, UI_PERF_FULL, UI_PERF_TOP_RIGHT);
-    CHECK(near(px_right(&l, r), 1904.0f) && near(ui_to_px_y(&l, r.y), 16.0f));
-    CHECK(ui_perf_rect(&l, UI_PERF_OFF, UI_PERF_TOP_RIGHT).w == 0);
+    ui_list_begin(&l, 1920, 1080, 1.0f);   // 1080 lines at the medium size: 1.35 px a point, 27 px from the edges
+    UiRect r = ui_perf_rect(&l, &S[UI_PERF_DEV], UI_PERF_DEV, UI_PERF_TOP_RIGHT, 0);
+    CHECK(near(px_right(&l, r), 1893.0f) && near(ui_to_px_y(&l, r.y), 27.0f));
+    CHECK(near(ui_perf_point(&l), 1.35f));
+    // over the open menu: the head alone (no graph) at the top right, 10 points under Longshot's banner: 76 px at
+    // 1080 lines (52 units of 1.35 px are 70.2; the margin and 36 units 75.6), so 89.5 px from the top
+    r = ui_perf_rect(&l, &S[UI_PERF_DEV], UI_PERF_DEV, UI_PERF_BOTTOM_LEFT, 1);
+    CHECK(near(px_right(&l, r), 1893.0f) && near(r.y, 76.0f + 13.5f) && r.h < 50 * 1.35f);
+    CHECK(ui_perf_rect(&l, &S[UI_PERF_FPS], UI_PERF_OFF, UI_PERF_TOP_RIGHT, 0).w == 0);
+    static UiPerfStats none;   // no rate measured yet: nothing
+    CHECK(ui_perf_rect(&l, &none, UI_PERF_DEV, UI_PERF_TOP_RIGHT, 0).w == 0);
     ui_list_free(&l);
     ui_strings_language(was), ui_fonts_language(was);
 }
 
-// ---- the golden picture: four screens, each with one mode at the top right over a drawn court, on fixed numbers
+// ---- the golden picture: six screens, each with one level over a drawn court, on fixed numbers
 static void t_golden(Cpu *c) {
     (void)c;
     char why[256];
@@ -276,11 +323,41 @@ static void t_golden(Cpu *c) {
     free(now);
 }
 
+// ---- the host's figures the monitor shows, each from the PC (never the console's): read through the run's own source
+// and the platform's getters, each within the range a PC can have (perf-monitor.md#the-sources)
+static volatile uint64_t g_burn;
+
+static void t_host(Cpu *c) {
+    (void)c;
+    const UiPerfSource *src = ui_perf_source();
+    char name[128];
+    int named = plat_cpu_name(name, sizeof name);   // the processor's name: printable, not empty, not padded
+    CHECK(named && name[0] != ' ' && strlen(name) < sizeof name - 1 && name[strlen(name) - 1] != ' ');
+    for (const char *p = name; *p; p++) CHECK((unsigned char)*p >= 0x20);
+    uint32_t n = src->cpus();   // the PC's logical processors (the console's are 6 for the game: not that)
+    CHECK(n >= 1 && n <= 4096 && n == plat_cpu_count());
+    uint64_t proc = 0, used = 0, total = 0;   // RAM: this process's private bytes, the PC's in use, its total
+    CHECK(src->ram(&proc, &used, &total));
+    CHECK(total >= (1ull << 30) && total <= (64ull << 40) && used > 0 && used <= total);
+    CHECK(proc >= (1ull << 20) && proc <= used);
+    uint64_t t0 = plat_now_ns(), c0 = src->process_cpu_ns();   // CPU time: spun 50 ms, it grew by about that
+    while (plat_now_ns() - t0 < 50000000ull) g_burn++;
+    uint64_t t1 = plat_now_ns(), c1 = src->process_cpu_ns();
+    CHECK(c1 > c0 && c1 - c0 >= 20000000ull && c1 - c0 <= (t1 - t0) * n + 20000000ull);
+    uint64_t vu = 0, vb = 0;   // the GPU's memory: told only with a Vulkan device; then a GPU's sizes
+    if (src->gpu_memory(&vu, &vb)) CHECK(vb >= (256ull << 20) && vb <= (1ull << 40) && vu <= vb * 2);
+    CHECK(plat_window_refresh_hz(NULL) == 0);
+    rt_log("self-test: the monitor's host figures: CPU \"%s\", %u logical processors; RAM %.2f GiB of the process, "
+           "%.2f of %.2f GiB in use; %.1f ms of CPU in %.1f ms", name, n, proc / 1073741824.0, used / 1073741824.0,
+           total / 1073741824.0, (c1 - c0) / 1e6, (t1 - t0) / 1e6);
+}
+
 const SelfTest st_perf[] = {
     {"perf-ring", NULL, t_ring},
     {"perf-ring-race", NULL, t_ring_race},
     {"perf-model", NULL, t_model},
     {"perf-place", NULL, t_place},
     {"perf-golden", NULL, t_golden},
+    {"perf-host", NULL, t_host},
     {NULL, NULL, NULL},
 };

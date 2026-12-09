@@ -65,6 +65,12 @@ void ui_rect_vgrad(UiList *l, UiRect r, uint32_t top, uint32_t bottom);
 // edges; more: a glow). The polygon is the solid part.
 void ui_convex(UiList *l, const float *xy, int n, uint32_t rgba, float fringe);
 void ui_round_rect(UiList *l, UiRect r, float radius, uint32_t rgba);
+// A line through n points (virtual units, in order), `width` pixels wide with a one-pixel soft edge each side (anti-
+// aliased); its joins mitred, a sharp one cut short. Narrower than a pixel: one pixel at that share of the colour.
+void ui_polyline(UiList *l, const float *xy, int n, float width, uint32_t rgba);
+// The area between a line through n points (virtual units, x rising) and the level `base` under it: a vertical
+// gradient from `top` at the highest point to `bottom` at the base (the colours of its corners, interpolated).
+void ui_area(UiList *l, const float *xy, int n, float base, uint32_t top, uint32_t bottom);
 void ui_circle(UiList *l, float cx, float cy, float radius, uint32_t rgba);
 // A glow around r: `rgba` at the rectangle, nothing `spread` virtual units out.
 void ui_glow(UiList *l, UiRect r, float spread, uint32_t rgba);

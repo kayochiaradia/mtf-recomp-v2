@@ -1,19 +1,24 @@
-// The performance monitor's model (see ui_perf_model.h). doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+// The performance monitor's model (see ui_perf_model.h): Longshot's FPS counter's numbers, each by the rule its source
+// gives (docs/research/perf-monitor-longshot.md), on v2's own counters.
+// doc: docs/dev/reference/perf-monitor.md#what-each-number-means
 #include "ui_perf_model.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define MS 1000000ull
-#define TEXTS_NS (250 * MS)        // the texts change four times a second: a number a reader can follow
-#define SLOW_NS (500 * MS)         // the machine lines twice a second (a thread list costs a system call or two)
-#define HALF_NS (500 * MS)         // the rate and the means: the last half second
-#define LOWS_NS (30000 * MS)       // the lows: the last 30 s
-#define GRAPH_NS ((uint64_t)(UI_PERF_GRAPH_S * 1e9))
+#define TEXTS_NS (250 * MS)    // the texts: four times a second
+#define HALF_NS (500 * MS)     // the rate, the frame time, the GPU's time, the Dev lines: the last half second
+#define LOW_NS (10000 * MS)    // the 1% low: the last 10 s
+#define GRAPH_NS (4000 * MS)   // the graph's span: shaders built and draws left out are counted over it
+#define HOLD 0.75f             // the number moves once the rate is this far from it
+#define GIB 1073741824.0
+#define MIB 1048576.0
 
-static const char *const MODES[UI_PERF_MODES] = {"off", "fps", "frametime", "graph", "full"};
-static const char *const CORNERS[4] = {"top-left", "top-right", "bottom-left", "bottom-right"};
+static const char *const MODES[UI_PERF_MODES] = {"off", "fps", "frametime", "graph", "breakdown", "dev"};
+static const char *const CORNERS[UI_PERF_CORNERS] = {"top-right", "top-left", "bottom-right", "bottom-left"};
 
 UiPerfMode ui_perf_mode_of(const char *value) {
     for (int i = 0; i < UI_PERF_MODES && value; i++)
@@ -24,217 +29,300 @@ UiPerfMode ui_perf_mode_of(const char *value) {
 const char *ui_perf_mode_name(UiPerfMode m) { return m >= 0 && m < UI_PERF_MODES ? MODES[m] : MODES[0]; }
 
 UiPerfCorner ui_perf_corner_of(const char *value) {
-    for (int i = 0; i < 4 && value; i++)
+    for (int i = 0; i < UI_PERF_CORNERS && value; i++)
         if (!strcmp(value, CORNERS[i])) return (UiPerfCorner)i;
     return UI_PERF_TOP_RIGHT;
 }
 
-const char *ui_perf_corner_name(UiPerfCorner c) { return c >= 0 && c < 4 ? CORNERS[c] : CORNERS[1]; }
+const char *ui_perf_corner_name(UiPerfCorner c) { return c >= 0 && c < UI_PERF_CORNERS ? CORNERS[c] : CORNERS[0]; }
 
 int ui_perf_model_init(UiPerfModel *m) {
     memset(m, 0, sizeof *m);
     m->frames = malloc(PERF_FRAMES * sizeof *m->frames);
     m->sorted = malloc(PERF_FRAMES * sizeof *m->sorted);
-    m->prev = malloc(UI_PERF_MAX_THREADS * sizeof *m->prev);
-    m->cur = malloc(UI_PERF_MAX_THREADS * sizeof *m->cur);
-    if (m->frames && m->sorted && m->prev && m->cur) return 1;
+    if (m->frames && m->sorted) return 1;
     ui_perf_model_free(m);
     return 0;
 }
 
 void ui_perf_model_free(UiPerfModel *m) {
-    free(m->frames), free(m->sorted), free(m->prev), free(m->cur);
+    free(m->frames), free(m->sorted);
     memset(m, 0, sizeof *m);
 }
 
 void ui_perf_model_reset(UiPerfModel *m) {
-    m->nprev = m->have_texts = m->have_slow = 0;
-    m->npipes = m->pipes_head = m->nticks_all = m->ticks_head = 0;
-    memset(&m->s, 0, sizeof m->s);
+    PerfFrame *f = m->frames;
+    float *s = m->sorted;
+    memset(m, 0, sizeof *m);
+    m->frames = f, m->sorted = s;
 }
 
+// ---- Longshot's rules
+int ui_perf_steady(int shown, float rate) {
+    if (!(rate > 0)) return 0;
+    return shown > 0 && fabsf(rate - (float)shown) < HOLD ? shown : (int)lroundf(rate);
+}
+
+int ui_perf_grade(float fps, float target_ms) {
+    float want = target_ms > 0 ? 1000.0f / target_ms : 60.0f;
+    return fps >= want * 0.95f ? 0 : fps >= want * 2.0f / 3.0f ? 1 : 2;
+}
+
+float ui_perf_graph_top(float target, float typical) {
+    if (target <= 0) {
+        float top = 4;
+        while (top < typical * 1.5f && top < 100) top *= 2;
+        return top < 100 ? top : 100;
+    }
+    float top = 2 * target, most = 4 * target;
+    while (top < typical * 1.1f && top < most) top *= 2;
+    return top < most ? top : most;
+}
+
+static void cut(char *s, const char *mark) {
+    for (char *at; (at = strstr(s, mark));) memmove(at, at + strlen(mark), strlen(at + strlen(mark)) + 1);
+}
+
+static int ends(const char *s, const char *w) {
+    size_t n = strlen(s), k = strlen(w);
+    return n > k && !strcmp(s + n - k, w);
+}
+
+void ui_perf_hardware_name(char *out, unsigned long n, const char *raw, int cpu) {
+    char t[256];
+    snprintf(t, sizeof t, "%s", raw ? raw : "");
+    cut(t, "(R)"), cut(t, "(TM)"), cut(t, "(tm)");
+    size_t k = strlen(t);
+    if (cpu) {
+        char *at = strstr(t, " @ ");
+        if (at) *at = 0;
+        while ((k = strlen(t)) && t[k - 1] == ' ') t[k - 1] = 0;
+        if (ends(t, " Processor")) t[strlen(t) - 10] = 0;
+        if (ends(t, " CPU")) t[strlen(t) - 4] = 0;
+        char *sp = strrchr(t, ' ');
+        if (sp && ends(t, "-Core")) *sp = 0;   // "6-Core": the count, not the name
+    } else {
+        while (k && t[k - 1] == ' ') t[--k] = 0;
+        char *open = strstr(t, " (");
+        for (char *o = open; o; o = strstr(o + 1, " (")) open = o;
+        if (open && open > t && k && t[k - 1] == ')') *open = 0;   // the driver's note: the driver line says it
+    }
+    size_t o = 0;
+    for (const char *p = t; *p && o + 1 < n; p++)   // single spaces, none at either end
+        if (*p != ' ' || (o && out[o - 1] != ' ')) out[o++] = *p;
+    while (o && out[o - 1] == ' ') o--;
+    if (n) out[o] = 0;
+}
+
+// ---- the readings
 static int by_float(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
     return (x > y) - (x < y);
 }
 
-// The value p of the way up sorted v (the nearest-rank percentile: the smallest value at least p of them reach).
-static float rank(const float *v, int n, double p) {
-    int i = (int)ceil(p * (double)n) - 1;
-    return v[i < 0 ? 0 : i >= n ? n - 1 : i];
+static int frames_since(const UiPerfModel *m, int n, uint64_t from, uint64_t now) {
+    int k = 0;
+    for (int i = n - 1; i >= 0 && m->frames[i].at_ns > from; i--) k += m->frames[i].at_ns <= now;
+    return k;
 }
 
-// The rate, the means and the lows. doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+// The number: the frames presented since the last reading over its time, read at a present once half a second
+// passed, as Longshot reads its counter at the frame shown (so a steady 60 Hz reads 30 frames in 0.5 s, not 29 or 31
+// by where the monitor's own wake falls); read at `now` when no present came for a second (the game stopped). The
+// first reading starts the first half second. Held by ui_perf_steady.
+static void rate(UiPerfModel *m, int n, uint64_t now) {
+    uint64_t newest = n ? m->frames[n - 1].at_ns : 0, end;
+    if (!m->rate_at) {
+        m->rate_at = newest ? newest : now;
+        return;
+    }
+    if (newest >= m->rate_at + HALF_NS) end = newest;
+    else if (now >= m->rate_at + 2 * HALF_NS) end = now;
+    else return;
+    UiPerfStats *s = &m->s;
+    s->fps = (float)(frames_since(m, n, m->rate_at, end) / ((double)(end - m->rate_at) / 1e9));
+    s->rate = ui_perf_steady(s->rate, s->fps);
+    s->shown = s->rate > 0;
+    m->rate_at = end;
+}
+
+// The frame time and the GPU's time over the half second, the 1% low over 10 s, shaders built and draws left out
+// over 4 s; for the log, the presenting thread's CPU a frame and the process's.
 static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     UiPerfStats *s = &m->s;
-    const PerfFrame *f = m->frames;
     uint64_t gap = 0, cpu = 0, proc = 0;
     double gpu = 0;
-    int k = 0, ncpu = 0, ngpu = 0, all_cpu = 1;
-    for (int i = n - 1; i >= 0 && f[i].at_ns + HALF_NS > now; i--, k++) {
-        gap += f[i].gap_ns, proc += f[i].proc_ns;
-        if (f[i].cpu_ns != PERF_NO_CPU) cpu += f[i].cpu_ns, ncpu++;
-        else all_cpu = 0;   // a frame of another thread: no mean of some frames passed off as the game thread's
-        float g = src->gpu_ms(f[i].frame);
+    int k = 0, nl = 0, ngpu = 0, ncpu = 0, all_cpu = 1;
+    for (int i = n - 1; i >= 0; i--) {
+        const PerfFrame *f = &m->frames[i];
+        uint64_t age = now > f->at_ns ? now - f->at_ns : 0;
+        if (age >= LOW_NS) break;
+        if (!f->gap_ns) continue;   // the run's first present: no time
+        m->sorted[nl++] = (float)((double)f->gap_ns / 1e6);
+        if (age >= HALF_NS) continue;
+        k++, gap += f->gap_ns, proc += f->proc_ns;
+        if (f->cpu_ns != PERF_NO_CPU) cpu += f->cpu_ns, ncpu++;
+        else all_cpu = 0;   // a frame of another thread: no mean of some frames passed off as one thread's
+        float g = src->gpu_ms(f->frame);
         if (g >= 0) gpu += g, ngpu++;
     }
-    s->have = n > 0, s->frames = k;
-    // The frame being made now counts once it is late: a game that stops presenting shows a falling rate, not the
-    // last half second's.
-    uint64_t open = n && now > f[n - 1].at_ns ? now - f[n - 1].at_ns : 0;
-    double ms = k ? (double)gap / k / 1e6 : (double)open / 1e6;
-    if (k && (double)open / 1e6 > ms * 1.5) ms = ((double)gap + (double)open) / (k + 1) / 1e6;
-    s->frame_ms = (float)ms;
-    s->fps = ms > 0 ? (float)(1000.0 / ms) : 0;
+    s->have_ms = k > 0;
+    s->frame_ms = k ? (float)((double)gap / k / 1e6) : 0;
     s->gpu_ms = ngpu ? (float)(gpu / ngpu) : -1.0f;
     s->thread_ms = ncpu && all_cpu ? (float)((double)cpu / ncpu / 1e6) : -1.0f;
     s->cores = gap ? (float)((double)proc / (double)gap) : 0;
-    int nl = 0;
-    for (int i = n - 1; i >= 0 && f[i].at_ns + LOWS_NS > now; i--)
-        if (f[i].gap_ns) m->sorted[nl++] = (float)((double)f[i].gap_ns / 1e6);
-    qsort(m->sorted, (size_t)nl, sizeof *m->sorted, by_float);
-    s->low1_ms = nl >= 100 ? rank(m->sorted, nl, 0.99) : -1.0f;      // at least 1 frame in the 1%
-    s->low01_ms = nl >= 1000 ? rank(m->sorted, nl, 0.999) : -1.0f;   // at least 1 frame in the 0.1%
+    if (nl) {   // the slowest max(1, n/100 rounded up), their mean
+        qsort(m->sorted, (size_t)nl, sizeof *m->sorted, by_float);
+        int slow = (nl + 99) / 100;
+        double sum = 0;
+        for (int i = nl - slow; i < nl; i++) sum += m->sorted[i];
+        s->low_ms = (float)(sum / slow);
+    } else s->low_ms = -1.0f;
 }
 
-// The graph's top: the next of a few steps above the four seconds' 95th percentile, so a lone spike is marked at
-// the top instead of flattening every other bar.
-static void scale(UiPerfModel *m) {
-    static const float STEPS[] = {25.0f, 33.3f, 50.0f, 100.0f, 200.0f, 500.0f};
+// A slot's entry, emptied when it held an older slot's.
+static UiPerfSlot *slot_of(UiPerfModel *m, uint64_t q) {
+    UiPerfSlot *d = &m->slots[q % UI_PERF_KEEP];
+    if (d->slot != q + 1) d->slot = q + 1, d->spike = d->marked = 0;
+    return d;
+}
+
+// The counts at each update (Breakdown and Dev): what grew marks the filling column; their growth over the graph's
+// 4 s is "Shaders built" and "Draws left out".
+static void sample(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
+    enum { N = sizeof m->samples / sizeof m->samples[0] };
+    GfxPerfCounters c = {0};
     UiPerfStats *s = &m->s;
-    int nb = s->nbars;
-    for (int i = 0; i < nb; i++) m->sorted[i] = s->bars[i].ms;
-    qsort(m->sorted, (size_t)nb, sizeof *m->sorted, by_float);
-    float want = nb ? rank(m->sorted, nb, 0.95) * 1.2f : 0;
-    s->top_ms = STEPS[sizeof STEPS / sizeof STEPS[0] - 1];
-    for (unsigned i = 0; i < sizeof STEPS / sizeof STEPS[0]; i++)
-        if (STEPS[i] >= want) {
-            s->top_ms = STEPS[i];
-            break;
-        }
-}
-
-static void graph(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now, int gpu) {
-    UiPerfStats *s = &m->s;
-    int first = n;
-    while (first > 0 && m->frames[first - 1].at_ns + GRAPH_NS > now) first--;
-    if (n - first > UI_PERF_BARS) first = n - UI_PERF_BARS;
-    s->nbars = 0;
-    for (int i = first; i < n; i++) {
-        const PerfFrame *f = &m->frames[i];
-        float x1 = f->at_ns < now ? (float)((double)(now - f->at_ns) / 1e9) : 0.0f;
-        float x0 = x1 + (float)((double)f->gap_ns / 1e9);
-        if (x0 > UI_PERF_GRAPH_S) x0 = UI_PERF_GRAPH_S;
-        s->bars[s->nbars++] = (UiPerfBar){x0, x1, (float)((double)f->gap_ns / 1e6), gpu ? src->gpu_ms(f->frame) : -1.0f};
+    s->counts_known = src->counters(&c);
+    uint64_t pipes = src->pipelines(), skipped = c.skipped;
+    if (m->nsamples) {
+        const UiPerfSample *last = &m->samples[(m->samples_head + N - 1) % N];
+        if (pipes > last->pipes || skipped > last->skipped) slot_of(m, now / UI_PERF_SLOT_NS)->marked = 1;
     }
-}
-
-// The pipeline count at every full-mode update: ticks where it grew, and how many in the last four seconds.
-static void pipelines(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
-    enum { N = sizeof m->pipes / sizeof m->pipes[0] };
-    uint64_t made = src->pipelines();
-    if (m->npipes) {
-        uint64_t last = m->pipes[(m->pipes_head + N - 1) % N].made;
-        if (made > last) {
-            m->tick_at[m->ticks_head] = now;
-            m->ticks_head = (m->ticks_head + 1) % UI_PERF_TICKS;
-            if (m->nticks_all < UI_PERF_TICKS) m->nticks_all++;
-        }
-    }
-    m->pipes[m->pipes_head].at = now, m->pipes[m->pipes_head].made = made;
-    m->pipes_head = (m->pipes_head + 1) % N;
-    if (m->npipes < N) m->npipes++;
-    uint64_t oldest = made;   // the count four seconds ago (or at the oldest sample kept)
-    for (int i = 0; i < m->npipes; i++) {
-        int k = (m->pipes_head + N - m->npipes + i) % N;
-        if (m->pipes[k].at + GRAPH_NS >= now) {
-            oldest = m->pipes[k].made;
+    m->samples[m->samples_head].at = now, m->samples[m->samples_head].pipes = pipes;
+    m->samples[m->samples_head].skipped = skipped;
+    m->samples_head = (m->samples_head + 1) % N;
+    if (m->nsamples < N) m->nsamples++;
+    uint64_t p0 = pipes, k0 = skipped;   // the counts 4 s ago (or at the oldest sample kept)
+    for (int i = 0; i < m->nsamples; i++) {
+        int j = (m->samples_head + N - m->nsamples + i) % N;
+        if (m->samples[j].at + GRAPH_NS >= now) {
+            p0 = m->samples[j].pipes, k0 = m->samples[j].skipped;
             break;
         }
     }
+    s->shaders_built = (uint32_t)(pipes - p0), s->left_out = (uint32_t)(skipped - k0);
+}
+
+// The graph's columns: each 62.5 ms slot's slowest frame, the slots counted from the clock's zero; the filling slot
+// is not one yet. The scale goes up at once and down once the lower one held 2 s; a column's spike is decided once.
+static void graph(UiPerfModel *m, int n, uint64_t now) {
     UiPerfStats *s = &m->s;
-    s->pipes_total = made, s->pipes_recent = (uint32_t)(made - oldest);
-    s->nticks = 0;
-    for (int i = 0; i < m->nticks_all; i++) {
-        uint64_t at = m->tick_at[(m->ticks_head + UI_PERF_TICKS - m->nticks_all + i) % UI_PERF_TICKS];
-        if (at + GRAPH_NS > now) s->ticks[s->nticks++] = (float)((double)(now - at) / 1e9);
+    uint64_t cur = now / UI_PERF_SLOT_NS, first = cur >= UI_PERF_KEEP - 1 ? cur - (UI_PERF_KEEP - 1) : 0;
+    int nc = (int)(cur - first);
+    float ms[UI_PERF_KEEP] = {0};
+    for (int i = n - 1; i >= 0; i--) {
+        uint64_t q = m->frames[i].at_ns / UI_PERF_SLOT_NS;
+        if (q < first) break;
+        float v = (float)((double)m->frames[i].gap_ns / 1e6);
+        if (q < cur && v > ms[q - first]) ms[q - first] = v;
+    }
+    float typ[UI_PERF_KEEP], usual = 0;
+    int nt = 0;
+    for (int i = 0; i < nc; i++)
+        if (ms[i] > 0) typ[nt++] = ms[i], usual += ms[i];
+    usual = nt ? usual / (float)nt : 0;
+    qsort(typ, (size_t)nt, sizeof *typ, by_float);
+    float want = ui_perf_graph_top(s->target_ms, nt ? typ[(int)((float)nt * 0.9f)] : 0);
+    if (want >= m->top_ms) m->top_ms = want, m->lower_since = 0;
+    else if (!m->lower_since) m->lower_since = now;
+    else if (now - m->lower_since >= 2000 * MS) m->top_ms = want, m->lower_since = 0;
+    s->top_ms = m->top_ms;
+    s->ncols = nc;
+    for (int i = 0; i < nc; i++) {
+        uint64_t q = first + (uint64_t)i;
+        UiPerfSlot *d = slot_of(m, q);
+        if (!d->spike && ms[i] > 0) {
+            int spike = (ms[i] > 2 * s->target_ms && ms[i] > 1.5f * usual) || ms[i] > s->top_ms;
+            d->spike = (uint8_t)(1 + spike);   // 1 decided: none; 2 decided: a dot
+        }
+        s->cols[i] = (UiPerfCol){(float)((double)(now - q * UI_PERF_SLOT_NS) / (double)UI_PERF_SLOT_NS), ms[i],
+                                 (uint8_t)(d->spike == 2), d->marked};
     }
 }
 
-// The busiest threads since the last sample: each one's CPU time over the wall time between the two samples. The
-// threads with no name (a driver's, the system's) are summed into one entry with an empty name.
-static void threads(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
-    UiPerfStats *s = &m->s;
-    int n = src->threads(m->cur, UI_PERF_MAX_THREADS);
-    if (n < 0) {
-        s->nthreads = 0, m->nprev = 0;
-        return;
-    }
-    if (m->nprev && now > m->prev_at) {
-        double dt = (double)(now - m->prev_at);
-        UiPerfShare top[UI_PERF_THREADS + 1], other = {"", 0};
-        int nt = 0;
-        for (int i = 0; i < n; i++) {
-            const UiPerfThread *t = &m->cur[i];
-            uint64_t before = 0;
-            int seen = 0;
-            for (int j = 0; j < m->nprev && !seen; j++)
-                if (m->prev[j].id == t->id) before = m->prev[j].cpu_ns, seen = 1;
-            if (!seen || t->cpu_ns < before) continue;   // new since the last sample: its share shows next time
-            float pct = (float)((double)(t->cpu_ns - before) / dt * 100.0);
-            if (!t->name[0]) {
-                other.pct += pct;
-                continue;
-            }
-            UiPerfShare e;
-            memcpy(e.name, t->name, sizeof e.name);
-            e.pct = pct;
-            int at = nt;
-            while (at > 0 && top[at - 1].pct < pct) at--;
-            if (at < UI_PERF_THREADS) {
-                memmove(&top[at + 1], &top[at], sizeof *top * (size_t)(nt - at));
-                top[at] = e;
-                if (nt < UI_PERF_THREADS) nt++;
-            }
-        }
-        if (other.pct > 0) {   // the unnamed ones take a place when they are busier than a named one
-            int at = nt;
-            while (at > 0 && top[at - 1].pct < other.pct) at--;
-            if (at < UI_PERF_THREADS) {
-                memmove(&top[at + 1], &top[at], sizeof *top * (size_t)(nt - at));
-                top[at] = other;
-                if (nt < UI_PERF_THREADS) nt++;
-            }
-        }
-        memcpy(s->threads, top, sizeof *top * (size_t)nt);
-        s->nthreads = nt;
-    }
-    UiPerfThread *t = m->prev;
-    m->prev = m->cur, m->cur = t;
-    m->nprev = n, m->prev_at = now;
+static void per_frame_line(char *b, size_t n, uint64_t moved, int frames) {
+    if (frames <= 0) snprintf(b, n, "-");
+    else snprintf(b, n, "%llu", (unsigned long long)((moved + (uint64_t)frames / 2) / (uint64_t)frames));
 }
 
-static void slow(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
+// The Dev lines (every half second): the counters' growth since the last reading by the frames presented in that
+// time; a first reading, or one after 2 s away, has no stretch yet: "-". VRAM, textures and pipelines are now's.
+static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
+    if (m->have_dev && now >= m->dev_at && now - m->dev_at < HALF_NS) return;
     UiPerfStats *s = &m->s;
-    s->ram_known = src->ram(&s->ram_game, &s->ram_used, &s->ram_total);
-    s->vram_known = src->gpu_memory(&s->vram_used, &s->vram_budget);
-    s->cpus = src->cpus();
-    threads(m, src, now);
-    s->sampled = 1;
+    GfxPerfCounters c = {0}, *l = &m->dev_last;
+    int known = src->counters(&c);
+    int first = !m->have_dev || now < m->dev_at || now - m->dev_at > 2000 * MS;
+    double secs = first ? 0 : (double)(now - m->dev_at) / 1e9;
+    int frames = first ? 0 : frames_since(m, n, m->dev_at, now);
+    char(*t)[40] = s->dev;
+    uint64_t used = 0, budget = 0;
+    int vram = src->gpu_memory(&used, &budget);
+    s->vram_over = vram && budget && used > budget;
+    if (!vram) snprintf(t[0], sizeof t[0], "-");
+    else if (budget) snprintf(t[0], sizeof t[0], "%.1f of %.1f GB", used / GIB, budget / GIB);
+    else snprintf(t[0], sizeof t[0], "%.1f GB", used / GIB);
+    if (known) snprintf(t[1], sizeof t[1], "%llu, %.1f GB", (unsigned long long)c.textures, c.texture_bytes / GIB);
+    else snprintf(t[1], sizeof t[1], "-");
+    const uint64_t now_c[4] = {c.draws, c.dispatches, c.passes, c.skipped}, was[4] = {l->draws, l->dispatches,
+                                                                                         l->passes, l->skipped};
+    for (int i = 0; i < 4; i++) per_frame_line(t[2 + i], sizeof t[0], now_c[i] - was[i], known ? frames : 0);
+    if (known && secs > 0) snprintf(t[6], sizeof t[6], "%.1f MB/s", (double)(c.upload_bytes - l->upload_bytes) / MIB / secs);
+    else snprintf(t[6], sizeof t[6], "-");
+    snprintf(t[7], sizeof t[7], "%llu", (unsigned long long)src->pipelines());
+    snprintf(t[8], sizeof t[8], "-");   // slot waits and submits: v2 does not time them (perf-monitor.md)
+    snprintf(t[9], sizeof t[9], "-");
+    if (known && frames > 0)
+        snprintf(t[10], sizeof t[10], "%.1f MB", (double)(c.write_back_bytes - l->write_back_bytes) / MIB / frames);
+    else snprintf(t[10], sizeof t[10], "-");
+    uint64_t proc = 0, used_ram = 0, total = 0, cpu_ns = src->process_cpu_ns();
+    if (src->ram(&proc, &used_ram, &total) && total)   // the PC's: this process's private RAM, the PC's in use of its total
+        snprintf(t[UI_PERF_DEV_RAM], sizeof t[0], "%.1f GB, PC %.1f of %.1f GB", proc / GIB, used_ram / GIB, total / GIB);
+    else snprintf(t[UI_PERF_DEV_RAM], sizeof t[0], "-");
+    uint32_t ncpu = src->cpus();   // this process's CPU time over the half second, of all the PC's logical processors
+    if (secs > 0 && ncpu && cpu_ns >= m->dev_cpu_ns)
+        snprintf(t[UI_PERF_DEV_CPU], sizeof t[0], "%.0f%% of %u logical CPUs",
+                 100.0 * (double)(cpu_ns - m->dev_cpu_ns) / 1e9 / secs / ncpu, ncpu);
+    else snprintf(t[UI_PERF_DEV_CPU], sizeof t[0], "-");
+    m->dev_cpu_ns = cpu_ns;
+    s->render[0][0] = s->render[1][0] = 0;
+    if (known && c.in_w && c.in_h && c.out_w && c.out_h) {   // no upscaler: the picture stretched to the window
+        int native = c.in_w == c.out_w && c.in_h == c.out_h;
+        unsigned share = (200u * c.in_w + c.out_w) / (2u * c.out_w);
+        if (native) snprintf(s->render[0], sizeof s->render[0], "Resolution %ux%u (100%%)", c.in_w, c.in_h);
+        else
+            snprintf(s->render[0], sizeof s->render[0], "Resolution %ux%u to %ux%u (%u%%)", c.in_w, c.in_h, c.out_w,
+                     c.out_h, share);
+        snprintf(s->render[1], sizeof s->render[1], "%s", native ? "Upscaling: off, no AA" : "Upscaling: off (stretched)");
+    }
+    *l = c;
+    m->dev_at = now, m->have_dev = 1;
 }
 
 void ui_perf_model_update(UiPerfModel *m, const UiPerfSource *src, UiPerfMode mode, uint64_t now) {
     if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES) return;
     int n = src->frames(m->frames, PERF_FRAMES);
-    if (mode >= UI_PERF_GRAPH) graph(m, src, n, now, mode == UI_PERF_FULL);
-    if (mode == UI_PERF_FULL) pipelines(m, src, now);
+    GfxPerfCounters c = {0};   // Longshot's target: the game's rate, or the PC display's with V-Sync when slower
+    float hz = src->counters(&c) && c.vsync && c.refresh_hz && (float)c.refresh_hz < UI_PERF_GAME_HZ ? (float)c.refresh_hz
+                                                                                                    : UI_PERF_GAME_HZ;
+    m->s.target_ms = 1000.0f / hz;
+    rate(m, n, now);
+    if (mode >= UI_PERF_BREAKDOWN) sample(m, src, now);
+    if (mode >= UI_PERF_GRAPH) graph(m, n, now);
     if (!m->have_texts || now - m->texts_at >= TEXTS_NS) {
         texts(m, src, n, now);
-        if (mode >= UI_PERF_GRAPH) scale(m);
         m->have_texts = 1, m->texts_at = now;
     }
-    if (mode == UI_PERF_FULL && (!m->have_slow || now - m->slow_at >= SLOW_NS)) {
-        slow(m, src, now);
-        m->have_slow = 1, m->slow_at = now;
-    }
+    if (mode == UI_PERF_DEV) dev(m, src, n, now);
 }

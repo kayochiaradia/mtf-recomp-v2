@@ -1,6 +1,9 @@
-// The performance monitor's view (see ui_perf.h). doc: docs/dev/reference/perf-monitor.md#how-it-looks
+// The performance monitor's view (see ui_perf.h): Longshot's FPS counter's layout, drawn with our own code on our own
+// numbers. Every length is in points (Longshot's sizes), a point ui_perf_point virtual units; the column is laid out
+// as its plan does it (docs/research/perf-monitor-longshot.md). doc: docs/dev/reference/perf-monitor.md#how-it-looks
 #include "ui_perf.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -8,270 +11,371 @@
 #include "ui_text.h"
 #include "ui_theme.h"
 
-#define DASH "\xe2\x80\x93"   // U+2013: no number yet
-#define ROWS 8
-static const float WIDTH[UI_PERF_MODES] = {0, 0, 282, 372, 480};   // fps: as wide as its text
+// Sizes in points: the number, the small texts, the labels, a head row, a body line, the graph's height; the graph's
+// width (wider from the Breakdown on).
+#define BIG 28.0f
+#define SMALL 13.0f
+#define LABEL 12.0f
+#define ROW 17.0f
+#define LH 16.0f
+#define GH 50.0f
+#define GRAPH_W 208.0f
+#define GRAPH_W_WIDE 280.0f
+#define FOOTER_MAX 6
 
-static UiStyle style(float size, UiWeight w, float track, int upper, uint32_t rgba) {
-    return (UiStyle){size, w, track, upper, rgba};
+static const float UNIT[3] = {0.78f, 0.9f, 1.2f};   // a 720-line window's pixels a point at each menu size
+static const uint32_t GRADE[3] = {UI_C_PERF_GREEN, UI_C_PERF_AMBER, UI_C_PERF_RED};
+
+enum { START, END, CENTRE };
+enum { SOFT_OUTLINE, RING_OUTLINE };
+
+// ---- the scale
+static int menu_size(const UiList *l) {
+    float fit = fminf((float)l->w / UI_VW, (float)l->h / UI_VH), z = fit > 0 ? l->scale / fit : 1.0f;
+    return z < 0.92f ? 0 : z > 1.12f ? 2 : 1;
 }
 
-// v with `digits` decimals and the menu language's decimal mark (ui.perf.decimal: "." in English, "," in Portuguese).
-static char *num(char *out, size_t n, double v, int digits) {
-    snprintf(out, n, "%.*f", digits, v);
-    const char *mark = ui_str("ui.perf.decimal");
-    char *dot = strchr(out, '.');
-    if (dot && mark[0] && !mark[1]) *dot = mark[0];
-    return out;
+float ui_perf_point(const UiList *l) { return (float)l->h / 720.0f * UNIT[menu_size(l)] / l->scale; }
+
+float ui_perf_margin(const UiList *l) {
+    return roundf((float)l->h * (menu_size(l) == 2 ? 0.05f : 0.025f)) / l->scale;
 }
 
-static char *gib(char *out, size_t n, uint64_t bytes) { return num(out, n, (double)bytes / 1073741824.0, 1); }
-
-// The frame rate's colour against the console's 60: the ball's lime from 57 (95 %), amber from 40 (2/3), else flame.
-static uint32_t rate_colour(const UiPerfStats *s) {
-    if (!s->have) return UI_C_FAINT;
-    return s->fps >= 57.0f ? UI_C_BALL : s->fps >= 40.0f ? UI_C_AMBER : UI_C_FLAME1;
+// Longshot's room over the head: the number's glyph tops and outline may pass the column's top by that much.
+float ui_perf_room(const UiList *l) {
+    float s = ui_perf_point(l) * l->scale;
+    return ceilf(0.15f * BIG * s + 2.0f * s) / l->scale;
 }
 
-// A frame time's colour: on the 60 Hz pace (up to 20 ms, the present's own jitter), one slot missed (up to two
-// slots), more.
-static uint32_t time_colour(float ms) { return ms <= 20.0f ? UI_C_BALL : ms <= 34.5f ? UI_C_AMBER : UI_C_FLAME1; }
+// ---- outlined texts with even digits
+static UiStyle bold(float size, uint32_t rgba) { return (UiStyle){size, UI_BOLD, 0, 0, rgba}; }
 
-static UiStyle big_style(const UiPerfStats *s) { return style(UI_PERF_BIG, UI_EXTRABOLD, 0, 0, rate_colour(s)); }
-static UiStyle unit_style(void) { return style(UI_PERF_UNIT, UI_BOLD, 2.0f, 1, UI_C_DIM); }
-
-// ---- the plate's parts, top to bottom
-static void top_row(UiList *l, float x, float y, float w, const UiPerfStats *s, UiPerfMode mode, float col) {
-    UiStyle big = big_style(s), unit = unit_style();
-    float base = y + 41.0f;
-    char t[32], u[32];
-    if (s->have) snprintf(t, sizeof t, "%.0f", s->fps > 999.0f ? 999.0f : s->fps);
-    else snprintf(t, sizeof t, DASH);
-    ui_text(l, x + col - ui_text_width(l, t, &big), base, t, &big);
-    ui_text(l, x + col + 8.0f, base, "FPS", &unit);
-    if (mode < UI_PERF_FRAMETIME) return;
-    UiStyle ms = style(UI_PERF_MS, UI_SEMIBOLD, 0, 0, s->have ? UI_C_TEXT : UI_C_FAINT);
-    UiStyle msu = style(UI_PERF_UNIT, UI_BOLD, 0, 0, UI_C_DIM);
-    if (s->have) num(u, sizeof u, s->frame_ms > 9999.0f ? 9999.0f : s->frame_ms, 1);
-    else snprintf(u, sizeof u, DASH);
-    float uw = ui_text_width(l, "ms", &msu);
-    ui_text(l, x + w - uw, base, "ms", &msu);
-    ui_text(l, x + w - uw - 5.0f - ui_text_width(l, u, &ms), base, u, &ms);
-}
-
-static void lows_row(UiList *l, float x, float y, float w, const UiPerfStats *s) {
-    float cy = y + UI_PERF_LOWS_H * 0.5f;
-    UiStyle lab = style(UI_PERF_LABEL, UI_BOLD, UI_PERF_LABEL_TRACK, 1, UI_C_DIM);
-    UiStyle val = style(UI_PERF_VALUE, UI_SEMIBOLD, 0, 0, UI_C_TEXT);
-    if (!s->have) {
-        val.rgba = UI_C_DIM;
-        ui_text(l, x, ui_baseline_centred(cy, &val), ui_str("ui.perf.waiting"), &val);
-        return;
+// The widest digit's advance at a size: each digit is drawn centred in a cell that wide (the number never shifts).
+static float digit_cell(const UiList *l, float size) {
+    static struct { float size, scale, cell; } kept[4];
+    static int next;
+    for (int i = 0; i < 4; i++)
+        if (kept[i].size == size && kept[i].scale == l->scale) return kept[i].cell;
+    UiStyle st = bold(size, 0);
+    float w = 0;
+    for (char d = '0'; d <= '9'; d++) {
+        char t[2] = {d, 0};
+        float k = ui_text_width(l, t, &st);
+        w = k > w ? k : w;
     }
-    static const char *const KEYS[2] = {"ui.perf.low1", "ui.perf.low01"};
-    const float v[2] = {s->low1_ms, s->low01_ms};
-    for (int i = 0; i < 2; i++) {
-        float cx = x + (float)i * w * 0.5f;
-        float lw = ui_text(l, cx, ui_baseline_centred(cy, &lab), ui_str(KEYS[i]), &lab);
-        char t[32], text[48];
-        if (v[i] >= 0) snprintf(text, sizeof text, "%s ms", num(t, sizeof t, v[i], 1));
-        else snprintf(text, sizeof text, DASH);
-        ui_text(l, cx + lw + 6.0f, ui_baseline_centred(cy, &val), text, &val);
-    }
+    kept[next].size = size, kept[next].scale = l->scale, kept[next].cell = w, next = (next + 1) % 4;
+    return w;
 }
 
-// The last four seconds, now at the right: each frame a bar from its previous present to its own, as tall as its
-// time; the dashed line is the 60 Hz pace; a bar past the top is cut and marked there. Full: the GPU's time of each
-// frame as a blue trace, and a tick under the chart where pipelines were made.
-static void chart(UiList *l, UiRect r, const UiPerfStats *s, int full) {
-    ui_rect(l, r, UI_C_PERF_CHART);
-    float top = s->top_ms > 0 ? s->top_ms : 25.0f, k = r.h / top;
-    ui_clip(l, r);
-    for (int i = 0; i < s->nbars; i++) {
-        const UiPerfBar *b = &s->bars[i];
-        float xa = r.x + r.w * (1.0f - b->x0 / UI_PERF_GRAPH_S), xb = r.x + r.w * (1.0f - b->x1 / UI_PERF_GRAPH_S);
-        float h = (b->ms < top ? b->ms : top) * k;
-        ui_rect(l, (UiRect){xa, r.y + r.h - h, xb - xa, h}, ui_alpha(time_colour(b->ms), 0.85f));
-        if (b->ms > top) ui_rect(l, (UiRect){xa, r.y, xb - xa, 3.0f}, UI_C_FLAME1);
+static int digit(char c) { return c >= '0' && c <= '9'; }
+
+// The text drawn from x on baseline y (draw 0: measured only): each digit in its cell, the runs between as they are.
+static float pieces(UiList *l, float x, float y, const char *t, const UiStyle *st, int draw) {
+    float cell = digit_cell(l, st->size), x0 = x;
+    char run[128];
+    for (const char *p = t; *p;) {
+        if (digit(*p)) {
+            char d[2] = {*p++, 0};
+            if (draw) ui_text(l, x + (cell - ui_text_width(l, d, st)) * 0.5f, y, d, st);
+            x += cell;
+            continue;
+        }
+        size_t n = 0;
+        while (p[n] && !digit(p[n]) && n + 1 < sizeof run) n++;
+        memcpy(run, p, n), run[n] = 0, p += n;
+        x += draw ? ui_text(l, x, y, run, st) : ui_text_width(l, run, st);
     }
-    for (int i = 0; full && i < s->nbars; i++) {
-        const UiPerfBar *b = &s->bars[i];
-        if (b->gpu_ms < 0) continue;
-        float xa = r.x + r.w * (1.0f - b->x0 / UI_PERF_GRAPH_S), xb = r.x + r.w * (1.0f - b->x1 / UI_PERF_GRAPH_S);
-        float y = r.y + r.h - (b->gpu_ms < top ? b->gpu_ms : top) * k;
-        ui_rect(l, (UiRect){xa, y - 1.0f, xb - xa, 2.0f}, UI_C_PERF_GPU);
+    return x - x0;
+}
+
+static float text_width(UiList *l, const char *t, float size) {
+    UiStyle st = bold(size, 0);
+    return pieces(l, 0, 0, t, &st, 0);
+}
+
+// A text with its em box's top at `top`, aligned at x, outlined: RING_OUTLINE eight near-black copies a step o round
+// it (the number and "FPS"); SOFT_OUTLINE four black copies 0.8 o off diagonally and a drop copy o down, their alpha
+// by the text's. Returns its width.
+static float say(UiList *l, float o, float x, float top, const char *t, float size, uint32_t rgba, int ring, int align) {
+    UiStyle st = bold(size, rgba);
+    float w = pieces(l, 0, 0, t, &st, 0), y = top + ui_font_ascent(size);
+    x = align == END ? x - w : align == CENTRE ? x - w * 0.5f : x;
+    if (ring) {
+        UiStyle sh = bold(size, UI_C_PERF_RING);
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (dx || dy) pieces(l, x + (float)dx * o, y + (float)dy * o, t, &sh, 1);
+    } else {
+        float a = (float)(rgba >> 24) < 200.0f ? 200.0f : (float)(rgba >> 24), d = 0.8f * o;
+        UiStyle drop = bold(size, UI_RGBA(0, 0, 0, (uint32_t)lroundf(a * 210.0f / 255.0f)));
+        UiStyle faint = bold(size, UI_RGBA(0, 0, 0, (uint32_t)lroundf(a * 160.0f / 255.0f)));
+        pieces(l, x, y + o, t, &drop, 1);
+        for (int k = 0; k < 4; k++) pieces(l, x + (k & 1 ? d : -d), y + (k & 2 ? d : -d), t, &faint, 1);
     }
-    float pace = r.y + r.h - UI_PERF_TARGET_MS * k;   // light over the dark chart, a dark edge over the bars
-    for (float x = r.x; x < r.x + r.w; x += 8.0f) {
-        ui_rect(l, (UiRect){x, pace - 1.0f, 5.0f, 1.0f}, UI_C_PERF_PACE);
-        ui_rect(l, (UiRect){x, pace, 5.0f, 1.5f}, UI_C_PERF_PACE_EDGE);
+    pieces(l, x, y, t, &st, 1);
+    return w;
+}
+
+// "16.7 ms", "120 ms" from 100
+static void ms_text(char *b, size_t n, float ms) { snprintf(b, n, ms >= 100 ? "%.0f ms" : "%.1f ms", ms); }
+
+// ---- the plan: the column's sizes and where it is
+typedef struct {
+    float s, o, px, lh;     // a point, the outline's step (a point, a pixel at least), a pixel, a body line
+    int level, left;
+    float gw;               // the graph's width
+    float head, graph, body;
+    float w;                // the column's width
+    float x, r, top;        // its left and right edges; its top (the number's em top)
+    int nfoot;
+    const char *foot[FOOTER_MAX];
+    int ndev;
+    int dev[UI_PERF_DEV_LINES][2];   // the Dev grid's rows: [a, b]; b -1 a row of its own, -2 the left half alone
+} Plan;
+
+static const char *const DEV_NAME[UI_PERF_DEV_LINES] = {"VRAM",   "Textures",   "Draws",    "Dispatches",
+                                                        "Passes", "Skipped",    "Uploads",  "Pipelines",
+                                                        "Slot waits", "Submits", "Write-backs", "RAM", "CPU"};
+enum { DEV_ALONE = 3 };   // VRAM, then the PC's RAM and CPU: rows of their own (as Longshot's NR VRAM under VRAM)
+static const int DEV_TOP[DEV_ALONE] = {0, UI_PERF_DEV_RAM, UI_PERF_DEV_CPU};
+static const int DEV_GRID[UI_PERF_DEV_LINES - DEV_ALONE] = {1, 6, 2, 3, 4, 5, 8, 9, 10, 7};   // then pairs
+static int g_wide[UI_PERF_DEV_LINES];   // a Dev line that went wide stays wide until it fits with room to spare
+
+static float whole(const Plan *p, float v) { return ceilf(v / p->px - 1e-3f) * p->px; }   // up to a whole pixel
+
+static void dev_rows(UiList *l, Plan *p, const UiPerfStats *s) {
+    float room = p->gw / 2 - 8 * p->s;
+    int pending = -1;
+    p->ndev = 0;
+    for (int k = 0; k < DEV_ALONE; k++) p->dev[p->ndev][0] = DEV_TOP[k], p->dev[p->ndev++][1] = -1;
+    for (int k = 0; k < UI_PERF_DEV_LINES - DEV_ALONE; k++) {
+        int g = DEV_GRID[k];
+        float need = text_width(l, DEV_NAME[g], LABEL * p->s) + text_width(l, s->dev[g], SMALL * p->s) + 8 * p->s;
+        g_wide[g] = need > room || (g_wide[g] && need > room * 0.85f);
+        if (g_wide[g]) p->dev[p->ndev][0] = g, p->dev[p->ndev++][1] = -1;
+        else if (pending < 0) pending = g;
+        else p->dev[p->ndev][0] = pending, p->dev[p->ndev++][1] = g, pending = -1;
+    }
+    if (pending >= 0) p->dev[p->ndev][0] = pending, p->dev[p->ndev++][1] = -2;
+}
+
+static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {
+    Plan p = {0};
+    UiRect sc = ui_screen(l);   // the whole window, past the 16:9 area on a wider or taller one
+    p.s = ui_perf_point(l), p.px = 1.0f / l->scale, p.o = p.s > p.px ? p.s : p.px, p.lh = LH * p.s;
+    p.level = over_menu && mode > UI_PERF_FRAMETIME ? UI_PERF_FRAMETIME : mode;
+    p.left = !over_menu && UI_PERF_LEFT(corner);
+    p.gw = (p.level >= UI_PERF_BREAKDOWN ? GRAPH_W_WIDE : GRAPH_W) * p.s;
+    float head = 32 * p.s + (p.level >= UI_PERF_FRAMETIME && s->have_ms ? ROW * p.s : 0);
+    float graph = p.level >= UI_PERF_GRAPH ? (8 + GH + 4) * p.s : 0, body = 0;
+    if (p.level >= UI_PERF_GRAPH) body += 62 * p.s;
+    if (p.level >= UI_PERF_BREAKDOWN) body += 10 * p.s + 11 * p.lh + 12 * p.s;
+    if (p.level >= UI_PERF_DEV) {
+        dev_rows(l, &p, s);
+        body += 6 * p.s + (float)p.ndev * p.lh;
+        const char *foot[FOOTER_MAX] = {s->version, s->cpu, s->gpu, s->driver, s->render[0], s->render[1]};
+        for (int i = 0; i < FOOTER_MAX; i++) {
+            if (i >= 4 && !foot[i][0]) continue;   // no picture yet: no render lines
+            p.foot[p.nfoot++] = foot[i] && foot[i][0] ? foot[i] : "-";
+        }
+        body += 6 * p.s + (float)p.nfoot * p.lh;
+        float m = ui_perf_margin(l);   // a column taller than the window gives up the footer's last lines
+        while (p.nfoot > 1 && head + body > sc.h - 2 * m) p.nfoot--, body -= p.lh;
+    }
+    body -= graph;   // (the graph's own part has that much)
+    p.head = whole(&p, head), p.graph = whole(&p, graph), p.body = body > 0.5f * p.px ? whole(&p, body) : 0;
+    // the width as Longshot estimates its texts (0.56 of their size a character), in steps of 16 points
+    char n[16];
+    snprintf(n, sizeof n, "%d", s->rate);
+    float digits = strlen(n) > 3 ? (float)strlen(n) : 3.0f;
+    float raw = digits * 0.56f * BIG * p.s * 1.15f + 4 * p.s + 3 * 0.56f * SMALL * p.s * 1.4f + 4 * p.s;
+    if (p.level >= UI_PERF_GRAPH && p.gw + 36 * p.s > raw) raw = p.gw + 36 * p.s;
+    if (p.level >= UI_PERF_FRAMETIME && 150 * p.s > raw) raw = 150 * p.s;
+    for (int i = 0; i < p.nfoot; i++) {
+        float w = (float)strlen(p.foot[i]) * 0.56f * LABEL * p.s;
+        w = w < p.gw ? w : p.gw;
+        raw = w > raw ? w : raw;
+    }
+    p.w = ceilf(raw / (16 * p.s)) * 16 * p.s;
+    float m = ui_perf_margin(l);
+    p.x = p.left ? sc.x + m : sc.x + sc.w - m - p.w, p.r = p.x + p.w;
+    if (over_menu) {   // Longshot's banner, in pixels, then 10 points
+        float unit = (float)l->h / 720.0f * UNIT[menu_size(l)], banner = roundf(fmaxf(52 * unit, m * l->scale + 36 * unit));
+        p.top = sc.y + banner / l->scale + 10 * p.s;
+    }
+    else if (UI_PERF_BOTTOM(corner)) p.top = sc.y + sc.h - m - (p.head + p.graph + p.body);
+    else p.top = sc.y + m;
+    return p;
+}
+
+// ---- the parts
+static void head(UiList *l, const Plan *p, const UiPerfStats *s) {
+    float big = BIG * p->s, small = SMALL * p->s, gap = 4 * p->s;
+    uint32_t c = p->level >= UI_PERF_FRAMETIME && s->fps > 0 ? GRADE[ui_perf_grade(s->fps, s->target_ms)]
+                                                              : UI_C_PERF_GREEN;
+    char n[16];
+    snprintf(n, sizeof n, "%d", s->rate);
+    float nw = (float)strlen(n) * digit_cell(l, big), fw = text_width(l, "FPS", small);
+    float nx = p->left ? p->x : p->r - fw - gap - nw;
+    say(l, p->o, nx, p->top, n, big, c, RING_OUTLINE, START);
+    say(l, p->o, nx + nw + gap, p->top + 14 * p->s, "FPS", small, c, RING_OUTLINE, START);
+    if (p->level < UI_PERF_FRAMETIME || !s->have_ms) return;
+    char ms[32], low[48], t[32];
+    ms_text(ms, sizeof ms, s->frame_ms);
+    if (s->low_ms > 0) ms_text(t, sizeof t, s->low_ms), snprintf(low, sizeof low, "1%% low %s", t);
+    else snprintf(low, sizeof low, "1%% low -");
+    float mw = text_width(l, ms, small), lw = text_width(l, low, small), y = p->top + 32 * p->s;
+    float x = p->left ? p->x : p->r - mw - 10 * p->s - lw;
+    uint32_t mc = s->frame_ms > 0 ? GRADE[ui_perf_grade(1000.0f / s->frame_ms, s->target_ms)] : UI_C_PERF_GREEN;
+    say(l, p->o, x, y, ms, small, mc, SOFT_OUTLINE, START);
+    say(l, p->o, x + mw + 10 * p->s, y, low, small, UI_C_PERF_SOFT, SOFT_OUTLINE, START);
+}
+
+// A line across [x0, x1] centred on y, w thick.
+static void hline(UiList *l, float x0, float x1, float y, float w, uint32_t rgba) {
+    ui_rect(l, (UiRect){x0, y - w * 0.5f, x1 - x0, w}, rgba);
+}
+
+// The last 4 s: a column a 62.5 ms slot (its slowest frame), sliding left as time passes, the two newest complete ones
+// past the right edge; a line through the columns with a frame over an area fading to the floor (not at the
+// Breakdown), a dark line under it; red dots over spikes (and, at the Breakdown, where pipelines were built or draws
+// left out). Over them, the still part: the floor, the dashed line at the target's frame time, the scale's values.
+static void graph(UiList *l, const Plan *p, const UiPerfStats *s, float g) {
+    float x0 = p->left ? p->x : p->r - p->gw, x1 = x0 + p->gw, y0 = g + 8 * p->s, y1 = y0 + GH * p->s;
+    float target = s->target_ms, top = s->top_ms > 0 ? s->top_ms : ui_perf_graph_top(target, 0);
+    float cw = p->gw / UI_PERF_COLS, py = (y1 - y0) / top;
+    float thin = 1.75f * p->s > p->px ? 1.75f * p->s : p->px, o = p->s > p->px ? p->s : p->px;
+    float pts[2 * UI_PERF_KEEP], under[2 * UI_PERF_KEEP];
+    int n = 0;
+    ui_clip(l, (UiRect){x0, g, p->gw, p->graph});
+    for (int i = 0; i < s->ncols; i++) {
+        const UiPerfCol *c = &s->cols[i];
+        if (c->ms <= 0) continue;   // no frame in its slot: the line joins across
+        float x = x1 + cw * (3.0f - c->age) + cw * 0.5f, y = y1 - c->ms * py;
+        y = y < y0 ? y0 : y;
+        pts[2 * n] = under[2 * n] = x, pts[2 * n + 1] = y, under[2 * n + 1] = y + o, n++;
+    }
+    if (n >= 2) {
+        if (p->level < UI_PERF_BREAKDOWN) ui_area(l, pts, n, y1, UI_C_PERF_AREA, UI_C_PERF_AREA & 0xffffffu);
+        ui_polyline(l, under, n, (thin + o) / p->px, UI_C_PERF_LINE_UNDER);
+        ui_polyline(l, pts, n, thin / p->px, UI_C_PERF_LINE);
+    }
+    for (int i = 0; i < s->ncols; i++) {
+        const UiPerfCol *c = &s->cols[i];
+        if (!c->spike && !(p->level >= UI_PERF_BREAKDOWN && c->ms > 0 && c->marked)) continue;
+        float x = x1 + cw * (3.0f - c->age) + cw * 0.5f;
+        ui_circle(l, x, y0 - 3 * p->s, 2.2f * p->s, UI_C_PERF_SPIKE_UNDER);
+        ui_circle(l, x, y0 - 3 * p->s, 1.6f * p->s, UI_C_PERF_SPIKE);
     }
     ui_clip_none(l);
-    UiStyle lab = style(UI_PERF_LABEL, UI_REGULAR, 0, 0, UI_C_DIM);
-    char t[32], text[48];
-    snprintf(text, sizeof text, "%s ms", num(t, sizeof t, top, top < 100 ? 1 : 0));
-    ui_text(l, r.x + 5.0f, r.y + 12.0f, text, &lab);
-    for (int i = 0; full && i < s->nticks; i++) {
-        float x = r.x + r.w * (1.0f - s->ticks[i] / UI_PERF_GRAPH_S);
-        ui_rect(l, (UiRect){x - 1.0f, r.y + r.h + 2.0f, 2.0f, 5.0f}, UI_C_FLAME2);
+    hline(l, x0, x1, y1, o, UI_C_PERF_FLOOR);
+    char t[16];
+    float lx = p->left ? x1 + 5 * p->s : x0 - 5 * p->s, rise = LABEL * p->s * 0.55f;
+    float cap = y1 - target * py, w = 1.25f * p->s > p->px ? 1.25f * p->s : p->px;
+    if (target > 0 && cap > y0) {
+        hline(l, x0, x1, cap + w, w, UI_C_PERF_CAP_UNDER);
+        for (float x = x0; x < x1; x += 7 * p->s) hline(l, x, x + 4 * p->s < x1 ? x + 4 * p->s : x1, cap, w, UI_C_PERF_CAP);
+        snprintf(t, sizeof t, "%.1f", target);
+        say(l, p->o, lx, cap - rise, t, LABEL * p->s, UI_C_PERF_CAP_LABEL, SOFT_OUTLINE, p->left ? START : END);
     }
+    snprintf(t, sizeof t, top < 10 ? "%.1f" : "%.0f", top);
+    say(l, p->o, lx, y0 - rise, t, LABEL * p->s, UI_C_PERF_TOP_LABEL, SOFT_OUTLINE, p->left ? START : END);
 }
 
-static void legend(UiList *l, float x, float y) {
-    float cy = y + UI_PERF_LEGEND_H * 0.5f;
-    UiStyle st = style(UI_PERF_LABEL, UI_REGULAR, 0, 0, UI_C_DIM);
-    float base = ui_baseline_centred(cy, &st);
-    ui_rect(l, (UiRect){x, cy - 5.0f, 7.0f, 10.0f}, UI_C_BALL);
-    x += 12.0f, x += ui_text(l, x, base, ui_str("ui.perf.legend.frame"), &st) + 14.0f;
-    ui_rect(l, (UiRect){x, cy - 1.0f, 12.0f, 2.0f}, UI_C_PERF_GPU);
-    x += 17.0f, x += ui_text(l, x, base, "GPU", &st) + 14.0f;
-    ui_rect(l, (UiRect){x, cy - 4.0f, 2.0f, 8.0f}, UI_C_FLAME2);
-    x += 7.0f, x += ui_text(l, x, base, ui_str("ui.perf.legend.pipeline"), &st) + 14.0f;
-    for (int k = 0; k < 3; k++) ui_rect(l, (UiRect){x + 6.0f * (float)k, cy, 3.0f, 1.0f}, UI_C_PERF_PACE);
-    ui_text(l, x + 20.0f, base, "60 Hz", &st);
-}
+typedef struct {
+    UiList *l;
+    const Plan *p;
+    float x0, x1, by;
+} Body;
 
-static UiStyle label_style(void) { return style(UI_PERF_LABEL, UI_BOLD, UI_PERF_LABEL_TRACK, 1, UI_C_DIM); }
-
-// label_w: the label column, as wide as the language's longest label needs (at least UI_PERF_ROW_LABEL_W).
-static void row(UiList *l, float x, float y, float label_w, const char *label, const char *value) {
-    float cy = y + UI_PERF_ROW_H * 0.5f;
-    UiStyle lab = label_style();
-    UiStyle val = style(UI_PERF_VALUE, UI_REGULAR, 0, 0, UI_C_TEXT);
-    ui_text(l, x, ui_baseline_centred(cy, &lab), label, &lab);
-    ui_text(l, x + label_w, ui_baseline_centred(cy, &val), value, &val);
-}
-
-static void per_frame(char *v, size_t n, float ms, const char *none) {
-    char t[32];
-    if (ms >= 0) ui_strf(v, n, "ui.perf.per_frame", "ms", num(t, sizeof t, ms, 1), NULL);
-    else snprintf(v, n, "%s", ui_str(none));
-}
-
-// The machine lines (twice a second): what each means is in perf-monitor.md#what-each-number-means.
-static void rows(UiList *l, float x, float y, const UiPerfStats *s) {
-    char v[256], a[32], b[32], c[32];
-    const char *label[ROWS] = {"GPU",       ui_str("ui.perf.row.thread"), ui_str("ui.perf.row.process"),
-                               ui_str("ui.perf.row.threads"), "Pipelines", "RAM", "VRAM", ui_str("ui.perf.row.window")};
-    UiStyle lab = label_style();
-    float lw = UI_PERF_ROW_LABEL_W;
-    for (int i = 0; i < ROWS; i++) {
-        float w = ui_text_width(l, label[i], &lab) + 12.0f;
-        if (w > lw) lw = w;
+// A legend row's cell: column -1 the whole width, 0 the left half (8 points short of the middle), 1 the right half;
+// a dot of the part's colour before the name, the value at the cell's right.
+static void cell(Body *b, int column, uint32_t dot, int indent, const char *name, const char *value, uint32_t rgba) {
+    const Plan *p = b->p;
+    float half = p->gw / 2, c0 = column < 0 ? b->x0 : b->x0 + (float)column * half;
+    float c1 = column < 0 ? b->x1 : c0 + half - (column ? 0 : 8 * p->s), nx = c0 + (indent ? 10 * p->s : 0);
+    say(b->l, p->o, c1, b->by, value, SMALL * p->s, rgba, SOFT_OUTLINE, END);
+    if (dot) {
+        ui_round_rect(b->l, (UiRect){nx, b->by + p->lh / 2 - 3 * p->s, 6 * p->s, 6 * p->s}, 2 * p->s, dot);
+        nx += 10 * p->s;
     }
-    per_frame(v, sizeof v, s->gpu_ms, "ui.perf.not_measured");
-    row(l, x, y, lw, label[0], v), y += UI_PERF_ROW_H;
-    per_frame(v, sizeof v, s->thread_ms, "ui.perf.several_threads");
-    row(l, x, y, lw, label[1], v), y += UI_PERF_ROW_H;
-    snprintf(b, sizeof b, "%.0f", s->cpus ? s->cores / (float)s->cpus * 100.0f : 0.0f);
-    snprintf(c, sizeof c, "%u", s->cpus);
-    ui_strf(v, sizeof v, "ui.perf.process", "cores", num(a, sizeof a, s->cores, 1), "pct", b, "n", c, NULL);
-    row(l, x, y, lw, label[2], v), y += UI_PERF_ROW_H;
-    size_t n = 0;
-    v[0] = 0;
-    for (int i = 0; i < s->nthreads && n < sizeof v; i++)
-        n += (size_t)snprintf(v + n, sizeof v - n, "%s%s %.0f%%", i ? " · " : "",
-                              s->threads[i].name[0] ? s->threads[i].name : ui_str("ui.perf.others"), s->threads[i].pct);
-    if (!s->nthreads) snprintf(v, sizeof v, "%s", ui_str("ui.perf.measuring"));
-    row(l, x, y, lw, label[3], v), y += UI_PERF_ROW_H;
-    snprintf(a, sizeof a, "%u", s->pipes_recent);
-    snprintf(b, sizeof b, "%llu", (unsigned long long)s->pipes_total);
-    ui_strf(v, sizeof v, "ui.perf.pipelines", "recent", a, "total", b, NULL);
-    row(l, x, y, lw, label[4], v), y += UI_PERF_ROW_H;
-    if (s->ram_known)
-        ui_strf(v, sizeof v, "ui.perf.ram", "game", gib(a, sizeof a, s->ram_game), "used", gib(b, sizeof b, s->ram_used),
-                "total", gib(c, sizeof c, s->ram_total), NULL);
-    else snprintf(v, sizeof v, "%s", ui_str("ui.perf.not_told"));
-    row(l, x, y, lw, label[5], v), y += UI_PERF_ROW_H;
-    if (s->vram_known)
-        ui_strf(v, sizeof v, "ui.perf.vram", "used", gib(a, sizeof a, s->vram_used), "budget",
-                gib(b, sizeof b, s->vram_budget), NULL);
-    else snprintf(v, sizeof v, "%s", ui_str("ui.perf.not_told"));
-    row(l, x, y, lw, label[6], v), y += UI_PERF_ROW_H;
-    snprintf(a, sizeof a, "%u", s->win_w);
-    snprintf(b, sizeof b, "%u", s->win_h);
-    ui_strf(v, sizeof v, "ui.perf.window", "w", a, "h", b, "vsync",
-            ui_str(s->vsync ? "ui.perf.vsync.on" : "ui.perf.vsync.off"), NULL);
-    row(l, x, y, lw, label[7], v);
+    say(b->l, p->o, nx, b->by + p->s, name, LABEL * p->s, UI_C_PERF_SOFT, SOFT_OUTLINE, START);
 }
 
-static float height(UiPerfMode mode) {
-    float h = 2.0f * UI_PERF_PAD + UI_PERF_TOP_H;
-    if (mode >= UI_PERF_FRAMETIME) h += UI_PERF_LOWS_H;
-    if (mode >= UI_PERF_GRAPH) h += 10.0f + UI_PERF_CHART_H;
-    if (mode == UI_PERF_FULL) h += 8.0f + UI_PERF_LEGEND_H + ROWS * UI_PERF_ROW_H + 8.0f + 2.0f * UI_PERF_FOOT_H;
-    return h;
+static void rule(Body *b) {
+    const Plan *p = b->p;
+    hline(b->l, b->x0, b->x1, b->by + 3 * p->s, p->o, UI_C_PERF_RULE);
+    b->by += 6 * p->s;
 }
 
-// ---- over the open menu: one line in the band between the window's edge and the menu's header or footer
-static void line(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner c) {
-    UiRect sc = ui_screen(l);
-    UiStyle rate = style(UI_PERF_LINE_SIZE, UI_EXTRABOLD, 0, 0, rate_colour(s));
-    UiStyle rest = style(UI_PERF_LINE_SIZE, UI_BOLD, 0.6f, 0, UI_C_DIM);
-    char a[32], b[96], t[32];
-    if (s->have) snprintf(a, sizeof a, "%.0f", s->fps > 999.0f ? 999.0f : s->fps);
-    else snprintf(a, sizeof a, DASH);
-    if (mode >= UI_PERF_FRAMETIME)
-        snprintf(b, sizeof b, " FPS · %s ms", s->have ? num(t, sizeof t, s->frame_ms, 1) : DASH);
-    else snprintf(b, sizeof b, " FPS");
-    float wa = ui_text_width(l, a, &rate), w = wa + ui_text_width(l, b, &rest);
-    int top = c == UI_PERF_TOP_LEFT || c == UI_PERF_TOP_RIGHT, left = c == UI_PERF_TOP_LEFT || c == UI_PERF_BOTTOM_LEFT;
-    float cy = top ? sc.y + UI_HEAD_TOP * 0.5f : sc.y + sc.h - UI_FOOT_BOTTOM * 0.5f;
-    float x = left ? sc.x + UI_PAD_X : sc.x + sc.w - UI_PAD_X - w;
-    ui_round_rect(l, (UiRect){x - 10.0f, cy - 11.0f, w + 20.0f, 22.0f}, 11.0f, UI_C_PERF_PILL);
-    float base = ui_baseline_centred(cy, &rest);
-    ui_text(l, x, base, a, &rate);
-    ui_text(l, x + wa, base, b, &rest);
+// The frame's parts in Longshot's order and colours. v2 does not split a frame's time into them: "-" (perf-monitor.md).
+static const struct { const char *key; uint32_t rgba; int wait; } PARTS[7] = {
+    {"ui.perf.game", UI_HEX(0x60a0e8, 255), 0},         {"ui.perf.renderer", UI_HEX(0xa0c8f5, 255), 0},
+    {"ui.perf.main_thread", UI_HEX(0x386cc4, 255), 1},  {"ui.perf.render_thread", UI_HEX(0xa884e6, 255), 1},
+    {"ui.perf.gpu_fence", UI_HEX(0xe8483c, 255), 1},    {"ui.perf.gpu_present", UI_HEX(0xf69682, 255), 1},
+    {"ui.perf.pacing", UI_HEX(0x787878, 255), 0},
+};
+
+static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
+    Body b = {l, p, p->left ? p->x : p->r - p->gw, 0, top + 6 * p->s};
+    b.x1 = b.x0 + p->gw;
+    char v[64], t[32];
+    float small = SMALL * p->s, label = LABEL * p->s;
+    if (p->level >= UI_PERF_BREAKDOWN) {
+        for (int k = 0; k < 7; k++) {
+            if (PARTS[k].wait && !PARTS[k - 1].wait) {
+                say(l, p->o, b.x0, b.by + p->s, ui_str("ui.perf.waiting_on"), label, UI_C_PERF_SOFT, SOFT_OUTLINE, START);
+                b.by += p->lh;
+            }
+            cell(&b, -1, PARTS[k].rgba, PARTS[k].wait, ui_str(PARTS[k].key), "-", UI_C_PERF_INK);
+            b.by += p->lh;
+        }
+        say(l, p->o, b.x0, b.by + p->s, ui_str("ui.perf.gpu"), label, UI_C_PERF_HEADING, SOFT_OUTLINE, START);
+        say(l, p->o, b.x1, b.by, ui_str("ui.perf.in_parallel"), small, UI_C_PERF_DIM, SOFT_OUTLINE, END);
+        b.by += p->lh;
+        if (s->gpu_ms >= 0) {
+            float busy = s->frame_ms > 0 ? 100 * s->gpu_ms / s->frame_ms : 0;
+            ms_text(t, sizeof t, s->gpu_ms);
+            snprintf(v, sizeof v, "%s  %.0f%%", t, busy < 100 ? busy : 100);
+        } else snprintf(v, sizeof v, "-");
+        cell(&b, -1, 0, 0, ui_str("ui.perf.gpu_time"), v, UI_C_PERF_INK);
+        b.by += p->lh;
+        rule(&b);
+        snprintf(v, sizeof v, "%u", s->shaders_built);
+        cell(&b, 0, 0, 0, ui_str("ui.perf.shaders_built"), v, s->shaders_built ? UI_C_PERF_RED : UI_C_PERF_DIM);
+        if (s->counts_known) snprintf(v, sizeof v, "%u", s->left_out);
+        else snprintf(v, sizeof v, "-");
+        cell(&b, 1, 0, 0, ui_str("ui.perf.left_out"), v, s->counts_known && s->left_out ? UI_C_PERF_RED : UI_C_PERF_DIM);
+        b.by += p->lh;
+    }
+    if (p->level >= UI_PERF_DEV && p->ndev) {
+        rule(&b);
+        for (int r = 0; r < p->ndev; r++) {
+            for (int k = 0; k < 2; k++) {
+                int i = p->dev[r][k];
+                if (k && i < 0) break;
+                const char *val = s->dev[i][0] ? s->dev[i] : "-";
+                int alarm = (i == 0 && s->vram_over) || (i == 5 && strcmp(val, "0") && strcmp(val, "-"));
+                cell(&b, k ? 1 : p->dev[r][1] == -1 ? -1 : 0, 0, 0, DEV_NAME[i], val, alarm ? UI_C_PERF_RED : UI_C_PERF_INK);
+            }
+            b.by += p->lh;
+        }
+    }
+    float fy = top + p->body - (float)p->nfoot * p->lh;
+    for (int i = 0; i < p->nfoot; i++, fy += p->lh)
+        say(l, p->o, p->left ? p->x : p->r, fy + p->s, p->foot[i], label, UI_C_PERF_SOFT, SOFT_OUTLINE, p->left ? START : END);
 }
 
-// The number's column: three digits of the big style (its colour does not change a width).
-static float number_col(UiList *l) {
-    UiStyle big = style(UI_PERF_BIG, UI_EXTRABOLD, 0, 0, UI_C_TEXT);
-    return ui_text_width(l, "000", &big);
-}
-
-UiRect ui_perf_rect(UiList *l, UiPerfMode mode, UiPerfCorner corner) {
-    if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES) return (UiRect){0, 0, 0, 0};
-    UiStyle unit = unit_style();
-    float w = mode == UI_PERF_FPS ? 2.0f * UI_PERF_PAD + number_col(l) + 8.0f + ui_text_width(l, "FPS", &unit)
-                                  : WIDTH[mode];
-    float h = height(mode);
-    UiRect sc = ui_screen(l);   // the whole window, past the 16:9 area on a wider or taller one
-    int top = corner == UI_PERF_TOP_LEFT || corner == UI_PERF_TOP_RIGHT;
-    int left = corner == UI_PERF_TOP_LEFT || corner == UI_PERF_BOTTOM_LEFT;
-    return (UiRect){left ? sc.x + UI_PERF_MARGIN : sc.x + sc.w - UI_PERF_MARGIN - w,
-                    top ? sc.y + UI_PERF_MARGIN : sc.y + sc.h - UI_PERF_MARGIN - h, w, h};
+UiRect ui_perf_rect(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {
+    if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES || !s->shown) return (UiRect){0, 0, 0, 0};
+    Plan p = plan(l, s, mode, corner, over_menu);
+    return (UiRect){p.x, p.top, p.w, p.head + p.graph + p.body};
 }
 
 void ui_perf_draw(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {
-    if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES) return;
-    if (over_menu) {
-        line(l, s, mode, corner);
-        return;
-    }
-    float col = number_col(l);
-    UiRect r = ui_perf_rect(l, mode, corner);
-    float w = r.w;
-    ui_round_rect(l, r, UI_PERF_RADIUS, UI_C_PERF_PLATE);
-    float x = r.x + UI_PERF_PAD, y = r.y + UI_PERF_PAD, cw = w - 2.0f * UI_PERF_PAD;
-    top_row(l, x, y, cw, s, mode, col);
-    y += UI_PERF_TOP_H;
-    if (mode >= UI_PERF_FRAMETIME) lows_row(l, x, y, cw, s), y += UI_PERF_LOWS_H;
-    if (mode >= UI_PERF_GRAPH) {
-        y += 10.0f;
-        chart(l, (UiRect){x, y, cw, UI_PERF_CHART_H}, s, mode == UI_PERF_FULL);
-        y += UI_PERF_CHART_H;
-    }
-    if (mode != UI_PERF_FULL) return;
-    y += 8.0f;
-    legend(l, x, y);
-    y += UI_PERF_LEGEND_H;
-    ui_clip(l, (UiRect){x, r.y, cw, r.h});   // a long value is cut at the plate's padding
-    rows(l, x, y, s);
-    y += ROWS * UI_PERF_ROW_H + 8.0f;
-    UiStyle foot = style(UI_PERF_FOOT_SIZE, UI_REGULAR, 0, 0, UI_C_FAINT);
-    const char *lines[2] = {s->version, s->gpu};
-    for (int i = 0; i < 2; i++, y += UI_PERF_FOOT_H)
-        if (lines[i] && lines[i][0]) ui_text(l, x, ui_baseline_centred(y + UI_PERF_FOOT_H * 0.5f, &foot), lines[i], &foot);
-    ui_clip_none(l);
+    if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES || !s->shown) return;
+    Plan p = plan(l, s, mode, corner, over_menu);
+    head(l, &p, s);
+    if (p.level >= UI_PERF_GRAPH) graph(l, &p, s, p.top + p.head);
+    if (p.body > 0) body(l, &p, s, p.top + p.head + p.graph);
 }

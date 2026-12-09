@@ -322,8 +322,8 @@ static void t_appliers(Cpu *c) {
     CHECK_EQ(g_vkcfg.serial, 1);
     SET("menu-size", "large");
     CHECK_EQ(ui_size_percent(), 125);
-    SET("perf-monitor", "graph");   // the monitor's mode, and its frame ring recording
-    CHECK(ui_perf_mode() == UI_PERF_GRAPH && perf_frames_on() == 1);
+    SET("perf-monitor", "breakdown");   // the monitor's level, and its frame ring recording
+    CHECK(ui_perf_mode() == UI_PERF_BREAKDOWN && perf_frames_on() == 1);
     SET("perf-position", "bottom-left");
     CHECK_EQ(ui_perf_corner(), UI_PERF_BOTTOM_LEFT);
     // back to the defaults, which the modules then hold again

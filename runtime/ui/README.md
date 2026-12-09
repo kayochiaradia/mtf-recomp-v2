@@ -20,8 +20,8 @@ frame ring), `input` (the controllers' hold, the keyboard map) and the interface
 | `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now; the performance monitor's schedule, F10 and its settings' appliers |
 | `ui_raster.c/.h` | The CPU rasteriser of overlay lists (the golden test, the docs' pictures) |
 | `ui_render.c/.h` | The golden scene and `--ui-render=DIR` (every page as PNG) |
-| `ui_perf.c/.h` | The performance monitor's view: a `UiPerfStats` drawn for a mode and corner, or as one line over the open menu |
-| `ui_perf_model.c/.h` | Its model: the source interface (`UiPerfSource`), the rate, the lows, the graph's bars, the pipelines, the threads' shares |
-| `ui_perf_source.c/.h` | The run's source: the frame ring, `gfx_perf`, the memory and CPU accounts, the platform |
+| `ui_perf.c/.h` | The performance monitor's view, Longshot's FPS counter's layout: a `UiPerfStats` drawn for a level and corner, or its head over the open menu |
+| `ui_perf_model.c/.h` | Its model: the source interface (`UiPerfSource`), the rate, the frame time and 1% low, the graph's columns and scale, the Dev lines |
+| `ui_perf_source.c/.h` | The run's source: the frame ring, `gfx_perf`, the GPU memory account, the PC's RAM and CPU through the platform |
 | `ui_perf_render.c/.h` | Its fixed numbers, a court of plain shapes, its golden picture and docs pictures |
 | `ui_stb.c` | stb_truetype's and stb_image's implementations (third-party code, built with its warnings off) |

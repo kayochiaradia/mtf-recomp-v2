@@ -223,6 +223,66 @@ void ui_round_rect(UiList *l, UiRect r, float radius, uint32_t rgba) {
     convex_px(l, p, n, rgba, 1.0f);
 }
 
+void ui_polyline(UiList *l, const float *xy, int n, float width, uint32_t rgba) {
+    if (n < 2 || n > MAX_POINTS || !(rgba >> 24)) return;
+    if (width < 1.0f) rgba = ui_alpha(rgba, width < 0 ? 0 : width), width = 1.0f;
+    float p[2 * MAX_POINTS], nx[MAX_POINTS], ny[MAX_POINTS];
+    for (int i = 0; i < n; i++) p[2 * i] = ui_to_px_x(l, xy[2 * i]), p[2 * i + 1] = ui_to_px_y(l, xy[2 * i + 1]);
+    for (int i = 0; i < n; i++) {   // each point's normal: its two segments' average, scaled to keep the width
+        float mx = 0, my = 0;
+        for (int k = i - 1; k <= i; k++) {
+            if (k < 0 || k + 1 >= n) continue;
+            float dx = p[2 * k + 2] - p[2 * k], dy = p[2 * k + 3] - p[2 * k + 1], len = sqrtf(dx * dx + dy * dy);
+            if (len > 0) mx += -dy / len, my += dx / len;
+        }
+        float d2 = mx * mx + my * my;
+        if (d2 > 1e-6f) {
+            float k = 1.0f / sqrtf(d2);   // the unit average
+            float c = sqrtf(d2) * 0.5f;   // at a join: the cosine of half the turn
+            mx *= k, my *= k;
+            if (i > 0 && i < n - 1) {
+                float miter = c > 0.25f ? 1.0f / c : 4.0f;   // a turn sharper than about 150 degrees: cut short
+                mx *= miter, my *= miter;
+            }
+        }
+        nx[i] = mx, ny[i] = my;
+    }
+    float core = (width - 1.0f) * 0.5f, edge = core + 1.0f;
+    int64_t b = reserve(l, (uint32_t)(4 * n), (uint32_t)(18 * (n - 1)), OV_TEX_ATLAS);
+    if (b < 0) return;
+    uint32_t clear = rgba & 0xffffffu;
+    for (int i = 0; i < n; i++) {   // across the line: soft, solid, solid, soft
+        float x = p[2 * i], y = p[2 * i + 1];
+        vtx(l, x + nx[i] * edge, y + ny[i] * edge, UI_WHITE_UV, UI_WHITE_UV, clear);
+        vtx(l, x + nx[i] * core, y + ny[i] * core, UI_WHITE_UV, UI_WHITE_UV, rgba);
+        vtx(l, x - nx[i] * core, y - ny[i] * core, UI_WHITE_UV, UI_WHITE_UV, rgba);
+        vtx(l, x - nx[i] * edge, y - ny[i] * edge, UI_WHITE_UV, UI_WHITE_UV, clear);
+    }
+    for (int i = 0; i + 1 < n; i++) {
+        uint32_t a = (uint32_t)b + 4 * (uint32_t)i, c = a + 4;
+        for (uint32_t k = 0; k < 3; k++) tri(l, a + k, c + k, c + k + 1), tri(l, a + k, c + k + 1, a + k + 1);
+    }
+}
+
+void ui_area(UiList *l, const float *xy, int n, float base, uint32_t top, uint32_t bottom) {
+    if (n < 2) return;
+    float high = xy[1];
+    for (int i = 1; i < n; i++) high = xy[2 * i + 1] < high ? xy[2 * i + 1] : high;
+    float span = base - high;
+    int64_t b = reserve(l, (uint32_t)(2 * n), (uint32_t)(6 * (n - 1)), OV_TEX_ATLAS);
+    if (b < 0) return;
+    float by = ui_to_px_y(l, base);
+    for (int i = 0; i < n; i++) {   // the colour of a point by its height: the gradient's, exactly, in each triangle
+        float x = ui_to_px_x(l, xy[2 * i]), t = span > 0 ? (base - xy[2 * i + 1]) / span : 1.0f;
+        vtx(l, x, ui_to_px_y(l, xy[2 * i + 1]), UI_WHITE_UV, UI_WHITE_UV, ui_mix(bottom, top, t < 0 ? 0 : t));
+        vtx(l, x, by, UI_WHITE_UV, UI_WHITE_UV, bottom);
+    }
+    for (int i = 0; i + 1 < n; i++) {
+        uint32_t a = (uint32_t)b + 2 * (uint32_t)i;
+        tri(l, a, a + 2, a + 3), tri(l, a, a + 3, a + 1);
+    }
+}
+
 void ui_circle(UiList *l, float cx, float cy, float radius, uint32_t rgba) {
     float p[2 * MAX_POINTS], r = ui_px(l, radius), x = ui_to_px_x(l, cx), y = ui_to_px_y(l, cy);
     int n = r < 4 ? 12 : r > 40 ? 64 : (int)(r * 1.6f);

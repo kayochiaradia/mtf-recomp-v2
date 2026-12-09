@@ -147,14 +147,14 @@ key = "perf-monitor"
 env = "MTF_PERF_MONITOR"
 type = "str"
 default = "off"
-help = "the performance monitor over the game (F10 cycles it): off, fps, frametime, graph or full (perf-monitor.md)"
+help = "the performance monitor over the game, Longshot's FPS counter's levels (F10 cycles them): off, fps, frametime, graph, breakdown or dev (perf-monitor.md)"
 
 [[option]]
 key = "perf-position"
 env = "MTF_PERF_POSITION"
 type = "str"
 default = "top-right"
-help = "the performance monitor's corner of the window: top-left, top-right, bottom-left or bottom-right"
+help = "the performance monitor's corner of the window: top-right, top-left, bottom-right or bottom-left"
 
 [[option]]
 key = "language"
@@ -877,7 +877,8 @@ page = "interface"
 section = "performance"
 kind = "choice"
 applies = "live"
-choices = [{ value = "off" }, { value = "fps" }, { value = "frametime" }, { value = "graph" }, { value = "full" }]
+choices = [{ value = "off" }, { value = "fps" }, { value = "frametime" }, { value = "graph" }, { value = "breakdown" },
+           { value = "dev" }]
 launcher = false   # drawn by the game over its own picture, with F10 at hand there
 
 [[row]]
@@ -886,7 +887,7 @@ page = "interface"
 section = "performance"
 kind = "choice"
 applies = "live"
-choices = [{ value = "top-left" }, { value = "top-right" }, { value = "bottom-left" }, { value = "bottom-right" }]
+choices = [{ value = "top-right" }, { value = "top-left" }, { value = "bottom-right" }, { value = "bottom-left" }]
 visible = [{ setting = "perf-monitor", is_not = ["off"] }]
 launcher = false
 

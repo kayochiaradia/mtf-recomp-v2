@@ -11,14 +11,15 @@
 
 #define UI_PERF_GOLDEN_W 1920
 #define UI_PERF_GOLDEN_H 1080
-#define UI_PERF_GOLDEN_GUTTER 16   // between its four screens of 952 x 532
+#define UI_PERF_GOLDEN_GUTTER 16   // between its six screens of 629 x 532
 
-// The fixed source's numbers for a mode, through the model (four updates over four seconds; the last at `now` 60 s).
+// The fixed source's numbers for a mode, through the model (five updates over four seconds; the last at `now` 100 s).
 void ui_perf_fixed_stats(UiPerfStats *s, UiPerfMode mode);
 // A bright tennis court of plain shapes (sky, court, lines, net): the backdrop a monitor must stay readable over.
 void ui_perf_court(UiList *l);
-// The golden scene into rgb (w x h, 3 bytes a pixel): four screens in a 2 x 2 grid, each the court with one mode (fps,
-// frametime, graph, full) at the top right, the default corner. 0 with why when the fonts cannot be read.
+// The golden scene into rgb (w x h, 3 bytes a pixel): six screens in a 3 x 2 grid, each the court with one level (fps,
+// frametime, graph, breakdown, dev) at the top right, the default corner, and the graph at the bottom left. 0 with why
+// when the fonts cannot be read.
 int ui_perf_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap);
 // perf-golden.png and perf-<mode>.png (1920 x 1080, the monitor at the top right) into dir; returns how many.
 int ui_perf_render_pages(const char *dir, char *why, size_t cap);

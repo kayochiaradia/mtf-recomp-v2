@@ -1,49 +1,59 @@
 # The performance monitor
 
-Numbers over the game at the top right of the window (another corner if you like): how many pictures a second the game makes, how long each one took,
-and, if you want more, the graphics card, the processor and memory. It is off unless you turn it on.
+Numbers over the game at the top right of the window (another corner if you like), laid out like Longshot's FPS
+counter: how many pictures a second the game makes, how long each one takes, and, if you want more, a graph of the
+last seconds, the graphics card's time, your PC's memory and processor. It is off unless you turn it on.
 
-![The monitor in full, top right](../images/perf-full.png)
+![The monitor at Dev, top right](../images/perf-dev.png)
 
 (The pictures on this page are drawn by the program over a plain court, not taken from the game.)
 
 ## Turning it on
 
-- Press **F10** while you play: each press shows the next mode, then off again (off, FPS, frame time, graph, full).
-  The choice is kept for the next start.
+- Press **F10** while you play: each press shows the next level, then off again (off, FPS, Frame time, Graph,
+  Breakdown, Dev). The choice is kept for the next start.
 - Or open the settings menu (F1, or Plus and Minus together on a controller), **Interface** tab,
   **Performance monitor**. **Monitor position** picks its corner of the window (top right unless you change it).
 - Or start the program with `--perf-monitor graph` (or set `MTF_PERF_MONITOR=graph`), and `--perf-position
   bottom-left`.
 
-While the settings menu is open the monitor becomes one short line above the menu's title (or below its buttons when
-it sits in a bottom corner).
+While the settings menu is open the monitor shows only its top lines, at the top right under the menu's title.
 
-## The modes
+## The levels
 
-| Mode | Shows |
+| Level | Shows |
 |---|---|
-| FPS | the frames per second, coloured green (57 or more), amber (40 or more) or red |
-| Frame time | also the time of a frame, and how long the slowest 1% and 0.1% of the last 30 seconds' frames took |
-| Graph | also the last four seconds: one bar per frame, as wide and as tall as its time; the dashed line is 60 a second |
-| Full | also the graphics card's time per frame (a blue line on the graph), the game's main thread, the program's share of the processor, its busiest threads, new shader pipelines (ticks under the graph), memory and video memory, the window and V-Sync, the version and the graphics card |
+| FPS | the frames per second |
+| Frame time | also the time of a frame and the "1% low" (the slowest 1% of the last 10 seconds' frames); the number turns amber or red when the game runs below its pace |
+| Graph | also the last four seconds of frame times; the dashed line is the game's pace (16.7 ms), a red dot a hitch |
+| Breakdown | also the graphics card's time per frame, shaders built and draws left out in the last four seconds |
+| Dev | also video memory, your PC's memory and processor use, the renderer's counts, and the version, processor, graphics card, driver and picture size |
 
 | FPS | Frame time | Graph |
 |---|---|---|
 | ![FPS](../images/perf-fps.png) | ![Frame time](../images/perf-frametime.png) | ![Graph](../images/perf-graph.png) |
 
+| Breakdown | Dev |
+|---|---|
+| ![Breakdown](../images/perf-breakdown.png) | ![Dev](../images/perf-dev.png) |
+
 ## Reading it
 
-- The game aims at 60 frames a second, like the console. A steady 60 with a flat graph is the game as it should be.
-- A tall bar in the graph is a frame that came late: a small hitch. A tick under the graph at the same moment means
-  the graphics card had a new shader pipeline to make, which happens the first time a scene or effect is seen.
-- In full, if the graphics card's time per frame is close to 16.7 ms, the card is the limit; if the game thread's time
-  is, the processor is.
+- The game aims at 60 frames a second. A steady 60 with a flat graph is the game as it should be. With V-Sync on and
+  a display slower than 60 Hz, the pace is the display's.
+- A red dot over the graph is a frame that came late: a hitch. At Breakdown and Dev a dot also marks the moment the
+  game needed a new shader, which happens the first time a scene or effect is seen.
+- The memory and processor figures are your PC's, read from Windows (or Linux), never the console's: **RAM** is what
+  this program holds in your PC's memory (Task Manager's "Memory" column for it), then how much of your PC's memory is
+  in use, of its total (Task Manager's "In use" is a little lower: it leaves out memory waiting to be written to disk);
+  **CPU** is this program's share of your whole processor (100% would be every logical processor busy); **VRAM** is
+  the video memory it uses, of what the graphics driver lets it use now (a little less than the card's size).
+- Some places show "-": the program does not measure those parts yet.
 
 ## What it costs
 
-Off, nothing you can measure: the program checks one switch per frame. On, a few hundredths of a millisecond of the
-processor per picture of the monitor, on a thread of its own, and the monitor drawn over each frame.
+Off, nothing you can measure: the program checks one switch per frame. On, its own thread draws it a few times a
+second and the picture carries it; measured: `../dev/reference/perf-monitor.md#what-it-costs`.
 
-What the monitor does not show (the card's temperature, power and clock, the processor's temperature), and why:
-`../dev/reference/perf-monitor.md`.
+What the monitor does not show (the graphics card's load, temperature, power and clock, the processor's temperature)
+and why: `../dev/reference/perf-monitor.md#the-sources`.

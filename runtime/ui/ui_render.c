@@ -97,7 +97,7 @@ typedef struct {
     int written;
 } Out;
 
-// perf: the performance monitor's line over the menu (perf-monitor.md#over-the-menu), or NULL.
+// perf: the performance monitor's head over the menu (perf-monitor.md#over-the-menu), or NULL.
 static void shot(Out *o, UiMenu *m, const char *name, const UiPerfStats *perf) {
     const uint32_t w = 1920, h = 1080;
     ui_menu_refresh(m, 0);
@@ -107,7 +107,7 @@ static void shot(Out *o, UiMenu *m, const char *name, const UiPerfStats *perf) {
         ui_list_textures(&o->list, ui_atlas(), ui_image_sheet());
         ui_view_draw(&o->list, m, &vo);
     }
-    if (perf) ui_perf_draw(&o->list, perf, UI_PERF_FULL, UI_PERF_TOP_RIGHT, 1);
+    if (perf) ui_perf_draw(&o->list, perf, UI_PERF_DEV, UI_PERF_TOP_RIGHT, 1);
     OvList v = ui_list_view(&o->list);
     backdrop(o->rgb, w, h);
     ui_raster(&v, o->rgb, w, h, (uint64_t)w * 3);
@@ -157,9 +157,9 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
         if (!strcmp(id, "interface")) {   // the monitor on, its row focused, and its line over the menu
             static UiPerfStats perf;
             int row = cfg_menu_row(m.store, "perf-monitor");
-            ui_menu_set(&m, row, "full", 0);
+            ui_menu_set(&m, row, "dev", 0);
             for (int i = 0; i < 2; i++) ui_menu_act(&m, (UiAct){UI_ACT_DOWN, 0, 0}, 0);   // past language and size
-            ui_perf_fixed_stats(&perf, UI_PERF_FULL);
+            ui_perf_fixed_stats(&perf, UI_PERF_FRAMETIME);   // over the menu: the head, the frame time at most
             shot(&o, &m, "perf-over-menu", &perf);
             ui_menu_set(&m, row, "off", 0);   // the later pictures as without it
             ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);

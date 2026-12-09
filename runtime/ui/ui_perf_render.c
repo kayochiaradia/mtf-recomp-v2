@@ -15,7 +15,7 @@
 #include "ui_strings.h"
 
 // ---- the fixed source: a minute of frames at the 60 Hz pace with a small jitter and some late frames, a GPU time,
-// pipelines made at three moments, five threads at fixed shares, fixed memory figures
+// pipelines made at three moments, the back end's counters growing with the frames, fixed memory and CPU figures
 #define S_NS 1000000000ull
 #define NOW_NS (100 * S_NS)
 static PerfFrame g_f[PERF_FRAMES];
@@ -65,30 +65,29 @@ static uint64_t f_pipes(void) {
     return n;
 }
 
+// The counters by the frames presented so far: a few thousand draws a frame, no draw skipped, textures loaded.
+static int f_counters(GfxPerfCounters *c) {
+    uint64_t k = 0;
+    while (k < (uint64_t)g_nf && g_f[k].at_ns <= g_now) k++;
+    *c = (GfxPerfCounters){3662 * k, 83 * k, 941 * k, 0, 73, 239495168ull, 1800000ull + 7000 * k, 0,
+                           1920, 1080, 1920, 1080, 144, 1};
+    return 1;
+}
+
 static int f_vram(uint64_t *used, uint64_t *budget) {
     *used = 3887000000ull, *budget = 16000000000ull;
     return 1;
 }
 
-static int f_ram(uint64_t *game, uint64_t *used, uint64_t *total) {
-    *game = 2480000000ull, *used = 21050000000ull, *total = 68610000000ull;
+// The PC's figures: a process of 2.4 GiB, 21 of 64 GiB in use; its CPU time at 1.6 of 16 processors (10 %).
+static int f_ram(uint64_t *process, uint64_t *used, uint64_t *total) {
+    *process = 2576980378ull, *used = 22548578304ull, *total = 68719476736ull;
     return 1;
 }
-
-static int f_threads(UiPerfThread *out, int cap) {
-    static const struct { const char *name; double share; } T[] = {
-        {"MainThread", 0.38}, {"vk-replay", 0.51}, {"vk-present", 0.07}, {"", 0.12}, {"settings menu", 0.01}};
-    int n = 0;
-    for (unsigned i = 0; i < sizeof T / sizeof T[0] && n < cap; i++, n++) {
-        out[n].id = 100 + i, out[n].cpu_ns = (uint64_t)(T[i].share * (double)g_now);
-        snprintf(out[n].name, sizeof out[n].name, "%s", T[i].name);
-    }
-    return n;
-}
-
+static uint64_t f_cpu_ns(void) { return g_now / 10 * 16; }
 static uint32_t f_cpus(void) { return 16; }
 
-static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_vram, f_ram, f_threads, f_cpus};
+static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_counters, f_vram, f_ram, f_cpu_ns, f_cpus};
 
 void ui_perf_fixed_stats(UiPerfStats *s, UiPerfMode mode) {
     memset(s, 0, sizeof *s);
@@ -102,9 +101,10 @@ void ui_perf_fixed_stats(UiPerfStats *s, UiPerfMode mode) {
     }
     *s = m.s;
     ui_perf_model_free(&m);
-    s->win_w = 1920, s->win_h = 1080, s->vsync = 1;
-    s->version = "mtf-recomp v2, game 1.1.1";
-    s->gpu = "The GPU's name, as its driver gives it";
+    s->version = "mtf-recomp v2, avx2 build, game 1.1.1";
+    s->cpu = "The processor's name";
+    s->gpu = "The GPU's name";
+    s->driver = "The driver's name and version";
 }
 
 // ---- the court: sky, a wall, the court's blue in perspective, its white lines and the net
@@ -154,21 +154,22 @@ static void raster(UiList *l, uint8_t *rgb, uint32_t w, uint32_t h, uint64_t str
     ui_raster(&v, rgb, w, h, stride);
 }
 
-// The golden scene: four screens in a 2 x 2 grid on the gutter's dark grey, each the court with one mode at the top
-// right, where the monitor sits by default (fps, frametime / graph, full).
+// The golden scene: six screens in a 3 x 2 grid on the gutter's dark grey, each the court with one level at the top
+// right, where the monitor sits by default (fps, frametime, graph / breakdown, dev), and the graph at the bottom left.
 static void draw_golden(uint8_t *rgb, uint32_t w, uint32_t h) {
-    static const UiPerfMode MODE[4] = {UI_PERF_FPS, UI_PERF_FRAMETIME, UI_PERF_GRAPH, UI_PERF_FULL};
+    static const UiPerfMode MODE[6] = {UI_PERF_FPS,       UI_PERF_FRAMETIME, UI_PERF_GRAPH,
+                                       UI_PERF_BREAKDOWN, UI_PERF_DEV,       UI_PERF_GRAPH};
     static UiPerfStats s;   // large: not on the stack
-    const uint32_t gut = UI_PERF_GOLDEN_GUTTER, tw = (w - gut) / 2, th = (h - gut) / 2;
+    const uint32_t gut = UI_PERF_GOLDEN_GUTTER, tw = (w - 2 * gut) / 3, th = (h - gut) / 2;
     memset(rgb, 0x1c, (size_t)w * h * 3);
     UiList l = {0};
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 6; i++) {
         ui_list_begin(&l, tw, th, 1.0f);
         ui_list_textures(&l, ui_atlas(), ui_image_sheet());
         ui_perf_court(&l);
         ui_perf_fixed_stats(&s, MODE[i]);
-        ui_perf_draw(&l, &s, MODE[i], UI_PERF_TOP_RIGHT, 0);
-        uint32_t x = (uint32_t)(i % 2) * (tw + gut), y = (uint32_t)(i / 2) * (th + gut);
+        ui_perf_draw(&l, &s, MODE[i], i == 5 ? UI_PERF_BOTTOM_LEFT : UI_PERF_TOP_RIGHT, 0);
+        uint32_t x = (uint32_t)(i % 3) * (tw + gut), y = (uint32_t)(i / 3) * (th + gut);
         raster(&l, rgb + ((size_t)y * w + x) * 3, tw, th, (uint64_t)w * 3);
     }
     ui_list_free(&l);

@@ -31,11 +31,11 @@ static const CfgOption OPTIONS[] = {
      "the settings menu's size on the screen: small, medium or large",
      14},
     {"perf-monitor", "MTF_PERF_MONITOR", CFG_STR, "off", 0, 0,
-     "the performance monitor over the game (F10 cycles it): off, fps, frametime, graph or full "
-        "(perf-monitor.md)",
+     "the performance monitor over the game, Longshot's FPS counter's levels (F10 cycles them): off, "
+        "fps, frametime, graph, breakdown or dev (perf-monitor.md)",
      15},
     {"perf-position", "MTF_PERF_POSITION", CFG_STR, "top-right", 0, 0,
-     "the performance monitor's corner of the window: top-left, top-right, bottom-left or bottom-right",
+     "the performance monitor's corner of the window: top-right, top-left, bottom-right or bottom-left",
      16},
     {"language", "MTF_LANGUAGE", CFG_STR, "auto", 0, 0,
      "the console's system language: a LanguageCode (en-US, pt-BR, ja...) or auto, the computer's "
@@ -375,14 +375,15 @@ static const CfgChoice CHOICES_perf_monitor[] = {
     {"fps", "setting.perf-monitor.choice.fps", "setting.perf-monitor.choice.fps.help"},
     {"frametime", "setting.perf-monitor.choice.frametime", "setting.perf-monitor.choice.frametime.help"},
     {"graph", "setting.perf-monitor.choice.graph", "setting.perf-monitor.choice.graph.help"},
-    {"full", "setting.perf-monitor.choice.full", "setting.perf-monitor.choice.full.help"},
+    {"breakdown", "setting.perf-monitor.choice.breakdown", "setting.perf-monitor.choice.breakdown.help"},
+    {"dev", "setting.perf-monitor.choice.dev", "setting.perf-monitor.choice.dev.help"},
 };
 
 static const CfgChoice CHOICES_perf_position[] = {
-    {"top-left", "setting.perf-position.choice.top-left", "setting.perf-position.choice.top-left.help"},
     {"top-right", "setting.perf-position.choice.top-right", "setting.perf-position.choice.top-right.help"},
-    {"bottom-left", "setting.perf-position.choice.bottom-left", "setting.perf-position.choice.bottom-left.help"},
+    {"top-left", "setting.perf-position.choice.top-left", "setting.perf-position.choice.top-left.help"},
     {"bottom-right", "setting.perf-position.choice.bottom-right", "setting.perf-position.choice.bottom-right.help"},
+    {"bottom-left", "setting.perf-position.choice.bottom-left", "setting.perf-position.choice.bottom-left.help"},
 };
 static const char *const VALUES_perf_position_0[] = {"off"};
 static const CfgRule RULES_perf_position[] = {
@@ -535,7 +536,7 @@ static const CfgRow ROWS[] = {
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.menu-size.label",
      .help = "setting.menu-size.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_STRICT},
     {.id = "perf-monitor", .option = 7 /* perf-monitor */, .page = 4, .section = 10, .order = 0,
-     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_perf_monitor, .nchoices = 5,
+     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_perf_monitor, .nchoices = 6,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.perf-monitor.label", .help = "setting.perf-monitor.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT},

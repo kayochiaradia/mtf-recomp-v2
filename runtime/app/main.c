@@ -181,6 +181,7 @@ static void start_menu(int argc, char **argv, const char *game_version) {
     UiAbout *a = &s.about;
     snprintf(a->version, sizeof a->version, "mtf-recomp v2, %s build, game %s", MTF_VARIANT, game_version);
     vk_ctx_device_text(a->gpu, sizeof a->gpu, a->driver, sizeof a->driver);
+    plat_cpu_name(a->cpu, sizeof a->cpu);
     snprintf(a->data_dir, sizeof a->data_dir, "%s", cfg_str("save-dir"));
     cfg_settings_path(cfg_main(), a->settings, sizeof a->settings);
     ui_start(&s);

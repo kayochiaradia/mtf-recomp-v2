@@ -3,7 +3,8 @@
 #pragma once
 #include "ui_perf_model.h"
 
-// The frame ring (core/base/perf_frames.h), the back end's GPU time and pipelines (gfx/backend/gfx_perf.h), the GPU
-// memory (mem_account's heaps), the threads' CPU time (cpu_account's rule and namer) and the platform's memory
-// figures. Its thread names are cached: call it from one thread (the menu's).
+// The frame ring (core/base/perf_frames.h), the back end's GPU time, pipelines and counters (gfx/backend/gfx_perf.h),
+// the GPU memory (mem_account's heaps: the host's VK_EXT_memory_budget), the PC's RAM, this process's CPU time and the
+// PC's logical processors (platform/platform.h). Every figure the host's, none the console's. Any thread; the menu's
+// reads it.
 const UiPerfSource *ui_perf_source(void);

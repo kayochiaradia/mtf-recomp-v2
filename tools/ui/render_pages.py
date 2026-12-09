@@ -4,8 +4,9 @@ writes compressed copies into docs/images (the pages scaled to 1280 x 720, the g
 
 Why: the docs show the menu as it is drawn, without anything of the game (the backdrop is a plain gradient); the
 self-test `ui-golden` compares the scene drawn now with docs/images/ui-golden.png. The performance monitor's pictures
-come the same way (perf-*.png: its modes over a court drawn of plain shapes, cut to the window's top right quarter at
-full size so its text stays readable; perf-over-menu.png like a menu page), and its golden picture perf-golden.png
+come the same way (perf-*.png: its levels over a court drawn of plain shapes, cut to the window's top right quarter at
+full size so its text stays readable, its right half for Dev; perf-over-menu.png like a menu page), and its golden
+picture perf-golden.png
 for the self-test `perf-golden` (docs/dev/reference/perf-monitor.md#how-to-test-it).
 
 How: build the runtime first (tools/build/build.py, with or without the game). Then:
@@ -27,8 +28,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE_SIZE = (1280, 720)
-PERF_MODES = ("fps", "frametime", "graph", "full")
+PERF_MODES = ("fps", "frametime", "graph", "breakdown", "dev")
 QUARTER = (960, 0, 1920, 540)   # the top right quarter of a 1920 x 1080 picture: where the monitor's pictures sit
+HALF = (960, 0, 1920, 1080)     # the right half: Dev's column is taller than a quarter
 GOLDEN = ("ui-golden.png", "perf-golden.png")
 
 
@@ -63,7 +65,7 @@ def main(argv: list[str]) -> int:
         n += 1
     for mode in PERF_MODES:
         with Image.open(raw / f"perf-{mode}.png") as im:
-            im.convert("RGB").crop(QUARTER).save(out / f"perf-{mode}.png", optimize=True)
+            im.convert("RGB").crop(HALF if mode == "dev" else QUARTER).save(out / f"perf-{mode}.png", optimize=True)
         n += 1
     for name in GOLDEN if args.golden else ():
         with Image.open(raw / name) as im:

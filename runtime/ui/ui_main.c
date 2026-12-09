@@ -7,7 +7,8 @@
 // focus as the console's HOME tells it (applet.c), unless a LAN or online session is active.
 //
 // The performance monitor (perf-monitor.md) is drawn by the same thread on the same list: alone while the menu is
-// closed (the thread then wakes 30 times a second for the graph, 4 for the texts), as one line over the open menu.
+// closed (the thread then wakes 30 times a second for the graph, 4 for the texts), its head alone at the top right
+// while the menu is open.
 // Hidden, it costs nothing here: the thread waits as before. F10 cycles it through the perf-monitor setting.
 #include "ui_main.h"
 
@@ -207,29 +208,36 @@ static UiPerfMode monitor_mode(uint64_t now) {
 // every 10 s while shown: the proof runs read it (docs/tested/settings.md).
 static void monitor_log(UiPerfMode m, uint64_t now) {
     const UiPerfStats *s = &g.perf.s;
-    if (g.perf_logged ? now - g.perf_logged < PERF_LOG_NS : !s->have && now - g.perf_since < 3000000000ull) return;
+    if (g.perf_logged ? now - g.perf_logged < PERF_LOG_NS : !s->shown && now - g.perf_since < 3000000000ull) return;
     g.perf_logged = now;
-    char graph[96] = "", full[400] = "";
-    if (m >= UI_PERF_GRAPH && !ui_is_open())
-        snprintf(graph, sizeof graph, "; graph %d frames over 4 s, top %.1f ms", s->nbars, s->top_ms);
-    if (m == UI_PERF_FULL && s->sampled && !ui_is_open())
-        snprintf(full, sizeof full,
-                 "; GPU %.2f ms, frame thread %.2f ms, %.2f cores of %u, busiest %s %.0f%%, pipelines %u in 4 s "
-                 "(%llu), RAM %.2f GiB (PC %.1f / %.1f), VRAM %.2f / %.2f GiB%s",
-                 s->gpu_ms, s->thread_ms, s->cores, s->cpus, s->nthreads ? s->threads[0].name : "-",
-                 s->nthreads ? s->threads[0].pct : 0.0f, s->pipes_recent, (unsigned long long)s->pipes_total,
-                 s->ram_game / 1073741824.0, s->ram_used / 1073741824.0, s->ram_total / 1073741824.0,
-                 s->vram_used / 1073741824.0, s->vram_budget / 1073741824.0, s->vram_known ? "" : " (not told)");
-    rt_log("ui: performance monitor %s at %s%s: %.1f FPS, %.2f ms (%d frames in 0.5 s), 1%% low %.2f ms, 0.1%% low "
-           "%.2f ms%s%s", ui_perf_mode_name(m), ui_perf_corner_name(ui_perf_corner()),
-           ui_is_open() ? " (one line over the menu)" : "", s->fps, s->frame_ms, s->frames, s->low1_ms, s->low01_ms,
-           graph, full);
+    char graph[96] = "", more[640] = "";
+    int over = ui_is_open();
+    if (m >= UI_PERF_GRAPH && !over) {
+        int with = 0;
+        for (int i = 0; i < s->ncols; i++) with += s->cols[i].ms > 0;
+        snprintf(graph, sizeof graph, "; graph %d of %d columns with a frame, top %.1f ms", with, s->ncols, s->top_ms);
+    }
+    if (m >= UI_PERF_BREAKDOWN && !over)
+        snprintf(more, sizeof more, "; GPU %.2f ms, shaders built %u, draws left out %u in 4 s; frame thread %.2f ms, "
+                 "%.2f cores", s->gpu_ms, s->shaders_built, s->left_out, s->thread_ms, s->cores);
+    if (m == UI_PERF_DEV && !over)
+        snprintf(more + strlen(more), sizeof more - strlen(more), "; VRAM %s, RAM %s, CPU %s, textures %s, draws %s, "
+                 "dispatches %s, passes %s, skipped %s, uploads %s, pipelines %s, write-backs %s; %s, %s", s->dev[0],
+                 s->dev[UI_PERF_DEV_RAM], s->dev[UI_PERF_DEV_CPU], s->dev[1], s->dev[2], s->dev[3], s->dev[4],
+                 s->dev[5], s->dev[6], s->dev[7], s->dev[10], s->render[0], s->render[1]);
+    rt_log("ui: performance monitor %s at %s%s: %d FPS (%.1f measured), %.2f ms, 1%% low %.2f ms%s%s",
+           ui_perf_mode_name(m), ui_perf_corner_name(over ? UI_PERF_TOP_RIGHT : ui_perf_corner()),
+           over ? " (its head under the menu's banner)" : "", s->rate, s->fps, s->have_ms ? s->frame_ms : -1.0f,
+           s->low_ms, graph, more);
 }
 
-static void monitor_stats(uint32_t w, uint32_t h) {
+// The footer's names: the processor's and the GPU's without their marks (ui_perf_hardware_name), made once.
+static void monitor_stats(void) {
+    static char cpu[64], gpu[160];
     UiPerfStats *s = &g.perf.s;
-    s->win_w = w, s->win_h = h, s->vsync = cfg_bool("vsync");
-    s->version = g.menu.about.version, s->gpu = g.menu.about.gpu;
+    if (!cpu[0] && g.menu.about.cpu[0]) ui_perf_hardware_name(cpu, sizeof cpu, g.menu.about.cpu, 1);
+    if (!gpu[0] && g.menu.about.gpu[0]) ui_perf_hardware_name(gpu, sizeof gpu, g.menu.about.gpu, 0);
+    s->version = g.menu.about.version, s->cpu = cpu, s->gpu = gpu, s->driver = g.menu.about.driver;
 }
 
 // The monitor alone on the list while the menu is closed, or nothing when it is hidden.
@@ -244,7 +252,12 @@ static void monitor_frame(void) {
     uint32_t w = 0, h = 0;
     if (!gfx_overlay()->target(&w, &h)) return;   // no picture yet (or the window is minimised)
     ui_perf_model_update(&g.perf, ui_perf_source(), m, now);
-    monitor_stats(w, h);
+    monitor_stats();
+    if (!g.perf.s.shown) {   // no rate yet (or no frame for half a second): nothing drawn, as Longshot's
+        if (g.shown) gfx_overlay()->show(NULL), g.shown = 0;
+        monitor_log(m, now);
+        return;
+    }
     ui_list_begin(&g.list, w, h, zoom());
     ui_list_textures(&g.list, ui_atlas(), ui_image_sheet());
     ui_perf_draw(&g.list, &g.perf.s, m, ui_perf_corner(), 0);
@@ -313,8 +326,9 @@ static void frame(void) {
     ui_list_textures(&g.list, ui_atlas(), ui_image_sheet());
     ui_view_draw(&g.list, &g.menu, &o);
     UiPerfMode pm = monitor_mode(now);
-    if (pm != UI_PERF_OFF) {   // one line in the band above the header or below the footer (its texts only)
+    if (pm != UI_PERF_OFF) {   // its head under the menu's header at the top right (the frame time at most)
         ui_perf_model_update(&g.perf, ui_perf_source(), pm < UI_PERF_FRAMETIME ? pm : UI_PERF_FRAMETIME, now);
+        monitor_stats();
         ui_perf_draw(&g.list, &g.perf.s, pm, ui_perf_corner(), 1);
         g.perf_lines++;
         monitor_log(pm, now);
@@ -400,7 +414,7 @@ static void monitor_report(int joined) {
     // the menu's thread has ended (joined), or this is it ("restart now"): its fields are this thread's to read
     if (g.perf_last != UI_PERF_OFF) g.perf_shown_ns += plat_now_ns() - g.perf_since;
     rt_log("ui: performance monitor: shown %llu times, %.1f s in all; %llu pictures of it alone (the menu thread's "
-           "work %.3f ms each, wall clock) and %llu lines over the open menu; %llu frames recorded while shown; %llu "
+           "work %.3f ms each, wall clock) and %llu heads over the open menu; %llu frames recorded while shown; %llu "
            "presents while hidden, each one flag read and nothing recorded; its thread waited %llu times for its next "
            "picture while shown and woke %llu times for nothing while hidden",
            (unsigned long long)g.perf_shows, g.perf_shown_ns / 1e9, (unsigned long long)g.perf_lists,
