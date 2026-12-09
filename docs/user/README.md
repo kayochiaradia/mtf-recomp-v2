@@ -6,6 +6,7 @@ kept in `settings.toml` (`settings.md`).
 
 | File | Contents |
 |---|---|
+| `launcher.md` | Starting the game: double-click `MTF Recomp.exe`; what it chooses for you, a second double-click, the message boxes when something goes wrong. |
 | `settings.md` | (plano-7 M1, generated from the settings table) Every setting of the menu, tab by tab: what it does, its choices, its default (what the console does), when a change takes effect, its key in `settings.toml`. |
 | `audio.md` | Sound: the output device, the speaker layout (stereo, 5.1, mono), running without sound, recording the sound. |
 | `fonts.md` | The system fonts and button icons: the project's own fonts, the icons of your controller (`--button-glyphs`), where the fonts are (`--font-dir`), other fonts (`--shared-font`). |
