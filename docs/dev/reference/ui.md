@@ -110,6 +110,30 @@ file, the licences: `THIRD_PARTY_NOTICES.md`).
 
 ![Players](../../images/menu-players.png)
 
+### The HD rumble page
+
+(plano-14 V5.) `ui_hd.c/.h`, opened by Controls > Vibration > HD rumble settings (shown while Vibration and HD rumble
+are on and RenHDrum's library is up). It shows RenHDrum's own options as input offers them
+(`input.md#hd-rumbles-page`), laid out as RenHDrum 0.7.2's `docs/integration/ui-guidelines.md` asks, in the menu's
+own theme:
+
+1. **Now**: the bridge's status line, in the menu's language (its fixed sentences have our texts; a load error shows
+   as RenHDrum says it). Then **Test vibration**: RenHDrum's tap on the left, then on the right, of player 1's
+   controller.
+2. **In use: DualSense (USB)**, or "Connect a controller as player 1 to see its settings": the basic rows of the
+   family of the controller RenHDrum plays, those of its link only (a Bluetooth-only row is hidden while it is wired).
+3. **Other controllers** (Hidden / Shown): the other families' cards, to set them before connecting one.
+4. **Advanced settings** (Hidden / Shown): the advanced rows of the family in use (with Intensity and Lift weak
+   rumble, which every family shares), then **Reset to recommended**, whose value says Recommended or Custom.
+5. The credit line, **Powered by RenHDrum 0.7.2** (the version the library reports).
+
+A row that has no effect at the chosen value of the row it depends on is hidden (RenHDrum's `requires`: the
+DualSense's Strength while its rumble is Standard). The DualSense's two switches are one row, **Rumble type**
+(Standard, HD Haptics, HD Haptics+), mapped onto its two keys as the guide's section 3 says. A row's text is ours by
+RenHDrum's key (`ui.hd.opt.<key>`, English and Brazilian Portuguese); a row a newer RenHDrum adds shows its own English
+text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
+`renhdrum.ini`; X puts a row back to RenHDrum's recommended value.
+
 ### The view
 
 `ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
@@ -222,6 +246,11 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   default, a live row with nothing waiting, Restore tab (Cancel first, then Restore), a restart row on another tab,
   Close asking Restart now / Later, tabs wrapping, a link opening its page, a module's refusal shown with the menu's
   own text, Restart now.
+- `ui-hd-page`: the HD rumble page over a fake RenHDrum table (no DLL), no controller in use: its items and which
+  take the focus, the status line in our words, the credit with the version; Other controllers shown (the DualSense's
+  Rumble type as one row, a row our strings do not know in the core's English); Rumble type stepped to Standard through
+  the page's queue (both keys off, Strength hidden) and put back with X; the advanced rows and the reset (Custom, then
+  Recommended); the texts in Brazilian Portuguese.
 - `ui-input`: each key, button and click to its action; a held direction's repeat; Plus with Minus closing; the
   prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.
 - `ui-mailbox`: the producer's newest list taken once, a hidden list, no allocation for a steady list; the null
@@ -257,12 +286,14 @@ details and the other rows: `docs/tested/settings.md`):
 - Strings: English and Brazilian Portuguese only; the other 12 of the game's languages show the menu in English.
 - The amiibo page lists the files; it has not been driven through a game that reads an amiibo (no route yet).
 - The keyboard's key page changes `keyboard-map`, a restart row: the keys change at the next start.
+- The HD rumble page was drawn only by the self-tests and `--ui-render` (no RenHDrum there: its status and
+  credit only); with a controller in use it was not looked at yet.
 - On Linux the window has no icon yet (the executable's resource is Windows only).
 
 ## Code files
 
 `runtime/ui/`: `ui_draw.c/.h`, `ui_font.c/.h`, `ui_text.c/.h`, `ui_theme.h`, `ui_image.c/.h`, `ui_raster.c/.h`,
-`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_view.c/.h`, `ui_input.c/.h`, `ui_main.c/.h`,
+`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_hd.c/.h`, `ui_view.c/.h`, `ui_input.c/.h`, `ui_main.c/.h`,
 `ui_render.c/.h`, `ui_stb.c` (`runtime/ui/README.md`); `runtime/gfx/backend/gfx_overlay.c/.h`;
 `runtime/gfx/vk/vk_overlay.c`, `vk_live.c`; `runtime/tests/test_ui.c`; `tools/brand/make_icon.py`,
 `tools/ui/render_pages.py`, `tools/settings/strings_c.py`; `assets/strings/`.

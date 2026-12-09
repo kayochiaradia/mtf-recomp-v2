@@ -182,6 +182,44 @@ start whatever the switches say, so turning them on in the menu needs no restart
 `rh_load` so that `renhdrum.ini`'s own `enable_hd_rumble` never overrides ours (the bridge keeps a value the host set).
 The menu's `hd-rumble` row is shown when RenHDrum's library is up (capability `hd-rumble`).
 
+**Virtual gamepads.** A virtual gamepad standing for a real one (Steam Input's, which SDL reports with a Steam
+handle, or one of SDL's own virtual joysticks) is never given to RenHDrum (`pad_map_hd_engine`): the real controller
+behind it would vibrate twice, or not at all (RenHDrum 0.7.2's checklist, item 7, and lesson 4 of its section 11); it
+rumbles plainly, through Steam. Could one controller appear twice, real and virtual? Not with SDL 3.4.22, read in its
+source (`SDL_ShouldIgnoreJoystick`, called by its XInput, DirectInput, raw input, Windows.Gaming.Input and HIDAPI
+drivers): Steam's virtual gamepad (28DE:11FF) is dropped unless `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD` is
+set, which Steam sets only for a game it starts, together with `SDL_GAMECONTROLLER_IGNORE_DEVICES` naming the real
+controllers, which SDL then drops. Either way one of the two is seen. Not run with Steam open (`docs/tested`).
+
+### HD rumble's page
+
+RenHDrum keeps its own options (how it plays each family: the Switch Pro Controller's Bluetooth mode, the DualSense's
+rumble type and strength, the Xbox motors' mode, the advanced timing switches) in a table it publishes
+(`renhdrum_options`) and a store it saves to `renhdrum.ini` beside the program. Its guide asks a host to draw its page
+from that table and keep no rumble settings of its own (RenHDrum 0.7.2 `docs/integration/ui-guidelines.md`,
+`recomp-games.md` section 11, lesson 6). `pad_hd_page.c` offers it to the menu (`ui.md#the-hd-rumble-page`):
+
+- **What is shown**: every option of the table but RenHDrum's own on/off (`enable_hd_rumble`: the host's switch is
+  `hd-rumble`) and those this host cannot honour: `RENHDRUM_OPT_NEEDS_GAME_LAYER` (the DualSense's game-aware
+  triggers: no layer here knows what the player does) and `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (the game's sounds on the
+  DualSense's speaker: the game's sounds are not routed per sound). With 0.7.2: 21 of its 38 options.
+- **Reads** (the menu's thread): the option's texts and range, its value (RenHDrum's store, under the bridge's lock),
+  the bridge's status line (`rh_status_line`), RenHDrum's version, and the controller it plays (its family's bit in
+  the controller table, `hd_rumble`, and its link, by cable or not), the last as the gamepads thread saw it in its
+  last round (a device read on the menu's thread could be freed under it).
+- **Changes**: a value, the reset to RenHDrum's recommended values and the test vibration are queued and made on the
+  gamepads thread at its next round (`pad_hd_page_pump`): an option can make the bridge take or let go a controller,
+  which calls SDL. After a change the router asks the bridge again whether it still plays player 1's controller
+  (`pad_hd_recheck`: the DualSense's Standard rumble type takes it off RenHDrum's engines, and its motors then play
+  its values). `rh_option_reset` turns the bridge's master switch on: ours is set again after it.
+- **The test vibration**: RenHDrum's own pattern (`renhdrum_demo_sample`, `RENHDRUM_DEMO_QUICK_PING`: a 150 ms tap on
+  the left, 150 ms of rest, a tap on the right), looked up in the `renhdrum.dll` the bridge loaded, played on player
+  1's controller the way the game's values are (`npad_player1_vibrate`: RenHDrum when it plays that controller, its
+  motors otherwise; nothing with `vibration` off), then the console's neutral value.
+
+The options' values live in RenHDrum's `renhdrum.ini`, not in `settings.toml`; a player's file of one RenHDrum
+version is read by the next (its keys never change, its guide says).
+
 ### Plain rumble
 
 A PC controller's rumble is two motors with a weight on each (ERM): the heavy one turns slowly (the low-frequency
@@ -497,7 +535,7 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   the button that is A, ZR from an analog trigger, the stick's direction bit, battery, player light, the six-axis
   answer with and without the sensor, vibration on its motors. Then face buttons by position, a controller that goes
   away, HD rumble routed to its source while RenHDrum drives it and not doubled as plain rumble, its motors taking
-  over when RenHDrum lets it go, four players of four families.
+  over when RenHDrum lets it go, four players of four families; RenHDrum's family bits, none for a stand-in.
 - `input-rumble`: plain rumble (`#plain-rumble`): the light motor's share of a band by its frequency; a motor's value
   (zero, saturation, the linear case, the curve lifting weak values, the strength); the mixer (each band to its motor,
   two bands as energy, the stronger side, a silent side); the timing in sampling time (sent at once, refreshed after
@@ -510,6 +548,10 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   bridge off, the controller's motors; on again: taken; `vibration` off: RenHDrum's sink given the neutral value on
   both sides, a rumbling Xbox 360 pad's motors stopped at the next round, the bridge off, nothing let through; on
   again: taken); the bridge stopping (let go).
+- `input-hd-page`: HD rumble's page over a fake RenHDrum table (no DLL): the host's own switch and the rows needing a
+  game layer or the game's sounds left out, a requirement as a shown index, the version and status; a change made
+  only at the gamepads thread's round and clamped by the core, the reset; the controller in use (a DualSense by
+  cable) seen after the round; the test vibration's taps on player 1's controller and its neutral end.
 - `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
   values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
   `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller
@@ -567,6 +609,7 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 
 ## Code files
 
-`runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `pad_sdl.c`,
-`pad_keyboard.c`, `pad_script.c`, `input.c/.h` (`runtime/input/README.md`); `runtime/sdk/services/hid.c`;
-`runtime/platform/platform.h` (keys, focus); `runtime/tests/test_input.c`.
+`runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `rumble.c/.h`,
+`pad_hd.c/.h`, `pad_hd_page.c/.h`, `pad_sdl.c`, `pad_keyboard.c`, `pad_script.c`, `input.c/.h`
+(`runtime/input/README.md`); `runtime/sdk/services/hid.c`; `runtime/platform/platform.h` (keys, focus);
+`runtime/tests/test_input.c`; the HD rumble page's drawing: `runtime/ui/ui_hd.c`.

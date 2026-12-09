@@ -18,6 +18,7 @@ typedef struct {
     int (*attach)(void *ctx, void *pad);    // the bridge takes the pad; 1 when it plays it now
     void (*detach)(void *ctx, void *pad);   // the bridge lets it go (its neutral packet: the controller is still)
     void (*enable)(void *ctx, int on);      // the bridge's own master switch (rh_set_enabled)
+    int (*active)(void *ctx, void *pad);    // the bridge plays the pad now (rh_is_active); NULL: as attach said
 } HdBridge;
 
 // The switches, live (RenHDrum 0.7.2's checklist, item 3, and its "Runtime toggle"): HD rumble plays only while both
@@ -34,4 +35,8 @@ void pad_hd_add(PadDevice *d, void *pad);
 void pad_hd_remove(PadDevice *d);           // it goes away: after npad_device_remove, before its pad is closed
 void pad_hd_update(void);                   // each round of the bridge's thread: follows player 1 (one atomic read)
 void pad_hd_stop(void);                     // the bridge goes away: the controller it plays is let go, none after
+// One of RenHDrum's own options changed (its page): at the next update the controller it holds is asked again whether
+// the bridge still plays it (the DualSense's Standard rumble type takes it off RenHDrum's engines: its motors then
+// play its values) and moved between RenHDrum and its motors to match. The bridge's thread.
+void pad_hd_recheck(void);
 const PadDevice *pad_hd_driven(void);       // the controller RenHDrum plays now; NULL for none. Any thread

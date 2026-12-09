@@ -87,6 +87,9 @@ int npad_look_observe(void (*fn)(void *ctx), void *ctx);
 // cheaply. Any thread; the device is only compared, never called, by such a reader.
 const PadDevice *npad_player1_device(void);
 uint32_t npad_player1_changes(void);
+// Plays v[0] and v[1] on the left and right of player 1's controller, as the game's values for No1 would be played
+// (RenHDrum or the motors), unless the vibration setting is off: HD rumble's test vibration (pad_hd_page.c).
+void npad_player1_vibrate(const PadVibration v[2]);
 
 // ---- the overlay menu's hold (input.h input_filter_set): each device's sample of a round, before the npads read it
 typedef struct {

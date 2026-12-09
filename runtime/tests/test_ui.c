@@ -11,9 +11,11 @@
 #include "base/cfg_store.h"
 #include "base/log.h"
 #include "input/pad.h"
+#include "input/pad_hd_page.h"
 #include "platform/platform.h"
 #include "selftest.h"
 #include "stb_image.h"
+#include "ui/ui_hd.h"
 #include "ui/ui_input.h"
 #include "ui/ui_main.h"
 #include "ui/ui_menu.h"
@@ -184,6 +186,115 @@ static int acts_of(UiInput *in, UiMenu *m, UiDevices *d, uint64_t t, UiAct *out)
     return ui_input_frame(in, m, d, t, out, 16);
 }
 
+// ---- HD rumble's page (ui_hd.c) over a fake RenHDrum option table (no DLL), no controller in use: its items, the
+// switches that show the other controllers' and the advanced rows, the DualSense's Rumble type as one row, a change
+// through the page's queue, the status line and the texts in both languages
+static const HdOption UI_HD_OPTS[] = {
+    {"enable_hd_rumble", "HD Rumble", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 15, 0, 0, -1, 0},
+    {"dualsense_haptics", "Haptics", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, -1, 0},
+    {"dualsense_hd_haptics", "HD Haptics+", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 1, 0},
+    {"dualsense_volume", "Strength", "", "", HD_OPT_INT, 10, 100, 5, 100, 2, 0, 0, 1, 0},
+    {"xbox_enabled", "HD Rumble on Xbox", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 4, 0, 0, -1, 0},
+    {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 15, 1, 0, -1, 0},
+    {"future_row", "A row a newer core adds", "Its help.", "", HD_OPT_BOOL, 0, 1, 1, 0, 2, 0, 0, -1, 0},
+};
+#define UI_HD_N ((int)(sizeof UI_HD_OPTS / sizeof *UI_HD_OPTS))
+static int g_ui_hd[UI_HD_N];
+static int uh_index(const char *key) {
+    for (int i = 0; i < UI_HD_N; i++)
+        if (!strcmp(UI_HD_OPTS[i].key, key)) return i;
+    return -1;
+}
+static int uh_count(void *ctx) { (void)ctx; return UI_HD_N; }
+static int uh_at(void *ctx, int i, HdOption *o) { (void)ctx; return i >= 0 && i < UI_HD_N ? (*o = UI_HD_OPTS[i], 1) : 0; }
+static int uh_get(void *ctx, const char *k, int *v) { (void)ctx; int i = uh_index(k); return i >= 0 ? (*v = g_ui_hd[i], 1) : 0; }
+static int uh_set(void *ctx, const char *k, int v) { (void)ctx; int i = uh_index(k); return i >= 0 ? (g_ui_hd[i] = v, 1) : 0; }
+static void uh_reset(void *ctx) { (void)ctx; for (int i = 0; i < UI_HD_N; i++) g_ui_hd[i] = UI_HD_OPTS[i].def; }
+static void uh_status(void *ctx, char *out, size_t cap) { (void)ctx, snprintf(out, cap, "No controller HD Rumble supports: normal rumble"); }
+
+static int hd_item(UiMenu *m, int index) {   // the item showing HD index, -1 none
+    for (int i = 0; i < m->nitems; i++)
+        if (m->items[i].kind == UI_IT_HD && m->items[i].index == index) return i;
+    return -1;
+}
+
+static void t_hd_page(Cpu *c) {
+    (void)c;
+    ui_strings_language("en");
+    uh_reset(NULL);
+    pad_hd_page_start(&(HdOptionsSource){.count = uh_count, .at = uh_at, .get = uh_get, .set = uh_set,
+                                         .reset = uh_reset, .status = uh_status, .version = 0x000702});
+    CfgStore *s = fresh_store();
+    UiMenu m = {0};
+    ui_menu_init(&m, s);
+    int page = -1;
+    for (int p = 0; p < CFG_TABLE.npages; p++)
+        if (!strcmp(CFG_TABLE.pages[p].id, "hd-rumble")) page = p;
+    CHECK(page >= 0);
+    m.level[m.depth++] = (UiLevel){page, -1, 0};   // as its link opens it (the link needs RenHDrum's library up)
+    ui_menu_refresh(&m, 1);
+    CHECK_EQ(ui_menu_page_kind(&m), UI_PAGE_HD);
+    // no controller in use: the status, the test, the card's title, the two switches, the credit
+    CHECK(m.items[0].kind == UI_IT_HD && m.items[0].index == UI_HD_STATUS && !ui_menu_focusable(&m, 0));
+    CHECK(m.level[m.depth - 1].focus == hd_item(&m, UI_HD_TEST));
+    CHECK(hd_item(&m, UI_HD_RUMBLE_TYPE) < 0 && hd_item(&m, UI_HD_RESET) < 0);
+    char label[160], value[256];
+    ui_hd_texts(&m, UI_HD_STATUS, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(value, "Player 1's controller cannot play HD rumble: ordinary rumble"));   // the bridge's line, ours
+    ui_hd_texts(&m, UI_HD_CREDIT, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(label, "Powered by RenHDrum 0.7.2"));
+    // the other controllers: the DualSense's card with Rumble type (its two keys as one row) and Strength, the Xbox
+    // card; a row our strings do not know shows the core's English
+    act(&m, UI_ACT_DOWN, 0);
+    CHECK(m.items[m.level[m.depth - 1].focus].index == UI_HD_OTHERS);
+    act(&m, UI_ACT_ACCEPT, 0);
+    int type = hd_item(&m, UI_HD_RUMBLE_TYPE), vol = hd_item(&m, pad_hd_page_index("dualsense_volume"));
+    CHECK(type >= 0 && vol > type && hd_item(&m, pad_hd_page_index("dualsense_haptics")) < 0);
+    CHECK(hd_item(&m, pad_hd_page_index("xbox_enabled")) >= 0 && hd_item(&m, pad_hd_page_index("gain")) < 0);
+    CHECK(ui_hd_texts(&m, UI_HD_RUMBLE_TYPE, label, sizeof label, value, sizeof value) && !strcmp(value, "HD Haptics+"));
+    ui_hd_texts(&m, pad_hd_page_index("future_row"), label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(label, "A row a newer core adds"));
+    // Rumble type one step on: Standard (both keys off), applied at the gamepads thread's round; Strength, which needs
+    // the haptics, is hidden then; X puts both keys back
+    m.level[m.depth - 1].focus = type;
+    act(&m, UI_ACT_RIGHT, 0);
+    pad_hd_page_pump(1);
+    ui_menu_refresh(&m, 1);
+    CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 0 && g_ui_hd[uh_index("dualsense_hd_haptics")] == 0);
+    CHECK(hd_item(&m, pad_hd_page_index("dualsense_volume")) < 0 && ui_hd_changed(UI_HD_RUMBLE_TYPE));
+    m.level[m.depth - 1].focus = hd_item(&m, UI_HD_RUMBLE_TYPE);
+    act(&m, UI_ACT_DEFAULT, 0);
+    pad_hd_page_pump(2);
+    ui_menu_refresh(&m, 1);
+    CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 1 && !ui_hd_changed(UI_HD_RUMBLE_TYPE));
+    // the advanced rows (Intensity, for every controller) and the reset, which says Custom while one is changed
+    m.level[m.depth - 1].focus = hd_item(&m, UI_HD_ADVANCED);
+    act(&m, UI_ACT_ACCEPT, 0);
+    int gain = pad_hd_page_index("gain");
+    CHECK(hd_item(&m, gain) >= 0 && hd_item(&m, UI_HD_RESET) >= 0);
+    m.level[m.depth - 1].focus = hd_item(&m, gain);
+    act(&m, UI_ACT_RIGHT, 0);
+    pad_hd_page_pump(3);
+    CHECK_EQ(g_ui_hd[uh_index("gain")], 105);
+    ui_hd_texts(&m, UI_HD_RESET, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(value, "Custom"));
+    m.level[m.depth - 1].focus = hd_item(&m, UI_HD_RESET);
+    act(&m, UI_ACT_ACCEPT, 0);
+    pad_hd_page_pump(4);
+    ui_hd_texts(&m, UI_HD_RESET, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(value, "Recommended") && g_ui_hd[uh_index("gain")] == 100);
+    // in Brazilian Portuguese
+    ui_strings_language("pt-BR");
+    ui_hd_texts(&m, UI_HD_RUMBLE_TYPE, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(label, "Tipo de vibração"));
+    ui_hd_texts(&m, gain, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(label, "Intensidade") && !strcmp(value, "100 %"));
+    ui_strings_language("en");
+    pad_hd_page_stop();
+    ui_menu_free(&m);
+    cfg_store_free(s);
+}
+
 static void t_input(Cpu *c) {
     (void)c;
     UiMenu m = {0};
@@ -325,6 +436,7 @@ static void t_appliers(Cpu *c) {
 const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
+    {"ui-hd-page", NULL, t_hd_page},
     {"ui-input", NULL, t_input},
     {"ui-mailbox", NULL, t_mailbox},
     {"ui-appliers", NULL, t_appliers},

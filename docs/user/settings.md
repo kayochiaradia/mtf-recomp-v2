@@ -132,6 +132,11 @@ feels too strong; 0 keeps the motors still.
 
 Default: `130`. Takes effect at once. In `settings.toml`: `rumble-strength`. Shown when: Vibration is On.
 
+**HD rumble settings** How RenHDrum plays the HD rumble on player 1's controller: that controller's own settings, a test
+vibration, the advanced settings. RenHDrum keeps them in renhdrum.ini, beside the game.
+
+Shown when: Vibration is On; HD rumble is On; this build can play HD rumble.
+
 ## Game
 
 ### Language

@@ -162,8 +162,9 @@ its first commit (both variants).
 | `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |
 | `ipc-yield` | `kern_ipc.c`: the kernel's copy, read once per IPC request | `settings-next-start` | `settings-live-rows` |
 
-The rows `players` (the players' page), `amiibo` (the amiibo page) and the keyboard's keys page are links with no
-value of their own.
+The rows `players` (the players' page), `amiibo` (the amiibo page), `hd-rumble-settings` (the HD rumble page: its
+options are RenHDrum's, kept in `renhdrum.ini`; `ui-hd-page`, `input-hd-page`) and the keyboard's keys page are links
+with no value of their own.
 
 ## Could become live
 

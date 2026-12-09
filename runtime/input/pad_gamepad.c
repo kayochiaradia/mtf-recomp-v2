@@ -28,6 +28,7 @@ typedef struct {
     GpFace face;
     int motors;          // it has motors plain rumble can drive
     int hd;              // atomic: RenHDrum drives its vibration now (pad_gamepad_set_hd)
+    int wired;           // atomic: its last reading came by cable
     // set under npad.c's lock (vibrate, set_player) and read by sample(), also under it
     Rumble rumble;
     int player, player_shown;
@@ -46,6 +47,7 @@ static void sample(PadDevice *d, uint64_t now, PadState *out) {
         }
     out->battery = pad_map_battery(r.battery_percent);
     out->charging = r.charging, out->wired = r.wired;
+    __atomic_store_n(&g->wired, r.wired, __ATOMIC_RELAXED);
     if (g->player != g->player_shown && g->src.lights) {
         g->src.lights(g->src.ctx, g->player);
         g->player_shown = g->player;
@@ -99,3 +101,5 @@ void pad_gamepad_set_hd(PadDevice *d, int on) {
 }
 
 int pad_gamepad_hd(const PadDevice *d) { return __atomic_load_n(&((Gamepad *)d->state)->hd, __ATOMIC_ACQUIRE); }
+
+int pad_gamepad_wired(const PadDevice *d) { return __atomic_load_n(&((Gamepad *)d->state)->wired, __ATOMIC_RELAXED); }

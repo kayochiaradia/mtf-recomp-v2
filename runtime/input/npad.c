@@ -612,6 +612,20 @@ int hid_npad_vibrate(uint32_t h, const PadVibration *v) {
     return played;
 }
 
+// A value for each side of player 1's controller (the test vibration of HD rumble's page): what the game's values for
+// No1 would reach, held back like them when the vibration setting is off.
+void npad_player1_vibrate(const PadVibration v[2]) {
+    if (!hid_npad_vibration_on()) return;
+    lock();
+    const Npad *n = &g.np[0];
+    for (int k = 0; k < 2 && n->style; k++) {
+        int d = n->dev[k];
+        if (d >= 0 && g.devs[d].pad->vibrate) g.devs[d].pad->vibrate(g.devs[d].pad, 0, &v[0]),
+                                              g.devs[d].pad->vibrate(g.devs[d].pad, 1, &v[1]);
+    }
+    plat_mutex_unlock(&g.lock);
+}
+
 // ---- players
 int hid_npad_players(uint32_t *ids, int cap) {
     int n = 0;

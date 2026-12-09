@@ -11,6 +11,25 @@ ran on which device is `../tested/README.md`.
 | mkw-recomp | `<home>\MarioKart8DeluxeRecomp\refs\mkw-recomp` | 6de36c19aea8e8818a0b20ae403e7e72a40a162a | MIT (Copyright (c) 2026 Adrià) | plain rumble ported (below, `THIRD_PARTY_NOTICES.md`) |
 | RenHDrum | `build/deps/src/RenHDrum-0.7.2` (the pinned tag archive, `tools/build/deps.py`) | 0.7.2 | MIT OR Apache-2.0, docs `LICENSE-DOCS` | its integration guide (`docs/integration/recomp-games.md`, the checklist and sections 8 to 11), `switch2-games.md`, `ui-guidelines.md`, `integrations/recomp-c/README.md`, the bridge's `.h` and `.c` read for behaviour; the bridge is compiled unchanged |
 
+## SDL 3.4.22 and Steam Input's virtual gamepad (V6)
+
+Read in SDL's source release `SDL3-3.4.22.tar.gz` (https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/,
+sha256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427, Zlib; read for behaviour, nothing copied):
+
+- `src/joystick/SDL_gamepad.c` `SDL_ShouldIgnoreGamepad`: a Steam virtual gamepad
+  (`SDL_IsJoystickSteamVirtualGamepad`, 28DE:11FF) is ignored unless `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD` is
+  set (under Wine it is then taken as filtered by Steam); otherwise `SDL_GAMECONTROLLER_IGNORE_DEVICES` (or its
+  `_EXCEPT` form) ignores the devices it lists.
+- `src/joystick/SDL_joystick.c` `SDL_ShouldIgnoreJoystick` applies that, and the joystick drivers call it before a
+  device is added (`windows/SDL_xinputjoystick.c`, `SDL_dinputjoystick.c`, `SDL_rawinputjoystick.c`,
+  `SDL_windows_gaming_input.c`, `hidapi/SDL_hidapijoystick.c`): an ignored device is never listed.
+- Steam, starting a game with Steam Input on, sets the allow variable and lists the real controllers to ignore; a game
+  started outside Steam gets neither, and its virtual gamepad is dropped. So SDL shows the real controller or Steam's
+  virtual one, never both; `SDL_GetGamepadSteamHandle` is not 0 for Steam's.
+- `SDL_steam_virtual_gamepad.c` reads Steam's `SteamVirtualGamepadInfo` file to give a virtual gamepad the real
+  controller's type and name (so a virtual DualSense is a `PS5` type: the controller table would match it to the
+  DualSense row).
+
 ## mkw-recomp's plain rumble (ported)
 
 `runtime/sdk/ov/ov_input.c` (whose header says it was adapted from MacNativeGames' totk `input.c` and `hid_feedback.c`
@@ -51,3 +70,15 @@ curve stays mkw-recomp's default, not a setting.
   the pads tracked, on attaches every tracked pad again. Called before `rh_load`, the host's value wins over
   `renhdrum.ini`'s (`rh_enabled_host_set`).
 - `rh_shutdown()` releases every engine and joins the workers; safe more than once.
+- `rh_option_count/at/get/set/reset`: the core's option table (`src/options.rs`, 38 rows in 0.7.2: key, English
+  label and help, choices, kind, range, device bits 1 Switch / 2 DualSense / 4 Xbox / 8 Steam, tier, link, the row it
+  requires, flags), its store and `renhdrum.ini` beside the program. `rh_option_set` applies at once
+  (`rh_apply_settings_live`: it can detach a DualSense slot when its haptics go off, or attach a tracked pad again)
+  and saves the file; `rh_option_reset` also calls `rh_set_enabled(1)`. `rh_status_line` returns one of nine fixed
+  English sentences, or the load error.
+- `renhdrum_demo_sample` (renhdrum.h; `src/demo.rs`): `RENHDRUM_DEMO_QUICK_PING` is a 0.6 tap on both bands of the
+  left side for 150 ms, rest, the right side from 300 to 450 ms; the bridge does not wrap it: looked up in the DLL.
+- `docs/integration/ui-guidelines.md`: the page's order (master switch and test, the controller in use, other
+  controllers and advanced collapsed, the credit), the DualSense's Rumble type mapping, hiding rows without effect,
+  `RENHDRUM_OPT_NEEDS_GAME_LAYER` / `_NEEDS_GAME_AUDIO` hidden by a host without them. Its English labels were the base
+  of ours; the Vietnamese column was not used.

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "input/pad_map.h"
+#include "ui_hd.h"
 #include "ui_image.h"
 #include "ui_strings.h"
 #include "ui_text.h"
@@ -113,7 +114,8 @@ static void tabs(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o) 
 
 // ---- the list
 static float item_height(const UiMenu *m, int i, int first) {
-    if (m->items[i].kind == UI_IT_SECTION) return (first ? 0 : UI_SEC_TOP) + 15.0f + UI_SEC_BOTTOM;
+    if (m->items[i].kind == UI_IT_SECTION || m->items[i].kind == UI_IT_HD_HEAD)
+        return (first ? 0 : UI_SEC_TOP) + 15.0f + UI_SEC_BOTTOM;
     return UI_ROW_H;
 }
 
@@ -139,7 +141,8 @@ static float place(UiList *l, UiMenu *m, const Layout *L) {
     UiLevel *lv = &m->level[m->depth - 1];
     int f = lv->focus;
     if (m->follow && f >= 0 && f < m->nitems) {
-        float top = f > 0 && m->items[f - 1].kind == UI_IT_SECTION ? m->item_y[f - 1] : m->item_y[f];
+        int titled = f > 0 && (m->items[f - 1].kind == UI_IT_SECTION || m->items[f - 1].kind == UI_IT_HD_HEAD);
+        float top = titled ? m->item_y[f - 1] : m->item_y[f];
         if (top - lv->scroll < 0) lv->scroll = top;
         if (m->item_y[f] + m->item_h[f] - lv->scroll > m->list_view_h)
             lv->scroll = m->item_y[f] + m->item_h[f] - m->list_view_h;
@@ -150,13 +153,24 @@ static float place(UiList *l, UiMenu *m, const Layout *L) {
     return lv->scroll;
 }
 
-static void section(UiList *l, UiMenu *m, const Layout *L, int i, float y) {
+static void title_line(UiList *l, const Layout *L, int first, float y, const char *label) {
     UiStyle st = style(UI_SEC_SIZE, UI_EXTRABOLD, UI_SEC_TRACK, 1, UI_C_FLAME2);
-    float top = y + (i == 0 ? 0 : UI_SEC_TOP);
-    const char *label = ui_str(cfg_store_table(m->store)->sections[m->items[i].index].label);
+    float top = y + (first ? 0 : UI_SEC_TOP);
     float w = ui_text(l, L->list_x, ui_baseline_centred(top + 7.5f, &st), label, &st);
     ui_rect(l, (UiRect){L->list_x + w + UI_SEC_GAP, top + 7, L->list_x + L->list_w - (L->list_x + w + UI_SEC_GAP), 1},
             UI_C_LINE);
+}
+
+static void section(UiList *l, UiMenu *m, const Layout *L, int i, float y) {
+    title_line(l, L, i == 0, y, ui_str(cfg_store_table(m->store)->sections[m->items[i].index].label));
+}
+
+// HD rumble's page (ui_hd.c): a card's title like a section's; an option or an action like a row (an action's value
+// at the right, as a link's; the status line and the credit as facts).
+static void hd_head(UiList *l, UiMenu *m, const Layout *L, int i, float y) {
+    char title[160];
+    ui_hd_head(m, m->items[i].index, title, sizeof title);
+    title_line(l, L, i == 0, y, title);
 }
 
 // The value column of a choice or a toggle: ‹ value ›.
@@ -286,6 +300,27 @@ static void fact_row(UiList *l, UiMenu *m, UiRect r, int i) {
     ui_text(l, r.x + 240, ui_baseline_centred(r.y + r.h * 0.5f, &val), text, &val);
 }
 
+static void hd_row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
+    char label[160], value[256];
+    int idx = m->items[i].index, arrows = ui_hd_texts(m, idx, label, sizeof label, value, sizeof value);
+    if (!ui_hd_focusable(idx)) {   // the status line and the credit: facts
+        UiStyle lab = style(UI_FACT_LABEL_SIZE, UI_EXTRABOLD, UI_FACT_LABEL_TRACK, 1, UI_C_FAINT);
+        UiStyle val = style(UI_FACT_SIZE + 1, UI_REGULAR, 0, 0, UI_C_ROW_TEXT);
+        ui_rect(l, (UiRect){r.x, r.y + r.h - 1, r.w, 1}, UI_C_ROW_LINE);
+        float x = r.x + UI_ROW_PAD;
+        if (value[0]) ui_text(l, x, ui_baseline_centred(r.y + r.h * 0.5f, &lab), label, &lab), x = r.x + 240;
+        ui_clip(l, (UiRect){x, r.y, r.x + r.w - x, r.h});
+        ui_text(l, x, ui_baseline_centred(r.y + r.h * 0.5f, &val), value[0] ? value : label, &val);
+        return;
+    }
+    UiRect v = row_frame(l, m, r, i, focus);
+    ui_clip(l, (UiRect){r.x, r.y, v.x - r.x - 8, r.h});
+    row_name(l, r, label, ui_hd_changed(idx), 0, focus);
+    ui_clip(l, v);
+    if (arrows) value_arrows(l, m, v, i, value, focus);
+    else value_link(l, v, value);
+}
+
 static void list(UiList *l, UiMenu *m, const Layout *L) {
     float scroll = place(l, m, L), top = L->body_top - scroll;
     UiRect box = {L->list_x, L->body_top, L->list_w, m->list_view_h};
@@ -301,6 +336,8 @@ static void list(UiList *l, UiMenu *m, const Layout *L) {
         case UI_IT_ROW: row(l, m, r, i, i == focus); break;
         case UI_IT_KEY: key_row(l, m, r, i, i == focus); break;
         case UI_IT_AMIIBO: amiibo_row(l, m, r, i, i == focus); break;
+        case UI_IT_HD: hd_row(l, m, r, i, i == focus); break;
+        case UI_IT_HD_HEAD: hd_head(l, m, L, i, r.y); break;
         default: fact_row(l, m, r, i); break;
         }
     }
@@ -401,6 +438,13 @@ static void detail(UiList *l, UiMenu *m, const Layout *L) {
         Fact f[1] = {{ui_str("ui.fact.held"), "", 0}};
         snprintf(f[0].value, sizeof f[0].value, "%s", held ? held : ui_str("ui.amiibo.nothing"));
         facts(l, L, f, 1);
+    } else if (it.kind == UI_IT_HD) {
+        char title[160], help[512], more[256];
+        ui_hd_help(m, it.index, title, sizeof title, help, sizeof help, more, sizeof more);
+        detail_text(l, L, title, help, more);
+        Fact f[1] = {{ui_str("ui.fact.applies"), "", 0}};
+        snprintf(f[0].value, sizeof f[0].value, "%s", ui_str("ui.applies.live"));
+        if (it.index >= 0 || it.index == UI_HD_RUMBLE_TYPE) facts(l, L, f, 1);
     }
 }
 

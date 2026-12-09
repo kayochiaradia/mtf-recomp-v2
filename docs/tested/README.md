@@ -58,7 +58,8 @@ No match was reached, so serving and a rally were not tested.
 
 The same PC, 2026-12-09, `avx2`, `--gpu vulkan`, windowed. The owner's DualSense was connected by USB (`--list-controllers`:
 `DualSense`, gyro yes, vibration `hd`, battery 100, wired); nothing else. Self-tests on every change (both variants,
-the gate); `input-rumble`, `input-hd-routing` are synthetic (no device, a fake RenHDrum bridge).
+the gate); `input-rumble`, `input-hd-routing`, `input-hd-page` and `ui-hd-page` are synthetic (no device, a fake
+RenHDrum bridge and option table).
 
 | Run | Build | Input | Result |
 |---|---|---|---|
@@ -66,7 +67,8 @@ the gate); `input-rumble`, `input-hd-routing` are synthetic (no device, a fake R
 
 Not tested on hardware: plain rumble on a real motor controller (no Xbox, DualShock 4 or generic pad on the PC), a
 second controller that RenHDrum could drive (one DualSense), the Switch Pro Controller's exit from its full-report
-mode (no Pro Controller).
+mode (no Pro Controller). Not run with Steam open (V6): Steam was not running on the PC and was not started on the
+owner's desktop; SDL 3.4.22's source says a controller cannot appear twice (`../dev/reference/input.md#hd-rumble`).
 
 ### What to check with a real controller
 

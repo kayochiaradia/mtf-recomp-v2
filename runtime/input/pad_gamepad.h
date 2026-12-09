@@ -42,3 +42,5 @@ const GpFamily *pad_gamepad_family(const PadDevice *d);
 // source without an hd sink.
 void pad_gamepad_set_hd(PadDevice *d, int on);
 int pad_gamepad_hd(const PadDevice *d);
+// Whether its last reading came by cable (1) or wirelessly (0), for HD rumble's page (pad_hd_page.c). Any thread.
+int pad_gamepad_wired(const PadDevice *d);

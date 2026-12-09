@@ -93,6 +93,12 @@ sections = []
 id = "about"
 sections = []
 
+# RenHDrum's own options (its table, kept in its renhdrum.ini), the test vibration, its status: drawn by the menu from
+# input's pad_hd_page.h (ui_hd.c, plano-14 V5).
+[[page]]
+id = "hd-rumble"
+sections = []
+
 # ---- every option of the runtime, in --help's order
 
 [[option]]
@@ -816,6 +822,14 @@ hi = 300
 step = 10
 unit = "unit.percent"
 visible = [{ setting = "vibration", is = ["1"] }]
+
+[[row]]
+id = "hd-rumble-settings"
+page = "controls"
+section = "vibration"
+kind = "link"
+opens = "hd-rumble"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }]
 
 [[row]]
 setting = "player1"

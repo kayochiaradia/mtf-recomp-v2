@@ -47,7 +47,8 @@ The table says what each family can do; whether it was tried on a real controlle
 - Xbox controllers: through Windows' own driver (XInput); no gyro.
 - Steam Deck and Steam: when the game runs from Steam with Steam Input on, Steam hands the game its own virtual
   gamepad (an Xbox-style one) instead of your controller; what reaches the game is what Steam Input sends. Turn Steam
-  Input off for the game to have your controller itself (motion, HD rumble).
+  Input off for the game to have your controller itself (motion, HD rumble). Started outside Steam, the game sees your
+  controller itself even with Steam open; it never sees both (and never plays HD rumble on Steam's virtual one).
 - Linux: the system must let your user read the controller (the udev rules most distributions and Steam install);
   the game uses the system's SDL3 (`libSDL3.so.0`, 3.2 or later).
 
@@ -132,6 +133,12 @@ HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro C
 (USB), a DualSense or an Xbox One S controller held by player 1: one controller at a time, and it follows player 1
 (another player's controller rumbles with its ordinary motors, even if it is one of these). **HD rumble** off (Controls,
 `--hd-rumble 0`) uses the ordinary rumble everywhere; it, **Vibration** and **Rumble strength** change at once.
+
+**HD rumble settings** (Controls, below Rumble strength) is RenHDrum's own page: how it plays the controller in use
+(a DualSense's rumble type and strength, a Pro Controller's Bluetooth mode, an Xbox controller's HD rumble), **Test
+vibration** (a tap on the left, then on the right, of player 1's controller), the other controllers' settings and the
+advanced ones behind a switch each, and **Reset to recommended**. Changes apply at once and are kept in
+`renhdrum.ini`, beside the game.
 
 On ordinary motors (an Xbox or PlayStation 4 pad, a generic one, any controller HD rumble is not playing) the game's
 fine vibration is turned into the two motors' rumble: its low notes on the heavy motor, its high notes on the light

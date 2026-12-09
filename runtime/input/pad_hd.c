@@ -50,6 +50,7 @@ static struct {
     int n, owner;               // owner: the index in c of the controller the bridge plays, -1 none
     uint32_t seen;              // npad_player1_changes when last looked at
     int dirty;                  // look again at the next update
+    int recheck;                // ask the bridge again whether it plays the controller it holds (pad_hd_recheck)
     const PadDevice *driven;    // atomic: c[owner].d
 } g = {.owner = -1};
 
@@ -115,8 +116,22 @@ static int switches(void) {
     return on;
 }
 
+void pad_hd_recheck(void) { g.recheck = 1; }
+
+// The controller RenHDrum holds, its device switched to RenHDrum or to its motors as the bridge plays it or not now.
+static void follow_active(void) {
+    g.recheck = 0;
+    if (g.owner < 0 || !g.b.active) return;
+    PadDevice *d = g.c[g.owner].d;
+    int on = g.b.active(g.b.ctx, g.c[g.owner].pad) != 0;
+    if (on == pad_gamepad_hd(d)) return;
+    pad_gamepad_set_hd(d, on);
+    rt_log("input: RenHDrum %s %s (its settings)", on ? "plays" : "no longer plays, its motors do:", d->name);
+}
+
 void pad_hd_update(void) {
     if (!g.up || !switches()) return;
+    if (g.recheck) follow_active();
     uint32_t changes = npad_player1_changes();
     if (changes == g.seen && !g.dirty) return;
     g.seen = changes, g.dirty = 0;
