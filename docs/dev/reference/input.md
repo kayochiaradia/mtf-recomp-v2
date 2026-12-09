@@ -220,6 +220,21 @@ the log gives the line with its GUID for the player to correct in the file.
 A gamepad SDL cannot open is not connected (the console's answer for a controller that is not there); the log says
 why once.
 
+### At exit
+
+Every way a game run ends (the game exits, the window is closed, the watchdog, a fatal error, a crash: all through
+`kern_exit_process` and the exit report, `app/main.c`) stops the controllers (`input_stop`): hid's sampler is told to
+stop, then the gamepads thread ends its round and, on that thread (SDL's gamepads belong to it), stops every motor,
+shuts RenHDrum down (`rh_shutdown`: its neutral packets, a DualSense's speaker and triggers released, its threads
+ended) and then closes every gamepad (`SDL_CloseGamepad`), in that order (RenHDrum 0.7.2
+`docs/integration/recomp-games.md` section 10.2 and section 11, lesson 1). Closing is what takes a wired Switch Pro
+Controller out of the full-report mode (0x30) SDL put it in; a controller left in it reads, in Windows, a stick held
+up-left and buttons pressed after the game ends, until it is unplugged. The exit waits up to 1.5 s for that (the
+bridge joins its threads, closing writes to each controller) and says it in the log (`input: 1 gamepad closed at
+exit, N ms after the stop was asked`); past 1.5 s the process ends anyway and the log says so. The work is the
+gamepads thread's and the exit only waits for it, bounded: a crashed thread holding a lock RenHDrum needs (the
+bridge's advice: no `rh_shutdown` from a crash handler) delays the end by 1.5 s at most, never stops it.
+
 ### Controller identity
 
 Each device has an identity (`PadDevice.id`), the value a player option names ([Choosing the

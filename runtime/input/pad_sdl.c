@@ -101,6 +101,7 @@ static struct {
     PlatThread *thread;
     volatile int stop, done;
     int state;   // 0 not tried, 1 running, -1 not available
+    int closed;  // the gamepads quiet() closed at exit
     GpFace face;
     Slot *slots;
     uint64_t up_ns, next_scan_ns, next_flush_ns;
@@ -539,12 +540,24 @@ static void start(void) {
     list_joysticks();
 }
 
-// At exit: every motor stops; RenHDrum sends its controller a neutral packet.
+// At exit, on this thread (SDL's gamepads are this thread's): every motor stops; RenHDrum shuts down (a neutral packet
+// to its controller, a DualSense's speaker and triggers released, its threads ended); then every gamepad is closed.
+// Closing is what makes SDL take a wired Switch Pro Controller out of its full-report mode (0x30): left open, the
+// controller stays in it after the program ends and Windows reads a stick held and buttons pressed until it is
+// unplugged (RenHDrum 0.7.2 docs/integration/recomp-games.md section 10.2 and lesson 1 of section 11, in that order:
+// rh_shutdown first). The slots stay allocated: hid's sampler may still read their last readings (no SDL call).
+// doc: docs/dev/reference/input.md#at-exit
 static void quiet(void) {
     for (Slot *s = g.slots; s; s = s->next) sdl.SDL_RumbleGamepad(s->pad, 0, 0, 0);
 #if MTF_RENHDRUM
     if (g.rh_loaded) rh_shutdown();
 #endif
+    int n = 0;
+    for (Slot *s = g.slots; s; s = s->next, n++) {
+        sdl.SDL_CloseGamepad(s->pad);
+        s->pad = NULL;
+    }
+    g.closed = n;
 }
 
 static void gamepads_thread(void *arg) {
@@ -598,11 +611,21 @@ int pad_sdl_start(void) {
     return g.thread != NULL;
 }
 
+// The gamepads thread ends its round, then quiet() runs on it. RenHDrum's shutdown joins its own threads (each up to
+// 2 s in the bridge, normally at once) and closing a gamepad writes to it, so the wait is longer than a round: 1.5 s,
+// after which the process ends anyway (a thread still starting SDL, which has taken up to 5 s, is left to the exit).
+#define STOP_WAIT_NS 1500000000ull
 void pad_sdl_stop(void) {
     if (!g.thread) return;
     g.stop = 1;
-    // the thread stops the motors within a round; one still starting SDL is left to the process's exit
-    for (int k = 0; k < 200 && !g.done; k++) plat_sleep_ns(1000000);
+    uint64_t t0 = plat_now_ns();
+    while (!g.done && plat_now_ns() - t0 < STOP_WAIT_NS) plat_sleep_ns(1000000);
+    if (g.done && g.state > 0)
+        rt_log("input: %d gamepad%s closed at exit, %.0f ms after the stop was asked", g.closed, g.closed == 1 ? "" : "s",
+               (double)(plat_now_ns() - t0) / 1e6);
+    else if (!g.done)
+        rt_say("input: the gamepads thread did not stop within %.1f s: its gamepads are left to the process's exit",
+               STOP_WAIT_NS / 1e9);
 }
 
 // ---- --list-controllers (input_list_controllers): on the calling thread
