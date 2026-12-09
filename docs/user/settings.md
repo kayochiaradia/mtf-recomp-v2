@@ -123,8 +123,8 @@ Default: On. Takes effect at once. In `settings.toml`: `vibration`.
 **HD rumble** The Switch's fine vibration on one controller that can play it (a Switch Pro Controller, a DualSense, an
 Xbox One S controller). Off: ordinary rumble on every controller.
 
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `hd-rumble`. Shown when: Vibration is On;
-this build can play HD rumble.
+Default: On. Takes effect at once. In `settings.toml`: `hd-rumble`. Shown when: Vibration is On; this build can play HD
+rumble.
 
 **Rumble strength** How strongly ordinary rumble motors play the game's vibration, on every controller HD rumble is not
 playing. The console has no such motors: at 130 % the game's light touches are clear on them. Lower it if the rumble

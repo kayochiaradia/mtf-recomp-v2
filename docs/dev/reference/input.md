@@ -140,7 +140,9 @@ Mahony filter ported from mkw-recomp: `THIRD_PARTY_NOTICES.md`); a stop and star
 `GetVibrationDeviceInfo` answers what a console's controller has for the handle: a linear resonant actuator per side
 (device 0 left, 1 right). `SendVibrationValue(s)` (201, 206, 214) reach the device of the handle's npad when the
 handle is of the style the npad shows: JoyLeft's handle is the left actuator, JoyRight's the right, JoyDual's per side.
-`vibration=0` plays nothing (the values are taken as on a console with vibration turned off in its settings).
+`vibration=0` plays nothing (the values are taken as on a console with vibration turned off in its settings); turned
+off while playing (the menu: it is live) it also gives every controller the console's neutral value on both sides at
+once, so a vibrating controller stops now (`npad.c` `on_vibration`; RenHDrum's checklist, item 3).
 
 What a device plays:
 
@@ -170,6 +172,15 @@ splits the players. The device's own switch (`pad_gamepad_set_hd`) moves its val
 the same moment, so a controller let go plays on its motors from its next value. The log says each change (`input:
 RenHDrum plays player 1's DualSense (...) (HD rumble); the other controllers rumble plainly`, `input: RenHDrum lets ...
 go`). Everything that calls the bridge runs on the gamepads thread: the bridge calls SDL.
+
+The switches are live (RenHDrum 0.7.2's checklist, item 3, and its "Runtime toggle"). HD rumble plays only while both
+`vibration` and `hd-rumble` are on; `pad_hd.c` keeps its own copy of the two (its appliers) and the gamepads thread
+acts at its next round (2 ms): off, the controller is let go first (its motors take its values; with `vibration` off
+nothing reaches them) and then the bridge's own master switch goes off (`rh_set_enabled(0)`: every engine released,
+its neutral packets); on, the switch first, then player 1's controller is taken again. `renhdrum.dll` is loaded at the
+start whatever the switches say, so turning them on in the menu needs no restart, and the master switch is set before
+`rh_load` so that `renhdrum.ini`'s own `enable_hd_rumble` never overrides ours (the bridge keeps a value the host set).
+The menu's `hd-rumble` row is shown when RenHDrum's library is up (capability `hd-rumble`).
 
 ### Plain rumble
 
@@ -332,9 +343,10 @@ A launcher lists the controllers, lets the player pick one per player, and start
    ```
 
    One line per controller, tab-separated: identity, family (the controller table's row), the library's name, gyro
-   (`yes`, `no`), vibration (`hd`, `rumble`, `none`; `hd` is what RenHDrum would drive, one controller at a time in a
-   run), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines starting `#` are comments
-   (the format line, `# no gamepads: <why>`). The keyboard is always listed. Messages go to standard error and the log.
+   (`yes`, `no`), vibration (`hd`, `rumble`, `none`; `hd` is what RenHDrum can drive, whatever the switches say; in a
+   run it plays player 1's), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines
+   starting `#` are comments (the format line, `# no gamepads: <why>`). The keyboard is always listed. Messages go to
+   standard error and the log.
 2. The launcher stores the choices in the options (`--player2 <identity>` or `MTF_PLAYER2`), `auto` for players left
    to the console's order.
 3. While the game runs, controllers connect and leave as on the console; a chosen one comes back to its player.
@@ -451,7 +463,7 @@ applet decides which players stay; the system lights each controller's player nu
 | `face-buttons` | `MTF_FACE_BUTTONS` | `label` | a gamepad's A, B, X, Y by `label` or by `position` |
 | `gamepad-mappings` | `MTF_GAMEPAD_MAPPINGS` | (none) | a file of SDL mappings adding to or correcting SDL's own |
 | `vibration` | `MTF_VIBRATION` | `1` | controllers vibrate when the game asks (0: never) |
-| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum where a controller takes it (0: plain rumble) |
+| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum on player 1's controller when it takes it (0: plain rumble everywhere); live ([HD rumble](#hd-rumble)) |
 | `rumble-strength` | `MTF_RUMBLE_STRENGTH` | `130` | plain rumble's strength in percent, 0 to 300 in steps of 10 in the menu (0: the motors stay still); live; RenHDrum's controllers are not scaled by it ([Plain rumble](#plain-rumble)) |
 | `player1`..`player4` | `MTF_PLAYER1`..`MTF_PLAYER4` | `auto` | the player's controller: `auto`, `none`, `keyboard` or an identity ([Choosing the players](#choosing-the-players)) |
 
@@ -494,7 +506,10 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
 - `input-hd-routing`: HD rumble's routing (`#hd-rumble`) with a fake bridge (no DLL): player 1's DualSense taken, the
   Pro Controller on No2 on its motors; nothing redone in a round without a change; player 1 gone (No1 empty, nothing
   driven); a swap making the Pro Controller player 1 (taken) and another making an Xbox 360 pad player 1 (let go, its
-  motors again); a bridge that refuses (motors); the bridge stopping (let go).
+  motors again); a bridge that refuses (motors); the switches through the settings (`hd-rumble` off: let go, the
+  bridge off, the controller's motors; on again: taken; `vibration` off: RenHDrum's sink given the neutral value on
+  both sides, a rumbling Xbox 360 pad's motors stopped at the next round, the bridge off, nothing let through; on
+  again: taken); the bridge stopping (let go).
 - `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
   values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
   `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller

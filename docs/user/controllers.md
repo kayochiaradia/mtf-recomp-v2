@@ -130,8 +130,8 @@ Controllers vibrate when the game asks, as on the console. `--vibration 0` turns
 
 HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro Controller, a Switch 2 Pro Controller
 (USB), a DualSense or an Xbox One S controller held by player 1: one controller at a time, and it follows player 1
-(another player's controller rumbles with its ordinary motors, even if it is one of these). `--hd-rumble 0` uses the
-ordinary rumble everywhere.
+(another player's controller rumbles with its ordinary motors, even if it is one of these). **HD rumble** off (Controls,
+`--hd-rumble 0`) uses the ordinary rumble everywhere; it, **Vibration** and **Rumble strength** change at once.
 
 On ordinary motors (an Xbox or PlayStation 4 pad, a generic one, any controller HD rumble is not playing) the game's
 fine vibration is turned into the two motors' rumble: its low notes on the heavy motor, its high notes on the light

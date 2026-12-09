@@ -561,12 +561,25 @@ void hid_npad_six_axis(uint32_t h, int started) {
 static int g_vibration = -1;   // atomic: npad's copy of the vibration setting; -1 before hid_npad_settings
 static uint64_t g_vib_off;     // atomic: vibration values the game sent that the setting held back
 
+// Turned off: no value reaches a controller from now on, and each controller is given the console's neutral value on
+// both sides, so one that was vibrating stops now (its motors at hid's next round, RenHDrum's at once) rather than
+// when its last value would have run out (RenHDrum 0.7.2's checklist, item 3: off stops both kinds).
 static void on_vibration(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
     int on = strtoll(value, NULL, 0) != 0;
-    if (__atomic_exchange_n(&g_vibration, on, __ATOMIC_RELAXED) != on)
-        rt_log("hid: vibration %s (the setting); so far %llu vibration values held back", on ? "on" : "off",
-               (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
+    if (__atomic_exchange_n(&g_vibration, on, __ATOMIC_RELAXED) == on) return;
+    rt_log("hid: vibration %s (the setting); so far %llu vibration values held back", on ? "on" : "off",
+           (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
+    if (on) return;
+    static const PadVibration NEUTRAL = {0, 160, 0, 320};
+    lock();
+    for (int d = 0; d < MAX_DEVS; d++) {
+        PadDevice *p = g.devs[d].pad;
+        int first = 1;   // a split pair is two entries of one device: once
+        for (int e = 0; e < d && first; e++) first = g.devs[e].pad != p;
+        if (p && p->vibrate && first) p->vibrate(p, 0, &NEUTRAL), p->vibrate(p, 1, &NEUTRAL);
+    }
+    plat_mutex_unlock(&g.lock);
 }
 
 void hid_npad_settings(void) {

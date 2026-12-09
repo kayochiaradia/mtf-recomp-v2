@@ -145,8 +145,8 @@ its first commit (both variants).
 | `keyboard-map` | `input.c` `input_start` (`pad_keyboard_new`), `pl_buttons.c` (the keys' icons) | `settings-next-start` | partly: `input-maps` reads a map's text; `settings-players` shows a map that does not read refused |
 | `face-buttons` | `pad_sdl.c` (at the start), `input.c` `input_player1_look` | `settings-next-start` | partly: `input-look` |
 | `button-glyphs` | `pl_buttons.c`, once when the game first asks for the fonts | `settings-next-start` | partly: `services-pl`, `services-pl-parts` |
-| `vibration` | `npad.c`: npad's copy, set by its applier, read at each rumble | `settings-next-start` | `settings-live-rows`; `input-hid-service` (with vibration off no rumble value reaches the test's pad) |
-| `hd-rumble` | `pad_sdl.c` `load_renhdrum` | `settings-next-start` | not proven: needs RenHDrum and a controller with HD rumble |
+| `vibration` | `npad.c`: npad's copy, set by its applier, read at each rumble; `pad_hd.c`'s copy (HD rumble) | `settings-next-start` | `settings-live-rows`; `input-hid-service` (with vibration off no rumble value reaches the test's pad); `input-hd-routing` (off: every controller given the neutral value at once, RenHDrum off) |
+| `hd-rumble` (live since plano-14 V3) | `pad_hd.c`: its copy of `vibration` and `hd-rumble`, set by its appliers, read each round of the gamepads thread (2 ms) | `settings-next-start` | `settings-live-rows` (the menu's change and Restore reach the copy, `vibration` too); `input-hd-routing` (with a fake bridge: off lets the controller go and turns the bridge off, on takes it again) |
 | `rumble-strength` (plano-14, 2026-12-09) | `rumble.c`: its copy, set at the start and by its applier, read at each round of plain rumble | `settings-next-start` | `settings-live-rows` (the menu's change and Restore reach the copy; a value off the slider's steps refused); `input-rumble` (0 keeps the motors still, 200 % doubles the drive) |
 | `player1`..`player4` | `input.c` `read_players` | `settings-next-start` | partly: `input-players`, `settings-players` |
 | `language` | `system_settings.c` `settings_language`, once | `settings-next-start` | `services-language`, `services-application` |
@@ -171,5 +171,5 @@ The rows that still apply after a restart, and why: `vk-device` and `vk-validati
 `vk-unwritten-inputs` (programs already compiled), `vk-pools-lazy` (pools already imported), `hid-batch` (a change
 between a batch's start and its end would leave the shared memory's batch open), `audio-output` (the sink is opened
 for its layout), `language` (the game reads it once), the players, the keyboard and its keys, `face-buttons`,
-`button-glyphs` and `hd-rumble` (made into devices, fonts and the vibration library at the start). What the live rows
+`button-glyphs` (made into devices and fonts at the start). What the live rows
 leave as it was when they change: `../dev/reference/vk-backend.md#settings-applied-at-once`.

@@ -846,8 +846,12 @@ static void t_rumble(Cpu *c) {
 // ---- HD rumble's routing (pad_hd.c) through a fake bridge: RenHDrum plays player 1's controller only, and follows it
 typedef struct {
     void *attached[8];
-    int nattached, attaches, detaches, refuse;
+    int nattached, attaches, detaches, refuse, enabled, enables;
 } FakeBridge;
+static void fb_enable(void *ctx, int on) {
+    FakeBridge *b = ctx;
+    b->enabled = on, b->enables++;
+}
 static int fb_attach(void *ctx, void *pad) {
     FakeBridge *b = ctx;
     b->attaches++;
@@ -866,7 +870,7 @@ static void t_hd_routing(Cpu *c) {
     (void)c;
     npad_test_reset();
     FakeBridge fb = {0};
-    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach});
+    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach, .enable = fb_enable});
     // a DualSense and a Switch Pro Controller (engines), an Xbox 360 pad (none); the pads' handles are the Synths
     Synth sy[3];
     PadDevice *d[3];
@@ -922,6 +926,34 @@ static void t_hd_routing(Cpu *c) {
     CHECK_EQ(hid_npad_swap(0, 2), 0);
     pad_hd_update();
     CHECK(pad_hd_driven() == d[1]);
+    // the switches, live: hd-rumble off lets the controller go and turns the bridge off (its motors play), on takes it
+    // again; vibration off also silences every controller at once (its motors at the next round, RenHDrum's sink a
+    // neutral value) and lets nothing through
+    CHECK_EQ(fb.enabled, 0);   // never called: the bridge was started on (the run sets it before rh_load)
+    cfg_set("hd-rumble", "0", "self-test");
+    pad_hd_update();
+    CHECK(fb.enables == 1 && !fb.enabled && pad_hd_driven() == NULL && !pad_gamepad_hd(d[1]) && fb.nattached == 0);
+    int rumbles = sy[1].rumbles;
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &(PadVibration){0.6f, 160, 0, 320}), 1);
+    npad_tick(1100 * MS);
+    CHECK_EQ(sy[1].rumbles, rumbles + 1);   // on its motors
+    cfg_set("hd-rumble", "1", "self-test");
+    pad_hd_update();
+    CHECK(fb.enables == 2 && fb.enabled && pad_hd_driven() == d[1] && pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_vibrate(0x00000203u, &v), 1);   // the Xbox pad on No3 rumbles
+    npad_tick(1200 * MS);
+    CHECK(sy[2].rumbles == 1 && sy[2].low > 0);
+    int hd = sy[1].hd;
+    cfg_set("vibration", "0", "self-test");
+    CHECK_EQ(sy[1].hd, hd + 2);                       // RenHDrum's sink: the neutral value on both sides
+    npad_tick(1204 * MS);
+    CHECK(sy[2].rumbles == 2 && sy[2].low == 0 && sy[2].high == 0);   // the motors stopped at the next round
+    pad_hd_update();
+    CHECK(!fb.enabled && pad_hd_driven() == NULL);
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 0);   // held back
+    cfg_set("vibration", "1", "self-test");
+    pad_hd_update();
+    CHECK(fb.enabled && fb.enables == 4 && pad_hd_driven() == d[1]);
     pad_hd_stop();
     CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
     for (int k = 1; k < 3; k++) npad_device_remove(d[k]);

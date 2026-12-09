@@ -5,17 +5,44 @@
 // count moves (npad_player1_changes, an atomic read each round), so a round with no change costs nothing.
 #include "pad_hd.h"
 
+#include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "npad.h"
 #include "pad_gamepad.h"
 
 #define MAX_HD 16
 
+// ---- the switches: pad_hd.c's copies of `vibration` and `hd-rumble` (atomic; -1 before pad_hd_settings)
+static int g_vibration = -1, g_hd = -1;
+
+static int copy(const int *v, const char *key) {
+    int on = __atomic_load_n(v, __ATOMIC_RELAXED);
+    return on >= 0 ? on : cfg_bool(key);   // a self-test that runs without the run's start
+}
+
+int pad_hd_on(void) { return copy(&g_vibration, "vibration") && copy(&g_hd, "hd-rumble"); }
+
+static void on_switch(void *ctx, const char *key, const char *value) {
+    int on = strtoll(value, NULL, 0) != 0;
+    if (__atomic_exchange_n((int *)ctx, on, __ATOMIC_RELAXED) != on)
+        rt_log("input: %s %s: HD rumble is %s", key, on ? "on" : "off", pad_hd_on() ? "on" : "off");
+}
+
+void pad_hd_settings(void) {
+    cfg_watch("vibration", on_switch, &g_vibration);
+    cfg_watch("hd-rumble", on_switch, &g_hd);
+    __atomic_store_n(&g_vibration, cfg_bool("vibration"), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hd, cfg_bool("hd-rumble"), __ATOMIC_RELAXED);
+}
+
 static struct {
     HdBridge b;
     int up;
+    int enabled;                // the bridge's master switch as last set
     struct {
         PadDevice *d;
         void *pad;
@@ -53,7 +80,7 @@ static void take(int k) {
 }
 
 void pad_hd_start(const HdBridge *b) {
-    g.b = *b, g.up = 1, g.dirty = 1;
+    g.b = *b, g.up = 1, g.dirty = 1, g.enabled = pad_hd_on();
 }
 
 void pad_hd_add(PadDevice *d, void *pad) {
@@ -75,8 +102,21 @@ void pad_hd_remove(PadDevice *d) {
     }
 }
 
+// A switch turned off: the controller is let go first (its motors take the values), then the bridge goes off (its
+// engines released, the bridge's own neutral packets). Turned on: the bridge first, then player 1's controller taken.
+static int switches(void) {
+    int on = pad_hd_on();
+    if (on == g.enabled) return on;
+    if (!on) let_go();
+    if (g.b.enable) g.b.enable(g.b.ctx, on);
+    g.enabled = on, g.dirty = 1;
+    rt_log("input: RenHDrum %s (the vibration and hd-rumble settings)",
+           on ? "on" : "off: every controller rumbles plainly");
+    return on;
+}
+
 void pad_hd_update(void) {
-    if (!g.up) return;
+    if (!g.up || !switches()) return;
     uint32_t changes = npad_player1_changes();
     if (changes == g.seen && !g.dirty) return;
     g.seen = changes, g.dirty = 0;

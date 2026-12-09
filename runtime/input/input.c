@@ -15,6 +15,7 @@
 #include "npad.h"
 #include "pad_map.h"
 #include "platform/platform.h"
+#include "pad_hd.h"
 #include "rumble.h"
 
 static const char *const PLAYER_OPTIONS[INPUT_PLAYERS] = {"player1", "player2", "player3", "player4"};
@@ -139,6 +140,7 @@ void input_settings(void) {
     cfg_check_provide("keyboard-map", check_keys, NULL);
     hid_npad_settings();
     rumble_settings();
+    pad_hd_settings();
 }
 
 // Player 1's controller for the button icons (input.md#for-button-icons): npad.c's look and the face-buttons option,

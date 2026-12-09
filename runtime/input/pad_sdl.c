@@ -153,6 +153,10 @@ static void bridge_detach(void *ctx, void *pad) {
     (void)ctx;
     rh_detach(pad);
 }
+static void bridge_enable(void *ctx, int on) {
+    (void)ctx;
+    rh_set_enabled(on);
+}
 #endif
 
 // ---- a gamepad's readings
@@ -333,13 +337,9 @@ static int cap_gamepad(void *ctx) {
     return n > 0;
 }
 
-static int cap_hd_rumble(void *ctx) {   // this build has the RenHDrum bridge (renhdrum.dll is loaded at the start)
+static int cap_hd_rumble(void *ctx) {   // RenHDrum's library is up (this build has its bridge, renhdrum.dll loaded)
     (void)ctx;
-#if MTF_RENHDRUM
-    return 1;
-#else
-    return 0;
-#endif
+    return __atomic_load_n(&g.rh_loaded, __ATOMIC_ACQUIRE);
 }
 
 static int list_controllers(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
@@ -521,14 +521,21 @@ static int init_sdl(char *why, size_t cap) {
     return 1;
 }
 
-static void load_renhdrum(void) {
+// RenHDrum is loaded whatever the switches say, so turning vibration or hd-rumble on in the menu needs no restart; its
+// master switch is ours (pad_hd.c), set before rh_load so renhdrum.ini's enable_hd_rumble does not override it (the
+// bridge keeps the host's value once the host has set one). `listing` (--list-controllers): on, to say what it could
+// play. RenHDrum's own HOS_RENHDRUM=0 still keeps it from loading.
+static void load_renhdrum(int listing) {
 #if MTF_RENHDRUM
-    if (cfg_bool("vibration") && cfg_bool("hd-rumble")) {
-        rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
-        g.rh_loaded = rh_load();
-        if (!g.rh_loaded) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
-        else pad_hd_start(&(HdBridge){.attach = bridge_attach, .detach = bridge_detach});
-    }
+    rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
+    rh_set_enabled(listing || pad_hd_on());
+    int up = rh_load();
+    __atomic_store_n(&g.rh_loaded, up, __ATOMIC_RELEASE);
+    if (!up) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
+    else if (!listing)
+        pad_hd_start(&(HdBridge){.attach = bridge_attach, .detach = bridge_detach, .enable = bridge_enable});
+#else
+    (void)listing;
 #endif
 }
 
@@ -539,7 +546,7 @@ static void start(void) {
         rt_say("input: no gamepads (%s): the keyboard and the pad scripts are the controllers", why);
         return;
     }
-    load_renhdrum();
+    load_renhdrum(0);
     g.state = 1;
     g.up_ns = plat_now_ns();
     list_joysticks();
@@ -657,7 +664,7 @@ void pad_sdl_list(FILE *out) {
         map_unknown_joysticks();
         plat_sleep_ns(10000000);
     }
-    load_renhdrum();
+    load_renhdrum(1);
     int n = 0;
     SDL_JoystickID *ids = sdl.SDL_GetGamepads(&n);
     SDL_Gamepad *pads[MAX_OPEN];
@@ -684,7 +691,7 @@ void pad_sdl_list(FILE *out) {
         SDL_Gamepad *p = pads[i];
         const char *vib = desc[i].rumble ? "rumble" : "none";
 #if MTF_RENHDRUM
-        if (fam[i]->hd_rumble && g.rh_loaded) {   // what RenHDrum would drive (one at a time in a run)
+        if (fam[i]->hd_rumble && g.rh_loaded) {   // what RenHDrum could drive (player 1's in a run)
             rh_attach(p);
             if (rh_is_active(p)) vib = "hd";
             rh_detach(p);

@@ -802,7 +802,7 @@ setting = "hd-rumble"
 page = "controls"
 section = "vibration"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 visible = [{ setting = "vibration", is = ["1"] }, { capability = "hd-rumble" }]
 
 [[row]]

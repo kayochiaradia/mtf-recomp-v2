@@ -17,9 +17,17 @@ typedef struct {
     void *ctx;
     int (*attach)(void *ctx, void *pad);    // the bridge takes the pad; 1 when it plays it now
     void (*detach)(void *ctx, void *pad);   // the bridge lets it go (its neutral packet: the controller is still)
+    void (*enable)(void *ctx, int on);      // the bridge's own master switch (rh_set_enabled)
 } HdBridge;
 
-void pad_hd_start(const HdBridge *b);       // the bridge is up (copied)
+// The switches, live (RenHDrum 0.7.2's checklist, item 3, and its "Runtime toggle"): HD rumble plays only while both
+// `vibration` and `hd-rumble` are on. pad_hd.c keeps its own copy of the two, by appliers registered here (called by
+// input_settings); the bridge's thread turns the bridge off (the controller let go first) or on (player 1's taken
+// again) at its next round. doc: docs/dev/reference/settings.md#appliers-and-capabilities
+void pad_hd_settings(void);
+int pad_hd_on(void);                        // both switches are on now; any thread
+
+void pad_hd_start(const HdBridge *b);       // the bridge is up (copied); its master switch already set to pad_hd_on()
 // A controller whose family has an engine opened (its device's vibration kind is PAD_VIB_HD); `pad` is what the bridge
 // knows it by (SDL's gamepad). After npad_device_add.
 void pad_hd_add(PadDevice *d, void *pad);
