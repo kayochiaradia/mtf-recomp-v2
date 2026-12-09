@@ -1,6 +1,7 @@
 {
   "page.graphics": "Graphics",
   "section.graphics.picture": "Picture",
+  "section.graphics.window": "Window",
   "section.graphics.gpu": "Graphics card",
   "page.sound": "Sound",
   "section.sound.speakers": "Speakers",
@@ -175,6 +176,10 @@
 
   "setting.fullscreen.label": "Full screen",
   "setting.fullscreen.help": "On fills the monitor the window is on, without a frame (borderless), as the console fills the TV. Off shows the game in a window. F11 switches at any time.",
+  "setting.cursor-hide.label": "Hide mouse pointer",
+  "setting.cursor-hide.help": "On hides the mouse pointer over the game as soon as you use a controller, or when the mouse rests for 2.5 seconds; moving the mouse shows it again, and this menu always shows it. Off keeps it shown.",
+  "setting.keep-awake.label": "Keep screen awake",
+  "setting.keep-awake.help": "On keeps the screen from dimming or going to sleep while the game's window is in front, since playing with a controller alone does not count as using the computer. Off leaves it to the system's power settings.",
   "setting.menu-language.label": "Menu language",
   "setting.menu-language.help": "The language of this menu. The game's own language is in the Game tab.",
   "setting.menu-language.choice.auto": "Automatic",
@@ -270,5 +275,6 @@
 
   "capability.several-gpus": "this PC has more than one graphics card that can run the game",
   "capability.gamepad": "a gamepad is connected",
-  "capability.hd-rumble": "this build can play HD rumble"
+  "capability.hd-rumble": "this build can play HD rumble",
+  "capability.keep-awake": "this system lets the game keep the screen awake"
 }

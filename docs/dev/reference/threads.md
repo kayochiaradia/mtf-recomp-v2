@@ -132,7 +132,7 @@ because it is what the console does, not because a measurement still needs it.
 
 ## Options
 
-`ipc-yield` (default 1, as the console blocks a client in IPC; 0 keeps the core through requests), `timeout`,
+`ipc-yield` (default 1, as the console blocks a client in IPC; 0 keeps the core through requests), `timeout`, `hang`,
 `trace-svc` (`build.md#options`).
 
 ## How to test it

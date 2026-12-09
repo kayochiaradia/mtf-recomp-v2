@@ -13,8 +13,9 @@ The everyday loop. `setup.md` gets a machine to the first boot; `AGENTS.md` has 
 4. `uv run python tools/gate.py` before calling the change done; then the documentation of the change, in the same
    delivery (AGENTS.md, "Documentation").
 
-Runs are always bounded: every run of `mtf-recomp` has a watchdog (`--timeout`, default 30 s) and writes its log to
-`build/logs/`. Nothing is left running.
+Automated runs are bounded by what starts them: `--timeout N` (no limit by default, so a player's session is not
+cut), `--seconds N` or `--frames N`; a game that stops drawing ends anyway after `--hang` seconds (120)
+(`reference/build.md#the-watchdog`). Every run writes its log to `build/logs/`. Nothing is left running.
 
 ## Where a change goes
 
@@ -47,7 +48,8 @@ call), the date and the commit (AGENTS.md).
   `0x7000e00000` (`build/generated/1.1.1/layout.json`).
 - An unimplemented SVC, service, command or GetInfo id stops the run naming it (exit 72-74, 79): implement it the way
   the console does it, with a test.
-- A hang ends at the watchdog (exit 3) with every guest thread's state: the SVC it waits in, its core.
+- A hang ends at the watchdog (exit 3) with every guest thread's state: the SVC it waits in, its core. After the first
+  frame that is `--hang` seconds without a frame; before it (the boot), only `--timeout` ends a stuck run: pass one.
 - `symptoms.md`: what was seen before, the first check, the cause and the fix.
 - `MTF_TEST_CPU_LEVEL=2` shows what a v2 CPU sees with the `avx2` build.
 

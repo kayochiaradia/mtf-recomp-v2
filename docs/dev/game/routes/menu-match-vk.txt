@@ -6,7 +6,7 @@
 # and its size to Large, both at once. The checks of docs/tested/settings.md (V-Sync, full screen, the pause, the
 # menu's language and size): take pictures of the window just before each opening and just after each closing.
 # Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
-# Run: mtf-recomp --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-match-vk.txt
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-match-vk.txt
 #      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 134
 20 A       # the title movie: skipped
 20.15 -

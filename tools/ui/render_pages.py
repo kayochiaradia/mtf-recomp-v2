@@ -44,7 +44,8 @@ def main(argv: list[str]) -> int:
         return 1
     raw = ROOT / "build" / "ui-render"
     shutil.rmtree(raw, ignore_errors=True)
-    r = subprocess.run([str(exe), f"--ui-render={raw}"], cwd=ROOT, check=False)
+    # the runtime has no run limit by default: this one ends in seconds, 120 s bounds a draw that never ends
+    r = subprocess.run([str(exe), f"--ui-render={raw}", "--timeout", "120"], cwd=ROOT, check=False)
     if r.returncode:
         print(f"render_pages: {exe.name} --ui-render failed (exit {r.returncode}): its log says why", file=sys.stderr)
         return 1

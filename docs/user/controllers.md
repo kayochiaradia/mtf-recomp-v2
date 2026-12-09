@@ -150,7 +150,7 @@ The same file can correct any controller: its line wins over the library's own.
 
 | What you see | What to do |
 |---|---|
-| A controller does nothing | Bring the game's window to the front: the game reads controllers only then. Check the log (`build/logs`) for `input: ... connected` |
+| A controller does nothing | Bring the game's window to the front: the game reads controllers only then. It opens in front by itself, but Windows refuses that to a program started from one in the background (its taskbar button flashes instead); `--window-focus 0` also opens it behind. Check the log (`build/logs`) for `input: ... connected` and `desktop: the window is open, ...` |
 | The log says `no gamepads (SDL3.dll is not there)` | `SDL3.dll` must be beside the game's program; rebuild or reinstall |
 | A button does another's job | Try `--face-buttons position`; for an unknown pad, see [Other gamepads](#other-gamepads) |
 | A DualShock 3 is not seen (Windows) | It needs Sony's driver or DsHidMini (see [Notes per family](#notes-per-family)) |

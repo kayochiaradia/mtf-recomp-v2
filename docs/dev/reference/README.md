@@ -47,4 +47,5 @@ checks those anchors exist.
 | `vk-shaders.md` | (phase 5c) Translated modules by key: folders, interface files, loading, a shader not translated yet. |
 | `vk-formats.md` | (phase 5c) NVN formats as Vulkan's, ASTC on the CPU, the block-linear order. |
 | `vk-present.md` | (phase 5c) Presenting: frame images, the window, V-Sync, screenshots, frame statistics; frame times measured; (plano-7 M3) V-Sync and full screen changed while the game runs. |
+| `window.md` | (plano-10) The window on the desktop: opening in front (`window-focus`), the pointer hidden (`cursor-hide`), the display kept awake (`keep-awake`), the executable's manifest (per-monitor DPI, UTF-8). |
 | `replay.md` | (phase 5c) Replaying a capture without the game; the `gfx-vk-replay` self-test; a 600-frame replay measured. |

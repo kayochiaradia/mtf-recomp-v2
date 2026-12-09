@@ -3,7 +3,7 @@
 # game's frames while the menu is open), V-Sync off, Missing shaders "translate before the draw", closed; then F1
 # opens it again and Restore tab puts back the Advanced tab and the Graphics tab: settings.toml is left with no
 # setting. The checks of docs/tested/settings.md. Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
-# Run: mtf-recomp --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-restore-vk.txt
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-restore-vk.txt
 #      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 132
 #      (and, for Missing shaders to have shaders to translate, --vk-shaders <a shader folder without the shaders the
 #      rally first asks for>)

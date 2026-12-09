@@ -1,7 +1,7 @@
 # Mario Tennis Fever 1.1.1, a new save, with --gpu vulkan: boot to the practice court (the beginner tutorial) and stay
 # there. The court's first frame comes at about 38 s (docs/dev/game/boot.md#routes); the hardware measurements stand
 # on it for 60 s (docs/dev/reference/memory-budget.md#how-to-measure).
-# Run: mtf-recomp --gpu vulkan --pad-script docs/dev/game/routes/practice-vk.txt --save-dir <an empty folder>
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --pad-script docs/dev/game/routes/practice-vk.txt --save-dir <an empty folder>
 20 A       # the title movie: skipped; the title screen loads
 20.15 -
 30 A       # the title screen: a new save starts the beginner tutorial (the practice court)

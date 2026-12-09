@@ -1,6 +1,6 @@
 # Mario Tennis Fever 1.1.1: from a save past the first-visit cards, into Free Play and its rules screen; the last A
 # confirms the rules (the game then opens nfp:user). Measured 2026-12-07 (docs/dev/game/amiibo.md); the controllers
-# phase's run M1. Run: mtf-recomp --pad-script docs/dev/game/routes/free-play-rules.txt --save-dir <a copy of such a save>
+# phase's run M1. Run: mtf-recomp --window-focus 0 --pad-script docs/dev/game/routes/free-play-rules.txt --save-dir <a copy of such a save>
 20 A        # title movie
 20.15 -
 30 A        # title screen: the main menu (Aventura highlighted)

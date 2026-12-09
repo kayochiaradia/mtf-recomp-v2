@@ -4,7 +4,7 @@
 # 87 s (frame 5200) and Mario waits to serve; at 100 s he serves (a rally follows). Measured 2026-12-07 with A every 4 s (docs/dev/game/boot.md#routes).
 # This is the "real match" route of the hardware measurements (docs/dev/reference/memory-budget.md#how-to-measure)
 # and a flicker capture route (tools/gfx/flicker.py).
-# Run: mtf-recomp --gpu vulkan --pad-script docs/dev/game/routes/tournament-vk.txt --save-dir <a copy of such a save>
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --pad-script docs/dev/game/routes/tournament-vk.txt --save-dir <a copy of such a save>
 20 A       # the title movie: skipped
 20.15 -
 30 A       # the title screen: the main menu

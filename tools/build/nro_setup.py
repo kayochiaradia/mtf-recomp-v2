@@ -40,7 +40,8 @@ def capture(exe: Path, version: str, timeout: int) -> bool:
     subprocess's timeout; its log goes to build/logs/."""
     print(f"build: no captured NRO for {version}: booting {exe.relative_to(ROOT).as_posix()} once to capture it",
           flush=True)  # fmt: skip
-    cmd = [str(exe), "--timeout", str(timeout), "--game-dir", str(ROOT / "build" / "game" / version)]
+    game = str(ROOT / "build" / "game" / version)
+    cmd = [str(exe), "--timeout", str(timeout), "--window-focus", "0", "--game-dir", game]
     try:
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout + 60, check=False)
     except subprocess.TimeoutExpired:   # subprocess.run kills the process before raising

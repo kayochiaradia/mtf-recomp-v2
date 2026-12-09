@@ -8,7 +8,11 @@ alike, but only an NVIDIA RTX 5080 has been tried so far (`docs/tested/README.md
 
 The game draws its own picture at its own size (2560x1440), as on the console: no upscaling, no resolution change,
 no HDR, no frame generation. It is shown in a window you can resize; the picture keeps its shape (black bars around
-it). The window never goes full screen and never takes your mouse or keyboard. Closing it ends the game.
+it). It opens in front of your other windows, so a controller works at once without a click. It goes full screen
+(borderless) only when you ask (F11 or the menu) and never captures your mouse or keyboard. While you play, the
+mouse pointer hides over the picture as soon as you use a controller or leave the mouse still for 2.5 s (moving it
+brings it back), and on Windows the screen does not dim or go to sleep while the game's window is in front: the
+menu's Graphics tab, Window, turns either off. Closing the window ends the game.
 
 ## Options
 
@@ -19,6 +23,9 @@ it). The window never goes full screen and never takes your mouse or keyboard. C
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
 | `--vk-device N` | draws with GPU number N of that list (default: a dedicated GPU first) |
 | `--window 0` | no window (for screenshots only) |
+| `--window-focus 0` | the window opens behind what you are using, without taking the keyboard (for automated runs) |
+| `--cursor-hide 0` | the mouse pointer always shown over the game |
+| `--keep-awake 0` | the screen dims and sleeps on the system's power settings even while you play (Windows) |
 | `--shots 120,300` | saves those frames as pictures in `build/screens` (`--shot-dir` changes the folder) |
 
 ## If something is wrong
@@ -28,6 +35,10 @@ it). The window never goes full screen and never takes your mouse or keyboard. C
 - The first time a scene appears it can take a moment longer: the GPU's pipelines are being made and are kept on
   disk (`build/cache`) for the next time.
 - The log (`build/logs`) says which GPU was chosen and every feature it lacks, with what the game does instead.
+- The picture freezes and, two minutes later, the game closes by itself: the game got stuck, and the program wrote
+  what each of its threads was waiting for in the log (`watchdog: no frame presented ...`) before closing it. That log
+  is what a bug report needs. `--hang 0` keeps a stuck game open; `--hang N` waits N seconds. The settings menu's
+  time never counts.
 
 ## Known limits
 

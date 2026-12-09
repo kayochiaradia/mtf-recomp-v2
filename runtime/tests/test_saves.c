@@ -318,10 +318,45 @@ static void t_fsp_save(Cpu *c) {
     CHECK_EQ(plat_path_kind(dir), 1);   // where the host keeps it
 }
 
+// ---- closing the window waits for a commit under way (window.md#closing): none answers at once; one held, the wait
+// gives up after its time; released from another thread, the wait ends then; a real commit leaves none under way
+static void release_later(void *arg) {
+    (void)arg;
+    plat_sleep_ns(100000000ull);
+    save_commit_hold(-1);
+}
+
+static void t_commit_wait(Cpu *c) {
+    (void)c;
+    CHECK_EQ(save_commit_wait(0), 1);
+    save_commit_hold(1);
+    uint64_t t0 = plat_now_ns();
+    CHECK_EQ(save_commit_wait(50000000ull), 0);
+    CHECK(plat_now_ns() - t0 >= 50000000ull);
+    PlatThread *t = plat_thread_start(release_later, NULL, 0, "release-later");
+    CHECK(t != NULL);
+    if (!t) save_commit_hold(-1);
+    t0 = plat_now_ns();
+    CHECK_EQ(save_commit_wait(3000000000ull), t ? 2 : 1);
+    uint64_t took = plat_now_ns() - t0;
+    CHECK(took < 2000000000ull);
+    if (t) plat_thread_join(t);
+    char dir[1100];
+    CHECK(st_folder("save-commit-wait", dir, sizeof dir));
+    SaveFs *s = NULL;
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (s) {
+        CHECK_EQ(save_commit(s), 0);
+        save_close(s);
+    }
+    CHECK_EQ(save_commit_wait(0), 1);
+}
+
 const SelfTest st_saves[] = {
     {"saves-platform-files", NULL, t_plat_files},
     {"saves-paths", NULL, t_save_paths},
     {"saves-store", NULL, t_save_store},
+    {"saves-commit-wait", NULL, t_commit_wait},
     {"saves-fsp-srv", NULL, t_fsp_save},
     {NULL, NULL, NULL},
 };

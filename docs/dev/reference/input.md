@@ -172,7 +172,8 @@ that went away (hot-plug), and unread events are dropped every second. Hints set
 (`..._COMBINE_JOY_CONS=1`), Sony's sixaxis driver used for a DualShock 3 where it is installed
 (`..._PS3_SIXAXIS_DRIVER=1`), enhanced reports (sensors) for DualShock 4 and DualSense. Gamepads count for the game
 only while its window has the keyboard focus (`plat_input_focused`; always in a run without a window): another
-program in front sees nothing pressed in the game.
+program in front sees nothing pressed in the game. The window opens with the focus unless `--window-focus 0`
+(`window.md#the-focus`).
 
 The controller table (`pad_map.c`, `FAMILIES`) has one row per family, matched in order by SDL's gamepad type and,
 where the row sets them, its vendor and product ids; the last row takes any gamepad. A row says what the family is to
@@ -295,6 +296,7 @@ buttons map, and the side that draws reads it (services read input, never the ot
 |---|---|
 | `input_player1_look(InputLook *)`, any thread | `family`: the controller table's row of npad No1's controller, exactly as the table names it (`pad_map.c` `FAMILIES`: `Switch 2 Pro Controller`, `Joy-Con 2 (L)`, `Joy-Con 2 (R)`, `Joy-Con 2 pair`, `Switch Pro Controller`, `Joy-Con (L)`, `Joy-Con (R)`, `Joy-Con pair`, `DualSense`, `DualShock 4`, `DualShock 3`, `Xbox One / Series`, `Xbox 360`, `Steam Deck / Steam Controller`, `Generic gamepad`; `Keyboard` for the keyboard; a pad script is `Switch Pro Controller`, the virtual Pro Controller it is); `NULL` when player 1 has no controller. `half`: 0 the whole controller, 1 or 2 the left or right Joy-Con of a pair the game split. `sideways`: one Joy-Con held sideways (No1 shows JoyLeft or JoyRight). `face`: the `face-buttons` option (`INPUT_FACE_LABEL`, `INPUT_FACE_POSITION`). `generation`: counted up at each change of the others |
 | `input_look_observe(fn, ctx)` | `fn(ctx)` after each change (a controller connecting or leaving, the players reassigned, a pair split or merged), at the end of hid's next sampling round (within 4 ms), on the sampling thread, outside input's locks; it reads the look again and must not block. One call per round however many changes it saw; up to 4 observers |
+| `input_idle_ns()` | How long every controller has been left alone: the sampling rounds' time since a round found a button held or a stick tilted past a quarter on any connected controller (the keyboard's included), read before the menu's hold; `UINT64_MAX` before any was used. Any thread. The desktop's pointer rule reads it (`window.md#the-pointer`) |
 | `input_wait_start_controllers(timeout_ms)` | Waits until the controllers present at the start are known: the gamepads' first scans are done and the choices settled (`#choosing-the-players`: the gamepads found within 1 s of SDL being up), or there are no gamepads to wait for; 1 when they are, 0 at the timeout (polled every 2 ms). For a reader that takes the look once at the start: the button font (`fonts.md#chosen-at-start`), because the game keeps each icon it draws |
 
 What the icon for each of the game's buttons is follows from the three: the game names its buttons as the Switch's

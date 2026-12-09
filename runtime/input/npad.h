@@ -96,6 +96,11 @@ typedef struct {
 typedef int (*NpadFilter)(void *ctx, const NpadSample *s);
 void npad_filter_set(NpadFilter fn, void *ctx);   // NULL: none
 
+// How long the controllers have been left alone: the sampling rounds' time since a round found a button held or a stick
+// tilted on any connected controller (before the menu's hold), UINT64_MAX when none ever was. The desktop's
+// pointer rule reads it (docs/dev/reference/window.md#the-pointer). Any thread.
+uint64_t npad_idle_ns(void);
+
 // ---- sampling
 void npad_start(void);           // the sampling thread (the game run; the self-tests sample by hand)
 void npad_tick(uint64_t now_ns); // one sampling round at now_ns since the run started (what the thread runs)

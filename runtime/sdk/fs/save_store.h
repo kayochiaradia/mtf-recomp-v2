@@ -20,6 +20,11 @@ typedef struct SaveFile SaveFile;
 uint32_t save_open(const char *dir, SaveFs **out);
 void save_close(SaveFs *s);   // the working copy's changes since the last commit are dropped, as on the console
 uint32_t save_commit(SaveFs *s);
+// Commits under way, of every save: closing the window waits for them (docs/dev/reference/window.md#closing).
+// 1: none under way; 2: one was, and it ended within ns; 0: one still is after ns. save_commit_hold(+1, -1) is what
+// save_commit does around its work (the self-tests hold it by hand).
+int save_commit_wait(uint64_t ns);
+void save_commit_hold(int delta);
 
 // A path as the fs takes it: starts with '/', no empty, "." or ".." part, none of :*?<>|, at most SAVE_PATH_MAX.
 // The path without a trailing '/' goes to out (cap >= SAVE_PATH_MAX + 1).

@@ -158,6 +158,51 @@ static void t_applet_storage(Cpu *c) {
     ipc_object_unref(st);
 }
 
+// ---- closing the window (window.md#closing): the application's exit lock, as app/main.c uses it. Not locked: nothing
+// to ask. Locked: the wait times out; the close request queues message 4 for the application; its UnlockExit, from
+// another thread, ends the wait.
+static IpcObject *g_exit_sc;
+
+static void unlock_later(void *arg) {
+    (void)arg;
+    plat_sleep_ns(100000000ull);
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    st_call(g_exit_sc, 2, &rq, &rs);   // UnlockExit: the application's answer to message 4
+}
+
+static void exit_lock(Cpu *c, IpcObject *proxy, IpcObject *sc) {
+    (void)c;
+    IpcRequest rq = {0};
+    IpcResponse rs;
+    CHECK_EQ(applet_exit_request(), 0);   // not locked: the run may end at once
+    CHECK_EQ(applet_exit_wait(0), 1);
+    CHECK_EQ(st_call(sc, 1, &rq, &rs), 0);   // LockExit
+    uint64_t t0 = plat_now_ns();
+    CHECK_EQ(applet_exit_wait(50000000ull), 0);   // locked: the wait gives up after 50 ms
+    CHECK(plat_now_ns() - t0 >= 50000000ull);
+    CHECK_EQ(applet_exit_request(), 1);
+    CHECK_EQ(st_call(proxy, 0, &rq, &rs), 0);   // GetCommonStateGetter: ReceiveMessage gives 4 (ExitRequest)
+    IpcObject *csg = rs.nobjects ? rs.objects[0] : NULL;
+    if (csg) {
+        CHECK_EQ(st_call(csg, 1, &rq, &rs), 0);
+        uint32_t m = 0;
+        memcpy(&m, rs.out, 4);
+        CHECK_EQ(m, 4);
+        CHECK_EQ(st_call(csg, 1, &rq, &rs), R_AM(3));   // nothing else
+        ipc_object_unref(csg);
+    }
+    g_exit_sc = sc;
+    PlatThread *t = plat_thread_start(unlock_later, NULL, 0, "unlock-later");
+    CHECK(t != NULL);
+    t0 = plat_now_ns();
+    CHECK_EQ(applet_exit_wait(3000000000ull), 1);   // released after about 100 ms, not at the 3 s cap
+    uint64_t took = plat_now_ns() - t0;
+    CHECK(took >= 50000000ull && took < 2000000000ull);
+    if (t) plat_thread_join(t);
+    CHECK_EQ(applet_exit_request(), 0);   // unlocked again
+}
+
 // The proxy's other interfaces the boot reaches after the NRO: the operation and performance modes, their change
 // notifications, and the graphics scale (docked: scale 0, the whole GPU)
 static void application_modes(Cpu *c, IpcObject *proxy, IpcObject *af) {
@@ -197,8 +242,7 @@ static void application_modes(Cpu *c, IpcObject *proxy, IpcObject *af) {
     if (sc) {
         CHECK_EQ(st_call(sc, 11, &flag, &rs), 0);
         CHECK_EQ(st_call(sc, 12, &flag, &rs), 0);
-        CHECK_EQ(st_call(sc, 1, &rq, &rs), 0);   // LockExit, UnlockExit
-        CHECK_EQ(st_call(sc, 2, &rq, &rs), 0);
+        exit_lock(c, proxy, sc);   // LockExit, the close request (message 4), UnlockExit
         ipc_object_unref(sc);
     }
     CHECK_EQ(st_call(proxy, 60, &rq, &rs), 0);   // GetGraphicsScalingParametersFunctions

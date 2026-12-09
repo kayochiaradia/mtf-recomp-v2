@@ -1,6 +1,6 @@
 # Mario Tennis Fever 1.1.1, a new save (no save data for the user): boot to the main menu.
 # Route and timings measured 2026-12-07 (docs/dev/game/boot.md#routes); the waits leave room for slower PCs.
-# Run: mtf-recomp --pad-script docs/dev/game/routes/main-menu-new-save.txt [--save-dir <an empty folder>]
+# Run: mtf-recomp --window-focus 0 --pad-script docs/dev/game/routes/main-menu-new-save.txt [--save-dir <an empty folder>]
 20 A       # the title movie (movie/title/titlemovie_en.webm): skipped; the title screen loads (rm_title.narc)
 20.15 -
 30 A       # the title screen: a new save starts the beginner tutorial (rm_play_guide.narc, the training court)

@@ -4,7 +4,9 @@
 // so it never takes anything away from other programs; it reports whether it has the keyboard focus, the keys pressed
 // in it and the mouse over it. Full screen is the window without its frame over its monitor (borderless), when asked.
 // It shows the program's icon (resource 1, tools/brand). Its messages are pumped by the thread that opened it (the
-// Vulkan back end's present thread).
+// Vulkan back end's present thread). The desktop's side of it (docs/dev/reference/window.md): it opens in front with
+// the focus when asked, hides the pointer over its picture when asked, follows a monitor's scale (the manifest makes
+// the process per-monitor DPI aware), and keeps the display awake for the thread that asks.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -16,6 +18,10 @@
 #include <vulkan/vulkan.h>
 
 #include "platform/platform.h"
+
+#ifndef WM_DPICHANGED   // winuser.h names it from WINVER 0x0601 on
+#define WM_DPICHANGED 0x02e0
+#endif
 
 // ---- shared libraries
 void *plat_lib_open(const char *name) { return (void *)LoadLibraryA(name); }
@@ -153,6 +159,8 @@ static PlatKey key_of(WPARAM vk, LPARAM lp) {
 
 // ---- the mouse: the window's own WM_MOUSEMOVE, button and wheel messages. doc: docs/dev/reference/ui.md#input
 static volatile LONG g_mx, g_my, g_minside, g_mbuttons, g_mwheel;
+static volatile LONG64 g_moved_ns;     // the pointer's last real movement over the window (plat_now_ns)
+static volatile LONG g_cursor_hide;    // asked: the pointer hidden over the window until it moves (plat_cursor_hide)
 
 void plat_mouse(PlatMouse *out) {
     out->x = InterlockedCompareExchange(&g_mx, 0, 0), out->y = InterlockedCompareExchange(&g_my, 0, 0);
@@ -178,11 +186,19 @@ static void mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         plat_mouse_set(InterlockedCompareExchange(&g_mx, 0, 0), InterlockedCompareExchange(&g_my, 0, 0), 0, 0, 0);
         return;
     }
-    if (!InterlockedCompareExchange(&g_minside, 0, 0)) {   // entering: ask for the leave message
+    int x = (short)LOWORD(lp), y = (short)HIWORD(lp), inside = InterlockedCompareExchange(&g_minside, 0, 0) != 0;
+    if (!inside) {   // entering: ask for the leave message
         TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0};
         TrackMouseEvent(&t);
     }
-    plat_mouse_set((short)LOWORD(lp), (short)HIWORD(lp), 1, b, 0);
+    // Windows also sends WM_MOUSEMOVE when nothing moved (a window appearing under the pointer, a cursor change): only
+    // a new position counts as the player moving the mouse. doc: docs/dev/reference/window.md#the-pointer
+    if (m == WM_MOUSEMOVE && (!inside || x != InterlockedCompareExchange(&g_mx, 0, 0) ||
+                              y != InterlockedCompareExchange(&g_my, 0, 0))) {
+        InterlockedExchange64(&g_moved_ns, (LONG64)plat_now_ns());
+        if (InterlockedExchange(&g_cursor_hide, 0)) SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+    }
+    plat_mouse_set(x, y, 1, b, 0);
 }
 
 // ---- the window
@@ -190,13 +206,36 @@ struct PlatWindow {
     HWND hwnd;
     volatile LONG closed, focused;
     int fullscreen;
+    int cursor_hidden;           // what the window's thread last applied (plat_cursor_hide asks; the pump applies)
     WINDOWPLACEMENT placement;   // the framed window's, while full screen
 };
 static HICON g_icon, g_icon_small;
 static volatile LONG g_windows, g_focused;   // windows open, of them with the focus
+static volatile LONG g_focus_on_open, g_minimized;
 
 int plat_input_focused(void) {
     return !InterlockedCompareExchange(&g_windows, 0, 0) || InterlockedCompareExchange(&g_focused, 0, 0) > 0;
+}
+
+void plat_window_focus_on_open(int focus) { InterlockedExchange(&g_focus_on_open, focus != 0); }
+
+void plat_window_state(PlatWindowState *out) {
+    out->open = InterlockedCompareExchange(&g_windows, 0, 0) > 0;
+    out->focused = InterlockedCompareExchange(&g_focused, 0, 0) > 0;
+    out->minimized = InterlockedCompareExchange(&g_minimized, 0, 0) != 0;
+    out->moved_ns = (uint64_t)InterlockedCompareExchange64(&g_moved_ns, 0, 0);
+    out->cursor_hidden = InterlockedCompareExchange(&g_cursor_hide, 0, 0) != 0;
+}
+
+void plat_cursor_hide(int hide) { InterlockedExchange(&g_cursor_hide, hide != 0); }
+
+// The pointer shape over the drawable area: none while hidden, else the class's arrow. Only while the pointer is over
+// this window: the cursor is shared, and setting it with the pointer over another program would change theirs.
+static void cursor_apply(PlatWindow *w) {
+    int hide = InterlockedCompareExchange(&g_cursor_hide, 0, 0) != 0;
+    if (hide == w->cursor_hidden) return;
+    w->cursor_hidden = hide;
+    if (InterlockedCompareExchange(&g_minside, 0, 0)) SetCursor(hide ? NULL : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -205,6 +244,24 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:   // the user asked: reported by plat_window_pump, the owner closes it
         if (w) InterlockedExchange(&w->closed, 1);
         return 0;
+    case WM_SETCURSOR:   // over the drawable area: no pointer while it is hidden (the frame keeps the system's)
+        if (LOWORD(lp) == HTCLIENT && InterlockedCompareExchange(&g_cursor_hide, 0, 0)) {
+            SetCursor(NULL);
+            if (w) w->cursor_hidden = 1;
+            return TRUE;
+        }
+        break;
+    case WM_DPICHANGED:   // moved to a monitor of another scale: the size Windows proposes keeps it as large to the eye
+        if (w && !w->fullscreen) {
+            const RECT *r = (const RECT *)lp;
+            SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return 0;
+    case WM_SIZE:   // minimized to the taskbar, or shown again
+        if (wp == SIZE_MINIMIZED || wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED)
+            InterlockedExchange(&g_minimized, wp == SIZE_MINIMIZED);
+        break;
     case WM_SETFOCUS:
         if (w && !InterlockedExchange(&w->focused, 1)) InterlockedIncrement(&g_focused);
         break;
@@ -283,7 +340,16 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
     }
     SetWindowLongPtrW(pw->hwnd, GWLP_USERDATA, (LONG_PTR)pw);
     InterlockedIncrement(&g_windows);
-    ShowWindow(pw->hwnd, SW_SHOWNOACTIVATE);   // shown without taking the focus from what the user is doing
+    // doc: docs/dev/reference/window.md#the-focus
+    if (InterlockedCompareExchange(&g_focus_on_open, 0, 0)) {
+        // In front with the keyboard focus, as any program the player starts: the gamepads count only for the window
+        // with the focus (plat_input_focused), so a player holding a controller needs no click. Windows grants this
+        // to a program started by the one in front; otherwise it flashes the taskbar button (SetForegroundWindow).
+        ShowWindow(pw->hwnd, SW_SHOWNORMAL);
+        SetForegroundWindow(pw->hwnd);
+    } else {
+        ShowWindow(pw->hwnd, SW_SHOWNOACTIVATE);   // shown without taking the focus from what the user is doing
+    }
     return pw;
 }
 
@@ -293,6 +359,7 @@ int plat_window_pump(PlatWindow *w) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    cursor_apply(w);
     return !InterlockedCompareExchange(&w->closed, 0, 0);
 }
 
@@ -343,6 +410,27 @@ int plat_window_fullscreen(PlatWindow *w, int on) {
 }
 
 void plat_window_icon(const uint8_t *rgba, int size) { (void)rgba, (void)size; }
+
+// ---- the display kept awake: the thread's execution state (SetThreadExecutionState), which Windows drops when the
+// thread ends. doc: docs/dev/reference/window.md#keep-awake
+int plat_display_awake_supported(void) { return 1; }
+int plat_display_awake(int on) {
+    return SetThreadExecutionState(on ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : ES_CONTINUOUS) != 0;
+}
+
+// ---- what the manifest (tools/brand/mtf-recomp.manifest, linked as resource 24/1) made of the process: the user32
+// calls looked up by name, as they exist from Windows 10 1607 on (before that the answer is "not aware").
+// doc: docs/dev/reference/window.md#the-manifest
+int plat_manifest_in_effect(int *dpi_v2, int *utf8) {
+    typedef HANDLE(WINAPI * GetCtx)(void);
+    typedef BOOL(WINAPI * SameCtx)(HANDLE, HANDLE);
+    HMODULE u = GetModuleHandleW(L"user32.dll");
+    GetCtx get = u ? (GetCtx)(void *)GetProcAddress(u, "GetThreadDpiAwarenessContext") : NULL;
+    SameCtx same = u ? (SameCtx)(void *)GetProcAddress(u, "AreDpiAwarenessContextsEqual") : NULL;
+    *dpi_v2 = get && same && same(get(), (HANDLE)(intptr_t)-4);   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    *utf8 = GetACP() == CP_UTF8;
+    return 1;
+}
 
 void plat_window_close(PlatWindow *w) {
     if (!w) return;

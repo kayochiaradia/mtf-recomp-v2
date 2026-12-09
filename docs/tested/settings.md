@@ -71,17 +71,74 @@ application that HOME's menu covers it (`../dev/reference/ui.md#pause`). Measure
   suspending off, which in libnx's reading is "suspended by the system while HOME's menu or sleep has it", not told
   by a message. The run shows the game handles the message anyway; nothing of ours stops the game's threads.
 
+## The window on the desktop
+
+The options of `../dev/reference/window.md`. Ran 2026-12-08 on branch `pc-window` (the code of its first commit),
+`avx2`, Mario Tennis Fever 1.1.1 with a copy of a save past the tutorial, `--gpu vulkan --audio null`, windowed (2405
+x 1353 on a 2560 x 1440 monitor), an empty settings folder, on the same Windows PC. Beside each run a probe (a script
+under `build/`, not versioned) read every 50 ms the window in front (`GetForegroundWindow`), the pointer
+(`GetCursorInfo`) and the system's execution state (`CallNtPowerInformation(SystemExecutionState)`: bit 0x2 is a
+request that keeps the display on), and could move the pointer (`SetCursorPos`).
+
+| Run | What | Probe |
+|---|---|---|
+| W1 | `--pad-script` pressing ZL at 14 s, `--seconds 22`; the defaults (`window-focus 1`) | the pointer onto the window at 8 s, moved 8 pixels at 13 s, back where it was at 19 s; before the run the terminal was in front |
+| W2 | `--window-focus 0`, ZL at 6 s, `--seconds 12` | nothing moved |
+| H1 | the watchdog's run (`#the-watchdog`), `--window-focus 0`; by then a mouse was connected and someone at the PC clicked the window twice (the pointer came over it just before the window took the focus, at 19.9 and 37.3 s) | the window minimized from 11.7 to 19.7 s |
+
+| Option | Applies | Proof (run: what was measured) |
+|---|---|---|
+| `window-focus` | when the window opens | W1 (1): the window in front from its first sighting (1.90 s) to the end; the log's `desktop: the window is open, in front with the keyboard focus (window-focus 1)` at 2.02 s. Windows' foreground lock did not refuse it there (`window.md#the-focus` says when it can). W2 (0): another window in front all along; `without the keyboard focus (window-focus 0)` at 1.69 s. |
+| `cursor-hide` | at once | W1: `pointer hidden (the mouse rested 2.5 s)` at 4.78 s (the window opened at 2.02 s), `shown (the mouse moved)` at 8.03 (the probe moved it at 8.01), hidden at 10.54, shown at 13.04 (moved at 13.00), `hidden (a controller was used)` at 14.29 (ZL at 14 s), shown at 19.05, hidden at 21.55; the end report: 1 by a controller, 3 by the mouse resting, 3 shown by a movement. W2: ZL with the window behind hid nothing. During W1 and W2 the PC had no mouse (`GetSystemMetrics(SM_MOUSEPRESENT)` 0) and Windows drew no pointer at all; in H1 one was connected: with the window in front, `pointer hidden (the mouse rested 2.5 s)` at 22.23 s and the probe's `GetCursorInfo` saw the pointer gone at 22.33 s; `shown (the mouse moved)` at 25.23 s, the pointer back at 25.31 s. Not seen on screen: the hide by a controller (W1's had no pointer to hide). |
+| `keep-awake` | at once | W1: the execution state 0x1 before, 0x3 (the display request) at 2.11 s, 0x1 at the exit (22.61 s); the log's `display kept awake (the window is in front)` at 2.02 s and `display kept awake 20.3 s` at the end. W2 (window behind): never 0x2, `kept awake 0.0 s`. H1, the focus taken and lost twice in the middle of the run: 0x3 at 20.06 s and 37.36 s, 0x1 at 26.57 s and 39.33 s, each within 0.1 s of the log's `display kept awake` / `display left to the system's idle timers again (the window lost the focus)`. The value 0 was not run in the game (the self-tests below). |
+| the manifest (no option) | at the start | W1 and W2: `host: the manifest made the process per-monitor DPI aware (v2), its code page UTF-8`. Not run on a display scaled above 100 % (this monitor is at 100 %), nor with a path outside ASCII. |
+
+The menu's rows `cursor-hide` and `keep-awake` were not changed through the menu in a game run; their appliers are
+the self-tests' (below).
+
+## The watchdog
+
+Not menu rows: the options of `../dev/reference/build.md#the-watchdog`. Run H1 (above, branch `pc-window`, the
+code of its second commit): no `--timeout`, `--hang 5`; the probe minimized the window from 11.7 to 19.7 s and, at
+35.6 s, suspended the game's main thread (the host thread `guest-51`, the guest's `MainThread`, which presents the
+frames) with `SuspendThread`.
+
+| Option | Proof (run: what was measured) |
+|---|---|
+| `timeout` | H1: `cfg: timeout = 0 (default)`, the start line `watchdog: no limit on the run's length (--timeout)`, and the run went on to 41 s (it would have ended at 30 s before). The gate's self-tests still end within their `--timeout 60`. |
+| `hang` | H1: 8 s minimized with `--hang 5` and no hang: the frames went on at 60 a second (frame 571 at 11.0 s, 1110 at 20.0 s). Main thread suspended at 35.6 s: `watchdog: no frame presented for 5 s after frame 2035 (--hang; ...): the game is stuck; the threads:` at 41.01 s, the threads' states (thread 0x51 among them), `kernel: process exit 3: watchdog: hang` at 41.02 s. The settings menu's time and a sleep gap: self-test `watchdog-hang-rule` only. The path where the threads' states cannot be written (the kernel's lock held) was not reached in a run. |
+
+## Closing the window
+
+No option: the behaviour of `../dev/reference/window.md#closing`. Ran 2026-12-08 on branch `pc-window` (the code of
+its third commit), as the runs above, `--window-focus 0`; the probe posted `WM_CLOSE` to the window (what its close
+button sends).
+
+| Run | What | Log |
+|---|---|---|
+| C1 | `WM_CLOSE` 25 s after the window appeared | `vk present: the window was closed` at 26.542 s; `appletOE: exit requested (message 4 queued)` 26.544; `appletOE: message 4 delivered` 26.544 on the game's message thread; `ISelfController cmd 2 UnlockExit` and `exit unlocked (the answer to message 4)` 26.544; `close: the game answered the close request (UnlockExit) after 2 ms`, `close: no save commit under way`, `kernel: process exit 0: the window was closed` 26.546. The process was gone 0.4 s after the close (the end-of-run report). |
+| C2 | every guest thread suspended at 20 s (the probe, 32 threads: a game that cannot answer), `WM_CLOSE` 1 s later; `--hang 30` | `the window was closed` at 22.596 s, `exit requested (message 4 queued)` 22.598, nothing from the game, `close: the game did not answer the close request within 3 s: the run ends anyway` 25.599, `no save commit under way`, `process exit 0` 25.599. The thread that answers message 4 is the game's thread 0x74 (prio 33), not its `MainThread`: `message 1 delivered` came on it at the boot. |
+
+The first try of C2 died at 0.98 s with the known start-up fault (`sdk+0x149c70`, exit 78) before any window; the
+second is the one above. A save commit under way at the close was not met in a run (a commit lasts milliseconds and
+the game commits rarely): self-test `saves-commit-wait` only. The close before the game locked its exit (the first
+1.4 s of the boot, before the window appears) cannot happen from the window: self-test `services-application`.
+
 ## Self-tests
 
 Ran 2026-12-08 on branch `menu-ui`, `avx2` (108 self-tests, 0 failed; the gate's numbers for both variants are in
 its output). `settings-next-start` sets the row through the menu's interface (`cfg_menu_set`), makes a second store as
 a start makes it (the modules' part registered as `main.c` does, then the file read) and finds the value there, from
-`settings.toml:N`: it proves the value reaches what the module reads, not what the module does with it.
+`settings.toml:N`: it proves the value reaches what the module reads, not what the module does with it. The rows
+`cursor-hide` and `keep-awake` and the `window-*` tests ran later the same day on branch `pc-window`, in the gate of
+its first commit (both variants).
 
 | Setting | Read where | Saved, read at the next start | Its effect in the module (self-tests) |
 |---|---|---|---|
 | `vsync` | `vk_present.c`: `g_o.vsync`, set at the start and by its applier | `settings-next-start` | `ui-appliers` (the applier asks for the swapchain to be made again) |
 | `fullscreen` | `vk_present.c`: `g_fullscreen`, the window's mode changed on the present thread | (default) | `ui-appliers` |
+| `cursor-hide` | `desktop.c`: its copy, set at the start and by its applier, read four times a second | `settings-next-start` (the desktop's copy at the next start) | `window-appliers` (the menu's change and Restore reach the copy); `window-cursor-rule` (2.5 s at rest, a controller, the menu, the focus) |
+| `keep-awake` | `desktop.c`: the same; the row is shown only where the system can do it (capability `keep-awake`: Windows) | `settings-next-start` | `window-appliers`; `window-awake-rule` (in front, not minimized) |
 | `vk-device` | `main.c` (`VkConfig`), then `vk_ctx.c` `pick`; the menu lists the GPUs (`CFG_LIST_GPUS`) when there are two or more | not proven: one GPU | not proven: needs a PC with two GPUs |
 | `audio-output` | `runtime/audio/adsp.c` `adsp_register` | `settings-next-start` | partly: `audio-layout` reads each value; `audio-adsp` mixes for stereo and 5.1 given the layout directly |
 | `keyboard` | `runtime/input/input.c` `input_start` | `settings-next-start` | not proven |

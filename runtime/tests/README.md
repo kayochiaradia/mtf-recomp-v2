@@ -7,6 +7,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | File | Tests |
 |---|---|
 | `selftest.c/.h` | The runner (groups, `CHECK`, guest-side helpers: `st_svc`, `st_alloc`, `st_call` for a service command, `st_folder` for a scratch folder beside the executable, guest workers as host functions); the self-tests' language is `fr-CA` and their saves go to `selftest-saves`; before the tests, each settings row that applies at once without its module's applier counts as a failure |
+| `test_app.c` | (plano-10) The composition root's rules: `window-cursor-rule`, `window-awake-rule` (the desktop's pointer and keep-awake rules), `window-manifest` (the executable runs per-monitor DPI aware v2 with the UTF-8 code page, Windows), `window-appliers`, `watchdog-hang-rule` (the hang rule: before the first frame, the settings menu, a sleep gap, a new frame, `--hang 0`); `docs/dev/reference/window.md#how-to-test-it`, `docs/dev/reference/build.md#the-watchdog` |
 | `test_account.c` | `mem-account` (rows and parts, a range measured by the report, the system's figures), `cpu-account` (an ended thread's CPU time kept, a wait site's counts) |
 | `test_prof.c` | `prof-sample` (the platform's rounds: a busy thread's chain names its function and both callers, a waiting thread is not stopped), `prof-file` (the profiler end to end: the file read back, threads, frames, modules; a slow-frame window keeps only its samples; what sampling every 1 ms costs a busy thread) |
 | `test_base.c` | `sha256` (FIPS 180-4 vectors), `ticks` (31.25 MHz), `sleep` |
@@ -17,7 +18,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | `test_ipc.c` | `ipc` (a test service: TIPC, CMIF, domains, clones, user buffers), `ipc-time`, `ipc-pctl` |
 | `test_fs.c` | `fs-romfs-map`: the RomFS map reader, unread pieces, gaps; (phase 5a2) `fs-data-storage`: `fsp-srv` serving an image as the game's data storage |
 | `test_blob.c` | `blob-file`, `blob-zidx`: a file range; a block index written by hand (raw, RLE, side records), threads, damaged indexes |
-| `test_saves.c` | `saves-platform-files`, `saves-paths`, `saves-store`, `saves-fsp-srv`: the platform's file calls, path rules, the save store and its journal, `fsp-srv` 51 and the save's file system |
+| `test_saves.c` | `saves-platform-files`, `saves-paths`, `saves-store`, `saves-commit-wait`, `saves-fsp-srv`: the platform's file calls, path rules, the save store and its journal, the wait for a commit under way (closing the window), `fsp-srv` 51 and the save's file system |
 | `test_services.c` | `services-account`, `services-aoc`, `services-applet-storage`, `services-application`, `services-boot`, `services-language`, `services-pl` |
 | `test_system.c` | `services-prepo`, `services-csrng`, `services-ectx`, `services-nsd`, `services-time-clocks`: the small system services, each driven through its IPC interface as the SDK's client drives it |
 | `test_nfp.c` | `services-nfp`, `services-nfp-tag`: `nfp:user` with its manager, the device state machine, the events, the commands that need a tag, and with a virtual amiibo presented: found, mounted, written, removed |

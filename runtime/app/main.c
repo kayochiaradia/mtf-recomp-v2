@@ -19,8 +19,11 @@
 #include "base/log.h"
 #include "boot/boot.h"
 #include "cpucheck.h"
+#include "desktop.h"
+#include "watchdog.h"
 #include "fnprof.h"
 #include "frames.h"
+#include "fs/save_store.h"
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
 #include "replay/replay.h"
@@ -113,6 +116,7 @@ static void on_exit_report(int code) {
         ca_report();
         nvn_front_report();
         frames_report();
+        desktop_report();
         adsp_report();
         video_report();
         input_stop();
@@ -120,7 +124,43 @@ static void on_exit_report(int code) {
     }
 }
 
-static void on_window_closed(void) { kern_exit_process(0, "the window was closed"); }
+// Each frame the game presents: the watchdog's hang rule (build.md#the-watchdog), then the frame counters and limits.
+static void on_present(uint64_t frames, uint64_t display_ns) {
+    watchdog_presented();
+    frames_on_present(frames, display_ns);
+}
+
+// The player closed the window (called on the present thread, which must not wait). As the console's HOME menu does,
+// the game is asked to close: with its exit locked (it locks it early and keeps it), message 4, which it answers by
+// finishing what it does and unlocking. A thread "close-wait" waits for that answer and then for a save commit under
+// way, CLOSE_WAIT_NS in all, says which happened, and ends the run. doc: docs/dev/reference/window.md#closing
+#define CLOSE_WAIT_NS 3000000000ull
+
+static void close_wait(void *arg) {
+    (void)arg;
+    uint64_t t0 = plat_now_ns();
+    int asked = applet_exit_request(), unlocked = asked ? applet_exit_wait(CLOSE_WAIT_NS) : 1;
+    uint64_t t1 = plat_now_ns(), spent = t1 - t0;
+    int commit = save_commit_wait(spent < CLOSE_WAIT_NS ? CLOSE_WAIT_NS - spent : 0);
+    uint64_t t2 = plat_now_ns();
+    if (!asked) rt_log("close: the game was not asked (its exit not locked, or no message could be queued)");
+    else if (unlocked) rt_log("close: the game answered the close request (UnlockExit) after %.0f ms", spent / 1e6);
+    else rt_say("close: the game did not answer the close request within %.0f s: the run ends anyway",
+                CLOSE_WAIT_NS / 1e9);
+    if (commit == 1) rt_log("close: no save commit under way");
+    else if (commit == 2) rt_log("close: a save commit under way ended after %.0f ms", (t2 - t1) / 1e6);
+    else rt_say("close: a save commit is still under way after %.0f ms: the run ends anyway (the save keeps its last "
+                "whole commit, saves.md)", (t2 - t1) / 1e6);
+    kern_exit_process(0, "the window was closed");
+}
+
+static void on_window_closed(void) {
+    static int closing;
+    if (__atomic_exchange_n(&closing, 1, __ATOMIC_ACQ_REL)) return;   // one request, one wait
+    PlatThread *t = plat_thread_start(close_wait, NULL, 1 << 20, "close-wait");
+    if (!t) kern_exit_process(0, "the window was closed");
+    plat_thread_detach(t);
+}
 
 // "@a;@b": each '@' part relative to the project folder.
 static void expand_dirs(const char *in, char *out, size_t cap) {
@@ -166,7 +206,10 @@ static int choose_gpu(const char *run) {
         b = gfx_capture_wrap(b, path, frames);
     }
     gfx_backend_set(b);
-    if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) gfx_overlay_set(vk_overlay());   // the settings menu's
+    if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) {
+        gfx_overlay_set(vk_overlay());   // the settings menu's
+        desktop_start();                 // the pointer and the display while the window is open (window.md)
+    }
     rt_log("gpu: %s back end%s", b->name, frames ? " (captured)" : "");
     return 1;
 }
@@ -182,15 +225,6 @@ static void start_menu(int argc, char **argv, const char *game_version) {
     snprintf(a->data_dir, sizeof a->data_dir, "%s", cfg_str("save-dir"));
     cfg_settings_path(cfg_main(), a->settings, sizeof a->settings);
     ui_start(&s);
-}
-
-static uint64_t g_timeout;
-static void watchdog(void *arg) {
-    (void)arg;
-    plat_sleep_ns(g_timeout * 1000000000ull);
-    rt_say("watchdog: the run did not end within %llu s (--timeout); the threads:", (unsigned long long)g_timeout);
-    kern_dump_threads();
-    kern_exit_process(3, "watchdog timeout");
 }
 
 static void usage(void) {
@@ -255,17 +289,22 @@ int mtf_main(int argc, char **argv) {
     vk_present_settings();
     vk_live_settings();
     ui_settings();
+    desktop_settings();
     // The player's settings file, once its warnings can go to the log; the self-tests never read the developer's
     // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
     if (!selftest && !ui_render) cfg_settings_load();   // the docs' pictures show the defaults
     cfg_log();
     rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
+    int dpi_v2, utf8;   // docs/dev/reference/window.md#the-manifest
+    if (plat_manifest_in_effect(&dpi_v2, &utf8))
+        rt_log("host: the manifest made the process %sper-monitor DPI aware (v2), its code page %s", dpi_v2 ? "" : "NOT ",
+               utf8 ? "UTF-8" : "NOT UTF-8");
+    // A window opened from now on takes the focus or not (window.md#the-focus): the player's yes, automated runs' no
+    plat_window_focus_on_open(cfg_bool("window-focus"));
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
     kern_set_exit_hook(on_exit_report);
-    g_timeout = (uint64_t)cfg_int("timeout");
-    PlatThread *w = plat_thread_start(watchdog, NULL, 1 << 20, "watchdog");
-    if (w) plat_thread_detach(w);
+    watchdog_start((uint64_t)cfg_int("timeout"), (uint64_t)cfg_int("hang"));
     if (cfg_bool("fnprof")) fnprof_enable();
     if (selftest) {
         int r = selftest_main(selftest);   // returns only when no test ran
@@ -351,7 +390,7 @@ int mtf_main(int argc, char **argv) {
     input_start();
     start_menu(argc, argv, g->version);
     nvn_front_register();
-    nvn_set_present_hook(frames_on_present);
+    nvn_set_present_hook(on_present);
     frames_start();
     g_game = 1;
     ca_namer(kern_thread_label);

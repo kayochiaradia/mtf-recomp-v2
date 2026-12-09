@@ -153,6 +153,8 @@ void input_player1_look(InputLook *out) {
 
 int input_look_observe(void (*fn)(void *ctx), void *ctx) { return npad_look_observe(fn, ctx); }
 
+uint64_t input_idle_ns(void) { return npad_idle_ns(); }
+
 // The menu's filter seen through npad's sample type (the same fields; nothing above input sees a device).
 _Static_assert(sizeof(InputSample) == sizeof(NpadSample), "InputSample mirrors NpadSample");
 static InputFilter g_filter;
