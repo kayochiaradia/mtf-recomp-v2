@@ -15,6 +15,7 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 | `hid_shmem.c/.h` | The 0x40000-byte shared memory: the console's format, an npad's fixed fields, its seven style lifos and six six-axis lifos, written as the SDK's readers expect |
 | `motion.c/.h` | The six-axis fusion: angle and direction from accelerometer and gyro (ported from mkw-recomp, `THIRD_PARTY_NOTICES.md`) |
 | `pad_map.c/.h` | The one mapping table: the keyboard's default keys and the keyboard-map option, the controller table (a row per gamepad family), a gamepad's buttons by position or label, the dead zone and trigger threshold, SDL's sensor axes to the console's, battery levels, the fallback mapping, a controller's identity and the values a player option takes |
+| `pad_hd.c/.h` | HD rumble's routing: the one controller RenHDrum plays, player 1's, followed as player 1 changes; the bridge behind `HdBridge` (RenHDrum's in `pad_sdl.c`, a fake in the self-tests) |
 | `rumble.c/.h` | Plain rumble: the console's vibration values on two rumble motors, mkw-recomp's mixer, curve, strength and timing (ported, `THIRD_PARTY_NOTICES.md`), one state per controller |
 | `pad_gamepad.c/.h` | The gamepad Adapter: a gamepad's description and a source of readings in, a `PadDevice` out (its row, the mapping, its vibration to RenHDrum or to plain rumble, player lights); the source is `pad_sdl.c` or a self-test's synthetic device |
 | `pad_sdl.c` | SDL3 loaded at run time on a thread of its own ("gamepads"): hot-plug, readings every 2 ms, rumble and player numbers applied, unknown joysticks' fallback mapping, identities, RenHDrum's HD rumble on one controller, the player options settled once the start's gamepads are found; `--list-controllers`' lines |
@@ -23,8 +24,8 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 | `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; input's part of the settings (`input_settings`: the players' and keys' checks, npad's applier); the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`, `input_wait_start_controllers`) |
 
 Self-tests: `input-pad-script`, `input-maps`, `input-hid-shmem`, `input-players`, `input-six-axis`,
-`input-joycons`, `input-families`, `input-rumble`, `input-hid-service`, `input-choices`, `input-look`
-(`runtime/tests/test_input.c`).
+`input-joycons`, `input-families`, `input-rumble`, `input-hd-routing`, `input-hid-service`, `input-choices`,
+`input-look` (`runtime/tests/test_input.c`).
 
 ## Locks and threads
 
@@ -43,4 +44,6 @@ platform's key state and focus are atomic and take no lock.
 | the window's focus | the platform's window | the gamepads thread (`plat_input_focused`) |
 | SDL and the open gamepads | the gamepads thread (`pad_sdl.c`) | nobody else; `--list-controllers` uses SDL on the main thread instead |
 | a gamepad's last reading, its rumble and player-number requests | `pad_sdl.c`, under its lock | the sampling thread (through the device) |
+| which controller RenHDrum plays | `pad_hd.c`, the gamepads thread only (no lock) | any thread through `pad_hd_driven` (atomic); the device's own switch (`pad_gamepad_set_hd`, atomic) is read by hid's IPC and sampling threads |
+| player 1's device and its change count | `npad.c`, under its lock (the count atomic) | the gamepads thread (`pad_hd_update`) |
 | the player options' choices | `npad.c`, under its lock | the sampling thread, the gamepads thread |

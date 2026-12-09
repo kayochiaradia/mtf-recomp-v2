@@ -110,6 +110,8 @@ static struct {
     } choice[NPAD_CHOICE_PLAYERS];
     int settled;       // npad_choices_settle ran
     NpadLook look;     // player 1's controller as the button icons see it (look_update)
+    const PadDevice *p1;   // the device on No1 (look_update)
+    uint32_t p1_changes;   // atomic: counted up when p1 changes
     uint32_t told;     // the look's generation the observers were last called for
     struct {
         void (*fn)(void *ctx);
@@ -269,6 +271,10 @@ static int same_text(const char *a, const char *b) { return a == b || (a && b &&
 static void look_update(void) {
     const Npad *n = &g.np[0];
     const Dev *v = n->style ? &g.devs[n->dev[0]] : NULL;
+    if ((v ? v->pad : NULL) != g.p1) {   // the device itself, for HD rumble's routing (pad_hd.c)
+        g.p1 = v ? v->pad : NULL;
+        __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
+    }
     NpadLook now = {.family = v ? v->pad->family : NULL,
                     .half = v && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
                     .sideways = (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
@@ -887,6 +893,15 @@ void npad_player1_look(NpadLook *out) {
     plat_mutex_unlock(&g.lock);
 }
 
+const PadDevice *npad_player1_device(void) {
+    lock();
+    const PadDevice *d = g.p1;
+    plat_mutex_unlock(&g.lock);
+    return d;
+}
+
+uint32_t npad_player1_changes(void) { return __atomic_load_n(&g.p1_changes, __ATOMIC_ACQUIRE); }
+
 int npad_look_observe(void (*fn)(void *ctx), void *ctx) {
     lock();
     int ok = g.nobservers < NPAD_LOOK_OBSERVERS;
@@ -954,6 +969,7 @@ void npad_test_reset(void) {
     memset(g.choice, 0, sizeof g.choice);
     g.settled = 0;
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
+    g.p1 = NULL, __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
     g.used = 0, g.used_ns = g.round_ns = 0;
     plat_mutex_unlock(&g.lock);
 }

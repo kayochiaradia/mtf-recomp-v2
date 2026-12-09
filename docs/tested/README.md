@@ -32,7 +32,7 @@ device.
 | Joy-Con 2 (L), (R), pair | not tested | 057E:2067, 2066, 2068: JoyDual with their sides, device types 0x10, 0x20, 0x30, sensors, rumble |
 | Switch Pro Controller | not tested | 057E:2009: as the Switch 2 Pro Controller |
 | Joy-Con (L), (R), pair | not tested | 057E:2006, 2007, 2008; and the Joy-Con model (`input-joycons`: pair, split by the Single mode, merge, a lone Joy-Con, the refusals) |
-| DualSense, DualSense Edge | not tested (paired, off) | 054C:0CE6, 0DF2: FullKey, shapes by position (east is A), sensors, HD rumble, light bar |
+| DualSense, DualSense Edge | DualSense by USB, 2026-12-09 (plano-14 R1, below): HD rumble through RenHDrum as player 1, closed at exit; its buttons not pressed | 054C:0CE6, 0DF2: FullKey, shapes by position (east is A), sensors, HD rumble, light bar |
 | DualShock 4 | not tested | 054C:09CC: FullKey, sensors, plain rumble on its motors, light bar |
 | DualShock 3 | not tested | 054C:0268: FullKey, no sensor (six-axis unconnected), rumble, player lights |
 | Xbox One / Series | not tested | 045E:0B12: FullKey, A by label (south), no sensor, HD rumble routed |
@@ -54,6 +54,20 @@ Game runs of 2026-12-07 (`avx2`, `--gpu vulkan`, windowed, the RTX 5080 above):
 
 No match was reached, so serving and a rally were not tested.
 
+### Vibration and RenHDrum (plano-14, branch `controls-fix`)
+
+The same PC, 2026-12-09, `avx2`, `--gpu vulkan`, windowed. The owner's DualSense was connected by USB (`--list-controllers`:
+`DualSense`, gyro yes, vibration `hd`, battery 100, wired); nothing else. Self-tests on every change (both variants,
+the gate); `input-rumble`, `input-hd-routing` are synthetic (no device, a fake RenHDrum bridge).
+
+| Run | Build | Input | Result |
+|---|---|---|---|
+| R1 | V1, V2 and V4 (before the V2 commit) | the route `main-menu-vk.txt` as player 2's pad script, the DualSense chosen as player 1 (`--player1`), `--seconds 85` | `hid: npad No1: DualSense`, `npad No2: Pro Controller (script)`; RenHDrum took the DualSense 0.03 s after it connected (`renhdrum: on (dualsense usb)`, its audio stream opened on the first attempt, 4 channels at 48 kHz) and the log said `RenHDrum plays player 1's DualSense`; 30,184 vibration values played to it in 85 s; at the end `RenHDrum lets ... go` and `input: 1 gamepad closed at exit, 59 ms after the stop was asked`. Whether the vibration felt right was not checked (nobody held the controller) |
+
+Not tested on hardware: plain rumble on a real motor controller (no Xbox, DualShock 4 or generic pad on the PC), a
+second controller that RenHDrum could drive (one DualSense), the Switch Pro Controller's exit from its full-report
+mode (no Pro Controller).
+
 ### What to check with a real controller
 
 For each family, with the controller connected (by cable first, then wireless where it has it) and the game's window
@@ -68,7 +82,7 @@ Every family:
 3. Title screen: the button printed A (Xbox: bottom; PlayStation: circle, the right one; Nintendo: the right one)
    starts; in the menus the stick and the d-pad move, B goes back (Xbox: right; PlayStation: cross; Nintendo: bottom).
 4. A match: the triggers act as ZL and ZR, the bumpers as L and R; the controller vibrates on hits (HD rumble: a fine
-   buzz on the families marked so; the first such controller only).
+   buzz on the families marked so, on player 1's controller only).
 5. The player light shows player 1 (DualSense: one player LED; DualShock 4: the light bar's player colour; Nintendo
    controllers: the first LED).
 6. Unplug it (or turn it off): `hid: ... disconnected`, `hid: npad No1: no controller`; plug it back: No1 again.

@@ -39,6 +39,7 @@
 #include "dispatch.h"
 #include "npad.h"
 #include "pad_gamepad.h"
+#include "pad_hd.h"
 #include "pad_map.h"
 #include "platform/platform.h"
 
@@ -85,7 +86,7 @@ typedef struct Slot {
     SDL_Gamepad *pad;
     PadDevice *dev;
     int sensors;        // its motion sensors are read: 0, 1, 2 (a Joy-Con pair's own: ACCEL_L / GYRO_L, _R)
-    int hd;             // RenHDrum drives its vibration
+    int hd;             // its family has a RenHDrum engine: pad_hd.c may give it to RenHDrum
     struct Slot *next;
     // under g.lock
     GpReading reading;
@@ -111,7 +112,6 @@ static struct {
     char tried[MAX_TRIED][40];          // joysticks without a mapping that were looked at (by GUID)
     int ntried;
     int rh_loaded;                       // RenHDrum's library is up
-    Slot *rh_owner;                      // the one controller RenHDrum drives (input.md#vibration)
     // under g.lock: the gamepads open now, for the settings menu's controllers list (cfg_hooks.h CFG_LIST_CONTROLLERS)
     struct {
         char id[PAD_ID_MAX], name[96];
@@ -141,6 +141,17 @@ int hos_sdl_init(uint32_t subsystems) { return sdl.SDL_InitSubSystem(subsystems)
 static void hd_vibrate(void *ctx, int side, const PadVibration *v) {
     (void)ctx;
     rh_vibration(side, v->amp_low, v->freq_low, v->amp_high, v->freq_high);
+}
+
+// The bridge behind pad_hd.c's routing, on this thread (rh_attach and rh_detach call SDL).
+static int bridge_attach(void *ctx, void *pad) {
+    (void)ctx;
+    rh_attach(pad);
+    return rh_is_active(pad);
+}
+static void bridge_detach(void *ctx, void *pad) {
+    (void)ctx;
+    rh_detach(pad);
 }
 #endif
 
@@ -360,34 +371,26 @@ static void open_gamepad(SDL_JoystickID id) {
     d.id = ident;
     GpSource src = {.ctx = s, .read = src_read, .rumble = src_rumble, .lights = src_lights};
 #if MTF_RENHDRUM
-    // RenHDrum plays the same vibration on every controller it drives: it drives one, the first that can take it
-    if (f->hd_rumble && g.rh_loaded && !g.rh_owner) {
-        rh_attach(p);
-        if (rh_is_active(p)) src.hd = hd_vibrate, s->hd = 1, g.rh_owner = s;
-    }
+    // RenHDrum has an engine for its family: it may play it, while it is player 1's (pad_hd.c)
+    if (f->hd_rumble && g.rh_loaded) src.hd = hd_vibrate, s->hd = 1;
 #endif
     read_now(s, &s->reading);   // connected from its first sample
     s->dev = pad_gamepad_new(&d, &src, g.face);
-    if (s->hd) pad_gamepad_set_hd(s->dev, 1);
     rt_log("input: %s [%s]: style of %s, %s, %s, %s", s->dev->name, s->dev->id, kind_text(f->kind),
            d.sensors ? "motion sensors" : "no motion sensor",
-           s->dev->vibration == PAD_VIB_HD ? "HD rumble (RenHDrum)" :
+           s->dev->vibration == PAD_VIB_HD ? "HD rumble as player 1 (RenHDrum), else rumble" :
            s->dev->vibration == PAD_VIB_RUMBLE ? "rumble" : "no vibration",
            s->dev->set_player ? "player lights" : "no player lights");
     s->next = g.slots, g.slots = s;
     npad_device_add(s->dev, NPAD_JOIN_OWN);
+    if (s->hd) pad_hd_add(s->dev, p);
     listed_update();
 }
 
 static void close_slot(Slot *s) {
     npad_device_remove(s->dev);   // hid's sampler no longer calls it once this returns
     listed_remove(s);
-#if MTF_RENHDRUM
-    if (s->hd) {
-        rh_detach(s->pad);
-        g.rh_owner = NULL;
-    }
-#endif
+    if (s->hd) pad_hd_remove(s->dev);   // RenHDrum lets it go if it played it
     sdl.SDL_CloseGamepad(s->pad);
     pad_gamepad_free(s->dev);
     free(s);
@@ -524,6 +527,7 @@ static void load_renhdrum(void) {
         rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
         g.rh_loaded = rh_load();
         if (!g.rh_loaded) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
+        else pad_hd_start(&(HdBridge){.attach = bridge_attach, .detach = bridge_detach});
     }
 #endif
 }
@@ -550,6 +554,7 @@ static void start(void) {
 // doc: docs/dev/reference/input.md#at-exit
 static void quiet(void) {
     for (Slot *s = g.slots; s; s = s->next) sdl.SDL_RumbleGamepad(s->pad, 0, 0, 0);
+    pad_hd_stop();   // the controller RenHDrum plays goes back to its motors (still: the game's values stop here)
 #if MTF_RENHDRUM
     if (g.rh_loaded) rh_shutdown();
 #endif
@@ -581,6 +586,7 @@ static void gamepads_thread(void *arg) {
             }
         }
         for (Slot *s = g.slots; s; s = s->next) poll_slot(s);
+        pad_hd_update();   // RenHDrum follows player 1's controller
         if (now >= g.next_flush_ns) {
             sdl.SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
             g.next_flush_ns = now + FLUSH_NS;

@@ -34,3 +34,20 @@ per player in the service layer; the timing runs on hid's sampling rounds (every
 that first sees it, so within 4 ms of mkw-recomp's); the racing-wheel and trigger outputs are left out (no such device
 here); a value that is not a finite number becomes the console's neutral one (mkw-recomp does that in its `play`). The
 curve stays mkw-recomp's default, not a setting.
+
+## RenHDrum 0.7.2's bridge, read for behaviour
+
+- `rh_attach(pad)` tracks the pad (up to 8, `rh_conn_pads`), ignores SDL virtual joysticks except a Switch 2 Pro
+  Controller (057E:2069) and Steam Input stand-ins (`SDL_GetGamepadSteamHandle` not 0), and claims it when its family
+  has an engine and the master switch (`rh_enabled`) is on: one Pro Controller engine, one Switch 2 Pro, a DualSense
+  slot per pad, one Xbox, one Steam Controller. It calls SDL (`SDL_SendJoystickEffect`, the DualSense's audio device
+  with `SDL_PumpEvents`): the host calls it on the thread that owns its gamepads.
+- `rh_vibration(side, ...)` feeds every engine it holds, whichever player the value is for, and returns 1 only when
+  every tracked pad is claimed. Its section 11, lesson 11: in local co-op attach only player 1's pad (dkb-pc-recomp,
+  mkw-recomp). Here: `pad_hd.c` attaches player 1's only and moves it with player 1.
+- `rh_detach(pad)` untracks the pad, sends its neutral packet, destroys its engine and, when no engine is left, joins
+  the bridge's worker (`WaitForSingleObject(thread, 2000)`).
+- `rh_set_enabled(on)` sets the master switch (and the store's `enable_hd_rumble`); off releases every engine but keeps
+  the pads tracked, on attaches every tracked pad again. Called before `rh_load`, the host's value wins over
+  `renhdrum.ini`'s (`rh_enabled_host_set`).
+- `rh_shutdown()` releases every engine and joins the workers; safe more than once.

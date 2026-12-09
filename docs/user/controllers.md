@@ -129,8 +129,9 @@ LEFT RIGHT F1`..`F12`.
 Controllers vibrate when the game asks, as on the console. `--vibration 0` turns it off.
 
 HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro Controller, a Switch 2 Pro Controller
-(USB), a DualSense or an Xbox One S controller: one controller at a time, the first of them you connect; any other
-controller rumbles with its ordinary motors. `--hd-rumble 0` uses the ordinary rumble everywhere.
+(USB), a DualSense or an Xbox One S controller held by player 1: one controller at a time, and it follows player 1
+(another player's controller rumbles with its ordinary motors, even if it is one of these). `--hd-rumble 0` uses the
+ordinary rumble everywhere.
 
 On ordinary motors (an Xbox or PlayStation 4 pad, a generic one, any controller HD rumble is not playing) the game's
 fine vibration is turned into the two motors' rumble: its low notes on the heavy motor, its high notes on the light
@@ -160,7 +161,7 @@ The same file can correct any controller: its line wins over the library's own.
 | The log says `no gamepads (SDL3.dll is not there)` | `SDL3.dll` must be beside the game's program; rebuild or reinstall |
 | A button does another's job | Try `--face-buttons position`; for an unknown pad, see [Other gamepads](#other-gamepads) |
 | A DualShock 3 is not seen (Windows) | It needs Sony's driver or DsHidMini (see [Notes per family](#notes-per-family)) |
-| A second Pro Controller or DualSense rumbles less finely than the first | HD rumble drives one controller at a time ([Vibration](#vibration)) |
+| Player 2's Pro Controller or DualSense rumbles less finely than player 1's | HD rumble plays on player 1's controller only ([Vibration](#vibration)) |
 | A Switch 2 controller is not seen | See [Notes per family](#notes-per-family) |
 | The game will not start: `player1 and player3 both name the controller ...` | One controller is one player: give one of them another controller, `auto` or `none` ([Choosing who plays](#choosing-who-plays)) |
 | The log says `player 2's controller ... is not connected` | Connect it (it becomes player 2 when its place is free), or check the identity with `--list-controllers` |

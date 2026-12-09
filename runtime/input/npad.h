@@ -82,6 +82,11 @@ void npad_player1_look(NpadLook *out);
 // fn(ctx) runs after player 1's look changed, on the sampling thread at the end of its round (within 4 ms), outside
 // npad.c's lock: it may read the look; it must not block. 0 when NPAD_LOOK_OBSERVERS are registered already.
 int npad_look_observe(void (*fn)(void *ctx), void *ctx);
+// The device on npad No1 (its whole controller, or the Joy-Con of a split pair the game left there; NULL: none), for
+// HD rumble's routing (pad_hd.c), and a count that moves whenever it changes, read without the lock to notice a change
+// cheaply. Any thread; the device is only compared, never called, by such a reader.
+const PadDevice *npad_player1_device(void);
+uint32_t npad_player1_changes(void);
 
 // ---- the overlay menu's hold (input.h input_filter_set): each device's sample of a round, before the npads read it
 typedef struct {

@@ -146,15 +146,30 @@ What a device plays:
 
 - HD rumble (RenHDrum 0.7.2, Windows): the values as they come (two bands of amplitude and frequency per side), in
   RenHDrum's Switch 2 mode (`rh_set_switch_gen(2)`), on the Pro Controller (USB and Bluetooth), the Switch 2 Pro
-  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list). RenHDrum
-  plays the same vibration on every controller it drives, so one controller gets it: the first of those that
-  connects; the others rumble plainly. `hd-rumble=0` turns it off; so does RenHDrum's own `HOS_RENHDRUM=0`.
+  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list), on one
+  controller: player 1's ([HD rumble](#hd-rumble)). `hd-rumble=0` turns it off; so does RenHDrum's own
+  `HOS_RENHDRUM=0`.
 - Plain rumble (SDL's two motors, every other controller with motors): [below](#plain-rumble).
 - None (the keyboard, pad scripts, a controller without motors): `IsVibrationDeviceMounted` still answers as for the
   console controller the npad shows; the values are counted in the exit report.
 
-`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `rumble.c`, `pad_sdl.c` (`hd_vibrate`, the host hooks
-RenHDrum's bridge calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `rumble.c`, `pad_hd.c`, `pad_sdl.c` (`hd_vibrate`, the
+bridge's calls behind `pad_hd.c`, the host hooks RenHDrum's bridge calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+
+### HD rumble
+
+RenHDrum's bridge plays every value it is given on every controller it drives: it knows no players. So it drives one
+controller, player 1's (the controller on npad No1, when its family's row of the controller table has an engine), and
+every other controller plays its own player's values on its motors. That is what dkb-pc-recomp and mkw-recomp do for
+local co-op (RenHDrum 0.7.2 `recomp-games.md`, section 11, lesson 11). `pad_hd.c` keeps it so: npad.c counts every
+change of No1's device (`npad_player1_changes`, an atomic the gamepads thread reads each round, 2 ms), and at a change
+the bridge lets the old controller go (`rh_detach`: its neutral packet) and takes the new one (`rh_attach`; the
+controller is RenHDrum's only when `rh_is_active` then says so). Player 1's controller changes when another takes No1,
+when it goes away (No1 then stays empty, as on the console: the others keep their npads), and when the game swaps or
+splits the players. The device's own switch (`pad_gamepad_set_hd`) moves its values between RenHDrum and its motors at
+the same moment, so a controller let go plays on its motors from its next value. The log says each change (`input:
+RenHDrum plays player 1's DualSense (...) (HD rumble); the other controllers rumble plainly`, `input: RenHDrum lets ...
+go`). Everything that calls the bridge runs on the gamepads thread: the bridge calls SDL.
 
 ### Plain rumble
 
@@ -255,9 +270,10 @@ ended) and then closes every gamepad (`SDL_CloseGamepad`), in that order (RenHDr
 Controller out of the full-report mode (0x30) SDL put it in; a controller left in it reads, in Windows, a stick held
 up-left and buttons pressed after the game ends, until it is unplugged. The exit waits up to 1.5 s for that (the
 bridge joins its threads, closing writes to each controller) and says it in the log (`input: 1 gamepad closed at
-exit, N ms after the stop was asked`); past 1.5 s the process ends anyway and the log says so. The work is the
-gamepads thread's and the exit only waits for it, bounded: a crashed thread holding a lock RenHDrum needs (the
-bridge's advice: no `rh_shutdown` from a crash handler) delays the end by 1.5 s at most, never stops it.
+exit, 59 ms after the stop was asked`: run R1 of 2026-12-09, a DualSense by USB that RenHDrum played); past 1.5 s
+the process ends anyway and the log says so. The work is the gamepads thread's and the exit only waits for it,
+bounded: a crashed thread holding a lock RenHDrum needs (the bridge's advice: no `rh_shutdown` from a crash handler)
+delays the end by 1.5 s at most, never stops it.
 
 ### Controller identity
 
@@ -421,7 +437,7 @@ applet decides which players stay; the system lights each controller's player nu
   six-axis units; vibration device answers.
 - Different: the controllers are PC devices made Switch controllers by the controller table; sampled at an assumed
   period; a sensorless device's six-axis answer is inferred; plain rumble stands in for HD rumble where RenHDrum has no
-  engine, and RenHDrum drives one controller at a time; gamepads count only while the window has the focus.
+  engine and on every controller but player 1's; gamepads count only while the window has the focus.
 
 ## Options
 
@@ -475,6 +491,10 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   two bands as energy, the stronger side, a silent side); the timing in sampling time (sent at once, refreshed after
   50 ms, a change held to 10 ms, a stop at once, a side stale after 250 ms, quiet while RenHDrum plays, a value that is
   not a number); a DualShock 4's motors through the npad.
+- `input-hd-routing`: HD rumble's routing (`#hd-rumble`) with a fake bridge (no DLL): player 1's DualSense taken, the
+  Pro Controller on No2 on its motors; nothing redone in a round without a change; player 1 gone (No1 empty, nothing
+  driven); a swap making the Pro Controller player 1 (taken) and another making an Xbox 360 pad player 1 (let go, its
+  motors again); a bridge that refuses (motors); the bridge stopping (let go).
 - `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
   values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
   `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller
@@ -512,8 +532,9 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
   charging and powered fields.
 - Assumption: the colours (the library reports none; the console reports the controller's own).
 - Assumption: the pointer buffer size 0x1000 (the console's was not read; it holds every request this SDK sends).
-- RenHDrum drives one controller at a time; a second controller it could drive rumbles plainly, and does not move to
-  HD rumble when the first leaves.
+- RenHDrum plays player 1's controller only ([HD rumble](#hd-rumble)): in a local match players 2 to 4 rumble
+  plainly even on a controller with an engine (the bridge has no per-player output). A second player on a Switch Pro
+  Controller or a DualSense feels its motors' rumble, not HD rumble.
 - Switch 2 controllers: SDL 3.4.22 reads them over USB only, through libusb, and its released Windows DLL is built
   without libusb (no `libusb` in it): on Windows they are not read as Switch 2 controllers.
 - Assumption: the gamepads present at the start are those SDL finds within 1 s of starting (a player option naming one

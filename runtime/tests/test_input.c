@@ -13,6 +13,7 @@
 #include "input/input.h"
 #include "input/npad.h"
 #include "input/pad_gamepad.h"
+#include "input/pad_hd.h"
 #include "input/pad_map.h"
 #include "input/rumble.h"
 #include "kernel/kernel.h"
@@ -842,6 +843,92 @@ static void t_rumble(Cpu *c) {
     npad_test_reset();
 }
 
+// ---- HD rumble's routing (pad_hd.c) through a fake bridge: RenHDrum plays player 1's controller only, and follows it
+typedef struct {
+    void *attached[8];
+    int nattached, attaches, detaches, refuse;
+} FakeBridge;
+static int fb_attach(void *ctx, void *pad) {
+    FakeBridge *b = ctx;
+    b->attaches++;
+    if (b->refuse) return 0;
+    b->attached[b->nattached++] = pad;
+    return 1;
+}
+static void fb_detach(void *ctx, void *pad) {
+    FakeBridge *b = ctx;
+    b->detaches++;
+    for (int k = 0; k < b->nattached; k++)
+        if (b->attached[k] == pad) b->attached[k] = b->attached[--b->nattached];
+}
+
+static void t_hd_routing(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    FakeBridge fb = {0};
+    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach});
+    // a DualSense and a Switch Pro Controller (engines), an Xbox 360 pad (none); the pads' handles are the Synths
+    Synth sy[3];
+    PadDevice *d[3];
+    static const int PICK[3] = {4, 6, 0};
+    for (int k = 0; k < 3; k++) {
+        sy[k] = (Synth){.r = {.connected = 1, .battery_percent = -1}};
+        GpSource s = {.ctx = &sy[k], .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+        if (FAMILY_CASES[PICK[k]].hd) s.hd = sy_hd;
+        d[k] = pad_gamepad_new(&FAMILY_CASES[PICK[k]].d, &s, GP_FACE_LABEL);
+        npad_device_add(d[k], NPAD_JOIN_OWN);
+        if (s.hd) pad_hd_add(d[k], &sy[k]);
+    }
+    app_setup();
+    pad_hd_update();
+    // player 1 holds the DualSense: RenHDrum plays it, nothing else
+    CHECK(pad_hd_driven() == d[0] && fb.nattached == 1 && fb.attached[0] == &sy[0]);
+    CHECK(pad_gamepad_hd(d[0]) && !pad_gamepad_hd(d[1]));
+    PadVibration v = {0.4f, 160, 0.4f, 320};
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 1);   // No1: HD rumble
+    CHECK_EQ(hid_npad_vibrate(0x00000103u, &v), 1);   // No2: the Pro Controller's motors
+    npad_tick(1000 * MS);
+    CHECK(sy[0].hd == 1 && sy[0].rumbles == 0);
+    CHECK(sy[1].hd == 0 && sy[1].rumbles == 1);
+    pad_hd_update();
+    CHECK_EQ(fb.attaches, 1);                        // nothing changed: nothing done
+    // the DualSense goes away: its npad stays empty (the others keep theirs, as on the console), RenHDrum plays nothing
+    npad_device_remove(d[0]);
+    pad_hd_remove(d[0]);
+    CHECK_EQ(fb.detaches, 1);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == NULL && fb.nattached == 0);
+    // the game swaps No1 and No2: the Pro Controller is player 1 and RenHDrum takes it
+    CHECK_EQ(hid_npad_swap(0, 1), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == d[1] && fb.nattached == 1 && fb.attached[0] == &sy[1] && pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 1);
+    CHECK_EQ(sy[1].hd, 1);
+    // then No1 and No3: player 1 is the Xbox pad, which has no engine; RenHDrum lets the Pro go, back to its motors
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_vibrate(0x00000203u, &v), 1);   // No3 holds the Pro now
+    npad_tick(1060 * MS);
+    CHECK(sy[1].rumbles == 2 && sy[1].hd == 1);
+    // swapped back with a bridge that refuses the controller: it stays on its motors
+    fb.refuse = 1;
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == NULL && !pad_gamepad_hd(d[1]));
+    fb.refuse = 0;
+    // taken at the next change of player 1; the bridge stopping (at exit) lets it go
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == d[1]);
+    pad_hd_stop();
+    CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
+    for (int k = 1; k < 3; k++) npad_device_remove(d[k]);
+    for (int k = 0; k < 3; k++) pad_gamepad_free(d[k]);
+    npad_test_reset();
+}
+
 static IpcRequest in(const void *data, uint32_t n) { return (IpcRequest){.in = data, .in_size = n}; }
 
 // ---- the hid service's commands
@@ -1257,6 +1344,7 @@ const SelfTest st_input[] = {
     {"input-joycons", NULL, t_joycons},
     {"input-families", NULL, t_families},
     {"input-rumble", NULL, t_rumble},
+    {"input-hd-routing", NULL, t_hd_routing},
     {"input-hid-service", NULL, t_hid_service},
     {"input-choices", NULL, t_choices},
     {"input-look", NULL, t_look},
