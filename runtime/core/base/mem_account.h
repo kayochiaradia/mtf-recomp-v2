@@ -30,6 +30,9 @@ void ma_probe(void (*fn)(void));
 // does not tell. fn fills up to cap heaps and returns how many there are.
 typedef struct { uint64_t size, usage, budget; int device_local; } MaHeap;
 void ma_heaps(int (*fn)(MaHeap *out, int cap));
+// The device-local heaps' usage by this process and their budget summed, as the driver tells them now (the
+// performance monitor's VRAM line, read from any thread). 0 when no heap source is set or the driver does not tell.
+int ma_gpu_memory(uint64_t *used, uint64_t *budget);
 
 // Writes the account to the log (and a line per row to <log>-mem.tsv): `when` names the moment ("end", "45 s").
 void ma_report(const char *when);

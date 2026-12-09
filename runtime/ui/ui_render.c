@@ -12,6 +12,8 @@
 #include "ui_image.h"
 #include "ui_menu.h"
 #include "ui_pages.h"
+#include "ui_perf.h"
+#include "ui_perf_render.h"
 #include "ui_raster.h"
 #include "ui_strings.h"
 #include "ui_text.h"
@@ -95,7 +97,8 @@ typedef struct {
     int written;
 } Out;
 
-static void shot(Out *o, UiMenu *m, const char *name) {
+// perf: the performance monitor's line over the menu (perf-monitor.md#over-the-menu), or NULL.
+static void shot(Out *o, UiMenu *m, const char *name, const UiPerfStats *perf) {
     const uint32_t w = 1920, h = 1080;
     ui_menu_refresh(m, 0);
     UiViewOptions vo = {1, "keyboard", 0};
@@ -104,6 +107,7 @@ static void shot(Out *o, UiMenu *m, const char *name) {
         ui_list_textures(&o->list, ui_atlas(), ui_image_sheet());
         ui_view_draw(&o->list, m, &vo);
     }
+    if (perf) ui_perf_draw(&o->list, perf, UI_PERF_FULL, UI_PERF_TOP_RIGHT, 1);
     OvList v = ui_list_view(&o->list);
     backdrop(o->rgb, w, h);
     ui_raster(&v, o->rgb, w, h, (uint64_t)w * 3);
@@ -147,8 +151,19 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
     char name[96];
     for (int t = 0; t < m.ntabs; t++) {
         ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
-        snprintf(name, sizeof name, "menu-%s", cfg_store_table(m.store)->pages[m.tabs[t]].id);
-        shot(&o, &m, name);
+        const char *id = cfg_store_table(m.store)->pages[m.tabs[t]].id;
+        snprintf(name, sizeof name, "menu-%s", id);
+        shot(&o, &m, name, NULL);
+        if (!strcmp(id, "interface")) {   // the monitor on, its row focused, and its line over the menu
+            static UiPerfStats perf;
+            int row = cfg_menu_row(m.store, "perf-monitor");
+            ui_menu_set(&m, row, "full", 0);
+            for (int i = 0; i < 2; i++) ui_menu_act(&m, (UiAct){UI_ACT_DOWN, 0, 0}, 0);   // past language and size
+            ui_perf_fixed_stats(&perf, UI_PERF_FULL);
+            shot(&o, &m, "perf-over-menu", &perf);
+            ui_menu_set(&m, row, "off", 0);   // the later pictures as without it
+            ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
+        }
     }
     static const char *const LINKED[][2] = {{"controls", "players"}, {"controls", "keys"}, {"game", "amiibo"},
                                             {"interface", "about"}};
@@ -157,17 +172,18 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
             if (!strcmp(cfg_store_table(m.store)->pages[m.tabs[t]].id, LINKED[i][0])) ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
         open_page(&m, LINKED[i][1]);
         snprintf(name, sizeof name, "menu-%s", LINKED[i][1]);
-        shot(&o, &m, name);
+        shot(&o, &m, name, NULL);
     }
     ui_menu_act(&m, (UiAct){UI_ACT_TAB, 0, 0}, 0);
     ui_menu_act(&m, (UiAct){UI_ACT_RESTORE_TAB, 0, 0}, 0);
-    shot(&o, &m, "menu-dialog-restore");
+    shot(&o, &m, "menu-dialog-restore", NULL);
     ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 0);   // cancel
     ui_menu_set(&m, cfg_menu_row(m.store, "audio-output"), "stereo", 0);   // one change waiting for a restart
     ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 0);
-    shot(&o, &m, "menu-dialog-restart");
+    shot(&o, &m, "menu-dialog-restart", NULL);
     ui_menu_free(&m);
     ui_list_free(&o.list);
     free(o.rgb);
-    return o.written;
+    int perf = ui_perf_render_pages(dir, why, cap);   // perf-golden.png, perf-<mode>.png
+    return perf < 0 ? -1 : o.written + perf;
 }

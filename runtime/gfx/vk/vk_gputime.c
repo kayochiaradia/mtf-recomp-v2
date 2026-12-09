@@ -76,6 +76,19 @@ float vk_gputime_frame(uint64_t frame) {
     return g_ring_frame[(frame + 1) % RING] == frame + 1 ? g_ring_ms[(frame + 1) % RING] : -1.0f;
 }
 
+// The performance monitor's read-only view (gfx_perf.h): the ring above and the pipelines made.
+// doc: docs/dev/reference/perf-monitor.md#the-sources
+static uint64_t perf_pipelines(void) {
+    uint64_t made, failed, ns, max_ns, cache;
+    vk_pipe_stats(&made, &failed, &ns, &max_ns, &cache);
+    return made;
+}
+
+const GfxPerf *vk_perf(void) {
+    static const GfxPerf p = {"vulkan", vk_gputime_frame, perf_pipelines};
+    return &p;
+}
+
 static int cmp_f(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
     return (x > y) - (x < y);

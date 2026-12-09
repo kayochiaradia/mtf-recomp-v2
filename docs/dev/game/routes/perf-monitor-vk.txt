@@ -1,0 +1,52 @@
+# Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: the performance monitor over the
+# title screen. F10 four times, 3 s apart (fps, frametime, graph, full); then the settings menu (Plus and Minus) with
+# the monitor as one line over it; on the Interface tab its position goes to Bottom right (the line moves below the
+# menu's buttons) and its mode to Graph, through the rows; B closes the menu and the monitor is drawn alone again,
+# graph at bottom right; F10 twice more (full, off); then the main menu with the monitor hidden. Each change is logged
+# (`ui: F10: ...`, `cfg: perf-monitor = ... (menu)`, then `ui: performance monitor <mode> at <corner>: <what it
+# shows>`), and the end of the run gives its cost: docs/tested/settings.md. Built 2026-12-08
+# (docs/dev/reference/perf-monitor.md#how-to-test-it).
+# Run: mtf-recomp --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/perf-monitor-vk.txt
+#      --save-dir <a copy of such a save> --config-dir <an empty folder> --seconds 66
+20 A       # the title movie: skipped
+20.15 -
+24 KEY=F10 # off -> fps
+24.15 -
+27 KEY=F10 # fps -> frametime
+27.15 -
+30 KEY=F10 # frametime -> graph
+30.15 -
+33 KEY=F10 # graph -> full
+33.15 -
+38 PLUS+MINUS   # the menu opens on Graphics: the monitor's line over it, top right
+38.3 -
+38.6 R     # Sound
+38.75 -
+39 R       # Controls
+39.15 -
+39.4 R     # Game
+39.55 -
+39.8 R     # Interface: Menu language focused
+39.95 -
+40.2 DOWN  # Menu size
+40.35 -
+40.6 DOWN  # Performance monitor (Full)
+40.75 -
+41 DOWN    # Monitor position (Top right)
+41.15 -
+41.4 RIGHT # Bottom left
+41.55 -
+41.8 RIGHT # Bottom right: the line below the menu's buttons
+41.95 -
+43.4 UP    # Performance monitor
+43.55 -
+43.8 LEFT  # Full -> Graph
+43.95 -
+45 B       # the menu closes: the monitor alone, graph at bottom right
+45.15 -
+50 KEY=F10 # graph -> full
+50.15 -
+55 KEY=F10 # full -> off
+55.15 -
+57 A       # the title screen: the main menu, the monitor hidden
+57.15 -

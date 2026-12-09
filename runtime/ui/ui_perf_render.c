@@ -1,0 +1,209 @@
+// The performance monitor drawn by the CPU on fixed numbers (see ui_perf_render.h).
+// doc: docs/dev/reference/perf-monitor.md#how-to-test-it
+#include "ui_perf_render.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/png.h"
+#include "ui_font.h"
+#include "ui_image.h"
+#include "ui_perf.h"
+#include "ui_raster.h"
+#include "ui_strings.h"
+
+// ---- the fixed source: a minute of frames at the 60 Hz pace with a small jitter and some late frames, a GPU time,
+// pipelines made at three moments, five threads at fixed shares, fixed memory figures
+#define S_NS 1000000000ull
+#define NOW_NS (100 * S_NS)
+static PerfFrame g_f[PERF_FRAMES];
+static int g_nf;
+static uint64_t g_now;   // the update in progress: the source answers as of then
+
+static void make_frames(void) {
+    if (g_nf) return;
+    uint32_t r = 12345;
+    uint64_t gaps[PERF_FRAMES];
+    for (int i = 0; i < PERF_FRAMES; i++) {   // i: frames before the newest
+        r = r * 1103515245u + 12345u;
+        uint64_t gap = 16666667ull + (uint64_t)((r >> 16) % 1200) * 1000ull - 600000ull;
+        if (i % 97 == 41) gap = 21000000ull;     // the lows: about one frame in a hundred a little late
+        if (i % 499 == 250) gap = 34000000ull;   // and a missed slot now and then
+        gaps[i] = gap;
+    }
+    gaps[54] = 24500000ull, gaps[126] = 33300000ull, gaps[204] = 58000000ull;   // late frames in the graph's 4 s
+    uint64_t at = NOW_NS - 5000000ull;
+    for (int i = 0; i < PERF_FRAMES; i++) {
+        int k = PERF_FRAMES - 1 - i;   // oldest first
+        g_f[k] = (PerfFrame){10000u + (uint64_t)k, at, gaps[i], 5200000ull + gaps[i] / 40, gaps[i] * 29 / 10};
+        at -= gaps[i];
+    }
+    g_nf = PERF_FRAMES;
+}
+
+static int f_frames(PerfFrame *out, int cap) {
+    int n = 0;
+    while (n < g_nf && g_f[n].at_ns <= g_now) n++;   // the frames presented by then
+    int first = n > cap ? n - cap : 0;
+    memcpy(out, g_f + first, sizeof *out * (size_t)(n - first));
+    return n - first;
+}
+
+static float f_gpu(uint64_t frame) {
+    if (frame + 2 > g_f[g_nf - 1].frame) return -1.0f;   // the newest two: their GPU work not completed yet
+    int t = (int)(frame % 60);
+    return 8.5f + (float)(t < 30 ? t : 60 - t) * 0.05f;
+}
+
+static uint64_t f_pipes(void) {
+    uint64_t n = 1800;
+    n += g_now + 3400000000ull >= NOW_NS ? 2 : 0;
+    n += g_now + 2100000000ull >= NOW_NS ? 3 : 0;
+    n += g_now + 900000000ull >= NOW_NS ? 1 : 0;
+    return n;
+}
+
+static int f_vram(uint64_t *used, uint64_t *budget) {
+    *used = 3887000000ull, *budget = 16000000000ull;
+    return 1;
+}
+
+static int f_ram(uint64_t *game, uint64_t *used, uint64_t *total) {
+    *game = 2480000000ull, *used = 21050000000ull, *total = 68610000000ull;
+    return 1;
+}
+
+static int f_threads(UiPerfThread *out, int cap) {
+    static const struct { const char *name; double share; } T[] = {
+        {"MainThread", 0.38}, {"vk-replay", 0.51}, {"vk-present", 0.07}, {"", 0.12}, {"settings menu", 0.01}};
+    int n = 0;
+    for (unsigned i = 0; i < sizeof T / sizeof T[0] && n < cap; i++, n++) {
+        out[n].id = 100 + i, out[n].cpu_ns = (uint64_t)(T[i].share * (double)g_now);
+        snprintf(out[n].name, sizeof out[n].name, "%s", T[i].name);
+    }
+    return n;
+}
+
+static uint32_t f_cpus(void) { return 16; }
+
+static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_vram, f_ram, f_threads, f_cpus};
+
+void ui_perf_fixed_stats(UiPerfStats *s, UiPerfMode mode) {
+    memset(s, 0, sizeof *s);
+    make_frames();
+    UiPerfModel m;
+    if (!ui_perf_model_init(&m)) return;
+    static const double AT[] = {-3.8, -3.0, -2.0, -0.6, 0.0};   // seconds from now: the updates
+    for (unsigned i = 0; i < sizeof AT / sizeof AT[0]; i++) {
+        g_now = (uint64_t)((double)NOW_NS + AT[i] * 1e9);
+        ui_perf_model_update(&m, &FIXED, mode, g_now);
+    }
+    *s = m.s;
+    ui_perf_model_free(&m);
+    s->win_w = 1920, s->win_h = 1080, s->vsync = 1;
+    s->version = "mtf-recomp v2, game 1.1.1";
+    s->gpu = "The GPU's name, as its driver gives it";
+}
+
+// ---- the court: sky, a wall, the court's blue in perspective, its white lines and the net
+static void stroke(UiList *l, float ax, float ay, float bx, float by, float w, uint32_t rgba) {
+    float dx = bx - ax, dy = by - ay, len = sqrtf(dx * dx + dy * dy);
+    if (len <= 0) return;
+    float nx = -dy / len * w * 0.5f, ny = dx / len * w * 0.5f;
+    const float q[8] = {ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny};
+    ui_convex(l, q, 4, rgba, 1.0f);
+}
+
+void ui_perf_court(UiList *l) {
+    UiRect s = ui_screen(l);
+    ui_rect_vgrad(l, (UiRect){s.x, s.y, s.w, s.h * 0.40f}, UI_RGBA(246, 250, 253, 255), UI_RGBA(176, 218, 242, 255));
+    ui_rect(l, (UiRect){s.x, s.y + s.h * 0.40f, s.w, s.h * 0.05f}, UI_RGBA(46, 110, 84, 255));
+    ui_rect_vgrad(l, (UiRect){s.x, s.y + s.h * 0.45f, s.w, s.h * 0.55f}, UI_RGBA(78, 156, 104, 255),
+                  UI_RGBA(96, 178, 120, 255));
+    float cx = s.x + s.w * 0.5f, y0 = s.y + s.h * 0.48f, y1 = s.y + s.h * 0.99f, a = s.w * 0.21f, b = s.w * 0.45f;
+    const float court[8] = {cx - a, y0, cx + a, y0, cx + b, y1, cx - b, y1};
+    ui_convex(l, court, 4, UI_RGBA(56, 128, 206, 255), 1.0f);
+    const uint32_t white = UI_RGBA(250, 252, 255, 255);
+    stroke(l, cx - a, y0, cx + a, y0, 3, white);
+    stroke(l, cx - b, y1, cx + b, y1, 5, white);
+    stroke(l, cx - a, y0, cx - b, y1, 4, white);
+    stroke(l, cx + a, y0, cx + b, y1, 4, white);
+    float t = 0.62f, ys = y0 + (y1 - y0) * t, ws = a + (b - a) * t;   // the near service line and the centre line
+    stroke(l, cx - ws, ys, cx + ws, ys, 4, white);
+    stroke(l, cx, y0 + (y1 - y0) * 0.22f, cx, ys, 4, white);
+    float yn = y0 + (y1 - y0) * 0.22f, wn = a + (b - a) * 0.22f;
+    ui_rect(l, (UiRect){cx - wn - 30, yn - 46, 2 * wn + 60, 46}, UI_RGBA(30, 34, 40, 150));   // the net
+    ui_rect(l, (UiRect){cx - wn - 30, yn - 50, 2 * wn + 60, 6}, white);
+}
+
+// ---- the pictures
+static int fonts(char *why, size_t cap, char *was, size_t was_cap) {
+    if (!ui_fonts_open(why, cap)) return 0;
+    snprintf(was, was_cap, "%s", ui_strings_code());
+    ui_strings_language("en");   // the pictures and the golden scene are in English
+    ui_fonts_language("en");
+    return 1;
+}
+
+static void draw_golden(UiList *l) {
+    static const UiPerfMode MODE[4] = {UI_PERF_FPS, UI_PERF_FRAMETIME, UI_PERF_GRAPH, UI_PERF_FULL};
+    static const UiPerfCorner AT[4] = {UI_PERF_TOP_LEFT, UI_PERF_TOP_RIGHT, UI_PERF_BOTTOM_LEFT, UI_PERF_BOTTOM_RIGHT};
+    static UiPerfStats s;   // large: not on the stack
+    ui_perf_court(l);
+    for (int i = 0; i < 4; i++) {
+        ui_perf_fixed_stats(&s, MODE[i]);
+        ui_perf_draw(l, &s, MODE[i], AT[i], 0);
+    }
+}
+
+static void raster(UiList *l, uint8_t *rgb, uint32_t w, uint32_t h) {
+    memset(rgb, 0, (size_t)w * h * 3);
+    OvList v = ui_list_view(l);
+    ui_raster(&v, rgb, w, h, (uint64_t)w * 3);
+}
+
+int ui_perf_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap) {
+    char was[16];
+    if (!fonts(why, cap, was, sizeof was)) return 0;
+    UiList l = {0};
+    ui_list_begin(&l, w, h, 1.0f);
+    ui_list_textures(&l, ui_atlas(), ui_image_sheet());
+    draw_golden(&l);
+    raster(&l, rgb, w, h);
+    ui_list_free(&l);
+    ui_strings_language(was);
+    return 1;
+}
+
+int ui_perf_render_pages(const char *dir, char *why, size_t cap) {
+    const uint32_t w = 1920, h = 1080;
+    uint8_t *rgb = malloc((size_t)w * h * 3);
+    static UiPerfStats s;
+    char path[1200], was[16];
+    int n = 0;
+    if (!rgb) return snprintf(why, cap, "out of memory"), -1;
+    if (!fonts(why, cap, was, sizeof was)) return free(rgb), -1;
+    UiList l = {0};
+    ui_list_begin(&l, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H, 1.0f);
+    ui_list_textures(&l, ui_atlas(), ui_image_sheet());
+    draw_golden(&l);
+    raster(&l, rgb, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H);
+    snprintf(path, sizeof path, "%s/perf-golden.png", dir);
+    n += png_write_rgb(path, rgb, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H, (uint64_t)UI_PERF_GOLDEN_W * 3) != 0;
+    for (int m = UI_PERF_FPS; m < UI_PERF_MODES; m++) {
+        ui_list_begin(&l, w, h, 1.0f);
+        ui_list_textures(&l, ui_atlas(), ui_image_sheet());
+        ui_perf_court(&l);
+        ui_perf_fixed_stats(&s, (UiPerfMode)m);
+        ui_perf_draw(&l, &s, (UiPerfMode)m, UI_PERF_TOP_RIGHT, 0);
+        raster(&l, rgb, w, h);
+        snprintf(path, sizeof path, "%s/perf-%s.png", dir, ui_perf_mode_name((UiPerfMode)m));
+        n += png_write_rgb(path, rgb, w, h, (uint64_t)w * 3) != 0;
+    }
+    ui_list_free(&l);
+    free(rgb);
+    ui_strings_language(was);
+    return n;
+}

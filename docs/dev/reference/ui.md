@@ -151,7 +151,9 @@ reads; it is held the same way (it is one of input's devices).
 `ui_main.c/.h`. The menu's thread waits on a condition while the menu is closed: nothing of the menu runs per frame.
 F1 (the window's key observer, on the present thread) and Plus with Minus (input's filter, on hid's thread) wake it.
 While open it reads the devices, acts, draws the menu into a draw list and hands a copy to the overlay about 60 times
-a second, never waiting for the picture. F11 (also through the key observer) changes the full-screen setting.
+a second, never waiting for the picture. F11 (also through the key observer) changes the full-screen setting. The
+same thread draws the performance monitor on the same list, alone while the menu is closed and as one line over it
+while it is open; F10 steps through its modes (`perf-monitor.md#how-it-works`).
 
 ### Pause
 

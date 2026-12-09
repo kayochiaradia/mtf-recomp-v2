@@ -11,6 +11,7 @@
 
 #include "base/cfg.h"
 #include "base/log.h"
+#include "base/perf_frames.h"
 #include "base/prof.h"
 #include "kernel/kernel.h"
 #include "platform/platform.h"
@@ -48,6 +49,7 @@ void frames_on_present(uint64_t frames, uint64_t display_ns) {
     uint64_t dcpu = g_presenter == self && g_frames ? cpu - g_last_cpu : 0, dproc = g_frames ? proc - g_last_proc : 0;
     uint64_t gap = g_frames ? wall - g_last_wall : 0;
     prof_frame(frames);
+    perf_frames_push(frames, g_start + wall, gap, dcpu, dproc);   // the on-screen monitor's ring (perf-monitor.md)
     g_frames = frames, g_presenter = self, g_last_cpu = cpu, g_last_proc = proc, g_last_wall = wall;
     g_cpu_sum += dcpu, g_gap_sum += gap;
     if (dcpu > g_cpu_max) g_cpu_max = dcpu;

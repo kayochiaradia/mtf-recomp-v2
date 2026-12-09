@@ -114,12 +114,24 @@ void ma_probe(void (*fn)(void)) {
     plat_mutex_unlock(&g_lock);
 }
 
-void ma_heaps(int (*fn)(MaHeap *, int)) { g_heaps = fn; }
+void ma_heaps(int (*fn)(MaHeap *, int)) { __atomic_store_n(&g_heaps, fn, __ATOMIC_RELEASE); }
+
+// doc: docs/dev/reference/perf-monitor.md#the-sources
+int ma_gpu_memory(uint64_t *used, uint64_t *budget) {
+    int (*fn)(MaHeap *, int) = __atomic_load_n(&g_heaps, __ATOMIC_ACQUIRE);
+    MaHeap heaps[MA_HEAPS];
+    int n = fn ? fn(heaps, MA_HEAPS) : 0, told = 0;
+    *used = *budget = 0;
+    for (int h = 0; h < n && h < MA_HEAPS; h++)
+        if (heaps[h].device_local && heaps[h].budget) *used += heaps[h].usage, *budget += heaps[h].budget, told = 1;
+    return told;
+}
 
 void ma_reset(void) {
     plat_mutex_lock(&g_lock);
     g_nrows = g_nranges = g_nprobes = 0;
-    g_heaps = NULL, g_exe = g_images = g_mapped = g_other = 0;
+    __atomic_store_n(&g_heaps, NULL, __ATOMIC_RELEASE);
+    g_exe = g_images = g_mapped = g_other = 0;
     plat_mutex_unlock(&g_lock);
 }
 
@@ -232,7 +244,8 @@ static void host_report(const char *when) {
 
 static void gpu_report(const char *when) {
     MaHeap heaps[MA_HEAPS];
-    int n = g_heaps ? g_heaps(heaps, MA_HEAPS) : 0;
+    int (*fn)(MaHeap *, int) = __atomic_load_n(&g_heaps, __ATOMIC_ACQUIRE);
+    int n = fn ? fn(heaps, MA_HEAPS) : 0;
     for (int h = 0; h < n && h < MA_HEAPS; h++) {
         uint64_t sum = 0;
         int rows = 0;

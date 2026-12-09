@@ -23,6 +23,7 @@
 #include "frames.h"
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
+#include "backend/gfx_perf.h"
 #include "replay/replay.h"
 #include "vk/vk_backend.h"
 #include "hostfn.h"
@@ -166,6 +167,7 @@ static int choose_gpu(const char *run) {
         b = gfx_capture_wrap(b, path, frames);
     }
     gfx_backend_set(b);
+    if (!strcmp(cfg_str("gpu"), "vulkan")) gfx_perf_set(vk_perf());   // the performance monitor's GPU numbers
     if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) gfx_overlay_set(vk_overlay());   // the settings menu's
     rt_log("gpu: %s back end%s", b->name, frames ? " (captured)" : "");
     return 1;

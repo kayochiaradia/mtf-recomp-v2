@@ -99,3 +99,30 @@
 #define UI_FOOT_GAP 30.0f
 #define UI_KEY 24.0f
 #define UI_KEY_GAP 9.0f
+
+// ---- the performance monitor (perf-monitor.md#how-it-looks): the menu's colours on a dim plate that keeps the text
+// readable over a bright court; the GPU's time in a cool blue apart from the ball's lime and the flame
+#define UI_C_PERF_PLATE UI_RGBA(9, 10, 13, 196)       // the shade's colour at .77
+#define UI_C_PERF_PILL UI_RGBA(0, 0, 0, 110)          // behind the one line over the open menu
+#define UI_C_PERF_CHART UI_RGBA(255, 255, 255, 14)
+#define UI_C_PERF_PACE UI_RGBA(255, 255, 255, 170)    // the dashed 60 Hz line
+#define UI_C_PERF_PACE_EDGE UI_RGBA(0, 0, 0, 150)     // its dark edge, seen over the bars
+#define UI_C_PERF_GPU UI_HEX(0x6cc6ff, 255)
+#define UI_PERF_MARGIN 24.0f        // from the window's edge
+#define UI_PERF_PAD 14.0f
+#define UI_PERF_RADIUS 10.0f
+#define UI_PERF_BIG 44.0f           // the frame rate
+#define UI_PERF_UNIT 13.0f          // "FPS", "ms"
+#define UI_PERF_MS 22.0f            // the frame time
+#define UI_PERF_LABEL 10.5f         // "1% LOW", the rows' labels
+#define UI_PERF_LABEL_TRACK 1.4f
+#define UI_PERF_VALUE 13.0f
+#define UI_PERF_TOP_H 54.0f         // the frame rate's row
+#define UI_PERF_LOWS_H 22.0f        // the lows' row
+#define UI_PERF_CHART_H 92.0f
+#define UI_PERF_LEGEND_H 22.0f
+#define UI_PERF_ROW_H 21.0f
+#define UI_PERF_ROW_LABEL_W 104.0f
+#define UI_PERF_FOOT_SIZE 11.0f
+#define UI_PERF_FOOT_H 16.0f
+#define UI_PERF_LINE_SIZE 14.0f     // the one line over the open menu

@@ -169,6 +169,34 @@ Default: Medium. Takes effect at once. In `settings.toml`: `menu-size`.
 | Medium | The default. |
 | Large | Larger text, for a TV across the room. |
 
+### Performance monitor
+
+**Performance monitor** Numbers over the game: frames per second, the time of a frame and, in Full, the graphics card,
+the processor and memory. F10 steps through these choices while you play. Off by default: the console shows none.
+
+Default: Off. Takes effect at once. In `settings.toml`: `perf-monitor`.
+
+| Choice | What it does |
+|---|---|
+| Off | Nothing over the game. The default. |
+| FPS | Frames per second only, in a small box. |
+| Frame time | Frames per second, the time of a frame, and how slow the slowest 1% and 0.1% of frames of the last 30 seconds were. |
+| Graph | Frame time, with the last four seconds of frames drawn as a graph. |
+| Full | The graph, with the graphics card's time per frame, new shader pipelines, the busiest threads, memory and the window. |
+
+**Monitor position** The corner of the window the monitor sits in. While this menu is open it shrinks to one line above
+the menu's title (top corners) or below its buttons (bottom corners).
+
+Default: Top right. Takes effect at once. In `settings.toml`: `perf-position`. Shown when: Performance monitor is not
+Off.
+
+| Choice | What it does |
+|---|---|
+| Top left | The window's top left corner. |
+| Top right | The window's top right corner. The default. |
+| Bottom left | The window's bottom left corner. |
+| Bottom right | The window's bottom right corner. |
+
 ### About
 
 **About** The version, your graphics card and its driver, where your saves and settings are, and the licences.

@@ -11,6 +11,7 @@ checks those anchors exist.
 | `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
 | `build.md` | Building the runtime: the CPU variants and the start-up check, 64-bit only, running, exit codes, options. |
 | `settings.md` | (plano-7 M1) The settings: the one table (`cfg_table.toml`) and its generator, text keys, appliers, checks and capabilities, `settings.toml` (the TOML subset, precedence, where it is, saving), the menu's interface (rows, states, set, restore, the restart and advanced lists). |
+| `perf-monitor.md` | The performance monitor over the game (F10): its modes, the frame ring, its sources, what each number means, its look over the court and over the menu, what it costs, what MK8DX's monitor shows that it does not and why. |
 | `ui.md` | (plano-7 M2, M3) The settings menu over the game: the overlay interface and its Vulkan implementation, the draw list, text, theme, logo and icon, texts, the menu's model, pages, view, controls and hold on the controllers, the game's pause (focus), the CPU rasteriser of its golden test and doc pictures. |
 | `kernel.md` | The kernel: the process, SVCs, results, handles, events, shared memory, GetInfo, time, IPC, crash reports, log, platform, self-tests. |
 | `memory.md` | The guest's address space and the memory SVCs. |

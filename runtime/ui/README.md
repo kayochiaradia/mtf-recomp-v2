@@ -1,22 +1,27 @@
 # runtime/ui
 
-(Plan 7, stages M2 and M3.) The settings menu over the game: F1, or Plus and Minus together on a controller. The top
-layer of the runtime: it includes `core` (the settings, log, platform), `input` (the controllers' hold, the keyboard
-map) and the overlay interface of `gfx/backend/gfx_overlay.h`, never Vulkan. Reference: `docs/dev/reference/ui.md`.
+(Plan 7, stages M2 and M3.) The settings menu over the game: F1, or Plus and Minus together on a controller; and
+the performance monitor (F10). The top layer of the runtime: it includes `core` (the settings, log, platform, the
+frame ring), `input` (the controllers' hold, the keyboard map) and the interfaces of `gfx/backend/gfx_overlay.h` and
+`gfx_perf.h`, never Vulkan. Reference: `docs/dev/reference/ui.md`, `docs/dev/reference/perf-monitor.md`.
 
 | File | Contents |
 |---|---|
 | `ui_draw.c/.h` | The draw list: virtual 1920 x 1080 units to window pixels; rectangles, gradients, soft-edged convex shapes, lines, glyph and image quads, clip rectangles |
 | `ui_font.c/.h` | The glyph atlas: the project's font set rasterised with stb_truetype on demand, the fallback order by language, bold, button icons |
 | `ui_text.c/.h` | UTF-8 text on the list: styles (size, weight, letter spacing, upper case), measuring, wrapping |
-| `ui_theme.h` | The mock's colours, sizes and spacing |
+| `ui_theme.h` | The mock's colours, sizes and spacing; the performance monitor's (`UI_PERF_*`) |
 | `ui_image.c/.h` | The image sheet: the project's logo (`tools/brand/make_icon.py`) |
 | `ui_strings.c/.h` | The menu's texts by key in its language (`assets/strings`, compiled in) |
 | `ui_menu.c/.h` | The model: tabs, pages and links, items, focus, scroll, the two questions, actions on the settings |
 | `ui_pages.c/.h` | The pages the menu fills itself: the keyboard's keys, amiibo, About |
 | `ui_view.c/.h` | The model drawn with the theme: shade, header, tabs, list, detail pane, footer prompts, questions |
 | `ui_input.c/.h` | Keyboard, mouse and controllers to the model's actions; repeat; which device's prompts |
-| `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now |
+| `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now; the performance monitor's schedule, F10 and its settings' appliers |
 | `ui_raster.c/.h` | The CPU rasteriser of overlay lists (the golden test, the docs' pictures) |
 | `ui_render.c/.h` | The golden scene and `--ui-render=DIR` (every page as PNG) |
+| `ui_perf.c/.h` | The performance monitor's view: a `UiPerfStats` drawn for a mode and corner, or as one line over the open menu |
+| `ui_perf_model.c/.h` | Its model: the source interface (`UiPerfSource`), the rate, the lows, the graph's bars, the pipelines, the threads' shares |
+| `ui_perf_source.c/.h` | The run's source: the frame ring, `gfx_perf`, the memory and CPU accounts, the platform |
+| `ui_perf_render.c/.h` | Its fixed numbers, a court of plain shapes, its golden picture and docs pictures |
 | `ui_stb.c` | stb_truetype's and stb_image's implementations (third-party code, built with its warnings off) |

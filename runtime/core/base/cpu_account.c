@@ -41,17 +41,25 @@ void ca_counts(CaSite s, uint64_t *wakes, uint64_t *idle) {
     *idle = s > 0 && s <= MAX_SITES ? g_sites[s].idle : 0;
 }
 
-void ca_namer(int (*fn)(uint32_t, char *, size_t)) { g_namer = fn; }
+void ca_namer(int (*fn)(uint32_t, char *, size_t)) { __atomic_store_n(&g_namer, fn, __ATOMIC_RELEASE); }
+
+int ca_label(uint32_t os_id, char *out, size_t n) {
+    int (*fn)(uint32_t, char *, size_t) = __atomic_load_n(&g_namer, __ATOMIC_ACQUIRE);
+    if (n) out[0] = 0;
+    return fn && n && fn(os_id, out, n);
+}
 
 void ca_reset(void) {
     plat_mutex_lock(&g_lock);
-    g_nsites = 0, g_t0 = 0, g_namer = NULL;
+    g_nsites = 0, g_t0 = 0;
+    __atomic_store_n(&g_namer, NULL, __ATOMIC_RELEASE);
     plat_mutex_unlock(&g_lock);
 }
 
 // A thread's CPU time: by the processor's cycle counter where the system has it (platform.h: the tick-sampled user
 // and kernel times overcharge a thread that wakes in step with the clock), else user + kernel.
 static uint64_t cpu_of(const PlatThreadInfo *t) { return t->run_ns ? t->run_ns : t->user_ns + t->kernel_ns; }
+uint64_t ca_thread_cpu(const PlatThreadInfo *t) { return cpu_of(t); }
 
 static int by_cpu(const void *a, const void *b) {
     const PlatThreadInfo *x = a, *y = b;
@@ -83,7 +91,7 @@ void ca_report(void) {
     for (int i = 0; i < n; i++) {
         uint64_t cpu = cpu_of(&t[i]);
         char label[200] = "";
-        if (g_namer && !g_namer(t[i].id, label, sizeof label)) label[0] = 0;
+        ca_label(t[i].id, label, sizeof label);
         sum += cpu;
         if (f)
             fprintf(f, "%s\t%u\t%d\t%.3f\t%.3f\t%.3f\t%s\n", t[i].name[0] ? t[i].name : "(not the runtime's)", t[i].id,
