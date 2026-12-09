@@ -209,6 +209,39 @@ class TextFontTests(unittest.TestCase):
         latin.drawing("A", 10)(pen)
         self.assertEqual(pen.value[0], ("moveTo", ((20 * s + 10, 0),)))
 
+    def test_an_added_glyph_taller_than_the_consoles_box_is_brought_inside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = text_fonts.TextFont(0, "x.ttf", "X", None, "merged", None, latin="stand-in.ttf")
+            (Path(d) / "stand-in.ttf").write_bytes(latin_font())
+            latin = text_fonts.Latin(spec, Path(d))
+        pen = BoundsPen(None)
+        latin.drawing("baht", 0, fit=True)(pen)      # 1800 units tall once scaled past the box of 1131 + 369
+        x0, y0, x1, y1 = pen.bounds
+        self.assertAlmostEqual(y1, 1131, delta=1)
+        self.assertAlmostEqual(y0, -369, delta=1)
+        self.assertAlmostEqual((x0 + x1) / 2, 300 * latin.scale, delta=1)   # made smaller about its middle
+        pen = BoundsPen(None)
+        latin.drawing("H", 0, fit=True)(pen)          # one inside the box is only scaled
+        self.assertEqual(pen.bounds, (50 * latin.scale, 0, 600 * latin.scale, 700 * latin.scale))
+
+    def test_the_coverage_lists_name_characters_and_aliases_from_private_use_only(self):
+        for t in text_fonts.TYPES:
+            cov = text_fonts.coverage(t.type)
+            pua = range(0xE000, 0xF900)
+            self.assertFalse([c for c in cov.add if c in pua], t.type)           # added: standard characters
+            self.assertTrue(cov.controls <= set(range(0x20)), t.type)
+            self.assertTrue(all(p in pua and c not in pua for p, c in cov.alias.items()), t.type)
+        self.assertEqual(text_fonts.parse_ranges("0041 0100-0102"), {0x41, 0x100, 0x101, 0x102})
+        self.assertEqual(text_fonts.parse_aliases("E78D=FE10 F001=FB01"), {0xE78D: 0xFE10, 0xF001: 0xFB01})
+
+    def test_the_eten_cells_and_compatibility_ideographs(self):
+        # cp950's private-use code points of Big5's ETEN rows: circled one, small roman eight, the kana repeat mark
+        self.assertEqual([text_fonts.eten(p) for p in (0xF6B1, 0xF6CC, 0xF6F0)], [0x2460, 0x2177, 0x3005])
+        self.assertIsNone(text_fonts.eten(0xF7EF))   # C8A5: no character (compare_console.KNOWN_GAPS)
+        self.assertEqual(text_fonts.coverage(3).alias[0xF6DF], 0x5EF4)   # one Big5-HKSCS leaves undecoded
+        self.assertEqual(text_fonts.canonical(0xF92C), 0x90CE)
+        self.assertIsNone(text_fonts.canonical(0x4E00))
+
     def test_the_windows_box_holds_the_code_pages_glyphs_only(self):
         spec = text_fonts.TextFont(0, "x.ttf", "X", None, "merged", None)
         for cap, ascent in ((700, 1131), (1200, 1200)):

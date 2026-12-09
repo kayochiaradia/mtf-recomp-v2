@@ -74,7 +74,10 @@ THRESHOLDS = {
     'main menu box': 40,     # each of MAIN_MENU
 }
 # code points the console has that the set does not, with the reason (docs/dev/reference/fonts.md#what-we-ship)
-KNOWN_GAPS: dict[int, tuple[tuple[int, int, str], ...]] = {}
+KNOWN_GAPS: dict[int, tuple[tuple[int, int, str], ...]] = {
+    3: ((0xF7EF, 0xF816, "Big5 ETEN cells C8A5 to C8CC: no Big5 table gives them a character (the WHATWG index "
+                         "has none); the console's font draws its own digit pairs there"),),
+}
 
 
 class CompareError(RuntimeError):

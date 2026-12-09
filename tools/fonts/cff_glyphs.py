@@ -12,7 +12,7 @@ counter-clockwise, PostScript's direction; no subroutine calls). A glyph moved s
 to its first move: every later move of a Type 2 charstring is relative, so the whole outline follows; when that first
 move is inside a subroutine (shared, not changed), a move of dx goes in front of it. Its old explicit width is dropped
 and the new one written in front. Stem hints must come before the first move, so a glyph with hints is refused (the
-set's fonts are subset without hints). An added glyph takes the next free CID and the font descriptor of a glyph named
+set's fonts are subset without hints). An added glyph takes the lowest free CID and the font descriptor of a glyph named
 by the caller. The horizontal metrics, and the vertical ones when the font has them, are kept in step. Used by
 text_fonts.py.
 """
@@ -73,25 +73,24 @@ class CffGlyphs:
         self.charstrings = self.top.CharStrings
         self.order = font.getGlyphOrder()
         self.gid = {name: i for i, name in enumerate(self.order)}
-        cids = [int(n[3:]) for n in self.order if n.startswith('cid') and n[3:].isdigit()]
-        self.next_cid = 1 + max(cids, default=len(self.order))
+        taken = {int(n[3:]) for n in self.order if n.startswith('cid') and n[3:].isdigit()}
+        # a CID is 16 bits and Noto Sans CJK's reach 65534: new glyphs take the free ones, the lowest first
+        self.free_cids = (c for c in range(1, 0x10000) if c not in taken)
 
     def private(self, name: str):
         if self.cid:
             return self.top.FDArray[self.top.FDSelect[self.gid[name]]].Private
         return self.top.Private
 
-    def width(self, name: str) -> int:
-        return self.font['hmtx'][name][0]
-
     def _width_arg(self, private, width: int) -> list[int]:
         return [] if width == private.defaultWidthX else [width - private.nominalWidthX]
 
-    def draw_new(self, name: str, draw, width: int) -> None:
-        """Replaces the glyph's outline with what `draw(pen)` draws (font units, TrueType's clockwise contours)."""
+    def draw_new(self, name: str, draw, width: int, reverse: bool = True) -> None:
+        """Replaces the glyph's outline with what `draw(pen)` draws in font units: TrueType's clockwise contours,
+        turned, or with reverse=False a PostScript outline (another CFF font's glyph) as it is."""
         private = self.private(name)
         pen = T2CharStringPen(None, None)
-        draw(ReverseContourPen(pen))
+        draw(ReverseContourPen(pen) if reverse else pen)
         cs = pen.getCharString(private=private, globalSubrs=self.charstrings.globalSubrs)
         cs.program[:0] = self._width_arg(private, width)
         self.charstrings[name] = cs
@@ -111,10 +110,12 @@ class CffGlyphs:
         self.charstrings[name] = T2CharString(program=program, private=private, globalSubrs=old.globalSubrs)
         self.font['hmtx'][name] = (width, self.font['hmtx'][name][1] + dx)   # the vertical metrics do not change
 
-    def add(self, draw, width: int, like: str) -> str:
-        """A new glyph drawn by `draw(pen)`, in the font descriptor of glyph `like`; returns its name."""
-        name = f'cid{self.next_cid:05d}'
-        self.next_cid += 1
+    def add(self, draw, width: int, like: str, reverse: bool = True) -> str:
+        """A new glyph drawn by `draw(pen)` (as draw_new), in the font descriptor of glyph `like`; returns its name."""
+        cid = next(self.free_cids, None)
+        if cid is None:
+            raise CffEditError('no free CID left')
+        name = f'cid{cid:05d}'
         index = self.charstrings.charStringsIndex
         self.charstrings.charStrings[name] = len(index)
         index.append(T2CharString(program=['endchar'], private=self.private(like),
@@ -126,7 +127,7 @@ class CffGlyphs:
         if self.top.charset is not self.order:   # fontTools' glyph order of a CFF font is often its charset list
             self.top.charset.append(name)
         self.font.setGlyphOrder(self.order)
-        self.draw_new(name, draw, width)
+        self.draw_new(name, draw, width, reverse)
         return name
 
     def bounds(self, name: str):

@@ -11,7 +11,7 @@ A build is kept while its stamp (the pins, these scripts, buttons.toml, fontTool
 
 Output (build/fonts, copied beside the executable as fonts/ by an installer: docs/dev/reference/fonts.md#install):
   standard.ttf, chinese-simplified.otf, chinese-simplified-ext.ttf, chinese-traditional.otf, korean.otf, buttons.ttf,
-  buttons.map, OFL-Noto-Sans.txt, OFL-Noto-Sans-CJK.txt, OFL-MTFR-Buttons.txt, stamp.json
+  buttons.map, OFL-Noto-Sans.txt, OFL-Noto-Sans-CJK.txt, OFL-Noto-Sans-Symbols.txt, OFL-MTFR-Buttons.txt, stamp.json
 doc: docs/dev/reference/fonts.md#rebuild
 
 Usage: uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]
@@ -41,7 +41,9 @@ import text_fonts  # noqa: E402
 SHARED_MEMORY = 0x1100000
 HEADER = 8
 LICENCES = {'Noto Sans OFL.txt': 'OFL-Noto-Sans.txt', 'Noto Sans CJK LICENSE': 'OFL-Noto-Sans-CJK.txt'}
-SCRIPTS = ('build_fonts.py', 'text_fonts.py', 'cff_glyphs.py', 'button_font.py', 'buttons.toml')
+# Noto Sans Math, Symbols and Symbols 2: the OFL text (the same as Noto Sans') under their own copyright notices
+SYMBOLS_LICENCE = 'OFL-Noto-Sans-Symbols.txt'
+SCRIPTS = ('build_fonts.py', 'text_fonts.py', 'cff_glyphs.py', 'coverage.toml', 'button_font.py', 'buttons.toml')
 BUTTONS_COPYRIGHT = ('Copyright 2026 the mtf-recomp-v2 contributors (MTFR Buttons: the drawings).\n'
                      'Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) '
                      '(the letters, from Noto Sans Bold).\n')
@@ -70,7 +72,17 @@ def stamp_of(src: dict[str, Path]) -> str:
 
 def files() -> list[str]:
     return [t.file for t in text_fonts.TYPES] + [button_font.FILE, button_font.MAP] + list(LICENCES.values()) + \
-        ['OFL-MTFR-Buttons.txt']
+        [SYMBOLS_LICENCE, 'OFL-MTFR-Buttons.txt']
+
+
+def symbols_notice(src: dict[str, Path]) -> str:
+    """The copyright notices of Noto Sans Math, Symbols and Symbols 2, as their fonts give them, one per line."""
+    from fontTools.ttLib import TTFont
+    lines = []
+    for file in text_fonts.SYMBOL_FONTS:
+        notice = TTFont(src[file], lazy=True)['name'].getDebugName(0)
+        lines.append(f'{notice} ({file.removesuffix(".ttf")})')
+    return '\n'.join(lines) + '\n'
 
 
 def shared_memory_bytes(sizes: list[int]) -> int:
@@ -116,6 +128,7 @@ def build(out: Path, jobs: int, force: bool = False) -> dict:
     ofl = src['Noto Sans OFL.txt'].read_text(encoding='utf-8')
     body = ofl[ofl.index('This Font Software'):]
     (tmp / 'OFL-MTFR-Buttons.txt').write_text(BUTTONS_COPYRIGHT + '\n' + body, encoding='utf-8', newline='\n')
+    (tmp / SYMBOLS_LICENCE).write_text(symbols_notice(src) + '\n' + body, encoding='utf-8', newline='\n')
     sizes = [f['bytes'] for f in facts]
     shm = shared_memory_bytes(sizes)
     if shm > SHARED_MEMORY:
@@ -145,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     for f in r['fonts']:
         print(f"fonts: type {f['type']} {f['file']}: {f['glyphs']} glyphs, {f['code_points']} code points, "
               f"{f['bytes']} bytes")
+        if f.get('not_found'):
+            print(f"fonts:   coverage.toml characters no source has: {f['not_found']}")
     print(f"fonts: {a.out}; shared memory {r['shared_memory']:#x} of {SHARED_MEMORY:#x} bytes; {r['seconds']} s")
     return 0
 

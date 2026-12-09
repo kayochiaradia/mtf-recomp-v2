@@ -44,25 +44,44 @@ the button font's character map is set for the run's controller family (below). 
 ### What we ship
 
 One font per type, each with names of its own (the font engine reports a family name; the game loads several fonts
-into one engine). Built by `tools/fonts/build_fonts.py` into `build/fonts/` (measured 2026-12-08, fontTools 4.69.1,
+into one engine). Built by `tools/fonts/build_fonts.py` into `build/fonts/` (measured 2026-12-09, fontTools 4.69.1,
 skia-pathops 0.9.2):
 
 | Type | The console's role | Our file | Family | Made from | Glyphs | Code points | Bytes |
 |---|---|---|---|---|---|---|---|
-| 0 | standard: Latin, Greek, Cyrillic, Japanese and symbols | `standard.ttf` | MTFR Sans | TrueType drawn from Noto Sans (Latin, Greek, Cyrillic) and Noto Sans CJK JP (its kanji within the cp932 repertoire, every kana and symbol it has) | 11,833 | 12,142 | 2,801,640 |
-| 1 | Chinese simplified | `chinese-simplified.otf` | MTFR Sans SC | Noto Sans CJK SC cut to what it has (GB 18030), its CFF outlines kept; its Latin, Greek and Cyrillic from Noto Sans | 30,708 | 30,890 | 6,914,860 |
-| 2 | Chinese simplified extension | `chinese-simplified-ext.ttf` | MTFR Sans SC Ext | Noto Sans (TrueType) | 2,966 | 2,965 | 330,152 |
-| 3 | Chinese traditional | `chinese-traditional.otf` | MTFR Sans TC | Noto Sans CJK TC within the cp950 (Big5) repertoire with every symbol, kana and Latin letter, CFF kept; its Latin, Greek and Cyrillic from Noto Sans SemiCondensed | 16,099 | 16,060 | 3,591,880 |
-| 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept; its Latin, Greek and Cyrillic from Noto Sans | 19,211 | 19,406 | 2,669,232 |
+| 0 | standard: Latin, Greek, Cyrillic, Japanese and symbols | `standard.ttf` | MTFR Sans | TrueType drawn from Noto Sans (Latin, Greek, Cyrillic) and Noto Sans CJK JP (its kanji within the cp932 repertoire, every kana and symbol it has), the coverage additions | 11,850 | 12,159 | 2,804,040 |
+| 1 | Chinese simplified | `chinese-simplified.otf` | MTFR Sans SC | Noto Sans CJK SC cut to what it has (GB 18030), its CFF outlines kept; its Latin, Greek and Cyrillic from Noto Sans | 30,709 | 30,891 | 6,915,336 |
+| 2 | Chinese simplified extension | `chinese-simplified-ext.ttf` | MTFR Sans SC Ext | Noto Sans (TrueType), the coverage additions (symbols, enclosed and parenthesised forms, CJK punctuation, squared words, GB 18030's private-use aliases) | 3,267 | 3,332 | 392,272 |
+| 3 | Chinese traditional | `chinese-traditional.otf` | MTFR Sans TC | Noto Sans CJK TC within the cp950 (Big5) repertoire with every symbol, kana and Latin letter, CFF kept; its Latin, Greek and Cyrillic from Noto Sans SemiCondensed; the coverage additions (Latin Extended-A, Greek and Cyrillic letters, combining marks, Big5's ETEN cells) | 16,372 | 16,726 | 3,631,956 |
+| 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept; its Latin, Greek and Cyrillic from Noto Sans; the coverage additions | 19,522 | 19,750 | 2,712,404 |
 | 5 | Nintendo extension: button and system icons | `buttons.ttf` | MTFR Buttons | our drawings (`tools/fonts/buttons.toml`), letters from Noto Sans Bold | 358 | 1,028 | 66,916 |
 
-The six take 0xF9E000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
+The six take 0xFC2000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
 keep their CFF outlines because TrueType made them 24.5 MB together, over 0x1100000 (measured on the first build). The
-font engine loads CFF: every `LoadFont` of the set returned error 0 in ja, ko, zh-Hans and zh-Hant (below). With the
-`shared-font` option the files may be anything the engine loads; at most 64 MiB each, not a collection (`.ttc`).
+font engine loads CFF: every `LoadFont` of the set returned error 0 in ja, ko, zh-Hans and zh-Hant (below; measured on
+the set before the coverage additions). With the `shared-font` option the files may be anything the engine loads; at
+most 64 MiB each, not a collection (`.ttc`).
+
+Coverage: each type maps every code point the console's font of the type maps, but 40 in type 3 (below). The rule
+above gives most of them; `tools/fonts/coverage.toml` lists the rest per type, as code point ranges measured with the
+comparison tool (a character set: no glyph or width of the console's): characters to add, each drawn from the first
+pinned font that has it (the type's Noto Sans, the Noto Sans CJK fonts with the type's region first, then Noto Sans
+Math, Noto Sans Symbols, Noto Sans Symbols 2); C0 controls, mapped to an empty glyph a space wide as on the console
+(types 2, 3, 4); and private-use code points the console's font maps, each pointed at the glyph of the standard
+character an encoding standard gives it: in type 2 the 39 of GB 18030 that its 2005 and 2022 editions moved to
+standard characters (vertical punctuation, ideographic description characters, ideographs), in type 3 the 367 of
+Big5's ETEN rows (cp950 puts Big5 C6A1 to C8FE at U+F6B1 to U+F848; Big5-HKSCS decodes them: circled and
+parenthesised numbers, small roman numerals, Kangxi radicals, kana, Cyrillic) and the `fi`, `fl` ligatures at U+F001,
+U+F002. A CJK compatibility ideograph whose canonical ideograph the font has points at that glyph. Symbols and letters
+drawn from Noto Sans and its symbol fonts are scaled with the Latin letters, set a full em in the letterlike-to-arrows
+blocks (U+2100 to U+2BFF) where the console's CJK fonts are (not type 3), and brought inside the console's Windows box
+when taller. Still missing: type 3's 40 code points U+F7EF to U+F816 (Big5 C8A5 to C8CC), which no encoding table
+gives a character (the WHATWG Encoding Standard's Big5 index has none); the console's font draws pieces of digit
+pairs there, which no text spells.
 
 Also in `build/fonts/`: `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`, `OFL-Noto-Sans-CJK.txt`,
-`OFL-MTFR-Buttons.txt`) and `stamp.json` (what the build was made from and each file's SHA-256).
+`OFL-Noto-Sans-Symbols.txt` for Noto Sans Math, Symbols and Symbols 2, `OFL-MTFR-Buttons.txt`) and `stamp.json` (what
+the build was made from, which sources each font drew from, and each file's SHA-256).
 
 ### Metrics
 
@@ -148,17 +167,19 @@ drawn so far in the old one, so the family is chosen once, when the shared memor
 
 `uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]`; `tools/build/build.py` runs it for a game
 build. It fetches the pinned sources once into `build/deps/dl/` (`tools/build/deps.py` `FONT_PINS`: Noto Sans 2.015
-Regular, SemiCondensed and Bold from the Noto project's site at commit 28b15b4b, the regional subsets of Noto Sans CJK
-2.004 from noto-cjk at f8d15753, both licence texts; each SHA-256 checked, a mismatch refused), builds the five text
-fonts in parallel (`text_fonts.py`, with `cff_glyphs.py` for the subsets' glyphs) and the button font with its map
-(`button_font.py`), copies the licences, refuses a set that does not fit the console's 0x1100000 bytes, and writes
-`stamp.json`. A build is kept while its stamp (the pins, the scripts, `buttons.toml`, fontTools' and skia-pathops'
-versions) is unchanged. Measured: 26.5 s with 4 jobs, the Chinese simplified font the longest; 0.5 s when up to date.
+Regular, SemiCondensed and Bold, Noto Sans Math 3.000, Noto Sans Symbols 2.003 and Noto Sans Symbols 2 2.008 from the
+Noto project's site at commit 28b15b4b, the regional subsets of Noto Sans CJK 2.004 from noto-cjk at f8d15753, both
+licence texts; each SHA-256 checked, a mismatch refused), builds the five text fonts in parallel (`text_fonts.py`, with
+`cff_glyphs.py` for the subsets' glyphs and `coverage.toml` for the additions) and the button font with its map
+(`button_font.py`), writes the licences, refuses a set that does not fit the console's 0x1100000 bytes, and writes
+`stamp.json`. A build is kept while its stamp (the pins, the scripts, `coverage.toml`, `buttons.toml`, fontTools' and
+skia-pathops' versions) is unchanged. It prints any character of `coverage.toml` no source has. Measured: 29.6 s with
+4 jobs, the Chinese simplified font the longest (28.6 s); 0.5 s when up to date.
 
 ### Install
 
 The fonts are made from free fonts and the project's drawings, nothing of the game or the console, so they travel with
-the runtime: an installation has them in `fonts/` beside the executable, with the three licence texts. The runtime
+the runtime: an installation has them in `fonts/` beside the executable, with the four licence texts. The runtime
 looks in the `font-dir` option's folder (a checkout's `build/fonts` by default), then in `fonts/` beside the
 executable; with neither holding `standard.ttf` it stops and says how to build them.
 
@@ -179,7 +200,10 @@ Nintendo controllers connect to the console, and the icons are always Nintendo's
   differ by more than 2 % of an em; line breaks in system text were not compared); the icons are our drawings.
 - Different (a PC improvement, the owner's decision, 0011): with another controller in player 1's hands the icons show
   its buttons. `button-glyphs=nintendo` gives the console's behaviour.
-- Different: the shared memory is the set's size, page aligned (0xF9E000), not the console's 0x1100000.
+- Different: the shared memory is the set's size, page aligned (0xFC2000), not the console's 0x1100000.
+- Same: the code points each type maps, but type 3's 40 ETEN cells that have no character (What we ship). Ours map
+  more (Noto's repertoire within each type's rule: 4,031 more in type 0, 2,115 in 1, 2,471 in 2, 1,821 in 3, 1,717
+  in 4): a character in none of the console's fonts shows with us where the console shows nothing.
 - Assumption: the record's flag repeats the flag asked with (the game asks with 0); a Switch 2 trace of command 2010
   would verify it.
 - Assumption: the types the Switch 2 has (`BuiltInFontTypeOunce`, at most 6 by `GetBuiltInFontDataSet`) are 0 to 5;
@@ -269,6 +293,9 @@ left in black and ours on the right in blue. They show the console's drawings: t
   real controller was connected.
 - The Chinese, Japanese and Korean fonts were checked by the engine's `LoadFont` results and on the specimen sheet,
   not on the game's screen.
+- The set as changed on 2026-12-09 (the console's metrics, the coverage additions, 0xFC2000 bytes) was checked with
+  the comparison tool and the tests only: its `LoadFont` results and the shared memory's size in the game are still
+  to be measured.
 
 ## Code files
 

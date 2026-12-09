@@ -7,9 +7,20 @@ and licence, and what was done with it. No code was copied: every file was writt
 
 | Source | Pin | Used how |
 |---|---|---|
-| Noto Sans 2.015, Regular and Bold, unhinted TrueType | notofonts.github.io at 28b15b4b43b7bed62b5cf6e6b0b5ff5846270535 (`fonts/NotoSans/unhinted/ttf/`) | outlines of Latin, Greek and Cyrillic in types 0 and 2; the letters in the button icons (Bold) |
-| Noto Sans CJK 2.004, the regional subset OpenType fonts JP, SC, TC, KR | noto-cjk at f8d157532fbfaeda587e826d4cd5b21a49186f7c (`Sans/SubsetOTF/`) | JP's kana, kanji and symbols merged into type 0; SC, TC and KR subset into types 1, 3 and 4 |
-| Their licence texts | latin-greek-cyrillic at ffaec0a756877220dbf718ce08b8479a0be82479 (`OFL.txt`); noto-cjk's `LICENSE` at the commit above | shipped beside the fonts |
+| Noto Sans 2.015, Regular, SemiCondensed and Bold, unhinted TrueType | notofonts.github.io at 28b15b4b43b7bed62b5cf6e6b0b5ff5846270535 (`fonts/NotoSans/unhinted/ttf/`) | outlines of Latin, Greek and Cyrillic in every text type (SemiCondensed in type 3); the letters in the button icons (Bold) |
+| Noto Sans Math 3.000, Noto Sans Symbols 2.003, Noto Sans Symbols 2 2.008, unhinted TrueType | the same commit (`fonts/NotoSansMath/`, `NotoSansSymbols/`, `NotoSansSymbols2/` `unhinted/ttf/`) | the coverage additions no Noto Sans or Noto Sans CJK font has (math operators, technical symbols, arrows, pictographs) |
+| Noto Sans CJK 2.004, the regional subset OpenType fonts JP, SC, TC, KR | noto-cjk at f8d157532fbfaeda587e826d4cd5b21a49186f7c (`Sans/SubsetOTF/`) | JP's kana, kanji and symbols merged into type 0; SC, TC and KR subset into types 1, 3 and 4; any of them for a coverage addition its type's region lacks |
+| Their licence texts | latin-greek-cyrillic at ffaec0a756877220dbf718ce08b8479a0be82479 (`OFL.txt`); noto-cjk's `LICENSE` at the commit above | shipped beside the fonts (`OFL-Noto-Sans-Symbols.txt`: the OFL text with the three symbol fonts' copyright notices) |
+
+## Encoding tables read (facts only)
+
+- The WHATWG Encoding Standard's indexes (https://encoding.spec.whatwg.org/, `index-gb18030.txt` and `index-big5.txt`,
+  both dated 2024-09-18, identifiers ff1c9a92... and 8dfc7710...; CC BY 4.0): which standard character GB 18030's
+  editions give 39 of the private-use code points type 2 maps, and which Big5 characters the six ETEN cells Python's
+  Big5-HKSCS codec leaves undecoded stand for. Written as pairs of code points in `tools/fonts/coverage.toml`; no file
+  of it is kept or shipped.
+- Python's own `big5hkscs` codec (the standard library) decodes the rest of Big5's ETEN rows, which cp950 places at
+  U+F6B1 to U+F848 (`text_fonts.eten`).
 
 Each file's SHA-256 is pinned in `tools/build/deps.py` (`FONT_PINS`). The OFL lets a font be modified and
 redistributed, with the licence, under a name of its own when the original names a Reserved Font Name; Noto names
@@ -53,7 +64,8 @@ after: the set as changed below (`fonts.md#metrics`).
 The changes, in the order made: the comparison tool; the letters scaled to the console's cap and x height (Noto Sans
 times 1.1016; type 3, whose Latin is narrower on the console, from Noto Sans SemiCondensed times 1.0592), the console's
 widths for the digits, the space, GB 2312's two-byte characters in type 1 and the Hangul in type 4, its vertical
-metrics.
+metrics; the coverage additions (`fonts.md#what-we-ship`: `coverage.toml`, three more pinned Noto symbol fonts, the
+private-use aliases; the set grew from 0xF9E000 to 0xFC2000 bytes of the 0x1100000).
 
 | # | What | Before | After |
 |---|---|---|---|
@@ -66,7 +78,7 @@ metrics.
 | 2 | Hangul compatibility jamo at a full em (type 4) | 100 % / 0 % | 100 % / 100 % |
 | 3 | hhea line gap, type 3 | 0.500 / 0 | 0.500 / 0.500 |
 | 3 | Windows ascent / descent | type 0 1.131 0.369 / 1.323 0.549; 1: 0.991 0.509 / 1.160 0.369; 2: 1.131 0.369 / 1.131 0.389; 3: 1.135 0.365 / 1.160 0.369; 4: 1.131 0.369 / 1.160 0.369 | the console's in every type, but type 1's ascent 0.994 (a GBK glyph needs it) |
-| 4 | code points the console maps that ours lacks | 17 (0), 1 (1), 330 (2), 626 (3), 344 (4) | |
+| 4 | code points the console maps that ours lacks | 17 (0), 1 (1), 330 (2), 626 (3), 344 (4) | 0, 0, 0, 40, 0 (type 3: U+F7EF to U+F816, Big5 cells without a character) |
 | 5 | Greek / Cyrillic letters at a full em, type 1 | 100 % / 0 %; 100 % / 2 % | 100 % / 100 %; 100 % / 100 % (with pinyin, quotes and GB 2312's other symbols) |
 | 6 | icons whose box differs by more than 60 of 1024 units | 135 of 1,024 drawn by both | |
 | 6 | the main menu's icons, largest box difference (units) | E0A4, E0A5, E0E4, E0E5 45; E0AB 47; E0AE 51; E0B5, E0B6 32; E0EF, E0F0 10 | |
