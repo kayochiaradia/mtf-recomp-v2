@@ -1,19 +1,23 @@
 # The project's button-icon font (built-in font type 5): every glyph, the code points the console's extension font
 # uses and the meaning each has there, and one glyph set per controller family. Our own drawings only: geometric
-# shapes and letters of Noto Sans Bold (SIL OFL). Built by tools/fonts/build_fonts.py (button_font.py).
+# shapes and letters of Noto Sans Regular (SIL OFL). Built by tools/fonts/build_fonts.py (button_font.py).
 # doc: docs/dev/reference/fonts.md#button-glyphs
 #
 # Units: 1024 to the em, the icon box x 0..1024, centred on y = 390 (the middle of the line box of ascent 901 and
 # descent 123, where the console's icons sit: docs/dev/reference/fonts.md#metrics).
-# Primitives (font units): circle [cx, cy, r]; ring [cx, cy, r, width]; rect [x0, y0, x1, y1, corner];
-# frame [x0, y0, x1, y1, corner, width]; poly [x, y, x, y, ...]; line [x0, y0, x1, y1, width];
-# arc [cx, cy, r, width, from degrees, to degrees]; text "..." at [x, y] h <cap height>; shape "<library name>"
-# at [x, y] scale s rot degrees. `cut = true` removes the primitive from what is drawn before it.
+# Primitives (font units): circle [cx, cy, r]; ring [cx, cy, r, width]; ellipse [cx, cy, rx, ry]; oval [cx, cy, rx,
+# ry, width]; rect [x0, y0, x1, y1, corner] (corner: one radius or [top left, top right, bottom right, bottom left]);
+# frame [x0, y0, x1, y1, corner, width]; cross [cx, cy, length, arm width]; ngon [cx, cy, radius, sides, degrees of
+# the first vertex]; poly [x, y, x, y, ...]; line [x0, y0, x1, y1, width]; arc [cx, cy, r, width, from degrees, to
+# degrees]; text "..." at [x, y] h <cap height>; shape "<library name>" at [x, y] scale s rot degrees. On any of them:
+# `round = r` rounds its convex corners, `outline = w` keeps the band w wide inside its edge, `grow = d` grows it by d;
+# `cut = true` removes it from what is drawn before it. A recipe's or a code point's `fit = [x0, y0, x1, y1]` scales
+# the finished drawing alike on both axes into that box (the console's measured box), `stretch = true` on each axis.
 
 [font]
 family = "MTFR Buttons"
 copyright = "Copyright 2026 the mtf-recomp-v2 contributors. Letters from Noto Sans: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)."
-description = "Button and system icons of mtf-recomp-v2, drawn for the project; letters from Noto Sans Bold (OFL-1.1)."
+description = "Button and system icons of mtf-recomp-v2, drawn for the project; letters from Noto Sans Regular (OFL-1.1)."
 licence = "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org"
 upm = 1024
 ascent = 901
@@ -26,105 +30,252 @@ x_height = 607
 advance = 1024
 space_advance = 341
 center_y = 390
+# the letters' growth on each side, a share of their height: Noto Sans Regular's letters measure a stroke of 0.104 to
+# 0.119 of their height, the console's outlined icons' 0.130 to 0.147 (solid ones 0.144 to 0.159, sticks 0.161 to
+# 0.175: their bases' text_bold)
+letter_bold = 0.011
 filled_box = "box.filled"
 empty_box = "box.empty"
 
-# ---- bases: what a glyph's mark sits on. solid: the mark is cut out; otherwise it is drawn inside.
+# ---- bases: what a glyph's mark sits on. solid: the mark is cut out; otherwise it is drawn inside. text_h: the
+# letters' height by their count; text_dx, text_dy: where they sit from the icon's centre; text_bold: how much the
+# letters grow on each side, a share of their height (the font's letter_bold when not given); text_tail: the height of
+# the letters after the first, as a share (the console's ZL, ZR, SL, SR: a smaller second letter on the baseline).
+# mirror_of: another base's drawing mirrored left to right (a right-hand shoulder). Sizes are the console's icons' as
+# measured (docs/dev/reference/fonts.md#button-glyphs: boxes, stroke widths, corner radii from their areas).
 [base.none]
 prims = []
 mark_scale = 0.9
 text_h = [640, 480, 360, 280, 230]
 
+# face buttons and the round icons: E0E0 and E0A0 measure x 24..1000, y -98..877, the ring 78 wide; letters 510
+# (solid) and 476 (outlined) tall with their middle 22 above the circle's
 [base.disc]
 solid = true
-prims = [{circle = [512, 390, 470]}]
+prims = [{circle = [512, 390, 487]}]
 mark_scale = 0.62
-text_h = [560, 400, 300, 230, 190]
+text_h = [510, 413, 320, 250, 200]
+text_dy = 22
+text_bold = 0.023
 
 [base.ring]
-prims = [{ring = [512, 390, 470, 64]}]
+prims = [{ring = [512, 390, 488, 77]}]
 mark_scale = 0.56
-text_h = [500, 370, 280, 220, 180]
+text_h = [476, 380, 290, 230, 190]
+text_dy = 22
+text_bold = 0.014
 
-[base.plate]
+# L and R (E0E4, E0A4): a rectangle x 15..1009, y -44..823 with the outer top corner rounded (293), the frame 78 wide
+[base."plate.l"]
 solid = true
-prims = [{rect = [60, -40, 964, 820, 170]}]
+prims = [{rect = [15, -44, 1009, 823, [293, 0, 0, 0]]}]
 mark_scale = 0.6
-text_h = [560, 430, 320, 250, 200]
+text_h = [524, 420, 330, 260, 210]
+text_dy = -1
+text_bold = 0.020
 
-[base."plate.o"]
-prims = [{frame = [60, -40, 964, 820, 170, 64]}]
+[base."plate.r"]
+mirror_of = "plate.l"
+
+[base."plate.l.o"]
+prims = [{rect = [15, -44, 1009, 823, [293, 0, 0, 0]], outline = 78}]
 mark_scale = 0.56
-text_h = [520, 400, 300, 240, 200]
+text_h = [488, 400, 310, 245, 200]
+text_dy = -6
 
-[base.trigger]
+[base."plate.r.o"]
+mirror_of = "plate.l.o"
+
+# ZL and ZR (E0E6, E0A6): x 20..1005, y -102..882, the outer top corner rounded about 420, the inner 175; letters 413 and
+# 400 tall, the second 0.86 as tall
+[base."trigger.l"]
 solid = true
-prims = [{rect = [60, -60, 964, 640, 150]}, {rect = [190, 715, 834, 850, 60]}]
+prims = [{rect = [20, -102, 1005, 882, [420, 175, 0, 0]]}]
 mark_scale = 0.5
-text_h = [480, 380, 290, 230, 190]
-text_dy = -100
+text_h = [480, 413, 320, 250, 200]
+text_dy = -30
+text_tail = 0.86
+text_bold = 0.029
 
-[base."trigger.o"]
-prims = [{frame = [60, -60, 964, 640, 150, 64]}, {rect = [190, 715, 834, 850, 60]}]
+[base."trigger.r"]
+mirror_of = "trigger.l"
+
+[base."trigger.l.o"]
+prims = [{rect = [20, -102, 1005, 882, [420, 175, 0, 0]], outline = 78}]
 mark_scale = 0.46
-text_h = [450, 350, 270, 220, 180]
-text_dy = -100
+text_h = [460, 400, 300, 240, 200]
+text_dy = -30
+text_tail = 0.87
+text_bold = 0.021
 
-[base.pill]
+[base."trigger.r.o"]
+mirror_of = "trigger.l.o"
+
+# SL and SR (E0E8, E0A8): x 15..1009, y -15..794, the outer side's two corners rounded 292
+[base."rail.l"]
 solid = true
-prims = [{rect = [40, 140, 984, 640, 250]}]
+prims = [{rect = [15, -15, 1009, 794, [292, 0, 0, 292]]}]
 mark_scale = 0.45
-text_h = [380, 330, 260, 210, 170]
+text_h = [440, 400, 300, 240, 200]
+text_tail = 0.85
+text_bold = 0.024
 
-[base."pill.o"]
-prims = [{frame = [40, 140, 984, 640, 250, 60]}]
+[base."rail.r"]
+mirror_of = "rail.l"
+
+[base."rail.l.o"]
+prims = [{rect = [15, -15, 1009, 794, [292, 0, 0, 292]], outline = 78}]
 mark_scale = 0.42
-text_h = [360, 310, 250, 200, 160]
+text_h = [440, 400, 300, 240, 200]
+text_tail = 0.83
+text_bold = 0.018
 
+[base."rail.r.o"]
+mirror_of = "rail.l.o"
+
+# the console's other shoulder outlines: a rounded rectangle (E052, E053), an ellipse (E054, E055, E04A), a
+# parallelogram (E004, E005), a side view (E083, E084; ZL, ZR: E085, E086), a key wider at the top (E04B)
+[base."pill.o"]
+prims = [{rect = [15, 15, 1009, 763, 294], outline = 72}]
+mark_scale = 0.42
+text_h = [432, 360, 280, 220, 180]
+text_dy = -1
+
+[base."oval.o"]
+prims = [{oval = [512, 390, 497, 414, 72]}]
+mark_scale = 0.42
+text_h = [440, 416, 300, 240, 200]
+text_tail = 0.81
+text_dy = -1
+
+[base."para.l.o"]
+prims = [{poly = [24, -81, 914, -81, 1004, 861, 114, 861], round = 70, outline = 68}]
+mark_scale = 0.5
+text_h = [511, 420, 320, 250, 200]
+text_dy = -6
+
+[base."para.r.o"]
+mirror_of = "para.l.o"
+
+[base."side.l.o"]
+prims = [{poly = [24, 23, 988, 23, 988, 744, 800, 735, 600, 690, 420, 620, 260, 530, 140, 420, 70, 300, 30, 160], round = 60, outline = 72}]
+mark_scale = 0.4
+text_h = [383, 320, 260, 210, 170]
+text_dx = 34
+text_dy = -37
+
+[base."side.r.o"]
+mirror_of = "side.l.o"
+
+[base."sidez.r.o"]
+prims = [{poly = [35, -20, 992, -79, 992, 600, 930, 690, 35, 816], round = 90, outline = 71}]
+mark_scale = 0.4
+text_h = [380, 319, 260, 210, 170]
+text_dx = 10
+text_dy = -32
+
+[base."sidez.l.o"]
+mirror_of = "sidez.r.o"
+
+[base."trap.o"]
+prims = [{poly = [31, 809, 998, 809, 950, -30, 79, -30], round = 45, outline = 67}]
+mark_scale = 0.5
+text_h = [491, 400, 300, 240, 200]
+text_dy = 10
+
+# square icons (E0F5, E151, E141): x 24..1000, y -98..877, square corners, the frame 69 wide
 [base.square]
 solid = true
-prims = [{rect = [60, -60, 964, 840, 150]}]
+prims = [{rect = [24, -98, 1000, 877]}]
 mark_scale = 0.62
 text_h = [560, 420, 320, 250, 200]
+text_bold = 0.020
 
 [base."square.o"]
-prims = [{frame = [60, -60, 964, 840, 150, 64]}]
+prims = [{frame = [24, -98, 1000, 877, 0, 69]}]
 mark_scale = 0.56
 text_h = [520, 400, 300, 240, 200]
 
+# sticks, from the front and above (E100, E0C0): a cap x 10..1014 over a foot down to y -124; its top face (an
+# ellipse x 68..956, y 152..856) open, a rim 39 wide inside it (outlined) or a filled ellipse (solid); letters 349 tall
 [base.stick]
 solid = true
-prims = [{ring = [512, 390, 470, 56]}, {circle = [512, 390, 345]}]
+prims = [{ellipse = [512, 490, 502, 417]}, {poly = [322, 140, 702, 140, 680, -124, 344, -124], round = 60},
+         {ellipse = [512, 504, 444, 352], cut = true}, {ellipse = [512, 512, 376, 300]}]
 mark_scale = 0.45
-text_h = [400, 300, 240, 200, 170]
+text_h = [349, 300, 240, 200, 170]
+text_dy = 138
+text_bold = 0.032
 
 [base."stick.o"]
-prims = [{ring = [512, 390, 470, 56]}, {ring = [512, 390, 345, 56]}]
+prims = [{ellipse = [512, 490, 502, 417]}, {poly = [322, 140, 702, 140, 680, -124, 344, -124], round = 60},
+         {ellipse = [512, 504, 444, 352], cut = true}, {oval = [512, 517, 396, 315, 39]}]
 mark_scale = 0.42
-text_h = [380, 290, 230, 190, 160]
+text_h = [349, 290, 230, 190, 160]
+text_dy = 138
+text_bold = 0.030
 
+# a stick pressed (E103, E0C3): the stick lower (its cap down to y -228) under an arrow pointing down (x 203..814,
+# y 618..1030) with a gap of 40 around it; letters 321 tall
 [base.press]
 solid = true
-prims = [{ring = [512, 320, 410, 50]}, {circle = [512, 320, 300]}, {poly = [402, 885, 622, 885, 512, 760]}]
+prims = [{ellipse = [512, 386, 494, 411]}, {poly = [329, 36, 695, 36, 674, -228, 350, -228], round = 60},
+         {ellipse = [512, 400, 437, 347], cut = true}, {ellipse = [512, 360, 371, 288]},
+         {poly = [397, 1030, 627, 1030, 627, 874, 814, 874, 512, 618, 203, 874, 397, 874], grow = 40, cut = true},
+         {poly = [397, 1030, 627, 1030, 627, 874, 814, 874, 512, 618, 203, 874, 397, 874]}]
 mark_scale = 0.4
-text_h = [340, 260, 210, 180, 150]
-text_dy = -70
+text_h = [321, 260, 210, 180, 150]
+text_dy = -26
+text_bold = 0.026
 
 [base."press.o"]
-prims = [{ring = [512, 320, 410, 50]}, {ring = [512, 320, 300, 50]}, {poly = [402, 885, 622, 885, 512, 760]}]
+prims = [{ellipse = [512, 386, 494, 411]}, {poly = [329, 36, 695, 36, 674, -228, 350, -228], round = 60},
+         {ellipse = [512, 400, 437, 347], cut = true}, {oval = [512, 413, 390, 311, 38]},
+         {poly = [397, 1030, 627, 1030, 627, 874, 814, 874, 512, 618, 203, 874, 397, 874], grow = 40, cut = true},
+         {poly = [397, 1030, 627, 1030, 627, 874, 814, 874, 512, 618, 203, 874, 397, 874]}]
 mark_scale = 0.38
-text_h = [320, 250, 200, 170, 140]
-text_dy = -70
+text_h = [321, 250, 200, 170, 140]
+text_dy = -26
+text_bold = 0.024
 
+# the d-pad (E110, E0D0): a cross x 24..1000, y -98..877 with square corners, arms 322 wide (solid) or 370 with the
+# outline 68 wide
 [base.dpad]
 solid = true
-prims = [{rect = [362, -60, 662, 840, 50]}, {rect = [62, 240, 962, 540, 50]}]
+prims = [{cross = [512, 390, 976, 322]}]
 mark_scale = 0.3
 
 [base."dpad.o"]
-prims = [{rect = [362, -60, 662, 840, 50]}, {rect = [62, 240, 962, 540, 50]},
-         {rect = [422, 0, 602, 780, 10], cut = true}, {rect = [122, 300, 902, 480, 10], cut = true}]
+prims = [{cross = [512, 390, 976, 370], outline = 68}]
 mark_scale = 0.3
+
+# a stick in an octagonal gate (E049, E050): the octagon x 5..1019, y -114..891, 52 wide; the stick's rings 381 and
+# 285 in radius, 66 and 21 wide; letters 383 tall
+[base."gate.o"]
+prims = [{ngon = [512, 389, 507, 8, 90], round = 30, outline = 52}, {ring = [512, 389, 381, 66]}, {ring = [512, 389, 285, 21]}]
+mark_scale = 0.4
+text_h = [383, 300, 240, 200, 170]
+text_dy = 8
+text_bold = 0.011
+
+# the rounded squares of E070, E071: x 49..974, y -73..851
+[base.rsquare]
+solid = true
+prims = [{rect = [49, -73, 974, 851, 150]}]
+mark_scale = 0.6
+
+[base."rsquare.o"]
+prims = [{frame = [49, -73, 974, 851, 150, 70]}]
+mark_scale = 0.56
+
+# a pill for the other families' select and start
+[base.pill]
+solid = true
+prims = [{rect = [15, 15, 1009, 763, 294]}]
+mark_scale = 0.45
+text_h = [432, 360, 280, 220, 180]
+text_dy = -1
+text_bold = 0.020
 
 [base.cap]
 prims = [{rect = [50, -90, 974, 870, 150]}, {rect = [112, -10, 912, 808, 100], cut = true}]
@@ -142,7 +293,7 @@ text_h = [150, 115, 90, 75, 65]
 [shape]
 plus = [{rect = [-400, -105, 400, 105, 30]}, {rect = [-105, -400, 105, 400, 30]}]
 minus = [{rect = [-400, -105, 400, 105, 30]}]
-home = [{poly = [-450, 20, 0, 440, 450, 20]}, {rect = [-310, -400, 310, 60]}, {rect = [-95, -400, 95, -130], cut = true}]
+home = [{poly = [-450, 20, 0, 440, 450, 20]}, {rect = [-310, -400, 310, 60]}, {rect = [-140, -234, 140, -8], cut = true}]
 shutter = [{circle = [0, 0, 260]}]
 power = [{arc = [0, -40, 370, 115, 125, 415]}, {rect = [-58, -20, 58, 450, 50]}]
 menu = [{rect = [-340, 190, 340, 300, 40]}, {rect = [-340, -55, 340, 55, 40]}, {rect = [-340, -300, 340, -190, 40]}]
@@ -158,51 +309,55 @@ pssquare = [{frame = [-290, -290, 290, 290, 20, 110]}]
 pstriangle = [{poly = [-350, -260, 0, 340, 350, -260]}, {poly = [-160, -150, 0, 125, 160, -150], cut = true}]
 arrow = [{poly = [-430, -125, 40, -125, 40, -330, 450, 0, 40, 330, 40, 125, -430, 125]}]
 tri = [{poly = [-340, -270, 0, 320, 340, -270]}]
-thinarrow = [{rect = [-420, -50, 300, 50]}, {line = [430, 0, 150, 280, 100]}, {line = [430, 0, 150, -280, 100]},
-             {circle = [430, 0, 50]}]
-chevron = [{poly = [-400, -110, 0, 290, 400, -110, 300, -210, 0, 90, -300, -210]}]
-check = [{poly = [-430, 10, -320, 120, -120, -80, 320, 360, 430, 250, -120, -300]}]
-xmark = [{line = [-340, -340, 340, 340, 120]}, {line = [-340, 340, 340, -340, 120]}]
+thinarrow = [{line = [-480, 0, 450, 0, 82]}, {line = [470, 0, 25, 465, 82]}, {line = [470, 0, 25, -465, 82]},
+             {circle = [462, 0, 42]}]
+chevron = [{poly = [-500, -230, 0, 270, 500, -230, 443, -287, 0, 156, -443, -287]}]
+check = [{line = [-470, 60, -170, -290, 72]}, {line = [-170, -290, 470, 400, 72]}, {circle = [-170, -290, 36]}]
+xmark = [{line = [-340, -340, 340, 340, 162]}, {line = [-340, 340, 340, -340, 162]}, {circle = [-340, -340, 81]},
+         {circle = [340, 340, 81]}, {circle = [-340, 340, 81]}, {circle = [340, -340, 81]}]
 excl = [{rect = [-80, -80, 80, 420, 40]}, {circle = [0, -310, 95]}]
 quest = [{text = "?", at = [0, 0], h = 820}]
 info = [{rect = [-80, -420, 80, 120, 30]}, {circle = [0, 310, 100]}]
-prohibit = [{ring = [0, 0, 420, 100]}, {line = [-290, 290, 290, -290, 100]}]
+prohibit = [{ring = [0, 0, 420, 78]}, {line = [-290, 290, 290, -290, 78]}]
 sun = [{circle = [0, 0, 190]}, {line = [270, 0, 430, 0, 80]}, {line = [-270, 0, -430, 0, 80]}, {line = [0, 270, 0, 430, 80]},
        {line = [0, -270, 0, -430, 80]}, {line = [191, 191, 304, 304, 80]}, {line = [-191, 191, -304, 304, 80]},
        {line = [191, -191, 304, -304, 80]}, {line = [-191, -191, -304, -304, 80]}]
 user = [{frame = [-420, -420, 420, 420, 90, 70]}, {circle = [-150, 110, 60]}, {circle = [150, 110, 60]},
         {arc = [0, -30, 230, 70, 200, 340]}]
-news = [{frame = [-420, -340, 420, 340, 60, 70]}, {rect = [-290, 120, 290, 190, 20]}, {rect = [-290, -35, 290, 35, 20]},
-        {rect = [-290, -190, 110, -120, 20]}]
-shop = [{rect = [-360, -420, 360, 160, 60]}, {arc = [0, 160, 220, 80, 0, 180]}]
-album = [{frame = [-430, -340, 430, 340, 50, 70]}, {poly = [-340, -260, -110, 60, 50, -120, 160, -10, 340, -260]},
-         {circle = [190, 170, 75]}]
+news = [{frame = [-480, -250, 480, 430, 70, 60]}, {rect = [-450, 120, 450, 180]}, {rect = [-320, -120, 20, -50]},
+        {poly = [-120, -230, 0, -430, 120, -230]}]
+shop = [{poly = [-430, -440, 430, -440, 380, 180, -380, 180], outline = 62}, {arc = [0, 280, 150, 62, 0, 180]},
+        {rect = [-150, 120, -88, 280]}, {rect = [88, 120, 150, 280]}]
+album = [{frame = [-480, -325, 480, 325, 50, 70]}, {poly = [-390, -245, -150, 75, 20, -110, 140, 0, 390, -245]},
+         {circle = [210, 165, 75]}]
 apps = [{frame = [-420, 40, -40, 420, 50, 75]}, {frame = [40, 40, 420, 420, 50, 75]}, {frame = [-420, -420, -40, -40, 50, 75]},
         {frame = [40, -420, 420, -40, 50, 75]}]
 mail = [{frame = [-430, -310, 430, 310, 40, 70]}, {line = [-390, 270, 0, -40, 75]}, {line = [0, -40, 390, 270, 75]}]
 phone = [{frame = [-240, -440, 240, 440, 70, 70]}, {rect = [-80, -390, 80, -320, 25]}]
 pc = [{frame = [-440, -190, 440, 390, 40, 70]}, {rect = [-120, -330, 120, -190]}, {rect = [-310, -410, 310, -330, 20]},
       {text = "PC", at = [0, 100], h = 270}]
-tv = [{frame = [-440, -260, 440, 390, 40, 70]}, {rect = [-320, -400, -230, -260]}, {rect = [230, -400, 320, -260]},
+tv = [{frame = [-480, -260, 480, 390, 40, 70]}, {rect = [-340, -360, -250, -260]}, {rect = [250, -360, 340, -260]},
       {text = "TV", at = [0, 65], h = 270}]
 headphones = [{arc = [0, -20, 400, 85, 0, 180]}, {rect = [-450, -400, -220, 30, 70]}, {rect = [220, -400, 450, 30, 70]}]
 speaker = [{poly = [-430, -150, -230, -150, 20, -380, 20, 380, -230, 150, -430, 150]},
            {arc = [40, 0, 230, 75, -50, 50]}, {arc = [40, 0, 400, 75, -50, 50]}]
 camera = [{rect = [-440, -310, 440, 250, 70]}, {rect = [-160, 240, 160, 360, 30]}, {circle = [0, -30, 200], cut = true},
           {circle = [0, -30, 120]}]
-video = [{rect = [-440, -260, 150, 260, 60]}, {poly = [180, -60, 440, -250, 440, 250, 180, 60]}]
-screens = [{frame = [-440, -360, 240, 200, 50, 70]}, {rect = [-250, 260, 360, 330, 30]}, {rect = [370, -170, 440, 330, 30]}]
+video = [{rect = [-440, -260, 150, 160, 60]}, {poly = [180, -110, 440, -260, 440, 160, 180, 10]},
+         {circle = [-300, 300, 140]}, {circle = [0, 300, 140]}]
+screens = [{frame = [-260, -130, 480, 310, 40, 62]}, {rect = [-480, -310, 260, 130, 40], cut = true},
+           {frame = [-480, -310, 260, 130, 40, 62]}]
 target = [{ring = [0, 0, 430, 90]}, {circle = [0, 0, 180]}]
-enter = [{rect = [250, -80, 360, 390, 25]}, {rect = [-210, -190, 360, -80]}, {poly = [-210, -350, -440, -135, -210, 80]}]
+enter = [{rect = [220, -100, 390, 390, 25]}, {rect = [-210, -230, 390, -60]}, {poly = [-210, -400, -470, -145, -210, 110]}]
 spacebar = [{rect = [-420, -310, 420, -200, 25]}, {rect = [-420, -310, -310, 60, 25]}, {rect = [310, -310, 420, 60, 25]}]
 backspace = [{poly = [-440, 0, -180, -300, 440, -300, 440, 300, -180, 300]},
              {line = [-60, -150, 240, 150, 80], cut = true}, {line = [-60, 150, 240, -150, 80], cut = true}]
 shift = [{poly = [0, 440, -420, 0, -190, 0, -190, -420, 190, -420, 190, 0, 420, 0]},
          {poly = [0, 290, -220, 70, -110, 70, -110, -330, 110, -330, 110, 70, 220, 70], cut = true}]
-back = [{arc = [80, -20, 270, 100, -90, 90]}, {rect = [-200, 150, 80, 250]}, {rect = [-380, -390, 80, -290]},
-        {poly = [-200, 40, -440, 200, -200, 360]}]
-rotccw = [{arc = [40, 0, 340, 110, -10, 270]}, {poly = [-440, -110, -150, -110, -295, 140]}]
-rotcw = [{arc = [-40, 0, 340, 110, -90, 190]}, {poly = [440, -110, 150, -110, 295, 140]}]
+back = [{poly = [-480, 149, -41, 480, -41, -182]}, {rect = [-71, 59, 121, 239]}, {rect = [-41, -479, 121, -299]},
+        {arc = [121, -120, 359, 180, -90, 90]}]
+rotccw = [{arc = [0, 0, 420, 150, -205, 75]}, {poly = [-154, 72, -471, 220, -216, 354]}]
+rotcw = [{arc = [0, 0, 420, 150, 105, 385]}, {poly = [154, 72, 471, 220, 216, 354]}]
 leftright = [{rect = [-250, -80, 250, 80]}, {poly = [-250, -260, -460, 0, -250, 260]}, {poly = [250, -260, 460, 0, 250, 260]}]
 joyL = [{rect = [-190, -450, 190, 450, 190]}, {circle = [0, 200, 100], cut = true}, {circle = [0, -110, 48], cut = true},
         {circle = [0, -290, 48], cut = true}, {circle = [-90, -200, 48], cut = true}, {circle = [90, -200, 48], cut = true}]
@@ -210,20 +365,24 @@ joyR = [{rect = [-190, -450, 190, 450, 190]}, {circle = [0, -200, 100], cut = tr
         {circle = [0, 110, 48], cut = true}, {circle = [-90, 200, 48], cut = true}, {circle = [90, 200, 48], cut = true}]
 joyLminus = [{shape = "joyL"}, {rect = [-50, 350, 50, 390], cut = true}]
 joyRplus = [{shape = "joyR"}, {rect = [-50, 350, 50, 390], cut = true}, {rect = [-20, 320, 20, 420], cut = true}]
-handheld = [{rect = [-480, -260, 480, 260, 120]}, {rect = [-300, -200, 300, 200, 20], cut = true},
-            {circle = [-390, 110, 48], cut = true}, {circle = [390, -110, 48], cut = true}]
+handheld = [{rect = [-480, -225, 480, 225, 110]}, {rect = [-300, -170, 300, 170, 20], cut = true},
+            {circle = [-390, 95, 45], cut = true}, {circle = [390, -95, 45], cut = true}]
 grip = [{rect = [-300, -230, 300, 190, 60]}, {rect = [-480, -280, -320, 280, 90]}, {rect = [320, -280, 480, 280, 90]},
         {circle = [-400, 130, 45], cut = true}, {circle = [400, -130, 45], cut = true}]
 pro = [{rect = [-440, -40, 440, 300, 170]}, {circle = [-300, -170, 175]}, {circle = [300, -170, 175]},
        {circle = [-230, 150, 78], cut = true}, {circle = [130, -40, 78], cut = true}, {circle = [260, 210, 38], cut = true},
        {circle = [330, 140, 38], cut = true}, {circle = [190, 140, 38], cut = true}, {circle = [260, 70, 38], cut = true}]
+joygrip = [{shape = "joyL", at = [-330, 0], scale = 0.74}, {rect = [-190, -300, 190, 300, 40]},
+           {shape = "joyR", at = [330, 0], scale = 0.74}]
 genericmark = [{poly = [0, -110, 110, 0, 0, 110, -110, 0]}]
 legacy = [{frame = [-380, -380, 380, 380, 90, 50]}, {circle = [-170, 0, 50]}, {circle = [0, 0, 50]}, {circle = [170, 0, 50]}]
 
-# ---- glyphs: base + mark (text or shape), with optional extra primitives (`add`, `cut`)
+# ---- glyphs: base + mark (text or shape), with optional extra primitives (`add`, in order, `cut = true` removing;
+# then `cut`). Positions written out are the console's measured boxes (docs/dev/reference/fonts.md#button-glyphs).
 [glyph]
-generic = {base = "none", add = [{frame = [130, -30, 894, 810, 110, 50]}, {poly = [512, 290, 612, 390, 512, 490, 412, 390]}]}
-legacy = {base = "none", shape = "legacy"}
+# the console's empty square (x 104..920, y -17..797, 56 wide), also the font's missing glyph
+generic = {base = "none", add = [{frame = [104, -17, 920, 797, 0, 56]}]}
+legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "box.filled" = {base = "none", add = [{rect = [112, -20, 912, 800]}]}
 "box.empty" = {base = "none", add = [{frame = [112, -20, 912, 800, 0, 60]}]}
 # face buttons: solid (disc) and outlined (ring); letters for Nintendo, Xbox, Steam; shapes for PlayStation
@@ -235,7 +394,7 @@ legacy = {base = "none", shape = "legacy"}
 "face.B.o" = {base = "ring", text = "B"}
 "face.X.o" = {base = "ring", text = "X"}
 "face.Y.o" = {base = "ring", text = "Y"}
-"face.C.o" = {base = "ring", text = "C"}
+"oval.C.o" = {base = "oval.o", text = "C"}
 "face.a.o" = {base = "ring", text = "a"}
 "face.b.o" = {base = "ring", text = "b"}
 "face.x.o" = {base = "ring", text = "x"}
@@ -250,45 +409,57 @@ legacy = {base = "none", shape = "legacy"}
 "ps.circle.o" = {base = "ring", shape = "pscircle", scale = 0.58}
 "ps.square.o" = {base = "ring", shape = "pssquare", scale = 0.56}
 "ps.triangle.o" = {base = "ring", shape = "pstriangle", scale = 0.58}
-# shoulders: plates (L R and bumpers) and triggers (ZL ZR, LT RT, L2 R2), solid and outlined
-"sh.L" = {base = "plate", text = "L"}
-"sh.R" = {base = "plate", text = "R"}
-"sh.L.o" = {base = "plate.o", text = "L"}
-"sh.R.o" = {base = "plate.o", text = "R"}
-"sh.Z.o" = {base = "plate.o", text = "Z"}
-"sh.ZL" = {base = "trigger", text = "ZL"}
-"sh.ZR" = {base = "trigger", text = "ZR"}
-"sh.ZL.o" = {base = "trigger.o", text = "ZL"}
-"sh.ZR.o" = {base = "trigger.o", text = "ZR"}
-"sh.LB" = {base = "plate", text = "LB"}
-"sh.RB" = {base = "plate", text = "RB"}
-"sh.LB.o" = {base = "plate.o", text = "LB"}
-"sh.RB.o" = {base = "plate.o", text = "RB"}
-"sh.LT" = {base = "trigger", text = "LT"}
-"sh.RT" = {base = "trigger", text = "RT"}
-"sh.LT.o" = {base = "trigger.o", text = "LT"}
-"sh.RT.o" = {base = "trigger.o", text = "RT"}
-"sh.L1" = {base = "plate", text = "L1"}
-"sh.R1" = {base = "plate", text = "R1"}
-"sh.L1.o" = {base = "plate.o", text = "L1"}
-"sh.R1.o" = {base = "plate.o", text = "R1"}
-"sh.L2" = {base = "trigger", text = "L2"}
-"sh.R2" = {base = "trigger", text = "R2"}
-"sh.L2.o" = {base = "trigger.o", text = "L2"}
-"sh.R2.o" = {base = "trigger.o", text = "R2"}
-"rail.SL" = {base = "pill", text = "SL"}
-"rail.SR" = {base = "pill", text = "SR"}
-"rail.SL.o" = {base = "pill.o", text = "SL"}
-"rail.SR.o" = {base = "pill.o", text = "SR"}
-# the small middle buttons: Nintendo's + and -, the other families' own
-"plus" = {base = "disc", shape = "plus", scale = 0.6}
-"minus" = {base = "disc", shape = "minus", scale = 0.6}
-"plus.o" = {base = "ring", shape = "plus", scale = 0.52}
-"minus.o" = {base = "ring", shape = "minus", scale = 0.52}
-"plus.line" = {base = "none", shape = "plus", scale = 0.95, cut = [{rect = [182, 340, 842, 440]}, {rect = [462, 60, 562, 720]}]}
-"minus.line" = {base = "none", add = [{frame = [132, 285, 892, 495, 30, 60]}]}
-"plus.bare" = {base = "none", shape = "plus", scale = 0.9}
-"minus.bare" = {base = "none", shape = "minus", scale = 0.9}
+# shoulders: plates (L R and bumpers: the outer top corner rounded), triggers (ZL ZR, LT RT, L2 R2), solid and outlined
+"sh.L" = {base = "plate.l", text = "L"}
+"sh.R" = {base = "plate.r", text = "R"}
+"sh.L.o" = {base = "plate.l.o", text = "L"}
+"sh.R.o" = {base = "plate.r.o", text = "R"}
+"sh.Z.o" = {base = "trap.o", text = "Z"}
+"sh.ZL" = {base = "trigger.l", text = "ZL"}
+"sh.ZR" = {base = "trigger.r", text = "ZR"}
+"sh.ZL.o" = {base = "trigger.l.o", text = "ZL"}
+"sh.ZR.o" = {base = "trigger.r.o", text = "ZR"}
+"sh.LB" = {base = "plate.l", text = "LB"}
+"sh.RB" = {base = "plate.r", text = "RB"}
+"sh.LB.o" = {base = "plate.l.o", text = "LB"}
+"sh.RB.o" = {base = "plate.r.o", text = "RB"}
+"sh.LT" = {base = "trigger.l", text = "LT"}
+"sh.RT" = {base = "trigger.r", text = "RT"}
+"sh.LT.o" = {base = "trigger.l.o", text = "LT"}
+"sh.RT.o" = {base = "trigger.r.o", text = "RT"}
+"sh.L1" = {base = "plate.l", text = "L1"}
+"sh.R1" = {base = "plate.r", text = "R1"}
+"sh.L1.o" = {base = "plate.l.o", text = "L1"}
+"sh.R1.o" = {base = "plate.r.o", text = "R1"}
+"sh.L2" = {base = "trigger.l", text = "L2"}
+"sh.R2" = {base = "trigger.r", text = "R2"}
+"sh.L2.o" = {base = "trigger.l.o", text = "L2"}
+"sh.R2.o" = {base = "trigger.r.o", text = "R2"}
+# the console's older shoulder outlines
+"sh.L.pill.o" = {base = "pill.o", text = "L"}
+"sh.R.pill.o" = {base = "pill.o", text = "R"}
+"sh.ZL.oval.o" = {base = "oval.o", text = "ZL"}
+"sh.ZR.oval.o" = {base = "oval.o", text = "ZR"}
+"sh.L.para.o" = {base = "para.l.o", text = "L"}
+"sh.R.para.o" = {base = "para.r.o", text = "R"}
+"sh.L.side.o" = {base = "side.l.o", text = "L"}
+"sh.R.side.o" = {base = "side.r.o", text = "R"}
+"sh.ZL.side.o" = {base = "sidez.l.o", text = "ZL"}
+"sh.ZR.side.o" = {base = "sidez.r.o", text = "ZR"}
+"rail.SL" = {base = "rail.l", text = "SL"}
+"rail.SR" = {base = "rail.r", text = "SR"}
+"rail.SL.o" = {base = "rail.l.o", text = "SL"}
+"rail.SR.o" = {base = "rail.r.o", text = "SR"}
+# the small middle buttons: Nintendo's + and - (E0EF, E0B5: bars 500 long and 101 wide in a disc; an outlined plus
+# x 100..924 with arms 278 wide, 68 thick), the other families' own
+"plus" = {base = "disc", add = [{cross = [512, 389, 500, 101], cut = true}]}
+"minus" = {base = "disc", add = [{rect = [262, 338, 762, 440], cut = true}]}
+"plus.o" = {base = "ring", add = [{cross = [512, 389, 478, 96]}]}
+"minus.o" = {base = "ring", add = [{rect = [273, 341, 751, 437]}]}
+"plus.line" = {base = "none", add = [{cross = [512, 390, 824, 278], outline = 68}]}
+"minus.line" = {base = "none", add = [{frame = [100, 257, 924, 521, 0, 69]}]}
+"plus.bare" = {base = "none", add = [{cross = [512, 389, 760, 203]}]}
+"minus.bare" = {base = "none", add = [{rect = [132, 294, 892, 484]}]}
 "sys.menu" = {base = "disc", shape = "menu", scale = 0.6}
 "sys.menu.o" = {base = "ring", shape = "menu", scale = 0.54}
 "sys.view" = {base = "disc", shape = "view", scale = 0.6}
@@ -303,70 +474,83 @@ legacy = {base = "none", shape = "legacy"}
 "sys.back.o" = {base = "ring", shape = "playback", scale = 0.54}
 "sys.forward" = {base = "disc", shape = "play", scale = 0.6}
 "sys.forward.o" = {base = "ring", shape = "play", scale = 0.54}
-"home" = {base = "disc", shape = "home", scale = 0.6}
-"home.o" = {base = "ring", shape = "home", scale = 0.54}
+"home" = {base = "disc", shape = "home", scale = 0.685, at = [0, 35]}
+"home.o" = {base = "ring", shape = "home", scale = 0.62, at = [0, 40]}
 "house" = {base = "none", shape = "home", scale = 0.9}
-"capture" = {base = "square", shape = "shutter", scale = 0.8}
-"capture.o" = {base = "square.o", add = [{ring = [512, 390, 220, 64]}]}
+# capture (E0F5, E0BA): a square with a ring and a dot inside
+"capture" = {base = "square", add = [{circle = [512, 389, 341], cut = true}, {circle = [512, 389, 258]}]}
+"capture.o" = {base = "square.o", add = [{ring = [512, 389, 317, 68]}]}
 "power" = {base = "disc", shape = "power", scale = 0.6}
 "power.o" = {base = "ring", shape = "power", scale = 0.54}
+"power.sq.o" = {base = "none", add = [{frame = [48, -73, 977, 852, 140, 70]}], shape = "power", scale = 0.52}
 "power.bare" = {base = "none", shape = "power", scale = 0.9}
-# sticks (top view), pressed sticks (an arrow pressing down)
+# sticks: from the front and above (E100, E0C0), its top only (E077), in an octagonal gate (E049, E050, E051); pressed
 "stick" = {base = "stick"}
 "stick.L" = {base = "stick", text = "L"}
 "stick.R" = {base = "stick", text = "R"}
 "stick.o" = {base = "stick.o"}
 "stick.L.o" = {base = "stick.o", text = "L"}
 "stick.R.o" = {base = "stick.o", text = "R"}
+"stick.top.o" = {base = "none", add = [{circle = [512, 390, 494]}, {ellipse = [512, 425, 420, 389], cut = true},
+                 {oval = [512, 470, 331, 306, 35]}]}
+"gate.o" = {base = "gate.o"}
+"gate.L.o" = {base = "gate.o", text = "L"}
+"gate.R.o" = {base = "gate.o", text = "R"}
 "press" = {base = "press"}
 "press.L" = {base = "press", text = "L"}
 "press.R" = {base = "press", text = "R"}
 "press.o" = {base = "press.o"}
 "press.L.o" = {base = "press.o", text = "L"}
 "press.R.o" = {base = "press.o", text = "R"}
-# the d-pad: plain, one or two arms marked (triangles), solid and outlined; squares for the older marked set
+# the d-pad: plain, one or two arms marked by a triangle near the tip (E111: cut out of the solid cross, 187 x 164;
+# E0D1: drawn in the outlined one, 182 x 159), squares for the older marked set (E079), bars in each arm (E041)
 "dpad" = {base = "dpad"}
-"dpad.u" = {base = "dpad", cut = [{poly = [422, 600, 512, 770, 602, 600]}]}
-"dpad.d" = {base = "dpad", cut = [{poly = [422, 180, 512, 10, 602, 180]}]}
-"dpad.l" = {base = "dpad", cut = [{poly = [302, 300, 132, 390, 302, 480]}]}
-"dpad.r" = {base = "dpad", cut = [{poly = [722, 300, 892, 390, 722, 480]}]}
-"dpad.ud" = {base = "dpad", cut = [{poly = [422, 600, 512, 770, 602, 600]}, {poly = [422, 180, 512, 10, 602, 180]}]}
-"dpad.lr" = {base = "dpad", cut = [{poly = [302, 300, 132, 390, 302, 480]}, {poly = [722, 300, 892, 390, 722, 480]}]}
+"dpad.u" = {base = "dpad", add = [{poly = [419, 649, 605, 649, 512, 813], cut = true}]}
+"dpad.d" = {base = "dpad", add = [{poly = [419, 131, 605, 131, 512, -33], cut = true}]}
+"dpad.l" = {base = "dpad", add = [{poly = [253, 297, 253, 483, 89, 390], cut = true}]}
+"dpad.r" = {base = "dpad", add = [{poly = [771, 297, 771, 483, 935, 390], cut = true}]}
+"dpad.ud" = {base = "dpad", add = [{poly = [419, 649, 605, 649, 512, 813], cut = true},
+             {poly = [419, 131, 605, 131, 512, -33], cut = true}]}
+"dpad.lr" = {base = "dpad", add = [{poly = [253, 297, 253, 483, 89, 390], cut = true},
+             {poly = [771, 297, 771, 483, 935, 390], cut = true}]}
 "dpad.o" = {base = "dpad.o"}
-"dpad.o.u" = {base = "dpad.o", add = [{rect = [422, 500, 602, 780]}]}
-"dpad.o.d" = {base = "dpad.o", add = [{rect = [422, 0, 602, 280]}]}
-"dpad.o.l" = {base = "dpad.o", add = [{rect = [122, 300, 402, 480]}]}
-"dpad.o.r" = {base = "dpad.o", add = [{rect = [622, 300, 902, 480]}]}
-"dpad.o.ud" = {base = "dpad.o", add = [{rect = [422, 500, 602, 780]}, {rect = [422, 0, 602, 280]}]}
-"dpad.o.lr" = {base = "dpad.o", add = [{rect = [122, 300, 402, 480]}, {rect = [622, 300, 902, 480]}]}
-"dpad.s.u" = {base = "dpad.o", add = [{rect = [462, 620, 562, 720]}]}
-"dpad.s.d" = {base = "dpad.o", add = [{rect = [462, 60, 562, 160]}]}
-"dpad.s.l" = {base = "dpad.o", add = [{rect = [162, 340, 262, 440]}]}
-"dpad.s.r" = {base = "dpad.o", add = [{rect = [762, 340, 862, 440]}]}
-"dpad.s.ud" = {base = "dpad.o", add = [{rect = [462, 620, 562, 720]}, {rect = [462, 60, 562, 160]}]}
-"dpad.s.lr" = {base = "dpad.o", add = [{rect = [162, 340, 262, 440]}, {rect = [762, 340, 862, 440]}]}
-# four buttons in a diamond (a Joy-Con's direction buttons; the generic family's face buttons): filled = the one meant
-"dots" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {ring = [512, 80, 150, 52]}, {ring = [202, 390, 150, 52]}, {ring = [822, 390, 150, 52]}]}
-"dots.u" = {base = "none", add = [{circle = [512, 700, 150]}, {ring = [512, 80, 150, 52]}, {ring = [202, 390, 150, 52]}, {ring = [822, 390, 150, 52]}]}
-"dots.d" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {circle = [512, 80, 150]}, {ring = [202, 390, 150, 52]}, {ring = [822, 390, 150, 52]}]}
-"dots.l" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {ring = [512, 80, 150, 52]}, {circle = [202, 390, 150]}, {ring = [822, 390, 150, 52]}]}
-"dots.r" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {ring = [512, 80, 150, 52]}, {ring = [202, 390, 150, 52]}, {circle = [822, 390, 150]}]}
-"dots.rd" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {circle = [512, 80, 150]}, {ring = [202, 390, 150, 52]}, {circle = [822, 390, 150]}]}
-"dots.lr" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {ring = [512, 80, 150, 52]}, {circle = [202, 390, 150]}, {circle = [822, 390, 150]}]}
-"dots.ur" = {base = "none", add = [{circle = [512, 700, 150]}, {ring = [512, 80, 150, 52]}, {ring = [202, 390, 150, 52]}, {circle = [822, 390, 150]}]}
-"dots.ld" = {base = "none", add = [{ring = [512, 700, 150, 52]}, {circle = [512, 80, 150]}, {circle = [202, 390, 150]}, {ring = [822, 390, 150, 52]}]}
-"dots.ud" = {base = "none", add = [{circle = [512, 700, 150]}, {circle = [512, 80, 150]}, {ring = [202, 390, 150, 52]}, {ring = [822, 390, 150, 52]}]}
-"dots.ul" = {base = "none", add = [{circle = [512, 700, 150]}, {ring = [512, 80, 150, 52]}, {circle = [202, 390, 150]}, {ring = [822, 390, 150, 52]}]}
-"dots.all" = {base = "none", add = [{circle = [512, 700, 150]}, {circle = [512, 80, 150]}, {circle = [202, 390, 150]}, {circle = [822, 390, 150]}]}
-# directions in a disc or a ring
-"dir.u" = {base = "disc", shape = "tri", scale = 0.55, at = [0, 40]}
-"dir.d" = {base = "disc", shape = "tri", scale = 0.55, rot = 180, at = [0, 40]}
-"dir.l" = {base = "disc", shape = "tri", scale = 0.55, rot = 90, at = [0, 40]}
-"dir.r" = {base = "disc", shape = "tri", scale = 0.55, rot = 270, at = [0, 40]}
-"dir.u.o" = {base = "ring", shape = "tri", scale = 0.5, at = [0, 40]}
-"dir.d.o" = {base = "ring", shape = "tri", scale = 0.5, rot = 180, at = [0, 40]}
-"dir.l.o" = {base = "ring", shape = "tri", scale = 0.5, rot = 90, at = [0, 40]}
-"dir.r.o" = {base = "ring", shape = "tri", scale = 0.5, rot = 270, at = [0, 40]}
+"dpad.o.u" = {base = "dpad.o", add = [{poly = [421, 622, 603, 622, 512, 781]}]}
+"dpad.o.d" = {base = "dpad.o", add = [{poly = [421, 158, 603, 158, 512, -1]}]}
+"dpad.o.l" = {base = "dpad.o", add = [{poly = [280, 299, 280, 481, 121, 390]}]}
+"dpad.o.r" = {base = "dpad.o", add = [{poly = [744, 299, 744, 481, 903, 390]}]}
+"dpad.o.ud" = {base = "dpad.o", add = [{poly = [421, 622, 603, 622, 512, 781]}, {poly = [421, 158, 603, 158, 512, -1]}]}
+"dpad.o.lr" = {base = "dpad.o", add = [{poly = [280, 299, 280, 481, 121, 390]}, {poly = [744, 299, 744, 481, 903, 390]}]}
+"dpad.o.lines" = {base = "dpad.o", add = [{rect = [669, 371, 849, 408]}, {rect = [176, 371, 355, 408]},
+                  {rect = [494, 52, 530, 232]}, {rect = [494, 546, 530, 725]}]}
+"dpad.s.u" = {base = "dpad.o", add = [{rect = [439, 588, 585, 755]}]}
+"dpad.s.d" = {base = "dpad.o", add = [{rect = [439, 25, 585, 192]}]}
+"dpad.s.l" = {base = "dpad.o", add = [{rect = [147, 317, 314, 463]}]}
+"dpad.s.r" = {base = "dpad.o", add = [{rect = [710, 317, 877, 463]}]}
+"dpad.s.ud" = {base = "dpad.o", add = [{rect = [439, 588, 585, 755]}, {rect = [439, 25, 585, 192]}]}
+"dpad.s.lr" = {base = "dpad.o", add = [{rect = [147, 317, 314, 463]}, {rect = [710, 317, 877, 463]}]}
+# four buttons in a diamond (a Joy-Con's direction buttons; the generic family's face buttons): rings 176 in radius and
+# 68 wide (E0AA); the one meant filled, 195 in radius and 10 further out (E0AB); all four solid (E0EA)
+"dots" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {ring = [512, 88, 176, 68]}, {ring = [209, 390, 176, 68]}, {ring = [815, 390, 176, 68]}]}
+"dots.u" = {base = "none", add = [{circle = [512, 702, 195]}, {ring = [512, 88, 176, 68]}, {ring = [209, 390, 176, 68]}, {ring = [815, 390, 176, 68]}]}
+"dots.d" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {circle = [512, 78, 195]}, {ring = [209, 390, 176, 68]}, {ring = [815, 390, 176, 68]}]}
+"dots.l" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {ring = [512, 88, 176, 68]}, {circle = [199, 390, 195]}, {ring = [815, 390, 176, 68]}]}
+"dots.r" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {ring = [512, 88, 176, 68]}, {ring = [209, 390, 176, 68]}, {circle = [825, 390, 195]}]}
+"dots.rd" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {circle = [512, 78, 195]}, {ring = [209, 390, 176, 68]}, {circle = [825, 390, 195]}]}
+"dots.lr" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {ring = [512, 88, 176, 68]}, {circle = [199, 390, 195]}, {circle = [825, 390, 195]}]}
+"dots.ur" = {base = "none", add = [{circle = [512, 702, 195]}, {ring = [512, 88, 176, 68]}, {ring = [209, 390, 176, 68]}, {circle = [825, 390, 195]}]}
+"dots.ld" = {base = "none", add = [{ring = [512, 692, 176, 68]}, {circle = [512, 78, 195]}, {circle = [199, 390, 195]}, {ring = [815, 390, 176, 68]}]}
+"dots.ud" = {base = "none", add = [{circle = [512, 702, 195]}, {circle = [512, 78, 195]}, {ring = [209, 390, 176, 68]}, {ring = [815, 390, 176, 68]}]}
+"dots.ul" = {base = "none", add = [{circle = [512, 702, 195]}, {ring = [512, 88, 176, 68]}, {circle = [199, 390, 195]}, {ring = [815, 390, 176, 68]}]}
+"dots.all" = {base = "none", add = [{circle = [512, 728, 171]}, {circle = [512, 51, 171]}, {circle = [176, 390, 171]}, {circle = [848, 390, 171]}]}
+# directions in a disc or a ring (E0EB, E0AF: a triangle 464 x 388)
+"dir.u" = {base = "disc", add = [{poly = [280, 249, 744, 249, 512, 636], cut = true}]}
+"dir.d" = {base = "disc", add = [{poly = [280, 529, 744, 529, 512, 142], cut = true}]}
+"dir.l" = {base = "disc", add = [{poly = [652, 157, 652, 621, 264, 389], cut = true}]}
+"dir.r" = {base = "disc", add = [{poly = [372, 157, 372, 621, 760, 389], cut = true}]}
+"dir.u.o" = {base = "ring", add = [{poly = [280, 234, 744, 234, 512, 623]}]}
+"dir.d.o" = {base = "ring", add = [{poly = [280, 527, 744, 527, 512, 139]}]}
+"dir.l.o" = {base = "ring", add = [{poly = [646, 157, 646, 621, 258, 389]}]}
+"dir.r.o" = {base = "ring", add = [{poly = [378, 157, 378, 621, 766, 389]}]}
 # arrows
 "arrow.r" = {base = "none", shape = "arrow"}
 "arrow.l" = {base = "none", shape = "arrow", rot = 180}
@@ -395,17 +579,17 @@ legacy = {base = "none", shape = "legacy"}
 # marks and signs
 "excl.o" = {base = "ring", shape = "excl", scale = 0.56}
 "excl" = {base = "disc", shape = "excl", scale = 0.6}
-"excl.box.o" = {base = "square.o", shape = "excl", scale = 0.56}
-"excl.box" = {base = "square", shape = "excl", scale = 0.6}
+"excl.box.o" = {base = "square.o", shape = "excl", scale = 0.75}
+"excl.box" = {base = "square", shape = "excl", scale = 0.8}
 "quest.o" = {base = "ring", shape = "quest", scale = 0.56}
 "quest" = {base = "disc", shape = "quest", scale = 0.6}
-"quest.box" = {base = "square", shape = "quest", scale = 0.6}
+"quest.box" = {base = "square", shape = "quest", scale = 0.8}
 "info.o" = {base = "ring", shape = "info", scale = 0.56}
 "info" = {base = "disc", shape = "info", scale = 0.6}
 "check" = {base = "none", shape = "check"}
 "xmark" = {base = "none", shape = "xmark"}
-"xmark.box" = {base = "square", shape = "xmark", scale = 0.55}
-"xmark.box.o" = {base = "square.o", shape = "xmark", scale = 0.5}
+"xmark.box" = {base = "rsquare", shape = "xmark", scale = 0.5}
+"xmark.box.o" = {base = "rsquare.o", shape = "xmark", scale = 0.55}
 "xmark.thin" = {base = "none", add = [{line = [200, 80, 824, 700, 50]}, {line = [200, 700, 824, 80, 50]}]}
 "prohibit" = {base = "none", shape = "prohibit"}
 "plus.box" = {base = "square", shape = "plus", scale = 0.55}
@@ -437,9 +621,9 @@ legacy = {base = "none", shape = "legacy"}
 "dev.joyR.side" = {base = "none", shape = "joyR", rot = 90}
 "dev.joy.side" = {base = "none", shape = "joyR", rot = 270}
 "dev.grip" = {base = "none", shape = "grip"}
-"dev.joyjoined" = {base = "none", add = [{shape = "joyL", at = [-190, 0], scale = 0.88}, {shape = "joyR", at = [190, 0], scale = 0.88}]}
+"dev.joyjoined" = {base = "none", shape = "joygrip"}
 "dev.pro" = {base = "none", shape = "pro"}
-"dev.ctrl" = {base = "none", shape = "pro", scale = 0.8}
+"dev.ctrl" = {base = "none", shape = "joyR", rot = -45}
 "sun" = {base = "none", shape = "sun"}
 "user" = {base = "none", shape = "user"}
 "news" = {base = "none", shape = "news"}
@@ -450,6 +634,7 @@ legacy = {base = "none", shape = "legacy"}
 "phone" = {base = "none", shape = "phone"}
 "pc" = {base = "none", shape = "pc"}
 "tv" = {base = "none", shape = "tv"}
+"tv.box" = {base = "rsquare.o", text = "TV"}
 "headphones" = {base = "none", shape = "headphones"}
 "speaker" = {base = "none", shape = "speaker"}
 "camera" = {base = "none", shape = "camera"}
@@ -458,47 +643,48 @@ legacy = {base = "none", shape = "legacy"}
 "target" = {base = "none", shape = "target"}
 
 # ---- the console's extension code points: f = the function (what the family tables remap), g = the glyph of the
-# Nintendo set, s = "o" for the outlined style. Not listed: drawn as `generic` (docs/dev/reference/fonts.md#button-glyphs).
+# Nintendo set, s = "o" for the outlined style, fit = the box the console's icon has at that code point (measured), when
+# it differs from the glyph's. Not listed: drawn as `generic` (docs/dev/reference/fonts.md#button-glyphs).
 # Meanings: what each code point depicts on the console (the developer-side check of decision 0011).
 [code]
 "E000" = {f = "A", s = "o", g = "face.A.o"}
 "E001" = {f = "B", s = "o", g = "face.B.o"}
 "E002" = {f = "X", s = "o", g = "face.X.o"}
 "E003" = {f = "Y", s = "o", g = "face.Y.o"}
-"E004" = {f = "L", s = "o", g = "sh.L.o"}
-"E005" = {f = "R", s = "o", g = "sh.R.o"}
+"E004" = {f = "L", s = "o", g = "sh.L.para.o"}
+"E005" = {f = "R", s = "o", g = "sh.R.para.o"}
 "E006" = {f = "DPAD", s = "o", g = "dpad.o"}
 "E007-E00F" = {g = "legacy"}
-"E010" = {g = "excl.box"}
-"E011" = {g = "quest.box"}
-"E012" = {g = "mail"}
-"E013" = {g = "phone"}
-"E014" = {g = "plus.box"}
+"E010" = {g = "excl.box", fit = [103, -18, 931, 808]}
+"E011" = {g = "quest.box", fit = [103, -18, 931, 808]}
+"E012" = {g = "mail", fit = [103, 73, 931, 716]}
+"E013" = {g = "phone", fit = [288, -18, 746, 808]}
+"E014" = {g = "plus.box", fit = [103, -18, 931, 808]}
 "E015-E018" = {g = "legacy"}
-"E019" = {g = "arrow.r"}
-"E01A" = {g = "arrow.l"}
-"E01B" = {g = "arrow.u"}
-"E01C" = {g = "arrow.d"}
-"E01D" = {g = "target"}
-"E01E" = {g = "camera"}
+"E019" = {g = "arrow.r", fit = [102, -19, 932, 809], stretch = true}
+"E01A" = {g = "arrow.l", fit = [102, -19, 932, 809], stretch = true}
+"E01B" = {g = "arrow.u", fit = [102, -19, 932, 809], stretch = true}
+"E01C" = {g = "arrow.d", fit = [102, -19, 932, 809], stretch = true}
+"E01D" = {g = "target", fit = [102, -19, 934, 811]}
+"E01E" = {g = "camera", fit = [55, -9, 970, 737]}
 "E01F-E027" = {g = "legacy"}
-"E028" = {g = "xmark.thin"}
-"E029" = {g = "boxl.A"}
-"E02A" = {g = "boxl.B"}
-"E02B" = {g = "boxl.C"}
-"E02C" = {g = "boxl.D"}
+"E028" = {g = "xmark.thin", fit = [103, -18, 931, 808]}
+"E029" = {g = "boxl.A", fit = [103, -18, 931, 808]}
+"E02A" = {g = "boxl.B", fit = [103, -18, 931, 808]}
+"E02B" = {g = "boxl.C", fit = [103, -18, 931, 808]}
+"E02C" = {g = "boxl.D", fit = [103, -18, 931, 808]}
 "E02D" = {g = "legacy"}
-"E02E" = {g = "boxl.M"}
+"E02E" = {g = "boxl.M", fit = [103, -18, 931, 808]}
 "E02F" = {g = "legacy"}
-"E030" = {g = "chr.P"}
-"E031" = {g = "chr.I"}
-"E032" = {g = "chr.C"}
-"E033" = {g = "chr.T"}
-"E034" = {g = "chr.H"}
-"E035" = {g = "chr.A"}
+"E030" = {g = "chr.P", fit = [195, -19, 932, 809], stretch = true}
+"E031" = {g = "chr.I", fit = [471, -19, 563, 809], stretch = true}
+"E032" = {g = "chr.C", fit = [195, -19, 840, 809], stretch = true}
+"E033" = {g = "chr.T", fit = [102, -19, 932, 809], stretch = true}
+"E034" = {g = "chr.H", fit = [195, -19, 932, 809], stretch = true}
+"E035" = {g = "chr.A", fit = [195, -19, 932, 809], stretch = true}
 "E036-E03F" = {g = "legacy"}
 "E040" = {f = "POWER", s = "o", g = "power.o"}
-"E041" = {f = "DPAD", s = "o", g = "dpad.o"}
+"E041" = {f = "DPAD", s = "o", g = "dpad.o.lines"}
 "E042" = {f = "A", s = "o", g = "face.A.o"}
 "E043" = {f = "B", s = "o", g = "face.B.o"}
 "E044" = {f = "HOME", s = "o", g = "home.o"}
@@ -506,65 +692,65 @@ legacy = {base = "none", shape = "legacy"}
 "E046" = {f = "MINUS", s = "o", g = "minus.o"}
 "E047" = {g = "num.1.o"}
 "E048" = {g = "num.2.o"}
-"E049" = {f = "STICK", s = "o", g = "stick.o"}
-"E04A" = {g = "face.C.o"}
+"E049" = {f = "STICK", s = "o", g = "gate.o"}
+"E04A" = {g = "oval.C.o"}
 "E04B" = {g = "sh.Z.o"}
 "E04C" = {g = "face.a.o"}
 "E04D" = {g = "face.b.o"}
 "E04E" = {g = "face.x.o"}
 "E04F" = {g = "face.y.o"}
-"E050" = {f = "L", s = "o", g = "sh.L.o"}
-"E051" = {f = "R", s = "o", g = "sh.R.o"}
-"E052" = {f = "L", s = "o", g = "sh.L.o"}
-"E053" = {f = "R", s = "o", g = "sh.R.o"}
-"E054" = {f = "ZL", s = "o", g = "sh.ZL.o"}
-"E055" = {f = "ZR", s = "o", g = "sh.ZR.o"}
-"E056" = {g = "enter"}
-"E057" = {g = "spacebar"}
+"E050" = {f = "LSTICK", s = "o", g = "gate.L.o"}
+"E051" = {f = "RSTICK", s = "o", g = "gate.R.o"}
+"E052" = {f = "L", s = "o", g = "sh.L.pill.o"}
+"E053" = {f = "R", s = "o", g = "sh.R.pill.o"}
+"E054" = {f = "ZL", s = "o", g = "sh.ZL.oval.o"}
+"E055" = {f = "ZR", s = "o", g = "sh.ZR.oval.o"}
+"E056" = {g = "enter", fit = [131, 0, 819, 727]}
+"E057" = {g = "spacebar", fit = [328, -91, 696, 184]}
 "E058-E067" = {g = "legacy"}
-"E068" = {g = "sup.er"}
-"E069" = {g = "sup.re"}
-"E06A" = {g = "sup.e"}
-"E06B" = {g = "quest.box"}
+"E068" = {g = "sup.er", fit = [287, 501, 770, 808]}
+"E069" = {g = "sup.re", fit = [304, 501, 741, 808]}
+"E06A" = {g = "sup.e", fit = [377, 501, 652, 808]}
+"E06B" = {g = "quest.box", fit = [41, -81, 983, 860]}
 "E070" = {g = "xmark.box.o"}
 "E071" = {g = "xmark.box"}
-"E072" = {g = "back"}
-"E073" = {g = "house"}
+"E072" = {g = "back", fit = [31, -99, 991, 860]}
+"E073" = {g = "house", fit = [34, -60, 991, 824]}
 "E074-E075" = {g = "legacy"}
-"E076" = {g = "video"}
-"E077" = {f = "STICK", s = "o", g = "stick.o"}
-"E078" = {f = "POWER", s = "o", g = "power.o"}
+"E076" = {g = "video", fit = [41, -21, 999, 770]}
+"E077" = {f = "STICK", s = "o", g = "stick.top.o"}
+"E078" = {f = "POWER", s = "o", g = "power.sq.o"}
 "E079" = {f = "DPAD_U", s = "o", g = "dpad.s.u"}
 "E07A" = {f = "DPAD_D", s = "o", g = "dpad.s.d"}
 "E07B" = {f = "DPAD_L", s = "o", g = "dpad.s.l"}
 "E07C" = {f = "DPAD_R", s = "o", g = "dpad.s.r"}
 "E07D" = {f = "DPAD_UD", s = "o", g = "dpad.s.ud"}
 "E07E" = {f = "DPAD_LR", s = "o", g = "dpad.s.lr"}
-"E080" = {f = "STICK", s = "o", g = "stick.o"}
-"E081" = {f = "LSTICK", s = "o", g = "stick.L.o"}
-"E082" = {f = "RSTICK", s = "o", g = "stick.R.o"}
-"E083" = {f = "L", s = "o", g = "sh.L.o"}
-"E084" = {f = "R", s = "o", g = "sh.R.o"}
-"E085" = {f = "ZL", s = "o", g = "sh.ZL.o"}
-"E086" = {f = "ZR", s = "o", g = "sh.ZR.o"}
+"E080" = {f = "STICK", s = "o", g = "stick.o", fit = [29, -54, 996, 827]}
+"E081" = {f = "LSTICK", s = "o", g = "stick.L.o", fit = [29, -54, 996, 827]}
+"E082" = {f = "RSTICK", s = "o", g = "stick.R.o", fit = [29, -54, 996, 827]}
+"E083" = {f = "L", s = "o", g = "sh.L.side.o"}
+"E084" = {f = "R", s = "o", g = "sh.R.side.o"}
+"E085" = {f = "ZL", s = "o", g = "sh.ZL.side.o"}
+"E086" = {f = "ZR", s = "o", g = "sh.ZR.side.o"}
 "E087-E088" = {g = "legacy"}
-"E089" = {g = "tv"}
-"E08A" = {f = "LSTICK_PRESS", s = "o", g = "press.L.o"}
-"E08B" = {f = "RSTICK_PRESS", s = "o", g = "press.R.o"}
-"E08C" = {g = "arrows.lr"}
-"E08D" = {g = "arrows.ud"}
-"E08E" = {g = "rot.ccw"}
-"E08F" = {g = "rot.cw"}
-"E090" = {g = "arrow.r"}
-"E091" = {g = "arrow.l"}
-"E092" = {g = "arrow.u"}
-"E093" = {g = "arrow.d"}
-"E094" = {g = "arrow.ur"}
-"E095" = {g = "arrow.dr"}
-"E096" = {g = "arrow.dl"}
-"E097" = {g = "arrow.ul"}
-"E098" = {g = "xmark"}
-"E099" = {g = "screens"}
+"E089" = {g = "tv.box", fit = [52, -69, 971, 849]}
+"E08A" = {f = "LSTICK_PRESS", s = "o", g = "press.L.o", fit = [159, -83, 891, 851]}
+"E08B" = {f = "RSTICK_PRESS", s = "o", g = "press.R.o", fit = [159, -83, 891, 851]}
+"E08C" = {g = "arrows.lr", fit = [46, 137, 969, 617]}
+"E08D" = {g = "arrows.ud", fit = [268, 9, 749, 811]}
+"E08E" = {g = "rot.ccw", fit = [18, -10, 986, 821]}
+"E08F" = {g = "rot.cw", fit = [25, -10, 993, 821]}
+"E090" = {g = "arrow.r", fit = [146, 63, 924, 634]}
+"E091" = {g = "arrow.l", fit = [123, 63, 901, 634]}
+"E092" = {g = "arrow.u", fit = [226, -16, 798, 762]}
+"E093" = {g = "arrow.d", fit = [226, -23, 798, 755]}
+"E094" = {g = "arrow.ur", fit = [190, 7, 869, 686]}
+"E095" = {g = "arrow.dr", fit = [169, 31, 848, 710]}
+"E096" = {g = "arrow.dl", fit = [194, 31, 873, 710]}
+"E097" = {g = "arrow.ul", fit = [173, 8, 853, 686]}
+"E098" = {g = "xmark", fit = [70, -56, 962, 836]}
+"E099" = {g = "screens", fit = [48, 43, 981, 676]}
 "E0A0" = {f = "A", s = "o", g = "face.A.o"}
 "E0A1" = {f = "B", s = "o", g = "face.B.o"}
 "E0A2" = {f = "X", s = "o", g = "face.X.o"}
@@ -589,7 +775,7 @@ legacy = {base = "none", shape = "legacy"}
 "E0B5" = {f = "PLUS", s = "o", g = "plus.line"}
 "E0B6" = {f = "MINUS", s = "o", g = "minus.line"}
 "E0B7" = {f = "POWER", s = "o", g = "power.o"}
-"E0B8" = {f = "POWER", g = "power.bare"}
+"E0B8" = {f = "POWER", g = "power.bare", fit = [95, -59, 929, 847]}
 "E0B9" = {f = "HOME", s = "o", g = "home.o"}
 "E0BA" = {f = "CAPTURE", s = "o", g = "capture.o"}
 "E0C0" = {f = "STICK", s = "o", g = "stick.o"}
@@ -598,10 +784,10 @@ legacy = {base = "none", shape = "legacy"}
 "E0C3" = {f = "STICK_PRESS", s = "o", g = "press.o"}
 "E0C4" = {f = "LSTICK_PRESS", s = "o", g = "press.L.o"}
 "E0C5" = {f = "RSTICK_PRESS", s = "o", g = "press.R.o"}
-"E0C6" = {g = "arc.l.down"}
-"E0C7" = {g = "arc.r.up"}
-"E0C8" = {g = "arc.l.up"}
-"E0C9" = {g = "arc.r.down"}
+"E0C6" = {g = "arc.l.down", fit = [165, -12, 427, 821]}
+"E0C7" = {g = "arc.r.up", fit = [80, -14, 329, 820]}
+"E0C8" = {g = "arc.l.up", fit = [171, -14, 432, 820]}
+"E0C9" = {g = "arc.r.down", fit = [80, -12, 329, 821]}
 "E0CA" = {f = "DIR_RD", s = "o", g = "dots.rd"}
 "E0CB" = {f = "DIR_LR", s = "o", g = "dots.lr"}
 "E0CC" = {f = "DIR_UR", s = "o", g = "dots.ur"}
@@ -650,46 +836,46 @@ legacy = {base = "none", shape = "legacy"}
 "E114" = {f = "DPAD_R", g = "dpad.r"}
 "E115" = {f = "DPAD_UD", g = "dpad.ud"}
 "E116" = {f = "DPAD_LR", g = "dpad.lr"}
-"E121" = {g = "dev.handheld"}
-"E122" = {g = "dev.joypair"}
-"E123" = {g = "dev.joyL"}
-"E124" = {g = "dev.joyR"}
-"E125" = {g = "dev.joyL2"}
-"E126" = {g = "dev.joyR2"}
-"E127" = {g = "dev.joyL.side"}
-"E128" = {g = "dev.joyR.side"}
-"E129" = {g = "dev.joy.side"}
-"E12A" = {g = "dev.grip"}
-"E12B" = {g = "dev.joyjoined"}
-"E12C" = {g = "dev.pro"}
-"E130" = {g = "sun"}
-"E131" = {g = "user"}
-"E132" = {g = "news"}
-"E133" = {g = "shop"}
-"E134" = {g = "album"}
-"E135" = {g = "apps"}
-"E136" = {g = "dev.ctrl"}
-"E137" = {g = "mail"}
-"E138" = {g = "phone"}
-"E139" = {g = "pc"}
-"E13A" = {g = "tv"}
-"E13B" = {g = "headphones"}
-"E13C" = {g = "speaker"}
+"E121" = {g = "dev.handheld", fit = [24, 160, 1000, 618]}
+"E122" = {g = "dev.joypair", fit = [67, -98, 957, 877]}
+"E123" = {g = "dev.joyL", fit = [303, -98, 703, 877]}
+"E124" = {g = "dev.joyR", fit = [312, -98, 712, 877]}
+"E125" = {g = "dev.joyL2", fit = [324, -98, 700, 877]}
+"E126" = {g = "dev.joyR2", fit = [324, -98, 700, 877]}
+"E127" = {g = "dev.joyL.side", fit = [24, 201, 1000, 577]}
+"E128" = {g = "dev.joyR.side", fit = [24, 201, 1000, 577]}
+"E129" = {g = "dev.joy.side", fit = [24, 201, 1000, 577]}
+"E12A" = {g = "dev.grip", fit = [19, 57, 1005, 721]}
+"E12B" = {g = "dev.joyjoined", fit = [15, 57, 1005, 721]}
+"E12C" = {g = "dev.pro", fit = [15, 37, 1008, 741]}
+"E130" = {g = "sun", fit = [38, -83, 986, 862]}
+"E131" = {g = "user", fit = [24, -49, 1000, 828]}
+"E132" = {g = "news", fit = [21, -124, 1003, 804]}
+"E133" = {g = "shop", fit = [37, -2, 987, 899]}
+"E134" = {g = "album", fit = [9, 50, 1015, 728]}
+"E135" = {g = "apps", fit = [58, -61, 957, 838]}
+"E136" = {g = "dev.ctrl", fit = [31, -62, 994, 899]}
+"E137" = {g = "mail", fit = [0, 28, 1024, 750]}
+"E138" = {g = "phone", fit = [219, -98, 805, 877]}
+"E139" = {g = "pc", fit = [24, -32, 1000, 811]}
+"E13A" = {g = "tv", fit = [24, 23, 1000, 750]}
+"E13B" = {g = "headphones", fit = [31, -57, 993, 869]}
+"E13C" = {g = "speaker", fit = [72, 33, 952, 745]}
 "E140" = {g = "excl.o"}
 "E141" = {g = "excl.box.o"}
 "E142" = {g = "quest.o"}
-"E143" = {g = "thin.u"}
-"E144" = {g = "thin.d"}
-"E145" = {g = "thin.l"}
-"E146" = {g = "thin.r"}
-"E147" = {g = "chev.u"}
-"E148" = {g = "chev.d"}
-"E149" = {g = "chev.l"}
-"E14A" = {g = "chev.r"}
-"E14B" = {g = "check"}
-"E14C" = {g = "xmark"}
+"E143" = {g = "thin.u", fit = [46, -96, 978, 885]}
+"E144" = {g = "thin.d", fit = [46, -106, 978, 875]}
+"E145" = {g = "thin.l", fit = [21, -72, 1003, 860]}
+"E146" = {g = "thin.r", fit = [21, -72, 1003, 860]}
+"E147" = {g = "chev.u", fit = [5, 113, 1019, 679]}
+"E148" = {g = "chev.d", fit = [5, 90, 1018, 656]}
+"E149" = {g = "chev.l", fit = [221, -117, 787, 896]}
+"E14A" = {g = "chev.r", fit = [252, -117, 818, 896]}
+"E14B" = {g = "check", fit = [5, -6, 1020, 754]}
+"E14C" = {g = "xmark.thin", fit = [71, -54, 958, 832]}
 "E14D" = {g = "info.o"}
-"E14E" = {g = "prohibit"}
+"E14E" = {g = "prohibit", fit = [24, -98, 1000, 877]}
 "E150" = {g = "excl"}
 "E151" = {g = "excl.box"}
 "E152" = {g = "quest"}

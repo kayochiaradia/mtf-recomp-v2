@@ -46,7 +46,7 @@ SYMBOLS_LICENCE = 'OFL-Noto-Sans-Symbols.txt'
 SCRIPTS = ('build_fonts.py', 'text_fonts.py', 'cff_glyphs.py', 'coverage.toml', 'button_font.py', 'buttons.toml')
 BUTTONS_COPYRIGHT = ('Copyright 2026 the mtf-recomp-v2 contributors (MTFR Buttons: the drawings).\n'
                      'Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) '
-                     '(the letters, from Noto Sans Bold).\n')
+                     '(the letters, from Noto Sans Regular).\n')
 
 
 class FontsError(RuntimeError):
@@ -122,7 +122,7 @@ def build(out: Path, jobs: int, force: bool = False) -> dict:
         order = sorted(range(len(text_fonts.TYPES)), key=lambda t: text_fonts.TYPES[t].way != 'subset')
         facts = list(pool.map(_text, [(t, str(dl), str(tmp)) for t in order]))
         facts.sort(key=lambda f: f['type'])
-        facts.append(button_font.build(src['NotoSans-Bold.ttf'], tmp))
+        facts.append(button_font.build(src[button_font.LETTERS], tmp))
     for pin_name, name in LICENCES.items():
         shutil.copyfile(src[pin_name], tmp / name)
     ofl = src['Noto Sans OFL.txt'].read_text(encoding='utf-8')

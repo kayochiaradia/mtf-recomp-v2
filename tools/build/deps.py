@@ -105,8 +105,6 @@ _CJK = 'https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587
 FONT_PINS = (
     Pin('NotoSans-Regular.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Regular.ttf',
         'f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8', '', 'OFL-1.1'),
-    Pin('NotoSans-Bold.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Bold.ttf',
-        '87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9', '', 'OFL-1.1'),
     Pin('NotoSans-SemiCondensed.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-SemiCondensed.ttf',
         '502ac6468c79fb85d181cff3048a9fc8a6f46213e74187c4b13ee74c01bc40a6', '', 'OFL-1.1'),
     Pin('NotoSansMath-Regular.ttf', '3.000', _NOTO + 'NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf',

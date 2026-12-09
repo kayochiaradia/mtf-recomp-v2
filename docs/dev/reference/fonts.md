@@ -54,9 +54,9 @@ skia-pathops 0.9.2):
 | 2 | Chinese simplified extension | `chinese-simplified-ext.ttf` | MTFR Sans SC Ext | Noto Sans (TrueType), the coverage additions (symbols, enclosed and parenthesised forms, CJK punctuation, squared words, GB 18030's private-use aliases) | 3,267 | 3,332 | 392,272 |
 | 3 | Chinese traditional | `chinese-traditional.otf` | MTFR Sans TC | Noto Sans CJK TC within the cp950 (Big5) repertoire with every symbol, kana and Latin letter, CFF kept; its Latin, Greek and Cyrillic from Noto Sans SemiCondensed; the coverage additions (Latin Extended-A, Greek and Cyrillic letters, combining marks, Big5's ETEN cells) | 16,372 | 16,726 | 3,631,956 |
 | 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept; its Latin, Greek and Cyrillic from Noto Sans; the coverage additions | 19,522 | 19,750 | 2,712,404 |
-| 5 | Nintendo extension: button and system icons | `buttons.ttf` | MTFR Buttons | our drawings (`tools/fonts/buttons.toml`), letters from Noto Sans Bold | 358 | 1,028 | 66,916 |
+| 5 | Nintendo extension: button and system icons | `buttons.ttf` | MTFR Buttons | our drawings (`tools/fonts/buttons.toml`), letters from Noto Sans Regular | 468 | 1,028 | 100,016 |
 
-The six take 0xFC2000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
+The six take 0xFCB000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
 keep their CFF outlines because TrueType made them 24.5 MB together, over 0x1100000 (measured on the first build). The
 font engine loads CFF: every `LoadFont` of the set returned error 0 in ja, ko, zh-Hans and zh-Hant (below; measured on
 the set before the coverage additions). With the `shared-font` option the files may be anything the engine loads; at
@@ -109,7 +109,8 @@ ours are on a 1000-unit em (`tools/fonts/text_fonts.py` `TYPES`).
 - In the subsets (types 1, 3, 4) the Latin, Greek and Cyrillic letters the CJK font draws narrower than an em are drawn
   anew from Noto Sans; those it draws a full em wide (type 3's §, ±, ×, ÷) stay its own. Full-em characters are moved
   to the middle of the em with their outlines and subroutines kept (`tools/fonts/cff_glyphs.py`).
-- The button font is on 1024 units with the console's values, each icon centred on y = 390, the middle of that line box.
+- The button font is on 1024 units with the console's values, each icon centred on y = 390, the middle of that line box;
+  each icon's size and position follow the console's (Button glyphs).
 - No hinting: the engine renders the game's own fonts, which are unhinted CFF.
 
 ### Button glyphs
@@ -118,9 +119,38 @@ The icons sit at the code points the console's extension font uses, each with th
 (`buttons.toml` `[code]`: `f` the function, the game's button it names; `g` the glyph of the Nintendo set; `s = "o"`
 the outlined style). Of the 1,022 code points of the console's range (U+E000 to U+E1FF, U+F000, U+F003 to U+F1FF), 224
 are drawn; 54 where the console has legacy pictographs show a box with three dots, and the 744 the console leaves
-empty a box with one dot. Every drawing is a recipe of `buttons.toml`: a base (disc, ring, plate, trigger, stick, d-pad,
-key cap...) and a mark (letters of Noto Sans Bold or a shape of the file's library), combined with path booleans; no
-outline comes from the console.
+empty an empty square, as the console's (x 104 to 920, y -17 to 797, 56 wide; also the font's missing glyph). Every
+drawing is a recipe of `buttons.toml`: a base (disc, ring, plate, trigger, rail, stick, d-pad, key cap...) and a mark
+(letters of Noto Sans Regular or a shape of the file's library), combined with path booleans; no outline comes from
+the console.
+
+Sizes, positions, silhouettes and weights follow the console's icons, measured on the owner's firmware dump with the
+comparison tool (below) as numbers only: each icon's ink box, its contours' boxes, stroke widths, and corner radii
+solved from contour areas. The bases, on 1024 units (x, y of the box):
+
+| Base | The console's icons | Drawn as |
+|---|---|---|
+| `disc`, `ring` | face buttons, +, -, HOME, power (E0E0, E0A0) | a circle at y 390, radius 487 (x 25 to 999); the ring 77 wide |
+| `plate.l`, `plate.r` (`.o`) | L, R (E0E4, E0A4) | a rectangle x 15 to 1009, y -44 to 823 with only the outer top corner rounded (293); the frame 78 wide |
+| `trigger.l`, `trigger.r` (`.o`) | ZL, ZR (E0E6, E0A6) | x 20 to 1005, y -102 to 882, the outer top corner rounded 420 and the inner 175 |
+| `rail.l`, `rail.r` (`.o`) | SL, SR (E0E8, E0A8) | x 15 to 1009, y -15 to 794, the outer side's two corners rounded 292 |
+| `pill.o`, `oval.o`, `para.l.o`, `side.l.o`, `sidez.r.o`, `trap.o` | the older shoulder outlines: L, R (E052), ZL, ZR and C (E054, E04A), L, R (E004), L, R side on (E083), ZL, ZR side on (E085), Z (E04B) | a rounded rectangle, an ellipse, a parallelogram, a side view, a key wider at the top; each at its measured box |
+| `stick`, `stick.o` | sticks (E100, E0C0) | a cap seen from the front and above (x 10 to 1014) on a foot down to y -124, its top face open with a rim 39 wide inside (outlined) or a filled ellipse (solid) |
+| `press`, `press.o` | stick clicks (E103, E0C3) | the stick lower (down to y -228) under an arrow pointing down (x 203 to 814, y 618 to 1030) with a gap of 40 |
+| `gate.o` | E049 to E051 | a stick in an octagonal gate (x 5 to 1019), with L and R at E050 and E051: the left and right sticks |
+| `dpad`, `dpad.o` | the d-pad (E110, E0D0) | a cross x 24 to 1000 with square corners, arms 322 wide (solid) or 370 with an outline 68 wide; a direction is a triangle near the arm's tip (187 by 164 cut out of the solid cross, 182 by 159 drawn in the outlined one) |
+| `square`, `square.o` | capture, the boxed marks (E0F5, E151) | x 24 to 1000, y -98 to 877, square corners, the frame 69 wide |
+
+The four direction buttons (E0AA) are rings 176 in radius and 68 wide, the one meant filled and 195 in radius; the
+outlined + and - (E0B5, E0B6) a plus x 100 to 924 with arms 278 wide and a bar y 257 to 521, both 68 wide; the +
+and - in a disc (E0EF, E0F0) bars 500 long and 101 wide. Letters are 476 tall in a ring and 510 in a disc, their middle
+22 above the circle's, 488 (outlined) and 524 (solid) on L and R, 400 and 413 on ZL and ZR, whose second letter is 0.86
+as tall on the same baseline (SL, SR: 0.85). Their weight: the console's letters measure a stroke of 0.130 to 0.147 of
+their height on outlined icons, 0.144 to 0.159 on solid ones, 0.161 to 0.175 on sticks; Noto Sans Regular's 0.104 to
+0.119 and Bold's 0.174 to 0.192, so the letters are Noto Sans Regular grown by an offset (`letter_bold`, a base's
+`text_bold`: 1.1 % to 3.2 % of the letter's height on each side) to the console's weight. Pictograms take the box the
+console's icon has at each code point (`fit` in `[code]`: the drawing scaled alike on both axes into it; `stretch` for
+the six pixel letters E030 to E035 and the four arrows E019 to E01C, which fill a square cell on the console).
 
 The same font carries one glyph set per controller family. `buttons.map` (written with the font) says, for each family
 and face layout, which glyph each code point shows. The font's character map is one format 4 subtable written by hand
@@ -167,7 +197,7 @@ drawn so far in the old one, so the family is chosen once, when the shared memor
 
 `uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]`; `tools/build/build.py` runs it for a game
 build. It fetches the pinned sources once into `build/deps/dl/` (`tools/build/deps.py` `FONT_PINS`: Noto Sans 2.015
-Regular, SemiCondensed and Bold, Noto Sans Math 3.000, Noto Sans Symbols 2.003 and Noto Sans Symbols 2 2.008 from the
+Regular and SemiCondensed, Noto Sans Math 3.000, Noto Sans Symbols 2.003 and Noto Sans Symbols 2 2.008 from the
 Noto project's site at commit 28b15b4b, the regional subsets of Noto Sans CJK 2.004 from noto-cjk at f8d15753, both
 licence texts; each SHA-256 checked, a mismatch refused), builds the five text fonts in parallel (`text_fonts.py`, with
 `cff_glyphs.py` for the subsets' glyphs and `coverage.toml` for the additions) and the button font with its map
@@ -197,10 +227,14 @@ Nintendo controllers connect to the console, and the icons are always Nintendo's
   controller, a pad script or no controller, the icons are Nintendo's buttons.
 - Different: the shapes. The letters are Noto's, not the console's typefaces, so a fallback character's width can
   differ from the console's outside those classes (measured: in the standard font, 231 code points below U+0250
-  differ by more than 2 % of an em; line breaks in system text were not compared); the icons are our drawings.
+  differ by more than 2 % of an em; line breaks in system text were not compared); the icons are our drawings, at the
+  console's boxes (every one within 56 of 1024 units but the legacy pictographs), of the same kind and stroke weight.
+  Still different there: the letters' design (Noto Sans: the console's A and X are about 10 % wider, the sticks' L
+  18 %); the inner details of the pictograms (our drawings of a camera, a speaker, a Joy-Con...); the 54 legacy
+  pictographs, which are a placeholder at the console's box.
 - Different (a PC improvement, the owner's decision, 0011): with another controller in player 1's hands the icons show
   its buttons. `button-glyphs=nintendo` gives the console's behaviour.
-- Different: the shared memory is the set's size, page aligned (0xFC2000), not the console's 0x1100000.
+- Different: the shared memory is the set's size, page aligned (0xFCB000), not the console's 0x1100000.
 - Same: the code points each type maps, but type 3's 40 ETEN cells that have no character (What we ship). Ours map
   more (Noto's repertoire within each type's rule: 4,031 more in type 0, 2,115 in 1, 2,471 in 2, 1,821 in 3, 1,717
   in 4): a character in none of the console's fonts shows with us where the console shows nothing.
@@ -235,8 +269,10 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
   points, the metrics, every code point of the console's range listed once in `buttons.toml`, every glyph, shape and
   base it names, the face layouts, the keyboard names against `runtime/input/pad_map.c`, the hand-written character
   map read back by fontTools, a family and the keyboard applied as the runtime applies them, the shared memory's
-  layout and the file names against `pl_fonts.c`. `tests.test_font_compare`: the comparison tool below on tiny made-up
-  fonts.
+  layout and the file names against `pl_fonts.c`; the icons' drawing rules (L and R round only their outer top corner
+  and mirror each other, an outline is a band inside the edge, the d-pad's square corners and direction triangle, a
+  code point's `fit` makes one variant per glyph and box, the letters grow to their height, E049 to E051 are sticks).
+  `tests.test_font_compare`: the comparison tool below on tiny made-up fonts.
 - Self-tests (`runtime/tests/test_services.c`, `test_input.c`): `services-pl` (six made-up fonts in a font folder:
   records, the shared memory, each header and font), `services-pl-parts` (the `shared-font` forms, the layout, a
   made-up font's character map slots and composite rewritten for a family and the keyboard, the families of the
@@ -293,9 +329,11 @@ left in black and ours on the right in blue. They show the console's drawings: t
   real controller was connected.
 - The Chinese, Japanese and Korean fonts were checked by the engine's `LoadFont` results and on the specimen sheet,
   not on the game's screen.
-- The set as changed on 2026-12-09 (the console's metrics, the coverage additions, 0xFC2000 bytes) was checked with
-  the comparison tool and the tests only: its `LoadFont` results and the shared memory's size in the game are still
-  to be measured.
+- The set as changed on 2026-12-09 (the console's metrics, the coverage additions, the icons redrawn to the console's
+  boxes, 0xFCB000 bytes) was checked with the comparison tool, the specimen sheet and the tests only: its `LoadFont`
+  results, the shared memory's size and the title screen's L and R in the game are still to be measured.
+- The legacy pictographs (54 code points, Wii-era message icons: faces, weather, card suits, hands with player numbers)
+  are a three-dot placeholder at the console's typical box.
 
 ## Code files
 

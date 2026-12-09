@@ -342,6 +342,71 @@ class ButtonSourceTests(unittest.TestCase):
             self.assertIn(f'"{t}"', src)
 
 
+class ButtonDrawingTests(unittest.TestCase):
+    """The drawing rules of button_font.py on the project's own bases and on made-up recipes (no letters drawn)."""
+    src = button_font.load_source()
+
+    def builder(self):
+        return button_font.Builder(self.src, None)
+
+    def test_l_and_r_round_only_their_outer_top_corner(self):
+        b = self.builder()
+        _, left = b.base("plate.l", "t")
+        _, right = b.base("plate.r", "t")
+        for body in (left, right):
+            self.assertEqual(tuple(round(v) for v in body.bounds), (15, -44, 1009, 823))   # the console's box
+        self.assertFalse(left.contains((25, 813)))     # top left: rounded off
+        self.assertTrue(left.contains((999, 813)))     # top right: square
+        self.assertTrue(left.contains((25, -34)))      # bottom corners: square
+        self.assertTrue(right.contains((25, 813)))     # the mirror image
+        self.assertFalse(right.contains((999, 813)))
+
+    def test_an_outline_is_a_band_inside_the_edge(self):
+        _, body = self.builder().base("plate.l.o", "t")
+        self.assertTrue(body.contains((15 + 39, 390)))    # inside the 78-unit band
+        self.assertFalse(body.contains((15 + 90, 390)))   # past it
+
+    def test_the_d_pad_has_square_corners_and_marks_its_arm_with_a_triangle(self):
+        b = self.builder()
+        body = b.glyph("t", self.src["glyph"]["dpad.u"])
+        self.assertTrue(body.contains((512 - 160, 870)))   # the up arm's corner: square
+        self.assertFalse(body.contains((512, 700)))         # the triangle cut out near the tip
+        self.assertTrue(body.contains((512, 600)))
+
+    def test_a_fit_scales_alike_or_stretches(self):
+        import pathops
+        p = pathops.Path()
+        box_pen(p.getPen(), 0, 0, 100, 50)
+        self.assertEqual(button_font.fit(p, [0, 0, 200, 200], "t").bounds, (0, 50, 200, 150))
+        self.assertEqual(button_font.fit(p, [0, 0, 200, 200], "t", stretch=True).bounds, (0, 0, 200, 200))
+
+    def test_a_code_points_fit_makes_one_variant_per_glyph_and_box(self):
+        cps = {0xE000: {"g": "a", "fit": [1, 2, 3, 4]}, 0xE001: {"g": "a", "fit": [1, 2, 3, 4]},
+               0xE002: {"g": "a", "fit": [1, 2, 3, 5]}, 0xE003: {"g": "a"}}
+        got = button_font.fit_variants(cps, {"a": {"base": "none"}})
+        self.assertEqual(set(got), {"a.fit1", "a.fit2"})
+        self.assertEqual(got["a.fit1"]["fit"], [1, 2, 3, 4])
+        self.assertEqual([cps[c].get("drawn_as") for c in sorted(cps)], ["a.fit1", "a.fit1", "a.fit2", None])
+        self.assertEqual(cps[0xE000]["g"], "a")   # the families compare with the glyph itself
+        with self.assertRaises(button_font.SourceError):
+            button_font.fit_variants({0xE000: {"g": "b", "fit": [0, 0, 1, 1]}}, {})
+
+    def test_the_letters_grow_to_their_height(self):
+        with tempfile.TemporaryDirectory() as d:
+            font = TTFont(BytesIO(latin_font(700)))
+            font["OS/2"].sCapHeight = 700
+            font.save(Path(d) / "l.ttf")
+            letters = button_font.Letters(Path(d) / "l.ttf")
+        x0, y0, x1, y1 = letters.path("H", 512, 390, 700, bold=0.02).bounds
+        self.assertAlmostEqual(y1 - y0, 700, delta=0.5)                       # h tall once grown
+        self.assertAlmostEqual(x1 - x0, 550 * (700 - 28) / 700 + 28, delta=0.5)   # grown 14 on each side
+
+    def test_the_gate_sticks_mean_the_sticks(self):
+        cps = button_font.code_points(self.src)
+        # the console draws a stick in an octagonal gate at E049 to E051, with L and R at E050 and E051
+        self.assertEqual([cps[c]["f"] for c in (0xE049, 0xE050, 0xE051)], ["STICK", "LSTICK", "RSTICK"])
+
+
 class GlyphMapTests(unittest.TestCase):
     def test_the_character_map_gives_each_code_point_a_slot(self):
         mapping = {0x20: 1, 0xE000: 2, 0xE001: 3, 0xE00A: 1, 0xF000: 2}
