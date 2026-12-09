@@ -1,0 +1,4 @@
+# unwrap and expect are refused outside tests (Cargo.toml's lints); a test may stop at the first surprise.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
