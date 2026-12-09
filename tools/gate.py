@@ -67,6 +67,11 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      assets/strings/en.json and pt-BR.json, and the table's capabilities and lists are cfg_hooks.h's. (The runtime's
      own check that every row applying at once has its module's applier runs with the self-tests of step 7.)
      docs/dev/reference/settings.md#the-generator
+ 15. launcher (Rust): with the toolchain launcher/rust-toolchain.toml pins, found by tools/build/launcher_exe.py (a
+     missing toolchain fails with how to install it), in launcher/: `cargo fmt --all --check`, `cargo clippy
+     --workspace --all-targets --locked --offline -- -D warnings` and `cargo test --workspace --locked --offline` (the
+     logic's tests and the program's own on made-up installations, with a stand-in child, never the game). Step 5
+     checks the launcher's `doc:` comments too. docs/dev/reference/launcher.md#how-it-is-tested
 
 Prints a count per state and exits non-zero on any failure. `--strict` also fails while any row is `todo`
 (for later phases). Without the survey the coverage rows are still validated, but completeness is skipped.
@@ -90,17 +95,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 for _sub in ("tools/coverage", "tools/cpu", "tools/build", "recomp"):
     sys.path.insert(0, str(ROOT / _sub))
-import layout  # noqa: E402  (paths set just above)
+import launcher_exe  # noqa: E402  (paths set just above)
+import layout  # noqa: E402
 import make as coverage_make  # noqa: E402
 import nro_setup  # noqa: E402
 import toolchain  # noqa: E402
 import versions  # noqa: E402
 
-DOC_REF = re.compile(r"^\s*(?://|#) doc: (\S+)\s*$")
-SOURCE_GLOBS = ("recomp/*.py", "tools/**/*.py", "tests/*.py", "runtime/**/*.h", "runtime/**/*.c", "sm86/**/*.py")
+DOC_REF = re.compile(r"^\s*(?://[!/]?|#) doc: (\S+)\s*$")   # `//! doc:` and `/// doc:` too (the launcher's Rust)
+SOURCE_GLOBS = ("recomp/*.py", "tools/**/*.py", "tests/*.py", "runtime/**/*.h", "runtime/**/*.c", "sm86/**/*.py",
+                "launcher/**/*.rs", "launcher/**/Cargo.toml")
 DOC_LINK = re.compile(r"`([\w./-]+\.md)#([\w-]+)`")
 PAGE_GLOBS = ("docs/**/*.md", "ARCHITECTURE.md", "AGENTS.md", "README.md", "runtime/**/README.md",
-              "tools/**/README.md", "recomp/**/README.md", "tests/README.md", "sm86/**/README.md")
+              "tools/**/README.md", "recomp/**/README.md", "tests/README.md", "sm86/**/README.md", "launcher/README.md")
 
 NEEDS_TEST = ("host", "service")
 OVR_TABLE = re.compile(r"OvrEntry\s+\w+\[\]\s*=\s*\{(.*?)\n\};", re.S)
@@ -414,10 +421,24 @@ def cpu_level() -> int:
         return 3
 
 
-def run(label: str, cmd: list[str], timeout: float | None = None, env: dict[str, str] | None = None) -> bool:
+def launcher_stage() -> bool:
+    """Step 15 of the module docstring."""
+    try:
+        steps = launcher_exe.checks()
+    except launcher_exe.LauncherError as e:
+        print(f"error: {e}")
+        return False
+    ok = True
+    for label, cmd, env in steps:   # in launcher/: its .cargo/config.toml puts the build under build/launcher
+        ok &= run(label, cmd, env=env, cwd=launcher_exe.WORKSPACE)
+    return ok
+
+
+def run(label: str, cmd: list[str], timeout: float | None = None, env: dict[str, str] | None = None,
+        cwd: Path = ROOT) -> bool:
     print(f"== {label}: {' '.join(cmd)}", flush=True)
     try:
-        ok = subprocess.run(cmd, cwd=ROOT, check=False, timeout=timeout, env=env).returncode == 0
+        ok = subprocess.run(cmd, cwd=cwd, check=False, timeout=timeout, env=env).returncode == 0
     except subprocess.TimeoutExpired:   # subprocess.run kills the process before raising
         print(f"error: {label} did not end within {timeout} s (killed)")
         ok = False
@@ -483,6 +504,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"-- sm86 table: {'ok' if results['sm86 table'] else 'FAILED'}", flush=True)
     results["system surface"] = run("system surface", [py, "tools/survey/surface.py", "--check-host"])
     results["settings"] = run("settings", [py, "tools/settings/gen.py", "--check"])
+    print("== launcher", flush=True)
+    results["launcher"] = launcher_stage()
+    print(f"-- launcher: {'ok' if results['launcher'] else 'FAILED'}", flush=True)
     failed =[k for k, ok in results.items() if not ok]
     print(f"GATE {'FAILED: ' + ', '.join(failed) if failed else 'PASSED'}")
     return 1 if failed else 0

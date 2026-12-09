@@ -65,11 +65,14 @@ owns (a table of functions the upper layer fills in at start) or through an even
 import from each other's internals: they share `tools/common/`. The gate checks the include graph and refuses cycles
 *(planned)*.
 
+The launcher (launcher/, Rust, decision 0014) is outside this stack: it starts the runtime as a program and links none of it. It has the same shape inside: a core with no operating system and a platform seam under it (section 4).
+
 ## 4. The seams (interfaces that isolate what varies)
 
 | Seam | Interface | Implementations |
 |---|---|---|
 | Operating system | `platform.h` | `win32/`, `linux/` |
+| Launcher's operating system | `Platform` (`launcher/core/src/platform.rs`: languages, CPU level, one-instance lock, the running game's window, run and watch the game, tell the player) | Windows (`launcher/app/src/windows/`), portable std-only (`launcher/app/src/portable.rs`), scripted (the tests) |
 | Game copy | `GameSource` (list, read, size, hash) | `.nup` package, folder dump |
 | Big archive `42` | `BlobReader` (read at offset) | plain file, zstd block index + side file |
 | Module | `Module` (image, symbols, relocations, code ranges) | NSO, NRO |
@@ -203,7 +206,7 @@ state that holds nothing of the game.
 ## 12. Decisions on record
 
 Each decision that shapes the system gets a short note in `docs/decisions/NNNN-title.md`: the question, the options
-weighed, the choice and what would make us revisit it. Written so far: 0001 to 0010 (`docs/decisions/README.md`; 0008
+weighed, the choice and what would make us revisit it. Written so far: 0001 to 0014 (0013 the settings table as data; 0014 the launcher in Rust: `build/MTF Recomp.exe`; `docs/decisions/README.md`; 0008
 the audio boundary: the SDK's own renderer server answers `aud:u`, the ADSP is replaced at `nn::audio::dsp`; 0009
 movies: `nn::codec`'s video API answered by name with a host decoder, libvpx; 0010 the SM86 encoding specification is
 never fetched or shipped: until the project's own table exists, the setup's "translate SM86 to SPIR-V" step runs only

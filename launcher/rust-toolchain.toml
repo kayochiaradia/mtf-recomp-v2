@@ -1,0 +1,7 @@
+# The Rust the launcher is built and checked with (rustup reads this file in launcher/; tools/build/build.py and
+# tools/gate.py call this toolchain's own cargo by path). On Windows the host is x86_64-pc-windows-gnu (the
+# llvm-mingw world of the runtime: the same windres makes the icon resource). doc: docs/dev/reference/launcher.md#building
+[toolchain]
+channel = "1.97.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

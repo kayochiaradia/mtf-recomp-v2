@@ -19,8 +19,13 @@ driver survey (tools/survey/nvn_driver.py) when its tables are missing or older 
 project's font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged): the game reads it, and so do
 the settings menu and its golden-image self-test (docs/dev/reference/ui.md#text).
 
+A game build for Windows ends with the launcher, build/MTF Recomp.exe, the program the player double-clicks
+(tools/build/launcher_exe.py: Rust, the toolchain launcher/rust-toolchain.toml pins; docs/dev/reference/launcher.md);
+--launcher-only builds just that.
+
 Usage: uv run python tools/build/build.py [--variant auto|avx2|noavx2|both] [--no-game] [--version 1.1.1]
                                           [--target windows|linux] [--jobs N] [--clean] [--no-capture]
+       uv run python tools/build/build.py --launcher-only
 --target linux builds in WSL (Ubuntu's clang): the runtime and the self-tests (--no-game) only.
 """
 
@@ -41,6 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "cpu"))
 sys.path.insert(0, str(ROOT / "tools" / "build"))
 import deps  # noqa: E402
+import launcher_exe  # noqa: E402
 import nro_setup  # noqa: E402
 from toolchain import NO_CLANG, find_clang  # noqa: E402
 
@@ -59,6 +65,7 @@ GEN_FLAGS = ["-O1", "-w"]
 INCLUDES = ["runtime", "runtime/core", "runtime/cpu", "runtime/sdk", "runtime/gfx"]
 WSL_DISTRO = "Ubuntu-24.04"
 CAPTURE_TIMEOUT = 300   # seconds; the measured capture boot takes under 10 (docs/dev/reference/nro-capture.md)
+LAUNCHER = launcher_exe.OUT_NAME
 
 
 def runtime_sources(target: str, game: bool) -> list[Path]:
@@ -240,9 +247,7 @@ def icon_resource(clang: str, brand_dir: Path, obj: Path) -> Path | None:
     inputs = [rc, brand_dir / "mtf-recomp.ico", brand_dir / "mtf-recomp.manifest"]
     if o.is_file() and o.stat().st_mtime >= max(p.stat().st_mtime for p in inputs):
         return o
-    tools = Path(clang).parent
-    names = ("llvm-windres.exe", "llvm-windres", "x86_64-w64-mingw32-windres")
-    windres = next((tools / n for n in names if (tools / n).is_file()), None)
+    windres = launcher_exe.windres_beside(clang)
     if not windres:
         print("build: no llvm-windres beside clang: the executable has no icon", flush=True)
         return None
@@ -374,7 +379,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--clean", action="store_true", help="drop the variant's cached objects first")
     ap.add_argument("--no-capture", action="store_true",
                     help="do not boot the game to capture a missing NRO (build without it)")
+    ap.add_argument("--launcher-only", action="store_true", help=f"build only the launcher, build/{LAUNCHER}")
     args = ap.parse_args(argv)
+    if args.launcher_only:
+        return 0 if launcher(find_clang()) else 1
     clang = find_clang() if args.target == "windows" or os.name != "nt" else "clang"
     if not clang:
         print(f"build: {NO_CLANG}", file=sys.stderr)
@@ -401,14 +409,28 @@ def main(argv: list[str] | None = None) -> int:
         good, _, exe = build_variant(args, clang, v)
         ok &= good
         exes[v] = exe
-    if not ok or args.no_game or args.no_capture or args.target != "windows" or nro_setup.captured(args.version):
-        return 0 if ok else 1
-    # setup order: the NRO-less build boots once to capture the NRO, which is then lifted and built in
-    if not nro_setup.capture(Path(exes[variants[0]]), args.version, CAPTURE_TIMEOUT) or not regenerate(args.version):
-        return 1
-    for v in variants:
-        ok &= build_variant(args, clang, v)[0]
+    windows_game = ok and not args.no_game and args.target == "windows"
+    if windows_game and not args.no_capture and not nro_setup.captured(args.version):
+        # setup order: the NRO-less build boots once to capture the NRO, which is then lifted and built in
+        first = Path(exes[variants[0]])
+        if not nro_setup.capture(first, args.version, CAPTURE_TIMEOUT) or not regenerate(args.version):
+            return 1
+        for v in variants:
+            ok &= build_variant(args, clang, v)[0]
+    # a game build ends with the program the player starts it with (the self-test build has no use for it)
+    if ok and windows_game:
+        ok = launcher(clang)
     return 0 if ok else 1
+
+
+def launcher(clang: str | None) -> bool:
+    """build/MTF Recomp.exe (tools/build/launcher_exe.py), with the brand's icon and manifest when they can be made."""
+    try:
+        launcher_exe.build(clang, brand() if clang else None)
+    except launcher_exe.LauncherError as e:
+        print(f"error: launcher: {e}", flush=True)
+        return False
+    return True
 
 
 if __name__ == "__main__":

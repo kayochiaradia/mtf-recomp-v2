@@ -7,6 +7,7 @@ checks those anchors exist.
 
 | File | Subject |
 |---|---|
+| `launcher.md` | (launcher stage 1) `MTF Recomp.exe` in Rust: finding the game in a checkout or an installation, the CPU variant, what it passes, the one instance and the job object, what the game reports, the messages, building and testing it. |
 | `lifter.md` | The AArch64-to-C lifter and its checks (coverage, differential test, compile check, spin waits). |
 | `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
 | `build.md` | Building the runtime: the CPU variants and the start-up check, 64-bit only, running, exit codes, options. |

@@ -1,0 +1,34 @@
+// MTF Recomp.exe's Windows resources, compiled by build.rs with llvm-windres: the project's icon and manifest from
+// the brand's own script (build/brand/mtf-recomp.rc, tools/brand/make_icon.py: the same as the game's), and the
+// version (launcher_version.h, written by build.rs from Cargo.toml's version).
+// doc: docs/dev/reference/launcher.md#building
+#include <winver.h>
+#include "launcher_version.h"
+#include "mtf-recomp.rc"
+
+1 VERSIONINFO
+FILEVERSION MTF_V0, MTF_V1, MTF_V2, 0
+PRODUCTVERSION MTF_V0, MTF_V1, MTF_V2, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "MTF Recomp"
+      VALUE "ProductName", "MTF Recomp"
+      VALUE "FileVersion", MTF_VTEXT
+      VALUE "ProductVersion", MTF_VTEXT
+      VALUE "OriginalFilename", "MTF Recomp.exe"
+      VALUE "InternalName", "mtf-launcher"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -12,9 +12,9 @@ How:
   uv run python tools/settings/gen.py --check   writes nothing: fails when any of them differs from what the table
                                                 gives, or the strings check fails
 The strings check: every text key the table names is in each assets/strings/<language>.json with a text that is not
-empty; the files have the same keys; a key no row names starts with "ui." (the menu's own texts); the language names
-(language.*) are the same in every file; {placeholders} match. The capability and list names must be cfg_hooks.h's
-enums, in order.
+empty; the files have the same keys; a key no row names starts with "ui." (the menu's own texts) or "launcher." (the
+launcher's, launcher/); the language names (language.*) are the same in every file; {placeholders} match. The
+capability and list names must be cfg_hooks.h's enums, in order.
 
 doc: docs/dev/reference/settings.md#the-generator
 """
@@ -46,6 +46,8 @@ C_OUT = "runtime/core/base/cfg_table.c"
 USER_OUT = "docs/user/settings.md"
 LAUNCHER_OUT = "recomplauncher.json"
 PLACEHOLDER = re.compile(r"\{[a-z0-9_]+\}")
+# Texts no row names: the menu's own (strings_c.py compiles them) and the launcher's (launcher/core/src/texts.rs)
+OWN_TEXTS = ("ui.", "launcher.")
 
 
 def check_strings(t: table.Table, strings: dict[str, dict[str, str]]) -> list[str]:
@@ -56,8 +58,11 @@ def check_strings(t: table.Table, strings: dict[str, dict[str, str]]) -> list[st
             if not isinstance(texts.get(k), str) or not texts[k].strip():
                 errors.append(f"{lang}.json: no text for {k} ({where})")
         for k in texts:
-            if k not in keys and not k.startswith("ui."):
-                errors.append(f"{lang}.json: {k} is named by no row (a menu text of its own starts with 'ui.')")
+            if k not in keys and not k.startswith(OWN_TEXTS):
+                errors.append(f"{lang}.json: {k} is named by no row (a text of the menu's own starts with 'ui.', "
+                              "of the launcher's with 'launcher.')")
+            elif k.startswith(OWN_TEXTS) and (not isinstance(texts[k], str) or not texts[k].strip()):
+                errors.append(f"{lang}.json: {k} has no text")
     langs = list(strings)
     first = strings[langs[0]] if langs else {}
     for lang in langs[1:]:

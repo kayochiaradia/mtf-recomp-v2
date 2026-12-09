@@ -1,0 +1,14 @@
+# The launcher's logic without any operating system: see ../Cargo.toml and src/lib.rs.
+[package]
+name = "mtf-launcher-core"
+description = "MTF Recomp's launcher: finding the installation, the game's command line, its report, the messages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true   # assets/strings/<language>.json, embedded and read at start
+
+[lints]
+workspace = true

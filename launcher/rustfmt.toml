@@ -1,0 +1,4 @@
+# The project's line length (ruff's line-length, the C sources' 120 columns); a short construct stays on one line up
+# to it, as the C sources keep them.
+max_width = 120
+use_small_heuristics = "Max"

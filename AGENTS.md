@@ -49,9 +49,34 @@ built by `tools/build/build.py`); the rest is skeleton.
   measurement or source behind a choice. Every script starts with what it does, why, and how to run it.
 - Every folder has a `README.md` naming each file; a change that adds, moves or removes a file updates it.
 - Validate input where it enters: a bad value warns and falls back to the default, never changes meaning silently.
+- Rust is for the launcher only (`launcher/`, decision 0014); see "Rust (the launcher)" below.
 - Before finishing: `uv run python tools/gate.py`. Conventional Commits in English.
 - Test without the game first; when a game run is needed, write down what each outcome would mean first.
 
+## Rust (the launcher)
+
+`launcher/` is a Cargo workspace: `core` (logic, no operating system, `#![forbid(unsafe_code)]`) and `app` (the program
+and its platform). The rules, checked by `tools/gate.py` step 15 with the toolchain `launcher/rust-toolchain.toml` pins:
+
+- **Formatting**: `cargo fmt` with `launcher/rustfmt.toml` (120 columns, as the C sources and ruff). `cargo fmt --all
+  --check` must be clean.
+- **Lints**: `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`: no warning. The workspace
+  lints (`launcher/Cargo.toml`) deny `unwrap`, `expect` and `panic!` outside tests, undocumented `unsafe` blocks and
+  `unsafe` operations inside an `unsafe fn` without a block. A lint is silenced only with `#[expect(..., reason = "...")]`
+  saying why.
+- **Errors**: a failure is a value the caller handles (`Option`, `Result`) and ends in something the player is told;
+  nothing fails silently. `panic = "abort"` holds only while nothing catches an unwind.
+- **`unsafe`** only in `launcher/app/src/windows/`, around one Win32 call, with a `// SAFETY:` comment above the block
+  saying why the call is sound (the pointers, their lifetimes and sizes, the handle's validity). `core` has none.
+- **Modules**: `snake_case`, one responsibility per file (the project's rule above); a Windows-only module is behind
+  `#[cfg(windows)]` in its own folder, shared logic never assumes Win32 (paths, text and code are tested on any system).
+- **Tests**: unit tests in `#[cfg(test)] mod tests` at the bottom of the file they test; tests of the whole program in
+  `launcher/app/tests/` with a stand-in child, never the real game. A test that reads a project file (the runtime's
+  sources, the settings table) says which, so a change there fails the launcher's test, not the player.
+- **Dependencies**: std first; each crate is in `THIRD_PARTY_NOTICES.md` with its version and licence (MIT, Apache-2.0
+  or zlib class); `Cargo.lock` is committed; calls are `--locked --offline` after one fetch.
+- **Comments and `doc:`**: as everywhere; `//! doc: docs/dev/reference/launcher.md#anchor` above the code that keeps a
+  rule of the page.
 ## Design rules (the owner's: SOLID, cohesion, design patterns where they solve a real problem)
 
 - One responsibility per file and per module; the folder's README says what each file does in one sentence without

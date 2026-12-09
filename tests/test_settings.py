@@ -205,6 +205,22 @@ class StringsAndHooksTests(unittest.TestCase):
         self.assertIn("pt-BR.json: stray is named by no row", errors)
         self.assertIn("value.on: the placeholders differ", errors)
 
+    def test_launcher_texts(self):
+        # the launcher's own texts (launcher/core/src/texts.rs): no row names them, allowed in both files only
+        both = {**self.en, "launcher.title": "MTF Recomp"}
+        self.assertEqual(gen.check_strings(self.t, {"en": both, "pt-BR": dict(both)}), [])
+        errors = "\n".join(gen.check_strings(self.t, {"en": self.en, "pt-BR": both}))
+        self.assertIn("launcher.title: in en.json or pt-BR.json only", errors)
+        empty = {**self.en, "launcher.title": ""}
+        self.assertTrue(gen.check_strings(self.t, {"en": empty, "pt-BR": dict(empty)}))
+
+    def test_the_menu_header_leaves_out_the_launchers_texts(self):
+        strings_c = load("tools/settings/strings_c.py", "settings_strings_c")
+        text = strings_c.header({"en": {"ui.back": "Back", "launcher.title": "MTF Recomp"},
+                                 "pt-BR": {"ui.back": "Voltar", "launcher.title": "MTF Recomp"}})
+        self.assertIn("ui.back", text)
+        self.assertNotIn("launcher.", text)
+
     def test_language_names_alike(self):
         en = {**self.en, "language.ja": "日本語"}
         pt = {**self.en, "language.ja": "Japonês"}
