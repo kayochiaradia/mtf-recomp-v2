@@ -1,9 +1,12 @@
-"""Writes the menu's texts as a C header: every key of assets/strings/<language>.json, sorted, with its texts.
+"""Writes the menu's texts as a C header: every key of assets/strings/<language>.json but the launcher's own, sorted,
+with its texts.
 
 Why: the in-game menu (runtime/ui/ui_strings.c) shows the same texts as docs/user/settings.md and the launcher, from
 the one place they are written. They are compiled into the executable, so an installed game needs no strings folder.
 tools/build/build.py runs this before compiling, into build/gen-ui/ui_strings_data.h (nothing of it is versioned);
-gen.py --check (gate step 14) has already made sure both files hold the same keys.
+gen.py --check (gate step 14) has already made sure both files hold the same keys. The launcher's own texts
+(launcher.*) are left out: the menu never shows them, and the launcher embeds the files itself
+(launcher/core/src/texts.rs).
 
 Usage: uv run python tools/settings/strings_c.py [--out build/gen-ui]
 doc: docs/dev/reference/ui.md#texts
@@ -18,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LANGUAGES = ("en", "pt-BR")   # gen.py's; English first: the fallback
 OUT_NAME = "ui_strings_data.h"
+LAUNCHER_OWN = "launcher."   # gen.py's OWN_TEXTS: the launcher's texts, not compiled into the menu
 
 
 def c_string(s: str) -> str:
@@ -35,7 +39,7 @@ def c_string(s: str) -> str:
 
 
 def header(strings: dict[str, dict[str, str]]) -> str:
-    keys = sorted(set().union(*(set(t) for t in strings.values())))
+    keys = sorted(k for k in set().union(*(set(t) for t in strings.values())) if not k.startswith(LAUNCHER_OWN))
     lines = ["// The menu's texts, written by tools/settings/strings_c.py from assets/strings: do not edit.",
              "#pragma once", f"#define UI_NLANGS {len(LANGUAGES)}", f"#define UI_NKEYS {len(keys)}",
              f"static const char *const UI_LANG_CODES[UI_NLANGS] = {{{', '.join(c_string(x) for x in LANGUAGES)}}};",
