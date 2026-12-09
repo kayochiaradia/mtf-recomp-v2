@@ -108,7 +108,7 @@
 #define UI_C_PERF_PACE UI_RGBA(255, 255, 255, 170)    // the dashed 60 Hz line
 #define UI_C_PERF_PACE_EDGE UI_RGBA(0, 0, 0, 150)     // its dark edge, seen over the bars
 #define UI_C_PERF_GPU UI_HEX(0x6cc6ff, 255)
-#define UI_PERF_MARGIN 24.0f        // from the window's edge
+#define UI_PERF_MARGIN 16.0f        // from the window's edges: MK8DX's 16 px of a 1080-line window (perf-monitor-mk8dx.md)
 #define UI_PERF_PAD 14.0f
 #define UI_PERF_RADIUS 10.0f
 #define UI_PERF_BIG 44.0f           // the frame rate

@@ -28,7 +28,9 @@ no code, no text and no file of any source below was copied, and no line was tra
 ## What v2 took (behaviour, written anew)
 
 - The five modes in the same order (off, fps, frametime, graph, full), F10 to step through them, the choice saved as
-  the setting; four corners; only the number and the frame time while the settings menu is open.
+  the setting; four corners, the top right by default (Longshot's too); the distance from the window's edges,
+  16 px of a 1080-line window (`menu.cpp` `perf_draw`: `safe = 16 * scale`, the text right-aligned on it, the scale
+  following the window's height); only the number and the frame time while the settings menu is open.
 - The rate over the last half second; a 1% low; a four-second graph with the 60 Hz line; the GPU's time per frame from
   timestamps; pipelines made over the graph's four seconds; RAM and video memory; the window; the GPU's name in the
   foot; the machine's numbers sampled twice a second and only in full.

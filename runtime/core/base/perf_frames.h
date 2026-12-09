@@ -6,12 +6,14 @@
 
 // About 68 s of frames at 60 a second: the lows' 30 s window fits with room for faster rates.
 enum { PERF_FRAMES = 4096 };
+// A frame's thread time not known: the first frame shown, or the previous present was another thread's.
+#define PERF_NO_CPU UINT64_MAX
 
 typedef struct {
     uint64_t frame;     // the present's number (nvn_window_frames: the GPU-time ring's frame number too)
     uint64_t at_ns;     // when it was presented, plat_now_ns
     uint64_t gap_ns;    // since the previous present (0 for the run's first)
-    uint64_t cpu_ns;    // CPU time the presenting thread used since its previous present (0: another thread presented)
+    uint64_t cpu_ns;    // CPU time the presenting thread used since its previous present, or PERF_NO_CPU
     uint64_t proc_ns;   // CPU time the whole process used since the previous present
 } PerfFrame;
 

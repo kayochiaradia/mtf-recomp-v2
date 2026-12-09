@@ -227,6 +227,7 @@ static uint64_t clock_ns(clockid_t id) {
 }
 
 uint64_t plat_thread_cpu_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
+uint64_t plat_thread_run_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
 uint64_t plat_process_cpu_ns(void) { return clock_ns(CLOCK_PROCESS_CPUTIME_ID); }
 
 void plat_process_memory(uint64_t *now, uint64_t *peak) {   // VmRSS and VmHWM of /proc/self/status

@@ -2,7 +2,8 @@
 
 ## What it is
 
-Numbers over the game, in a corner of the window: the frame rate, the time of a frame, the slowest frames, a graph of
+Numbers over the game, at the top right of the window (as MK8DX's and Longshot's; the other corners are options):
+the frame rate, the time of a frame, the slowest frames, a graph of
 the last four seconds, and in its fullest mode the graphics card's time per frame, new shader pipelines, the
 processor, the busiest threads, memory and the window. Off by default. F10 cycles it (off, fps, frametime, graph,
 full); the Interface tab of the settings menu has its mode and its corner (`perf-monitor`, `perf-position`). It is
@@ -41,7 +42,10 @@ Model, view and sources, each in its own file; dependencies point from the view 
 `runtime/core/base/perf_frames.c/.h`. One ring of the last 4096 frames (about 68 s at 60 a second), written by the
 game's present (`app/frames.c`, after its own frame statistics) and read by the monitor's thread with no lock. A frame
 is five numbers: its present number, when it was presented, the time since the previous present, the presenting
-thread's CPU time since its previous present, and the whole process's.
+thread's CPU time since its previous present, and the whole process's. The thread's time is read by its cycle
+counter (`plat_thread_run_ns`), and only while the monitor is shown: the system's own count (`plat_thread_cpu_ns`,
+what `-frames.tsv` has) moves in whole 15.6 ms ticks on Windows, so most frames would read 0. `PERF_NO_CPU` marks a
+frame whose thread time is not known (the first one shown, or the previous present was another thread's).
 
 There is one writer at a time (the game's presents are serialised). It works as a sequence lock does: before filling
 the slot of frame i it announces i + 1 (`g_claim`), then fills the five words, then publishes the frame (`g_head`).
@@ -103,7 +107,9 @@ The texts change 4 times a second, the machine lines twice a second, the graph 3
 ### How it looks
 
 The v2 theme's tokens (`ui_theme.h`, the `UI_PERF_*` block): a dark plate (`UI_C_PERF_PLATE`, the menu's shade at
-0.77) with rounded corners, 24 units from the window's edges, so the text reads over a bright court; the number in the
+0.77) with rounded corners, so the text reads over a bright court. It sits at the top right by default, 16 units
+from the window's top and right edges (`UI_PERF_MARGIN`): MK8DX's 16 px of a 1080-line window, its right edge on the
+margin as MK8DX's right-aligned text is (`ui_perf_rect`; on a window wider than 16:9 the corner is the window's); the number in the
 menu's extra-bold, the units and labels small, tracked and dim; the frame rate's colour the ball's lime, amber or
 flame. Sizes are in the menu's virtual 1920 x 1080 units and follow the menu-size setting (Small 0.85, Medium 1,
 Large 1.25). Widths: fps as wide as its text, frametime 282, graph 372, full 480 units. The label column of full is as
@@ -143,7 +149,8 @@ are measured against.
 ## What we do the same and where we differ
 
 The same as MK8DX's monitor: the five modes in the same order, F10 cycling them (saved like a change of the row),
-the four corners, the number and frame time only while the menu is open, the rate over half a second, the 1% low, a
+the top right corner by default, 16 px of a 1080-line window from its edges (the other three corners as
+options), the number and frame time only while the menu is open, the rate over half a second, the 1% low, a
 4 s graph, the GPU's time per frame from timestamps, pipelines built over 4 s, RAM and VRAM, the window, the GPU's
 name in the foot, a machine sample twice a second only in full.
 
@@ -190,9 +197,15 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
   100 ms give 50 FPS, 20 ms, a 1% low of 40 ms and a 0.1% low of 100 ms; the GPU's 9 ms (the newest two not known
   yet), the game thread's 6 ms, 1.5 cores; the graph's bars and its 25 ms top; the threads' shares half a second later
   (the unnamed ones summed; the fourth left out); three pipelines made and their tick; a stalled game's falling rate;
-  a frame from another thread leaves the game thread's time out.
-- `perf-golden`: the four modes in the four corners on fixed numbers (`ui_perf_render.c`), drawn now against
-  `docs/images/perf-golden.png`, with `ui-golden`'s tolerance.
+  a frame from another thread leaves the game thread's time out, and a frame whose thread used no time counts as 0.
+- `perf-place`: the default corner is the top right; for every mode, at the three menu sizes, in English and
+  Portuguese, and in 1280 x 720, 1920 x 1080, 2560 x 1440, 3840 x 2160 and 2560 x 1080 windows, the plate's right and
+  top edges (bottom-left: left and bottom) are 16 units from the window's edges in pixels (16 px at 1080 lines and
+  Medium, as MK8DX), the whole plate is inside the window, everything the mode draws (each triangle cut by its clip)
+  stays on the plate within 1.5 px, and something is drawn in the plate's last 3 px on the right (it reaches the
+  margin).
+- `perf-golden`: four screens, each with one mode at the top right, on fixed numbers (`ui_perf_render.c`), drawn
+  now against `docs/images/perf-golden.png`, with `ui-golden`'s tolerance.
 - `ui-appliers`: the two rows set through the menu's interface reach the monitor (its mode and corner, and the ring
   turned on), and restoring the defaults turns it off.
 

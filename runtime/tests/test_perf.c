@@ -1,16 +1,22 @@
 // The performance monitor's self-tests: its frame ring (alone and with a writer racing a reader), its model on a
-// fake source with known answers, and its golden picture. doc: docs/dev/reference/perf-monitor.md#how-to-test-it
+// fake source with known answers, where its plate sits, and its golden picture.
+// doc: docs/dev/reference/perf-monitor.md#how-to-test-it
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg_table.h"
 #include "base/log.h"
 #include "base/perf_frames.h"
 #include "platform/platform.h"
 #include "selftest.h"
+#include "ui/ui_font.h"
+#include "ui/ui_perf.h"
 #include "ui/ui_perf_model.h"
 #include "ui/ui_perf_render.h"
+#include "ui/ui_strings.h"
+#include "ui/ui_theme.h"
 
 #define MS 1000000ull
 
@@ -95,12 +101,13 @@ static void t_ring_race(Cpu *c) {
 enum { NF = 1200 };
 static PerfFrame g_ff[NF];
 static uint64_t g_fnow, g_fpipes;
-static int g_fcpu_zero = -1;   // a frame whose presenting thread's time is 0 (another thread presented), or -1
+static int g_fcpu_zero = -1;   // a frame whose thread time is g_fcpu (another thread's: PERF_NO_CPU), or -1
+static uint64_t g_fcpu = PERF_NO_CPU;
 
 static int ff_frames(PerfFrame *out, int cap) {
     int n = NF < cap ? NF : cap;
     memcpy(out, g_ff + (NF - n), sizeof *out * (size_t)n);
-    if (g_fcpu_zero >= NF - n) out[g_fcpu_zero - (NF - n)].cpu_ns = 0;
+    if (g_fcpu_zero >= NF - n) out[g_fcpu_zero - (NF - n)].cpu_ns = g_fcpu;
     return n;
 }
 static float ff_gpu(uint64_t frame) { return frame + 2 > g_ff[NF - 1].frame ? -1.0f : 9.0f; }
@@ -167,6 +174,12 @@ static void t_model(Cpu *c) {
     t = g_ff[NF - 1].at_ns + MS, g_fnow = t, g_fcpu_zero = NF - 3;
     ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
     CHECK(s->thread_ms < 0 && s->nbars == 0 && !s->sampled);   // frametime: no graph, no machine lines
+    // a frame whose thread used no time is a measured 0, not an unknown one
+    g_fcpu = 0;
+    ui_perf_model_reset(&m);   // its texts are made every 250 ms: a new start makes them at once
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
+    CHECK(s->frames > 1 && near(s->thread_ms, 6.0f * (float)(s->frames - 1) / (float)s->frames));
+    g_fcpu = PERF_NO_CPU;
     // late: 300 ms after the last present, 10 frames in the window and the open one counted
     g_fcpu_zero = -1;
     ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t + 299 * MS);
@@ -176,7 +189,78 @@ static void t_model(Cpu *c) {
     CHECK(ui_perf_corner_of("bottom-left") == UI_PERF_BOTTOM_LEFT && ui_perf_corner_of(NULL) == UI_PERF_TOP_RIGHT);
 }
 
-// ---- the golden picture: the four modes in the four corners over a drawn court, on fixed numbers
+// ---- where it sits: top right by default, MK8DX's 16 px of a 1080-line window from the edges, following the menu size
+static float px_right(const UiList *l, UiRect r) { return ui_to_px_x(l, r.x + r.w); }
+static float px_bottom(const UiList *l, UiRect r) { return ui_to_px_y(l, r.y + r.h); }
+
+// Every pixel the list's commands can draw (each triangle's box cut by its command's clip) lies in the pixel box
+// [x0, x1] x [y0, y1], give or take `slack` (a rounded plate's soft edge): nothing of the monitor outside its plate.
+static int drawn_inside(const UiList *l, float x0, float y0, float x1, float y1, float slack) {
+    for (uint32_t c = 0; c < l->ncmd; c++) {
+        const OvCmd *k = &l->cmd[c];
+        for (uint32_t i = k->first; i < k->first + k->count; i++) {
+            const OvVertex *v = &l->v[l->idx[i]];
+            float x = v->x < (float)k->clip[0] ? (float)k->clip[0] : v->x > (float)k->clip[2] ? (float)k->clip[2] : v->x;
+            float y = v->y < (float)k->clip[1] ? (float)k->clip[1] : v->y > (float)k->clip[3] ? (float)k->clip[3] : v->y;
+            if (x < x0 - slack || x > x1 + slack || y < y0 - slack || y > y1 + slack) return 0;
+        }
+    }
+    return 1;
+}
+
+static void t_place(Cpu *c) {
+    (void)c;
+    const char *def = NULL;
+    for (int i = 0; i < CFG_TABLE.noptions; i++)
+        if (!strcmp(CFG_TABLE.options[i].key, "perf-position")) def = CFG_TABLE.options[i].def;
+    CHECK(def && !strcmp(def, "top-right") && ui_perf_corner_of(def) == UI_PERF_TOP_RIGHT);
+    st_golden_fonts();   // the fps plate is as wide as its text
+    char why[256], was[16];
+    int fonts = ui_fonts_open(why, sizeof why);
+    if (!fonts) rt_say("selftest: perf-place: %s", why);
+    CHECK(fonts);
+    if (!fonts) return;
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    static UiPerfStats S[UI_PERF_MODES];   // the docs pictures' numbers (large: not on the stack)
+    for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) ui_perf_fixed_stats(&S[mode], (UiPerfMode)mode);
+    static const char *const LANG[2] = {"en", "pt-BR"};   // pt-BR: the longest labels of the two
+    static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+    // 720p and 1440p (the owner's two checks), 1080p, 4K, and a 21:9 window
+    static const uint32_t WIN[5][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {2560, 1080}};
+    UiList l = {0};
+    for (int gz = 0; gz < 2 * 3; gz++) {   // each language at each menu size
+        const int g = gz / 3, z = gz % 3;
+        ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
+        for (int w = 0; w < 5; w++) {
+            ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
+            const float m = UI_PERF_MARGIN * l.scale, W = (float)WIN[w][0], H = (float)WIN[w][1];
+            for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) {
+                UiRect r = ui_perf_rect(&l, (UiPerfMode)mode, UI_PERF_TOP_RIGHT);
+                CHECK(r.w > 0 && r.h > 0);
+                CHECK(near(px_right(&l, r), W - m) && near(ui_to_px_y(&l, r.y), m));
+                CHECK(ui_to_px_x(&l, r.x) >= m && px_bottom(&l, r) <= H - m);   // the whole plate in the window
+                // what the mode draws stays on its plate: the frame time and the graph end at its right padding
+                ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
+                ui_perf_draw(&l, &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
+                CHECK(l.ncmd > 0 && drawn_inside(&l, ui_to_px_x(&l, r.x), ui_to_px_y(&l, r.y), px_right(&l, r),
+                                                 px_bottom(&l, r), 1.5f));
+                // and the plate reaches the margin: something is drawn in its last 3 px on the right
+                CHECK(!drawn_inside(&l, ui_to_px_x(&l, r.x), ui_to_px_y(&l, r.y), px_right(&l, r) - 3.0f,
+                                    px_bottom(&l, r), 1.5f));
+                r = ui_perf_rect(&l, (UiPerfMode)mode, UI_PERF_BOTTOM_LEFT);
+                CHECK(near(ui_to_px_x(&l, r.x), m) && near(px_bottom(&l, r), H - m));
+            }
+        }
+    }
+    ui_list_begin(&l, 1920, 1080, 1.0f);   // 1080 lines at medium: 16 px, as MK8DX
+    UiRect r = ui_perf_rect(&l, UI_PERF_FULL, UI_PERF_TOP_RIGHT);
+    CHECK(near(px_right(&l, r), 1904.0f) && near(ui_to_px_y(&l, r.y), 16.0f));
+    CHECK(ui_perf_rect(&l, UI_PERF_OFF, UI_PERF_TOP_RIGHT).w == 0);
+    ui_list_free(&l);
+    ui_strings_language(was), ui_fonts_language(was);
+}
+
+// ---- the golden picture: four screens, each with one mode at the top right over a drawn court, on fixed numbers
 static void t_golden(Cpu *c) {
     (void)c;
     char why[256];
@@ -196,6 +280,7 @@ const SelfTest st_perf[] = {
     {"perf-ring", NULL, t_ring},
     {"perf-ring-race", NULL, t_ring_race},
     {"perf-model", NULL, t_model},
+    {"perf-place", NULL, t_place},
     {"perf-golden", NULL, t_golden},
     {NULL, NULL, NULL},
 };

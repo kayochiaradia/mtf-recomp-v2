@@ -147,32 +147,37 @@ static int fonts(char *why, size_t cap, char *was, size_t was_cap) {
     return 1;
 }
 
-static void draw_golden(UiList *l) {
-    static const UiPerfMode MODE[4] = {UI_PERF_FPS, UI_PERF_FRAMETIME, UI_PERF_GRAPH, UI_PERF_FULL};
-    static const UiPerfCorner AT[4] = {UI_PERF_TOP_LEFT, UI_PERF_TOP_RIGHT, UI_PERF_BOTTOM_LEFT, UI_PERF_BOTTOM_RIGHT};
-    static UiPerfStats s;   // large: not on the stack
-    ui_perf_court(l);
-    for (int i = 0; i < 4; i++) {
-        ui_perf_fixed_stats(&s, MODE[i]);
-        ui_perf_draw(l, &s, MODE[i], AT[i], 0);
-    }
+// The list drawn into a w x h area of a picture whose rows are `stride` bytes apart (the area cleared first).
+static void raster(UiList *l, uint8_t *rgb, uint32_t w, uint32_t h, uint64_t stride) {
+    for (uint32_t y = 0; y < h; y++) memset(rgb + y * stride, 0, (size_t)w * 3);
+    OvList v = ui_list_view(l);
+    ui_raster(&v, rgb, w, h, stride);
 }
 
-static void raster(UiList *l, uint8_t *rgb, uint32_t w, uint32_t h) {
-    memset(rgb, 0, (size_t)w * h * 3);
-    OvList v = ui_list_view(l);
-    ui_raster(&v, rgb, w, h, (uint64_t)w * 3);
+// The golden scene: four screens in a 2 x 2 grid on the gutter's dark grey, each the court with one mode at the top
+// right, where the monitor sits by default (fps, frametime / graph, full).
+static void draw_golden(uint8_t *rgb, uint32_t w, uint32_t h) {
+    static const UiPerfMode MODE[4] = {UI_PERF_FPS, UI_PERF_FRAMETIME, UI_PERF_GRAPH, UI_PERF_FULL};
+    static UiPerfStats s;   // large: not on the stack
+    const uint32_t gut = UI_PERF_GOLDEN_GUTTER, tw = (w - gut) / 2, th = (h - gut) / 2;
+    memset(rgb, 0x1c, (size_t)w * h * 3);
+    UiList l = {0};
+    for (int i = 0; i < 4; i++) {
+        ui_list_begin(&l, tw, th, 1.0f);
+        ui_list_textures(&l, ui_atlas(), ui_image_sheet());
+        ui_perf_court(&l);
+        ui_perf_fixed_stats(&s, MODE[i]);
+        ui_perf_draw(&l, &s, MODE[i], UI_PERF_TOP_RIGHT, 0);
+        uint32_t x = (uint32_t)(i % 2) * (tw + gut), y = (uint32_t)(i / 2) * (th + gut);
+        raster(&l, rgb + ((size_t)y * w + x) * 3, tw, th, (uint64_t)w * 3);
+    }
+    ui_list_free(&l);
 }
 
 int ui_perf_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap) {
     char was[16];
     if (!fonts(why, cap, was, sizeof was)) return 0;
-    UiList l = {0};
-    ui_list_begin(&l, w, h, 1.0f);
-    ui_list_textures(&l, ui_atlas(), ui_image_sheet());
-    draw_golden(&l);
-    raster(&l, rgb, w, h);
-    ui_list_free(&l);
+    draw_golden(rgb, w, h);
     ui_strings_language(was);
     return 1;
 }
@@ -185,20 +190,17 @@ int ui_perf_render_pages(const char *dir, char *why, size_t cap) {
     int n = 0;
     if (!rgb) return snprintf(why, cap, "out of memory"), -1;
     if (!fonts(why, cap, was, sizeof was)) return free(rgb), -1;
-    UiList l = {0};
-    ui_list_begin(&l, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H, 1.0f);
-    ui_list_textures(&l, ui_atlas(), ui_image_sheet());
-    draw_golden(&l);
-    raster(&l, rgb, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H);
+    draw_golden(rgb, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H);   // the golden picture fits in the 1920 x 1080 buffer
     snprintf(path, sizeof path, "%s/perf-golden.png", dir);
     n += png_write_rgb(path, rgb, UI_PERF_GOLDEN_W, UI_PERF_GOLDEN_H, (uint64_t)UI_PERF_GOLDEN_W * 3) != 0;
+    UiList l = {0};
     for (int m = UI_PERF_FPS; m < UI_PERF_MODES; m++) {
         ui_list_begin(&l, w, h, 1.0f);
         ui_list_textures(&l, ui_atlas(), ui_image_sheet());
         ui_perf_court(&l);
         ui_perf_fixed_stats(&s, (UiPerfMode)m);
         ui_perf_draw(&l, &s, (UiPerfMode)m, UI_PERF_TOP_RIGHT, 0);
-        raster(&l, rgb, w, h);
+        raster(&l, rgb, w, h, (uint64_t)w * 3);
         snprintf(path, sizeof path, "%s/perf-%s.png", dir, ui_perf_mode_name((UiPerfMode)m));
         n += png_write_rgb(path, rgb, w, h, (uint64_t)w * 3) != 0;
     }

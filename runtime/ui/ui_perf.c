@@ -224,21 +224,34 @@ static void line(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     ui_text(l, x + wa, base, b, &rest);
 }
 
+// The number's column: three digits of the big style (its colour does not change a width).
+static float number_col(UiList *l) {
+    UiStyle big = style(UI_PERF_BIG, UI_EXTRABOLD, 0, 0, UI_C_TEXT);
+    return ui_text_width(l, "000", &big);
+}
+
+UiRect ui_perf_rect(UiList *l, UiPerfMode mode, UiPerfCorner corner) {
+    if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES) return (UiRect){0, 0, 0, 0};
+    UiStyle unit = unit_style();
+    float w = mode == UI_PERF_FPS ? 2.0f * UI_PERF_PAD + number_col(l) + 8.0f + ui_text_width(l, "FPS", &unit)
+                                  : WIDTH[mode];
+    float h = height(mode);
+    UiRect sc = ui_screen(l);   // the whole window, past the 16:9 area on a wider or taller one
+    int top = corner == UI_PERF_TOP_LEFT || corner == UI_PERF_TOP_RIGHT;
+    int left = corner == UI_PERF_TOP_LEFT || corner == UI_PERF_BOTTOM_LEFT;
+    return (UiRect){left ? sc.x + UI_PERF_MARGIN : sc.x + sc.w - UI_PERF_MARGIN - w,
+                    top ? sc.y + UI_PERF_MARGIN : sc.y + sc.h - UI_PERF_MARGIN - h, w, h};
+}
+
 void ui_perf_draw(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {
     if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES) return;
     if (over_menu) {
         line(l, s, mode, corner);
         return;
     }
-    UiStyle big = big_style(s), unit = unit_style();
-    float col = ui_text_width(l, "000", &big);
-    float w = mode == UI_PERF_FPS ? 2.0f * UI_PERF_PAD + col + 8.0f + ui_text_width(l, "FPS", &unit) : WIDTH[mode];
-    float h = height(mode);
-    UiRect sc = ui_screen(l);
-    int top = corner == UI_PERF_TOP_LEFT || corner == UI_PERF_TOP_RIGHT;
-    int left = corner == UI_PERF_TOP_LEFT || corner == UI_PERF_BOTTOM_LEFT;
-    UiRect r = {left ? sc.x + UI_PERF_MARGIN : sc.x + sc.w - UI_PERF_MARGIN - w,
-                top ? sc.y + UI_PERF_MARGIN : sc.y + sc.h - UI_PERF_MARGIN - h, w, h};
+    float col = number_col(l);
+    UiRect r = ui_perf_rect(l, mode, corner);
+    float w = r.w;
     ui_round_rect(l, r, UI_PERF_RADIUS, UI_C_PERF_PLATE);
     float x = r.x + UI_PERF_PAD, y = r.y + UI_PERF_PAD, cw = w - 2.0f * UI_PERF_PAD;
     top_row(l, x, y, cw, s, mode, col);

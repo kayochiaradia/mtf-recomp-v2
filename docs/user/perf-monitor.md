@@ -1,6 +1,6 @@
 # The performance monitor
 
-Numbers over the game in a corner of the window: how many pictures a second the game makes, how long each one took,
+Numbers over the game at the top right of the window (another corner if you like): how many pictures a second the game makes, how long each one took,
 and, if you want more, the graphics card, the processor and memory. It is off unless you turn it on.
 
 ![The monitor in full, top right](../images/perf-full.png)
@@ -12,7 +12,7 @@ and, if you want more, the graphics card, the processor and memory. It is off un
 - Press **F10** while you play: each press shows the next mode, then off again (off, FPS, frame time, graph, full).
   The choice is kept for the next start.
 - Or open the settings menu (F1, or Plus and Minus together on a controller), **Interface** tab,
-  **Performance monitor**. **Monitor position** picks its corner of the window.
+  **Performance monitor**. **Monitor position** picks its corner of the window (top right unless you change it).
 - Or start the program with `--perf-monitor graph` (or set `MTF_PERF_MONITOR=graph`), and `--perf-position
   bottom-left`.
 

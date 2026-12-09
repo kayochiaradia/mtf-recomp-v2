@@ -50,6 +50,9 @@ typedef struct {
 int plat_local_time(int64_t unix_s, PlatLocalTime *out);
 void plat_sleep_ns(uint64_t ns);            // returns no earlier than ns later
 uint64_t plat_thread_cpu_ns(void);          // CPU time (user + kernel) the calling thread used so far
+// The same by the processor's cycle counter where the system's own count moves in whole clock ticks (Windows:
+// QueryThreadCycleTime, 15.6 ms ticks otherwise; Linux: the thread clock, already precise). For short intervals.
+uint64_t plat_thread_run_ns(void);
 uint64_t plat_process_cpu_ns(void);         // the same for the whole process
 // The process's memory: bytes in use now (private commit on Windows, resident on Linux) and its peak.
 void plat_process_memory(uint64_t *now, uint64_t *peak);

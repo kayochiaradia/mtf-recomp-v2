@@ -73,8 +73,8 @@ static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) 
     int k = 0, ncpu = 0, ngpu = 0, all_cpu = 1;
     for (int i = n - 1; i >= 0 && f[i].at_ns + HALF_NS > now; i--, k++) {
         gap += f[i].gap_ns, proc += f[i].proc_ns;
-        if (f[i].cpu_ns) cpu += f[i].cpu_ns, ncpu++;
-        else all_cpu = 0;
+        if (f[i].cpu_ns != PERF_NO_CPU) cpu += f[i].cpu_ns, ncpu++;
+        else all_cpu = 0;   // a frame of another thread: no mean of some frames passed off as the game thread's
         float g = src->gpu_ms(f[i].frame);
         if (g >= 0) gpu += g, ngpu++;
     }

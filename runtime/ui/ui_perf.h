@@ -7,3 +7,6 @@
 #include "ui_perf_model.h"
 
 void ui_perf_draw(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu);
+// Where the plate of a shown mode sits, in the list's virtual units: UI_PERF_MARGIN from the window's two edges of the
+// corner (top right by default, as MK8DX and Longshot place theirs), its right edge on the margin in a right corner.
+UiRect ui_perf_rect(UiList *l, UiPerfMode mode, UiPerfCorner corner);
