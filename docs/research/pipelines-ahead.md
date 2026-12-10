@@ -80,7 +80,7 @@ Neither project has this problem in this form: totk-pc-recomp's game never shuts
 autosave; mkw-recomp saves from its exit path. Here the close was seen on the present thread, which ran the process
 exit and so ended the run on one of the back end's own threads (`vk-backend.md#the-end-of-a-run`); the fix is ours.
 
-## A draw's state sent when changed
+## A draw's state sent when changed: measured, removed
 
 - mkw-recomp `pipe/vk_pipeline.c` `vk_pipeline_set_dynamic(cb, s, last)`: each `vkCmdSet*` recorded only when its value
   differs from the state the command buffer's dynamic state was last set from, kept across pipeline binds because
@@ -92,11 +92,19 @@ exit and so ended the run on one of the back end's own threads (`vk-backend.md#t
   bindings included; its `docs/performance.md` asks every "this did not change, skip it" to come with a check mode that
   runs both paths and compares them.
 
-Taken (`runtime/gfx/vk/vk_exec.c`, written anew): the calls made only when the command buffer does not hold the value,
-the record emptied at each recording, the pipeline bind and the vertex buffers included, and a check mode. Different:
-the draw's values come from the very code that makes the calls with the switch off (a sink records instead of calling),
-so the two paths cannot compute different values; the check compares field by field, apart from the comparison that
-decides, and was shown to catch a broken comparison.
+Tried on 2026-12-08 as commit 86863e6 (`--vk-dyn-diff`, reverted on 2026-12-10): the calls made only when the
+command buffer does not hold the value, the record emptied at each recording, the pipeline bind and the vertex buffers
+included, and a check mode that compared both paths field by field (it found no stale value over the practice,
+tournament and adventure routes, and caught a comparison broken on purpose). It left out 87.2 % of the state calls on
+the practice court and 90.8-91.0 % on the tournament. The replay thread's CPU time a draw on the practice court,
+off-screen, six interleaved pairs on 2026-12-10 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, the tree of
+86863e6): off 4.93, 4.93, 5.03, 4.69, 4.85, 4.94 µs; on 4.52, 4.47, 4.38, 4.48, 4.43, 4.72 µs (means 4.90 and 4.50,
+lower in every pair); the replay's record time a frame, median, 6.99-7.54 ms off and 6.17-6.79 ms on. The rule set
+before these runs (lower in every pair, a pooled gain of 2.5 % or more, no run of one side inside the other's range)
+failed on its third part by one run (4.72 on against 4.69 off), and the mean frame time was 17.2-17.7 ms on both sides:
+on this PC the game stays at its 60 frames a second either way. Removed, as driver banks built when read below. Worth
+measuring again where the replay thread limits the frame rate (a Steam Deck or another slower CPU): there a lower CPU
+time a draw could show in the frame time.
 
 ## Driver banks built when read: measured, removed
 

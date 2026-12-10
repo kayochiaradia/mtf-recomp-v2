@@ -539,28 +539,6 @@ static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_clo
     return be;
 }
 
-// --vk-dyn-diff (vk-backend.md#state-sent-when-changed): the synthetic capture draws gfx-vk-replay's pictures with
-// each value; with 1 some of the state calls at its draws are not made, with 2 (check) no draw's state would have been
-// left wrong by 1.
-static void t_vk_dyn_diff(Cpu *c) {
-    char was[24];
-    snprintf(was, sizeof was, "%lld", cfg_int("vk-dyn-diff"));
-    for (int mode = 0; mode <= 2; mode++) {
-        char v[4];
-        snprintf(v, sizeof v, "%d", mode);
-        cfg_set("vk-dyn-diff", v, "selftest gfx-vk-dyn-diff");
-        t_vk_replay(c);
-        uint64_t calls = 0, avoided = 0, mismatch = 0;
-        vk_exec_diff_counts(&calls, &avoided, &mismatch);
-        rt_log("selftest: gfx-vk-dyn-diff %d: %llu state calls, %llu not made, %llu draws the check found wrong", mode,
-               (unsigned long long)calls, (unsigned long long)avoided, (unsigned long long)mismatch);
-        if (mode) CHECK(calls > 0);
-        if (mode == 1) CHECK(avoided > 0 && avoided < calls);
-        CHECK_EQ(mismatch, 0);
-    }
-    cfg_set("vk-dyn-diff", was, "selftest gfx-vk-dyn-diff");
-}
-
 static int vk_skipped(const char *test) {
     char why[512];
     int devices = vk_backend_list_devices(why, sizeof why);
@@ -844,6 +822,5 @@ const SelfTest st_vk[] = {
     {"gfx-vk-shader-by-key", NULL, t_vk_shader_by_key},
     {"gfx-vk-view-ids", NULL, t_vk_view_ids},
     {"gfx-vk-prewarm", NULL, t_vk_prewarm},
-    {"gfx-vk-dyn-diff", NULL, t_vk_dyn_diff},
     {NULL, NULL, NULL},
 };

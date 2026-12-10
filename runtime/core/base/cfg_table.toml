@@ -345,15 +345,6 @@ max = 1
 help = "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the console (0: undefined, as before 2026-12-08; vk-pipelines.md#module-variants)"
 
 [[option]]
-key = "vk-dyn-diff"
-env = "MTF_VK_DYN_DIFF"
-type = "int"
-default = "1"
-min = 0
-max = 2
-help = "a draw's dynamic state, pipeline and vertex buffers: 1 sent only when the command buffer does not hold them already, 0 sent at every draw (as before 2026-12-08), 2 check: sent as 0, and every draw whose state 1 would have left wrong logged (vk-backend.md#state-sent-when-changed)"
-
-[[option]]
 key = "vk-viewport-fix"
 env = "MTF_VK_VIEWPORT_FIX"
 type = "bool"

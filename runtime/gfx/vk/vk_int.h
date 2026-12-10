@@ -406,9 +406,6 @@ void vk_exec_set_device_modes(int depth_minus_one, int lower_left);
 void vk_exec_barrier(VkCommandBuffer cb);   // every write before it seen by every access after it
 void vk_exec_stats_log(void);
 void vk_exec_destroy(void);
-// --vk-dyn-diff since the back end's first recording: the state calls the full path made at draws, those 1 does
-// not make, the draws 2 found 1 would have drawn with a value the command buffer did not hold
-void vk_exec_diff_counts(uint64_t *calls, uint64_t *avoided, uint64_t *mismatch);
 
 // ---- the GPU's time per job and per frame (vk_gputime.c)
 VkQueryPool vk_gputime_pool(void);                            // two timestamps; VK_NULL_HANDLE: not measured
