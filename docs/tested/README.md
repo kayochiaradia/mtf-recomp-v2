@@ -90,6 +90,17 @@ of the shared memory is covered by the game runs only), `ui-applet-screen`, `inp
 | C1c | `routes/controller-applet-cancel-vk.txt` | the same request; B at 121 s: `canceled: 1 player, the first on npad 0` (result 2), focus back to 1, and the match went on (the replay, then Mario's serve) |
 | C1d | `routes/controller-applet-close-vk.txt` | the window closed at 114 s while the applet waited: message 4 reached the game, which answered it (UnlockExit) after 2 ms from its other thread; exit 0 6 ms after the close, no watchdog |
 
+Integration on 2026-12-10 (236ebf6, same Windows PC, launcher with the confirm route, windowed Vulkan, FPS monitor
+enabled, isolated save and settings): the scripted disconnect at 104 s opened controller support at 109.25 s.
+The reconnected controller confirmed player 1 at 121.39 s. The UI drew 712 applet frames, the game resumed and
+exited normally at the time limit. The runtime loaded all six rebuilt fonts from the launcher's build folder.
+
+After the selection screen was redrawn, the same route ran with the patched SDL3 and the menu in Portuguese.
+Window captures showed an empty numbered slot with Concluir grey at 115 s, the controller present with Concluir
+active at 119.5 s, and the court again at 126 s. The applet reported confirmation at 121.35 s. Input came from
+the route script. Both installed Windows variants exported all three RenHDrum scheduling functions; Switch 2
+controller vibration over USB still needs a real controller.
+
 Not seen in a game run: the request for 2 to 4 players (Free Play and doubles were not driven to a lost controller),
 the strap guide (not entered), take over off; those are the self-tests' only. Owed to the owner: a real controller
 joining by its own press (the runs used the pad script's controller, turned off and on).

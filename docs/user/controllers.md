@@ -64,7 +64,7 @@ its keys work together with player 1's controller, or it is player 1's controlle
 
 When the game needs controllers (a controller went away during a match, or a mode needs more players than are
 connected) it shows the Controllers screen over the game, as the console does: each player's card says which
-controller is on it. Press a button on a controller to join; press A when everyone is in (Done stays grey until enough
+controller is on it. An empty numbered slot means the game is waiting for that player. Press a button on a controller to join; press A when everyone is in (Done stays grey until enough
 players are), or B to cancel, which the game takes as the console's cancel (a match ends, for example). While that
 screen is up the game itself reads no controller.
 

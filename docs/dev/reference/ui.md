@@ -198,18 +198,19 @@ black until the focus comes back, measured): [How to test it](#how-to-test-it).
 `ui_applet.c/.h` draws the controller applet's view (`applet_controller.h`; what it decides and answers:
 `services.md#the-controller-applet`) over the whole window, opaque, as the console's applet covers the game:
 
-- the header (logo, "MTF RECOMP · V2", "Controllers") and what the game asked for ("Up to 4 players", "2 to 4
-  players", "One player, one controller");
-- a card per player 1..max: the game's identification colour on top (the theme's when it sent none), the number, the
-  controller on it (its family's name) or "Press a button on a controller to join", and the game's explain text for
-  that player when it sent them;
-- with take over off, a line saying the controllers were disconnected and join again at a press;
-- the footer: A Done (dimmed while fewer than the minimum are in) and B Cancel, with what is still needed ("Connect at
-  least 2 controllers") or "Everyone in" at the right. The prompts follow player 1's controller (`input_player1_look`:
-  its family's icons and the face-buttons layout; the keyboard: its keys for A and B in `keyboard-map`).
+The selection screen follows the light panel and dark header and footer of [Nintendo's Switch 2 controller
+selection screen](https://en-americas-support.nintendo.com/app/answers/detail/a_id/22416). The header shows how
+many players the game needs. Each requested player has a numbered slot. A connected slot shows the controller's
+name and icon. Identification colours and per-player messages come from the game when provided.
+
+The instruction describes the PC's single-button join. The confirmation prompt beneath the slots becomes active
+when the game has enough players. The footer shows Cancel. Both prompts use player 1's controller family, face
+button layout or mapped keyboard keys. All graphics and glyphs are drawn by the runtime.
 
 The strap guide (mode 1) shows our own words on Joy-Con straps and A or B Close. The view's pictures are drawn by
 `--ui-render` like the menu's pages:
+
+![A single player reconnecting a controller](../../images/applet-reconnect.png)
 
 ![The controller applet: 2 of up to 4 players in](../../images/applet-controllers.png)
 

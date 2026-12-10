@@ -117,14 +117,18 @@ static void t_applet_screen(Cpu *c) {
     cfg_set("font-dir", cfg_store_default(run, cfg_store_find(run, "font-dir")), "self-tests");
     static const uint32_t COLOR[4] = {UI_RGBA(230, 60, 50, 255), UI_RGBA(40, 110, 230, 255),
                                       UI_RGBA(240, 200, 40, 255), UI_RGBA(60, 190, 90, 255)};
-    for (int strap = 0; strap < 2; strap++) {
-        CHECK(ui_render_applet(rgb, w, h, strap, why, sizeof why));
+    for (UiAppletSample sample = UI_SAMPLE_PLAYERS; sample < UI_SAMPLE_COUNT; sample++) {
+        CHECK(ui_render_applet(rgb, w, h, sample, why, sizeof why));
         const uint8_t *corner = rgb + ((size_t)8 * w + 8) * 3;   // the backdrop drawn under it is lighter than 14
-        CHECK(corner[0] < 14 && corner[1] < 14 && corner[2] < 14);
+        if (sample == UI_SAMPLE_STRAP) CHECK(corner[0] < 14 && corner[1] < 14 && corner[2] < 14);
+        else {
+            CHECK(near(corner, UI_RGBA(50, 50, 50, 255)));
+            CHECK(near(rgb + ((size_t)(h / 2) * w + 8) * 3, UI_RGBA(241, 241, 241, 255)));
+        }
         for (int i = 0; i < 4; i++) {
             UiRect r = ui_applet_card((UiRect){0, 0, UI_VW, UI_VH}, 4, i);
             const uint8_t *bar = rgb + ((size_t)(r.y + 3) * w + (size_t)(r.x + r.w * 0.5f)) * 3;
-            CHECK_EQ(near(bar, COLOR[i]), !strap);
+            CHECK_EQ(near(bar, COLOR[i]), sample == UI_SAMPLE_PLAYERS);
         }
     }
     free(rgb);
