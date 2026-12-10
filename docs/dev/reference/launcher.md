@@ -178,7 +178,9 @@ crash code also in hexadecimal), and where the log is. The causes:
   --offline`: fetch the crates once with network (`cargo fetch --locked` in `launcher/`, the command the error
   prints), and every build after works offline.
 - Output goes to `build/launcher/` (`launcher/.cargo/config.toml`), then the program is copied to
-  `build/MTF Recomp.exe`.
+  `build/MTF Recomp.exe`. The build compares the contents when the sizes match. If the executable differs,
+  the build copies it to a temporary directory beside the destination and replaces the installed file only after
+  the copy finishes. An interrupted copy leaves the previous launcher available.
 - Release profile for size (`opt-level = "z"`, LTO, one codegen unit, `strip`, `panic = "abort"`).
 - Icon, manifest and version: `launcher/app/build.rs` compiles `launcher/app/launcher.rc` with the `llvm-windres` beside
   `MTF_CLANG`'s clang (the same lookup as the game's icon, `build.py` `icon_resource`), which includes the brand's

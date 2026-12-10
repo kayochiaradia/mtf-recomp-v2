@@ -5,10 +5,12 @@ the way the build and the gate rely on, the checks are the ones tools/gate.py do
 carries is the project's.
 """
 
+import os
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from _load import ROOT, load
 
@@ -92,6 +94,28 @@ class CommandTests(unittest.TestCase):
             built.write_bytes(b"three")
             self.assertTrue(launcher_exe.install(built, to))
             self.assertEqual(to.read_bytes(), b"three")
+
+            built.write_bytes(b"other")
+            os.utime(built, (1_000_000, 1_000_000))
+            self.assertTrue(launcher_exe.install(built, to))
+            self.assertEqual(to.read_bytes(), b"other")
+
+    def test_failed_copy_preserves_the_installed_program(self):
+        def interrupted_copy(source, destination):
+            Path(destination).write_bytes(source.read_bytes()[:1])
+            raise OSError("disk full")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            built = Path(tmp) / "built.exe"
+            built.write_bytes(b"updated")
+            to = Path(tmp) / "out" / "MTF Recomp.exe"
+            to.parent.mkdir()
+            to.write_bytes(b"old")
+            with patch.object(launcher_exe.shutil, "copy2", side_effect=interrupted_copy):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    launcher_exe.install(built, to)
+            self.assertEqual(to.read_bytes(), b"old")
+            self.assertEqual(list(to.parent.iterdir()), [to])
 
 
 class VersionTests(unittest.TestCase):

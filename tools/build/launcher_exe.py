@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -107,11 +108,14 @@ def built_program() -> Path:
 
 
 def install(built: Path, to: Path) -> bool:
-    """Copies the built program to `to` when it differs (size or newer); True when it copied."""
-    if to.is_file() and to.stat().st_size == built.stat().st_size and to.stat().st_mtime >= built.stat().st_mtime:
+    """Replace the installed launcher atomically when its contents change."""
+    if to.is_file() and to.stat().st_size == built.stat().st_size and to.read_bytes() == built.read_bytes():
         return False
     to.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(built, to)
+    with tempfile.TemporaryDirectory(dir=to.parent) as staging:
+        staged = Path(staging) / to.name
+        shutil.copy2(built, staged)
+        staged.replace(to)
     return True
 
 
@@ -135,7 +139,12 @@ def build(clang: str | None, brand_dir: Path | None, out: Path | None = None) ->
             raise LauncherError(not_fetched(cargo))
         raise LauncherError(f"cargo build failed:\n{r.stderr[-4000:]}")
     to = out or ROOT / "build" / OUT_NAME
-    install(built_program(), to)
+    try:
+        install(built_program(), to)
+    except OSError as e:
+        raise LauncherError(
+            f"could not install {to}: {e}. Check disk space, permissions and whether it is running."
+        ) from e
     print(f"build: launcher: {to.relative_to(ROOT).as_posix() if to.is_relative_to(ROOT) else to} "
           f"({to.stat().st_size // 1024} KiB)", flush=True)  # fmt: skip
     return to
