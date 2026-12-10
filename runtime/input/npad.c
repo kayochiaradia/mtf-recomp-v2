@@ -84,6 +84,7 @@ typedef struct {
     uint32_t style;    // the style it shows (0: none)
     NpadIdentity shown;
     int touched;       // it has had a controller: its lifos keep getting samples
+    int own;           // its controller is a player's own, not a feeder (show): when it leaves, the feeders wait
     KObject *event;    // its style-set update event (made at the first AcquireNpadStyleSetUpdateEventHandle)
     uint64_t sampling;
     uint8_t six_on[6]; // the six-axis sensors the application started (hid_shmem_six_axis_lifo's lifos)
@@ -292,6 +293,7 @@ static void show(int i, int dev0, int dev1) {
     uint32_t was = n->style;
     n->dev[0] = dev0, n->dev[1] = dev0 >= 0 ? dev1 : -1;
     n->style = npad_style(n);
+    n->own = dev0 >= 0 && g.devs[dev0].how == NPAD_JOIN_OWN;
     if (i == 0) look_update();
     if (n->style) {
         n->touched = 1;
@@ -364,6 +366,17 @@ static void reassign(void) {
                        v->want + 1, g.devs[on[v->want][0]].pad->name, npad_name(v->want), npad_name(to));
             if (on[to][0] >= 0) g.devs[on[to][0]].npad = -1;   // a feeder gives No1 up and goes on feeding it
             on[to][0] = d, on[to][1] = -1, v->npad = to;
+        }
+    // No1's own controller left and none took its place: the feeders wait for a key (as DisconnectNpad leaves them), so
+    // No1 shows no controller and the game asks for one as on the console, where the keyboard does not exist; taking
+    // No1 at once hid the disconnection and the game never opened its controller applet (owner's run, 2026-12-10).
+    // doc: docs/dev/reference/input.md#players
+    if (g.np[0].own && on[0][0] < 0 && id_supported(hid_npad_id(0)))
+        for (int d = 0; d < MAX_DEVS; d++) {
+            Dev *v = &g.devs[d];
+            if (!v->pad || v->how != NPAD_JOIN_PLAYER1 || v->dropped) continue;
+            v->dropped = 1;
+            rt_log("hid: %s is player 1 again at its next key: No1's controller left", v->pad->name);
         }
     for (int d = 0; d < MAX_DEVS; d++) {   // feeders: on No1 while it is supported and an option does not keep it empty
         Dev *v = &g.devs[d];

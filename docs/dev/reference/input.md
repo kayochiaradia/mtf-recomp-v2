@@ -90,7 +90,11 @@ samples carry no buttons or sticks); with take over off it disconnects No1..No8 
 confirmation (`hid_npad_keep_players`) leaves out the players past its maximum until their controller reconnects or
 the next applet; with a maximum of one their buttons feed player 1.
 A feeder (the keyboard by default) adds its keys to No1's controller, or is No1's controller when it has none; it is
-never a second player.
+never a second player. When No1's own controller goes away and no waiting controller takes its place, the feeders
+wait for a key, as `DisconnectNpad` leaves a controller: No1 shows no controller, so the game asks for one through
+the controller applet as on the console (which has no keyboard), and a key press makes the keyboard player 1 again.
+Taking No1 at once hid every disconnection from the game (the owner's run of 2026-12-10: a DualSense turned off
+mid-run, no applet).
 
 The player number a device shows (player lights, a light bar's colour) is its npad's, 1..8; a split pair's is the
 lower of its two.

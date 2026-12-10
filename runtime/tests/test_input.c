@@ -407,7 +407,15 @@ static void t_players(Cpu *c) {
     npad_tick(44 * MS);
     CHECK(newest(0, 0x28, &e) && e.lx == e.ly && e.lx > PAD_STICK_MAX * 7 / 10 && e.lx < PAD_STICK_MAX * 71 / 100);
     npad_device_remove(dg);
-    CHECK_EQ(hid_npad_style(0), 1);                  // the keyboard is player 1 again
+    CHECK_EQ(hid_npad_style(0), 0);                  // No1 has no controller: the game asks for one (the applet)
+    npad_tick(48 * MS);
+    CHECK_EQ(hid_npad_style(0), 0);                  // a key held since before does not bring it back
+    kb.s.buttons = 0;
+    npad_tick(50 * MS);
+    kb.s.buttons = PAD_A;
+    npad_tick(52 * MS);
+    CHECK_EQ(hid_npad_style(0), 1);                  // a key: the keyboard is player 1 again
+    CHECK(newest(0, 0x28, &e) && e.buttons == PAD_A);   // and that key reaches the game
     for (int k = 0; k < 4; k++) st_svc(c, 0x16, 1, (uint64_t)ev[k]);
     npad_test_reset();
 }
@@ -1466,10 +1474,15 @@ static void t_look(Cpu *c) {
     CHECK(look_is("DualSense", 0, 0));
     npad_tick(8 * MS);
     CHECK_EQ(calls, 2);
-    // it goes: the keyboard again
+    // it goes: no controller on No1 (the game asks for one), then a key makes the keyboard player 1 again
     npad_device_remove(d);
     npad_tick(12 * MS);
     CHECK_EQ(calls, 3);
+    CHECK(look_is(NULL, 0, 0));
+    plat_key_set(PLAT_KEY_ENTER, 1);
+    npad_tick(14 * MS);
+    plat_keys_release();
+    CHECK_EQ(calls, 4);
     CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
     // a Joy-Con pair: player 1; the game splits it (its left Joy-Con, sideways), then merges it again
     GpSource ps = {.ctx = &sp, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
@@ -1484,11 +1497,11 @@ static void t_look(Cpu *c) {
     CHECK_EQ(hid_npad_merge(0, to), 0);
     npad_tick(24 * MS);
     CHECK(look_is("Joy-Con pair", 0, 0));
-    CHECK_EQ(calls, 6);
+    CHECK_EQ(calls, 7);
     npad_device_remove(jp), npad_device_remove(kbd);
     npad_tick(28 * MS);
     CHECK(look_is(NULL, 0, 0));
-    CHECK_EQ(calls, 7);
+    CHECK_EQ(calls, 8);
     // the controllers present at the start: not known until the gamepads' first scans settle the choices
     CHECK_EQ(input_wait_start_controllers(0), 0);
     CHECK_EQ(input_wait_start_controllers(5), 0);
