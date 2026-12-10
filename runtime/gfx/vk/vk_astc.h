@@ -15,4 +15,9 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
 // 1 when every texel of the block decodes to alpha 255, from its endpoints alone (no texel is decoded).
 bool astc_block_alpha_one(const uint8_t block[16], uint32_t bw, uint32_t bh);
 
+// Replay thread only. Large levels split on whole block rows; all output is ready before return.
+void vk_astc_decode_upload(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
+                           bool srgb, uint8_t *rgba);
+void vk_astc_workers_stop(void);
+
 #endif

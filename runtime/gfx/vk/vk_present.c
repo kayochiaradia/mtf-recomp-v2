@@ -133,7 +133,8 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
         vkCmdCopyImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     } else {
         VkImageBlit b = {src, {{x, y, 0}, {x + w, y + h, 1}}, dst, {{0, 0, 0}, {w, h, 1}}};
-        vkCmdBlitImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+        VkImage from = vk_tex_blit_source(cb, v, src, b.srcOffsets[0], (VkExtent3D){(uint32_t)w, (uint32_t)h, 1});
+        vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
     }
     vk_exec_barrier(cb);
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();

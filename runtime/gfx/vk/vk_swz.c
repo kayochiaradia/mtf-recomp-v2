@@ -43,7 +43,17 @@ void vk_swz_unpack(const VkSwz *s, const uint8_t *src, uint64_t src_avail, uint8
     for (uint32_t z = 0; z < s->d; z++)
         for (uint32_t y = 0; y < s->h; y++) {
             uint8_t *d = dst + z * img + y * row;
-            for (uint32_t x = 0; x < width; x += 16) {
+            uint32_t x = 0;
+            uint64_t a = addr(&g, 0, y, z, s->x1_order);
+            uint32_t second = s->x1_order ? 32 : 64;
+            // A complete GOB row has four 16-byte pieces. Only the block address changes across the level.
+            for (; width - x >= 64 && a <= src_avail && src_avail - a >= 256 + second + 16; x += 64, a += g.block) {
+                memcpy(d + x, src + a, 16);
+                memcpy(d + x + 16, src + a + second, 16);
+                memcpy(d + x + 32, src + a + 256, 16);
+                memcpy(d + x + 48, src + a + 256 + second, 16);
+            }
+            for (; x < width; x += 16) {
                 uint64_t a = addr(&g, x, y, z, s->x1_order);
                 uint32_t n = width - x < 16 ? width - x : 16;
                 if (a + n <= src_avail) memcpy(d + x, src + a, n);

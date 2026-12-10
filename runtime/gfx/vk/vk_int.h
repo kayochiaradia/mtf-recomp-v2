@@ -159,7 +159,6 @@ void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, u
 void vk_pool_gc(uint64_t completed);   // frees the buffers of finalized pools the GPU no longer uses
 VkBuffer vk_pool_zero(VkDeviceSize *size);   // a buffer of zeros for absent bindings
 uint64_t vk_pool_serial(uint64_t gpu);   // the serial of the live pool whose memory backs gpu; 0 none
-int vk_pool_untouched(const uint8_t *host, uint64_t n);   // never-imported pool memory no one touched: reads zeros
 void vk_pool_account_start(void);         // the memory account's pool rows (memory-budget.md#host-ram)
 int vk_job_records_row(void);             // the account's row of submissions' records (vk_backend.c)
 int vk_pool_flags(uint64_t gpu);    // NVNmemoryPoolFlags of the pool whose memory backs gpu; -1 none
@@ -203,6 +202,9 @@ typedef struct {
     uint32_t width, height, layers, base_level, levels, base_layer;
     uint8_t samples, depth, stencil, integer;
 } VkTexView;
+VkImage vk_tex_blit_image(VkCommandBuffer cb, const VkTexView *v);
+VkImage vk_tex_blit_source(VkCommandBuffer cb, const VkTexView *v, VkImageSubresourceLayers layers,
+                           VkOffset3D at, VkExtent3D extent);
 void vk_tex_note_view(uint32_t id, const NvnTexView *v);
 // The image and a view of texture view id for a use: type is the shader's ("sampler2D", "image2DArray", ...) or NULL
 // for a render target or a copy (one level, one layer, identity swizzle). NULL when it cannot be made (logged once).

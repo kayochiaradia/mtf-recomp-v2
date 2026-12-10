@@ -24,6 +24,7 @@
 #include "platform/platform.h"
 #include "replay/replay.h"
 #include "selftest.h"
+#include "vk/vk_astc.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
 
@@ -109,6 +110,9 @@ static const char FS1_JSON[] =
 #define POOL_SIZE 0x100000ull
 #define RT_VIEW 1
 #define TEX_VIEW 2
+#define BLIT_RGBA 3
+#define BLIT_FLOAT 4                   // the same storage seen in the pause background's packed float format
+#define LAZY_TEX_VIEW 5                // prefilled texture in the GPU-only pool, never bound as a buffer
 #define SAMPLER_ID 1
 #define VS_ID 101
 #define FS_ID 102
@@ -118,6 +122,7 @@ static const char FS1_JSON[] =
 #define READBACK (A + 0x80000)
 #define READBACK2 (A + 0x90000)        // frame 2's picture
 #define READBACK3 (A + 0xA0000)        // frame 3's
+#define BLIT_READBACK (A + 0xB0000)
 #define UBO_GPU (A + 0x20000)          // a uniform block the GPU writes (copied from UBO_SRC), in its own 64 KiB
 #define UBO_SRC (A + 0x21000)
 #define IND_ARGS (A + 0x3100)          // an indirect draw's record: the bottom-right strip of frames 2 and 3
@@ -175,6 +180,14 @@ static void commands(void) {
     OP(DrawArrays, 5ull, 8ull, 4ull);                       // a strip: the bottom-right quarter
     OP(Barrier, 0ull);
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), READBACK, 0ull);
+    OP(ClearTexture, (uint64_t)BLIT_RGBA, i2(0, 0), i2(0, 64), i2(64, 1), f2(0, 0), f2(0, 0), 15ull);
+    OP(CopyTextureToTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1),
+       (uint64_t)BLIT_FLOAT, i2(0, 0), i2(0, 64), i2(64, 1), 1ull);
+    OP(CopyTextureToBuffer, (uint64_t)BLIT_FLOAT, i2(0, 0), i2(0, 64), i2(64, 1), BLIT_READBACK, 0ull);
+    // Convert one pixel back through the float view and check that its neighbour keeps its colour.
+    OP(CopyTextureToTexture, (uint64_t)BLIT_FLOAT, i2(8, 40), i2(0, 1), i2(1, 1),
+       (uint64_t)RT_VIEW, i2(24, 40), i2(0, 1), i2(1, 1), 1ull);
+    OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), BLIT_READBACK + 0x4000, 0ull);
     OP(ReportValue, 0xC0FFEEull, A + 0x3000);
     OP(ReportCounter, 0ull, A + 0x3010);
     OP(SignalEvent, A + 0x3020, 0ull, 0ull, 0ull, 0ull, 77ull);
@@ -221,9 +234,9 @@ static void submit_present(Cap *c, uint64_t frame) {
     rec(c, 8, pbody, 48, NULL, 0);
 }
 
-static void texview(Cap *c, uint32_t id, uint32_t w, uint32_t h, uint64_t gpu, uint64_t *size) {
+static void texview(Cap *c, uint32_t id, uint32_t w, uint32_t h, uint64_t gpu, int format, uint64_t *size) {
     NvnTexDesc d = {0};
-    d.target = NVN_TEXTURE_TARGET_2D, d.format = NVN_FORMAT_RGBA8, d.width = w, d.height = h, d.depth = 1, d.levels = 1;
+    d.target = NVN_TEXTURE_TARGET_2D, d.format = format, d.width = w, d.height = h, d.depth = 1, d.levels = 1;
     NvnLayout L;
     nvn_layout(&d, &L);
     int32_t i[25] = {(int32_t)id, d.target, d.format, 0, 0, (int32_t)w, (int32_t)h, 1, 1, 0, d.target, d.format, 0,
@@ -268,8 +281,10 @@ static int write_capture(const char *path) {
     uint32_t fb[2] = {NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, 1};
     rec(&c, 2, pa, 24, fa, 8), rec(&c, 2, pb, 24, fb, 8);
     uint64_t rt_size, tex_size;
-    texview(&c, RT_VIEW, 64, 64, B, &rt_size);
-    texview(&c, TEX_VIEW, 8, 8, A + 0x40000, &tex_size);
+    texview(&c, RT_VIEW, 64, 64, B, NVN_FORMAT_RGBA8, &rt_size);
+    texview(&c, BLIT_RGBA, 64, 64, B + 0x10000, NVN_FORMAT_RGBA8, &rt_size);
+    texview(&c, BLIT_FLOAT, 64, 64, B + 0x10000, NVN_FORMAT_R11G11B10F, &rt_size);
+    texview(&c, TEX_VIEW, 8, 8, A + 0x40000, NVN_FORMAT_RGBA8, &tex_size);
     uint8_t smp[4 + NVN_SAMPLER_STATE_BYTES] = {0};
     uint32_t sid = SAMPLER_ID;
     float maxlod = 1000.0f, aniso = 1.0f;
@@ -297,6 +312,9 @@ static int write_capture(const char *path) {
     uint8_t *tex = malloc(tex_size);
     for (uint64_t i = 0; i < tex_size; i += 4) tex[i] = 0x80, tex[i + 1] = 0x40, tex[i + 2] = 0x20, tex[i + 3] = 0xff;
     memory(&c, A + 0x40000, tex, tex_size);
+    texview(&c, LAZY_TEX_VIEW, 8, 8, B + 0x40000, NVN_FORMAT_RGBA8, &tex_size);
+    memset(tex, 0x71, tex_size);
+    memory(&c, B + 0x40000, tex, tex_size);
     free(tex);
     float white[8] = {1, 1, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0}, magenta[8] = {1, 0, 1, 1, 0, 0, 0, 0};
     memory(&c, UBO_SRC, white, sizeof white);
@@ -306,6 +324,8 @@ static int write_capture(const char *path) {
     submit_present(&c, 2);
     memory(&c, A + 0x2000, yellow, sizeof yellow);   // the CPU rewrites a block the GPU read (and may hold a copy of)
     memory(&c, UBO_SRC, magenta, sizeof magenta);
+    td.desc = LAZY_TEX_VIEW;
+    memory(&c, A + 0x10000 + 5 * 32, &td, sizeof td);
     commands_later(READBACK3);
     submit_present(&c, 3);
     uint64_t frames = 3;
@@ -339,6 +359,12 @@ static void t_vk_swizzle(Cpu *c) {
         vk_swz_pack(&s, m, st, a, row, img);
         vk_swz_unpack(&s, m, st, b, row, img);
         CHECK(!memcmp(a, b, n));
+        // The last two pieces of the first GOB row lie past this cut, while the first two fit.
+        memset(b, 0xff, n);
+        vk_swz_unpack(&s, m, 256, b, row, img);
+        CHECK(!memcmp(a, b, 32));
+        uint8_t zero[32] = {0};
+        CHECK(!memcmp(b + 32, zero, sizeof zero));
         free(a), free(b), free(m);
     }
 }
@@ -410,6 +436,19 @@ static void t_vk_replay(Cpu *c) {
         CHECK_EQ(pixel(img, 0, 0), 0xff00ff00u);
     }
     const uint8_t *img2 = h->gpu_to_host(READBACK2, &avail), *img3 = h->gpu_to_host(READBACK3, &avail);
+    const uint8_t *packed = h->gpu_to_host(BLIT_READBACK, &avail);
+    CHECK(packed && avail >= 64 * 64 * 4);
+    if (packed && avail >= 64 * 64 * 4) {
+        CHECK_EQ(pixel(packed, 24, 40), 15u << 6);         // red 1.0 in R11
+        CHECK_EQ(pixel(packed, 8, 40), 15u << (6 + 11));  // green 1.0 in G11
+        CHECK_EQ(pixel(packed, 48, 16), 15u << (5 + 22)); // blue 1.0 in B10
+    }
+    const uint8_t *restored = h->gpu_to_host(BLIT_READBACK + 0x4000, &avail);
+    CHECK(restored && avail >= 64 * 64 * 4);
+    if (restored && avail >= 64 * 64 * 4) {
+        CHECK_EQ(pixel(restored, 24, 40), 0xff00ff00u);
+        CHECK_EQ(pixel(restored, 23, 40), 0xff0000ffu);
+    }
     CHECK(img2 && img3);
     if (img2 && img3) {
         CHECK_EQ(pixel(img2, 8, 40), 0xff00ff00u);    // green
@@ -417,7 +456,7 @@ static void t_vk_replay(Cpu *c) {
         CHECK_EQ(pixel(img2, 48, 48), 0xff204080u);   // the strip drawn indirectly (red if it was not)
         CHECK_EQ(pixel(img3, 8, 40), 0xff00ffffu);    // yellow: the CPU's rewrite between the frames
         CHECK_EQ(pixel(img3, 48, 16), 0xffff00ffu);   // magenta: the GPU's copy of the rewritten source
-        CHECK_EQ(pixel(img3, 48, 48), 0xff204080u);
+        CHECK_EQ(pixel(img3, 48, 48), 0x71717171u);   // texels already in the lazy pool's backing storage
         CHECK_EQ(pixel(img2, 24, 40), 0xffffff00u);   // cyan: bank 1, the shader's own constants (black if not bound)
         CHECK_EQ(pixel(img3, 24, 40), 0xffffff00u);
         CHECK_EQ(pixel(img2, 24, 8), 0xff0000ffu);    // red above it: the clear
@@ -833,7 +872,32 @@ static void t_vk_shader_by_key(Cpu *c) {
     gfx_host_set(NULL);
 }
 
+// Every block has its own constant colour. Odd sizes exercise the last partial row and column at each split.
+static void t_vk_astc_upload(Cpu *c) {
+    (void)c;
+    enum { WIDTH = 1001, HEIGHT = 733, BW = 6, BH = 5, BLOCKS = ((WIDTH + BW - 1) / BW) * ((HEIGHT + BH - 1) / BH) };
+    uint8_t *blocks = malloc(BLOCKS * 16), *expected = malloc(WIDTH * HEIGHT * 4), *result = malloc(WIDTH * HEIGHT * 4);
+    CHECK(blocks && expected && result);
+    if (blocks && expected && result) {
+        for (int i = 0; i < BLOCKS; i++) {
+            uint8_t *b = blocks + i * 16;
+            memset(b, 0xff, 16);
+            b[0] = 0xfc, b[1] = 0xfd;
+            for (int k = 0; k < 4; k++) b[9 + 2 * k] = (uint8_t)((i >> k) + 23 * k);
+        }
+        for (int s = 0; s <= 1; s++) {
+            astc_decode_ldr(blocks, WIDTH, HEIGHT, BW, BH, s, expected);
+            memset(result, 0xcc, WIDTH * HEIGHT * 4);
+            vk_astc_decode_upload(blocks, WIDTH, HEIGHT, BW, BH, s, result);
+            CHECK(!memcmp(result, expected, WIDTH * HEIGHT * 4));
+            vk_astc_workers_stop();   // the next backend can start its own workers
+        }
+    }
+    free(result), free(expected), free(blocks);
+}
+
 const SelfTest st_vk[] = {
+    {"gfx-vk-astc-upload", NULL, t_vk_astc_upload},
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
     {"gfx-vk-import", NULL, t_vk_import},

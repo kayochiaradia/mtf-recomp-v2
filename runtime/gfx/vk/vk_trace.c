@@ -289,7 +289,8 @@ static void dump(uint32_t id, const char *role) {
     vkCmdPipelineBarrier2(cb, &di);
     VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, v->base_level, v->base_layer, 1}, {{0, 0, 0}, {(int32_t)w, (int32_t)h, 1}},
                       {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)w, (int32_t)h, 1}}};
-    vkCmdBlitImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
+    VkImage from = vk_tex_blit_source(cb, v, bl.srcSubresource, bl.srcOffsets[0], (VkExtent3D){w, h, 1});
+    vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
     vk_exec_barrier(cb);
     VkBufferImageCopy c = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {w, h, 1}};
     vkCmdCopyImageToBuffer(cb, img, VK_IMAGE_LAYOUT_GENERAL, b.buf, 1, &c);

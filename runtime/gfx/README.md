@@ -58,6 +58,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
+| `vk_astc_workers.c` | Shares large ASTC uploads between the replay thread and sleeping decoder workers |
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
 | `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
 | `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start (`vk-pipelines.md#made-ahead`) |
@@ -95,6 +96,7 @@ start with `--vk-prewarm 1`, and `vk-close` once the window is closed); its wait
 | the GPU | `vk_sync.c` completion thread, `vkWaitSemaphores` on the job's timeline value (1 s steps; a lost GPU ends the run) | posts (reports, events, copy mode's write-backs) are written only after the GPU's work |
 | CPU texel access | `vk_tex.c` `read_texels`/`write_texels` through `vk_sync_on_replay` (a guest thread) | the image belongs to the replay thread: the copy runs there, in stream order |
 | a texture filled by a buffer copy | `vk_tex.c` `vk_tex_stale` (replay thread) | the copy's job must complete before memory is read for the image |
+| a large CPU-decoded ASTC level | `vk_astc_workers.c`: one mutex for assignments and completion | the replay thread waits for the last strip before submitting the image. Helpers release the mutex while decoding and never acquire another module's lock. |
 | a free frame image | `vk_present.c` `free_slot` (replay thread) | all four frame images still waiting to be shown |
 | a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot, in every present mode (`vk-present.md#present-mode`) |
 | a shader translation | `vk_shader.c` (`--vk-translate 1`: the `vk-translate` worker; 2: the replay thread itself) | the worker sleeps until a key is queued and waits for the translator process; with 2 the replay thread runs the translator and waits for it (replays) |

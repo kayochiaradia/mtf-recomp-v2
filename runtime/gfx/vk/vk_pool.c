@@ -76,7 +76,7 @@ static const VkBufferUsageFlags USAGE =
 // it is made. The driver holds every page of an import in RAM; most of such pools are storage of render targets and
 // of textures, which exist as images and are never addressed as buffers. doc: docs/dev/reference/vk-memory.md#lazy-import
 static int g_lazy = -1;
-static uint64_t g_lazy_pools, g_lazy_bytes, g_lazy_imported, g_lazy_imported_bytes, g_untouched_reads, g_untouched_bytes;
+static uint64_t g_lazy_pools, g_lazy_bytes, g_lazy_imported, g_lazy_imported_bytes;
 
 static int g_import_heap = -1;   // the heap the driver counts imported host memory in (the account's row); -1 none yet
 
@@ -302,21 +302,6 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
     }
     plat_mutex_unlock(&g_lock);
     return ok;
-}
-
-// Whether [host, host+n) lies in a pool that was never imported and none of its pages was ever touched: such pages
-// read as zeros (the system gives a committed page its memory at the first touch), so a reader may take zeros from
-// anywhere else and leave them untouched. doc: docs/dev/reference/vk-memory.md#lazy-import
-int vk_pool_untouched(const uint8_t *host, uint64_t n) {
-    plat_mutex_lock(&g_lock);
-    Import *m = find(host);
-    int lazy = m && m->lazy && host + n <= m->hi;
-    plat_mutex_unlock(&g_lock);
-    uint64_t com = 0, res = 0;
-    if (!lazy || !plat_mem_usage((uint64_t)(uintptr_t)host, n, &com, &res) || res) return 0;
-    // the pool became an import meanwhile (another thread cannot: only the replay thread, which is the caller's)
-    g_untouched_reads++, g_untouched_bytes += n;
-    return 1;
 }
 
 int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, 0); }
@@ -666,12 +651,10 @@ void vk_pool_destroy(void) {
     uint32_t mirrored = 0, copies = 0;
     if (g_lazy_pools)
         rt_log("vk pool: %llu pools the CPU cannot access (%.1f MiB) were not imported when made; %llu of them (%.1f "
-               "MiB) were imported when a command first addressed them as buffers, the rest never; %llu texture "
-               "uploads (%.1f MiB) took zeros for storage no one had touched instead of reading it",
+               "MiB) were imported when a command first addressed them as buffers",
                (unsigned long long)g_lazy_pools, g_lazy_bytes / 1048576.0, (unsigned long long)g_lazy_imported,
-               g_lazy_imported_bytes / 1048576.0, (unsigned long long)g_untouched_reads, g_untouched_bytes / 1048576.0);
+               g_lazy_imported_bytes / 1048576.0);
     g_lazy_pools = g_lazy_bytes = g_lazy_imported = g_lazy_imported_bytes = 0, g_lazy = -1;
-    g_untouched_reads = g_untouched_bytes = 0;
     for (uint32_t i = 0; i < g_nimp; i++) {
         if (g_imp[i].mstate == M_ON) vk_buf_free(&g_imp[i].mirror), mirrored++;
         free(g_imp[i].gw), free(g_imp[i].dirty), free(g_imp[i].wb);

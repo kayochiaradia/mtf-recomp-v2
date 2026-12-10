@@ -15,6 +15,54 @@ There is no git history yet: each row gives the date of the tree it ran.
 | 2026-12-08 to 12-10 | same | RTX 5080, NVIDIA 621.47 | same | plano-8 batch A: the self-tests `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-pipe-keys`, `gfx-vk-prewarm`; the practice, tournament and adventure routes with each new switch off and on (`vk-pipelines.md#made-ahead`); the boot capture replayed with each switch off and on; the practice route under `--vk-validation 1` | pass; 0 validation messages; the replay's pictures the same with every switch value. AMD, Intel and integrated GPUs, and Linux: not tested for these changes |
 | 2026-12-07 | same, WSL 2 (kernel 6.18.33.2) | llvmpipe (Mesa 25.2.8, LLVM 20.1.2), Vulkan 1.4.318, software | Ubuntu 24.04, clang 18.1.3 | the Linux build, both variants (143 objects each, no warnings; libvpx the distribution's, `build.md`); every self-test (64 each, 0 failed), run again on the final tree, `gfx-vk-*` on llvmpipe (pools read in place: Linux has no write tracking) | pass; `--vk-pools copy` stops with its advice, as designed |
 
+On 2026-12-10 (same Windows PC and driver, base `0bc8170`), the launcher resumed the playable Adventure prologue
+from a local save copy. PLUS opened the return-to-menu dialog. Before the formatted-blit fix the background was red
+and blue. After it, the court, trees and player remained visible through the blur for the rest of the run.
+The Vulkan replay test also reads back the packed colour channels after the conversion.
+
+On that machine and base revision, the practice-court load uploaded 557.57 MiB in its longest frame. That frame
+took 3.19 s on the previous binary and 3.56 s with serial ASTC selected on the new binary. Two automatic-decoding
+runs took 2.52 and 2.29 s. Pipeline cache state varied across the four runs. The serial and automatic runs on
+the new binary each created two pipelines in that frame. A separate pixel comparison checked every decoded
+slice before upload. The ASTC worker self-test also passed on Ubuntu 24.04 in WSL with one, two and eight lanes.
+
+On the same base and PC, removing the page-residency query from texture uploads reduced the practice-court
+presentation gap further. Four fresh-save runs used the same warm pipeline cache, automatic ASTC decoding and
+the offscreen Vulkan renderer. The 557.57 MiB load frame made two pipelines in every run.
+
+| Run order | Time between presents at court entry | Replay recording | Time from first present to this frame | Peak process working set |
+|---|---:|---:|---:|---:|
+| Direct read 1 | 690 ms | 409 ms | 37.82 s | 3328 MiB |
+| Previous build 1 | 2699 ms | 2603 ms | 39.49 s | 3417 MiB |
+| Previous build 2 | 2333 ms | 2173 ms | 39.04 s | 3377 MiB |
+| Direct read 2 | 615 ms | 382 ms | 37.52 s | 3328 MiB |
+
+The end-of-run account reported 937 and 941 MiB resident in the GPU-only texture pools in the previous build,
+and 943 MiB in both direct-read runs. The grass court, player, net and tutorial text were visible in both builds.
+
+The regression case in `gfx-vk-replay` samples a prefilled texture from a pool without CPU access. Two Windows
+diagnostic builds reported zero resident bytes for memory queries. The old upload path returned a zero pixel.
+The direct read returned the expected `0x71717171`. The delivered launcher ran the replay with Vulkan validation
+(44 checks passed, zero validation messages). Ubuntu 24.04 under WSL ran the replay on llvmpipe in import mode
+(42 checks passed).
+
+During an additional Adventure check, one launch stopped at the previously recorded SDK startup race
+(`sdk+0x149c70`). Another reached a Windows access violation executing address zero on a worker that had
+logged `ExitThread`. After moving the exit jump target to host TLS, the Windows thread self-test passed in
+20 independent processes, plus one Ubuntu 24.04 WSL run (34 checks each). The rebuilt launcher opened the
+playable Adventure prologue using a save copy. Pressing PLUS showed the return dialog with the scene visible
+through the blur. The run reached its 78 s limit and exited normally. These checks cover the worker exit path.
+The separate SDK startup race remains open. [Thread behaviour](../dev/reference/threads.md#leaving-guest-code).
+
+A final smoke run through the rebuilt launcher, including the thread fix, reached the practice court and
+reported a 469 ms present gap at the 557.57 MiB upload. The paired comparisons above are the performance baseline.
+
+Free Play on the same build and PC, singles on the hard stadium court, Mario and the standard racket against
+Donkey Kong. Captures every 15 frames showed the camera behind Mario, his run and jump, landing and close-up.
+His shirt, shorts and the court retained their colours in the inspected frames. The reported partial black
+material remains unreproduced in this scene. The shader log still lists the known untranslated compute program
+`2e1f4f9c`. The run does not establish a link between that omission and the reported material.
+
 The RTX 5080 is the only Vulkan device on the Windows PC; llvmpipe is the only one in its WSL. The game itself was
 not run on Linux: phase 5c's brief asked for the Linux build and the self-tests there.
 

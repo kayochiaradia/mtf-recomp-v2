@@ -29,11 +29,19 @@
 
 enum { CHUNK = 65536, MAX_VIEWS = 6 };
 
+typedef struct BlitImage {
+    VkFormat format;
+    VkImage image;
+    VkAlloc allocation;
+    struct BlitImage *next;
+} BlitImage;
+
 struct VkTex {
     uint64_t gpu, size;
     NvnTexDesc d;                 // the texture's description, its packaged layout forced to the storage's tiles
     NvnLayout L;
     VkImage image;
+    BlitImage *blit_images;       // formatted transfer images for blits through reinterpreted colour views
     VkAlloc a;
     VkFormat format;              // the image's format
     VkImageType type;
@@ -453,17 +461,53 @@ static void barrier_all(VkCommandBuffer cb) {
     vkCmdPipelineBarrier2(cb, &di);
 }
 
-static void to_general(VkCommandBuffer cb, VkTex *t) {
+static void image_to_general(VkCommandBuffer cb, VkImage image, VkImageAspectFlags aspect) {
     VkImageMemoryBarrier2 ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     ib.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     ib.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     // the whole image: VK_REMAINING_ARRAY_LAYERS, not 1, for a 3D image (with maintenance9 a layer is one slice)
-    ib.image = t->image, ib.subresourceRange = (VkImageSubresourceRange){t->aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
+    ib.image = image, ib.subresourceRange = (VkImageSubresourceRange){aspect, 0, VK_REMAINING_MIP_LEVELS, 0,
                                                                       VK_REMAINING_ARRAY_LAYERS};
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 0, NULL, 0, NULL, 1, &ib};
     vkCmdPipelineBarrier2(cb, &di);
+}
+
+// A Vulkan blit takes images and interprets their creation formats. Preserve the NVN view's interpretation when
+// the same storage has already been used in a different format. The caller copies just the affected region.
+// doc: docs/dev/reference/vk-backend.md#transfers-reports-and-events
+VkImage vk_tex_blit_image(VkCommandBuffer cb, const VkTexView *v) {
+    VkTex *t = v->tex;
+    if (t->format == v->format) return t->image;
+    for (BlitImage *b = t->blit_images; b; b = b->next)
+        if (b->format == v->format) return b->image;
+    BlitImage *b = calloc(1, sizeof *b);
+    if (!b) rt_fatal("vk tex: out of host memory for a blit image");
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = t->type, ci.format = v->format, ci.extent = (VkExtent3D){t->w, t->h, t->depth};
+    ci.mipLevels = t->levels, ci.arrayLayers = t->layers, ci.samples = (VkSampleCountFlagBits)t->samples;
+    ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VK_CHECK(vkCreateImage(g_vk.dev, &ci, NULL, &b->image));
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(g_vk.dev, b->image, &req);
+    if (!vk_mem_alloc(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &b->allocation, "formatted blit"))
+        rt_fatal("vk tex: out of GPU memory for a %ux%u blit image (format %d)", t->w, t->h, v->format);
+    VK_CHECK(vkBindImageMemory(g_vk.dev, b->image, b->allocation.mem, b->allocation.off));
+    image_to_general(cb, b->image, t->aspect);
+    b->format = v->format, b->next = t->blit_images, t->blit_images = b;
+    return b->image;
+}
+
+VkImage vk_tex_blit_source(VkCommandBuffer cb, const VkTexView *v, VkImageSubresourceLayers layers,
+                           VkOffset3D at, VkExtent3D extent) {
+    VkImage image = vk_tex_blit_image(cb, v);
+    if (image != v->image) {
+        VkImageCopy c = {layers, at, layers, at, extent};
+        vkCmdCopyImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        barrier_all(cb);
+    }
+    return image;
 }
 
 static void clear_new(VkCommandBuffer cb, VkTex *t) {   // contents not read from memory start as zeros
@@ -510,7 +554,7 @@ static void upload_level(VkCommandBuffer cb, VkTex *t, VkArena *ar, uint32_t lev
         uint8_t *rgba = vk_arena_get(ar, slice * ld, 16, &dbuf, &doff);
         uint64_t t0 = plat_now_ns();
         for (uint32_t z = 0; z < ld; z++)
-            astc_decode_ldr(dst + z * img, lw, lh, f->bw, f->bh, (f->flags & VKF_SRGB) != 0, rgba + z * slice);
+            vk_astc_decode_upload(dst + z * img, lw, lh, f->bw, f->bh, (f->flags & VKF_SRGB) != 0, rgba + z * slice);
         g_astc_ns += plat_now_ns() - t0, g_astc_texels += (uint64_t)lw * lh * ld;
         buf = dbuf, off = doff;
     }
@@ -520,7 +564,7 @@ static void upload_level(VkCommandBuffer cb, VkTex *t, VkArena *ar, uint32_t lev
 }
 
 void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
-    if (t->fresh) to_general(cb, t);
+    if (t->fresh) image_to_general(cb, t->image, t->aspect);
     if (t->skip_upload || t->gpu_written) {
         if (t->fresh) clear_new(cb, t);
         t->fresh = 0, t->dirty_lo = t->dirty_hi = 0;
@@ -534,14 +578,8 @@ void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
         clear_new(cb, t);
     } else {
         if (avail > t->size) avail = t->size;
-        // Storage in a pool that was never imported and that no one touched reads as zeros: the upload takes the
-        // zeros from a buffer of its own, so the pool's pages stay out of RAM (vk-memory.md#lazy-import).
-        static uint8_t *zeros;
-        static uint64_t nzeros;
-        if (!t->cpu_visible && avail <= (64u << 20) && vk_pool_untouched(mem, avail)) {
-            if (avail > nzeros) free(zeros), zeros = calloc(1, (size_t)avail), nzeros = zeros ? avail : 0;
-            if (zeros) mem = zeros;
-        }
+        // Read the pool backing the image even before its first Vulkan buffer import. A nonresident page can
+        // hold texture data. doc: docs/dev/reference/vk-memory.md#lazy-import
         if (t->cpu_visible && !t->chunk_hash) rehash(t);   // the hashes the next checks compare with
         for (uint32_t layer = 0; layer < t->layers; layer++)
             for (uint32_t level = 0; level < t->levels; level++) upload_level(cb, t, ar, level, layer, mem, avail);
@@ -617,7 +655,8 @@ const VkTexView *vk_tex_dummy(const char *type) {
         VkCommandBuffer cb = vk_sync_one_shot_begin();
         VkTex t3 = {.image = g_dummy.img3d, .levels = 1, .layers = 1, .aspect = VK_IMAGE_ASPECT_COLOR_BIT};
         t.levels = 1, t.layers = 6, t.aspect = VK_IMAGE_ASPECT_COLOR_BIT, t.type = VK_IMAGE_TYPE_2D, t.cube = 1;
-        to_general(cb, &t), to_general(cb, &t3), clear_new(cb, &t), clear_new(cb, &t3);
+        image_to_general(cb, t.image, t.aspect), image_to_general(cb, t3.image, t3.aspect);
+        clear_new(cb, &t), clear_new(cb, &t3);
         vk_sync_one_shot_end(cb);
         g_dummy.t = t;
     }
@@ -735,6 +774,7 @@ void vk_tex_stats_log(void) {
 }
 
 void vk_tex_destroy(void) {
+    vk_astc_workers_stop();
     for (uint32_t p = 0; p < g_npages; p++)
         for (uint32_t i = 0; g_pages[p] && i < ID_PAGE; i++)
             for (int k = 0; k < g_pages[p][i].nviews; k++)
@@ -742,6 +782,13 @@ void vk_tex_destroy(void) {
     while (g_texs) {
         VkTex *t = g_texs;
         g_texs = t->next;
+        while (t->blit_images) {
+            BlitImage *b = t->blit_images;
+            t->blit_images = b->next;
+            vkDestroyImage(g_vk.dev, b->image, NULL);
+            vk_mem_free(&b->allocation);
+            free(b);
+        }
         vkDestroyImage(g_vk.dev, t->image, NULL);
         vk_mem_free(&t->a);
         free(t->chunk_hash);

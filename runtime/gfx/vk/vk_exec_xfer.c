@@ -114,7 +114,7 @@ static void copy_tex_tex(VkRec *r, const uint64_t *w) {
     uint32_t flags = (uint32_t)w[8];
     const NvnTexView *sd = gfx_texview((uint32_t)w[0]), *dd = gfx_texview((uint32_t)w[4]);
     int s3 = sd && sd->d.target == NVN_TEXTURE_TARGET_3D, d3 = dd && dd->d.target == NVN_TEXTURE_TARGET_3D;
-    if (sg.w == dg.w && sg.h == dg.h && sg.d == dg.d && !(flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT)) &&
+    if (sg.w == dg.w && sg.h == dg.h && sg.d == dg.d && !(flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT)) &&
         src->format == dst->format) {
         VkImageCopy c = {layers_of(src, &sg, s3), {sg.x, sg.y, s3 ? sg.z : 0}, layers_of(dst, &dg, d3),
                          {dg.x, dg.y, d3 ? dg.z : 0},
@@ -122,11 +122,24 @@ static void copy_tex_tex(VkRec *r, const uint64_t *w) {
         vkCmdCopyImage(r->cb, src->image, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     } else {
         int mx = (flags & NVN_COPY_FLAGS_MIRROR_X_BIT) != 0, my = (flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) != 0;
-        VkImageBlit b = {layers_of(src, &sg, s3), {{sg.x, sg.y, 0}, {sg.x + sg.w, sg.y + sg.h, 1}}, layers_of(dst, &dg, d3),
-                         {{mx ? dg.x + dg.w : dg.x, my ? dg.y + dg.h : dg.y, 0}, {mx ? dg.x : dg.x + dg.w, my ? dg.y : dg.y + dg.h, 1}}};
+        int sz = s3 ? sg.z : 0, dz = d3 ? dg.z : 0, end_z = d3 ? dg.z + dg.d : 1;
+        int mz = d3 && (flags & NVN_COPY_FLAGS_MIRROR_Z_BIT);
+        VkImageBlit b = {layers_of(src, &sg, s3), {{sg.x, sg.y, sz}, {sg.x + sg.w, sg.y + sg.h, s3 ? sz + sg.d : 1}},
+                         layers_of(dst, &dg, d3), {{mx ? dg.x + dg.w : dg.x, my ? dg.y + dg.h : dg.y, mz ? end_z : dz},
+                         {mx ? dg.x : dg.x + dg.w, my ? dg.y : dg.y + dg.h, mz ? dz : end_z}}};
+        VkExtent3D extent = {(uint32_t)sg.w, (uint32_t)sg.h, s3 ? (uint32_t)sg.d : 1};
+        VkImage from = vk_tex_blit_source(r->cb, src, b.srcSubresource, b.srcOffsets[0], extent);
+        VkImage to = vk_tex_blit_image(r->cb, dst);
         int depth = (src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
-        vkCmdBlitImage(r->cb, src->image, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
+        vkCmdBlitImage(r->cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
                        flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT && !depth ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        if (to != dst->image) {
+            vk_exec_barrier(r->cb);
+            VkOffset3D at = {dg.x, dg.y, dz};
+            VkImageCopy c = {b.dstSubresource, at, b.dstSubresource, at,
+                             {(uint32_t)dg.w, (uint32_t)dg.h, d3 ? (uint32_t)dg.d : 1}};
+            vkCmdCopyImage(r->cb, to, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        }
     }
     vk_tex_written(dst->tex);
     vk_exec_barrier(r->cb);

@@ -36,9 +36,21 @@ come in one of two orders, by the bits of the byte column x (0-63) and the row y
 | Tegra X1's (a device made with flag 0x10000) | x5 y2 y1 x4 y0 |
 | the Switch 2's own (flag clear) | x5 y2 x4 y1 y0 (offset bits 5 and 6 exchanged) |
 
+The CPU unpacks the four pieces of a complete 64-byte GOB row together. Narrow rows and truncated storage
+use per-piece bounds checks. On an i9-11900K (Windows, RTX 5080, driver 621.47, 2026-12-10, base
+`0bc8170`), unpacking one synthetic 2560×1440 RGBA8 level into host memory took 3.83 ms before and
+1.93 ms after (median of five batches of 20, with byte-for-byte checks). This measures texture conversion.
+
 This game's device has flags 0 (`docs/dev/game/rendering.md`): the Switch 2's order. Fact from nxnative
 `docs/reference/nvn-objects.md`, "The Switch 2's order inside a GOB" (MIT; facts only, the code is written here).
 Level sizes and offsets are the front end's layout (`nvn_layout.c`). Pitch-linear textures are copied row by row.
+
+### CPU decoding of ASTC
+
+When the GPU needs decoded RGBA8, the replay thread divides a large texture level into strips of whole ASTC block
+rows. Each strip uses the serial decoder, including the partial last block at the image edge. The replay thread
+decodes one strip and waits for the others before submitting the upload. Helpers start on the first large level,
+sleep between uploads and join at backend shutdown. Each lane requires at least 2,048 blocks of work on average.
 
 ## What the console does
 
@@ -48,23 +60,29 @@ The GPU reads and writes block-linear textures directly and decodes ASTC and BC 
 
 - The same bytes are read; their order is undone on the CPU at upload, and an image the GPU writes is the texture
   from then on (`vk-backend.md#textures`), so nothing is written back in block-linear order.
-- ASTC decoded on the CPU costs time at a load: about 1.16 s of the practice court's 1.6 s load
-  (2026-12-07, i9-11900K).
+- In the practice route on 2026-12-10 (Windows 11, i9-11900K, RTX 5080, driver 621.47, base `0bc8170`),
+  the serial decoder took 1,143 and 1,149 ms. Automatic decoding with eight lanes took 199 and 275 ms.
+  Each run decoded the same 24.0 million texels. A separate run compared all 24,003,665 texels against serial
+  output before upload and found zero differing bytes. These times cover decoding during the route.
 - A texture the GPU wrote is not copied back into the game's memory in block-linear order: a CPU read of it through
   its pool reads older bytes. Whether the game does that was not measured; the route's pictures do not show it.
 
 ## Options
 
-None.
+`--vk-astc-threads 0` uses half the logical processors, clamped to one through eight lanes including the replay
+thread. Values 1 through 8 set the maximum lane count explicitly. Native ASTC sampling uses no decoder workers.
 
 ## How to test it
+
+`gfx-vk-astc-upload` compares every byte of a split level against the serial decoder across a backend restart.
 
 Self-test `gfx-vk-swizzle`: packing then unpacking a level gives the same rows back, in both GOB orders and for a 3D
 level. The live route's pictures (title, court, menu) depend on every format the game uses there.
 
 ## Known problems
 
-- ASTC decoding is on the CPU, on the replay thread; a worker pool or a GPU decoder would shorten loads.
+- GPUs without native ASTC support wait for CPU decoding at first use. Uploads and other work still contribute to
+  the court's loading pause.
 - No CPU decode of BC textures (a device without BC is refused).
 
 ## Code files
@@ -74,3 +92,4 @@ level. The live route's pictures (title, court, menu) depend on every format the
 | `runtime/gfx/vk/vk_format.c` | the format table |
 | `runtime/gfx/vk/vk_swz.c` | the block-linear order on the CPU |
 | `runtime/gfx/vk/vk_astc.c` | the ASTC decoder (ported) |
+| `runtime/gfx/vk/vk_astc_workers.c` | schedules independent block rows for large CPU-decoded levels |

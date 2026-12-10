@@ -126,6 +126,13 @@ views while guest threads describe new ids (one array grown by `realloc` before 
 
 ### Transfers, reports and events
 
+Blits convert pixels using the NVN source and destination view formats. Vulkan takes images for this operation,
+so when a view reinterprets the backing image, the transfer uses an image in the view's format and copies the
+affected region as raw bits before reading or after writing. Each texture retains its transfer image for reuse.
+The same source handling applies to frame traces and presentation. The Adventure prologue uses this to copy
+its sRGB frame to a packed R11G11B10F pause background on storage previously used for sRGB.
+`gfx-vk-replay` checks the packed red, green and blue bit patterns and a one-pixel conversion back to RGBA8.
+
 `vk_exec_xfer.c`: copies, clears, fills and uniform updates run outside a render pass (the open one is closed), each
 followed by a full memory barrier; clears of the current targets stay inside the pass (`vkCmdClearAttachments`).
 Counter reports, `ReportValue` and `SignalEvent` are written by the completion thread once the GPU finished the job,

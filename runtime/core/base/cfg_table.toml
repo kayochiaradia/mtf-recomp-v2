@@ -541,6 +541,15 @@ max = 6
 help = "threads that make pipelines ahead with --vk-prewarm 1 (0: half the logical processors less one, 1 to 6; vk-pipelines.md#made-ahead)"
 
 [[option]]
+key = "vk-astc-threads"
+env = "MTF_VK_ASTC_THREADS"
+type = "int"
+default = "0"
+min = 0
+max = 8
+help = "CPU threads for large ASTC texture uploads (0: automatic, 1: serial, up to 8 including the replay thread)"
+
+[[option]]
 key = "replay"
 env = "MTF_REPLAY"
 type = "str"

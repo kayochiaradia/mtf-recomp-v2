@@ -91,16 +91,14 @@ the pool as a buffer. With `--vk-pools-lazy` (on by default; import and mirror m
 
 - a pool without CPU access is recorded when it is made and **imported when a command first addresses it as a
   buffer** (a copy into or out of it, a binding): `span_of` imports it there, on the replay thread, before the
-  command is recorded. On the practice route 1 of the 770 pools was ever imported;
-- a texture upload whose storage lies in such a pool, not imported, **takes zeros from a buffer of its own when
-  the system says no page of that storage was ever touched** (`vk_pool_untouched`): an untouched committed page
-  reads as zeros, so the upload is the same bytes and the pool's pages stay out of RAM. Storage that anything
-  touched is read as before.
+  command is recorded. On the practice route 1 of the 770 pools was ever imported.
+- Texture uploads read the bytes of the game's backing storage. Reading can bring a page into RAM. The OS may
+  evict a page that already contains texture data, so residency alone cannot establish that its contents are zero.
 
-Nothing is released and nothing is restored: the pool's memory is the game's and stays committed, the import is
-only made later, and from the import on everything is as before. What the GPU could not have written before the
-import (no buffer existed) and the CPU may not write (no access) is zeros either way. `--vk-pools-lazy 0` imports
-every pool when it is made.
+The pool's memory stays committed throughout its lifetime. `--vk-pools-lazy 0` imports every pool when it is made.
+
+The previous implementation queried page residency before each eligible texture upload. On the practice route,
+direct reads cut the pause at entry from 2.33–2.70 s to 0.61–0.69 s. [Test conditions and peak RAM](../../tested/README.md).
 
 ### Giving memory back
 
@@ -124,8 +122,8 @@ textures of a finished scene (`Known problems`).
 ### The rule for a pool's host pages
 
 A pool's host pages are the game's memory: the back end holds no second copy that is the truth, except a mirror
-of pages the CPU wrote and a copy-mode buffer. No path releases host pages of a pool today (lazy import, above,
-releases nothing: it leaves untouched pages untouched). One may be written
+of pages the CPU wrote and a copy-mode buffer. Lazy import defers creating the Vulkan buffer. A path that releases
+host pages may be written
 only when all of this holds for the pages released: the pool has no CPU access (`CPU_NO_ACCESS`), the back end
 holds their bytes (a device buffer that is the truth), and every reader restores or redirects first: a GPU copy
 out of the pool, a texel read, a second texture over the same storage, the pool's unmap and remap, a capture and
