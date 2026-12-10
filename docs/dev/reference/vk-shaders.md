@@ -99,3 +99,22 @@ loaded translations (the same module and `tid`), the third is loaded as before.
 |---|---|
 | `runtime/gfx/vk/vk_shader.c` | translations and front-end shaders, lookup by id and by key, needs, renumbering, modules and their variants, run-time translation |
 | `runtime/core/base/json.c/.h` | the JSON reader |
+
+## Timing the translated shader load
+
+Plan 15 P0, 2026-12-10, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, avx2.
+A local timing build of the shader-by-key device self-test loaded all 734 translated keys in sorted order on one
+thread, with validation off. Each pass started a new process. The loader objects used the shader code from
+9e35ac8. The key/stage list was generated before the run. Timers bracketed the two file reads together, the
+interface parser, binding renumbering and module preparation, and the Vulkan module creation call.
+The passthrough rewrite is included in preparation. Total time also includes lookup and bookkeeping.
+
+| Pass | Loaded | Total ms | File reads ms | JSON ms | Prepare ms | Create module ms |
+|---|---:|---:|---:|---:|---:|---:|
+| First observed | 734 | 1606.7 | 1569.8 | 14.7 | 3.0 | 10.2 |
+| Repeat 1 | 734 | 81.9 | 63.4 | 7.7 | 2.2 | 7.5 |
+| Repeat 2 | 734 | 73.6 | 55.1 | 7.7 | 2.1 | 7.6 |
+
+The filesystem cache was left under Windows' control. File access accounted for 97.7% on the first pass and
+75?77% on repeat passes. These measurements support comparing a packed store with the loose files before
+changing the JSON format. The experiment measured device-side setup from disk, with no match or frame rate sample.
