@@ -261,7 +261,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
   the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
   (`vk-pipelines.md#saved-during-the-run`), `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`) and
   `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`) and
-  `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`); without a
+  `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`) and `gfx-vk-viewport-fix` (a vertex program alone drawing through
+  a viewport past a limit set to 64: the quad where the game's viewport puts it, off the target with the correction
+  off, `vk-caps.md#viewport-limits`); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's
@@ -298,7 +300,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |
 | `runtime/gfx/vk/vk_exec_indirect.c` | indirect draws |
-| `runtime/gfx/vk/vk_viewport.c` | a viewport past the device's limits (`vk-caps.md#viewport-limits`) |
+| `runtime/gfx/vk/vk_viewport.c`, `vk_spirv_position.c` | a viewport past the device's limits; the position variant that corrects it (`vk-caps.md#viewport-limits`) |
 | `runtime/gfx/vk/vk_state.c`, `vk_sampler.c` | NVN state objects; samplers |
 | `runtime/gfx/vk/vk_tex.c`, `vk_swz.c`, `vk_astc.c`, `vk_format.c` | textures, block-linear order, ASTC, formats |
 | `runtime/gfx/vk/vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | shaders, module variants, pipelines |

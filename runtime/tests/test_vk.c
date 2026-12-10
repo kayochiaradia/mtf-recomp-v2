@@ -259,7 +259,7 @@ static void shader(Cap *c, uint64_t id, int stage, uint8_t key_byte, const void 
     rec(c, 5, body, sizeof body, c1, c1_size);   // version 3: the shader's own constants end the record
 }
 
-static int write_capture(const char *path) {
+static int write_capture_with(const char *path, void (*frames)(Cap *c)) {
     Cap c = {fopen(path, "wb")};
     if (!c.f) return 0;
     fwrite("NVNCAP01", 1, 8, c.f);
@@ -316,21 +316,55 @@ static int write_capture(const char *path) {
     memset(tex, 0x71, tex_size);
     memory(&c, B + 0x40000, tex, tex_size);
     free(tex);
-    float white[8] = {1, 1, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0}, magenta[8] = {1, 0, 1, 1, 0, 0, 0, 0};
-    memory(&c, UBO_SRC, white, sizeof white);
-    commands();
-    submit_present(&c, 1);
-    commands_later(READBACK2);
-    submit_present(&c, 2);
-    memory(&c, A + 0x2000, yellow, sizeof yellow);   // the CPU rewrites a block the GPU read (and may hold a copy of)
-    memory(&c, UBO_SRC, magenta, sizeof magenta);
-    td.desc = LAZY_TEX_VIEW;
-    memory(&c, A + 0x10000 + 5 * 32, &td, sizeof td);
-    commands_later(READBACK3);
-    submit_present(&c, 3);
-    uint64_t frames = 3;
-    rec(&c, 11, &frames, 8, NULL, 0);
+    frames(&c);
     return fclose(c.f) == 0;
+}
+
+// The synthetic capture's three frames (the header comment): what gfx-vk-replay and the tests made over it check.
+static void synthetic_frames(Cap *c) {
+    float white[8] = {1, 1, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0}, magenta[8] = {1, 0, 1, 1, 0, 0, 0, 0};
+    memory(c, UBO_SRC, white, sizeof white);
+    commands();
+    submit_present(c, 1);
+    commands_later(READBACK2);
+    submit_present(c, 2);
+    memory(c, A + 0x2000, yellow, sizeof yellow);   // the CPU rewrites a block the GPU read (and may hold a copy of)
+    memory(c, UBO_SRC, magenta, sizeof magenta);
+    NvnDescriptor td = {NVN_DESC_TEXTURE, LAZY_TEX_VIEW, {0}};
+    memory(c, A + 0x10000 + 5 * 32, &td, sizeof td);
+    commands_later(READBACK3);
+    submit_present(c, 3);
+    uint64_t frames = 3;
+    rec(c, 11, &frames, 8, NULL, 0);
+}
+
+static int write_capture(const char *path) { return write_capture_with(path, synthetic_frames); }
+
+// One frame for gfx-vk-viewport-fix: the game's viewport (-64, -64, 192 x 192) is three times the 64 x 64 target, a
+// quad drawn through it by the vertex program alone (no geometry stage) at NDC x -1/3..0, y -1/3..1/3: the target's
+// columns 0..31, every row; green over the clear's red.
+#define VP_VTX (A + 0x3200)
+static void viewport_frames(Cap *c) {
+    float quad[4][2] = {{-1 / 3.0f, -1 / 3.0f}, {0, -1 / 3.0f}, {-1 / 3.0f, 1 / 3.0f}, {0, 1 / 3.0f}};
+    memory(c, VP_VTX, quad, sizeof quad);
+    g_nops = g_count = 0;
+    OP(SetTexturePool, A + 0x10000, 16ull);
+    OP(SetSamplerPool, A + 0x11000, 16ull);
+    OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+    OP(SetViewport, (uint64_t)(uint32_t)-64, (uint64_t)(uint32_t)-64, 192ull, 192ull);
+    OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+    OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
+    OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+    OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
+    OP(BindVertexStreamState, 1ull, 8ull);
+    OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2000, 32ull);   // green
+    OP(DrawArrays, 5ull, 0ull, 4ull);                       // a strip
+    OP(Barrier, 0ull);
+    OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), READBACK, 0ull);
+    submit_present(c, 1);
+    uint64_t frames = 1;
+    rec(c, 11, &frames, 8, NULL, 0);
 }
 
 static int write_shader(const char *dir, uint8_t key_byte, const uint32_t *spv, size_t n, const char *json) {
@@ -896,6 +930,68 @@ static void t_vk_astc_upload(Cpu *c) {
     free(result), free(expected), free(blocks);
 }
 
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
+// A viewport past the device's limits drawn by a vertex program alone (no geometry stage that fans out). With the limit
+// set to 64 (--vk-viewport-max) viewport_frames' viewport is past it; the pipeline's vertex stage moves the position by
+// the pushed correction, so the quad lands where the game's viewport puts it: the target's left half green, the right
+// half the clear's red. With --vk-viewport-fix 0 the viewport is kept inside the limits (64 wide from x -64) and the
+// quad lands left of the target: all red. That was every such draw before 2026-12-10, the dark patches on the court as
+// a player runs in (docs/dev/symptoms.md).
+static int viewport_case(int fix, uint32_t *left, uint32_t *right) {
+    char why[512], dir[1000], path[1100];
+    CHECK(st_folder(fix ? "vk-viewport-fix" : "vk-viewport-kept", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
+    snprintf(path, sizeof path, "%s/viewport.nvncap", dir);
+    CHECK(write_capture_with(path, viewport_frames));
+    gfx_host_set(replay_host());
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir,
+                    "viewport", ".", NULL, 0};
+    cfg.pools = cfg_str("vk-pools");
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) {
+        rt_say("selftest: gfx-vk-viewport-fix: the Vulkan back end could not be made: %s", why);
+        gfx_host_set(NULL);
+        return 0;
+    }
+    CHECK(g_vk.caps.limits.maxViewportDimensions[0] == 64);
+    vk_viewport_fix_set(fix);
+    uint64_t validation_before = vk_backend_validation_count();
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    CHECK_EQ(replay_run(path, be, &o, &st, why, sizeof why), 0);
+    uint64_t avail;
+    const uint8_t *img = replay_host()->gpu_to_host(READBACK, &avail);
+    int ok = img && avail >= 64 * 256;
+    CHECK(ok);
+    if (ok) *left = pixel(img, 16, 32), *right = pixel(img, 48, 32);
+    if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
+    gfx_host_set(NULL);
+    return ok;
+}
+
+static void t_vk_viewport_fix(Cpu *c) {
+    (void)c;
+    if (vk_skipped("gfx-vk-viewport-fix")) return;
+    char was[24];
+    snprintf(was, sizeof was, "%lld", (long long)cfg_int("vk-viewport-max"));
+    cfg_set("vk-viewport-max", "64", "self-tests");
+    uint32_t left = 0, right = 0;
+    if (viewport_case(1, &left, &right)) {
+        CHECK_EQ(left, 0xff00ff00u);    // green: the quad where the game's viewport puts it
+        CHECK_EQ(right, 0xff0000ffu);   // red: the clear
+    }
+    if (viewport_case(0, &left, &right)) {
+        CHECK_EQ(left, 0xff0000ffu);    // kept inside the limits: the quad is off the target
+        CHECK_EQ(right, 0xff0000ffu);
+    }
+    cfg_set("vk-viewport-max", was, "self-tests");
+    vk_viewport_fix_set((int)cfg_int("vk-viewport-fix"));
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-astc-upload", NULL, t_vk_astc_upload},
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
@@ -906,5 +1002,6 @@ const SelfTest st_vk[] = {
     {"gfx-vk-shader-by-key", NULL, t_vk_shader_by_key},
     {"gfx-vk-view-ids", NULL, t_vk_view_ids},
     {"gfx-vk-prewarm", NULL, t_vk_prewarm},
+    {"gfx-vk-viewport-fix", NULL, t_vk_viewport_fix},
     {NULL, NULL, NULL},
 };

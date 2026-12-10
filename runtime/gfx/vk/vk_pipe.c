@@ -22,6 +22,7 @@
 typedef struct PipeEntry { VkGfxKey key; uint64_t cs; VkPipe p; struct PipeEntry *next; } PipeEntry;
 typedef struct LayoutEntry {
     uint64_t shader[6];
+    VkShaderStageFlags push;   // the stage a viewport correction is pushed to (a vp_fix pipeline's layout); 0 none
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
     uint32_t nwrites;
@@ -75,14 +76,24 @@ static VkDescriptorType desc_type(int kind) {
     }
 }
 
-// The layout of a program, by its translations (their bindings are the same for every game shader with the key);
-// the replay thread and the prewarm's threads ask for it.
-static LayoutEntry *layout_for(VkShader *const st[6]) {
+// The stage before the rasteriser: geometry, else tessellation evaluation, else vertex (NVN stage numbers).
+static int last_raster_stage(VkShader *const st[6]) { return st[2] ? 2 : st[4] ? 4 : 0; }
+
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
+// The stage a vp_fix pipeline pushes viewport 0's correction to (its last stage before the rasteriser); 0 for others.
+static VkShaderStageFlags push_stage(const VkGfxKey *k, VkShader *const st[6]) {
+    return k->vp_fix && st[0] ? vk_shader_vk_stage(last_raster_stage(st)) : 0;
+}
+
+// The layout of a program, by its translations (their bindings are the same for every game shader with the key) and
+// the stage a correction is pushed to (push: a vp_fix pipeline's own layout, with one vec4 at offset 0); the replay
+// thread and the prewarm's threads ask for it.
+static LayoutEntry *layout_for(VkShader *const st[6], VkShaderStageFlags push) {
     uint64_t ids[6] = {0};
     for (int k = 0; k < 6; k++) ids[k] = st[k] ? st[k]->tid : 0;
     plat_mutex_lock(&g_made_lock);
     LayoutEntry *e = g_layouts;
-    while (e && memcmp(e->shader, ids, sizeof ids)) e = e->next;
+    while (e && (memcmp(e->shader, ids, sizeof ids) || e->push != push)) e = e->next;
     if (!e) {
         VkDescriptorSetLayoutBinding b[6 * VK_STAGE_BINDINGS];
         uint32_t n = 0;
@@ -93,9 +104,12 @@ static LayoutEntry *layout_for(VkShader *const st[6]) {
         e = calloc(1, sizeof *e);
         if (!e) rt_fatal("vk pipe: no memory for a pipeline layout");
         memcpy(e->shader, ids, sizeof ids);
+        e->push = push;
         VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, n, b};
         VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &si, NULL, &e->set));
-        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &e->set};
+        VkPushConstantRange pc = {push, 0, VK_POSITION_FIX_BYTES};   // within the 128 bytes every device has
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &e->set,
+                                         push ? 1u : 0u, push ? &pc : NULL};
         VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &li, NULL, &e->layout));
         e->nwrites = n;
         e->next = g_layouts, g_layouts = e;
@@ -105,7 +119,7 @@ static LayoutEntry *layout_for(VkShader *const st[6]) {
 }
 
 static void fill_pipe(VkPipe *p, LayoutEntry *l, VkShader *const st[6]) {
-    p->layout = l->layout, p->set_layout = l->set, p->nwrites = l->nwrites;
+    p->layout = l->layout, p->set_layout = l->set, p->nwrites = l->nwrites, p->push = l->push;
     for (int k = 0; k < 5; k++) p->stage[k] = st[k];
 }
 
@@ -148,12 +162,13 @@ static void timed(uint64_t t0, VkResult r, const char *what, const char *key, in
 }
 
 // The module stage i uses in this pipeline: a variant when the vertex formats or the stage before need one
-// (vk-pipelines.md#module-variants).
+// (vk-pipelines.md#module-variants), or when it is the last before the rasteriser of a vp_fix pipeline
+// (vk-caps.md#viewport-limits). VK_NULL_HANDLE: that position variant cannot be made.
 static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey *k) {
     static int init_in = -1;   // --vk-unwritten-inputs: a demoted input reads (0, 0, 0, 1), as on the console
     int in = __atomic_load_n(&init_in, __ATOMIC_RELAXED);   // the replay and the prewarm's threads
     if (in < 0) __atomic_store_n(&init_in, in = (int)cfg_int("vk-unwritten-inputs"), __ATOMIC_RELAXED);
-    VkSpirvChange c = {.init_in = (uint32_t)in};
+    VkSpirvChange c = {.init_in = (uint32_t)in, .fix_position = k->vp_fix && i == last_raster_stage(st)};
     if (i == 0) {   // integer attribute formats: integer inputs
         for (uint32_t loc = 0; loc < 16; loc++) {
             if (!(st[0]->inputs_mask >> loc & 1)) continue;
@@ -213,8 +228,12 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     VkSpecializationMapEntry me = {0, 0, 4};
     VkSpecializationInfo spec = {1, &me, 4, &k->point_size};
     uint32_t ns = 0;
-    for (int i = 0; i < 5; i++)
-        if (st[i]) stages[ns] = stage_info(st[i], stage_module(i, st, k), i == 0 ? &spec : NULL, &sub[ns]), ns++;
+    for (int i = 0; i < 5; i++) {
+        if (!st[i]) continue;
+        VkShaderModule m = stage_module(i, st, k);
+        if (!m) return VK_NULL_HANDLE;   // a position variant that cannot be made (vk_shader.c said why)
+        stages[ns] = stage_info(st[i], m, i == 0 ? &spec : NULL, &sub[ns]), ns++;
+    }
     VertexInput vin;
     VkPipelineVertexInputStateCreateInfo vi = vertex_input(k, st[0], &vin);
     VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
@@ -327,7 +346,7 @@ static VkPipeline made_for_draw(const VkGfxKey *tk, VkShader *const st[6], VkPip
 }
 
 int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns) {
-    LayoutEntry *l = layout_for(st);
+    LayoutEntry *l = layout_for(st, push_stage(tk, st));
     uint64_t h = key_hash(tk, sizeof *tk);
     plat_mutex_lock(&g_made_lock);
     MadeEntry *e = made_find(tk, h);
@@ -366,7 +385,7 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     for (int i = 0; i < 5; i++)
         if (st[i] && !st[i]->module) return &e->p;   // a stage that cannot be used: no pipeline (logged by its shader)
     if (!st[0]) return &e->p;
-    LayoutEntry *l = layout_for(st);
+    LayoutEntry *l = layout_for(st, push_stage(k, st));
     fill_pipe(&e->p, l, st);
     VkGfxKey tk = *k;   // the made table's key: the shaders' translations (vk-pipelines.md#made-ahead)
     for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
@@ -384,7 +403,7 @@ VkPipe *vk_pipe_compute(VkShader *cs) {
     e->next = *b, *b = e;
     if (!cs->module) return &e->p;
     VkShader *st[6] = {cs};
-    LayoutEntry *l = layout_for(st);
+    LayoutEntry *l = layout_for(st, 0);
     fill_pipe(&e->p, l, st);
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub;
     VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};

@@ -116,7 +116,9 @@ single-layer draws into layers 1-3 of the 4-layer cascade array; with every copy
 (`passthrough_main`; its interface says `layer_is_viewport`; a geometry stage may write the layer in core Vulkan).
 The back end logs once when a pass has fewer layers than the viewports used. Each copy's position is then moved by
 its viewport's coefficients (`vec4 vpfix.k[16]`, the `viewport_fix` binding): the identity unless the game's viewport
-is past the device's limits (`vk-caps.md#viewport-limits`); `Options.viewport_fix = False` leaves both out.
+is past the device's limits (`vk-caps.md#viewport-limits`); `Options.viewport_fix = False` leaves both out. Other
+programs carry nothing for it: the back end gives the pipelines that need it a module variant with the correction
+pushed (`vk_spirv_position.c`).
 
 ### Control flow
 

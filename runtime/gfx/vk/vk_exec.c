@@ -408,7 +408,7 @@ static int make_key(VkGfxKey *k, VkRec *r, VkPrimitiveTopology topo, VkShader **
 
 // doc: docs/dev/reference/vk-caps.md#viewport-limits
 typedef struct { uint64_t draws, frames, first, last; } VpCount;   // draws whose viewport was past the limits
-static VpCount g_vp_kept, g_vp_fixed;
+static VpCount g_vp_kept, g_vp_fanout, g_vp_pushed;   // kept inside them; corrected by the fan-out program, pushed
 
 static void vp_note(VpCount *c) {
     uint64_t f = vk_trace_frame();
@@ -423,10 +423,18 @@ static int has_viewport_fix(const VkShader *s) {
     return 0;
 }
 
-// The draw's viewports as the device takes them (vk_viewport.c), with the window origin's flip. fix: the program
-// fans out by its viewport mask and corrects each vertex itself (its viewport_fix binding, r->vp_k), so a viewport
-// past the limits becomes the target's extent and keeps the game's projection; any other is kept inside them, logged
-// once per program (vs, gs: its keys) so the programs a correction would need are named.
+static VkVpLimits vp_limits(void) {
+    const VkPhysicalDeviceLimits *l = &g_vk.caps.limits;
+    return (VkVpLimits){(float)l->maxViewportDimensions[0], (float)l->maxViewportDimensions[1],
+                        l->viewportBoundsRange[0], l->viewportBoundsRange[1]};
+}
+
+// The draw's viewports as the device takes them (vk_viewport.c), with the window origin's flip. The first fixn
+// viewports are corrected by the program itself (r->vp_k): all of them in the program that fans out by its viewport
+// mask (its viewport_fix binding), viewport 0 in a vp_fix pipeline (pushed, vk_spirv_position.c); one past the limits
+// becomes the target's extent and keeps the game's projection. Any other of the used ones (all with a geometry stage,
+// viewport 0 without: no vertex or tessellation program of the game writes a viewport index) is kept inside the
+// limits, logged once per program (vs, gs: its keys); an unused one is only made valid.
 static int g_vp_fix = -1;   // --vk-viewport-fix 0: every viewport kept inside the limits, as before 2026-12-08;
                             // set at once by vk_live.c's applier
 int vk_viewport_fix_set(int on) {
@@ -435,16 +443,14 @@ int vk_viewport_fix_set(int on) {
     int was = __atomic_exchange_n(&g_vp_fix, on, __ATOMIC_RELAXED);
     if (was >= 0 && was != on)
         rt_log("vk exec: the viewport fix %s (vk-viewport-fix); so far %llu draws past the limits fixed, %llu kept "
-               "inside them", on ? "on" : "off", (unsigned long long)g_vp_fixed.draws,
+               "inside them", on ? "on" : "off", (unsigned long long)(g_vp_fanout.draws + g_vp_pushed.draws),
                (unsigned long long)g_vp_kept.draws);
     return on;
 }
 
-static void viewports(VkRec *r, int fix, const char *vs, const char *gs) {
+static void viewports(VkRec *r, uint32_t fixn, uint32_t used, const char *vs, const char *gs) {
     int on = vk_viewport_fix_set(-1);
-    const VkPhysicalDeviceLimits *l = &g_vk.caps.limits;
-    VkVpLimits lim = {(float)l->maxViewportDimensions[0], (float)l->maxViewportDimensions[1], l->viewportBoundsRange[0],
-                      l->viewportBoundsRange[1]};
+    VkVpLimits lim = vp_limits();
     uint32_t nvp = g_st.nvp ? (uint32_t)g_st.nvp : 1, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;
     if (!g_vk.caps.feat.multiViewport) nvp = nsc = 1;
     if (nvp < nsc) nvp = nsc;
@@ -460,21 +466,40 @@ static void viewports(VkRec *r, int fix, const char *vs, const char *gs) {
         if (!g_lower_left) v->y += v->height, v->height = -v->height;   // upper left: NDC +1 on row y
         if (v->width <= 0) v->width = 1;
         VkViewport game = *v;
-        int corrected = fix && on && vk_viewport_correct(v, r->vp_k[i], &lim, (float)r->width, (float)r->height);
+        int corrected = i < fixn && on && vk_viewport_correct(v, r->vp_k[i], &lim, (float)r->width, (float)r->height);
         if (corrected) fixed = 1;
-        else if (vk_viewport_clamp(v, &lim)) kept = 1;
-        else continue;
+        else if (!vk_viewport_clamp(v, &lim) || i >= used) continue;
+        else kept = 1;
         char what[24];
         snprintf(what, sizeof what, "vp %.8s %.8s", vs, gs);
         vk_exec_once(corrected ? "viewport fix" : what, "vk exec: viewport %u (%g,%g %gx%g) past this device's limits "
                      "(%gx%g, bounds %g..%g): %s (vs %.12s gs %.12s; docs/dev/reference/vk-caps.md#viewport-limits)", i,
-                     game.x, game.y, game.width, game.height, lim.max_w, lim.max_h, lim.lo, lim.hi, corrected ? "corrected "
-                     "in the program that fans out by its viewport mask" : "kept inside them, that pass's projection "
-                     "changes", vs, gs);
+                     game.x, game.y, game.width, game.height, lim.max_w, lim.max_h, lim.lo, lim.hi, !corrected
+                     ? "kept inside them, that pass's projection changes" : fixn > 1 ? "corrected in the program that "
+                     "fans out by its viewport mask" : "corrected in the program's last stage, pushed", vs, gs);
     }
     r->nvp = nvp;
-    if (fixed) vp_note(&g_vp_fixed);
+    if (fixed) vp_note(fixn > 1 ? &g_vp_fanout : &g_vp_pushed);
     if (kept) vp_note(&g_vp_kept);
+}
+
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
+// 1 when the draw takes a vp_fix pipeline: its viewport 0 is past the device's limits, the correction is on and its
+// program does not fan out by its viewport mask with a binding of its own. Its last stage before the rasteriser then
+// moves every vertex by viewport 0's correction, pushed (vk_spirv_position.c).
+static int pushed_fix(const VkGfxKey *k) {
+    VkVpLimits lim = vp_limits();
+    if (!g_st.nvp || vk_viewport_fits(&g_st.vp[0], &lim) || !vk_viewport_fix_set(-1)) return 0;
+    return !has_viewport_fix(k->shader[2] ? vk_shader_get(k->shader[2]) : NULL);
+}
+
+// The draw's pipeline, with vp_fix set when it needs the pushed correction; without it when that variant cannot be
+// made (vk_shader.c said why): the viewport is then kept inside the limits.
+static VkPipe *draw_pipe(VkGfxKey *k) {
+    k->vp_fix = (uint8_t)pushed_fix(k);
+    VkPipe *p = vk_pipe_graphics(k);
+    if (p && !p->pipe && k->vp_fix) k->vp_fix = 0, p = vk_pipe_graphics(k);
+    return p;
 }
 
 static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
@@ -683,7 +708,7 @@ static void draw(VkRec *r, Draw *d) {
     }
     VkGfxKey k;
     VkShader *vs = NULL;
-    VkPipe *p = make_key(&k, r, topo, &vs) ? vk_pipe_graphics(&k) : NULL;
+    VkPipe *p = make_key(&k, r, topo, &vs) ? draw_pipe(&k) : NULL;
     if (!p || !p->pipe || skipped_shader(p)) {
         trace_no_pipeline(p);
         g_skipped++;
@@ -703,7 +728,8 @@ static void draw(VkRec *r, Draw *d) {
             rt_log("vk exec: first draw with tessellation stages: program %#llx, primitive %d, patch size %d",
                    (unsigned long long)g_st.program, d->mode, k.patch_points);
     }
-    viewports(r, has_viewport_fix(p->stage[2]), p->stage[0] ? p->stage[0]->key : "-",
+    uint32_t fixn = has_viewport_fix(p->stage[2]) ? 16 : k.vp_fix ? 1 : 0, used = p->stage[2] ? 16 : 1;
+    viewports(r, fixn, used, p->stage[0] ? p->stage[0]->key : "-",
               p->stage[2] ? p->stage[2]->key : "-");   // before binding: the fan-out program reads r->vp_k
     if (!vk_exec_bind(r, p, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, d->base_instance)) {
         vk_trace_log("draw of program %#llx: binding failed: skipped", (unsigned long long)g_st.program);
@@ -716,6 +742,7 @@ static void draw(VkRec *r, Draw *d) {
         return;
     }
     vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipe);
+    if (p->push) vkCmdPushConstants(r->cb, p->layout, p->push, 0, VK_POSITION_FIX_BYTES, r->vp_k[0]);
     if (!d->ind && !indices(r, d, &topo)) {   // an indirect draw binds its indices as it records
         vk_trace_log("draw of program %#llx: indices unusable: skipped", (unsigned long long)g_st.program);
         g_skipped++;
@@ -921,10 +948,12 @@ void vk_exec_stats_log(void) {
            "with tessellation stages", (unsigned long long)g_disabled, (unsigned long long)g_patch_draws,
            (unsigned long long)g_tess_binds);
     vk_indirect_stats_log();
-    static const char *const VP_WHAT[2] = {"kept inside them (their projection changes)",
-                                           "corrected in the program that fans out by its viewport mask"};
-    for (int k = 0; k < 2; k++) {
-        const VpCount *c = k ? &g_vp_fixed : &g_vp_kept;
+    static const char *const VP_WHAT[3] = {"kept inside them (their projection changes)",
+                                           "corrected in the program that fans out by its viewport mask",
+                                           "corrected in the program's last stage, pushed"};
+    const VpCount *const VP[3] = {&g_vp_kept, &g_vp_fanout, &g_vp_pushed};
+    for (int k = 0; k < 3; k++) {
+        const VpCount *c = VP[k];
         if (c->draws)
             rt_log("vk exec: %llu draws in %llu frames (frames %llu to %llu) had a viewport past the device's limits, "
                    "%s (vk-caps.md#viewport-limits)", (unsigned long long)c->draws, (unsigned long long)c->frames,
