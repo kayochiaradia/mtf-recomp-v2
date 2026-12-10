@@ -191,6 +191,13 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     float raw = digits * 0.56f * BIG * p.s * 1.15f + 4 * p.s + 3 * 0.56f * SMALL * p.s * 1.4f + 4 * p.s;
     if (p.level >= UI_PERF_GRAPH && p.gw + 36 * p.s > raw) raw = p.gw + 36 * p.s;
     if (p.level >= UI_PERF_FRAMETIME && 150 * p.s > raw) raw = 150 * p.s;
+    // Longshot's 150 points fit its own font's frame-time line; ours draws Latin 10 % larger since the letters took the
+    // console's heights (fonts.md#how-it-works), so that line is measured with our font at its widest ("99.9 ms",
+    // "1% low 999 ms": ms_text's longest), and the column is never narrower than it (the text stayed out of it, 12-10)
+    if (p.level >= UI_PERF_FRAMETIME) {
+        float line = text_width(l, "00.0 ms", SMALL * p.s) + 10 * p.s + text_width(l, "1% low 00.0 ms", SMALL * p.s);
+        raw = line > raw ? line : raw;
+    }
     for (int i = 0; i < p.nfoot; i++) {
         float w = (float)strlen(p.foot[i]) * 0.56f * LABEL * p.s;
         w = w < p.gw ? w : p.gw;

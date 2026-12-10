@@ -113,6 +113,9 @@ not kept): ja, ko, zh-Hans and zh-Hant: every `LoadFont` of the set returned err
 Sans, MTFR Buttons and the language's font); pt-BR the same in its runs. Their text was not looked at on the game's
 screen; on the specimen sheet a line in each of the 14 languages draws with no missing glyph.
 
+The set as changed on 2026-12-09 (branch `fonts-match`: the console's text metrics, coverage and icon boxes) was seen
+on the comparison sheets and the specimen sheet only (`fonts.md#comparing-with-the-console`), not in the game.
+
 To check with a real controller of each family: start with it connected and see the log line `pl: button icons:
 <family> (<layout>) for player 1's <controller>` and the title screen's L and R in its style (Xbox LB and RB,
 PlayStation, Steam and generic L1 and R1).

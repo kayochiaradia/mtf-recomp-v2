@@ -7,15 +7,22 @@ and the game runs check the built set: docs/dev/reference/fonts.md#how-to-test-i
 """
 
 import struct
+import tempfile
 import unittest
 from io import BytesIO
+from pathlib import Path
 
 from _load import ROOT, load
+from fontTools.cffLib import SubrsIndex
 from fontTools.fontBuilder import FontBuilder
+from fontTools.misc.psCharStrings import T2CharString
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
+cff_glyphs = load("tools/fonts/cff_glyphs.py", "cff_glyphs")   # text_fonts imports it by name
 text_fonts = load("tools/fonts/text_fonts.py", "text_fonts")
 button_font = load("tools/fonts/button_font.py", "button_font")
 glyph_map = load("tools/fonts/glyph_map.py", "glyph_map")
@@ -64,6 +71,75 @@ def tiny_font(mapping: dict[int, str]) -> bytes:
     return out.getvalue()
 
 
+def box_pen(pen, x0, y0, x1, y1):
+    """A clockwise rectangle (TrueType's direction for an outer contour)."""
+    pen.moveTo((x0, y0)), pen.lineTo((x0, y1)), pen.lineTo((x1, y1)), pen.lineTo((x1, y0)), pen.closePath()
+
+
+def latin_font(cap: int = 700) -> bytes:
+    """A stand-in for Noto Sans: H `cap` tall, x 500 tall, a zero 500 wide, a space 250 wide, A and alpha 600 wide,
+    and at U+0E3F (beyond every code page here) a glyph 1500 tall."""
+    glyphs = {".notdef": (500, None), "space": (250, None), "zero": (500, (50, 0, 450, cap)),
+              "H": (650, (50, 0, 600, cap)), "x": (500, (40, 0, 460, 500)), "A": (600, (20, 0, 580, cap)),
+              "alpha": (600, (40, 0, 560, 500)), "baht": (600, (40, -300, 560, 1500))}
+    cmap = {0x20: "space", 0x30: "zero", 0x48: "H", 0x78: "x", 0x41: "A", 0x3B1: "alpha", 0xE3F: "baht"}
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(list(glyphs))
+    fb.setupCharacterMap(cmap)
+    drawn = {}
+    for name, (_, rect) in glyphs.items():
+        pen = TTGlyphPen(None)
+        if rect:
+            box_pen(pen, *rect)
+        drawn[name] = pen.glyph()
+    fb.setupGlyf(drawn)
+    fb.setupHorizontalMetrics({n: (adv, rect[0] if rect else 0) for n, (adv, rect) in glyphs.items()})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    fb.setupNameTable({"familyName": "Stand-in", "styleName": "Regular"}, mac=False)
+    fb.setupOS2()
+    fb.setupPost()
+    out = BytesIO()
+    fb.font.save(out)
+    return out.getvalue()
+
+
+def tiny_cff() -> TTFont:
+    """A CFF font: glyph a draws a 300 x 500 box through local subroutine 0, its first move inside it (default width
+    500); glyph b the same with an explicit width of 600; glyph c moves first itself and then draws through
+    subroutine 1."""
+    subrs = SubrsIndex()
+    subrs.append(T2CharString(program=[100, 0, "rmoveto", 0, 500, 300, 0, 0, -500, "rlineto", "return"]))
+    subrs.append(T2CharString(program=[0, 500, 300, 0, 0, -500, "rlineto", "return"]))
+    fb = FontBuilder(1000, isTTF=False)
+    fb.setupGlyphOrder([".notdef", "a", "b", "c"])
+    fb.setupCharacterMap({0x61: "a", 0x62: "b", 0x63: "c"})
+    fb.setupCFF("Tiny", {"FullName": "Tiny"}, {".notdef": T2CharString(program=["endchar"]),
+                                                "a": T2CharString(program=[-107, "callsubr", "endchar"]),
+                                                "b": T2CharString(program=[600, -107, "callsubr", "endchar"]),
+                                                "c": T2CharString(program=[100, "hmoveto", -106, "callsubr",
+                                                                           "endchar"])},
+                {"defaultWidthX": 500, "nominalWidthX": 0, "Subrs": subrs})
+    fb.setupHorizontalMetrics({".notdef": (500, 0), "a": (500, 100), "b": (600, 100), "c": (500, 100)})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    fb.setupNameTable({"familyName": "Tiny", "styleName": "Regular"}, mac=False)
+    fb.setupOS2()
+    fb.setupPost()
+    return reload(fb.font)
+
+
+def reload(font: TTFont) -> TTFont:
+    out = BytesIO()
+    font.save(out)
+    return TTFont(BytesIO(out.getvalue()))
+
+
+def bounds(font: TTFont, name: str):
+    """The glyph's ink bounds (a lone move is not ink)."""
+    pen = BoundsPen(font.getGlyphSet(), ignoreSinglePoints=True)
+    font.getGlyphSet()[name].draw(pen)
+    return pen.bounds
+
+
 class TextFontTests(unittest.TestCase):
     def test_the_types_are_the_consoles_six_minus_the_buttons(self):
         self.assertEqual([t.type for t in text_fonts.TYPES], [0, 1, 2, 3, 4])
@@ -96,11 +172,129 @@ class TextFontTests(unittest.TestCase):
         self.assertEqual(text_fonts.keep_subset(whole, cjk), set(cjk))
 
     def test_the_metrics_keep_the_consoles_proportions(self):
-        # 901 / 123 / 1158 / 378 of 1024 units on a 1000-unit em (docs/dev/reference/fonts.md#metrics)
+        # 901 / 123 of 1024 units on a 1000-unit em; the Windows ascent and descent of types 0, 2 and 4 are 1158 and
+        # 378 of 1024 (docs/dev/reference/fonts.md#metrics)
         self.assertEqual(text_fonts.ASCENT, round(901 * 1000 / 1024))
         self.assertEqual(-text_fonts.DESCENT, round(123 * 1000 / 1024))
-        self.assertEqual(text_fonts.WIN_ASCENT, round(1158 * 1000 / 1024))
-        self.assertEqual(text_fonts.WIN_DESCENT, round(378 * 1000 / 1024))
+        wins = {t.type: t.win for t in text_fonts.TYPES}
+        for t in (0, 2, 4):
+            self.assertEqual(wins[t], (round(1158 * 1000 / 1024), round(378 * 1000 / 1024)))
+        self.assertEqual({t.type for t in text_fonts.TYPES if t.line_gap}, {3})
+
+    def test_the_full_em_characters(self):
+        gb = text_fonts.full_em(text_fonts.TYPES[1])
+        for cp in (0x3B1, 0x416, 0x101, 0x1D8, 0x2018, 0x4E00):   # Greek, Cyrillic, pinyin, a quote, an ideograph
+            self.assertIn(cp, gb)
+        self.assertNotIn(0x41, gb)                                 # ASCII: one byte
+        self.assertNotIn(0xE7, gb)                                 # c-cedilla: not in GB 2312
+        hangul = text_fonts.full_em(text_fonts.TYPES[4])
+        self.assertTrue({0xAC00, 0xD7A3, 0x3131, 0x3200, 0x327F} <= hangul)
+        self.assertNotIn(0x1100, hangul)                            # conjoining jamo stay as the font draws them
+        self.assertEqual(text_fonts.full_em(text_fonts.TYPES[0]), frozenset())
+
+    def test_the_latin_part_is_scaled_to_the_consoles_heights_and_set_in_its_cells(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = text_fonts.TextFont(1, "s.otf", "S", "sc", "subset", None, latin="stand-in.ttf",
+                                       full_em="gb2312")
+            (Path(d) / "stand-in.ttf").write_bytes(latin_font())
+            latin = text_fonts.Latin(spec, Path(d))
+        s = (788 + 589) / (700 + 500)
+        self.assertAlmostEqual(latin.scale, s)
+        self.assertEqual(latin.heights(), (round(700 * s), round(500 * s)))
+        self.assertEqual(latin.cell(0x30, "zero"), ((660 - 500 * s) / 2, 660))      # digits: tabular, centred
+        self.assertEqual(latin.cell(0x20, "space"), ((333 - 250 * s) / 2, 333))
+        self.assertEqual(latin.cell(0x3B1, "alpha"), ((1000 - 600 * s) / 2, 1000))   # GB 2312's Greek: a full em
+        self.assertEqual(latin.cell(0x41, "A"), (0.0, round(600 * s)))              # the rest: its own advance
+        pen = RecordingPen()
+        latin.drawing("A", 10)(pen)
+        self.assertEqual(pen.value[0], ("moveTo", ((20 * s + 10, 0),)))
+
+    def test_an_added_glyph_taller_than_the_consoles_box_is_brought_inside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            spec = text_fonts.TextFont(0, "x.ttf", "X", None, "merged", None, latin="stand-in.ttf")
+            (Path(d) / "stand-in.ttf").write_bytes(latin_font())
+            latin = text_fonts.Latin(spec, Path(d))
+        pen = BoundsPen(None)
+        latin.drawing("baht", 0, fit=True)(pen)      # 1800 units tall once scaled past the box of 1131 + 369
+        x0, y0, x1, y1 = pen.bounds
+        self.assertAlmostEqual(y1, 1131, delta=1)
+        self.assertAlmostEqual(y0, -369, delta=1)
+        self.assertAlmostEqual((x0 + x1) / 2, 300 * latin.scale, delta=1)   # made smaller about its middle
+        pen = BoundsPen(None)
+        latin.drawing("H", 0, fit=True)(pen)          # one inside the box is only scaled
+        self.assertEqual(pen.bounds, (50 * latin.scale, 0, 600 * latin.scale, 700 * latin.scale))
+
+    def test_the_coverage_lists_name_characters_and_aliases_from_private_use_only(self):
+        for t in text_fonts.TYPES:
+            cov = text_fonts.coverage(t.type)
+            pua = range(0xE000, 0xF900)
+            self.assertFalse([c for c in cov.add if c in pua], t.type)           # added: standard characters
+            self.assertTrue(cov.controls <= set(range(0x20)), t.type)
+            self.assertTrue(all(p in pua and c not in pua for p, c in cov.alias.items()), t.type)
+        self.assertEqual(text_fonts.parse_ranges("0041 0100-0102"), {0x41, 0x100, 0x101, 0x102})
+        self.assertEqual(text_fonts.parse_aliases("E78D=FE10 F001=FB01"), {0xE78D: 0xFE10, 0xF001: 0xFB01})
+
+    def test_the_eten_cells_and_compatibility_ideographs(self):
+        # cp950's private-use code points of Big5's ETEN rows: circled one, small roman eight, the kana repeat mark
+        self.assertEqual([text_fonts.eten(p) for p in (0xF6B1, 0xF6CC, 0xF6F0)], [0x2460, 0x2177, 0x3005])
+        self.assertIsNone(text_fonts.eten(0xF7EF))   # C8A5: no character (compare_console.KNOWN_GAPS)
+        self.assertEqual(text_fonts.coverage(3).alias[0xF6DF], 0x5EF4)   # one Big5-HKSCS leaves undecoded
+        self.assertEqual(text_fonts.canonical(0xF92C), 0x90CE)
+        self.assertIsNone(text_fonts.canonical(0x4E00))
+
+    def test_the_windows_box_holds_the_code_pages_glyphs_only(self):
+        spec = text_fonts.TextFont(0, "x.ttf", "X", None, "merged", None)
+        for cap, ascent in ((700, 1131), (1200, 1200)):
+            font = TTFont(BytesIO(latin_font(cap)))
+            text_fonts._vertical(font, spec, (1, 2))
+            # U+0E3F reaches 1500 up and 300 down, but cp932 has no such character: only H can raise the box
+            self.assertEqual((font["OS/2"].usWinAscent, font["OS/2"].usWinDescent), (ascent, 369))
+            self.assertEqual((font["OS/2"].sCapHeight, font["OS/2"].sxHeight), (1, 2))
+            self.assertEqual(font["hhea"].lineGap, 0)
+
+
+class CffGlyphsTests(unittest.TestCase):
+    def test_a_glyph_moved_sideways_keeps_its_subroutine(self):
+        font = tiny_cff()
+        glyphs = cff_glyphs.CffGlyphs(font)
+        glyphs.shift("a", 50, 600)    # from the default width to an explicit one
+        glyphs.shift("b", 50, 500)    # from an explicit width to the default
+        glyphs.shift("c", 50, 500)
+        font = reload(font)
+        cs = font["CFF "].cff.topDictIndex[0].CharStrings
+        for name, width in (("a", 600), ("b", 500), ("c", 500)):
+            self.assertEqual(bounds(font, name), (150, 0, 450, 500))
+            self.assertEqual(font["hmtx"][name], (width, 150))
+            cs[name].decompile()
+            self.assertIn("callsubr", cs[name].program)
+        self.assertEqual(cs["a"].program[:4], [600, 50, 0, "rmoveto"])   # the first move is the subroutine's
+        self.assertEqual(cs["b"].program[:3], [50, 0, "rmoveto"])
+        self.assertEqual(cs["c"].program[:2], [150, "hmoveto"])          # the glyph's own first move takes dx
+
+    def test_a_glyph_drawn_anew_and_one_added(self):
+        font = tiny_cff()
+        glyphs = cff_glyphs.CffGlyphs(font)
+        glyphs.draw_new("a", lambda pen: box_pen(pen, 10, -20, 210, 380), 300)
+        new = glyphs.add(lambda pen: box_pen(pen, 0, 0, 100, 100), 120, like="a")
+        glyphs.map({0x63: new})
+        font = reload(font)
+        self.assertEqual(bounds(font, "a"), (10, -20, 210, 380))
+        self.assertEqual(font["hmtx"]["a"], (300, 10))
+        self.assertEqual(font.getBestCmap()[0x63], new)
+        self.assertEqual((bounds(font, new), font["hmtx"][new]), ((0, 0, 100, 100), (120, 0)))
+        pen = RecordingPen()
+        font.getGlyphSet()["a"].draw(pen)
+        points = [p for op, args in pen.value if op in ("moveTo", "lineTo") for p in args]
+        area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True))
+        self.assertGreater(area, 0)   # counter-clockwise: PostScript's direction for an outer contour
+
+    def test_a_glyph_with_hints_is_not_moved(self):
+        font = tiny_cff()
+        cs = font["CFF "].cff.topDictIndex[0].CharStrings
+        cs["a"].decompile()
+        cs["a"].program[:0] = [0, 500, "hstem"]
+        with self.assertRaises(cff_glyphs.CffEditError):
+            cff_glyphs.CffGlyphs(font).shift("a", 10, 500)
 
 
 class ButtonSourceTests(unittest.TestCase):
@@ -146,6 +340,117 @@ class ButtonSourceTests(unittest.TestCase):
                                                                     if v not in kb["clusters"]}
         for t in targets:
             self.assertIn(f'"{t}"', src)
+
+
+class ButtonDrawingTests(unittest.TestCase):
+    """The drawing rules of button_font.py on the project's own bases and on made-up recipes (no letters drawn)."""
+    src = button_font.load_source()
+
+    def builder(self):
+        return button_font.Builder(self.src, None)
+
+    def test_l_and_r_round_only_their_outer_top_corner(self):
+        b = self.builder()
+        _, left = b.base("plate.l", "t")
+        _, right = b.base("plate.r", "t")
+        for body in (left, right):
+            self.assertEqual(tuple(round(v) for v in body.bounds), (15, -44, 1009, 823))   # the console's box
+        self.assertFalse(left.contains((25, 813)))     # top left: rounded off
+        self.assertTrue(left.contains((999, 813)))     # top right: square
+        self.assertTrue(left.contains((25, -34)))      # bottom corners: square
+        self.assertTrue(right.contains((25, 813)))     # the mirror image
+        self.assertFalse(right.contains((999, 813)))
+
+    def test_an_outline_is_a_band_inside_the_edge(self):
+        _, body = self.builder().base("plate.l.o", "t")
+        self.assertTrue(body.contains((15 + 39, 390)))    # inside the 78-unit band
+        self.assertFalse(body.contains((15 + 90, 390)))   # past it
+
+    def test_the_d_pad_has_square_corners_and_marks_its_arm_with_a_triangle(self):
+        b = self.builder()
+        body = b.glyph("t", self.src["glyph"]["dpad.u"])
+        self.assertTrue(body.contains((512 - 160, 870)))   # the up arm's corner: square
+        self.assertFalse(body.contains((512, 700)))         # the triangle cut out near the tip
+        self.assertTrue(body.contains((512, 600)))
+
+    def test_the_player_numbers_sit_inside_the_outlined_hands(self):
+        # Use the stand-in's rectangle for each digit to check placement without downloading Noto.
+        font = TTFont(BytesIO(latin_font()))
+        for table in font["cmap"].tables:
+            table.cmap.update({ord(n): "zero" for n in "1234"})
+        font["OS/2"].sCapHeight = 700
+        raw = BytesIO()
+        font.save(raw)
+        b = button_font.Builder(self.src, button_font.Letters(BytesIO(raw.getvalue())))
+        codes = button_font.code_points(self.src)
+        for first, palm in ((0xE058, (565, 170)), (0xE05D, (551, 132)), (0xE062, (534, 158))):
+            name = codes[first]["g"]
+            bare = b.glyph(name, self.src["glyph"][name])
+            self.assertFalse(bare.contains(palm), name)
+            self.assertTrue(bare.contains((palm[0], -70)), name)   # lower edge around the empty palm
+            for n in range(1, 5):
+                name = codes[first + n]["g"]
+                recipe = self.src["glyph"][name]
+                self.assertEqual(recipe["text"], str(n))
+                numbered = b.glyph(name, recipe)
+                self.assertTrue(numbered.contains(palm), name)
+                contours = list(numbered.contours)
+                # The outer edge and the whole counter survive adding the numeral inside.
+                self.assertEqual(sorted(round(c.area) for c in contours)[1:],
+                                 sorted(round(c.area) for c in bare.contours), name)
+
+    def test_each_direction_has_six_blocks_in_its_measured_box(self):
+        b = self.builder()
+        codes = button_font.code_points(self.src)
+        # Columns of occupied cells from left to right, read from the top.
+        expected = ["012/01/0", "012/012", "012/12/2", "01/01/01",
+                    "2/12/012", "012/012", "0/01/012", "01/01/01"]
+        for cp, pattern in enumerate(expected, 0xE020):
+            name = codes[cp]["g"]
+            recipe = self.src["glyph"][name]
+            path = b.glyph(name, recipe)
+            x0, y0, x1, y1 = recipe["fit"]
+            self.assertEqual(tuple(round(v) for v in path.bounds), (x0, y0, x1, y1))
+            rows = pattern.split("/")
+            cols = max(int(c) for row in rows for c in row) + 1
+            self.assertEqual(len(list(path.contours)), 6)
+            for r, row in enumerate(rows):
+                for col in range(cols):
+                    xy = (x0 + (col + 0.5) * (x1 - x0) / cols, y1 - (r + 0.5) * (y1 - y0) / len(rows))
+                    self.assertEqual(path.contains(xy), str(col) in row, name)
+
+    def test_a_fit_scales_alike_or_stretches(self):
+        import pathops
+        p = pathops.Path()
+        box_pen(p.getPen(), 0, 0, 100, 50)
+        self.assertEqual(button_font.fit(p, [0, 0, 200, 200], "t").bounds, (0, 50, 200, 150))
+        self.assertEqual(button_font.fit(p, [0, 0, 200, 200], "t", stretch=True).bounds, (0, 0, 200, 200))
+
+    def test_a_code_points_fit_makes_one_variant_per_glyph_and_box(self):
+        cps = {0xE000: {"g": "a", "fit": [1, 2, 3, 4]}, 0xE001: {"g": "a", "fit": [1, 2, 3, 4]},
+               0xE002: {"g": "a", "fit": [1, 2, 3, 5]}, 0xE003: {"g": "a"}}
+        got = button_font.fit_variants(cps, {"a": {"base": "none"}})
+        self.assertEqual(set(got), {"a.fit1", "a.fit2"})
+        self.assertEqual(got["a.fit1"]["fit"], [1, 2, 3, 4])
+        self.assertEqual([cps[c].get("drawn_as") for c in sorted(cps)], ["a.fit1", "a.fit1", "a.fit2", None])
+        self.assertEqual(cps[0xE000]["g"], "a")   # the families compare with the glyph itself
+        with self.assertRaises(button_font.SourceError):
+            button_font.fit_variants({0xE000: {"g": "b", "fit": [0, 0, 1, 1]}}, {})
+
+    def test_the_letters_grow_to_their_height(self):
+        with tempfile.TemporaryDirectory() as d:
+            font = TTFont(BytesIO(latin_font(700)))
+            font["OS/2"].sCapHeight = 700
+            font.save(Path(d) / "l.ttf")
+            letters = button_font.Letters(Path(d) / "l.ttf")
+        x0, y0, x1, y1 = letters.path("H", 512, 390, 700, bold=0.02).bounds
+        self.assertAlmostEqual(y1 - y0, 700, delta=0.5)                       # h tall once grown
+        self.assertAlmostEqual(x1 - x0, 550 * (700 - 28) / 700 + 28, delta=0.5)   # grown 14 on each side
+
+    def test_the_gate_sticks_mean_the_sticks(self):
+        cps = button_font.code_points(self.src)
+        # the console draws a stick in an octagonal gate at E049 to E051, with L and R at E050 and E051
+        self.assertEqual([cps[c]["f"] for c in (0xE049, 0xE050, 0xE051)], ["STICK", "LSTICK", "RSTICK"])
 
 
 class GlyphMapTests(unittest.TestCase):

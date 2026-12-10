@@ -1,0 +1,70 @@
+# The characters each text font type adds to what its rule takes (tools/fonts/text_fonts.py), as code point ranges.
+# doc: docs/dev/reference/fonts.md#what-we-ship
+#
+# Measured: the code points the console's font of the type maps and the rule's sources lacked
+# (tools/fonts/compare_console.py on the owner's firmware dump, 2026-12-09, docs/research/own-fonts.md). This is a
+# character set, the console's fonts' coverage: no glyph, outline or width of them. Each character is drawn from the
+# first pinned font that has it: the type's Noto Sans, the Noto Sans CJK fonts (the type's region first), Noto Sans
+# Math, Noto Sans Symbols, Noto Sans Symbols 2. A CJK compatibility ideograph whose canonical ideograph the font has
+# points at that glyph instead.
+#
+# controls: C0 control characters the console's font maps, each to an empty glyph a space wide.
+# add: the characters to add.
+# alias: private-use code points the console's font maps, each pointed at the glyph of the standard character an
+#   encoding standard gives it (the character added first if the font lacks it); the standard is named at each list.
+# What none of the sources has stays missing; compare_console.py's KNOWN_GAPS says why.
+
+[types.0]
+add = "217F 21A8 2219 2252 22EE 2302 2310 2320-2321 25AC 25BA 25C4 25D8-25D9 263A-263C"
+
+[types.1]
+add = "2252"
+
+[types.2]
+controls = "0001-000C 000E-001F"
+add = """
+20DD 217A-217B 217F 2194-2195 21A8 21C4-21C6 21D2 21D4 2200 2202-2203 2206-2207 220B 2219 222C 226A-226B 2282-2283
+2286-2287 22EE-22EF 2302 2310 2320-2321 246A-2473 249C-24B5 24EA-24F4 2580 2590-2592 25A0-25A1 25AA-25AC 25B2-25B3
+25B6-25B7 25BA 25BC-25BD 25C0-25C1 25C4 25C6-25C7 25CA-25CB 25CE-25CF 25D8-25D9 25E6 25EF 2600-2603 2605-2606 260E
+261C-261F 263A-263C 2660-2667 266A-266B 266D 266F 2776-277F 3004 3008-3011 301C 301F 3094 30FB 3127 322A-3230
+3232-3243 32A4-32A8 3303 330D 3314 3318 3322-3323 3326-3327 332B 3336 333B 3349-334A 334D 3351 3357 337B-337F
+3385-3389 3390 3396-3398 339F-33A0 33A2-33A6 33B0-33B3 33C8 33CB-33CD 33D4 F92C F979 F995 F9E7 F9F1 FA0C-FA0D FA18
+FA20 FE32 FF08-FF09 FF3B FF3D FF47 FF5B FF5D FF61-FF65 FF9E-FF9F FFE6
+"""
+# GB 18030's private-use code points that later editions gave standard characters: A8BF and A989 to A995 in
+# GB 18030-2005, the rest in GB 18030-2022 (the WHATWG Encoding Standard's gb18030 index gives all but the six
+# Supplementary-plane ones, 20087 20089 200CC 215D7 2298F 241FE, which it keeps in private use)
+alias = """
+E78D=FE10 E78E=FE12 E78F=FE11 E790=FE13 E791=FE14 E792=FE15 E793=FE16 E794=FE17 E795=FE18 E796=FE19 E7C7=1E3F
+E7C8=01F9 E7E7=303E E7E8=2FF0 E7E9=2FF1 E7EA=2FF2 E7EB=2FF3 E7EC=2FF4 E7ED=2FF5 E7EE=2FF6 E7EF=2FF7 E7F0=2FF8
+E7F1=2FF9 E7F2=2FFA E7F3=2FFB E816=20087 E817=20089 E818=200CC E81E=9FB4 E826=9FB5 E82B=9FB6 E82C=9FB7 E831=215D7
+E832=9FB8 E83B=2298F E843=9FB9 E854=9FBA E855=241FE E864=9FBB
+"""
+
+[types.3]
+controls = "0009 000D"
+add = """
+0104-010F 0114-0119 011C-0127 012C-0142 0145-0146 0149-014B 0150-0151 0154-0167 016E-017F 01C0 01C5-01C6 01F2-01F3
+01FA-01FF 0218-021B 02BC-02BD 02C6 02CD 02D8 02DA-02DD 0302-0303 0305-0306 0308 030A-030B 0326-0328 0332 0335-0337
+0361 0363-0364 0366 036C 037A 037E 0384-038A 038C 038E-0390 03AA-03B0 03CA-03CE 0400 0402-040F 0450 0452-045F
+0490-0491 1E02-1E03 1E0A-1E0B 1E1E-1E1F 1E40-1E41 1E56-1E57 1E60-1E61 1E6A-1E6B 1E80-1E85 1E9E 2017 201B 2024 203E
+2044 2060 207F 2081-2084 20A3-20A4 20A7 20AF 20BD 215B-215E 217F 21A8 2219 223C 2252 22EE 2302 2310 2320-2321 25AC
+25BA 25C4 25D8-25D9 263A-263C
+"""
+# Big5's ETEN cells point at their characters by Big5-HKSCS (text_fonts.eten); these six it leaves undecoded, as
+# plain Big5 has their characters elsewhere: the WHATWG Encoding Standard's Big5 index (pointers 10942 10946 10948
+# 10950 10957 10958) gives them. F001 and F002 are the fi and fl ligatures (the legacy private-use spelling).
+alias = "F6DF=5EF4 F6E3=65E0 F6E5=7676 F6E7=96B6 F6EE=3003 F6EF=4EDD F001=FB01 F002=FB02"
+
+[types.4]
+controls = "0000-001F"
+add = """
+0104-010F 0114-0119 011C-0127 012C-0142 0145-0146 0149-014B 0150-0151 0154-0167 016E-017F 01C0 01C5-01C6 01F2-01F3
+01FA-01FF 0218-021B 02BC-02BD 02C6 02CD 02D0 02D8 02DA-02DD 0302-0303 0305-0306 0308 030A-030B 0326-0328 0332
+0335-0337 0361 0363-0364 0366 036C 037A 037E 0384-038A 038C 038E-0390 03AA-03B0 03CA-03CE 0400 0402-040F 0450
+0452-045F 0490-0491 1E02-1E03 1E0A-1E0B 1E1E-1E1F 1E40-1E41 1E56-1E57 1E60-1E61 1E6A-1E6B 1E80-1E85 1E9E 2017 201B
+201F 2024 2034 2036 203E 2044 2060 207A-207F 2081-2084 20A3-20A4 20A7 20AF 20BD 2153-2154 215B-215E 217F 21A8
+21B0-21B4 21BC 21C0 21CD 21CF 21D1 21D3 21E0-21E3 220C 2219 2222 223C 2250-2253 225A 2270-2271 2279-227B 2280-2281
+22A3-22A4 22BB-22BC 22CE-22CF 22EE 2302 2310 2314 2320-2321 25AC 25B5 25B9-25BA 25BF 25C3-25C4 25C8 25D8-25D9
+263A-263C 2716 9699 F95F F9AA
+"""

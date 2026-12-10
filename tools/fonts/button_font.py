@@ -4,14 +4,16 @@ glyph map, built from the declarative source tools/fonts/buttons.toml.
 Why: the game writes button and system icons in its text as private-use code points that the console's extension
 font draws (measured: U+E0A4 E0A5 E0AB E0AE E0B5 E0B6 E0E4 E0E5 E0EF E0F0 on the routes to the main menu); without a
 glyph the game draws '?' in their place. Every icon here is our own drawing (docs/decisions/0011-own-font-set.md):
-geometric shapes and letters of Noto Sans Bold (SIL OFL), at the code points the console uses, with the meaning each
+geometric shapes and letters of Noto Sans Regular (SIL OFL), at the code points the console uses, with the meaning each
 has there. The same file holds one set of glyphs per controller family (Nintendo, Xbox, PlayStation, Steam, generic,
 keyboard); which one the code points show is chosen by the runtime from player 1's controller (pl_buttons.c), by
 rewriting the font's character map in place, so the font carries every family and buttons.map says where each is.
 
 How: each glyph of buttons.toml is a base (a disc, a ring, a shoulder plate, a key cap...) and a mark (letters or a
 shape of the file's shape library), combined with path booleans (skia-pathops: the mark is cut out of a solid base,
-added inside an outlined one), drawn into TrueType outlines. The character map is written by hand as one format 4
+added inside an outlined one), drawn into TrueType outlines. Sizes, positions and stroke weights follow the console's
+icons as measured (boxes and proportions only: docs/dev/reference/fonts.md#button-glyphs); the letters are Noto Sans
+Regular grown by an offset to the console's letter weight. The character map is written by hand as one format 4
 subtable whose private-use segments address a glyph id array, so the runtime can change any code point's glyph by
 writing one 16-bit value (docs/dev/reference/fonts.md#button-glyphs). Keyboard clusters (a stick's four keys) are
 composite glyphs whose four component glyph ids the runtime points at the keys of the keyboard map.
@@ -41,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE / 'buttons.toml'
 FILE = 'buttons.ttf'
 MAP = 'buttons.map'
+LETTERS = 'NotoSans-Regular.ttf'   # the pinned font the icons' letters are drawn from (tools/build/deps.py FONT_PINS)
 K = 0.5522847498   # a quarter circle as one cubic: control points at this fraction of the radius
 
 
@@ -65,27 +68,64 @@ def _circle(p: pathops.Path, cx: float, cy: float, r: float) -> None:
     pen.closePath()
 
 
-def _rect(p: pathops.Path, x0: float, y0: float, x1: float, y1: float, r: float = 0) -> None:
+def _ellipse(p: pathops.Path, cx: float, cy: float, rx: float, ry: float) -> None:
     pen = p.getPen()
-    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
-    if r <= 0:
-        pen.moveTo((x0, y0))
-        pen.lineTo((x0, y1))
-        pen.lineTo((x1, y1))
-        pen.lineTo((x1, y0))
-        pen.closePath()
-        return
-    k = K * r
-    pen.moveTo((x0, y0 + r))
-    pen.lineTo((x0, y1 - r))
-    pen.curveTo((x0, y1 - r + k), (x0 + r - k, y1), (x0 + r, y1))
-    pen.lineTo((x1 - r, y1))
-    pen.curveTo((x1 - r + k, y1), (x1, y1 - r + k), (x1, y1 - r))
-    pen.lineTo((x1, y0 + r))
-    pen.curveTo((x1, y0 + r - k), (x1 - r + k, y0), (x1 - r, y0))
-    pen.lineTo((x0 + r, y0))
-    pen.curveTo((x0 + r - k, y0), (x0, y0 + r - k), (x0, y0 + r))
+    kx, ky = K * rx, K * ry
+    pen.moveTo((cx, cy + ry))
+    pen.curveTo((cx + kx, cy + ry), (cx + rx, cy + ky), (cx + rx, cy))
+    pen.curveTo((cx + rx, cy - ky), (cx + kx, cy - ry), (cx, cy - ry))
+    pen.curveTo((cx - kx, cy - ry), (cx - rx, cy - ky), (cx - rx, cy))
+    pen.curveTo((cx - rx, cy + ky), (cx - kx, cy + ry), (cx, cy + ry))
     pen.closePath()
+
+
+def _rect(p: pathops.Path, x0: float, y0: float, x1: float, y1: float, r=0) -> None:
+    """A rectangle; r is one corner radius or four: [top left, top right, bottom right, bottom left]."""
+    pen = p.getPen()
+    tl, tr, br, bl = (min(max(0.0, c), (x1 - x0) / 2, (y1 - y0) / 2) for c in (r if isinstance(r, list) else [r] * 4))
+    pen.moveTo((x0, y0 + bl))
+    pen.lineTo((x0, y1 - tl))
+    if tl:
+        pen.curveTo((x0, y1 - tl + K * tl), (x0 + tl - K * tl, y1), (x0 + tl, y1))
+    pen.lineTo((x1 - tr, y1))
+    if tr:
+        pen.curveTo((x1 - tr + K * tr, y1), (x1, y1 - tr + K * tr), (x1, y1 - tr))
+    pen.lineTo((x1, y0 + br))
+    if br:
+        pen.curveTo((x1, y0 + br - K * br), (x1 - br + K * br, y0), (x1 - br, y0))
+    pen.lineTo((x0 + bl, y0))
+    if bl:
+        pen.curveTo((x0 + bl - K * bl, y0), (x0, y0 + bl - K * bl), (x0, y0 + bl))
+    pen.closePath()
+
+
+def _offset(path: pathops.Path, d: float) -> pathops.Path:
+    """The filled path grown (d > 0, round corners) or shrunk (d < 0) by |d| on every side: the union with, or the
+    difference from, the band its outline traces when stroked 2|d| wide."""
+    if d == 0:
+        return path
+    band = pathops.Path(path)
+    band.stroke(2 * abs(d), pathops.LineCap.BUTT_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+    band.convertConicsToQuads()   # Skia draws round joins as conics, which the path booleans do not take
+    return pathops.op(path, band, pathops.PathOp.UNION if d > 0 else pathops.PathOp.DIFFERENCE, fix_winding=True)
+
+
+def _rounded(path: pathops.Path, r: float) -> pathops.Path:
+    """The path with its convex corners rounded to radius r (shrunk by r, grown back)."""
+    return _offset(_offset(path, -r), r)
+
+
+def _outline(path: pathops.Path, w: float) -> pathops.Path:
+    """The band of width w inside the path's edge: an outlined form of any filled shape."""
+    return pathops.op(path, _offset(path, -w), pathops.PathOp.DIFFERENCE, fix_winding=True)
+
+
+def _place(path: pathops.Path, tr) -> pathops.Path:
+    """A path drawn in a primitive's own units, put where the transform `tr` (scale, a function placing a point: an
+    affine map) puts its points: the map read off the images of three points."""
+    ox, oy = tr[1](0, 0)
+    (ax, ay), (cx, cy) = tr[1](1, 0), tr[1](0, 1)
+    return path.transform(ax - ox, ay - oy, cx - ox, cy - oy, ox, oy)
 
 
 def _poly(p: pathops.Path, pts: list[tuple[float, float]]) -> None:
@@ -117,7 +157,9 @@ def _union(paths: list[pathops.Path]) -> pathops.Path:
 
 
 class Letters:
-    """Letters and symbols of Noto Sans Bold placed by their cap height (the mark's `h`), centred on a point."""
+    """Letters and symbols of Noto Sans Regular placed by their cap height (the mark's `h`), centred on a point, grown
+    by `bold` (a share of h on each side) to the weight the console's icons have, and the letters after the first
+    `tail` times as tall, on the same baseline (the console's ZL, ZR, SL, SR)."""
 
     def __init__(self, path: Path):
         self.font = TTFont(path)
@@ -126,20 +168,26 @@ class Letters:
         self.cap = self.font['OS/2'].sCapHeight
         self.hmtx = self.font['hmtx']
 
-    def draw(self, p: pathops.Path, text: str, cx: float, cy: float, h: float, track: float = 0) -> None:
-        s = h / self.cap
+    def path(self, text: str, cx: float, cy: float, h: float, track: float = 0, bold: float = 0,
+             tail: float = 1.0) -> pathops.Path:
+        d = bold * h
+        s = (h - 2 * d) / self.cap   # the grown letters are h tall
         names = []
         for ch in text:
             if ord(ch) not in self.cmap:
                 raise SourceError(f'letter font has no {ch!r}')
             names.append(self.cmap[ord(ch)])
-        width = sum(self.hmtx[n][0] for n in names) * s + track * (len(names) - 1)
+        sizes = [s] + [s * tail] * (len(names) - 1)
+        gap = track + 2 * d   # growing adds 2d to each letter's width: kept out of the gaps between them
+        width = sum(self.hmtx[n][0] * k for n, k in zip(names, sizes, strict=True)) + gap * (len(names) - 1)
         x = cx - width / 2
-        for n in names:
+        out = pathops.Path()
+        for n, k in zip(names, sizes, strict=True):
             rec = DecomposingRecordingPen(self.glyphs)
             self.glyphs[n].draw(rec)
-            rec.replay(TransformPen(p.getPen(), (s, 0, 0, s, x, cy - h / 2)))
-            x += self.hmtx[n][0] * s + track
+            rec.replay(TransformPen(out.getPen(), (k, 0, 0, k, x, cy - h / 2 + d)))
+            x += self.hmtx[n][0] * k + gap
+        return _offset(pathops.simplify(out, fix_winding=True), d)
 
 
 class Builder:
@@ -152,8 +200,19 @@ class Builder:
         self.letters = letters
         self.cx, self.cy = self.f['advance'] / 2, self.f['center_y']
 
-    # one primitive (a TOML inline table) into a fresh path, in shape-local or absolute units via `tr`
+    # one primitive (a TOML inline table) into a fresh path, in shape-local or absolute units via `tr`; `grow = d`
+    # grows it, `round = r` rounds its convex corners, `outline = w` keeps the band of width w inside its edge
     def prim(self, d: dict, tr) -> pathops.Path:
+        p = self._prim(d, tr)
+        if 'grow' in d:
+            p = _offset(p, d['grow'] * tr[0])
+        if 'round' in d:
+            p = _rounded(p, d['round'] * tr[0])
+        if 'outline' in d:
+            p = _outline(p, d['outline'] * tr[0])
+        return p
+
+    def _prim(self, d: dict, tr) -> pathops.Path:
         p = pathops.Path()
         sx = tr[0]
         if 'circle' in d:
@@ -165,19 +224,33 @@ class Builder:
             _circle(a, *tr[1](x, y), r * sx)
             _circle(b, *tr[1](x, y), (r - w) * sx)
             p = pathops.op(a, b, pathops.PathOp.DIFFERENCE, fix_winding=True)
-        elif 'rect' in d:
+        elif 'ellipse' in d:   # this and the four below: drawn in their own units, then placed (so they rotate)
+            x, y, rx, ry = d['ellipse']
+            _ellipse(p, x, y, rx, ry)
+            p = _place(p, tr)
+        elif 'oval' in d:   # an elliptical ring: [cx, cy, rx, ry, width]
+            x, y, rx, ry, w = d['oval']
+            _ellipse(p, x, y, rx, ry)
+            p = _place(_outline(p, w), tr)
+        elif 'ngon' in d:   # a regular polygon: [cx, cy, circumradius, sides, degrees of the first vertex]
+            x, y, r, n, a0 = d['ngon']
+            _poly(p, [tr[1](x + r * math.cos(math.radians(a0 + 360 * i / n)),
+                            y + r * math.sin(math.radians(a0 + 360 * i / n))) for i in range(int(n))])
+        elif 'cross' in d:   # a plus: [cx, cy, length of each bar, bar width], square ends
+            x, y, n, a = d['cross']
+            for w, h in ((n, a), (a, n)):
+                q = pathops.Path()
+                _rect(q, x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+                p = pathops.op(p, q, pathops.PathOp.UNION, fix_winding=True)
+            p = _place(p, tr)
+        elif 'rect' in d:   # corner: one radius or [top left, top right, bottom right, bottom left]
             x0, y0, x1, y1, *rr = d['rect']
-            (ax, ay), (bx, by) = tr[1](x0, y0), tr[1](x1, y1)
-            _rect(p, min(ax, bx), min(ay, by), max(ax, bx), max(ay, by), (rr[0] if rr else 0) * sx)
+            _rect(p, min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), rr[0] if rr else 0)
+            p = _place(p, tr)
         elif 'frame' in d:
             x0, y0, x1, y1, r, w = d['frame']
-            a, b = pathops.Path(), pathops.Path()
-            (ax, ay), (bx, by) = tr[1](x0, y0), tr[1](x1, y1)
-            ax, bx, ay, by = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
-            _rect(a, ax, ay, bx, by, r * sx)
-            ww = w * sx
-            _rect(b, ax + ww, ay + ww, bx - ww, by - ww, max(0, (r - w)) * sx)
-            p = pathops.op(a, b, pathops.PathOp.DIFFERENCE, fix_winding=True)
+            _rect(p, min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), r)
+            p = _place(_outline(p, w), tr)
         elif 'poly' in d:
             v = d['poly']
             _poly(p, [tr[1](v[i], v[i + 1]) for i in range(0, len(v), 2)])
@@ -192,7 +265,8 @@ class Builder:
         elif 'text' in d:
             x, y = d.get('at', [0, 0])
             px, py = tr[1](x, y)
-            self.letters.draw(p, d['text'], px, py, d.get('h', 500) * sx, d.get('track', 0) * sx)
+            p = self.letters.path(d['text'], px, py, d.get('h', 500) * sx, d.get('track', 0) * sx,
+                                  d.get('bold', self.f['letter_bold']), d.get('tail', 1.0))
         elif 'shape' in d:   # in a glyph's own list: placed on the icon's centre; in a shape: in that shape's frame
             spec = {'shape': d['shape'], 'scale': d.get('scale', 1.0), 'at': d.get('at', [0, 0]),
                     'rot': d.get('rot', 0)}
@@ -228,20 +302,29 @@ class Builder:
                 return outer[1]((xr * scale + ox), (yr * scale + oy))
             tr = (scale * outer[0], place)
         if 'text' in spec:
-            return self.prim({'text': spec['text'], 'h': spec.get('h', 560), 'track': spec.get('track', 0)}, tr)
+            return self.prim({k: spec[k] for k in ('text', 'h', 'track', 'bold', 'tail') if k in spec}, tr)
         name = spec['shape']
         if name not in self.shapes:
             raise SourceError(f'unknown shape {name!r}')
         return self.draw_list(self.shapes[name], tr)
 
-    def glyph(self, name: str, recipe: dict) -> pathops.Path:
+    def base(self, name: str, glyph: str) -> tuple[dict, pathops.Path]:
+        """A base's settings and its drawing; `mirror_of` takes another base's, mirrored left to right (its mark
+        offset too), so a right-hand shoulder is the left one's mirror image."""
         bases = self.src['base']
-        base = recipe.get('base', 'none')
-        if base not in bases:
-            raise SourceError(f'{name}: unknown base {base!r}')
-        b = bases[base]
+        if name not in bases:
+            raise SourceError(f'{glyph}: unknown base {name!r}')
+        b = bases[name]
+        if 'mirror_of' not in b:
+            return b, self.draw_list(b.get('prims', []), ABSOLUTE)
+        src, body = self.base(b['mirror_of'], glyph)
+        merged = {**src, **{k: v for k, v in b.items() if k != 'mirror_of'}}
+        merged['text_dx'] = -src.get('text_dx', 0)
+        return merged, body.transform(-1, 0, 0, 1, self.f['advance'], 0)
+
+    def glyph(self, name: str, recipe: dict) -> pathops.Path:
+        b, body = self.base(recipe.get('base', 'none'), name)
         ident = ABSOLUTE
-        body = self.draw_list(b.get('prims', []), ident)
         if 'text' in recipe or 'shape' in recipe:
             spec = dict(recipe)
             spec.setdefault('scale', b.get('mark_scale', 1.0))
@@ -249,15 +332,35 @@ class Builder:
                 n = len(spec['text'])
                 spec.setdefault('h', b.get('text_h', [560, 400, 300, 230, 190])[min(n, 5) - 1])
                 spec['scale'] = 1.0
-                spec.setdefault('at', [0, b.get('text_dy', 0)])
+                spec.setdefault('at', [b.get('text_dx', 0), b.get('text_dy', 0)])
+                spec.setdefault('bold', b.get('text_bold', self.f['letter_bold']))
+                spec.setdefault('tail', b.get('text_tail', 1.0))
             m = self.mark(spec, center=b.get('center'))
             op = pathops.PathOp.DIFFERENCE if b.get('solid') else pathops.PathOp.UNION
             body = pathops.op(body, m, op, fix_winding=True)
-        for extra in recipe.get('add', []):
-            body = pathops.op(body, self.prim(extra, ident), pathops.PathOp.UNION, fix_winding=True)
+        for extra in recipe.get('add', []):   # in order; one with cut = true removes what is drawn so far
+            op = pathops.PathOp.DIFFERENCE if extra.get('cut') else pathops.PathOp.UNION
+            body = pathops.op(body, self.prim(extra, ident), op, fix_winding=True)
         for extra in recipe.get('cut', []):
             body = pathops.op(body, self.prim(extra, ident), pathops.PathOp.DIFFERENCE, fix_winding=True)
+        if 'fit' in recipe:
+            body = fit(body, recipe['fit'], name, recipe.get('stretch', False))
         return body
+
+
+def fit(path: pathops.Path, box: list[float], name: str, stretch: bool = False) -> pathops.Path:
+    """The drawing scaled alike on both axes and moved so its ink box is as large as fits in `box` and centred in it
+    (a `fit`: the console's measured box for that icon); with stretch, each axis scaled to fill the box."""
+    b = path.bounds
+    if not b or b[2] <= b[0] or b[3] <= b[1]:
+        raise SourceError(f'{name}: nothing drawn to fit')
+    x0, y0, x1, y1 = box
+    kx, ky = (x1 - x0) / (b[2] - b[0]), (y1 - y0) / (b[3] - b[1])
+    if not stretch:
+        kx = ky = min(kx, ky)
+    dx = (x0 + x1) / 2 - kx * (b[0] + b[2]) / 2
+    dy = (y0 + y1) / 2 - ky * (b[1] + b[3]) / 2
+    return path.transform(kx, 0, 0, ky, dx, dy)
 
 
 def to_ttglyph(path: pathops.Path):
@@ -323,6 +426,26 @@ def code_points(src: dict) -> dict[int, dict]:
             if cp in out:
                 raise SourceError(f'U+{cp:04X} listed twice')
             out[cp] = dict(v)
+    return out
+
+
+def fit_variants(cps: dict[int, dict], recipes: dict) -> dict[str, dict]:
+    """The recipes of the glyphs fitted into a code point's `fit` box (the console's icon there has another box than
+    the glyph's), one per glyph and box, named <glyph>.fit<n>; each such code point's entry gets `drawn_as`, the name
+    the Nintendo set shows (its `g` stays the glyph the families compare with)."""
+    variants: dict[tuple, str] = {}
+    out: dict[str, dict] = {}
+    for cp, v in sorted(cps.items()):
+        if 'fit' not in v:
+            continue
+        g = v.get('g', 'generic')
+        if g not in recipes:
+            raise SourceError(f'U+{cp:04X}: unknown glyph {g!r}')
+        key = (g, tuple(v['fit']), bool(v.get('stretch')))
+        if key not in variants:
+            variants[key] = f'{g}.fit{len(variants) + 1}'
+            out[variants[key]] = {**recipes[g], 'fit': list(v['fit']), 'stretch': bool(v.get('stretch'))}
+        v['drawn_as'] = variants[key]
     return out
 
 
@@ -392,13 +515,17 @@ def build(letters_path: Path, out: Path, src: dict | None = None) -> dict:
         glyphs[gname] = pen.glyph()
         adv[gname] = f['advance']
         clusters[cname] = gname
-    gid = {g: i for i, g in enumerate(order)}
     cps = code_points(src)
+    for name, recipe in fit_variants(cps, recipes).items():
+        order.append(name)
+        glyphs[name] = to_ttglyph(b.glyph(name, recipe))
+        adv[name] = recipe.get('advance', f['advance'])
+    gid = {g: i for i, g in enumerate(order)}
     nintendo: dict[int, int] = {0x0000: gid['null'], 0x000D: gid['cr'], 0x0020: gid['space'],
                                 0x3000: gid['ideographic-space'], 0x25A0: gid[f['filled_box']],
                                 0x25A1: gid[f['empty_box']]}
     for cp, v in cps.items():
-        g = v.get('g', 'generic')
+        g = v.get('drawn_as', v.get('g', 'generic'))
         if g not in gid:
             raise SourceError(f'U+{cp:04X}: unknown glyph {g!r}')
         nintendo[cp] = gid[g]

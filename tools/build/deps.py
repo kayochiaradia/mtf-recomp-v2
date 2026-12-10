@@ -96,17 +96,23 @@ STB_TRUETYPE = Pin('stb_truetype.h', '1.26', 'https://raw.githubusercontent.com/
 STB_IMAGE = Pin('stb_image.h', '2.30', 'https://raw.githubusercontent.com/nothings/stb/'
                 'f58f558c120e9b32c217290b80bad1a0729fbb2c/stb_image.h',
                 '594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3', '', 'MIT OR Unlicense')
-# The sources of the project's own font set (tools/fonts/build_fonts.py, decision 0011): Noto Sans 2.015 (unhinted
-# TrueType, from the Noto project's release site at a fixed commit) and the regional subsets of Noto Sans CJK 2.004
-# (OpenType/CFF, from noto-cjk at a fixed commit), with their licence texts. Single files (folder ''); hashes measured
-# at the first download.
+# The sources of the project's own font set (tools/fonts/build_fonts.py, decision 0011): Noto Sans 2.015 and Noto
+# Sans Math, Symbols and Symbols 2 (unhinted TrueType, from the Noto project's release site at a fixed commit) and the
+# regional subsets of Noto Sans CJK 2.004 (OpenType/CFF, from noto-cjk at a fixed commit), with their licence texts.
+# Single files (folder ''); hashes measured at the first download.
 _NOTO = 'https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts/'
 _CJK = 'https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/'
 FONT_PINS = (
     Pin('NotoSans-Regular.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Regular.ttf',
         'f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8', '', 'OFL-1.1'),
-    Pin('NotoSans-Bold.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-Bold.ttf',
-        '87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9', '', 'OFL-1.1'),
+    Pin('NotoSans-SemiCondensed.ttf', '2.015', _NOTO + 'NotoSans/unhinted/ttf/NotoSans-SemiCondensed.ttf',
+        '502ac6468c79fb85d181cff3048a9fc8a6f46213e74187c4b13ee74c01bc40a6', '', 'OFL-1.1'),
+    Pin('NotoSansMath-Regular.ttf', '3.000', _NOTO + 'NotoSansMath/unhinted/ttf/NotoSansMath-Regular.ttf',
+        'b127e84699212b6b2ef50aff58e0ebebeec04ffe6db1b9eb9e209c8c3d97b4aa', '', 'OFL-1.1'),
+    Pin('NotoSansSymbols-Regular.ttf', '2.003', _NOTO + 'NotoSansSymbols/unhinted/ttf/NotoSansSymbols-Regular.ttf',
+        '6eea9cb4cd39269ea9f95ba5c2735f80ae74049dfc9e1a7c932a5cfc8f0c3030', '', 'OFL-1.1'),
+    Pin('NotoSansSymbols2-Regular.ttf', '2.008', _NOTO + 'NotoSansSymbols2/unhinted/ttf/NotoSansSymbols2-Regular.ttf',
+        'c4a0a80f0041ce4be81e2478faad22776d23edb98ae3f0d19bd37044820ecf9d', '', 'OFL-1.1'),
     Pin('NotoSansJP-Regular.otf', '2.004', _CJK + 'SubsetOTF/JP/NotoSansJP-Regular.otf',
         'dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073', '', 'OFL-1.1'),
     Pin('NotoSansSC-Regular.otf', '2.004', _CJK + 'SubsetOTF/SC/NotoSansSC-Regular.otf',

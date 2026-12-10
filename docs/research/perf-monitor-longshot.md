@@ -34,7 +34,7 @@ each element of Longshot's counter as its source sets it, and whether v2's match
 | Margin | round(2.5 % of h) from the corner's two edges; 5 % at the Large menu | matches |
 | Text sizes (points) | number 28, "FPS" and values 13, labels 12, frame-time row 17, a legend line 16, graph 50 high | matches |
 | Graph width | 208 points; 280 from Breakdown | matches |
-| Column width | the largest of: the graph + 36 points (from Graph), the 3-digit number's head, 150 points (from Frame time), the footer's lines; rounded up to 16 points | matches |
+| Column width | the largest of: the graph + 36 points (from Graph), the 3-digit number's head, 150 points (from Frame time), the footer's lines; rounded up to 16 points | matches, plus one: from Frame time the column is never narrower than the frame-time line at its widest measured with v2's font, whose Latin is 10 % larger than Noto Sans' (`own-fonts.md`), so the line stays in the column |
 | Font | the game's menu font, bold | differs: v2's own UI font (`own-fonts.md`), bold; the game's font is the game's |
 
 ## The head

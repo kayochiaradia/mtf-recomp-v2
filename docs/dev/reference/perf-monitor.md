@@ -134,7 +134,9 @@ Longshot's, element by element (`../../research/perf-monitor-longshot.md`): no p
 a 720th of the window's height times 0.78, 0.9 or 1.2 by the menu size (1.35 px at 1080 lines and Medium); the margin
 is 2.5 % of the height (5 % at Large) from the corner's two edges (27 px at 1080 lines); the number 28 points, "FPS"
 and the values 13, the labels 12; the graph 208 points wide (280 from Breakdown) and 50 high; the column rounded up
-to 16 points. The colours are Longshot's (`ui_theme.h`, the `UI_C_PERF_*` tokens). The font is v2's own UI font, bold
+to 16 points, and from Frame time never narrower than the frame-time line at its widest, measured with v2's font (its
+Latin letters are 10 % larger than Noto Sans' since they took the console's heights: `fonts.md`; Longshot's 150
+points fitted its own font, and the line stayed out of the column). The colours are Longshot's (`ui_theme.h`, the `UI_C_PERF_*` tokens). The font is v2's own UI font, bold
 (Longshot uses the game's menu font).
 
 | FPS | Frame time | Graph |
