@@ -77,10 +77,10 @@ owner's desktop; SDL 3.4.22's source says a controller cannot appear twice (`../
 ### The controller applet
 
 plano-14 C1, 2026-12-10: the same PC (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200), `avx2`, `--gpu
-vulkan`, windowed, `--gamepads 0 --keyboard off`, a copy of a save past the tutorial; the runtime of 5ff41df (the
-runs were made on the working tree that became that commit, the first one before 1b2a146's fix). Self-tests `applet-library`, `applet-controller` (five scenarios through the IPC, without the SDK's
-front: the front's own read of the shared memory is covered by the game runs only), `ui-applet-screen`,
-`input-hid-service` (the npad condition).
+vulkan`, windowed, `--gamepads 0 --keyboard off`, a copy of a save past the tutorial; the runtime of 5ff41df (the runs
+were made on the working tree that became that commit, the first one before 1b2a146's fix). Self-tests
+`applet-library`, `applet-controller` (five scenarios through the IPC, without the SDK's front: the front's own read
+of the shared memory is covered by the game runs only), `ui-applet-screen`, `input-hid-service` (the npad condition).
 
 | Run | Route | Result |
 |---|---|---|
@@ -92,6 +92,24 @@ front: the front's own read of the shared memory is covered by the game runs onl
 Not seen in a game run: the request for 2 to 4 players (Free Play and doubles were not driven to a lost controller),
 the strap guide (not entered), take over off; those are the self-tests' only. Owed to the owner: a real controller
 joining by its own press (the runs used the pad script's controller, turned off and on).
+
+### SDL3 with libusb (plano-14 C2)
+
+2026-12-10, the same PC and driver, `avx2`, `--gpu vulkan`, windowed; the runtime of c6cceba with the C2 build
+(`SDL3.dll` built by `tools/build/deps.py` from SDL 3.4.22's source with libusb 1.0.29 loaded at run time; committed
+with these rows). The owner's DualSense by Bluetooth, nothing else. No Switch 2 controller is on the PC: SDL's Switch
+2 driver did not read a device in any run.
+
+| Run | Input | Result |
+|---|---|---|
+| C2a | the build's checks (`deps.py` `build_sdl3`) | the configuration loads `"libusb-1.0.dll"` by name (`SDL_LIBUSB_DYNAMIC`); `llvm-objdump -p SDL3.dll` lists no libusb import; the DLL has SDL's Switch 2 driver (its hint name); 65 s to configure and build |
+| C2b | `--list-controllers` | the same lines as with the official DLL: the keyboard and `DualSense`, gyro yes, vibration `hd`, wireless; SDL's gamepad layer up in 0.11 s |
+| C2c | R2's pad script (Controls, HD rumble off, on again, the page), the DualSense as player 1, `--seconds 62` | as R2: `renhdrum: on (dualsense bluetooth)`; off: `RenHDrum lets DualSense ... go` 11.7 ms after `cfg: hd-rumble = 0`; on: taken again 1.6 ms after; 21,816 vibration values played; the gamepad closed at exit 13 ms after the stop. At 20 s the process had `SDL3.dll`, `libusb-1.0.dll`, `WinUSB.dll`, `hid.dll` and `renhdrum.dll` loaded (`tasklist /m`) |
+| C2d | `libusb-1.0.dll` moved away; `--list-controllers`, then the DualSense as player 1, `--seconds 20` | the same controller lines and start (0.10 s); in the run `renhdrum: on (dualsense bluetooth)`, the gamepad closed at exit 16 ms after the stop; no `libusb-1.0.dll` or `WinUSB.dll` in the process: SDL runs without it |
+
+Owed to the owner, with a Switch 2 Pro Controller (or Joy-Con 2) by USB cable: what `--list-controllers` shows (a
+`Switch 2 Pro Controller` line, a generic gamepad, or nothing), whether Windows needed a driver for it, its buttons,
+and HD rumble on it as player 1 (RenHDrum's Switch 2 Pro engine, marked experimental by RenHDrum).
 
 ### What to check with a real controller
 
@@ -118,8 +136,9 @@ Per family:
 - Joy-Cons: both connected are one line, `Joy-Con pair`; one alone is `Joy-Con (L)` or `(R)`. In a mode where the game
   gives each player one Joy-Con, the log says `SetNpadJoyAssignmentModeSingle` and each Joy-Con, held sideways, plays
   with its stick and SL / SR.
-- Switch 2 controllers: what `--list-controllers` shows by USB and by Bluetooth (expected with this SDL: not as a
-  Switch 2 controller on Windows; `docs/user/controllers.md#notes-per-family`).
+- Switch 2 controllers: what `--list-controllers` shows by USB and by Bluetooth (expected: by USB a `Switch 2 Pro
+  Controller` or `Joy-Con 2` line when Windows' WinUSB driver is on the controller, by Bluetooth not as a Switch 2
+  controller; `docs/user/controllers.md#notes-per-family`), and whether a driver had to be set up.
 - DualShock 3 on Windows: with Sony's driver or DsHidMini installed by the player, a `DualShock 3` line; without, no
   line and `input: ... cannot be opened` or nothing in the log (the game plays as with no controller).
 - Xbox: `gyro no`; on an Xbox One S, `vibration hd`.

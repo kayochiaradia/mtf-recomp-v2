@@ -262,7 +262,7 @@ RenHDrum lets it go.
 
 ### Gamepads
 
-`pad_sdl.c` opens SDL3 at run time (`SDL3.dll` beside the program, pinned 3.4.22 by `tools/build/deps.py`; on Linux
+`pad_sdl.c` opens SDL3 at run time (`SDL3.dll` beside the program, 3.4.22 built by `tools/build/deps.py`; on Linux
 the system's `libSDL3.so.0`, 3.2 or later). Every SDL call is made on a thread of its own, "gamepads": SDL counts the
 thread that initialises it as its main thread, and its start took from 0.03 s to 5.03 s on the test PC (measured,
 runs of 2026-12-07; when it ran on hid's sampling thread, the npads got no sample for 5 s). That thread reads every
@@ -276,6 +276,15 @@ that went away (hot-plug), and unread events are dropped every second. Hints set
 only while its window has the keyboard focus (`plat_input_focused`; always in a run without a window): another
 program in front sees nothing pressed in the game. The window opens with the focus unless `--window-focus 0`
 (`window.md#the-focus`).
+
+Our `SDL3.dll` is SDL's own source built with libusb loaded at run time (plano-14 C2,
+`build.md#third-party-libraries`): it has SDL's Switch 2 driver, which the official Windows DLL lacks. SDL opens the
+Switch 2 Pro Controller, Joy-Con 2 and the Switch 2 GameCube controller (and the GameCube adapter) through
+`libusb-1.0.dll`, beside the program, and every other controller through Windows as before; the DLL is loaded when
+SDL's gamepad layer starts (measured: in the process with `WinUSB.dll`), and SDL runs without it (measured: the same
+gamepads, the same start). The driver reads them by USB cable only (SDL: "not supported over Bluetooth") and needs
+WinUSB bound to the controller's vendor interface; whether Windows binds it by itself is not known
+(`../../research/controls-plano-14.md#sdl-3422-with-libusb-c2`). Untested: no Switch 2 controller was on the test PC.
 
 The controller table (`pad_map.c`, `FAMILIES`) has one row per family, matched in order by SDL's gamepad type and,
 where the row sets them, its vendor and product ids; the last row takes any gamepad. A row says what the family is to
@@ -608,8 +617,9 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 - RenHDrum plays player 1's controller only ([HD rumble](#hd-rumble)): in a local match players 2 to 4 rumble
   plainly even on a controller with an engine (the bridge has no per-player output). A second player on a Switch Pro
   Controller or a DualSense feels its motors' rumble, not HD rumble.
-- Switch 2 controllers: SDL 3.4.22 reads them over USB only, through libusb, and its released Windows DLL is built
-  without libusb (no `libusb` in it): on Windows they are not read as Switch 2 controllers.
+- Switch 2 controllers: read over USB only, through libusb ([Gamepads](#gamepads)); on Windows only when WinUSB is the
+  driver of the controller's vendor interface, which Windows may or may not bind by itself (not known). Not tried on
+  a real controller. Over Bluetooth SDL 3.4.22 does not read them as Switch 2 controllers.
 - Assumption: the gamepads present at the start are those SDL finds within 1 s of starting (a player option naming one
   found later treats it as connecting later); not measured with real controllers.
 - An identity without a serial number or a Windows device path (`n=`) tells identical controllers apart only by the

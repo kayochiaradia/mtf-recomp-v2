@@ -4,8 +4,9 @@ Up to four players, each with any controller: a gamepad, a pair of Joy-Cons, one
 controller in (or connect it by Bluetooth) at any time: it becomes the next player, as on the console. Unplug it and
 its player is gone until it comes back. The game only reads your controllers while its window is in front.
 
-Nothing needs installing: the game carries what it needs (`SDL3.dll` and `renhdrum.dll` beside it on Windows). What
-was tried on real controllers so far is in `docs/tested/README.md`.
+Nothing needs installing: the game carries what it needs (`SDL3.dll`, `libusb-1.0.dll` and `renhdrum.dll` beside it
+on Windows; a Switch 2 controller may need one more step, [below](#notes-per-family)). What was tried on real
+controllers so far is in `docs/tested/README.md`.
 
 ## Controller families
 
@@ -36,10 +37,13 @@ The table says what each family can do; whether it was tried on a real controlle
 - Switch Pro Controller, Joy-Cons: by USB or Bluetooth. Two Joy-Cons connected together are one player (a pair);
   in two-player modes where the game asks for it, a pair splits into two players with one Joy-Con each, held
   sideways, and the console's player-light order is kept.
-- Switch 2 controllers (Pro Controller 2, Joy-Con 2): the gamepad library this version uses (SDL 3.4.22) reads them
-  by USB cable only, through a USB driver (WinUSB) and a library (libusb) that are not part of Windows or of the game.
-  The game does not install them. Without them Windows may still show the controller as a generic gamepad, which
-  then plays with the fallback layout ([Other gamepads](#other-gamepads)).
+- Switch 2 controllers (Pro Controller 2, Joy-Con 2, the Switch 2 GameCube controller): plug them in by USB cable;
+  by Bluetooth the gamepad library the game uses (SDL 3.4.22) does not read them as Switch 2 controllers. By cable it
+  reads them through `libusb-1.0.dll`, which comes with the game, and that needs Windows' WinUSB driver on the
+  controller. Whether Windows sets that driver up by itself when the controller is plugged in is not known yet: no
+  Switch 2 controller has been tried with this version. If the game does not see it, or sees it only as a generic
+  gamepad (which then plays with the fallback layout, [Other gamepads](#other-gamepads)), it is this; please report
+  what `--list-controllers` shows. The game installs no driver. Leaving `libusb-1.0.dll` out only turns this off.
 - DualShock 3 on Windows: Windows has no driver that makes it a gamepad. It works with the driver you already have:
   Sony's (from PlayStation Now or PS Remote Play) or DsHidMini in its SDF, SXS, DS4Windows or XInput mode (each mode
   makes it look like what it names). Without one of them the controller is not seen, and the game behaves as a
