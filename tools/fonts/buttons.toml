@@ -289,6 +289,25 @@ center = [155, 164]
 mark_scale = 0.2
 text_h = [150, 115, 90, 75, 65]
 
+# The three hand gestures, with space in the palm for a player number.
+[base.pointing]
+prims = [{shape = "handpoint", outline = 66}, {rect = [322, 430, 384, 615, 30]}]
+text_h = [288]
+text_dy = -208
+text_bold = 0.033
+
+[base.fist]
+prims = [{shape = "handfist", outline = 66}, {rect = [320, 378, 380, 510, 30]}]
+text_h = [288]
+text_dy = -186
+text_bold = 0.033
+
+[base.openhand]
+prims = [{shape = "handopen", outline = 66}]
+text_h = [288]
+text_dy = -208
+text_bold = 0.033
+
 # ---- the shape library: drawn in a box of -500..500 around 0,0, placed by the glyph that uses it
 [shape]
 plus = [{rect = [-400, -105, 400, 105, 30]}, {rect = [-105, -400, 105, 400, 30]}]
@@ -374,15 +393,56 @@ pro = [{rect = [-440, -40, 440, 300, 170]}, {circle = [-300, -170, 175]}, {circl
        {circle = [330, 140, 38], cut = true}, {circle = [190, 140, 38], cut = true}, {circle = [260, 70, 38], cut = true}]
 joygrip = [{shape = "joyL", at = [-330, 0], scale = 0.74}, {rect = [-190, -300, 190, 300, 40]},
            {shape = "joyR", at = [330, 0], scale = 0.74}]
+# the legacy pictographs (E007 to E088): our own drawings of what each depicts
+alarm = [{ring = [0, -40, 380, 80]}, {circle = [-300, 350, 120]}, {circle = [300, 350, 120]},
+         {line = [-230, -340, -340, -480, 70]}, {line = [230, -340, 340, -480, 70]},
+         {rect = [-35, -60, 35, 230]}, {rect = [-35, -75, 210, -5]}]
+faceframe = [{frame = [-470, -470, 470, 470, 38, 96]}, {circle = [-170, 130, 62]}, {circle = [170, 130, 62]}]
+cloud = [{circle = [-220, -35, 205]}, {ellipse = [50, 110, 241, 265]}, {circle = [250, -56, 200]}, {rect = [-230, -306, 260, -20, 140]}]
+umbrella = [{ellipse = [0, 60, 470, 308]}, {rect = [-480, -310, 480, 60], cut = true}, {circle = [-225, 18, 126], cut = true}, {circle = [225, 18, 126], cut = true}, {rect = [-40, -380, 40, 80]}, {arc = [110, -380, 150, 80, 180, 360]}]
+snowman = [{oval = [0, 250, 183, 175, 67]}, {oval = [0, -160, 296, 242, 67]}, {circle = [-54, 275, 17]}, {circle = [54, 275, 17]}, {circle = [0, -105, 24]}, {circle = [0, -198, 24]}]
+spade = [{ellipse = [-188, -29, 206, 162]}, {ellipse = [188, -29, 206, 162]},
+         {poly = [-386, 8, 0, 446, 386, 8, 0, -111]}, {rect = [-38, -375, 38, 0]},
+         {poly = [-35, -300, 35, -300, 164, -458, -164, -458]}, {arc = [-188, -29, 133, 43, 172, 275], cut = true}]
+diamond = [{poly = [0, 480, 158, 168, 410, 0, 158, -168, 0, -480, -158, -168, -410, 0, -158, 168]}]
+heart = [{circle = [-210, 170, 235]}, {circle = [210, 170, 235]}, {poly = [-431, 95, 0, -460, 431, 95]},
+         {arc = [-210, 170, 151, 48, 78, 158], cut = true}, {arc = [210, 170, 151, 48, 22, 95], cut = true}]
+club = [{circle = [0, 270, 186]}, {circle = [-245, -34, 183]}, {circle = [245, -34, 183]},
+        {poly = [-65, 138, 65, 138, 154, -20, 48, -80, 40, -280, 152, -458, -152, -458, -40, -280, -48, -80, -154, -20]},
+        {arc = [0, 270, 118, 45, 82, 163], cut = true}, {arc = [-245, -34, 118, 45, 102, 194], cut = true}]
+sole = [{ellipse = [0, 115, 160, 310]}, {ellipse = [0, -331, 117, 104]}]
+feet = [{shape = "sole", at = [-241, 0], rot = 10}, {shape = "sole", at = [241, 0], rot = -10}]
+menubutton = [{ring = [0, 0, 490, 81]}, {circle = [0, 0, 330]}, {rect = [-200, -230, 200, 230, 50], cut = true},
+              {rect = [-150, 50, 150, 170, 20]}, {rect = [-110, -150, 110, -40, 20]}]
+gamepad = [{frame = [-480, -290, 480, 290, 156, 59]}, {rect = [-225, -152, 225, 159]}, {ring = [-332, 115, 52, 31]},
+           {ring = [329, 115, 52, 31]}, {rect = [-415, -75, -315, -35]}, {rect = [-385, -105, -345, -5]},
+           {circle = [385, -10, 26]}, {circle = [385, -100, 26]}, {circle = [340, -55, 26]}, {circle = [430, -55, 26]},
+           {circle = [0, -203, 23]}]
+remote = [{frame = [-150, -490, 150, 490, 50, 58]}, {rect = [-25, 260, 25, 410]}, {rect = [-75, 310, 75, 360]},
+          {circle = [0, 140, 50]}, {circle = [-65, 0, 24]}, {circle = [0, 0, 24]}, {circle = [65, 0, 24]},
+          {circle = [0, -190, 32]}, {circle = [0, -310, 32]}]
+handpoint = [{rect = [-285, -470, 310, 138, 110]}, {rect = [-285, -65, -135, 490, 75]},
+             {rect = [-152, -40, 18, 228, 72]}, {rect = [8, -55, 170, 194, 72]}, {rect = [156, -60, 310, 148, 74]},
+             {rect = [-372, -260, -185, 30, 90]}]
+handfist = [{rect = [-265, -408, 325, 98, 112]}, {rect = [-290, -50, -115, 191, 86]},
+            {rect = [-145, -65, 44, 255, 90]}, {rect = [20, -45, 189, 233, 80]}, {rect = [166, -70, 325, 180, 75]},
+            {rect = [-360, -235, -190, 22, 84]}]
+handopen = [{rect = [-270, -467, 335, 100, 115]}, {rect = [-270, -110, -95, 368, 82]},
+            {rect = [-87, -70, 80, 487, 82]}, {rect = [88, -70, 253, 452, 78]}, {rect = [261, -60, 397, 320, 65]},
+            {line = [-208, -280, -409, 29, 154]}, {circle = [-409, 29, 77]}]
+crossedbox = [{frame = [-470, -470, 470, 470, 16, 87]}, {shape = "xcross", scale = 0.92}]
+# Six square marks in a corner or a pair of rows, turned to face each direction.
+threeblocks = [{rect = [-400, -100, -200, 100]}, {rect = [-100, -100, 100, 100]}, {rect = [200, -100, 400, 100]}]
+blockcorner = [{shape = "threeblocks", at = [0, 300]}, {rect = [-400, -100, -200, 100]},
+               {rect = [-100, -100, 100, 100]}, {rect = [-400, -400, -200, -200]}]
+blockrows = [{shape = "threeblocks", at = [0, 150]}, {shape = "threeblocks", at = [0, -150]}]
 genericmark = [{poly = [0, -110, 110, 0, 0, 110, -110, 0]}]
-legacy = [{frame = [-380, -380, 380, 380, 90, 50]}, {circle = [-170, 0, 50]}, {circle = [0, 0, 50]}, {circle = [170, 0, 50]}]
 
 # ---- glyphs: base + mark (text or shape), with optional extra primitives (`add`, in order, `cut = true` removing;
 # then `cut`). Positions written out are the console's measured boxes (docs/dev/reference/fonts.md#button-glyphs).
 [glyph]
 # the console's empty square (x 104..920, y -17..797, 56 wide), also the font's missing glyph
 generic = {base = "none", add = [{frame = [104, -17, 920, 797, 0, 56]}]}
-legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "box.filled" = {base = "none", add = [{rect = [112, -20, 912, 800]}]}
 "box.empty" = {base = "none", add = [{frame = [112, -20, 912, 800, 0, 60]}]}
 # face buttons: solid (disc) and outlined (ring); letters for Nintendo, Xbox, Steam; shapes for PlayStation
@@ -475,7 +535,7 @@ legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "sys.forward" = {base = "disc", shape = "play", scale = 0.6}
 "sys.forward.o" = {base = "ring", shape = "play", scale = 0.54}
 "home" = {base = "disc", shape = "home", scale = 0.685, at = [0, 35]}
-"home.o" = {base = "ring", shape = "home", scale = 0.62, at = [0, 40]}
+"home.o" = {base = "ring", shape = "home", scale = 1.026, at = [0, 40]}
 "house" = {base = "none", shape = "home", scale = 0.9}
 # capture (E0F5, E0BA): a square with a ring and a dot inside
 "capture" = {base = "square", add = [{circle = [512, 389, 341], cut = true}, {circle = [512, 389, 258]}]}
@@ -610,6 +670,53 @@ legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "boxl.C" = {base = "square.o", text = "C"}
 "boxl.D" = {base = "square.o", text = "D"}
 "boxl.M" = {base = "square.o", text = "M"}
+# the legacy pictographs: our drawings; a hand with a number is a pointer of players 1 to 4
+"legacy.alarm" = {base = "none", shape = "alarm", fit = [103, -59, 931, 859], stretch = true}
+"legacy.happy" = {base = "none", shape = "faceframe", add = [{arc = [512, 340, 260, 75, 200, 340]}], fit = [103, -18, 931, 808], stretch = true}
+"legacy.angry" = {base = "none", shape = "faceframe", add = [{line = [250, 610, 440, 520, 65]}, {line = [774, 610, 584, 520, 65]}, {arc = [512, 0, 230, 75, 35, 145]}], fit = [103, -18, 931, 808], stretch = true}
+"legacy.worried" = {base = "none", shape = "faceframe", add = [{line = [250, 520, 440, 610, 65]}, {line = [774, 520, 584, 610, 65]}, {ring = [512, 190, 70, 50]}], fit = [103, -18, 931, 808], stretch = true}
+"legacy.plain" = {base = "none", shape = "faceframe", add = [{rect = [302, 172, 722, 294]}], fit = [103, -18, 931, 808], stretch = true}
+"legacy.sun" = {shape = "sun", add = [{circle = [512, 390, 109], cut = true}], fit = [103, -18, 931, 808], stretch = true}
+"legacy.cloud" = {add = [{shape = "cloud", outline = 60}], fit = [103, 73, 931, 808], stretch = true}
+"legacy.umbrella" = {base = "none", shape = "umbrella", fit = [103, -18, 931, 808], stretch = true}
+"legacy.snowman" = {base = "none", shape = "snowman", fit = [196, -18, 839, 808], stretch = true}
+"legacy.spade" = {base = "none", shape = "spade", fit = [103, -18, 931, 808], stretch = true}
+"legacy.diamond" = {base = "none", shape = "diamond", fit = [103, -18, 931, 808], stretch = true}
+"legacy.heart" = {base = "none", shape = "heart", fit = [103, -18, 931, 716], stretch = true}
+"legacy.club" = {base = "none", shape = "club", fit = [103, -18, 931, 808], stretch = true}
+"legacy.crossbox" = {base = "none", shape = "crossedbox", fit = [103, -18, 931, 808], stretch = true}
+"legacy.crossbox.solid" = {base = "square", shape = "xcross", scale = 0.966, fit = [103, -18, 931, 808], stretch = true}
+"legacy.house" = {base = "square", shape = "home", scale = 1.026, fit = [103, -18, 931, 808], stretch = true}
+"legacy.feet" = {base = "none", shape = "feet", fit = [102, -50, 959, 810], stretch = true}
+"legacy.menubutton" = {base = "none", shape = "menubutton", fit = [20, -101, 1004, 881], stretch = true}
+"legacy.gamepad" = {base = "none", shape = "gamepad", fit = [29, 31, 994, 614], stretch = true}
+"legacy.remote" = {base = "none", shape = "remote", fit = [352, -108, 671, 887], stretch = true}
+"hand.point" = {base = "pointing", fit = [186, -99, 881, 887], stretch = true}
+"hand.point.1" = {base = "pointing", text = "1", fit = [186, -99, 881, 887], stretch = true}
+"hand.point.2" = {base = "pointing", text = "2", fit = [186, -99, 881, 887], stretch = true}
+"hand.point.3" = {base = "pointing", text = "3", fit = [186, -99, 881, 887], stretch = true}
+"hand.point.4" = {base = "pointing", text = "4", fit = [186, -99, 881, 887], stretch = true}
+"hand.fist" = {base = "fist", fit = [186, -101, 881, 594], stretch = true}
+"hand.fist.1" = {base = "fist", text = "1", fit = [186, -101, 881, 594], stretch = true}
+"hand.fist.2" = {base = "fist", text = "2", fit = [186, -101, 881, 594], stretch = true}
+"hand.fist.3" = {base = "fist", text = "3", fit = [186, -101, 881, 594], stretch = true}
+"hand.fist.4" = {base = "fist", text = "4", fit = [186, -101, 881, 594], stretch = true}
+"hand.open" = {base = "openhand", fit = [57, -101, 922, 853], stretch = true}
+"hand.open.1" = {base = "openhand", text = "1", fit = [57, -101, 922, 853], stretch = true}
+"hand.open.2" = {base = "openhand", text = "2", fit = [57, -101, 922, 853], stretch = true}
+"hand.open.3" = {base = "openhand", text = "3", fit = [57, -101, 922, 853], stretch = true}
+"hand.open.4" = {base = "openhand", text = "4", fit = [57, -101, 922, 853], stretch = true}
+# The console name in ordinary Noto lettering.
+"legacy.wii" = {text = "Wii", h = 480, bold = 0.031, fit = [6, 153, 1014, 635], stretch = true}
+"legacy.crosscut" = {base = "square", shape = "xmark", scale = 1.115, fit = [103, -18, 931, 808], stretch = true}
+"blocks.nw" = {shape = "blockcorner", rot = 0, fit = [102, 72, 840, 809], stretch = true}
+"blocks.n" = {shape = "blockrows", rot = 0, fit = [102, 348, 840, 809], stretch = true}
+"blocks.ne" = {shape = "blockcorner", rot = -90, fit = [102, 72, 840, 809], stretch = true}
+"blocks.e" = {shape = "blockrows", rot = -90, fit = [379, 72, 840, 809], stretch = true}
+"blocks.se" = {shape = "blockcorner", rot = 180, fit = [102, 72, 840, 809], stretch = true}
+"blocks.s" = {shape = "blockrows", rot = 180, fit = [102, 72, 840, 532], stretch = true}
+"blocks.sw" = {shape = "blockcorner", rot = 90, fit = [102, 72, 840, 809], stretch = true}
+"blocks.w" = {shape = "blockrows", rot = 90, fit = [102, 72, 563, 809], stretch = true}
 # pictograms: devices and system menus
 "dev.handheld" = {base = "none", shape = "handheld"}
 "dev.joypair" = {base = "none", add = [{shape = "joyL", at = [-210, 0], scale = 0.85}, {shape = "joyR", at = [210, 0], scale = 0.85}]}
@@ -654,35 +761,56 @@ legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "E004" = {f = "L", s = "o", g = "sh.L.para.o"}
 "E005" = {f = "R", s = "o", g = "sh.R.para.o"}
 "E006" = {f = "DPAD", s = "o", g = "dpad.o"}
-"E007-E00F" = {g = "legacy"}
+"E007" = {g = "legacy.alarm"}
+"E008" = {g = "legacy.happy"}
+"E009" = {g = "legacy.angry"}
+"E00A" = {g = "legacy.worried"}
+"E00B" = {g = "legacy.plain"}
+"E00C" = {g = "legacy.sun"}
+"E00D" = {g = "legacy.cloud"}
+"E00E" = {g = "legacy.umbrella"}
+"E00F" = {g = "legacy.snowman"}
 "E010" = {g = "excl.box", fit = [103, -18, 931, 808]}
 "E011" = {g = "quest.box", fit = [103, -18, 931, 808]}
 "E012" = {g = "mail", fit = [103, 73, 931, 716]}
 "E013" = {g = "phone", fit = [288, -18, 746, 808]}
 "E014" = {g = "plus.box", fit = [103, -18, 931, 808]}
-"E015-E018" = {g = "legacy"}
+"E015" = {g = "legacy.spade"}
+"E016" = {g = "legacy.diamond"}
+"E017" = {g = "legacy.heart"}
+"E018" = {g = "legacy.club"}
 "E019" = {g = "arrow.r", fit = [102, -19, 932, 809], stretch = true}
 "E01A" = {g = "arrow.l", fit = [102, -19, 932, 809], stretch = true}
 "E01B" = {g = "arrow.u", fit = [102, -19, 932, 809], stretch = true}
 "E01C" = {g = "arrow.d", fit = [102, -19, 932, 809], stretch = true}
 "E01D" = {g = "target", fit = [102, -19, 934, 811]}
 "E01E" = {g = "camera", fit = [55, -9, 970, 737]}
-"E01F-E027" = {g = "legacy"}
+"E01F" = {g = "legacy.crossbox"}
+"E020" = {g = "blocks.nw"}
+"E021" = {g = "blocks.n"}
+"E022" = {g = "blocks.ne"}
+"E023" = {g = "blocks.e"}
+"E024" = {g = "blocks.se"}
+"E025" = {g = "blocks.s"}
+"E026" = {g = "blocks.sw"}
+"E027" = {g = "blocks.w"}
 "E028" = {g = "xmark.thin", fit = [103, -18, 931, 808]}
 "E029" = {g = "boxl.A", fit = [103, -18, 931, 808]}
 "E02A" = {g = "boxl.B", fit = [103, -18, 931, 808]}
 "E02B" = {g = "boxl.C", fit = [103, -18, 931, 808]}
 "E02C" = {g = "boxl.D", fit = [103, -18, 931, 808]}
-"E02D" = {g = "legacy"}
+"E02D" = {g = "legacy.house"}
 "E02E" = {g = "boxl.M", fit = [103, -18, 931, 808]}
-"E02F" = {g = "legacy"}
+"E02F" = {g = "legacy.crossbox"}
 "E030" = {g = "chr.P", fit = [195, -19, 932, 809], stretch = true}
 "E031" = {g = "chr.I", fit = [471, -19, 563, 809], stretch = true}
 "E032" = {g = "chr.C", fit = [195, -19, 840, 809], stretch = true}
 "E033" = {g = "chr.T", fit = [102, -19, 932, 809], stretch = true}
 "E034" = {g = "chr.H", fit = [195, -19, 932, 809], stretch = true}
 "E035" = {g = "chr.A", fit = [195, -19, 932, 809], stretch = true}
-"E036-E03F" = {g = "legacy"}
+"E036-E03D" = {g = "legacy.crossbox"}
+"E03E" = {g = "legacy.crossbox.solid"}
+"E03F" = {g = "legacy.crosscut"}
 "E040" = {f = "POWER", s = "o", g = "power.o"}
 "E041" = {f = "DPAD", s = "o", g = "dpad.o.lines"}
 "E042" = {f = "A", s = "o", g = "face.A.o"}
@@ -707,7 +835,22 @@ legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "E055" = {f = "ZR", s = "o", g = "sh.ZR.oval.o"}
 "E056" = {g = "enter", fit = [131, 0, 819, 727]}
 "E057" = {g = "spacebar", fit = [328, -91, 696, 184]}
-"E058-E067" = {g = "legacy"}
+"E058" = {g = "hand.point"}
+"E059" = {g = "hand.point.1"}
+"E05A" = {g = "hand.point.2"}
+"E05B" = {g = "hand.point.3"}
+"E05C" = {g = "hand.point.4"}
+"E05D" = {g = "hand.fist"}
+"E05E" = {g = "hand.fist.1"}
+"E05F" = {g = "hand.fist.2"}
+"E060" = {g = "hand.fist.3"}
+"E061" = {g = "hand.fist.4"}
+"E062" = {g = "hand.open"}
+"E063" = {g = "hand.open.1"}
+"E064" = {g = "hand.open.2"}
+"E065" = {g = "hand.open.3"}
+"E066" = {g = "hand.open.4"}
+"E067" = {g = "legacy.wii"}
 "E068" = {g = "sup.er", fit = [287, 501, 770, 808]}
 "E069" = {g = "sup.re", fit = [304, 501, 741, 808]}
 "E06A" = {g = "sup.e", fit = [377, 501, 652, 808]}
@@ -716,7 +859,8 @@ legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "E071" = {g = "xmark.box"}
 "E072" = {g = "back", fit = [31, -99, 991, 860]}
 "E073" = {g = "house", fit = [34, -60, 991, 824]}
-"E074-E075" = {g = "legacy"}
+"E074" = {g = "legacy.feet"}
+"E075" = {g = "legacy.menubutton"}
 "E076" = {g = "video", fit = [41, -21, 999, 770]}
 "E077" = {f = "STICK", s = "o", g = "stick.top.o"}
 "E078" = {f = "POWER", s = "o", g = "power.sq.o"}
@@ -733,7 +877,8 @@ legacy = {base = "none", shape = "legacy", fit = [103, -18, 931, 808]}
 "E084" = {f = "R", s = "o", g = "sh.R.side.o"}
 "E085" = {f = "ZL", s = "o", g = "sh.ZL.side.o"}
 "E086" = {f = "ZR", s = "o", g = "sh.ZR.side.o"}
-"E087-E088" = {g = "legacy"}
+"E087" = {g = "legacy.gamepad"}
+"E088" = {g = "legacy.remote"}
 "E089" = {g = "tv.box", fit = [52, -69, 971, 849]}
 "E08A" = {f = "LSTICK_PRESS", s = "o", g = "press.L.o", fit = [159, -83, 891, 851]}
 "E08B" = {f = "RSTICK_PRESS", s = "o", g = "press.R.o", fit = [159, -83, 891, 851]}

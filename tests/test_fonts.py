@@ -373,6 +373,52 @@ class ButtonDrawingTests(unittest.TestCase):
         self.assertFalse(body.contains((512, 700)))         # the triangle cut out near the tip
         self.assertTrue(body.contains((512, 600)))
 
+    def test_the_player_numbers_sit_inside_the_outlined_hands(self):
+        # Use the stand-in's rectangle for each digit to check placement without downloading Noto.
+        font = TTFont(BytesIO(latin_font()))
+        for table in font["cmap"].tables:
+            table.cmap.update({ord(n): "zero" for n in "1234"})
+        font["OS/2"].sCapHeight = 700
+        raw = BytesIO()
+        font.save(raw)
+        b = button_font.Builder(self.src, button_font.Letters(BytesIO(raw.getvalue())))
+        codes = button_font.code_points(self.src)
+        for first, palm in ((0xE058, (565, 170)), (0xE05D, (551, 132)), (0xE062, (534, 158))):
+            name = codes[first]["g"]
+            bare = b.glyph(name, self.src["glyph"][name])
+            self.assertFalse(bare.contains(palm), name)
+            self.assertTrue(bare.contains((palm[0], -70)), name)   # lower edge around the empty palm
+            for n in range(1, 5):
+                name = codes[first + n]["g"]
+                recipe = self.src["glyph"][name]
+                self.assertEqual(recipe["text"], str(n))
+                numbered = b.glyph(name, recipe)
+                self.assertTrue(numbered.contains(palm), name)
+                contours = list(numbered.contours)
+                # The outer edge and the whole counter survive adding the numeral inside.
+                self.assertEqual(sorted(round(c.area) for c in contours)[1:],
+                                 sorted(round(c.area) for c in bare.contours), name)
+
+    def test_each_direction_has_six_blocks_in_its_measured_box(self):
+        b = self.builder()
+        codes = button_font.code_points(self.src)
+        # Columns of occupied cells from left to right, read from the top.
+        expected = ["012/01/0", "012/012", "012/12/2", "01/01/01",
+                    "2/12/012", "012/012", "0/01/012", "01/01/01"]
+        for cp, pattern in enumerate(expected, 0xE020):
+            name = codes[cp]["g"]
+            recipe = self.src["glyph"][name]
+            path = b.glyph(name, recipe)
+            x0, y0, x1, y1 = recipe["fit"]
+            self.assertEqual(tuple(round(v) for v in path.bounds), (x0, y0, x1, y1))
+            rows = pattern.split("/")
+            cols = max(int(c) for row in rows for c in row) + 1
+            self.assertEqual(len(list(path.contours)), 6)
+            for r, row in enumerate(rows):
+                for col in range(cols):
+                    xy = (x0 + (col + 0.5) * (x1 - x0) / cols, y1 - (r + 0.5) * (y1 - y0) / len(rows))
+                    self.assertEqual(path.contains(xy), str(col) in row, name)
+
     def test_a_fit_scales_alike_or_stretches(self):
         import pathops
         p = pathops.Path()

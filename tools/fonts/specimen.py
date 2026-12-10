@@ -91,8 +91,7 @@ def render(fonts: Path, out: Path) -> Path:
         d.line((20, y + cell - 4, width - 20, y + cell - 4), fill=RULE)
         y += cell
     y += 30
-    d.text((20, y), 'Every code point U+E000-E15F of the Nintendo set (the generic placeholder where the console has '
-           'no drawing or a legacy pictograph)', font=label, fill=INK)
+    d.text((20, y), 'Nintendo set U+E000-E15F (an empty square marks an unused slot)', font=label, fill=INK)
     y += 34
     nint = ImageFont.truetype(BytesIO(raw), 36)
     for r in range(grid_rows):

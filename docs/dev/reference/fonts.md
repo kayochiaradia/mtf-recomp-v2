@@ -56,7 +56,7 @@ skia-pathops 0.9.2):
 | 4 | Korean | `korean.otf` | MTFR Sans KR | Noto Sans CJK KR within the cp949 repertoire with every symbol, CFF kept; its Latin, Greek and Cyrillic from Noto Sans; the coverage additions | 19,522 | 19,750 | 2,712,404 |
 | 5 | Nintendo extension: button and system icons | `buttons.ttf` | MTFR Buttons | our drawings (`tools/fonts/buttons.toml`), letters from Noto Sans Regular | 468 | 1,028 | 100,016 |
 
-The six take 0xFCB000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
+The six take 0xFCE000 bytes of shared memory; the console's six take 0x10A159C of its 0x1100000. Types 1, 3 and 4
 keep their CFF outlines because TrueType made them 24.5 MB together, over 0x1100000 (measured on the first build). The
 font engine loads CFF: every `LoadFont` of the set returned error 0 in ja, ko, zh-Hans and zh-Hant (below; measured on
 the set before the coverage additions). With the `shared-font` option the files may be anything the engine loads; at
@@ -118,11 +118,19 @@ ours are on a 1000-unit em (`tools/fonts/text_fonts.py` `TYPES`).
 The icons sit at the code points the console's extension font uses, each with the meaning it has there
 (`buttons.toml` `[code]`: `f` the function, the game's button it names; `g` the glyph of the Nintendo set; `s = "o"`
 the outlined style). Of the 1,022 code points of the console's range (U+E000 to U+E1FF, U+F000, U+F003 to U+F1FF), 224
-are drawn; 54 where the console has legacy pictographs show a box with three dots, and the 744 the console leaves
-empty an empty square, as the console's (x 104 to 920, y -17 to 797, 56 wide; also the font's missing glyph). Every
-drawing is a recipe of `buttons.toml`: a base (disc, ring, plate, trigger, rail, stick, d-pad, key cap...) and a mark
+are drawn (the 54 legacy pictographs among them: our own drawings of faces, weather, card suits, hands, direction
+block patterns and device pictograms, below); the 744 the console leaves empty show an empty square, as the
+console's (x 104 to 920, y -17 to 797, 56 wide; also the font's missing glyph). Every drawing is a recipe of `buttons.toml`: a base (disc, ring, plate, trigger, rail, stick, d-pad, key cap...) and a mark
 (letters of Noto Sans Regular or a shape of the file's library), combined with path booleans; no outline comes from
 the console.
+
+The legacy pictographs (E007 to E088 where the console has them) are our own drawings: a recipe per glyph in
+`buttons.toml`, each `fit` to the console's measured box (`stretch`), the strokes of the bases' weights. The hands
+(E058 to E066) are outlined like the console's (a band 66 wide inside the edge), and a player number is a numeral cut
+into the empty palm, never across the outline (tests `test_the_player_numbers_sit_inside_the_outlined_hands`). The
+eight direction patterns (E020 to E027) are six square blocks turned to face each way
+(`test_each_direction_has_six_blocks_in_its_measured_box`). Measured 2026-12-10, commit of this change, the
+comparison tool against the owner's dump: 0 icons over 60 units (30 before), the largest 56.
 
 Sizes, positions, silhouettes and weights follow the console's icons, measured on the owner's firmware dump with the
 comparison tool (below) as numbers only: each icon's ink box, its contours' boxes, stroke widths, and corner radii
@@ -228,13 +236,14 @@ Nintendo controllers connect to the console, and the icons are always Nintendo's
 - Different: the shapes. The letters are Noto's, not the console's typefaces, so a fallback character's width can
   differ from the console's outside those classes (measured: in the standard font, 231 code points below U+0250
   differ by more than 2 % of an em; line breaks in system text were not compared); the icons are our drawings, at the
-  console's boxes (every one within 56 of 1024 units but the legacy pictographs), of the same kind and stroke weight.
+  console's boxes (every one within 56 of 1024 units, the legacy pictographs too), of the same kind and stroke weight.
   Still different there: the letters' design (Noto Sans: the console's A and X are about 10 % wider, the sticks' L
   18 %); the inner details of the pictograms (our drawings of a camera, a speaker, a Joy-Con...); the 54 legacy
-  pictographs, which are a placeholder at the console's box.
+  pictographs are our own drawings of what each depicts (never traced from the console's), each fitted to the box and
+  stroke measured on the console's.
 - Different (a PC improvement, the owner's decision, 0011): with another controller in player 1's hands the icons show
   its buttons. `button-glyphs=nintendo` gives the console's behaviour.
-- Different: the shared memory is the set's size, page aligned (0xFCB000), not the console's 0x1100000.
+- Different: the shared memory is the set's size, page aligned (0xFCE000), not the console's 0x1100000.
 - Same: the code points each type maps, but type 3's 40 ETEN cells that have no character (What we ship). Ours map
   more (Noto's repertoire within each type's rule: 4,031 more in type 0, 2,115 in 1, 2,471 in 2, 1,821 in 3, 1,717
   in 4): a character in none of the console's fonts shows with us where the console shows nothing.
@@ -330,10 +339,11 @@ left in black and ours on the right in blue. They show the console's drawings: t
 - The Chinese, Japanese and Korean fonts were checked by the engine's `LoadFont` results and on the specimen sheet,
   not on the game's screen.
 - The set as changed on 2026-12-09 (the console's metrics, the coverage additions, the icons redrawn to the console's
-  boxes, 0xFCB000 bytes) was checked with the comparison tool, the specimen sheet and the tests only: its `LoadFont`
+  boxes, 0xFCE000 bytes) was checked with the comparison tool, the specimen sheet and the tests only: its `LoadFont`
   results, the shared memory's size and the title screen's L and R in the game are still to be measured.
-- The legacy pictographs (54 code points, Wii-era message icons: faces, weather, card suits, hands with player numbers)
-  are a three-dot placeholder at the console's typical box.
+- The legacy pictographs (54 code points, Wii-era message icons) are drawn to the console's boxes and weights, but
+  their inner details differ from the console's drawings (a face's expression, a hand's fingers): our own designs.
+  Their `LoadFont`-side and in-game look were not checked, only the comparison tool and the sheets.
 
 ## Code files
 

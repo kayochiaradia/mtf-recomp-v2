@@ -66,7 +66,7 @@ times 1.1016; type 3, whose Latin is narrower on the console, from Noto Sans Sem
 widths for the digits, the space, GB 2312's two-byte characters in type 1 and the Hangul in type 4, its vertical
 metrics; the coverage additions (`fonts.md#what-we-ship`: `coverage.toml`, three more pinned Noto symbol fonts, the
 private-use aliases; the set grew from 0xF9E000 to 0xFC2000 bytes of the 0x1100000); the icons redrawn to the
-console's measured boxes, silhouettes and weights (`fonts.md#button-glyphs`; 0xFCB000).
+console's measured boxes, silhouettes and weights (`fonts.md#button-glyphs`; 0xFCB000; then the legacy pictographs, hands outlined with the player numbers kept clear of the palm, 0xFCE000).
 
 | # | What | Before | After |
 |---|---|---|---|
@@ -81,7 +81,7 @@ console's measured boxes, silhouettes and weights (`fonts.md#button-glyphs`; 0xF
 | 3 | Windows ascent / descent | type 0 1.131 0.369 / 1.323 0.549; 1: 0.991 0.509 / 1.160 0.369; 2: 1.131 0.369 / 1.131 0.389; 3: 1.135 0.365 / 1.160 0.369; 4: 1.131 0.369 / 1.160 0.369 | the console's in every type, but type 1's ascent 0.994 (a GBK glyph needs it) |
 | 4 | code points the console maps that ours lacks | 17 (0), 1 (1), 330 (2), 626 (3), 344 (4) | 0, 0, 0, 40, 0 (type 3: U+F7EF to U+F816, Big5 cells without a character) |
 | 5 | Greek / Cyrillic letters at a full em, type 1 | 100 % / 0 %; 100 % / 2 % | 100 % / 100 %; 100 % / 100 % (with pinyin, quotes and GB 2312's other symbols) |
-| 6 | icons whose box differs by more than 60 of 1024 units | 135 of 1,024 drawn by both | 30, all legacy pictographs (item E); every other icon within 56 |
+| 6 | icons whose box differs by more than 60 of 1024 units | 135 of 1,024 drawn by both | 0 (item E: the 54 legacy pictographs drawn); every icon within 56 (E057 spacebar, E080 to E082 sticks, E056 enter 48) |
 | 6 | the main menu's icons, largest box difference (units) | E0A4, E0A5, E0E4, E0E5 45; E0AB 47; E0AE 51; E0B5, E0B6 32; E0EF, E0F0 10 | 0, 0, 0, 0; 1; 5; 1, 0; 8, 8 |
 | 6 | the main menu's icons, stroke (console / ours) | E0A4 75 / 70, E0AB 92 / 68, E0B5 68 / 50, E0B6 69 / 60, E0E4 296 / 263 | 75 / 75, 92 / 92, 68 / 68, 69 / 69, 296 / 299 |
 | 6 | letters' stroke over height (E0A4 L, E0A0 A, E0E0 A, E0A6 ZL, E0C1 L; console / ours) | 0.130, 0.141, 0.159, 0.147, 0.161 / Noto Sans Bold's 0.174 to 0.192 | 0.130 / 0.129, 0.141 / 0.141, 0.159 / 0.159, 0.147 / 0.140, 0.161 / 0.157 |
