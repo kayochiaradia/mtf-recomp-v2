@@ -17,9 +17,9 @@ bytes are copied (an sRGB texture's stored values are what the console's display
 8-bit RGBA/BGRA are converted by a blit. With all four frame images waiting to be shown the replay thread waits for
 one (counted at the end: "waited for a free frame image N times").
 
-The present thread waits for each frame's job to complete; with V-Sync on (the default) it then waits until the
-display time the front end gave the frame (`frame-pipeline.md`: the window's 60 Hz slots), saves it when its
-number is in `--shots`, and shows it.
+The present thread waits for each frame's job to complete; then, in every present mode, it waits until the display
+time the front end gave the frame (`frame-pipeline.md#pacing`: the window's 60 Hz slots), saves it when its number is
+in `--shots`, and shows it.
 
 ### The window
 
@@ -32,14 +32,52 @@ is made again. Closing the window ends the run (logged "the window was closed"; 
 close and waits for its answer and for a save commit under way, 3 s at most: `window.md#closing`; the back end hands the close to a thread of its own, `vk-close`, so that the end of the run writes the pipeline cache: `vk-backend.md#the-end-of-a-run`). `--window 0` draws off-screen (for screenshots and replays). The settings menu is drawn over the picture after
 the blit (`ui.md#the-vulkan-overlay`): the swapchain's images are also colour attachments for it.
 
-### V-Sync
+### Present mode
 
-Present mode FIFO with V-Sync (the default), MAILBOX (else IMMEDIATE) without, logged with each swapchain
-(`vk present: swapchain 2405x1353, 3 images, FIFO (V-Sync), BGRA8`). With V-Sync the present thread also waits for
-the frame's display slot (`#the-frame`); without, it shows the frame when its job is done. The setting is live: its
-applier (`on_vsync`) sets the present thread's copy and asks for the swapchain to be made again, which the present
-thread does before the next picture (`vk-backend.md#settings-applied-at-once`). The game paces itself at 60 Hz either
-way: without V-Sync the frames are shown sooner, not more often. Measured: `docs/tested/settings.md`.
+`present-mode` chooses how a picture handed to the swapchain reaches the monitor (`vk_present_mode.c`
+`vk_present_mode_pick`, from the modes the surface offers, at each swapchain):
+
+| Setting | Vulkan mode | Falls back to |
+|---|---|---|
+| `auto` | MAILBOX: the newest picture at each refresh, no tearing, no queue | FIFO_RELAXED (a picture that missed its refresh shown at once), else FIFO |
+| `fifo` (default) | FIFO (V-Sync): each picture waits for the monitor's next refresh in a queue | (every surface has it) |
+| `mailbox` | MAILBOX | as `auto` |
+| `immediate` | IMMEDIATE: at once, may tear | as `auto` |
+
+A mode the surface does not offer is said on the console and in the log (`vk present: present-mode immediate: this
+surface does not offer IMMEDIATE (it offers FIFO, MAILBOX): MAILBOX instead`). Each swapchain's line names the mode,
+the setting and why: `vk present: swapchain 2405x1353, 3 images, MAILBOX, BGRA8 (present-mode auto: auto: the newest
+picture at each refresh, no tearing, no queue; the surface offers FIFO, FIFO_RELAXED, MAILBOX, IMMEDIATE)`.
+
+In every mode the present thread first waits for the frame's 60 Hz display slot (`#the-frame`): the game's own clock
+paces the pictures, so mailbox and immediate show them no more often than FIFO, and mailbox renders nothing it throws
+away (why the other projects default to mailbox, and why this one does not: `docs/research/present-modes.md`). In a replay
+(`replay.md`) the slots are 0 and only `immediate` plays unpaced. The setting is live: its applier
+(`on_present_mode`) sets the present thread's copy and asks for the swapchain to be made again, which the present
+thread does before the next picture (`vk-backend.md#settings-applied-at-once`). The old setting `vsync` is read as
+`present-mode` (`1` as `fifo`, `0` as `mailbox`: what it gave), from the command line, the environment and
+`settings.toml`, which the next save rewrites with the new name (`settings.md#old-names`). On a Steam Deck under
+gamescope choose `fifo`: v2 does not detect the Deck (`docs/research/present-modes.md#the-steam-deck-under-gamescope`).
+Measured: `#measured` and `docs/tested/settings.md`.
+
+### Frame pacing
+
+Two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
+is off screen (its replacement's slot), and the present thread waits for each picture's slot (`#the-frame`). A present
+late by less than a period takes the next slot, as on the console (`frame-pipeline.md#pacing`); there is no option for
+it. Both waits sleep with `plat_sleep_until`, which `precise-wait` (default 1) makes a high-resolution timer kept per
+thread plus a short spin instead of a timer made for each wait (`kernel.md#sleeping-until-a-deadline`); `precise-wait =
+0` is the console build's old waits. How even
+the pictures come out is measured on the serve route: `tools/gfx/hw_measure.py --route serve` (a match's serves, the
+steady match from 99 to 133 s) and `tools/gfx/pacing.py` on the run folders, which prints per run and as medians the
+host present interval (mean, p50, p99, max, over 17 and 33.4 ms), the slot steps (one period, two: a picture held two
+periods, other), the wait from a frame done to shown (p50, p99), the game's present before its slot, and the log's late
+counts and swapchain line:
+
+```
+uv run python tools/gfx/hw_measure.py --route serve --label fifo --exe build/bin/avx2/mtf-recomp.exe --opt "--present-mode=fifo"
+uv run python tools/gfx/pacing.py --group fifo=build/hw/fifo-serve/run1,build/hw/fifo-serve/run2 --group auto=...
+```
 
 ### Full screen
 
@@ -79,10 +117,63 @@ The display scans out the presented texture at the next 60 Hz vertical blank aft
 - Same: the picture is the game's own texture at its own size (2560x1440 here), raw bytes, shown at the console's
   display times. No upscaler, no resolution override, no HDR, no frame generation, no tone mapping.
 - The window scales the picture to its own size (linear) when the two differ; screenshots are the picture itself.
-- `--vsync 0` shows each frame as soon as it is drawn; the game still paces itself at 60 Hz (its window's interval),
-  so the frame rate does not rise (measured below).
+- The waits for the display slots wake on the deadline (`precise-wait`, default on, within microseconds) where the
+  old waits woke 0.05 to 1 ms late; `--precise-wait 0` is the old way. Measured: `#measured`.
+- The console's display is FIFO on a 60 Hz TV, and so is the default here (`#present-mode`). `auto` (mailbox where the
+  driver offers it) is the choice for a monitor whose refresh is not the console's, where a picture waiting in a queue
+  adds latency; the game paces itself at 60 Hz in every mode (its window's slots), so the frame rate does not rise. In
+  the same-day pass of 2026-12-10 `auto` did not have fewer pictures over 17 ms than FIFO in every run (below), so it
+  is not the default.
 
 ### Measured
+
+#### Present mode and precise waits (2026-12-09 and 2026-12-10)
+
+Machine: i9-11900K, 64 GB, RTX 5080 (discrete), NVIDIA 621.47, Windows 11 Pro 10.0.26200; the monitor 2560x1440 at
+164.55 Hz with adaptive sync (VRR), the game windowed (2405x1353) without the focus; scene: the `serve` route
+(`docs/dev/game/routes/tournament-serve-vk.txt`, `tools/gfx/hw_measure.py --route serve`), the steady match from 99 to
+133 s of each run, `tools/gfx/pacing.py`; tree 401400c (the executable `build/bin/ab`; the sides marked "base" are fa794bb,
+the tree before the branch). 3 runs a side, the sides alternating, on 2026-12-09 (rows base, mbx0, prec 1-2, def 1-3) and
+2026-12-10 (prec 4, def 4-6). Every number is for this monitor only. The decisions were taken within one day's runs.
+
+| Side | Options | Runs | Present interval p99 ms (runs) | Presents over 17 ms in 34 s (runs) | Wait before present p50 ms |
+|---|---|---|---|---|---|
+| base | fa794bb: FIFO, the old waits | 3 | 24.40 / 18.33 / 17.34 | 699 / 259 / 211 | 13.78 / 4.25 / 4.88 |
+| mbx0 | `--present-mode=mailbox --precise-wait=0` | 3 | 17.88 / 19.54 / 17.69 | 260 / 214 / 196 | 2.92 / 3.13 / 8.39 |
+| prec | `--precise-wait=1` (auto = mailbox here) | 3 | 18.46 / 17.37 / 21.65 | 48 / 34 / 142 | 3.69 / 5.40 / 16.63 |
+
+Every prec run has fewer pictures over 17 ms (34 to 142) than every mbx0 run (196 to 260) and every base run (211 to
+699): the gain is the precise waits with mailbox. Present mode alone (mbx0 against base) is inside the run-to-run
+spread. precise-wait's gain was measured with mailbox (`auto`), on 2026-12-09 (prec 48 and 34 against mbx0 260, 214 and
+196 pictures over 17 ms); it was not shown with FIFO.
+
+The same-day pass of 2026-12-10 (same machine, scene, window and tree; sides interleaved) decided the default:
+
+| Side | Options | Pictures over 17 ms (runs) |
+|---|---|---|
+| fifo0 | `--present-mode=fifo --precise-wait=0` | 591 / 628 (a third run ended at about 66 s with exit 78) |
+| precf | `--present-mode=fifo --precise-wait=1` | 612 / 544 / 503 |
+| prec | `--present-mode=auto --precise-wait=1` (mailbox) | 133 / 210 / 748 |
+
+The rule written before the pass: `auto` is the default only if every prec run has fewer pictures over 17 ms than every
+precf run. One prec run (748) is above every precf run, so the default is `fifo`. The same rule for precise-wait under
+FIFO (every precf run below every fifo0 run) failed (precf 612 against fifo0 591), so precise-wait stays on for its
+mailbox gain and is not shown to help with FIFO.
+
+`late-frame=now` against the console's rule, runs of 12-09 and 12-10 with the same executable (`def`: defaults, which
+then were `now`; the other rows `slot`): in every comparison `now` showed frames off the 60 Hz grid far more often than
+`slot` (slot steps "other" 19, 35, 14, 1250, 1293, 1279 of about 2,000 against 2 to 9 for prec), and under load (12
+busy processes from 90 s: `defh` against `prech`) its present interval p99 was 21.93 against 20.66 ms and its pictures
+over 17 ms 722 against 53 (medians). So it was removed.
+
+`low-latency=on` (`ll`, 3 runs on 12-10): the log measured the budget it would wait for, the 90th percentile of
+acquire-to-GPU-done plus 4 ms, at 31.7 ms, over one 16.7 ms period, so the acquire could not be delayed usefully; its
+wait before present p50 (0.38, 0.38, 0.48 ms) was not below the defaults' lowest (0.38). So it was removed.
+
+Runs: one run (prec-3, 12-09) ended at 72.7 s with a host fault in the back end's execution thread (exit 78); the tree
+lacks the fix of the pipelines branch for a race on view ids that is the suspected cause (not confirmed).
+
+#### 2026-12-07 (before the branch)
 
 2026-12-07, i9-11900K, 64 GB, RTX 5080 (discrete), NVIDIA 621.47, Vulkan 1.4.357, Windows 11 Pro 10.0.26200; the
 tree of that date (no git); the route to the main menu (`docs/dev/game/boot.md#routes`, 85 s, windowed); scenes by
@@ -109,7 +200,8 @@ uploaded).
 | Option | What it does |
 |---|---|
 | `--window 0\|1` | a window (default) or off-screen |
-| `--vsync 0\|1` | shown at the console's display times with FIFO (default), or at once; live from the menu |
+| `--present-mode auto\|fifo\|mailbox\|immediate` | how a picture reaches the monitor (`#present-mode`; default `fifo`; `auto` is mailbox where offered); live from the menu. `--vsync 0\|1` is its old name |
+| `--precise-wait 0\|1` | the frame-pacing waits on one high-resolution timer per thread plus a short spin (default 1), or the old waits (0) (`#frame-pacing`) |
 | `--fullscreen 0\|1` | borderless over the window's monitor; F11 and the menu change it while the game runs |
 | `--shots`, `--shot-dir` | frames saved as PNG and where |
 | `--frames N`, `--seconds N` | end the run after N frames or seconds |
@@ -118,6 +210,18 @@ uploaded).
 
 `gfx-vk-replay` saves and checks its screenshot (`replay.md#the-self-test`). The live route with
 `--shots 1500,2800,4600` gives the title, the practice court and the main menu; `frame_stats.py` on its log.
+
+Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftest=present-mode` and so on):
+
+- `present-mode`: the mode picked for each setting from the modes a made-up surface offers (mailbox, else
+  FIFO_RELAXED, else FIFO; `fifo` always FIFO; a mode not offered falls back as `auto`), the reason given, the names.
+
+- `present-precise-wait`: `plat_sleep_until` never returns early and returns within 0.2 ms of the deadline (median
+  lateness 0.001 ms precise, 0.321 ms the old way).
+- `present-slots`: the window's 60 Hz slots on a made-up clock: on time, early, late by less than a period (the next
+  slot, the picture before held two periods), late by a period or more (a new phase), interval 2 and 0.
+
+The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 runs each).
 
 ## Known problems
 
@@ -130,6 +234,11 @@ uploaded).
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, screenshots, the frame table |
+| `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (the console's late rule) and the texture's wait (`frame-pipeline.md#pacing`) |
+| `runtime/platform/platform.h` and the `plat_*` files | `plat_sleep_until`, the precise wait (`kernel.md#sleeping-until-a-deadline`) |
+| `runtime/gfx/vk/vk_present_mode.c` | the `present-mode` setting: its values, the mode picked from what a surface offers, and why |
+| `runtime/tests/test_present.c` | the present self-tests (`#how-to-test-it`) |
+| `tools/gfx/pacing.py` | the frame-pacing figures of route runs (`#frame-pacing`) |
 | `runtime/gfx/vk/vk_gputime.c` | GPU time per job and per frame, `--vk-trace`'s GPU marks |
 | `runtime/platform/win32/plat_win32_window.c`, `runtime/platform/linux/plat_linux_window.c` | the window and its Vulkan surface |
 | `tools/gfx/frame_stats.py` | per-scene statistics |

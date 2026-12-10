@@ -1,6 +1,6 @@
 # Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: the first match of the
 # tournament as in menu-match-vk.txt, then the settings menu over the rally: does the match pause (pictures of the
-# game's frames while the menu is open), V-Sync off, Missing shaders "translate before the draw", closed; then F1
+# game's frames while the menu is open), Present mode FIFO, Missing shaders "translate before the draw", closed; then F1
 # opens it again and Restore tab puts back the Advanced tab and the Graphics tab: settings.toml is left with no
 # setting. The checks of docs/tested/settings.md. Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
 # Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-restore-vk.txt
@@ -41,9 +41,9 @@
 100.95 -
 103 PLUS+MINUS   # the settings menu opens on Graphics, Full screen focused; the game loses the focus
 103.3 -
-107 DOWN   # V-Sync
+107 DOWN   # Present mode
 107.15 -
-108 A      # V-Sync off
+108 A      # Present mode Automatic to FIFO
 108.15 -
 109 L      # Graphics -> Advanced (the tabs wrap): Indirect draws focused
 109.15 -
@@ -75,7 +75,7 @@
 123.35 -
 123.7 LEFT
 123.85 -
-124.2 A    # the Graphics tab restored: V-Sync on again; settings.toml holds no setting
+124.2 A    # the Graphics tab restored: Present mode Automatic again; settings.toml holds no setting
 124.35 -
 125 B      # the menu closes
 125.15 -

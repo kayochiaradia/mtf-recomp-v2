@@ -11,7 +11,7 @@ kept in `settings.toml` (`settings.md`).
 | `audio.md` | Sound: the output device, the speaker layout (stereo, 5.1, mono), running without sound, recording the sound. |
 | `fonts.md` | The system fonts and button icons: the project's own fonts, the icons of your controller (`--button-glyphs`), where the fonts are (`--font-dir`), other fonts (`--shared-font`). |
 | `account.md` | (phase 5a3) Your user, your picture (`account/image.jpg`) and the clock (your PC's date, time and time zone). |
-| `graphics.md` | (phase 5c) The picture: Vulkan, the window, V-Sync, choosing a GPU, screenshots, what to do when something is wrong. |
+| `graphics.md` | (phase 5c) The picture: Vulkan, the window, the present mode (V-Sync), choosing a GPU, screenshots, what to do when something is wrong. |
 | `amiibo.md` | (phase 10) Using your own amiibo dumps: where they go, how to hold one to the reader, what is kept where, what is not read. |
 | `perf-monitor.md` | The performance monitor over the game (F10): its modes, where it sits, how to read it, what it costs. |
 | `controllers.md` | (phase 9) Controllers: which ones work and how each shows in the game, players, choosing who plays, face buttons, the keyboard's keys, vibration, gamepads the library does not know, what to do when something is wrong. |

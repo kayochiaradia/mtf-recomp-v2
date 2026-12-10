@@ -18,8 +18,13 @@ menu's Graphics tab, Window, turns either off. Closing the window ends the game.
 
 | Option | What it does |
 |---|---|
-| `--vsync 1` (default) | frames shown at the console's 60 Hz pace, without tearing |
-| `--vsync 0` | frames shown as soon as they are drawn (the game still runs at 60 frames a second: it paces itself) |
+| `--present-mode auto` | mailbox where your driver has it: each refresh shows the newest frame, without tearing and without waiting in a queue; else the closest your driver has |
+| `--present-mode fifo` (default) | V-Sync: each frame waits for your monitor's next refresh, as the console's display does (choose this on a Steam Deck in Game Mode) |
+| `--present-mode mailbox` | as `auto`, asked for by name |
+| `--present-mode immediate` | each frame at once: may tear |
+| `--precise-wait 1` (default) | the game's waits between frames end on time (a timer kept for the purpose, then a short busy wait), at the cost of a little processor time; it made frames more evenly spaced when measured with mailbox, and that was not shown with FIFO |
+| `--precise-wait 0` | the waits the console build used: they end up to a millisecond late |
+| `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
 | `--vk-device N` | draws with GPU number N of that list (default: a dedicated GPU first) |
 | `--window 0` | no window (for screenshots only) |

@@ -75,12 +75,34 @@ written as the driver does: native window +8, crop +0x10, texture count +0x20 (a
 interval +0x28, HDR metadata +0x38, textures +0x68; its getters, `SetCrop` and `SetNumActiveTextures` run the driver's
 own code on them.
 
-The display is a host clock at 60 Hz. A present takes a slot one period times the interval after the previous slot; a
-present late by less than a period keeps the phase (it takes the next slot), a later one starts a new phase; interval 0
-shows at once. A texture comes back to the game when the next present replaces it on screen: `AcquireTexture` hands
-textures out in turn and sleeps until the one it hands out is back (giving its core up), then fences the sync it was
-given. Acquiring a texture still on screen with no other present to come is fatal (the console's acquire would never
-return). After each present the composition root's hook runs (the run's bounds and frame log).
+The display is a host clock at 60 Hz (`#pacing`). A texture comes back to the game when the next present replaces it
+on screen: `AcquireTexture` hands textures out in turn and sleeps until the one it hands out is back (giving its core
+up), then fences the sync it was given. Acquiring a texture still on screen with no other present to come is fatal
+(the console's acquire would never return). After each present the composition root's hook runs (the run's bounds and
+frame log).
+
+### Pacing
+
+The display is a host clock at 60 Hz (`nvn_pace.c` `nvn_pace_slot`). A present takes a slot one period times the
+interval after the previous slot; interval 0 shows at once; a present late by a period or more starts a new phase at
+its own time. A present late by less than a period takes the next slot, as the console's display shows a late picture
+at the next vertical blank: the picture before stays on screen two periods. That is the only rule, with no option.
+
+Two other rules were built, measured and removed (the numbers: `vk-present.md#measured`,
+`docs/research/present-modes.md#what-v2-measured`):
+
+- Showing such a frame at once and keeping the phase (the old project's `pace`, mkw-recomp's pacer; setting
+  `late-frame = now`). In this game it showed pictures off the 60 Hz grid far more often than the console's rule in
+  every comparison; the log counted 1,539 to 3,985 presents "a little late" in each of those runs of about 7,400 to
+  7,800 frames.
+- Delaying `AcquireTexture` until the next slot minus what a frame needs (mkw-recomp's `frame_jit.c`; setting
+  `low-latency`). The budget measured on this route, 31.7 ms, is over one period, so it could not act.
+
+The end of the run logs the window's late presents ("N a little late (next slot)", "N a period late or more (new
+phase)").
+
+The two waits, the acquire's and the present thread's for each picture's slot (`vk-present.md#the-frame`), sleep with
+`plat_sleep_until` (`precise-wait`, `kernel.md#sleeping-until-a-deadline`).
 
 ### Measuring a run
 
@@ -111,7 +133,8 @@ compositor.
   clock, not a screen.
 - Vulkan (phase 5c): a submission's value completes when the GPU has executed it (one timeline semaphore, the
   completion thread publishing values in order, `vk-backend.md#threads`); the present thread shows each frame at the
-  display slot this page's clock gave it (V-Sync on), so the game's pacing and the window's are the same clock.
+  display slot this page's clock gave it (in every present mode, `vk-present.md#present-mode`), so the game's pacing
+  and the window's are the same clock.
   Measured on the route to the main menu: 60.0 fps in the movie, title and main menu, 59.9 on the practice court
   (`vk-present.md#measured`).
 

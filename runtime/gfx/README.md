@@ -25,7 +25,8 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `nvn_texture.c`, `nvn_layout.c/.h` | Textures and the builder's storage questions; the block-linear layout (ported, `THIRD_PARTY_NOTICES.md`) |
 | `nvn_shader.c` | Programs and shaders: checks, keys, the shader dump |
 | `nvn_cmdbuf.c/.h`, `nvn_cmdrec.c` | Command buffers, their memory accounting and handles; recording and decoding commands by signature |
-| `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's 60 Hz pacing, the work lock |
+| `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's textures and presents, the work lock |
+| `nvn_pace.c`, `nvn_pace.h` | The window's 60 Hz display slots of its presents: the console's late rule (`frame-pipeline.md#pacing`) |
 | `nvn_backend.c`, `gfx_backend.h` | The back-end interface and the active back end |
 | `nvn.h` | NVN types and signatures (h1k421, MIT, unchanged) |
 
@@ -61,7 +62,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
 | `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start (`vk-pipelines.md#made-ahead`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
-| `vk_present.c`, `vk_gputime.c` | Presenting, screenshots, frame statistics, GPU time (`vk-present.md`) |
+| `vk_present.c`, `vk_present_mode.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
 | `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
 | `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
@@ -95,7 +96,7 @@ start with `--vk-prewarm 1`, and `vk-close` once the window is closed); its wait
 | CPU texel access | `vk_tex.c` `read_texels`/`write_texels` through `vk_sync_on_replay` (a guest thread) | the image belongs to the replay thread: the copy runs there, in stream order |
 | a texture filled by a buffer copy | `vk_tex.c` `vk_tex_stale` (replay thread) | the copy's job must complete before memory is read for the image |
 | a free frame image | `vk_present.c` `free_slot` (replay thread) | all four frame images still waiting to be shown |
-| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot with V-Sync |
+| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot, in every present mode (`vk-present.md#present-mode`) |
 | a shader translation | `vk_shader.c` (`--vk-translate 1`: the `vk-translate` worker; 2: the replay thread itself) | the worker sleeps until a key is queued and waits for the translator process; with 2 the replay thread runs the translator and waits for it (replays) |
 | the end of a run | `vk_backend.c` `be_finish` | a bounded wait for the queued jobs, then the threads stop (never from the back end's own threads) |
 | a pipeline being made, and the cache's copy | `vk_pipe.c`: pipelines are made holding `g_cache_use` shared; the saver (`vk-cache-save`) copies the cache's data holding it exclusive, trying for it in 2 ms steps for about 2 s (put off otherwise); the end of the run queues for it | no pipeline is made into the cache while the driver reads it (Intel's Windows driver crashed on that); a queued exclusive request would hold back the replay thread's next pipeline, so the saver never queues; the copy holds it 0.4 to 0.8 ms (`vk-pipelines.md#saved-during-the-run`) |

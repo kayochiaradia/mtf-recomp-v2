@@ -466,7 +466,7 @@ extern uint64_t g_vk_frames;       // presents recorded so far
 // ---- present (vk_present.c)
 typedef struct {
     int window;                    // open a window (else off-screen)
-    int vsync;
+    int present_mode;              // VkPmWant (vk_backend.h)
     const char *shots;             // "120,300,600": frames to save as PNG
     const char *shot_dir;
     const char *shot_prefix;
@@ -482,11 +482,19 @@ int vk_present_window_open(void);   // 0 once the user closed the window
 // The last picture shown: its size and the size it was scaled to in the window; 0 before the first (any thread).
 void vk_present_sizes(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h);
 // The host display's refresh rate under the window when the swapchain was last made (0: not told) and whether it
-// presents with V-Sync (FIFO); 0, 0 before the first (any thread).
+// presents with FIFO (V-Sync); 0, 0 before the first (any thread).
 void vk_present_pace(uint32_t *refresh_hz, uint32_t *vsync);
-// What the V-Sync and full-screen appliers asked of the present thread (the self-tests): the V-Sync now, the full
-// screen the window should be in (-1: as opened), whether the swapchain is still to be made again.
-void vk_present_wanted(int *vsync, int *fullscreen, int *remake);
+// What the present-mode and full-screen appliers asked of the present thread (the self-tests): the VkPmWant now, the
+// full screen the window should be in (-1: as opened), whether the swapchain is still to be made again.
+void vk_present_wanted(int *present_mode, int *fullscreen, int *remake);
+
+// ---- the present mode (vk_present_mode.c). doc: docs/dev/reference/vk-present.md#present-mode
+// The mode for want (VkPmWant) from the n modes the surface offers, and why, for the log: a mode asked for that the
+// surface lacks falls back to auto's choice (MAILBOX, else FIFO_RELAXED, else FIFO).
+VkPresentModeKHR vk_present_mode_pick(int want, const VkPresentModeKHR *offered, uint32_t n, const char **why);
+VkPresentModeKHR vk_present_mode_asked(int want);       // the one mode want names; VK_PRESENT_MODE_MAX_ENUM_KHR: auto
+const char *vk_present_mode_name(VkPresentModeKHR m);   // "FIFO", "MAILBOX"...
+const char *vk_present_want_name(int want);              // "auto", "fifo"...
 
 // ---- the overlay (vk_overlay.c), on the present thread (vk_overlay() itself is in vk_backend.h)
 // The newest list handed to the overlay taken (one atomic load when none came); 1 when it shows something.

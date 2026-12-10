@@ -64,6 +64,14 @@ typedef struct {
 } PlatLocalTime;
 int plat_local_time(int64_t unix_s, PlatLocalTime *out);
 void plat_sleep_ns(uint64_t ns);            // returns no earlier than ns later
+// Returns at plat_now_ns() == deadline, or as soon after as the system allows: the frame-pacing waits (the present
+// thread's display slot, the window's buffer slot). Precise (the default): one high-resolution timer per thread, made
+// at its first wait and kept, up to a short margin before the deadline, then a spin to it; not precise
+// (plat_sleep_precise(0), --precise-wait 0): plat_sleep_ns for the time left.
+// doc: docs/dev/reference/kernel.md#sleeping-until-a-deadline
+void plat_sleep_until(uint64_t deadline);
+void plat_sleep_precise(int on);            // the precise-wait setting, set once at the start
+int plat_sleep_is_precise(void);
 uint64_t plat_thread_cpu_ns(void);          // CPU time (user + kernel) the calling thread used so far
 // The same by the processor's cycle counter where the system's own count moves in whole clock ticks (Windows:
 // QueryThreadCycleTime, 15.6 ms ticks otherwise; Linux: the thread clock, already precise). For short intervals.

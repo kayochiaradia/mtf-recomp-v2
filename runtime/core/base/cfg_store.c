@@ -32,6 +32,7 @@ typedef struct {
     char *def, *env, *cmd, *saved;   // the layers; NULL when absent (def never is)
     char saved_from[96];
     int chosen;          // the player set it in this run (a restart row's change then waits for the restart)
+    const char *env_from;   // the environment variable of env when an old name's (CfgAlias), else NULL: the option's
 } Slot;
 
 typedef struct {
@@ -122,6 +123,51 @@ static int key_index(const CfgTable *t, const char *key, size_t n) {
     return -1;
 }
 
+// ---- old names (CfgAlias). doc: docs/dev/reference/settings.md#old-names
+
+int cfg_alias_find(const CfgTable *t, const char *key, size_t n) {
+    for (int k = 0; k < t->naliases; k++)
+        if (strlen(t->aliases[k].key) == n && !strncmp(t->aliases[k].key, key, n)) return k;
+    return -1;
+}
+
+// The value of the alias's option an old value is read as; NULL when it is none of the alias's values. A bool's old
+// value is any number the command line reads as 0 or 1.
+static const char *alias_value(const CfgAlias *a, const char *old) {
+    char norm[4];
+    if (a->type == CFG_BOOL) {
+        char *end;
+        long long n = strtoll(old, &end, 0);
+        if (!*old || *end || (n != 0 && n != 1)) return NULL;
+        snprintf(norm, sizeof norm, "%lld", n);
+        old = norm;
+    }
+    for (int k = 0; k < a->nvalues; k++)
+        if (!strcmp(a->from[k], old)) return a->to[k];
+    return NULL;
+}
+
+// An old name given on the command line (cmd) or in the environment (where: its variable): its value set in that
+// layer of the option it is read as, unless the option's own name set that layer.
+static void take_alias(CfgStore *s, const CfgAlias *a, const char *v, const char *where, int cmd) {
+    const CfgOption *o = &s->t->options[a->option];
+    Slot *sl = &s->slot[a->option];
+    const char *to = alias_value(a, v);
+    char **layer = cmd ? &sl->cmd : &sl->env;
+    if (!to) {
+        rt_say("cfg: %s=\"%s\" from %s (the old name of %s) is not one of its values; not used", a->key, v, where,
+               o->key);
+    } else if (*layer) {
+        rt_say("cfg: %s from %s is the old name of %s, which is given there too: %s = %s is used", a->key, where, o->key,
+               o->key, *layer);
+    } else {
+        replace(layer, to);
+        if (!cmd) sl->env_from = a->env;
+        rt_say("cfg: %s=%s from %s is the old name of %s: read as %s = %s (give %s%s instead)", a->key, v, where,
+               o->key, o->key, to, cmd ? "--" : "", cmd ? o->key : o->env);
+    }
+}
+
 CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
     CfgStore *s = calloc(1, sizeof *s);
     if (!s || !(s->slot = calloc((size_t)t->noptions, sizeof *s->slot))) rt_fatal("cfg: out of memory");
@@ -141,11 +187,26 @@ CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
                         o->type == CFG_STR ? "empty" : "out of range or not a number", sl->def);
         }
     }
+    for (int k = 0; k < t->naliases; k++) {
+        const char *e = cfg_store_env(s, t->aliases[k].env);
+        if (e) take_alias(s, &t->aliases[k], e, t->aliases[k].env, 0);
+    }
+    const char **old = calloc((size_t)t->naliases + 1, sizeof *old);   // each old name's command-line value, the last
+    if (!old) rt_fatal("cfg: out of memory");
     for (int a = 1; a < src->argc; a++) {
         const char *arg = src->argv[a];
         if (strncmp(arg, "--", 2)) continue;
         const char *eq = strchr(arg, '=');
-        int i = key_index(t, arg + 2, eq ? (size_t)(eq - arg - 2) : strlen(arg + 2));
+        size_t n = eq ? (size_t)(eq - arg - 2) : strlen(arg + 2);
+        int i = key_index(t, arg + 2, n), k = i < 0 ? cfg_alias_find(t, arg + 2, n) : -1;
+        if (k >= 0) {   // an old name: read after the new names, which win
+            const char *next = a + 1 < src->argc ? src->argv[a + 1] : NULL;
+            int bit = next && (!strcmp(next, "0") || !strcmp(next, "1"));
+            if (eq) old[k] = eq + 1;
+            else if (t->aliases[k].type == CFG_BOOL) old[k] = bit ? src->argv[++a] : "1";
+            else if (next) old[k] = src->argv[++a];
+            continue;
+        }
         if (i < 0) continue;
         const CfgOption *o = &t->options[i];
         const char *v = NULL, *next = a + 1 < src->argc ? src->argv[a + 1] : NULL;
@@ -159,9 +220,13 @@ CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
         else rt_say("cfg: %s=\"%s\" from command line is not valid (%s); keeping %s", o->key, v,
                     o->type == CFG_STR ? "empty" : "out of range or not a number", keep);
     }
+    for (int k = 0; k < t->naliases; k++)
+        if (old[k]) take_alias(s, &t->aliases[k], old[k], "command line", 1);
+    free(old);
     for (int i = 0; i < t->noptions; i++) {
-        const char *from, *v = layered(&s->slot[i], &from);
-        publish(s, &s->slot[i], v, !strcmp(from, "env") ? t->options[i].env : from);
+        const Slot *sl = &s->slot[i];
+        const char *from, *v = layered(sl, &from);
+        publish(s, &s->slot[i], v, !strcmp(from, "env") ? (sl->env_from ? sl->env_from : t->options[i].env) : from);
     }
     return s;
 }
@@ -289,10 +354,41 @@ static void keep_line(CfgStore *s, const char *table, const char *raw, int heade
     s->kept[s->nkept++] = (Kept){dup(table), dup(raw), header};
 }
 
+// A line of the file that names an option by its old name: read as the option's value, unless the option's own line
+// came before (its own line after it replaces it). The line becomes the new key when the settings are next saved.
+static void old_entry(Load *L, const CfgAlias *a, const CfgTomlEntry *e) {
+    CfgStore *s = L->s;
+    const CfgOption *o = &s->t->options[a->option];
+    Slot *sl = &s->slot[a->option];
+    int typed = a->type == CFG_BOOL ? e->type == CFG_TOML_BOOL : a->type == CFG_INT ? e->type == CFG_TOML_INT
+                                                                                    : e->type == CFG_TOML_STRING;
+    const char *to = typed ? alias_value(a, e->text) : NULL;
+    int own = a->option < (int)(sizeof L->line_of / sizeof *L->line_of) ? L->line_of[a->option] : 0;
+    if (!to) {
+        rt_say("cfg: %s:%d: %s (the old name of %s): \"%s\" is not one of its values; not used, and the line is dropped "
+               "when the settings are next saved", L->name, e->line, a->key, o->key, e->text);
+    } else if (own) {
+        rt_say("cfg: %s:%d: %s is the old name of %s, which line %d sets: that line is used, and this one is dropped "
+               "when the settings are next saved", L->name, e->line, a->key, o->key, own);
+    } else {
+        int def = !strcmp(to, sl->def);
+        rt_say("cfg: %s:%d: %s: %s is the old name of %s: read as %s = \"%s\"; the line %s when the settings are next "
+               "saved", L->name, e->line, e->raw, a->key, o->key, o->key, to,
+               def ? "(the default) is dropped" : "is written with the new name");
+        replace(&sl->saved, def ? NULL : to);
+        snprintf(sl->saved_from, sizeof sl->saved_from, "%s:%d (%s)", L->name, e->line, a->key);
+    }
+}
+
 static void on_entry(void *ctx, const CfgTomlEntry *e) {
     Load *L = ctx;
     CfgStore *s = L->s;
     int i = *e->table ? -1 : cfg_store_find(s, e->key);
+    int k = i < 0 && !*e->table ? cfg_alias_find(s->t, e->key, strlen(e->key)) : -1;
+    if (k >= 0) {
+        old_entry(L, &s->t->aliases[k], e);
+        return;
+    }
     if (i < 0) {
         rt_say("cfg: %s:%d: %s%s%s is not a setting of this version: not used, kept in the file", L->name, e->line,
                e->table, *e->table ? "." : "", e->key);

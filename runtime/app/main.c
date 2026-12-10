@@ -180,7 +180,8 @@ static const GfxBackend *make_vulkan(const char *run) {
     static char dirs[4096], dump[1200];
     expand_dirs(cfg_str("vk-shaders"), dirs, sizeof dirs);
     snprintf(dump, sizeof dump, "%s", cfg_str("shader-dir"));
-    VkConfig c = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), cfg_bool("window"), cfg_bool("vsync"), dirs,
+    VkConfig c = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), cfg_bool("window"),
+                  vk_present_mode_parse(cfg_str("present-mode")), dirs,
                   dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
                   run, g_root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
                   cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen")};
@@ -304,6 +305,7 @@ int mtf_main(int argc, char **argv) {
                utf8 ? "UTF-8" : "NOT UTF-8");
     // A window opened from now on takes the focus or not (window.md#the-focus): the player's yes, automated runs' no
     plat_window_focus_on_open(cfg_bool("window-focus"));
+    plat_sleep_precise(cfg_bool("precise-wait"));   // the frame-pacing waits (kernel.md#sleeping-until-a-deadline)
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
     kern_set_exit_hook(on_exit_report);
@@ -350,7 +352,8 @@ int mtf_main(int argc, char **argv) {
             log_flush();
             return 2;
         }
-        ReplayOptions o = {(uint64_t)cfg_int("frames"), cfg_bool("vsync")};
+        // paced at the capture's 60 Hz display times, but present-mode immediate plays as fast as the back end goes
+        ReplayOptions o = {(uint64_t)cfg_int("frames"), vk_present_mode_parse(cfg_str("present-mode")) != VK_PM_IMMEDIATE};
         ReplayStats st;
         char why[512];
         int r = replay_run(cfg_str("replay"), b, &o, &st, why, sizeof why);

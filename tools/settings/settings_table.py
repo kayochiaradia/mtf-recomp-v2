@@ -111,12 +111,25 @@ class Page:
 
 
 @dataclass
+class Alias:
+    """An old name of an option (its command-line key, environment variable and settings-file key): each old value is
+    read as a value of the option that replaced it (docs/dev/reference/settings.md#old-names)."""
+    key: str
+    env: str
+    type: str
+    to: str
+    values: list[tuple[str, str]]   # (old, new)
+    help: str
+
+
+@dataclass
 class Table:
     options: list[Option]
     rows: list[Row]          # in menu order: by page, section, then the file's order
     pages: list[Page]
     capabilities: list[str]
     lists: list[str]
+    aliases: list[Alias] = field(default_factory=list)
 
     def option(self, key: str) -> Option:
         return next(o for o in self.options if o.key == key)
@@ -188,6 +201,54 @@ def _options(raw: list[dict], errors: list[str]) -> list[Option]:
         elif o.type != "str" and (why := value_ok(o, o.default)):   # a str's default may be "" (none)
             errors.append(f"{what}: default {o.default!r} is {why}")
         out.append(o)
+    return out
+
+
+def _aliases(raw: list[dict], options: list[Option], rows: list[Row], errors: list[str]) -> list[Alias]:
+    out: list[Alias] = []
+    opts = {o.key: o for o in options}
+    taken = {o.key for o in options} | {o.env for o in options}
+    for n, d in enumerate(raw, 1):
+        what = f"alias {n} ({d.get('key', '?')})"
+        if extra := set(d) - {"key", "env", "type", "to", "values", "help"}:
+            errors.append(f"{what}: unknown fields {sorted(extra)}")
+        try:
+            a = Alias(d["key"], d["env"], d["type"], d["to"], [], d["help"])
+        except KeyError as e:
+            errors.append(f"{what}: {e.args[0]} is missing")
+            continue
+        if not NAME.match(a.key) or a.key in taken:
+            errors.append(f"{what}: the key is not a lower-case name, or an option or another alias has it")
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", a.env) or a.env in taken:
+            errors.append(f"{what}: the environment name {a.env!r} is not upper case, or is used already")
+        taken |= {a.key, a.env}
+        if a.type not in TYPES:
+            errors.append(f"{what}: type {a.type!r} is not one of {TYPES}")
+        if not a.help:
+            errors.append(f"{what}: help is empty")
+        target = opts.get(a.to)
+        if target is None:
+            errors.append(f"{what}: no option {a.to!r} to read it as")
+            continue
+        row = rows[target.row] if target.row >= 0 else None
+        strict = [c.value for c in row.choices] if row is not None and row.strict else None
+        old_type = Option(a.key, a.env, a.type, "", "", 0, 1) if a.type == "bool" else None
+        for v in d.get("values", []):
+            if not isinstance(v, dict) or set(v) != {"old", "new"}:
+                errors.append(f"{what}: a value is {{old, new}}, not {v!r}")
+                continue
+            old, new = v["old"], v["new"]
+            if old_type is not None and (why := value_ok(old_type, old)):
+                errors.append(f"{what}: old value {old!r} is {why}")
+            if (why := value_ok(target, new)) or (strict is not None and new not in strict):
+                errors.append(f"{what}: {new!r} is not a value of {a.to} ({why or 'not one of its choices'})")
+            a.values.append((old, new))
+        olds = [o for o, _ in a.values]
+        if not olds or len(set(olds)) != len(olds):
+            errors.append(f"{what}: the old values are listed once each, at least one")
+        if a.type == "bool" and sorted(olds) != ["0", "1"]:
+            errors.append(f"{what}: a bool alias maps both 0 and 1")
+        out.append(a)
     return out
 
 
@@ -320,7 +381,7 @@ def load(text: str) -> Table:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise TableError(f"not TOML: {e}") from e
-    if extra := set(data) - {"capability", "list", "page", "option", "row"}:
+    if extra := set(data) - {"capability", "list", "page", "option", "row", "alias"}:
         errors.append(f"unknown top-level entries {sorted(extra)}")
     caps = [c["name"] for c in data.get("capability", [])]
     lists = [c["name"] for c in data.get("list", [])]
@@ -384,9 +445,10 @@ def load(text: str) -> Table:
     for p in pages.values():
         if not p.tab and p.id not in opened:
             errors.append(f"page {p.id}: not a tab and no link opens it")
+    aliases = _aliases(data.get("alias", []), options, rows, errors)
     if errors:
         raise TableError("\n".join(errors))
-    return Table(options, rows, list(pages.values()), caps, lists)
+    return Table(options, rows, list(pages.values()), caps, lists, aliases)
 
 
 def text_keys(t: Table) -> dict[str, str]:

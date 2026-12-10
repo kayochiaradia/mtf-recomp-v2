@@ -138,6 +138,21 @@ SRW locks, QPC, a high-resolution waitable timer for sleeps, a vectored exceptio
 `CLOCK_MONOTONIC`, `mmap` with `MAP_FIXED_NOREPLACE`, a SIGSEGV handler on an alternate stack. Nothing above `platform/`
 includes an OS header.
 
+### Sleeping until a deadline
+
+`plat_sleep_ns(ns)` returns no earlier than `ns` later: on Windows a high-resolution waitable timer made for that one
+wait, then 1 ms sleeps if it fired early; it wakes 0.05 to 1 ms late (median 0.32 ms in `present-precise-wait`).
+The two frame-pacing waits, the present thread's wait for a picture's display slot (`vk-present.md#the-frame`) and
+`AcquireTexture`'s wait for a texture (`frame-pipeline.md#pacing`), use `plat_sleep_until(deadline)` instead, on
+`plat_now_ns`'s clock. With `precise-wait = 1` (the default) it sleeps on one high-resolution timer per thread, made at
+the thread's first wait and kept (Windows: `CreateWaitableTimerExW` with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, a
+relative due time; Linux: an absolute `clock_nanosleep` on `CLOCK_MONOTONIC`) up to a margin before the deadline (0.5 ms
+on Windows, 0.1 ms on Linux), then spins to it (`YieldProcessor`, `pause`): it returns within microseconds of the
+deadline (median 0.001 ms in `present-precise-wait`), at the cost of the margin's CPU per wait. The margins are those
+of totk-pc-recomp's `PLAT_WAIT_LATE_NS` (`runtime/platform/platform.h:127-129` at 1657c6b4: "high-resolution waitable
+timer" 0.5 ms; Linux 60 us) and the old project's `sleep_until` (read; the code is new). `precise-wait = 0` gives
+the old waits back (`plat_sleep_ns` for the time left). Measured: `docs/tested/settings.md`.
+
 ### Self-tests
 
 `mtf-recomp --selftest` (or the no-game `mtf-recomp-selftest`) runs the runtime's own tests without the game, in a

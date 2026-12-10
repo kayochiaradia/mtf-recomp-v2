@@ -1,9 +1,9 @@
 # Mario Tennis Fever 1.1.1 with a save (the tutorial ended once), with --gpu vulkan: the first match of the
 # tournament (tournament-serve-vk.txt's steps), then the settings menu twice over the match: Plus and Minus open it
-# near the end of the players' introduction (the game is told it lost the focus), V-Sync is turned off and the menu
+# near the end of the players' introduction (the game is told it lost the focus), Present mode goes to FIFO and the menu
 # closed with B; Mario serves and F1 opens it again during the rally, B closes it. Then F11 twice (full screen and
 # back); then F1 opens the menu a third time and the Interface tab's two rows change: the menu's language to English
-# and its size to Large, both at once. The checks of docs/tested/settings.md (V-Sync, full screen, the pause, the
+# and its size to Large, both at once. The checks of docs/tested/settings.md (present mode, full screen, the pause, the
 # menu's language and size): take pictures of the window just before each opening and just after each closing.
 # Built 2026-12-08 (docs/dev/reference/ui.md#how-to-test-it).
 # Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-match-vk.txt
@@ -42,9 +42,9 @@
 100.95 -
 103 PLUS+MINUS   # the settings menu opens on Graphics, Full screen focused; the game loses the focus
 103.3 -
-107 DOWN   # V-Sync
+107 DOWN   # Present mode
 107.15 -
-108 A      # V-Sync off: the swapchain is made again (MAILBOX or IMMEDIATE)
+108 A      # Present mode Automatic to FIFO (V-Sync): the swapchain is made again (FIFO)
 108.15 -
 111 B      # the menu closes (no change waits for a restart); the game has the focus again
 111.15 -
@@ -52,7 +52,7 @@
 113.15 -
 113.8 A    # hit the serve: a rally follows
 113.95 -
-115.2 KEY=F1  # the menu opens during the rally where it was: Graphics, V-Sync
+115.2 KEY=F1  # the menu opens during the rally where it was: Graphics, Present mode
 115.35 -
 119 B      # the menu closes: the rally goes on from where it stopped
 119.15 -
@@ -60,7 +60,7 @@
 121.15 -
 124 KEY=F11   # a window again
 124.15 -
-126 KEY=F1    # the menu opens again where it was: Graphics, V-Sync
+126 KEY=F1    # the menu opens again where it was: Graphics, Present mode
 126.15 -
 127 L      # Graphics -> Advanced
 127.15 -

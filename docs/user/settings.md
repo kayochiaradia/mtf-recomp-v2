@@ -17,10 +17,17 @@ shows the game in a window. F11 switches at any time.
 
 Default: Off. Takes effect at once. In `settings.toml`: `fullscreen`.
 
-**V-Sync** On shows the frames at the console's 60 Hz pace, without tearing, as the console does. Off shows each frame
-as soon as it is drawn: the game still runs at 60 frames a second, but the picture can tear.
+**Present mode** How each finished picture reaches your screen. The game keeps its own 60 frames a second in every mode;
+this only changes how a picture meets your monitor's refresh.
 
-Default: On. Takes effect at once. In `settings.toml`: `vsync`.
+Default: FIFO (V-Sync). Takes effect at once. In `settings.toml`: `present-mode`.
+
+| Choice | What it does |
+|---|---|
+| Automatic | Mailbox when your graphics driver offers it, else FIFO relaxed, else FIFO. |
+| FIFO (V-Sync) | Each picture waits for the monitor's next refresh in a queue: no tearing, but a little more delay, and on a 60 Hz monitor an occasional repeated picture. |
+| Mailbox | The newest picture is shown at each refresh, without a queue: no tearing and no added delay. |
+| Immediate | Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear. |
 
 ### Window
 
@@ -333,3 +340,13 @@ controller connected.
 | Automatic | The order the controllers connect in, as on the console. |
 | Keyboard | The keyboard is this player. |
 | Nobody | Nobody plays as this player. |
+
+## Old names
+
+A setting renamed or replaced keeps working under its old name, in `settings.toml`, on the command line and in the
+environment: each old value is read as below. When both names are given the new one wins, and the game writes the new
+name the next time it saves your settings.
+
+| Old name | Read as |
+|---|---|
+| `vsync` | Present mode (`present-mode`): `vsync = true`: FIFO (V-Sync) (`fifo`); `vsync = false`: Mailbox (`mailbox`) |

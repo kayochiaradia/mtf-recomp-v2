@@ -113,8 +113,8 @@ Hooks M2 and M3 still need (none is provided yet; their rows say so):
   binary integers, arrays, inline tables, dotted keys, `[[arrays of tables]]`, multi-line strings, text after a value,
   a NUL byte.
 
-The settings are top-level keys named as the options (`vsync = false`): moving a row to another tab never changes its
-key. Values: a `bool` option takes `true` or `false`, an `int` a whole number, a `str` a quoted string.
+The settings are top-level keys named as the options (`present-mode = "fifo"`): moving a row to another tab never
+changes its key. Values: a `bool` option takes `true` or `false`, an `int` a whole number, a `str` a quoted string.
 
 ### Values the file and the menu accept
 
@@ -138,6 +138,23 @@ for the file, and the source below is used. When reading the file:
   controller the second is refused, so the start that follows is not refused;
 - a file larger than 1 MiB, one that cannot be read, or a folder in its place: the defaults are used and the file is
   never written in that run.
+
+### Old names
+
+An option that replaced another keeps the old one working, as an `[[alias]]` of the table: its key, variable and type,
+the option it now sets (`to`) and how each old value maps to a new one (`values`; a `bool` alias maps both `0` and
+`1`). `vsync` (`MTF_VSYNC`, bool) is the old name of `present-mode`: `1` (V-Sync on, the old default) is read as
+`fifo`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. An old name works:
+
+- on the command line (`--vsync 0`, `--vsync=0`, a bare `--vsync` as `1`) and in the environment, one layer each as the
+  new name, which wins when both are given; the log says it: `cfg: vsync=0 from command line is the old name of
+  present-mode: read as present-mode = mailbox (give --present-mode instead)`;
+- in `settings.toml`: a `vsync = false` line sets `present-mode` unless the file names `present-mode` itself; the line
+  is not kept, so the next save writes `present-mode` (or nothing, when the value is the default);
+- `--help` lists it ("old name of --present-mode"). A value the alias does not map warns and is not used.
+
+The generator checks an alias (its key and variable unused by any option or alias, its target an option, each new
+value valid for the target and, for a strict row, one of its choices) and lists the old names on the players' page.
 
 ### Where the file is
 
@@ -216,7 +233,7 @@ changes nothing gets the console's behaviour; the texts say so for each setting.
 
 - Same: the defaults. The players come in the order their controllers connect, and the language is the system's
   (here the PC's, `language = auto`), as on the console.
-- Different: these are PC settings the console does not have (V-Sync, the GPU, the keyboard, the button icons, the
+- Different: these are PC settings the console does not have (the present mode, the GPU, the keyboard, the button icons, the
   Advanced tab). Most apply after a restart because their modules read them once at the start; that is what the code
   does today, not a choice of the table (`docs/tested/settings.md` lists where each is read).
 
@@ -241,7 +258,10 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     changing through the menu;
   - `settings-players`: the players' and keys' checks on the run's table, through the menu and through a file;
   - `settings-next-start`: one start changes every row through the menu, a second start (a new store, the modules
-    registered as `main.c` does, the file read) has each value from the file, and the modules read it.
+    registered as `main.c` does, the file read) has each value from the file, and the modules read it;
+  - `settings-old-names`: an alias on a made-up table from the command line (`--fast 0`, bare, `--fast=7` refused),
+    the environment and the file (read, rewritten under the new key; the new name first or after it wins; a wrong
+    type refused), with the new name winning in each layer; the real table's `--vsync` an option word.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
   hooks checks, the three outputs, check mode) and the real table's outputs against the committed files.
 - `uv run python tools/settings/gen.py --check` (gate step 14).

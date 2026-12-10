@@ -29,8 +29,16 @@
   "value.on": "Ligado",
   "value.off": "Desligado",
 
-  "setting.vsync.label": "V-Sync",
-  "setting.vsync.help": "Ligado mostra os quadros no ritmo de 60 Hz do console, sem cortes na imagem, como o console faz. Desligado mostra cada quadro assim que fica pronto: o jogo continua a 60 quadros por segundo, mas a imagem pode cortar.",
+  "setting.present-mode.label": "Modo de apresentação",
+  "setting.present-mode.help": "Como cada imagem pronta chega à sua tela. O jogo mantém os seus 60 quadros por segundo em todos os modos; isto só muda como a imagem encontra a atualização do monitor.",
+  "setting.present-mode.choice.auto": "Automático",
+  "setting.present-mode.choice.auto.help": "Mailbox quando o driver de vídeo oferece; senão FIFO relaxado; senão FIFO.",
+  "setting.present-mode.choice.fifo": "FIFO (V-Sync)",
+  "setting.present-mode.choice.fifo.help": "Cada imagem espera numa fila pela próxima atualização do monitor: sem cortes, mas com um pouco mais de atraso e, num monitor de 60 Hz, uma imagem repetida de vez em quando.",
+  "setting.present-mode.choice.mailbox": "Mailbox",
+  "setting.present-mode.choice.mailbox.help": "A imagem mais nova é mostrada a cada atualização, sem fila: sem cortes e sem atraso a mais.",
+  "setting.present-mode.choice.immediate": "Imediato",
+  "setting.present-mode.choice.immediate.help": "Cada imagem é mostrada na hora, mesmo no meio de uma atualização: o menor atraso, mas a imagem pode cortar.",
 
   "setting.vk-device.label": "Placa de vídeo",
   "setting.vk-device.help": "A placa de vídeo que desenha o jogo, quando este PC tem mais de uma que consegue.",

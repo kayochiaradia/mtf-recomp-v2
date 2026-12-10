@@ -71,6 +71,18 @@ typedef struct {
     int page;
 } CfgSection;
 
+// An old name of an option: the command line's --key, the environment's env and the settings file's key it had. Each
+// old value (from[k]) is read as the value to[k] of the option that replaced it; the new name wins when both are given.
+// doc: docs/dev/reference/settings.md#old-names
+typedef struct {
+    const char *key, *env;
+    CfgType type;                       // how the command line reads it (a bool's bare --key is 1)
+    int option;                         // the option it is read as
+    const char *const *from, *const *to;
+    int nvalues;
+    const char *help;                   // --help's line (English)
+} CfgAlias;
+
 // The rows are in menu order: by page, then section, then order. Sections are by page, in the page's order.
 typedef struct {
     const CfgOption *options;
@@ -81,6 +93,8 @@ typedef struct {
     int npages;
     const CfgSection *sections;
     int nsections;
+    const CfgAlias *aliases;
+    int naliases;
 } CfgTable;
 
 extern const CfgTable CFG_TABLE;   // cfg_table.c (generated)

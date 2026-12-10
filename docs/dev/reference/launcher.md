@@ -85,7 +85,7 @@ Only what must be passed (`command.rs`); each is an option of the settings table
 A value is not passed when the player already gave it: on the command line (`--gpu null`, `--gpu=null`) or in the
 environment (`MTF_GPU`, `MTF_SAVE_DIR`); the game reads those itself. The launcher's own arguments are none: every
 argument is the game's and goes after these, unchanged and in order (`MTF Recomp.exe --fullscreen 1`). Nothing the
-settings table owns is hard-coded: window mode, audio, V-Sync, graphics and the rest come from `settings.toml` and the
+settings table owns is hard-coded: window mode, audio, the present mode, graphics and the rest come from `settings.toml` and the
 game's defaults (`settings.md#precedence`).
 
 ## Watching the game

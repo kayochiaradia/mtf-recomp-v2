@@ -371,13 +371,20 @@ max = 1
 help = "keep the display from sleeping while the window is in front (Windows; window.md#keep-awake)"
 
 [[option]]
-key = "vsync"
-env = "MTF_VSYNC"
+key = "present-mode"
+env = "MTF_PRESENT_MODE"
+type = "str"
+default = "fifo"
+help = "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto (mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes (vk-present.md#present-mode)"
+
+[[option]]
+key = "precise-wait"
+env = "MTF_PRECISE_WAIT"
 type = "bool"
 default = "1"
 min = 0
 max = 1
-help = "V-Sync: frames shown at the console's 60 Hz display times, FIFO presents (0: shown as soon as drawn)"
+help = "the frame-pacing waits (the present thread's display slot, the window's texture) on one high-resolution timer per thread to just before the deadline, then a short spin (0: a timer made per wait, then 1 ms sleeps: the old waits) (kernel.md#sleeping-until-a-deadline)"
 
 [[option]]
 key = "shots"
@@ -723,6 +730,18 @@ type = "str"
 default = "@build/shaders"
 help = "folder of the dumped shaders"
 
+# ---- old names: an option renamed or replaced keeps its old command-line name, environment variable and settings-file
+# key, each old value read as a value of the option that replaced it (docs/dev/reference/settings.md#old-names). The
+# new name wins when both are given; a settings file's old line becomes the new key when the settings are next saved.
+
+[[alias]]
+key = "vsync"
+env = "MTF_VSYNC"
+type = "bool"
+to = "present-mode"
+values = [{ old = "1", new = "fifo" }, { old = "0", new = "mailbox" }]
+help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo; 0 (off, which gave mailbox where the driver had it) is mailbox"
+
 # ---- the menu's rows, in menu order. `applies` says what is true of the code today: "restart" when the module reads
 # the value once (at the start, or cached at first use), "live" when it reads it at every use or registers an applier.
 
@@ -737,11 +756,12 @@ kind = "toggle"
 applies = "live"
 
 [[row]]
-setting = "vsync"
+setting = "present-mode"
 page = "graphics"
 section = "picture"
-kind = "toggle"
+kind = "choice"
 applies = "live"
+choices = [{ value = "auto" }, { value = "fifo" }, { value = "mailbox" }, { value = "immediate" }]
 
 [[row]]
 setting = "cursor-hide"

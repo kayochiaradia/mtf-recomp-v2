@@ -184,6 +184,36 @@ void plat_sleep_ns(uint64_t ns) {
     while (plat_now_ns() < end) Sleep(ns > 2000000 ? 1 : 0);   // no timer, or it fired early
 }
 
+// doc: docs/dev/reference/kernel.md#sleeping-until-a-deadline
+// A high-resolution waitable timer wakes its waiter a few tens of microseconds after its due time, and up to about
+// half a millisecond under load; the last SPIN_NS before the deadline are spun (YieldProcessor) so the waiter returns
+// within microseconds of it. The timer is the thread's own, made once and kept for the thread's life (making one per
+// wait, as plat_sleep_ns does, costs two system calls a frame). The approach of the old project's sleep_until and
+// totk-pc-recomp's PLAT_WAIT_LATE_NS (a timer to a margin before the deadline, then a spin; read, the code is new).
+enum { SPIN_NS = 500000 };
+static int g_precise = 1;
+static __thread HANDLE t_timer;
+
+void plat_sleep_precise(int on) { __atomic_store_n(&g_precise, on != 0, __ATOMIC_RELAXED); }
+int plat_sleep_is_precise(void) { return __atomic_load_n(&g_precise, __ATOMIC_RELAXED); }
+
+void plat_sleep_until(uint64_t deadline) {
+    uint64_t now = plat_now_ns();
+    if (deadline <= now) return;
+    if (!plat_sleep_is_precise()) {
+        plat_sleep_ns(deadline - now);
+        return;
+    }
+    if (deadline - now > SPIN_NS) {
+        if (!t_timer) t_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)((deadline - SPIN_NS - now) / 100);   // relative, in 100 ns units
+        if (t_timer && SetWaitableTimerEx(t_timer, &due, 0, NULL, NULL, NULL, 0)) WaitForSingleObject(t_timer, INFINITE);
+        else if (deadline - now > 2000000) Sleep((DWORD)((deadline - now - SPIN_NS) / 1000000));   // no timer
+    }
+    while (plat_now_ns() < deadline) YieldProcessor();
+}
+
 // ---- faults
 static int (*g_retry)(const PlatFault *);
 static void (*g_crash)(const PlatFault *);
