@@ -97,3 +97,63 @@ the record emptied at each recording, the pipeline bind and the vertex buffers i
 the draw's values come from the very code that makes the calls with the switch off (a sink records instead of calling),
 so the two paths cannot compute different values; the check compares field by field, apart from the comparison that
 decides, and was shown to catch a broken comparison.
+
+## Driver banks built when read: measured, removed
+
+- totk-pc-recomp `runtime/vk_exec_draw.c` `c0_info`: bank 0 is filled only for a binding that reads it, per stage; its
+  inputs (the stage's storage slots and the base instance, or the compute dispatch's) are compared with that stage's
+  previous bank's, and when they are equal the previous bank's range is bound again: neither the fill nor the copy
+  is made. `BiMask` and `BiTest` keep, per pipeline, which slots each binding reads, so a draw rebuilds only the
+  bindings whose inputs changed.
+
+Tried on 2026-12-08 and 12-09 as a change that was never merged (`--vk-banks-lazy`): bank 0 built only for the stages
+whose bindings read it, once a draw. The replay thread's CPU time a draw on the practice court, off-screen, six
+interleaved runs a side (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, the tree of 86863e6 with the change): off
+4.54, 4.71, 4.50, 4.45, 4.62, 4.71 µs; on 4.47, 4.45, 4.42, 4.42, 4.29, 4.40 µs (means 4.59 and 4.41, lower in every
+pair). The rule set before the last three pairs asked for that, a pooled gain of 2.5 % or more, and no run of one
+side inside the other's range; the sides overlapped (4.45 off, 4.47 on), and the gain (0.18 µs a draw, about 0.2 ms of
+a frame at some 1,100 draws a frame) is smaller than the off side's own spread (0.26 µs). The mean frame time was
+17.3 ms on both sides. The tournament route cannot decide it (6.2 to 7.4 million draws a run). Removed: what changes
+nothing a player can measure in this game does not stay behind an option.
+
+## A program's shaders kept between draws: measured, removed
+
+- totk-pc-recomp `runtime/vk_pipeline.c` `key_hash`: the pipeline key hashed 8 bytes at a time; its comment says the
+  hash byte by byte cost more than the lookup it served.
+- Plano-8 (A3.4) asked for the bound program's shaders to be looked up once per program bind instead of under two
+  locks at every draw.
+
+Tried on 2026-12-08 as a patch that was never committed (`--vk-key-memo`): the replay kept the bound program's stage
+mask, shader keys and vertex shader from its last lookup while a count of the program table's changes stayed the same,
+and hashed the key 8 bytes at a time. On the practice court the lookup was skipped at 3.34 of 6.29 million draws
+(53 %); under `--vk-validation 1` 0 messages. The replay thread's CPU time a draw, off and on, 3 interleaved runs a
+side, off-screen (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11): practice 4.40, 4.34, 4.38 against 4.34, 4.16, 4.63 µs
+(means 4.37 and 4.38); tournament 8.10, 4.91, 6.23 against 4.66, 4.97 µs, inside that route's own spread. No gain
+beyond the runs' spread, so it was removed (the owner's rule: what changes nothing measurable in this game does not
+stay behind an option); the lookups stay as they were.
+
+## Descriptor sets reused: measured, not done
+
+- mkw-recomp `exec/vk_exec_bind.c` `dc_bind`: a cache of descriptor sets keyed by their descriptors, with the uniform
+  buffers' offsets moved out of the descriptors into dynamic offsets so that sets differing only there are equal; the
+  bind is not recorded when the same set with the same offsets is bound already.
+- totk-pc-recomp `runtime/vk_exec_draw.c`: per pipeline, which bindings each slot feeds (`BiMask`, `BiTest`), so a
+  draw builds again only the bindings whose inputs changed, and the fragment stage's set kept apart (`TOTK_FRAGSKIP`).
+
+Plano-8's rule for this one: first count how many graphics draws have the same inputs as the draw before them, and do
+it only at 15 % or more. A build of the tree of 2f86fb2 with the state change of the next commit and a counter (not
+committed) compared each graphics draw's descriptor writes with the previous graphics draw's in the same job: the same
+set layout, the same bindings, the back end's own banks by their bytes (so a bank equal to the one before counts as
+equal wherever the arena put it), the game's buffers by buffer, offset and range, textures and images by view and
+sampler. Measured on 2026-12-08 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440 in a window; the counts as
+logged at the last multiple of 20,000 draws of each run):
+
+| route | graphics draws | same set layout as the draw before | same inputs too |
+|---|---|---|---|
+| practice (100 s) | 440,000 | 249,742 | 12,845 (2.9 %) |
+| tournament (150 s) | 540,000 | 360,645 | 73,720 (13.7 %) |
+| adventure (380 s) | 1,880,000 | 909,587 | 170,474 (9.1 %) |
+
+Under 15 % on every route, so the set is not reused: at most one draw in seven would skip its descriptor writes and
+bind, and every draw would pay the comparison. Not measured: a cache over all earlier draws (mkw-recomp's), which can
+find equal sets the draw before does not have, at the cost of hashing every draw's descriptors.
