@@ -108,8 +108,9 @@ closes the software, instead of cutting it off (plano-10 D9). The game locks its
 close then comes to it as message 4 (ExitRequest), and the game answers by finishing what it does and unlocking
 (`UnlockExit`). Here:
 
-1. The present thread sees the window closed and starts the thread `close-wait` (it must not wait itself: it keeps
-   taking the game's frames).
+1. The present thread sees the window closed and hands it to the back end's thread `vk-close`
+   (`vk-backend.md#the-end-of-a-run`: the end of the run must not be on one of the back end's own threads), which
+   starts the thread `close-wait` and returns.
 2. `applet_exit_request` (`runtime/sdk/services/applet.c`) queues message 4 and signals the message event, as the
    focus messages are (`services.md`): `appletOE: exit requested (message 4 queued)`.
 3. `applet_exit_wait` waits for the unlock: `appletOE: exit unlocked (the answer to message 4)`.

@@ -1,7 +1,8 @@
 """Tests for the graphics tools: tools/gfx/capture_read.py on capture files written here record by record (every
 record type, a cut file, a malformed submission), and tools/survey/nvn_names.py (the kind rules, the file it writes,
-and its check against a made-up front end), tools/gfx/shader_stats.py on shaders made here, and
-tools/gfx/frame_stats.py on frame tables made here. No game files.
+and its check against a made-up front end), tools/gfx/shader_stats.py on shaders made here,
+tools/gfx/frame_stats.py on frame tables made here, and tools/gfx/pipe_keys.py on pipeline key files made here. No game
+files.
 """
 
 import contextlib
@@ -18,6 +19,7 @@ capture_read = load("tools/gfx/capture_read.py", "capture_read_test")
 nvn_names = load("tools/survey/nvn_names.py", "nvn_names_test")
 shader_stats = load("tools/gfx/shader_stats.py", "shader_stats_test")
 frame_stats = load("tools/gfx/frame_stats.py", "frame_stats_test")
+pipe_keys = load("tools/gfx/pipe_keys.py", "pipe_keys_test")
 
 
 def rec(kind: int, body: bytes) -> bytes:
@@ -289,6 +291,67 @@ class FrameStatsTest(unittest.TestCase):
     def test_missing_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(frame_stats.main([str(Path(tmp) / "none.log")]), 2)
+
+
+def fnv1a(data: bytes) -> int:
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) % (1 << 64)
+    return h or 1
+
+
+def key_record(vs: int, fs: int, target_format: int) -> bytes:
+    """A record as runtime/gfx/vk/vk_pipe_keys.c writes it: five 32-byte keys, the 224-byte state, the hash."""
+    keys = bytes([vs]) * 32 + (bytes([fs]) * 32 if fs else bytes(32)) + bytes(96)
+    state = struct.pack("<5Q16I2I8I2I2I", *([0] * 5), *([0] * 16), 0, 1, target_format, *([0] * 7), 0, 0, 0, 15)
+    state += bytes(48) + bytes([0, 3, 1, 0, 3, 0, 0, 0, 3]) + bytes(3) + struct.pack("<f", 1.0)
+    assert len(state) == 224
+    body = keys + state
+    return body + struct.pack("<Q", fnv1a(body))
+
+
+def key_file(records: list[bytes], count: int | None = None, version: int = 1) -> bytes:
+    n = len(records) if count is None else count
+    return struct.pack("<8sIIII", b"MTFPKEYS", version, 392, n, 0) + b"".join(records)
+
+
+class PipeKeysTest(unittest.TestCase):
+    """tools/gfx/pipe_keys.py on key files made here: pipelines per shader pair, and the files it must refuse."""
+
+    def test_pairs(self) -> None:
+        recs = [key_record(0xA1, 0xB2, 37), key_record(0xA1, 0xB2, 44), key_record(0xA1, 0xC3, 37), key_record(7, 0, 0)]
+        records, problems = pipe_keys.parse(key_file(recs))
+        self.assertEqual(problems, [])
+        self.assertEqual(len(records), 4)
+        self.assertEqual(records[0]["shaders"]["vs"], "a1" * 32)
+        self.assertEqual(records[1]["color_formats"][0], 44)
+        self.assertEqual((records[0]["topology"], records[0]["samples"]), ("triangles", 1))
+        self.assertNotIn("fs", records[3]["shaders"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vk-pipeline-keys-10de-2c02.bin"
+            path.write_bytes(key_file(recs))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pipe_keys.main([str(path)]), 0)
+            self.assertIn("4 pipelines, 3 vertex and fragment shader pairs", out.getvalue())
+            self.assertIn("    2  vs a1a1a1a1a1a1 fs b2b2b2b2b2b2", out.getvalue())
+
+    def test_refused(self) -> None:
+        recs = [key_record(0xA1, 0xB2, 37), key_record(0xA1, 0xC3, 37)]
+        self.assertTrue(pipe_keys.parse(key_file(recs, version=2))[1])
+        records, problems = pipe_keys.parse(key_file(recs)[:-10])   # cut
+        self.assertEqual((len(records), len(problems)), (1, 1))
+        bad = bytearray(key_file(recs))
+        bad[24 + 392 + 200] ^= 1   # a byte of the second record's state
+        records, problems = pipe_keys.parse(bytes(bad))
+        self.assertEqual(len(records), 1)
+        self.assertIn("record 1: its hash does not match", problems[0])
+        self.assertEqual(pipe_keys.parse(b"MTF")[1], ["3 bytes: no header"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "keys.bin"
+            path.write_bytes(bytes(bad))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(pipe_keys.main([str(path)]), 1)
 
 
 if __name__ == "__main__":

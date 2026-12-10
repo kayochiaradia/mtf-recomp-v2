@@ -6,7 +6,9 @@
 // bindings into its stage's range of the pipeline's one descriptor set (VK_STAGE_BINDINGS per stage) and makes the
 // module. A key found in no folder is translated on a dev machine (vk-translate): the shader's bytes are written to the
 // dump folder and the same tool runs on that one key, on a worker thread (the draws that need it are skipped and
-// logged until it is ready) or at once (replays: the picture of a frame does not depend on timing).
+// logged until it is ready) or at once (replays: the picture of a frame does not depend on timing). A translation is
+// loaded once per key and stage and shared by every front-end shader with that key; it may be loaded by key before
+// any of them exists (vk_shader_by_key: pipelines made ahead), and the first one made then adopts it.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,8 +21,21 @@
 #define strtok_r strtok_s   // the same contract in the Windows C library
 #endif
 
+// Two tables. A translation (TrEntry) is one per key and stage: its module, its interface, its module variants. It is
+// loaded on the first use of a front-end shader with that key, or ahead of it by key (vk_shader_by_key: pipelines made
+// before the game made the shader). A front-end shader (ShEntry) keeps what is its own (its id, its constants in bank
+// 1, its control section) and takes the translation's fields once that is loaded: two front-end shaders with one key
+// and different constants share one translation (an already loaded one is adopted, not loaded again).
+// doc: docs/dev/reference/vk-shaders.md#translations-and-front-end-shaders
+typedef struct TrEntry {
+    VkShader s;                // s.tid: the translation's number; s.id 0; s.tr NULL
+    int state;                 // 0 not looked up (or not found ahead of its use), 1 loaded or refused, 3 being loaded
+    int translating;           // a front-end shader with this key is being translated at run time (vk-translate)
+    PlatMutex var_lock;        // its module variants (pipelines are made on more than one thread)
+    struct TrEntry *next;
+} TrEntry;
 typedef struct ShEntry {
-    VkShader s;
+    VkShader s;                // s.tr: its translation
     int state;                 // 0 not looked up, 1 loaded or refused, 2 translating
     struct ShEntry *next;
 } ShEntry;
@@ -28,10 +43,13 @@ typedef struct Prog { uint64_t serial; uint32_t mask; uint64_t shader[8]; int al
 
 enum { BUCKETS = 4096 };
 static ShEntry *g_sh[BUCKETS];
+static TrEntry *g_tr[BUCKETS];
 static Prog *g_prog[BUCKETS];
-static PlatMutex g_lock;         // both tables; the translation queue
+static PlatMutex g_lock;         // the three tables; the translation queue
 static PlatCond g_cond;
-static uint64_t g_loaded, g_translated, g_missing, g_translate_ns;
+static PlatCond g_loaded_cond;   // a translation being loaded by another thread is done (with g_lock)
+static uint64_t g_ntr;           // translations made: the last tid
+static uint64_t g_loaded, g_translated, g_missing, g_translate_ns, g_ahead, g_adopted;
 static uint64_t g_bank1, g_bank1_none;   // loaded shaders that read bank 1; those of them with no constants
 static PlatThread *g_worker;
 static ShEntry *g_queue[256];
@@ -46,14 +64,35 @@ static const VkShaderStageFlagBits VKSTAGE[] = {VK_SHADER_STAGE_VERTEX_BIT, VK_S
 VkShaderStageFlagBits vk_shader_vk_stage(int nvn_stage) { return VKSTAGE[nvn_stage >= 0 && nvn_stage < 6 ? nvn_stage : 0]; }
 
 static uint32_t bucket(uint64_t id) { return (uint32_t)((id * 0x9E3779B97F4A7C15ull) >> 52) & (BUCKETS - 1); }
+static uint32_t key_bucket(const char *key, int stage) {
+    uint64_t h = 0xcbf29ce484222325ull ^ (uint64_t)stage;
+    for (int i = 0; i < 64 && key[i]; i++) h = (h ^ (uint8_t)key[i]) * 0x100000001b3ull;
+    return bucket(h);
+}
+
+// The translation of key and stage, made (not loaded) when new. Caller holds g_lock.
+static TrEntry *translation(const char *key, int stage) {
+    TrEntry **b = &g_tr[key_bucket(key, stage)];
+    for (TrEntry *t = *b; t; t = t->next)
+        if (t->s.stage == stage && !strcmp(t->s.key, key)) return t;
+    TrEntry *t = calloc(1, sizeof *t);
+    if (!t) rt_fatal("vk: out of host memory for a shader");
+    t->s.tid = ++g_ntr, t->s.stage = stage;
+    memcpy(t->s.key, key, 64);
+    t->next = *b, *b = t;
+    return t;
+}
 
 void vk_shader_note(const GfxShader *g) {
     ShEntry *e = calloc(1, sizeof *e);
+    if (!e) rt_fatal("vk: out of host memory for a shader");
     e->s.id = g->id, e->s.stage = g->stage, e->s.control = g->control, e->s.code = g->code;
     e->s.code_size = g->code_size, e->s.control_size = g->control_size;
     e->s.c1 = g->c1, e->s.c1_size = g->c1_size;   // kept by the front end (nvn-objects.md#programs)
     for (int i = 0; i < 32; i++) snprintf(e->s.key + 2 * i, 3, "%02x", g->key[i]);
     plat_mutex_lock(&g_lock);
+    e->s.tr = &translation(e->s.key, e->s.stage)->s;
+    e->s.tid = e->s.tr->tid;
     e->next = g_sh[bucket(g->id)], g_sh[bucket(g->id)] = e;
     plat_mutex_unlock(&g_lock);
 }
@@ -241,7 +280,6 @@ static int load(VkShader *s, char *why, size_t cap) {
         int ok = js && parse_json(s, js, njson, why, cap) && make_module(s, (uint32_t *)spv, nspv / 4, why, cap);
         if (!js) snprintf(why, cap, "%s.spv has no .json beside it in %s", s->key, d);
         free(spv), free(js);
-        if (ok) control_fields(s), bank1_check(s);
         return ok;
     }
     snprintf(why, cap, "no translation in %s", g_vkcfg.shader_dirs ? g_vkcfg.shader_dirs : "(no shader folder)");
@@ -274,17 +312,87 @@ static int translate(VkShader *s) {
     return rc == 0;
 }
 
-static void finish_load(ShEntry *e, int translated) {
-    char why[512] = "";
-    int r = load(&e->s, why, sizeof why);
+static TrEntry *tr_of(VkShader *s) { return (TrEntry *)(s->tr ? s->tr : s); }   // VkShader is TrEntry's first field
+
+// Loads translation t once, on any thread; one another thread is loading is waited for. 1 loaded, 0 refused (why
+// says why), -1 no translation file: looked for again at the next use (a run-time translation may write one). ahead:
+// loaded by key, before a front-end shader with it was used; such a load leaves a key being translated alone.
+// *already: it was loaded before this call.
+static int tr_load(TrEntry *t, int ahead, int *already, char *why, size_t cap) {
+    plat_mutex_lock(&g_lock);
+    while (t->state == 3) plat_cond_wait(&g_loaded_cond, &g_lock);
+    *already = t->state == 1;
+    if (t->state == 1 || (ahead && t->translating)) {
+        int r = t->state == 1 ? t->s.module != VK_NULL_HANDLE : -1;
+        snprintf(why, cap, "%s", r < 0 ? "being translated" : t->s.missing ? t->s.missing : "");
+        plat_mutex_unlock(&g_lock);
+        return r;
+    }
+    t->state = 3;
+    plat_mutex_unlock(&g_lock);
+    uint64_t t0 = plat_now_ns();
+    int r = load(&t->s, why, cap);
+    uint64_t ns = plat_now_ns() - t0;
+    if (r == 1 && ns > 2000000)
+        rt_log("vk shader %.16s: loading took %.1f ms%s", t->s.key, ns / 1e6, ahead ? " (ahead of its first use)" : "");
+    if (r == 0 && ahead)   // a front-end shader with it says so when it is used
+        rt_log("vk shader %.16s (%s), asked for ahead of its first use: it cannot be used: %s", t->s.key,
+               STAGE[t->s.stage], why);
+    plat_mutex_lock(&g_lock);
+    if (r == 0) t->s.missing = strdup(why);
+    if (r == 1) g_ahead += (uint64_t)ahead;
+    t->state = r < 0 ? 0 : 1;
+    plat_cond_broadcast(&g_loaded_cond);
+    plat_mutex_unlock(&g_lock);
+    return r;
+}
+
+// Front-end shader e takes its loaded translation's fields; its own stay (id, constants, control section).
+static void adopt(ShEntry *e, const TrEntry *t) {
+    VkShader own = e->s;
+    e->s = t->s;
+    e->s.id = own.id, e->s.tid = own.tid, e->s.tr = own.tr;
+    e->s.c1 = own.c1, e->s.c1_size = own.c1_size;
+    e->s.control = own.control, e->s.code = own.code;
+    e->s.control_size = own.control_size, e->s.code_size = own.code_size;
+    e->s.missing = NULL, e->s.var = NULL, e->s.nvar = 0;   // the variants are the translation's (vk_shader_module)
+    control_fields(&e->s), bank1_check(&e->s);
+}
+
+// Front-end shader e after its translation was looked for (r from tr_load). run: 0 no run-time translation, 1 one
+// ran and failed, 2 one ran and succeeded.
+static void settle(ShEntry *e, int r, int already, int run, const char *why) {
     if (r == 1) {
-        __atomic_add_fetch(translated ? &g_translated : &g_loaded, 1, __ATOMIC_RELAXED);
-    } else {
-        __atomic_add_fetch(&g_missing, 1, __ATOMIC_RELAXED);
-        e->s.missing = strdup(why);
+        adopt(e, tr_of(&e->s));
+        __atomic_add_fetch(run == 2 ? &g_translated : &g_loaded, 1, __ATOMIC_RELAXED);
+        if (already && !run) __atomic_add_fetch(&g_adopted, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    __atomic_add_fetch(&g_missing, 1, __ATOMIC_RELAXED);
+    e->s.missing = strdup(why);
+    if (run)
         rt_say("vk: shader %s (%s) cannot be used: %s. Its draws are skipped; translate it with `uv run python "
                "tools/shaders/translate_all.py --only %.16s`", e->s.key, STAGE[e->s.stage], why, e->s.key);
-    }
+    else
+        rt_say("vk: shader %s (%s) cannot be used: %s. Its draws are skipped%s", e->s.key, STAGE[e->s.stage], why,
+               r < 0 ? " (vk-translate 1 translates missing shaders on a machine with the project's tools)" : "");
+}
+
+static void finish_load(ShEntry *e, int translated) {
+    char why[512] = "";
+    int already = 0;
+    TrEntry *t = tr_of(&e->s);
+    int r = tr_load(t, 0, &already, why, sizeof why);
+    plat_mutex_lock(&g_lock);
+    t->translating = 0;
+    plat_mutex_unlock(&g_lock);
+    settle(e, r, already, translated ? 2 : 1, why);
+}
+
+static void mark_translating(ShEntry *e) {
+    plat_mutex_lock(&g_lock);
+    tr_of(&e->s)->translating = 1;
+    plat_mutex_unlock(&g_lock);
 }
 
 static void worker(void *arg) {
@@ -315,18 +423,16 @@ VkShader *vk_shader_get(uint64_t id) {
     if (st == 1) return &e->s;
     if (st == 2) return NULL;   // the worker has it
     char why[512] = "";
-    uint64_t t0 = plat_now_ns();
-    int r = load(&e->s, why, sizeof why);
-    if (r == 1) {
-        g_loaded++;
-        if (plat_now_ns() - t0 > 2000000)
-            rt_log("vk shader %.16s: loading took %.1f ms", e->s.key, (plat_now_ns() - t0) / 1e6);
-    } else if (r < 0 && g_vkcfg.translate == 2) {
+    int already = 0;
+    int r = tr_load(tr_of(&e->s), 0, &already, why, sizeof why);
+    if (r < 0 && g_vkcfg.translate == 2) {
+        mark_translating(e);
         finish_load(e, translate(&e->s));
     } else if (r < 0 && g_vkcfg.translate == 1 && g_qtail - g_qhead < 256) {
         rt_log("vk shader %s (%s) is not translated: translating it now; its draws are skipped until then", e->s.key,
                STAGE[e->s.stage]);
         e->state = 2;
+        mark_translating(e);
         plat_mutex_lock(&g_lock);
         if (!g_worker) g_worker = plat_thread_start(worker, NULL, 1 << 20, "vk-translate");
         g_queue[g_qtail++ % 256] = e;
@@ -334,21 +440,29 @@ VkShader *vk_shader_get(uint64_t id) {
         plat_mutex_unlock(&g_lock);
         return NULL;
     } else {
-        g_missing++;
-        e->s.missing = strdup(why);
-        rt_say("vk: shader %s (%s) cannot be used: %s. Its draws are skipped%s", e->s.key, STAGE[e->s.stage], why,
-               r < 0 ? " (vk-translate 1 translates missing shaders on a machine with the project's tools)" : "");
+        settle(e, r, already, 0, why);
     }
-    e->state = 1;
+    __atomic_store_n(&e->state, 1, __ATOMIC_RELEASE);
     return &e->s;
+}
+
+VkShader *vk_shader_by_key(const char *key, int stage) {
+    if (!key || stage < 0 || stage > 5) return NULL;
+    for (int i = 0; i < 64; i++)   // the name of its files: 64 lower-case hex digits and nothing else
+        if (!((key[i] >= '0' && key[i] <= '9') || (key[i] >= 'a' && key[i] <= 'f'))) return NULL;
+    if (key[64]) return NULL;
+    plat_mutex_lock(&g_lock);
+    TrEntry *t = translation(key, stage);
+    plat_mutex_unlock(&g_lock);
+    char why[512] = "";
+    int already = 0;
+    return tr_load(t, 1, &already, why, sizeof why) == 1 ? &t->s : NULL;
 }
 
 struct VkModVariant { VkSpirvChange c; VkShaderModule m; };
 
-VkShaderModule vk_shader_module(VkShader *s, const VkSpirvChange *c) {
-    if (!s->spv || (!c->demote_in && !c->demote_out && !c->uint_in && !c->sint_in)) return s->module;
-    for (int i = 0; i < s->nvar; i++)
-        if (!memcmp(&s->var[i].c, c, sizeof *c)) return s->var[i].m;
+// A new module variant of translation s (its variant lock held).
+static VkShaderModule make_variant(VkShader *s, const VkSpirvChange *c) {
     struct VkModVariant *v = realloc(s->var, (size_t)(s->nvar + 1) * sizeof *v);
     if (!v) return s->module;
     s->var = v, v = &s->var[s->nvar++];
@@ -370,8 +484,25 @@ VkShaderModule vk_shader_module(VkShader *s, const VkSpirvChange *c) {
     return v->m;
 }
 
+VkShaderModule vk_shader_module(VkShader *shader, const VkSpirvChange *c) {
+    TrEntry *t = tr_of(shader);   // the variants are its translation's: one set for every shader with its key
+    VkShader *s = &t->s;
+    if (!s->spv || (!c->demote_in && !c->demote_out && !c->uint_in && !c->sint_in)) return s->module;
+    plat_mutex_lock(&t->var_lock);
+    VkShaderModule m = VK_NULL_HANDLE;
+    for (int i = 0; i < s->nvar && !m; i++)
+        if (!memcmp(&s->var[i].c, c, sizeof *c)) m = s->var[i].m;
+    if (!m) m = make_variant(s, c);
+    plat_mutex_unlock(&t->var_lock);
+    return m;
+}
+
 void vk_shader_stats(uint64_t *loaded, uint64_t *translated, uint64_t *missing, uint64_t *translate_ns) {
     *loaded = g_loaded, *translated = g_translated, *missing = g_missing, *translate_ns = g_translate_ns;
+}
+
+void vk_shader_stats_ahead(uint64_t *ahead, uint64_t *adopted) {
+    *ahead = __atomic_load_n(&g_ahead, __ATOMIC_RELAXED), *adopted = __atomic_load_n(&g_adopted, __ATOMIC_RELAXED);
 }
 
 void vk_shader_destroy(void) {
@@ -380,14 +511,21 @@ void vk_shader_destroy(void) {
     plat_cond_broadcast(&g_cond);
     plat_mutex_unlock(&g_lock);
     if (g_worker) plat_thread_join(g_worker), g_worker = NULL;
+    uint64_t ntr = 0, usable = 0;
     for (int b = 0; b < BUCKETS; b++) {
-        while (g_sh[b]) {
+        while (g_sh[b]) {   // a front-end shader owns only why it cannot be used: the rest is its translation's
             ShEntry *e = g_sh[b];
             g_sh[b] = e->next;
-            if (e->s.module) vkDestroyShaderModule(g_vk.dev, e->s.module, NULL);
-            for (int v = 0; v < e->s.nvar; v++)
-                if (e->s.var[v].m && e->s.var[v].m != e->s.module) vkDestroyShaderModule(g_vk.dev, e->s.var[v].m, NULL);
-            free(e->s.var), free(e->s.spv), free(e->s.bind), free((void *)e->s.missing), free(e);
+            free((void *)e->s.missing), free(e);
+        }
+        while (g_tr[b]) {
+            TrEntry *t = g_tr[b];
+            g_tr[b] = t->next;
+            ntr++, usable += t->s.module != VK_NULL_HANDLE;
+            if (t->s.module) vkDestroyShaderModule(g_vk.dev, t->s.module, NULL);
+            for (int v = 0; v < t->s.nvar; v++)
+                if (t->s.var[v].m && t->s.var[v].m != t->s.module) vkDestroyShaderModule(g_vk.dev, t->s.var[v].m, NULL);
+            free(t->s.var), free(t->s.spv), free(t->s.bind), free((void *)t->s.missing), free(t);
         }
         while (g_prog[b]) {
             Prog *p = g_prog[b];
@@ -395,8 +533,12 @@ void vk_shader_destroy(void) {
             free(p);
         }
     }
+    g_ntr = 0;
     rt_log("vk shader: %llu loaded, %llu translated at run time (%.1f s), %llu unusable; %llu read bank 1 (their own "
-           "constants), %llu of them have none (read zeros: should be 0)", (unsigned long long)g_loaded,
-           (unsigned long long)g_translated, g_translate_ns / 1e9, (unsigned long long)g_missing,
-           (unsigned long long)g_bank1, (unsigned long long)g_bank1_none);
+           "constants), %llu of them have none (read zeros: should be 0); translations: %llu loaded and usable of the "
+           "%llu keys known, %llu loaded by key ahead of their first use, %llu shaders took one already loaded",
+           (unsigned long long)g_loaded, (unsigned long long)g_translated, g_translate_ns / 1e9,
+           (unsigned long long)g_missing, (unsigned long long)g_bank1, (unsigned long long)g_bank1_none,
+           (unsigned long long)usable, (unsigned long long)ntr, (unsigned long long)g_ahead,
+           (unsigned long long)g_adopted);
 }

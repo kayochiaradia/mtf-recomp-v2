@@ -2,13 +2,18 @@
 //   gfx-vk-spirv      pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1)
 //   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
 //   gfx-vk-viewport   a viewport past the device's limits: the target's extent and the clip-space correction
+//   gfx-vk-pipe-keys  the pipeline key list's file format (vk_pipe_keys.c)
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "nvn/nvn.h"
 #include "selftest.h"
 #include "vk/vk_exec.h"
+#include "vk/vk_int.h"
 
 // Two modules compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
 //   fragment: layout(location = 2) in vec4 a; layout(location = 0) out vec4 o; void main() { o = a; }
@@ -220,9 +225,112 @@ static void t_vk_viewport(Cpu *c) {
     CHECK(!same_windows(&sun, &v, id));
 }
 
+// The pipeline key list's format (vk_pipe_keys.c): records made from a key and its shaders name the shaders by key
+// and keep no run's ids; a file of them reads back whole; a cut file, bytes past its count, a changed byte, a repeated
+// record and records with fields out of range keep the valid records and ask for the file to be written again; another
+// magic, version or record size keeps none. doc: docs/dev/reference/vk-pipelines.md#the-key-list
+static VkGfxKey key_of(int n) {
+    VkGfxKey k;
+    memset(&k, 0, sizeof k);
+    k.shader[0] = 1000 + (uint64_t)n, k.shader[1] = 2000;   // per-run ids: never in a record
+    k.color_fmt[0] = VK_FORMAT_R8G8B8A8_UNORM, k.depth_fmt = VK_FORMAT_D32_SFLOAT;
+    k.topology_class = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, k.samples = 1, k.patch_points = 3, k.point_size = 1;
+    k.vattr[0] = (uint32_t)n, k.channel_mask = 0xf, k.sample_mask = 1;
+    return k;
+}
+
+static void rehash(VkKeyRec *x) {   // FNV-1a of the bytes before the hash, as a writer of the file makes it
+    const uint8_t *p = (const uint8_t *)x;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < offsetof(VkKeyRec, hash); i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    x->hash = h ? h : 1;
+}
+
+static size_t parsed(const uint8_t *b, size_t size, int *whole, uint64_t *bad) {
+    VkKeyRec *r = NULL;
+    size_t n = 0;
+    char why[200];
+    *whole = vk_keys_parse(b, size, &r, &n, bad, why, sizeof why);
+    free(r);
+    return n;
+}
+
+static void t_vk_pipe_keys(Cpu *c) {
+    (void)c;
+    VkShader vs = {0}, fs = {0};
+    for (int i = 0; i < 32; i++) snprintf(vs.key + 2 * i, 3, "%02x", i), snprintf(fs.key + 2 * i, 3, "%02x", 255 - i);
+    VkShader *st[5] = {&vs, &fs, NULL, NULL, NULL};
+    VkKeyRec r[4];
+    for (int i = 0; i < 3; i++) {
+        VkGfxKey k = key_of(i);
+        vk_keys_rec_make(&r[i], &k, st);
+    }
+    char why[160];
+    CHECK(vk_keys_rec_check(&r[0], why, sizeof why));
+    CHECK(r[0].key[0][0] == 0 && r[0].key[0][31] == 31 && r[0].key[1][0] == 255 && r[0].key[2][0] == 0);
+    CHECK(r[0].state.shader[0] == 0 && r[0].state.shader[1] == 0);   // the ids are not kept
+    CHECK(r[0].state.vattr[0] == 0 && r[1].state.vattr[0] == 1 && r[0].hash != r[1].hash);
+    size_t size = 0;
+    uint8_t *b = vk_keys_bytes(r, 3, &size);
+    CHECK(b && size == 24 + 3 * sizeof(VkKeyRec));
+    if (!b) return;
+    int whole;
+    uint64_t bad;
+    VkKeyRec *back = NULL;
+    size_t n = 0;
+    CHECK(vk_keys_parse(b, size, &back, &n, &bad, why, sizeof why) == 1);
+    CHECK(n == 3 && bad == 0 && back && !memcmp(back, r, sizeof(VkKeyRec) * 3));
+    free(back);
+    CHECK_EQ(parsed(b, size - 10, &whole, &bad), 2);   // cut: the two whole records
+    CHECK(!whole);
+    uint8_t *more = malloc(size + 5);
+    memcpy(more, b, size), memset(more + size, 0, 5);
+    CHECK_EQ(parsed(more, size + 5, &whole, &bad), 3);   // bytes past its count
+    CHECK(!whole);
+    memcpy(more, b, size);
+    more[24 + sizeof(VkKeyRec) + 200] ^= 1;   // a byte of the second record's state
+    CHECK_EQ(parsed(more, size, &whole, &bad), 2);
+    CHECK(!whole && bad == 1);
+    memcpy(more, b, size);
+    memcpy(more + 24 + 2 * sizeof(VkKeyRec), &r[0], sizeof r[0]);   // the third repeats the first
+    CHECK_EQ(parsed(more, size, &whole, &bad), 2);
+    CHECK(!whole && bad == 0);
+    static const struct { size_t at; uint32_t value; } WRONG[] = {{0, 'X'}, {8, 2}, {12, 391}};   // magic, version, size
+    for (size_t w = 0; w < sizeof WRONG / sizeof *WRONG; w++) {
+        memcpy(more, b, size);
+        memcpy(more + WRONG[w].at, &WRONG[w].value, 4);
+        CHECK_EQ(parsed(more, size, &whole, &bad), 0);
+        CHECK(!whole);
+    }
+    CHECK_EQ(parsed(b, 10, &whole, &bad), 0);
+    CHECK(!whole);
+    free(more), free(b);
+    b = vk_keys_bytes(r, 0, &size);   // an empty list is a whole file
+    CHECK_EQ(parsed(b, size, &whole, &bad), 0);
+    CHECK(whole);
+    free(b);
+    // fields out of range: each record refused on its own (the hash made again, as a foreign writer would)
+    for (int f = 0; f < 7; f++) {
+        VkKeyRec x = r[0];
+        if (f == 0) x.state.samples = 3;
+        if (f == 1) x.state.shader[2] = 7;
+        if (f == 2) x.state.color_fmt[1] = 5000;
+        if (f == 3) x.state.point_size = NAN;
+        if (f == 4) memset(x.key[0], 0, 32);
+        if (f == 5) x.state.topology_class = 2;
+        if (f == 6) x.state.pad[1] = 1;
+        rehash(&x);
+        CHECK(!vk_keys_rec_check(&x, why, sizeof why));
+    }
+    VkKeyRec ok = r[0];
+    rehash(&ok);
+    CHECK(vk_keys_rec_check(&ok, why, sizeof why));   // the hash made here is the file's
+}
+
 const SelfTest st_vk_parts[] = {
     {"gfx-vk-spirv", NULL, t_vk_spirv},
     {"gfx-vk-indirect", NULL, t_vk_indirect},
     {"gfx-vk-viewport", NULL, t_vk_viewport},
+    {"gfx-vk-pipe-keys", NULL, t_vk_pipe_keys},
     {NULL, NULL, NULL},
 };

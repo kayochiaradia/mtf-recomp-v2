@@ -16,18 +16,19 @@ primitive restart, rasterizer discard. The key (`VkGfxKey`) holds the rest: the 
 the vertex attributes the vertex shader reads, the attachments' formats, blending per target, the channel masks, the
 sample count and mask, alpha to coverage, depth clamp, the polygon mode, the point size and the device's depth mode.
 A pipeline is made on first use, on the replay thread, with dynamic rendering (no render pass objects), and kept for
-the run in a hash table by key. A compute pipeline's key is its shader.
+the run in a hash table by key; one an earlier run made is made ahead of its draw (`#made-ahead`). A compute pipeline's key is its shader.
 
 ### The layout
 
 One descriptor set per pipeline: each stage's bindings in its own range (`vk_shader.c` renumbers a module's bindings
-into its stage's range), one layout per program (its shaders), shared by every pipeline of that program.
+into its stage's range), one layout per program (its shaders' translations), shared by every pipeline of that program.
 
 ### Module variants
 
 Vulkan checks the interface between stages and the vertex input types, where the console's driver does not. Three
 cases in this game's shaders need the module changed for one pipeline (`vk_spirv.c`, on the SPIR-V words; a variant
-is made once per shader and change, and the shader's own module is used when nothing changes):
+is made once per translation and change, under the translation's lock (`vk-shaders.md#translations-and-front-end-shaders`),
+and the shader's own module is used when nothing changes):
 
 - **Integer vertex formats.** The translation reads every attribute as `vec4`; an attribute whose format is an
   integer (`R8G8B8A8_UINT`, ...) must be read by an integer input (the validation layer's 08733). The variant retypes
@@ -59,7 +60,109 @@ variables also leave the entry point's interface list.
 
 The driver's `VkPipelineCache`, read at the start from `<vk-cache-dir>/vk-pipelines-<vendor>-<device>-<driver>-<uuid>.bin`
 (one file per device and driver; the driver checks its own header too) and written at the end of the run (replacing
-the file whole). The log names the file and the bytes read and written.
+the file whole). The log names the file and the bytes read and written. A closed window ends the run on a thread of its
+own so that this write happens (`vk-backend.md#the-end-of-a-run`).
+
+### Saved during the run
+
+A run that ends without its end (a crash, the process killed, a lost GPU) wrote nothing before 2026-12-08, and the
+next start made every pipeline again. With `--vk-cache-autosave 1` (the default) a background thread, `vk-cache-save`
+(below normal priority, `plat_thread_background`), saves the cache once pipelines were made and none for 5 s; it looks
+twice a second. A save:
+
+- copies the cache's data (`vkGetPipelineCacheData`) holding the lock `g_cache_use` exclusive; every pipeline is made
+  holding it shared, so none is being made into the cache while the driver reads it. Vulkan allows both at once, but
+  Intel's Windows driver crashed on it (totk-pc-recomp issue 681), so the lock is taken on every driver;
+- only tries for the lock (2 ms steps, about 2 s), because a queued exclusive request on an SRW lock holds back new
+  shared ones and the replay thread's next pipeline would wait for the save; when pipelines kept being made it puts the
+  save off to its next round (logged, counted at the end);
+- writes nothing when the data has the size of the last write or of the file read at the start (nothing new);
+- writes the file after letting the lock go, with `plat_file_replace` (a write cut short never replaces the last whole
+  file).
+
+The end of the run stops the saver first, then writes as before (queuing for the lock). Each save is logged with the
+time the copy held pipeline making and the write's time; the end of the run counts the saves and those put off.
+
+Measured (2026-12-08, i9-11900K, RTX 5080, NVIDIA 621.47, 2560x1440 window, the practice route from an empty save,
+commit 6a41ae9 plus this change): the run killed at 90 s (`build/scratch/gpu/close_run.py 90 kill`) had saved 4 times
+(at 9, 27, 36 and 47 s: 2.2 to 3.9 MB, the copy holding pipeline making 0.4 to 0.8 ms, written in 2.8 to 4.5 ms, no
+save put off) and its 3,907,117-byte file was there after the kill; with `--vk-cache-autosave 0` the same kill left
+no file. The route run to its end afterwards made its 286 pipelines in 28.8 ms (longest 2.6 ms) from the first run's
+saved cache and in 185.3 ms (longest 15.0 ms) with the second's empty folder; its saver wrote nothing in the first case
+(the data never grew past the file read at the start).
+
+### The key list
+
+The driver's cache makes a pipeline made before cheaper, but the replay thread still asks for each one at its first
+draw. To make them before their draws, a start needs to know which: the key list,
+`<vk-cache-dir>/vk-pipeline-keys-<vendor>-<device>.bin` (`vk_pipe_keys.c`), holds one record per graphics pipeline a
+run made for a draw.
+
+- A record names its shaders by key (the SHA-256 of `sm86-shaders.md#the-key`, the same in every run), not by the
+  run's ids, and holds the rest of the pipeline's key (`VkGfxKey`) with those ids zeroed, then the FNV-1a hash of its
+  384 bytes: 392 bytes. The file starts with a 24-byte header: `MTFPKEYS`, the version (1), the record size and the
+  record count.
+- Records are kept in the order their pipelines were first made, without repeats (a set of record hashes), at most
+  32,768 (12.8 MB); past that new ones are not listed (logged once).
+- Validated where it enters, when the file is read: the header's magic, version and record size (another one: the
+  file is refused and written again from this run's pipelines); the count against the file's size (a cut file keeps
+  its whole records); each record's hash; each field's range (a known format, a topology class, a power-of-two sample
+  count, 1 to 32 patch points, booleans, no run's shader id, a finite point size). A refused or repeated record is
+  dropped and the file written again.
+- Written whole and atomically (`plat_file_replace`) when it has something new: by the cache saver after each of its
+  rounds (`#saved-during-the-run`; new keys even when the driver's cache already held their pipelines) and at the end
+  of the run. The log says how many were listed at the start, written, and new at the end.
+- Per vendor and device, not per driver: a driver update keeps the list (its pipelines are made again from it).
+
+`tools/gfx/pipe_keys.py FILE [--list] [--json]` reads it without the runtime (the format's second reader) and counts
+pipelines per vertex and fragment shader pair. The list holds the game's draw state and shader keys: it stays in the
+cache folder, never in git or a release.
+
+### Made ahead
+
+With `--vk-prewarm 1` (the default) the pipelines of the key list read at the start are made before the draws that
+need them (`vk_pipe_prewarm.c`), on background threads (`vk-prewarm`, below normal priority) started once the cache
+file was read, while the game boots: as many as half the logical processors less one, 1 to 6
+(`--vk-prewarm-threads N` sets the number). Each takes the next record of the list, in the order the pipelines were
+first made:
+
+- its shaders are loaded by key (`vk-shaders.md#translations-and-front-end-shaders`): translations, no game shader
+  yet. A record whose shader cannot be loaded is skipped;
+- what needs the device is checked before the pipeline is made: the targets' formats (with blending where it is on),
+  the depth and stencil formats, the sample count against the attachments', the vertex formats and offsets, the
+  geometry and tessellation stages, their topology and patch size, depth clamp, point and line polygon modes,
+  dual-source blending. A record that fails is skipped (the first eight logged with the reason);
+- the pipeline goes into the made table: graphics pipelines by translation, the key with each stage's translation
+  number (`VkShader.tid`) for the game shader's id, so the one made ahead is the one the draw finds. The draws' own
+  table (by the game's shader ids, the replay thread's) points into it; the made table owns the pipelines.
+
+A skipped record's draw makes its pipeline as before, and so does the draw of one whose making failed ahead. A draw
+that needs a pipeline still being made waits for it (counted; logged as a hitch past 17 ms): no draw is skipped and
+nothing is drawn otherwise. Layouts are by translation too, under the made table's lock (`g_made_lock`), which is never
+held while a pipeline is made.
+
+The end of the run logs the list's size, how many were made ahead and how long that took from the start, how many
+failed, were skipped or made by their draw first, and how many draws took one made ahead or waited for one.
+`<log>-vk-frames.tsv` gains `prewarm` (pipelines made ahead since the previous line) and `prewarm_wait_ms` (the replay
+thread's waits for them); its `pipelines` and `pipeline_ms` are the replay thread's own: made there, and its time on
+pipelines with those waits. The driver's own shader cache is not touched.
+
+Measured on 2026-12-08 (i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440 in a window; this
+change on 0c50ee2; `tools/gfx/hw_measure.py` routes, `--audio null`, a copy of the save). Per route a record run made
+the list and the cache in an empty folder; then 3 runs with `--vk-prewarm 0` and 3 with 1, interleaved, the cache
+file deleted before each and the list kept (it grows when a run meets pipelines the earlier ones did not):
+
+| route | replay thread's pipeline time, 0 | the same, 1 | made ahead, 1 | hitch lines, 0 / 1 | frames over 33.4 ms that made pipelines, 0 / 1 |
+|---|---|---|---|---|---|
+| practice (100 s) | 186.5, 263.0, 381.4 ms (287-288 made) | 7.8, 14.6, 6.7 ms (6 made) | 282 of 282 in 45-94 ms | 3 (one run) / 0 | 4-5 / 1 |
+| tournament (150 s) | 372.3, 372.9, 333.9 ms (581-619 made) | 15.9, 19.8, 6.9 ms (27, 29, 7 made) | 611-653 of 611-653 in 168-190 ms | 0 / 0 | 18-23 / 2-3 |
+| adventure (380 s) | 924.8, 90.1, 90.3 ms (129-130 made) | 5.3, 6.4, 5.5 ms (6 made) | 124 of 124 in 39-41 ms | 15 (the first run) / 0 | 4-7 / 1 |
+
+With 1 the replay thread makes the compute pipelines, which are not listed (6 on the court and in the adventure, 7 in
+the tournament), and
+those graphics pipelines the earlier runs had not met; no draw waited for one being made ahead, and the threads were
+done before the first frame was shown, so no frame of the opening movie ran beside them. The cache file was there
+after each window closed.
 
 ## What the console does
 
@@ -84,22 +187,40 @@ time (the game's shaders are already machine code).
 
 ## Options
 
-`--vk-cache-dir DIR` (default `build/cache`); `--vk-skip KEYS` for debugging; `--vk-unwritten-inputs 0|1` (default 1:
-a demoted input starts at (0, 0, 0, 1); 0 leaves it undefined, the behaviour before 2026-12-08).
+`--vk-cache-dir DIR` (default `build/cache`); `--vk-cache-autosave 0|1` (default 1: the cache saved during the run;
+0: written at the end of the run only, as before 2026-12-08); `--vk-prewarm 0|1` (default 1: the key list read and
+written, its pipelines made ahead of their draws; 0: neither, each pipeline made at its first draw, as before 2026-12-08); `--vk-prewarm-threads N` (default 0: half the logical processors less one, 1 to 6); `--vk-skip KEYS` for debugging;
+`--vk-unwritten-inputs 0|1` (default 1: a demoted input starts at (0, 0, 0, 1); 0 leaves it undefined, the behaviour
+before 2026-12-08).
 
 ## How to test it
 
 `gfx-vk-spirv` (no GPU, `runtime/tests/test_vk_parts.c`): the variant of a fragment and a geometry module compiled
 from GLSL, its demoted input a private variable with the (0, 0, 0, 1) initializer (the array one for each vertex),
 none with the option off, none on a demoted output. `gfx-vk-replay` makes graphics pipelines (indexed 8-bit, quads,
-textured) under the validation layer. The
+textured) under the validation layer. `gfx-vk-cache-autosave` (`runtime/tests/test_vk.c`): with the saver's quiet
+time made 100 ms, the cache file is written once while the back end still runs and not again with nothing new;
+`gfx-vk-window-closed`: the file written when the window closes and taken by the driver at the next start; `rwlock`
+(`runtime/tests/test_base.c`): the shared/exclusive lock. `gfx-vk-pipe-keys` (no GPU, `test_vk_parts.c`): records
+name their shaders by key and keep no run's ids; a file of them reads back whole; a cut file, bytes past its count, a
+changed byte, a repeated record and each field out of range keep the valid records and ask for the file again;
+another magic, version or record size keeps none. `tests/test_gfx_tools.py` checks `tools/gfx/pipe_keys.py` on files
+written by Python, and the self-tests' own key files read with it agree. `gfx-vk-prewarm` (`test_vk.c`): a second
+back end over the first one's folder, its cache deleted, makes the listed pipelines on its threads before any draw
+(one record whose shader has no files and one with 64 samples skipped, each counted), and the replay's draws take
+them with none made on the replay thread and none waited for, drawing `gfx-vk-replay`'s picture; also under
+`--vk-validation 1` (0 messages). The
 live route under `--vk-validation 1` checks every pipeline the game makes (run L91: 0 messages); a cold run with a new
 `--vk-cache-dir` measures creation.
 
 ## Known problems
 
-- Pipelines are made on the replay thread on first use, not ahead on workers: a scene that makes many at once waits
-  (the court's 246, inside its load screen today).
+- A pipeline no earlier run made (not in the key list) is made on the replay thread at its first draw; a scene that
+  makes many at once waits (the court's 246 on a first run, inside its load screen).
+- A draw that waits for a pipeline being made ahead waits for a below-normal-priority thread; totk-pc-recomp raises
+  that thread's priority (`docs/research/pipelines-ahead.md#made-ahead`). Not done: no draw waited in the measured runs (`#made-ahead`).
+- A listed record that is skipped (its shader cannot be loaded, the device lacks something) stays in the list and
+  is checked again at each start.
 - No pipeline libraries or shader objects (`VK_EXT_graphics_pipeline_library`, `VK_EXT_shader_object`) to cut that
   cost; not needed on the route measured.
 
@@ -107,6 +228,9 @@ live route under `--vk-validation 1` checks every pipeline the game makes (run L
 
 | File | Contents |
 |---|---|
-| `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines, the cache file |
+| `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines, the cache file and its saver |
+| `runtime/gfx/vk/vk_pipe_keys.c` | the key list: records, the file, its checks |
+| `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the threads, the device checks, the counts |
+| `tools/gfx/pipe_keys.py` | the key list read without the runtime |
 | `runtime/gfx/vk/vk_spirv.c` | module variants |
-| `runtime/gfx/vk/vk_shader.c` | modules and their variants per shader |
+| `runtime/gfx/vk/vk_shader.c` | modules and their variants per translation |

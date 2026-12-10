@@ -32,6 +32,27 @@ the module's bindings into its stage's range of the one descriptor set (`VK_STAG
 module. Vertex, fragment and passthrough geometry shaders keep their words for module variants
 (`vk-pipelines.md#module-variants`). A refused shader's draws are skipped and logged once with the reason.
 
+### Translations and front-end shaders
+
+What is loaded is a translation: one per key and stage, with its module, interface and module variants. A
+front-end shader (the game's, by run-unique id) keeps what is its own (its constants in bank 1, its control section,
+read for a compute program's bank-0 table) and takes its translation's fields when that is loaded. Two front-end
+shaders with one key and different constants share one translation: it is loaded once, not once each (before
+2026-12-08 each loaded and kept its own module). A translation has a number (`tid`) that is the same for every
+front-end shader with its key, which pipelines made ahead use (`vk-pipelines.md`).
+
+`vk_shader_by_key(key, stage)` loads a translation by key alone, on any thread, before the game made a shader with
+that key; the first front-end shader with the key then takes the loaded translation instead of reading its files
+again (counted at the end of the run: "N loaded by key ahead of their first use, M shaders took one already loaded").
+The key is checked where it enters: 64 lower-case hex digits and nothing else (the files' names are made from it),
+the stage 0 to 5. A key with no files is looked for again at its next use; a refused one (a wrong stage, a need the
+GPU lacks) is logged and stays refused. A translation that two threads ask for at once is loaded once: the second
+waits for the first. A key being translated at run time (`--vk-translate`) is left alone by a load ahead.
+
+A translation's module variants (`vk-pipelines.md#module-variants`) are made under a lock of its own, since
+pipelines may be made on more than one thread; before 2026-12-08 the list of variants was grown without one (only
+the replay thread made pipelines then).
+
 ### A shader not translated yet
 
 `--vk-translate` decides: 0 skips its draws (logged); 1 (the default on a development PC) writes the shader's bytes
@@ -57,7 +78,12 @@ compiles nothing.
 ## How to test it
 
 The self-test `gfx-vk-replay` loads its own two shaders through this path (their interface files are written by
-the test); the live route's end line counts loaded, translated and missing shaders.
+the test); the live route's end line counts loaded, translated and missing shaders. `gfx-vk-shader-by-key`
+(`runtime/tests/test_vk.c`): eight threads asking for two keys at once load each once and get the same translation; a
+wrong stage, a key with no files, an upper-case digit, a `../` and a 63-digit key give none; eight threads asking for
+16 module variants of one translation at once get one module per change and the translation holds 16 (with the lock
+removed the test failed or crashed in 5 runs of 5); the replay's front-end shaders with the two keys then take the
+loaded translations (the same module and `tid`), the third is loaded as before.
 
 ## Known problems
 
@@ -71,5 +97,5 @@ the test); the live route's end line counts loaded, translated and missing shade
 
 | File | Contents |
 |---|---|
-| `runtime/gfx/vk/vk_shader.c` | lookup, needs, renumbering, modules, run-time translation |
+| `runtime/gfx/vk/vk_shader.c` | translations and front-end shaders, lookup by id and by key, needs, renumbering, modules and their variants, run-time translation |
 | `runtime/core/base/json.c/.h` | the JSON reader |

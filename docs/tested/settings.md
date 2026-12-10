@@ -212,6 +212,7 @@ its first commit (both variants).
 | `vk-indirect-draws` | `vk_exec_indirect.c`: `vk_indirect_set`, at each indirect draw | `settings-next-start` | `ui-appliers` |
 | `vk-viewport-fix` | `vk_exec.c`: `vk_viewport_fix_set`, at each draw's viewports | `settings-next-start` | `ui-appliers` |
 | `vk-mem-trim` | `vk_mem.c`: `vk_mem_trim_set`, at each sweep | `settings-next-start` | `ui-appliers` |
+| `vk-prewarm` | `vk_pipe.c` `vk_pipe_cache_load`, at the back end's start (the key list read, the prewarm's threads started) | `settings-next-start` | `gfx-vk-prewarm` (2026-12-08): with 1 the listed pipelines are made before the draws and the draws take them; game runs on three routes with 0 and 1 (`../dev/reference/vk-pipelines.md#made-ahead`) |
 | `vk-translate` | `vk_shader.c`: `g_vkcfg.translate`, at each missing shader | `settings-next-start` | `ui-appliers` |
 | `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
 | `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |

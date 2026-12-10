@@ -19,6 +19,9 @@ void plat_thread_join(PlatThread *t);       // waits for fn to return, then free
 void plat_thread_detach(PlatThread *t);     // frees t; the thread runs on
 uint32_t plat_thread_id(void);              // the calling thread's OS id
 void plat_yield(void);                      // gives the rest of the time slice to another ready thread
+// The calling thread runs below normal priority from now on: background work (a cache saved, pipelines made ahead)
+// that must not take a core from the game's threads when they want it.
+void plat_thread_background(void);
 uint32_t plat_cpu_count(void);              // logical processors of the host
 // The host processor's name as the system gives it (Windows: the registry's ProcessorNameString, what Task Manager
 // shows; Linux: /proc/cpuinfo's "model name"); 0 and "" when it gives none. doc: docs/dev/reference/perf-monitor.md#the-sources
@@ -37,6 +40,15 @@ void plat_cond_wait(PlatCond *c, PlatMutex *m);
 int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns);   // 0 on timeout (a spurious wakeup returns 1)
 void plat_cond_signal(PlatCond *c);
 void plat_cond_broadcast(PlatCond *c);
+// A lock held shared by many or exclusive by one (an SRW lock; pthread_rwlock_t). Zero-initialised is ready. A
+// waiting exclusive request may hold back new shared ones: a thread that must not stall the shared holders tries it.
+#define PLAT_RWLOCK_BYTES 64
+typedef struct { _Alignas(8) unsigned char o[PLAT_RWLOCK_BYTES]; } PlatRwLock;
+void plat_rw_lock_shared(PlatRwLock *l);
+void plat_rw_unlock_shared(PlatRwLock *l);
+void plat_rw_lock(PlatRwLock *l);           // exclusive
+int plat_rw_trylock(PlatRwLock *l);         // exclusive; 1 when taken (no wait)
+void plat_rw_unlock(PlatRwLock *l);         // exclusive
 
 // ---- time
 uint64_t plat_now_ns(void);                 // monotonic, high resolution, arbitrary epoch

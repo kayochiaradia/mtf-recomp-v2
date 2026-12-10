@@ -29,7 +29,7 @@ exclusive full screen; it does not capture the mouse or grab the keyboard (the p
 front with the focus unless `--window-focus 0`, hides the pointer over the picture and keeps the display awake while
 in front: `window.md`. A swapchain out of date
 is made again. Closing the window ends the run (logged "the window was closed"; `app/main.c` first asks the game to
-close and waits for its answer and for a save commit under way, 3 s at most: `window.md#closing`). `--window 0` draws off-screen (for screenshots and replays). The settings menu is drawn over the picture after
+close and waits for its answer and for a save commit under way, 3 s at most: `window.md#closing`; the back end hands the close to a thread of its own, `vk-close`, so that the end of the run writes the pipeline cache: `vk-backend.md#the-end-of-a-run`). `--window 0` draws off-screen (for screenshots and replays). The settings menu is drawn over the picture after
 the blit (`ui.md#the-vulkan-overlay`): the swapchain's images are also colour attachments for it.
 
 ### V-Sync
@@ -62,7 +62,9 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   buffer, summed per frame).
 - `<log>-vk-frames.tsv`, one line per frame shown: frame, display time, queued-to-done and done-to-shown times, the
   time shown, the frame's GPU work, and what the back end did since the previous line: pipelines made and their
-  time, MiB of texture uploads, recording time, the game's waits for the GPU. That names a slow frame's cause.
+  time, MiB of texture uploads, recording time, the game's waits for the GPU, pipelines made ahead (`prewarm`) and
+  the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`: `vk-pipelines.md#made-ahead`). That
+  names a slow frame's cause.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
   `<log>-frames.tsv`, and the longest gaps with those columns.

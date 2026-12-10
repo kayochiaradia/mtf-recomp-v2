@@ -131,7 +131,7 @@ static void on_present(uint64_t frames, uint64_t display_ns) {
     frames_on_present(frames, display_ns);
 }
 
-// The player closed the window (called on the present thread, which must not wait). As the console's HOME menu does,
+// The player closed the window (called on the back end's vk-close thread, vk-backend.md#the-end-of-a-run). As the console's HOME menu does,
 // the game is asked to close: with its exit locked (it locks it early and keeps it), message 4, which it answers by
 // finishing what it does and unlocking. A thread "close-wait" waits for that answer and then for a save commit under
 // way, CLOSE_WAIT_NS in all, says which happened, and ends the run. doc: docs/dev/reference/window.md#closing

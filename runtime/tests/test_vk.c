@@ -508,9 +508,339 @@ static void t_vk_import(Cpu *c) {
     gfx_backend_set(before);
 }
 
+// A back end made over a fresh folder `selftest-<name>`, its pipeline cache file deleted (only this run may write it),
+// the synthetic capture replayed with the replay's own end held back: the back end is still running, with pipelines
+// made. NULL when it could not be made (the reason checked and logged).
+static void held_finish(void) {}
+static const GfxBackend *made_over(const char *name, VkConfig *cfg, void (*on_close)(void), char *dir, size_t dcap,
+                                   char *cache, size_t ccap) {
+    char why[512], path[1100];
+    CHECK(st_folder(name, dir, dcap));
+    CHECK(plat_mkdir_p(dir));
+    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
+    CHECK(write_capture(path));
+    gfx_host_set(replay_host());
+    *cfg = (VkConfig){cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir, name, ".",
+                      on_close, 0};
+    cfg->pools = cfg_str("vk-pools");
+    const GfxBackend *be = vk_backend_make(cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) {
+        rt_say("selftest: %s: the Vulkan back end could not be made: %s", name, why);
+        gfx_host_set(NULL);
+        return NULL;
+    }
+    snprintf(cache, ccap, "%s", vk_pipe_cache_path());
+    plat_file_delete(cache);
+    return be;
+}
+
+static void replay_held(const GfxBackend *be, const char *dir) {
+    char why[512], path[1100];
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
+    uint64_t made0, made, failed, ns, max_ns, loaded;
+    vk_pipe_stats(&made0, &failed, &ns, &max_ns, &loaded);
+    GfxBackend held = *be;
+    held.finish = held_finish;
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    CHECK_EQ(replay_run(path, &held, &o, &st, why, sizeof why), 0);
+    vk_pipe_stats(&made, &failed, &ns, &max_ns, &loaded);
+    CHECK(made > made0);
+}
+
+static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_close)(void), char *dir, size_t dcap,
+                                  char *cache, size_t ccap) {
+    const GfxBackend *be = made_over(name, cfg, on_close, dir, dcap, cache, ccap);
+    if (be) replay_held(be, dir);
+    return be;
+}
+
+static int vk_skipped(const char *test) {
+    char why[512];
+    int devices = vk_backend_list_devices(why, sizeof why);
+    if (devices > 0) return 0;
+    rt_say("selftest: %s skipped: no usable Vulkan device on this PC (%s)", test, devices < 0 ? why : "none");
+    return 1;
+}
+
+// The window closed: the present thread sees it and the run must end in full on a thread that is not the back end's,
+// so that the pipeline cache is written (it ended on vk-present and returned before writing it: docs/dev/symptoms.md).
+// After the replay the close is asked of the present thread. Afterwards the cache file exists, and the driver takes it
+// when the back end is made again. doc: docs/dev/reference/vk-backend.md#the-end-of-a-run
+static const GfxBackend *g_close_be;
+static int g_closed;
+static const char *g_closed_on;
+static void closed(void) {   // the game's on_close ends the process; this one ends the back end and says so
+    g_closed_on = vk_sync_own_thread();
+    g_close_be->finish();
+    __atomic_store_n(&g_closed, 1, __ATOMIC_RELEASE);
+}
+
+static void t_vk_window_closed(Cpu *c) {
+    (void)c;
+    char why[512], dir[1000], cache[1300];
+    if (vk_skipped("gfx-vk-window-closed")) return;
+    VkConfig cfg;
+    g_closed = 0, g_closed_on = NULL;
+    const GfxBackend *be = g_close_be = replayed("vk-close", &cfg, closed, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    vk_present_close();
+    uint64_t end = plat_now_ns() + 30000000000ull;
+    while (!__atomic_load_n(&g_closed, __ATOMIC_ACQUIRE) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    CHECK(__atomic_load_n(&g_closed, __ATOMIC_ACQUIRE));
+    if (!__atomic_load_n(&g_closed, __ATOMIC_ACQUIRE)) {   // the close was not seen: end the back end here
+        be->finish();
+        gfx_host_set(NULL);
+        return;
+    }
+    CHECK(g_closed_on == NULL);   // the end ran on a thread of its own, not on vk-present
+    uint64_t n = 0;
+    uint8_t *data = plat_file_read(cache, &n);
+    CHECK(data && n > 0);
+    free(data);
+    cfg.on_close = NULL;   // the next start reads the file: the driver must take it
+    be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (be) {
+        uint64_t made, failed, ns, max_ns, loaded;
+        vk_pipe_stats(&made, &failed, &ns, &max_ns, &loaded);
+        CHECK_EQ(loaded, n);
+        be->finish();
+    }
+    gfx_host_set(NULL);
+}
+
+// The cache saved during the run (--vk-cache-autosave 1, the quiet time made 100 ms): after the replay made pipelines
+// the saver writes the file while the back end still runs, once; with nothing new made it does not write again.
+// doc: docs/dev/reference/vk-pipelines.md#saved-during-the-run
+static void t_vk_cache_autosave(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300];
+    if (vk_skipped("gfx-vk-cache-autosave")) return;
+    if (!cfg_bool("vk-cache-autosave")) {
+        rt_say("selftest: gfx-vk-cache-autosave skipped: --vk-cache-autosave 0");
+        return;
+    }
+    vk_pipe_saver_quiet(100000000ull);
+    VkConfig cfg;
+    const GfxBackend *be = replayed("vk-autosave", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (be) {
+        uint64_t end = plat_now_ns() + 10000000000ull;
+        while (!vk_pipe_saves() && plat_now_ns() < end) plat_sleep_ns(1000000);
+        CHECK_EQ(vk_pipe_saves(), 1);
+        uint64_t n = 0;
+        uint8_t *data = plat_file_read(cache, &n);
+        CHECK(data && n > 0);   // written before the end of the run
+        free(data);
+        plat_sleep_ns(1500000000ull);   // three of the saver's rounds with nothing new
+        CHECK_EQ(vk_pipe_saves(), 1);
+        be->finish();
+        gfx_host_set(NULL);
+    }
+    vk_pipe_saver_quiet(5000000000ull);
+}
+
+// A texture view stays where it is when later view ids are described: the replay thread keeps pointers to an open
+// pass's attachment views while guest threads describe new ids (one array grown by realloc moved them, and a draw read
+// a freed view: docs/dev/symptoms.md). doc: docs/dev/reference/vk-backend.md#textures
+static void t_vk_view_ids(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300];
+    if (vk_skipped("gfx-vk-view-ids")) return;
+    VkConfig cfg;
+    const GfxBackend *be = replayed("vk-view-ids", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    const VkTexView *before = vk_tex_view(RT_VIEW, "target", "selftest");
+    CHECK(before != NULL);
+    NvnTexView none = {0};
+    for (uint32_t id = 3; id < (1u << 20); id = id * 2 + 1) vk_tex_note_view(id, &none);   // the table grown 10 times
+    CHECK(vk_tex_view(RT_VIEW, "target", "selftest") == before);
+    CHECK(vk_tex_view((1u << 21) + 5, "target", "selftest") == NULL);   // never described
+    be->finish();
+    gfx_host_set(NULL);
+}
+
+static void rehash(VkKeyRec *r) {   // the record's FNV-1a, as vk_pipe_keys.c writes it
+    const uint8_t *p = (const uint8_t *)r;
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < offsetof(VkKeyRec, hash); i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    r->hash = h ? h : 1;
+}
+
+// Pipelines made ahead of their draws from the key list: a first back end replays the capture and writes the list; a
+// second one over the same folder, its pipeline cache deleted, makes the listed pipelines on its prewarm threads
+// before any draw, skipping one record whose shader has no files and one with a sample count no device has; then the
+// capture's draws take those pipelines (none made on the replay thread) and draw the same picture.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static void t_vk_prewarm(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300], keys[1300], why[512], path[1100];
+    if (vk_skipped("gfx-vk-prewarm")) return;
+    if (!cfg_bool("vk-prewarm")) {
+        rt_say("selftest: gfx-vk-prewarm skipped: --vk-prewarm 0");
+        return;
+    }
+    VkConfig cfg;
+    const GfxBackend *be = replayed("vk-prewarm", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    snprintf(keys, sizeof keys, "%s", cache);   // beside the cache, named by the device (known before the finish)
+    char *slash = strrchr(keys, '/');
+    if (slash)
+        snprintf(slash + 1, sizeof keys - (size_t)(slash + 1 - keys), "vk-pipeline-keys-%04x-%04x.bin",
+                 g_vk.props.vendorID, g_vk.props.deviceID);
+    be->finish();   // the list written
+    gfx_host_set(NULL);
+    uint64_t size = 0, bad = 0;
+    uint8_t *data = plat_file_read(keys, &size);
+    VkKeyRec *rec = NULL;
+    size_t n = 0;
+    CHECK(data && vk_keys_parse(data, (size_t)size, &rec, &n, &bad, why, sizeof why));
+    free(data);
+    CHECK(n >= 2);
+    if (n < 2) return free(rec);
+    VkKeyRec *more = realloc(rec, (n + 2) * sizeof *rec);
+    CHECK(more != NULL);
+    if (!more) return free(rec);
+    rec = more;
+    rec[n] = rec[0], memset(rec[n].key[0], 0xdd, 32), rehash(&rec[n]);   // no files with that key
+    rec[n + 1] = rec[0], rec[n + 1].state.samples = 64, rehash(&rec[n + 1]);   // no device has 64 samples
+    size_t bytes = 0;
+    uint8_t *file = vk_keys_bytes(rec, n + 2, &bytes);
+    CHECK(file && plat_file_replace(keys, file, bytes));
+    free(file), free(rec);
+    plat_file_delete(cache);
+    gfx_host_set(replay_host());
+    be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) return gfx_host_set(NULL);
+    uint64_t made, skip_shader, skip_device, failed, end = plat_now_ns() + 10000000000ull;
+    while (!vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    CHECK(vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed));
+    CHECK_EQ(made, n);
+    CHECK_EQ(skip_shader, 1);
+    CHECK_EQ(skip_device, 1);
+    CHECK_EQ(failed, 0);
+    uint64_t r0, r1, pfailed, ns, max_ns, loaded, waits, wait_ns, wait_max, used;
+    vk_pipe_stats(&r0, &pfailed, &ns, &max_ns, &loaded);
+    GfxBackend held = *be;
+    held.finish = held_finish;
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
+    CHECK_EQ(replay_run(path, &held, &o, &st, why, sizeof why), 0);
+    vk_pipe_stats(&r1, &pfailed, &ns, &max_ns, &loaded);
+    vk_pipe_ahead_stats(&waits, &wait_ns, &wait_max, &used);
+    CHECK_EQ(r1 - r0, 0);   // no graphics pipeline made on the replay thread
+    CHECK_EQ(used, n);
+    CHECK_EQ(waits, 0);     // all made before the replay began
+    uint64_t avail;
+    const uint8_t *img = replay_host()->gpu_to_host(READBACK, &avail);
+    CHECK(img && avail >= 64 * 256);
+    if (img) {   // the picture of gfx-vk-replay
+        CHECK_EQ(pixel(img, 8, 40), 0xff00ff00u);
+        CHECK_EQ(pixel(img, 24, 40), 0xff0000ffu);
+        CHECK_EQ(pixel(img, 48, 16), 0xffff0000u);
+        CHECK_EQ(pixel(img, 48, 48), 0xff204080u);
+    }
+    be->finish();
+    gfx_host_set(NULL);
+}
+
+// Translations loaded by key ahead of their first use (for pipelines made ahead of their draws), on any thread: a key with its files loads once however many threads ask at once; a wrong stage, a key with no files and a
+// key that is not 64 lower-case hex digits give none. The replay's front-end shaders with those keys then take the
+// loaded translation (the same module) instead of loading it again. Eight threads asking for a module's variants at
+// once get one variant per change (the variant list was grown without a lock before 2026-12-08).
+// doc: docs/dev/reference/vk-shaders.md#translations-and-front-end-shaders
+typedef struct { const char *key; int stage; VkShader *got; } ByKey;
+static void by_key_thread(void *arg) {
+    ByKey *k = arg;
+    k->got = vk_shader_by_key(k->key, k->stage);
+}
+
+enum { NCHANGE = 16 };
+static VkSpirvChange change_n(int i) {   // integer inputs, then outputs demoted one location each
+    return (VkSpirvChange){0, i < 2 ? 0 : 1u << (i - 2), i == 0, i == 1, 1};
+}
+typedef struct { VkShader *s; VkShaderModule m[NCHANGE]; int same; } VarCtx;
+static void variant_thread(void *arg) {
+    VarCtx *v = arg;
+    v->same = 1;
+    for (int i = 0; i < 20 * NCHANGE; i++) {
+        VkSpirvChange c = change_n(i % NCHANGE);
+        VkShaderModule m = vk_shader_module(v->s, &c);
+        if (i < NCHANGE) v->m[i] = m;
+        else v->same &= m == v->m[i % NCHANGE];
+    }
+}
+
+static void t_vk_shader_by_key(Cpu *c) {
+    (void)c;
+    char dir[1000], cache[1300], a1[65], b2[65], dd[65], bad[65];
+    if (vk_skipped("gfx-vk-shader-by-key")) return;
+    VkConfig cfg;
+    const GfxBackend *be = made_over("vk-by-key", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
+    if (!be) return;
+    for (int i = 0; i < 32; i++)
+        snprintf(a1 + 2 * i, 3, "a1"), snprintf(b2 + 2 * i, 3, "b2"), snprintf(dd + 2 * i, 3, "dd");
+    uint64_t ahead0, adopted0, ahead, adopted;
+    vk_shader_stats_ahead(&ahead0, &adopted0);
+    ByKey k[8];
+    PlatThread *t[8];
+    for (int i = 0; i < 8; i++) k[i] = (ByKey){i < 4 ? a1 : b2, i < 4 ? 0 : 1, NULL};
+    for (int i = 0; i < 8; i++) t[i] = plat_thread_start(by_key_thread, &k[i], 1 << 18, "by-key");
+    for (int i = 0; i < 8; i++)
+        if (t[i]) plat_thread_join(t[i]);
+    VkShader *vs = k[0].got, *fs = k[4].got;
+    CHECK(vs && vs->module && fs && fs->module);
+    for (int i = 1; i < 8; i++) CHECK(k[i].got == (i < 4 ? vs : fs));
+    vk_shader_stats_ahead(&ahead, &adopted);
+    CHECK_EQ(ahead - ahead0, 2);   // once each
+    CHECK(vk_shader_by_key(a1, 0) == vs);
+    CHECK(vk_shader_by_key(a1, 1) == NULL);   // its description says vertex
+    CHECK(vk_shader_by_key(dd, 0) == NULL);   // no files
+    snprintf(bad, sizeof bad, "%s", a1);
+    bad[5] = 'A';
+    CHECK(vk_shader_by_key(bad, 0) == NULL);
+    snprintf(bad, sizeof bad, "../%s", a1 + 3);
+    CHECK(vk_shader_by_key(bad, 0) == NULL);
+    CHECK(vk_shader_by_key(a1 + 1, 0) == NULL);   // 63 digits
+    CHECK(vk_shader_by_key(a1, 6) == NULL && vk_shader_by_key(a1, -1) == NULL && vk_shader_by_key(NULL, 0) == NULL);
+    VarCtx v[8];
+    for (int i = 0; i < 8; i++) v[i] = (VarCtx){vs, {0}, 0};
+    for (int i = 0; i < 8; i++) t[i] = plat_thread_start(variant_thread, &v[i], 1 << 18, "variants");
+    for (int i = 0; i < 8; i++)
+        if (t[i]) plat_thread_join(t[i]);
+    int agree = 1;
+    for (int i = 0; i < 8; i++) {
+        agree &= v[i].same;
+        for (int j = 0; j < NCHANGE; j++) agree &= v[i].m[j] && v[i].m[j] == v[0].m[j];
+    }
+    CHECK(agree);
+    CHECK_EQ(vs->nvar, NCHANGE);
+    CHECK(v[0].m[0] != vs->module);   // an integer input: a module of its own
+    replay_held(be, dir);
+    vk_shader_stats_ahead(&ahead, &adopted);
+    CHECK_EQ(adopted - adopted0, 2);   // the vertex and the first fragment program; the other was loaded as before
+    const VkShader *fvs = vk_shader_get(VS_ID), *ffs = vk_shader_get(FS_ID), *ff1 = vk_shader_get(FS1_ID);
+    CHECK(fvs && fvs->module == vs->module && fvs->tid == vs->tid && fvs->tr == vs);
+    CHECK(ffs && ffs->module == fs->module && ffs->tid == fs->tid);
+    CHECK(ff1 && ff1->module && ff1->tid != fs->tid && ff1->c1 != NULL);
+    be->finish();
+    gfx_host_set(NULL);
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
     {"gfx-vk-import", NULL, t_vk_import},
+    {"gfx-vk-window-closed", NULL, t_vk_window_closed},
+    {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},
+    {"gfx-vk-shader-by-key", NULL, t_vk_shader_by_key},
+    {"gfx-vk-view-ids", NULL, t_vk_view_ids},
+    {"gfx-vk-prewarm", NULL, t_vk_prewarm},
     {NULL, NULL, NULL},
 };

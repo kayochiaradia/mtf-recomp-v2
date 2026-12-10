@@ -36,7 +36,9 @@ timeline semaphore when it is queued; that value is the front end's fence. Three
 - `vk-complete` waits for the values in order, writes what the CPU must see after the GPU's work (`VkPost`: counter
   reports, timestamps, events, copy mode's write-backs), hands the job's command buffer, descriptor pools and arenas
   back and publishes the value as completed;
-- `vk-present` shows frames (`vk-present.md`).
+- `vk-present` shows frames (`vk-present.md`);
+- `vk-close`, only when the window is closed: ends the run (below, "The end of a run");
+- `vk-cache-save`, below normal priority: saves the pipeline cache during the run (`vk-pipelines.md#saved-during-the-run`).
 
 Lock order and every wait between threads: `runtime/gfx/README.md`. A back end made again in the same process (the
 self-tests make several) starts its queues, counters and its one-shot command buffer from nothing (`vk_sync_start`).
@@ -118,7 +120,9 @@ destination) it is the texture and memory is not read again. A texture the GPU n
 write is checked once a submission by a hash of its storage in 64 KiB chunks and changed chunks are uploaded again; a
 host write (a movie picture) and a GPU write into its storage through a buffer mark it too. Textures over one storage
 (same address, shape and tiling) whose colour formats have the same block size share one image, viewed in each
-format (`formats_alias`: the game's sRGB and UNORM pair of its final picture).
+format (`formats_alias`: the game's sRGB and UNORM pair of its final picture). The views of each texture view id are
+kept in pages of 1,024 ids that never move (`id_entry`): the replay thread holds pointers to an open pass's attachment
+views while guest threads describe new ids (one array grown by `realloc` before 2026-12-08 freed them under it).
 
 ### Transfers, reports and events
 
@@ -191,6 +195,14 @@ numbers: shaders loaded and translated, pipelines made and their time, GPU memor
 times, validation messages, mirrors or copies. A fatal error on one of the back end's own threads ends the run without
 waiting for the GPU (waiting would wait for itself).
 
+A closed window ends the run from a thread of its own. The present thread sees the close (the window's events are
+pumped there) and calls `vk_backend_window_closed`, which starts `vk-close` to run the configured `on_close`
+(`app/main.c`: the process exit, as `--seconds` ends it). So the end of the run never runs on `vk-present`: from there
+it would be on one of the back end's own threads and return before the pipeline cache is written. That was the case
+until 2026-12-08: 9 of 9 runs the owner ended by closing the window saved no cache, and the next start made its 775
+pipelines again (4.6 s; `docs/dev/symptoms.md`). `vk_present_close()` asks the same close with no window (the
+self-test `gfx-vk-window-closed`).
+
 ## What the console does
 
 The game records NVN commands into command memory and its driver turns them into the GPU's methods; the GPU executes
@@ -206,8 +218,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
   mirrors on a discrete GPU, or device copies when the driver cannot import (`vk-memory.md`), measured on the court:
   ~21 ms of GPU work a frame read in place over PCIe, ~2 ms with mirrors.
 - Ordering: a full memory barrier wherever a pass ends: correct, coarser than the console.
-- Pipelines are made on the replay thread on first use (`vk-pipelines.md`), not on a worker: with the disk cache the
-  practice scene's 324 take 32 ms in all, 230 ms with an empty cache, almost all inside the court's load screen.
+- Pipelines earlier runs listed are made on background threads at the start, before their draws
+  (`vk-pipelines.md#made-ahead`); the others on the replay thread on first use: with the list the practice route's
+  replay thread spent 7-15 ms on pipelines, 186-381 ms without it and with an empty cache (2026-12-08).
 - A lost GPU is reported, not recovered: `ARCHITECTURE.md` section 8 asks for one automatic device rebuild, not
   written in this phase.
 
@@ -222,6 +235,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-pools auto\|import\|mirror\|copy` | how the GPU reads the game's pools (`vk-memory.md`) |
 | `--vk-shaders`, `--vk-translate` | where translated shaders are and what a missing one does (`vk-shaders.md`) |
 | `--vk-cache-dir` | the pipeline cache's folder (`vk-pipelines.md`) |
+| `--vk-cache-autosave 0` | the pipeline cache written at the end of the run only, as before 2026-12-08 (default 1: also saved during the run, `vk-pipelines.md#saved-during-the-run`) |
+| `--vk-prewarm 0` | no pipeline key list read or written and no pipeline made ahead, as before 2026-12-08 (default 1: `vk-pipelines.md#made-ahead`) |
+| `--vk-prewarm-threads N` | threads that make pipelines ahead (default 0: half the logical processors less one, 1 to 6) |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
@@ -233,11 +249,16 @@ and events are written by the GPU as it reaches them; the display shows a presen
 
 - Self-tests (`--selftest`, no game, any Vulkan device; skipped with the reason without one): `gfx-vk-swizzle`
   (the block-linear order both ways), `gfx-vk-replay` (`replay.md#the-self-test`: a synthetic capture of three
-  frames drawn, copied and read back, CPU writes between frames, reports and events) and `gfx-vk-import`; without a
+  frames drawn, copied and read back, CPU writes between frames, reports and events), `gfx-vk-import` and
+  `gfx-vk-window-closed` (the close asked of the present thread ends the run on a thread that is not the back end's,
+  the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
+  (`vk-pipelines.md#saved-during-the-run`), `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`) and
+  `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`) and
+  `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`); without a
   GPU, `gfx-vk-spirv` (`runtime/tests/test_vk_parts.c`, `vk-pipelines.md#how-to-test-it`) and `gfx-vk-indirect`
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's
-  viewport does). The gate
+  viewport does) and `gfx-vk-pipe-keys` (the pipeline key list's format, `vk-pipelines.md#the-key-list`). The gate
   runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).

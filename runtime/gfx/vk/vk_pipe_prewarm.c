@@ -1,0 +1,187 @@
+// Pipelines made ahead of their draws (--vk-prewarm 1): at the start, a few background threads make the graphics
+// pipelines of the key list (vk_pipe_keys.c), the ones earlier runs made for draws, while the game boots, so that the
+// replay thread finds them made instead of making each at its first draw. doc: docs/dev/reference/vk-pipelines.md#made-ahead
+//
+// Each record's shaders are loaded by key (vk_shader_by_key: the translation, not yet any game shader); a record whose
+// shader cannot be loaded, or whose state this device cannot make (a format, a sample count, a stage, a limit), is
+// skipped and its draw makes it as before. The pipeline goes into the table of pipelines by translation (vk_pipe.c
+// vk_pipe_make_ahead); a draw that needs one still being made waits for it, so no draw is skipped or drawn otherwise.
+// The threads run below normal priority and end when the list is done or the run ends.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "vk_int.h"
+
+enum { MAX_THREADS = 6, DEVICE_LOGS = 8 };
+
+static PlatThread *g_thr[MAX_THREADS];
+static int g_nthr;
+static VkKeyRec *g_list;
+static size_t g_n;
+static size_t g_next;                    // the next record to take (atomic)
+static int g_stop;                       // the run ends: take no more (atomic)
+static int g_running;                    // threads not yet done (atomic)
+static uint64_t g_t0, g_end_ns;          // the start; when the last thread was done
+// atomics: made, their time and the longest, failed, skipped (a shader, the device), made already by a draw
+static uint64_t g_made, g_ns, g_max_ns, g_failed, g_skip_shader, g_skip_device, g_already, g_device_logs;
+
+static void add(uint64_t *v, uint64_t n) { __atomic_add_fetch(v, n, __ATOMIC_RELAXED); }
+
+static void max_of(uint64_t *v, uint64_t n) {
+    uint64_t old = __atomic_load_n(v, __ATOMIC_RELAXED);
+    while (n > old && !__atomic_compare_exchange_n(v, &old, n, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+
+static int format_has(VkFormat f, VkFormatFeatureFlags want, int buffer) {
+    VkFormatProperties p;
+    vkGetPhysicalDeviceFormatProperties(g_vk.pd, f, &p);
+    return ((buffer ? p.bufferFeatures : p.optimalTilingFeatures) & want) == want;
+}
+
+// Whether this device can make the record's pipeline as the draw path would; why says what not. The record's fields
+// were range-checked when the file was read (vk_keys_rec_check); these are the checks that need the device.
+static int device_ok(const VkGfxKey *k, VkShader *const st[6], char *why, size_t cap) {
+    const VkPhysicalDeviceLimits *L = &g_vk.caps.limits;
+    if ((st[2] && !g_vk.caps.geometry) || ((st[3] || st[4]) && !g_vk.caps.tess))
+        return snprintf(why, cap, "a geometry or tessellation stage"), 0;
+    if (!st[3] != !st[4] || (st[3] != NULL) != (k->topology_class == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST))
+        return snprintf(why, cap, "tessellation stages %d %d with topology class %u", !!st[3], !!st[4], k->topology_class), 0;
+    if (st[3] && (k->patch_points ? k->patch_points : 3u) > L->maxTessellationPatchSize)
+        return snprintf(why, cap, "%u patch points", k->patch_points), 0;
+    if ((k->depth_clamp && !g_vk.caps.feat.depthClamp) || (k->polygon_mode < 2 && !g_vk.caps.feat.fillModeNonSolid))
+        return snprintf(why, cap, "depth clamp or a point or line polygon mode"), 0;
+    uint32_t samples = k->samples ? k->samples : 1, ncolor = 0;
+    for (uint32_t t = 0; t < 8; t++) {
+        VkFormat f = (VkFormat)k->color_fmt[t];
+        if (!f) continue;
+        ncolor++;
+        int blend = (k->blend_enable >> t & 1) && !(k->color_int >> t & 1);
+        VkFormatFeatureFlags want = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | (blend ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT : 0);
+        if (!format_has(f, want, 0)) return snprintf(why, cap, "target %u's format %d", t, (int)f), 0;
+        for (int i = 0; blend && i < 4; i++) {
+            VkBlendFactor b = vk_state_blend_factor(k->blend[t][i]);
+            if (b >= VK_BLEND_FACTOR_SRC1_COLOR && b <= VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA && !g_vk.caps.dual_src)
+                return snprintf(why, cap, "dual-source blending"), 0;
+        }
+    }
+    VkFormat zs[2] = {(VkFormat)k->depth_fmt, (VkFormat)k->stencil_fmt};
+    for (int i = 0; i < 2; i++)
+        if (zs[i] && !format_has(zs[i], VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT, 0))
+            return snprintf(why, cap, "depth/stencil format %d", (int)zs[i]), 0;
+    VkSampleCountFlags counts = ncolor ? L->framebufferColorSampleCounts : 0;
+    if (zs[0] || zs[1]) counts = ncolor ? counts & L->framebufferDepthSampleCounts : L->framebufferDepthSampleCounts;
+    if (!ncolor && !zs[0] && !zs[1]) counts = L->framebufferNoAttachmentsSampleCounts;
+    if (!(counts & samples)) return snprintf(why, cap, "%u samples", samples), 0;
+    for (uint32_t loc = 0; loc < 16; loc++) {
+        if (!(st[0]->inputs_mask >> loc & 1)) continue;
+        const uint8_t *w = (const uint8_t *)&k->vattr[loc];
+        VkFormat vf = vk_state_vertex_format((int)vk_state_field(VKS_VATTR_FORMAT, w));
+        if (!vf) continue;   // read as (0, 0, 0, 1) from the default binding, as the draw path does
+        if (!format_has(vf, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT, 1) ||
+            vk_state_field(VKS_VATTR_OFFSET, w) > L->maxVertexInputAttributeOffset)
+            return snprintf(why, cap, "vertex attribute %u (format %d)", loc, (int)vf), 0;
+    }
+    return 1;
+}
+
+static void hex(const uint8_t key[32], char out[65]) {
+    static const char D[] = "0123456789abcdef";
+    for (int i = 0; i < 32; i++) out[2 * i] = D[key[i] >> 4], out[2 * i + 1] = D[key[i] & 15];
+    out[64] = 0;
+}
+
+static int any(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (p[i]) return 1;
+    return 0;
+}
+
+static void make_one(const VkKeyRec *r) {
+    VkShader *st[6] = {0};
+    char key[65], why[160];
+    for (int i = 0; i < 5; i++) {
+        if (!any(r->key[i], 32)) continue;
+        hex(r->key[i], key);
+        if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) {   // vk_shader.c logs why, once per translation
+            add(&g_skip_shader, 1);
+            return;
+        }
+    }
+    if (!device_ok(&r->state, st, why, sizeof why)) {
+        if (__atomic_fetch_add(&g_device_logs, 1, __ATOMIC_RELAXED) < DEVICE_LOGS)
+            rt_log("vk prewarm: a listed pipeline (vs %.12s) is not made ahead: this device lacks %s; its draw makes it",
+                   st[0]->key, why);
+        add(&g_skip_device, 1);
+        return;
+    }
+    VkGfxKey tk = r->state;
+    for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
+    uint64_t ns = 0;
+    int got = vk_pipe_make_ahead(&tk, st, &ns);   // 1 made, 0 made or being made by another thread, -1 failed
+    if (got > 0) add(&g_made, 1), add(&g_ns, ns), max_of(&g_max_ns, ns);
+    else if (got == 0) add(&g_already, 1);
+    else add(&g_failed, 1);
+}
+
+static void worker(void *arg) {
+    (void)arg;
+    plat_thread_background();
+    for (;;) {
+        if (__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) break;
+        size_t i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED);
+        if (i >= g_n) break;
+        make_one(&g_list[i]);
+    }
+    if (!__atomic_sub_fetch(&g_running, 1, __ATOMIC_ACQ_REL)) __atomic_store_n(&g_end_ns, plat_now_ns(), __ATOMIC_RELEASE);
+}
+
+// --vk-prewarm-threads, or 0: half the logical processors less one, 1 to 6 (the game's own threads keep the rest).
+static int thread_count(void) {
+    int64_t n = cfg_int("vk-prewarm-threads");
+    if (n <= 0) n = (int64_t)plat_cpu_count() / 2 - 1;
+    return n < 1 ? 1 : n > MAX_THREADS ? MAX_THREADS : (int)n;
+}
+
+void vk_prewarm_start(void) {
+    g_next = 0, g_stop = 0, g_nthr = 0, g_running = 0, g_end_ns = 0, g_device_logs = 0;
+    g_made = g_ns = g_max_ns = g_failed = g_skip_shader = g_skip_device = g_already = 0;
+    g_list = vk_keys_list(&g_n);
+    if (!g_n) return;
+    int want = thread_count();
+    g_t0 = plat_now_ns();
+    g_running = want;
+    for (int i = 0; i < want; i++)
+        if ((g_thr[g_nthr] = plat_thread_start(worker, NULL, 1 << 20, "vk-prewarm"))) g_nthr++;
+    if (g_nthr < want) __atomic_sub_fetch(&g_running, want - g_nthr, __ATOMIC_ACQ_REL);
+    rt_log("vk prewarm: making the %zu listed pipelines ahead of their draws on %d threads", g_n, g_nthr);
+}
+
+uint64_t vk_prewarm_made(void) { return __atomic_load_n(&g_made, __ATOMIC_RELAXED); }
+
+int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_device, uint64_t *failed) {
+    *made = __atomic_load_n(&g_made, __ATOMIC_RELAXED), *failed = __atomic_load_n(&g_failed, __ATOMIC_RELAXED);
+    *skip_shader = __atomic_load_n(&g_skip_shader, __ATOMIC_RELAXED);
+    *skip_device = __atomic_load_n(&g_skip_device, __ATOMIC_RELAXED);
+    return !__atomic_load_n(&g_running, __ATOMIC_ACQUIRE);
+}
+
+void vk_prewarm_stop(void) {
+    __atomic_store_n(&g_stop, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < g_nthr; i++) plat_thread_join(g_thr[i]);
+    if (g_n) {
+        uint64_t waits, wait_ns, wait_max, used, end = g_end_ns ? g_end_ns : plat_now_ns();
+        vk_pipe_ahead_stats(&waits, &wait_ns, &wait_max, &used);
+        rt_log("vk prewarm: %zu listed: %llu made ahead in %.0f ms from the start on %d threads (%.1f ms of making, "
+               "longest %.1f ms), %llu failed, %llu skipped for a shader that cannot be loaded and %llu for this device, "
+               "%llu made by their draw first; %s; draws took %llu made ahead and waited for one being made %llu times "
+               "(%.1f ms, longest %.1f ms)", g_n, (unsigned long long)g_made, (end - g_t0) / 1e6, g_nthr, g_ns / 1e6,
+               g_max_ns / 1e6, (unsigned long long)g_failed, (unsigned long long)g_skip_shader,
+               (unsigned long long)g_skip_device, (unsigned long long)g_already,
+               g_end_ns ? "the list was done" : "the run ended first", (unsigned long long)used,
+               (unsigned long long)waits, wait_ns / 1e6, wait_max / 1e6);
+    }
+    free(g_list);
+    g_list = NULL, g_n = 0, g_nthr = 0;
+}

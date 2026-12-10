@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <ucontext.h>
@@ -77,6 +78,8 @@ void plat_thread_detach(PlatThread *t) {
 
 uint32_t plat_thread_id(void) { return (uint32_t)syscall(SYS_gettid); }
 void plat_yield(void) { sched_yield(); }
+// Linux's nice value is per thread (a task): 10 is below the process's default 0, as Windows' BELOW_NORMAL.
+void plat_thread_background(void) { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); }
 
 uint32_t plat_cpu_count(void) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
@@ -119,6 +122,14 @@ int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns) {
 
 void plat_cond_signal(PlatCond *c) { pthread_cond_signal((pthread_cond_t *)c->o); }
 void plat_cond_broadcast(PlatCond *c) { pthread_cond_broadcast((pthread_cond_t *)c->o); }
+
+// glibc's PTHREAD_RWLOCK_INITIALIZER is all zero bytes too (the default kind, readers first)
+_Static_assert(sizeof(pthread_rwlock_t) <= PLAT_RWLOCK_BYTES, "pthread_rwlock_t");
+void plat_rw_lock_shared(PlatRwLock *l) { pthread_rwlock_rdlock((pthread_rwlock_t *)l->o); }
+void plat_rw_unlock_shared(PlatRwLock *l) { pthread_rwlock_unlock((pthread_rwlock_t *)l->o); }
+void plat_rw_lock(PlatRwLock *l) { pthread_rwlock_wrlock((pthread_rwlock_t *)l->o); }
+int plat_rw_trylock(PlatRwLock *l) { return pthread_rwlock_trywrlock((pthread_rwlock_t *)l->o) == 0; }
+void plat_rw_unlock(PlatRwLock *l) { pthread_rwlock_unlock((pthread_rwlock_t *)l->o); }
 
 // ---- time
 uint64_t plat_now_ns(void) {

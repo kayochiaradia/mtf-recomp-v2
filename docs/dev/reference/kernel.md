@@ -130,8 +130,9 @@ When the process ends, the exit hook writes: the exit code; every SVC reached wi
 
 ### Platform
 
-`runtime/platform/platform.h` is the only header that knows the operating system: threads (with a large reserved stack),
-locks and condition variables, the monotonic clock and sleeps, fixed-address memory reservations and commits, a fault
+`runtime/platform/platform.h` is the only header that knows the operating system: threads (with a large reserved stack;
+a background priority, below normal, for work such as the pipeline cache's saves), locks (exclusive, and shared/exclusive
+for the pipeline cache) and condition variables, the monotonic clock and sleeps, fixed-address memory reservations and commits, a fault
 hook, UTF-8 files, the process (its id, cryptographic random bytes, an exit that ends every thread). Windows (`win32/`):
 SRW locks, QPC, a high-resolution waitable timer for sleeps, a vectored exception handler. Linux (`linux/`): pthreads,
 `CLOCK_MONOTONIC`, `mmap` with `MAP_FIXED_NOREPLACE`, a SIGSEGV handler on an alternate stack. Nothing above `platform/`

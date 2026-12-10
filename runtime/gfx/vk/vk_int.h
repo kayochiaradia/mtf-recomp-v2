@@ -249,7 +249,9 @@ typedef struct {
     char type[24];          // texture/image: the GLSL type ("sampler2DArrayShadow", "image2D", ...)
 } VkBinding;
 typedef struct VkShader {
-    uint64_t id;            // the front end's id (gfx_shader)
+    uint64_t id;            // the front end's id (gfx_shader); 0 on a translation
+    uint64_t tid;           // its translation's number: one per key and stage, the same for every front-end shader
+    struct VkShader *tr;    // a front-end shader's translation (whose module variants it uses); NULL on a translation
     int stage;              // NVN stage: VS 0, FS 1, GS 2, TCS 3, TES 4, CS 5
     char key[65];
     VkShaderModule module;  // NULL: not usable (missing says why)
@@ -281,16 +283,22 @@ typedef struct VkShader {
 // doc: docs/dev/reference/vk-pipelines.md#module-variants
 typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in, init_in; } VkSpirvChange;
 uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, size_t *out_n, char *why, size_t cap);
-// The module of s with change c (the shader's own when c changes nothing; made once per change; the replay thread).
+// The module of s with change c (the shader's own when c changes nothing; made once per change of its translation,
+// under the translation's lock: any thread that makes pipelines).
 VkShaderModule vk_shader_module(VkShader *s, const VkSpirvChange *c);
 void vk_shader_note(const GfxShader *s);      // the front end made it (its bytes stay valid for the run)
 // The usable shader of front-end shader id: loaded on first use (translated first on a dev machine); NULL while a
 // translation runs or for an unknown id; a shader with module NULL cannot be used (missing says why, logged once).
 VkShader *vk_shader_get(uint64_t id);
+// The translation of key (64 hex digits) and stage, loaded ahead of any front-end shader with that key (any thread);
+// NULL when it has no translation file yet, is refused, or key or stage are not valid. A front-end shader with that
+// key made later adopts it. doc: docs/dev/reference/vk-shaders.md#translations-and-front-end-shaders
+VkShader *vk_shader_by_key(const char *key, int stage);
 VkShaderStageFlagBits vk_shader_vk_stage(int nvn_stage);
 void vk_program_note(const GfxProgram *p, int alive);
 int vk_program_get(uint64_t serial, uint32_t *mask, uint64_t shader[8]);   // 0 unknown program
 void vk_shader_stats(uint64_t *loaded, uint64_t *translated, uint64_t *missing, uint64_t *translate_ns);
+void vk_shader_stats_ahead(uint64_t *ahead, uint64_t *adopted);   // loaded by key ahead; front-end shaders adopting
 void vk_shader_destroy(void);
 
 // ---- NVN state objects (vk_state.c): the driver's bit layout, tools/survey/nvn_state_layout.py
@@ -349,9 +357,45 @@ VkPipe *vk_pipe_compute(VkShader *cs);
 void vk_pipe_cache_load(void);
 void vk_pipe_cache_save(void);
 void vk_pipe_cache_save_to(const char *path);   // the cache's data to another file
+// The replay thread's pipelines: made there, failed, its time on them (making, or waiting for one made ahead).
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded);
 void vk_pipe_destroy(void);
+void vk_pipe_saver_quiet(uint64_t ns);   // self-tests: the saver's quiet time (default 5 s)
+uint64_t vk_pipe_saves(void);            // saves of the cache during the run, by the saver
 enum { VK_STAGE_BINDINGS = 64 };   // bindings a stage may have in the pipeline's set (its own, renumbered)
+
+// ---- the pipeline key list (vk_pipe_keys.c): the graphics pipelines a run made for draws, kept beside the cache for
+// the next start. doc: docs/dev/reference/vk-pipelines.md#the-key-list
+enum { VK_KEYS_MAX = 32768 };      // records the list keeps
+typedef struct {
+    uint8_t key[5][32];            // the stages' shader keys, VS FS GS TCS TES (SHA-256: the same in every run); zeros: none
+    VkGfxKey state;                // the rest of the pipeline's key, its shader ids (per run) zeroed
+    uint64_t hash;                 // FNV-1a of the bytes before it
+} VkKeyRec;
+int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap);   // 1: a record this build can use (no device needed)
+void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[5]);
+// A key file's bytes: its whole, valid, distinct records in *out (malloc'd; *bad: those refused). 1 when the file was
+// whole and current; 0 when it must be written again (why says why: another format, cut, a bad or repeated record).
+int vk_keys_parse(const uint8_t *data, size_t size, VkKeyRec **out, size_t *n, uint64_t *bad, char *why, size_t cap);
+uint8_t *vk_keys_bytes(const VkKeyRec *r, size_t n, size_t *size);   // a key file of these records (malloc'd)
+void vk_keys_open(void);           // the start (the cache's load): reads the list
+void vk_keys_note(const VkGfxKey *k, VkShader *const st[5]);   // a pipeline made for a draw (any thread)
+int vk_keys_flush(void);           // writes the list when it has something new (the cache saver; the end of the run)
+VkKeyRec *vk_keys_list(size_t *n); // a copy of the records read at the start (malloc'd), in the order first made
+void vk_keys_close(void);
+
+// ---- pipelines made ahead of their draws from the key list (vk_pipe_prewarm.c; the made table in vk_pipe.c).
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+void vk_prewarm_start(void);       // the start, after the list was read: its threads begin
+void vk_prewarm_stop(void);        // the end: they stop after the one they are making; the counts logged
+uint64_t vk_prewarm_made(void);    // pipelines made ahead so far
+// Made ahead, skipped for a shader that cannot be loaded, for this device, failed; 1 when every thread is done.
+int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_device, uint64_t *failed);
+// The pipeline of translation key tk (shader[]: VkShader.tid) made ahead by a prewarm thread into the made table:
+// 1 made (*ns its time), 0 made or being made already, -1 failed (its draw makes it).
+int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns);
+// Draws that waited for a pipeline being made ahead, the time and the longest wait; draws that took one made ahead.
+void vk_pipe_ahead_stats(uint64_t *waits, uint64_t *wait_ns, uint64_t *wait_max, uint64_t *used);
 
 // ---- the replay of a submission (vk_exec*.c)
 typedef struct VkJob VkJob;
@@ -463,6 +507,11 @@ int vk_mem_trim_set(int on);
 int vk_indirect_set(int on);
 int vk_viewport_fix_set(int on);
 void vk_sync_serial_set(int on);   // vk-serial: each job waited for at once (vk_sync.c)
+void vk_present_close(void);        // as if the window's close button was pressed (also with no window)
+
+// The present thread saw the window close: on_close runs on a thread of its own, which can end the run in full.
+void vk_backend_window_closed(void);
+const char *vk_pipe_cache_path(void);   // the pipeline cache's file (after vk_pipe_cache_load)
 
 // A message logged once per `what` (vk_exec.c; any part of the back end may use it).
 void vk_exec_once(const char *what, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
