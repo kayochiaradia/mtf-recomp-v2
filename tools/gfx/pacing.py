@@ -3,11 +3,11 @@ waited before it went.
 
 doc: docs/dev/reference/vk-present.md#frame-pacing
 
-Why: the present-mode, precise-wait, late-frame and low-latency settings are each judged by the same route measured
-with the setting one way and the other (docs/tested/settings.md). This reads, for each run folder (one
-tools/gfx/hw_measure.py run: `build/hw/<label>-<route>/run<k>`), the back end's frame table `<log>-vk-frames.tsv` and
-the guest's `<log>-frames.tsv` (runtime/app/frames.c), keeps the frames whose guest present falls in the window, and
-prints per run and as the median over the runs of a label:
+Why: the present-mode and precise-wait settings (and late-frame and low-latency, removed after it) were each judged
+by the same route measured with the setting one way and the other (docs/tested/settings.md). This reads, for each
+run folder (one tools/gfx/hw_measure.py run: `build/hw/<label>-<route>/run<k>`), the back end's frame table
+`<log>-vk-frames.tsv` and the guest's `<log>-frames.tsv` (runtime/app/frames.c), keeps the frames whose guest
+present falls in the window, and prints per run and as the median over the runs of a label:
   host present interval  time between two presents of the present thread (shown_ms): mean, p50, p99, max, how many
                          over 17 and over 33 ms, and the commonest intervals at 1 ms (the cadence on the host side)
   display slot steps     the console's 60 Hz slots between two pictures: one period, two (the picture before was held
@@ -16,8 +16,9 @@ prints per run and as the median over the runs of a label:
                          slot, then the blit and the present call): what a lower latency shortens
   game present to slot   from the game's present call to the slot it was given, less the run's smallest such
                          difference (the two tables' clocks differ by a constant)
-and the log's end-of-run counts of late frames ("a little late", "a period late or more"). With late-frame = now a
-little-late frame is shown off the grid: its two steps count as "other", not as a picture held two periods.
+and the log's end-of-run counts of late frames ("a little late", "a period late or more"). Runs of the removed
+late-frame = now (tree 401400c) show a little-late frame off the grid: its two steps count as "other", not as a picture
+held two periods.
 
 Run: uv run python tools/gfx/pacing.py build/hw/fifo-1-serve/run1 build/hw/fifo-2-serve/run1 ... [--from 99]
      [--to 133] [--label fifo]      (several --label groups: --group fifo=dir,dir --group mailbox=dir,dir)

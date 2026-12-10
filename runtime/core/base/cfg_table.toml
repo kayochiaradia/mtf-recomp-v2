@@ -360,7 +360,7 @@ help = "keep the display from sleeping while the window is in front (Windows; wi
 key = "present-mode"
 env = "MTF_PRESENT_MODE"
 type = "str"
-default = "auto"
+default = "fifo"
 help = "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto (mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes (vk-present.md#present-mode)"
 
 [[option]]
@@ -371,20 +371,6 @@ default = "1"
 min = 0
 max = 1
 help = "the frame-pacing waits (the present thread's display slot, the window's texture) on one high-resolution timer per thread to just before the deadline, then a short spin (0: a timer made per wait, then 1 ms sleeps: the old waits) (kernel.md#sleeping-until-a-deadline)"
-
-[[option]]
-key = "late-frame"
-env = "MTF_LATE_FRAME"
-type = "str"
-default = "now"
-help = "a frame late for its 60 Hz slot by less than a period: now (shown at once, the slot phase kept: 18 to 24 ms on screen on a fast or variable-refresh monitor instead of 33) or slot (it takes the next slot, as the console's display does) (frame-pipeline.md#pacing)"
-
-[[option]]
-key = "low-latency"
-env = "MTF_LOW_LATENCY"
-type = "str"
-default = "off"
-help = "on: the game gets its next window texture only as early as its frame needs (the next slot minus the 90th percentile of recent frames' work plus 4 ms), so each picture is younger when shown; off: as soon as the texture is free (frame-pipeline.md#pacing)"
 
 [[option]]
 key = "shots"
@@ -712,8 +698,8 @@ key = "vsync"
 env = "MTF_VSYNC"
 type = "bool"
 to = "present-mode"
-values = [{ old = "1", new = "auto" }, { old = "0", new = "mailbox" }]
-help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is auto; 0 (off, which gave mailbox where the driver had it) is mailbox"
+values = [{ old = "1", new = "fifo" }, { old = "0", new = "mailbox" }]
+help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo; 0 (off, which gave mailbox where the driver had it) is mailbox"
 
 # ---- the menu's rows, in menu order. `applies` says what is true of the code today: "restart" when the module reads
 # the value once (at the start, or cached at first use), "live" when it reads it at every use or registers an applier.

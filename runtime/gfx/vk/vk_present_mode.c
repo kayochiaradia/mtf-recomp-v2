@@ -2,7 +2,8 @@
 // doc: docs/dev/reference/vk-present.md#present-mode
 //
 // The game paces itself to its 60 Hz slots (nvn_window.c); the present mode only decides how a picture handed over at
-// its slot meets the monitor's refresh. auto: MAILBOX where the surface offers it (the newest picture at each refresh:
+// its slot meets the monitor's refresh. The default is fifo (V-Sync, the console's display; docs/research/
+// present-modes.md#what-v2-measured). auto: MAILBOX where the surface offers it (the newest picture at each refresh:
 // no tearing, no queue, no second wait on the monitor's clock), else FIFO_RELAXED (a picture late for a refresh is
 // shown at once instead of a refresh later), else FIFO (every surface has it). A mode asked for that the surface lacks
 // falls back to auto's choice; vk_present.c warns. docs/research/present-modes.md says why the references choose
@@ -19,8 +20,8 @@ int vk_present_mode_parse(const char *value) {
         if (value && !strcmp(value, WANT[i])) return i;
     static int said;
     if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
-        rt_say("vk present: present-mode \"%s\" is not auto, fifo, mailbox or immediate: auto is used", value ? value : "");
-    return VK_PM_AUTO;
+        rt_say("vk present: present-mode \"%s\" is not auto, fifo, mailbox or immediate: fifo (the default) is used", value ? value : "");
+    return VK_PM_FIFO;
 }
 
 const char *vk_present_want_name(int want) { return want >= VK_PM_AUTO && want <= VK_PM_IMMEDIATE ? WANT[want] : "auto"; }

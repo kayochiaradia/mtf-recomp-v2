@@ -144,7 +144,7 @@ for the file, and the source below is used. When reading the file:
 An option that replaced another keeps the old one working, as an `[[alias]]` of the table: its key, variable and type,
 the option it now sets (`to`) and how each old value maps to a new one (`values`; a `bool` alias maps both `0` and
 `1`). `vsync` (`MTF_VSYNC`, bool) is the old name of `present-mode`: `1` (V-Sync on, the old default) is read as
-`auto`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. An old name works:
+`fifo`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. An old name works:
 
 - on the command line (`--vsync 0`, `--vsync=0`, a bare `--vsync` as `1`) and in the environment, one layer each as the
   new name, which wins when both are given; the log says it: `cfg: vsync=0 from command line is the old name of

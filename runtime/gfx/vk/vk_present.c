@@ -423,7 +423,6 @@ static void frame(Slot *s) {
     uint64_t done = plat_now_ns();
     {   // the console's display slot, in every present mode: when it would show this picture (replays unpaced: 0)
         uint64_t now = gfx_now_ns(), host = plat_now_ns();
-        gfx_frame_done(s->display_ns, now);   // the low-latency budget's measure (nvn_pace.c)
         if (s->display_ns > now)   // precise-wait: kernel.md#sleeping-until-a-deadline
             plat_sleep_until(host + (s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull));
     }

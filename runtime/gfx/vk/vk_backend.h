@@ -6,7 +6,7 @@
 
 // The present-mode setting's values (docs/dev/reference/vk-present.md#present-mode).
 typedef enum { VK_PM_AUTO, VK_PM_FIFO, VK_PM_MAILBOX, VK_PM_IMMEDIATE } VkPmWant;
-// A present-mode value as a VkPmWant; one that is none of them is VK_PM_AUTO, said once in the log.
+// A present-mode value as a VkPmWant; one that is none of them is VK_PM_FIFO (the default), said once in the log.
 int vk_present_mode_parse(const char *value);
 
 typedef struct {

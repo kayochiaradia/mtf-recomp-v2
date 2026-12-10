@@ -85,28 +85,23 @@ frame log).
 
 The display is a host clock at 60 Hz (`nvn_pace.c` `nvn_pace_slot`). A present takes a slot one period times the
 interval after the previous slot; interval 0 shows at once; a present late by a period or more starts a new phase at
-its own time. A present late by less than a period follows `late-frame`:
+its own time. A present late by less than a period takes the next slot, as the console's display shows a late picture
+at the next vertical blank: the picture before stays on screen two periods. That is the only rule, with no option.
 
-- `now` (the default): it is shown at once and the phase is kept: the next present's slot is still one period after
-  the slot it missed. On the monitor that picture follows the one before by 1 to 2 periods (5 ms late: 21.7 ms) and
-  the next comes sooner (11.7 ms), where the console's rule holds the picture before for two periods (33.3 ms). The old
-  project's `pace` (`runtime/nvn_api_obj.c:742-751` at cf470a7a: "Late by less than a period: present at once and keep
-  the phase") and mkw-recomp's pacer do this.
-- `slot`: it takes the next slot, as the console's display shows a late picture at the next vertical blank: the picture
-  before stays on screen two periods.
+Two other rules were built, measured and removed (the numbers: `vk-present.md#measured`,
+`docs/research/present-modes.md#what-v2-measured`):
 
-The end of the run logs the window's late presents ("N a little late (shown at once)" or "(next slot)", "N a period
-late or more (new phase)").
+- Showing such a frame at once and keeping the phase (the old project's `pace`, mkw-recomp's pacer; setting
+  `late-frame = now`). In this game it showed pictures off the 60 Hz grid far more often than the console's rule in
+  every comparison; the log counted 1,539 to 3,985 presents "a little late" in each of those runs of about 7,400 to
+  7,800 frames.
+- Delaying `AcquireTexture` until the next slot minus what a frame needs (mkw-recomp's `frame_jit.c`; setting
+  `low-latency`). The budget measured on this route, 31.7 ms, is over one period, so it could not act.
 
-`low-latency = on` (mkw-recomp's `frame_jit.c`, ported: `nvn_pace.c`): `AcquireTexture` also waits until the next
-slot minus what a frame needs, the 90th percentile of the last 32 frames' time from the acquire's return to the GPU
-finishing the frame (the back end reports each presented frame's GPU done, `gfx_frame_done`), plus 4 ms. The game then
-starts its frame later and the picture reaches its slot younger. Until 32 frames are measured, and with no slot yet,
-the acquire is not delayed; a slow frame raises the percentile at once. The window logs every 30 s and at the end the
-budget and the frames done after their slot ("nvn: low latency ..."); with `off` (the default) the budget is still
-measured and logged ("off: measured only").
+The end of the run logs the window's late presents ("N a little late (next slot)", "N a period late or more (new
+phase)").
 
-Both waits, the acquire's and the present thread's for each picture's slot (`vk-present.md#the-frame`), sleep with
+The two waits, the acquire's and the present thread's for each picture's slot (`vk-present.md#the-frame`), sleep with
 `plat_sleep_until` (`precise-wait`, `kernel.md#sleeping-until-a-deadline`).
 
 ### Measuring a run

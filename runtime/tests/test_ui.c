@@ -136,7 +136,7 @@ static void t_menu(Cpu *c) {
     act(&m, UI_ACT_DOWN, 0);
     CHECK_EQ(focused_row(&m), cfg_menu_row(s, "present-mode"));
     act(&m, UI_ACT_ACCEPT, 0);                                 // A on a choice row takes the next choice
-    CHECK(!strcmp(value_of(s, "present-mode"), "fifo"));
+    CHECK(!strcmp(value_of(s, "present-mode"), "mailbox"));   // the default is fifo; auto comes before it
     CHECK_EQ(ui_menu_restart_count(&m), 0);                     // both live: nothing waits
     act(&m, UI_ACT_RESTORE_TAB, 0);
     CHECK_EQ(m.dialog, UI_DLG_RESTORE);
@@ -144,7 +144,7 @@ static void t_menu(Cpu *c) {
     act(&m, UI_ACT_LEFT, 0);
     act(&m, UI_ACT_ACCEPT, 0);
     CHECK_EQ(m.dialog, UI_DLG_NONE);
-    CHECK(!strcmp(value_of(s, "present-mode"), "auto"));
+    CHECK(!strcmp(value_of(s, "present-mode"), "fifo"));
     CHECK(m.note[0] != 0);
     act(&m, UI_ACT_TAB_NEXT, 0);                               // Sound
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "sound"));
@@ -290,9 +290,9 @@ static void t_appliers(Cpu *c) {
     char why[256];
     int mode, full, remake;
 #define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
-    SET("present-mode", "fifo");
+    SET("present-mode", "auto");
     vk_present_wanted(&mode, &full, &remake);
-    CHECK_EQ(mode, VK_PM_FIFO);
+    CHECK_EQ(mode, VK_PM_AUTO);
     SET("present-mode", "immediate");
     vk_present_wanted(&mode, &full, &remake);
     CHECK(mode == VK_PM_IMMEDIATE && remake == 1);             // the swapchain is made again with the other mode
@@ -315,7 +315,7 @@ static void t_appliers(Cpu *c) {
     // back to the defaults, which the modules then hold again
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     vk_present_wanted(&mode, &full, &remake);
-    CHECK(mode == VK_PM_AUTO && full == 0);
+    CHECK(mode == VK_PM_FIFO && full == 0);
     CHECK(vk_mem_trim_set(-1) == 1 && vk_indirect_set(-1) == 1 && vk_viewport_fix_set(-1) == 1);
     CHECK(g_vkcfg.translate == 1 && g_vkcfg.serial == 0 && ui_size_percent() == 100);
 #undef SET

@@ -30,7 +30,7 @@ frames with `--shots`; both stay under `build/` (they show the game).
 
 | Setting | Applies | Proof (run: what was measured) |
 |---|---|---|
-| `vsync` | at once | R1: `cfg: vsync = 0 (menu)` at 108.22 s, then `vk present: swapchain 2405x1353, 3 images, MAILBOX` at 108.24 (FIFO before). The present thread's wait for the display slot, mean per frame: 7.1 ms (95-103 s), 14.9 ms (103-108 s, menu open), 0.16 to 0.23 ms from 111 s on. Frames shown: 57.5 to 60 a second before and 60.0 after: the game paces itself at 60 Hz, V-Sync off shows each frame sooner, not more often. R3: MAILBOX at 108.23 s, FIFO again at 124.45 s after Restore tab. R7: MAILBOX at 108.22 s. |
+| `present-mode` (named `vsync` in these runs; `vsync = 0` is now `mailbox`) | at once | R1: `cfg: vsync = 0 (menu)` at 108.22 s, then `vk present: swapchain 2405x1353, 3 images, MAILBOX` at 108.24 (FIFO before). The present thread's wait for the display slot, mean per frame: 7.1 ms (95-103 s), 14.9 ms (103-108 s, menu open), 0.16 to 0.23 ms from 111 s on. Frames shown: 57.5 to 60 a second before and 60.0 after: the game paces itself at 60 Hz, V-Sync off shows each frame sooner, not more often. R3: MAILBOX at 108.23 s, FIFO again at 124.45 s after Restore tab. R7: MAILBOX at 108.22 s. |
 | `fullscreen` | at once | R1, F11 (which sets this row through the menu, `cfg: fullscreen = 1 (menu)`): `the window is full screen (borderless, on its monitor)` at 116.23 s and `swapchain 2560x1440` at 116.26 (the monitor's size; 2405x1353 before); the window's client area 2560 x 1440 at 0,0 at 118 s; F11 again: `a window again` at 121.23 s, `swapchain 2405x1353` at 121.24. R7: full screen at 121.21 s (2560x1440 at 121.24), a window at 124.22 s (2405x1353 at 124.23). |
 | `vk-indirect-draws` | at once | R3 (on): `1830 indirect draws ..., 0 not drawn`. R2 (off at 23.27 s, before the first indirect draw): `0 indirect draws ..., 1576 not drawn`, `indirect draws not drawn: --vk-indirect-draws 0` at 92.6 s. (R1 had none: their shaders were still being translated.) |
 | `vk-viewport-fix` | at once | R3 (on, `--vk-viewport-max 16384`): 3,886 draws past the limit corrected by the program, 59,398 kept inside. R2 (off at 24.48 s, "so far 0 ... fixed, 0 kept"): 0 corrected, 97,650 kept. |
@@ -135,7 +135,8 @@ its first commit (both variants).
 
 | Setting | Read where | Saved, read at the next start | Its effect in the module (self-tests) |
 |---|---|---|---|
-| `vsync` | `vk_present.c`: `g_o.vsync`, set at the start and by its applier | `settings-next-start` | `ui-appliers` (the applier asks for the swapchain to be made again) |
+| `present-mode` | `vk_present.c`: `g_o.present_mode`, set at the start and by its applier | `settings-next-start` | `ui-appliers` (the applier asks for the swapchain to be made again); `present-mode` (the mode picked from what a surface offers) |
+| `precise-wait` | `platform` `plat_sleep_until`, at each frame-pacing wait (command line and environment only: no menu row) | not a menu row | `present-precise-wait` (never early; median lateness 0.001 ms against 0.321 ms) |
 | `fullscreen` | `vk_present.c`: `g_fullscreen`, the window's mode changed on the present thread | (default) | `ui-appliers` |
 | `cursor-hide` | `desktop.c`: its copy, set at the start and by its applier, read four times a second | `settings-next-start` (the desktop's copy at the next start) | `window-appliers` (the menu's change and Restore reach the copy); `window-cursor-rule` (2.5 s at rest, a controller, the menu, the focus) |
 | `keep-awake` | `desktop.c`: the same; the row is shown only where the system can do it (capability `keep-awake`: Windows) | `settings-next-start` | `window-appliers`; `window-awake-rule` (in front, not minimized) |
@@ -172,3 +173,14 @@ between a batch's start and its end would leave the shared memory's batch open),
 for its layout), `language` (the game reads it once), the players, the keyboard and its keys, `face-buttons`,
 `button-glyphs` and `hd-rumble` (made into devices, fonts and the vibration library at the start). What the live rows
 leave as it was when they change: `../dev/reference/vk-backend.md#settings-applied-at-once`.
+
+## Present pacing
+
+Ran 2026-12-09 and 2026-12-10 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, monitor 2560x1440 at 164.55 Hz with VRR,
+window 2405x1353, route `serve`, window 99 to 133 s, tree 401400c). `precise-wait` (3 runs a side): 34, 48 and 142
+pictures over 17 ms against 196 to 260 with `precise-wait=0` and 211 to 699 on fa794bb; kept, default on.
+`present-mode`: the gain over fa794bb is this together with mailbox; mailbox alone is inside the run-to-run spread; on
+2026-12-10 one `auto` run (748 pictures over 17 ms) was above every FIFO run (503 to 612), so the default is `fifo`.
+`precise-wait` was not shown with FIFO (precf 612 / 544 / 503 against fifo0 591 / 628). `late-frame=now` showed frames off the 60 Hz grid far more often than the console's rule in every
+comparison and `low-latency=on` measured a 31.7 ms budget, over one period: both removed (`vk-present.md#measured`,
+`../research/present-modes.md#what-v2-measured`).

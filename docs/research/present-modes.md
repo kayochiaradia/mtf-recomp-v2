@@ -1,4 +1,4 @@
-# Present modes: why the other recompilations default to mailbox
+# Present modes: why the other recompilations default to mailbox, and why this one defaults to FIFO
 
 Read 2026-12-08 for the owner's request to make mailbox the default in place of V-Sync, and to build what the other
 projects have around it. Each claim below is marked as **read** (a file and line of a project, at the commit given),
@@ -9,9 +9,9 @@ PC, `#what-v2-measured`). What was built: `../dev/reference/vk-present.md#presen
 
 | Project | Where (read only) | Commit | Licence | Use |
 |---|---|---|---|---|
-| mkw-recomp | local checkout | 97364a250b653bbfb0e747d75cedef3d0c3b2346 | MIT (Copyright (c) 2026 Adrià) | its default and reasons; the mailbox fallback; `frame_jit.c` ported (low latency) |
+| mkw-recomp | local checkout | 97364a250b653bbfb0e747d75cedef3d0c3b2346 | MIT (Copyright (c) 2026 Adrià) | its default and reasons; the mailbox fallback; `frame_jit.c` read and ported, measured and removed (`#what-was-taken-and-what-was-removed`) |
 | mkw-recomp, PR 462 review | the comment that records it, `runtime/gfx/nvn/host/gfx_present.c:146-153` at 97364a25 | c15bbd1e | MIT | why the tick is not locked to the monitor |
-| the old project (MTF Recomp) | local checkout | cf470a7a753d3ee1b8ea165717ed3923d40baa3d | the project's own | its default and reasons; its late-frame rule; its power-throttling opt-out (not taken) |
+| the old project (MTF Recomp) | local checkout | cf470a7a753d3ee1b8ea165717ed3923d40baa3d | the project's own | its default and reasons; its late-frame rule (taken, measured and removed); its power-throttling opt-out (not taken) |
 | totk-pc-recomp | `build/reference/totk-pc-recomp` | 1657c6b4 | MIT (Copyright (c) 2026 Valiantsin Dzerakh) | its default, its Steam Deck profile, its sleep margins |
 | mk8-pc-recomp (MK8DX) | local checkout (forked from totk-pc-recomp 0.5.1) | 1c2f403d6017be7411026f6f37c658490bdb9c27 | the project's own | its default and its Steam Deck profile (totk's) |
 | Longshot | `build/reference/longshot` | 802ab11 | GPL-3.0: reasons and behaviour only, no code | its Auto rule and the reasons in its comments and user docs |
@@ -101,12 +101,40 @@ board Valve, product Jupiter or Galileo) would be the follow-up; it was not buil
 
 ## What v2 measured
 
-**Measured** 2026-12-08 on this PC (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11), one monitor at 2560 x 1440 and
-164.554 Hz with adaptive sync, the game windowed (2405 x 1353) without the focus: the serve route
-(`docs/dev/game/routes/tournament-serve-vk.txt`, `tools/gfx/hw_measure.py --route serve`), 3 runs a side in alternation,
-the steady match from 99 to 133 s, `tools/gfx/pacing.py`. Every number is for this monitor only.
+**Measured** on this PC with `tools/gfx/hw_measure.py --route serve` (3 runs a side, alternating, the steady match from
+99 to 133 s) and `tools/gfx/pacing.py`. Every number is for this monitor only.
 
-MEASURED-TABLE
+Machine: i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, monitor 2560 x 1440 at 164.55 Hz with VRR in a 2405 x 1353
+window; route `serve`, window 99 to 133 s of each run; tree 401400c (`base` is fa794bb); runs of 2026-12-09 and
+2026-12-10. Decisions were taken within one day's runs. Per run, over the 34 s: pictures whose present came more than
+17 ms after the one before (the 60 Hz cadence is 16.67 ms) and the present interval's p99.
 
-What was not measured: any other refresh rate, VRR, full screen, AMD or Intel drivers (no FIFO_RELAXED surface here),
+| Side | Options | Pictures over 17 ms (runs) | Present interval p99 ms (runs) |
+|---|---|---|---|
+| base | fa794bb: FIFO, the old waits | 699 / 259 / 211 | 24.40 / 18.33 / 17.34 |
+| mbx0 | mailbox, `precise-wait=0` | 260 / 214 / 196 | 17.88 / 19.54 / 17.69 |
+| prec | auto (mailbox), `precise-wait=1` | 48 / 34 / 142 | 18.46 / 17.37 / 21.65 |
+| def | auto, `precise-wait=1`, `late-frame=now` (then the default) | 718 / 60 / 92 / 681 / 683 / 640 | 20.68 / 20.43 / 19.44 / 32.77 / 32.46 / 32.05 |
+| ll | def's options with `low-latency=on` | 648 / 672 / 546 | 31.94 / 33.23 / 33.03 |
+| fifo0 (12-10, same-day pass) | `fifo`, `precise-wait=0` | 591 / 628 (third run ended at about 66 s) | |
+| precf (12-10) | `fifo`, `precise-wait=1` | 612 / 544 / 503 | |
+| prec (12-10) | `auto` (mailbox), `precise-wait=1` | 133 / 210 / 748 | |
+
+Slot steps that were not one or two periods ("other": a picture off the 60 Hz grid) in the same window: prec 9, 2, 3;
+def 19, 35, 14, 1250, 1293, 1279 of about 2,000. Under load (12 busy processes from 90 s) the medians were: prec 53
+pictures over 17 ms, p99 20.66 ms; def 722, p99 21.93 ms.
+
+What was not measured: any other refresh rate, VRR on a monitor with a different range, full screen, AMD or Intel drivers (no FIFO_RELAXED surface here),
 Linux, the Deck.
+
+## What was taken and what was removed
+
+Four settings came out of this reading, each judged by the same route measured one way and the other; the rule for
+each was written before its runs, and an option whose gain stayed inside the run-to-run spread was removed.
+
+| Setting | From | Result | State |
+|---|---|---|---|
+| `precise-wait` | the sleep margins of totk-pc-recomp (`runtime/platform/platform.h:127-129` at 1657c6b4) and the old project's `sleep_until` (ideas; the code is new) | every prec run had fewer pictures over 17 ms (34 to 142) than every mbx0 run (196 to 260); median wake lateness 0.001 ms against 0.321 ms in the self-test | kept, default on, for its gain with mailbox (12-09); not shown with FIFO (12-10: precf 612 / 544 / 503 against fifo0 591 / 628); the console build's old waits are `precise-wait=0` |
+| `present-mode` | the four projects' defaults above | the gain over base is precise-wait together with mailbox; mailbox against FIFO alone (mbx0 against base) is inside the spread; in the same-day pass of 12-10 pictures over 17 ms were fifo0 591 / 628, precf 612 / 544 / 503, prec (auto = mailbox) 133 / 210 / 748: one auto run was above every FIFO run | kept as an option (`auto`, `fifo`, `mailbox`, `immediate`, `vsync` as the old name); default `fifo` |
+| `late-frame` (`now` or `slot`) | the old project's `pace()` (`runtime/nvn_api_obj.c:745` at cf470a7a) and mkw-recomp's pacer: a frame late by less than a period shown at once, the phase kept | `now` showed frames off the 60 Hz grid far more often than the console's rule (`slot`) in every comparison, with and without load | removed, with `now`; the console's rule is the behaviour |
+| `low-latency` (`off` or `on`) | mkw-recomp's `frame_jit.c` at 97364a25 (MIT): the acquire waits until the slot minus the 90th percentile of the last 32 frames' work plus 4 ms | the budget measured 31.7 ms on this route, over one 16.7 ms period, so it could not act; wait before present p50 0.38 / 0.38 / 0.48 ms against 0.38 for the defaults' lowest | removed, with its code, its tests and its use of mkw-recomp's file (no notice row remains) |

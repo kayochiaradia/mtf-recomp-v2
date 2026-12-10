@@ -25,7 +25,8 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `nvn_texture.c`, `nvn_layout.c/.h` | Textures and the builder's storage questions; the block-linear layout (ported, `THIRD_PARTY_NOTICES.md`) |
 | `nvn_shader.c` | Programs and shaders: checks, keys, the shader dump |
 | `nvn_cmdbuf.c/.h`, `nvn_cmdrec.c` | Command buffers, their memory accounting and handles; recording and decoding commands by signature |
-| `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's 60 Hz pacing, the work lock |
+| `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's textures and presents, the work lock |
+| `nvn_pace.c`, `nvn_pace.h` | The window's 60 Hz display slots of its presents: the console's late rule (`frame-pipeline.md#pacing`) |
 | `nvn_backend.c`, `gfx_backend.h` | The back-end interface and the active back end |
 | `nvn.h` | NVN types and signatures (h1k421, MIT, unchanged) |
 

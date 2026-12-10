@@ -118,7 +118,7 @@ static const CfgOption OPTIONS[] = {
     {"keep-awake", "MTF_KEEP_AWAKE", CFG_BOOL, "1", 0, 1,
      "keep the display from sleeping while the window is in front (Windows; window.md#keep-awake)",
      3},
-    {"present-mode", "MTF_PRESENT_MODE", CFG_STR, "auto", 0, 0,
+    {"present-mode", "MTF_PRESENT_MODE", CFG_STR, "fifo", 0, 0,
      "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto "
         "(mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the "
         "monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or "
@@ -129,16 +129,6 @@ static const CfgOption OPTIONS[] = {
      "the frame-pacing waits (the present thread's display slot, the window's texture) on one "
         "high-resolution timer per thread to just before the deadline, then a short spin (0: a timer "
         "made per wait, then 1 ms sleeps: the old waits) (kernel.md#sleeping-until-a-deadline)",
-     -1},
-    {"late-frame", "MTF_LATE_FRAME", CFG_STR, "now", 0, 0,
-     "a frame late for its 60 Hz slot by less than a period: now (shown at once, the slot phase kept: "
-        "18 to 24 ms on screen on a fast or variable-refresh monitor instead of 33) or slot (it takes "
-        "the next slot, as the console's display does) (frame-pipeline.md#pacing)",
-     -1},
-    {"low-latency", "MTF_LOW_LATENCY", CFG_STR, "off", 0, 0,
-     "on: the game gets its next window texture only as early as its frame needs (the next slot minus "
-        "the 90th percentile of recent frames' work plus 4 ms), so each picture is younger when shown; "
-        "off: as soon as the texture is free (frame-pipeline.md#pacing)",
      -1},
     {"shots", "MTF_SHOTS", CFG_STR, "", 0, 0,
      "frames to save as PNG in <shot-dir>: \"120,300\", \"100-200\" or \"100-600/100\" (empty: none)",
@@ -342,7 +332,7 @@ static const CfgChoice CHOICES_keyboard[] = {
 };
 static const char *const VALUES_keyboard_map_0[] = {"off"};
 static const CfgRule RULES_keyboard_map[] = {
-    {CFG_RULE_SETTING, 54 /* keyboard */, VALUES_keyboard_map_0, 1, 1, 0},
+    {CFG_RULE_SETTING, 52 /* keyboard */, VALUES_keyboard_map_0, 1, 1, 0},
 };
 
 static const CfgChoice CHOICES_face_buttons[] = {
@@ -376,7 +366,7 @@ static const CfgChoice CHOICES_hd_rumble[] = {
 };
 static const char *const VALUES_hd_rumble_0[] = {"1"};
 static const CfgRule RULES_hd_rumble[] = {
-    {CFG_RULE_SETTING, 56 /* vibration */, VALUES_hd_rumble_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 54 /* vibration */, VALUES_hd_rumble_0, 1, 0, 0},
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
 };
 
@@ -512,7 +502,7 @@ static const CfgRow ROWS[] = {
      .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_vk_device, .nrules = 1,
      .label = "setting.vk-device.label", .help = "setting.vk-device.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "audio-output", .option = 67 /* audio-output */, .page = 1, .section = 3, .order = 0,
+    {.id = "audio-output", .option = 65 /* audio-output */, .page = 1, .section = 3, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_audio_output, .nchoices = 4,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.audio-output.label", .help = "setting.audio-output.help", .value_default = NULL,
@@ -521,32 +511,32 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = 6 /* players */, .rules = NULL, .nrules = 0, .label = "setting.players.label",
      .help = "setting.players.help", .value_default = NULL, .value_changed = NULL, .flags = 0},
-    {.id = "keyboard", .option = 54 /* keyboard */, .page = 2, .section = 5, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "keyboard", .option = 52 /* keyboard */, .page = 2, .section = 5, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_keyboard, .nchoices = 3, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.keyboard.label",
      .help = "setting.keyboard.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "keyboard-map", .option = 55 /* keyboard-map */, .page = 2, .section = 5, .order = 1,
+    {.id = "keyboard-map", .option = 53 /* keyboard-map */, .page = 2, .section = 5, .order = 1,
      .kind = CFG_KIND_LINK, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 0, .step = 0, .unit = NULL, .opens = 7 /* keys */, .rules = RULES_keyboard_map, .nrules = 1,
      .label = "setting.keyboard-map.label", .help = "setting.keyboard-map.help",
      .value_default = "setting.keyboard-map.value.default", .value_changed = "setting.keyboard-map.value.changed",
      .flags = 0},
-    {.id = "face-buttons", .option = 58 /* face-buttons */, .page = 2, .section = 6, .order = 0,
+    {.id = "face-buttons", .option = 56 /* face-buttons */, .page = 2, .section = 6, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_face_buttons, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_face_buttons, .nrules = 1,
      .label = "setting.face-buttons.label", .help = "setting.face-buttons.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "button-glyphs", .option = 71 /* button-glyphs */, .page = 2, .section = 6, .order = 1,
+    {.id = "button-glyphs", .option = 69 /* button-glyphs */, .page = 2, .section = 6, .order = 1,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_button_glyphs, .nchoices = 9,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.button-glyphs.label", .help = "setting.button-glyphs.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "vibration", .option = 56 /* vibration */, .page = 2, .section = 7, .order = 0, .kind = CFG_KIND_TOGGLE,
+    {.id = "vibration", .option = 54 /* vibration */, .page = 2, .section = 7, .order = 0, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vibration, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.vibration.label",
      .help = "setting.vibration.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "hd-rumble", .option = 60 /* hd-rumble */, .page = 2, .section = 7, .order = 1, .kind = CFG_KIND_TOGGLE,
+    {.id = "hd-rumble", .option = 58 /* hd-rumble */, .page = 2, .section = 7, .order = 1, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_hd_rumble, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hd_rumble, .nrules = 2, .label = "setting.hd-rumble.label",
      .help = "setting.hd-rumble.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
@@ -572,22 +562,22 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = 9 /* about */, .rules = NULL, .nrules = 0, .label = "setting.about.label",
      .help = "setting.about.help", .value_default = NULL, .value_changed = NULL, .flags = 0},
-    {.id = "vk-indirect-draws", .option = 48 /* vk-indirect-draws */, .page = 5, .section = 12, .order = 0,
+    {.id = "vk-indirect-draws", .option = 46 /* vk-indirect-draws */, .page = 5, .section = 12, .order = 0,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_indirect_draws, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-indirect-draws.label", .help = "setting.vk-indirect-draws.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-unwritten-inputs", .option = 45 /* vk-unwritten-inputs */, .page = 5, .section = 12, .order = 1,
+    {.id = "vk-unwritten-inputs", .option = 43 /* vk-unwritten-inputs */, .page = 5, .section = 12, .order = 1,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_unwritten_inputs, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-unwritten-inputs.label", .help = "setting.vk-unwritten-inputs.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-viewport-fix", .option = 46 /* vk-viewport-fix */, .page = 5, .section = 12, .order = 2,
+    {.id = "vk-viewport-fix", .option = 44 /* vk-viewport-fix */, .page = 5, .section = 12, .order = 2,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_viewport_fix, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-viewport-fix.label", .help = "setting.vk-viewport-fix.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-pools-lazy", .option = 44 /* vk-pools-lazy */, .page = 5, .section = 12, .order = 3,
+    {.id = "vk-pools-lazy", .option = 42 /* vk-pools-lazy */, .page = 5, .section = 12, .order = 3,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_pools_lazy, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-pools-lazy.label", .help = "setting.vk-pools-lazy.help", .value_default = NULL,
@@ -597,12 +587,12 @@ static const CfgRow ROWS[] = {
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-mem-trim.label", .help = "setting.vk-mem-trim.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-translate", .option = 38 /* vk-translate */, .page = 5, .section = 12, .order = 5,
+    {.id = "vk-translate", .option = 36 /* vk-translate */, .page = 5, .section = 12, .order = 5,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_translate, .nchoices = 3,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-translate.label", .help = "setting.vk-translate.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-serial", .option = 40 /* vk-serial */, .page = 5, .section = 12, .order = 6, .kind = CFG_KIND_TOGGLE,
+    {.id = "vk-serial", .option = 38 /* vk-serial */, .page = 5, .section = 12, .order = 6, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_serial, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.vk-serial.label",
      .help = "setting.vk-serial.help", .value_default = NULL, .value_changed = NULL,
@@ -622,22 +612,22 @@ static const CfgRow ROWS[] = {
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.ipc-yield.label",
      .help = "setting.ipc-yield.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "player1", .option = 61 /* player1 */, .page = 6, .section = 14, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "player1", .option = 59 /* player1 */, .page = 6, .section = 14, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player1, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player1.label", .help = "setting.player1.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player2", .option = 62 /* player2 */, .page = 6, .section = 14, .order = 1, .kind = CFG_KIND_CHOICE,
+    {.id = "player2", .option = 60 /* player2 */, .page = 6, .section = 14, .order = 1, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player2, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player2.label", .help = "setting.player2.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player3", .option = 63 /* player3 */, .page = 6, .section = 14, .order = 2, .kind = CFG_KIND_CHOICE,
+    {.id = "player3", .option = 61 /* player3 */, .page = 6, .section = 14, .order = 2, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player3, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player3.label", .help = "setting.player3.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player4", .option = 64 /* player4 */, .page = 6, .section = 14, .order = 3, .kind = CFG_KIND_CHOICE,
+    {.id = "player4", .option = 62 /* player4 */, .page = 6, .section = 14, .order = 3, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player4, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player4.label", .help = "setting.player4.help", .value_default = NULL, .value_changed = NULL,
@@ -676,11 +666,11 @@ static const CfgSection SECTIONS[] = {
 };
 
 static const char *const OLD_vsync[] = {"1", "0"};
-static const char *const NEW_vsync[] = {"auto", "mailbox"};
+static const char *const NEW_vsync[] = {"fifo", "mailbox"};
 
 static const CfgAlias ALIASES[] = {
     {"vsync", "MTF_VSYNC", CFG_BOOL, 31 /* present-mode */, OLD_vsync, NEW_vsync, 2,
-     "the V-Sync switch present-mode replaced: 1 (on, the old default) is auto; 0 (off, which gave "
+     "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo; 0 (off, which gave "
         "mailbox where the driver had it) is mailbox"},
 };
 

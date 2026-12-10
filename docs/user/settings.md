@@ -20,7 +20,7 @@ Default: Off. Takes effect at once. In `settings.toml`: `fullscreen`.
 **Present mode** How each finished picture reaches your screen. The game keeps its own 60 frames a second in every mode;
 this only changes how a picture meets your monitor's refresh.
 
-Default: Automatic. Takes effect at once. In `settings.toml`: `present-mode`.
+Default: FIFO (V-Sync). Takes effect at once. In `settings.toml`: `present-mode`.
 
 | Choice | What it does |
 |---|---|
@@ -314,4 +314,4 @@ name the next time it saves your settings.
 
 | Old name | Read as |
 |---|---|
-| `vsync` | Present mode (`present-mode`): `vsync = true`: Automatic (`auto`); `vsync = false`: Mailbox (`mailbox`) |
+| `vsync` | Present mode (`present-mode`): `vsync = true`: FIFO (V-Sync) (`fifo`); `vsync = false`: Mailbox (`mailbox`) |

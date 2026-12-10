@@ -75,7 +75,7 @@
         }
       ],
       "defaults": {
-        "present-mode": "\"auto\""
+        "present-mode": "\"fifo\""
       }
     },
     {
