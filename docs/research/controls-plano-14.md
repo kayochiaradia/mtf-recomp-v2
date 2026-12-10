@@ -1,7 +1,7 @@
 # What plano-14 (controls, vibration, RenHDrum) read
 
 Read 2026-12-09 for the coordinator's plano-14: plain rumble, RenHDrum's integration, the controller applet, our own
-SDL3. The rules that resulted are in `../dev/reference/input.md`; the players' page is `../user/controllers.md`; what
+SDL3 with libusb. The rules that resulted are in `../dev/reference/input.md`; the players' page is `../user/controllers.md`; what
 ran on which device is `../tested/README.md`.
 
 ## Sources
@@ -15,6 +15,9 @@ ran on which device is `../tested/README.md`.
 | Ryujinx | `ISelfController.cs` in the bolucat/Archive mirror (`ryujinx/src/Ryujinx.HLE/HOS/Services/Am/...`) | 7a1d20cb8ebfba85c8ab5dbbdff404b73cba11e3 | MIT | the launchable event's behaviour (no code) |
 | eden (yuzu line) | github.com/eden-emulator/mirror `src/core/hle/service/am/frontend/applet_controller.h/.cpp` | 630fe61372bf18e6868591d534a1cd207335484c | GPL-3.0 | one value read (the canceled result, 2); nothing else used |
 | RenHDrum | `build/deps/src/RenHDrum-0.7.2` (the pinned tag archive, `tools/build/deps.py`) | 0.7.2 | MIT OR Apache-2.0, docs `LICENSE-DOCS` | its integration guide (`docs/integration/recomp-games.md`, the checklist and sections 8 to 11), `switch2-games.md`, `ui-guidelines.md`, `integrations/recomp-c/README.md`, the bridge's `.h` and `.c` read for behaviour; the bridge is compiled unchanged |
+| SDL 3.4.22 (C2) | the source release `SDL3-3.4.22.tar.gz` (sha256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427, `tools/build/deps.py`) | release-3.4.22 | Zlib | `SDL3.dll` built from it unmodified with libusb (below); its build scripts and HIDAPI layer read for behaviour |
+| libusb 1.0.29 | the Windows release `libusb-1.0.29.7z` (sha256 964a3815...1521d) and the source release `libusb-1.0.29.tar.bz2` (sha256 5977fc95...70a85), both from github.com/libusb/libusb/releases/tag/v1.0.29 (hashes as the release page lists them) | v1.0.29 | LGPL-2.1-or-later | `libusb-1.0.dll` shipped unmodified, `libusb.h` and the import library used to build SDL3 (below) |
+| SDL issue #14742 | github.com/libsdl-org/SDL/issues/14742 "SDL 3.4.0 and Switch 2 Pro controllers on Windows 11" (read 2026-12-10) | closed | (discussion) | how a libusb build of SDL names the DLL (`LibUSB_LIBRARY` as the import library's full path); a Switch 2 Pro read on Windows 11 by such a build |
 
 ## SDL 3.4.22 and Steam Input's virtual gamepad (V6)
 
@@ -34,6 +37,51 @@ sha256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427, Zlib; r
 - `SDL_steam_virtual_gamepad.c` reads Steam's `SteamVirtualGamepadInfo` file to give a virtual gamepad the real
   controller's type and name (so a virtual DualSense is a `PS5` type: the controller table would match it to the
   DualSense row).
+
+## SDL 3.4.22 with libusb (C2)
+
+The question: can our SDL3 read the Switch 2 controllers on Windows with libusb only as a separate, unmodified
+`libusb-1.0.dll` that SDL loads (nothing LGPL compiled into our code)? Yes, with SDL's own option; built and checked
+2026-12-10 (`../tested/README.md#sdl3-with-libusb-plano-14-c2`). Read in SDL's source release (above):
+
+- The Switch 2 driver exists only with libusb: `src/joystick/hidapi/SDL_hidapijoystick_c.h` defines
+  `SDL_JOYSTICK_HIDAPI_SWITCH2` under `#ifdef HAVE_LIBUSB`. The official MinGW `SDL3.dll` (`SDL3-devel-3.4.22-mingw`,
+  used before C2) is built without it (no `SWITCH2` and no `libusb` string in it).
+- `src/hidapi/SDL_hidapi.c` `SDL_libusb_required`: the GameCube adapter, the Switch 2 GameCube controller, Joy-Con 2
+  (L), (R) and the Switch 2 Pro Controller are opened through libusb; the Windows HID backend skips them whether or not
+  libusb is there (`RequiresLibUSB` is outside `#ifdef HAVE_LIBUSB`, `windows/hid.c` asks
+  `HIDAPI_IGNORE_DEVICE`), so before C2 SDL's HIDAPI layer never read them on Windows. Every other device stays on
+  Windows' HID backend (`SDL_HINT_HIDAPI_LIBUSB_WHITELIST`, default on where a platform backend exists).
+- `src/joystick/hidapi/SDL_hidapi_switch2.c`: the driver takes the libusb device handle HIDAPI opened, finds the bulk
+  endpoints of interface 1 and claims it (`claim_interface`); over Bluetooth it refuses ("not supported over
+  Bluetooth").
+- `CMakeLists.txt` option `SDL_HIDAPI_LIBUSB_SHARED` (default on where SDL can load libraries) and
+  `cmake/sdlchecks.cmake` `CheckHIDAPI`: with it, `target_get_dynamic_library` (`cmake/macros.cmake`) reads the DLL's
+  name out of the import library (`win32_implib_identify_dll`, with a dlltool: llvm-mingw's `llvm-dlltool` beside
+  our clang) into `SDL_LIBUSB_DYNAMIC`, and `src/misc/SDL_libusb.c` opens that name with `SDL_LoadObject` and looks
+  every function up; `SDL3.dll` does not import libusb. When the name cannot be read CMake warns ("Unable to extract
+  dynamic library", issue #14742 with `LibUSB_LIBRARY` set to a folder) and the build loads nothing: `deps.py` gives
+  the import library's full path and stops if the configuration lacks `SDL_LIBUSB_DYNAMIC "libusb-1.0.dll"`.
+- `src/hidapi/SDL_hidapi_libusb.h` replaces the two inline helpers of `libusb.h` SDL calls
+  (`libusb_get_string_descriptor`, `libusb_fill_interrupt_transfer`) with its own copies, of one and eight
+  statements. So `SDL3.dll` takes from libusb's header only structure layouts, constants and those two small helpers:
+  LGPL-2.1 section 5 (libusb's `COPYING`, lines 252-264: "only numerical parameters, data structure layouts and
+  accessors, and small macros and small inline functions (ten lines or less in length)": unrestricted). Were section
+  6 to apply, its (b) holds as well: the library is a separate DLL the user can replace with an interface-compatible
+  one. Our code (`runtime/`) includes nothing of libusb.
+- Section 4 asks that the library in object form go with its complete source, or with equal access to it from the
+  same place: the source release goes beside the DLL (`libusb-1.0.29.tar.bz2`) with `COPYING`
+  (`libusb-1.0.LICENSE.txt`), copied there by `tools/build/build.py` with the DLL.
+- The build follows the official release's MinGW arguments (`build-scripts/release-info.json` "mingw" and
+  `build-release.py`): shared only, relocatable, no tests, Release; the test library (`SDL3_test`, not shipped) left
+  out, vendor info `mtf-recomp-v2`; plus `-DSDL_HIDAPI_LIBUSB=ON -DSDL_HIDAPI_LIBUSB_SHARED=ON`.
+
+The driver on Windows: libusb's Windows backend claims an interface only when WinUSB (or libusbK, libusb0) is that
+interface's driver. Whether Windows binds WinUSB to the Switch 2 Pro Controller's interface 1 by itself (a device
+asks for it with Microsoft OS descriptors) was not found: the controller's descriptors were not read, and no Switch 2
+controller is on the test PC. Issue #14742 reports a libusb build of SDL 3.4.0 reading a Switch 2 Pro Controller on
+Windows 11 without saying a driver was installed; that is one report, not a fact. Unknown, so the players' page says
+what to expect either way and names no tool.
 
 ## mkw-recomp's plain rumble (ported)
 

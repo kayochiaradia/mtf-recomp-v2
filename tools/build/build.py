@@ -290,7 +290,7 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         # stb_truetype (the settings menu's text; its implementation is runtime/ui/ui_stb.c, built with -w)
         rt = [*rt, "-isystem", b.path(deps.stb_include())]
         hd = deps.renhdrum_bridge(args.target)
-        runtime_files = deps.runtime_files(args.target)
+        runtime_files = deps.runtime_files(args.target, clang, args.jobs)
     except deps.DepsError as e:
         print(f"error: {e}")
         return False, time.perf_counter() - t0, ""
@@ -354,8 +354,8 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         if r.returncode:
             print(f"error: link failed:\n{r.stderr[-4000:]}")
             return False, time.perf_counter() - t0, ""
-    for f in runtime_files:   # SDL3.dll and renhdrum.dll go beside the executable (opened from its folder)
-        to = out_dir / f.name
+    for f, name in runtime_files:   # SDL3.dll, libusb's files and renhdrum.dll go beside the executable
+        to = out_dir / name
         if not to.is_file() or to.stat().st_size != f.stat().st_size or to.stat().st_mtime < f.stat().st_mtime:
             shutil.copy2(f, to)
     dt = time.perf_counter() - t0

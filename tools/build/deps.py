@@ -1,8 +1,8 @@
 """Fetches the runtime's third-party libraries at pinned versions and builds them with the project's clang, once per
 CPU variant: libvpx (the VP9 decoder that stands in for the console's hardware decoder, decision 0009) and the Khronos
 Vulkan headers (header-only: the Vulkan back end loads the system's Vulkan loader at run time,
-runtime/gfx/vk/vk_load.c), SDL3's headers and library, RenHDrum, and stb_truetype and stb_image (the settings menu's
-text, its golden test).
+runtime/gfx/vk/vk_load.c), SDL3 (its headers; on Windows its library, built from SDL's source with libusb loaded at
+run time, and libusb's own DLL), RenHDrum, and stb_truetype and stb_image (the settings menu's text, its golden test).
 
 Why: the movies are VP9 (measured: all 164, tools/survey/movies.py), decoded on the PC below `nn::codec`'s API. The
 library is built from its release source with the same compiler and CPU flags as the runtime, so both variants
@@ -14,13 +14,16 @@ How: `configure` (libvpx's own, run with bash) writes the configuration; the sou
 files by a small evaluator of the make subset they use (`+=`, `:=`, `ifeq`/`ifneq`/`else`/`endif`, `$(filter)`,
 `$(filter-out)`, `$(or)`), as libvpx's `libs.mk` assembles it; `build/make/rtcd.pl` (perl) writes the dispatch
 headers; clang compiles (the per-file SIMD flags of libvpx's Makefile: `_sse2.c` -> -msse2 ...), nasm assembles the
-`.asm` files, llvm-ar archives. A build is kept while its stamp (pins, clang, flags, this script) is unchanged.
+`.asm` files, llvm-ar archives. SDL3 is built by its own CMake (build_sdl3): the official MinGW release's arguments
+plus libusb, with the project's clang. A build is kept while its stamp (pins, clang, flags, this script) is unchanged.
 
-Windows needs nothing installed: nasm is fetched too (a build tool, not linked). Linux builds the same way when nasm
+Windows needs nothing installed: nasm is fetched too (a build tool, not linked), CMake and Ninja are the project's
+dev tools (pyproject.toml, from PyPI). Linux builds the same way when nasm
 is on PATH; without it the build says so and uses the distribution's libvpx (pkg-config `vpx`, e.g. Ubuntu's
 libvpx-dev) instead.
 
-Output: build/deps/<target>-<variant>/include/vpx/*.h, lib/libvpx.a, stamp.json; the Vulkan headers in
+Output: build/deps/<target>-<variant>/include/vpx/*.h, lib/libvpx.a, stamp.json; build/deps/windows-sdl3/SDL3.dll
+and its stamp.json; the Vulkan headers in
 build/deps/src/Vulkan-Headers-<version>/include (the same for every target and variant); sources in build/deps/src,
 archives in build/deps/dl. doc: docs/dev/reference/build.md#third-party-libraries
 
@@ -70,13 +73,32 @@ VULKAN_HEADERS = Pin('Vulkan-Headers', '1.4.368',
                      'Apache-2.0 OR MIT')
 NASM_WIN64 = Pin('nasm', '2.16.03', 'https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip',
                  '3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6', 'nasm-2.16.03', 'BSD-2-Clause')
-# SDL3 (phase 9, the controllers: its gamepad layer and HIDAPI drivers): the official MinGW development release, for
-# its headers (both targets compile against them) and, on Windows, its x86_64 SDL3.dll, copied beside the executables
-# and opened at run time (runtime/input/pad_sdl.c); on Linux the distribution's libSDL3.so.0 is opened instead. The
-# hash is the one GitHub's release page lists for the asset.
-SDL3 = Pin('SDL3', '3.4.22', 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/'
-           'SDL3-devel-3.4.22-mingw.tar.gz', 'ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202dba73975c0',
-           'SDL3-3.4.22', 'Zlib')
+# SDL3 (phase 9, the controllers: its gamepad layer and HIDAPI drivers): the release's source, for its headers (both
+# targets compile against them) and, on Windows, for SDL3.dll built here (build_sdl3), copied beside the executables
+# and opened at run time (runtime/input/pad_sdl.c); on Linux the distribution's libSDL3.so.0 is opened instead. Built
+# here because SDL's driver for the Switch 2 controllers exists only in a build with libusb
+# (src/joystick/hidapi/SDL_hidapijoystick_c.h), which the official SDL3.dll is not. The hash is the one GitHub's
+# release page lists for the asset.
+SDL3 = Pin('SDL3', '3.4.22', 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz',
+           '60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427', 'SDL3-3.4.22', 'Zlib')
+# The official MinGW release's CMake arguments (SDL's build-scripts/release-info.json, "mingw"), without its test
+# library, plus libusb loaded by SDL at run time (SDL_HIDAPI_LIBUSB_SHARED): SDL3.dll does not import libusb, it opens
+# libusb-1.0.dll when its HIDAPI layer starts and goes on without it when the file is missing.
+SDL3_CMAKE = ['-DSDL_SHARED=ON', '-DSDL_STATIC=OFF', '-DSDL_DISABLE_INSTALL_DOCS=ON', '-DSDL_RELOCATABLE=ON',
+              '-DSDL_TEST_LIBRARY=OFF', '-DSDL_TESTS=OFF', '-DSDL_VENDOR_INFO=mtf-recomp-v2', '-DSDL_HIDAPI_LIBUSB=ON',
+              '-DSDL_HIDAPI_LIBUSB_SHARED=ON', '-DCMAKE_BUILD_TYPE=Release']
+# libusb (Windows only, SDL's Switch 2 driver talks to the controller through it): the official release's MinGW64
+# libusb-1.0.dll, unmodified, copied beside SDL3.dll with its licence and the release's source (LGPL-2.1, which asks
+# that the source go with the library). Nothing of libusb is compiled into the project's code; SDL3.dll is built
+# against libusb.h (data layouts, constants and small inline helpers: LGPL-2.1 section 5) and its import library,
+# which only names the DLL. Hashes: the release page's.
+LIBUSB_WIN = Pin('libusb', '1.0.29', 'https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.7z',
+                 '964a38152ca9a104cd00ec8d2f0617b89cd814f9b635e29763c68563d951521d', 'libusb-1.0.29-windows',
+                 'LGPL-2.1-or-later')
+LIBUSB_SRC = Pin('libusb-src', '1.0.29',
+                 'https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.tar.bz2',
+                 '5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85', 'libusb-1.0.29',
+                 'LGPL-2.1-or-later')
 # RenHDrum (phase 9, HD rumble): the release's source (its recomp C bridge, compiled into the Windows executables,
 # and its header) and its Windows library, opened at run time by the bridge from beside the executable. The tag
 # archive's hash was measured at its first download (tag v0.7.2 = commit 923d65c8); the library's is the release
@@ -184,7 +206,13 @@ def fetch(pin: Pin, into: Path) -> Path:
         if out.exists():
             shutil.rmtree(out)
         into.mkdir(parents=True, exist_ok=True)
-        if dl.name.endswith('.zip'):
+        if dl.name.endswith('.7z'):   # no top folder inside; Windows' own tar (libarchive) reads 7-Zip
+            out.mkdir(parents=True)
+            tar = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'tar.exe'
+            if not tar.is_file():
+                raise DepsError(f'{dl.name}: Windows\' tar.exe (it reads 7-Zip archives) is not at {tar}')
+            _run([str(tar), '-xf', str(dl), '-C', str(out)], out)
+        elif dl.name.endswith('.zip'):
             with zipfile.ZipFile(dl) as z:
                 z.extractall(into)
         else:
@@ -486,7 +514,67 @@ def vulkan_include() -> Path:
 def sdl3_include() -> Path:
     """The folder holding SDL3/SDL.h (the same headers for both targets): nothing is linked, the library is opened at
     run time."""
-    return fetch(SDL3, DEPS / 'src') / 'x86_64-w64-mingw32' / 'include'
+    return fetch(SDL3, DEPS / 'src') / 'include'
+
+
+def build_sdl3(clang: str, jobs: int, force: bool = False) -> Path:
+    """build/deps/windows-sdl3/SDL3.dll, built from SDL's source with the project's clang (SDL3_CMAKE), CMake and Ninja
+    (the project's dev tools, from PyPI); rebuilt only when its stamp changes. Checked after the build: SDL loads
+    libusb-1.0.dll by name, does not import it, and has its Switch 2 driver."""
+    out = DEPS / 'windows-sdl3'
+    bindir = Path(clang).parent
+    usb = fetch(LIBUSB_WIN, DEPS / 'src')
+    implib, header = usb / 'MinGW64' / 'static' / 'libusb-1.0.dll.a', usb / 'include'   # the release's own layout
+    args = [*SDL3_CMAKE, f'-DCMAKE_C_COMPILER={_posix(Path(clang))}',
+            f'-DCMAKE_RC_COMPILER={_posix(bindir / "llvm-windres.exe")}', f'-DLibUSB_INCLUDE_PATH={_posix(header)}',
+            f'-DLibUSB_LIBRARY={_posix(implib)}']
+    stamp = {'sdl3': SDL3.sha256, 'libusb': LIBUSB_WIN.sha256, 'clang': clang, 'cmake': args,
+             'script': _sha256(Path(__file__))}
+    stamp_file = out / 'stamp.json'
+    if not force and (out / 'SDL3.dll').is_file() and stamp_file.is_file() \
+            and json.loads(stamp_file.read_text(encoding='utf-8')) == stamp:
+        return out
+    venv = str(Path(sys.executable).parent)   # the project's environment, also when uv's folder is not on PATH
+    cmake = shutil.which('cmake') or shutil.which('cmake', path=venv)
+    ninja = shutil.which('ninja') or shutil.which('ninja', path=venv)
+    if not cmake or not ninja:
+        raise DepsError('cmake and ninja not found: they are the project\'s dev tools, run this through uv '
+                        '(uv run python tools/build/...)')
+    src = fetch(SDL3, DEPS / 'src')
+    work = DEPS / 'build' / 'sdl3-windows'
+    if work.exists():
+        shutil.rmtree(work)
+    print(f'deps: building SDL3 {SDL3.version} with libusb {LIBUSB_WIN.version} loaded at run time, with {clang}',
+          flush=True)
+    env = dict(os.environ)
+    env['PATH'] = os.pathsep.join([str(bindir), env.get('PATH', '')])   # llvm-dlltool names the DLL of the implib
+    _run([cmake, '-S', str(src), '-B', str(work), '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={_posix(Path(ninja))}',
+          *args], work.parent, env)
+    config = next(work.glob('include-config-*/build_config/SDL_build_config.h'), None)
+    text = config.read_text(encoding='utf-8') if config else ''
+    if '#define SDL_LIBUSB_DYNAMIC "libusb-1.0.dll"' not in text:
+        raise DepsError(f'SDL3: the configuration does not load libusb-1.0.dll at run time (see {config or work})')
+    _run([cmake, '--build', str(work), '-j', str(jobs)], work, env)
+    dll = work / 'SDL3.dll'
+    r = subprocess.run([str(bindir / 'llvm-objdump.exe'), '-p', str(dll)], capture_output=True, text=True, check=False)
+    imports = [ln.split(':', 1)[1].strip().lower() for ln in r.stdout.splitlines() if 'DLL Name:' in ln]
+    if r.returncode or not imports or any('libusb' in i for i in imports):
+        raise DepsError(f'SDL3: {dll} imports libusb (or could not be read): it must open it at run time only')
+    if b'SDL_JOYSTICK_HIDAPI_SWITCH2' not in dll.read_bytes():
+        raise DepsError(f'SDL3: {dll} has no Switch 2 driver')
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(dll, out / 'SDL3.dll')
+    stamp_file.write_text(json.dumps(stamp, indent=1), encoding='utf-8')
+    return out
+
+
+def libusb_files() -> list[tuple[Path, str]]:
+    """libusb's files for beside the Windows executables, as (file, name there): the DLL SDL opens, its licence, and
+    the release's source (LGPL-2.1 sections 4 and 6: the library's source goes with it)."""
+    usb, src = fetch(LIBUSB_WIN, DEPS / 'src'), download(LIBUSB_SRC)
+    licence = fetch(LIBUSB_SRC, DEPS / 'src') / 'COPYING'
+    return [(usb / 'MinGW64' / 'dll' / 'libusb-1.0.dll', 'libusb-1.0.dll'),
+            (licence, 'libusb-1.0.LICENSE.txt'), (src, src.name)]
 
 
 def stb_include() -> Path:
@@ -501,12 +589,14 @@ def stb_include() -> Path:
     return out
 
 
-def runtime_files(target: str) -> list[Path]:
-    """The libraries that go beside a Windows executable: SDL3.dll and renhdrum.dll (none on Linux: the
-    distribution's libSDL3.so.0 is opened, and the HD rumble bridge is Windows-only)."""
+def runtime_files(target: str, clang: str, jobs: int) -> list[tuple[Path, str]]:
+    """The files that go beside a Windows executable, as (file, name there): SDL3.dll (built here), libusb's
+    (libusb_files) and renhdrum.dll; none on Linux (the distribution's libSDL3.so.0 is opened, and the HD rumble
+    bridge is Windows-only)."""
     if target != 'windows':
         return []
-    return [fetch(SDL3, DEPS / 'src') / 'x86_64-w64-mingw32' / 'bin' / 'SDL3.dll', download(RENHDRUM_DLL)]
+    return [(build_sdl3(clang, jobs) / 'SDL3.dll', 'SDL3.dll'), *libusb_files(),
+            (download(RENHDRUM_DLL), 'renhdrum.dll')]
 
 
 def renhdrum_bridge(target: str) -> tuple[Path, list[Path]] | None:
@@ -534,7 +624,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f'deps: {vulkan_include()}')
         print(f'deps: {sdl3_include()}')
         print(f'deps: {stb_include()}')
-        for f in runtime_files(args.target):
+        if args.target == 'windows':
+            build_sdl3(clang, args.jobs, args.force)
+        for f, _name in runtime_files(args.target, clang, args.jobs):
             print(f'deps: {f}')
         for v in (['avx2', 'noavx2'] if args.variant == 'both' else [args.variant]):
             print(f'deps: {build_libvpx(args.target, v, clang, args.jobs, args.force)}')
