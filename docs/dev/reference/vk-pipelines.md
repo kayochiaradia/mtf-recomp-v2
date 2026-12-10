@@ -28,7 +28,7 @@ into its stage's range), one layout per program (its shaders' translations), sha
 Vulkan checks the interface between stages and the vertex input types, where the console's driver does not. Three
 cases in this game's shaders need the module changed for one pipeline (`vk_spirv.c`, on the SPIR-V words; a variant
 is made once per translation and change, under the translation's lock (`vk-shaders.md#translations-and-front-end-shaders`),
-and the shader's own module is used when nothing changes):
+and the shader's own module is used when nothing changes), and a fourth comes from the device's viewport limits:
 
 - **Integer vertex formats.** The translation reads every attribute as `vec4`; an attribute whose format is an
   integer (`R8G8B8A8_UINT`, ...) must be read by an integer input (the validation layer's 08733). The variant retypes
@@ -41,6 +41,10 @@ and the shader's own module is used when nothing changes):
   serves every vertex program.)
 - **Fragment programs** reading inputs no stage before writes and writing outputs to targets that are not set (the
   console drops them): those inputs and outputs become private variables.
+- **A viewport past the device's limits** in a program that does not fan out by its viewport mask (the key's
+  `vp_fix`, `vk-caps.md#viewport-limits`): the last stage before the rasteriser moves its position by a pushed
+  `vec4` (`vk_spirv_position.c`, applied after the interface's changes). Its pipeline has its own layout with that
+  16-byte push range. A variant the rewrite refuses is not made: the draw takes the pipeline without `vp_fix`.
 
 A demoted input starts at (0, 0, 0, 1), the value a generic the stage before did not write has on the console (the
 old project's 621e5b0 and its `vk_pipeline.c`: the ball trail's fragment program multiplies its opacity by such a w;
@@ -107,7 +111,8 @@ run made for a draw.
 - Validated where it enters, when the file is read: the header's magic, version and record size (another one: the
   file is refused and written again from this run's pipelines); the count against the file's size (a cut file keeps
   its whole records); each record's hash; each field's range (a known format, a topology class, a power-of-two sample
-  count, 1 to 32 patch points, booleans, no run's shader id, a finite point size). A refused or repeated record is
+  count, 1 to 32 patch points, booleans (the viewport correction's `vp_fix` among them, in what was padding before
+  2026-12-10: older files read as 0), no run's shader id, a finite point size). A refused or repeated record is
   dropped and the file written again.
 - Written whole and atomically (`plat_file_replace`) when it has something new: by the cache saver after each of its
   rounds (`#saved-during-the-run`; new keys even when the driver's cache already held their pipelines) and at the end
@@ -197,7 +202,11 @@ before 2026-12-08).
 
 `gfx-vk-spirv` (no GPU, `runtime/tests/test_vk_parts.c`): the variant of a fragment and a geometry module compiled
 from GLSL, its demoted input a private variable with the (0, 0, 0, 1) initializer (the array one for each vertex),
-none with the option off, none on a demoted output. `gfx-vk-replay` makes graphics pipelines (indexed 8-bit, quads,
+none with the option off, none on a demoted output; the position variant of a vertex and a geometry module (one
+pushed block, listed in the interface, the moved position stored before each return or emitted vertex, also after
+the interface's changes) and the refusal of a geometry module that writes a viewport index. `gfx-vk-viewport-fix`
+(`test_vk.c`, a GPU): a vp_fix pipeline drawing through a viewport past the limits (`vk-caps.md#viewport-limits`).
+`gfx-vk-replay` makes graphics pipelines (indexed 8-bit, quads,
 textured) under the validation layer. `gfx-vk-cache-autosave` (`runtime/tests/test_vk.c`): with the saver's quiet
 time made 100 ms, the cache file is written once while the back end still runs and not again with nothing new;
 `gfx-vk-window-closed`: the file written when the window closes and taken by the driver at the next start; `rwlock`
@@ -233,4 +242,5 @@ live route under `--vk-validation 1` checks every pipeline the game makes (run L
 | `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the threads, the device checks, the counts |
 | `tools/gfx/pipe_keys.py` | the key list read without the runtime |
 | `runtime/gfx/vk/vk_spirv.c` | module variants |
+| `runtime/gfx/vk/vk_spirv_position.c` | the position variant: a pushed viewport correction in the last stage before the rasteriser |
 | `runtime/gfx/vk/vk_shader.c` | modules and their variants per translation |

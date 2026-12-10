@@ -28,7 +28,7 @@ from pathlib import Path
 MAGIC = b"MTFPKEYS"
 VERSION = 1
 HEADER = struct.Struct("<8sIIII")
-STATE = struct.Struct("<5Q16I2I8I2I2I48B9B3Bf")  # VkGfxKey (runtime/gfx/vk/vk_int.h)
+STATE = struct.Struct("<5Q16I2I8I2I2I48B9BB2Bf")  # VkGfxKey (runtime/gfx/vk/vk_int.h)
 RECORD = 160 + STATE.size + 8
 STAGES = ("vs", "fs", "gs", "tcs", "tes")
 TOPOLOGY = {0: "points", 1: "lines", 3: "triangles", 10: "patches"}
@@ -62,7 +62,7 @@ def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
         # fields: shader ids 0-4, vertex attributes 5-20, per-instance streams 21, sample mask 22, colour formats
         # 23-30, depth 31, stencil 32, blend targets 33, channel masks 34, blend 35-82, colour integer 83, topology
         # 84, samples 85, polygon mode 86, patch points 87, depth clamp 88, alpha to coverage 89, depth mode 90,
-        # logic op 91, padding 92-94, point size 95
+        # logic op 91, viewport correction pushed 92, padding 93-94, point size 95
         f = STATE.unpack_from(raw, 160)
         slots = {name: raw[32 * s : 32 * s + 32] for s, name in enumerate(STAGES)}
         keys = {name: k.hex() for name, k in slots.items() if any(k)}
@@ -77,6 +77,7 @@ def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
                 "samples": f[85],
                 "blend_targets": bin(f[33]).count("1"),
                 "point_size": f[95],
+                "viewport_fix": f[92],
             }
         )
     return records, problems

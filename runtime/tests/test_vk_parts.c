@@ -1,5 +1,6 @@
 // Self-tests of the Vulkan back end's parts that need no GPU: what they compute, checked on made-up inputs.
-//   gfx-vk-spirv      pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1)
+//   gfx-vk-spirv      pipeline variants of a module (vk_spirv.c): a demoted input starts at (0, 0, 0, 1); the position
+//                     moved by a pushed correction (vk_spirv_position.c), refused where a viewport index is written
 //   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
 //   gfx-vk-viewport   a viewport past the device's limits: the target's extent and the clip-space correction
 //   gfx-vk-pipe-keys  the pipeline key list's file format (vk_pipe_keys.c)
@@ -50,7 +51,81 @@ static const uint32_t GS_IN5[] = {
     0x0003003e, 0x00000009, 0x00000013, 0x000100da, 0x000100fd, 0x00010038,
 };
 
+// Three more, for the position's correction (glslangValidator -V -g0 --target-env vulkan1.3, Vulkan SDK 1.4.363):
+//   vertex:   layout(location = 0) in vec4 a; void main() { gl_Position = a; }
+//   geometry: layout(points) in; layout(points, max_vertices = 1) out;
+//             void main() { gl_Position = gl_in[0].gl_Position; EmitVertex(); }
+//   the same geometry program writing gl_ViewportIndex = 1 before EmitVertex()
+static const uint32_t VS_POS[] = {
+    0x07230203, 0x00010600, 0x0008000b, 0x00000015, 0x00000000, 0x00020011, 0x00000001, 0x0006000b, 0x00000001,
+    0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0007000f, 0x00000000,
+    0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000011, 0x00030047, 0x0000000b, 0x00000002, 0x00050048,
+    0x0000000b, 0x00000000, 0x0000000b, 0x00000000, 0x00050048, 0x0000000b, 0x00000001, 0x0000000b, 0x00000001,
+    0x00050048, 0x0000000b, 0x00000002, 0x0000000b, 0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b,
+    0x00000004, 0x00040047, 0x00000011, 0x0000001e, 0x00000000, 0x00020013, 0x00000002, 0x00030021, 0x00000003,
+    0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040015,
+    0x00000008, 0x00000020, 0x00000000, 0x0004002b, 0x00000008, 0x00000009, 0x00000001, 0x0004001c, 0x0000000a,
+    0x00000006, 0x00000009, 0x0006001e, 0x0000000b, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a, 0x00040020,
+    0x0000000c, 0x00000003, 0x0000000b, 0x0004003b, 0x0000000c, 0x0000000d, 0x00000003, 0x00040015, 0x0000000e,
+    0x00000020, 0x00000001, 0x0004002b, 0x0000000e, 0x0000000f, 0x00000000, 0x00040020, 0x00000010, 0x00000001,
+    0x00000007, 0x0004003b, 0x00000010, 0x00000011, 0x00000001, 0x00040020, 0x00000013, 0x00000003, 0x00000007,
+    0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005, 0x0004003d, 0x00000007,
+    0x00000012, 0x00000011, 0x00050041, 0x00000013, 0x00000014, 0x0000000d, 0x0000000f, 0x0003003e, 0x00000014,
+    0x00000012, 0x000100fd, 0x00010038,
+};
+static const uint32_t GS_POS[] = {
+    0x07230203, 0x00010600, 0x0008000b, 0x00000019, 0x00000000, 0x00020011, 0x00000002, 0x0006000b, 0x00000001,
+    0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001, 0x0007000f, 0x00000003,
+    0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000013, 0x00030010, 0x00000004, 0x00000013, 0x00040010,
+    0x00000004, 0x00000000, 0x00000001, 0x00030010, 0x00000004, 0x0000001b, 0x00040010, 0x00000004, 0x0000001a,
+    0x00000001, 0x00030047, 0x0000000b, 0x00000002, 0x00050048, 0x0000000b, 0x00000000, 0x0000000b, 0x00000000,
+    0x00050048, 0x0000000b, 0x00000001, 0x0000000b, 0x00000001, 0x00050048, 0x0000000b, 0x00000002, 0x0000000b,
+    0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b, 0x00000004, 0x00030047, 0x00000010, 0x00000002,
+    0x00050048, 0x00000010, 0x00000000, 0x0000000b, 0x00000000, 0x00050048, 0x00000010, 0x00000001, 0x0000000b,
+    0x00000001, 0x00050048, 0x00000010, 0x00000002, 0x0000000b, 0x00000003, 0x00050048, 0x00000010, 0x00000003,
+    0x0000000b, 0x00000004, 0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006,
+    0x00000020, 0x00040017, 0x00000007, 0x00000006, 0x00000004, 0x00040015, 0x00000008, 0x00000020, 0x00000000,
+    0x0004002b, 0x00000008, 0x00000009, 0x00000001, 0x0004001c, 0x0000000a, 0x00000006, 0x00000009, 0x0006001e,
+    0x0000000b, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a, 0x00040020, 0x0000000c, 0x00000003, 0x0000000b,
+    0x0004003b, 0x0000000c, 0x0000000d, 0x00000003, 0x00040015, 0x0000000e, 0x00000020, 0x00000001, 0x0004002b,
+    0x0000000e, 0x0000000f, 0x00000000, 0x0006001e, 0x00000010, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a,
+    0x0004001c, 0x00000011, 0x00000010, 0x00000009, 0x00040020, 0x00000012, 0x00000001, 0x00000011, 0x0004003b,
+    0x00000012, 0x00000013, 0x00000001, 0x00040020, 0x00000014, 0x00000001, 0x00000007, 0x00040020, 0x00000017,
+    0x00000003, 0x00000007, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8, 0x00000005,
+    0x00060041, 0x00000014, 0x00000015, 0x00000013, 0x0000000f, 0x0000000f, 0x0004003d, 0x00000007, 0x00000016,
+    0x00000015, 0x00050041, 0x00000017, 0x00000018, 0x0000000d, 0x0000000f, 0x0003003e, 0x00000018, 0x00000016,
+    0x000100da, 0x000100fd, 0x00010038,
+};
+static const uint32_t GS_VPI[] = {
+    0x07230203, 0x00010600, 0x0008000b, 0x0000001c, 0x00000000, 0x00020011, 0x00000002, 0x00020011, 0x00000039,
+    0x0006000b, 0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
+    0x0008000f, 0x00000003, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000d, 0x00000013, 0x0000001a, 0x00030010,
+    0x00000004, 0x00000013, 0x00040010, 0x00000004, 0x00000000, 0x00000001, 0x00030010, 0x00000004, 0x0000001b,
+    0x00040010, 0x00000004, 0x0000001a, 0x00000001, 0x00030047, 0x0000000b, 0x00000002, 0x00050048, 0x0000000b,
+    0x00000000, 0x0000000b, 0x00000000, 0x00050048, 0x0000000b, 0x00000001, 0x0000000b, 0x00000001, 0x00050048,
+    0x0000000b, 0x00000002, 0x0000000b, 0x00000003, 0x00050048, 0x0000000b, 0x00000003, 0x0000000b, 0x00000004,
+    0x00030047, 0x00000010, 0x00000002, 0x00050048, 0x00000010, 0x00000000, 0x0000000b, 0x00000000, 0x00050048,
+    0x00000010, 0x00000001, 0x0000000b, 0x00000001, 0x00050048, 0x00000010, 0x00000002, 0x0000000b, 0x00000003,
+    0x00050048, 0x00000010, 0x00000003, 0x0000000b, 0x00000004, 0x00040047, 0x0000001a, 0x0000000b, 0x0000000a,
+    0x00020013, 0x00000002, 0x00030021, 0x00000003, 0x00000002, 0x00030016, 0x00000006, 0x00000020, 0x00040017,
+    0x00000007, 0x00000006, 0x00000004, 0x00040015, 0x00000008, 0x00000020, 0x00000000, 0x0004002b, 0x00000008,
+    0x00000009, 0x00000001, 0x0004001c, 0x0000000a, 0x00000006, 0x00000009, 0x0006001e, 0x0000000b, 0x00000007,
+    0x00000006, 0x0000000a, 0x0000000a, 0x00040020, 0x0000000c, 0x00000003, 0x0000000b, 0x0004003b, 0x0000000c,
+    0x0000000d, 0x00000003, 0x00040015, 0x0000000e, 0x00000020, 0x00000001, 0x0004002b, 0x0000000e, 0x0000000f,
+    0x00000000, 0x0006001e, 0x00000010, 0x00000007, 0x00000006, 0x0000000a, 0x0000000a, 0x0004001c, 0x00000011,
+    0x00000010, 0x00000009, 0x00040020, 0x00000012, 0x00000001, 0x00000011, 0x0004003b, 0x00000012, 0x00000013,
+    0x00000001, 0x00040020, 0x00000014, 0x00000001, 0x00000007, 0x00040020, 0x00000017, 0x00000003, 0x00000007,
+    0x00040020, 0x00000019, 0x00000003, 0x0000000e, 0x0004003b, 0x00000019, 0x0000001a, 0x00000003, 0x0004002b,
+    0x0000000e, 0x0000001b, 0x00000001, 0x00050036, 0x00000002, 0x00000004, 0x00000000, 0x00000003, 0x000200f8,
+    0x00000005, 0x00060041, 0x00000014, 0x00000015, 0x00000013, 0x0000000f, 0x0000000f, 0x0004003d, 0x00000007,
+    0x00000016, 0x00000015, 0x00050041, 0x00000017, 0x00000018, 0x0000000d, 0x0000000f, 0x0003003e, 0x00000018,
+    0x00000016, 0x0003003e, 0x0000001a, 0x0000001b, 0x000100da, 0x000100fd, 0x00010038,
+};
+
 enum { OP_CONSTANT = 43, OP_CONSTANT_COMPOSITE = 44, OP_VARIABLE = 59, SC_PRIVATE = 6 };
+enum { OP_ENTRY_POINT = 15, OP_TYPE_STRUCT = 30, OP_TYPE_POINTER = 32, OP_STORE = 62, OP_VECTOR_SHUFFLE = 79,
+       OP_FADD = 129, OP_FMUL = 133, OP_DECORATE = 71, OP_MEMBER_DECORATE = 72, OP_EMIT_VERTEX = 218, OP_RETURN = 253,
+       SC_PUSH_CONSTANT = 9, DEC_BLOCK = 2, DEC_OFFSET = 35 };
 
 // The instruction defining id in a module (word offset), 0 when none.
 static size_t def_of(const uint32_t *w, size_t n, uint32_t id) {
@@ -89,6 +164,91 @@ static int demoted(const uint32_t *w, size_t n, uint32_t var, uint32_t *init) {
     return (int)(w[k] >> 16);
 }
 
+// The instructions with opcode op in a module.
+static int op_count(const uint32_t *w, size_t n, uint32_t op) {
+    int c = 0;
+    for (size_t k = 5; k < n && w[k] >> 16; k += w[k] >> 16) c += (w[k] & 0xffff) == op;
+    return c;
+}
+
+// The one PushConstant variable of a module (its id), 0 when there is none or more than one: its type a Block whose
+// member 0 is at offset 0, and listed in the entry point's interface (SPIR-V 1.4 and later list every global).
+static uint32_t pushed(const uint32_t *w, size_t n) {
+    uint32_t var = 0, ptr = 0, blk = 0, listed = 0, block = 0, offset0 = 0;
+    for (size_t k = 5; k < n && w[k] >> 16; k += w[k] >> 16)
+        if ((w[k] & 0xffff) == OP_VARIABLE && w[k + 3] == SC_PUSH_CONSTANT) {
+            if (var) return 0;
+            var = w[k + 2], ptr = w[k + 1];
+        }
+    for (size_t k = 5; k < n && w[k] >> 16; k += w[k] >> 16) {
+        uint32_t op = w[k] & 0xffff, len = w[k] >> 16;
+        if (op == OP_TYPE_POINTER && w[k + 1] == ptr) blk = w[k + 3];
+        if (op == OP_ENTRY_POINT)
+            for (uint32_t a = 3; a < len; a++) listed |= w[k + a] == var;   // the name's words never equal a small id
+    }
+    for (size_t k = 5; k < n && w[k] >> 16; k += w[k] >> 16) {
+        uint32_t op = w[k] & 0xffff;
+        block |= op == OP_DECORATE && w[k + 1] == blk && w[k + 2] == DEC_BLOCK;
+        offset0 |= op == OP_MEMBER_DECORATE && w[k + 1] == blk && w[k + 2] == 0 && w[k + 3] == DEC_OFFSET && w[k + 4] == 0;
+    }
+    return var && listed && block && offset0 ? var : 0;
+}
+
+// The instructions with opcode site right after a store of the moved position (a value made by OpVectorShuffle).
+static int moved_before(const uint32_t *w, size_t n, uint32_t site) {
+    int c = 0;
+    size_t prev = 0;
+    for (size_t k = 5; k < n && w[k] >> 16; prev = k, k += w[k] >> 16) {
+        if ((w[k] & 0xffff) != site || !prev || (w[prev] & 0xffff) != OP_STORE) continue;
+        for (size_t m = 5; m < n && w[m] >> 16; m += w[m] >> 16)
+            if ((w[m] & 0xffff) == OP_VECTOR_SHUFFLE && w[m + 2] == w[prev + 2]) {
+                c++;
+                break;
+            }
+    }
+    return c;
+}
+
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
+// The position's correction: one pushed vec4, applied before each return of a vertex program and before each vertex a
+// geometry program emits (x' = x k.x + w k.z, y' = y k.y + w k.w: two multiplies and one add each); the other
+// programs' words untouched but for what is added. A geometry program writing a viewport index is refused.
+static void position_checks(void) {
+    char why[160] = "";
+    size_t n = 0;
+    uint32_t *v = vk_spirv_fix_position(VS_POS, sizeof VS_POS / 4, &n, why, sizeof why);
+    CHECK(v != NULL);
+    if (v) {
+        CHECK(pushed(v, n) != 0);
+        CHECK(v[3] > VS_POS[3]);
+        CHECK_EQ(moved_before(v, n, OP_RETURN), op_count(VS_POS, sizeof VS_POS / 4, OP_RETURN));
+        CHECK_EQ(op_count(v, n, OP_FMUL) - op_count(VS_POS, sizeof VS_POS / 4, OP_FMUL), 2);
+        CHECK_EQ(op_count(v, n, OP_FADD) - op_count(VS_POS, sizeof VS_POS / 4, OP_FADD), 1);
+    }
+    free(v);
+    v = vk_spirv_fix_position(GS_POS, sizeof GS_POS / 4, &n, why, sizeof why);
+    CHECK(v != NULL);
+    if (v) {
+        CHECK(pushed(v, n) != 0);
+        CHECK_EQ(moved_before(v, n, OP_EMIT_VERTEX), 1);
+        CHECK_EQ(moved_before(v, n, OP_RETURN), 0);   // a geometry program's vertices leave at EmitVertex only
+    }
+    free(v);
+    VkSpirvChange both = {.demote_out = 1u << 5, .fix_position = 1};   // after the interface's changes, as a variant
+    uint32_t *c1 = vk_spirv_change(GS_POS, sizeof GS_POS / 4, &both, &n, why, sizeof why);
+    size_t n2 = 0;
+    v = c1 ? vk_spirv_fix_position(c1, n, &n2, why, sizeof why) : NULL;
+    CHECK(v != NULL);
+    if (v) CHECK_EQ(moved_before(v, n2, OP_EMIT_VERTEX), 1);
+    free(c1), free(v);
+    why[0] = 0;
+    v = vk_spirv_fix_position(GS_VPI, sizeof GS_VPI / 4, &n, why, sizeof why);
+    CHECK(v == NULL);
+    CHECK(strstr(why, "viewport index") != NULL);
+    free(v);
+    CHECK(vk_spirv_fix_position(VS_POS, 4, &n, why, sizeof why) == NULL);   // not a module
+}
+
 static void t_vk_spirv(Cpu *c) {
     (void)c;
     char why[160] = "";
@@ -121,6 +281,7 @@ static void t_vk_spirv(Cpu *c) {
         CHECK_EQ(demoted(v, n, 9, &init), 4);
     }
     free(v);
+    position_checks();
 }
 
 // What an indirect draw needs from the device (vk_exec_indirect.c), on made-up capabilities.

@@ -220,7 +220,7 @@ static int make_module(VkShader *s, uint32_t *w, size_t nwords, char *why, size_
         k += len;
     }
     for (int i = 0; i < s->nbind; i++) s->bind[i].binding += (uint16_t)base;
-    if (s->stage <= 1 || s->passthrough) {   // kept for the pipeline variants (vk_spirv.c)
+    if (s->stage != 3 && s->stage != 5) {   // kept for the pipeline variants (vk_spirv.c, vk_spirv_position.c)
         s->spv = malloc(nwords * 4);
         if (s->spv) memcpy(s->spv, w, nwords * 4), s->nspv = nwords;
         if (s->spv) ma_add(ma_row(MA_HOST, "Vulkan back end: SPIR-V kept for pipeline variants", MA_OTHER), (int64_t)nwords * 4);
@@ -461,22 +461,31 @@ VkShader *vk_shader_by_key(const char *key, int stage) {
 
 struct VkModVariant { VkSpirvChange c; VkShaderModule m; };
 
-// A new module variant of translation s (its variant lock held).
+// A new module variant of translation s (its variant lock held): the interface's changes (vk_spirv.c), then the
+// position's (vk_spirv_position.c). A variant that cannot be made is the shader's own module, or VK_NULL_HANDLE when the
+// position had to move: no such pipeline, and the draw keeps its viewport inside the limits instead (vk_exec.c).
 static VkShaderModule make_variant(VkShader *s, const VkSpirvChange *c) {
     struct VkModVariant *v = realloc(s->var, (size_t)(s->nvar + 1) * sizeof *v);
-    if (!v) return s->module;
+    if (!v) return c->fix_position ? VK_NULL_HANDLE : s->module;
     s->var = v, v = &s->var[s->nvar++];
-    v->c = *c, v->m = s->module;
+    v->c = *c, v->m = c->fix_position ? VK_NULL_HANDLE : s->module;
     char why[160] = "";
     size_t n = 0;
     uint32_t *w = vk_spirv_change(s->spv, s->nspv, c, &n, why, sizeof why);
+    if (w && c->fix_position) {
+        size_t n2 = 0;
+        uint32_t *w2 = vk_spirv_fix_position(w, n, &n2, why, sizeof why);
+        free(w);
+        w = w2, n = n2;
+    }
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, n * 4, w};
     VkResult r = w ? vkCreateShaderModule(g_vk.dev, &ci, NULL, &v->m) : VK_ERROR_UNKNOWN;
     if (r != VK_SUCCESS) {
-        v->m = s->module;
-        rt_log("vk shader %.16s: no variant (demote in %#x out %#x, integer inputs %#x/%#x): %s; its own module is used "
-               "(report it)", s->key, c->demote_in, c->demote_out, c->uint_in, c->sint_in,
-               w ? vk_result_name(r) : why);
+        v->m = c->fix_position ? VK_NULL_HANDLE : s->module;
+        rt_log("vk shader %.16s: no variant (demote in %#x out %#x, integer inputs %#x/%#x, position moved %u): %s; %s "
+               "(report it)", s->key, c->demote_in, c->demote_out, c->uint_in, c->sint_in, c->fix_position,
+               w ? vk_result_name(r) : why, c->fix_position ? "its draws keep their viewport inside the limits"
+                                                            : "its own module is used");
     } else {
         vk_name(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)v->m, "%s %.16s variant", STAGE[s->stage], s->key);
     }
@@ -487,12 +496,14 @@ static VkShaderModule make_variant(VkShader *s, const VkSpirvChange *c) {
 VkShaderModule vk_shader_module(VkShader *shader, const VkSpirvChange *c) {
     TrEntry *t = tr_of(shader);   // the variants are its translation's: one set for every shader with its key
     VkShader *s = &t->s;
-    if (!s->spv || (!c->demote_in && !c->demote_out && !c->uint_in && !c->sint_in)) return s->module;
+    if (!s->spv || (!c->demote_in && !c->demote_out && !c->uint_in && !c->sint_in && !c->fix_position))
+        return c->fix_position ? VK_NULL_HANDLE : s->module;
     plat_mutex_lock(&t->var_lock);
     VkShaderModule m = VK_NULL_HANDLE;
-    for (int i = 0; i < s->nvar && !m; i++)
-        if (!memcmp(&s->var[i].c, c, sizeof *c)) m = s->var[i].m;
-    if (!m) m = make_variant(s, c);
+    int found = 0;   // a variant that could not be made is kept too (VK_NULL_HANDLE), so it is tried once
+    for (int i = 0; i < s->nvar && !found; i++)
+        if (!memcmp(&s->var[i].c, c, sizeof *c)) m = s->var[i].m, found = 1;
+    if (!found) m = make_variant(s, c);
     plat_mutex_unlock(&t->var_lock);
     return m;
 }

@@ -54,12 +54,13 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_caps.c` | The capability table (`vk-caps.md`) |
 | `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts |
 | `vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c`, `vk_exec.h` | The replay of NVN commands: state and draws, descriptors and banks, transfers and reports |
-| `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the fan-out program applies |
+| `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the program applies (`vk-caps.md#viewport-limits`) |
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
 | `vk_astc_workers.c` | Shares large ASTC uploads between the replay thread and sleeping decoder workers |
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
+| `vk_spirv_position.c` | The position variant: the last stage before the rasteriser moves its position by a pushed viewport correction (`vk-caps.md#viewport-limits`) |
 | `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
 | `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start (`vk-pipelines.md#made-ahead`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |

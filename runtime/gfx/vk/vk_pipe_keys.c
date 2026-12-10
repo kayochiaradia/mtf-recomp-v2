@@ -75,7 +75,7 @@ int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap) {
         return snprintf(why, cap, "%u samples", k->samples), 0;
     if (!k->patch_points || k->patch_points > 32) return snprintf(why, cap, "%u patch points", k->patch_points), 0;
     if (k->polygon_mode > 3 || k->depth_clamp > 1 || k->a2c > 1 || k->depth_minus_one > 1 || k->logic_op > 15 ||
-        k->blend_enable > 0xff || k->vinstance > 0xffff || k->pad[0] || k->pad[1] || k->pad[2])
+        k->blend_enable > 0xff || k->vinstance > 0xffff || k->vp_fix > 1 || k->pad[0] || k->pad[1])
         return snprintf(why, cap, "a field out of its range"), 0;
     if (!isfinite(k->point_size) || k->point_size < 0 || k->point_size > 8192)
         return snprintf(why, cap, "point size %g", k->point_size), 0;

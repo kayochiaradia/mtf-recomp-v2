@@ -43,7 +43,8 @@ typedef struct {
     uint64_t draws, skipped, dispatches;
     VkViewport vp[16];             // the draw's viewports as the device takes them (vk_viewport.c)
     uint32_t nvp;
-    float vp_k[16][4];             // per viewport: the clip-space correction of the program that fans out (identity)
+    float vp_k[16][4];             // per viewport: the clip-space correction (identity inside the limits): the fan-out
+                                   // program's binding, viewport 0's the constant a vp_fix pipeline is pushed
 } VkRec;
 
 extern VkNvnState g_st;
@@ -62,6 +63,7 @@ void vk_exec_xfer(VkRec *r, const NvnOp *op);   // copies, clears, fills, update
 // vk_viewport.c: a viewport past the device's limits (docs/dev/reference/vk-caps.md#viewport-limits). Heights keep
 // their sign (the upper-left flip is in them).
 typedef struct { float max_w, max_h, lo, hi; } VkVpLimits;   // maxViewportDimensions, viewportBoundsRange
+int vk_viewport_fits(const VkViewport *v, const VkVpLimits *l);   // 1: inside the limits as it is
 int vk_viewport_clamp(VkViewport *v, const VkVpLimits *l);   // kept inside the limits (the projection changes); 1: was not
 // On an axis past the limits the viewport becomes the target's extent and k the clip-space correction that keeps the
 // game's window positions (x' = x k0 + w k2, y' = y k1 + w k3); k is the identity and 0 returned when it fits.

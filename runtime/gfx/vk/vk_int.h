@@ -273,7 +273,7 @@ typedef struct VkShader {
     uint32_t control_size, code_size;
     uint32_t outputs_generic;   // vertex, tess_eval, geometry: the generics written
     int passthrough;            // geometry: a passthrough program (its interface is made per pipeline: vk_spirv.c)
-    uint32_t *spv;              // vertex, fragment, passthrough geometry: the module's words, for pipeline variants
+    uint32_t *spv;              // every graphics stage but tess_control: the module's words, for pipeline variants
     size_t nspv;
     struct VkModVariant *var;   // the variants made (vk_shader_module)
     int nvar;
@@ -283,8 +283,14 @@ typedef struct VkShader {
 // outputs to targets that are not set), vertex inputs read as integers (an integer attribute format). init_in: a
 // demoted input starts at (0, 0, 0, 1), as on the console (--vk-unwritten-inputs; 0: undefined, as before).
 // doc: docs/dev/reference/vk-pipelines.md#module-variants
-typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in, init_in; } VkSpirvChange;
+// fix_position: the stage is the last before the rasteriser of a vp_fix pipeline (VkGfxKey) and moves its position by
+// the correction pushed at offset 0 (vk_spirv_position.c, vk-caps.md#viewport-limits).
+typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in, init_in, fix_position; } VkSpirvChange;
 uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, size_t *out_n, char *why, size_t cap);
+// The module with its clip-space position moved by a pushed vec4 (a vertex, tessellation evaluation or geometry
+// program); NULL with why when it cannot be (no position output, a viewport index written, push constants of its own).
+uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, size_t *out_n, char *why, size_t cap);
+enum { VK_POSITION_FIX_BYTES = 16 };   // the pushed correction: one vec4 at offset 0
 // The module of s with change c (the shader's own when c changes nothing; made once per change of its translation,
 // under the translation's lock: any thread that makes pipelines).
 VkShaderModule vk_shader_module(VkShader *s, const VkSpirvChange *c);
@@ -343,7 +349,9 @@ typedef struct {
     uint8_t color_int;             // targets with an integer format (no blending)
     uint8_t topology_class;        // VkPrimitiveTopology of the draw's class (point/line/triangle list, patches)
     uint8_t samples, polygon_mode, patch_points, depth_clamp, a2c, depth_minus_one, logic_op;
-    uint8_t pad[3];
+    uint8_t vp_fix;                // the last stage before the rasteriser moves its position by viewport 0's correction,
+                                   // pushed (a draw past the device's viewport limits: vk-caps.md#viewport-limits)
+    uint8_t pad[2];
     float point_size;
 } VkGfxKey;
 typedef struct VkPipe {
@@ -352,6 +360,7 @@ typedef struct VkPipe {
     VkDescriptorSetLayout set_layout;
     VkShader *stage[5];            // graphics: VS FS GS TCS TES; compute: stage[0]
     uint32_t nwrites;              // descriptors per set
+    VkShaderStageFlags push;       // a vp_fix pipeline: the stage its viewport correction is pushed to (0: none)
 } VkPipe;
 // The pipeline of a draw state: NULL while one of its shaders is being translated; pipe NULL when it cannot be made.
 VkPipe *vk_pipe_graphics(const VkGfxKey *k);

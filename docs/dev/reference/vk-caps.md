@@ -83,11 +83,23 @@ and the program moves each vertex so its window position is the one the game's v
 `x' = x k.x + w k.z`, `y' = y k.y + w k.w` with `k = {gw/hw, gh/hh, (2(gx-hx)+gw-hw)/hw, (2(gy-hy)+gh-hh)/hh}`
 (g the game's viewport, h Vulkan's, heights signed by the window origin's flip). The 16 coefficients, one per
 viewport, reach it through a binding of its own (`viewport_fix`, `sm86-interface.md#the-format`): no other program
-has it, so they cost nothing; inside the limits they are the identity. A draw past the limits without that program
-keeps the older answer, the viewport kept inside the limits (its projection changes); each case is logged once and
-counted at the end of the run. `--vk-viewport-fix 0` keeps every viewport inside the limits, as before 2026-12-08;
-`--vk-viewport-max N` takes the device's limit as N (and the bounds as +-2N) to see a smaller device's case on a
-larger one. A viewport kept inside the limits is logged once per program, with its vertex and geometry keys.
+has it, so they cost nothing; inside the limits they are the identity.
+
+Any other program gets viewport 0's coefficients (since 2026-12-10). A draw whose viewport 0 is past the limits takes
+a pipeline variant with the key's `vp_fix` set: its last stage before the rasteriser (geometry, else tessellation
+evaluation, else vertex) is a module variant (`vk-pipelines.md#module-variants`, `vk_spirv_position.c`) that adds a
+push-constant block `{ vec4 k; }` at offset 0 and applies the same formula to the position as each vertex leaves the
+stage: before each `OpReturn` of the entry point, or each `OpEmitVertex` of a geometry program. The pipeline's layout
+has that one 16-byte range (every Vulkan device has at least 128 bytes), and the draw pushes k after binding the
+pipeline. Without a geometry stage only viewport 0 is drawn (no vertex or tessellation evaluation program of the game
+writes a viewport index: checked on every translation, 2026-12-10), so one vec4 is the whole correction. Draws
+inside the limits keep the pipelines they had: nothing is added to them. A module the rewrite refuses (one writing a
+viewport index, or with push constants of its own) makes no variant; such a draw keeps the older answer, the viewport
+kept inside the limits (its projection changes). Each case is logged once and counted at the end of the run, by kind
+(kept inside, corrected by the fan-out program, corrected by a pushed constant). `--vk-viewport-fix 0` keeps every
+viewport inside the limits, as before 2026-12-08; `--vk-viewport-max N` takes the device's limit as N (and the
+bounds as +-2N) to see a smaller device's case on a larger one. A viewport kept inside the limits is logged once per
+program, with its vertex and geometry keys.
 
 Measured 2026-12-08 (RTX 5080, 97 s runs). Practice: on this GPU the court's first frame has 684 draws corrected and
 6 kept inside (vertex program `487651b2...`, no geometry stage). With `--vk-viewport-max 16384`, the sun's pass is
@@ -98,6 +110,16 @@ r4-clamp, r4-fix, r4-ref). Tournament, the stadium's overview and the introducti
 2,991 draws corrected and 16,950 to 24,433 kept inside (vertex programs `487651b2...`, `47754d50...`,
 `b11776a0...`, none with a geometry stage); its overview frames, matched by scene, look the same with and without the
 correction.
+
+Those kept draws were the dark patches on the court as a player runs in (owner's report, 2026-12-10; RTX 5080, NVIDIA
+621.47; Free Play, Mario, the stadium's walk-on; base `b487994` with this change). The character shadow map (1024 x 1024) is
+drawn with viewports of 32,000 to 54,000 texels; the fan-out program's casters (the player) were corrected, the ~53
+draws a frame of `487651b2...` (static scenery) were kept inside the limits, which moves casters the game put
+thousands of texels outside the map into it: hard-edged dark shapes on the court and the player's shirt. Measured on
+aligned frames of the walk-on (runs r4 before, r6 with the pushed correction, r7 with `--vk-viewport-fix 0`; share
+of court pixels darker than luminance 95 in the bottom 30% of the frame): 68-71 % in r4 and r7 for the 17 frames
+after the camera cut, 6-12 % in r6; 13 % against 8-10 % for the next 10 frames (a dark band left of the player);
+from there the three runs measure the same. r6's log has no viewport kept inside the limits.
 
 ## What the console does
 
@@ -131,10 +153,11 @@ clamp instead of the correction (above).
 ## Known problems
 
 - No CPU decode of BC textures: a device without `textureCompressionBC` is refused.
-- A draw past the limits whose program does not fan out by its viewport mask (vertex programs without a geometry
-  stage, above) is still kept inside them: most such draws in the stadium, about 10 a frame on the practice court on
-  a 16,384 device. Correcting them would take the same coefficients in their last vertex stage, which every program
-  would then carry; not written.
+- A draw whose viewport 0 fits but whose other viewports do not, in a program without a fan-out binding, is not
+  corrected past viewport 0 (only viewport 0's k is pushed); the geometry programs that write a viewport index are
+  the fan-out ones, which have their own binding. None seen in the game.
+- A program's first draw past the limits makes its `vp_fix` pipeline at that draw, like any pipeline no earlier run
+  listed (`vk-pipelines.md#made-ahead`); the key list has it for the next start.
 - A device whose subgroups cannot be 32 lanes refuses the `warp32` programs (5 in the game's shaders known so far).
 - Not run on AMD, Intel, Apple or mobile drivers: their verdicts are not tested.
 
@@ -145,3 +168,4 @@ clamp instead of the correction (above).
 | `runtime/gfx/vk/vk_caps.c` | the table, the probe, the device features, shader needs |
 | `runtime/gfx/vk/vk_ctx.c` | device choice, `--vk-devices` |
 | `runtime/gfx/vk/vk_viewport.c` | a viewport past the limits: the target's extent and the correction (`vk_exec.c` `viewports` applies it) |
+| `runtime/gfx/vk/vk_spirv_position.c` | the position variant: the pushed correction in the last stage before the rasteriser (`vk_exec.c` `pushed_fix` asks for it) |
