@@ -338,6 +338,11 @@ static IpcObject *domain_get(Domain *d, uint32_t id, int take) {
     return o;
 }
 
+IpcObject *ipc_in_object(const IpcRequest *rq, int k) {
+    if (!rq->domain || k < 0 || k >= rq->nin_objects) return NULL;
+    return domain_get(rq->domain, rq->in_objects[k], 0);
+}
+
 // The objects a command returned become sessions (move handles) or, answering a domain message, new object ids of
 // the domain. A control request is never a domain message: CloneCurrentObject answers with a handle.
 static uint32_t hand_out(Session *s, int domain_msg, IpcResponse *rs, uint32_t *ids, int *nids) {
@@ -473,6 +478,7 @@ static uint32_t session_request(void *obj, uint64_t msg, uint64_t size) {
         d += 16;
         rq.nin_objects = nobj > IPC_MAX_DESC ? IPC_MAX_DESC : nobj;
         memcpy(rq.in_objects, d + dsize, (size_t)rq.nin_objects * 4);
+        rq.domain = s->dom;
         end = d + dsize;
     }
     uint32_t magic, cmd;

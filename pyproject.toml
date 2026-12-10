@@ -11,6 +11,8 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "cmake>=3.31",
+    "ninja>=1.11",
     "pillow>=11",
     "ruff>=0.14",
     "unicorn>=2.1.4",

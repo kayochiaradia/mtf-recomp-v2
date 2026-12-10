@@ -1,0 +1,49 @@
+# Mario Tennis Fever 1.1.1 with a save past the tutorial, with --gpu vulkan: the first match of the tournament
+# (tournament-serve-vk.txt's steps); at 104 s, in the rally, the script's controller goes away (OFF). About 5 s later
+# the game asks the controller applet for 1 player (single mode, take over on, no explain text) and waits in it: the
+# runtime's Controllers screen (docs/dev/reference/ui.md#the-controller-applet). At 118 s a press brings the controller
+# back (it joins as player 1); at 121 s A is Done: the applet answers 1 player on npad 0 and the match goes on.
+# Built 2026-12-10 (plano-14 C1; the results in docs/tested/README.md#the-controller-applet).
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --keyboard off --pad-script docs/dev/game/routes/controller-applet-confirm-vk.txt
+#      --save-dir <a copy of such a save> --seconds 140 --timeout 200
+20 A       # the title movie: skipped
+20.15 -
+30 A       # the title screen: the main menu
+30.15 -
+40 RIGHT   # Aventura -> Torneio
+40.15 -
+42 A       # Torneio
+42.15 -
+46 A       # De simples
+46.15 -
+50 A       # Copa Cogumelo
+50.15 -
+54 A       # Mario
+54.15 -
+58 A       # Raquete padrao
+58.15 -
+62 A       # the bracket
+62.15 -
+66 A       # the controls card
+66.15 -
+70 A       # loading (white)
+70.15 -
+74 A       # the introduction: skipped
+74.15 -
+78 A
+78.15 -
+82 A
+82.15 -
+100 A      # toss the ball
+100.15 -
+100.8 A    # hit the serve: a rally follows
+100.95 -
+104 OFF    # the controller goes away during the rally
+118 A      # it comes back: this press joins it (not the answer)
+118.15 -
+121 A      # Done
+121.15 -
+126 A
+126.15 -
+130 A
+130.15 -

@@ -111,18 +111,18 @@ void pad_map_keys_sample(const KeyMap *m, int (*down)(PlatKey), PadState *out) {
 #define PRO_COLORS {0xFF323232u, 0xFFE6E6E6u}
 #define JOY_COLORS {0xFF828282u, 0xFF0F0F0Fu, 0xFF828282u, 0xFF0F0F0Fu}
 static const GpFamily FAMILIES[] = {
-    {"Switch 2 Pro Controller", GP_TYPE_SWITCH_PRO, 0x057e, 0x2069, PAD_KIND_FULL, 1, PRO_COLORS},
+    {"Switch 2 Pro Controller", GP_TYPE_SWITCH_PRO, 0x057e, 0x2069, PAD_KIND_FULL, HD_SWITCH, PRO_COLORS},
     {"Joy-Con 2 (L)", GP_TYPE_JOYCON_LEFT, 0x057e, 0x2067, PAD_KIND_JOY_LEFT, 0, JOY_COLORS},
     {"Joy-Con 2 (R)", GP_TYPE_JOYCON_RIGHT, 0x057e, 0x2066, PAD_KIND_JOY_RIGHT, 0, JOY_COLORS},
     {"Joy-Con 2 pair", GP_TYPE_JOYCON_PAIR, 0x057e, 0x2068, PAD_KIND_JOY_PAIR, 0, JOY_COLORS},
-    {"Switch Pro Controller", GP_TYPE_SWITCH_PRO, 0, 0, PAD_KIND_FULL, 1, PRO_COLORS},
+    {"Switch Pro Controller", GP_TYPE_SWITCH_PRO, 0, 0, PAD_KIND_FULL, HD_SWITCH, PRO_COLORS},
     {"Joy-Con (L)", GP_TYPE_JOYCON_LEFT, 0, 0, PAD_KIND_JOY_LEFT, 0, JOY_COLORS},
     {"Joy-Con (R)", GP_TYPE_JOYCON_RIGHT, 0, 0, PAD_KIND_JOY_RIGHT, 0, JOY_COLORS},
     {"Joy-Con pair", GP_TYPE_JOYCON_PAIR, 0, 0, PAD_KIND_JOY_PAIR, 0, JOY_COLORS},
-    {"DualSense", GP_TYPE_PS5, 0, 0, PAD_KIND_FULL, 1, PRO_COLORS},
+    {"DualSense", GP_TYPE_PS5, 0, 0, PAD_KIND_FULL, HD_DUALSENSE, PRO_COLORS},
     {"DualShock 4", GP_TYPE_PS4, 0, 0, PAD_KIND_FULL, 0, PRO_COLORS},
     {"DualShock 3", GP_TYPE_PS3, 0, 0, PAD_KIND_FULL, 0, PRO_COLORS},
-    {"Xbox One / Series", GP_TYPE_XBOXONE, 0, 0, PAD_KIND_FULL, 1, PRO_COLORS},
+    {"Xbox One / Series", GP_TYPE_XBOXONE, 0, 0, PAD_KIND_FULL, HD_XBOX, PRO_COLORS},
     {"Xbox 360", GP_TYPE_XBOX360, 0, 0, PAD_KIND_FULL, 0, PRO_COLORS},
     {"Steam Deck / Steam Controller", GP_TYPE_STEAM, 0, 0, PAD_KIND_FULL, 0, PRO_COLORS},
     {"Generic gamepad", GP_TYPE_UNKNOWN, 0, 0, PAD_KIND_FULL, 0, PRO_COLORS},
@@ -138,6 +138,8 @@ const GpFamily *pad_map_family_of(const GpDesc *d) {
     }
     return &FAMILIES[NFAMILIES - 1];
 }
+unsigned pad_map_hd_engine(const GpDesc *d) { return d->stand_in ? 0 : pad_map_family_of(d)->hd_rumble; }
+
 int pad_map_families(void) { return NFAMILIES; }
 const GpFamily *pad_map_family_at(int i) { return i >= 0 && i < NFAMILIES ? &FAMILIES[i] : NULL; }
 
@@ -263,15 +265,6 @@ int pad_map_battery(int percent) {
     if (percent < 0) return PAD_BATTERY_UNKNOWN;
     int level = (percent + 12) / 25;   // 0..12 % empty, 13..37 % a quarter ... 88..100 % full
     return level > 4 ? 4 : level;
-}
-
-static float band_max(const PadVibration *v) {
-    float a = v->amp_low > v->amp_high ? v->amp_low : v->amp_high;
-    return a < 0 ? 0 : a > 1 ? 1 : a;
-}
-void pad_map_rumble(const PadVibration *left, const PadVibration *right, uint16_t *low, uint16_t *high) {
-    *low = (uint16_t)lroundf(band_max(left) * 65535.0f);
-    *high = (uint16_t)lroundf(band_max(right) * 65535.0f);
 }
 
 // SDL's frame (x right, y up, z toward the player) to the console's (x right, y away from the player, z up): a

@@ -13,7 +13,10 @@
 #include "input/input.h"
 #include "input/npad.h"
 #include "input/pad_gamepad.h"
+#include "input/pad_hd.h"
+#include "input/pad_hd_page.h"
 #include "input/pad_map.h"
+#include "input/rumble.h"
 #include "kernel/kernel.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
@@ -212,16 +215,11 @@ static void t_maps(Cpu *c) {
     CHECK(pad_map_face("label", &face) && face == GP_FACE_LABEL);
     CHECK(pad_map_face("position", &face) && face == GP_FACE_POSITION);
     CHECK(!pad_map_face("xbox", &face));
-    // batteries: SDL's percent as nn::hid's levels; plain rumble: the left actuator on the heavy motor
+    // batteries: SDL's percent as nn::hid's levels (plain rumble's motors: input-rumble)
     CHECK_EQ(pad_map_battery(-1), PAD_BATTERY_UNKNOWN);
     CHECK_EQ(pad_map_battery(0), 0);
     CHECK_EQ(pad_map_battery(50), 2);
     CHECK_EQ(pad_map_battery(100), 4);
-    PadVibration vl = {0.5f, 160, 0.25f, 320}, vr = {0, 160, 1.5f, 320};
-    uint16_t lo, hi;
-    pad_map_rumble(&vl, &vr, &lo, &hi);
-    CHECK_EQ(lo, 32768);
-    CHECK_EQ(hi, 65535);                             // clamped
     // the fallback mapping of a joystick SDL does not know: only what it has, commas out of the name
     char fb[512];
     CHECK(pad_map_fallback("03000000790000000600000000000000", "Pad, generic", 10, 4, 1, fb, sizeof fb));
@@ -372,8 +370,16 @@ static void t_players(Cpu *c) {
     tp[3].s.buttons = PAD_PLUS;
     npad_tick(32 * MS);
     CHECK(newest(0, 0x28, &e) && e.buttons == (PAD_R | PAD_PLUS | PAD_L | PAD_A));
-    CHECK_EQ(hid_npad_any_buttons() & PAD_PLUS, PAD_PLUS);
+    NpadPlayersNow now;                              // what the applet reads: one player, everyone's buttons
+    npad_players_now(4, &now);
+    CHECK_EQ(now.count, 1);
+    CHECK_EQ(now.first, 0);
+    CHECK_EQ(now.present, 1);                        // No1 only
+    CHECK_EQ(now.buttons & PAD_PLUS, PAD_PLUS);
     hid_npad_keep_players(0);                        // lifted: everyone is back, lowest npads first
+    npad_players_now(2, &now);
+    CHECK_EQ(now.count, 2);                          // counted among No1..No<max> only
+    CHECK_EQ(now.present, 0xf);
     CHECK_EQ(hid_npad_players(ids, 8), 4);
     // the application supports No1 and No2 only: players 3 and 4 leave their npads and wait
     static const uint32_t TWO[] = {0, 1};
@@ -594,24 +600,24 @@ typedef struct {
 #define LBL_XBOX {'A', 'B', 'X', 'Y'}
 #define LBL_NINTENDO {'B', 'A', 'Y', 'X'}
 static const FamilyCase FAMILY_CASES[] = {
-    {{"Xbox 360 Controller", 0x045e, 0x028e, GP_TYPE_XBOX360, LBL_XBOX, 0, 1, 0, "045e:028e:n=1"}, "Xbox 360", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
-    {{"Xbox Series X Controller", 0x045e, 0x0b12, GP_TYPE_XBOXONE, LBL_XBOX, 0, 1, 0, "045e:0b12:n=1"}, "Xbox One / Series", PAD_KIND_FULL, 1, 1, 1, GP_SOUTH},
-    {{"PS3 Controller", 0x054c, 0x0268, GP_TYPE_PS3, {0}, 0, 1, 1, "054c:0268:n=1"}, "DualShock 3", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
-    {{"PS4 Controller", 0x054c, 0x09cc, GP_TYPE_PS4, {0}, 1, 1, 1, "054c:09cc:n=1"}, "DualShock 4", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
-    {{"DualSense Wireless Controller", 0x054c, 0x0ce6, GP_TYPE_PS5, {0}, 1, 1, 1, "054c:0ce6:n=1"}, "DualSense", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
-    {{"DualSense Edge", 0x054c, 0x0df2, GP_TYPE_PS5, {0}, 1, 1, 1, "054c:0df2:n=1"}, "DualSense", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
-    {{"Nintendo Switch Pro Controller", 0x057e, 0x2009, GP_TYPE_SWITCH_PRO, LBL_NINTENDO, 1, 1, 1, "057e:2009:n=1"}, "Switch Pro Controller", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
-    {{"Nintendo Switch 2 Pro Controller", 0x057e, 0x2069, GP_TYPE_SWITCH_PRO, LBL_NINTENDO, 1, 1, 1, "057e:2069:n=1"}, "Switch 2 Pro Controller", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
-    {{"Nintendo Switch Joy-Con (L)", 0x057e, 0x2006, GP_TYPE_JOYCON_LEFT, {0}, 1, 1, 1, "057e:2006:n=1"}, "Joy-Con (L)", PAD_KIND_JOY_LEFT, 0, 4, 0x10, -1},
-    {{"Nintendo Switch Joy-Con (R)", 0x057e, 0x2007, GP_TYPE_JOYCON_RIGHT, LBL_NINTENDO, 1, 1, 1, "057e:2007:n=1"}, "Joy-Con (R)", PAD_KIND_JOY_RIGHT, 0, 4, 0x20, GP_EAST},
-    {{"Nintendo Switch Joy-Con Pair", 0x057e, 0x2008, GP_TYPE_JOYCON_PAIR, LBL_NINTENDO, 2, 1, 1, "057e:2008:n=1"}, "Joy-Con pair", PAD_KIND_JOY_PAIR, 0, 4, 0x30, GP_EAST},
-    {{"Nintendo Switch 2 Joy-Con (L)", 0x057e, 0x2067, GP_TYPE_JOYCON_LEFT, {0}, 1, 1, 1, "057e:2067:n=1"}, "Joy-Con 2 (L)", PAD_KIND_JOY_LEFT, 0, 4, 0x10, -1},
-    {{"Nintendo Switch 2 Joy-Con (R)", 0x057e, 0x2066, GP_TYPE_JOYCON_RIGHT, LBL_NINTENDO, 1, 1, 1, "057e:2066:n=1"}, "Joy-Con 2 (R)", PAD_KIND_JOY_RIGHT, 0, 4, 0x20, GP_EAST},
-    {{"Nintendo Switch 2 Joy-Con Pair", 0x057e, 0x2068, GP_TYPE_JOYCON_PAIR, LBL_NINTENDO, 2, 1, 1, "057e:2068:n=1"}, "Joy-Con 2 pair", PAD_KIND_JOY_PAIR, 0, 4, 0x30, GP_EAST},
-    {{"Steam Deck", 0x28de, 0x1205, GP_TYPE_STEAM, LBL_XBOX, 1, 1, 0, "28de:1205:n=1"}, "Steam Deck / Steam Controller", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
-    {{"USB Gamepad", 0x0079, 0x0006, GP_TYPE_STANDARD, LBL_XBOX, 0, 0, 0, "0079:0006:n=1"}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
-    {{"GameCube Controller", 0x057e, 0x2073, GP_TYPE_GAMECUBE, {'A', 'X', 'B', 'Y'}, 0, 1, 0, "057e:2073:n=1"}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
-    {{"Unknown", 0x1234, 0x5678, GP_TYPE_UNKNOWN, {0}, 0, 0, 0, "1234:5678:n=1"}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
+    {{"Xbox 360 Controller", 0x045e, 0x028e, GP_TYPE_XBOX360, LBL_XBOX, 0, 1, 0, "045e:028e:n=1", 0}, "Xbox 360", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"Xbox Series X Controller", 0x045e, 0x0b12, GP_TYPE_XBOXONE, LBL_XBOX, 0, 1, 0, "045e:0b12:n=1", 0}, "Xbox One / Series", PAD_KIND_FULL, 1, 1, 1, GP_SOUTH},
+    {{"PS3 Controller", 0x054c, 0x0268, GP_TYPE_PS3, {0}, 0, 1, 1, "054c:0268:n=1", 0}, "DualShock 3", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
+    {{"PS4 Controller", 0x054c, 0x09cc, GP_TYPE_PS4, {0}, 1, 1, 1, "054c:09cc:n=1", 0}, "DualShock 4", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
+    {{"DualSense Wireless Controller", 0x054c, 0x0ce6, GP_TYPE_PS5, {0}, 1, 1, 1, "054c:0ce6:n=1", 0}, "DualSense", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"DualSense Edge", 0x054c, 0x0df2, GP_TYPE_PS5, {0}, 1, 1, 1, "054c:0df2:n=1", 0}, "DualSense", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"Nintendo Switch Pro Controller", 0x057e, 0x2009, GP_TYPE_SWITCH_PRO, LBL_NINTENDO, 1, 1, 1, "057e:2009:n=1", 0}, "Switch Pro Controller", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"Nintendo Switch 2 Pro Controller", 0x057e, 0x2069, GP_TYPE_SWITCH_PRO, LBL_NINTENDO, 1, 1, 1, "057e:2069:n=1", 0}, "Switch 2 Pro Controller", PAD_KIND_FULL, 1, 1, 1, GP_EAST},
+    {{"Nintendo Switch Joy-Con (L)", 0x057e, 0x2006, GP_TYPE_JOYCON_LEFT, {0}, 1, 1, 1, "057e:2006:n=1", 0}, "Joy-Con (L)", PAD_KIND_JOY_LEFT, 0, 4, 0x10, -1},
+    {{"Nintendo Switch Joy-Con (R)", 0x057e, 0x2007, GP_TYPE_JOYCON_RIGHT, LBL_NINTENDO, 1, 1, 1, "057e:2007:n=1", 0}, "Joy-Con (R)", PAD_KIND_JOY_RIGHT, 0, 4, 0x20, GP_EAST},
+    {{"Nintendo Switch Joy-Con Pair", 0x057e, 0x2008, GP_TYPE_JOYCON_PAIR, LBL_NINTENDO, 2, 1, 1, "057e:2008:n=1", 0}, "Joy-Con pair", PAD_KIND_JOY_PAIR, 0, 4, 0x30, GP_EAST},
+    {{"Nintendo Switch 2 Joy-Con (L)", 0x057e, 0x2067, GP_TYPE_JOYCON_LEFT, {0}, 1, 1, 1, "057e:2067:n=1", 0}, "Joy-Con 2 (L)", PAD_KIND_JOY_LEFT, 0, 4, 0x10, -1},
+    {{"Nintendo Switch 2 Joy-Con (R)", 0x057e, 0x2066, GP_TYPE_JOYCON_RIGHT, LBL_NINTENDO, 1, 1, 1, "057e:2066:n=1", 0}, "Joy-Con 2 (R)", PAD_KIND_JOY_RIGHT, 0, 4, 0x20, GP_EAST},
+    {{"Nintendo Switch 2 Joy-Con Pair", 0x057e, 0x2068, GP_TYPE_JOYCON_PAIR, LBL_NINTENDO, 2, 1, 1, "057e:2068:n=1", 0}, "Joy-Con 2 pair", PAD_KIND_JOY_PAIR, 0, 4, 0x30, GP_EAST},
+    {{"Steam Deck", 0x28de, 0x1205, GP_TYPE_STEAM, LBL_XBOX, 1, 1, 0, "28de:1205:n=1", 0}, "Steam Deck / Steam Controller", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"USB Gamepad", 0x0079, 0x0006, GP_TYPE_STANDARD, LBL_XBOX, 0, 0, 0, "0079:0006:n=1", 0}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"GameCube Controller", 0x057e, 0x2073, GP_TYPE_GAMECUBE, {'A', 'X', 'B', 'Y'}, 0, 1, 0, "057e:2073:n=1", 0}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_SOUTH},
+    {{"Unknown", 0x1234, 0x5678, GP_TYPE_UNKNOWN, {0}, 0, 0, 0, "1234:5678:n=1", 0}, "Generic gamepad", PAD_KIND_FULL, 0, 1, 1, GP_EAST},
 };
 
 static void t_families(Cpu *c) {
@@ -628,7 +634,7 @@ static void t_families(Cpu *c) {
         CHECK(!strcmp(f->family, fc->family));
         CHECK(!strcmp(d->id, fc->d.id) && pad_map_choice_valid(d->id));   // the identity a player option names
         CHECK_EQ(d->kind, fc->kind);
-        CHECK_EQ(f->hd_rumble, fc->hd);
+        CHECK_EQ(f->hd_rumble != 0, fc->hd);   // RenHDrum's family bit: input-hd-page
         CHECK_EQ(d->sensors, fc->d.sensors);
         CHECK_EQ(d->vibration, fc->d.rumble ? PAD_VIB_RUMBLE : PAD_VIB_NONE);
         CHECK_EQ(d->set_player != NULL, fc->d.player_lights);
@@ -664,17 +670,22 @@ static void t_families(Cpu *c) {
         CHECK(newest_six(0, fc->style == 1 ? 0x1758 : fc->kind == PAD_KIND_JOY_RIGHT ? 0x2c70 : 0x2568, &s));
         CHECK_EQ(s.attributes, fc->d.sensors ? 1u : 0u);
         if (fc->d.sensors) CHECK(fabsf(s.accel[2] + 1) < 1e-4f && fabsf(s.gyro[2] - 1 / (2 * (float)M_PI)) < 1e-4f);
-        // vibration: the game's values on the controller's motors, on the next sample
+        // vibration: the game's values on the controller's motors, on the next sample (a low band at 160 Hz: the
+        // heavy motor, whichever side sent it; input-rumble)
         PadVibration v = {1, 160, 0, 320};
         uint32_t vh = fc->style == 1 ? 0x00000003u : fc->kind == PAD_KIND_JOY_RIGHT ? 0x00010005u : 0x00000005u;
         CHECK_EQ(hid_npad_vibrate(vh, &v), fc->d.rumble);
         npad_tick(10 * MS);
         CHECK_EQ(sy.rumbles, fc->d.rumble);
-        if (fc->d.rumble)
-            CHECK_EQ(fc->kind == PAD_KIND_JOY_RIGHT ? sy.high : sy.low, 65535);
+        if (fc->d.rumble) CHECK(sy.low == 65535 && sy.high == 0);
         npad_device_remove(d);
         pad_gamepad_free(d);
     }
+    // RenHDrum's family bits, and none for a stand-in (Steam Input's virtual DualSense: RenHDrum never takes it)
+    GpDesc ds = FAMILY_CASES[4].d, xb = FAMILY_CASES[1].d, x360 = FAMILY_CASES[0].d;
+    CHECK(pad_map_hd_engine(&ds) == HD_DUALSENSE && pad_map_hd_engine(&xb) == HD_XBOX && !pad_map_hd_engine(&x360));
+    ds.stand_in = 1;
+    CHECK_EQ(pad_map_hd_engine(&ds), 0);
     // face buttons by position: an Xbox pad's south button is the Switch's B
     npad_test_reset();
     Synth sy = {.r = {.connected = 1, .battery_percent = -1}};
@@ -693,12 +704,15 @@ static void t_families(Cpu *c) {
     CHECK_EQ(hid_npad_style(0), 0);
     npad_device_remove(d);
     pad_gamepad_free(d);
-    // HD rumble: a source that takes it gets the game's values as they come, on the side they are for
+    // HD rumble: a source that takes it gets the game's values as they come, on the side they are for, while RenHDrum
+    // drives it; let go, the same controller's motors play them
     npad_test_reset();
     sy = (Synth){.r = {.connected = 1, .battery_percent = -1}};
     src = (GpSource){.ctx = &sy, .read = sy_read, .rumble = sy_rumble, .hd = sy_hd};
     d = pad_gamepad_new(&FAMILY_CASES[6].d, &src, GP_FACE_LABEL);
     CHECK_EQ(d->vibration, PAD_VIB_HD);
+    CHECK_EQ(pad_gamepad_hd(d), 0);                  // not until RenHDrum takes it
+    pad_gamepad_set_hd(d, 1);
     npad_device_add(d, NPAD_JOIN_OWN);
     app_setup();
     PadVibration v = {0.5f, 160, 0.5f, 320};
@@ -707,7 +721,19 @@ static void t_families(Cpu *c) {
     CHECK_EQ(sy.hd_side, 1);
     npad_tick(0);
     CHECK_EQ(sy.rumbles, 0);                         // not as plain rumble too
+    pad_gamepad_set_hd(d, 0);
+    CHECK_EQ(hid_npad_vibrate(0x00010003u, &v), 1);
+    npad_tick(4 * MS);
+    CHECK_EQ(sy.hd, 1);
+    CHECK(sy.rumbles == 1 && sy.low > 0 && sy.high > 0);
     npad_device_remove(d);
+    pad_gamepad_free(d);
+    // a source without an HD sink is never switched to it
+    sy = (Synth){.r = {.connected = 1}};
+    src = (GpSource){.ctx = &sy, .read = sy_read, .rumble = sy_rumble};
+    d = pad_gamepad_new(&FAMILY_CASES[6].d, &src, GP_FACE_LABEL);
+    pad_gamepad_set_hd(d, 1);
+    CHECK(d->vibration == PAD_VIB_RUMBLE && !pad_gamepad_hd(d));
     pad_gamepad_free(d);
     // four players from four families, mixed: each on its own npad in the order they came
     npad_test_reset();
@@ -733,6 +759,334 @@ static void t_families(Cpu *c) {
     npad_test_reset();
 }
 
+// ---- plain rumble (rumble.c, mkw-recomp's mixer): the bands split by frequency, the curve and strength, the timing
+static void t_rumble(Cpu *c) {
+    (void)c;
+    const float K = RUMBLE_STRENGTH / 100.0f;   // the default strength
+    // the light motor's share of a band: none at 160 Hz and below, all at 320 Hz and above, log scale between
+    CHECK(rumble_light_share(100) == 0 && rumble_light_share(160) == 0);
+    CHECK(rumble_light_share(320) == 1 && rumble_light_share(1250) == 1);
+    CHECK(fabsf(rumble_light_share(226.27417f) - 0.5f) < 1e-4f);
+    // a motor's value: zero or no strength is still; it saturates; curve 1 at 100 % is linear; the curve lifts weak
+    // values and the strength scales them (mkw-recomp's probe checks)
+    CHECK(rumble_motor(0, 0.6f, 1.3f) == 0 && rumble_motor(0.5f, 0.6f, 0) == 0 && rumble_motor(NAN, 1, 1) == 0);
+    CHECK(rumble_motor(1, 0.6f, 3) == 65535 && rumble_motor(5, 1, 1) == 65535);
+    CHECK(rumble_motor(0.25f, 1, 1) > 16000 && rumble_motor(0.25f, 1, 1) < 16800);
+    CHECK(rumble_motor(0.1f, 0.6f, 1.3f) > rumble_motor(0.1f, 1, 1.3f));
+    CHECK(rumble_motor(0.3f, 0.6f, 1.3f) > rumble_motor(0.3f, 0.6f, 1));
+    // a weak Switch 2 value (0.05 at 160 Hz) is more than four times what the linear mapping gave it before
+    CHECK(rumble_motor(0.05f, RUMBLE_CURVE, K) > 4 * 3277);
+    // the mixer: a low band at 160 Hz drives only the heavy motor, a high band at 320 Hz only the light one; two
+    // bands on one motor add as energy (0.6 and 0.8: 1); the stronger side drives each motor; a silent side counts not
+    PadVibration v[2] = {{0.6f, 160, 0.8f, 160}, {0, 160, 0.3f, 320}};
+    int both[2] = {1, 1}, left[2] = {1, 0}, none[2] = {0, 0};
+    float heavy, light;
+    rumble_mix(v, both, &heavy, &light);
+    CHECK(fabsf(heavy - 1) < 1e-5f && fabsf(light - 0.3f) < 1e-5f);
+    rumble_mix(v, left, &heavy, &light);
+    CHECK(fabsf(heavy - 1) < 1e-5f && light == 0);
+    rumble_mix(v, none, &heavy, &light);
+    CHECK(heavy == 0 && light == 0);
+    v[0] = (PadVibration){0.5f, 226.27417f, 0, 320};   // half way: half the amplitude on each motor
+    rumble_mix(v, left, &heavy, &light);
+    CHECK(fabsf(heavy - 0.25f) < 1e-4f && fabsf(light - 0.25f) < 1e-4f);
+    // the timing, in sampling time: sent at once, unchanged again every 50 ms while it plays (each send lasts
+    // 250 ms), a change at most every 10 ms, a stop at once; a side not updated for 250 ms goes silent
+    Rumble r = {0};
+    uint16_t lo, hi;
+    uint32_t ms;
+    uint64_t t = 1000 * MS;
+    PadVibration on = {0.5f, 160, 0, 320}, more = {0.7f, 160, 0, 320};
+    CHECK(!rumble_round(&r, t, 0, &lo, &hi, &ms));           // nothing from the game yet: nothing sent
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t, 0, &lo, &hi, &ms));
+    CHECK(lo == rumble_motor(0.5f, RUMBLE_CURVE, K) && hi == 0 && ms == RUMBLE_SEND_MS);
+    rumble_value(&r, 0, &on);
+    CHECK(!rumble_round(&r, t + 20 * MS, 0, &lo, &hi, &ms));   // unchanged, 20 ms later
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 52 * MS, 0, &lo, &hi, &ms) && ms == RUMBLE_SEND_MS);   // the refresh
+    rumble_value(&r, 0, &more);
+    CHECK(!rumble_round(&r, t + 56 * MS, 0, &lo, &hi, &ms));   // changed 4 ms after the last send: waits
+    CHECK(rumble_round(&r, t + 64 * MS, 0, &lo, &hi, &ms) && lo == rumble_motor(0.7f, RUMBLE_CURVE, K));
+    rumble_value(&r, 0, &(PadVibration){0, 160, 0, 320});
+    CHECK(rumble_round(&r, t + 66 * MS, 0, &lo, &hi, &ms) && lo == 0 && hi == 0 && ms == 0);   // a stop at once
+    CHECK(!rumble_round(&r, t + 200 * MS, 0, &lo, &hi, &ms));   // still: nothing more
+    rumble_value(&r, 1, &on);
+    CHECK(rumble_round(&r, t + 300 * MS, 0, &lo, &hi, &ms) && lo > 0);   // the other side, alone
+    CHECK(rumble_round(&r, t + 352 * MS, 0, &lo, &hi, &ms) && lo > 0);   // refreshed: not stale yet
+    CHECK(rumble_round(&r, t + 551 * MS, 0, &lo, &hi, &ms) && lo == 0 && ms == 0);   // 251 ms without a value
+    // quiet (RenHDrum drives the controller): a running rumble stops once, then nothing
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 600 * MS, 0, &lo, &hi, &ms) && lo > 0);
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 604 * MS, 1, &lo, &hi, &ms) && lo == 0 && ms == 0);
+    rumble_value(&r, 0, &on);
+    CHECK(!rumble_round(&r, t + 700 * MS, 1, &lo, &hi, &ms));
+    // a value that is not a number is the console's neutral one
+    rumble_value(&r, 0, &(PadVibration){NAN, 160, 0, 320});
+    CHECK(!rumble_round(&r, t + 800 * MS, 0, &lo, &hi, &ms));
+    // the rumble-strength setting (its applier keeps rumble.c's copy): 0 keeps the motors still, 200 % doubles
+    char was[16];
+    snprintf(was, sizeof was, "%d", rumble_strength_percent());
+    cfg_set("rumble-strength", "0", "self-test");
+    CHECK_EQ(rumble_strength_percent(), 0);
+    rumble_value(&r, 0, &on);
+    CHECK(!rumble_round(&r, t + 900 * MS, 0, &lo, &hi, &ms));
+    cfg_set("rumble-strength", "200", "self-test");
+    rumble_value(&r, 0, &on);
+    CHECK(rumble_round(&r, t + 904 * MS, 0, &lo, &hi, &ms) && lo == rumble_motor(0.5f, RUMBLE_CURVE, 2.0f));
+    cfg_set("rumble-strength", was, "self-test");
+    CHECK_EQ(rumble_strength_percent(), RUMBLE_STRENGTH);
+    // through a controller: the game's value on hid's next round, the motors' values the mixer's
+    npad_test_reset();
+    Synth sy = {.r = {.connected = 1, .battery_percent = -1}};
+    GpSource src = {.ctx = &sy, .read = sy_read, .rumble = sy_rumble};
+    PadDevice *d = pad_gamepad_new(&FAMILY_CASES[3].d, &src, GP_FACE_LABEL);   // a DualShock 4
+    npad_device_add(d, NPAD_JOIN_OWN);
+    app_setup();
+    npad_tick(1000 * MS);
+    CHECK_EQ(sy.rumbles, 0);
+    PadVibration w = {0.05f, 160, 0.2f, 320};
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &w), 1);
+    npad_tick(1004 * MS);
+    CHECK_EQ(sy.rumbles, 1);
+    CHECK_EQ(sy.low, rumble_motor(0.05f, RUMBLE_CURVE, K));
+    CHECK_EQ(sy.high, rumble_motor(0.2f, RUMBLE_CURVE, K));
+    npad_device_remove(d);
+    pad_gamepad_free(d);
+    npad_test_reset();
+}
+
+// ---- HD rumble's routing (pad_hd.c) through a fake bridge: RenHDrum plays player 1's controller only, and follows it
+typedef struct {
+    void *attached[8];
+    int nattached, attaches, detaches, refuse, enabled, enables;
+} FakeBridge;
+static void fb_enable(void *ctx, int on) {
+    FakeBridge *b = ctx;
+    b->enabled = on, b->enables++;
+}
+static int fb_attach(void *ctx, void *pad) {
+    FakeBridge *b = ctx;
+    b->attaches++;
+    if (b->refuse) return 0;
+    b->attached[b->nattached++] = pad;
+    return 1;
+}
+static void fb_detach(void *ctx, void *pad) {
+    FakeBridge *b = ctx;
+    b->detaches++;
+    for (int k = 0; k < b->nattached; k++)
+        if (b->attached[k] == pad) b->attached[k] = b->attached[--b->nattached];
+}
+
+static void t_hd_routing(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    FakeBridge fb = {0};
+    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach, .enable = fb_enable});
+    // a DualSense and a Switch Pro Controller (engines), an Xbox 360 pad (none); the pads' handles are the Synths
+    Synth sy[3];
+    PadDevice *d[3];
+    static const int PICK[3] = {4, 6, 0};
+    for (int k = 0; k < 3; k++) {
+        sy[k] = (Synth){.r = {.connected = 1, .battery_percent = -1}};
+        GpSource s = {.ctx = &sy[k], .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
+        if (FAMILY_CASES[PICK[k]].hd) s.hd = sy_hd;
+        d[k] = pad_gamepad_new(&FAMILY_CASES[PICK[k]].d, &s, GP_FACE_LABEL);
+        npad_device_add(d[k], NPAD_JOIN_OWN);
+        if (s.hd) pad_hd_add(d[k], &sy[k]);
+    }
+    app_setup();
+    pad_hd_update();
+    // player 1 holds the DualSense: RenHDrum plays it, nothing else
+    CHECK(pad_hd_driven() == d[0] && fb.nattached == 1 && fb.attached[0] == &sy[0]);
+    CHECK(pad_gamepad_hd(d[0]) && !pad_gamepad_hd(d[1]));
+    PadVibration v = {0.4f, 160, 0.4f, 320};
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 1);   // No1: HD rumble
+    CHECK_EQ(hid_npad_vibrate(0x00000103u, &v), 1);   // No2: the Pro Controller's motors
+    npad_tick(1000 * MS);
+    CHECK(sy[0].hd == 1 && sy[0].rumbles == 0);
+    CHECK(sy[1].hd == 0 && sy[1].rumbles == 1);
+    pad_hd_update();
+    CHECK_EQ(fb.attaches, 1);                        // nothing changed: nothing done
+    // the DualSense goes away: its npad stays empty (the others keep theirs, as on the console), RenHDrum plays nothing
+    npad_device_remove(d[0]);
+    pad_hd_remove(d[0]);
+    CHECK_EQ(fb.detaches, 1);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == NULL && fb.nattached == 0);
+    // the game swaps No1 and No2: the Pro Controller is player 1 and RenHDrum takes it
+    CHECK_EQ(hid_npad_swap(0, 1), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == d[1] && fb.nattached == 1 && fb.attached[0] == &sy[1] && pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 1);
+    CHECK_EQ(sy[1].hd, 1);
+    // then No1 and No3: player 1 is the Xbox pad, which has no engine; RenHDrum lets the Pro go, back to its motors
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_vibrate(0x00000203u, &v), 1);   // No3 holds the Pro now
+    npad_tick(1060 * MS);
+    CHECK(sy[1].rumbles == 2 && sy[1].hd == 1);
+    // swapped back with a bridge that refuses the controller: it stays on its motors
+    fb.refuse = 1;
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == NULL && !pad_gamepad_hd(d[1]));
+    fb.refuse = 0;
+    // taken at the next change of player 1; the bridge stopping (at exit) lets it go
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    CHECK_EQ(hid_npad_swap(0, 2), 0);
+    pad_hd_update();
+    CHECK(pad_hd_driven() == d[1]);
+    // the switches, live: hd-rumble off lets the controller go and turns the bridge off (its motors play), on takes it
+    // again; vibration off also silences every controller at once (its motors at the next round, RenHDrum's sink a
+    // neutral value) and lets nothing through
+    CHECK_EQ(fb.enabled, 0);   // never called: the bridge was started on (the run sets it before rh_load)
+    cfg_set("hd-rumble", "0", "self-test");
+    pad_hd_update();
+    CHECK(fb.enables == 1 && !fb.enabled && pad_hd_driven() == NULL && !pad_gamepad_hd(d[1]) && fb.nattached == 0);
+    int rumbles = sy[1].rumbles;
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &(PadVibration){0.6f, 160, 0, 320}), 1);
+    npad_tick(1100 * MS);
+    CHECK_EQ(sy[1].rumbles, rumbles + 1);   // on its motors
+    cfg_set("hd-rumble", "1", "self-test");
+    pad_hd_update();
+    CHECK(fb.enables == 2 && fb.enabled && pad_hd_driven() == d[1] && pad_gamepad_hd(d[1]));
+    CHECK_EQ(hid_npad_vibrate(0x00000203u, &v), 1);   // the Xbox pad on No3 rumbles
+    npad_tick(1200 * MS);
+    CHECK(sy[2].rumbles == 1 && sy[2].low > 0);
+    int hd = sy[1].hd;
+    cfg_set("vibration", "0", "self-test");
+    CHECK_EQ(sy[1].hd, hd + 2);                       // RenHDrum's sink: the neutral value on both sides
+    npad_tick(1204 * MS);
+    CHECK(sy[2].rumbles == 2 && sy[2].low == 0 && sy[2].high == 0);   // the motors stopped at the next round
+    pad_hd_update();
+    CHECK(!fb.enabled && pad_hd_driven() == NULL);
+    CHECK_EQ(hid_npad_vibrate(0x00000003u, &v), 0);   // held back
+    cfg_set("vibration", "1", "self-test");
+    pad_hd_update();
+    CHECK(fb.enabled && fb.enables == 4 && pad_hd_driven() == d[1]);
+    pad_hd_stop();
+    CHECK(pad_hd_driven() == NULL && fb.nattached == 0 && !pad_gamepad_hd(d[1]));
+    for (int k = 1; k < 3; k++) npad_device_remove(d[k]);
+    for (int k = 0; k < 3; k++) pad_gamepad_free(d[k]);
+    npad_test_reset();
+}
+
+// ---- HD rumble's page (pad_hd_page.c) over a fake RenHDrum option table: what is shown, values changed only on the
+// gamepads thread's round, the reset, the test vibration on player 1's controller, the controller in use
+static const HdOption FAKE_OPTS[] = {
+    {"enable_hd_rumble", "HD Rumble", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 15, 0, 0, -1, 0},
+    {"switch_bt_mode", "Bluetooth mode", "", "Detailed (5 ms)|Compatible", HD_OPT_CHOICE, 0, 1, 1, 0, 1, 0, 2, -1, 0},
+    {"dualsense_haptics", "Haptics", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, -1, 0},
+    {"dualsense_hd_triggers", "HD Triggers", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 2, HD_OPT_NEEDS_GAME_LAYER},
+    {"dualsense_volume", "Strength", "", "", HD_OPT_INT, 10, 100, 5, 100, 2, 0, 0, 2, 0},
+    {"dualsense_game_sounds", "Game sounds", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, 2, HD_OPT_NEEDS_GAME_AUDIO},
+    {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 15, 1, 0, -1, 0},
+};
+#define FAKE_N ((int)(sizeof FAKE_OPTS / sizeof *FAKE_OPTS))
+typedef struct {
+    int value[FAKE_N], sets, resets;
+} FakeOpts;
+static int fo_find(const char *key) {
+    for (int i = 0; i < FAKE_N; i++)
+        if (!strcmp(FAKE_OPTS[i].key, key)) return i;
+    return -1;
+}
+static int fo_count(void *ctx) { (void)ctx; return FAKE_N; }
+static int fo_at(void *ctx, int i, HdOption *o) {
+    (void)ctx;
+    if (i < 0 || i >= FAKE_N) return 0;
+    *o = FAKE_OPTS[i];
+    return 1;
+}
+static int fo_get(void *ctx, const char *key, int *v) {
+    int i = fo_find(key);
+    return i >= 0 ? (*v = ((FakeOpts *)ctx)->value[i], 1) : 0;
+}
+static int fo_set(void *ctx, const char *key, int v) {
+    FakeOpts *f = ctx;
+    int i = fo_find(key);
+    if (i < 0) return 0;
+    f->value[i] = v < FAKE_OPTS[i].min ? FAKE_OPTS[i].min : v > FAKE_OPTS[i].max ? FAKE_OPTS[i].max : v;
+    f->sets++;
+    return 1;
+}
+static void fo_reset(void *ctx) {
+    FakeOpts *f = ctx;
+    for (int i = 0; i < FAKE_N; i++) f->value[i] = FAKE_OPTS[i].def;
+    f->resets++;
+}
+static void fo_status(void *ctx, char *out, size_t cap) { (void)ctx, snprintf(out, cap, "Connected: DualSense (USB), HD Rumble"); }
+static int fo_demo(void *ctx, uint32_t t, PadVibration *l, PadVibration *r) {   // RenHDrum's QUICK_PING's shape
+    (void)ctx;
+    PadVibration tap = {0.6f, 160, 0.6f, 320}, rest = {0, 160, 0, 320};
+    *l = t < 150 ? tap : rest, *r = t >= 300 && t < 450 ? tap : rest;
+    return t < 450;
+}
+
+static void t_hd_page(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    FakeOpts fo = {0};
+    for (int i = 0; i < FAKE_N; i++) fo.value[i] = FAKE_OPTS[i].def;
+    pad_hd_page_start(&(HdOptionsSource){.ctx = &fo, .count = fo_count, .at = fo_at, .get = fo_get, .set = fo_set,
+                                         .reset = fo_reset, .status = fo_status, .demo = fo_demo, .version = 0x000702});
+    // shown: everything but the host's own switch and the rows needing a game layer or the game's sounds
+    CHECK_EQ(pad_hd_page_count(), 4);
+    CHECK(pad_hd_page_index("enable_hd_rumble") < 0 && pad_hd_page_index("dualsense_hd_triggers") < 0 &&
+          pad_hd_page_index("dualsense_game_sounds") < 0);
+    int hap = pad_hd_page_index("dualsense_haptics"), vol = pad_hd_page_index("dualsense_volume");
+    HdOption o;
+    CHECK(pad_hd_page_option(vol, &o) && o.requires == hap);   // its requirement as a shown index
+    CHECK(pad_hd_page_version() == 0x000702);
+    char status[96];
+    pad_hd_page_status(status, sizeof status);
+    CHECK(!strcmp(status, "Connected: DualSense (USB), HD Rumble"));
+    // a change waits for the gamepads thread's round; the core clamps it
+    int v = 0;
+    pad_hd_page_set(vol, 5);
+    CHECK(pad_hd_page_get(vol, &v) && v == 100 && fo.sets == 0);
+    pad_hd_page_pump(1000 * MS);
+    CHECK(pad_hd_page_get(vol, &v) && v == 10 && fo.sets == 1);
+    pad_hd_page_reset();
+    pad_hd_page_pump(1002 * MS);
+    CHECK(fo.resets == 1 && pad_hd_page_get(vol, &v) && v == 100);
+    // the controller in use: the one RenHDrum plays (a DualSense by cable), as of the last round
+    FakeBridge fb = {0};
+    pad_hd_start(&(HdBridge){.ctx = &fb, .attach = fb_attach, .detach = fb_detach, .enable = fb_enable});
+    Synth sy = {.r = {.connected = 1, .wired = 1, .battery_percent = -1}};
+    PadDevice *d = pad_gamepad_new(&FAMILY_CASES[4].d, &(GpSource){.ctx = &sy, .read = sy_read, .rumble = sy_rumble,
+                                                                     .hd = sy_hd}, GP_FACE_LABEL);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    pad_hd_add(d, &sy);
+    app_setup();
+    npad_tick(1004 * MS);   // its reading: wired
+    pad_hd_update();
+    unsigned fam;
+    int link;
+    CHECK(!pad_hd_page_in_use(&fam, &link));   // not until the page's round
+    pad_hd_page_pump(1006 * MS);
+    CHECK(pad_hd_page_in_use(&fam, &link) && fam == HD_DUALSENSE && link == HD_LINK_USB);
+    // the test vibration: the pattern's taps on player 1's controller (RenHDrum's sink here), then the neutral value
+    CHECK_EQ(pad_hd_page_test(), 1);
+    int hd0 = sy.hd;
+    pad_hd_page_pump(2000 * MS);   // t 0: the left tap
+    CHECK(sy.hd == hd0 + 2 && sy.hd_side == 1);
+    pad_hd_page_pump(2500 * MS);   // t 500: the end, the neutral value
+    CHECK_EQ(sy.hd, hd0 + 4);
+    pad_hd_page_pump(2600 * MS);
+    CHECK_EQ(sy.hd, hd0 + 4);      // nothing more
+    pad_hd_stop();
+    pad_hd_page_stop();
+    CHECK_EQ(pad_hd_page_count(), 0);
+    npad_device_remove(d);
+    pad_gamepad_free(d);
+    npad_test_reset();
+}
+
 static IpcRequest in(const void *data, uint32_t n) { return (IpcRequest){.in = data, .in_size = n}; }
 
 // ---- the hid service's commands
@@ -752,6 +1106,12 @@ static void t_hid_service(Cpu *c) {
     ipc_object_unref(ar);
     static const uint32_t QUIET[] = {1, 11, 21, 31, 103, 109};       // activations: nothing to answer
     for (unsigned i = 0; i < sizeof QUIET / sizeof *QUIET; i++) CHECK_EQ(st_call(hid, QUIET[i], &rq, &rs), 0);
+    // the npads activated: the npad condition holds the hold type, valid (the controller applet's fronts read it)
+    CHECK_EQ(st_call(hid, 121, &rq, &rs), 0);
+    CHECK_EQ(sh32(0x3e208), rs.out[0]);
+    uint8_t valid = 0;
+    hid_shmem_read(0x3e20c, &valid, 1);
+    CHECK_EQ(valid, 1);
     uint32_t styles[4] = {0x1f, 0, 0x81, 0};
     rq = in(styles, 16);
     CHECK_EQ(st_call(hid, 100, &rq, &rs), 0);       // SetSupportedNpadStyleSet
@@ -872,6 +1232,7 @@ static void t_hid_service(Cpu *c) {
     rq = in(&aruid, 8);
     CHECK_EQ(st_call(hid, 121, &rq, &rs), 0);
     CHECK_EQ(rs.out[0], 0);
+    CHECK_EQ(sh32(0x3e208), 0);                     // and published
     rq = in(&aruid, 8);
     CHECK_EQ(st_call(hid, 203, &rq, &rs), 0);       // CreateActiveVibrationDeviceList
     CHECK_EQ(rs.nobjects, 1);
@@ -1147,6 +1508,9 @@ const SelfTest st_input[] = {
     {"input-six-axis", NULL, t_six_axis},
     {"input-joycons", NULL, t_joycons},
     {"input-families", NULL, t_families},
+    {"input-rumble", NULL, t_rumble},
+    {"input-hd-routing", NULL, t_hd_routing},
+    {"input-hd-page", NULL, t_hd_page},
     {"input-hid-service", NULL, t_hid_service},
     {"input-choices", NULL, t_choices},
     {"input-look", NULL, t_look},

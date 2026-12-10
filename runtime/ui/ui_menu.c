@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ui_hd.h"
 #include "ui_pages.h"
 #include "ui_strings.h"
 
@@ -17,11 +18,14 @@ int ui_menu_page(const UiMenu *m) { return m->level[m->depth - 1].page; }
 UiPageKind ui_menu_page_kind(const UiMenu *m) {
     const char *id = table(m)->pages[ui_menu_page(m)].id;
     return !strcmp(id, "keys") ? UI_PAGE_KEYS : !strcmp(id, "amiibo") ? UI_PAGE_AMIIBO :
-           !strcmp(id, "about") ? UI_PAGE_ABOUT : UI_PAGE_TABLE;
+           !strcmp(id, "about") ? UI_PAGE_ABOUT : !strcmp(id, "hd-rumble") ? UI_PAGE_HD : UI_PAGE_TABLE;
 }
 
 int ui_menu_focusable(const UiMenu *m, int i) {
-    return i >= 0 && i < m->nitems && m->items[i].kind != UI_IT_SECTION && m->items[i].kind != UI_IT_FACT;
+    if (i < 0 || i >= m->nitems) return 0;
+    UiItem it = m->items[i];
+    return it.kind != UI_IT_SECTION && it.kind != UI_IT_FACT && it.kind != UI_IT_HD_HEAD &&
+           (it.kind != UI_IT_HD || ui_hd_focusable(it.index));
 }
 
 static void note(UiMenu *m, uint64_t now, const char *text) {
@@ -73,6 +77,7 @@ void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
     case UI_PAGE_KEYS: ui_pages_keys(m); break;
     case UI_PAGE_AMIIBO: ui_pages_amiibo(m); break;
     case UI_PAGE_ABOUT: ui_pages_about(m); break;
+    case UI_PAGE_HD: ui_hd_items(m); break;
     default: table_items(m); break;
     }
     UiLevel *l = top(m);
@@ -280,6 +285,7 @@ static void accept(UiMenu *m, int item, int dir, uint64_t now) {
     if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
     else if (it.kind == UI_IT_KEY) m->dialog = UI_DLG_KEY, m->capture = it.index;
     else if (it.kind == UI_IT_AMIIBO) ui_pages_amiibo_hold(m, it.index, now);
+    else if (it.kind == UI_IT_HD) ui_hd_change(m, it.index, dir, now);
 }
 
 static void to_default(UiMenu *m, int item, uint64_t now) {
@@ -288,6 +294,8 @@ static void to_default(UiMenu *m, int item, uint64_t now) {
         m->changes += (uint32_t)cfg_menu_restore(m->store, CFG_RESTORE_ROW, it.index);
     } else if (it.kind == UI_IT_KEY) {
         ui_pages_key_set(m, it.index, -1, now);
+    } else if (it.kind == UI_IT_HD) {
+        ui_hd_default(m, it.index, now);
     }
 }
 
@@ -324,6 +332,8 @@ void ui_menu_act(UiMenu *m, UiAct a, uint64_t now) {
     case UI_ACT_RIGHT:
         if (ui_menu_focusable(m, f) && m->items[f].kind == UI_IT_ROW)
             change(m, m->items[f].index, a.kind == UI_ACT_LEFT ? -1 : 1, now);
+        else if (ui_menu_focusable(m, f) && m->items[f].kind == UI_IT_HD && m->items[f].index != UI_HD_TEST)
+            ui_hd_change(m, m->items[f].index, a.kind == UI_ACT_LEFT ? -1 : 1, now);
         break;
     case UI_ACT_ACCEPT: if (ui_menu_focusable(m, f)) accept(m, f, 0, now); break;
     case UI_ACT_BACK: back(m); break;

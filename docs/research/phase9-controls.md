@@ -26,7 +26,8 @@ what ran on which device is `../tested/README.md`.
   `xx-xx-xx-xx-xx-xx`); others get the USB serial-number string when the device has one. A serial can arrive after
   the device is added; the identity is taken when the gamepad is opened.
 - The Switch 2 controllers' driver reads them over USB through libusb (bulk endpoints) and refuses Bluetooth ("not
-  supported over Bluetooth"). The released `SDL3.dll` for Windows has no `libusb` in it (searched for the name).
+  supported over Bluetooth"). The released `SDL3.dll` for Windows has no `libusb` in it (searched for the name);
+  since plano-14 C2 the project builds its own with libusb loaded at run time (`controls-plano-14.md#sdl-3422-with-libusb-c2`).
 - The DualShock 3 through Sony's `sixaxis.sys` is behind `SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER` (off by
   default); the PS3 driver gives an accelerometer only.
 - Combined Joy-Cons (`..._COMBINE_JOY_CONS`) and upright single Joy-Cons (`..._VERTICAL_JOY_CONS`) are hints; a pair's

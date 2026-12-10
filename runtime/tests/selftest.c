@@ -28,12 +28,12 @@ extern const uint64_t synth_fn_count;
 extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_blob[],
     st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_audio[],
     st_video[], st_vk[], st_vk_parts[], st_account[], st_settings[], st_ui[], st_perf[], st_prof[], st_app[],
-    st_present[];
+    st_present[], st_applet[];
 static const SelfTest *const GROUPS[] = {st_base,  st_memory,   st_sync,     st_threads, st_guest,  st_ipc,
                                          st_fs,    st_blob,     st_saves,    st_services, st_system, st_nfp,
                                          st_amiibo, st_ro,      st_gfx,      st_input,   st_audio,  st_video,
                                          st_vk,    st_vk_parts, st_account,  st_settings, st_ui,    st_perf,
-                                         st_prof,  st_app,      st_present};
+                                         st_prof,  st_app,      st_present, st_applet};
 
 int st_failures, st_checks;
 static const char *g_only;

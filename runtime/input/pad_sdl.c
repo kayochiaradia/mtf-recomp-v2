@@ -39,6 +39,8 @@
 #include "dispatch.h"
 #include "npad.h"
 #include "pad_gamepad.h"
+#include "pad_hd.h"
+#include "pad_hd_page.h"
 #include "pad_map.h"
 #include "platform/platform.h"
 
@@ -69,7 +71,8 @@ _Static_assert(SAME(GP_TYPE_XBOX360, SDL_GAMEPAD_TYPE_XBOX360) && SAME(GP_TYPE_P
     X(SDL_GetGamepadProduct) X(SDL_GetGamepadType) X(SDL_GetGamepadButtonLabel) X(SDL_GetGamepadButton)                \
     X(SDL_GetGamepadAxis) X(SDL_GamepadHasSensor) X(SDL_SetGamepadSensorEnabled) X(SDL_GetGamepadSensorData)           \
     X(SDL_RumbleGamepad) X(SDL_SetGamepadPlayerIndex) X(SDL_GetGamepadPowerInfo) X(SDL_GetGamepadConnectionState)      \
-    X(SDL_GetGamepadProperties) X(SDL_GetBooleanProperty) X(SDL_GetGamepadSerial) X(SDL_GetGamepadPath)
+    X(SDL_GetGamepadProperties) X(SDL_GetBooleanProperty) X(SDL_GetGamepadSerial) X(SDL_GetGamepadPath)            \
+    X(SDL_GetGamepadSteamHandle) X(SDL_GetGamepadID)
 
 static struct {
     void *lib;
@@ -85,7 +88,7 @@ typedef struct Slot {
     SDL_Gamepad *pad;
     PadDevice *dev;
     int sensors;        // its motion sensors are read: 0, 1, 2 (a Joy-Con pair's own: ACCEL_L / GYRO_L, _R)
-    int hd;             // RenHDrum drives its vibration
+    int hd;             // its family has a RenHDrum engine: pad_hd.c may give it to RenHDrum
     struct Slot *next;
     // under g.lock
     GpReading reading;
@@ -101,6 +104,7 @@ static struct {
     PlatThread *thread;
     volatile int stop, done;
     int state;   // 0 not tried, 1 running, -1 not available
+    int closed;  // the gamepads quiet() closed at exit
     GpFace face;
     Slot *slots;
     uint64_t up_ns, next_scan_ns, next_flush_ns;
@@ -110,7 +114,6 @@ static struct {
     char tried[MAX_TRIED][40];          // joysticks without a mapping that were looked at (by GUID)
     int ntried;
     int rh_loaded;                       // RenHDrum's library is up
-    Slot *rh_owner;                      // the one controller RenHDrum drives (input.md#vibration)
     // under g.lock: the gamepads open now, for the settings menu's controllers list (cfg_hooks.h CFG_LIST_CONTROLLERS)
     struct {
         char id[PAD_ID_MAX], name[96];
@@ -140,6 +143,80 @@ int hos_sdl_init(uint32_t subsystems) { return sdl.SDL_InitSubSystem(subsystems)
 static void hd_vibrate(void *ctx, int side, const PadVibration *v) {
     (void)ctx;
     rh_vibration(side, v->amp_low, v->freq_low, v->amp_high, v->freq_high);
+}
+
+// The bridge behind pad_hd.c's routing, on this thread (rh_attach and rh_detach call SDL).
+static int bridge_attach(void *ctx, void *pad) {
+    (void)ctx;
+    rh_attach(pad);
+    return rh_is_active(pad);
+}
+static void bridge_detach(void *ctx, void *pad) {
+    (void)ctx;
+    rh_detach(pad);
+}
+static void bridge_enable(void *ctx, int on) {
+    (void)ctx;
+    rh_set_enabled(on);
+}
+static int bridge_active(void *ctx, void *pad) {
+    (void)ctx;
+    return rh_is_active(pad);
+}
+
+// ---- RenHDrum's own options behind HD rumble's page (pad_hd_page.c): the bridge's rh_option_* calls, its status
+// line, and the test pattern renhdrum.dll exports (the bridge does not pass that one on: looked up in the library the
+// bridge loaded, beside the program)
+static int (*g_demo)(int32_t, uint32_t, RenHdSideSample *, RenHdSideSample *);
+
+static int opt_count(void *ctx) {
+    (void)ctx;
+    return rh_option_count();
+}
+static int opt_at(void *ctx, int i, HdOption *out) {
+    (void)ctx;
+    const RenHdcOption *o = rh_option_at(i);
+    if (!o || !o->key) return 0;
+    *out = (HdOption){o->key, o->label ? o->label : o->key, o->help ? o->help : "", o->choices ? o->choices : "",
+                      o->kind, o->min, o->max, o->step, o->def, o->devices, o->tier, o->link, o->requires_row,
+                      o->flags};
+    return 1;
+}
+static int opt_get(void *ctx, const char *key, int *v) {
+    (void)ctx;
+    return rh_option_get(key, v) == RENHDRUM_OK;
+}
+static int opt_set(void *ctx, const char *key, int v) {
+    (void)ctx;
+    return rh_option_set(key, v) == RENHDRUM_OK;
+}
+// rh_option_reset turns the bridge's master switch on: ours is put back (the switches are the host's, pad_hd.c)
+static void opt_reset(void *ctx) {
+    (void)ctx;
+    rh_option_reset();
+    rh_set_enabled(pad_hd_on());
+}
+static void opt_status(void *ctx, char *out, size_t cap) {
+    (void)ctx;
+    snprintf(out, cap, "%s", rh_status_line());
+}
+static int opt_demo(void *ctx, uint32_t t_ms, PadVibration *l, PadVibration *r) {
+    (void)ctx;
+    RenHdSideSample a, b;
+    int running = g_demo(RENHDRUM_DEMO_QUICK_PING, t_ms, &a, &b) == 1;
+    *l = (PadVibration){a.amp_low, a.freq_low, a.amp_high, a.freq_high};
+    *r = (PadVibration){b.amp_low, b.freq_low, b.amp_high, b.freq_high};
+    return running;
+}
+
+static void start_page(void) {
+    char path[1024];
+    void *lib = plat_exe_dir(path, sizeof path - 16) ? (strcat(path, "\\renhdrum.dll"), plat_lib_open(path)) : NULL;
+    uint32_t (*version)(void) = lib ? (uint32_t(*)(void))plat_lib_sym(lib, "renhdrum_version") : NULL;
+    g_demo = lib ? (__typeof__(g_demo))plat_lib_sym(lib, "renhdrum_demo_sample") : NULL;
+    pad_hd_page_start(&(HdOptionsSource){.count = opt_count, .at = opt_at, .get = opt_get, .set = opt_set,
+                                         .reset = opt_reset, .status = opt_status,
+                                         .demo = g_demo ? opt_demo : NULL, .version = version ? version() : 0});
 }
 #endif
 
@@ -250,6 +327,9 @@ static const GpFamily *describe(SDL_Gamepad *p, GpDesc *d) {
     d->rumble = sdl.SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
     d->player_lights = sdl.SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_PLAYER_LED_BOOLEAN, false) ||
                        sdl.SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
+    // Steam Input's virtual gamepad (a Steam handle) and SDL's own virtual joysticks stand for a real controller.
+    // SDL 3.4.22 already shows only one of the two (docs/research/controls-plano-14.md): this keeps RenHDrum off it.
+    d->stand_in = sdl.SDL_GetGamepadSteamHandle(p) != 0 || sdl.SDL_IsJoystickVirtual(sdl.SDL_GetGamepadID(p));
     return f;
 }
 
@@ -321,13 +401,9 @@ static int cap_gamepad(void *ctx) {
     return n > 0;
 }
 
-static int cap_hd_rumble(void *ctx) {   // this build has the RenHDrum bridge (renhdrum.dll is loaded at the start)
+static int cap_hd_rumble(void *ctx) {   // RenHDrum's library is up (this build has its bridge, renhdrum.dll loaded)
     (void)ctx;
-#if MTF_RENHDRUM
-    return 1;
-#else
-    return 0;
-#endif
+    return __atomic_load_n(&g.rh_loaded, __ATOMIC_ACQUIRE);
 }
 
 static int list_controllers(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
@@ -359,33 +435,27 @@ static void open_gamepad(SDL_JoystickID id) {
     d.id = ident;
     GpSource src = {.ctx = s, .read = src_read, .rumble = src_rumble, .lights = src_lights};
 #if MTF_RENHDRUM
-    // RenHDrum plays the same vibration on every controller it drives: it drives one, the first that can take it
-    if (f->hd_rumble && g.rh_loaded && !g.rh_owner) {
-        rh_attach(p);
-        if (rh_is_active(p)) src.hd = hd_vibrate, s->hd = 1, g.rh_owner = s;
-    }
+    // RenHDrum has an engine for its family: it may play it, while it is player 1's (pad_hd.c)
+    if (pad_map_hd_engine(&d) && g.rh_loaded) src.hd = hd_vibrate, s->hd = 1;
+    if (d.stand_in) rt_log("input: %s is a virtual gamepad (Steam Input's, or SDL's): no HD rumble on it", d.name);
 #endif
     read_now(s, &s->reading);   // connected from its first sample
     s->dev = pad_gamepad_new(&d, &src, g.face);
     rt_log("input: %s [%s]: style of %s, %s, %s, %s", s->dev->name, s->dev->id, kind_text(f->kind),
            d.sensors ? "motion sensors" : "no motion sensor",
-           s->dev->vibration == PAD_VIB_HD ? "HD rumble (RenHDrum)" :
+           s->dev->vibration == PAD_VIB_HD ? "HD rumble as player 1 (RenHDrum), else rumble" :
            s->dev->vibration == PAD_VIB_RUMBLE ? "rumble" : "no vibration",
            s->dev->set_player ? "player lights" : "no player lights");
     s->next = g.slots, g.slots = s;
     npad_device_add(s->dev, NPAD_JOIN_OWN);
+    if (s->hd) pad_hd_add(s->dev, p);
     listed_update();
 }
 
 static void close_slot(Slot *s) {
     npad_device_remove(s->dev);   // hid's sampler no longer calls it once this returns
     listed_remove(s);
-#if MTF_RENHDRUM
-    if (s->hd) {
-        rh_detach(s->pad);
-        g.rh_owner = NULL;
-    }
-#endif
+    if (s->hd) pad_hd_remove(s->dev);   // RenHDrum lets it go if it played it
     sdl.SDL_CloseGamepad(s->pad);
     pad_gamepad_free(s->dev);
     free(s);
@@ -516,13 +586,24 @@ static int init_sdl(char *why, size_t cap) {
     return 1;
 }
 
-static void load_renhdrum(void) {
+// RenHDrum is loaded whatever the switches say, so turning vibration or hd-rumble on in the menu needs no restart; its
+// master switch is ours (pad_hd.c), set before rh_load so renhdrum.ini's enable_hd_rumble does not override it (the
+// bridge keeps the host's value once the host has set one). `listing` (--list-controllers): on, to say what it could
+// play. RenHDrum's own HOS_RENHDRUM=0 still keeps it from loading.
+static void load_renhdrum(int listing) {
 #if MTF_RENHDRUM
-    if (cfg_bool("vibration") && cfg_bool("hd-rumble")) {
-        rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
-        g.rh_loaded = rh_load();
-        if (!g.rh_loaded) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
+    rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
+    rh_set_enabled(listing || pad_hd_on());
+    int up = rh_load();
+    __atomic_store_n(&g.rh_loaded, up, __ATOMIC_RELEASE);
+    if (!up) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
+    else if (!listing) {
+        pad_hd_start(&(HdBridge){.attach = bridge_attach, .detach = bridge_detach, .enable = bridge_enable,
+                                 .active = bridge_active});
+        start_page();
     }
+#else
+    (void)listing;
 #endif
 }
 
@@ -533,18 +614,32 @@ static void start(void) {
         rt_say("input: no gamepads (%s): the keyboard and the pad scripts are the controllers", why);
         return;
     }
-    load_renhdrum();
+    load_renhdrum(0);
     g.state = 1;
     g.up_ns = plat_now_ns();
     list_joysticks();
 }
 
-// At exit: every motor stops; RenHDrum sends its controller a neutral packet.
+// At exit, on this thread (SDL's gamepads are this thread's): every motor stops; RenHDrum shuts down (a neutral packet
+// to its controller, a DualSense's speaker and triggers released, its threads ended); then every gamepad is closed.
+// Closing is what makes SDL take a wired Switch Pro Controller out of its full-report mode (0x30): left open, the
+// controller stays in it after the program ends and Windows reads a stick held and buttons pressed until it is
+// unplugged (RenHDrum 0.7.2 docs/integration/recomp-games.md section 10.2 and lesson 1 of section 11, in that order:
+// rh_shutdown first). The slots stay allocated: hid's sampler may still read their last readings (no SDL call).
+// doc: docs/dev/reference/input.md#at-exit
 static void quiet(void) {
     for (Slot *s = g.slots; s; s = s->next) sdl.SDL_RumbleGamepad(s->pad, 0, 0, 0);
+    pad_hd_page_stop();
+    pad_hd_stop();   // the controller RenHDrum plays goes back to its motors (still: the game's values stop here)
 #if MTF_RENHDRUM
     if (g.rh_loaded) rh_shutdown();
 #endif
+    int n = 0;
+    for (Slot *s = g.slots; s; s = s->next, n++) {
+        sdl.SDL_CloseGamepad(s->pad);
+        s->pad = NULL;
+    }
+    g.closed = n;
 }
 
 static void gamepads_thread(void *arg) {
@@ -567,6 +662,8 @@ static void gamepads_thread(void *arg) {
             }
         }
         for (Slot *s = g.slots; s; s = s->next) poll_slot(s);
+        pad_hd_update();   // RenHDrum follows player 1's controller
+        pad_hd_page_pump(now);   // HD rumble's page: the menu's changes, the test vibration
         if (now >= g.next_flush_ns) {
             sdl.SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
             g.next_flush_ns = now + FLUSH_NS;
@@ -598,11 +695,21 @@ int pad_sdl_start(void) {
     return g.thread != NULL;
 }
 
+// The gamepads thread ends its round, then quiet() runs on it. RenHDrum's shutdown joins its own threads (each up to
+// 2 s in the bridge, normally at once) and closing a gamepad writes to it, so the wait is longer than a round: 1.5 s,
+// after which the process ends anyway (a thread still starting SDL, which has taken up to 5 s, is left to the exit).
+#define STOP_WAIT_NS 1500000000ull
 void pad_sdl_stop(void) {
     if (!g.thread) return;
     g.stop = 1;
-    // the thread stops the motors within a round; one still starting SDL is left to the process's exit
-    for (int k = 0; k < 200 && !g.done; k++) plat_sleep_ns(1000000);
+    uint64_t t0 = plat_now_ns();
+    while (!g.done && plat_now_ns() - t0 < STOP_WAIT_NS) plat_sleep_ns(1000000);
+    if (g.done && g.state > 0)
+        rt_log("input: %d gamepad%s closed at exit, %.0f ms after the stop was asked", g.closed, g.closed == 1 ? "" : "s",
+               (double)(plat_now_ns() - t0) / 1e6);
+    else if (!g.done)
+        rt_say("input: the gamepads thread did not stop within %.1f s: its gamepads are left to the process's exit",
+               STOP_WAIT_NS / 1e9);
 }
 
 // ---- --list-controllers (input_list_controllers): on the calling thread
@@ -627,7 +734,7 @@ void pad_sdl_list(FILE *out) {
         map_unknown_joysticks();
         plat_sleep_ns(10000000);
     }
-    load_renhdrum();
+    load_renhdrum(1);
     int n = 0;
     SDL_JoystickID *ids = sdl.SDL_GetGamepads(&n);
     SDL_Gamepad *pads[MAX_OPEN];
@@ -654,7 +761,7 @@ void pad_sdl_list(FILE *out) {
         SDL_Gamepad *p = pads[i];
         const char *vib = desc[i].rumble ? "rumble" : "none";
 #if MTF_RENHDRUM
-        if (fam[i]->hd_rumble && g.rh_loaded) {   // what RenHDrum would drive (one at a time in a run)
+        if (pad_map_hd_engine(&desc[i]) && g.rh_loaded) {   // what RenHDrum could drive (player 1's in a run)
             rh_attach(p);
             if (rh_is_active(p)) vib = "hd";
             rh_detach(p);

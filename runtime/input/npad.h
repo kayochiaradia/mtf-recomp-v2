@@ -42,14 +42,30 @@ int hid_npad_vibrate(uint32_t handle, const PadVibration *v);
 void hid_npad_settings(void);
 int hid_npad_vibration_on(void);   // npad's copy of the vibration setting
 
-// ---- players: what the controller applet needs (the applet itself is not answered yet: input.md#known-problems)
+// ---- players: what the controller applet needs (runtime/sdk/services/applet_controller.c)
 int hid_npad_players(uint32_t *ids, int cap);   // the npad ids that show a controller, No1 first; how many
 // The controller applet left out the players past `max` (the highest first): their npads read as not connected
 // until the applet asks for more, the game sets its npad ids again, or the controller comes back; with a maximum of
 // one their controllers feed player 1. 0 lifts it.
 void hid_npad_keep_players(int max);
-uint32_t hid_npad_any_buttons(void);   // the buttons any controller holds now, players or not (the applet's A and B)
 int hid_npad_waiting(void);   // controllers connected that no npad holds (benched or no free supported npad)
+// The players and the buttons as the controller applet reads them, under one lock (a join and a press of the same
+// round are seen together): how many of the npads No1..No<max> show a controller, the lowest one's npad id (0 when
+// none), which of No1..No8 show one (bit i: No<i+1>) and its family (PadDevice.family, static storage, may be NULL),
+// and the buttons any connected controller holds now, players or not (what the menu's hold leaves: nothing while the
+// menu is open).
+typedef struct {
+    int count;
+    uint32_t first;
+    uint32_t present;
+    const char *family[8];
+    uint64_t buttons;
+} NpadPlayersNow;
+void npad_players_now(int max, NpadPlayersNow *out);
+// While a library applet is in front (the controller applet), the game reads no button and no stick from any npad,
+// as the console gives the controllers to the applet; its controllers stay connected. The applet reads them through
+// npad_players_now, which this does not touch.
+void npad_applet_hold(int on);
 
 // ---- the devices (pad_*.c). How a controller joins: as a player of its own (the lowest free supported npad, as a
 // console assigns a controller that connects), or feeding player 1 (the keyboard by default: its keys add to No1's
@@ -82,6 +98,14 @@ void npad_player1_look(NpadLook *out);
 // fn(ctx) runs after player 1's look changed, on the sampling thread at the end of its round (within 4 ms), outside
 // npad.c's lock: it may read the look; it must not block. 0 when NPAD_LOOK_OBSERVERS are registered already.
 int npad_look_observe(void (*fn)(void *ctx), void *ctx);
+// The device on npad No1 (its whole controller, or the Joy-Con of a split pair the game left there; NULL: none), for
+// HD rumble's routing (pad_hd.c), and a count that moves whenever it changes, read without the lock to notice a change
+// cheaply. Any thread; the device is only compared, never called, by such a reader.
+const PadDevice *npad_player1_device(void);
+uint32_t npad_player1_changes(void);
+// Plays v[0] and v[1] on the left and right of player 1's controller, as the game's values for No1 would be played
+// (RenHDrum or the motors), unless the vibration setting is off: HD rumble's test vibration (pad_hd_page.c).
+void npad_player1_vibrate(const PadVibration v[2]);
 
 // ---- the overlay menu's hold (input.h input_filter_set): each device's sample of a round, before the npads read it
 typedef struct {

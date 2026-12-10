@@ -296,20 +296,20 @@ appletOE	nn::am::service::IGraphicsScalingParametersFunctions	1020		type 6, in 0
 appletOE	nn::am::service::IGraphicsScalingParametersFunctions	1030		type 6, in 0x8, domain	indirect	missing: no command
 appletOE	nn::am::service::IGraphicsScalingParametersFunctions	1040		type 6, in 0x0, domain	yes	missing: no command
 appletOE	nn::am::service::IGraphicsScalingParametersFunctions	1050	SetGraphicsScaleChangedNotificationEnabled	type 6, in 0x1, domain	yes	tested
-appletOE	nn::am::service::ILibraryAppletAccessor	0		type 6, in 0x0, domain	yes	missing: no command
+appletOE	nn::am::service::ILibraryAppletAccessor	0	GetAppletStateChangedEvent	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::ILibraryAppletAccessor	1		type 6, in 0x0, domain	yes	missing: no command
-appletOE	nn::am::service::ILibraryAppletAccessor	10		type 6, in 0x0, domain	yes	missing: no command
+appletOE	nn::am::service::ILibraryAppletAccessor	10	Start	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::ILibraryAppletAccessor	20		type 6, in 0x0, domain	indirect	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	25		type 6, in 0x0, domain	yes	missing: no command
-appletOE	nn::am::service::ILibraryAppletAccessor	30		type 6, in 0x0, domain	yes	missing: no command
+appletOE	nn::am::service::ILibraryAppletAccessor	30	GetResult	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::ILibraryAppletAccessor	50		type 6, in 0x1, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	60		type 6, in 0x0, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	70		type 6, in 0x0, 1 obj, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	80		type 6, in 0x0, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	81		type 6, in 0x0, domain	open	missing: no command
-appletOE	nn::am::service::ILibraryAppletAccessor	90		type 6, in 0x20, domain	yes	missing: no command
-appletOE	nn::am::service::ILibraryAppletAccessor	100		type 6, in 0x0, 1 obj, domain	indirect	missing: no command
-appletOE	nn::am::service::ILibraryAppletAccessor	101		type 6, in 0x0, domain	indirect	missing: no command
+appletOE	nn::am::service::ILibraryAppletAccessor	90	SetStreamPlayShareParameters (our name)	type 6, in 0x20, domain	yes	tested
+appletOE	nn::am::service::ILibraryAppletAccessor	100	PushInData	type 6, in 0x0, 1 obj, domain	indirect	tested
+appletOE	nn::am::service::ILibraryAppletAccessor	101	PopOutData	type 6, in 0x0, domain	indirect	tested
 appletOE	nn::am::service::ILibraryAppletAccessor	102		type 6, in 0x0, 1 obj, domain	open	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	103		type 6, in 0x0, 1 obj, domain	indirect	missing: no command
 appletOE	nn::am::service::ILibraryAppletAccessor	104		type 6, in 0x0, domain	indirect	missing: no command
@@ -322,8 +322,8 @@ appletOE	nn::am::service::ILibraryAppletAccessor	160		type 6, in 0x8, pid, domai
 appletOE	nn::am::service::ILibraryAppletCreator	0		type 6, in 0x8, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletCreator	1		type 6, in 0x0, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletCreator	2		type 6, in 0x0, domain	yes	missing: no command
-appletOE	nn::am::service::ILibraryAppletCreator	3		type 6, in 0x10, domain	yes	missing: no command
-appletOE	nn::am::service::ILibraryAppletCreator	10		type 6, in 0x8, domain	indirect	missing: no command
+appletOE	nn::am::service::ILibraryAppletCreator	3	CreateLibraryApplet	type 6, in 0x10, domain	yes	tested
+appletOE	nn::am::service::ILibraryAppletCreator	10	CreateStorage	type 6, in 0x8, domain	indirect	tested
 appletOE	nn::am::service::ILibraryAppletCreator	11		type 6, in 0x10, 1 copy, domain	yes	missing: no command
 appletOE	nn::am::service::ILibraryAppletCreator	12		type 6, in 0x8, 1 copy, domain	yes	missing: no command
 appletOE	nn::am::service::ILockAccessor	1		type 6, in 0x1, domain	yes	missing: no command
@@ -360,7 +360,7 @@ appletOE	nn::am::service::ISelfController	1	LockExit	type 6, in 0x0, domain	yes	
 appletOE	nn::am::service::ISelfController	2	UnlockExit	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::ISelfController	3		type 6, in 0x0, domain	yes	missing: no command
 appletOE	nn::am::service::ISelfController	4		type 6, in 0x0, domain	indirect	missing: no command
-appletOE	nn::am::service::ISelfController	9		type 6, in 0x0, domain	yes	missing: no command
+appletOE	nn::am::service::ISelfController	9	GetLibraryAppletLaunchableEvent	type 6, in 0x0, domain	yes	tested
 appletOE	nn::am::service::ISelfController	10	SetScreenShotPermission	type 6, in 0x4, domain	yes	answered
 appletOE	nn::am::service::ISelfController	11	SetOperationModeChangedNotification	type 6, in 0x1, domain	yes	tested
 appletOE	nn::am::service::ISelfController	12	SetPerformanceModeChangedNotification	type 6, in 0x1, domain	yes	tested

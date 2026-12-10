@@ -15,11 +15,13 @@ frame ring), `input` (the controllers' hold, the keyboard map) and the interface
 | `ui_strings.c/.h` | The menu's texts by key in its language (`assets/strings`, compiled in) |
 | `ui_menu.c/.h` | The model: tabs, pages and links, items, focus, scroll, the two questions, actions on the settings |
 | `ui_pages.c/.h` | The pages the menu fills itself: the keyboard's keys, amiibo, About |
+| `ui_hd.c/.h` | The HD rumble page: RenHDrum's options laid out as its guide asks (the controller in use, the other controllers and the advanced rows behind a switch each, the test, the reset, the status and credit), from input's `pad_hd_page.h` |
 | `ui_view.c/.h` | The model drawn with the theme: shade, header, tabs, list, detail pane, footer prompts, questions |
+| `ui_applet.c/.h` | The controller applet's screen: its view (`sdk/services/applet_controller.h`) drawn over the whole window, the players' cards, the prompts, the strap guide |
 | `ui_input.c/.h` | Keyboard, mouse and controllers to the model's actions; repeat; which device's prompts |
-| `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now; the performance monitor's schedule, F10 and its settings' appliers |
+| `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now; the performance monitor's schedule, the controller applet's screen, F10 and its settings' appliers |
 | `ui_raster.c/.h` | The CPU rasteriser of overlay lists (the golden test, the docs' pictures) |
-| `ui_render.c/.h` | The golden scene and `--ui-render=DIR` (every page as PNG) |
+| `ui_render.c/.h` | The golden scene and `--ui-render=DIR` (every page and both applet screens as PNG) |
 | `ui_perf.c/.h` | The performance monitor's view, Longshot's FPS counter's layout: a `UiPerfStats` drawn for a level and corner, or its head over the open menu |
 | `ui_perf_model.c/.h` | Its model: the source interface (`UiPerfSource`), the rate, the frame time and 1% low, the graph's columns and scale, the Dev lines |
 | `ui_perf_source.c/.h` | The run's source: the frame ring, `gfx_perf`, the GPU memory account, the PC's RAM and CPU through the platform |

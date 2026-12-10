@@ -33,7 +33,7 @@ device.
 | Joy-Con 2 (L), (R), pair | not tested | 057E:2067, 2066, 2068: JoyDual with their sides, device types 0x10, 0x20, 0x30, sensors, rumble |
 | Switch Pro Controller | not tested | 057E:2009: as the Switch 2 Pro Controller |
 | Joy-Con (L), (R), pair | not tested | 057E:2006, 2007, 2008; and the Joy-Con model (`input-joycons`: pair, split by the Single mode, merge, a lone Joy-Con, the refusals) |
-| DualSense, DualSense Edge | not tested (paired, off) | 054C:0CE6, 0DF2: FullKey, shapes by position (east is A), sensors, HD rumble, light bar |
+| DualSense, DualSense Edge | DualSense by USB, 2026-12-09 (plano-14 R1, below): HD rumble through RenHDrum as player 1, closed at exit; its buttons not pressed | 054C:0CE6, 0DF2: FullKey, shapes by position (east is A), sensors, HD rumble, light bar |
 | DualShock 4 | not tested | 054C:09CC: FullKey, sensors, plain rumble on its motors, light bar |
 | DualShock 3 | not tested | 054C:0268: FullKey, no sensor (six-axis unconnected), rumble, player lights |
 | Xbox One / Series | not tested | 045E:0B12: FullKey, A by label (south), no sensor, HD rumble routed |
@@ -55,6 +55,63 @@ Game runs of 2026-12-07 (`avx2`, `--gpu vulkan`, windowed, the RTX 5080 above):
 
 No match was reached, so serving and a rally were not tested.
 
+### Vibration and RenHDrum (plano-14, branch `controls-fix`)
+
+The same PC, 2026-12-09 and 10, `avx2`, `--gpu vulkan`, windowed. The owner's DualSense was connected by USB for R1
+(`--list-controllers`: `DualSense`, gyro yes, vibration `hd`, battery 100, wired) and by Bluetooth for R2; nothing
+else. Self-tests on every change (both variants, the gate); `input-rumble`, `input-hd-routing`, `input-hd-page` and
+`ui-hd-page` are synthetic (no device, a fake RenHDrum bridge and option table).
+
+| Run | Build | Input | Result |
+|---|---|---|---|
+| R1 | V1, V2 and V4 (before the V2 commit) | the route `main-menu-vk.txt` as player 2's pad script, the DualSense chosen as player 1 (`--player1`), `--seconds 85` | `hid: npad No1: DualSense`, `npad No2: Pro Controller (script)`; RenHDrum took the DualSense 0.03 s after it connected (`renhdrum: on (dualsense usb)`, its audio stream opened on the first attempt, 4 channels at 48 kHz) and the log said `RenHDrum plays player 1's DualSense`; 30,184 vibration values played to it in 85 s; at the end `RenHDrum lets ... go` and `input: 1 gamepad closed at exit, 59 ms after the stop was asked`. Whether the vibration felt right was not checked (nobody held the controller) |
+| R2 | 5ff41df (run on the working tree that became that commit), 2026-12-10 | the DualSense by Bluetooth this time (`--list-controllers`: `DualSense`, gyro yes, vibration `hd`, battery 85, wireless) chosen as player 1, a pad script as player 2 opening the menu on the title screen: Controls, HD rumble off, on again 6 s later, then the HD rumble settings page | `renhdrum: on (dualsense bluetooth)` at the start (37 haptics reports a second, 0 failed); off: `cfg: hd-rumble = 0 (menu)` and `RenHDrum lets DualSense ... go: it rumbles plainly` 6 ms later, the tab's HD rumble settings row hidden; on: RenHDrum took it again 1.6 ms after the change, 37 reports a second, 0 failed; the page showed "DualSense (Bluetooth): HD rumble", in use DualSense (Bluetooth), HD Haptics+ at 100 %; 22,022 vibration values played, the controller closed at exit 21 ms after the stop. Felt by nobody |
+
+Owed to the owner: the same switch in a match, holding the DualSense: off, a hit felt as plain rumble; on again, a hit
+felt as the fine buzz.
+
+Not tested on hardware: plain rumble on a real motor controller (no Xbox, DualShock 4 or generic pad on the PC), a
+second controller that RenHDrum could drive (one DualSense), the Switch Pro Controller's exit from its full-report
+mode (no Pro Controller). Not run with Steam open (V6): Steam was not running on the PC and was not started on the
+owner's desktop; SDL 3.4.22's source says a controller cannot appear twice (`../dev/reference/input.md#hd-rumble`).
+
+### The controller applet
+
+plano-14 C1, 2026-12-10: the same PC (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200), `avx2`, `--gpu
+vulkan`, windowed, `--gamepads 0 --keyboard off`, a copy of a save past the tutorial; the runtime of 5ff41df (the runs
+were made on the working tree that became that commit, the first one before 1b2a146's fix). Self-tests
+`applet-library`, `applet-controller` (five scenarios through the IPC, without the SDK's front: the front's own read
+of the shared memory is covered by the game runs only), `ui-applet-screen`, `input-hid-service` (the npad condition).
+
+| Run | Route | Result |
+|---|---|---|
+| C1a | `routes/controller-applet-confirm-vk.txt`, before the hold-type fix (1b2a146) | 5.0 s after the controller went away the game called `nn::hid::ShowControllerSupport` and ended, exit 75 (2202-0710), before any request to the applet: the hold type was not in the shared memory (`../dev/symptoms.md`) |
+| C1b | the same, with the fix | the game asked for 1 to 1 players (single mode), take over on, styles 0x1f, no explain text, 5.0 s after the controller went away; the Controllers screen showed one card ("Press a button on a controller to join"); the press at 118 s filled it ("Switch Pro Controller", the bar lit, "Everyone in"); A at 121 s: `confirmed: 1 player, the first on npad 0`, focus back to 1, and the match went on (the replay, then Mario's serve). 712 frames of the screen drawn |
+| C1c | `routes/controller-applet-cancel-vk.txt` | the same request; B at 121 s: `canceled: 1 player, the first on npad 0` (result 2), focus back to 1, and the match went on (the replay, then Mario's serve) |
+| C1d | `routes/controller-applet-close-vk.txt` | the window closed at 114 s while the applet waited: message 4 reached the game, which answered it (UnlockExit) after 2 ms from its other thread; exit 0 6 ms after the close, no watchdog |
+
+Not seen in a game run: the request for 2 to 4 players (Free Play and doubles were not driven to a lost controller),
+the strap guide (not entered), take over off; those are the self-tests' only. Owed to the owner: a real controller
+joining by its own press (the runs used the pad script's controller, turned off and on).
+
+### SDL3 with libusb (plano-14 C2)
+
+2026-12-10, the same PC and driver, `avx2`, `--gpu vulkan`, windowed; the runtime of c6cceba with the C2 build
+(`SDL3.dll` built by `tools/build/deps.py` from SDL 3.4.22's source with libusb 1.0.29 loaded at run time; committed
+with these rows). The owner's DualSense by Bluetooth, nothing else. No Switch 2 controller is on the PC: SDL's Switch
+2 driver did not read a device in any run.
+
+| Run | Input | Result |
+|---|---|---|
+| C2a | the build's checks (`deps.py` `build_sdl3`) | the configuration loads `"libusb-1.0.dll"` by name (`SDL_LIBUSB_DYNAMIC`); `llvm-objdump -p SDL3.dll` lists no libusb import; the DLL has SDL's Switch 2 driver (its hint name); 65 s to configure and build |
+| C2b | `--list-controllers` | the same lines as with the official DLL: the keyboard and `DualSense`, gyro yes, vibration `hd`, wireless; SDL's gamepad layer up in 0.11 s |
+| C2c | R2's pad script (Controls, HD rumble off, on again, the page), the DualSense as player 1, `--seconds 62` | as R2: `renhdrum: on (dualsense bluetooth)`; off: `RenHDrum lets DualSense ... go` 11.7 ms after `cfg: hd-rumble = 0`; on: taken again 1.6 ms after; 21,816 vibration values played; the gamepad closed at exit 13 ms after the stop. At 20 s the process had `SDL3.dll`, `libusb-1.0.dll`, `WinUSB.dll`, `hid.dll` and `renhdrum.dll` loaded (`tasklist /m`) |
+| C2d | `libusb-1.0.dll` moved away; `--list-controllers`, then the DualSense as player 1, `--seconds 20` | the same controller lines and start (0.10 s); in the run `renhdrum: on (dualsense bluetooth)`, the gamepad closed at exit 16 ms after the stop; no `libusb-1.0.dll` or `WinUSB.dll` in the process: SDL runs without it |
+
+Owed to the owner, with a Switch 2 Pro Controller (or Joy-Con 2) by USB cable: what `--list-controllers` shows (a
+`Switch 2 Pro Controller` line, a generic gamepad, or nothing), whether Windows needed a driver for it, its buttons,
+and HD rumble on it as player 1 (RenHDrum's Switch 2 Pro engine, marked experimental by RenHDrum).
+
 ### What to check with a real controller
 
 For each family, with the controller connected (by cable first, then wireless where it has it) and the game's window
@@ -69,7 +126,7 @@ Every family:
 3. Title screen: the button printed A (Xbox: bottom; PlayStation: circle, the right one; Nintendo: the right one)
    starts; in the menus the stick and the d-pad move, B goes back (Xbox: right; PlayStation: cross; Nintendo: bottom).
 4. A match: the triggers act as ZL and ZR, the bumpers as L and R; the controller vibrates on hits (HD rumble: a fine
-   buzz on the families marked so; the first such controller only).
+   buzz on the families marked so, on player 1's controller only).
 5. The player light shows player 1 (DualSense: one player LED; DualShock 4: the light bar's player colour; Nintendo
    controllers: the first LED).
 6. Unplug it (or turn it off): `hid: ... disconnected`, `hid: npad No1: no controller`; plug it back: No1 again.
@@ -80,8 +137,9 @@ Per family:
 - Joy-Cons: both connected are one line, `Joy-Con pair`; one alone is `Joy-Con (L)` or `(R)`. In a mode where the game
   gives each player one Joy-Con, the log says `SetNpadJoyAssignmentModeSingle` and each Joy-Con, held sideways, plays
   with its stick and SL / SR.
-- Switch 2 controllers: what `--list-controllers` shows by USB and by Bluetooth (expected with this SDL: not as a
-  Switch 2 controller on Windows; `docs/user/controllers.md#notes-per-family`).
+- Switch 2 controllers: what `--list-controllers` shows by USB and by Bluetooth (expected: by USB a `Switch 2 Pro
+  Controller` or `Joy-Con 2` line when Windows' WinUSB driver is on the controller, by Bluetooth not as a Switch 2
+  controller; `docs/user/controllers.md#notes-per-family`), and whether a driver had to be set up.
 - DualShock 3 on Windows: with Sony's driver or DsHidMini installed by the player, a `DualShock 3` line; without, no
   line and `input: ... cannot be opened` or nothing in the log (the game plays as with no controller).
 - Xbox: `gyro no`; on an Xbox One S, `vibration hd`.

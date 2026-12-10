@@ -39,6 +39,8 @@ typedef enum {
     UI_IT_KEY,       // index: a target of the keyboard's keys (pad_map.h MAP_*)
     UI_IT_AMIIBO,    // index: -1 "take it away", else the amiibo folder's dump
     UI_IT_FACT,      // index: a fact of the About page (UiFact)
+    UI_IT_HD,        // index: HD rumble's page: one of RenHDrum's options shown, or a UI_HD_* item (ui_hd.h)
+    UI_IT_HD_HEAD,   // index: a card's title on HD rumble's page (UI_HD_HEAD_*)
 } UiItemKind;
 
 typedef struct {
@@ -57,7 +59,7 @@ typedef struct {
 
 typedef enum { UI_DLG_NONE, UI_DLG_RESTORE, UI_DLG_RESTART, UI_DLG_KEY } UiDialog;
 
-typedef enum { UI_PAGE_TABLE, UI_PAGE_KEYS, UI_PAGE_AMIIBO, UI_PAGE_ABOUT } UiPageKind;
+typedef enum { UI_PAGE_TABLE, UI_PAGE_KEYS, UI_PAGE_AMIIBO, UI_PAGE_ABOUT, UI_PAGE_HD } UiPageKind;
 
 #define UI_MAX_ITEMS 160
 #define UI_DEPTH 4
@@ -103,6 +105,7 @@ typedef struct UiMenu {
     float item_y[UI_MAX_ITEMS];      // each item's top in the list, the last frame's (keeps the focus in view)
     float item_h[UI_MAX_ITEMS];
     uint32_t changes;                // counted up at each change of a setting through the menu
+    uint8_t hd_others, hd_advanced;  // HD rumble's page: the other controllers' and the advanced rows are shown
 } UiMenu;
 
 // Starts the menu on store's tabs (the first tab, nothing focused yet: the first row).

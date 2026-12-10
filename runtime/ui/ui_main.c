@@ -10,6 +10,7 @@
 // closed (the thread then wakes 30 times a second for the graph, 4 for the texts), its head alone at the top right
 // while the menu is open.
 // Hidden, it costs nothing here: the thread waits as before. F10 cycles it through the perf-monitor setting.
+// The controller applet draws on this same list, below the menu.
 #include "ui_main.h"
 
 #include <stdio.h>
@@ -23,9 +24,12 @@
 #include "base/perf_frames.h"
 #include "input/input.h"
 #include "input/pad.h"
+#include "input/pad_map.h"
 #include "platform/platform.h"
+#include "services/applet_controller.h"
 #include "services/pl_buttons.h"
 #include "services/services.h"
+#include "ui_applet.h"
 #include "ui_font.h"
 #include "ui_image.h"
 #include "ui_input.h"
@@ -42,7 +46,7 @@
 static struct {
     PlatMutex lock;              // the requests below
     PlatCond cond;
-    int want_open, want_fullscreen, want_cycle, perf_changed, stop;
+    int want_open, want_fullscreen, want_cycle, perf_changed, want_applet, stop;
     int open;                    // atomic: the menu is open (the filter holds the controllers)
     PlatMutex pads_lock;         // the controllers' last samples (the filter writes them on hid's thread)
     UiPad pads[UI_PADS];
@@ -55,9 +59,10 @@ static struct {
     UiList list;
     UiInput input;
     int paused;                  // the game was told it lost the focus
+    int applet_shown;            // the controller applet's screen is on the overlay
     uint32_t tid;                // the menu thread's id: "restart now" ends the run from it
     int started;
-    uint64_t opens, frames, lists;
+    uint64_t opens, frames, lists, applet_frames;
     // the performance monitor: its settings (atomic), then the menu thread's own state
     int perf_mode, perf_corner;
     UiPerfModel perf;
@@ -144,6 +149,12 @@ static int filter(void *ctx, const InputSample *s) {
     return 0;
 }
 
+// The controller applet's view changed (its thread): this thread draws it.
+static void on_applet(void *ctx) {
+    (void)ctx;
+    wake(&g.want_applet);
+}
+
 static void on_key(void *ctx, PlatKey k) {   // the window's pump (present thread): must not block for long
     (void)ctx;
     if (k == PLAT_KEY_F1) ui_request_open();
@@ -166,7 +177,7 @@ static void menu_open(void) {
     g.opens++;
     ui_menu_opened(&g.menu);
     g.paused = !services_net_session_active();
-    if (g.paused) applet_focus_set(3);   // Background: what HOME gives the application
+    if (g.paused) applet_focus_menu(1);   // Background: what HOME gives the application
     __atomic_store_n(&g.open, 1, __ATOMIC_RELEASE);
     UiDevices d;
     devices(&d);
@@ -284,8 +295,8 @@ static void menu_close(void) {
     plat_mutex_unlock(&g.pads_lock);
     __atomic_store_n(&g.guard, held, __ATOMIC_RELAXED);
     __atomic_store_n(&g.open, 0, __ATOMIC_RELEASE);
-    monitor_frame();   // the monitor alone at once, or nothing (the menu's list was shown)
-    if (g.paused) applet_focus_set(1);   // InFocus again
+    if (!applet_controller_active()) monitor_frame();
+    if (g.paused) applet_focus_menu(0);   // the focus HOME took comes back
     rt_log("ui: the menu closed%s (%u settings changed through it so far)", g.paused ? "; the game has the focus again"
                                                                                   : "", g.menu.changes);
     g.paused = 0;
@@ -299,34 +310,70 @@ static void toggle_fullscreen(void) {
     ui_menu_set(&g.menu, row, strcmp(st.value, "0") ? "0" : "1", plat_now_ns());
 }
 
-// ---- a frame of the open menu
+// ---- a frame: the controller applet's screen while it is in front, the menu over it while open
 static void prompts(UiViewOptions *o) {
     o->paused = g.paused;
     o->position = !strcmp(cfg_str("face-buttons"), "position");
     o->family = g.input.used == UI_USED_PAD ? pl_buttons_family_of(g.input.pad_family) : "keyboard";
 }
 
+// The first key of the keyboard map's target (its name: "A", "B"); NULL for none.
+static const char *first_key(const KeyMap *km, const char *target) {
+    for (int t = 0; t < MAP_TARGETS; t++)
+        if (!strcmp(pad_map_target_name(t), target))
+            return km->keys[t][0] != PLAT_KEY_NONE ? pad_map_key_name(km->keys[t][0]) : NULL;
+    return NULL;
+}
+
+// The applet's prompts follow player 1's controller (the keyboard: its keys for A and B in the keyboard map).
+static void applet_prompts(UiAppletPrompts *p) {
+    InputLook look;
+    input_player1_look(&look);
+    p->family = pl_buttons_family_of(look.family);
+    p->position = look.face == INPUT_FACE_POSITION;
+    p->key_a = p->key_b = NULL;
+    if (strcmp(p->family, "keyboard")) return;
+    KeyMap km;
+    char why[128];
+    pad_map_keyboard(cfg_str("keyboard-map"), &km, why, sizeof why);   // the defaults when it does not parse
+    p->key_a = first_key(&km, "A"), p->key_b = first_key(&km, "B");
+}
+
 static void frame(void) {
     uint64_t now = plat_now_ns();
-    UiDevices d;
-    devices(&d);
-    UiAct acts[32];
-    int n = ui_input_frame(&g.input, &g.menu, &d, now, acts, 32);
-    for (int i = 0; i < n && !g.menu.want_close; i++) ui_menu_act(&g.menu, acts[i], now);
-    if (g.menu.want_close) {
-        menu_close();
-        return;
+    int menu = ui_is_open();
+    if (menu) {
+        UiDevices d;
+        devices(&d);
+        UiAct acts[32];
+        int n = ui_input_frame(&g.input, &g.menu, &d, now, acts, 32);
+        for (int i = 0; i < n && !g.menu.want_close; i++) ui_menu_act(&g.menu, acts[i], now);
+        if (g.menu.want_close) {
+            menu_close();
+            return;
+        }
+        ui_menu_refresh(&g.menu, now);
     }
-    ui_menu_refresh(&g.menu, now);
+    ControllerAppletView av;
+    applet_controller_view(&av);
     uint32_t w = 0, h = 0;
     if (!gfx_overlay()->target(&w, &h)) return;   // no picture yet (or the window is minimised)
-    UiViewOptions o;
-    prompts(&o);
     ui_list_begin(&g.list, w, h, zoom());
     ui_list_textures(&g.list, ui_atlas(), ui_image_sheet());
-    ui_view_draw(&g.list, &g.menu, &o);
+    if (av.active) {
+        UiAppletPrompts ap;
+        applet_prompts(&ap);
+        ui_applet_draw(&g.list, &av, &ap);
+        g.applet_shown = 1, g.applet_frames++;
+    }
+    if (menu) {
+        UiViewOptions o;
+        prompts(&o);
+        ui_view_draw(&g.list, &g.menu, &o);
+        g.frames++;
+    }
     UiPerfMode pm = monitor_mode(now);
-    if (pm != UI_PERF_OFF) {   // its head under the menu's header at the top right (the frame time at most)
+    if (menu && pm != UI_PERF_OFF) {   // its head under the menu's header at the top right (the frame time at most)
         ui_perf_model_update(&g.perf, ui_perf_source(), pm < UI_PERF_FRAMETIME ? pm : UI_PERF_FRAMETIME, now);
         monitor_stats();
         ui_perf_draw(&g.list, &g.perf.s, pm, ui_perf_corner(), 1);
@@ -335,12 +382,13 @@ static void frame(void) {
     }
     OvList v = ui_list_view(&g.list);
     gfx_overlay()->show(&v);
-    g.shown = 1, g.frames++, g.lists++;
+    g.shown = 1, g.lists++;
 }
 
 // A request, or the menu open (the caller holds g.lock).
 static int requested(void) {
-    return g.stop || g.want_open || g.want_fullscreen || g.want_cycle || g.perf_changed || ui_is_open();
+    return g.stop || g.want_open || g.want_fullscreen || g.want_cycle || g.perf_changed || g.want_applet || ui_is_open()
+        || applet_controller_active();
 }
 
 static void thread_main(void *arg) {
@@ -360,20 +408,21 @@ static void thread_main(void *arg) {
             plat_cond_wait_ns(&g.cond, &g.lock, g.perf_next - now);
         }
         int stop = g.stop, open = g.want_open, fs = g.want_fullscreen, cycle = g.want_cycle, moved = g.perf_changed;
-        g.want_open = g.want_fullscreen = g.want_cycle = g.perf_changed = 0;
+        g.want_open = g.want_fullscreen = g.want_cycle = g.perf_changed = g.want_applet = 0;
         plat_mutex_unlock(&g.lock);
         if (stop) break;
         if (fs) toggle_fullscreen();
         if (cycle) cycle_monitor();
         if (open && !ui_is_open()) menu_open();
-        if (ui_is_open()) {
+        if (ui_is_open() || applet_controller_active()) {
             uint64_t t0 = plat_now_ns();
             frame();
             uint64_t spent = plat_now_ns() - t0;
             if (spent < FRAME_NS) plat_sleep_ns(FRAME_NS - spent);
             continue;
         }
-        if (cycle || moved || plat_now_ns() >= g.perf_next) monitor_frame();
+        if (g.applet_shown || cycle || moved || plat_now_ns() >= g.perf_next) monitor_frame();
+        g.applet_shown = 0;
     }
 }
 
@@ -396,6 +445,7 @@ int ui_start(const UiStart *s) {
     if (!(g.perf_ready = ui_perf_model_init(&g.perf))) rt_say("ui: the performance monitor is off: out of memory");
     input_filter_set(filter, NULL);
     plat_key_observe(on_key, NULL);
+    if (!applet_controller_observe(on_applet, NULL)) rt_say("ui: the controller applet's screen has no observer slot");
     g.thread = plat_thread_start(thread_main, NULL, 1 << 20, "settings menu");
     if (!g.thread) {
         rt_say("ui: the settings menu's thread did not start");
@@ -437,10 +487,11 @@ void ui_stop(void) {
     monitor_report(joined);
     uint64_t glyphs = 0, resets = 0;
     ui_font_counts(&glyphs, &resets);
-    rt_log("ui: the menu opened %llu times; %llu frames drawn and %llu lists handed over while open, 0 while closed "
-           "(its thread waits); %llu glyphs rasterised, %llu atlas restarts; %llu draw-list growths",
-           (unsigned long long)g.opens, (unsigned long long)g.frames, (unsigned long long)g.lists,
-           (unsigned long long)glyphs, (unsigned long long)resets, (unsigned long long)g.list.allocs);
+    rt_log("ui: the menu opened %llu times; %llu menu frames and %llu controller-applet frames drawn, %llu lists "
+           "handed over, none while neither was up (its thread waits); %llu glyphs rasterised, %llu atlas restarts; "
+           "%llu draw-list growths", (unsigned long long)g.opens, (unsigned long long)g.frames,
+           (unsigned long long)g.applet_frames, (unsigned long long)g.lists, (unsigned long long)glyphs,
+           (unsigned long long)resets, (unsigned long long)g.list.allocs);
     input_filter_set(NULL, NULL);
     plat_key_observe(NULL, NULL);
 }

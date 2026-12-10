@@ -15,6 +15,8 @@
 #include "dispatch.h"
 #include "input/input.h"
 #include "input/npad.h"
+#include "input/pad_hd.h"
+#include "input/rumble.h"
 #include "kernel/kernel.h"
 #include "platform/platform.h"
 #include "selftest.h"
@@ -604,6 +606,25 @@ static void t_live_rows(Cpu *c) {
     CHECK_EQ(kern_ipc_yield_on(), 0);   // the kernel's copy, which each IPC request reads
     CHECK_EQ(cfg_menu_restore(run, CFG_RESTORE_ROW, yield), 1);
     CHECK_EQ(kern_ipc_yield_on(), 1);
+    int strength = cfg_menu_row(run, "rumble-strength");
+    CHECK(strength >= 0 && CFG_TABLE.rows[strength].applies == CFG_APPLIES_LIVE);
+    CHECK_EQ(rumble_strength_percent(), RUMBLE_STRENGTH);
+    CHECK_EQ(cfg_menu_set(run, strength, "70", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(rumble_strength_percent(), 70);   // rumble.c's copy, which each round of plain rumble reads
+    CHECK_EQ(cfg_menu_set(run, strength, "75", why, sizeof why), CFG_SET_BAD_VALUE);   // not on the slider's steps
+    CHECK_EQ(cfg_menu_restore(run, CFG_RESTORE_ROW, strength), 1);
+    CHECK_EQ(rumble_strength_percent(), RUMBLE_STRENGTH);
+    int hd = cfg_menu_row(run, "hd-rumble");   // HD rumble's routing keeps both switches (pad_hd.c)
+    CHECK(hd >= 0 && CFG_TABLE.rows[hd].applies == CFG_APPLIES_LIVE);
+    CHECK_EQ(pad_hd_on(), 1);
+    CHECK_EQ(cfg_menu_set(run, hd, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(pad_hd_on(), 0);
+    CHECK_EQ(cfg_menu_restore(run, CFG_RESTORE_ROW, hd), 1);
+    CHECK_EQ(pad_hd_on(), 1);
+    CHECK_EQ(cfg_menu_set(run, vib, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(pad_hd_on(), 0);
+    CHECK_EQ(cfg_menu_restore(run, CFG_RESTORE_ROW, vib), 1);
+    CHECK_EQ(pad_hd_on(), 1);
 }
 
 static const char *no_env(void *ctx, const char *name) {

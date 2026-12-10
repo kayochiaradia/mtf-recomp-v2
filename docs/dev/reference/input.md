@@ -37,6 +37,16 @@ capacity is 17 (the input detector's 16 entries: 2), everything else zero. The d
 four are the debug pad, touch screen, mouse and keyboard; the format code does not name them); the input detector's
 entries at 0x5200 (16 of 0x80); the npad condition at 0x3e200.
 
+The npad condition (switchbrew names it, with no fields) is what this SDK reads instead of asking `hid`: the Joy-Con
+hold type at +8, valid once the byte at +0xc is set (`nn::hid::detail::GetNpadJoyHoldType`, `sdk+0x640160`; otherwise
+it returns 2202-0710 and `nn::hid::GetNpadJoyHoldType` aborts). Every front of the controller applet calls it before
+anything else (`ShowControllerSupport`, `sdk+0x6805b0`), so the console's `hid` has it set by then. When the console
+sets it was not found (no source documents the condition's writer); `hid.c` publishes the hold type there when the
+npads are activated (`ActivateNpad`, `ActivateNpadWithRevision`: the SDK's npad accessor activates them as it attaches
+to the condition, `sdk+0x63fd14`) and at each `SetNpadJoyHoldType`, our choice: the earliest point at which the game
+can read it, so it never sees the flag unset once it uses npads. +0 and +4 (the last active npad and its flag) are read only by `hid::system`'s
+`GetLastActiveNpadController`, which this game does not import; they stay zero.
+
 Npad *i* is at 0x9a00 + *i* x 0x5000 (`NpadSharedMemoryAccessor::Attach`, `sdk+0x63fd14`); No1..No8 are 0..7,
 Handheld (0x20) 8, Other (0x10) 9. In an npad: the style set at +0, the assignment mode +4, the full-key colour
 `{attribute, main, sub}` at +8, the Joy-Con colours `{attribute, left main, left sub, right main, right sub}` at +0x14
@@ -73,8 +83,12 @@ npads. A controller that connects takes the lowest free supported npad of No1..N
 order the controllers came; one that goes away leaves its npad empty. Each change signals the npad's style-set update
 event. `DisconnectNpad` turns the npad's controller off until a button of it is pressed (held buttons do not count);
 a waiting controller takes the npad meanwhile. `SwapNpadAssignment` swaps two npads' controllers (both events).
-Setting fewer npad ids sends the players past them to wait. The controller applet's answer
-(`hid_npad_keep_players`) leaves out the players past its maximum; with a maximum of one their buttons feed player 1.
+Setting fewer npad ids sends the players past them to wait. The controller applet
+(`services.md#the-controller-applet`) reads the players as they are (`npad_players_now`: who is on No1..No8, each
+one's controller family, every controller's buttons) while it holds the game's reads (`npad_applet_hold`: the game's
+samples carry no buttons or sticks); with take over off it disconnects No1..No8 first, as `DisconnectNpad`. Its
+confirmation (`hid_npad_keep_players`) leaves out the players past its maximum until their controller reconnects or
+the next applet; with a maximum of one their buttons feed player 1.
 A feeder (the keyboard by default) adds its keys to No1's controller, or is No1's controller when it has none; it is
 never a second player.
 
@@ -140,27 +154,115 @@ Mahony filter ported from mkw-recomp: `THIRD_PARTY_NOTICES.md`); a stop and star
 `GetVibrationDeviceInfo` answers what a console's controller has for the handle: a linear resonant actuator per side
 (device 0 left, 1 right). `SendVibrationValue(s)` (201, 206, 214) reach the device of the handle's npad when the
 handle is of the style the npad shows: JoyLeft's handle is the left actuator, JoyRight's the right, JoyDual's per side.
-`vibration=0` plays nothing (the values are taken as on a console with vibration turned off in its settings).
+`vibration=0` plays nothing (the values are taken as on a console with vibration turned off in its settings); turned
+off while playing (the menu: it is live) it also gives every controller the console's neutral value on both sides at
+once, so a vibrating controller stops now (`npad.c` `on_vibration`; RenHDrum's checklist, item 3).
 
 What a device plays:
 
 - HD rumble (RenHDrum 0.7.2, Windows): the values as they come (two bands of amplitude and frequency per side), in
   RenHDrum's Switch 2 mode (`rh_set_switch_gen(2)`), on the Pro Controller (USB and Bluetooth), the Switch 2 Pro
-  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list). RenHDrum
-  plays the same vibration on every controller it drives, so one controller gets it: the first of those that
-  connects; the others rumble plainly. `hd-rumble=0` turns it off; so does RenHDrum's own `HOS_RENHDRUM=0`.
-- Plain rumble (SDL's two motors, every other controller with motors): the left actuator drives the low-frequency
-  motor and the right one the high-frequency motor, each at the stronger of its two bands; sent on the sampling
-  thread when it changes, and again every 100 ms while not zero (each with 250 ms of life, so a stopped game stops it).
+  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list), on one
+  controller: player 1's ([HD rumble](#hd-rumble)). `hd-rumble=0` turns it off; so does RenHDrum's own
+  `HOS_RENHDRUM=0`.
+- Plain rumble (SDL's two motors, every other controller with motors): [below](#plain-rumble).
 - None (the keyboard, pad scripts, a controller without motors): `IsVibrationDeviceMounted` still answers as for the
   console controller the npad shows; the values are counted in the exit report.
 
-`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `pad_sdl.c` (`hd_vibrate`, the host hooks RenHDrum's bridge
-calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+`runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `rumble.c`, `pad_hd.c`, `pad_sdl.c` (`hd_vibrate`, the
+bridge's calls behind `pad_hd.c`, the host hooks RenHDrum's bridge calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
+
+### HD rumble
+
+RenHDrum's bridge plays every value it is given on every controller it drives: it knows no players. So it drives one
+controller, player 1's (the controller on npad No1, when its family's row of the controller table has an engine), and
+every other controller plays its own player's values on its motors. That is what dkb-pc-recomp and mkw-recomp do for
+local co-op (RenHDrum 0.7.2 `recomp-games.md`, section 11, lesson 11). `pad_hd.c` keeps it so: npad.c counts every
+change of No1's device (`npad_player1_changes`, an atomic the gamepads thread reads each round, 2 ms), and at a change
+the bridge lets the old controller go (`rh_detach`: its neutral packet) and takes the new one (`rh_attach`; the
+controller is RenHDrum's only when `rh_is_active` then says so). Player 1's controller changes when another takes No1,
+when it goes away (No1 then stays empty, as on the console: the others keep their npads), and when the game swaps or
+splits the players. The device's own switch (`pad_gamepad_set_hd`) moves its values between RenHDrum and its motors at
+the same moment, so a controller let go plays on its motors from its next value. The log says each change (`input:
+RenHDrum plays player 1's DualSense (...) (HD rumble); the other controllers rumble plainly`, `input: RenHDrum lets ...
+go`). Everything that calls the bridge runs on the gamepads thread: the bridge calls SDL.
+
+The switches are live (RenHDrum 0.7.2's checklist, item 3, and its "Runtime toggle"). HD rumble plays only while both
+`vibration` and `hd-rumble` are on; `pad_hd.c` keeps its own copy of the two (its appliers) and the gamepads thread
+acts at its next round (2 ms): off, the controller is let go first (its motors take its values; with `vibration` off
+nothing reaches them) and then the bridge's own master switch goes off (`rh_set_enabled(0)`: every engine released,
+its neutral packets); on, the switch first, then player 1's controller is taken again. `renhdrum.dll` is loaded at the
+start whatever the switches say, so turning them on in the menu needs no restart, and the master switch is set before
+`rh_load` so that `renhdrum.ini`'s own `enable_hd_rumble` never overrides ours (the bridge keeps a value the host set).
+The menu's `hd-rumble` row is shown when RenHDrum's library is up (capability `hd-rumble`).
+
+**Virtual gamepads.** A virtual gamepad standing for a real one (Steam Input's, which SDL reports with a Steam
+handle, or one of SDL's own virtual joysticks) is never given to RenHDrum (`pad_map_hd_engine`): the real controller
+behind it would vibrate twice, or not at all (RenHDrum 0.7.2's checklist, item 7, and lesson 4 of its section 11); it
+rumbles plainly, through Steam. Could one controller appear twice, real and virtual? Not with SDL 3.4.22, read in its
+source (`SDL_ShouldIgnoreJoystick`, called by its XInput, DirectInput, raw input, Windows.Gaming.Input and HIDAPI
+drivers): Steam's virtual gamepad (28DE:11FF) is dropped unless `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD` is
+set, which Steam sets only for a game it starts, together with `SDL_GAMECONTROLLER_IGNORE_DEVICES` naming the real
+controllers, which SDL then drops. Either way one of the two is seen. Not run with Steam open (`docs/tested`).
+
+### HD rumble's page
+
+RenHDrum keeps its own options (how it plays each family: the Switch Pro Controller's Bluetooth mode, the DualSense's
+rumble type and strength, the Xbox motors' mode, the advanced timing switches) in a table it publishes
+(`renhdrum_options`) and a store it saves to `renhdrum.ini` beside the program. Its guide asks a host to draw its page
+from that table and keep no rumble settings of its own (RenHDrum 0.7.2 `docs/integration/ui-guidelines.md`,
+`recomp-games.md` section 11, lesson 6). `pad_hd_page.c` offers it to the menu (`ui.md#the-hd-rumble-page`):
+
+- **What is shown**: every option of the table but RenHDrum's own on/off (`enable_hd_rumble`: the host's switch is
+  `hd-rumble`) and those this host cannot honour: `RENHDRUM_OPT_NEEDS_GAME_LAYER` (the DualSense's game-aware
+  triggers: no layer here knows what the player does) and `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (the game's sounds on the
+  DualSense's speaker: the game's sounds are not routed per sound). With 0.7.2: 21 of its 38 options.
+- **Reads** (the menu's thread): the option's texts and range, its value (RenHDrum's store, under the bridge's lock),
+  the bridge's status line (`rh_status_line`), RenHDrum's version, and the controller it plays (its family's bit in
+  the controller table, `hd_rumble`, and its link, by cable or not), the last as the gamepads thread saw it in its
+  last round (a device read on the menu's thread could be freed under it).
+- **Changes**: a value, the reset to RenHDrum's recommended values and the test vibration are queued and made on the
+  gamepads thread at its next round (`pad_hd_page_pump`): an option can make the bridge take or let go a controller,
+  which calls SDL. After a change the router asks the bridge again whether it still plays player 1's controller
+  (`pad_hd_recheck`: the DualSense's Standard rumble type takes it off RenHDrum's engines, and its motors then play
+  its values). `rh_option_reset` turns the bridge's master switch on: ours is set again after it.
+- **The test vibration**: RenHDrum's own pattern (`renhdrum_demo_sample`, `RENHDRUM_DEMO_QUICK_PING`: a 150 ms tap on
+  the left, 150 ms of rest, a tap on the right), looked up in the `renhdrum.dll` the bridge loaded, played on player
+  1's controller the way the game's values are (`npad_player1_vibrate`: RenHDrum when it plays that controller, its
+  motors otherwise; nothing with `vibration` off), then the console's neutral value.
+
+The options' values live in RenHDrum's `renhdrum.ini`, not in `settings.toml`; a player's file of one RenHDrum
+version is read by the next (its keys never change, its guide says).
+
+### Plain rumble
+
+A PC controller's rumble is two motors with a weight on each (ERM): the heavy one turns slowly (the low-frequency
+motor), the light one fast. The console's controllers have a linear actuator per side that plays two bands of
+amplitude and frequency each, and a Switch 2 game sends those in the small, audio-range amplitudes the actuator needs:
+a motor driven linearly by them barely turns. `rumble.c` plays them as mkw-recomp, also a Switch 2 game's
+recompilation, does (MIT, ported: `THIRD_PARTY_NOTICES.md`, `docs/research/controls-plano-14.md`):
+
+- **The mixer.** Each band goes to the light motor by its frequency's share, none at 160 Hz and below (the low band's
+  neutral frequency), all at 320 Hz and above (the high band's), on a log scale between, and the rest to the heavy
+  motor; a motor's two bands of one side add as energy (the root of the summed squares); the stronger side drives
+  each motor. So the side the game vibrates does not choose the motor; the pitch does.
+- **The curve and the strength.** A motor's value is amplitude^0.6 x the strength of its range, saturating: 0.1
+  becomes 0.25 before the strength, and at the default 130 % (`rumble-strength`, live, 0 to 300 %: mkw-recomp's
+  default and range) the motor is at full drive from 0.66 up. The strength is plain rumble's only: RenHDrum takes the
+  values raw and has its own (`gain`, on its page), so the intensity is applied in one place per controller (RenHDrum
+  0.7.2's checklist, item 2). A weak value of 0.05 at 160 Hz drives the
+  heavy motor at 14,119 of 65,535, against 3,277 when the stronger band was played as it came (before plano-14).
+- **The timing**, in hid's sampling rounds (`npad.c`, every 4 ms): a side not updated for 250 ms is silent; each send
+  lasts 250 ms and an unchanged value is sent again every 50 ms while it plays, so the motors stop by themselves when
+  the game stops sending (a pause, a freeze, the program gone); a changed value goes at most every 10 ms, a stop at
+  once.
+
+While RenHDrum plays a controller its motors stay still; the values are kept, so the motors take over at once when
+RenHDrum lets it go.
 
 ### Gamepads
 
-`pad_sdl.c` opens SDL3 at run time (`SDL3.dll` beside the program, pinned 3.4.22 by `tools/build/deps.py`; on Linux
+`pad_sdl.c` opens SDL3 at run time (`SDL3.dll` beside the program, 3.4.22 built by `tools/build/deps.py`; on Linux
 the system's `libSDL3.so.0`, 3.2 or later). Every SDL call is made on a thread of its own, "gamepads": SDL counts the
 thread that initialises it as its main thread, and its start took from 0.03 s to 5.03 s on the test PC (measured,
 runs of 2026-12-07; when it ran on hid's sampling thread, the npads got no sample for 5 s). That thread reads every
@@ -174,6 +276,15 @@ that went away (hot-plug), and unread events are dropped every second. Hints set
 only while its window has the keyboard focus (`plat_input_focused`; always in a run without a window): another
 program in front sees nothing pressed in the game. The window opens with the focus unless `--window-focus 0`
 (`window.md#the-focus`).
+
+Our `SDL3.dll` is SDL's own source built with libusb loaded at run time (plano-14 C2,
+`build.md#third-party-libraries`): it has SDL's Switch 2 driver, which the official Windows DLL lacks. SDL opens the
+Switch 2 Pro Controller, Joy-Con 2 and the Switch 2 GameCube controller (and the GameCube adapter) through
+`libusb-1.0.dll`, beside the program, and every other controller through Windows as before; the DLL is loaded when
+SDL's gamepad layer starts (measured: in the process with `WinUSB.dll`), and SDL runs without it (measured: the same
+gamepads, the same start). The driver reads them by USB cable only (SDL: "not supported over Bluetooth") and needs
+WinUSB bound to the controller's vendor interface; whether Windows binds it by itself is not known
+(`../../research/controls-plano-14.md#sdl-3422-with-libusb-c2`). Untested: no Switch 2 controller was on the test PC.
 
 The controller table (`pad_map.c`, `FAMILIES`) has one row per family, matched in order by SDL's gamepad type and,
 where the row sets them, its vendor and product ids; the last row takes any gamepad. A row says what the family is to
@@ -219,6 +330,22 @@ the log gives the line with its GUID for the player to correct in the file.
 
 A gamepad SDL cannot open is not connected (the console's answer for a controller that is not there); the log says
 why once.
+
+### At exit
+
+Every way a game run ends (the game exits, the window is closed, the watchdog, a fatal error, a crash: all through
+`kern_exit_process` and the exit report, `app/main.c`) stops the controllers (`input_stop`): hid's sampler is told to
+stop, then the gamepads thread ends its round and, on that thread (SDL's gamepads belong to it), stops every motor,
+shuts RenHDrum down (`rh_shutdown`: its neutral packets, a DualSense's speaker and triggers released, its threads
+ended) and then closes every gamepad (`SDL_CloseGamepad`), in that order (RenHDrum 0.7.2
+`docs/integration/recomp-games.md` section 10.2 and section 11, lesson 1). Closing is what takes a wired Switch Pro
+Controller out of the full-report mode (0x30) SDL put it in; a controller left in it reads, in Windows, a stick held
+up-left and buttons pressed after the game ends, until it is unplugged. The exit waits up to 1.5 s for that (the
+bridge joins its threads, closing writes to each controller) and says it in the log (`input: 1 gamepad closed at
+exit, 59 ms after the stop was asked`: run R1 of 2026-12-09, a DualSense by USB that RenHDrum played); past 1.5 s
+the process ends anyway and the log says so. The work is the gamepads thread's and the exit only waits for it,
+bounded: a crashed thread holding a lock RenHDrum needs (the bridge's advice: no `rh_shutdown` from a crash handler)
+delays the end by 1.5 s at most, never stops it.
 
 ### Controller identity
 
@@ -277,9 +404,10 @@ A launcher lists the controllers, lets the player pick one per player, and start
    ```
 
    One line per controller, tab-separated: identity, family (the controller table's row), the library's name, gyro
-   (`yes`, `no`), vibration (`hd`, `rumble`, `none`; `hd` is what RenHDrum would drive, one controller at a time in a
-   run), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines starting `#` are comments
-   (the format line, `# no gamepads: <why>`). The keyboard is always listed. Messages go to standard error and the log.
+   (`yes`, `no`), vibration (`hd`, `rumble`, `none`; `hd` is what RenHDrum can drive, whatever the switches say; in a
+   run it plays player 1's), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines
+   starting `#` are comments (the format line, `# no gamepads: <why>`). The keyboard is always listed. Messages go to
+   standard error and the log.
 2. The launcher stores the choices in the options (`--player2 <identity>` or `MTF_PLAYER2`), `auto` for players left
    to the console's order.
 3. While the game runs, controllers connect and leave as on the console; a chosen one comes back to its player.
@@ -382,7 +510,7 @@ applet decides which players stay; the system lights each controller's player nu
   six-axis units; vibration device answers.
 - Different: the controllers are PC devices made Switch controllers by the controller table; sampled at an assumed
   period; a sensorless device's six-axis answer is inferred; plain rumble stands in for HD rumble where RenHDrum has no
-  engine, and RenHDrum drives one controller at a time; gamepads count only while the window has the focus.
+  engine and on every controller but player 1's; gamepads count only while the window has the focus.
 
 ## Options
 
@@ -396,7 +524,8 @@ applet decides which players stay; the system lights each controller's player nu
 | `face-buttons` | `MTF_FACE_BUTTONS` | `label` | a gamepad's A, B, X, Y by `label` or by `position` |
 | `gamepad-mappings` | `MTF_GAMEPAD_MAPPINGS` | (none) | a file of SDL mappings adding to or correcting SDL's own |
 | `vibration` | `MTF_VIBRATION` | `1` | controllers vibrate when the game asks (0: never) |
-| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum where a controller takes it (0: plain rumble) |
+| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum on player 1's controller when it takes it (0: plain rumble everywhere); live ([HD rumble](#hd-rumble)) |
+| `rumble-strength` | `MTF_RUMBLE_STRENGTH` | `130` | plain rumble's strength in percent, 0 to 300 in steps of 10 in the menu (0: the motors stay still); live; RenHDrum's controllers are not scaled by it ([Plain rumble](#plain-rumble)) |
 | `player1`..`player4` | `MTF_PLAYER1`..`MTF_PLAYER4` | `auto` | the player's controller: `auto`, `none`, `keyboard` or an identity ([Choosing the players](#choosing-the-players)) |
 
 `--list-controllers` (a mode, not an option) prints the controllers connected and exits ([For a
@@ -409,13 +538,15 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
 - `input-pad-script`: a script's steps at their times, a stick value, motion, OFF, the device's kind and sensor.
 - `input-maps`: the keyboard's defaults and the option's changes, opposite keys, the platform's key state; a gamepad's
   face buttons by label and by position for Xbox, Nintendo and PlayStation descriptions, a Joy-Con's rails, the dead
-  zone; SDL's sensor axes into the console's; battery levels; plain rumble's motors; the fallback mapping.
+  zone; SDL's sensor axes into the console's; battery levels; the fallback mapping.
 - `input-hid-shmem`: the shared memory mapped as the SDK maps it; the format's capacities; no controller before
   ActivateNpad; then FullKey on No1, its event, colours, device type, battery and system properties; the newest entry
   read with the SDK's protocol, with the stick's direction bit; consecutive sampling numbers.
 - `input-players`: 4 players in order, a fifth waiting, one leaving and the waiting one taking its npad,
-  DisconnectNpad until a new press, SwapNpadAssignment, the applet's limit of one and its lifting, fewer npad ids, the
-  keyboard as player 1 and as a feeder, the stick held on its circle.
+  DisconnectNpad until a new press, SwapNpadAssignment, the applet's limit of one and its lifting with what the applet
+  reads (`npad_players_now`: count among No1..No<max>, the npads present, everyone's buttons), fewer npad ids, the
+  keyboard as player 1 and as a feeder, the stick held on its circle. The controller applet itself:
+  `services.md#how-to-test-it` (`applet-controller`).
 - `input-six-axis`: units, axes, the 5 ms spacing, a turn integrated into angle and direction, a round without a
   reading, stopping; a device without the sensor (IsConnected clear, numbered, zeros).
 - `input-joycons`: a pair as JoyDual (device type, colours, properties, attributes with cables, per-side batteries,
@@ -428,7 +559,24 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   GameCube controller, an unknown one): its row, kind, sensors, vibration kind, lights; on the npad: style, device type,
   the button that is A, ZR from an analog trigger, the stick's direction bit, battery, player light, the six-axis
   answer with and without the sensor, vibration on its motors. Then face buttons by position, a controller that goes
-  away, HD rumble routed to its source and not doubled as plain rumble, four players of four families.
+  away, HD rumble routed to its source while RenHDrum drives it and not doubled as plain rumble, its motors taking
+  over when RenHDrum lets it go, four players of four families; RenHDrum's family bits, none for a stand-in.
+- `input-rumble`: plain rumble (`#plain-rumble`): the light motor's share of a band by its frequency; a motor's value
+  (zero, saturation, the linear case, the curve lifting weak values, the strength); the mixer (each band to its motor,
+  two bands as energy, the stronger side, a silent side); the timing in sampling time (sent at once, refreshed after
+  50 ms, a change held to 10 ms, a stop at once, a side stale after 250 ms, quiet while RenHDrum plays, a value that is
+  not a number); a DualShock 4's motors through the npad.
+- `input-hd-routing`: HD rumble's routing (`#hd-rumble`) with a fake bridge (no DLL): player 1's DualSense taken, the
+  Pro Controller on No2 on its motors; nothing redone in a round without a change; player 1 gone (No1 empty, nothing
+  driven); a swap making the Pro Controller player 1 (taken) and another making an Xbox 360 pad player 1 (let go, its
+  motors again); a bridge that refuses (motors); the switches through the settings (`hd-rumble` off: let go, the
+  bridge off, the controller's motors; on again: taken; `vibration` off: RenHDrum's sink given the neutral value on
+  both sides, a rumbling Xbox 360 pad's motors stopped at the next round, the bridge off, nothing let through; on
+  again: taken); the bridge stopping (let go).
+- `input-hd-page`: HD rumble's page over a fake RenHDrum table (no DLL): the host's own switch and the rows needing a
+  game layer or the game's sounds left out, a requirement as a shown index, the version and status; a change made
+  only at the gamepads thread's round and clamped by the core, the reset; the controller in use (a DualSense by
+  cable) seen after the round; the test vibration's taps on player 1's controller and its neutral end.
 - `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
   values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
   `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller
@@ -466,10 +614,12 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
   charging and powered fields.
 - Assumption: the colours (the library reports none; the console reports the controller's own).
 - Assumption: the pointer buffer size 0x1000 (the console's was not read; it holds every request this SDK sends).
-- RenHDrum drives one controller at a time; a second controller it could drive rumbles plainly, and does not move to
-  HD rumble when the first leaves.
-- Switch 2 controllers: SDL 3.4.22 reads them over USB only, through libusb, and its released Windows DLL is built
-  without libusb (no `libusb` in it): on Windows they are not read as Switch 2 controllers.
+- RenHDrum plays player 1's controller only ([HD rumble](#hd-rumble)): in a local match players 2 to 4 rumble
+  plainly even on a controller with an engine (the bridge has no per-player output). A second player on a Switch Pro
+  Controller or a DualSense feels its motors' rumble, not HD rumble.
+- Switch 2 controllers: read over USB only, through libusb ([Gamepads](#gamepads)); on Windows only when WinUSB is the
+  driver of the controller's vendor interface, which Windows may or may not bind by itself (not known). Not tried on
+  a real controller. Over Bluetooth SDL 3.4.22 does not read them as Switch 2 controllers.
 - Assumption: the gamepads present at the start are those SDL finds within 1 s of starting (a player option naming one
   found later treats it as connecting later); not measured with real controllers.
 - An identity without a serial number or a Windows device path (`n=`) tells identical controllers apart only by the
@@ -480,11 +630,10 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 - Confirming Free Play's rules (singles or doubles) makes the game call `nn::nfp::Initialize` (amiibo), which opens
   the service `nfp:user` (caller `nro0+0x91be50`); runs M1 and D1 stopped there (exit 79) until phase 10 answered it as
   a console with no amiibo (`services.md#nfpuser`).
-- The controller applet (`ShowControllerSupport`) is not answered yet: the game did not call it before the stop above
-  (`GetLibraryAppletCreator` at the boot only, no applet created).
 
 ## Code files
 
-`runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `pad_sdl.c`,
-`pad_keyboard.c`, `pad_script.c`, `input.c/.h` (`runtime/input/README.md`); `runtime/sdk/services/hid.c`;
-`runtime/platform/platform.h` (keys, focus); `runtime/tests/test_input.c`.
+`runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `rumble.c/.h`,
+`pad_hd.c/.h`, `pad_hd_page.c/.h`, `pad_sdl.c`, `pad_keyboard.c`, `pad_script.c`, `input.c/.h`
+(`runtime/input/README.md`); `runtime/sdk/services/hid.c`; `runtime/platform/platform.h` (keys, focus);
+`runtime/tests/test_input.c`; the HD rumble page's drawing: `runtime/ui/ui_hd.c`.

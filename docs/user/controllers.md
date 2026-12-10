@@ -4,8 +4,9 @@ Up to four players, each with any controller: a gamepad, a pair of Joy-Cons, one
 controller in (or connect it by Bluetooth) at any time: it becomes the next player, as on the console. Unplug it and
 its player is gone until it comes back. The game only reads your controllers while its window is in front.
 
-Nothing needs installing: the game carries what it needs (`SDL3.dll` and `renhdrum.dll` beside it on Windows). What
-was tried on real controllers so far is in `docs/tested/README.md`.
+Nothing needs installing: the game carries what it needs (`SDL3.dll`, `libusb-1.0.dll` and `renhdrum.dll` beside it
+on Windows; a Switch 2 controller may need one more step, [below](#notes-per-family)). What was tried on real
+controllers so far is in `docs/tested/README.md`.
 
 ## Controller families
 
@@ -36,10 +37,13 @@ The table says what each family can do; whether it was tried on a real controlle
 - Switch Pro Controller, Joy-Cons: by USB or Bluetooth. Two Joy-Cons connected together are one player (a pair);
   in two-player modes where the game asks for it, a pair splits into two players with one Joy-Con each, held
   sideways, and the console's player-light order is kept.
-- Switch 2 controllers (Pro Controller 2, Joy-Con 2): the gamepad library this version uses (SDL 3.4.22) reads them
-  by USB cable only, through a USB driver (WinUSB) and a library (libusb) that are not part of Windows or of the game.
-  The game does not install them. Without them Windows may still show the controller as a generic gamepad, which
-  then plays with the fallback layout ([Other gamepads](#other-gamepads)).
+- Switch 2 controllers (Pro Controller 2, Joy-Con 2, the Switch 2 GameCube controller): plug them in by USB cable;
+  by Bluetooth the gamepad library the game uses (SDL 3.4.22) does not read them as Switch 2 controllers. By cable it
+  reads them through `libusb-1.0.dll`, which comes with the game, and that needs Windows' WinUSB driver on the
+  controller. Whether Windows sets that driver up by itself when the controller is plugged in is not known yet: no
+  Switch 2 controller has been tried with this version. If the game does not see it, or sees it only as a generic
+  gamepad (which then plays with the fallback layout, [Other gamepads](#other-gamepads)), it is this; please report
+  what `--list-controllers` shows. The game installs no driver. Leaving `libusb-1.0.dll` out only turns this off.
 - DualShock 3 on Windows: Windows has no driver that makes it a gamepad. It works with the driver you already have:
   Sony's (from PlayStation Now or PS Remote Play) or DsHidMini in its SDF, SXS, DS4Windows or XInput mode (each mode
   makes it look like what it names). Without one of them the controller is not seen, and the game behaves as a
@@ -47,7 +51,8 @@ The table says what each family can do; whether it was tried on a real controlle
 - Xbox controllers: through Windows' own driver (XInput); no gyro.
 - Steam Deck and Steam: when the game runs from Steam with Steam Input on, Steam hands the game its own virtual
   gamepad (an Xbox-style one) instead of your controller; what reaches the game is what Steam Input sends. Turn Steam
-  Input off for the game to have your controller itself (motion, HD rumble).
+  Input off for the game to have your controller itself (motion, HD rumble). Started outside Steam, the game sees your
+  controller itself even with Steam open; it never sees both (and never plays HD rumble on Steam's virtual one).
 - Linux: the system must let your user read the controller (the udev rules most distributions and Steam install);
   the game uses the system's SDL3 (`libSDL3.so.0`, 3.2 or later).
 
@@ -56,6 +61,12 @@ The table says what each family can do; whether it was tried on a real controlle
 The first controller is player 1, the next player 2, and so on (up to 4 in this game). The keyboard joins player 1:
 its keys work together with player 1's controller, or it is player 1's controller when no other is connected.
 `--keyboard own` makes it a player of its own; `--keyboard off` leaves it out.
+
+When the game needs controllers (a controller went away during a match, or a mode needs more players than are
+connected) it shows the Controllers screen over the game, as the console does: each player's card says which
+controller is on it. Press a button on a controller to join; press A when everyone is in (Done stays grey until enough
+players are), or B to cancel, which the game takes as the console's cancel (a match ends, for example). While that
+screen is up the game itself reads no controller.
 
 ## Choosing who plays
 
@@ -129,8 +140,21 @@ LEFT RIGHT F1`..`F12`.
 Controllers vibrate when the game asks, as on the console. `--vibration 0` turns it off.
 
 HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro Controller, a Switch 2 Pro Controller
-(USB), a DualSense or an Xbox One S controller: one controller at a time, the first of them you connect; any other
-controller rumbles with its ordinary motors. `--hd-rumble 0` uses the ordinary rumble everywhere.
+(USB), a DualSense or an Xbox One S controller held by player 1: one controller at a time, and it follows player 1
+(another player's controller rumbles with its ordinary motors, even if it is one of these). **HD rumble** off (Controls,
+`--hd-rumble 0`) uses the ordinary rumble everywhere; it, **Vibration** and **Rumble strength** change at once.
+
+**HD rumble settings** (Controls, below Rumble strength) is RenHDrum's own page: how it plays the controller in use
+(a DualSense's rumble type and strength, a Pro Controller's Bluetooth mode, an Xbox controller's HD rumble), **Test
+vibration** (a tap on the left, then on the right, of player 1's controller), the other controllers' settings and the
+advanced ones behind a switch each, and **Reset to recommended**. Changes apply at once and are kept in
+`renhdrum.ini`, beside the game.
+
+On ordinary motors (an Xbox or PlayStation 4 pad, a generic one, any controller HD rumble is not playing) the game's
+fine vibration is turned into the two motors' rumble: its low notes on the heavy motor, its high notes on the light
+one, its weak touches lifted so a motor can feel them. A controller stops rumbling within a quarter of a second when
+the game stops vibrating. **Rumble strength** (Controls, `--rumble-strength`, 130 % by default, 0 to 300 %) sets how
+hard those motors play; it changes at once, and does not touch the controller HD rumble plays.
 
 ## Other gamepads
 
@@ -154,7 +178,7 @@ The same file can correct any controller: its line wins over the library's own.
 | The log says `no gamepads (SDL3.dll is not there)` | `SDL3.dll` must be beside the game's program; rebuild or reinstall |
 | A button does another's job | Try `--face-buttons position`; for an unknown pad, see [Other gamepads](#other-gamepads) |
 | A DualShock 3 is not seen (Windows) | It needs Sony's driver or DsHidMini (see [Notes per family](#notes-per-family)) |
-| A second Pro Controller or DualSense rumbles less finely than the first | HD rumble drives one controller at a time ([Vibration](#vibration)) |
+| Player 2's Pro Controller or DualSense rumbles less finely than player 1's | HD rumble plays on player 1's controller only ([Vibration](#vibration)) |
 | A Switch 2 controller is not seen | See [Notes per family](#notes-per-family) |
 | The game will not start: `player1 and player3 both name the controller ...` | One controller is one player: give one of them another controller, `auto` or `none` ([Choosing who plays](#choosing-who-plays)) |
 | The log says `player 2's controller ... is not connected` | Connect it (it becomes player 2 when its place is free), or check the identity with `--list-controllers` |

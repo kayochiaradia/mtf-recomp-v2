@@ -327,6 +327,11 @@ static void application_state(Cpu *c, IpcObject *proxy, IpcObject *af) {
         CHECK_EQ(rs.out_size, 0);
         CHECK_EQ(st_call(sc, 62, &rq, &rs), R_INVALID_SIZE);
         quiet_event(c, sc, 91);   // GetAccumulatedSuspendedTickChangedEvent: never suspended here
+        for (int k = 0; k < 2; k++) {   // GetLibraryAppletLaunchableEvent: signalled, not cleared by a wait
+            CHECK_EQ(st_call(sc, 9, &rq, &rs), 0);
+            CHECK_EQ(rs.ncopy, 1);
+            if (rs.ncopy) CHECK_EQ(poll_handle(c, rs.copy[0]), 0);
+        }
         ipc_object_unref(sc);
     }
     CHECK_EQ(st_call(proxy, 2, &rq, &rs), 0);
@@ -340,7 +345,8 @@ static void application_state(Cpu *c, IpcObject *proxy, IpcObject *af) {
         CHECK_EQ(st_call(wc, 10, &rq, &rs), 0);   // AcquireForegroundRights
         ipc_object_unref(wc);
     }
-    static const uint32_t no_commands_yet[] = {3, 4, 11, 40, 1000};   // audio, display, applet creator, perf, debug
+    // audio, display, perf, debug: no command yet; the applet creator's are test_applet.c's
+    static const uint32_t no_commands_yet[] = {3, 4, 11, 40, 1000};
     for (unsigned i = 0; i < sizeof no_commands_yet / sizeof *no_commands_yet; i++) {
         CHECK_EQ(st_call(proxy, no_commands_yet[i], &rq, &rs), 0);
         CHECK_EQ(rs.nobjects, 1);

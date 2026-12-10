@@ -110,6 +110,30 @@ file, the licences: `THIRD_PARTY_NOTICES.md`).
 
 ![Players](../../images/menu-players.png)
 
+### The HD rumble page
+
+(plano-14 V5.) `ui_hd.c/.h`, opened by Controls > Vibration > HD rumble settings (shown while Vibration and HD rumble
+are on and RenHDrum's library is up). It shows RenHDrum's own options as input offers them
+(`input.md#hd-rumbles-page`), laid out as RenHDrum 0.7.2's `docs/integration/ui-guidelines.md` asks, in the menu's
+own theme:
+
+1. **Now**: the bridge's status line, in the menu's language (its fixed sentences have our texts; a load error shows
+   as RenHDrum says it). Then **Test vibration**: RenHDrum's tap on the left, then on the right, of player 1's
+   controller.
+2. **In use: DualSense (USB)**, or "Connect a controller as player 1 to see its settings": the basic rows of the
+   family of the controller RenHDrum plays, those of its link only (a Bluetooth-only row is hidden while it is wired).
+3. **Other controllers** (Hidden / Shown): the other families' cards, to set them before connecting one.
+4. **Advanced settings** (Hidden / Shown): the advanced rows of the family in use (with Intensity and Lift weak
+   rumble, which every family shares), then **Reset to recommended**, whose value says Recommended or Custom.
+5. The credit line, **Powered by RenHDrum 0.7.2** (the version the library reports).
+
+A row that has no effect at the chosen value of the row it depends on is hidden (RenHDrum's `requires`: the
+DualSense's Strength while its rumble is Standard). The DualSense's two switches are one row, **Rumble type**
+(Standard, HD Haptics, HD Haptics+), mapped onto its two keys as the guide's section 3 says. A row's text is ours by
+RenHDrum's key (`ui.hd.opt.<key>`, English and Brazilian Portuguese); a row a newer RenHDrum adds shows its own English
+text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
+`renhdrum.ini`; X puts a row back to RenHDrum's recommended value.
+
 ### The view
 
 `ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
@@ -154,16 +178,43 @@ While open it reads the devices, acts, draws the menu into a draw list and hands
 a second, never waiting for the picture. F11 (also through the key observer) changes the full-screen setting. The
 same thread draws the performance monitor on the same list, alone while the menu is closed and as one line over it
 while it is open; F10 steps through its modes (`perf-monitor.md#how-it-works`).
+The controller applet's screen is drawn by the same thread (the overlay has one producer): the applet wakes it at each
+change of its view, and while the applet is in front it draws about 60 times a second, the menu over it when both are
+up ([The controller applet](#the-controller-applet)).
 
 ### Pause
 
 On the console HOME takes the game out of focus. Opening the menu does what the console's applet manager tells an
-application whose focus changes: `applet_focus_set(3)` queues AppletOE message 15 (FocusStateChanged) and
-`GetCurrentFocusState` then answers 3 (Background); closing queues it again with 1 (InFocus). A LAN or online session
+application whose focus changes: `applet_focus_menu(1)` queues AppletOE message 15 (FocusStateChanged) and
+`GetCurrentFocusState` then answers 3 (Background); closing queues it again with the focus underneath: 1 (InFocus), or
+2 while the controller applet is in front (`services.md#library-applets`). A LAN or online session
 (`services_net_session_active`) opens the menu without that message, as the console keeps such a game running; this
 build has no LAN or online service, so it is never active yet. What the console does for this game:
 [What the console does](#what-the-console-does); what the game does with the message (it stops its match and draws
 black until the focus comes back, measured): [How to test it](#how-to-test-it).
+
+### The controller applet
+
+`ui_applet.c/.h` draws the controller applet's view (`applet_controller.h`; what it decides and answers:
+`services.md#the-controller-applet`) over the whole window, opaque, as the console's applet covers the game:
+
+- the header (logo, "MTF RECOMP · V2", "Controllers") and what the game asked for ("Up to 4 players", "2 to 4
+  players", "One player, one controller");
+- a card per player 1..max: the game's identification colour on top (the theme's when it sent none), the number, the
+  controller on it (its family's name) or "Press a button on a controller to join", and the game's explain text for
+  that player when it sent them;
+- with take over off, a line saying the controllers were disconnected and join again at a press;
+- the footer: A Done (dimmed while fewer than the minimum are in) and B Cancel, with what is still needed ("Connect at
+  least 2 controllers") or "Everyone in" at the right. The prompts follow player 1's controller (`input_player1_look`:
+  its family's icons and the face-buttons layout; the keyboard: its keys for A and B in `keyboard-map`).
+
+The strap guide (mode 1) shows our own words on Joy-Con straps and A or B Close. The view's pictures are drawn by
+`--ui-render` like the menu's pages:
+
+![The controller applet: 2 of up to 4 players in](../../images/applet-controllers.png)
+
+The applet reads the controllers itself (`npad_players_now`), not the menu's input: while the menu is open over it the
+menu's hold keeps the buttons from both, and the B that closes the menu is held until let go.
 
 ### The CPU rasteriser
 
@@ -224,8 +275,16 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   default, a live row with nothing waiting, Restore tab (Cancel first, then Restore), a restart row on another tab,
   Close asking Restart now / Later, tabs wrapping, a link opening its page, a module's refusal shown with the menu's
   own text, Restart now.
+- `ui-hd-page`: the HD rumble page over a fake RenHDrum table (no DLL), no controller in use: its items and which
+  take the focus, the status line in our words, the credit with the version; Other controllers shown (the DualSense's
+  Rumble type as one row, a row our strings do not know in the core's English); Rumble type stepped to Standard through
+  the page's queue (both keys off, Strength hidden) and put back with X; the advanced rows and the reset (Custom, then
+  Recommended); the texts in Brazilian Portuguese.
 - `ui-input`: each key, button and click to its action; a held direction's repeat; Plus with Minus closing; the
   prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.
+- `ui-applet-screen`: the controller applet's screen as `--ui-render` draws it: opaque over the backdrop (a corner
+  darker than any backdrop pixel), each of the four cards topped with the game's colour for its player; the strap guide
+  has no cards.
 - `ui-mailbox`: the producer's newest list taken once, a hidden list, no allocation for a steady list; the null
   overlay.
 - `ui-appliers`: each live row set through the menu's interface reaches its module (the present mode and the swapchain remade,
@@ -254,17 +313,21 @@ details and the other rows: `docs/tested/settings.md`):
 - The game's reaction to message 15 is what the runs measured (`#how-to-test-it`), not what the console does for this
   game (`#what-the-console-does`).
 - While the menu is open the game draws black (its own answer to focus 3, measured): the menu is over black, not over
-  the game's picture as in the mock. Not tried: focus 2 (out of focus, as when a library applet covers the game),
-  which the game may answer differently.
+  the game's picture as in the mock. The game's answer to focus 2 (the controller applet in front) is not measured:
+  in the runs of 2026-12-10 the game asked for the applet from its main thread, which waits in the call until the
+  applet ends; the applet's screen is opaque, so whatever the game draws meanwhile does not show.
 - Strings: English and Brazilian Portuguese only; the other 12 of the game's languages show the menu in English.
 - The amiibo page lists the files; it has not been driven through a game that reads an amiibo (no route yet).
 - The keyboard's key page changes `keyboard-map`, a restart row: the keys change at the next start.
+- The HD rumble page with a controller in use was looked at once (R2, a DualSense by Bluetooth,
+  `../../tested/README.md#vibration-and-renhdrum-plano-14-branch-controls-fix`); its options were not changed there.
 - On Linux the window has no icon yet (the executable's resource is Windows only).
 
 ## Code files
 
 `runtime/ui/`: `ui_draw.c/.h`, `ui_font.c/.h`, `ui_text.c/.h`, `ui_theme.h`, `ui_image.c/.h`, `ui_raster.c/.h`,
-`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_view.c/.h`, `ui_input.c/.h`, `ui_main.c/.h`,
+`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_hd.c/.h`, `ui_view.c/.h`, `ui_applet.c/.h`, `ui_input.c/.h`,
+`ui_main.c/.h`,
 `ui_render.c/.h`, `ui_stb.c` (`runtime/ui/README.md`); `runtime/gfx/backend/gfx_overlay.c/.h`;
 `runtime/gfx/vk/vk_overlay.c`, `vk_live.c`; `runtime/tests/test_ui.c`; `tools/brand/make_icon.py`,
 `tools/ui/render_pages.py`, `tools/settings/strings_c.py`; `assets/strings/`.

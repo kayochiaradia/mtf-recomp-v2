@@ -93,6 +93,12 @@ sections = []
 id = "about"
 sections = []
 
+# RenHDrum's own options (its table, kept in its renhdrum.ini), the test vibration, its status: drawn by the menu from
+# input's pad_hd_page.h (ui_hd.c, plano-14 V5).
+[[page]]
+id = "hd-rumble"
+sections = []
+
 # ---- every option of the runtime, in --help's order
 
 [[option]]
@@ -618,6 +624,15 @@ max = 1
 help = "HD rumble through RenHDrum on one controller that takes it (docs/user/controllers.md#vibration); 0: plain rumble"
 
 [[option]]
+key = "rumble-strength"
+env = "MTF_RUMBLE_STRENGTH"
+type = "int"
+default = "130"
+min = 0
+max = 300
+help = "the plain rumble motors' strength in percent, on every controller HD rumble is not playing (input.md#plain-rumble); 0: still"
+
+[[option]]
 key = "player1"
 env = "MTF_PLAYER1"
 type = "str"
@@ -854,8 +869,28 @@ setting = "hd-rumble"
 page = "controls"
 section = "vibration"
 kind = "toggle"
-applies = "restart"
+applies = "live"
 visible = [{ setting = "vibration", is = ["1"] }, { capability = "hd-rumble" }]
+
+[[row]]
+setting = "rumble-strength"
+page = "controls"
+section = "vibration"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 300
+step = 10
+unit = "unit.percent"
+visible = [{ setting = "vibration", is = ["1"] }]
+
+[[row]]
+id = "hd-rumble-settings"
+page = "controls"
+section = "vibration"
+kind = "link"
+opens = "hd-rumble"
+visible = [{ setting = "vibration", is = ["1"] }, { setting = "hd-rumble", is = ["1"] }, { capability = "hd-rumble" }]
 
 [[row]]
 setting = "player1"

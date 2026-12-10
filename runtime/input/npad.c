@@ -110,6 +110,9 @@ static struct {
     } choice[NPAD_CHOICE_PLAYERS];
     int settled;       // npad_choices_settle ran
     NpadLook look;     // player 1's controller as the button icons see it (look_update)
+    const PadDevice *p1;   // the device on No1 (look_update)
+    uint32_t p1_changes;   // atomic: counted up when p1 changes
+    int applet_hold;       // atomic: a library applet is in front (npad_applet_hold)
     uint32_t told;     // the look's generation the observers were last called for
     struct {
         void (*fn)(void *ctx);
@@ -269,6 +272,10 @@ static int same_text(const char *a, const char *b) { return a == b || (a && b &&
 static void look_update(void) {
     const Npad *n = &g.np[0];
     const Dev *v = n->style ? &g.devs[n->dev[0]] : NULL;
+    if ((v ? v->pad : NULL) != g.p1) {   // the device itself, for HD rumble's routing (pad_hd.c)
+        g.p1 = v ? v->pad : NULL;
+        __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
+    }
     NpadLook now = {.family = v ? v->pad->family : NULL,
                     .half = v && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
                     .sideways = (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
@@ -555,12 +562,25 @@ void hid_npad_six_axis(uint32_t h, int started) {
 static int g_vibration = -1;   // atomic: npad's copy of the vibration setting; -1 before hid_npad_settings
 static uint64_t g_vib_off;     // atomic: vibration values the game sent that the setting held back
 
+// Turned off: no value reaches a controller from now on, and each controller is given the console's neutral value on
+// both sides, so one that was vibrating stops now (its motors at hid's next round, RenHDrum's at once) rather than
+// when its last value would have run out (RenHDrum 0.7.2's checklist, item 3: off stops both kinds).
 static void on_vibration(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
     int on = strtoll(value, NULL, 0) != 0;
-    if (__atomic_exchange_n(&g_vibration, on, __ATOMIC_RELAXED) != on)
-        rt_log("hid: vibration %s (the setting); so far %llu vibration values held back", on ? "on" : "off",
-               (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
+    if (__atomic_exchange_n(&g_vibration, on, __ATOMIC_RELAXED) == on) return;
+    rt_log("hid: vibration %s (the setting); so far %llu vibration values held back", on ? "on" : "off",
+           (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
+    if (on) return;
+    static const PadVibration NEUTRAL = {0, 160, 0, 320};
+    lock();
+    for (int d = 0; d < MAX_DEVS; d++) {
+        PadDevice *p = g.devs[d].pad;
+        int first = 1;   // a split pair is two entries of one device: once
+        for (int e = 0; e < d && first; e++) first = g.devs[e].pad != p;
+        if (p && p->vibrate && first) p->vibrate(p, 0, &NEUTRAL), p->vibrate(p, 1, &NEUTRAL);
+    }
+    plat_mutex_unlock(&g.lock);
 }
 
 void hid_npad_settings(void) {
@@ -591,6 +611,20 @@ int hid_npad_vibrate(uint32_t h, const PadVibration *v) {
     }
     plat_mutex_unlock(&g.lock);
     return played;
+}
+
+// A value for each side of player 1's controller (the test vibration of HD rumble's page): what the game's values for
+// No1 would reach, held back like them when the vibration setting is off.
+void npad_player1_vibrate(const PadVibration v[2]) {
+    if (!hid_npad_vibration_on()) return;
+    lock();
+    const Npad *n = &g.np[0];
+    for (int k = 0; k < 2 && n->style; k++) {
+        int d = n->dev[k];
+        if (d >= 0 && g.devs[d].pad->vibrate) g.devs[d].pad->vibrate(g.devs[d].pad, 0, &v[0]),
+                                              g.devs[d].pad->vibrate(g.devs[d].pad, 1, &v[1]);
+    }
+    plat_mutex_unlock(&g.lock);
 }
 
 // ---- players
@@ -625,13 +659,24 @@ void hid_npad_keep_players(int max) {
     plat_mutex_unlock(&g.lock);
 }
 
-uint32_t hid_npad_any_buttons(void) {
-    uint32_t b = 0;
+void npad_applet_hold(int on) {
+    if (__atomic_exchange_n(&g.applet_hold, on != 0, __ATOMIC_RELAXED) != (on != 0))
+        rt_log("hid: %s", on ? "a library applet is in front: the game reads no controller" :
+                               "the library applet is gone: the game reads the controllers again");
+}
+
+void npad_players_now(int max, NpadPlayersNow *out) {
+    memset(out, 0, sizeof *out);
     lock();
+    for (int i = 0; i < PLAYER_NPADS; i++) {
+        if (!g.np[i].style) continue;
+        out->present |= 1u << i;
+        out->family[i] = g.devs[g.np[i].dev[0]].pad->family;
+        if (i < max && !out->count++) out->first = hid_npad_id(i);
+    }
     for (int d = 0; d < MAX_DEVS; d++)
-        if (g.devs[d].pad && !g.devs[d].off) b |= (uint32_t)g.devs[d].last.buttons;
+        if (g.devs[d].pad && !g.devs[d].off) out->buttons |= g.devs[d].last.buttons;
     plat_mutex_unlock(&g.lock);
-    return b;
 }
 
 int hid_npad_waiting(void) {
@@ -855,6 +900,8 @@ void npad_tick(uint64_t now) {
                             ((v->how == NPAD_JOIN_PLAYER1 && v->npad == 0) || (v->benched && g.keep == 1));
                 if (i == 0 && feeds) entry_state(v, &part), merge_into(&s, &part);
             }
+            if (__atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED))   // a library applet in front: nothing for the game
+                s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
             s.buttons |= stick_bits(s.lx, s.ly, 0) | stick_bits(s.rx, s.ry, 4);
             ps = &s;
             write_identity(i);   // battery and charging follow the controller
@@ -886,6 +933,15 @@ void npad_player1_look(NpadLook *out) {
     *out = g.look;
     plat_mutex_unlock(&g.lock);
 }
+
+const PadDevice *npad_player1_device(void) {
+    lock();
+    const PadDevice *d = g.p1;
+    plat_mutex_unlock(&g.lock);
+    return d;
+}
+
+uint32_t npad_player1_changes(void) { return __atomic_load_n(&g.p1_changes, __ATOMIC_ACQUIRE); }
 
 int npad_look_observe(void (*fn)(void *ctx), void *ctx) {
     lock();
@@ -954,7 +1010,8 @@ void npad_test_reset(void) {
     memset(g.choice, 0, sizeof g.choice);
     g.settled = 0;
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
-    g.used = 0, g.used_ns = g.round_ns = 0;
+    g.p1 = NULL, __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
+    g.used = 0, g.used_ns = g.round_ns = 0, g.applet_hold = 0;
     plat_mutex_unlock(&g.lock);
 }
 

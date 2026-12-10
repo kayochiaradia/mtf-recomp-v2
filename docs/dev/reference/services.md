@@ -91,6 +91,8 @@ After the NRO is mapped, the game's start-up asks for more of the same state:
   (`window.md#closing`).
 - `ISelfController` 11 `SetOperationModeChangedNotification`, 12 `SetPerformanceModeChangedNotification`: stored (a
   message would be queued on a change; none happens).
+- `ISelfController` 9 `GetLibraryAppletLaunchableEvent`: a copy handle to one event, always signalled
+  ([Library applets](#library-applets)).
 - `IGraphicsScalingParametersFunctions` (Switch 2) 1050 `SetGraphicsScaleChangedNotificationEnabled`: stored; 10
   `GetGraphicsScalingParameters`: 12 bytes, `{10, 0, 0}`. The SDK's `nn::oe::GetCurrentGraphicsScale` maps the first
   word 10/20/30 to scale 0/1/2 and aborts on anything else; 10 is scale 0, the whole GPU. No SDK function the game
@@ -117,9 +119,73 @@ naming it.
 ### Applet storages
 
 `IStorage` and `IStorageAccessor` (`applet_storage.c`): byte buffers AM hands between programs; here the launch
-parameter. `IStorage` 0 `Open` gives the accessor; a second open while one is open is 128-502. `IStorageAccessor` 0
-`GetSize`, 10 `Write(offset, A buffer)` and 11 `Read(offset, B buffer)`: the buffer's whole size at `offset`; past the
-end is 128-503. The accessor keeps its storage alive.
+parameter and a library applet's arguments and answer. `IStorage` 0 `Open` gives the accessor; a second open while one
+is open is 128-502. `IStorageAccessor` 0 `GetSize`, 10 `Write(offset, A buffer)` and 11 `Read(offset, B buffer)`: the
+buffer's whole size at `offset`; past the end is 128-503. The accessor keeps its storage alive.
+
+### Library applets
+
+`applet_library.c/.h`. A library applet is a program the console's applet manager runs in front of the application at
+its request (the controller applet, the keyboard, the error viewer). This SDK's client (`nn::applet`, `nn::la`) reaches
+it through `IApplicationProxy` 11 `ILibraryAppletCreator`; what it sends was read in its code, instruction by
+instruction (`../../research/controls-plano-14.md#the-controller-applet`):
+
+1. `nn::applet::CreateLibraryApplet` waits on `ISelfController` 9 `GetLibraryAppletLaunchableEvent` (switchbrew: an
+   event, autoclear off; here one event, signalled from its creation: an applet can always be launched, as Ryujinx
+   answers), sends creator 3 `CreateLibraryApplet` (20.0.0+: `{u32 AppletId, u32 LibraryAppletMode, u64 the calling
+   thread's id}`) and asks the new `ILibraryAppletAccessor` for 0 `GetAppletStateChangedEvent`.
+2. `nn::la`'s channels write each argument into a storage of the creator's (10 `CreateStorage`, then `IStorage` 0
+   `Open` and `IStorageAccessor` 10 `Write`) and push it: accessor 100 `PushInData`.
+3. `nn::applet::StartLibraryApplet` sends accessor 90 (unnamed on switchbrew, 20.0.0+; named here
+   `SetStreamPlayShareParameters` after the SDK function that sets its first two bytes,
+   `nn::applet::SetStreamPlayShareEnabled`, which this game does not import: 0x20 zero bytes; kept, logged when not
+   zero), waits on the launchable event again, then sends 10 `Start`.
+4. `nn::applet::JoinLibraryApplet` waits on the state-changed event, then reads 30 `GetResult` (0: the applet ended
+   normally, whatever the player chose); `nn::la` pops the answer: 101 `PopOutData` (128-2 when there is none).
+
+The applet runs on a host thread of its own from `Start`; the state-changed event is signalled when it ends. While it
+runs the application is out of focus: message 15, then `GetCurrentFocusState` answers 2 ("out of focus, a library
+applet open", libnx's `AppletFocusState`), and 1 again before the event is signalled (`applet_focus_library_applet`;
+the settings menu's 3 comes first while it is open, `ui.md#pause`). Closing the accessor while its applet runs (the
+SDK closes it only after the join) asks the applet to end and waits for it.
+
+What the SDK never sends ends the run naming it (exit 79), as an IPC command this host does not answer: an AppletId
+with no applet here (the game also imports `nn::err::ShowError` and `nn::swkbd::ShowKeyboard`: their first call stops
+the run with the id), a second `Start`, `GetResult` before the applet ended. The commands off the SDK's path (accessor
+1, 20, 25, 50, 60, 105, 120; creator 0) are not implemented. A malformed request is answered as the other services
+answer one: a short input `R_INVALID_SIZE`, `PushInData` of an object that is not a storage `R_INVALID_HANDLE`,
+`CreateStorage` of a negative size or past 1 MiB `R_INVALID_SIZE` (the 1 MiB limit is ours: the console's is not
+known; this game's largest storage is 0x430 bytes).
+
+### The controller applet
+
+`applet_controller.c/.h` (its screen: `ui.md#the-controller-applet`). AppletId 0x0100000c, behind
+`nn::hid::ShowControllerSupport` and `ShowControllerStrapGuide`. The game shows it when a player's controller goes
+away during a match and when Free Play needs more controllers than are connected (the old project's runs). The SDK
+(`nn::hid::detail::ShowControllerSupportCore`, `sdk+0x6801d0`) pushes three storages: `nn::la`'s common arguments
+(0x20 bytes, library applet version 9), `ControllerSupportArgPrivate` (0x14 bytes: its size, the argument's size
+0x430, two flags, the mode, the caller, the supported style set, the Joy-Con hold type) and `ControllerSupportArg`
+(0x430 bytes, switchbrew's layout of version 7 and later: 8 players). It pops one storage of 0xc bytes:
+`{s8 player count, 3 bytes, u32 selected npad id, u32 result}`, and turns result 2 into 2202-3102 (canceled) and any
+other non-zero result into 2202-3101.
+
+Mode 0, controller support:
+
+- The request: the minimum and maximum of players (clamped to 0..max and 1..8), single mode (one player: both 1),
+  take over (when off, every controller of No1..No8 is disconnected first, as `DisconnectNpad` does: each joins again
+  at a press, in order), the players' identification colours and explain texts (shown on the screen).
+- While the applet is in front the game reads no buttons or sticks (`npad_applet_hold`); controllers join, leave and
+  change hands as anywhere (`input.md#players`).
+- A confirms once at least the minimum of players (one for a minimum of 0) is on No1..No<max>; B cancels. A press
+  counts as it goes down, and only in a look at the controllers where the players did not change: a controller's
+  joining press is not also the answer. A or B held when the applet opens counts once let go and pressed again. Then
+  the applet waits (at most 2 s) for A and B to be let go: the press that closed it is not the game's.
+- On confirm, the players past the maximum are left out (`hid_npad_keep_players`).
+- The answer: result 0 on confirm, 2 on cancel (the value the SDK maps to canceled; emulators of the yuzu line answer
+  the same); the count of players on No1..No8 (1 in single mode); the selected npad: the lowest player's.
+
+Mode 1, the strap guide (the SDK's default argument): the screen tells how Joy-Con straps go on; A or B closes it;
+result 0. Any other mode, or a storage of another size, ends the run naming it (the SDK aborts on mode 2 itself).
 
 ### acc:u0
 
@@ -401,6 +467,7 @@ between the client's TLS and the server's buffers; domains multiplex objects ove
 | Time zone | the PC's | the zone's name on Windows is the offset (`+03`), not an abbreviation |
 | appletOE state | in focus, docked, the launch messages | commands 320/321 answered enabled, DisplayVersion the generated version, every language supported (the console reads the control data) |
 | Users | one user, preselected at launch | made by the host at the first run, nickname "Player" (the person makes them on a console) |
+| Library applets | the SDK's requests, the out-of-focus state while one is in front, the answers' layouts | the applet is a host thread and our own screen, not a program of the system; only the controller applet exists (`#library-applets`) |
 | time | the SDK's own layout | the steady clock counts from the process start; the network clock was never set (no network time, `#the-network-clock`) |
 | Shared memory views | | a copy per view (`kernel.md#shared-memory`) |
 
@@ -450,7 +517,9 @@ test_ipc.c`:
 | `services-account` (`test_services.c`) | `acc:u0` through sm: InitializeApplicationInfoV2 without and with the process id, the user count, existence, ListAllUsers with a zero tail, GetProfile and IProfile 0/1 (the nickname "Player"), an unknown user, GetBaasAccountManagerForApplication, IsUserAccountSwitchLocked; the same user read back from `profile.bin` |
 | `services-aoc` | `aoc:u` 50 with and without the process id |
 | `services-applet-storage` | one accessor at a time (502), GetSize, Write and Read inside and past the end (503) |
-| `services-application` | PopLaunchParameter: UserChannel empty, PreselectedUser once with the user's id; GetDesiredLanguage `fr-CA` (the self-tests' language); operation and performance modes, their notifications, 210's event, the graphics scale `{10, 0, 0}`, GetDisplayVersion; (phase 5a2) the default display resolution and its event, LockExit and UnlockExit (plano-10: the close request with the exit not locked, locked and timing out, message 4 received, the wait ended by an UnlockExit from another thread), the message queue at launch (15, 1, then 128-3, the event cleared), the focus, SetCpuBoostMode, the window controller (the process id, foreground rights), the stored settings, 91's and 130's events never signalled, 320 and 321, every proxy getter |
+| `applet-library` (`test_applet.c`) | the creator and an accessor over a domain session: CreateStorage of a negative size, PopOutData before anything (128-2), PushInData of an object that is not a storage, accessor 90 without its 0x20 bytes, an accessor closed with a storage pushed and never started |
+| `applet-controller` (`test_applet.c`) | the controller applet as the SDK drives it (domain messages, the three storages, 90, Start, the state event, GetResult, PopOutData and Read) with controllers the test holds: A held at the start not counted, the game's buttons held while it runs, focus 2 (3 with the menu, 1 after), the view (counts, colours, texts), A confirming 2 of 2..4 players; 2 of 3 required: A refused, B cancels (2); take over off: both disconnected, a joining press not counted, A then confirms with one player and the other stays out; single mode (1 player, the other left out); the strap guide closed with B (0). The messages start where the SDK's front would send them: what the front reads before them (the hold type in hid's shared memory, `input.md#the-shared-memory`) is checked by `input-hid-service` and seen only in a game run (`../../tested/README.md#the-controller-applet`) |
+| `services-application` | PopLaunchParameter: UserChannel empty, PreselectedUser once with the user's id; GetDesiredLanguage `fr-CA` (the self-tests' language); operation and performance modes, their notifications, 210's event, the graphics scale `{10, 0, 0}`, GetDisplayVersion; (phase 5a2) the default display resolution and its event, LockExit and UnlockExit (plano-10: the close request with the exit not locked, locked and timing out, message 4 received, the wait ended by an UnlockExit from another thread), the message queue at launch (15, 1, then 128-3, the event cleared), the focus, SetCpuBoostMode, the window controller (the process id, foreground rights), the stored settings, 91's and 130's events never signalled, ISelfController 9's event signalled (twice, not cleared by the wait), 320 and 321, every proxy getter |
 | `services-boot` | (phase 5a2) `lm` OpenLogger and SetDestination, `appletOE` 10 with and without the process handle, `time:u` 3 |
 | `services-pl` | (phase 5a2) `pl:u` 2000 and 2010 (`fonts.md#how-to-test-it`) |
 | `audio-*` (`test_audio.c`) | (phase 5a2) `aud:u`, `auddmg:u`, the ADSP, the sinks, transfer memory (`audio.md#self-tests`) |
@@ -483,12 +552,21 @@ test_ipc.c`:
 - Assumption: the graphics scaling parameters' words 2 and 3 are zero (their meaning is not known; no SDK function
   the game imports reads them).
 - Assumption: the user's nickname is "Player" and its UserData (icon) is zero.
+- Only the controller applet exists; another library applet (the game imports `nn::err::ShowError` and
+  `nn::swkbd::ShowKeyboard`) stops the run naming its AppletId (`#library-applets`).
+- Controller applet assumptions (`#the-controller-applet`; not read in the console's applet, not measured): B cancels
+  and A confirms (no time-out, no closing by itself once enough players are in); left justify and permit dual (bytes 3
+  and 4 of the argument) are not read, as this host's screen and hid do not tell their cases apart; counts out of
+  range are clamped; the selected npad is the lowest player's; a player left out past the maximum stays out until its
+  controller reconnects or the next applet (on the console it is disconnected and comes back at a press), and with a
+  maximum of one its buttons feed player 1 (`input.md#players`); the launchable event is always signalled.
 - `ISelfController` 2000 GetGraphicsSupervisor is no longer reached: `nv::InitializeGraphics` is an SDK override
   (`vi.md#the-graphics-system`). The boot's stop is `aud:u` (`boot.md`).
 
 ## Code files
 
 `runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
-`applet_storage.c`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `prepo.c`, `csrng.c`, `ectx.c`, `set.c`, `nsd.c`, `time.c`, `fsp_srv.c`,
+`applet_storage.c`, `applet_library.c/.h`, `applet_controller.c/.h`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `prepo.c`, `csrng.c`, `ectx.c`, `set.c`, `nsd.c`, `time.c`, `fsp_srv.c`,
 `fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`), `runtime/nfc/`; `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
-`runtime/tests/test_ipc.c`, `test_services.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`, `test_system.c`.
+`runtime/tests/test_ipc.c`, `test_services.c`, `test_applet.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`,
+`test_system.c`.

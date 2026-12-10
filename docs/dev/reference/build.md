@@ -93,16 +93,19 @@ the clang, the flags, the configure line, the script's hash) is unchanged.
 libvpx picks its SIMD code by CPUID when a decoder starts, so the `noavx2` build carries AVX2 and AVX-512 paths too and
 uses them on a CPU that has them; only the code around them is compiled for x86-64-v2 (`video-decoder.md#libvpx`).
 
-(Phase 9.) Two more are opened at run time, not linked (`input.md#gamepads`), each fetched and hash-checked the same
-way:
+(Phase 9.) Three more are opened at run time, not linked (`input.md#gamepads`), each fetched and hash-checked the
+same way:
 
 | Library | Pin | Used how |
 |---|---|---|
-| SDL3 (the gamepads) | 3.4.22, the MinGW development release (`ae41d22d…975c0`) | its headers compile `runtime/input/pad_sdl.c` on both targets; on Windows its x86_64 `SDL3.dll` is copied beside the executables after each link when missing or older; on Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
+| SDL3 (the gamepads) | 3.4.22, the source release (`60311d7e…9427`) | its headers compile `runtime/input/pad_sdl.c` on both targets. On Windows `deps.py` `build_sdl3` builds `SDL3.dll` from it (plano-14 C2) with SDL's CMake, Ninja and the project's clang: the official MinGW release's arguments plus `SDL_HIDAPI_LIBUSB=ON`, `SDL_HIDAPI_LIBUSB_SHARED=ON` (the Switch 2 controllers' driver, libusb loaded at run time), about 65 s once, kept in `build/deps/windows-sdl3` while its stamp holds; it stops when the configuration does not load `libusb-1.0.dll` by name, when the DLL imports libusb, or when it has no Switch 2 driver. The DLL is copied beside the executables after each link when missing, older or of another size. On Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
+| libusb (Switch 2 controllers) | 1.0.29, the Windows release (`964a3815…1521d`, a 7-Zip archive unpacked by Windows' own `tar.exe`) and the source release (`5977fc95…70a85`) | Windows only: its `libusb.h` and import library build `SDL3.dll`; `libusb-1.0.dll` (unmodified), its licence (`libusb-1.0.LICENSE.txt`) and the source release go beside the executables (LGPL-2.1: `THIRD_PARTY_NOTICES.md`). SDL opens the DLL when its HIDAPI layer starts and runs without it |
 | RenHDrum (HD rumble) | 0.7.2, the tag archive (`81fd00e4…b6622`) and the release's `renhdrum.dll` (`07fc2ca9…7c63d`) | Windows only: its recomp C bridge is compiled into the executables (`-DMTF_RENHDRUM=1`) and `renhdrum.dll` copied beside them; the bridge opens it at run time |
 
-Neither needs a driver or anything installed on the player's computer. On Linux the player's user must be allowed to
-read the controllers' devices (the udev rules distributions and Steam install).
+None needs anything installed on the player's computer (a Switch 2 controller may need a USB driver bound to it:
+`input.md#gamepads`). CMake and Ninja are the project's dev tools (`pyproject.toml`, from PyPI), found on `uv run`'s
+PATH or beside its Python. On Linux the player's user must be allowed to read the controllers' devices (the udev
+rules distributions and Steam install).
 
 (Decision 0011.) The fonts the runtime serves as the console's built-in fonts are made from pinned Noto fonts (OFL),
 fetched and hash-checked the same way (`deps.py` `FONT_PINS`), by `tools/fonts/build_fonts.py`; nothing of them is

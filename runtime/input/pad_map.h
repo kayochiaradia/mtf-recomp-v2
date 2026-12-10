@@ -55,6 +55,7 @@ typedef struct {
     int rumble;          // it has rumble motors the library drives
     int player_lights;   // it can show a player number (player lights, a light bar's colour)
     const char *id;      // its identity (pad_map_identity); NULL: none
+    int stand_in;        // a virtual gamepad standing for a real one: Steam Input's, or another program's
 } GpDesc;
 
 // A gamepad's controls at one moment: buttons by position, sticks up and right positive, triggers 0..32767.
@@ -64,6 +65,9 @@ typedef struct {
     int32_t lt, rt;              // 0..32767
 } GpRaw;
 
+// RenHDrum's controller families, as its option table's `devices` bits name them (renhdrum.h RenHdcOption).
+enum { HD_SWITCH = 1, HD_DUALSENSE = 2, HD_XBOX = 4, HD_STEAM = 8 };   // (the Steam Controller 2026: no row of ours)
+
 // The controller table (docs/user/controllers.md#controller-families): one row per family, in the order they are
 // matched. A row is recognised by its type and, where it sets them, its vendor and product ids; the last row takes any
 // gamepad. Everything else a device has (sensors, rumble, lights, battery) is what the library reports for it.
@@ -72,10 +76,16 @@ typedef struct {
     GpType type;              // GP_TYPE_UNKNOWN: any type
     uint16_t vendor, product; // 0: any
     PadKind kind;             // what it is to the console
-    int hd_rumble;            // RenHDrum has an engine for it (input.md#vibration)
+    // RenHDrum's family of it (its options' device bits: HD_SWITCH, HD_DUALSENSE, HD_XBOX), 0 when RenHDrum has no
+    // engine for it (input.md#hd-rumble)
+    unsigned hd_rumble;
     uint32_t colors[4];       // what the console reports for it (pad.h PadDevice.colors)
 } GpFamily;
 const GpFamily *pad_map_family_of(const GpDesc *d);
+// RenHDrum's family bit for this gamepad: its row's hd_rumble, but 0 for a stand-in, which RenHDrum must never take
+// (the real controller behind it would vibrate twice, or not at all: RenHDrum 0.7.2's checklist, item 7, and lesson 4
+// of recomp-games.md section 11; input.md#hd-rumble).
+unsigned pad_map_hd_engine(const GpDesc *d);
 int pad_map_families(void);
 const GpFamily *pad_map_family_at(int i);
 
@@ -109,8 +119,5 @@ int pad_map_path_stable(const char *path);
 int pad_map_choice_valid(const char *v);
 
 // A battery reading (percent 0..100, or -1 unknown) as nn::hid's levels 0..4 (PAD_BATTERY_UNKNOWN when unknown).
+// (Plain rumble's motors are rumble.h's.)
 int pad_map_battery(int percent);
-// The two motors of a plain rumble (the library's low- and high-frequency ones, 0..65535) for the console's two
-// actuators: the left one drives the low-frequency (left, heavier) motor, the right one the other; each at the
-// stronger of its two bands.
-void pad_map_rumble(const PadVibration *left, const PadVibration *right, uint16_t *low, uint16_t *high);
