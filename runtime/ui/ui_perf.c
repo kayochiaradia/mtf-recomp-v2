@@ -93,6 +93,14 @@ static float text_width(UiList *l, const char *t, float size) {
     return pieces(l, 0, 0, t, &st, 0);
 }
 
+static UiPerfText *g_rec;   // the self-tests' record of the texts drawn (ui_perf_texts_record)
+static int g_rec_cap, *g_rec_n;
+
+void ui_perf_texts_record(UiPerfText *out, int cap, int *n) {
+    g_rec = out, g_rec_cap = cap, g_rec_n = n;
+    if (n) *n = 0;
+}
+
 // A text with its em box's top at `top`, aligned at x, outlined: RING_OUTLINE eight near-black copies a step o round
 // it (the number and "FPS"); SOFT_OUTLINE four black copies 0.8 o off diagonally and a drop copy o down, their alpha
 // by the text's. Returns its width.
@@ -100,6 +108,11 @@ static float say(UiList *l, float o, float x, float top, const char *t, float si
     UiStyle st = bold(size, rgba);
     float w = pieces(l, 0, 0, t, &st, 0), y = top + ui_font_ascent(size);
     x = align == END ? x - w : align == CENTRE ? x - w * 0.5f : x;
+    if (g_rec && *g_rec_n < g_rec_cap) {
+        UiPerfText *r = &g_rec[(*g_rec_n)++];
+        *r = (UiPerfText){x, top, w, size, {0}};
+        snprintf(r->text, sizeof r->text, "%s", t);
+    }
     if (ring) {
         UiStyle sh = bold(size, UI_C_PERF_RING);
         for (int dy = -1; dy <= 1; dy++)
@@ -131,6 +144,7 @@ typedef struct {
     const char *foot[FOOTER_MAX];
     int ndev;
     int dev[UI_PERF_DEV_LINES][2];   // the Dev grid's rows: [a, b]; b -1 a row of its own, -2 the left half alone
+    int counts_apart;                // the Breakdown's two counts on rows of their own (one does not fit its half)
 } Plan;
 
 static const char *const DEV_NAME[UI_PERF_DEV_LINES] = {"VRAM",   "Textures",   "Draws",    "Dispatches",
@@ -142,6 +156,37 @@ static const int DEV_GRID[UI_PERF_DEV_LINES - DEV_ALONE] = {1, 6, 2, 3, 4, 5, 8,
 static int g_wide[UI_PERF_DEV_LINES];   // a Dev line that went wide stays wide until it fits with room to spare
 
 static float whole(const Plan *p, float v) { return ceilf(v / p->px - 1e-3f) * p->px; }   // up to a whole pixel
+
+// The Breakdown's counts as shown: pipelines built and draws left out in the graph's 4 s ("-": not kept).
+static void counts_text(const UiPerfStats *s, char built[16], char left[16]) {
+    snprintf(built, 16, "%u", s->shaders_built);
+    if (s->counts_known) snprintf(left, 16, "%u", s->left_out);
+    else snprintf(left, 16, "-");
+}
+
+// Longshot puts the two counts side by side, each in half the graph's width; a label and its value that do not fit
+// their half (pt-BR's "Shaders compilados" with any value at all, any language's five-digit counts) take a row each,
+// and stay so until both fit with room to spare, so the column does not jump as the counts change (2026-12-10: the
+// value was drawn over the label). doc: docs/dev/reference/perf-monitor.md#how-it-looks
+static int g_counts_apart;
+
+void ui_perf_layout_forget(void) {
+    memset(g_wide, 0, sizeof g_wide);
+    g_counts_apart = 0;
+}
+static int counts_apart(UiList *l, const Plan *p, const UiPerfStats *s) {
+    char v[2][16];
+    counts_text(s, v[0], v[1]);
+    const char *name[2] = {ui_str("ui.perf.shaders_built"), ui_str("ui.perf.left_out")};
+    float worst = 0;
+    for (int k = 0; k < 2; k++) {
+        float room = p->gw / 2 - (k ? 0 : 8 * p->s);
+        float need = text_width(l, name[k], LABEL * p->s) + text_width(l, v[k], SMALL * p->s) + 8 * p->s;
+        worst = need / room > worst ? need / room : worst;
+    }
+    g_counts_apart = worst > 1.0f || (g_counts_apart && worst > 0.85f);
+    return g_counts_apart;
+}
 
 static void dev_rows(UiList *l, Plan *p, const UiPerfStats *s) {
     float room = p->gw / 2 - 8 * p->s;
@@ -169,7 +214,10 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     float head = 32 * p.s + (p.level >= UI_PERF_FRAMETIME && s->have_ms ? ROW * p.s : 0);
     float graph = p.level >= UI_PERF_GRAPH ? (8 + GH + 4) * p.s : 0, body = 0;
     if (p.level >= UI_PERF_GRAPH) body += 62 * p.s;
-    if (p.level >= UI_PERF_BREAKDOWN) body += 10 * p.s + 11 * p.lh + 12 * p.s;
+    if (p.level >= UI_PERF_BREAKDOWN) {
+        p.counts_apart = counts_apart(l, &p, s);
+        body += 10 * p.s + (11 + p.counts_apart) * p.lh + 12 * p.s;
+    }
     if (p.level >= UI_PERF_DEV) {
         dev_rows(l, &p, s);
         body += 6 * p.s + (float)p.ndev * p.lh;
@@ -309,6 +357,26 @@ static void cell(Body *b, int column, uint32_t dot, int indent, const char *name
     say(b->l, p->o, nx, b->by + p->s, name, LABEL * p->s, UI_C_PERF_SOFT, SOFT_OUTLINE, START);
 }
 
+// t cut to `width` at `size`, its end replaced by "..." when it is wider (a processor's 46-character name at the
+// Dev footer passed the column's edge, 2026-12-10).
+static void fit(UiList *l, const char *t, float size, float width, char *out, size_t cap) {
+    snprintf(out, cap, "%s", t);
+    size_t n = strlen(out);
+    if (text_width(l, out, size) <= width) return;
+    while (n > 0) {
+        do n--;   // one character off, all of its UTF-8 bytes
+        while (n > 0 && ((unsigned char)out[n] & 0xC0) == 0x80);
+        out[n] = 0;
+        while (n > 0 && out[n - 1] == ' ') out[--n] = 0;
+        char probe[132];
+        snprintf(probe, sizeof probe, "%s...", out);
+        if (text_width(l, probe, size) <= width || n == 0) {
+            snprintf(out, cap, "%s", probe);
+            return;
+        }
+    }
+}
+
 static void rule(Body *b) {
     const Plan *p = b->p;
     hline(b->l, b->x0, b->x1, b->by + 3 * p->s, p->o, UI_C_PERF_RULE);
@@ -348,11 +416,13 @@ static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
         cell(&b, -1, 0, 0, ui_str("ui.perf.gpu_time"), v, UI_C_PERF_INK);
         b.by += p->lh;
         rule(&b);
-        snprintf(v, sizeof v, "%u", s->shaders_built);
-        cell(&b, 0, 0, 0, ui_str("ui.perf.shaders_built"), v, s->shaders_built ? UI_C_PERF_RED : UI_C_PERF_DIM);
-        if (s->counts_known) snprintf(v, sizeof v, "%u", s->left_out);
-        else snprintf(v, sizeof v, "-");
-        cell(&b, 1, 0, 0, ui_str("ui.perf.left_out"), v, s->counts_known && s->left_out ? UI_C_PERF_RED : UI_C_PERF_DIM);
+        char built[16], left[16];
+        counts_text(s, built, left);
+        cell(&b, p->counts_apart ? -1 : 0, 0, 0, ui_str("ui.perf.shaders_built"), built,
+             s->shaders_built ? UI_C_PERF_RED : UI_C_PERF_DIM);
+        if (p->counts_apart) b.by += p->lh;
+        cell(&b, p->counts_apart ? -1 : 1, 0, 0, ui_str("ui.perf.left_out"), left,
+             s->counts_known && s->left_out ? UI_C_PERF_RED : UI_C_PERF_DIM);
         b.by += p->lh;
     }
     if (p->level >= UI_PERF_DEV && p->ndev) {
@@ -369,8 +439,11 @@ static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
         }
     }
     float fy = top + p->body - (float)p->nfoot * p->lh;
-    for (int i = 0; i < p->nfoot; i++, fy += p->lh)
-        say(l, p->o, p->left ? p->x : p->r, fy + p->s, p->foot[i], label, UI_C_PERF_SOFT, SOFT_OUTLINE, p->left ? START : END);
+    for (int i = 0; i < p->nfoot; i++, fy += p->lh) {
+        char line[128];
+        fit(l, p->foot[i], label, p->w, line, sizeof line);
+        say(l, p->o, p->left ? p->x : p->r, fy + p->s, line, label, UI_C_PERF_SOFT, SOFT_OUTLINE, p->left ? START : END);
+    }
 }
 
 UiRect ui_perf_rect(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {

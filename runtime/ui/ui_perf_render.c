@@ -144,6 +144,7 @@ static int fonts(char *why, size_t cap, char *was, size_t was_cap) {
     snprintf(was, was_cap, "%s", ui_strings_code());
     ui_strings_language("en");   // the pictures and the golden scene are in English
     ui_fonts_language("en");
+    ui_perf_layout_forget();     // from a fresh layout, whatever was drawn before
     return 1;
 }
 

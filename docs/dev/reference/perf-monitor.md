@@ -136,7 +136,12 @@ is 2.5 % of the height (5 % at Large) from the corner's two edges (27 px at 1080
 and the values 13, the labels 12; the graph 208 points wide (280 from Breakdown) and 50 high; the column rounded up
 to 16 points, and from Frame time never narrower than the frame-time line at its widest, measured with v2's font (its
 Latin letters are 10 % larger than Noto Sans' since they took the console's heights: `fonts.md`; Longshot's 150
-points fitted its own font, and the line stayed out of the column). The colours are Longshot's (`ui_theme.h`, the `UI_C_PERF_*` tokens). The font is v2's own UI font, bold
+points fitted its own font, and the line stayed out of the column). Where a translation or a large value does not
+fit, v2 moves it, never draws one text over another: the Breakdown's two counts sit side by side in half the graph's
+width each, as Longshot's, and take a row each when a label and its value do not fit their half (pt-BR's "Shaders
+compilados" never does; five-digit counts in any language), staying so until both fit with 15 % to spare so the
+column does not jump; a footer line wider than the column (a processor's 46-character name) ends in "..." inside it.
+The colours are Longshot's (`ui_theme.h`, the `UI_C_PERF_*` tokens). The font is v2's own UI font, bold
 (Longshot uses the game's menu font).
 
 | FPS | Frame time | Graph |
@@ -228,7 +233,9 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
   margin are Longshot's; the column's right and top edges (bottom-left: left and bottom) are the margin from the
   window's edges in pixels; the whole column is inside the window; everything the level draws (each triangle cut by
   its clip) stays in the column within Longshot's room for outlines and glyph tops, and something is drawn in its last
-  3 px on the right. Longshot's test numbers at 1080 lines and Medium: 1.35 px a point, the right edge at 1893 px and
+  3 px on the right; no two texts cover each other (their boxes cross by more than a pixel across and a third of a
+  line down), with the pictures' numbers and with the widest a PC gives (five-digit counts, a 46-character processor
+  name, a 999 ms 1% low), and those also stay in the column. Longshot's test numbers at 1080 lines and Medium: 1.35 px a point, the right edge at 1893 px and
   the top at 27; over the open menu the head alone at the top right, 13.5 px under a banner of 76 px; nothing drawn
   when off or before a rate.
 - `perf-host`: the run's own source on this PC: the processor's name (printable, not padded), the logical

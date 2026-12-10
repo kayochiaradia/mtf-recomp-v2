@@ -17,6 +17,16 @@ void ui_perf_draw(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner
 // edges of the corner. The texts' outlines and glyph tops may pass it by ui_perf_room, as Longshot's do theirs.
 UiRect ui_perf_rect(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu);
 float ui_perf_room(const UiList *l);
+// The self-tests' view of the texts the next draws make (ui_perf_texts_record(out, cap, &n)): each text's box in the
+// list's units (its em box: from its top, `size` tall) and its first characters; NULL stops recording.
+typedef struct {
+    float x, y, w, h;
+    char text[32];
+} UiPerfText;
+void ui_perf_texts_record(UiPerfText *out, int cap, int *n);
+// Forgets which lines went to rows of their own (kept between draws so the column does not jump as values change):
+// a picture drawn after this does not depend on what was drawn before (the docs' pictures, the self-tests).
+void ui_perf_layout_forget(void);
 // The scale: virtual units a point (Longshot's Auto size: a 720th of the window's height times 0.78, 0.9 or 1.2 by
 // the menu size), and the margin from the window's edges (2.5 % of its height, 5 % at the large menu size).
 float ui_perf_point(const UiList *l);

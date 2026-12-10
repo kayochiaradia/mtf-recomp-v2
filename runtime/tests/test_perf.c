@@ -246,6 +246,43 @@ static int drawn_inside(const UiList *l, float x0, float y0, float x1, float y1,
     return 1;
 }
 
+// No two texts the monitor draws cover each other (their em boxes cross by more than a pixel across and a third of the
+// smaller one's height down), in every language, menu size and window, with the docs' numbers and with the widest
+// values a PC gives (the owner saw texts over each other at Dev in pt-BR at 2560x1440, 2026-12-10).
+// doc: docs/dev/reference/perf-monitor.md#how-it-looks
+static int texts_apart(const UiList *l, const UiPerfText *t, int n, const char *what) {
+    float px = 1.0f / l->scale;
+    for (int i = 0; i < n; i++)
+        for (int k = i + 1; k < n; k++) {
+            const UiPerfText *a = &t[i], *b = &t[k];
+            float ox = fminf(a->x + a->w, b->x + b->w) - fmaxf(a->x, b->x);
+            float oy = fminf(a->y + a->h, b->y + b->h) - fmaxf(a->y, b->y);
+            if (ox > px && oy > fminf(a->h, b->h) / 3) {
+                rt_say("selftest: perf-place: %s: \"%s\" covers \"%s\" (%.1f px across)", what, a->text, b->text,
+                       ox * l->scale);
+                return 0;
+            }
+        }
+    return 1;
+}
+
+// The widest values a PC gives each line (perf-monitor.md#what-it-shows): five-digit counters, a 46-character
+// processor name, a slow frame.
+static void widest_stats(UiPerfStats *s) {
+    static const char *const DEV[UI_PERF_DEV_LINES] = {"15.9 of 15.9 GB", "12345, 12.3 GB", "123456", "12345", "12345",
+                                                        "12345", "1234.5 MB/s", "123456", "1234", "12345",
+                                                        "1234.5 MB", "12.4 GB, PC 63.9 of 64.0 GB",
+                                                        "100% of 128 logical CPUs"};
+    s->rate = 144, s->frame_ms = 99.9f, s->low_ms = 999.0f, s->gpu_ms = 99.9f;
+    s->shaders_built = 99999, s->left_out = 99999, s->counts_known = 1;
+    for (int i = 0; i < UI_PERF_DEV_LINES; i++) snprintf(s->dev[i], sizeof s->dev[i], "%s", DEV[i]);
+    snprintf(s->render[0], sizeof s->render[0], "Resolution 3840x2160 to 7680x4320 (50%%)");
+    snprintf(s->render[1], sizeof s->render[1], "Upscaling: off (stretched)");
+    s->cpu = "11th Gen Intel(R) Core(TM) i9-11900K @ 3.50GHz";
+    s->gpu = "NVIDIA GeForce RTX 5080 Laptop GPU";
+    s->driver = "NVIDIA 621.47, Vulkan 1.4.357";
+}
+
 static void t_place(Cpu *c) {
     (void)c;
     const char *def = NULL;
@@ -287,6 +324,26 @@ static void t_place(Cpu *c) {
                 float x0 = ui_to_px_x(&l, r.x), y0 = ui_to_px_y(&l, r.y), x1 = px_right(&l, r), y1 = px_bottom(&l, r);
                 CHECK(l.ncmd > 0 && drawn_inside(&l, x0, y0, x1, y1, room));
                 CHECK(!drawn_inside(&l, x0, y0 - room, x1 - 3.0f, y1 + room, 0));
+                static UiPerfStats wide;
+                wide = S[mode];
+                widest_stats(&wide);
+                for (int v = 0; v < 2; v++) {   // the docs' numbers, then the widest
+                    ui_perf_layout_forget();
+                    static UiPerfText texts[160];
+                    int n = 0;
+                    char what[96];
+                    snprintf(what, sizeof what, "%s, %ux%u, size %d, level %d, %s values", LANG[g], WIN[w][0],
+                             WIN[w][1], z, mode, v ? "widest" : "docs'");
+                    r = ui_perf_rect(&l, v ? &wide : &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
+                    ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
+                    ui_perf_texts_record(texts, 160, &n);
+                    ui_perf_draw(&l, v ? &wide : &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
+                    ui_perf_texts_record(NULL, 0, NULL);
+                    CHECK(n > 0 && n < 160 && texts_apart(&l, texts, n, what));
+                    // and every text stays in its column, give or take Longshot's room
+                    x0 = ui_to_px_x(&l, r.x), x1 = px_right(&l, r);
+                    CHECK(drawn_inside(&l, x0, y0, x1, px_bottom(&l, r), room));
+                }
                 r = ui_perf_rect(&l, &S[mode], (UiPerfMode)mode, UI_PERF_BOTTOM_LEFT, 0);
                 CHECK(near(ui_to_px_x(&l, r.x), m) && near(px_bottom(&l, r), H - m));
             }
@@ -304,6 +361,7 @@ static void t_place(Cpu *c) {
     static UiPerfStats none;   // no rate measured yet: nothing
     CHECK(ui_perf_rect(&l, &none, UI_PERF_DEV, UI_PERF_TOP_RIGHT, 0).w == 0);
     ui_list_free(&l);
+    ui_perf_layout_forget();
     ui_strings_language(was), ui_fonts_language(was);
 }
 
