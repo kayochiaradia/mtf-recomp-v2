@@ -15,7 +15,7 @@ ran on which device is `../tested/README.md`.
 | Ryujinx | `ISelfController.cs` in the bolucat/Archive mirror (`ryujinx/src/Ryujinx.HLE/HOS/Services/Am/...`) | 7a1d20cb8ebfba85c8ab5dbbdff404b73cba11e3 | MIT | the launchable event's behaviour (no code) |
 | eden (yuzu line) | github.com/eden-emulator/mirror `src/core/hle/service/am/frontend/applet_controller.h/.cpp` | 630fe61372bf18e6868591d534a1cd207335484c | GPL-3.0 | one value read (the canceled result, 2); nothing else used |
 | RenHDrum | `build/deps/src/RenHDrum-0.7.2` (the pinned tag archive, `tools/build/deps.py`) | 0.7.2 | MIT OR Apache-2.0, docs `LICENSE-DOCS` | its integration guide (`docs/integration/recomp-games.md`, the checklist and sections 8 to 11), `switch2-games.md`, `ui-guidelines.md`, `integrations/recomp-c/README.md`, the bridge's `.h` and `.c` read for behaviour; the bridge is compiled unchanged |
-| SDL 3.4.22 (C2) | the source release `SDL3-3.4.22.tar.gz` (sha256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427, `tools/build/deps.py`) | release-3.4.22 | Zlib | `SDL3.dll` built from it unmodified with libusb (below); its build scripts and HIDAPI layer read for behaviour |
+| SDL 3.4.22 (C2) | the source release `SDL3-3.4.22.tar.gz` (sha256 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427, `tools/build/deps.py`) | release-3.4.22 | Zlib | `SDL3.dll` built with libusb and the RenHDrum SDL patches (below); its build scripts and HIDAPI layer read for behaviour |
 | libusb 1.0.29 | the Windows release `libusb-1.0.29.7z` (sha256 964a3815...1521d) and the source release `libusb-1.0.29.tar.bz2` (sha256 5977fc95...70a85), both from github.com/libusb/libusb/releases/tag/v1.0.29 (hashes as the release page lists them) | v1.0.29 | LGPL-2.1-or-later | `libusb-1.0.dll` shipped unmodified, `libusb.h` and the import library used to build SDL3 (below) |
 | SDL issue #14742 | github.com/libsdl-org/SDL/issues/14742 "SDL 3.4.0 and Switch 2 Pro controllers on Windows 11" (read 2026-12-10) | closed | (discussion) | how a libusb build of SDL names the DLL (`LibUSB_LIBRARY` as the import library's full path); a Switch 2 Pro read on Windows 11 by such a build |
 
@@ -75,6 +75,12 @@ The question: can our SDL3 read the Switch 2 controllers on Windows with libusb 
 - The build follows the official release's MinGW arguments (`build-scripts/release-info.json` "mingw" and
   `build-release.py`): shared only, relocatable, no tests, Release; the test library (`SDL3_test`, not shipped) left
   out, vendor info `mtf-recomp-v2`; plus `-DSDL_HIDAPI_LIBUSB=ON -DSDL_HIDAPI_LIBUSB_SHARED=ON`.
+
+The follow-up Windows build applies RenHDrum 0.7.2's three SDL patches to a separate copy of the pinned SDL
+source. Patch 0001 handles neutral and click packets, 0002 schedules HD writes around input, and 0003 accepts the
+Switch 2 Pro controller's raw 64-byte effects. SDL 3.4.22 dropped the device mutex referenced in two context lines
+of 0002. Those lines are omitted when applying it. The three extra Windows exports are marked explicitly and
+checked in the DLL's export table. No controller hardware is needed for this build check.
 
 The driver on Windows: libusb's Windows backend claims an interface only when WinUSB (or libusbK, libusb0) is that
 interface's driver. Whether Windows binds WinUSB to the Switch 2 Pro Controller's interface 1 by itself (a device

@@ -523,6 +523,31 @@ def sdl3_include() -> Path:
     return fetch(SDL3, DEPS / 'src') / 'include'
 
 
+HD_EXPORTS = ('SDL_HDRumbleSetNoQueue', 'SDL_HDRumbleSetNoQueueBluetooth', 'SDL_HDRumbleSetBluetoothAfterInput')
+
+
+def patched_sdl3(work: Path) -> Path:
+    """Prepare the Windows SDL source with the HD rumble patches shipped by the pinned RenHDrum release."""
+    src = work / 'source'
+    shutil.copytree(fetch(SDL3, DEPS / 'src'), src)
+    patches = fetch(RENHDRUM_SRC, DEPS / 'src') / 'integrations' / 'sdl3' / 'sdl3-patches'
+    for name in ('0001-hdrumble.patch', '0002-hdrumble-idle-write.patch', '0003-switch2-raw-hd-rumble.patch'):
+        data = (patches / name).read_bytes()
+        if name.startswith('0002'):
+            # SDL 3.4.22 removed dev_lock. These two unchanged context lines belonged to 3.4.20.
+            data = data.replace(b'             SDL_LockMutex(request->device->dev_lock);\n', b'')
+            data = data.replace(b'     SDL_Mutex *dev_lock;\n', b'')
+            data = data.replace(b'@@ -77,6 +86,9 @@', b'@@ -77,5 +86,8 @@')
+            data = data.replace(b'@@ -102,6 +102,15 @@', b'@@ -102,5 +102,14 @@')
+            # The bridge resolves these extra functions by name from SDL3.dll.
+            data = data.replace(b'+int SDLCALL SDL_HDRumbleSet', b'+__declspec(dllexport) int SDLCALL SDL_HDRumbleSet')
+        patch = work / name
+        patch.write_bytes(data)
+        _run(['git', 'apply', '--whitespace=nowarn', '--directory=' + src.relative_to(ROOT).as_posix(),
+              str(patch)], ROOT)
+    return src
+
+
 def build_sdl3(clang: str, jobs: int, force: bool = False) -> Path:
     """build/deps/windows-sdl3/SDL3.dll, built from SDL's source with the project's clang (SDL3_CMAKE), CMake and Ninja
     (the project's dev tools, from PyPI); rebuilt only when its stamp changes. Checked after the build: SDL loads
@@ -534,8 +559,8 @@ def build_sdl3(clang: str, jobs: int, force: bool = False) -> Path:
     args = [*SDL3_CMAKE, f'-DCMAKE_C_COMPILER={_posix(Path(clang))}',
             f'-DCMAKE_RC_COMPILER={_posix(bindir / "llvm-windres.exe")}', f'-DLibUSB_INCLUDE_PATH={_posix(header)}',
             f'-DLibUSB_LIBRARY={_posix(implib)}']
-    stamp = {'sdl3': SDL3.sha256, 'libusb': LIBUSB_WIN.sha256, 'clang': clang, 'cmake': args,
-             'script': _sha256(Path(__file__))}
+    stamp = {'sdl3': SDL3.sha256, 'renhdrum': RENHDRUM_SRC.sha256, 'libusb': LIBUSB_WIN.sha256, 'clang': clang,
+             'cmake': args, 'script': _sha256(Path(__file__))}
     stamp_file = out / 'stamp.json'
     if not force and (out / 'SDL3.dll').is_file() and stamp_file.is_file() \
             and json.loads(stamp_file.read_text(encoding='utf-8')) == stamp:
@@ -546,10 +571,11 @@ def build_sdl3(clang: str, jobs: int, force: bool = False) -> Path:
     if not cmake or not ninja:
         raise DepsError('cmake and ninja not found: they are the project\'s dev tools, run this through uv '
                         '(uv run python tools/build/...)')
-    src = fetch(SDL3, DEPS / 'src')
     work = DEPS / 'build' / 'sdl3-windows'
     if work.exists():
         shutil.rmtree(work)
+    work.mkdir(parents=True)
+    src = patched_sdl3(work)
     print(f'deps: building SDL3 {SDL3.version} with libusb {LIBUSB_WIN.version} loaded at run time, with {clang}',
           flush=True)
     env = dict(os.environ)
@@ -566,6 +592,9 @@ def build_sdl3(clang: str, jobs: int, force: bool = False) -> Path:
     imports = [ln.split(':', 1)[1].strip().lower() for ln in r.stdout.splitlines() if 'DLL Name:' in ln]
     if r.returncode or not imports or any('libusb' in i for i in imports):
         raise DepsError(f'SDL3: {dll} imports libusb (or could not be read): it must open it at run time only')
+    exports = set(re.findall(r'\b(SDL_HDRumbleSet\w+)\s*$', r.stdout, re.MULTILINE))
+    if not set(HD_EXPORTS) <= exports:
+        raise DepsError(f'{dll}: missing HD rumble exports: {", ".join(sorted(set(HD_EXPORTS) - exports))}')
     if b'SDL_JOYSTICK_HIDAPI_SWITCH2' not in dll.read_bytes():
         raise DepsError(f'SDL3: {dll} has no Switch 2 driver')
     out.mkdir(parents=True, exist_ok=True)
