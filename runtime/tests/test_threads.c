@@ -3,12 +3,14 @@
 #include "base/result.h"
 #include "hostfn.h"
 #include "memory/mem.h"
+#include "platform/platform.h"
 #include "selftest.h"
 
 typedef struct {
     uint64_t tls;
     uint32_t core, ran;
     uint64_t tls_word;
+    uint32_t close_handle, close_result, host_id;
 } Seen;
 
 static void worker(Cpu *c) {
@@ -18,7 +20,28 @@ static void worker(Cpu *c) {
     s->tls_word = *(uint64_t *)(uintptr_t)(c->tpidrro + 0x100);
     s->core = (uint32_t)st_svc(c, 0x10, 0);   // GetCurrentProcessorNumber
     s->ran = 1;
+    if (s->close_handle) {
+        s->close_result = (uint32_t)st_svc(c, 0x16, 1, (uint64_t)s->close_handle);
+        __atomic_store_n(&s->host_id, plat_thread_id(), __ATOMIC_RELEASE);
+    }
     st_svc(c, 0x0A, 0);
+}
+
+// A thread can close its only handle and exit. Observe the end of the host thread, which comes after the
+// guest's exit signal and its jump out of generated code.
+static int closed_thread_ended(Seen *s) {
+    uint64_t end = plat_now_ns() + 2000000000ull;
+    while (plat_now_ns() < end) {
+        uint32_t id = __atomic_load_n(&s->host_id, __ATOMIC_ACQUIRE);
+        if (id) {
+            PlatThreadInfo threads[256];
+            int n = plat_threads_list(threads, 256);
+            for (int i = 0; i < n; i++)
+                if (threads[i].id == id && !threads[i].alive) return 1;
+        }
+        plat_sleep_ns(1000000);
+    }
+    return 0;
 }
 
 static void t_create(Cpu *c) {
@@ -57,6 +80,13 @@ static void t_create(Cpu *c) {
     MemRange k = mem_region("kernel");
     CHECK(s->tls - k.base < k.size);   // TLS pages come from the kernel's region
     CHECK_EQ(st_svc(c, 0x16, 1, (uint64_t)h), 0);
+    uint64_t detached_arg = st_alloc(0x1000);
+    Seen *detached = (Seen *)(uintptr_t)detached_arg;
+    CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, detached_arg, stack, (uint64_t)40, (uint64_t)5), 0);
+    detached->close_handle = (uint32_t)c->x[1];
+    CHECK_EQ(st_svc(c, 0x09, 1, (uint64_t)detached->close_handle), 0);
+    CHECK(closed_thread_ended(detached));
+    CHECK_EQ(detached->close_result, 0);
     // the main thread: the NPDM's priority and core
     CHECK_EQ(st_svc(c, 0x0C, 2, (uint64_t)0, (uint64_t)0xFFFF8000), 0);
     CHECK_EQ(c->x[1], 44);

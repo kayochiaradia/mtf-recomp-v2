@@ -8,7 +8,6 @@
 #include <stdint.h>
 
 #include "kernel.h"
-#include "platform/plat_jmp.h"
 #include "platform/platform.h"
 #include "dispatch.h"
 
@@ -42,7 +41,6 @@ struct RtThread {
     uint32_t self_handle;              // the handle CreateThread returned (0 for none), for reports
     PlatCond cv;
     PlatThread *host;
-    PlatJmpBuf exit_jb;
     // waiting
     int wait_kind, woken, cancel;
     uint32_t wait_result;

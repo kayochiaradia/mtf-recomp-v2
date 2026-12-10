@@ -93,6 +93,11 @@ function that calls `setjmp` runs its body through `rt_sj_owner`, which records 
 `longjmp` restores the guest registers and branches to the `setjmp` return address; `rt_dispatch` finds no function
 there and asks `rt_sj_resume`, which jumps back into the owner whose range holds the address.
 
+The exit jump target lives in host thread-local storage. A guest can close its last handle before exit or
+immediately after waking from a wait. In both cases the target remains valid when the host releases the kernel
+object and returns to `host_main`. The `threads` self-test closes the worker's only handle before exit and
+observes the host thread end.
+
 ### The system process
 
 (Phase 5a2.) The console's system modules run in their own processes, with their own cores and priorities. Console

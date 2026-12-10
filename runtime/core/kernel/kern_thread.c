@@ -13,6 +13,7 @@
 
 #include "base/log.h"
 #include "base/mem_account.h"
+#include "platform/plat_jmp.h"
 #include "base/result.h"
 #include "kern_int.h"
 #include "memory/mem.h"
@@ -30,6 +31,8 @@ static KProcessInfo g_proc;
 static const KProcessInfo g_sys = {.main_priority = 16, .main_core = 6, .prio_hi = 0, .prio_lo = 63, .core_mask = 0xc0};
 static const KProcessInfo *proc_of(int sys) { return sys ? &g_sys : &g_proc; }
 static _Thread_local RtThread *tls_self;
+// The host thread owns its exit target, including after the last reference to the guest thread is released.
+static _Thread_local PlatJmpBuf tls_exit;
 RtThread *g_threads;
 static int g_alive;
 static uint64_t g_next_id = FIRST_THREAD_ID;
@@ -322,7 +325,7 @@ static void host_main(void *p) {
     t->host_stack_lo = stack_lo, t->host_stack_hi = stack_hi;
     Cpu *c = t->cpu;
     rt_fpcr_sync(c);
-    if (!plat_setjmp(t->exit_jb)) {
+    if (!plat_setjmp(tls_exit)) {
         kern_lock();
         core_take_locked(t);
         kern_unlock();
@@ -334,9 +337,7 @@ static void host_main(void *p) {
                (unsigned long long)t->id, rt_guest_name(t->entry, where, sizeof where));
         kern_exit_process(71, "a guest thread returned from its entry");
     }
-    // ExitThread came here through plat_longjmp: the host thread ends
-    // Nothing is done here: no local of this function survives the jump back (plat_setjmp restores the frame and
-    // the stack pointer only; `t` read here was a null pointer in the self-tests). The exit path does the bookkeeping.
+    // ExitThread resumes here after bookkeeping. The jump restores only the frame and stack.
 }
 
 uint32_t thread_start_locked(RtThread *t) {
@@ -371,8 +372,9 @@ void thread_exit_self(void) {
     obj_wake_waiters(&t->obj);
     kern_unlock();
     if (t->host_stack_hi) ma_range_gone(t->host_stack_lo);   // the host stack leaves the memory account with its thread
-    kern_obj_unref(&t->obj);   // the reference the running thread held (thread_start_locked)
-    plat_longjmp(t->exit_jb);
+    tls_self = NULL;
+    kern_obj_unref(&t->obj);
+    plat_longjmp(tls_exit);
 }
 
 uint32_t thread_set_priority_locked(RtThread *t, int prio) {
