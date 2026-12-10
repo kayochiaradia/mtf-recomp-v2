@@ -28,6 +28,7 @@ typedef struct {
     uint32_t in_size;
     uint32_t in_objects[IPC_MAX_DESC];    // domain object ids sent with the request
     int nin_objects;
+    void *domain;                         // the domain those ids belong to (ipc_in_object); NULL outside a domain
 } IpcRequest;
 
 typedef struct IpcObject IpcObject;
@@ -88,6 +89,9 @@ int ipc_in(const IpcRequest *rq, void *dst, uint32_t off, uint32_t n);   // 1 wh
 IpcBuf ipc_in_buffer(const IpcRequest *rq, int k);
 IpcBuf ipc_out_buffer(const IpcRequest *rq, int k);
 void ipc_object_return(IpcResponse *rs, IpcObject *o);            // a new interface for the client (one reference)
+// The k-th object the client sent with a domain message (am's PushInData sends an IStorage), with a new reference the
+// caller drops; NULL when there is none or its id names no object of the domain.
+IpcObject *ipc_in_object(const IpcRequest *rq, int k);
 // Copies up to the buffer's size of data into output buffer k (B, or C, whose written size goes back to the client);
 // returns the bytes copied, 0 when the buffer is absent or not writable guest memory.
 uint64_t ipc_write_out(const IpcRequest *rq, IpcResponse *rs, int k, const void *data, uint64_t n);

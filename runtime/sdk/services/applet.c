@@ -12,6 +12,7 @@
 #include "base/result.h"
 #include "boot/game.h"
 #include "platform/platform.h"
+#include "applet_library.h"
 #include "services.h"
 
 #define R_AM_NO_MESSAGES R_AM(3)
@@ -26,14 +27,15 @@ static struct {
     KObject *msg_event;            // signalled while a message waits
     uint32_t queue[32];
     int head, count;
-    uint8_t focus;                 // 1 InFocus
+    uint8_t focus;                 // 1 InFocus, 2 OutOfFocus, 3 Background (applet_focus_menu)
+    uint8_t menu_open, applet_in_front;   // what the focus follows
     uint8_t operation_mode;        // 0 handheld, 1 console (docked)
     uint32_t performance_mode;     // 0 normal, 1 boost
     uint8_t exit_to_library_applet_at_next_program;   // ICommonStateGetter 900; read by nothing this host runs
     uint32_t cpu_boost_mode;       // ICommonStateGetter 66: the game asks for faster CPU clocks while it loads
     uint8_t preselected_popped;    // the PreselectedUser launch parameter was popped (the channel holds one)
     uint8_t graphics_scale_notify; // IGraphicsScalingParametersFunctions 1050: a message when the scale changes
-} g_am = {PLAT_MUTEX_INIT, NULL, {0}, 0, 0, 1, 1, 1, 0, 0, 0, 0};
+} g_am = {PLAT_MUTEX_INIT, NULL, {0}, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0};
 
 static void am_init_once(void) {
     if (g_am.msg_event) return;
@@ -113,9 +115,12 @@ static void csg_get_current_focus_state(IpcObject *self, const IpcRequest *rq, I
     IPC_OUT(rs, f);
 }
 
-// HOME's focus change (the settings menu standing for it): the message the application finds, as at launch.
-// Before the application opened AM, only the state changes: the launch's own message 15 then reports it.
-void applet_focus_set(int focus) {
+// The focus follows its two owners (services.h): the settings menu standing for HOME takes it to the background (3),
+// a library applet in front takes it out of focus (2, libnx applet.h: "Out of focus - LibraryApplet open"), HOME
+// before an applet: with both, 3. A change queues the message the application finds, as at launch; before the
+// application opened AM only the state changes, and the launch's own message 15 then reports it.
+static void focus_update(void) {
+    int focus = g_am.menu_open ? 3 : g_am.applet_in_front ? 2 : 1;
     plat_mutex_lock(&g_am.lock);
     int changed = g_am.focus != (uint8_t)focus;
     g_am.focus = (uint8_t)focus;
@@ -125,6 +130,21 @@ void applet_focus_set(int focus) {
     }
     plat_mutex_unlock(&g_am.lock);
     if (changed) rt_log("appletOE: focus %d (message 15 queued)", focus);
+}
+
+static PlatMutex g_focus_lock = PLAT_MUTEX_INIT;   // the two owners' calls, one at a time
+void applet_focus_menu(int open) {
+    plat_mutex_lock(&g_focus_lock);
+    g_am.menu_open = open != 0;
+    focus_update();
+    plat_mutex_unlock(&g_focus_lock);
+}
+
+void applet_focus_library_applet(int in_front) {
+    plat_mutex_lock(&g_focus_lock);
+    g_am.applet_in_front = in_front != 0;
+    focus_update();
+    plat_mutex_unlock(&g_focus_lock);
 }
 
 int applet_focus(void) {
@@ -188,7 +208,6 @@ static const IpcInterface CSG = {"nn::am::service::ICommonStateGetter", CSG_CMDS
 NO_CMDS(AUDIO, "nn::am::service::IAudioController")
 NO_CMDS(DISPLAY, "nn::am::service::IDisplayController")
 NO_CMDS(WINDING, "nn::am::service::IProcessWindingController")
-NO_CMDS(LIBCREATOR, "nn::am::service::ILibraryAppletCreator")
 NO_CMDS(DEBUGFUNCS, "nn::am::service::IDebugFunctions")
 NO_CMDS(PERF, "nn::am::service::IPerformanceFunctions")
 
@@ -340,9 +359,29 @@ int applet_exit_wait(uint64_t ns) {
     return 1;
 }
 
+// 9 GetLibraryAppletLaunchableEvent -> an event (switchbrew: "autoclear=false"). This SDK's nn::applet waits on it
+// before every CreateLibraryApplet and StartLibraryApplet (sdk+0x1c79c4, sdk+0x1c7fd8; read instruction by
+// instruction, docs/research/controls-plano-14.md): it tells the application it may start a library applet now. The
+// application here always may (one applet runs at a time and the application waits for it), so the event is
+// signalled from its making and never cleared; Ryujinx's ISelfController signals it at every call (read for
+// behaviour, MIT; no code copied).
+static KObject *g_launchable_event;
+static void sc_get_library_applet_launchable_event(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    (void)rq;
+    plat_mutex_lock(&g_am.lock);
+    if (!g_launchable_event) {
+        g_launchable_event = kern_event_new(0);
+        kern_event_signal(g_launchable_event);
+    }
+    plat_mutex_unlock(&g_am.lock);
+    copy_event(rs, g_launchable_event);
+}
+
 static const IpcCommand SELF_CMDS[] = {
     {1, "LockExit", sc_lock_exit},
     {2, "UnlockExit", sc_unlock_exit},
+    {9, "GetLibraryAppletLaunchableEvent", sc_get_library_applet_launchable_event},
     {10, "SetScreenShotPermission", sc_set_screenshot_permission},
     {11, "SetOperationModeChangedNotification", sc_set_op_mode_notification},
     {12, "SetPerformanceModeChangedNotification", sc_set_perf_mode_notification},
@@ -544,7 +583,11 @@ GETTER(ap_window_controller, WINDOW)
 GETTER(ap_audio_controller, AUDIO)
 GETTER(ap_display_controller, DISPLAY)
 GETTER(ap_winding_controller, WINDING)
-GETTER(ap_library_applet_creator, LIBCREATOR)
+static void ap_library_applet_creator(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
+    (void)self;
+    (void)rq;
+    ipc_object_return(rs, library_applet_creator_new());   // applet_library.c
+}
 GETTER(ap_application_functions, APPFUNCS)
 GETTER(ap_debug_functions, DEBUGFUNCS)
 GETTER(ap_graphics_scaling, GSCALING)

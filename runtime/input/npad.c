@@ -112,6 +112,7 @@ static struct {
     NpadLook look;     // player 1's controller as the button icons see it (look_update)
     const PadDevice *p1;   // the device on No1 (look_update)
     uint32_t p1_changes;   // atomic: counted up when p1 changes
+    int applet_hold;       // atomic: a library applet is in front (npad_applet_hold)
     uint32_t told;     // the look's generation the observers were last called for
     struct {
         void (*fn)(void *ctx);
@@ -658,13 +659,24 @@ void hid_npad_keep_players(int max) {
     plat_mutex_unlock(&g.lock);
 }
 
-uint32_t hid_npad_any_buttons(void) {
-    uint32_t b = 0;
+void npad_applet_hold(int on) {
+    if (__atomic_exchange_n(&g.applet_hold, on != 0, __ATOMIC_RELAXED) != (on != 0))
+        rt_log("hid: %s", on ? "a library applet is in front: the game reads no controller" :
+                               "the library applet is gone: the game reads the controllers again");
+}
+
+void npad_players_now(int max, NpadPlayersNow *out) {
+    memset(out, 0, sizeof *out);
     lock();
+    for (int i = 0; i < PLAYER_NPADS; i++) {
+        if (!g.np[i].style) continue;
+        out->present |= 1u << i;
+        out->family[i] = g.devs[g.np[i].dev[0]].pad->family;
+        if (i < max && !out->count++) out->first = hid_npad_id(i);
+    }
     for (int d = 0; d < MAX_DEVS; d++)
-        if (g.devs[d].pad && !g.devs[d].off) b |= (uint32_t)g.devs[d].last.buttons;
+        if (g.devs[d].pad && !g.devs[d].off) out->buttons |= g.devs[d].last.buttons;
     plat_mutex_unlock(&g.lock);
-    return b;
 }
 
 int hid_npad_waiting(void) {
@@ -888,6 +900,8 @@ void npad_tick(uint64_t now) {
                             ((v->how == NPAD_JOIN_PLAYER1 && v->npad == 0) || (v->benched && g.keep == 1));
                 if (i == 0 && feeds) entry_state(v, &part), merge_into(&s, &part);
             }
+            if (__atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED))   // a library applet in front: nothing for the game
+                s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
             s.buttons |= stick_bits(s.lx, s.ly, 0) | stick_bits(s.rx, s.ry, 4);
             ps = &s;
             write_identity(i);   // battery and charging follow the controller
@@ -997,7 +1011,7 @@ void npad_test_reset(void) {
     g.settled = 0;
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
     g.p1 = NULL, __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
-    g.used = 0, g.used_ns = g.round_ns = 0;
+    g.used = 0, g.used_ns = g.round_ns = 0, g.applet_hold = 0;
     plat_mutex_unlock(&g.lock);
 }
 

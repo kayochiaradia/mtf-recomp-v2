@@ -12,6 +12,11 @@
 // The golden scene (every kind of shape, the logo, text in each script the menu shows, button and key icons) drawn
 // into rgb (w x h, 3 bytes a pixel, rows w * 3 apart). 0 with why when the fonts cannot be read.
 int ui_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap);
-// The golden scene and the menu's pages written into dir as PNGs (ui-golden.png, menu-<page>.png, the dialogs);
-// returns how many, or -1 with why.
+// The controller applet's screen with a fixed request (two of up to four players in, the game's colours and texts)
+// or the strap guide (strap 1), drawn into rgb as above at the virtual screen's scale. 0 with why when the fonts
+// cannot be read.
+int ui_render_applet(uint8_t *rgb, uint32_t w, uint32_t h, int strap, char *why, size_t cap);
+// The golden scene, the menu's pages and the controller applet's two screens written into dir as PNGs
+// (ui-golden.png, menu-<page>.png, the dialogs, applet-controllers.png, applet-strap-guide.png); returns how many, or
+// -1 with why.
 int ui_render_pages(const char *dir, char *why, size_t cap);

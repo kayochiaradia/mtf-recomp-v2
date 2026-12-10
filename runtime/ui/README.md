@@ -16,8 +16,9 @@ map) and the overlay interface of `gfx/backend/gfx_overlay.h`, never Vulkan. Ref
 | `ui_pages.c/.h` | The pages the menu fills itself: the keyboard's keys, amiibo, About |
 | `ui_hd.c/.h` | The HD rumble page: RenHDrum's options laid out as its guide asks (the controller in use, the other controllers and the advanced rows behind a switch each, the test, the reset, the status and credit), from input's `pad_hd_page.h` |
 | `ui_view.c/.h` | The model drawn with the theme: shade, header, tabs, list, detail pane, footer prompts, questions |
+| `ui_applet.c/.h` | The controller applet's screen: its view (`sdk/services/applet_controller.h`) drawn over the whole window, the players' cards, the prompts, the strap guide |
 | `ui_input.c/.h` | Keyboard, mouse and controllers to the model's actions; repeat; which device's prompts |
-| `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now |
+| `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now; the controller applet's screen drawn while it is in front |
 | `ui_raster.c/.h` | The CPU rasteriser of overlay lists (the golden test, the docs' pictures) |
-| `ui_render.c/.h` | The golden scene and `--ui-render=DIR` (every page as PNG) |
+| `ui_render.c/.h` | The golden scene and `--ui-render=DIR` (every page and the controller applet's two screens as PNG) |
 | `ui_stb.c` | stb_truetype's and stb_image's implementations (third-party code, built with its warnings off) |

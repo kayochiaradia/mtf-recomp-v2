@@ -9,6 +9,11 @@ ran on which device is `../tested/README.md`.
 | Project | Where | Version or commit | Licence | Use |
 |---|---|---|---|---|
 | mkw-recomp | `<home>\MarioKart8DeluxeRecomp\refs\mkw-recomp` | 6de36c19aea8e8818a0b20ae403e7e72a40a162a | MIT (Copyright (c) 2026 Adrià) | plain rumble ported (below, `THIRD_PARTY_NOTICES.md`) |
+| this game's SDK | `build/game/1.1.1/exefs/sdk` (its symbol table and its code lifted by `recomp/`, read instruction by instruction) | 1.1.1 | Nintendo's: facts only | the controller applet's requests (below) |
+| switchbrew | "Applet Manager services", "Controller Applet" (switchbrew.org/wiki, read 2026-12-09 and 10) | the pages as read then | facts | command ids, layouts, results |
+| libnx | github.com/switchbrew/libnx `nx/source/applets/hid_la.c`, `nx/include/switch/services/applet.h` | master 846b36ed45ee65afaafc683edc77cb115b58c689 | ISC | the focus states and exit reasons, the controller applet's mode (facts; no code) |
+| Ryujinx | `ISelfController.cs` in the bolucat/Archive mirror (`ryujinx/src/Ryujinx.HLE/HOS/Services/Am/...`) | 7a1d20cb8ebfba85c8ab5dbbdff404b73cba11e3 | MIT | the launchable event's behaviour (no code) |
+| eden (yuzu line) | github.com/eden-emulator/mirror `src/core/hle/service/am/frontend/applet_controller.h/.cpp` | 630fe61372bf18e6868591d534a1cd207335484c | GPL-3.0 | one value read (the canceled result, 2); nothing else used |
 | RenHDrum | `build/deps/src/RenHDrum-0.7.2` (the pinned tag archive, `tools/build/deps.py`) | 0.7.2 | MIT OR Apache-2.0, docs `LICENSE-DOCS` | its integration guide (`docs/integration/recomp-games.md`, the checklist and sections 8 to 11), `switch2-games.md`, `ui-guidelines.md`, `integrations/recomp-c/README.md`, the bridge's `.h` and `.c` read for behaviour; the bridge is compiled unchanged |
 
 ## SDL 3.4.22 and Steam Input's virtual gamepad (V6)
@@ -82,3 +87,58 @@ curve stays mkw-recomp's default, not a setting.
   controllers and advanced collapsed, the credit), the DualSense's Rumble type mapping, hiding rows without effect,
   `RENHDRUM_OPT_NEEDS_GAME_LAYER` / `_NEEDS_GAME_AUDIO` hidden by a host without them. Its English labels were the base
   of ours; the Vietnamese column was not used.
+
+## The controller applet
+
+Read 2026-12-09 and 10 for C1. The SDK's code is the authority; the others confirm or name what it does.
+
+This SDK's client, instruction by instruction (addresses in the `sdk` module):
+
+- `nn::hid::ShowControllerSupport` (`+0x6805b0`) builds `ControllerSupportArgPrivate` {u32 0x14, u32 0x430, u8 0, u8
+  0, u8 mode 0, u8 caller 0, u32 `GetSupportedNpadStyleSet()`, u32 `GetNpadJoyHoldType()`};
+  `ShowControllerStrapGuide` (`+0x6806d0`) the same with mode 1 and a default argument. Both call
+  `nn::hid::detail::ShowControllerSupportCore` (`+0x6801d0`): abort on mode 2; `nn::applet::CreateLibraryApplet(&h,
+  0x0100000c, 0)`; `nn::la::CommonArgumentsWriter` (version 1, size 0x20, library applet version 9,
+  `SetPlayStartupSound`, pushed); the private argument (0x14) and the argument (0x430) pushed;
+  `nn::la::StartLibraryApplet`; `CloseLibraryApplet`; `nn::la::PopFromOutChannel` of 0xc bytes: {s8 count, u32
+  selected npad id at +4, u32 result at +8}; result 0 success, 2 2202-3102, anything else 2202-3101.
+- `nn::applet::CreateLibraryApplet` (`+0x1c7990`): unless the flag at `0x7001c5f2e0` is set (only
+  `nn::applet::SetCreatingSelfLibraryApplet` sets it; not imported), `+0x1c820c` gets `ISelfController` 9 (vtable
+  +0x48), attaches it with manual clear and waits on it; then `ILibraryAppletCreator` 3 (vtable +0x38) with 0x10 bytes
+  {u32 AppletId, u32 mode, u64 `GetThreadId()`}; the handle's set-up (`+0x1c7b60`) asks accessor 0 (+0x28); accessor
+  160 only in mode 3; the handle +8..+0xb0 zeroed, AppletId and mode at +0x18 and +0x1c.
+- `nn::applet::CreateStorage`: creator 10 (+0x40). `WriteToStorage`: `IStorage` 0 then `IStorageAccessor` 10;
+  `GetStorageSize`: 0 then 0; `ReadFromStorage`: 0 then 11. `PushToInChannel`: accessor 100 (+0x88);
+  `TryPopFromOutChannel`: accessor 101 (+0x90).
+- `nn::applet::StartLibraryApplet` (`+0x1c7ee0`): accessor 90 (+0x80) with 0x20 bytes from the handle +0x98, whose
+  first two bytes only `nn::applet::SetStreamPlayShareEnabled(handle, bool, bool)` (`+0x1c8f90`) sets (not imported);
+  waits on the launchable event again; accessor 10 `Start` (+0x38) unless a hook at +0x2f8 is set; a failure aborts.
+- `nn::applet::JoinLibraryApplet` (`+0x1c8560`): waits on the state-changed event, then accessor 30 `GetResult`
+  (+0x50): 0 gives exit reason 0; module 128 description 22 (`0x2c80`) 1, canceled; 24 (`0x3080`) prints and gives 1;
+  descriptions 21 to 29 otherwise 2, abnormal; anything else 2 or 10. `GetLibraryAppletExitReason` reads the handle
+  +0x8c; `CloseLibraryApplet` destroys the events and lets the accessor go.
+- Not on this path: accessor 1, 20, 25, 50, 60, 105, 120 and creator 0 (`RequestExit` callers are only in swkbd's
+  modeless keyboard and `nn::applet`'s internals).
+
+The others:
+
+- switchbrew, "Applet Manager services": creator 0 `CreateLibraryAppletOld` {u32 AppletId, u32 mode}, 3
+  `CreateLibraryApplet` (20.0.0+, adds a u64 "from the current-thread of the user-process which is using the cmd"),
+  10 `CreateStorage`; accessor 90 unnamed (20.0.0+); `ISelfController` 9 `GetLibraryAppletLaunchableEvent`: "No input,
+  returns an output event handle with autoclear=false."
+- switchbrew, "Controller Applet": `ControllerSupportArg` (version 7 and later: 8 players, colours, explain texts of
+  0x81 bytes), the private argument, the result info; take over "disconnects the controllers when not enabled".
+- libnx `hid_la.c` (`_hidLaShow`): the applet created in the all-foreground mode, the popped result not checked
+  ("Official sw would return different values for 2/{other values}"). `applet.h`: `AppletFocusState` 1 "Applet is
+  focused.", 2 "Out of focus - LibraryApplet open.", 3 "Out of focus - HOME menu open / console is sleeping.";
+  `LibAppletExitReason` Normal 0, Canceled 1, Abnormal 2, Unexpected 10.
+- Ryujinx `ISelfController.GetLibraryAppletLaunchableEvent` signals the event at every call (a stub there); this host
+  keeps one event signalled from its creation, which a waiter sees the same way.
+- eden: `ControllerSupportResult { Success = 0, Cancel = 2 }`: the same value the SDK maps to canceled. In single
+  mode it answers a player count of 1, otherwise the connected players; the strap guide completes with success. Read
+  for these values only (GPL-3.0); nothing taken.
+
+What was decided from these (`../dev/reference/services.md#library-applets`, `#the-controller-applet`): only the
+commands on the SDK's path exist; what it never sends ends the run naming it; cancel is 2, the strap guide answers 0;
+the application is out of focus (2) while the applet is in front; the screen and the rules for A and B are ours
+(assumptions listed in `services.md#known-problems`).

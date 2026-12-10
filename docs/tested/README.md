@@ -56,19 +56,42 @@ No match was reached, so serving and a rally were not tested.
 
 ### Vibration and RenHDrum (plano-14, branch `controls-fix`)
 
-The same PC, 2026-12-09, `avx2`, `--gpu vulkan`, windowed. The owner's DualSense was connected by USB (`--list-controllers`:
-`DualSense`, gyro yes, vibration `hd`, battery 100, wired); nothing else. Self-tests on every change (both variants,
-the gate); `input-rumble`, `input-hd-routing`, `input-hd-page` and `ui-hd-page` are synthetic (no device, a fake
-RenHDrum bridge and option table).
+The same PC, 2026-12-09 and 10, `avx2`, `--gpu vulkan`, windowed. The owner's DualSense was connected by USB for R1
+(`--list-controllers`: `DualSense`, gyro yes, vibration `hd`, battery 100, wired) and by Bluetooth for R2; nothing
+else. Self-tests on every change (both variants, the gate); `input-rumble`, `input-hd-routing`, `input-hd-page` and
+`ui-hd-page` are synthetic (no device, a fake RenHDrum bridge and option table).
 
 | Run | Build | Input | Result |
 |---|---|---|---|
 | R1 | V1, V2 and V4 (before the V2 commit) | the route `main-menu-vk.txt` as player 2's pad script, the DualSense chosen as player 1 (`--player1`), `--seconds 85` | `hid: npad No1: DualSense`, `npad No2: Pro Controller (script)`; RenHDrum took the DualSense 0.03 s after it connected (`renhdrum: on (dualsense usb)`, its audio stream opened on the first attempt, 4 channels at 48 kHz) and the log said `RenHDrum plays player 1's DualSense`; 30,184 vibration values played to it in 85 s; at the end `RenHDrum lets ... go` and `input: 1 gamepad closed at exit, 59 ms after the stop was asked`. Whether the vibration felt right was not checked (nobody held the controller) |
+| R2 | V1 to V6 and the C1 work (`controls-fix` after 94a4e77, uncommitted), 2026-12-10 | the DualSense by Bluetooth this time (`--list-controllers`: `DualSense`, gyro yes, vibration `hd`, battery 85, wireless) chosen as player 1, a pad script as player 2 opening the menu on the title screen: Controls, HD rumble off, on again 6 s later, then the HD rumble settings page | `renhdrum: on (dualsense bluetooth)` at the start (37 haptics reports a second, 0 failed); off: `cfg: hd-rumble = 0 (menu)` and `RenHDrum lets DualSense ... go: it rumbles plainly` 6 ms later, the tab's HD rumble settings row hidden; on: RenHDrum took it again 1.6 ms after the change, 37 reports a second, 0 failed; the page showed "DualSense (Bluetooth): HD rumble", in use DualSense (Bluetooth), HD Haptics+ at 100 %; 22,022 vibration values played, the controller closed at exit 21 ms after the stop. Felt by nobody |
+
+Owed to the owner: the same switch in a match, holding the DualSense: off, a hit felt as plain rumble; on again, a hit
+felt as the fine buzz.
 
 Not tested on hardware: plain rumble on a real motor controller (no Xbox, DualShock 4 or generic pad on the PC), a
 second controller that RenHDrum could drive (one DualSense), the Switch Pro Controller's exit from its full-report
 mode (no Pro Controller). Not run with Steam open (V6): Steam was not running on the PC and was not started on the
 owner's desktop; SDL 3.4.22's source says a controller cannot appear twice (`../dev/reference/input.md#hd-rumble`).
+
+### The controller applet
+
+plano-14 C1, 2026-12-10: the same PC (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200), `avx2`, `--gpu
+vulkan`, windowed, `--gamepads 0 --keyboard off`, a copy of a save past the tutorial, the branch `controls-fix` with
+the C1 change. Self-tests `applet-library`, `applet-controller` (five scenarios through the IPC, without the SDK's
+front: the front's own read of the shared memory is covered by the game runs only), `ui-applet-screen`,
+`input-hid-service` (the npad condition).
+
+| Run | Route | Result |
+|---|---|---|
+| C1a | `routes/controller-applet-confirm-vk.txt`, before the hold-type fix | 5.0 s after the controller went away the game called `nn::hid::ShowControllerSupport` and ended, exit 75 (2202-0710), before any request to the applet: the hold type was not in the shared memory (`../dev/symptoms.md`) |
+| C1a | the same, with the fix | the game asked for 1 to 1 players (single mode), take over on, styles 0x1f, no explain text, 5.0 s after the controller went away; the Controllers screen showed one card ("Press a button on a controller to join"); the press at 118 s filled it ("Switch Pro Controller", the bar lit, "Everyone in"); A at 121 s: `confirmed: 1 player, the first on npad 0`, focus back to 1, and the match went on (the replay, then Mario's serve). 712 frames of the screen drawn |
+| C1b | `routes/controller-applet-cancel-vk.txt` | the same request; B at 121 s: `canceled: 1 player, the first on npad 0` (result 2), focus back to 1, and the match went on (the replay, then Mario's serve) |
+| C1c | `routes/controller-applet-close-vk.txt` | the window closed at 114 s while the applet waited: message 4 reached the game, which answered it (UnlockExit) after 2 ms from its other thread; exit 0 6 ms after the close, no watchdog |
+
+Not seen in a game run: the request for 2 to 4 players (Free Play and doubles were not driven to a lost controller),
+the strap guide (not entered), take over off; those are the self-tests' only. Owed to the owner: a real controller
+joining by its own press (the runs used the pad script's controller, turned off and on).
 
 ### What to check with a real controller
 

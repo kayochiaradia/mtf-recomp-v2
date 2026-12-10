@@ -83,8 +83,12 @@ npads. A controller that connects takes the lowest free supported npad of No1..N
 order the controllers came; one that goes away leaves its npad empty. Each change signals the npad's style-set update
 event. `DisconnectNpad` turns the npad's controller off until a button of it is pressed (held buttons do not count);
 a waiting controller takes the npad meanwhile. `SwapNpadAssignment` swaps two npads' controllers (both events).
-Setting fewer npad ids sends the players past them to wait. The controller applet's answer
-(`hid_npad_keep_players`) leaves out the players past its maximum; with a maximum of one their buttons feed player 1.
+Setting fewer npad ids sends the players past them to wait. The controller applet
+(`services.md#the-controller-applet`) reads the players as they are (`npad_players_now`: who is on No1..No8, each
+one's controller family, every controller's buttons) while it holds the game's reads (`npad_applet_hold`: the game's
+samples carry no buttons or sticks); with take over off it disconnects No1..No8 first, as `DisconnectNpad`. Its
+confirmation (`hid_npad_keep_players`) leaves out the players past its maximum until their controller reconnects or
+the next applet; with a maximum of one their buttons feed player 1.
 A feeder (the keyboard by default) adds its keys to No1's controller, or is No1's controller when it has none; it is
 never a second player.
 
@@ -530,8 +534,10 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   ActivateNpad; then FullKey on No1, its event, colours, device type, battery and system properties; the newest entry
   read with the SDK's protocol, with the stick's direction bit; consecutive sampling numbers.
 - `input-players`: 4 players in order, a fifth waiting, one leaving and the waiting one taking its npad,
-  DisconnectNpad until a new press, SwapNpadAssignment, the applet's limit of one and its lifting, fewer npad ids, the
-  keyboard as player 1 and as a feeder, the stick held on its circle.
+  DisconnectNpad until a new press, SwapNpadAssignment, the applet's limit of one and its lifting with what the applet
+  reads (`npad_players_now`: count among No1..No<max>, the npads present, everyone's buttons), fewer npad ids, the
+  keyboard as player 1 and as a feeder, the stick held on its circle. The controller applet itself:
+  `services.md#how-to-test-it` (`applet-controller`).
 - `input-six-axis`: units, axes, the 5 ms spacing, a turn integrated into angle and direction, a round without a
   reading, stopping; a device without the sensor (IsConnected clear, numbered, zeros).
 - `input-joycons`: a pair as JoyDual (device type, colours, properties, attributes with cables, per-side batteries,
@@ -614,8 +620,6 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 - Confirming Free Play's rules (singles or doubles) makes the game call `nn::nfp::Initialize` (amiibo), which opens
   the service `nfp:user` (caller `nro0+0x91be50`); runs M1 and D1 stopped there (exit 79) until phase 10 answered it as
   a console with no amiibo (`services.md#nfpuser`).
-- The controller applet (`ShowControllerSupport`) is not answered yet: the game did not call it before the stop above
-  (`GetLibraryAppletCreator` at the boot only, no applet created).
 
 ## Code files
 

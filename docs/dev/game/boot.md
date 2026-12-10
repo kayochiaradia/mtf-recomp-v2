@@ -187,6 +187,13 @@ V-Sync, F11, the menu's language and size), `routes/menu-advanced-vk.txt` (the A
 on the title screen, then the match), `routes/menu-restore-vk.txt` (Restore tab on two tabs), `routes/menu-restart-vk.txt`
 (Language, then Restart now). Each file's head says how to run it.
 
+Routes of the controller applet (2026-12-10, `--gpu vulkan --gamepads 0 --keyboard off`; the results in
+`../../tested/README.md#the-controller-applet`): `routes/controller-applet-confirm-vk.txt`,
+`routes/controller-applet-cancel-vk.txt` and `routes/controller-applet-close-vk.txt`, the tournament's first rally
+with the controller gone at 104 s. The game asks for the applet about 5 s after a controller goes away in a match:
+1 to 1 players in single mode, take over on, the supported styles 0x1f, no explain text (`nn::hid::ShowControllerSupport`
+from the main thread).
+
 Each step is a press of 0.15 s (`-` releases). nxnative's notes for this game give the same way (A through the movie
 into the practice, then Plus to leave it), which this route measured again on this runtime
 (`docs/research/nxnative-movies-and-cra.md`).

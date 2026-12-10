@@ -6,8 +6,8 @@
 // - --hang N (default 120; 0: off): once the game has presented a frame, N seconds without another is a hang. The log
 //   then gets the threads' states and the run ends instead of leaving a frozen window, and an automated run ends
 //   without waiting for its time limit. Not counted: the time before the first frame (the boot draws nothing), the
-//   time the settings menu is open (it holds the game) and a gap between two looks (the computer asleep, the process
-//   stopped in a debugger). A frozen game thread, a lost GPU that blocks the present, a deadlock: all stop the frames.
+//   time the settings menu is open (it holds the game) or the controller applet is in front (the game waits for the
+//   player's answer) and a gap between two looks (the computer asleep, the process stopped in a debugger). A frozen game thread, a lost GPU that blocks the present, a deadlock: all stop the frames.
 // Either ends the run with exit code 3. The threads' states need the kernel's lock, which a deadlocked thread may hold:
 // they are written by a helper thread given DUMP_WAIT_NS; past it the run ends without them and without the end-of-run
 // report (which needs the same lock), rather than hang in the watchdog too.
@@ -18,6 +18,7 @@
 #include "base/log.h"
 #include "kernel/kernel.h"
 #include "platform/platform.h"
+#include "services/applet_controller.h"
 #include "ui/ui_main.h"
 
 #define DUMP_WAIT_NS 3000000000ull
@@ -76,7 +77,7 @@ static void watchdog_main(void *arg) {
                    (unsigned long long)g_timeout_s);
             end_run("watchdog timeout");
         }
-        if (watchdog_hang_step(&h, now, presents, ui_is_open(), hang_ns)) {
+        if (watchdog_hang_step(&h, now, presents, ui_is_open() || applet_controller_active(), hang_ns)) {
             rt_say("watchdog: no frame presented for %llu s after frame %llu (--hang; the settings menu's time and the "
                    "computer's sleep not counted): the game is stuck; the threads:",
                    (unsigned long long)g_hang_s, (unsigned long long)presents);

@@ -99,6 +99,16 @@ static const IpcCommand STORAGE_CMDS[] = {
 static const IpcInterface STORAGE = {"nn::am::service::IStorage", STORAGE_CMDS, COUNT(STORAGE_CMDS), 0, 0,
                                      storage_destroy};
 
+int am_storage_read(IpcObject *o, void *out, uint64_t cap, uint64_t *size) {
+    if (!o || o->iface != &STORAGE) return 0;
+    Storage *s = o->state;
+    plat_mutex_lock(&s->lock);
+    *size = s->size;
+    memcpy(out, s->data, s->size < cap ? s->size : cap);
+    plat_mutex_unlock(&s->lock);
+    return 1;
+}
+
 IpcObject *am_storage_new(const void *data, uint64_t size) {
     Storage *s = calloc(1, sizeof *s);
     uint8_t *copy = malloc(size ? size : 1);

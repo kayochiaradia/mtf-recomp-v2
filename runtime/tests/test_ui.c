@@ -1,5 +1,6 @@
 // Self-tests of the settings menu (runtime/ui): the CPU drawing against the golden picture, the menu's model, its
-// controls, the overlay's mailbox, and the appliers of the settings it makes live. doc: docs/dev/reference/ui.md#how-to-test-it
+// controls, the controller applet's screen, the overlay's mailbox, and the appliers of the settings it makes live.
+// doc: docs/dev/reference/ui.md#how-to-test-it
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 #include "platform/platform.h"
 #include "selftest.h"
 #include "stb_image.h"
+#include "ui/ui_applet.h"
 #include "ui/ui_hd.h"
 #include "ui/ui_input.h"
 #include "ui/ui_main.h"
@@ -84,6 +86,38 @@ static void t_golden(Cpu *c) {
     stbi_image_free(gold);
     free(file);
     free(now);
+}
+
+// ---- the controller applet's screen (ui_render_applet's request: players 1 and 2 of up to 4 in, the game's colours):
+// opaque over the game, each card topped with its player's colour; the strap guide has no cards
+static int near(const uint8_t *px, uint32_t rgba) {
+    for (int k = 0; k < 3; k++)
+        if (abs((int)px[k] - (int)(rgba >> (8 * k) & 0xff)) > 12) return 0;
+    return 1;
+}
+
+static void t_applet_screen(Cpu *c) {
+    (void)c;
+    const uint32_t w = 1920, h = 1080;   // virtual units are pixels
+    uint8_t *rgb = malloc((size_t)w * h * 3);
+    CHECK(rgb != NULL);
+    if (!rgb) return;
+    char why[256];
+    CfgStore *run = cfg_main();
+    cfg_set("font-dir", cfg_store_default(run, cfg_store_find(run, "font-dir")), "self-tests");
+    static const uint32_t COLOR[4] = {UI_RGBA(230, 60, 50, 255), UI_RGBA(40, 110, 230, 255),
+                                      UI_RGBA(240, 200, 40, 255), UI_RGBA(60, 190, 90, 255)};
+    for (int strap = 0; strap < 2; strap++) {
+        CHECK(ui_render_applet(rgb, w, h, strap, why, sizeof why));
+        const uint8_t *corner = rgb + ((size_t)8 * w + 8) * 3;   // the backdrop drawn under it is lighter than 14
+        CHECK(corner[0] < 14 && corner[1] < 14 && corner[2] < 14);
+        for (int i = 0; i < 4; i++) {
+            UiRect r = ui_applet_card((UiRect){0, 0, UI_VW, UI_VH}, 4, i);
+            const uint8_t *bar = rgb + ((size_t)(r.y + 3) * w + (size_t)(r.x + r.w * 0.5f)) * 3;
+            CHECK_EQ(near(bar, COLOR[i]), !strap);
+        }
+    }
+    free(rgb);
 }
 
 // ---- the menu's model on a store of the run's table (no settings file: nothing is written)
@@ -437,6 +471,7 @@ const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-hd-page", NULL, t_hd_page},
+    {"ui-applet-screen", NULL, t_applet_screen},
     {"ui-input", NULL, t_input},
     {"ui-mailbox", NULL, t_mailbox},
     {"ui-appliers", NULL, t_appliers},

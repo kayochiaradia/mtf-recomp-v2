@@ -370,8 +370,16 @@ static void t_players(Cpu *c) {
     tp[3].s.buttons = PAD_PLUS;
     npad_tick(32 * MS);
     CHECK(newest(0, 0x28, &e) && e.buttons == (PAD_R | PAD_PLUS | PAD_L | PAD_A));
-    CHECK_EQ(hid_npad_any_buttons() & PAD_PLUS, PAD_PLUS);
+    NpadPlayersNow now;                              // what the applet reads: one player, everyone's buttons
+    npad_players_now(4, &now);
+    CHECK_EQ(now.count, 1);
+    CHECK_EQ(now.first, 0);
+    CHECK_EQ(now.present, 1);                        // No1 only
+    CHECK_EQ(now.buttons & PAD_PLUS, PAD_PLUS);
     hid_npad_keep_players(0);                        // lifted: everyone is back, lowest npads first
+    npad_players_now(2, &now);
+    CHECK_EQ(now.count, 2);                          // counted among No1..No<max> only
+    CHECK_EQ(now.present, 0xf);
     CHECK_EQ(hid_npad_players(ids, 8), 4);
     // the application supports No1 and No2 only: players 3 and 4 leave their npads and wait
     static const uint32_t TWO[] = {0, 1};

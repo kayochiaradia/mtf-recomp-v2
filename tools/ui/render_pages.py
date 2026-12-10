@@ -1,12 +1,13 @@
-"""Draws the settings menu's pages for the docs, and the golden picture of the menu's self-test, with the runtime's
-own CPU rasteriser: `mtf-recomp --ui-render=DIR` writes them uncompressed into build/ui-render; this script then
-writes compressed copies into docs/images (the pages scaled to 1280 x 720, the golden picture pixel for pixel).
+"""Draws the settings menu's pages and the controller applet's screens for the docs, and the golden picture of the
+menu's self-test, with the runtime's own CPU rasteriser: `mtf-recomp --ui-render=DIR` writes them uncompressed into
+build/ui-render; this script then writes compressed copies into docs/images (the pages scaled to 1280 x 720, the golden
+picture pixel for pixel).
 
 Why: the docs show the menu as it is drawn, without anything of the game (the backdrop is a plain gradient); the
 self-test `ui-golden` compares the scene drawn now with docs/images/ui-golden.png.
 
 How: build the runtime first (tools/build/build.py, with or without the game). Then:
-  uv run python tools/ui/render_pages.py            # the pages: docs/images/menu-*.png
+  uv run python tools/ui/render_pages.py            # the pages: docs/images/menu-*.png, applet-*.png
   uv run python tools/ui/render_pages.py --golden   # also replace docs/images/ui-golden.png (a deliberate change
                                                     # of the menu's drawing: look at the new picture first)
 doc: docs/dev/reference/ui.md#the-cpu-rasteriser
@@ -52,7 +53,7 @@ def main(argv: list[str]) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     n = 0
-    for png in sorted(raw.glob("menu-*.png")):
+    for png in sorted([*raw.glob("menu-*.png"), *raw.glob("applet-*.png")]):
         with Image.open(png) as im:
             im.convert("RGB").resize(PAGE_SIZE, Image.Resampling.LANCZOS).save(out / png.name, optimize=True)
         n += 1

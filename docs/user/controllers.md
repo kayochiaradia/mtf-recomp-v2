@@ -58,6 +58,12 @@ The first controller is player 1, the next player 2, and so on (up to 4 in this 
 its keys work together with player 1's controller, or it is player 1's controller when no other is connected.
 `--keyboard own` makes it a player of its own; `--keyboard off` leaves it out.
 
+When the game needs controllers (a controller went away during a match, or a mode needs more players than are
+connected) it shows the Controllers screen over the game, as the console does: each player's card says which
+controller is on it. Press a button on a controller to join; press A when everyone is in (Done stays grey until enough
+players are), or B to cancel, which the game takes as the console's cancel (a match ends, for example). While that
+screen is up the game itself reads no controller.
+
 ## Choosing who plays
 
 To give a player a particular controller, whatever order they connect in:

@@ -8,6 +8,7 @@
 #include "base/cfg.h"
 #include "base/png.h"
 #include "platform/platform.h"
+#include "ui_applet.h"
 #include "ui_font.h"
 #include "ui_image.h"
 #include "ui_menu.h"
@@ -83,6 +84,30 @@ int ui_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap
     golden_scene(&l);
     OvList v = ui_list_view(&l);
     ui_raster(&v, rgb, w, h, (uint64_t)w * 3);
+    ui_list_free(&l);
+    return 1;
+}
+
+// ---- the controller applet's screens: a request as a game sends one (2 to 4 players, its colours and texts)
+int ui_render_applet(uint8_t *rgb, uint32_t w, uint32_t h, int strap, char *why, size_t cap) {
+    if (!ui_fonts_open(why, cap)) return 0;
+    ui_fonts_language("en");
+    ControllerAppletView v = {.active = 1, .screen = strap ? CONTROLLER_APPLET_STRAP_GUIDE : CONTROLLER_APPLET_SUPPORT,
+                              .min = 2, .max = 4, .take_over = 1, .count = 2, .can_confirm = 1, .present = 0x3,
+                              .family = {"Switch Pro Controller", "DualSense"}, .has_colors = 1,
+                              .colors = {UI_RGBA(230, 60, 50, 255), UI_RGBA(40, 110, 230, 255),
+                                         UI_RGBA(240, 200, 40, 255), UI_RGBA(60, 190, 90, 255)},
+                              .has_explain = 1};
+    snprintf(v.explain[0], sizeof v.explain[0], "Serves first");
+    snprintf(v.explain[1], sizeof v.explain[1], "Plays the far court");
+    UiAppletPrompts p = {"nintendo", 0, NULL, NULL};
+    backdrop(rgb, w, h);
+    UiList l = {0};
+    ui_list_begin(&l, w, h, 1.0f);
+    ui_list_textures(&l, ui_atlas(), ui_image_sheet());
+    ui_applet_draw(&l, &v, &p);
+    OvList ov = ui_list_view(&l);
+    ui_raster(&ov, rgb, w, h, (uint64_t)w * 3);
     ui_list_free(&l);
     return 1;
 }
@@ -168,6 +193,13 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
     shot(&o, &m, "menu-dialog-restart");
     ui_menu_free(&m);
     ui_list_free(&o.list);
+    static const char *const APPLET[2] = {"applet-controllers", "applet-strap-guide"};
+    for (int k = 0; k < 2; k++) {
+        char path[1200];
+        snprintf(path, sizeof path, "%s/%s.png", dir, APPLET[k]);
+        if (ui_render_applet(o.rgb, 1920, 1080, k, why, cap) && png_write_rgb(path, o.rgb, 1920, 1080, 1920ull * 3))
+            o.written++;
+    }
     free(o.rgb);
     return o.written;
 }

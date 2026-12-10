@@ -16,6 +16,9 @@ IpcObject *auddmg_u_new(void);  // auddmg.c
 // aud.c, for the self-tests: an interface (0 renderer manager, 1 renderer, 2 audio device) over a server object
 IpcObject *aud_object_new(int which, uint64_t obj);
 IpcObject *am_storage_new(const void *data, uint64_t size);   // applet_storage.c: an applet storage holding a copy
+// applet_storage.c: a storage's bytes (up to cap of them) and its size, for the library applet that receives it; 0
+// when o is not a storage
+int am_storage_read(IpcObject *o, void *out, uint64_t cap, uint64_t *size);
 
 // system_settings.c: the console's system settings (switchbrew's Language numbering)
 #define SETTINGS_LANGUAGE_COUNT 18
@@ -46,10 +49,14 @@ IpcObject *fsp_save_fs_new(SaveFs *s);   // fsp_fs.c: an IFileSystem over an ope
 IpcObject *ldr_ro_new(void);    // ldr_ro.c
 IpcObject *lm_new(void);        // lm.c
 IpcObject *applet_oe_new(void); // applet.c
-// applet.c: the application's focus, as the console's HOME menu changes it (the settings menu stands for HOME):
-// 1 in focus, 3 in the background (switchbrew's AppletFocusState). A change queues message 15 (FocusStateChanged) and
-// signals the message event, as AM does; GetCurrentFocusState then answers it. doc: docs/dev/reference/ui.md#pause
-void applet_focus_set(int focus);
+// applet.c: the application's focus (AppletFocusState: 1 in focus, 2 out of focus while a library applet it started
+// is in front, 3 in the background while the HOME menu is; libnx applet.h, switchbrew). Two things move it: the
+// settings menu, which stands for HOME (applet_focus_menu), and a library applet in front (applet_focus_library_applet,
+// applet_library.c); the focus is 3 while the menu is open, else 2 while an applet is in front, else 1. A change queues
+// message 15 (FocusStateChanged) and signals the message event, as AM does; GetCurrentFocusState then answers it.
+// doc: docs/dev/reference/ui.md#pause
+void applet_focus_menu(int open);
+void applet_focus_library_applet(int in_front);
 int applet_focus(void);
 // What the application asked of its focus handling (ISelfController 13 SetFocusHandlingMode's three flags, 16
 // SetOutOfFocusSuspendingEnabled); 0 before it asked.
