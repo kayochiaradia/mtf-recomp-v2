@@ -58,7 +58,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
-| `vk_present.c`, `vk_gputime.c` | Presenting, screenshots, frame statistics, GPU time (`vk-present.md`) |
+| `vk_present.c`, `vk_present_mode.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
 | `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
 | `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
@@ -91,7 +91,7 @@ plus `vk-translate` on a development PC); its waits are in the second table.
 | CPU texel access | `vk_tex.c` `read_texels`/`write_texels` through `vk_sync_on_replay` (a guest thread) | the image belongs to the replay thread: the copy runs there, in stream order |
 | a texture filled by a buffer copy | `vk_tex.c` `vk_tex_stale` (replay thread) | the copy's job must complete before memory is read for the image |
 | a free frame image | `vk_present.c` `free_slot` (replay thread) | all four frame images still waiting to be shown |
-| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot with V-Sync |
+| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot, in every present mode (`vk-present.md#present-mode`) |
 | a shader translation | `vk_shader.c` (`--vk-translate 1`: the `vk-translate` worker; 2: the replay thread itself) | the worker sleeps until a key is queued and waits for the translator process; with 2 the replay thread runs the translator and waits for it (replays) |
 | the end of a run | `vk_backend.c` `be_finish` | a bounded wait for the queued jobs, then the threads stop (never from the back end's own threads) |
 

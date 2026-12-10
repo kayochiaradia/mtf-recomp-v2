@@ -75,12 +75,39 @@ written as the driver does: native window +8, crop +0x10, texture count +0x20 (a
 interval +0x28, HDR metadata +0x38, textures +0x68; its getters, `SetCrop` and `SetNumActiveTextures` run the driver's
 own code on them.
 
-The display is a host clock at 60 Hz. A present takes a slot one period times the interval after the previous slot; a
-present late by less than a period keeps the phase (it takes the next slot), a later one starts a new phase; interval 0
-shows at once. A texture comes back to the game when the next present replaces it on screen: `AcquireTexture` hands
-textures out in turn and sleeps until the one it hands out is back (giving its core up), then fences the sync it was
-given. Acquiring a texture still on screen with no other present to come is fatal (the console's acquire would never
-return). After each present the composition root's hook runs (the run's bounds and frame log).
+The display is a host clock at 60 Hz (`#pacing`). A texture comes back to the game when the next present replaces it
+on screen: `AcquireTexture` hands textures out in turn and sleeps until the one it hands out is back (giving its core
+up), then fences the sync it was given. Acquiring a texture still on screen with no other present to come is fatal
+(the console's acquire would never return). After each present the composition root's hook runs (the run's bounds and
+frame log).
+
+### Pacing
+
+The display is a host clock at 60 Hz (`nvn_pace.c` `nvn_pace_slot`). A present takes a slot one period times the
+interval after the previous slot; interval 0 shows at once; a present late by a period or more starts a new phase at
+its own time. A present late by less than a period follows `late-frame`:
+
+- `now` (the default): it is shown at once and the phase is kept: the next present's slot is still one period after
+  the slot it missed. On the monitor that picture follows the one before by 1 to 2 periods (5 ms late: 21.7 ms) and
+  the next comes sooner (11.7 ms), where the console's rule holds the picture before for two periods (33.3 ms). The old
+  project's `pace` (`runtime/nvn_api_obj.c:742-751` at cf470a7a: "Late by less than a period: present at once and keep
+  the phase") and mkw-recomp's pacer do this.
+- `slot`: it takes the next slot, as the console's display shows a late picture at the next vertical blank: the picture
+  before stays on screen two periods.
+
+The end of the run logs the window's late presents ("N a little late (shown at once)" or "(next slot)", "N a period
+late or more (new phase)").
+
+`low-latency = on` (mkw-recomp's `frame_jit.c`, ported: `nvn_pace.c`): `AcquireTexture` also waits until the next
+slot minus what a frame needs, the 90th percentile of the last 32 frames' time from the acquire's return to the GPU
+finishing the frame (the back end reports each presented frame's GPU done, `gfx_frame_done`), plus 4 ms. The game then
+starts its frame later and the picture reaches its slot younger. Until 32 frames are measured, and with no slot yet,
+the acquire is not delayed; a slow frame raises the percentile at once. The window logs every 30 s and at the end the
+budget and the frames done after their slot ("nvn: low latency ..."); with `off` (the default) the budget is still
+measured and logged ("off: measured only").
+
+Both waits, the acquire's and the present thread's for each picture's slot (`vk-present.md#the-frame`), sleep with
+`plat_sleep_until` (`precise-wait`, `kernel.md#sleeping-until-a-deadline`).
 
 ### Measuring a run
 
@@ -111,7 +138,8 @@ compositor.
   clock, not a screen.
 - Vulkan (phase 5c): a submission's value completes when the GPU has executed it (one timeline semaphore, the
   completion thread publishing values in order, `vk-backend.md#threads`); the present thread shows each frame at the
-  display slot this page's clock gave it (V-Sync on), so the game's pacing and the window's are the same clock.
+  display slot this page's clock gave it (in every present mode, `vk-present.md#present-mode`), so the game's pacing
+  and the window's are the same clock.
   Measured on the route to the main menu: 60.0 fps in the movie, title and main menu, 59.9 on the practice court
   (`vk-present.md#measured`).
 

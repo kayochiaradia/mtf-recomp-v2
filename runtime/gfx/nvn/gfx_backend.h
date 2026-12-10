@@ -83,6 +83,9 @@ const NvnTexView *gfx_texview(uint32_t id);
 const uint8_t *gfx_sampler(uint32_t id);
 const GfxShader *gfx_shader(uint64_t id);
 uint64_t gfx_now_ns(void);
+// The back end tells the front end when a presented frame's GPU work finished (done_ns, gfx_now_ns's clock), for the
+// frame with that display_ns: the low-latency budget's measure (nvn_pace.c). Any thread.
+void gfx_frame_done(uint64_t display_ns, uint64_t done_ns);
 // Who answers those five: the front end (default), or the replayer of a capture (runtime/gfx/replay), which plays the
 // front end's part without the game. Set before the back end is made; NULL restores the front end.
 typedef struct {

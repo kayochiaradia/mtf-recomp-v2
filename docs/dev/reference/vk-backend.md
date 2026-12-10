@@ -171,7 +171,7 @@ gives again:
 
 | Setting | Applier, copy | From when | Counter (change line, end of run) |
 |---|---|---|---|
-| `vsync` | `vk_present.c` `on_vsync`: `g_o.vsync`, and the swapchain made again with the other present mode | the next picture shown | `vk present: swapchain ..., FIFO (V-Sync)` or `MAILBOX` / `IMMEDIATE` (`vk-present.md#v-sync`) |
+| `present-mode` | `vk_present.c` `on_present_mode`: `g_o.present_mode`, and the swapchain made again with the mode it picks | the next picture shown | `vk present: swapchain ..., MAILBOX` (or `FIFO`, `FIFO_RELAXED`, `IMMEDIATE`) with the setting and why (`vk-present.md#present-mode`) |
 | `fullscreen` | `vk_present.c` `on_fullscreen`: the window's mode, changed on the present thread | the next picture shown | `vk present: the window is full screen ...`, then the swapchain's extent (`vk-present.md#full-screen`) |
 | `vk-indirect-draws` | `vk_live.c` -> `vk_indirect_set` (`vk_exec_indirect.c`) | the next indirect draw recorded | indirect draws, not drawn |
 | `vk-viewport-fix` | `vk_live.c` -> `vk_viewport_fix_set` (`vk_exec.c`) | the next draw's viewports | draws past the limits fixed, kept inside them |
@@ -227,7 +227,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
 | `--vk-viewport-fix 0`, `--vk-viewport-max N` | a viewport past the device's limits kept inside them, as before 2026-12-08; the limit taken as N (`vk-caps.md#viewport-limits`) |
 | `--vk-indirect-draws 0` | indirect draws not drawn, as before 2026-12-08 (to compare pictures; default 1) |
-| `--window`, `--vsync`, `--shots`, `--shot-dir` | presenting (`vk-present.md`) |
+| `--window`, `--present-mode` (old name `--vsync`), `--shots`, `--shot-dir` | presenting (`vk-present.md`) |
 
 ## How to test it
 

@@ -30,6 +30,8 @@ int cfg_store_load(CfgStore *s, const char *path);
 const char *cfg_store_path(const CfgStore *s);   // "" without a settings file
 
 int cfg_store_find(const CfgStore *s, const char *key);   // the option's index; -1
+// The old name (CfgAlias) of key's first n characters: its index in t->aliases; -1 when none. doc: settings.md#old-names
+int cfg_alias_find(const CfgTable *t, const char *key, size_t n);
 // The run's value of option i: never NULL, kept valid while the store lives (a change makes a new string).
 const char *cfg_store_get(const CfgStore *s, int i);
 long long cfg_store_num(const CfgStore *s, int i);   // that value as a number (CFG_INT, CFG_BOOL)

@@ -17,9 +17,9 @@ bytes are copied (an sRGB texture's stored values are what the console's display
 8-bit RGBA/BGRA are converted by a blit. With all four frame images waiting to be shown the replay thread waits for
 one (counted at the end: "waited for a free frame image N times").
 
-The present thread waits for each frame's job to complete; with V-Sync on (the default) it then waits until the
-display time the front end gave the frame (`frame-pipeline.md`: the window's 60 Hz slots), saves it when its
-number is in `--shots`, and shows it.
+The present thread waits for each frame's job to complete; then, in every present mode, it waits until the display
+time the front end gave the frame (`frame-pipeline.md#pacing`: the window's 60 Hz slots), saves it when its number is
+in `--shots`, and shows it.
 
 ### The window
 
@@ -32,14 +32,48 @@ is made again. Closing the window ends the run (logged "the window was closed"; 
 close and waits for its answer and for a save commit under way, 3 s at most: `window.md#closing`). `--window 0` draws off-screen (for screenshots and replays). The settings menu is drawn over the picture after
 the blit (`ui.md#the-vulkan-overlay`): the swapchain's images are also colour attachments for it.
 
-### V-Sync
+### Present mode
 
-Present mode FIFO with V-Sync (the default), MAILBOX (else IMMEDIATE) without, logged with each swapchain
-(`vk present: swapchain 2405x1353, 3 images, FIFO (V-Sync), BGRA8`). With V-Sync the present thread also waits for
-the frame's display slot (`#the-frame`); without, it shows the frame when its job is done. The setting is live: its
-applier (`on_vsync`) sets the present thread's copy and asks for the swapchain to be made again, which the present
-thread does before the next picture (`vk-backend.md#settings-applied-at-once`). The game paces itself at 60 Hz either
-way: without V-Sync the frames are shown sooner, not more often. Measured: `docs/tested/settings.md`.
+`present-mode` chooses how a picture handed to the swapchain reaches the monitor (`vk_present_mode.c`
+`vk_present_mode_pick`, from the modes the surface offers, at each swapchain):
+
+| Setting | Vulkan mode | Falls back to |
+|---|---|---|
+| `auto` (default) | MAILBOX: the newest picture at each refresh, no tearing, no queue | FIFO_RELAXED (a picture that missed its refresh shown at once), else FIFO |
+| `fifo` | FIFO (V-Sync): each picture waits for the monitor's next refresh in a queue | (every surface has it) |
+| `mailbox` | MAILBOX | as `auto` |
+| `immediate` | IMMEDIATE: at once, may tear | as `auto` |
+
+A mode the surface does not offer is said on the console and in the log (`vk present: present-mode immediate: this
+surface does not offer IMMEDIATE (it offers FIFO, MAILBOX): MAILBOX instead`). Each swapchain's line names the mode,
+the setting and why: `vk present: swapchain 2405x1353, 3 images, MAILBOX, BGRA8 (present-mode auto: auto: the newest
+picture at each refresh, no tearing, no queue; the surface offers FIFO, FIFO_RELAXED, MAILBOX, IMMEDIATE)`.
+
+In every mode the present thread first waits for the frame's 60 Hz display slot (`#the-frame`): the game's own clock
+paces the pictures, so mailbox and immediate show them no more often than FIFO, and mailbox renders nothing it throws
+away (why mailbox is the default, and the other projects' reasons: `docs/research/present-modes.md`). In a replay
+(`replay.md`) the slots are 0 and only `immediate` plays unpaced. The setting is live: its applier
+(`on_present_mode`) sets the present thread's copy and asks for the swapchain to be made again, which the present
+thread does before the next picture (`vk-backend.md#settings-applied-at-once`). The old setting `vsync` is read as
+`present-mode` (`1` as `auto`, `0` as `mailbox`: what it gave), from the command line, the environment and
+`settings.toml`, which the next save rewrites with the new name (`settings.md#old-names`). On a Steam Deck under
+gamescope choose `fifo`: v2 does not detect the Deck (`docs/research/present-modes.md#the-steam-deck-under-gamescope`).
+Measured: `#measured` and `docs/tested/settings.md`.
+
+### Frame pacing
+
+Two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
+is off screen (its replacement's slot), and the present thread waits for each picture's slot (`#the-frame`). How even
+the pictures come out is measured on the serve route: `tools/gfx/hw_measure.py --route serve` (a match's serves, the
+steady match from 99 to 133 s) and `tools/gfx/pacing.py` on the run folders, which prints per run and as medians the
+host present interval (mean, p50, p99, max, over 17 and 33.4 ms), the slot steps (one period, two: a picture held two
+periods, other), the wait from a frame done to shown (p50, p99), the game's present before its slot, and the log's late
+counts and swapchain line:
+
+```
+uv run python tools/gfx/hw_measure.py --route serve --label fifo --exe build/bin/avx2/mtf-recomp.exe --opt "--present-mode=fifo"
+uv run python tools/gfx/pacing.py --group fifo=build/hw/fifo-serve/run1,build/hw/fifo-serve/run2 --group auto=...
+```
 
 ### Full screen
 
@@ -77,8 +111,9 @@ The display scans out the presented texture at the next 60 Hz vertical blank aft
 - Same: the picture is the game's own texture at its own size (2560x1440 here), raw bytes, shown at the console's
   display times. No upscaler, no resolution override, no HDR, no frame generation, no tone mapping.
 - The window scales the picture to its own size (linear) when the two differ; screenshots are the picture itself.
-- `--vsync 0` shows each frame as soon as it is drawn; the game still paces itself at 60 Hz (its window's interval),
-  so the frame rate does not rise (measured below).
+- The console's display is FIFO on a 60 Hz TV. Here the default is mailbox (`#present-mode`): the monitor's refresh is
+  not the console's, and a picture waiting for it in a queue only adds latency; the game paces itself at 60 Hz in every
+  mode (its window's slots), so the frame rate does not rise (measured below).
 
 ### Measured
 
@@ -107,7 +142,7 @@ uploaded).
 | Option | What it does |
 |---|---|
 | `--window 0\|1` | a window (default) or off-screen |
-| `--vsync 0\|1` | shown at the console's display times with FIFO (default), or at once; live from the menu |
+| `--present-mode auto\|fifo\|mailbox\|immediate` | how a picture reaches the monitor (`#present-mode`; default `auto`: mailbox where offered); live from the menu. `--vsync 0\|1` is its old name |
 | `--fullscreen 0\|1` | borderless over the window's monitor; F11 and the menu change it while the game runs |
 | `--shots`, `--shot-dir` | frames saved as PNG and where |
 | `--frames N`, `--seconds N` | end the run after N frames or seconds |
@@ -116,6 +151,13 @@ uploaded).
 
 `gfx-vk-replay` saves and checks its screenshot (`replay.md#the-self-test`). The live route with
 `--shots 1500,2800,4600` gives the title, the practice court and the main menu; `frame_stats.py` on its log.
+
+Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftest=present-mode` and so on):
+
+- `present-mode`: the mode picked for each setting from the modes a made-up surface offers (mailbox, else
+  FIFO_RELAXED, else FIFO; `fifo` always FIFO; a mode not offered falls back as `auto`), the reason given, the names.
+
+The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 runs each).
 
 ## Known problems
 
@@ -128,6 +170,9 @@ uploaded).
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, screenshots, the frame table |
+| `runtime/gfx/vk/vk_present_mode.c` | the `present-mode` setting: its values, the mode picked from what a surface offers, and why |
+| `runtime/tests/test_present.c` | the present self-tests (`#how-to-test-it`) |
+| `tools/gfx/pacing.py` | the frame-pacing figures of route runs (`#frame-pacing`) |
 | `runtime/gfx/vk/vk_gputime.c` | GPU time per job and per frame, `--vk-trace`'s GPU marks |
 | `runtime/platform/win32/plat_win32_window.c`, `runtime/platform/linux/plat_linux_window.c` | the window and its Vulkan surface |
 | `tools/gfx/frame_stats.py` | per-scene statistics |

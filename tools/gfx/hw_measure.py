@@ -14,6 +14,8 @@ Routes (pad scripts under docs/dev/game/routes/, each from a fixed save state so
              on the stadium grass court, waiting to serve
   adventure  a save that finished the tutorial: main menu, Aventura, a new game, then the story's opening movie
              (2560x1440 VP9) through its captions to its end
+  serve      the tournament route with a serve at 100 s and the rally after it: the steady match of the frame-pacing
+             measurements (tools/gfx/pacing.py reads its tables; docs/dev/reference/vk-present.md#frame-pacing)
 A run opens the game's window (never full screen), without sound (`--audio null`: the console's timing is kept),
 and ends by itself (`--seconds`). While another mtf-recomp is running the tool waits: two runs at once would
 measure each other.
@@ -45,7 +47,9 @@ ROUTES = {
     "practice": ("docs/dev/game/routes/practice-vk.txt", False, 100, "5400,5700"),
     "tournament": ("docs/dev/game/routes/tournament-vk.txt", True, 150, "8000,8600"),
     "adventure": ("docs/dev/game/routes/adventure-story-vk.txt", True, 380, "4800,12600,18000"),
+    "serve": ("docs/dev/game/routes/tournament-serve-vk.txt", True, 135, "5700,6300,7200"),
 }
+EARLY_S = 10  # a run that ends before this with an error is the known start-up fault (boot.md#known-problems): again
 EXE_NAME = "mtf-recomp.exe" if os.name == "nt" else "mtf-recomp"
 
 
@@ -152,10 +156,6 @@ def one_run(args, route: str, folder: Path) -> dict:
         shutil.copytree(ROOT / args.save, save)
     else:
         save.mkdir()
-    while others_running():
-        print("another mtf-recomp is running: waiting 10 s", flush=True)
-        time.sleep(10)
-    load = system_load()
     cmd = [
         str(ROOT / args.exe),
         "--gpu",
@@ -180,6 +180,33 @@ def one_run(args, route: str, folder: Path) -> dict:
         args.shots or shots,
         *args.opt.split(),
     ]
+    for attempt in range(1, 4):
+        res = _attempt(folder, cmd, seconds)
+        if res["exit"] == 0 or res["wall_s"] >= EARLY_S or attempt == 3:
+            break
+        print(f"  the game ended after {res['wall_s']} s (exit {res['exit']}): the start-up fault, again", flush=True)
+        for f in folder.glob("boot-*"):
+            f.unlink()
+        shutil.rmtree(save, ignore_errors=True)
+        if needs_save:
+            shutil.copytree(ROOT / args.save, save)
+        else:
+            save.mkdir()
+    res["attempts"], res["opt"] = attempt, args.opt
+    (folder / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    return res
+
+
+def _attempt(folder: Path, cmd: list[str], seconds: int) -> dict:
+    """One start of the game, once no other is running."""
+    while True:  # a shared PC: the check again after the load sample, which takes 2-3 s another run may start in
+        if others_running():
+            print("another mtf-recomp is running: waiting", flush=True)
+            while others_running():
+                time.sleep(2)
+        load = system_load()
+        if not others_running():
+            break
     t0 = time.time()
     proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     samples: list[dict] = []
@@ -201,7 +228,7 @@ def one_run(args, route: str, folder: Path) -> dict:
         code = proc.wait()
     th.join(timeout=40)
     logs = sorted(folder.glob("boot-*.log"))
-    res = {
+    return {
         "exit": code,
         "wall_s": round(time.time() - t0, 1),
         "load": load,
@@ -209,8 +236,6 @@ def one_run(args, route: str, folder: Path) -> dict:
         "account": read_account(logs[-1]) if logs else {},
         "log": logs[-1].name if logs else None,
     }
-    (folder / "result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
-    return res
 
 
 def med(values: list[float]) -> float:

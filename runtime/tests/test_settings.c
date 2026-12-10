@@ -63,7 +63,10 @@ static const CfgPage T_PAGES[] = {{"main", "p.main", NULL, CFG_PAGE_TAB},
                                   {"adv", "p.adv", "p.adv.notice", CFG_PAGE_TAB},
                                   {"sub", "p.sub", NULL, 0}};
 static const CfgSection T_SECTIONS[] = {{"top", "s.top", 0}, {"diag", "s.diag", 1}, {"", NULL, 2}};
-static const CfgTable T = {T_OPTIONS, 6, T_ROWS, 6, T_PAGES, 3, T_SECTIONS, 3};
+// fast: the old bool switch mode replaced (1 is b, 0 is c), as vsync is present-mode's
+static const char *const T_FAST_OLD[] = {"1", "0"}, *const T_FAST_NEW[] = {"b", "c"};
+static const CfgAlias T_ALIASES[] = {{"fast", "ST_FAST", CFG_BOOL, O_MODE, T_FAST_OLD, T_FAST_NEW, 2, "old"}};
+static const CfgTable T = {T_OPTIONS, 6, T_ROWS, 6, T_PAGES, 3, T_SECTIONS, 3, T_ALIASES, 1};
 
 // ---- the environment a test gives: name=value pairs
 static const char *const *g_env;
@@ -239,6 +242,61 @@ static void t_round_trip(Cpu *c) {
     CfgStore *b = store_with(NULL, NULL, "r1.toml", NULL);
     CHECK(is(cfg_store_get(b, O_SPEED), "7") && is(cfg_store_get(b, O_MODE), "b") && is(cfg_store_get(b, O_LOUD), "0"));
     cfg_store_free(a), cfg_store_free(b);
+}
+
+// ---- an old name (CfgAlias) on the command line, in the environment and in the file is read as its option's value;
+// the new name wins when both are given; a save writes the new name and drops the old line
+static void t_old_names(Cpu *c) {
+    (void)c;
+    char from[96], path[1200], why[128];
+    const char *argv[] = {"--fast", "0", NULL}, *bare[] = {"--fast", NULL}, *both[] = {"--fast=0", "--mode", "a", NULL};
+    const char *env[] = {"ST_FAST", "1", NULL}, *env_both[] = {"ST_FAST", "1", "ST_MODE", "c", NULL};
+    CfgStore *s = store_with(argv, NULL, NULL, NULL);
+    CHECK(is(cfg_store_get(s, O_MODE), "c"));
+    from_of(s, O_MODE, from);
+    CHECK(is(from, "command line"));
+    cfg_store_free(s);
+    s = store_with(bare, NULL, NULL, NULL);                       // a bool's bare old name is 1
+    CHECK(is(cfg_store_get(s, O_MODE), "b"));
+    cfg_store_free(s);
+    s = store_with(both, NULL, NULL, NULL);                       // the new name wins, whatever the order
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));
+    cfg_store_free(s);
+    s = store_with(NULL, env, NULL, NULL);
+    CHECK(is(cfg_store_get(s, O_MODE), "b"));
+    from_of(s, O_MODE, from);
+    CHECK(is(from, "ST_FAST"));                                   // the variable given, not the new name's
+    cfg_store_free(s);
+    s = store_with(NULL, env_both, NULL, NULL);
+    CHECK(is(cfg_store_get(s, O_MODE), "c"));
+    cfg_store_free(s);
+    const char *argv_bad[] = {"--fast=7", NULL};                 // not one of its values: the default stays
+    s = store_with(argv_bad, NULL, NULL, NULL);
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));
+    cfg_store_free(s);
+    // the run's table: main.c skips an old name's words as an option's (vsync is present-mode's old name)
+    CHECK(cfg_is_option("--vsync") && cfg_is_option("--vsync=0") && !cfg_is_option("--vsyncx"));
+    CHECK(cfg_option_words("--vsync", "0") == 2 && cfg_option_words("--vsync", "--x") == 1);
+    // the file: the old line read, then written under the new name at the next save
+    path_of("o1.toml", path, sizeof path);
+    s = store_with(NULL, NULL, "o1.toml", "fast = false\nspeed = 4\n");
+    CHECK(is(cfg_store_get(s, O_MODE), "c"));
+    from_of(s, O_MODE, from);
+    CHECK(is(from, "o1.toml:1 (fast)"));
+    CHECK_EQ(cfg_menu_set(s, R_SPEED, "6", why, sizeof why), CFG_SET_DONE);
+    char *text = read_file(path);
+    CHECK(strstr(text, "\nmode = \"c\"\n") && strstr(text, "\nspeed = 6\n") && !strstr(text, "fast"));
+    free(text);
+    cfg_store_free(s);
+    s = store_with(NULL, NULL, "o2.toml", "mode = \"a\"\nfast = false\n");   // its own line first: it wins
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));
+    cfg_store_free(s);
+    s = store_with(NULL, NULL, "o3.toml", "fast = false\nmode = \"b\"\n");   // its own line after: it wins
+    CHECK(is(cfg_store_get(s, O_MODE), "b"));
+    cfg_store_free(s);
+    s = store_with(NULL, NULL, "o4.toml", "fast = 1\n");                    // a number where true or false belongs
+    CHECK(is(cfg_store_get(s, O_MODE), "a"));
+    cfg_store_free(s);
 }
 
 // ---- lines this version does not use are kept, and written back as they were
@@ -673,6 +731,7 @@ const SelfTest st_settings[] = {
     {"settings-precedence", NULL, t_precedence},
     {"settings-bad-values", NULL, t_bad_values},
     {"settings-round-trip", NULL, t_round_trip},
+    {"settings-old-names", NULL, t_old_names},
     {"settings-unknown-kept", NULL, t_unknown_kept},
     {"settings-not-written", NULL, t_default_and_cmd_not_written},
     {"settings-visibility", NULL, t_visibility},

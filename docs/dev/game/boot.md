@@ -183,7 +183,7 @@ Routes of the hardware measurements and the flicker captures (2026-12-07, `--gpu
 
 Routes of the settings menu (2026-12-08, `--gpu vulkan --gamepads 0`; `../reference/ui.md#how-to-test-it`, the results
 in `../../tested/settings.md`): `routes/menu-match-vk.txt` (the menu over the match's introduction and over a rally,
-V-Sync, F11, the menu's language and size), `routes/menu-advanced-vk.txt` (the Advanced tab's live rows and Vibration
+the present mode, F11, the menu's language and size), `routes/menu-advanced-vk.txt` (the Advanced tab's live rows and Vibration
 on the title screen, then the match), `routes/menu-restore-vk.txt` (Restore tab on two tabs), `routes/menu-restart-vk.txt`
 (Language, then Restart now). Each file's head says how to run it.
 

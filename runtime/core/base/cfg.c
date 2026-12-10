@@ -25,15 +25,23 @@ static int key_of(const char *arg) {
     return -1;
 }
 
+// An old name's index in the table's aliases (settings.md#old-names); -1 when arg is none.
+static int alias_of(const char *arg) {
+    if (strncmp(arg, "--", 2)) return -1;
+    const char *eq = strchr(arg, '=');
+    return cfg_alias_find(&CFG_TABLE, arg + 2, eq ? (size_t)(eq - arg - 2) : strlen(arg + 2));
+}
+
 int cfg_option_words(const char *arg, const char *next) {
-    int i = key_of(arg);
-    if (i < 0) return 0;
+    int i = key_of(arg), k = i < 0 ? alias_of(arg) : -1;
+    if (i < 0 && k < 0) return 0;
     if (strchr(arg, '=')) return 1;
-    if (CFG_TABLE.options[i].type == CFG_BOOL) return next && (!strcmp(next, "0") || !strcmp(next, "1")) ? 2 : 1;
+    CfgType type = i >= 0 ? CFG_TABLE.options[i].type : CFG_TABLE.aliases[k].type;
+    if (type == CFG_BOOL) return next && (!strcmp(next, "0") || !strcmp(next, "1")) ? 2 : 1;
     return next ? 2 : 1;
 }
 
-int cfg_is_option(const char *arg) { return key_of(arg) >= 0; }
+int cfg_is_option(const char *arg) { return key_of(arg) >= 0 || alias_of(arg) >= 0; }
 
 void cfg_init(int argc, char **argv, const char *root) {
     cfg_store_free(store());   // once per process in a run (main.c); the strings read from it end with it
@@ -106,6 +114,10 @@ void cfg_print_help(void) {
         const CfgOption *o = &CFG_TABLE.options[i];
         printf("  --%-10s %-14s default %-20s %s%s\n", o->key, o->env, o->def, o->help,
                o->row >= 0 ? " [a player setting: also settings.toml]" : "");
+    }
+    for (int k = 0; k < CFG_TABLE.naliases; k++) {
+        const CfgAlias *a = &CFG_TABLE.aliases[k];
+        printf("  --%-10s %-14s old name of --%s: %s\n", a->key, a->env, CFG_TABLE.options[a->option].key, a->help);
     }
 }
 

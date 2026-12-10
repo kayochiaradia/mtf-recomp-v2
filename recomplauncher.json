@@ -44,26 +44,38 @@
       }
     },
     {
-      "id": "vsync",
-      "label": "V-Sync",
+      "id": "present-mode",
+      "label": "Present mode",
       "group": "Graphics",
-      "help": "On shows the frames at the console's 60 Hz pace, without tearing, as the console does. Off shows each frame as soon as it is drawn: the game still runs at 60 frames a second, but the picture can tear.",
+      "help": "How each finished picture reaches your screen. The game keeps its own 60 frames a second in every mode; this only changes how a picture meets your monitor's refresh.",
       "choices": [
         {
-          "label": "On",
+          "label": "Automatic",
           "set": {
-            "vsync": "true"
+            "present-mode": "\"auto\""
           }
         },
         {
-          "label": "Off",
+          "label": "FIFO (V-Sync)",
           "set": {
-            "vsync": "false"
+            "present-mode": "\"fifo\""
+          }
+        },
+        {
+          "label": "Mailbox",
+          "set": {
+            "present-mode": "\"mailbox\""
+          }
+        },
+        {
+          "label": "Immediate",
+          "set": {
+            "present-mode": "\"immediate\""
           }
         }
       ],
       "defaults": {
-        "vsync": "true"
+        "present-mode": "\"auto\""
       }
     },
     {

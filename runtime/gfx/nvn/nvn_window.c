@@ -7,21 +7,23 @@
 // the HDR metadata (+0x38) and the textures (+0x68); its getters, SetCrop and SetNumActiveTextures are its own code.
 // What we do: Initialize writes those fields as the driver does (and its tag at +0x210, a word none of them reaches),
 // so the driver's own procedures run on them (kind D). The display is a host clock: present slots one period
-// (1/60 s) times the interval apart; a present that is late by less than a period keeps the phase (it takes the next
-// slot), later than that starts a new phase; interval 0 shows at once. A texture comes back when the next present
-// replaces it on screen (that present's slot): AcquireTexture waits until then, and its sync is signaled when it
-// returns (the console's sync can signal after the call returns, letting the CPU run ahead a little further).
+// (1/60 s) times the interval apart; a present late by less than a period is shown at once with the phase kept
+// (late-frame = now) or takes the next slot (late-frame = slot, the console's rule); later than that starts a new
+// phase; interval 0 shows at once (nvn_pace.c). A texture comes back when the next present replaces it on screen
+// (that present's slot): AcquireTexture waits until then, and with low-latency on until the next slot minus what a
+// frame needs (nvn_pace.c); its sync is signaled when it returns (the console's sync can signal after the call
+// returns, letting the CPU run ahead a little further).
 // Idea from mkw-recomp 6de36c19 runtime/gfx/nvn (window pacing), MIT; the code is new.
 #include <stdint.h>
 #include <string.h>
 
 #include "gfx_backend.h"
+#include "nvn_pace.h"
 #include "nvn_work.h"
 
 #define WINDOW_BYTES 0x218
 #define WINDOW_TAG_OFF 0x210
 #define MAX_TEXTURES 4
-#define PERIOD_NS 16666667ull   // 60 Hz
 #define ON_SCREEN UINT64_MAX
 
 struct NvnWindow {
@@ -29,8 +31,9 @@ struct NvnWindow {
     int next;                          // the texture AcquireTexture gives next
     int shown;                         // the texture on screen, -1 none
     uint64_t back_at[MAX_TEXTURES];    // when each texture comes back from the display (nvn_now_ns); ON_SCREEN
-    uint64_t slot;                     // the last present's display time
-    uint64_t frames, late, phase_restarts;
+    uint64_t acquired[MAX_TEXTURES];   // when AcquireTexture last returned each texture (low latency's measure)
+    NvnPace pace;                      // the slots: the phase, late presents, new phases
+    uint64_t frames;
 };
 
 FAMILY_DEFINE(nvn_fam_window, "window", 0x4e574e4eu, WINDOW_TAG_OFF, NvnWindow);
@@ -123,11 +126,18 @@ NVN_HOST(nvnWindowAcquireTexture) {
     uint64_t now = nvn_now_ns();
     if (w->back_at[i] == ON_SCREEN)   // the console's acquire would wait for a present that cannot come
         nvn_fail("nvnWindowAcquireTexture", "texture %d is on screen and no other texture can replace it", i);
-    if (w->back_at[i] > now) {
+    uint64_t at = w->back_at[i];
+    int interval = field32(g, 0x28);
+    if (nvn_jit_on() && interval && w->pace.phase) {   // low latency: no earlier than the frame needs before its slot
+        uint64_t jit = nvn_jit_start(nvn_jit(), w->pace.phase + (uint64_t)interval * NVN_PERIOD_NS);
+        if (jit > at) at = jit;
+    }
+    if (at > now) {
         NVN_WAIT_BEGIN();
-        plat_sleep_ns(w->back_at[i] - now);
+        plat_sleep_until(plat_now_ns() + (at - now));   // precise-wait: kernel.md#sleeping-until-a-deadline
         NVN_WAIT_END();
     }
+    w->acquired[i] = nvn_now_ns();
     w->next = (i + 1) % active;
     nvn_work_lock();
     uint64_t v = gfx_backend()->fence();
@@ -137,28 +147,13 @@ NVN_HOST(nvnWindowAcquireTexture) {
     ret_x(c, NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS);
 }
 
-// The display slot of a present now, for the interval: see the file's comment.
-static uint64_t next_slot(NvnWindow *w, uint64_t now, int interval) {
-    if (!interval) return now;
-    uint64_t want = w->slot + (uint64_t)interval * PERIOD_NS;
-    if (!w->slot || now >= want + PERIOD_NS) {   // the first present, or a period late: a new phase
-        if (w->slot) w->phase_restarts++;
-        return now;
-    }
-    if (now > want) {
-        w->late++;
-        return want + PERIOD_NS;
-    }
-    return want;
-}
-
 uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index) {
     (void)queue_serial;
     NvnWindow *w = nvn_obj_get(&nvn_fam_window, window, "nvnQueuePresentTexture");
     if (index < 0 || index >= field32(window, 0x20)) nvn_fail("nvnQueuePresentTexture", "texture %d of %d", index, field32(window, 0x20));
     int interval = field32(window, 0x28);
-    uint64_t now = nvn_now_ns(), slot = next_slot(w, now, interval);
-    w->slot = slot;
+    uint64_t now = nvn_now_ns(), slot = nvn_pace_slot(&w->pace, now, interval, nvn_pace_rule());
+    nvn_jit_present(nvn_jit(), slot, index < MAX_TEXTURES ? w->acquired[index] : 0);
     if (w->shown >= 0 && w->shown != index) w->back_at[w->shown] = slot;
     w->back_at[index] = ON_SCREEN, w->shown = index;
     GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval};
@@ -172,8 +167,11 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
 static void report_one(void *rec, void *ctx) {
     (void)ctx;
     const NvnWindow *w = rec;
-    rt_log("nvn: window %llu: %llu presents, %llu a little late (next slot), %llu a period late or more (new phase)",
-           (unsigned long long)w->h.serial, (unsigned long long)w->frames, (unsigned long long)w->late,
-           (unsigned long long)w->phase_restarts);
+    rt_log("nvn: window %llu: %llu presents, %llu a little late (%s), %llu a period late or more (new phase)",
+           (unsigned long long)w->h.serial, (unsigned long long)w->frames, (unsigned long long)w->pace.late,
+           nvn_pace_rule() == NVN_LATE_SLOT ? "next slot" : "shown at once", (unsigned long long)w->pace.phase_restarts);
 }
-void nvn_window_report(void) { nvn_obj_each(&nvn_fam_window, report_one, NULL); }
+void nvn_window_report(void) {
+    nvn_obj_each(&nvn_fam_window, report_one, NULL);
+    nvn_jit_report("at the end");
+}

@@ -185,6 +185,54 @@ class TableTests(unittest.TestCase):
         self.assertIn("cannot be the launcher's", self.bad('is = ["b"]', 'is_not = ["b"]'))
 
 
+ALIAS = """
+[[alias]]
+key = "fast"
+env = "MTF_FAST"
+type = "bool"
+to = "mode"
+values = [{ old = "1", new = "bee_value" }, { old = "0", new = "a" }]
+help = "the old switch"
+"""
+
+
+class AliasTests(unittest.TestCase):
+    """Old names (docs/dev/reference/settings.md#old-names): checked, written into the C table and the player's page."""
+
+    def table(self, alias: str = ALIAS.replace("bee_value", "b")):
+        return table.load(TABLE + alias)
+
+    def test_loads(self):
+        t = self.table()
+        self.assertEqual([(a.key, a.to, a.values) for a in t.aliases], [("fast", "mode", [("1", "b"), ("0", "a")])])
+        self.assertEqual(table.load(TABLE).aliases, [])
+
+    def test_refusals(self):
+        for alias, why in (
+            (ALIAS, "not one of its choices"),                                   # mode's row is strict: a or b
+            (ALIAS.replace('"fast"', '"speed"').replace("bee_value", "b"), "an option or another alias has it"),
+            (ALIAS.replace('"MTF_FAST"', '"MTF_MODE"').replace("bee_value", "b"), "is used already"),
+            (ALIAS.replace('to = "mode"', 'to = "colour"'), "no option 'colour'"),
+            (ALIAS.replace('{ old = "1", new = "bee_value" }, ', ""), "maps both 0 and 1"),
+            (ALIAS.replace('old = "1"', 'old = "0"').replace("bee_value", "b"), "listed once each"),
+            (ALIAS.replace("bee_value", "b") + 'shade = "x"\n', "unknown fields"),
+        ):
+            with self.subTest(why=why), self.assertRaises(table.TableError) as e:
+                table.load(TABLE + alias)
+            self.assertIn(why, str(e.exception))
+
+    def test_outputs(self):
+        t = self.table()
+        c = emit.c_source(t)
+        self.assertIn('static const char *const OLD_fast[] = {"1", "0"};', c)
+        self.assertIn('{"fast", "MTF_FAST", CFG_BOOL, 1 /* mode */, OLD_fast, NEW_fast, 2,', c)
+        self.assertIn("COUNT(SECTIONS), ALIASES, COUNT(ALIASES)};", c)
+        self.assertIn("COUNT(SECTIONS), ALIASES, 0};", emit.c_source(table.load(TABLE)))
+        page = " ".join(emit.user_page(t, strings_for(t)).split())
+        self.assertIn("## Old names", page)
+        self.assertIn("`fast = true`: text of setting.mode.choice.bee (`b`)", page)
+
+
 class StringsAndHooksTests(unittest.TestCase):
     def setUp(self):
         self.t = table.load(TABLE)

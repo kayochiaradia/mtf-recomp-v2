@@ -88,9 +88,22 @@ def c_source(t: Table) -> str:
     out.append("};\n\nstatic const CfgSection SECTIONS[] = {\n")
     for pid, s in t.sections():
         out.append(f"    {{{c_str(s)}, {c_str(section_label(pid, s) or None)}, {pages[pid]} /* {pid} */}},\n")
+    out.append("};\n")
+    for a in t.aliases:
+        name = ident(a.key)
+        out.append(f"\nstatic const char *const OLD_{name}[] = {{{', '.join(c_str(o) for o, _ in a.values)}}};\n"
+                   f"static const char *const NEW_{name}[] = {{{', '.join(c_str(v) for _, v in a.values)}}};\n")
+    out.append("\nstatic const CfgAlias ALIASES[] = {\n")
+    for a in t.aliases:
+        name = ident(a.key)
+        out.append(f'    {{"{a.key}", "{a.env}", {CTYPE[a.type]}, {index[a.to]} /* {a.to} */, OLD_{name}, NEW_{name}, '
+                   f"{len(a.values)},\n     {c_str(a.help)}}},\n")
+    if not t.aliases:
+        out.append("    {0},\n")
+    naliases = "COUNT(ALIASES)" if t.aliases else "0"
     out.append("};\n\n#define COUNT(a) ((int)(sizeof(a) / sizeof(a)[0]))\n"
                "const CfgTable CFG_TABLE = {OPTIONS, COUNT(OPTIONS), ROWS, COUNT(ROWS), PAGES, COUNT(PAGES), "
-               "SECTIONS,\n                            COUNT(SECTIONS)};\n")
+               f"SECTIONS,\n                            COUNT(SECTIONS), ALIASES, {naliases}}};\n")
     return "".join(out)
 
 
@@ -190,7 +203,27 @@ def user_page(t: Table, en: dict[str, str]) -> str:
                 out.append(f"### {en[section_label(p.id, s)]}\n\n")
             for r in srows:
                 out.append(_user_row(r, t, en))
+    if t.aliases:
+        out.append("\n## Old names\n\nA setting renamed or replaced keeps working under its old name, in "
+                   "`settings.toml`, on the command line and in the environment: each old value is read as below. When "
+                   "both names are given the new one wins, and the game writes the new name the next time it saves "
+                   "your settings.\n\n| Old name | Read as |\n|---|---|\n")
+        for a in t.aliases:
+            row = t.rows[t.option(a.to).row] if t.option(a.to).row >= 0 else None
+            pairs = []
+            for old, new in a.values:
+                c = next((c for c in row.choices if c.value == new), None) if row else None
+                shown = f"{en[c.label]} (`{new}`)" if c else f"`{new}`"
+                pairs.append(f"`{a.key} = {toml_value_typed(a.type, old)}`: {shown}")
+            what = en[row.label] if row else a.to
+            out.append(f"| `{a.key}` | {what} (`{a.to}`): {'; '.join(pairs)} |\n")
     return wrap("".join(out))
+
+
+def toml_value_typed(kind: str, v: str) -> str:
+    if kind == "bool":
+        return "true" if v == "1" else "false"
+    return v if kind == "int" else json.dumps(v)
 
 
 def wrap(md: str, width: int = 120) -> str:

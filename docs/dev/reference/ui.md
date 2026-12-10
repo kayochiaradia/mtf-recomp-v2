@@ -226,7 +226,7 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.
 - `ui-mailbox`: the producer's newest list taken once, a hidden list, no allocation for a steady list; the null
   overlay.
-- `ui-appliers`: each live row set through the menu's interface reaches its module (V-Sync and the swapchain remade,
+- `ui-appliers`: each live row set through the menu's interface reaches its module (the present mode and the swapchain remade,
   full screen, the five Vulkan switches, the menu size), and restoring the defaults brings each back.
 
 Game runs: a pad script can open the menu (`PLUS+MINUS`), move, change a row and close it like a player, and press a

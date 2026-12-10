@@ -6,12 +6,14 @@
 // replaced it, so the picture must be taken in stream order. Raw bytes are copied (an sRGB texture's stored values are
 // what the console's display scans out); formats other than 8-bit RGBA/BGRA are converted by a blit.
 // The present thread waits for each frame's work to complete, waits until the console would show it (display_ns,
-// the front end's 60 Hz slots: V-Sync on), saves it as a PNG when its number is in --shots, and shows it: a window
-// that keeps the picture's aspect ratio (black bars), FIFO present mode with V-Sync, MAILBOX or IMMEDIATE without.
+// the front end's 60 Hz slots, in every present mode), saves it as a PNG when its number is in --shots, and shows it:
+// a window that keeps the picture's aspect ratio (black bars), in the present mode the present-mode setting picks
+// (vk_present_mode.c: MAILBOX where the surface offers it by default).
 // The window is opened by the present thread, which pumps its events; it never takes the mouse or keyboard.
 // After the picture is scaled into the swapchain image the overlay (vk_overlay.c: the settings menu) is drawn over it;
 // while the overlay shows something and no new frame comes, the last picture is shown again so the menu stays live.
-// V-Sync and full screen change at once: the swapchain is made again on this thread (vk-present.md#v-sync).
+// The present mode and full screen change at once: the swapchain is made again on this thread
+// (vk-present.md#present-mode).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,7 +60,7 @@ static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;
 static Slot *g_last;            // the slot shown last (shown again while the overlay is up and no frame comes)
 static uint64_t g_last_seq, g_reshown;
-static int g_remake;            // atomic: V-Sync changed, the swapchain is made again before the next picture
+static int g_remake;            // atomic: the present mode changed: the swapchain is made again before the next picture
 static int g_fullscreen = -1;   // atomic: the full-screen setting the window should be in (-1: as opened)
 static int g_window_fullscreen; // what the window is in (present thread)
 
@@ -237,13 +239,20 @@ static int swapchain_make(void) {
             f = fm[i];
             break;
         }
-    VkPresentModeKHR pm[16], mode = VK_PRESENT_MODE_FIFO_KHR;
+    VkPresentModeKHR pm[16];
     uint32_t np = 16;
     VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.pd, g_surface, &np, pm));
-    int vsync = __atomic_load_n(&g_o.vsync, __ATOMIC_RELAXED);
-    for (uint32_t i = 0; !vsync && i < np; i++)
-        if (pm[i] == VK_PRESENT_MODE_MAILBOX_KHR || (pm[i] == VK_PRESENT_MODE_IMMEDIATE_KHR && mode == VK_PRESENT_MODE_FIFO_KHR))
-            mode = pm[i];
+    int want = __atomic_load_n(&g_o.present_mode, __ATOMIC_RELAXED);
+    const char *why;
+    VkPresentModeKHR mode = vk_present_mode_pick(want, pm, np, &why);   // doc: vk-present.md#present-mode
+    char offered[96] = "";
+    for (uint32_t i = 0; i < np; i++)
+        snprintf(offered + strlen(offered), sizeof offered - strlen(offered), "%s%s", i ? ", " : "",
+                 vk_present_mode_name(pm[i]));
+    VkPresentModeKHR asked = vk_present_mode_asked(want);
+    if (asked != VK_PRESENT_MODE_MAX_ENUM_KHR && asked != mode)
+        rt_say("vk present: present-mode %s: this surface does not offer %s (it offers %s): %s instead",
+               vk_present_want_name(want), vk_present_mode_name(asked), offered, vk_present_mode_name(mode));
     uint32_t count = sc.minImageCount + 1;
     if (sc.maxImageCount && count > sc.maxImageCount) count = sc.maxImageCount;
     if (count > MAX_IMAGES) count = MAX_IMAGES;
@@ -267,9 +276,10 @@ static int swapchain_make(void) {
     for (uint32_t i = 0; i < g_nimages; i++) VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &g_done[i]));
     g_sw = ex.width, g_sh = ex.height, g_swap_fmt = f.format;
     vk_overlay_target_size(g_sw, g_sh);
-    rt_log("vk present: swapchain %ux%u, %u images, %s, %s", g_sw, g_sh, g_nimages,
-           mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (V-Sync)" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "IMMEDIATE",
-           f.format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : f.format == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "another format");
+    rt_log("vk present: swapchain %ux%u, %u images, %s, %s (present-mode %s: %s; the surface offers %s)", g_sw, g_sh,
+           g_nimages, vk_present_mode_name(mode),
+           f.format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : f.format == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "another format",
+           vk_present_want_name(want), why, offered);
     return 1;
 }
 
@@ -411,9 +421,11 @@ static void table_line(const Slot *s, uint64_t done, uint64_t t) {
 static void frame(Slot *s) {
     vk_sync_wait(s->seq, ~0ull);
     uint64_t done = plat_now_ns();
-    if (__atomic_load_n(&g_o.vsync, __ATOMIC_RELAXED)) {   // the console's display slot: when it would show this picture
-        uint64_t now = gfx_now_ns();
-        if (s->display_ns > now) plat_sleep_ns(s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull);
+    {   // the console's display slot, in every present mode: when it would show this picture (replays unpaced: 0)
+        uint64_t now = gfx_now_ns(), host = plat_now_ns();
+        gfx_frame_done(s->display_ns, now);   // the low-latency budget's measure (nvn_pace.c)
+        if (s->display_ns > now)   // precise-wait: kernel.md#sleeping-until-a-deadline
+            plat_sleep_until(host + (s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull));
     }
     if (wanted(s->frame)) screenshot(s);
     if (g_o.window && !g_win && g_window_open) window_open(s);
@@ -490,12 +502,13 @@ int vk_present_init(const VkPresentOptions *o) {
 
 int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
 
-// ---- the settings that apply at once: V-Sync (the swapchain made again with the other present mode) and full
-// screen (the window's style). doc: docs/dev/reference/vk-present.md#v-sync
-static void on_vsync(void *ctx, const char *key, const char *value) {
+// ---- the settings that apply at once: the present mode (the swapchain made again with the other mode) and full
+// screen (the window's style). doc: docs/dev/reference/vk-present.md#present-mode
+static void on_present_mode(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
-    int on = strtol(value, NULL, 0) != 0;
-    if (__atomic_exchange_n(&g_o.vsync, on, __ATOMIC_ACQ_REL) != on) __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
+    int want = vk_present_mode_parse(value);
+    if (__atomic_exchange_n(&g_o.present_mode, want, __ATOMIC_ACQ_REL) != want)
+        __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
 }
 
 static void on_fullscreen(void *ctx, const char *key, const char *value) {
@@ -504,12 +517,12 @@ static void on_fullscreen(void *ctx, const char *key, const char *value) {
 }
 
 void vk_present_settings(void) {
-    cfg_watch("vsync", on_vsync, NULL);
+    cfg_watch("present-mode", on_present_mode, NULL);
     cfg_watch("fullscreen", on_fullscreen, NULL);
 }
 
-void vk_present_wanted(int *vsync, int *fullscreen, int *remake) {
-    *vsync = __atomic_load_n(&g_o.vsync, __ATOMIC_RELAXED);
+void vk_present_wanted(int *present_mode, int *fullscreen, int *remake) {
+    *present_mode = __atomic_load_n(&g_o.present_mode, __ATOMIC_RELAXED);
     *fullscreen = __atomic_load_n(&g_fullscreen, __ATOMIC_RELAXED);
     *remake = __atomic_load_n(&g_remake, __ATOMIC_RELAXED);
 }

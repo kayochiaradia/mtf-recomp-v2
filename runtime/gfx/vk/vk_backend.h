@@ -4,10 +4,16 @@
 #include "backend/gfx_overlay.h"
 #include "nvn/gfx_backend.h"
 
+// The present-mode setting's values (docs/dev/reference/vk-present.md#present-mode).
+typedef enum { VK_PM_AUTO, VK_PM_FIFO, VK_PM_MAILBOX, VK_PM_IMMEDIATE } VkPmWant;
+// A present-mode value as a VkPmWant; one that is none of them is VK_PM_AUTO, said once in the log.
+int vk_present_mode_parse(const char *value);
+
 typedef struct {
-    int validation;            // the Khronos validation layer (--vk-validation)
+    int validation;           // the Khronos validation layer (--vk-validation)
     int device_index;          // -1: automatic (discrete, then integrated, then others); else vkEnumeratePhysicalDevices'
-    int window, vsync;         // a window (else off-screen); presents paced to the console's 60 Hz slots and FIFO
+    int window;                // a window (else off-screen)
+    int present_mode;          // VkPmWant: how a picture handed over at its 60 Hz slot meets the monitor's refresh
     const char *shader_dirs;   // ';'-separated folders of translated shaders (<key>.spv, <key>.json)
     const char *shader_dump;   // where the front end dumps shaders (<key>.ctl, <key>.code): translation's input
     int translate;             // a missing shader: 0 its draws are skipped, 1 translated on a worker, 2 translated at once
@@ -35,8 +41,8 @@ uint64_t vk_backend_validation_count(void);
 const GfxOverlay *vk_overlay(void);
 // The device in use and its driver, as text (the settings menu's About page); "" before the device is made.
 void vk_ctx_device_text(char *name, size_t ncap, char *driver, size_t dcap);
-// The settings the present thread applies at once (vsync, fullscreen): their appliers registered. Before the settings
-// file is read (app/main.c), made back end or not. doc: docs/dev/reference/vk-present.md#v-sync
+// The settings the present thread applies at once (present-mode, fullscreen): their appliers registered. Before the
+// settings file is read (app/main.c), made back end or not. doc: docs/dev/reference/vk-present.md#present-mode
 void vk_present_settings(void);
 // The Advanced tab's Vulkan settings that apply at once (vk_live.c): their appliers registered, likewise early.
 void vk_live_settings(void);

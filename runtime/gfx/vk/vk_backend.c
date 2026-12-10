@@ -178,14 +178,14 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
         snprintf(why, cap, "the back end's threads could not be started");
         return NULL;
     }
-    VkPresentOptions po = {cfg->window && g_vk.caps.swapchain, cfg->vsync, cfg->shots, cfg->shot_dir, cfg->shot_prefix,
-                           cfg->fullscreen};
+    VkPresentOptions po = {cfg->window && g_vk.caps.swapchain, cfg->present_mode, cfg->shots, cfg->shot_dir,
+                           cfg->shot_prefix, cfg->fullscreen};
     if (!vk_present_init(&po)) {
         snprintf(why, cap, "the present thread could not be started");
         return NULL;
     }
-    rt_log("vk: back end ready on %s (%s), %s, V-Sync %s", g_vk.props.deviceName, g_vk.driver.driverInfo,
-           po.window ? "windowed" : "off-screen", cfg->vsync ? "on" : "off");
+    rt_log("vk: back end ready on %s (%s), %s, present-mode %s", g_vk.props.deviceName, g_vk.driver.driverInfo,
+           po.window ? "windowed" : "off-screen", vk_present_want_name(cfg->present_mode));
     return &g_be;
 }
 

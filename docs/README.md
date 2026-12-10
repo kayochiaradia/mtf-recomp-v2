@@ -46,7 +46,7 @@ from it; counts measured on it are fine.
 | `research/atmosphere-ro.md` | (phase 4) What phase 4 read in Atmosphère (ro, fs results; GPL-2, behaviour and values only), switchbrew, libnx and mkw-recomp's graphics path; the licence note. |
 | `research/own-fonts.md` | The fonts the set is made from (Noto, OFL), the tools, the facts read about the console's fonts and the game's font engines. |
 | `research/vulkan-backend-5c.md` | (phase 5c) What the Vulkan back end took from mkw-recomp (IABS, ASTC, pool import), the facts read in nxnative, and the old project's pictures, notes and patches checked against measurements here. |
-| `user/` | (phase 5a2, 5c) For players: `audio.md` (output, speaker layout, no sound, recording), `fonts.md` (the system fonts and button icons), `account.md`, `amiibo.md`, `graphics.md` (the picture, the window, V-Sync, choosing a GPU). |
+| `user/` | (phase 5a2, 5c) For players: `audio.md` (output, speaker layout, no sound, recording), `fonts.md` (the system fonts and button icons), `account.md`, `amiibo.md`, `graphics.md` (the picture, the window, the present mode, choosing a GPU). |
 | `images/` | (later) the only place a PNG may live: UI mock-ups and diagrams, never game screenshots. |
 
 Still to come, as their phases write them: `dev/standards.md`.

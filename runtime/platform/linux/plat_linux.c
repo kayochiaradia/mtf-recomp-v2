@@ -127,6 +127,35 @@ void plat_sleep_ns(uint64_t ns) {
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
 }
 
+// doc: docs/dev/reference/kernel.md#sleeping-until-a-deadline
+// An absolute clock_nanosleep on plat_now_ns's own clock (CLOCK_MONOTONIC) to SPIN_NS before the deadline: Linux's
+// high-resolution timers wake within tens of microseconds, and the rest is spun. The approach of the old project's
+// sleep_until and totk-pc-recomp's PLAT_WAIT_LATE_NS (read; the code is new).
+enum { SPIN_NS = 100000 };
+static int g_precise = 1;
+
+void plat_sleep_precise(int on) { __atomic_store_n(&g_precise, on != 0, __ATOMIC_RELAXED); }
+int plat_sleep_is_precise(void) { return __atomic_load_n(&g_precise, __ATOMIC_RELAXED); }
+
+void plat_sleep_until(uint64_t deadline) {
+    uint64_t now = plat_now_ns();
+    if (deadline <= now) return;
+    if (!plat_sleep_is_precise()) {
+        plat_sleep_ns(deadline - now);
+        return;
+    }
+    if (deadline - now > SPIN_NS) {
+        uint64_t at = deadline - SPIN_NS;
+        struct timespec ts = {(time_t)(at / 1000000000ull), (long)(at % 1000000000ull)};
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+    }
+    while (plat_now_ns() < deadline) {
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#endif
+    }
+}
+
 // ---- faults: SIGSEGV / SIGBUS / SIGILL / SIGFPE on an alternate stack per thread
 static int (*g_retry)(const PlatFault *);
 static void (*g_crash)(const PlatFault *);
