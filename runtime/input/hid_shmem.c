@@ -153,6 +153,22 @@ void hid_shmem_npad_identity(int npad, const NpadIdentity *id) {
     plat_mutex_unlock(&g.lock);
 }
 
+// The npad condition as this SDK reads it: nn::hid::detail::GetNpadJoyHoldType (sdk+0x640160) takes the hold type
+// at +8 when the byte at +0xc is set, else returns 2202-0710, on which nn::hid::GetNpadJoyHoldType aborts; every
+// front of the controller applet calls that first (ShowControllerSupport, sdk+0x6805b0). +0 and +4 (the last active
+// npad and its flag) are read only by hid::system's GetLastActiveNpadController, which this game does not import:
+// they stay zero.
+// doc: docs/dev/reference/input.md#the-shared-memory
+#define NPAD_CONDITION 0x3e200u
+void hid_shmem_npad_hold_type(uint32_t hold) {
+    static const uint8_t valid = 1;
+    plat_mutex_lock(&g.lock);
+    ensure();
+    put32(NPAD_CONDITION + 0x8, hold);
+    put(NPAD_CONDITION + 0xc, &valid, 1);   // after the value: a reader that sees the flag sees the value
+    plat_mutex_unlock(&g.lock);
+}
+
 void hid_shmem_read(uint32_t off, void *out, uint32_t n) {
     plat_mutex_lock(&g.lock);
     ensure();

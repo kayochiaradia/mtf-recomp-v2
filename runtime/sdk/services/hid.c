@@ -22,7 +22,8 @@ static void copy_object(IpcResponse *rs, KObject *o) {   // takes the reference
     if (!rs->result) rs->copy[rs->ncopy++] = h;
 }
 
-// The hold type and handheld activation: kept for their getters. The hold type tells the game how a single Joy-Con
+// The hold type and handheld activation: kept for their getters; the hold type is also published in the shared
+// memory's npad condition, where this SDK reads it (hid_shmem.h). The hold type tells the game how a single Joy-Con
 // is held; the console reports a Joy-Con in its own upright frame whatever it is, and the game turns it (nxnative's
 // notes; input.md#joy-cons). Handheld activation concerns Joy-Cons on the console's rails, which a PC has none of.
 static struct { uint64_t handheld_mode, hold; } g_set = {0, 1};   // defaults: Dual, Horizontal (switchbrew)
@@ -52,6 +53,7 @@ static void activate_quiet(IpcObject *self, const IpcRequest *rq, IpcResponse *r
 static void activate_npad(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     (void)self, (void)rq, (void)rs;
     hid_npad_activate();
+    hid_shmem_npad_hold_type((uint32_t)g_set.hold);
 }
 
 static void set_supported_npad_style_set(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {   // u32, u64 aruid
@@ -104,6 +106,7 @@ static void acquire_npad_style_set_update_event(IpcObject *self, const IpcReques
 static void set_npad_joy_hold_type(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {   // aruid, i64
     (void)self;
     if (!in_u64(rq, 8, &g_set.hold)) rs->result = R_INVALID_SIZE;
+    else hid_shmem_npad_hold_type((uint32_t)g_set.hold);
 }
 
 static void set_handheld_activation_mode(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {   // aruid, i64

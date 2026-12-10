@@ -48,5 +48,9 @@ typedef struct {
 int hid_shmem_six_axis_lifo(uint32_t style_index, uint32_t device);
 void hid_shmem_six_axis_sample(int npad, int lifo, const SixAxisState *s);
 
+// The npad condition (0x3e200; switchbrew names it, no fields): the Joy-Con hold type at +8, valid once the byte at
+// +0xc is set (input.md#the-shared-memory). hid publishes it when the npads are activated and when it changes.
+void hid_shmem_npad_hold_type(uint32_t hold);
+
 // Reads back (the self-tests): bytes of the shared memory as the SDK would see them.
 void hid_shmem_read(uint32_t off, void *out, uint32_t n);

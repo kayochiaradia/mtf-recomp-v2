@@ -37,6 +37,16 @@ capacity is 17 (the input detector's 16 entries: 2), everything else zero. The d
 four are the debug pad, touch screen, mouse and keyboard; the format code does not name them); the input detector's
 entries at 0x5200 (16 of 0x80); the npad condition at 0x3e200.
 
+The npad condition (switchbrew names it, with no fields) is what this SDK reads instead of asking `hid`: the Joy-Con
+hold type at +8, valid once the byte at +0xc is set (`nn::hid::detail::GetNpadJoyHoldType`, `sdk+0x640160`; otherwise
+it returns 2202-0710 and `nn::hid::GetNpadJoyHoldType` aborts). Every front of the controller applet calls it before
+anything else (`ShowControllerSupport`, `sdk+0x6805b0`), so the console's `hid` has it set by then. When the console
+sets it was not found (no source documents the condition's writer); `hid.c` publishes the hold type there when the
+npads are activated (`ActivateNpad`, `ActivateNpadWithRevision`: the SDK's npad accessor activates them as it attaches
+to the condition, `sdk+0x63fd14`) and at each `SetNpadJoyHoldType`, our choice: the earliest point at which the game
+can read it, so it never sees the flag unset once it uses npads. +0 and +4 (the last active npad and its flag) are read only by `hid::system`'s
+`GetLastActiveNpadController`, which this game does not import; they stay zero.
+
 Npad *i* is at 0x9a00 + *i* x 0x5000 (`NpadSharedMemoryAccessor::Attach`, `sdk+0x63fd14`); No1..No8 are 0..7,
 Handheld (0x20) 8, Other (0x10) 9. In an npad: the style set at +0, the assignment mode +4, the full-key colour
 `{attribute, main, sub}` at +8, the Joy-Con colours `{attribute, left main, left sub, right main, right sub}` at +0x14

@@ -1098,6 +1098,12 @@ static void t_hid_service(Cpu *c) {
     ipc_object_unref(ar);
     static const uint32_t QUIET[] = {1, 11, 21, 31, 103, 109};       // activations: nothing to answer
     for (unsigned i = 0; i < sizeof QUIET / sizeof *QUIET; i++) CHECK_EQ(st_call(hid, QUIET[i], &rq, &rs), 0);
+    // the npads activated: the npad condition holds the hold type, valid (the controller applet's fronts read it)
+    CHECK_EQ(st_call(hid, 121, &rq, &rs), 0);
+    CHECK_EQ(sh32(0x3e208), rs.out[0]);
+    uint8_t valid = 0;
+    hid_shmem_read(0x3e20c, &valid, 1);
+    CHECK_EQ(valid, 1);
     uint32_t styles[4] = {0x1f, 0, 0x81, 0};
     rq = in(styles, 16);
     CHECK_EQ(st_call(hid, 100, &rq, &rs), 0);       // SetSupportedNpadStyleSet
@@ -1218,6 +1224,7 @@ static void t_hid_service(Cpu *c) {
     rq = in(&aruid, 8);
     CHECK_EQ(st_call(hid, 121, &rq, &rs), 0);
     CHECK_EQ(rs.out[0], 0);
+    CHECK_EQ(sh32(0x3e208), 0);                     // and published
     rq = in(&aruid, 8);
     CHECK_EQ(st_call(hid, 203, &rq, &rs), 0);       // CreateActiveVibrationDeviceList
     CHECK_EQ(rs.nobjects, 1);
