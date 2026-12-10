@@ -68,6 +68,73 @@ pseudocode, FPCR rounding modes, flush-to-zero and default NaN included). `tools
 | CRC32 / AES / SHA | 0 | 48 / 532 / 968 |
 | SVC | 0 | 57 |
 
+### Speed
+
+(Plano 4, lote 1.) Changes that make the generated code faster, each ported from totk-pc-recomp or mkw-recomp
+(`docs/research/lifter-speed-references.md`) behind a code option of the build (`build.md#code-options`), each
+measured alone against the same base and kept on only where it measured better.
+
+How each was measured: Intel Core i9-11900K (8 cores, 16 threads), 64 GB, NVIDIA GeForce RTX 5080 (driver 621.47),
+Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), 2026-12-08, base = commit d1a438c, `avx2`. Deterministic
+first: the `.text` of `mtf-recomp.exe` and of the generated objects per module, and the x86 instructions of the 30
+guest functions entered most often in 45 s of the main-menu route with `--gpu null --fnprof 1` (15 of them are `sdk`
+PLT stubs; the rest are the audio renderer's pool and voice queries, the OS critical section and TLS reads, a font
+lookup and four `nro0` functions), counted with `llvm-objdump` between each function's symbol and the next. Then CPU
+time: three runs of `tools/gfx/hw_measure.py`'s Tournament route (150 s, Vulkan), the CPU seconds of every thread of
+the process; other agents were compiling on the machine during these runs, so the spread of the three is large (base:
+185.5 / 199.2 / 192.8 s, spread 13.7 s) and a difference smaller than the spread is not claimed. A run that ends in
+one of the two known crashes that do not come from the generated code (the start-up race of `input.md#known-problems`;
+the replay thread's stale texture view, fixed on 2026-12-08: `../symptoms.md`) is run again and counted.
+
+| Item | Option | Default | `.text` of the exe | Hot 30, instructions | CPU s, 3 runs (median, spread) |
+|---|---|---|---|---|---|
+| base | | | 99,677,830 | 1,552 | 192.8, 13.7 |
+| 1.8 `-O1` without LLVM's optional module passes (mkw-recomp f3ed691) | `light-passes` | on | 99,245,670 (-0.43 %) | 1,527 (-1.6 %) | 194.6, 17.8 |
+
+1.8, `light-passes`: the generated objects shrink by 432 KB (`main` -1.3 %, `nro0` -0.6 %, `sdk` +0.2 %); of the hot
+30, the OS critical section's enter and leave lose 11 and 16 instructions and the rest stay within two; the 209
+generated objects compile in 78.6 s instead of 89.3 s (wall time, 16 jobs). CPU time does not move beyond the spread,
+so the option is on for the smaller code and the shorter build. The main-menu boot (2,672 frames in 45 s) and
+`lift_diff.py --code-opts light-passes=1` (600 of 600 cases, `avx2` and `noavx2`) agree with the base.
+
+#### Measured and removed
+
+The other items of lote 1 were ported on branch `perf-lifter` (2026-12-08, commits 5ee26dc to 73557d9), each behind its
+own code option and checked (`lift_diff.py` 600 or 640 of 640 cases in `avx2` and `noavx2` with it on; the FP forms,
+the FCMP conditions and TBL checked against the C over millions of inputs, 0 mismatches; the main-menu boot reaching
+about 2,670 frames in 45 s), then measured and left out of the tree: what gains nothing beyond the runs' spread in this
+game does not stay behind an option. The sources and what each would have changed are in
+`docs/research/lifter-speed-references.md`.
+
+| Item | Option it had | `.text` of the exe with it | Hot 30, instructions |
+|---|---|---|---|
+| 1.1 the Cpu addressed from `c + 128` (totk-pc-recomp 4533892) | `cpu-rebase` | 93,750,966 (-5.5 %) | 1,643 (+7.6 %) |
+| 1.2 Cpu field addresses folded into each access (totk-pc-recomp 050d565) | `cgp-scan` | 99,243,334 | 1,527 |
+| 1.2 structure load/store loops unrolled (the same) | `sl-unroll` | 99,335,046 | 1,527 |
+| 1.3 the FP check's slow path out of line (totk-pc-recomp 21504e1) | `fp-slim` | 95,687,926 (-3.6 %) | 1,527 |
+| 1.4 cheaper exact FP forms (totk-pc-recomp 631d067) | `fp-form` | 98,616,934 (-0.63 %) | 1,527 |
+| 1.5 PLT stubs bound at lift time (totk-pc-recomp 39b38b9, e78d6dc) | `plt-direct` | 99,599,078 (+0.35 %) | 1,644 (+7.7 %) |
+| 1.6 a B.cond after its FCMP compares directly (totk-pc-recomp 2b5b7b0) | `fcmp-direct` | 98,386,038 (-0.87 %) | 1,527 |
+| 1.6 TBL/TBX as PSHUFB (the same) | `tbl-pshufb` | 99,077,062 (-0.17 %) | 1,527 |
+| 1.7 no per-op FPCR.RMode test (mkw-recomp f435b69, FP part) | `fp-nearest` | 97,113,574 (-2.1 %) | 1,527 |
+| all of 1.1 and 1.3 to 1.7 together | | 87,776,470 (-11.6 %) | 1,773 |
+
+1.2's two options changed no instruction of the hot 30 and measured 196.4 s against 194.0 s (quiet machine), so they
+went first. The rest were compared in turn on 2026-12-08 (one Tournament run of each build after a quiet check,
+CPU seconds of every thread from `QueryThreadCycleTime`): from the eighth run on, all seven on took 181.25, 174.64 and
+178.24 s, the defaults 180.77 and 190.76 s, `cpu-rebase` alone 181.07 and 181.14 s, inside the spread. Since all seven
+were the lowest in both rounds, a closing comparison ran on 2026-12-10 (the same machine and frozen builds of 73557d9,
+five alternating Tournament runs a side, each after a quiet check; the rule written before the runs: every run with
+all seven below every run without, and 2.5 % or more between the medians):
+
+| Build | CPU s, every thread, in run order | Median | Spread |
+|---|---|---|---|
+| defaults | 191.7, 205.6, 202.3, 201.1, 197.9 | 201.1 | 13.9 |
+| all seven on | 193.7, 198.2, 193.9, 199.9, 197.8 | 197.8 (-1.6 %) | 6.2 |
+
+Neither part of the rule held, so the seven options left the code and only `light-passes` came to `main`. Two runs
+that ended in the replay thread's stale texture view (fixed since) were run again.
+
 ## What the console does
 
 ### Memory order
@@ -180,16 +247,17 @@ branch, a fall-through, a jump table). Exit status 1 when a module has more unha
 
 ### Differential test
 
-`uv run --with unicorn python tools/cpu/lift_diff.py [--n 200] [--seed S] [--classes ...]` generates random cases
-per class (one table row per class), lifts them through the whole generator (`gen.Emitter`: lifter, local flags and
-registers, spills), compiles them with clang into a shared library, and runs each case from the same registers,
-flags, FPCR, vector registers and 64 KiB of memory both there and in Unicorn (CPU model "max"), comparing X0-X30, SP,
-V0-V31 and the memory. Flags are compared through `cset` of all 14 conditions and `mrs nzcv` appended to the
-flag-setting cases. Where Unicorn is not the reference the row says so and uses the Arm pseudocode: the MTE tag
+`uv run --with unicorn python tools/cpu/lift_diff.py [--n 200] [--seed S] [--classes ...] [--variant noavx2]
+[--code-opts NAME=0|1,...]` generates random cases per class (one table row per class), lifts them through the whole
+generator (`gen.Emitter`: lifter, local flags and registers, spills), compiles them with clang into a shared library
+(with the build's code options, or those of `--code-opts`: `build.md#code-options`), and runs each case from the same
+registers, flags, FPCR, vector registers and 64 KiB of memory both there and in Unicorn (CPU model "max"), comparing
+X0-X30, SP, V0-V31 and the memory. Flags are compared through `cset` of all 14 conditions and `mrs nzcv` appended to
+the flag-setting cases. Where Unicorn is not the reference the row says so and uses the Arm pseudocode: the MTE tag
 instructions (Unicorn's "max" has no MTE) and `LDSMAX`/`LDSMIN` of a byte, halfword or word (Unicorn 2.1.4 compares
-them unsigned: measured, `LDSMAXB` with memory `0x80` and `Rs = 1` leaves `0x80`). Three seeds of 200 cases per
-class, 9,000 cases: all agree. A run with every 64-bit constant of the C flipped in bit 0 fails 256 of 900 cases,
-so the harness sees wrong results; the memory order cannot be seen in one thread and is checked in the C text
+them unsigned: measured, `LDSMAXB` with memory `0x80` and `Rs = 1` leaves `0x80`). Three seeds of 200 cases per class,
+9,000 cases: all agree. A run with every 64-bit constant of the C flipped in bit 0 fails 256 of 900 cases, so the
+harness sees wrong results; the memory order cannot be seen in one thread and is checked in the C text
 (`tests/test_lifter.py`).
 
 ### Compile check

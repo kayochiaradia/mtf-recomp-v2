@@ -25,6 +25,7 @@ A game build for Windows ends with the launcher, build/MTF Recomp.exe, the progr
 
 Usage: uv run python tools/build/build.py [--variant auto|avx2|noavx2|both] [--no-game] [--version 1.1.1]
                                           [--target windows|linux] [--jobs N] [--clean] [--no-capture]
+                                          [--code-opts NAME=0|1,...]
        uv run python tools/build/build.py --launcher-only
 --target linux builds in WSL (Ubuntu's clang): the runtime and the self-tests (--no-game) only.
 """
@@ -48,7 +49,7 @@ sys.path.insert(0, str(ROOT / "tools" / "build"))
 import deps  # noqa: E402
 import launcher_exe  # noqa: E402
 import nro_setup  # noqa: E402
-from toolchain import NO_CLANG, find_clang  # noqa: E402
+from toolchain import NO_CLANG, code_opts, find_clang, opt_defines, opt_flags  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tools" / "fonts"))
 from build_fonts import main as fonts_main  # noqa: E402
@@ -280,6 +281,11 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         # -Wno-bitwise-instead-of-logical: clang 18 (Ubuntu 24.04's) flags runtime/cpu/simd_fp.h's FOK, whose `|` of
         # two comparisons is branch-free on purpose; clang 23 does not warn there
         defs += ["-D_GNU_SOURCE", "-fPIC", "-Wno-bitwise-instead-of-logical"]
+    # the code options (tools/cpu/toolchain.py CODE_OPTS): macros for the runtime and the generated C alike, LLVM flags
+    # for the generated C only
+    opts = code_opts(args.code_opts)
+    defs += opt_defines(opts)
+    gen_flags = [*COMMON, *GEN_FLAGS, *opt_flags(opts, b.cmd([])), *opt_defines(opts), march, *inc]
     rt = [*COMMON, *RUNTIME_FLAGS, march, *defs, *inc]
     try:   # libvpx, for the VP9 decoder behind nn::codec (decision 0009): built from its pinned release when needed
         vpx_cflags, vpx_libs = deps.link_flags(args.target, variant, clang, args.jobs, b.via_wsl)
@@ -322,11 +328,11 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         units.append((hd[0], obj / "third_party" / "renhdrum_recomp_bridge.o", [*COMMON, "-O2", "-w", march, *defs,
                                                                                 *hd_flags]))
     synth = synth_guest(obj / "synth")
-    units.append((synth, obj / "synth" / "synth_guest.o", [*COMMON, *GEN_FLAGS, march, *inc]))
+    units.append((synth, obj / "synth" / "synth_guest.o", gen_flags))
     if not args.no_game:
         for mod in lifted_modules(args.version):
             for src in sorted((gen / mod).glob(f"{mod}_*.c")):
-                units.append((src, obj / "gen" / mod / (src.stem + ".o"), [*COMMON, *GEN_FLAGS, march, *inc]))
+                units.append((src, obj / "gen" / mod / (src.stem + ".o"), gen_flags))
     b.run(units)
     if b.errors:
         for e in b.errors:
@@ -377,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", default="windows" if os.name == "nt" else "linux", choices=["windows", "linux"])
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--clean", action="store_true", help="drop the variant's cached objects first")
+    ap.add_argument("--code-opts", default="", metavar="NAME=0|1,...",
+                    help="code options of the generated code, changed from their defaults (docs/dev/reference/build.md"
+                         "#code-options)")
     ap.add_argument("--no-capture", action="store_true",
                     help="do not boot the game to capture a missing NRO (build without it)")
     ap.add_argument("--launcher-only", action="store_true", help=f"build only the launcher, build/{LAUNCHER}")

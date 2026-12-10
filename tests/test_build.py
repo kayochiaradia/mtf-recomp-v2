@@ -6,6 +6,8 @@ The CPU check tests compile runtime/app/cpucheck.c alone with a stand-in mtf_mai
 binaries in both variants and checks their refusal too (tools/gate.py, runtime stage).
 """
 
+import contextlib
+import io
 import os
 import re
 import subprocess
@@ -34,6 +36,38 @@ class VariantTests(unittest.TestCase):
         self.assertIn("-march=x86-64-v2", v2)
         self.assertNotIn("-march=x86-64-v3", v2)
         self.assertTrue(toolchain.FMA_C.is_file())
+
+
+class CodeOptionTests(unittest.TestCase):
+    """The code options of the generated code (docs/dev/reference/build.md#code-options)."""
+
+    def test_defaults_and_changes(self):
+        defaults = toolchain.code_opts()
+        self.assertEqual(set(defaults), set(toolchain.CODE_OPTS))
+        name = next(iter(toolchain.CODE_OPTS))
+        flipped = toolchain.code_opts(f"{name}={int(not defaults[name])}")
+        self.assertEqual(flipped[name], not defaults[name])
+        self.assertEqual({k: v for k, v in flipped.items() if k != name},
+                         {k: v for k, v in defaults.items() if k != name})
+
+    def test_a_bad_entry_keeps_the_default(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            opts = toolchain.code_opts("no-such-option=1,light-passes=yes")
+        self.assertEqual(opts, toolchain.code_opts())
+        self.assertEqual(err.getvalue().count("ignored"), 2)
+
+    def test_defines_name_every_define_option(self):
+        opts = toolchain.code_opts()
+        defs = toolchain.opt_defines(opts)
+        want = [f"-D{what}={int(opts[n])}" for n, (kind, what, _d) in toolchain.CODE_OPTS.items() if kind == "define"]
+        self.assertEqual(defs, want)
+        for d in defs:
+            self.assertIn(d, toolchain.gen_flags("avx2"))
+
+    def test_flag_options_only_when_on(self):
+        off = dict.fromkeys(toolchain.CODE_OPTS, False)
+        self.assertEqual(toolchain.opt_flags(off, ["clang-that-is-not-run"]), [])
 
 
 class SourceTests(unittest.TestCase):

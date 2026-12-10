@@ -10,7 +10,8 @@
 //     plain exclusives LDXR/STXR are relaxed. mkw-recomp used acquire/release, which lets x86's store buffer reorder
 //     STLR x; LDAR y (Dekker-style code that is correct on the console);
 //   - exclusive helpers split by order (ldx/ldax, stx/stlx), as the lifter now emits one per form;
-//   - RT_TICK_HZ checked on this game: nn::os::GetSystemTickFrequency of 1.1.1's sdk returns 0x01dcd650.
+//   - RT_TICK_HZ checked on this game: nn::os::GetSystemTickFrequency of 1.1.1's sdk returns 0x01dcd650;
+//   - every helper always_inline (CPU_FL), as mkw-recomp f3ed691 (MIT) did for its light-passes build.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -45,6 +46,11 @@ _Static_assert(offsetof(Cpu, v) == 512, "v");
 
 typedef void (*GuestFn)(Cpu *);
 
+// Every helper of this header is always inlined: the generated C may be compiled without LLVM's inliner (the code
+// option light-passes, tools/cpu/toolchain.py), and a helper left as a call there costs a call per guest instruction
+// (mkw-recomp f3ed691 found clz32, sdiv32, subs32, lda8 ... left as calls). Undefined at the end of the header.
+#define CPU_FL static inline __attribute__((always_inline))
+
 // ---- runtime services (the runtime defines them in later phases; the generated C only calls them)
 void rt_dispatch(Cpu *c);                 // call the guest function at c->pc
 void rt_sj_owner(Cpu *c, GuestFn body, uint64_t lo, uint64_t hi);   // a setjmp caller's body
@@ -60,14 +66,14 @@ void rt_preempt(Cpu *c);                  // c->preempt was set: give the virtua
 uint64_t rt_ticks(void);
 
 // Host FP state is not the guest's: the generated code keeps FPCR/FPSR in Cpu (c->fpcr, zeroed with the Cpu).
-static inline uint64_t rt_get_fpcr(void) { return 0; }
-static inline uint64_t rt_get_fpsr(void) { return 0; }
-static inline void rt_set_fpcr(uint64_t v) { (void)v; }
-static inline void rt_set_fpsr(uint64_t v) { (void)v; }
+CPU_FL uint64_t rt_get_fpcr(void) { return 0; }
+CPU_FL uint64_t rt_get_fpsr(void) { return 0; }
+CPU_FL void rt_set_fpcr(uint64_t v) { (void)v; }
+CPU_FL void rt_set_fpsr(uint64_t v) { (void)v; }
 #if defined(__aarch64__)
 // The host FPCR of a thread running guest code mirrors c->fpcr's FZ (bit 24 on both) with RMode = nearest; the slow
 // paths of simd.h switch RMode around one operation, as on x86.
-static inline void rt_fpcr_sync(const Cpu *c) {
+CPU_FL void rt_fpcr_sync(const Cpu *c) {
     uint64_t cur, want;
     __asm__ volatile("mrs %0, fpcr" : "=r"(cur));
     want = (cur & ~((1ull << 24) | (3ull << 22))) | (c->fpcr & (1ull << 24));
@@ -77,7 +83,7 @@ static inline void rt_fpcr_sync(const Cpu *c) {
 // The MXCSR of a host thread running guest code mirrors c->fpcr: FTZ|DAZ = FPCR.FZ, RC = nearest (FPCR.RMode takes
 // the slow paths of simd.h, which switch RC around one operation). Set wherever FPCR or the host FP context changes:
 // MSR FPCR (recomp/lifter.py) and, in later phases, thread entry and host code calling guest code.
-static inline void rt_fpcr_sync(const Cpu *c) {
+CPU_FL void rt_fpcr_sync(const Cpu *c) {
     unsigned cur = __builtin_ia32_stmxcsr();
     unsigned want = (cur & ~0xE040u) | (c->fpcr & (1u << 24) ? 0x8040u : 0);   // FTZ 0x8000, DAZ 0x40, RC 0x6000
     if (cur != want) __builtin_ia32_ldmxcsr(want);
@@ -114,39 +120,39 @@ void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0);
 // doc: docs/dev/reference/lifter.md#exclusives
 // doc: docs/dev/reference/lifter.md#memory-order
 #define EXCL(N, T)                                                                         \
-    static inline uint64_t ldx##N(Cpu *c, uint64_t a) {                                    \
+    CPU_FL uint64_t ldx##N(Cpu *c, uint64_t a) {                                           \
         T v = __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_RELAXED);                        \
         c->excl_addr = a;                                                                  \
         c->excl_val = v;                                                                   \
         return v;                                                                          \
     }                                                                                      \
-    static inline uint64_t ldax##N(Cpu *c, uint64_t a) {                                   \
+    CPU_FL uint64_t ldax##N(Cpu *c, uint64_t a) {                                          \
         T v = __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_SEQ_CST);                        \
         c->excl_addr = a;                                                                  \
         c->excl_val = v;                                                                   \
         return v;                                                                          \
     }                                                                                      \
-    static inline uint32_t stx##N(Cpu *c, uint64_t a, uint64_t v) {                        \
+    CPU_FL uint32_t stx##N(Cpu *c, uint64_t a, uint64_t v) {                               \
         if (c->excl_addr != a) return 1;                                                   \
         c->excl_addr = ~0ull;                                                              \
         T expected = (T)c->excl_val;                                                       \
         return !__atomic_compare_exchange_n((T *)(uintptr_t)a, &expected, (T)v, 0,         \
                                             __ATOMIC_RELAXED, __ATOMIC_RELAXED);           \
     }                                                                                      \
-    static inline uint32_t stlx##N(Cpu *c, uint64_t a, uint64_t v) {                       \
+    CPU_FL uint32_t stlx##N(Cpu *c, uint64_t a, uint64_t v) {                              \
         if (c->excl_addr != a) return 1;                                                   \
         c->excl_addr = ~0ull;                                                              \
         T expected = (T)c->excl_val;                                                       \
         return !__atomic_compare_exchange_n((T *)(uintptr_t)a, &expected, (T)v, 0,         \
                                             __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);           \
     }                                                                                      \
-    static inline uint64_t lda##N(uint64_t a) {                                            \
+    CPU_FL uint64_t lda##N(uint64_t a) {                                                   \
         return __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_SEQ_CST);                       \
     }                                                                                      \
-    static inline uint64_t ldapr##N(uint64_t a) {                                          \
+    CPU_FL uint64_t ldapr##N(uint64_t a) {                                                 \
         return __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_ACQUIRE);                       \
     }                                                                                      \
-    static inline void stl##N(uint64_t a, uint64_t v) {                                    \
+    CPU_FL void stl##N(uint64_t a, uint64_t v) {                                           \
         __atomic_store_n((T *)(uintptr_t)a, (T)v, __ATOMIC_SEQ_CST);                       \
     }
 EXCL(8, uint8_t)
@@ -158,7 +164,7 @@ EXCL(64, uint64_t)
 // A pair of two W registers is a 64-bit exclusive and uses the 64-bit helpers. `acq` / `rel` pick the ordered forms
 // (LDAXP / STLXP); the lifter passes constants, so the branch folds.
 // doc: docs/dev/reference/lifter.md#exclusives
-static inline __uint128_t ldxp128(Cpu *c, uint64_t a, int acq) {
+CPU_FL __uint128_t ldxp128(Cpu *c, uint64_t a, int acq) {
     __uint128_t v = acq ? __atomic_load_n((__uint128_t *)(uintptr_t)a, __ATOMIC_SEQ_CST)
                         : __atomic_load_n((__uint128_t *)(uintptr_t)a, __ATOMIC_RELAXED);
     c->excl_addr = a;
@@ -166,7 +172,7 @@ static inline __uint128_t ldxp128(Cpu *c, uint64_t a, int acq) {
     c->excl_val_hi = (uint64_t)(v >> 64);
     return v;
 }
-static inline uint32_t stxp128(Cpu *c, uint64_t a, uint64_t lo, uint64_t hi, int rel) {
+CPU_FL uint32_t stxp128(Cpu *c, uint64_t a, uint64_t lo, uint64_t hi, int rel) {
     if (c->excl_addr != a) return 1;
     c->excl_addr = ~0ull;
     __uint128_t expected = ((__uint128_t)c->excl_val_hi << 64) | c->excl_val;
@@ -182,25 +188,25 @@ static inline uint32_t stxp128(Cpu *c, uint64_t a, uint64_t lo, uint64_t hi, int
 // loop. Return the old value. The loop's CAS is seq_cst whatever the instruction's A/R bits: on x86-64 every locked
 // read-modify-write is a full barrier anyway, so the stronger order costs nothing there.
 #define ATOMIC_MINMAX(N, T, S)                                                             \
-    static inline T atomic_smax##N(uint64_t a, T v) {                                      \
+    CPU_FL T atomic_smax##N(uint64_t a, T v) {                                             \
         T o = __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_RELAXED);                        \
         while (!__atomic_compare_exchange_n((T *)(uintptr_t)a, &o, (S)o > (S)v ? o : v, 1, \
                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {}        \
         return o;                                                                          \
     }                                                                                      \
-    static inline T atomic_smin##N(uint64_t a, T v) {                                      \
+    CPU_FL T atomic_smin##N(uint64_t a, T v) {                                             \
         T o = __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_RELAXED);                        \
         while (!__atomic_compare_exchange_n((T *)(uintptr_t)a, &o, (S)o < (S)v ? o : v, 1, \
                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {}        \
         return o;                                                                          \
     }                                                                                      \
-    static inline T atomic_umax##N(uint64_t a, T v) {                                      \
+    CPU_FL T atomic_umax##N(uint64_t a, T v) {                                             \
         T o = __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_RELAXED);                        \
         while (!__atomic_compare_exchange_n((T *)(uintptr_t)a, &o, o > v ? o : v, 1,       \
                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {}        \
         return o;                                                                          \
     }                                                                                      \
-    static inline T atomic_umin##N(uint64_t a, T v) {                                      \
+    CPU_FL T atomic_umin##N(uint64_t a, T v) {                                             \
         T o = __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_RELAXED);                        \
         while (!__atomic_compare_exchange_n((T *)(uintptr_t)a, &o, o < v ? o : v, 1,       \
                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {}        \
@@ -234,43 +240,43 @@ ATOMIC_MINMAX(64, uint64_t, int64_t)
 #define MKFLAGS(n, z, cy, v) \
     (((uint64_t)(n) << 31) | ((uint64_t)(z) << 30) | ((uint64_t)(cy) << 29) | ((uint64_t)(v) << 28))
 
-static inline uint64_t adds64(Cpu *c, uint64_t a, uint64_t b) {
+CPU_FL uint64_t adds64(Cpu *c, uint64_t a, uint64_t b) {
     uint64_t r = a + b;
     c->nzcv = MKFLAGS(r >> 63, r == 0, r < a, ((a ^ r) & (b ^ r)) >> 63);
     return r;
 }
-static inline uint64_t subs64(Cpu *c, uint64_t a, uint64_t b) {
+CPU_FL uint64_t subs64(Cpu *c, uint64_t a, uint64_t b) {
     uint64_t r = a - b;
     c->nzcv = MKFLAGS(r >> 63, r == 0, a >= b, ((a ^ b) & (a ^ r)) >> 63);
     return r;
 }
-static inline uint32_t adds32(Cpu *c, uint32_t a, uint32_t b) {
+CPU_FL uint32_t adds32(Cpu *c, uint32_t a, uint32_t b) {
     uint32_t r = a + b;
     c->nzcv = MKFLAGS(r >> 31, r == 0, r < a, ((a ^ r) & (b ^ r)) >> 31);
     return r;
 }
-static inline uint32_t subs32(Cpu *c, uint32_t a, uint32_t b) {
+CPU_FL uint32_t subs32(Cpu *c, uint32_t a, uint32_t b) {
     uint32_t r = a - b;
     c->nzcv = MKFLAGS(r >> 31, r == 0, a >= b, ((a ^ b) & (a ^ r)) >> 31);
     return r;
 }
-static inline uint64_t logic64(Cpu *c, uint64_t r) { c->nzcv = MKFLAGS(r >> 63, r == 0, 0, 0); return r; }
-static inline uint32_t logic32(Cpu *c, uint32_t r) { c->nzcv = MKFLAGS(r >> 31, r == 0, 0, 0); return r; }
+CPU_FL uint64_t logic64(Cpu *c, uint64_t r) { c->nzcv = MKFLAGS(r >> 63, r == 0, 0, 0); return r; }
+CPU_FL uint32_t logic32(Cpu *c, uint32_t r) { c->nzcv = MKFLAGS(r >> 31, r == 0, 0, 0); return r; }
 
 #define ADC_IMPL(N)                                                                        \
-    static inline uint##N##_t adc##N(Cpu *c, uint##N##_t a, uint##N##_t b) {               \
+    CPU_FL uint##N##_t adc##N(Cpu *c, uint##N##_t a, uint##N##_t b) {                      \
         return a + b + (uint##N##_t)FLAG_C(c);                                             \
     }                                                                                      \
-    static inline uint##N##_t sbc##N(Cpu *c, uint##N##_t a, uint##N##_t b) {               \
+    CPU_FL uint##N##_t sbc##N(Cpu *c, uint##N##_t a, uint##N##_t b) {                      \
         return a - b - 1 + (uint##N##_t)FLAG_C(c);                                         \
     }                                                                                      \
-    static inline uint##N##_t adcs##N(Cpu *c, uint##N##_t a, uint##N##_t b) {              \
+    CPU_FL uint##N##_t adcs##N(Cpu *c, uint##N##_t a, uint##N##_t b) {                     \
         uint##N##_t cin = FLAG_C(c), r = a + b + cin;                                      \
         int carry = cin ? r <= a : r < a;                                                  \
         c->nzcv = MKFLAGS(r >> (N - 1), r == 0, carry, ((a ^ r) & (b ^ r)) >> (N - 1));    \
         return r;                                                                          \
     }                                                                                      \
-    static inline uint##N##_t sbcs##N(Cpu *c, uint##N##_t a, uint##N##_t b) {              \
+    CPU_FL uint##N##_t sbcs##N(Cpu *c, uint##N##_t a, uint##N##_t b) {                     \
         return adcs##N(c, a, (uint##N##_t)~b);                                             \
     }
 ADC_IMPL(64)
@@ -284,7 +290,6 @@ ADC_IMPL(32)
 // condition, so F stays in registers and only the condition's own arithmetic remains.
 typedef struct { uint64_t a, b, nz; } Flags;
 enum { CC_EQ, CC_NE, CC_CS, CC_CC, CC_MI, CC_PL, CC_VS, CC_VC, CC_HI, CC_LS, CC_GE, CC_LT, CC_GT, CC_LE };
-#define CPU_FL static inline __attribute__((always_inline))
 
 CPU_FL int fl_cond(int cc, int n, int z, int cy, int v) {
     switch (cc) {
@@ -375,43 +380,44 @@ CPU_FL uint64_t fnz_nz(const Flags *f) { return f->nz; }
     CPU_FL U sbcs##N##f(Flags *f, int cin, U a, U b) { return adcs##N##f(f, cin, a, (U)~b); }
 FL_ADC(64, uint64_t)
 FL_ADC(32, uint32_t)
-#undef CPU_FL
 
 // ---- bit ops
 #define ROR64(v, r) ((uint64_t)(v) >> ((r) & 63) | (uint64_t)(v) << ((64 - ((r) & 63)) & 63))
 #define ROR32(v, r) ((uint32_t)(v) >> ((r) & 31) | (uint32_t)(v) << ((32 - ((r) & 31)) & 31))
-static inline uint64_t clz64(uint64_t v) { return v ? __builtin_clzll(v) : 64; }
-static inline uint32_t clz32(uint32_t v) { return v ? __builtin_clz(v) : 32; }
-static inline uint64_t cls64(uint64_t v) { return clz64(v ^ (uint64_t)((int64_t)v >> 1)) - 1; }
-static inline uint32_t cls32(uint32_t v) { return clz32(v ^ (uint32_t)((int32_t)v >> 1)) - 1; }
+CPU_FL uint64_t clz64(uint64_t v) { return v ? __builtin_clzll(v) : 64; }
+CPU_FL uint32_t clz32(uint32_t v) { return v ? __builtin_clz(v) : 32; }
+CPU_FL uint64_t cls64(uint64_t v) { return clz64(v ^ (uint64_t)((int64_t)v >> 1)) - 1; }
+CPU_FL uint32_t cls32(uint32_t v) { return clz32(v ^ (uint32_t)((int32_t)v >> 1)) - 1; }
 // PACGA's 32-bit code (lifter.py): a fixed mix of the value and the modifier. Real pointer authentication uses a key
 // the console never reveals; game code only compares codes it computed itself, so any deterministic function works.
 // (1.1.1's main and sdk have no PACGA; kept for the NRO of a later phase.)
-static inline uint32_t rt_pacga(uint64_t v, uint64_t mod) {
+CPU_FL uint32_t rt_pacga(uint64_t v, uint64_t mod) {
     uint64_t h = (v ^ (mod * 0x9E3779B97F4A7C15ull)) * 0xC2B2AE3D27D4EB4Full;
     return (uint32_t)((h ^ h >> 29) >> 32);
 }
-static inline uint64_t rbit64(uint64_t v) { return __builtin_bitreverse64(v); }
-static inline uint32_t rbit32(uint32_t v) { return __builtin_bitreverse32(v); }
-static inline uint32_t rev16_32(uint32_t v) { return ((v & 0x00ff00ffu) << 8) | ((v >> 8) & 0x00ff00ffu); }
-static inline uint64_t rev16_64(uint64_t v) {
+CPU_FL uint64_t rbit64(uint64_t v) { return __builtin_bitreverse64(v); }
+CPU_FL uint32_t rbit32(uint32_t v) { return __builtin_bitreverse32(v); }
+CPU_FL uint32_t rev16_32(uint32_t v) { return ((v & 0x00ff00ffu) << 8) | ((v >> 8) & 0x00ff00ffu); }
+CPU_FL uint64_t rev16_64(uint64_t v) {
     return ((v & 0x00ff00ff00ff00ffull) << 8) | ((v >> 8) & 0x00ff00ff00ff00ffull);
 }
-static inline uint64_t rev32_64(uint64_t v) {
+CPU_FL uint64_t rev32_64(uint64_t v) {
     return ((uint64_t)__builtin_bswap32((uint32_t)v)) | ((uint64_t)__builtin_bswap32((uint32_t)(v >> 32)) << 32);
 }
-static inline uint64_t udiv64(uint64_t a, uint64_t b) { return b ? a / b : 0; }
-static inline uint32_t udiv32(uint32_t a, uint32_t b) { return b ? a / b : 0; }
-static inline uint64_t sdiv64(uint64_t a, uint64_t b) {
+CPU_FL uint64_t udiv64(uint64_t a, uint64_t b) { return b ? a / b : 0; }
+CPU_FL uint32_t udiv32(uint32_t a, uint32_t b) { return b ? a / b : 0; }
+CPU_FL uint64_t sdiv64(uint64_t a, uint64_t b) {
     if (!b) return 0;
     if ((int64_t)a == INT64_MIN && (int64_t)b == -1) return a;
     return (uint64_t)((int64_t)a / (int64_t)b);
 }
-static inline uint32_t sdiv32(uint32_t a, uint32_t b) {
+CPU_FL uint32_t sdiv32(uint32_t a, uint32_t b) {
     if (!b) return 0;
     if ((int32_t)a == INT32_MIN && (int32_t)b == -1) return a;
     return (uint32_t)((int32_t)a / (int32_t)b);
 }
+
+#undef CPU_FL
 
 // Portable FP/SIMD helpers (gen.py includes simd.h itself as well).
 #if !defined(__cplusplus)

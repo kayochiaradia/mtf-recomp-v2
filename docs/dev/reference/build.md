@@ -57,6 +57,21 @@ Use the noavx2 build instead (build/bin/noavx2/mtf-recomp.exe; tools/build/build
 A CPU below x86-64-v2 is told that no build runs on it. `MTF_TEST_CPU_LEVEL=N` makes the check believe the CPU is at
 level N (tests only; the gate runs the `avx2` build with level 2 and expects exit 4 and the word `noavx2`).
 
+### Code options
+
+(Plano 4.) How the generated game code is compiled beyond the variant's flags: one table, `CODE_OPTS` in
+`tools/cpu/toolchain.py`, that the build (`--code-opts NAME=0|1,...`) and the differential test
+(`tools/cpu/lift_diff.py --code-opts`) both read. Each option ports one change of a reference project
+(`docs/research/lifter-speed-references.md`) and is on by default only where it measured better (`lifter.md#speed`).
+An option is either LLVM flags for the generated C, probed once per build with the build's own clang command (a clang
+that refuses them compiles without them and the build prints a note), or a macro of `runtime/cpu` set to 1 or 0 for
+the runtime and the generated C alike. A changed option changes the flags hash of the objects it reaches, so they are
+rebuilt.
+
+| Option | Kind | Default | What it does |
+|---|---|---|---|
+| `light-passes` | LLVM flags | on | `-O1` without LLVM's optional module passes (the inliner, ipsccp, globalopt, function-attrs and others: `LIGHT_PASSES`), mkw-recomp f3ed691; needs LLVM 22 or later. `runtime/cpu/cpu.h`'s helpers are `always_inline` whatever the option, so they stay expanded without the inliner. Measured (`lifter.md#speed`): 0.43 % less code, the 209 generated objects compile in 78.6 s instead of 89.3 s, CPU time the same within the runs' spread |
+
 ### Third-party libraries
 
 (Phase 5a3.) One library is linked: libvpx 1.17.0, the VP9 decoder behind `nn::codec` (decision 0009,
@@ -243,6 +258,7 @@ Build (`tools/build/build.py`):
 | `--jobs N` | logical processors | parallel compiles |
 | `--clean` | off | drop the variant's cached objects first |
 | `--no-capture` | off | a game build stops after the first build when no NRO was captured yet (`nro-module.md#setup-order`) |
+| `--code-opts NAME=0\|1,...` | the table's defaults | change code options of the generated code ([Code options](#code-options)); a bad entry warns and keeps the default |
 | `MTF_CLANG` | found | the clang to use |
 
 Runtime (the table `runtime/core/base/cfg_table.toml`, `settings.md#the-table`; each is `--key value`,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,8 +28,70 @@ FMA_C = ROOT / 'runtime' / 'cpu' / 'fma.c'
 
 
 def gen_flags(variant: str = 'avx2') -> list[str]:
-    """The flags generated C is compiled with, for one CPU variant."""
-    return ['-std=gnu11', '-O1', '-fno-strict-aliasing', VARIANTS[variant], '-Wall', '-Wextra']
+    """The flags generated C is compiled with, for one CPU variant (with the default code options' macros)."""
+    return ['-std=gnu11', '-O1', '-fno-strict-aliasing', VARIANTS[variant], '-Wall', '-Wextra',
+            *opt_defines(code_opts())]
+
+
+# The code options of the generated game code (docs/dev/reference/build.md#code-options), each ported from a reference
+# project and measured on its own (plano-4, lote 1). A 'flags' option adds LLVM flags to the generated C's compile; the
+# flags are LLVM's own, so a clang that does not take them (probed once per run) compiles without them and says so.
+# A 'define' option sets a macro of runtime/cpu (1 on, 0 off) for the generated C and the runtime alike. The third
+# field is the default: on only where the measurement showed a gain.
+# -O1 without LLVM's optional module passes (inliner, ipsccp, globalopt, function-attrs, ...): mkw-recomp f3ed691's
+# LIGHT_PASSES (MIT; the idea is Longshot's, GPL-3.0, idea only). runtime/cpu/cpu.h's helpers are always_inline, so they
+# stay expanded without the inliner. -opt-disable is LLVM 22's.
+LIGHT_PASSES = (
+    'ipsccp', 'called-value-propagation', 'globalopt', 'openmp-opt', 'deadargelim', 'globaldce', 'elim-avail-extern',
+    'rpo-function-attrs', 'function-attrs', 'constmerge', 'cg-profile', 'rel-lookup-table-converter', 'inline',
+    'inliner-ml-advisor-release',
+)
+CODE_OPTS = {
+    'light-passes': ('flags', ['-mllvm', '-opt-disable=' + ','.join(LIGHT_PASSES), '-mllvm',
+                               '-opt-bisect-verbose=false'], True),
+}
+
+
+def code_opts(spec: str = '') -> dict[str, bool]:
+    """The code options: the defaults, changed by a spec 'name=0,name=1'. A bad entry warns and keeps the default."""
+    out = {name: default for name, (_kind, _what, default) in CODE_OPTS.items()}
+    for item in filter(None, (s.strip() for s in spec.split(','))):
+        name, _, val = item.partition('=')
+        if name not in CODE_OPTS or val not in ('0', '1'):
+            print(f'warning: code option {item!r} ignored: expected name=0 or name=1 with a name of '
+                  f'{", ".join(CODE_OPTS)}', file=sys.stderr)
+            continue
+        out[name] = val == '1'
+    return out
+
+
+def opt_defines(opts: dict[str, bool]) -> list[str]:
+    """-D flags of the 'define' code options (runtime and generated C alike)."""
+    return [f'-D{what}={int(opts[name])}' for name, (kind, what, _d) in CODE_OPTS.items() if kind == 'define']
+
+
+_TAKES: dict[tuple, bool] = {}
+
+
+def opt_flags(opts: dict[str, bool], cmd: list[str]) -> list[str]:
+    """LLVM flags of the 'flags' code options that are on, for the generated C; cmd runs the clang (a WSL prefix
+    included). An option the clang refuses is left out with a message: the code then builds as without it."""
+    out = []
+    for name, (kind, what, _d) in CODE_OPTS.items():
+        if kind != 'flags' or not opts[name]:
+            continue
+        key = (*cmd, *what)
+        if key not in _TAKES:
+            probe = 'int f(int x) { return x; }\n'
+            r = subprocess.run([*cmd, '-O1', *what, '-x', 'c', '-S', '-o', '-', '-'], input=probe, capture_output=True,
+                               text=True, check=False)  # fmt: skip
+            _TAKES[key] = r.returncode == 0
+            if not _TAKES[key]:
+                print(f'note: {cmd[-1]} does not take the flags of code option {name}; the generated C builds without '
+                      f'them', file=sys.stderr)
+        if _TAKES[key]:
+            out += what
+    return out
 
 
 GEN_FLAGS = gen_flags('avx2')
