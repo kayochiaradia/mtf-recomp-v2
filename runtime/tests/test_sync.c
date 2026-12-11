@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "base/result.h"
+#include "kernel/kernel.h"
+#include "kernel/wait_stats.h"
 #include "selftest.h"
 
 #define W 0x40000000u   // the waiters bit of a mutex word
@@ -110,6 +112,78 @@ static void t_mutex(Cpu *c) {
     st_svc(c, 0x16, 1, (uint64_t)h1);
 }
 
+enum { HANDOVER_ROUNDS = 4 };
+typedef struct {
+    uint32_t mutex;
+    uint64_t hold_ns;
+} HandoverJob;
+
+static void handover_worker(Cpu *c) {
+    uint64_t addr = c->x[0];   // the mutex is the first word
+    HandoverJob *job = (HandoverJob *)(uintptr_t)addr;
+    uint32_t tag = kern_self_handle_value();
+    for (int i = 0; i < HANDOVER_ROUNDS; i++) {
+        lock(c, addr, tag);
+        unlock(c, addr, tag);
+    }
+    // Main is awake but cannot resume until this worker gives up their shared virtual core.
+    uint64_t start = plat_now_ns();
+    plat_sleep_ns(2000000);
+    job->hold_ns = plat_now_ns() - start;
+    st_svc(c, 0x0A, 0);
+}
+
+// doc: docs/dev/reference/threads.md#wait-counters
+static void t_wait_stats(Cpu *c) {
+    uint64_t addr = st_alloc(sizeof(HandoverJob));
+    uint32_t tag = kern_self_handle_value();
+    lock(c, addr, tag);
+    KernWaitStats before = {0}, after = {0}, idle = {0};
+    uint64_t max_ns = 0;
+    CHECK(kern_wait_stats_read(&before, &max_ns));
+    uint32_t worker = st_thread(c, handover_worker, addr, 44, (int)st_svc(c, 0x10, 0));
+    // On one core, seeing W after a yield proves the worker reached its kernel sleep. After each grant the owner
+    // tries to take the mutex again while the grantee still needs that core. Each round forces two sleeps.
+    while (!(ld(addr) & W)) st_svc(c, 0x0B, 1, 0);
+    for (int i = 0; i < HANDOVER_ROUNDS; i++) {
+        unlock(c, addr, tag);
+        lock(c, addr, tag);
+    }
+    unlock(c, addr, tag);
+    CHECK(kern_wait_stats_read(&after, &max_ns));
+    CHECK_EQ(after.sleeps[WK_MUTEX] - before.sleeps[WK_MUTEX], 2 * HANDOVER_ROUNDS);
+    CHECK_EQ(after.handovers - before.handovers, 2 * HANDOVER_ROUNDS);
+    uint64_t hold_ns = ((HandoverJob *)(uintptr_t)addr)->hold_ns;
+    CHECK(hold_ns > 0 && max_ns >= hold_ns);
+    CHECK(after.handover_max_ns >= max_ns);
+    CHECK(after.handover_ns - before.handover_ns >= max_ns);
+    CHECK(after.asleep_ns[WK_MUTEX] - before.asleep_ns[WK_MUTEX] >= after.handover_ns - before.handover_ns);
+    uint64_t count = 0;
+    for (int i = 0; i < HANDOVER_BUCKETS; i++) count += after.histogram[i] - before.histogram[i];
+    CHECK_EQ(count, after.handovers - before.handovers);
+    CHECK(kern_wait_stats_read(&idle, &max_ns));
+    CHECK_EQ(max_ns, 0);
+    CHECK_EQ(idle.handover_ns, after.handover_ns);
+    CHECK_EQ(idle.sleeps[WK_MUTEX], after.sleeps[WK_MUTEX]);
+    CHECK_EQ(st_svc(c, 0x16, 1, worker), 0);
+
+    // A poll and then a timeout of each remaining kind: only the second call sleeps.
+    uint64_t key = st_alloc(4);
+    for (int ns = 0; ns <= 1000000; ns += 1000000) {
+        lock(c, addr, tag);
+        CHECK_EQ(st_svc(c, 0x1C, 4, addr, key, tag, ns), R_TIMED_OUT);
+        CHECK_EQ(st_svc(c, 0x34, 4, addr, 2, 0, ns), R_TIMED_OUT);
+        CHECK_EQ(st_svc(c, 0x18, 4, 0, 0, 0, ns), R_TIMED_OUT);
+        st_svc(c, 0x0B, 1, ns);   // zero yields
+    }
+    CHECK(kern_wait_stats_read(&after, &max_ns));
+    for (int k = 1; k < WK_COUNT; k++) {
+        CHECK_EQ(after.sleeps[k] - idle.sleeps[k], k != WK_MUTEX);
+        if (k != WK_MUTEX) CHECK(after.asleep_ns[k] > idle.asleep_ns[k]);
+    }
+    CHECK_EQ(max_ns, 0);
+}
+
 typedef struct {
     uint64_t mutex, key;
     uint32_t tag_consumer;
@@ -210,6 +284,7 @@ static void t_arbiter(Cpu *c) {
 // the thread entries, registered as guest code before the dispatch table is built
 static void setup(void) {
     st_guest_fn("<selftest mutex worker>", mutex_worker);
+    st_guest_fn("<selftest hand-over worker>", handover_worker);
     st_guest_fn("<selftest condvar consumer>", cv_consumer);
     st_guest_fn("<selftest arbiter waiter>", arb_waiter);
 }
@@ -252,6 +327,7 @@ const SelfTest st_sync[] = {
     {"handles-events", setup, t_events},
     {"events-cancel-debug", NULL, t_events_more},
     {"mutex", NULL, t_mutex},
+    {"wait-stats", NULL, t_wait_stats},
     {"condvar", NULL, t_condvar},
     {"arbiter", NULL, t_arbiter},
     {NULL, NULL, NULL},

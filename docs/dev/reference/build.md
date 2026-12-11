@@ -282,6 +282,7 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 | `config-dir` | `MTF_CONFIG_DIR` | `build/config` | the folder of the player's `settings.toml` (`settings.md#where-the-file-is`) |
 | `language` | `MTF_LANGUAGE` | `auto` | the console's system language: a LanguageCode (`en-US`, `pt-BR`, `ja`...) or `auto`, the computer's (`services.md#system-settings`) |
 | `trace-svc` | `MTF_TRACE_SVC` | 0 | log every SVC with its arguments and result |
+| `wait-stats` | `MTF_WAIT_STATS` | 0 | measure kernel sleeps, mutex hand-over time and kernel-lock contention per frame and over the run (`threads.md#wait-counters`) |
 | `trace-ipc` | `MTF_TRACE_IPC` | 0 | log every IPC request (the first of each service and command is always logged) and each RomFS read with its offset and size; `tools/survey/cra.py reads <log>` names the files of `42` read, with the time of their first read |
 | `fnprof` | `MTF_FNPROF` | 0 | record every guest function entered, in first-entry order with counts (`<log>-calls.tsv`) |
 | `ipc-yield` | `MTF_IPC_YIELD` | 1 | a thread waiting for a service gives its virtual core up, as on the console (`threads.md#virtual-cores`) |

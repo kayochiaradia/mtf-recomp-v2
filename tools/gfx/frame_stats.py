@@ -5,8 +5,9 @@ doc: docs/dev/reference/vk-present.md#frame-statistics
 Why: the log's end-of-run line mixes the boot, the loads and the scenes; a measurement names a scene. This reads
 <log>-vk-frames.tsv (one line per frame shown: frame, display_ns, queued_to_done_ms, done_to_shown_ms, shown_ms,
 gpu_ms, then what the back end did since the previous line: pipelines, pipeline_ms, upload_mib, record_ms,
-game_wait_ms; runtime/gfx/vk/vk_present.c) and <log>-frames.tsv (the guest's presents: the presenting thread's CPU
-time, runtime/app/frames.c), and prints per scene: frames, fps, frame-time p50/p90/p99/max, frames over 17, 20 and
+game_wait_ms; runtime/gfx/vk/vk_present.c) and <log>-frames.tsv (the guest's presents, including presenting-thread
+CPU time and kernel waits, docs/dev/reference/threads.md#wait-counters), and prints per scene:
+frames, fps, frame-time p50/p90/p99/max, frames over 17, 20 and
 33 ms, the GPU work per frame, the presenting thread's CPU time, and the longest hitches with what happened in them.
 
 Run: uv run python tools/gfx/frame_stats.py build/logs/<run>.log --scene title:900-1500 --scene court:2700-3300
@@ -72,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     if not vk or "gpu_ms" not in vk[0]:
         print(f"frame_stats: {vk_path} has no gpu_ms column: a run of an older build", file=sys.stderr)
         return 2
-    guest = {int(r["frame"]): float(r["thread_cpu_ms"]) for r in _read(guest_path)} if guest_path.exists() else {}
+    guest_rows = {int(r["frame"]): r for r in _read(guest_path)} if guest_path.exists() else {}
+    guest = {frame: float(r["thread_cpu_ms"]) for frame, r in guest_rows.items()}
     scenes = a.scene or [f"all:{vk[0]['frame']}-{vk[-1]['frame']}"]
     for sc in scenes:
         name, _, rng = sc.partition(":")
@@ -83,10 +85,16 @@ def main(argv: list[str] | None = None) -> int:
               f"{s['over20']}/{s['over33']}; GPU work mean {s['gpu_mean']:.2f} p99 {s['gpu_p99']:.2f} ms; presenting "
               f"thread CPU {s['cpu_mean']:.2f} ms")
         for gap, r in s["hitches"][: a.hitches]:  # type: ignore[index]
+            waits = guest_rows.get(int(r["frame"]), {})
+            mutex = ""
+            if waits.get("mutex_sleeps"):
+                mutex = (f", {waits['mutex_sleeps']} mutex sleeps, hand-over {waits['mutex_handover_ms']} ms total "
+                         f"({waits['mutex_handover_max_ms']} ms max), kern_lock waited {waits['kern_lock_wait_ms']} ms "
+                         f"across {waits['kern_lock_contended']} acquisitions")
             print(f"  hitch: frame {r['frame']} {gap:.1f} ms after the previous: GPU {float(r['gpu_ms']):.2f} ms, "
                   f"{r.get('pipelines', '?')} pipelines in {r.get('pipeline_ms', '?')} ms, "
                   f"{r.get('upload_mib', '?')} MiB uploaded, recording {r.get('record_ms', '?')} ms, "
-                  f"the game waited {r.get('game_wait_ms', '?')} ms")
+                  f"the game waited {r.get('game_wait_ms', '?')} ms{mutex}")
     return 0
 
 

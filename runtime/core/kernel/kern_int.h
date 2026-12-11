@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "kernel.h"
+#include "wait_stats.h"
 #include "platform/platform.h"
 #include "dispatch.h"
 
@@ -29,7 +30,7 @@ struct KObject {
 struct WaitNode { RtThread *t; WaitNode *next; KObject *obj; };
 
 enum { TS_CREATED, TS_RUNNABLE, TS_EXITED };
-enum { WK_NONE, WK_SYNC, WK_MUTEX, WK_CONDVAR, WK_ARBITER, WK_SLEEP, WK_IPC };
+enum { WK_IPC = WK_COUNT };   // service execution off-core, outside thread_sleep_locked
 
 struct RtThread {
     KObject obj;                       // signaled once exited
@@ -45,6 +46,7 @@ struct RtThread {
     PlatThread *host;
     // waiting
     int wait_kind, woken, cancel;
+    uint64_t handover_start_ns;        // successful mutex grant, consumed on return to a core (G)
     uint32_t wait_result;
     int wait_index;
     WaitNode nodes[MAX_WAIT_OBJS];
