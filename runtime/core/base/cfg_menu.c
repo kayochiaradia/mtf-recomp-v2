@@ -83,12 +83,61 @@ static CfgShown shown(CfgStore *s, const CfgRow *r, int *rule, int *about) {
     return CFG_SHOWN;
 }
 
+// ---- presets: a row whose value is its rows'. doc: docs/dev/reference/settings.md#presets
+// The level of preset p whose values its rows all show; -1: none (Custom).
+static int preset_level(CfgStore *s, const CfgPreset *p) {
+    const CfgTable *t = cfg_store_table(s);
+    for (int l = 0; l < p->nlevels; l++) {
+        int all = 1;
+        for (int k = 0; k < p->nmembers && all; k++) {
+            int o = t->rows[p->members[k]].option;
+            char v[256];
+            cfg_store_shown(s, o, v, sizeof v);
+            all = same_value(&t->options[o], v, p->levels[l].values[k]);
+        }
+        if (all) return l;
+    }
+    return -1;
+}
+
+static void preset_state(CfgStore *s, const CfgPreset *p, CfgRowState *out) {
+    const CfgTable *t = cfg_store_table(s);
+    int l = preset_level(s, p);
+    snprintf(out->value, sizeof out->value, "%s", l >= 0 ? p->levels[l].value : CFG_PRESET_CUSTOM);
+    out->value_text = l >= 0 ? p->levels[l].label : p->custom_label;
+    out->at_default = 1;
+    for (int k = 0; k < p->nmembers; k++) {
+        int o = t->rows[p->members[k]].option;
+        char v[256];
+        out->pending_restart |= cfg_store_shown(s, o, v, sizeof v);
+        out->at_default &= same_value(&t->options[o], v, cfg_store_default(s, o));
+    }
+}
+
+// Every row's check first, then the rows set: a level is all of its values or none.
+static CfgSetResult preset_set(CfgStore *s, const CfgRow *r, const char *value, char *why, size_t cap) {
+    const CfgTable *t = cfg_store_table(s);
+    const CfgPreset *p = r->preset;
+    if (!strcmp(value, CFG_PRESET_CUSTOM)) return CFG_SET_SAME;
+    int l = 0;
+    while (l < p->nlevels && strcmp(p->levels[l].value, value)) l++;
+    if (l == p->nlevels) return snprintf(why, cap, "not one of %s's levels", r->id), CFG_SET_BAD_VALUE;
+    for (int k = 0; k < p->nmembers; k++)
+        if (!cfg_store_valid(s, t->rows[p->members[k]].option, p->levels[l].values[k], why, cap))
+            return CFG_SET_BAD_VALUE;
+    int n = 0;
+    for (int k = 0; k < p->nmembers; k++)
+        n += cfg_store_choose(s, t->rows[p->members[k]].option, p->levels[l].values[k]);
+    return n ? CFG_SET_DONE : CFG_SET_SAME;
+}
+
 void cfg_menu_row_state(CfgStore *s, int row, CfgRowState *out) {
     const CfgTable *t = cfg_store_table(s);
     memset(out, 0, sizeof *out);
     if (row < 0 || row >= t->nrows) return;
     const CfgRow *r = &t->rows[row];
     out->shown = shown(s, r, &out->rule, &out->about);
+    if (r->preset) preset_state(s, r->preset, out);
     if (r->option < 0) return;
     const CfgOption *o = &t->options[r->option];
     out->pending_restart = cfg_store_shown(s, r->option, out->value, sizeof out->value);
@@ -104,6 +153,20 @@ int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap) {
     if (row < 0 || row >= t->nrows) return 0;
     const CfgRow *r = &t->rows[row];
     int n = 0;
+    if (r->preset) {
+        const CfgPreset *p = r->preset;
+        for (int l = 0; l < p->nlevels; l++, n++)
+            if (n < cap) {
+                out[n] = (CfgChoiceItem){.label = p->levels[l].label, .help = p->levels[l].help};
+                snprintf(out[n].value, sizeof out[n].value, "%s", p->levels[l].value);
+            }
+        if (preset_level(s, p) < 0) {
+            if (n < cap)
+                out[n] = (CfgChoiceItem){.value = CFG_PRESET_CUSTOM, .label = p->custom_label, .help = p->custom_help};
+            n++;
+        }
+        return n;
+    }
     for (int c = 0; c < r->nchoices; c++, n++)
         if (n < cap) {
             out[n] = (CfgChoiceItem){.label = r->choices[c].label, .help = r->choices[c].help};
@@ -123,6 +186,7 @@ CfgSetResult cfg_menu_set(CfgStore *s, int row, const char *value, char *why, si
     const CfgTable *t = cfg_store_table(s);
     if (row < 0 || row >= t->nrows) return snprintf(why, cap, "no such row"), CFG_SET_NO_ROW;
     const CfgRow *r = &t->rows[row];
+    if (r->preset) return preset_set(s, r, value, why, cap);
     if (r->option < 0) return snprintf(why, cap, "%s has no value to set", r->id), CFG_SET_NO_VALUE;
     if (!cfg_store_valid(s, r->option, value, why, cap)) return CFG_SET_BAD_VALUE;
     return cfg_store_choose(s, r->option, value) ? CFG_SET_DONE : CFG_SET_SAME;
@@ -144,6 +208,15 @@ static void covered(const CfgTable *t, int page, unsigned char *in) {
 int cfg_menu_restore(CfgStore *s, CfgRestore what, int index) {
     const CfgTable *t = cfg_store_table(s);
     unsigned char pages[256] = {0};
+    const CfgPreset *p = what == CFG_RESTORE_ROW && index >= 0 && index < t->nrows ? t->rows[index].preset : NULL;
+    if (p) {
+        int n = 0;
+        for (int k = 0; k < p->nmembers; k++) {
+            int o = t->rows[p->members[k]].option;
+            n += cfg_store_choose(s, o, cfg_store_default(s, o));
+        }
+        return n;
+    }
     if (what == CFG_RESTORE_PAGE) {
         if (index < 0 || index >= t->npages || t->npages > (int)sizeof pages) return 0;
         covered(t, index, pages);

@@ -295,6 +295,8 @@ static int row_values(const CfgRow *row, const char **v, int cap) {
     static char lo[24], hi[24];
     int n = 0;
     if (row->kind == CFG_KIND_TOGGLE) v[n++] = "1", v[n++] = "0";
+    else if (row->kind == CFG_KIND_PRESET)   // its levels; Custom is drawn when a row under it is changed alone
+        for (int k = 0; k < row->preset->nlevels && n < cap; k++) v[n++] = row->preset->levels[k].value;
     else if (row->kind == CFG_KIND_CHOICE)
         for (int c = 0; c < row->nchoices && n < cap; c++) v[n++] = row->choices[c].value;
     else if (row->kind == CFG_KIND_SLIDER) {
@@ -365,6 +367,100 @@ static void t_menu_fit(Cpu *c) {
     rt_log("selftest: ui-menu-fit: %d drawings checked", draws);
     ui_list_free(&l);
     ui_strings_language(was), ui_fonts_language(was);
+}
+
+// ---- a preset row in the menu (plano-23 stage 5), on a made-up table: left and right step through its levels, a row
+// under it changed alone makes it Custom (then right goes back to the first level), X restores its rows; the rows
+// under it are drawn indented by UI_UNDER_INDENT. doc: docs/dev/reference/ui.md#the-menu
+static const CfgOption PM_OPTIONS[] = {{"pm-detail", "PM_DETAIL", CFG_STR, "mid", 0, 0, "detail", 1},
+                                       {"pm-filter", "PM_FILTER", CFG_BOOL, "1", 0, 1, "filter", 2}};
+static const CfgChoice PM_DETAIL[] = {{"low", "pm.d.low", NULL}, {"mid", "pm.d.mid", NULL}, {"high", "pm.d.high", NULL}};
+static const CfgChoice PM_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
+static const int PM_MEMBERS[] = {1, 2};
+static const char *const PM_LOW[] = {"low", "0"}, *const PM_NORMAL[] = {"mid", "1"}, *const PM_HIGH[] = {"high", "1"};
+static const CfgLevel PM_LEVELS[] = {{"low", "pm.low", "pm.low.help", PM_LOW},
+                                     {"normal", "pm.normal", "pm.normal.help", PM_NORMAL},
+                                     {"high", "pm.high", "pm.high.help", PM_HIGH}};
+static const CfgPreset PM_PRESET = {PM_MEMBERS, 2, PM_LEVELS, 3, "pm.custom", "pm.custom.help"};
+static const CfgRow PM_ROWS[] = {
+    {.id = "pm-look", .option = -1, .kind = CFG_KIND_PRESET, .applies = CFG_APPLIES_RESTART, .list = -1,
+     .opens = -1, .label = "pm.look", .help = "pm.look.help", .preset = &PM_PRESET},
+    {.id = "pm-detail", .option = 0, .order = 1, .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART,
+     .choices = PM_DETAIL, .nchoices = 3, .list = -1, .opens = -1, .label = "pm.detail", .help = "pm.detail.help",
+     .flags = CFG_ROW_STRICT | CFG_ROW_UNDER},
+    {.id = "pm-filter", .option = 1, .order = 2, .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE,
+     .choices = PM_TOGGLE, .nchoices = 2, .list = -1, .opens = -1, .label = "pm.filter", .help = "pm.filter.help",
+     .flags = CFG_ROW_UNDER},
+};
+static const CfgPage PM_PAGES[] = {{"pm", "pm.page", NULL, CFG_PAGE_TAB}};
+static const CfgSection PM_SECTIONS[] = {{"q", "pm.section", 0}};
+static const CfgTable PM = {PM_OPTIONS, 2, PM_ROWS, 3, PM_PAGES, 1, PM_SECTIONS, 1, NULL, 0};
+
+// The x where the recorded text t starts; -1 when it was not drawn.
+static float drawn_at(const UiTextSeen *seen, int n, const char *t) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(seen[i].text, t)) return seen[i].x0;
+    return -1;
+}
+
+static void t_menu_preset(Cpu *c) {
+    (void)c;
+    char why[256], text[96];
+    ui_strings_language("en");
+    char *argv[] = {"mtf-recomp"};
+    CfgSources src = {1, argv, ".", no_env, NULL};
+    CfgStore *s = cfg_store_new(&PM, &src);
+    UiMenu m = {0};
+    ui_menu_init(&m, s);
+    ui_menu_refresh(&m, 1);
+    CHECK_EQ(focused_row(&m), 0);
+    ui_menu_value_text(&m, 0, text, sizeof text);
+    CHECK(!strcmp(text, "pm.normal"));   // its rows' defaults: the level normal (an unknown key shows as itself)
+    ui_menu_default_text(&m, 0, text, sizeof text);
+    CHECK(!strcmp(text, "pm.normal"));
+    CHECK(!strcmp(ui_menu_value_help(&m, 0), "pm.normal.help"));
+    act(&m, UI_ACT_RIGHT, 0);
+    CHECK(!strcmp(value_of(s, "pm-look"), "high") && !strcmp(value_of(s, "pm-detail"), "high"));
+    CHECK_EQ(ui_menu_restart_count(&m), 1);   // detail's change waits
+    act(&m, UI_ACT_RIGHT, 0);                 // wraps to the first level
+    CHECK(!strcmp(value_of(s, "pm-look"), "low") && !strcmp(value_of(s, "pm-filter"), "0"));
+    act(&m, UI_ACT_LEFT, 0);
+    CHECK(!strcmp(value_of(s, "pm-look"), "high"));
+    act(&m, UI_ACT_DOWN, 0);                  // detail, under it
+    CHECK_EQ(focused_row(&m), 1);
+    act(&m, UI_ACT_LEFT, 0);                  // high -> mid: filter on, detail mid is normal; -> low with filter on
+    act(&m, UI_ACT_LEFT, 0);
+    CHECK(!strcmp(value_of(s, "pm-detail"), "low") && !strcmp(value_of(s, "pm-look"), CFG_PRESET_CUSTOM));
+    ui_menu_value_text(&m, 0, text, sizeof text);
+    CHECK(!strcmp(text, "pm.custom") && !strcmp(ui_menu_value_help(&m, 0), "pm.custom.help"));
+    act(&m, UI_ACT_UP, 0);
+    act(&m, UI_ACT_RIGHT, 0);                 // from Custom (the last value) to the first level
+    CHECK(!strcmp(value_of(s, "pm-look"), "low"));
+    act(&m, UI_ACT_DEFAULT, 0);               // X on the preset: its rows' defaults
+    CHECK(!strcmp(value_of(s, "pm-look"), "normal") && !strcmp(value_of(s, "pm-detail"), "mid"));
+    CHECK(!strcmp(value_of(s, "pm-filter"), "1"));
+    CHECK_EQ(cfg_menu_set(s, 0, CFG_PRESET_CUSTOM, why, sizeof why), CFG_SET_SAME);
+    // drawn: the rows under it start UI_UNDER_INDENT further right than its own label (all at their defaults: no dot)
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    CHECK(fonts);
+    if (fonts) {
+        static UiTextSeen seen[200];
+        UiViewOptions vo = {0, "keyboard", 0};
+        UiList l = {0};
+        int n = 0;
+        ui_list_begin(&l, 1920, 1080, 1.0f);
+        ui_text_record(seen, 200, &n);
+        ui_view_draw(&l, &m, &vo);
+        ui_text_record(NULL, 0, NULL);
+        float look = drawn_at(seen, n, "pm.look"), detail = drawn_at(seen, n, "pm.detail");
+        float filter = drawn_at(seen, n, "pm.filter");
+        CHECK(look > 0 && detail > 0 && filter > 0);
+        CHECK(fabsf(detail - look - UI_UNDER_INDENT) < 0.5f && fabsf(filter - detail) < 0.5f);
+        ui_list_free(&l);
+    }
+    ui_menu_free(&m);
+    cfg_store_free(s);
 }
 
 // ---- the controls: what each key, button and click becomes
@@ -578,6 +674,44 @@ static void t_mailbox(Cpu *c) {
     CHECK_EQ(st.drawn, 0);
 }
 
+// window-size (plano-23 stage 2), from ui-appliers: the size reaches the present thread's request; a bad size is
+// refused with the check's reason; a size dragged by hand is saved and listed by the row; in full screen the row is
+// hidden and a size chosen meanwhile is kept for leaving it. Leaves full screen on and 1280x720 chosen.
+static void appliers_window_size(CfgStore *s) {
+    char why[256], size[24];
+    int mode, full, remake, pending, ws = cfg_menu_row(s, "window-size");
+    CfgRowState st;
+#define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
+    SET("window-size", "1920x1080");
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1920x1080") && pending == 1);
+    CHECK_EQ(cfg_menu_set(s, ws, "320x200", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(strstr(why, "640x360") != NULL);
+    CHECK_EQ(cfg_menu_set(s, ws, "big", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(vk_present_window_dragged(1700, 956), 1);
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1700x956") && pending == 0);   // the window already has it: not resized again
+    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
+    CfgChoiceItem items[16];
+    int nitems = cfg_menu_choices(s, ws, items, 16);
+    CHECK(nitems == 7 && !strcmp(items[6].value, "1700x956") && !strcmp(items[6].name, "1700 \xc3\x97 956"));
+    CHECK_EQ(vk_present_window_dragged(320, 200), 0);   // smaller than the setting takes: not saved
+    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
+    SET("window-size", "2560x1440");
+    CHECK_EQ(cfg_menu_choices(s, ws, items, 16), 6);    // a listed size: no extra item
+    cfg_menu_row_state(s, ws, &st);
+    CHECK(st.shown == CFG_SHOWN || st.shown == CFG_HIDDEN_CAPABILITY);   // the capability is the desktop's
+    SET("fullscreen", "1");
+    vk_present_wanted(&mode, &full, &remake);
+    CHECK(full == 1 && mode == VK_PM_MAILBOX);
+    cfg_menu_row_state(s, ws, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_SETTING);   // hidden in full screen
+    SET("window-size", "1280x720");           // from the launcher or the file meanwhile: for leaving full screen
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1280x720") && pending == 1);
+#undef SET
+}
+
 // ---- the appliers: each live row of the menu reaches its module at once
 static void t_appliers(Cpu *c) {
     (void)c;
@@ -606,39 +740,7 @@ static void t_appliers(Cpu *c) {
     SET("slot-phase", "fixed");
     CHECK_EQ(nvn_pace_mode(), NVN_SLOT_FIXED);
     SET("slot-phase", "follow");
-    // window-size (plano-23 stage 2): the size reaches the present thread's request; a bad size is refused with the
-    // check's reason; a size dragged by hand is saved and listed by the row; in full screen the row is hidden and a
-    // size chosen meanwhile is kept for leaving it
-    char size[24];
-    int pending, ws = cfg_menu_row(s, "window-size");
-    CfgRowState st;
-    SET("window-size", "1920x1080");
-    vk_present_window_wanted(size, sizeof size, &pending);
-    CHECK(!strcmp(size, "1920x1080") && pending == 1);
-    CHECK_EQ(cfg_menu_set(s, ws, "320x200", why, sizeof why), CFG_SET_BAD_VALUE);
-    CHECK(strstr(why, "640x360") != NULL);
-    CHECK_EQ(cfg_menu_set(s, ws, "big", why, sizeof why), CFG_SET_BAD_VALUE);
-    CHECK_EQ(vk_present_window_dragged(1700, 956), 1);
-    vk_present_window_wanted(size, sizeof size, &pending);
-    CHECK(!strcmp(size, "1700x956") && pending == 0);   // the window already has it: not resized again
-    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
-    CfgChoiceItem items[16];
-    int nitems = cfg_menu_choices(s, ws, items, 16);
-    CHECK(nitems == 7 && !strcmp(items[6].value, "1700x956") && !strcmp(items[6].name, "1700 \xc3\x97 956"));
-    CHECK_EQ(vk_present_window_dragged(320, 200), 0);   // smaller than the setting takes: not saved
-    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
-    SET("window-size", "2560x1440");
-    CHECK_EQ(cfg_menu_choices(s, ws, items, 16), 6);    // a listed size: no extra item
-    cfg_menu_row_state(s, ws, &st);
-    CHECK(st.shown == CFG_SHOWN || st.shown == CFG_HIDDEN_CAPABILITY);   // the capability is the desktop's
-    SET("fullscreen", "1");
-    vk_present_wanted(&mode, &full, &remake);
-    CHECK(full == 1 && mode == VK_PM_MAILBOX);
-    cfg_menu_row_state(s, ws, &st);
-    CHECK_EQ(st.shown, CFG_HIDDEN_SETTING);   // hidden in full screen
-    SET("window-size", "1280x720");           // from the launcher or the file meanwhile: for leaving full screen
-    vk_present_window_wanted(size, sizeof size, &pending);
-    CHECK(!strcmp(size, "1280x720") && pending == 1);
+    appliers_window_size(s);
     SET("vk-mem-trim", "0");
     CHECK_EQ(vk_mem_trim_set(-1), 0);
     SET("vk-indirect-draws", "0");
@@ -660,6 +762,8 @@ static void t_appliers(Cpu *c) {
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     vk_present_wanted(&mode, &full, &remake);
     CHECK(mode == VK_PM_FIFO && full == 0);
+    char size[24];
+    int pending;
     vk_present_window_wanted(size, sizeof size, &pending);
     CHECK(!strcmp(size, "auto") && !strcmp(cfg_str("window-size"), "auto"));
     CHECK(!strcmp(nvn_pace_mode_name(nvn_pace_mode()), cfg_str("slot-phase")));   // the table's default
@@ -674,6 +778,7 @@ const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-menu-fit", NULL, t_menu_fit},
+    {"ui-menu-preset", NULL, t_menu_preset},
     {"ui-hd-page", NULL, t_hd_page},
     {"ui-applet-screen", NULL, t_applet_screen},
     {"ui-input", NULL, t_input},

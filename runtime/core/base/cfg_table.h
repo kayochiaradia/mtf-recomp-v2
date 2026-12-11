@@ -16,7 +16,10 @@ typedef struct {
     int row;              // its row in CfgTable.rows: a player setting; -1: command line and environment only
 } CfgOption;
 
-typedef enum { CFG_KIND_TOGGLE, CFG_KIND_CHOICE, CFG_KIND_SLIDER, CFG_KIND_BUTTON, CFG_KIND_LINK } CfgKind;
+typedef enum {
+    CFG_KIND_TOGGLE, CFG_KIND_CHOICE, CFG_KIND_SLIDER, CFG_KIND_BUTTON, CFG_KIND_LINK,
+    CFG_KIND_PRESET,   // a row whose value is the rows under it (CfgPreset)
+} CfgKind;
 typedef enum { CFG_APPLIES_LIVE, CFG_APPLIES_RESTART } CfgApplies;
 
 // A value a row offers. label and help are text keys (assets/strings/<language>.json).
@@ -38,7 +41,24 @@ enum {
     CFG_ROW_NO_RESTORE = 2,   // restoring every row, or its page, leaves it alone (restoring the row itself does not)
     CFG_ROW_LAUNCHER = 4,     // in recomplauncher.json's settings
     CFG_ROW_ADVANCED = 8,     // an advanced setting: a run that changed one says so in its bug report
+    CFG_ROW_UNDER = 16,       // under the preset row above it in its section: indented, and set by its levels
 };
+
+// A preset row's level: the value it gives each row under the preset, in CfgPreset.members' order.
+typedef struct {
+    const char *value, *label, *help;   // its name (the value the menu sets); text keys
+    const char *const *values;
+} CfgLevel;
+
+// A preset row (CFG_KIND_PRESET) holds no value: it shows the level whose values its rows all show, else Custom;
+// choosing a level sets its rows; restoring it restores them. doc: docs/dev/reference/settings.md#presets
+typedef struct {
+    const int *members;                       // the rows under it (CfgTable.rows), flagged CFG_ROW_UNDER
+    int nmembers;
+    const CfgLevel *levels;                   // one of them is every member's default
+    int nlevels;
+    const char *custom_label, *custom_help;   // the value Custom's text keys
+} CfgPreset;
 
 typedef struct {
     const char *id;           // the setting's key, or a link's or button's own id
@@ -57,6 +77,7 @@ typedef struct {
     const char *label, *help; // text keys
     const char *value_default, *value_changed;   // a link with a value: its value's text keys
     unsigned flags;           // CFG_ROW_*
+    const CfgPreset *preset;  // CFG_KIND_PRESET: its levels and rows (option is -1)
 } CfgRow;
 
 enum { CFG_PAGE_TAB = 1 };

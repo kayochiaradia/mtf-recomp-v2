@@ -68,6 +68,8 @@ def c_source(t: Table) -> str:
             if rule.setting:
                 vals = ", ".join(c_str(v) for v in rule.values)
                 out.append(f"static const char *const VALUES_{name}_{k}[] = {{{vals}}};\n")
+        if r.kind == "preset":
+            out.append(_c_preset(r, t))
         if r.rules:
             out.append(f"static const CfgRule RULES_{name}[] = {{\n")
             for k, rule in enumerate(r.rules):
@@ -107,12 +109,31 @@ def c_source(t: Table) -> str:
     return "".join(out)
 
 
+def _c_preset(r: Row, t: Table) -> str:
+    """A preset row's levels and the rows they set (CfgPreset)."""
+    name = ident(r.id)
+    rows = [t.option(k).row for k in r.members]
+    members = ", ".join(f"{i} /* {k} */" for i, k in zip(rows, r.members, strict=True))
+    out = [f"\nstatic const int MEMBERS_{name}[] = {{{members}}};\n"]
+    for lv in r.levels:
+        vals = ", ".join(c_str(lv.values[k]) for k in r.members)
+        out.append(f"static const char *const LEVEL_{name}_{ident(lv.name)}[] = {{{vals}}};\n")
+    out.append(f"static const CfgLevel LEVELS_{name}[] = {{\n")
+    for lv in r.levels:
+        out.append(f"    {{{c_str(lv.name)}, {c_str(lv.label)}, {c_str(lv.help)}, LEVEL_{name}_{ident(lv.name)}}},\n")
+    custom, custom_help = r.custom
+    out.append(f"}};\nstatic const CfgPreset PRESET_{name} = {{MEMBERS_{name}, {len(rows)}, LEVELS_{name}, "
+               f"{len(r.levels)},\n    {c_str(custom)}, {c_str(custom_help)}}};\n")
+    return "".join(out)
+
+
 def _c_row(r: Row, index: dict[str, int], pages: dict[str, int], sections: dict[tuple[str, str], int]) -> str:
     name = ident(r.id)
     kind = "CFG_KIND_" + r.kind.upper()
     applies = "CFG_APPLIES_LIVE" if r.applies == "live" else "CFG_APPLIES_RESTART"
     flags = [f for f, on in (("CFG_ROW_STRICT", r.strict), ("CFG_ROW_NO_RESTORE", not r.restore),
-                             ("CFG_ROW_LAUNCHER", r.launcher), ("CFG_ROW_ADVANCED", r.advanced)) if on]
+                             ("CFG_ROW_LAUNCHER", r.launcher), ("CFG_ROW_ADVANCED", r.advanced),
+                             ("CFG_ROW_UNDER", bool(r.under))) if on]
     option = f"{index[r.setting]} /* {r.setting} */" if r.setting else "-1"
     lst = enum_name("CFG_LIST_", r.list_name) if r.list_name else "-1"
     opens = f"{pages[r.opens]} /* {r.opens} */" if r.opens else "-1"
@@ -127,6 +148,7 @@ def _c_row(r: Row, index: dict[str, int], pages: dict[str, int], sections: dict[
         f".label = {c_str(r.label)}", f".help = {c_str(r.help)}",
         f".value_default = {c_str(vd or None)}", f".value_changed = {c_str(vc or None)}",
         f".flags = {' | '.join(flags) or '0'}",
+        *([f".preset = &PRESET_{name}"] if r.kind == "preset" else []),
     ]
     lines, line = [], "    {"
     for f in fields:
@@ -143,6 +165,9 @@ def _c_row(r: Row, index: dict[str, int], pages: dict[str, int], sections: dict[
 
 
 def _default_text(t: Table, r: Row, en: dict[str, str]) -> str:
+    if r.kind == "preset":
+        defaults = {k: t.option(k).default for k in r.members}
+        return en[next(lv.label for lv in r.levels if lv.values == defaults)]
     o = t.option(r.setting)
     for c in r.choices:
         if c.value == o.default:
@@ -153,7 +178,7 @@ def _default_text(t: Table, r: Row, en: dict[str, str]) -> str:
 
 
 def _when(r: Row, en: dict[str, str], t: Table) -> str:
-    if not r.setting:
+    if not r.setting and r.kind != "preset":
         return ""
     return "at once" if r.applies == "live" else "the next time the game starts"
 
@@ -250,6 +275,12 @@ def _user_row(r: Row, t: Table, en: dict[str, str]) -> str:
         facts.append(f"Default: {_default_text(t, r, en)}.")
         facts.append(f"Takes effect {_when(r, en, t)}.")
         facts.append(f"In `settings.toml`: `{r.setting}`.")
+    if r.kind == "preset":
+        facts.append(f"Default: {_default_text(t, r, en)}.")
+        facts.append(f"Takes effect {_when(r, en, t)} (as its rows do).")
+        facts.append(f"Not kept in `settings.toml`: it shows {en[r.custom[0]]} when its rows match no level.")
+    if r.under:
+        facts.append(f"Set by {en[next(x.label for x in t.rows if x.id == r.under)]} too.")
     if shown := _shown(r, t, en):
         facts.append(f"Shown when: {shown}.")
     if r.list_name == "gpus":
@@ -260,6 +291,17 @@ def _user_row(r: Row, t: Table, en: dict[str, str]) -> str:
         facts.append("A size you give the window by dragging its frame is kept here, and the menu shows it.")
     if facts:
         lines.append("\n" + " ".join(facts) + "\n")
+    if r.levels:
+        members = [t.rows[t.option(k).row] for k in r.members]
+        lines.append("\n| Level | " + " | ".join(en[m.label] for m in members) + " |\n|---|"
+                     + "---|" * len(members) + "\n")
+        for lv in r.levels:
+            cells = []
+            for m in members:
+                v = lv.values[m.setting]
+                c = next((c for c in m.choices if c.value == v), None)
+                cells.append(en[c.label] if c else f"`{v}`")
+            lines.append(f"| {en[lv.label]} | " + " | ".join(cells) + " |\n")
     choices = [c for c in r.choices if c.help]
     if choices:
         lines.append("\n| Choice | What it does |\n|---|---|\n")
@@ -291,6 +333,9 @@ def launcher(t: Table, en: dict[str, str], existing: dict | None) -> dict:
     for r in t.rows:
         if not r.launcher:
             continue
+        if r.kind == "preset":
+            settings.append(_launcher_preset(t, r, en))
+            continue
         o = t.option(r.setting)
         group = en[t.page(r.page).label]
         if r.advanced and group not in groups:
@@ -308,6 +353,18 @@ def launcher(t: Table, en: dict[str, str], existing: dict | None) -> dict:
     doc["groups"] = [{"id": g, "advanced": True} for g in groups]
     doc["settings"] = settings
     return doc
+
+
+def _launcher_preset(t: Table, r: Row, en: dict[str, str]) -> dict:
+    """A preset as one launcher setting: each choice sets every row under it, defaults are all of theirs."""
+    entry: dict = {"id": r.id, "label": en[r.label], "group": en[t.page(r.page).label], "help": en[r.help]}
+    when = {rule.setting: toml_value(t, rule.setting, rule.values[0]) for rule in r.rules if rule.setting}
+    if when:
+        entry["when"] = when
+    entry["choices"] = [{"label": en[lv.label], "set": {k: toml_value(t, k, lv.values[k]) for k in r.members}}
+                        for lv in r.levels]
+    entry["defaults"] = {k: toml_value(t, k, t.option(k).default) for k in r.members}
+    return entry
 
 
 def launcher_text(doc: dict) -> str:

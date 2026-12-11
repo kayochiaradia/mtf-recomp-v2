@@ -17,7 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 
 TYPES = ("int", "bool", "str")
-KINDS = ("toggle", "choice", "slider", "button", "link")
+KINDS = ("toggle", "choice", "slider", "button", "link", "preset")
 APPLIES = ("live", "restart")
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")          # ids, capability and list names
 CHOICE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -45,6 +45,15 @@ class Choice:
     name: str
     label: str   # text key
     help: str    # text key, or "" (a toggle's on and off)
+
+
+@dataclass
+class Level:
+    """A preset row's level: the value it gives each row under the preset (docs/dev/reference/settings.md#presets)."""
+    name: str
+    label: str                 # text key
+    help: str                  # text key
+    values: dict[str, str]     # setting key -> value, one for each row under the preset
 
 
 @dataclass
@@ -76,6 +85,9 @@ class Row:
     restore: bool = True
     launcher: bool = False
     advanced: bool = False
+    under: str = ""            # the preset row (its id) this row is under: indented, and set by its levels
+    levels: list[Level] = field(default_factory=list)   # a preset's
+    members: list[str] = field(default_factory=list)    # a preset's rows (setting keys), in menu order
 
     @property
     def label(self) -> str:
@@ -84,6 +96,11 @@ class Row:
     @property
     def help(self) -> str:
         return f"setting.{self.id}.help"
+
+    @property
+    def custom(self) -> tuple[str, str]:
+        """A preset's value Custom: its label and help keys."""
+        return f"setting.{self.id}.choice.custom", f"setting.{self.id}.choice.custom.help"
 
     @property
     def value_texts(self) -> tuple[str, str]:
@@ -305,7 +322,7 @@ def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str]) 
 def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], errors: list[str]) -> Row | None:
     what = f"row {n} ({d.get('setting') or d.get('id', '?')})"
     known = {"setting", "id", "page", "section", "kind", "applies", "choices", "choice_help", "list", "lo", "hi",
-             "step", "unit", "opens", "visible", "launcher", "restore", "advanced"}
+             "step", "unit", "opens", "visible", "launcher", "restore", "advanced", "levels", "under"}
     if extra := set(d) - known:
         errors.append(f"{what}: unknown fields {sorted(extra)}")
     if ("setting" in d) == ("id" in d):
@@ -366,10 +383,20 @@ def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], error
         errors.append(f"{what}: only a link opens a page")
     row.restore = d.get("restore", True)
     row.advanced = d.get("advanced", page.advanced)
-    # The launcher's rows here are its choice rows: a slider would be its "slider" kind, not written yet.
-    row.launcher = d.get("launcher", bool(setting) and page.tab and row.kind != "slider")
-    if row.launcher and not (setting and page.tab and row.kind != "slider"):
-        errors.append(f"{what}: only a setting on a tab, not a slider, can be in the launcher")
+    row.under = d.get("under", "")
+    if row.kind == "preset":
+        if setting:
+            errors.append(f"{what}: a preset has no setting of its own (its value is its rows')")
+        if row.under:
+            errors.append(f"{what}: a preset is not under another")
+    elif "levels" in d:
+        errors.append(f"{what}: only a preset has levels")
+    # The launcher's rows here are its choice rows: a slider would be its "slider" kind, not written yet. A preset is
+    # one launcher setting whose choices set every row under it.
+    valued = bool(setting) or row.kind == "preset"
+    row.launcher = d.get("launcher", valued and page.tab and row.kind != "slider")
+    if row.launcher and not (valued and page.tab and row.kind != "slider"):
+        errors.append(f"{what}: only a setting or a preset on a tab, not a slider, can be in the launcher")
     row.rules = []
     return row
 
@@ -445,10 +472,76 @@ def load(text: str) -> Table:
     for p in pages.values():
         if not p.tab and p.id not in opened:
             errors.append(f"page {p.id}: not a tab and no link opens it")
+    for r in rows:
+        if r.kind == "preset":
+            _preset(r, next(d for d in raw_rows if d.get("id") == r.id), rows, opts, errors)
+        elif r.under and not any(x.id == r.under and x.kind == "preset" for x in rows):
+            errors.append(f"row {r.id}: under {r.under!r}, which is not a preset row")
     aliases = _aliases(data.get("alias", []), options, rows, errors)
     if errors:
         raise TableError("\n".join(errors))
     return Table(options, rows, list(pages.values()), caps, lists, aliases)
+
+
+def _level_value_why(r: Row, o: Option, v: object) -> str:
+    """Why v is not a value a level may give row r (showing option o); "" when it is."""
+    if not isinstance(v, str):
+        return "not written as a string"
+    if why := value_ok(o, v):
+        return why
+    if r.strict and v not in [c.value for c in r.choices]:
+        return "not one of its choices"
+    if r.kind == "slider" and not (r.lo <= int(v) <= r.hi and (int(v) - r.lo) % r.step == 0):
+        return "not on its slider"
+    return ""
+
+
+def _preset(p: Row, d: dict, rows: list[Row], opts: dict[str, Option], errors: list[str]) -> None:
+    """A preset row's levels, checked against the rows under it (docs/dev/reference/settings.md#presets)."""
+    what = f"preset {p.id}"
+    members = [r for r in rows if r.under == p.id]
+    p.members = [r.setting for r in members]
+    for r in members:
+        if not r.setting or r.kind not in ("toggle", "choice", "slider"):
+            errors.append(f"{what}: {r.id} is under it but is not a toggle, choice or slider with a setting")
+        elif (r.page, r.section) != (p.page, p.section) or r.order < p.order:
+            errors.append(f"{what}: {r.id} is under it but not after it in its section")
+    if len(members) < 2:
+        errors.append(f"{what}: a preset sets two rows or more (one row's preset is that row again)")
+    p.applies = "restart" if any(r.applies == "restart" for r in members) else "live"
+    raw = d.get("levels", [])
+    if not isinstance(raw, list) or len(raw) < 2:
+        errors.append(f"{what}: a preset has two levels or more")
+        raw = raw if isinstance(raw, list) else []
+    by_key = {r.setting: r for r in members if r.setting}
+    for n, lv in enumerate(raw, 1):
+        if not isinstance(lv, dict) or set(lv) != {"name", "set"} or not isinstance(lv["set"], dict):
+            errors.append(f"{what}: level {n} is {{name, set = {{key = value, ...}}}}, not {lv!r}")
+            continue
+        name = lv["name"]
+        if not isinstance(name, str) or not CHOICE_NAME.match(name) or name == "custom" \
+                or any(x.name == name for x in p.levels):
+            errors.append(f"{what}: level name {name!r} is not a plain name, is used twice or is custom (Custom is "
+                          "every other combination)")
+        own = f"setting.{p.id}.choice.{name}"
+        level = Level(str(name), own, f"{own}.help", {})
+        for k, v in lv["set"].items():
+            r = by_key.get(k)
+            if r is None:
+                errors.append(f"{what}: level {name} sets {k}, which is not a row under it")
+            elif why := _level_value_why(r, opts[k], v):
+                errors.append(f"{what}: level {name} gives {k} {v!r}: {why}")
+            else:
+                level.values[k] = v
+        if set(lv["set"]) != set(by_key):
+            errors.append(f"{what}: level {name} does not set the same rows as the preset has under it "
+                          f"({sorted(by_key)})")
+        if any(x.values == level.values for x in p.levels):
+            errors.append(f"{what}: level {name} gives the same values as another level")
+        p.levels.append(level)
+    defaults = {k: opts[k].default for k in by_key}
+    if p.levels and not any(x.values == defaults for x in p.levels):
+        errors.append(f"{what}: no level is every row's default ({defaults}): the preset's default is that level")
 
 
 def text_keys(t: Table) -> dict[str, str]:
@@ -470,6 +563,11 @@ def text_keys(t: Table) -> dict[str, str]:
         for k in r.value_texts:
             if k:
                 keys[k] = f"row {r.id}'s value"
+        for lv in r.levels:
+            keys[lv.label] = keys[lv.help] = f"preset {r.id}, level {lv.name}"
+        if r.kind == "preset":
+            for k in r.custom:
+                keys[k] = f"preset {r.id}, Custom"
         if r.unit:
             keys[r.unit] = f"row {r.id}'s unit"
     for c in t.capabilities:

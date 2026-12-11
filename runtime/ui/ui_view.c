@@ -251,7 +251,9 @@ static void row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
     cfg_menu_row_state(m->store, m->items[i].index, &st);
     UiRect v = row_frame(l, m, r, i, focus);
     ui_clip(l, (UiRect){r.x, r.y, v.x - r.x - 8, r.h});
-    row_name(l, r, ui_str(cr->label), cr->option >= 0 && !st.at_default, st.pending_restart, focus);
+    float in = cr->flags & CFG_ROW_UNDER ? UI_UNDER_INDENT : 0;   // a row a preset sets: under it
+    int changed = (cr->option >= 0 || cr->preset) && !st.at_default;
+    row_name(l, (UiRect){r.x + in, r.y, r.w - in, r.h}, ui_str(cr->label), changed, st.pending_restart, focus);
     ui_clip(l, v);
     char text[256];
     ui_menu_value_text(m, m->items[i].index, text, sizeof text);
@@ -395,7 +397,7 @@ static void row_detail(UiList *l, UiMenu *m, const Layout *L, int row) {
     CfgRowState st;
     cfg_menu_row_state(m->store, row, &st);
     detail_text(l, L, ui_str(r->label), ui_str(r->help), ui_menu_value_help(m, row));
-    if (r->option < 0) return;
+    if (r->option < 0 && !r->preset) return;
     Fact f[4];
     int n = 0;
     f[n].label = ui_str("ui.fact.chosen"), f[n].amber = 0;
@@ -405,7 +407,8 @@ static void row_detail(UiList *l, UiMenu *m, const Layout *L, int row) {
     f[n].label = ui_str("ui.fact.applies"), f[n].amber = r->applies == CFG_APPLIES_RESTART;
     snprintf(f[n++].value, sizeof f[0].value, "%s",
              ui_str(r->applies == CFG_APPLIES_RESTART ? "ui.applies.restart" : "ui.applies.live"));
-    if (strncmp(st.from, "default", 7) && strncmp(st.from, "settings.toml", 13) && strncmp(st.from, "menu", 4)) {
+    if (st.from[0] && strncmp(st.from, "default", 7) && strncmp(st.from, "settings.toml", 13) &&
+        strncmp(st.from, "menu", 4)) {   // a preset has none: its rows say where theirs came from
         f[n].label = ui_str("ui.fact.from"), f[n].amber = 1;
         snprintf(f[n++].value, sizeof f[0].value, "%s", st.from);
     }

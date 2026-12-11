@@ -103,7 +103,8 @@ row opens its page over the tab (up to 4 deep); the items of a page are its sect
 menu fills itself, `#the-pages`). Actions: move, change a value (left / right step it, select toggles or opens a list
 or a link), back, close, the row's default, restore the tab, change tab, click, scroll. A change goes through
 `cfg_menu_set`: a live row is applied at once by its module's applier, a restart row is saved and waits; a refused
-change shows the module's reason in the footer.
+change shows the module's reason in the footer. A preset row (`settings.md#presets`) steps through its levels like a
+choice (Custom among them only while it is the value) and its default action restores the rows under it.
 
 Two questions: Restore tab (Cancel focused first; Restore puts the tab's rows, and its links' pages, back to their
 defaults) and, on closing with a change waiting for a restart, Restart now / Later. Restart now starts the
@@ -147,12 +148,12 @@ text until we write ours. Every change applies at once (on the gamepads thread's
 `ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
 with the logo, "MTF RECOMP · V2", the title and the breadcrumbs ("Game paused · Display"); the tabs with the prompt
 icons for the previous and next tab; the page's list (sections, rows with their value and arrows, a toggle's pips, a
-slider, a link's arrow; the focused row lit with a lime bar); the detail pane (the row's name, its help, the chosen
-value's help, then Chosen, Default and Takes effect: at once, or after a restart in amber; "Default" and not "the
-game's default", since a default may be the PC's better way, AGENTS.md "PC first"); the footer's prompts; the
-questions. It also notes where it drew what the mouse can point at. A row's label and its value are drawn inside
-their columns and cut at the column's edge; `ui-menu-fit` (below) proves that no text of a tab is cut in either
-language.
+slider, a link's arrow; the focused row lit with a lime bar; a row under a preset indented by `UI_UNDER_INDENT`); the
+detail pane (the row's name, its help, the chosen value's help, then Chosen, Default and Takes effect: at once, or after
+a restart in amber; "Default" and not "the game's default", since a default may be the PC's better way, AGENTS.md "PC
+first"); the footer's prompts; the questions. It also notes where it drew what the mouse can point at. A row's label and
+its value are drawn inside their columns and cut at the column's edge; `ui-menu-fit` (below) proves that no text of a
+tab is cut in either language.
 
 ### Input
 
@@ -290,10 +291,14 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
 - `ui-menu-fit`: every tab drawn (the view's draw list, `ui_text_record`: each line and icon with the clip it was drawn
   under) in English and Brazilian Portuguese, at the three menu sizes, in windows of 1280 x 720, 1280 x 800,
   1920 x 1080, 2560 x 1440 and 3840 x 2160; each row focused with each of its values (a toggle's two, a choice's own,
-  a slider's ends), so a changed restart row shows its dot and Restart tag; every capability answered yes and a row's
+  a slider's ends, a preset's levels), so a changed restart row shows its dot and Restart tag; every capability answered yes and a row's
   visibility rules met first. No line or icon may be cut by its clip or run past the page's padding: the seven tabs
   fit their bar, each label (with its tag) fits before the value column, each value between its arrows, each detail
   title and fact in the pane. Lists the PC fills (graphics cards, controllers) are not drawn there.
+- `ui-menu-preset`: a preset row on a made-up table (`settings.md#presets`): right and left step through its levels and
+  wrap, a row under it changed alone makes it Custom (its text and help), right from Custom goes to the first level, X
+  restores its rows, its default text is the level of every default; drawn at 1920x1080, the rows under it start
+  `UI_UNDER_INDENT` further in than its label.
 - `ui-hd-page`: the HD rumble page over a fake RenHDrum table (no DLL), no controller in use: its items and which
   take the focus, the status line in our words, the credit with the version; Other controllers shown (the DualSense's
   haptics switch and a future row in the core's English); Haptics switched off through

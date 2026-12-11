@@ -233,6 +233,122 @@ class AliasTests(unittest.TestCase):
         self.assertIn("`fast = true`: text of setting.mode.choice.bee (`b`)", page)
 
 
+PRESET = """
+[[option]]
+key = "detail"
+env = "MTF_DETAIL"
+type = "str"
+default = "mid"
+help = "a level of detail"
+
+[[option]]
+key = "filter"
+env = "MTF_FILTER"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a switch"
+
+[[row]]
+id = "quality"
+page = "main"
+section = "quality"
+kind = "preset"
+levels = [{ name = "low", set = { detail = "low", filter = "0" } },
+          { name = "normal", set = { detail = "mid", filter = "1" } },
+          { name = "high", set = { detail = "high", filter = "1" } }]
+
+[[row]]
+setting = "detail"
+page = "main"
+section = "quality"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "low" }, { value = "mid" }, { value = "high" }]
+under = "quality"
+
+[[row]]
+setting = "filter"
+page = "main"
+section = "quality"
+kind = "toggle"
+applies = "live"
+under = "quality"
+"""
+
+
+def with_preset(preset: str = PRESET) -> str:
+    """TABLE with a section quality on its main tab, after top, holding the preset's rows."""
+    return TABLE.replace('sections = ["top"]', 'sections = ["top", "quality"]', 1) + preset
+
+
+class PresetTests(unittest.TestCase):
+    """A preset row (docs/dev/reference/settings.md#presets): checked against the rows under it, written into the C
+    table, the player's page and the launcher."""
+
+    def test_loads(self):
+        t = table.load(with_preset())
+        q = next(r for r in t.rows if r.id == "quality")
+        self.assertEqual((q.kind, q.applies, q.members), ("preset", "restart", ["detail", "filter"]))
+        self.assertEqual([lv.name for lv in q.levels], ["low", "normal", "high"])
+        self.assertEqual(q.levels[0].values, {"detail": "low", "filter": "0"})
+        self.assertTrue(q.launcher)
+        keys = table.text_keys(t)
+        for k in ("setting.quality.choice.high", "setting.quality.choice.high.help", "setting.quality.choice.custom",
+                  "setting.quality.choice.custom.help"):
+            self.assertIn(k, keys)
+
+    def test_refusals(self):
+        for old, new, why in (
+            ('filter = "0" } },', 'filter = "0", speed = "3" } },', "sets speed, which is not a row under it"),
+            ('detail = "high"', 'detail = "top"', "gives detail 'top': not one of its choices"),
+            ('detail = "high", filter = "1"', 'detail = "mid", filter = "1"', "the same values as another level"),
+            ('{ detail = "low", filter = "0" }', '{ detail = "low" }', "does not set the same rows"),
+            ('{ detail = "mid", filter = "1" }', '{ detail = "mid", filter = "0" }', "no level is every row's default"),
+            ('name = "normal"', 'name = "custom"', "is custom"),
+            ('kind = "toggle"\napplies = "live"\nunder = "quality"', 'kind = "toggle"\napplies = "live"',
+             "does not set the same rows"),
+            ('under = "quality"\n\n[[row]]', 'under = "detail"\n\n[[row]]', "which is not a preset row"),
+            ('kind = "preset"', 'kind = "preset"\napplies = "live"', "a row without a value has no applies"),
+        ):
+            with self.subTest(why=why), self.assertRaises(table.TableError) as e:
+                self.assertIn(old, PRESET)
+                table.load(with_preset(PRESET.replace(old, new, 1)))
+            self.assertIn(why, str(e.exception))
+        filter_under = 'kind = "toggle"\napplies = "live"\nunder = "quality"'
+        one = PRESET.replace(filter_under, 'kind = "toggle"\napplies = "live"')
+        one = one.replace(', filter = "0"', "").replace(', filter = "1"', "")
+        with self.assertRaises(table.TableError) as e:
+            table.load(with_preset(one))
+        self.assertIn("a preset sets two rows or more", str(e.exception))
+
+    def test_outputs(self):
+        t = table.load(with_preset())
+        en = strings_for(t)
+        c = emit.c_source(t)
+        self.assertIn("static const int MEMBERS_quality[] = {", c)
+        self.assertIn('static const char *const LEVEL_quality_low[] = {"low", "0"};', c)
+        self.assertIn('{"high", "setting.quality.choice.high", "setting.quality.choice.high.help", '
+                      'LEVEL_quality_high}', c)
+        self.assertIn(".kind = CFG_KIND_PRESET", c)
+        self.assertIn(".preset = &PRESET_quality", c)
+        self.assertIn("CFG_ROW_UNDER", c)
+        page = " ".join(emit.user_page(t, en).split())
+        self.assertIn("Default: text of setting.quality.choice.normal.", page)
+        self.assertIn("Not kept in `settings.toml`", page)
+        self.assertIn("| Level | text of setting.detail.label | text of setting.filter.label |", page)
+        self.assertIn("| text of setting.quality.choice.low | text of setting.detail.choice.low | text of value.off |",
+                      page)
+        doc = emit.launcher(t, en, None)
+        entry = next(e for e in doc["settings"] if e["id"] == "quality")
+        self.assertEqual(entry["defaults"], {"detail": '"mid"', "filter": "true"})
+        self.assertEqual(entry["choices"][0], {"label": "text of setting.quality.choice.low",
+                                               "set": {"detail": '"low"', "filter": "false"}})
+        self.assertEqual(len(entry["choices"]), 3)
+        self.assertEqual(gen.check_strings(t, {"en": en, "pt-BR": dict(en)}), [])
+
+
 class StringsAndHooksTests(unittest.TestCase):
     def setUp(self):
         self.t = table.load(TABLE)

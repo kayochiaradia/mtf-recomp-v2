@@ -29,13 +29,14 @@ error at once.
 | `[[list]]` | `name`, `owner` | values only this PC knows (its GPUs, its controllers), offered after a row's own choices; same as `CfgList` |
 | `[[page]]` | `id`, `tab`, `notice`, `advanced`, `sections` | the tabs in order, then the pages links open. `notice`: a warning shown at the page's top (text `page.<id>.notice`). `advanced`: every row of the page is advanced; advanced tabs come after the others. A section no row uses is refused; a page that is not a tab must be opened by a link |
 | `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder |
-| `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore` | one row of the menu, in menu order within its section (file order). Below |
+| `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore`, `levels`, `under` | one row of the menu, in menu order within its section (file order). Below |
 
 A row:
 
 - `kind`: `toggle` (a bool; its choices are on and off), `choice` (`choices = [{ value, name?, label?, help? }]`, a
   `list` after them), `slider` (an int from `lo` to `hi` in steps of `step`, with a `unit` text), `button`, or `link`
-  (`opens` a page; with a `setting`, the page edits that setting, as the keys page edits `keyboard-map`).
+  (`opens` a page; with a `setting`, the page edits that setting, as the keys page edits `keyboard-map`), or `preset`
+  (an `id` with `levels` that set the rows `under` it: `#presets`).
 - `applies`: `live` or `restart`, required for a row with a setting. A row says `live` only when its owner module
   registers an applier that changes the module's behaviour at once (below); the self-tests refuse to start otherwise.
 - `visible`: a list of rules, all of which must hold: `{ setting = "x", is = [...] }`, `{ setting = "x", is_not = [...] }`
@@ -195,7 +196,8 @@ the run.
   sections and rows in menu order.
 - `cfg_menu_row_state`: the value shown and its text key, shown or hidden and why (the rule and the setting or
   capability), `pending_restart`, `at_default`, where the run's value came from.
-- `cfg_menu_choices`: the row's own choices, then its list's items with their names.
+- `cfg_menu_choices`: the row's own choices, then its list's items with their names; a preset's levels, then Custom
+  while it is the value (`#presets`).
 - `cfg_menu_set`: `CFG_SET_DONE`, `SAME`, `NO_VALUE` (a link), `BAD_VALUE` with the reason, `NO_ROW`.
 - `cfg_menu_restore`: one row, one page (with the pages its links open), or every row; returns how many changed.
 - `cfg_menu_restart_list`: the rows waiting for a restart.
@@ -226,6 +228,51 @@ Display tab.
 (the Advanced tab's "restore this tab"); `CFG_RESTORE_ALL` every row. The last two leave `restore = false` rows alone.
 A restore is a set to the default: a `live` row applies at once, a `restart` row waits. A value the command line holds
 stays the run's.
+
+### Presets
+
+(plano-23 stage 5.) A preset row sets several rows of its section in one step, as a Quality row sets the rows below
+it. It holds no value of its own, so it cannot contradict them:
+
+```toml
+[[row]]
+id = "quality"
+page = "graphics"
+section = "quality"
+kind = "preset"
+levels = [{ name = "low", set = { scene-scale = "67", aniso = "game" } },
+          { name = "game", set = { scene-scale = "100", aniso = "game" } }]
+
+[[row]]
+setting = "scene-scale"
+...
+under = "quality"
+```
+
+- Its value is the level whose values all its rows show (a waiting change counts), else `custom` (Custom). The menu
+  offers its levels in order, and Custom only while it is the value; choosing Custom does nothing (`CFG_SET_SAME`).
+- Choosing a level checks every row's value (the table's and the owner module's checks) and then sets them all: one
+  refusal sets none. It shows the Restart tag while one of its rows waits for a restart, and the changed dot while one
+  is not at its default. Restoring the preset (X on it) restores its rows; restoring a page or every row restores them
+  as rows. It is never in `settings.toml`, and it takes effect as its rows do (`applies` is `restart` when one of them
+  is, made by the generator).
+- The rows under it are drawn `UI_UNDER_INDENT` (28) further in (`CFG_ROW_UNDER`).
+- Texts: `setting.<id>.label`, `.help`, `setting.<id>.choice.<level>` and `.help`, and `setting.<id>.choice.custom`
+  and `.help`.
+- The generator refuses: a preset with a setting, `applies` or `under`; fewer than two rows under it or two levels; a
+  row under it that is not a toggle, choice or slider with a setting, or not after it in its section; `under` naming
+  a row that is not a preset; a level named `custom` or twice; a level that sets a key that is not a row under it, or
+  does not set every one of them; a value the row would refuse (its type, a strict row's choices, a slider's steps);
+  two levels with the same values; a table where no level is every row's default (that level is the preset's
+  default).
+- C side: `CFG_KIND_PRESET`, `CfgRow.preset` (a `CfgPreset`: the rows, the `CfgLevel`s with one value per row, the
+  Custom texts), `option` -1. The launcher gets one setting whose choices each `set` every row under it and whose
+  `defaults` are theirs; the players' page a table of the levels.
+
+No row of the run's table is a preset yet: the plan ships the Quality row once it has two rows under it (3D scene
+resolution, and texture filtering or a percentage of plano-23 stages 3b and 4). Its levels must then include one
+equal to every row's default: since `scene-scale`'s default is `100` (stage 3a), the plan's "Game original" level
+(`scene-scale = game`) is not that level; see the plan's open question.
 
 ### The generator
 
@@ -284,9 +331,15 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     type refused), with the new name winning in each layer; the real table's `--vsync` an option word;
   - `settings-scene-scale-old-name`: the real table's `game-scene-scale` on the command line, in the environment and
     in a file (off is the default 100 and its line leaves the file; on is written as `scene-scale = "game"`); a value
-    of stage 3b (75) refused by the row.
+    of stage 3b (75) refused by the row;
+  - `settings-preset`: a preset on a made-up table: its value derived from its rows (at the default, the Restart tag
+    of a restart row under it), a level set and written (the preset itself never), the same level again, an unknown
+    level, Custom after one row changed (offered last, only then; choosing it changes nothing), a level one of whose
+    rows a check refuses (none set), restoring it (its rows, not the section's other row), a page's restore, no live
+    row of its own.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
-  hooks checks, the three outputs, check mode) and the real table's outputs against the committed files.
+  hooks checks, the three outputs, check mode; a preset's refusals and outputs, `PresetTests`) and the real table's
+  outputs against the committed files.
 - `uv run python tools/settings/gen.py --check` (gate step 14).
 
 What each setting's proof is, and what is not proven yet: `docs/tested/settings.md`.
