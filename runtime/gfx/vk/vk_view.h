@@ -1,0 +1,68 @@
+// One consumer of a 3D view. All images are borrowed for evaluation, in GENERAL layout.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+#pragma once
+#include "vk_int.h"
+
+typedef enum { VIEW_LINEAR, VIEW_AFTER_TONE_MAP } ViewDomain;
+typedef enum { VIEW_SCENE, VIEW_INSET } ViewFamily;
+typedef enum { VIEW_CUT_UNKNOWN, VIEW_CONTINUOUS, VIEW_FIRST_AFTER_CUT } ViewCut;
+
+typedef struct {
+    VkImage image;
+    VkFormat format;
+    uint32_t mip, layer;
+    VkExtent2D extent;   // allocation at this mip, in texels
+    VkRect2D rect;       // active pixels in this image's own coordinates
+    VkImageAspectFlags aspect;
+    VkImageView view;    // caller's interpretation (format and swizzle), optional for transfer-only outputs
+} ViewSurface;
+
+typedef enum { VIEW_DEPTH_UNCONFIRMED, VIEW_NEAR_AT_ZERO, VIEW_NEAR_AT_ONE } ViewDepthDirection;
+
+typedef struct {
+    ViewSurface color, depth, output;
+    ViewDomain domain;
+    ViewFamily family;
+    uint64_t camera;     // supplied stable identity, zero when replay cannot establish it
+    ViewCut cut;
+    uint64_t submission;   // timeline value of the job recording the evaluation
+    ViewDepthDirection depth_direction;
+    VkCompareOp depth_compare;
+    float min_depth, max_depth;
+    int clip_minus_one;
+} ViewInput;
+
+typedef struct {
+    unsigned domains;    // bit (1 << ViewDomain)
+    int needs_history;
+    int (*accepts)(const ViewInput *view);
+    int (*init)(const ViewInput *view, void **state);
+    int (*evaluate)(void *state, VkCommandBuffer cb, const ViewInput *view);
+    void (*reset)(void *state);
+    void (*destroy)(void *state, uint64_t last_submission);   // retire GPU objects after this fence
+} ViewProvider;
+
+typedef struct {
+    const ViewProvider *provider;
+    void *state;
+    uint64_t camera, last_submission;
+    ViewDepthDirection depth_direction;
+    int clip_minus_one;
+    ViewDomain domain;
+    ViewFamily family;
+    VkExtent2D sizes[6];  // allocation and active extent of colour, depth and output
+    VkFormat formats[3];
+    int seen;
+} ViewHistory;
+
+enum { VK_VIEW_LIMIT = 8 };
+typedef struct {
+    ViewHistory views[VK_VIEW_LIMIT];
+} ViewSession;
+
+extern const ViewProvider vk_view_copy;
+int vk_view_supported(const ViewProvider *p, const ViewInput *v);
+int vk_view_evaluate(ViewSession *session, const ViewProvider *provider, VkCommandBuffer cb, const ViewInput *view);
+void vk_view_end_frame(ViewSession *session);
+void vk_view_close(ViewSession *session);
+ViewSurface vk_view_surface(const VkTexView *texture, VkRect2D rect);

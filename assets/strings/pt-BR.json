@@ -219,6 +219,12 @@
   "setting.vk-viewport-fix.label": "Viewports grandes",
   "setting.vk-viewport-fix.help": "Um viewport maior do que a placa de vídeo permite mantém a projeção do jogo; este é o padrão. Desligado o encolhe aos limites da placa, o que desloca e estica o que ele desenha: só para comparar.",
 
+  "setting.vk-view-provider.label": "Provedor de vistas da cena",
+  "setting.vk-view-provider.help": "Compare a imagem original com uma cópia pixel a pixel das vistas reconhecidas.",
+  "setting.vk-view-provider.choice.off": "Original",
+  "setting.vk-view-provider.choice.off.help": "Usa o caminho de renderização original.",
+  "setting.vk-view-provider.choice.copy": "Cópia (1:1)",
+  "setting.vk-view-provider.choice.copy.help": "Copia as vistas compatíveis no tamanho original.",
   "setting.vk-pools-lazy.label": "Preparar memória da GPU",
   "setting.vk-pools-lazy.help": "Quando a memória que o jogo cria é preparada para a placa de vídeo. Para comparar uso de memória e tempos de carregamento.",
   "setting.vk-pools-lazy.choice.made": "Ao criar",

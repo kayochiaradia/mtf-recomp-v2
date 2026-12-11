@@ -27,6 +27,7 @@
 #include "base/png.h"
 #include "nvn/nvn_pace.h"
 #include "vk_int.h"
+#include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
 enum { SLOTS = 4, MAX_IMAGES = 8, MAX_TIMES = 1 << 20 };
@@ -126,6 +127,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     vk_tex_prefetch_present();   // the budget of textures made ahead until the next present
     const VkTexView *v = vk_tex_view(p->texview, NULL, "present");
     if (!v || v->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+        if (vk_view_observing()) vk_view_present(cb, j->seq, (ViewSurface){0}, (ViewSurface){0});
         rt_log("vk present: frame %llu: presented texture view %u cannot be shown", (unsigned long long)p->frame, p->texview);
         return;
     }
@@ -135,7 +137,10 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     if (y < 0) y = 0;
     if (x + w > (int32_t)v->width) w = (int32_t)v->width - x;
     if (y + h > (int32_t)v->height) h = (int32_t)v->height - y;
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) {
+        if (vk_view_observing()) vk_view_present(cb, j->seq, (ViewSurface){0}, (ViewSurface){0});
+        return;
+    }
     Slot *s = free_slot();
     VkFormat fmt = is_bgra8(v->format) ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
     slot_image(s, (uint32_t)w, (uint32_t)h, fmt);
@@ -143,10 +148,19 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     image_barrier(cb, s->img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     VkImageSubresourceLayers src = {VK_IMAGE_ASPECT_COLOR_BIT, v->base_level, v->base_layer, 1};
     VkImageSubresourceLayers dst = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    if (is_rgba8(v->format) || is_bgra8(v->format)) {
+    int copied = 0;
+    if (vk_view_observing()) {
+        if (p->crop[2] < 0 || p->crop[3] < 0 || (p->crop[2] && p->crop[3] &&
+            (x != p->crop[0] || y != p->crop[1] || w != p->crop[2] || h != p->crop[3])))
+            vk_view_refuse(VIEW_CROP);
+        VkRect2D crop = {{x, y}, {(uint32_t)w, (uint32_t)h}};
+        ViewSurface dst = {s->img, fmt, 0, 0, crop.extent, {{0, 0}, crop.extent}, VK_IMAGE_ASPECT_COLOR_BIT};
+        copied = vk_view_present(cb, j->seq, vk_view_surface(v, crop), dst);
+    }
+    if (!copied && (is_rgba8(v->format) || is_bgra8(v->format))) {
         VkImageCopy c = {src, {x, y, 0}, dst, {0, 0, 0}, {(uint32_t)w, (uint32_t)h, 1}};
         vkCmdCopyImage(cb, v->image, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-    } else {
+    } else if (!copied) {
         VkImageBlit b = {src, {{x, y, 0}, {x + w, y + h, 1}}, dst, {{0, 0, 0}, {w, h, 1}}};
         VkImage from = vk_tex_blit_source(cb, v, src, b.srcOffsets[0], (VkExtent3D){(uint32_t)w, (uint32_t)h, 1});
         vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);

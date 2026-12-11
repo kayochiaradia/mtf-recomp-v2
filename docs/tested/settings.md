@@ -196,6 +196,7 @@ its first commit (both variants).
 
 | Setting | Read where | Saved, read at the next start | Its effect in the module (self-tests) |
 |---|---|---|---|
+| `vk-view-provider` | `vk_backend_make` reads it at start (Advanced → Rendering, default `off`) | `settings-next-start` | 2026-12-11, `view-contract` on Windows with RTX 5080, driver 621.47. `gfx-vk-view-replay` compares all seven presented pictures under `off` and `copy` and checks colour and depth. `gfx-vk-view-history` counts resets and destruction. Not proven in the game. [View contract](../dev/reference/vk-backend.md#the-per-view-contract) |
 | `present-mode` | `vk_present.c`: `g_o.present_mode`, set at the start and by its applier | `settings-next-start` | `ui-appliers` (the applier asks for the swapchain to be made again); `present-mode` (the mode picked from what a surface offers) |
 | `slot-phase` | `nvn_pace.c`: its mode, set at the start and by its applier (`nvn_pace_settings`), read at each present of the window | `settings-next-start` | `ui-appliers` (the row's change reaches the window's next present); `present-slot-follow` (`follow`'s rule on a made-up clock; `fixed` the same slots as the rule before the row on 20,000 made-up presents) |
 | `precise-wait` | `platform` `plat_sleep_until`, at each frame-pacing wait (command line and environment only: no menu row) | not a menu row | `present-precise-wait` (never early; median lateness 0.001 ms against 0.321 ms) |

@@ -212,7 +212,7 @@ typedef struct {
     VkFormat format;        // the view's
     VkImageAspectFlags aspect;
     uint32_t width, height, layers, base_level, levels, base_layer;
-    uint8_t samples, depth, stencil, integer;
+    uint8_t samples, depth, stencil, integer, image_3d;
 } VkTexView;
 VkImage vk_tex_blit_image(VkCommandBuffer cb, const VkTexView *v);
 VkImage vk_tex_blit_source(VkCommandBuffer cb, const VkTexView *v, VkImageSubresourceLayers layers,

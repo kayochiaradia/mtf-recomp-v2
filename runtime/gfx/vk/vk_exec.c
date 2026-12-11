@@ -15,6 +15,7 @@
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
 VkNvnState g_st;
@@ -771,6 +772,7 @@ static void draw(VkRec *r, Draw *d) {
     uint32_t fixn = has_viewport_fix(p->stage[2]) ? 16 : k.vp_fix ? 1 : 0, used = p->stage[2] ? 16 : 1;
     viewports(r, fixn, used, p->stage[0] ? p->stage[0]->key : "-",
               p->stage[2] ? p->stage[2]->key : "-");   // before binding: the fan-out program reads r->vp_k
+    if (r->observe_views) r->view_sample = NULL;
     if (!vk_exec_bind(r, p, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, d->base_instance)) {
         vk_trace_log("draw of program %#llx: binding failed: skipped", (unsigned long long)g_st.program);
         g_skipped++;
@@ -811,6 +813,7 @@ static void draw(VkRec *r, Draw *d) {
     } else {
         vkCmdDraw(r->cb, d->count, inst, d->first, d->base_instance);
     }
+    if (r->observe_views) vk_view_record_draw(r, &k, p);
     g_draws++;
     note_recent(g_st.program, p->stage[0] ? p->stage[0]->key : NULL, p->stage[1] ? p->stage[1]->key : NULL, &k);
     if (vk_trace_active()) trace_draw(r, d, p, topo), vk_trace_pixel(r, g_draws, p->stage[0], p->stage[1]);
@@ -860,6 +863,7 @@ H(h_multi_draw_elements_ind) {   // mode, index type, index buffer, arguments, c
 H(h_dispatch) {
     (void)op;
     if (!g_st.render_enable) return;
+    if (r->observe_views) vk_view_refuse(VIEW_TRANSFER);
     uint32_t mask, g[3] = {(uint32_t)w[0], (uint32_t)w[1], (uint32_t)w[2]};
     uint64_t sh[8];
     if (!g[0] || !g[1] || !g[2] || !vk_program_get(g_st.program, &mask, sh) || !(mask & NVN_SHADER_STAGE_COMPUTE_BIT)) {
@@ -960,19 +964,26 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     if (!g_ready) init(), g_ready = 1;
     VkRec r = {job, cb};
     r.targets_dirty = 1;
+    r.observe_views = vk_view_observing();
+    uint64_t skipped_before = g_skipped;
     g_nrecent = 0;
     vk_tex_frame(job->seq);
     vk_pool_sync(cb, job->arena);
     vk_tex_prefetch_job(cb, job->arena, job->seq);   // images of textures prepared ahead, within the present's budget
     for (const uint8_t *p = job->ops, *end = job->ops + job->bytes; p < end;) {
         const NvnOp *op = (const NvnOp *)p;
-        if (!op->words) break;
+        if (!op->words) {
+            if (r.observe_views) vk_view_refuse(VIEW_SEQUENCE);
+            break;
+        }
         Handler h = op->proc < NVN_ID_COUNT ? g_handlers[op->proc] : NULL;
+        if (!h && r.observe_views) vk_view_refuse(VIEW_SEQUENCE);
         if (h) h(&r, op, NVN_OP_WORDS(op));
         else if (op->proc < NVN_ID_COUNT && !g_unimpl[op->proc]++)
             rt_log("vk exec: %s is not implemented in the Vulkan back end: it has no effect", nvn_cmd_name(op->proc));
         p += op->words * 8u;
     }
+    if (r.observe_views && g_skipped != skipped_before) vk_view_refuse(VIEW_SEQUENCE);
     vk_exec_end_pass(&r);
     // doc: docs/dev/reference/vk-backend.md#transfers-reports-and-events
     // The GPU's writes to the game's memory made visible to the CPU before the job's completion is signalled (the

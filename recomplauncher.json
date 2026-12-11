@@ -689,6 +689,30 @@
       }
     },
     {
+      "id": "vk-view-provider",
+      "label": "Scene view provider",
+      "group": "Advanced",
+      "help": "Compare the original picture with a pixel-for-pixel copy of recognised scene views.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "vk-view-provider": "\"off\""
+          }
+        },
+        {
+          "label": "Copy (1:1)",
+          "set": {
+            "vk-view-provider": "\"copy\""
+          }
+        }
+      ],
+      "defaults": {
+        "vk-view-provider": "\"off\""
+      }
+    },
+    {
       "id": "vk-viewport-fix",
       "label": "Large viewports",
       "group": "Advanced",

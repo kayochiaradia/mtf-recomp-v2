@@ -570,6 +570,13 @@ default = ""
 help = "debugging: ','-separated shader key prefixes; draws and dispatches using such a shader are not drawn (logged)"
 
 [[option]]
+key = "vk-view-provider"
+env = "MTF_VK_VIEW_PROVIDER"
+type = "str"
+default = "off"
+help = "per-view Vulkan provider: off (original), copy (1:1 for recognised views)"
+
+[[option]]
 key = "vk-pools"
 env = "MTF_VK_POOLS"
 type = "str"
@@ -1289,6 +1296,14 @@ page = "advanced"
 section = "rendering"
 kind = "toggle"
 applies = "restart"
+
+[[row]]
+setting = "vk-view-provider"
+page = "advanced"
+section = "rendering"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "off" }, { value = "copy" }]
 
 [[row]]
 setting = "vk-viewport-fix"

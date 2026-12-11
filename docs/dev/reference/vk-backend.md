@@ -106,6 +106,70 @@ fragment program's output to a target that is not set is dropped, as on the cons
 demotes that output (`vk-pipelines.md#module-variants`). A 3D texture used as a target is made 2D-array compatible
 and viewed one slice at a time.
 
+### The per-view contract
+
+`--vk-view-provider off|copy` takes effect at back-end start. The default is `off`. Advanced → Rendering exposes the
+same choice in the menu and launcher. Copy is a diagnostic at 1:1. It leaves the game's scene scale and FXAA selection
+under their existing settings.
+
+| Input at evaluation | Meaning |
+|---|---|
+| Colour, depth and output | Borrowed Vulkan image, view, format, aspect, mip and array layer. Each has its own allocation extent and active rectangle in texels. The caller orders the last writer, evaluation in `GENERAL`, and the next reader. |
+| Colour domain | Linear before post-processing or after tone mapping. The automatic copy reads the surviving FXAA output. The integration point for reconstruction remains open. |
+| Depth | The scene writer's compare operation, device viewport depth endpoints, clip convention and a separately declared near-at-zero, near-at-one or unconfirmed direction. A comparison alone cannot establish the projection. |
+| History | A stable camera token and view family identify a history, even when writers reuse storage or swap execution order. The cut signal is continuous, first frame after cut, or unknown. A provider needing history requires an identified camera and a known cut signal. |
+| Lifetime | Initialisation creates provider state. Evaluation carries the recording job's timeline value. A cut resets only that history before evaluation. A change of extent, format, domain, depth direction or clip convention recreates the instance. End of frame releases absent views. Stop releases the session. Destruction receives the last-use fence for retiring GPU objects. |
+
+Providers declare accepted colour domains, history requirements and surface capabilities. A session holds up to eight
+identified views. Copy uses one `vkCmdCopyImage` per view and borrows its destination. It accepts matching active
+extents, RGBA8 or BGRA8 with their sRGB interpretations, or RGBA16F. It needs zero additional GPU bytes. Stored values
+survive the transfer, including alpha. The existing present slots still own their images and fences.
+
+### Recognising a view
+
+Replay observes resolved draws and sampled bindings in submission order until present. A writer and its sampled alias
+must name the same Vulkan image, mip and array layer. Image dimensions and guest addresses alone cannot establish
+that link. A depth-only prefix can be a shadow. A candidate scene writes colour with depth test and write, a subsequent
+colour pass samples that scene, and the recognised FXAA fragment program samples that pass into the window. Multiple
+chains may reuse their intermediate colour storage. Each depth region must survive until evaluation. The present must
+read the same window subresource. Its crop must be covered exactly once by the composite rectangles, with no overlap
+or gap. All regions are checked before the first provider command is recorded.
+
+The device viewport gives raster bounds. The current recogniser accepts a single integral viewport within the scissor
+and render area. It cannot derive shader sampling coordinates or prove the nonblack content of a downstream texture
+from that viewport. In the measured handheld doubles serve the first window reader's target and viewport are 960×540
+and its picture occupies 720×405. A full-target provider input there would include the unused margin.
+[Scene and presentation measurements](../game/rendering.md#doubles-framing-and-the-first-window-read).
+
+A read from the composited window, a later window writer (including a smaller depth-writing inset), a different
+sequence, unresolved or extra attachments and bindings, transfers, dispatches, image retirement and incompatible
+crops or formats leave the complete present on its original path. The end report counts matched scene composites and
+distinct late inset depth regions, copies, provider-owned bytes and untouched frames by reason. A composite identifies a rendering
+pattern shared by several screens. Replay supplies an anonymous camera and an unknown cut for that pattern.
+
+**Where an earlier consumer needs a refactor.** Replay submits each job before the later jobs and present crop are
+known. By present, HUD pixels can cover the inset and the original scene, and another camera can have reused the
+source allocation. The automatic path can copy only views whose colour and depth survive. For layered integration,
+retain an ordered frame plan of subresource writers, active regions, readers, transfers and clears. Validate the
+whole plan before redirecting the first consumer, while preserving the visibility of per-submission fences, reports
+and CPU reads. Evaluate each identified view before its input is overwritten and bind its output to that consumer.
+Camera identity and the first frame after a cut need evidence independent of viewport size. Stage 4 must confirm
+projection and depth conventions, apply jitter only to the 3D scene and establish camera and object motion vectors.
+
+**How to test.** `gfx-vk-view-replay` uses synthetic NVN submissions and a synthetic shader marked as the composite
+in the fixture. It compares every presented PNG between off and copy, checks RGBA and depth readbacks, changes the
+crop, and exercises alias reuse, shadows, window reads and later writes. One frame supplies its entire pass order
+in the fixture. There the next draws sample three actual provider copies before HUD composition. This exercises the
+earlier consumer boundary independently of automatic recognition. `gfx-vk-view-history` supplies two camera tokens
+to a counted provider and checks cut, disappearance, resize, retirement fence and restart.
+
+**Game acceptance pending.** Compare the same deterministic replay with copy off and on, frame by frame, and record the
+copy and refusal counts alongside the picture comparison. An identical frame with zero copies proves fallback only.
+In doubles check court corners, players, inset, scoreboard and the first half-size window read. Across the point replay
+check the first frame of the camera cut. In character select check the depth-tested preview and its subsequent window
+composite. During the intro check the movie planes and overlays. A changed pixel, layer order or crop fails the 1:1
+check. [Measured screens and pass order](../game/rendering.md#scene-post-processing-and-the-presentation-crop).
+
 ### Window origin
 
 NVN's window origin mode decides whether NDC +1 is the top or the bottom row. The device's mode (logged as
@@ -287,6 +351,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-prewarm-threads N` | threads that make pipelines ahead (default 0: half the logical processors less one, 1 to 6) |
 | `--vk-prewarm-shipped 0` | only this PC's key list made ahead, as before 2026-12-11 (default 1: the shipped list's pipelines too, `vk-pipelines.md#the-shipped-list`) |
 | `--vk-pipeline-states FILE` | the shipped pipeline list (default `@assets/pipeline-states/pipeline-states.txt`; `pipeline-states.txt` beside the program when that is not there) |
+| `--vk-view-provider off\|copy` | original path (default) or the 1:1 diagnostic for recognised views, after restart |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
@@ -341,6 +406,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_caps.c` | the capability table (`vk-caps.md`) |
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |
+| `runtime/gfx/vk/vk_view.c/.h`, `vk_view_pass.c/.h` | per-view provider lifecycle and copy, replay recognition through present |
 | `runtime/gfx/vk/vk_exec_indirect.c` | indirect draws |
 | `runtime/gfx/vk/vk_viewport.c`, `vk_spirv_position.c` | a viewport past the device's limits; the position variant that corrects it (`vk-caps.md#viewport-limits`) |
 | `runtime/gfx/vk/vk_state.c`, `vk_sampler.c` | NVN state objects; samplers |

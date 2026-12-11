@@ -8,7 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/mem_account.h"
+#include "vk_view_pass.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
 #include "vk_tex_prefetch.h"
@@ -160,6 +162,7 @@ static void be_finish(void) {
     vk_sampler_destroy();
     vk_tex_gc_destroy();
     vk_tex_destroy();
+    vk_view_stop();
     vk_exec_destroy();
     vk_pool_destroy();
     vk_mem_destroy();
@@ -206,6 +209,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
     vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots
     vk_pipe_cache_load();
+    vk_view_start(cfg_str("vk-view-provider"));
     vk_tex_gc_start();
     vk_tex_prefetch_start();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a
