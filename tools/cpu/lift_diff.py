@@ -13,12 +13,11 @@ PAC*/AUT*/XPAC* leave registers unchanged there, which is what the lifter does o
 on the host); the cases use canonical pointers, the only kind the game holds.
 
 Usage: uv run python tools/cpu/lift_diff.py [--n 40] [--seed 1] [--classes lse,cas,...] [--keep DIR]
-                                           [--variant avx2|noavx2] [--code-opts NAME=0|1,...]
+                                           [--code-opts NAME=0|1,...]
   --n is the number of cases per class. Prints the cases per class and every mismatch (case words, register or byte
-  that differs). --variant compiles the C for that CPU variant (docs/dev/reference/build.md#cpu-variants): noavx2
-  is x86-64-v2, where clang calls fma/fmaf and runtime/cpu/fma.c supplies them; its results must be bit-identical
-  to the reference too. --code-opts changes code options of the compile from their defaults, as the game's build
-  takes them (docs/dev/reference/build.md#code-options). Exit status 1 on any mismatch, 2 without clang or Unicorn.
+  that differs). The C is compiled for the build's CPU level (x86-64-v3, docs/dev/reference/build.md#the-cpu-level).
+  --code-opts changes code options of the compile from their defaults, as the game's build takes them
+  (docs/dev/reference/build.md#code-options). Exit status 1 on any mismatch, 2 without clang or Unicorn.
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ import gen  # noqa: E402
 from insn_class import classify  # noqa: E402
 from lifter import Lifter, Unsupported  # noqa: E402
 from module import Module  # noqa: E402
-from toolchain import FMA_C, NO_CLANG, RUNTIME_INCLUDE, VARIANTS, code_opts, find_clang, opt_defines, opt_flags  # noqa: E402,E501
+from toolchain import MARCH, NO_CLANG, RUNTIME_INCLUDE, code_opts, find_clang, opt_defines, opt_flags  # noqa: E402
 
 MEM = 0x10000          # bytes of guest memory, the same on both sides, at the same address
 CODE = 0x100000        # where the case words sit (guest address of the synthetic module)
@@ -406,7 +405,7 @@ EXPORT void lift_run(Cpu *c, int k) {
 '''
 
 
-def build(cases, tmp: Path, clang: str, variant: str = 'avx2', opts: dict | None = None):
+def build(cases, tmp: Path, clang: str, opts: dict | None = None):
     """Lays the cases out as functions of a synthetic module, generates their C with recomp/gen.py's Emitter (the
     pipeline the game's code goes through) and compiles it into a shared library, with the code options opts
     (tools/cpu/toolchain.py; the defaults when None) as the game's build compiles it."""
@@ -430,7 +429,7 @@ def build(cases, tmp: Path, clang: str, variant: str = 'avx2', opts: dict | None
                               'table': ', '.join(gen.fname(e) for e in entries)}, encoding='utf-8')
     lib = tmp / ('liftdiff.dll' if sys.platform == 'win32' else 'liftdiff.so')
     cmd = [clang, '-std=gnu11', '-O1', '-fno-strict-aliasing', *opt_flags(opts, [clang]), *opt_defines(opts),
-           VARIANTS[variant], '-shared', f'-I{RUNTIME_INCLUDE}', '-o', str(lib), str(src), str(FMA_C)]
+           MARCH, '-shared', f'-I{RUNTIME_INCLUDE}', '-o', str(lib), str(src)]
     if sys.platform != 'win32':
         cmd.insert(1, '-fPIC')
     r = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -553,7 +552,6 @@ def main(argv=None):
     ap.add_argument('--classes', default=','.join(CLASSES), help=f'comma-separated, of: {", ".join(CLASSES)}')
     ap.add_argument('--keep', type=Path, help='keep the generated C and library in this folder')
     ap.add_argument('--show', type=int, default=20, help='mismatches printed at most')
-    ap.add_argument('--variant', default='avx2', choices=list(VARIANTS))
     ap.add_argument('--code-opts', default='', metavar='NAME=0|1,...',
                     help='code options changed from their defaults (tools/cpu/toolchain.py CODE_OPTS)')
     args = ap.parse_args(argv)
@@ -581,7 +579,7 @@ def main(argv=None):
     tmpdir = args.keep or Path(tempfile.mkdtemp(prefix='liftdiff-'))
     tmpdir.mkdir(parents=True, exist_ok=True)
     try:
-        lib, words = build(cases, tmpdir, clang, args.variant, code_opts(args.code_opts))
+        lib, words = build(cases, tmpdir, clang, code_opts(args.code_opts))
     except RuntimeError as e:
         print(f'lift_diff: {e}', file=sys.stderr)
         return 1
@@ -614,7 +612,7 @@ def main(argv=None):
     print('cases: ' + ', '.join(f'{n} {c}' + (f' ({fails[n]} differ)' if n in fails else '')
                                 for n, c in sorted(per.items())))
     print(f'{redrawn} drawn encodings were unallocated (the lifter traps on them) and were redrawn')
-    print(f'{total - failed} of {total} agree with the reference ({args.variant}; Unicorn '
+    print(f'{total - failed} of {total} agree with the reference (x86-64-v3; Unicorn '
           f'{__import__("unicorn").__version__}; MTE and the B/H/W LDSMAX/LDSMIN against the Arm ARM pseudocode)')
     return 1 if failed else 0
 

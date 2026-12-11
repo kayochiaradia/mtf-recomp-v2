@@ -5,11 +5,11 @@ of `main` and at least 5% of `sdk`'s). This compiles the chosen chunks and each 
 flags of tools/cpu/toolchain.py and reports, per file, the seconds, warnings (by flag) and errors.
 
 Usage: uv run python tools/cpu/compile_check.py [--gen build/generated/1.1.1] [--share main=1,sdk=0.05] [--jobs N]
-          [--out build/cpu/objects] [--variant avx2|noavx2|both]
+          [--out build/cpu/objects]
 --share picks, per module, that fraction of its chunks spread evenly (1 = every chunk), always at least one, plus
-the module's table. --variant picks the CPU variant's -march (docs/dev/reference/build.md#cpu-variants; `both`
-compiles the chosen files once per variant, into <out>/<variant>/). Exit status 1 on any warning or error, 2 when
-there is nothing to compile or no clang.
+the module's table. The flags are the build's (tools/cpu/toolchain.py gen_flags: the one CPU level,
+docs/dev/reference/build.md#the-cpu-level). Exit status 1 on any warning or error, 2 when there is nothing to compile
+or no clang.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from toolchain import NO_CLANG, ROOT, RUNTIME_INCLUDE, VARIANTS, find_clang, gen_flags  # noqa: E402
+from toolchain import NO_CLANG, ROOT, RUNTIME_INCLUDE, find_clang, gen_flags  # noqa: E402
 
 WARN = re.compile(r'warning: .*\[(-W[^\]]+)\]')
 
@@ -58,7 +58,6 @@ def main(argv=None):
     ap.add_argument('--share', default='main=1,sdk=0.05', help='module=fraction of its chunks, comma-separated')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--out', type=Path, default=ROOT / 'build' / 'cpu' / 'objects')
-    ap.add_argument('--variant', default='avx2', choices=[*VARIANTS, 'both'])
     args = ap.parse_args(argv)
     clang = find_clang()
     if not clang:
@@ -80,17 +79,14 @@ def main(argv=None):
         print(f'{mod}: {len(chosen) - 1} of {len(chunks)} chunks ({100 * (len(chosen) - 1) / len(chunks):.0f}%) '
               f'and the table', flush=True)
         files += chosen
-    bad = 0
-    for variant in VARIANTS if args.variant == 'both' else [args.variant]:
-        bad |= check_variant(clang, variant, files, args.out / variant, args.jobs)
-    return bad
+    return check(clang, files, args.out, args.jobs)
 
 
-def check_variant(clang, variant, files, out, jobs):
-    """Compiles the files with one variant's flags; 1 on any warning or error."""
-    flags = gen_flags(variant)
+def check(clang, files, out, jobs):
+    """Compiles the files with the generated C's flags; 1 on any warning or error."""
+    flags = gen_flags()
     out.mkdir(parents=True, exist_ok=True)
-    print(f'{variant}: clang: {clang}; flags: {" ".join(flags)}', flush=True)
+    print(f'clang: {clang}; flags: {" ".join(flags)}', flush=True)
     t0 = time.perf_counter()
     with ThreadPoolExecutor(jobs) as pool:
         results = list(pool.map(lambda f: compile_one(clang, flags, f, out / (f.stem + '.o')), files))
@@ -102,7 +98,7 @@ def check_variant(clang, variant, files, out, jobs):
         if r['warnings'] or r['errors']:
             print(f"  {r['file']}: {r['warnings']} warnings, {r['errors']} errors: {r['first']}")
     slowest = max(results, key=lambda r: r['seconds'])
-    print(f'{variant}: {len(results)} files compiled in {time.perf_counter() - t0:.0f}s (slowest {slowest["file"]} '
+    print(f'{len(results)} files compiled in {time.perf_counter() - t0:.0f}s (slowest {slowest["file"]} '
           f'{slowest["seconds"]}s): {warns} warnings {dict(by_flag)}, {errors} errors')
     return 1 if warns or errors else 0
 

@@ -40,10 +40,9 @@ too.
 ### libvpx
 
 libvpx 1.17.0 (BSD-3-Clause and Google's patent grant: `THIRD_PARTY_NOTICES.md`) is built from its release source by
-`tools/build/deps.py` with the project's clang, once per CPU variant (`build.md#third-party-libraries`): VP9 decoder
-only, no VP8, no encoder, no high bit depth, no post-processing, run-time CPU detection. Each variant carries libvpx's
-SIMD paths up to AVX-512 and picks them by CPUID when the decoder starts, so the noavx2 build uses AVX2 paths on a CPU
-that has them; only the code around it is compiled for x86-64-v2.
+`tools/build/deps.py` with the project's clang for x86-64-v3 (`build.md#third-party-libraries`): VP9 decoder only,
+no VP8, no encoder, no high bit depth, no post-processing, run-time CPU detection. It carries libvpx's SIMD paths up
+to AVX-512 and picks them by CPUID when the decoder starts.
 
 Each decoder is opened with `vdec_threads_for(logical processors)` threads, 4 on a PC with 8 or more logical
 processors and 2 below, and libvpx's row multithreading on (`VP9D_SET_ROW_MT`). That is the setup mkw-recomp and
@@ -71,13 +70,14 @@ into images the graphics service allocated. Its speed and threading are not the 
 ## What we do the same and where we differ
 
 - Same: the pictures, bit for bit. libvpx is the VP9 reference decoder; for the first 600 frames of
-  `movie/title/titlemovie.webm` its I420 planes equal FFmpeg's (per-frame checksums, both variants). The console's
+  `movie/title/titlemovie.webm` its I420 planes equal FFmpeg's (per-frame checksums). The console's
   decoder is a conforming VP9 decoder, so its output is the same (VP9 decoding is exact by specification).
 - Different: the CPU does the work the console's NVDEC does, on threads of its own (see Measurements).
 
 ## Measurements
 
-i9-11900K (8 cores, 16 logical processors), Windows 11, 2026-12-07:
+i9-11900K (8 cores, 16 logical processors), Windows 11, 2026-12-07 (with the `noavx2` build the project had then,
+removed by decision 0016):
 
 | What | avx2 | noavx2 |
 |---|---|---|
@@ -96,7 +96,7 @@ None: the decoder is not a player choice. The self-tests choose the scripted one
 
 ## How to test it
 
-`mtf-recomp-selftest --selftest=video-decoders` (both variants): the libvpx decoder decodes an embedded 64x48 lossless
+`mtf-recomp-selftest --selftest=video-decoders`: the libvpx decoder decodes an embedded 64x48 lossless
 VP9 key frame (193 bytes) to its exact planes, refuses VP8, H.264 and AV1 with a reason, reports a bad packet with
 libvpx's reason and goes on; the scripted decoder's pictures, its corrupt packets and its reset; `vdec_threads_for`.
 The rest of the service is tested on the scripted decoder (`movies.md#how-to-test-it`).

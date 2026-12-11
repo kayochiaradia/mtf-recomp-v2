@@ -8,9 +8,9 @@ are in [../dev/reference/lifter.md](../dev/reference/lifter.md) and [../dev/refe
 | Project | Where | Commit | Licence |
 |---|---|---|---|
 | mkw-recomp (Mario Kart World on PC) | https://github.com/adriadam10/mkw-recomp, local copy read-only | 6de36c19aea8e8818a0b20ae403e7e72a40a162a | MIT, Copyright (c) 2026 Adrià (`recomp/LICENSE.mkw-recomp`) |
-| totk-pc-recomp, where mkw-recomp's lifter, `simd_c.py` and `runtime/cpu` come from | via mkw-recomp | c3b9a4e (`fma.c`: 34b4fae) | MIT, Copyright (c) 2026 Valiantsin Dzerakh (`recomp/LICENSE.totk-pc-recomp`) |
+| totk-pc-recomp, where mkw-recomp's lifter, `simd_c.py` and `runtime/cpu` come from | via mkw-recomp | c3b9a4e (`fma.c`: 34b4fae; removed by decision 0016) | MIT, Copyright (c) 2026 Valiantsin Dzerakh (`recomp/LICENSE.totk-pc-recomp`) |
 | LAS Recomp, where totk-pc-recomp's lifter, generator, NSO reader and seeds come from | via the two above | da35b83 | MIT, Copyright (c) 2026 Peiikai |
-| musl, `fma.c` / `fmaf.c` inside `runtime/cpu/fma.c` | via the two above | | MIT, Copyright (c) 2005-2020 Rich Felker and contributors |
+| musl, `fma.c` / `fmaf.c` inside `runtime/cpu/fma.c` (removed by decision 0016) | via the two above | | MIT, Copyright (c) 2005-2020 Rich Felker and contributors |
 
 Every adapted file names its source, commit and licence in its header; `THIRD_PARTY_NOTICES.md` has one row each.
 mkw-recomp is also a Switch 2 project, so its lifter already decoded every instruction class of 1.1.1's `main` and
@@ -28,7 +28,7 @@ kinds, and the checks.
 | `recomp/layout.py`, `recomp/patches.py` | the same names | adapted: NRO slots and `place`; only `set`/`site`/`spin` lines |
 | `recomp/branches.py` | the vectorised branch decoder inside `gen.py`'s `discover` | taken out so four users share one copy |
 | `runtime/cpu/cpu.h`, `dispatch.h` | `runtime/cpu/` | adapted: memory order, 128-bit exclusive pair flags, NRO slot in the module list |
-| `runtime/cpu/simd.h`, `simd_fp.h`, `fma.c` | `runtime/cpu/` | copied |
+| `runtime/cpu/simd.h`, `simd_fp.h`, `fma.c` | `runtime/cpu/` | copied (`fma.c` removed by decision 0016) |
 | `recomp/nro.py`, `recomp/executable.py`, everything in `tools/cpu/` | | ours; `lift_diff.py`'s method (DLL from the generated C, Unicorn at the same addresses, the Arm pseudocode where Unicorn is wrong) follows mkw-recomp's `tools/cpu/lift_diff.py`, the code is new |
 
 Not taken: mkw-recomp's inline-asm lifter path (`simd='asm'`, unused by its own generator), patch spans, code mods

@@ -229,7 +229,7 @@ static void restart_exit(void) { kern_exit_process(0, "restarted from the settin
 static void start_menu(int argc, char **argv, const char *game_version) {
     UiStart s = {.argc = argc, .argv = argv, .exit_run = restart_exit};
     UiAbout *a = &s.about;
-    snprintf(a->version, sizeof a->version, "mtf-recomp v2, %s build, game %s", MTF_VARIANT, game_version);
+    snprintf(a->version, sizeof a->version, "mtf-recomp v2, %s build, game %s", MTF_BUILD, game_version);
     vk_ctx_device_text(a->gpu, sizeof a->gpu, a->driver, sizeof a->driver);
     plat_cpu_name(a->cpu, sizeof a->cpu);
     snprintf(a->data_dir, sizeof a->data_dir, "%s", cfg_str("save-dir"));
@@ -291,13 +291,13 @@ int mtf_main(int argc, char **argv) {
     localtime_r(&now, &tmv);
 #endif
     snprintf(name, sizeof name, "%s-%04d%02d%02d-%02d%02d%02d-%s-%u", selftest ? "selftest" : "boot",
-             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, MTF_VARIANT,
+             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, MTF_BUILD,
              plat_process_id());
     if (!log_open(cfg_str("log-dir"), name)) {
         fprintf(stderr, "mtf-recomp: cannot write the log in %s\n", cfg_str("log-dir"));
         return 2;
     }
-    rt_say("mtf-recomp %s build (x86-64-v%d; this CPU x86-64-v%d), log %s", MTF_VARIANT, cpu_build_level(),
+    rt_say("mtf-recomp %s build (x86-64-v%d; this CPU x86-64-v%d), log %s", MTF_BUILD, MTF_CPU_LEVEL,
            cpu_level(), log_path());
     // The modules' part of the settings first (their appliers, their copies, their checks), so the file's values are
     // checked and reach the copies. doc: docs/dev/reference/settings.md#appliers-and-capabilities

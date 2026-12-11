@@ -29,7 +29,7 @@ with them; the rules that resulted are in `../dev/reference/` (`kernel.md`, `mem
 | `runtime/core/kernel/kern_object.c`, `kern_thread.c`, `kern_sync.c` | `kernel.c`, `kernel_cores.c`, `kernel_svc.c` | adapted: split by subject |
 | `runtime/core/memory/mem.c` | `runtime/core/memory/memory.c` | adapted |
 | `runtime/core/loader/nso.c`, `link.c`; `runtime/core/boot/boot.c` | `runtime/core/boot/loader.c`, `boot.c` | adapted: the loader split into reading (nso.c) and linking (link.c) |
-| `tools/build/build.py` | `tools/build/build.py` | its v2/v3 variants and the software `fma`; the rest ours |
+| `tools/build/build.py` | `tools/build/build.py` | its v2/v3 variants and the software `fma` (the v2 variant and the `fma` removed by decision 0016: one level, x86-64-v3); the rest ours |
 | `runtime/core/kernel/kern_ipc.c`, `runtime/sdk/ipc/ipc.c`, `runtime/sdk/services/*.c`, `runtime/sdk/fs/romfs.c`, `kern_crash.c`, `kern_time.c`, `npdm.c`, `runtime/core/base/*`, `runtime/app/*`, `runtime/tests/*` | | ours (mkw-recomp has no IPC: it replaces the SDK's service calls by name) |
 
 ## Where its shape was kept
@@ -65,7 +65,7 @@ with them; the rules that resulted are in `../dev/reference/` (`kernel.md`, `mem
 | One dispatch table per range of adjacent modules | the module window and the host-function window are 4 GiB apart |
 | `__builtin_setjmp` instead of its assembly | ucrtbase's `longjmp` unwinds and fast-fails over frames without SEH data; the builtins do not unwind and need no assembly per host |
 | No "original" chaining or per-call profiling in host functions; no fibers, preemption timers or scheduling diagnostics | not needed by the boot; a later phase adds them with a measurement |
-| The CPU variant as a build option with its own folders, chosen from CPUID, and a start-up check that refuses with a message | the owner's requirement; mkw-recomp builds both for a release |
+| The CPU variant as a build option with its own folders, chosen from CPUID, and a start-up check that refuses with a message | the owner's requirement then; mkw-recomp builds both for a release. Since decision 0016 one level, x86-64-v3, and the check says no build runs on an older processor |
 
 ## Not taken
 

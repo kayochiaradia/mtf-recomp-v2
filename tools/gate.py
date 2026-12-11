@@ -21,21 +21,21 @@ Checks, in order (all run even when one fails, so one run shows every problem):
   6. lifter (phase 2): a clang (tools/cpu/toolchain.py) and Unicorn must be present, so the differential tests of
      step 2 cannot have been skipped; then, for each supported version whose ExeFS is in build/game/<version>/exefs:
      tools/cpu/lift_coverage.py with no unhandled word allowed, recomp/gen.py into build/generated/<version>, and
-     tools/cpu/compile_check.py (every chunk of main, 5% of sdk's, warning-free) in both CPU variants (avx2 =
-     x86-64-v3, noavx2 = x86-64-v2). Without a game copy those three are skipped and say so. When the copy's NRO
+     tools/cpu/compile_check.py (every chunk of main, 5% of sdk's, warning-free; the one CPU level, x86-64-v3).
+     Without a game copy those three are skipped and say so. When the copy's NRO
      was captured (build/game/<version>/nro/capture.json, tools/build/nro_setup.py), the same three for it: its
      coverage with no unhandled word, its generation into the nro0 slot, and 5% of its chunks in the compile check.
      docs/dev/reference/nro-module.md#the-lifted-module-and-its-hash
-  7. runtime (phase 3): tools/build/build.py --variant both --no-game, then each variant's self-tests
+  7. runtime (phase 3): tools/build/build.py --no-game, then the self-tests
      (`mtf-recomp-selftest --selftest`, the runtime's own watchdog at 60 s and a 180 s bound on the process; they
      include the Vulkan back end's synthetic replay, skipped with the reason on a PC without a Vulkan device), then
      (phase 5c) that replay again under the Khronos validation layer (`--selftest=gfx-vk-replay --vk-validation 1`),
      which must report no error or warning, then (stage I1 of the installer) tools/build/link_check.py: a stand-in game
-     linked by the link-only mode from a copy of the variant's runtime kit alone, in a folder whose path holds a space
+     linked by the link-only mode from a copy of the runtime kit alone, in a folder whose path holds a space
      and a non-ASCII character, started in each situation of install-folders.md (none, installed, RecompLauncher's
-     data folder, options over them, a data folder that cannot be made: exit 5); then the CPU check: the avx2 build
-     told it runs on an x86-64-v2 CPU (MTF_TEST_CPU_LEVEL=2) must refuse with exit 4.
-     docs/dev/reference/build.md#cpu-variants, docs/dev/reference/build.md#the-link-only-mode
+     data folder, options over them, a data folder that cannot be made: exit 5); then the CPU check: the build told
+     it runs on an x86-64-v2 CPU (MTF_TEST_CPU_LEVEL=2) must refuse with exit 4, naming what that CPU lacks (AVX2).
+     docs/dev/reference/build.md#the-cpu-level, docs/dev/reference/build.md#the-link-only-mode
   8. nvn (phase 5): tools/survey/nvn_names.py --check: runtime/gfx/nvn/nvn_names.inc is sorted, every procedure
      with a host function is kind H, and (with the driver survey under build/game/) the list and every kind are
      what the rules give. docs/dev/reference/nvn-objects.md#procedures
@@ -375,8 +375,8 @@ def lifter_stage(no_game: bool) -> bool:
         else:
             print(f"lifter: {v.name}: no captured NRO (tools/build/build.py captures it): its steps skipped")
         if clang:
-            ok &= run(f"compile check {v.name}", [py, "tools/cpu/compile_check.py", "--gen", str(out), "--variant",
-                                                  "both", "--share", share])  # fmt: skip
+            ok &= run(f"compile check {v.name}", [py, "tools/cpu/compile_check.py", "--gen", str(out), "--share",
+                                                  share])  # fmt: skip
     return ok
 
 
@@ -386,44 +386,28 @@ def runtime_stage() -> bool:
         print(f"error: {toolchain.NO_CLANG}")
         return False
     py = sys.executable
-    if not run("build self-tests", [py, "tools/build/build.py", "--variant", "both", "--no-game"]):
+    if not run("build self-tests", [py, "tools/build/build.py", "--no-game"]):
         return False
-    ok = True
     exe_name = "mtf-recomp-selftest" + (".exe" if os.name == "nt" else "")
-    bins = {v: ROOT / "build" / "bin" / (v if os.name == "nt" else f"linux-{v}") / exe_name for v in ("avx2", "noavx2")}
-    level = cpu_level()
+    exe = ROOT / "build" / "bin" / (toolchain.BUILD if os.name == "nt" else f"linux-{toolchain.BUILD}") / exe_name
     behind = ["--window-focus", "0"]   # a window never takes the keyboard (docs/dev/reference/window.md#the-focus)
-    for v, exe in bins.items():
-        if v == "avx2" and level < 3:
-            print(f"selftest avx2: this PC is x86-64-v{level}: not run (the refusal is checked below)")
-            continue
-        ok &= run(f"selftest {v}", [str(exe), "--selftest", *behind, "--timeout", "60"], timeout=180)
-        replay = [str(exe), "--selftest=gfx-vk-replay", "--vk-validation", "1", *behind, "--timeout", "60"]
-        ok &= run(f"vk replay under validation {v}", replay, timeout=120)
-        # the link-only mode from a copy of the variant's runtime kit, and the installation's folders (build.md)
-        ok &= run(f"link check {v}", [py, "tools/build/link_check.py", "--variant", v], timeout=300)
+    # on a PC below x86-64-v3 the self-tests refuse with exit 4 and say what the processor lacks: no build runs there
+    ok = run("selftest", [str(exe), "--selftest", *behind, "--timeout", "60"], timeout=180)
+    replay = [str(exe), "--selftest=gfx-vk-replay", "--vk-validation", "1", *behind, "--timeout", "60"]
+    ok &= run("vk replay under validation", replay, timeout=120)
+    # the link-only mode from a copy of the runtime kit, and the installation's folders (build.md)
+    ok &= run("link check", [py, "tools/build/link_check.py"], timeout=300)
     env = {**os.environ, "MTF_TEST_CPU_LEVEL": "2"}
-    print(f"== cpu check: {bins['avx2']} --selftest with MTF_TEST_CPU_LEVEL=2", flush=True)
+    print(f"== cpu check: {exe} --selftest with MTF_TEST_CPU_LEVEL=2", flush=True)
     try:
-        r = subprocess.run([str(bins["avx2"]), "--selftest", *behind], cwd=ROOT, env=env, capture_output=True,
-                           text=True, timeout=30, check=False)  # fmt: skip
-        refused = r.returncode == 4 and "noavx2" in r.stderr
+        r = subprocess.run([str(exe), "--selftest", *behind], cwd=ROOT, env=env, capture_output=True, text=True,
+                           timeout=30, check=False)  # fmt: skip
+        refused = r.returncode == 4 and "lacks" in r.stderr and "AVX2" in r.stderr and "x86-64-v3" in r.stderr
         detail = f"exit {r.returncode}: {r.stderr.strip().splitlines()[0] if r.stderr.strip() else '(no message)'}"
     except subprocess.TimeoutExpired:
         refused, detail = False, "did not exit within 30 s"
     print(f"-- cpu check: {'ok' if refused else 'FAILED'} ({detail})", flush=True)
     return ok and refused
-
-
-def cpu_level() -> int:
-    """This PC's x86-64 level, from the build's probe (tools/build/build.py)."""
-    sys.path.insert(0, str(ROOT / "tools" / "build"))
-    import build  # noqa: PLC0415  (tools/build is put on the path only here)
-
-    try:
-        return build.cpu_probe(toolchain.find_clang())
-    except (OSError, subprocess.CalledProcessError, ValueError):
-        return 3
 
 
 def launcher_stage() -> bool:

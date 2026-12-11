@@ -18,8 +18,8 @@ decision 0014.
 `mtf_launcher_core::flow::run`, in this order:
 
 1. the language (`texts::choose` over the system's interface languages);
-2. the installation and the variant ([finding the game](#finding-the-game), [the CPU variant](#the-cpu-variant));
-   nothing to run is told and the launcher ends with code 100 (no game) or 101 (the processor cannot run the builds);
+2. the installation and the processor ([finding the game](#finding-the-game), [the processor](#the-processor));
+   nothing to run is told and the launcher ends with code 100 (no game) or 101 (the processor cannot run the game);
 3. one instance per installation: a second launcher, or a game started some other way, brings the running game's
    window to the front and ends with code 0 without starting anything;
 4. the command line ([what it passes](#what-it-passes));
@@ -31,7 +31,7 @@ decision 0014.
 
 | Part | Where | What it knows |
 |---|---|---|
-| (a) finding the installation | `core/src/install.rs`, `core/src/cpu.rs` | the two layouts, the variants and their CPU level; which of them to run. |
+| (a) finding the installation | `core/src/install.rs`, `core/src/cpu.rs` | the two layouts, the game's program in each, the CPU level it needs; whether this processor runs it. |
 | (b) the game's command line | `core/src/command.rs` | the two options it may pass and the player's own arguments. |
 | (c) starting and watching | `app/src/windows/` (the platform), `app/src/portable.rs` (std alone), `core/src/output.rs` (the game's report) | processes, the job object, windows; nothing about messages. |
 | (d) telling the player | `core/src/report.rs`, `core/src/texts.rs` | the message of each outcome, the language; nothing about processes. |
@@ -55,7 +55,7 @@ Two layouts (`install::find`), told apart by where the launcher is:
 
 | Layout | The launcher is | The game | Working folder | Save folder |
 |---|---|---|---|---|
-| development (a checkout) | `<root>/build/MTF Recomp.exe`, with `<root>/ARCHITECTURE.md` (the file the runtime itself looks for: `runtime/core/base/folders.c`) | `<root>/build/bin/<variant>/mtf-recomp.exe` (Linux: `linux-<variant>`) | `<root>` | `<root>/build/save-dono`, as `jogar.bat` kept it |
+| development (a checkout) | `<root>/build/MTF Recomp.exe`, with `<root>/ARCHITECTURE.md` (the file the runtime itself looks for: `runtime/core/base/folders.c`) | `<root>/build/bin/avx2/mtf-recomp.exe` (Linux: `linux-avx2`) | `<root>` | `<root>/build/save-dono`, as `jogar.bat` kept it |
 | installed | the installation's folder | `mtf-recomp.exe` beside it | that folder | the game's own default (`<data>/save`: `install-folders.md`) |
 
 Neither is guessed from the working folder: the launcher's own path decides, so a double-click from Explorer, a
@@ -66,16 +66,16 @@ An installed folder is `marked` when the runtime's marker, `mtf-recomp-install.t
 installation's defaults itself, Vulkan among them (`install-folders.md#the-defaults`); a folder without it is an older
 or hand-made one, run as before.
 
-### The CPU variant
+### The processor
 
-The game is built in two variants (`build.md#cpu-variants`). In a checkout the launcher runs the newest built variant
-the processor can run: `avx2` (x86-64-v3) when the processor and the operating system have AVX2 and the rest of the
-level, else `noavx2` (x86-64-v2). The level is counted as the game counts it (`runtime/app/cpucheck.c`): `cpu.rs`
+The game is built for one CPU level, x86-64-v3 (`build.md#the-cpu-level`, decision 0016); there is no build for an
+older processor. The launcher counts the processor's level as the game counts it (`runtime/app/cpucheck.c`): `cpu.rs`
 asks `is_x86_feature_detected!` for each feature of the level. std reports AVX, AVX2, FMA and F16C only when CPUID says
 XSAVE/OSXSAVE exist and `XGETBV(0)` says the operating system saves the XMM and YMM state, which is the operating
-system check the game makes, so the launcher never starts a variant the game would refuse (exit 4). When no built
-variant fits, the message says which build to make (`launcher.cpu.needs-noavx2`), or that the processor is older than
-every build (`launcher.cpu.too-old`). `MTF_TEST_CPU_LEVEL=1..3` lowers the level for tests, read as the game reads it.
+system check the game makes, so the launcher never starts a game that would refuse the processor (exit 4). Below
+x86-64-v3 (`install::GAME_LEVEL`, kept equal to `toolchain.py`'s `MARCH` and `cpucheck.h`'s `MTF_CPU_LEVEL` by a test)
+nothing starts and the message says plainly that this processor cannot run the game and what it needs
+(`launcher.cpu.too-old`). `MTF_TEST_CPU_LEVEL=1..3` lowers the level for tests, read as the game reads it.
 
 ## What it passes
 
@@ -135,7 +135,7 @@ turning a message into the generic one:
 
 | Line | Source | Used for |
 |---|---|---|
-| `mtf-recomp <variant> build (x86-64-vN; this CPU x86-64-vN), log <path>` | `runtime/app/main.c` | the log's path |
+| `mtf-recomp <build> build (x86-64-vN; this CPU x86-64-vN), log <path>` (`<build>`: `avx2`) | `runtime/app/main.c` | the log's path |
 | `kernel: process exit <code>: <why>` | `kernel/kern_thread.c` | the reason |
 | `fatal: <message>` | `main.c` `on_fatal`, `dispatch.c` `rt_fatal` | the detail (comes before the kernel's generic reason) |
 | `--gpu vulkan: <why>` | `main.c` `make_vulkan` | the missing-Vulkan message and its detail |
@@ -159,8 +159,8 @@ crash code also in hexadecimal), and where the log is. The causes:
 
 | Outcome | Detected from | Launcher exit |
 |---|---|---|
-| no game program | none of the layout's programs exists | 100 |
-| processor cannot run any built variant | the level against the variants | 101 |
+| no game program | the layout's program does not exist | 100 |
+| processor below x86-64-v3 | the processor's level against the game's | 101 |
 | the system refused to start the program | `CreateProcess`'s reason | 102 |
 | Vulkan missing | exit 2 and the game's `--gpu vulkan:` line | the game's |
 | game not prepared (no data folder) | exit 2 and the `main.npdm` line | the game's |
@@ -198,7 +198,7 @@ crash code also in hexadecimal), and where the log is. The causes:
 `tools/gate.py` step 15, in `launcher/`: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked
 --offline -- -D warnings`, `cargo test --workspace --locked --offline`.
 
-- Core (`core/src/*.rs`, `#[cfg(test)]` beside the code): layouts and variants on a made-up file system, the command
+- Core (`core/src/*.rs`, `#[cfg(test)]` beside the code): layouts and the processor's level on a made-up file system, the command
   line, the report's lines against the runtime's sources, each message, each exit code against the table in
   `build.md`, the languages, every text in every language, the flow on a scripted platform.
 - The program (`app/tests/run.rs`): each test lays out an installation or a checkout in a folder of its own under

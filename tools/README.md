@@ -2,8 +2,8 @@
 
 | Folder / file | Contents |
 |---|---|
-| `gate.py` | The project gate: ruff, unit tests, content check, coverage check, `doc:` references, lifter checks (compile check in both CPU variants), the runtime's self-tests in both variants and the CPU refusal, the NVN names check, the dumped shaders, the SDK overrides, (phase 5b) the SM86 translation check over a dump, the system surface, (plano-7 M1) the settings table's outputs and strings |
-| `build/` | (phase 3) `build.py`: the runtime and the game's C, compiled in parallel with cached objects, one executable per CPU variant; `synth_guest.py` |
+| `gate.py` | The project gate: ruff, unit tests, content check, coverage check, `doc:` references, lifter checks (compile check), the runtime's self-tests and the CPU refusal, the NVN names check, the dumped shaders, the SDK overrides, (phase 5b) the SM86 translation check over a dump, the system surface, (plano-7 M1) the settings table's outputs and strings |
+| `build/` | (phase 3) `build.py`: the runtime and the game's C, compiled in parallel with cached objects, one executable for the one CPU level (x86-64-v3); `synth_guest.py` |
 | `cpu/` | (phase 2) Checks of the lifter: coverage, differential test against Unicorn, compile check, spin-wait finder |
 | `git/` | `check_content.py` and the `pre-commit` hook that keep game content out of git |
 | `coverage/` | `make.py`: builds and merges `docs/coverage.tsv` from the survey (rows have a `kind`) |

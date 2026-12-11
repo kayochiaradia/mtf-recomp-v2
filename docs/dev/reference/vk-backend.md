@@ -310,7 +310,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
   (an indirect draw's plan on made-up capabilities: record sizes, strides, ranges, the three forms, refusals) and
   `gfx-vk-viewport` (a viewport past the limits: the clip-space correction puts every point where the game's
   viewport does) and `gfx-vk-pipe-keys` (the pipeline key list's format, `vk-pipelines.md#the-key-list`) and `gfx-vk-caps` (the capability table's answers on made-up devices, `vk-caps.md#how-to-test-it`). The gate
-  runs them in both CPU variants and `gfx-vk-replay` again under the validation layer, which must report nothing.
+  runs them and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
 - A replay of a 600-frame capture (`replay.md`).
 - The live route to the main menu (`docs/dev/game/routes/main-menu-vk.txt`, about 80 s):

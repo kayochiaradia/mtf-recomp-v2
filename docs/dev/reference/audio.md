@@ -121,7 +121,7 @@ downmixing to the output's channels as the system settings say.
 
 ## How to test it
 
-`mtf-recomp-selftest --selftest audio` (`runtime/tests/test_audio.c`), in both CPU variants and on Linux:
+`mtf-recomp-selftest --selftest audio` (`runtime/tests/test_audio.c`), on Windows and on Linux:
 
 ### Self-tests
 

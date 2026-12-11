@@ -1,4 +1,4 @@
-"""The runtime kit: the runtime of one CPU variant as a static library, with the few files the game's link needs.
+"""The runtime kit: the runtime as a static library, with the few files the game's link needs.
 
 Why: an installation builds the game on the player's PC (notes of plano-26, stage I1): the game's generated C must be
 compiled there, but the runtime does not come from the game and can travel compiled. The kit is everything of the
@@ -8,11 +8,11 @@ flags. tools/build/build.py makes it on every build and links its own program fr
 link-only mode) links the game from it alone. Standard library only (link_game.py reads kits on a player's PC).
 doc: docs/dev/reference/build.md#the-runtime-kit
 
-Layout of a kit folder (build/lib/<target>-<variant>[-nogame]/):
-  kit.json               the format, the variant, the flags, the file lists below
+Layout of a kit folder (build/lib/<target>-avx2[-nogame]/):
+  kit.json               the format, the CPU level, the flags, the file lists below
   libmtf-runtime.a       the runtime's objects (linked whole: -Wl,--whole-archive)
   runtime/core/boot/game_glue.c, runtime/core/boot/game.h, runtime/cpu/{cpu,simd,simd_fp,dispatch}.h
-  libvpx.a               the pinned libvpx of the variant, when the build made it (Linux may use the system's)
+  libvpx.a               the pinned libvpx, when the build made it (Linux may use the system's)
   mtf-recomp-res.o       Windows: the icon and the manifest (UTF-8 code page, DPI awareness)
 
 Usage (from build.py): runtime_kit.make(b, kit_dir, members, kit, files, rsp); from link_game.py: load(kit_dir).
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from objects import ROOT, Builder, dependencies
 
-FORMAT = 1
+FORMAT = 2   # 2: `cpu` (the level) where format 1 had `variant` (decision 0016)
 KIT_FILE = "kit.json"
 LIBRARY = "libmtf-runtime.a"
 RESOURCES = "mtf-recomp-res.o"   # Windows: the icon and the manifest, linked after the game's objects
@@ -49,7 +49,7 @@ class KitError(Exception):
 @dataclass
 class Kit:
     target: str                      # windows | linux
-    variant: str                     # avx2 | noavx2
+    cpu: str                         # the x86-64 level its code needs: x86-64-v3 (build.md#the-cpu-level)
     program: str                     # the game program's file name
     includes: list[str]              # -I folders, relative to the kit (or, in a checkout, to the project)
     glue_flags: list[str]            # game_glue.c's flags, without -I and GAME_VERSION (link_game.py adds them)
@@ -83,7 +83,7 @@ def load(root: Path) -> Kit:
         d = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise KitError(f"{path} is missing: {root} is not a runtime kit (tools/build/build.py makes one in "
-                       "build/lib/<target>-<variant>)") from None  # fmt: skip
+                       "build/lib/<target>-avx2)") from None  # fmt: skip
     except (OSError, ValueError) as e:
         raise KitError(f"{path} cannot be read ({e}): make the kit again with tools/build/build.py") from None
     if d.get("format") != FORMAT:

@@ -23,4 +23,4 @@ report at exit; nothing here includes `gfx/`.
 | `vdec_vpx.c` | libvpx (VP9, 8-bit 4:2:0): 4 threads (2 under 8 CPUs) and row threading; built by `tools/build/deps.py` |
 | `vdec_script.c` | A scripted decoder for the self-tests (each packet says what it shows); the codec names and the thread rule |
 
-Self-tests: `runtime/tests/test_video.c` (`video-*`, both variants; `docs/dev/reference/movies.md#how-to-test-it`).
+Self-tests: `runtime/tests/test_video.c` (`video-*`; `docs/dev/reference/movies.md#how-to-test-it`).

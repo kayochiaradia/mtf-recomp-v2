@@ -8,7 +8,7 @@ only: the link-only mode runs on a player's PC with the Python the installation 
 dependencies.
 doc: docs/dev/reference/build.md#how-it-works
 
-Usage (from the two scripts): b = Builder(clang, target, variant, obj_dir, jobs); b.run([(src, obj, flags), ...]);
+Usage (from the two scripts): b = Builder(clang, target, obj_dir, jobs); b.run([(src, obj, flags), ...]);
 b.errors lists what failed. A Linux target from Windows runs clang (and the archiver) in WSL (`b.cmd`, `b.path`).
 """
 
@@ -38,8 +38,8 @@ def shown(p: Path) -> str:
 
 
 class Builder:
-    def __init__(self, clang: str, target: str, variant: str, obj: Path, jobs: int):
-        self.clang, self.target, self.variant, self.obj, self.jobs = clang, target, variant, obj, jobs
+    def __init__(self, clang: str, target: str, obj: Path, jobs: int):
+        self.clang, self.target, self.obj, self.jobs = clang, target, obj, jobs
         self.via_wsl = target == "linux" and os.name == "nt"   # a Linux build from Windows runs clang in WSL
         self.compiled = 0
         self.cached = 0

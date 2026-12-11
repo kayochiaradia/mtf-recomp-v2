@@ -18,19 +18,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Generated game code: no strict aliasing (guest memory is accessed through any type), and the CPU variant's -march
-# (docs/dev/reference/build.md#cpu-variants): avx2 = x86-64-v3 (FMA for the FP lowering), noavx2 = x86-64-v2 (fma
-# then comes from runtime/cpu/fma.c, which must be linked in). Both have CX16 for the 128-bit exclusives. -O1 is
-# what the build starts from (mkw-recomp's GEN_BASE_FLAGS); warnings are all on, so the check sees what the
-# generator writes.
-VARIANTS = {'avx2': '-march=x86-64-v3', 'noavx2': '-march=x86-64-v2'}
-FMA_C = ROOT / 'runtime' / 'cpu' / 'fma.c'
+# The one CPU level the project builds for (docs/dev/reference/build.md#the-cpu-level, decision 0016): x86-64-v3,
+# whose FMA the FP lowering uses and whose CX16 the 128-bit exclusives use. The runtime, the generated C, libvpx and
+# every tool that compiles C take it from here.
+MARCH = '-march=x86-64-v3'
+# The build's name in its folders: build/bin/avx2/, build/obj/<target>-avx2[-nogame]/,
+# build/lib/<target>-avx2[-nogame]/, build/deps/<target>-avx2/ (where the x86-64-v3 builds were when the project had
+# two CPU variants), and in the logs' names.
+BUILD = 'avx2'
 
 
-def gen_flags(variant: str = 'avx2') -> list[str]:
-    """The flags generated C is compiled with, for one CPU variant (with the default code options' macros)."""
-    return ['-std=gnu11', '-O1', '-fno-strict-aliasing', VARIANTS[variant], '-Wall', '-Wextra',
-            *opt_defines(code_opts())]
+# Generated game code: no strict aliasing (guest memory is accessed through any type) and the CPU level; -O1 is what
+# the build starts from (mkw-recomp's GEN_BASE_FLAGS); warnings are all on, so the check sees what the generator
+# writes.
+def gen_flags() -> list[str]:
+    """The flags generated C is compiled with (with the default code options' macros)."""
+    return ['-std=gnu11', '-O1', '-fno-strict-aliasing', MARCH, '-Wall', '-Wextra', *opt_defines(code_opts())]
 
 
 # The code options of the generated game code (docs/dev/reference/build.md#code-options), each ported from a reference
@@ -94,7 +97,7 @@ def opt_flags(opts: dict[str, bool], cmd: list[str]) -> list[str]:
     return out
 
 
-GEN_FLAGS = gen_flags('avx2')
+GEN_FLAGS = gen_flags()
 RUNTIME_INCLUDE = ROOT / 'runtime' / 'cpu'
 
 

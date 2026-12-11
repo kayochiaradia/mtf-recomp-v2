@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 
-/// The start line, `mtf-recomp <variant> build (x86-64-vN; this CPU x86-64-vN), log <path>` (`runtime/app/main.c`).
+/// The start line, `mtf-recomp <build> build (x86-64-vN; this CPU x86-64-vN), log <path>` (`runtime/app/main.c`).
 const START: &str = "mtf-recomp ";
 const START_MID: &str = " build (x86-64-v";
 const START_LOG: &str = "), log ";
@@ -168,11 +168,12 @@ mod tests {
     #[test]
     fn without_a_known_line_the_last_line_is_the_detail() {
         let r = read_report(
-            "mtf-recomp: this build (avx2) needs an x86-64-v3 processor; this one is x86-64-v2.\nUse the noavx2 build.\n"
+            "mtf-recomp: this processor cannot run mtf-recomp, which is built for x86-64-v3 processors only.\n\
+             This processor lacks AVX2, FMA.\n"
                 .as_bytes(),
         );
         assert_eq!(r.log, None);
-        assert_eq!(r.detail(), Some("Use the noavx2 build."));
+        assert_eq!(r.detail(), Some("This processor lacks AVX2, FMA."));
         assert_eq!(read_report(format!("{START_LINE}\n").as_bytes()).detail(), None);
         assert_eq!(read_report(&b""[..]), Report::default());
     }

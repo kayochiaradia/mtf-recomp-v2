@@ -40,7 +40,7 @@ The boot stub's sequence, as the log shows it (all through the SDK's lifted `nn:
 Measured on an Intel Core i9-11900K, 64 GB, GeForce RTX 5080 (driver 32.0.16.2147, unused: no GPU work yet), Windows 11
 Pro 26200, `avx2` build, 2026-12-06, tree not committed: the NRO is 24,764,416 bytes (`0x179e000`, plus `.bss` of
 `0x2d60000`), its SHA-256 is in the NRR the game registered and in the RomFS's NRR (both yes); the process ends about
-0.19 s after it starts. The `noavx2` build captures the same bytes.
+0.19 s after it starts. The `noavx2` build the project had then (removed by decision 0016) captured the same bytes.
 
 ```
 ldr:ro: MapManualLoadModuleMemory: NRO at 0x143e862000, 0x179e000 bytes (header size 0x179e000), .bss 0x2d60000 bytes at 0x143bb02000

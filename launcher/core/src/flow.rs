@@ -19,9 +19,9 @@ pub fn run(p: &mut impl Platform, launcher_dir: &Path, extra: &[OsString]) -> i3
     let level = cpu::effective(p.cpu_level(), test_level.as_ref().and_then(|v| v.to_str()));
     let (inst, found) = install::find(launcher_dir, level, |f| p.is_file(f));
     let program = match found {
-        Found::Game { program, .. } => program,
+        Found::Game { program } => program,
         Found::NoGame => return tell(p, report::no_game(&t, &inst), EXIT_NO_GAME),
-        Found::CpuCannot { level, built } => return tell(p, report::cpu_cannot(&t, level, &built), EXIT_CPU),
+        Found::CpuCannot { .. } => return tell(p, report::cpu_cannot(&t), EXIT_CPU),
     };
     // one instance: another launcher of this installation, or its game started some other way, is brought forward
     if !p.claim_instance(&install::instance_key(&inst)) || p.game_running(&inst.programs) {
@@ -103,12 +103,14 @@ mod tests {
         }
     }
 
-    fn exe(variant: &str) -> PathBuf {
-        PathBuf::from("r").join("build").join("bin").join(variant).join(install::GAME_PROGRAM)
+    fn exe() -> PathBuf {
+        let folder =
+            if cfg!(windows) { install::BUILD_FOLDER.to_string() } else { format!("linux-{}", install::BUILD_FOLDER) };
+        PathBuf::from("r").join("build").join("bin").join(folder).join(install::GAME_PROGRAM)
     }
 
-    fn checkout(built: &[&str]) -> Script {
-        let mut files: HashSet<PathBuf> = built.iter().map(|v| exe(v)).collect();
+    fn checkout(built: bool) -> Script {
+        let mut files: HashSet<PathBuf> = built.then(exe).into_iter().collect();
         files.insert(PathBuf::from("r/ARCHITECTURE.md"));
         Script { languages: vec!["en-US".into()], level: 3, files, ..Script::default() }
     }
@@ -118,29 +120,29 @@ mod tests {
     }
 
     #[test]
-    fn a_normal_game_starts_the_best_variant_and_says_nothing() {
-        let mut p = checkout(&["avx2", "noavx2"]);
+    fn a_normal_game_starts_and_says_nothing() {
+        let mut p = checkout(true);
         p.run = Some(ended(0, ""));
         assert_eq!(run(&mut p, Path::new("r/build"), &[OsString::from("--fullscreen")]), 0);
         let cmd = p.started.unwrap();
-        assert_eq!(cmd.program, exe("avx2"));
+        assert_eq!(cmd.program, exe());
         assert_eq!(cmd.args.first(), Some(&OsString::from("--gpu")));
         assert_eq!(cmd.args.last(), Some(&OsString::from("--fullscreen")));
         assert!(p.told.is_empty());
     }
 
     #[test]
-    fn the_test_level_picks_the_older_variant() {
-        let mut p = checkout(&["avx2", "noavx2"]);
+    fn the_test_level_makes_the_processor_too_old() {
+        let mut p = checkout(true);
         p.env.push((cpu::TEST_LEVEL_ENV.into(), "2".into()));
-        p.run = Some(ended(0, ""));
-        run(&mut p, Path::new("r/build"), &[]);
-        assert_eq!(p.started.unwrap().program, exe("noavx2"));
+        assert_eq!(run(&mut p, Path::new("r/build"), &[]), EXIT_CPU);
+        assert!(p.started.is_none());
+        assert_eq!(p.told[0].1, Texts::new("en").get(texts::CPU_TOO_OLD));
     }
 
     #[test]
     fn a_failure_is_told_in_the_players_language_and_its_code_returned() {
-        let mut p = checkout(&["avx2"]);
+        let mut p = checkout(true);
         p.languages = vec!["pt-BR".into()];
         p.run = Some(ended(70, "fatal: x\n"));
         assert_eq!(run(&mut p, Path::new("r/build"), &[]), 70);
@@ -151,10 +153,10 @@ mod tests {
 
     #[test]
     fn nothing_to_start_is_told_and_nothing_starts() {
-        let mut p = checkout(&[]);
+        let mut p = checkout(false);
         assert_eq!(run(&mut p, Path::new("r/build"), &[]), EXIT_NO_GAME);
         assert!(p.started.is_none() && p.told.len() == 1);
-        let mut p = checkout(&["avx2"]);
+        let mut p = checkout(true);
         p.level = 2;
         assert_eq!(run(&mut p, Path::new("r/build"), &[]), EXIT_CPU);
         assert!(p.started.is_none());
@@ -162,12 +164,12 @@ mod tests {
 
     #[test]
     fn a_second_launcher_brings_the_game_forward() {
-        let mut p = checkout(&["avx2"]);
+        let mut p = checkout(true);
         p.other_launcher = true;
         assert_eq!(run(&mut p, Path::new("r/build"), &[]), 0);
         assert!(p.started.is_none() && p.told.is_empty());
-        assert_eq!(p.brought, vec![exe("avx2"), exe("noavx2")]);
-        let mut p = checkout(&["avx2"]);
+        assert_eq!(p.brought, vec![exe()]);
+        let mut p = checkout(true);
         p.game_running = true;
         assert_eq!(run(&mut p, Path::new("r/build"), &[]), 0);
         assert!(p.started.is_none() && !p.brought.is_empty());
@@ -175,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_refused_start_is_told() {
-        let mut p = checkout(&["avx2"]);
+        let mut p = checkout(true);
         p.run = Some(Run::StartFailed("access is denied".into()));
         assert_eq!(run(&mut p, Path::new("r/build"), &[]), EXIT_START_FAILED);
         assert!(p.told[0].1.contains("access is denied"));
@@ -183,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_crash_code_comes_back_as_the_same_32_bits() {
-        let mut p = checkout(&["avx2"]);
+        let mut p = checkout(true);
         p.run = Some(ended(0xC000_0005, ""));
         assert_eq!(run(&mut p, Path::new("r/build"), &[]) as u32, 0xC000_0005);
     }

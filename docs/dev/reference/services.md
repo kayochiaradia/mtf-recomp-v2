@@ -506,7 +506,7 @@ and the stop comes next.
 
 ## How to test it
 
-`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them in both variants), `runtime/tests/
+`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them), `runtime/tests/
 test_ipc.c`:
 
 | Test | Checks |

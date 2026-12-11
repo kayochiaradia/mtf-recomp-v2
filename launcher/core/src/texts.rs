@@ -16,7 +16,6 @@ pub const PREFIX: &str = "launcher.";
 pub const TITLE: &str = "launcher.title";
 pub const NO_GAME_DEV: &str = "launcher.no-game.dev";
 pub const NO_GAME_INSTALLED: &str = "launcher.no-game.installed";
-pub const CPU_NEEDS_NOAVX2: &str = "launcher.cpu.needs-noavx2";
 pub const CPU_TOO_OLD: &str = "launcher.cpu.too-old";
 pub const START_FAILED: &str = "launcher.start-failed";
 pub const CAUSE_VULKAN: &str = "launcher.cause.vulkan";
@@ -32,11 +31,10 @@ pub const LOG_RUN: &str = "launcher.log.run";
 pub const LOG_NONE: &str = "launcher.log.none";
 
 /// Every key the launcher names but the exit codes' (`report::EXIT_CODES` names those).
-pub const KEYS: [&str; 15] = [
+pub const KEYS: [&str; 14] = [
     TITLE,
     NO_GAME_DEV,
     NO_GAME_INSTALLED,
-    CPU_NEEDS_NOAVX2,
     CPU_TOO_OLD,
     START_FAILED,
     CAUSE_VULKAN,

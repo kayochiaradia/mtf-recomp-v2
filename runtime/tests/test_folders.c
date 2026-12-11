@@ -37,7 +37,7 @@ static void t_situations(Cpu *c) {
     (void)c;
     Folders f;
     char co[1200], bin[1300], inst[1200], none[1200], data[1300], nested[1300], dirmark[1200];
-    // a checkout: ARCHITECTURE.md three levels above build/bin/<variant>/
+    // a checkout: ARCHITECTURE.md three levels above build/bin/avx2/
     dir_of("checkout " E_ACUTE, co, sizeof co);
     put(co, FOLDERS_CHECKOUT_FILE);
     snprintf(bin, sizeof bin, "%s/build/bin/avx2", co);
@@ -68,7 +68,7 @@ static void t_situations(Cpu *c) {
     folders_decide(inst, "C:/", &f);
     CHECK(!strcmp(f.data, "C:/"));
     // the marker wins: an installation made inside a checkout is an installation
-    snprintf(nested, sizeof nested, "%s/build/bin/noavx2", co);
+    snprintf(nested, sizeof nested, "%s/build/install", co);
     CHECK(plat_mkdir_p(nested));
     put(nested, FOLDERS_MARKER);
     folders_decide(nested, NULL, &f);

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::install::{Installation, Layout, oldest_level};
+use crate::install::{Installation, Layout};
 use crate::platform::Ended;
 use crate::texts::{self, Texts};
 
@@ -52,14 +52,9 @@ pub fn no_game(t: &Texts, inst: &Installation) -> Message {
     message(t, vec![text])
 }
 
-/// No built program runs on this processor (`install::Found::CpuCannot`).
-pub fn cpu_cannot(t: &Texts, level: u8, built: &Path) -> Message {
-    let text = if level < oldest_level() {
-        t.get(texts::CPU_TOO_OLD)
-    } else {
-        t.fill(texts::CPU_NEEDS_NOAVX2, &[("path", &shown_path(built))])
-    };
-    message(t, vec![text])
+/// This processor is below the level the game is built for (`install::Found::CpuCannot`): no build runs on it.
+pub fn cpu_cannot(t: &Texts) -> Message {
+    message(t, vec![t.get(texts::CPU_TOO_OLD)])
 }
 
 /// The system refused to start the program.
@@ -115,7 +110,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn dev() -> Installation {
-        let programs = vec![PathBuf::from("r/build/bin/avx2/x.exe"), PathBuf::from("r/build/bin/noavx2/x.exe")];
+        let programs = vec![PathBuf::from("r/build/bin/avx2/x.exe")];
         Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs, marked: false }
     }
 
@@ -190,12 +185,10 @@ mod tests {
     fn the_start_problems() {
         let pt = Texts::new("pt-BR");
         let m = no_game(&pt, &dev());
-        let paths = format!("{}, {}", shown("r/build/bin/avx2/x.exe"), shown("r/build/bin/noavx2/x.exe"));
+        let paths = shown("r/build/bin/avx2/x.exe");
         assert_eq!(m.text, pt.fill(texts::NO_GAME_DEV, &[("paths", &paths)]));
         assert_eq!(no_game(&pt, &installed()).text, pt.fill(texts::NO_GAME_INSTALLED, &[("path", &shown("g/x.exe"))]));
-        let built = PathBuf::from("r/build/bin/avx2/x.exe");
-        assert_eq!(cpu_cannot(&pt, 1, &built).text, pt.get(texts::CPU_TOO_OLD));
-        assert!(cpu_cannot(&pt, 2, &built).text.contains(&shown("r/build/bin/avx2/x.exe")));
+        assert_eq!(cpu_cannot(&pt).text, pt.get(texts::CPU_TOO_OLD));
         assert!(start_failed(&pt, "access denied").text.contains("access denied"));
     }
 

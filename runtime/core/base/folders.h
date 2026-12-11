@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 // Beside the executable, this file makes its folder an installation (its text says so to a person who finds it). An
-// installer writes it; a checkout never has it (build/bin/<variant>/ is not an installation).
+// installer writes it; a checkout never has it (build/bin/avx2/ is not an installation).
 #define FOLDERS_MARKER "mtf-recomp-install.txt"
 // Set by the RecompLauncher: in an installation, where everything the run writes goes.
 #define FOLDERS_DATA_ENV "RECOMPLAUNCHER_DATA"

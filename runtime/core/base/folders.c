@@ -120,7 +120,7 @@ void folders_log(const Folders *f) {
     default:
         rt_say("folders: neither an installation (no %s beside the program %s) nor a checkout (no %s above it): "
                "the folders are under the current folder; run the program of an installation or a checkout's "
-               "build/bin/<variant>/",
+               "build/bin/avx2/",
                FOLDERS_MARKER, f->program[0] ? f->program : "(unknown)", FOLDERS_CHECKOUT_FILE);
     }
     char settings[1200], shaders[4096];

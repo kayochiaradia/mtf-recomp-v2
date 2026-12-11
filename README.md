@@ -10,8 +10,8 @@ game's NRO on its own kernel (threads on six virtual cores, memory, SVCs, the sy
 IPC boundary, the RomFS and saves). The game starts its graphics on the runtime's NVN2 driver (a null back end: no
 window, no GPU work; every graphics call can be captured to a file) and its controllers (a scripted Pro Controller),
 then stops when it asks for the audio service `aud:u`, about 0.25 s in, before its first shader or frame
-(`docs/dev/game/boot.md`). Windows 64-bit in two CPU variants (`avx2`, `noavx2`); the Linux runtime builds and passes
-its self-tests. Earlier phases gave the reader of the player's copy (`tools/prepare/`), the gate (`tools/gate.py`),
+(`docs/dev/game/boot.md`). Windows 64-bit, for x86-64-v3 processors only (AVX2: decision 0016); the Linux runtime
+builds and passes its self-tests. Earlier phases gave the reader of the player's copy (`tools/prepare/`), the gate (`tools/gate.py`),
 the content guard, the coverage table, the lifter (`recomp/`, `runtime/cpu/`, `tools/cpu/`), the NRO captured at
 setup and lifted, the archive `42` and saves. No renderer yet (phase 5c). Documentation: [docs/README.md](docs/README.md).
 
@@ -37,7 +37,7 @@ uv run python tools/coverage/make.py   # docs/coverage.tsv from build/survey/imp
 uv run python tools/prepare/extract.py GAME  # ExeFS to build/game/<version>/exefs; GAME is the .nup or a folder
 uv run python recomp/gen.py --exefs build/game/1.1.1/exefs   # C to build/generated/1.1.1
 uv run python tools/prepare/romfs.py   # the RomFS map the boot reads (build/game/1.1.1/romfs)
-uv run python tools/build/build.py     # build/bin/<avx2|noavx2>/mtf-recomp.exe (needs MTF_CLANG on Windows)
+uv run python tools/build/build.py     # build/bin/avx2/mtf-recomp.exe (needs MTF_CLANG on Windows)
 build/bin/avx2/mtf-recomp.exe --timeout 20   # boot to the NRO capture; log in build/logs/
 "build/MTF Recomp.exe"   # the launcher (Rust, launcher/): double-click it to play, no command line
 

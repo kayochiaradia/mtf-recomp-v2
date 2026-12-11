@@ -1,7 +1,7 @@
 # runtime/tests
 
 (Phase 3, 4, 5a) The runtime's self-tests: `mtf-recomp --selftest[=NAME]`, or `mtf-recomp-selftest` from the no-game build
-(`tools/build/build.py --no-game`), which the gate runs in both CPU variants. They run in the same process setup as
+(`tools/build/build.py --no-game`), which the gate runs. They run in the same process setup as
 the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/reference/kernel.md#self-tests`.
 
 | File | Tests |

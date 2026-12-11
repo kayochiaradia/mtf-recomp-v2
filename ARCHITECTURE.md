@@ -214,8 +214,9 @@ RecompLauncher sets `RECOMPLAUNCHER_DATA`, under that folder with the same sub-l
 on Vulkan and never starts the shader translator. An explicit option wins over all of it; a data folder that cannot be
 written stops the start with exit code 5 and what to do. Owner page: `docs/dev/reference/install-folders.md`.
 
-The game's program is linked on the player's PC from the runtime of its CPU variant as a static library (the runtime
-kit, `build/lib/<target>-<variant>/`), the game's generated C and the game glue: `docs/dev/reference/build.md`.
+The game's program is linked on the player's PC from the runtime as a static library (the runtime kit,
+`build/lib/<target>-avx2/`), the game's generated C and the game glue: `docs/dev/reference/build.md`. The project
+builds one CPU level, x86-64-v3 (decision 0016).
 
 ## 12. Decisions on record
 

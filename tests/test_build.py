@@ -4,7 +4,7 @@ link_game.py, link_check.py), the self-tests' synthetic guest (tools/build/synth
 
 The CPU check tests compile runtime/app/cpucheck.c alone with a stand-in mtf_main and need a clang
 (tools/cpu/toolchain.py); they are skipped with the reason when none is found. The gate builds the real self-test
-binaries in both variants and checks their refusal too (tools/gate.py, runtime stage).
+binaries and checks their refusal too (tools/gate.py, runtime stage).
 """
 
 import contextlib
@@ -29,18 +29,19 @@ link = build.link_game
 link_check = load("tools/build/link_check.py", "link_check")
 
 
-class VariantTests(unittest.TestCase):
-    def test_the_build_and_the_tools_agree_on_the_variants(self):
-        self.assertEqual({k: v[0] for k, v in build.VARIANTS.items()}, toolchain.VARIANTS)
-        self.assertEqual(build.VARIANTS["avx2"], ("-march=x86-64-v3", 3))
-        self.assertEqual(build.VARIANTS["noavx2"], ("-march=x86-64-v2", 2))
+class LevelTests(unittest.TestCase):
+    """One CPU level, x86-64-v3 (docs/dev/reference/build.md#the-cpu-level, decision 0016)."""
 
-    def test_generated_code_flags_per_variant(self):
-        self.assertEqual(toolchain.GEN_FLAGS, toolchain.gen_flags("avx2"))
-        v2 = toolchain.gen_flags("noavx2")
-        self.assertIn("-march=x86-64-v2", v2)
-        self.assertNotIn("-march=x86-64-v3", v2)
-        self.assertTrue(toolchain.FMA_C.is_file())
+    def test_one_level_for_the_build_and_the_tools(self):
+        self.assertEqual(toolchain.MARCH, "-march=x86-64-v3")
+        self.assertEqual(build.MARCH, toolchain.MARCH)
+        self.assertEqual(toolchain.GEN_FLAGS, toolchain.gen_flags())
+        self.assertIn(toolchain.MARCH, toolchain.GEN_FLAGS)
+        self.assertEqual([f for f in toolchain.GEN_FLAGS if f.startswith("-march=")], [toolchain.MARCH])
+        self.assertFalse((ROOT / "runtime" / "cpu" / "fma.c").exists())   # x86-64-v3 has FMA: no software fma
+        h = (ROOT / "runtime" / "app" / "cpucheck.h").read_text(encoding="utf-8")
+        self.assertIn("#define MTF_CPU_LEVEL 3 ", h)
+        self.assertIn(f'#define MTF_BUILD "{toolchain.BUILD}"', h)
 
 
 class CodeOptionTests(unittest.TestCase):
@@ -68,7 +69,7 @@ class CodeOptionTests(unittest.TestCase):
         want = [f"-D{what}={int(opts[n])}" for n, (kind, what, _d) in toolchain.CODE_OPTS.items() if kind == "define"]
         self.assertEqual(defs, want)
         for d in defs:
-            self.assertIn(d, toolchain.gen_flags("avx2"))
+            self.assertIn(d, toolchain.gen_flags())
 
     def test_flag_options_only_when_on(self):
         off = dict.fromkeys(toolchain.CODE_OPTS, False)
@@ -80,7 +81,6 @@ class SourceTests(unittest.TestCase):
         win = {p.relative_to(ROOT / "runtime").as_posix() for p in build.runtime_sources("windows", True)}
         self.assertIn("core/boot/game_glue.c", win)
         self.assertNotIn("core/boot/game_none.c", win)
-        self.assertIn("cpu/fma.c", win)          # the noavx2 build's fma
         self.assertIn("app/cpucheck.c", win)
         self.assertIn("platform/win32/plat_win32.c", win)
         self.assertFalse(any(s.startswith("platform/linux/") for s in win))
@@ -112,7 +112,7 @@ class StaleTests(unittest.TestCase):
         old = time.time() - 100
         for p in (self.src, self.hdr):
             os.utime(p, (old, old))
-        self.b = build.Builder("clang", "windows" if sys.platform == "win32" else "linux", "avx2", t, 1)
+        self.b = build.Builder("clang", "windows" if sys.platform == "win32" else "linux", t, 1)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -135,7 +135,7 @@ class StaleTests(unittest.TestCase):
 
 def made_kit(root: Path, **changes) -> object:
     """A kit's description over root, with every file it names written (made-up bytes)."""
-    k = kits.Kit("linux", "avx2", "mtf-recomp", ["runtime", "runtime/cpu"], ["-O2", "-DMTF_VARIANT=\"avx2\""],
+    k = kits.Kit("linux", "x86-64-v3", "mtf-recomp", ["runtime", "runtime/cpu"], ["-O2", "-DMTF_BUILD=\"avx2\""],
                  ["-O1", "-w"], ["-march=x86-64-v3"], ["libvpx.a", "-lm"], ["res.o"], **changes)
     k.root = root
     for name in (k.library, *k.sources, *k.objects, "libvpx.a"):
@@ -158,8 +158,8 @@ class KitTests(unittest.TestCase):
     def test_a_kit_reads_back_as_written(self):
         k = made_kit(self.root)
         got = kits.load(self.root)
-        self.assertEqual((got.target, got.variant, got.libs, got.objects, got.glue_flags),
-                         (k.target, k.variant, k.libs, k.objects, k.glue_flags))
+        self.assertEqual((got.target, got.cpu, got.libs, got.objects, got.glue_flags),
+                         (k.target, k.cpu, k.libs, k.objects, k.glue_flags))
         self.assertEqual(got.lib_args(), [str(self.root / "libvpx.a"), "-lm"])
         self.assertNotIn("root", json.loads((self.root / kits.KIT_FILE).read_text(encoding="utf-8")))
 
@@ -213,7 +213,7 @@ class KitTests(unittest.TestCase):
         rec = Path(self.tmp.name) / "fake_ar.py"
         rec.write_text("import sys, pathlib\npathlib.Path(sys.argv[2]).write_text(repr(sys.argv[1:]), "
                        "encoding='utf-8')\n", encoding="utf-8")
-        b = build.Builder("clang", "windows" if sys.platform == "win32" else "linux", "avx2", Path(self.tmp.name), 1)
+        b = build.Builder("clang", "windows" if sys.platform == "win32" else "linux", Path(self.tmp.name), 1)
         old = kits._ARCHIVER.copy()
         kits._ARCHIVER[(b.clang, b.via_wsl)] = [sys.executable, str(rec)]
         try:
@@ -264,7 +264,7 @@ class LinkOnlyTests(unittest.TestCase):
         root = Path(self.tmp.name) / "kit"
         k = made_kit(root)
         obj = Path(self.tmp.name) / "work"
-        b = build.Builder("clang", "linux" if sys.platform != "win32" else "windows", "avx2", obj, 1)
+        b = build.Builder("clang", "linux" if sys.platform != "win32" else "windows", obj, 1)
         units = link.game_units(b, k, root, self.gen, "9.9.9", obj)
         glue, *chunks = units
         self.assertEqual(glue[0], root / kits.GLUE)
@@ -307,17 +307,14 @@ class SynthGuestTests(unittest.TestCase):
                 self.assertIn(sym, src)
 
     @unittest.skipUnless(toolchain.find_clang(), toolchain.NO_CLANG)
-    def test_generated_program_compiles_in_both_variants(self):
+    def test_generated_program_compiles(self):
         with tempfile.TemporaryDirectory() as t:
             c = Path(t) / "synth_guest.c"
             c.write_text(synth.generate(), encoding="utf-8")
-            for v in toolchain.VARIANTS:
-                with self.subTest(variant=v):
-                    flags = [f for f in toolchain.gen_flags(v) if not f.startswith("-W")]
-                    r = subprocess.run([toolchain.find_clang(), *flags, "-c", f"-I{toolchain.RUNTIME_INCLUDE}",
-                                        str(c), "-o", str(Path(t) / f"{v}.o")], capture_output=True, text=True,
-                                       check=False)  # fmt: skip
-                    self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            flags = [f for f in toolchain.gen_flags() if not f.startswith("-W")]
+            r = subprocess.run([toolchain.find_clang(), *flags, "-c", f"-I{toolchain.RUNTIME_INCLUDE}", str(c), "-o",
+                                str(Path(t) / "synth.o")], capture_output=True, text=True, check=False)  # fmt: skip
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
 
 
 STAND_IN = 'int mtf_main(int argc, char **argv) { (void)argc; (void)argv; return 7; }\n'
@@ -325,7 +322,7 @@ STAND_IN = 'int mtf_main(int argc, char **argv) { (void)argc; (void)argv; return
 
 @unittest.skipUnless(toolchain.find_clang(), toolchain.NO_CLANG)
 class CpuCheckTests(unittest.TestCase):
-    """runtime/app/cpucheck.c: a build refuses, with exit 4 and the variant to use, a CPU below its level."""
+    """runtime/app/cpucheck.c: a CPU below x86-64-v3 is refused with exit 4, what it lacks, and that no build runs."""
 
     @classmethod
     def setUpClass(cls):
@@ -333,55 +330,45 @@ class CpuCheckTests(unittest.TestCase):
         t = Path(cls.tmp.name)
         (t / "standin.c").write_text(STAND_IN, encoding="utf-8")
         cpucheck = ROOT / "runtime" / "app" / "cpucheck.c"
-        ext = ".exe" if sys.platform == "win32" else ""
-        cls.exe = {}
-        for v, (_, level) in build.VARIANTS.items():
-            exe = t / f"check-{v}{ext}"
-            cmd = [toolchain.find_clang(), "-O1", "-march=x86-64", f"-DMTF_CPU_LEVEL={level}", f'-DMTF_VARIANT="{v}"',
-                   f"-I{cpucheck.parent}", str(cpucheck), str(t / "standin.c"), "-o", str(exe)]  # fmt: skip
-            r = subprocess.run(cmd, capture_output=True, text=True, check=False)
-            if r.returncode:
-                raise AssertionError(r.stderr[-2000:])
-            cls.exe[v] = exe
-        probe = t / f"probe{ext}"
-        r = subprocess.run([toolchain.find_clang(), "-O1", "-DMTF_CPU_PROBE", str(cpucheck), "-o", str(probe)],
-                           capture_output=True, text=True, check=False)  # fmt: skip
+        cls.exe = t / ("check.exe" if sys.platform == "win32" else "check")
+        cmd = [toolchain.find_clang(), "-O1", "-march=x86-64", "-Wall", "-Wextra", "-Werror", f"-I{cpucheck.parent}",
+               str(cpucheck), str(t / "standin.c"), "-o", str(cls.exe)]  # fmt: skip
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if r.returncode:
             raise AssertionError(r.stderr[-2000:])
-        cls.level = int(subprocess.run([str(probe)], capture_output=True, text=True, check=True, timeout=30).stdout)
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_exe(self, variant, level=None):
+    def run_exe(self, level=None):
         env = dict(os.environ)
         env.pop("MTF_TEST_CPU_LEVEL", None)
         if level:
             env["MTF_TEST_CPU_LEVEL"] = str(level)
-        return subprocess.run([str(self.exe[variant])], capture_output=True, text=True, env=env, timeout=30,
-                              check=False)  # fmt: skip
+        return subprocess.run([str(self.exe)], capture_output=True, text=True, env=env, timeout=30, check=False)
 
-    def test_probe_reports_a_level(self):
-        self.assertIn(self.level, (1, 2, 3))
-
-    def test_avx2_build_refuses_a_v2_cpu(self):
-        r = self.run_exe("avx2", 2)
+    def test_a_v2_cpu_is_told_what_it_lacks(self):
+        r = self.run_exe(2)
         self.assertEqual(r.returncode, 4)
-        self.assertIn("needs an x86-64-v3 processor", r.stderr)
-        self.assertIn("noavx2", r.stderr)
+        self.assertTrue(r.stderr.rstrip().endswith("This processor lacks AVX (with the operating system's YMM state), "
+                                                   "AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE."), r.stderr)
+        self.assertIn("built for x86-64-v3 processors only", r.stderr)
+        self.assertIn("no build of it runs on older ones", r.stderr)
+        self.assertNotIn("SSE4.2", r.stderr)
+        self.assertNotIn("variant", r.stderr)
 
-    def test_noavx2_build_refuses_a_v1_cpu(self):
-        r = self.run_exe("noavx2", 1)
+    def test_a_v1_cpu_lacks_the_v2_features_too(self):
+        r = self.run_exe(1)
         self.assertEqual(r.returncode, 4)
-        self.assertIn("needs an x86-64-v2 processor", r.stderr)
+        self.assertIn("lacks SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, CMPXCHG16B, LAHF/SAHF, AVX", r.stderr)
 
-    def test_a_build_runs_on_a_cpu_with_its_level(self):
-        for v, (_, level) in build.VARIANTS.items():
-            with self.subTest(variant=v):
-                if self.level < level:
-                    self.skipTest(f"this PC is x86-64-v{self.level}")
-                self.assertEqual(self.run_exe(v).returncode, 7)   # the stand-in mtf_main ran
+    def test_this_cpu_runs_it_or_is_told_why(self):
+        r = self.run_exe()
+        if r.returncode == 4:
+            self.assertIn("This processor lacks", r.stderr)   # a PC below x86-64-v3: no build of the game runs on it
+        else:
+            self.assertEqual(r.returncode, 7, r.stderr)   # the stand-in mtf_main ran
 
 
 if __name__ == "__main__":

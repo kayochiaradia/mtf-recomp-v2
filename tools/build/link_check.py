@@ -1,15 +1,15 @@
 """The link-only mode and the installation's folders, checked without the game: a stand-in game linked from a copy
-of a variant's runtime kit alone, in a temporary folder whose path holds a space and a non-ASCII character, then
+of the runtime kit alone, in a temporary folder whose path holds a space and a non-ASCII character, then
 started in each situation of docs/dev/reference/install-folders.md.
 
 Why: an installation links the game on the player's PC from the kit and nothing else (no runtime source or object),
 and its program must find its folders by its marker, with the RecompLauncher's data folder or without. The gate runs
-this for each variant (step 7) so a header the kit lacks, a flag the link-only mode drops or a folder rule that
+this (step 7) so a header the kit lacks, a flag the link-only mode drops or a folder rule that
 breaks fails there, not on a player's PC.
 doc: docs/dev/reference/build.md#the-link-only-mode
 
-Usage: uv run python tools/build/link_check.py [--variant avx2|noavx2] [--kit DIR] [--keep]
-  --kit   the kit to copy (default build/lib/<this system>-<variant>-nogame, which the gate's build makes)
+Usage: uv run python tools/build/link_check.py [--kit DIR] [--keep]
+  --kit   the kit to copy (default build/lib/<this system>-avx2-nogame, which the gate's build makes)
   --keep  leave the temporary folder (its path is printed)
 Exit 0 when every check holds, 1 when one fails (each says which), 2 when the kit or clang is missing.
 """
@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT / "tools" / "build"))
 sys.path.insert(0, str(ROOT / "tools" / "cpu"))
 import link_game  # noqa: E402
 import runtime_kit  # noqa: E402
-from toolchain import NO_CLANG, find_clang  # noqa: E402
+from toolchain import BUILD, NO_CLANG, find_clang  # noqa: E402
 
 MARKER = "mtf-recomp-install.txt"   # runtime/core/base/folders.h FOLDERS_MARKER (tests/test_build.py holds them equal)
 DATA_ENV = "RECOMPLAUNCHER_DATA"
@@ -113,15 +113,13 @@ def check_situations(c: Check, exe: Path, tmp: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--variant", choices=("avx2", "noavx2"), default="avx2")
     ap.add_argument("--kit", type=Path)
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args(argv)
     target = "windows" if os.name == "nt" else "linux"
-    kit_dir = args.kit or ROOT / "build" / "lib" / f"{target}-{args.variant}-nogame"
+    kit_dir = args.kit or ROOT / "build" / "lib" / f"{target}-{BUILD}-nogame"
     if not (kit_dir / runtime_kit.KIT_FILE).is_file():
-        print(f"error: no runtime kit in {kit_dir}: build it with uv run python tools/build/build.py --variant "
-              f"{args.variant} --no-game")  # fmt: skip
+        print(f"error: no runtime kit in {kit_dir}: build it with uv run python tools/build/build.py --no-game")
         return 2
     clang = find_clang()
     if not clang:
@@ -147,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
         c.that(not any(str(ROOT / "runtime") in d or (ROOT / "runtime").as_posix() in d for d in deps),
                "the link read no file of the checkout's runtime")  # fmt: skip
         check_situations(c, exe, tmp)
-        print(f"link check {args.variant}: {'every check ok' if not c.failed else f'{c.failed} FAILED'}", flush=True)
+        print(f"link check: {'every check ok' if not c.failed else f'{c.failed} FAILED'}", flush=True)
         return 1 if c.failed else 0
     except runtime_kit.KitError as e:
         print(f"error: {e}")

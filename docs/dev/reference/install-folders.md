@@ -11,7 +11,7 @@ situations apart, and a fourth that is neither:
 
 | Situation | Recognised by | Written under | Read beside the program |
 |---|---|---|---|
-| a checkout | `ARCHITECTURE.md` in the program's folder or up to 5 folders above it (`build/bin/<variant>/` sits 3 below) | the checkout's `build/` (the table's `@build/...` defaults), as before installations existed | the checkout's own files (`assets/`, `build/fonts/`) |
+| a checkout | `ARCHITECTURE.md` in the program's folder or up to 5 folders above it (`build/bin/avx2/` sits 3 below) | the checkout's `build/` (the table's `@build/...` defaults), as before installations existed | the checkout's own files (`assets/`, `build/fonts/`) |
 | an installation | `mtf-recomp-install.txt` beside the program | the installation's folder | `fonts/`, `pipeline-states.txt`, the DLLs |
 | an installation started by the RecompLauncher | the marker, and `RECOMPLAUNCHER_DATA` set (not empty) | the folder `RECOMPLAUNCHER_DATA` names | the same |
 | neither | no marker, no `ARCHITECTURE.md` | the current folder's `build/` (the old fallback, now said in the log) | |
@@ -115,7 +115,7 @@ The console keeps a game's program, its data and its saves in places the system 
 
 ## How to test it
 
-- Self-tests (`--selftest`, both variants, Windows and Linux): `folders-situations` (the three situations and neither
+- Self-tests (`--selftest`, Windows and Linux): `folders-situations` (the three situations and neither
   in made-up folders whose names hold a space and `é`; the marker over `ARCHITECTURE.md`; a folder named as the
   marker is no marker; trailing separators), `folders-defaults` (each situation's defaults over the real table, every
   `@` default with its installed value, everything written under `<data>`), `folders-option-wins` (the command line

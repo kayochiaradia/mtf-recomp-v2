@@ -10,7 +10,7 @@ doc: docs/dev/reference/build.md#the-link-only-mode
 
 Usage: python tools/build/link_game.py --kit KIT --generated GEN --out PROGRAM [--work DIR] [--version V]
                                        [--clang CLANG] [--jobs N]
-  KIT        a runtime kit folder (build/lib/<target>-<variant>[-nogame]/, or a copy of one)
+  KIT        a runtime kit folder (build/lib/<target>-avx2[-nogame]/, or a copy of one)
   GEN        the generated C of one game version (build/generated/<version>/: layout.json, layout.h, patches.h and
              one folder per lifted module); --version defaults to its folder's name
   PROGRAM    the program to write (mtf-recomp.exe)
@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     out = args.out.resolve()
     work = (args.work or out.parent / "link-work").resolve()
-    b = Builder(clang, kit.target, kit.variant, work, args.jobs)
+    b = Builder(clang, kit.target, work, args.jobs)
     units = game_units(b, kit, kit.root, gen, args.version or gen.name, work)
     b.run(units)
     if b.errors:
@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     if err:
         print(f"link: {err}", file=sys.stderr)
         return 1
-    print(f"link: {kit.target} {kit.variant}: {b.compiled} compiled, {b.cached} cached, linked {shown(out)}",
+    print(f"link: {kit.target} {kit.cpu}: {b.compiled} compiled, {b.cached} cached, linked {shown(out)}",
           flush=True)  # fmt: skip
     return 0
 
