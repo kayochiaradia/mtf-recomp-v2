@@ -41,8 +41,10 @@ the next picture, so nothing the overlay owns is in use when it changes it. Plai
 path.
 
 The cost of a closed menu: one atomic load per picture shown (`vk_overlay_visible`), counted as "present-path
-checks". While the menu is open and the game sends no new picture (the game paused, or slow), the present thread
-shows the last picture again with the newest list over it (counted as "pictures shown again under the overlay").
+checks". While the menu is open (or the performance monitor shows) and the game's next picture is overdue, half a
+period past when it was due (the game paused, or slow), the present thread shows the last picture again with the
+newest list over it, then every period (counted as "pictures shown again under the overlay";
+`vk-present.md#the-frame`).
 
 ### The draw list
 

@@ -11,7 +11,8 @@
 // (vk_present_mode.c: MAILBOX where the surface offers it by default).
 // The window is opened by the present thread, which pumps its events; it never takes the mouse or keyboard.
 // After the picture is scaled into the swapchain image the overlay (vk_overlay.c: the settings menu) is drawn over it;
-// while the overlay shows something and no new frame comes, the last picture is shown again so the menu stays live.
+// while the overlay shows something and the game's next frame is overdue (half a period past when it was due), the
+// last picture is shown again so the menu stays live.
 // The present mode and full screen change at once: the swapchain is made again on this thread
 // (vk-present.md#present-mode).
 #include <stdio.h>
@@ -23,6 +24,7 @@
 #include "base/cpu_account.h"
 #include "base/log.h"
 #include "base/png.h"
+#include "nvn/nvn_pace.h"
 #include "vk_int.h"
 
 enum { SLOTS = 4, MAX_IMAGES = 8, MAX_TIMES = 1 << 20 };
@@ -34,6 +36,7 @@ typedef struct {
     VkFormat fmt;
     int state;                 // 0 free, 1 recorded (in a job not yet submitted), 2 submitted, 3 the present thread's
     uint64_t seq, frame, display_ns, t_queued;
+    int interval;              // the window's present interval (when the next frame is due)
 } Slot;
 
 static VkPresentOptions g_o;
@@ -60,6 +63,7 @@ static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;
 static Slot *g_last;            // the slot shown last (shown again while the overlay is up and no frame comes)
 static uint64_t g_last_seq, g_reshown;
+static uint64_t g_reshow_at;    // present thread: the last picture may be shown again from this time (plat_now_ns)
 static int g_remake;            // atomic: the present mode changed: the swapchain is made again before the next picture
 static int g_fullscreen = -1;   // atomic: the full-screen setting the window should be in (-1: as opened)
 static int g_window_fullscreen; // what the window is in (present thread)
@@ -138,6 +142,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     }
     vk_exec_barrier(cb);
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
+    s->interval = p->interval;
 }
 
 void vk_present_after_submit(uint64_t seq) {
@@ -362,8 +367,10 @@ static void show(const Slot *s) {
     else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
 }
 
-// The last picture shown again (no new frame came while the overlay shows something: the game paused, or slow), so
-// the menu over it keeps answering. Skipped when its slot was taken for a new frame meanwhile.
+// The last picture shown again (the game's next frame is overdue while the overlay shows something: the game paused,
+// or slow), so the menu over it keeps answering. Skipped when its slot was taken for a new frame meanwhile. Not
+// before half a period past when the next frame was due: a picture shown again between two frames of a game at its
+// pace is one more present in a FIFO queue, ahead of the next frame (vk-present.md#the-frame).
 // doc: docs/dev/reference/ui.md#the-vulkan-overlay
 static void reshow(void) {
     plat_mutex_lock(&g_lock);
@@ -373,6 +380,7 @@ static void reshow(void) {
     if (!s) return;
     show(s);
     g_reshown++;
+    g_reshow_at = plat_now_ns() + NVN_PERIOD_NS;
     plat_mutex_lock(&g_lock);
     s->state = 0;
     plat_cond_broadcast(&g_cond);
@@ -440,6 +448,7 @@ static void frame(Slot *s) {
     if (g_o.window && !g_win && g_window_open) window_open(s);
     if (g_win) show(s), g_last = s, g_last_seq = s->seq;
     uint64_t t = plat_now_ns();
+    g_reshow_at = t + (uint64_t)(s->interval > 0 ? s->interval : 1) * NVN_PERIOD_NS + NVN_PERIOD_NS / 2;
     if (g_ntimes < MAX_TIMES) g_times[g_ntimes++] = t;
     if (g_tsv) table_line(s, done, t);
     g_frames++;
@@ -467,7 +476,7 @@ static void present_main(void *arg) {
         if (g_win) window_mode();
         Slot *s = next_frame();
         if (!s) {
-            if (g_win && vk_overlay_visible()) reshow();
+            if (g_win && vk_overlay_visible() && plat_now_ns() >= g_reshow_at) reshow();
             plat_mutex_lock(&g_lock);
             int stop = g_stop;
             int busy = 0;
@@ -493,7 +502,7 @@ static void present_main(void *arg) {
 
 int vk_present_init(const VkPresentOptions *o) {
     g_o = *o;
-    g_last = NULL, g_reshown = 0, g_window_fullscreen = 0;
+    g_last = NULL, g_reshown = 0, g_reshow_at = 0, g_window_fullscreen = 0;
     __atomic_store_n(&g_remake, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_fullscreen, o->fullscreen, __ATOMIC_RELEASE);
     g_stop = 0, g_window_open = 1, g_close = 0;   // a back end made again in the same process (the self-tests)

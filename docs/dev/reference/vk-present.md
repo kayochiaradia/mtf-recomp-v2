@@ -21,6 +21,16 @@ The present thread waits for each frame's job to complete; then, in every presen
 time the front end gave the frame (`frame-pipeline.md#pacing`: the window's 60 Hz slots), saves it when its number is
 in `--shots`, and shows it.
 
+While the overlay shows something (the settings menu or the performance monitor) and the game's next frame is
+overdue, half a period past when it was due (the last picture shown plus its interval's periods), the present thread
+shows the last picture again with the newest list over it, then again every period while none comes (`reshow`), so
+the menu stays live when the game is paused or slow. Before 2026-12-10 it did so whenever its 10 ms poll found no
+new frame: with the performance monitor on, a picture went to the screen again between two frames of a game at its
+pace (2,617 times in 9,599 frames in the owner's session of that day), one more present queued ahead of the next frame
+under FIFO (`docs/dev/symptoms.md`). Measured with the owner's settings (performance monitor at Dev, full screen,
+pt-BR; main menu, 80 s, the monitor off; 2026-12-10): 342 pictures shown again in 4,525 frames with the build before
+the change, present thread CPU 0.80 ms a frame; after it 9 in 4,676, 0.15 ms a frame.
+
 ### The window
 
 Opened by the present thread on the first frame (`plat_window_open`), titled "mtf-recomp (Vulkan)", the picture's
