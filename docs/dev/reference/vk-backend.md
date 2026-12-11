@@ -209,8 +209,10 @@ When a camera leaves or changes size, release waits for its last submission to c
 With the default `auto`, the loader searches `vendor-libs/`, beside the executable, then the legacy `libs/` directory. The expected filename
 is `nvngx_dlss.dll` on Windows and `libnvidia-ngx-dlss.so` on Linux. NGX receives the chosen directory in its
 feature search list. Windows locates the driver core through the installed NGXCore registry entry. Linux opens
-`libnvidia-ngx.so.1`. The installer plan pins the optional Windows download to 310.9.16, 58,956,912 bytes, SHA-256
-`d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e`. The installer owns download verification.
+`libnvidia-ngx.so.1`. The installer pins the optional Windows download to 310.9.16, 58,956,912 bytes, SHA-256
+`d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e`. On Linux the installer fetches the versioned release file
+and installs it as `vendor-libs/libnvidia-ngx-dlss.so`. Both platforms keep `LICENSE-NVIDIA-RTX-SDKs.txt` beside
+the model. The installer owns download verification. [Pins](../../../assets/vendor-runtimes.json)
 SDK headers, static libraries, model DLLs and driver binaries are excluded from source control and packages.
 
 **Interface.** The 64-bit C declarations cover extension discovery, project-ID initialisation, capability and

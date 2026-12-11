@@ -21,6 +21,18 @@ window ends the game.
 
 ## Upscaling
 
+To get **DLSS** (Windows or Linux x86-64) or **FSR** (Windows x86-64), request the engine during setup.
+Read the linked vendor licence, check its acceptance box if you agree, then let setup finish. The game stays
+ready if you decline or the connection fails. Run setup again later to retry. Start the game again after adding
+the files so Graphics can check the engine and driver.
+
+From a checkout, rerun `uv run python tools/setup/run.py --install "INSTALL" --vendor dlss` against the same
+installation and data folder. On first preparation also pass `--game "COPY"`. The runner lists the files, total
+size and licence link. If you accept, repeat the command with `--accept-licenses nvidia`. For FSR use
+`--vendor fsr` and AMD's acceptance `--accept-licenses amd`. Requesting neither downloads nothing.
+Setup keeps the files and licence in `vendor-libs` beside the game. If setup reports a hand-installed file,
+move it aside to opt into the pinned download. To remove setup's copies use `--vendor none --remove-vendor`.
+
 The menu's Graphics tab has an Upscaling section, as PC games do:
 
 - **Upscaler**: Game original (the default: the game's own picture), NVIDIA DLSS or AMD FSR. The menu offers DLSS or

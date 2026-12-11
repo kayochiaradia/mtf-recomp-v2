@@ -22,10 +22,11 @@ def safe_name(name: str) -> str:
     return name
 
 
-def urls(row: dict, file: dict) -> tuple[str, str]:
+def urls(row: dict, file: dict) -> tuple[str, ...]:
     repo = row["repository"].removeprefix("https://github.com/")
     path = f"{repo}/{row['commit']}/{file['source']}"
-    return f"https://raw.githubusercontent.com/{path}", f"https://media.githubusercontent.com/media/{path}"
+    raw = f"https://raw.githubusercontent.com/{path}"
+    return (raw, f"https://media.githubusercontent.com/media/{path}") if row["lfs_pointer_fallback"] else (raw,)
 
 
 # doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
@@ -38,7 +39,10 @@ def read(target: str, path: Path = MANIFEST) -> tuple[set[str], dict]:
         raise ValueError("invalid HTTPS allow-list")
     rows = {}
     names = set()
+    if type(data["lfs_pointer_fallback"]) is not bool:
+        raise ValueError("invalid LFS fallback flag")
     for row in data["runtimes"]:
+        row = row | {"lfs_pointer_fallback": data["lfs_pointer_fallback"]}
         if row["platform"] != target + "-x86_64":
             continue
         if (not re.fullmatch(r"https://github\.com/[\w-]+/[\w-]+", row["repository"], re.ASCII)

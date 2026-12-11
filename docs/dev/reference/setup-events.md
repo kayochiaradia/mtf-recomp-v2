@@ -22,7 +22,7 @@ ends. The tools' own output goes to the log file `<data>/logs/setup-<date>-<time
 | `type` | When | Fields |
 |---|---|---|
 | `start` | first | `install`, `data`, `log` (the log file), `target` (`windows`, `linux`), `python`, `code` (where the runner's code is), `pid` (the runner's process: the one a front end stops) |
-| `plan` | after the state is read | `steps`: every step in order, each `{id, title, weight, run, why}` (`run` false: current; `why`: `not run yet`, `its inputs, options or code changed`, `asked for (--force or --from)`, `it reads the outputs of <step>, which runs again`, `its outputs are missing`, `<step> reads its outputs, which were removed`, `runs whenever another step runs`, `current`); `weight`: the sum of the weights of the steps that run |
+| `plan` | after the state is read | `steps`: every step in order, each `{id, title, weight, run, why}` (`run` false: current; `why`: `not run yet`, `its inputs, options or code changed`, `asked for (--force or --from)`, `it reads the outputs of <step>, which runs again`, `its outputs are missing`, `<step> reads its outputs, which were removed`, `runs whenever another step runs`, `check after game preparation`, `not requested`, `current`); `weight`: the sum of the weights of the steps that run |
 | `space` | before the first step runs | `needed`, `free` (bytes), `folder` (the data folder) |
 | `step` | a step starts, is skipped or ends | `step`, `state` (`start`, `skip`, `done`); `why` (start, skip); `seconds` (done) |
 | `progress` | while a step runs, at most every 0.2 s, and a heartbeat | `step`, `fraction` (of the step, 0 to 1), `overall` (of the run, 0 to 1), `text`; `done`, `total`, `unit` where a real count exists (`files` compiled or read, `shaders` translated, `MiB` indexed); `heartbeat: true` when it repeats the last progress |
@@ -42,6 +42,14 @@ Two promises hold for every run, and the tests check them:
 A step's progress comes from its own process (`tools/setup/step.py`'s channel) and goes through the runner, which
 throttles it; a step's warnings come the same way. `text` is English for the log and the command line; a front end
 words its own from `step` and the counts.
+
+A missing consent is a `warning` from step `vendor`, code `vendor-license`. Its `fields` carry
+`vendor`, `engine`, `license` (display name), `license_url`, `commit`, `license_sha256`, `files`
+(an array of `{name, bytes}`) and `total_bytes`. The Rust setup window should show each requested vendor's
+pinned URL, names and byte counts and offer an unchecked acceptance control. Leave the game ready on refusal.
+Run the same selection again with `--accept-licenses` for the vendors the player accepted. Bind cached UI
+choices to the full pin and clear them on a change. The runner never prompts. Text output includes a rerun
+command. All vendor warnings in RecompLauncher output use only its `progress` line format.
 
 ### The codes
 
@@ -83,6 +91,13 @@ somewhere) and to this page's table (the same codes, kinds and exit codes).
 | `vendor-network` | warning | - | The connection could not be made or was interrupted | check the connection and retry |
 | `vendor-size` | warning | - | The received byte count differs from the pin | retry with a fresh download |
 | `vendor-hash` | warning | - | The received bytes differ from the pinned SHA-256 | retry or report the pin to the project |
+| `vendor-license` | warning | - | The requested engine needs licence acceptance for this pin | review the pinned licence and opt in to download |
+| `vendor-space` | warning | - | The install drive has too little space | free space on the install drive and retry |
+| `vendor-destination` | warning | - | Setup could not write or safely access a vendor path | check install permissions and retry |
+| `vendor-foreign` | warning | - | Setup kept a file placed or changed by the player | move it aside to install the pinned version |
+| `vendor-unavailable` | warning | - | The vendor publishes no runtime for this platform at this pin | choose another upscaler |
+| `vendor-metadata` | warning | - | The vendor manifest or setup receipt is invalid | repair setup from the release package |
+| `vendor-step` | warning | - | Optional setup stopped before it could finish | retry setup or report the failure with the log |
 | `vulkan-missing` | warning | - | no Vulkan 1.3 device was found; the preparation goes on, the game will not start | update the graphics driver |
 | `memory-low` | warning | - | free memory allows fewer shader translators than processors (`fields.workers`, `cpus`, `free`) | close other programs to make it faster |
 | `copy-changed` | warning | - | the copy at the recorded path changed since the last preparation; it is prepared again | nothing |
@@ -138,11 +153,70 @@ arguments on); `recomplauncher.json` is not changed until then:
 "prepare": {
   "program": ["<the setup program for Windows>", "<the setup program for Linux>"],
   "args": ["--install", "{install}", "--data", "{data}", "--game={input:game}", "--output", "recomplauncher"],
+  "options": [
+    {
+      "id": "fsr_7539ae8b6568_32357259b965",
+      "label": "Download FSR",
+      "os": [
+        "windows"
+      ],
+      "default": false,
+      "args": [
+        "--vendor",
+        "fsr",
+        "--accept-licenses",
+        "amd"
+      ],
+      "license": {
+        "name": "AMD FSR SDK license",
+        "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/docs/license.md"
+      }
+    },
+    {
+      "id": "dlss_9981c6350dc5_d4216e39ebef",
+      "label": "Download DLSS",
+      "os": [
+        "windows"
+      ],
+      "default": false,
+      "args": [
+        "--vendor",
+        "dlss",
+        "--accept-licenses",
+        "nvidia"
+      ],
+      "license": {
+        "name": "NVIDIA RTX SDKs license",
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt"
+      }
+    },
+    {
+      "id": "dlss_374959484e79_d4216e39ebef",
+      "label": "Download DLSS",
+      "os": [
+        "linux"
+      ],
+      "default": false,
+      "args": [
+        "--vendor",
+        "dlss",
+        "--accept-licenses",
+        "nvidia"
+      ],
+      "license": {
+        "name": "NVIDIA RTX SDKs license",
+        "url": "https://raw.githubusercontent.com/NVIDIA/DLSS/374959484e79a640feaba44c93ac8cfb0a03f5b5/LICENSE.txt"
+      }
+    }
+  ],
   "label": "Preparing the game from your copy",
   "done": ["{data}/game/ready.json"]
 }
 ```
 
+- Generate the option IDs and licence links from each platform row at packaging time. Each licence tick is off by
+  default and contributes both argument pairs only after explicit acceptance. A pin change gets a new option ID.
+  Rerun preparation explicitly to add an engine when the game is already ready.
 - `--game={input:game}` is one argument, so that a launcher that left out the copy (`keeps_copy`) would leave out
   only it. `keeps_copy` stays off: the game reads the copy's data in place (`fs.md#the-romfs-image`), so the copy
   must stay where it is; without `--game` the runner uses the recorded copy, and a copy that moved is `copy-moved`
@@ -185,7 +259,7 @@ success, refusal and failure.
 
 - The `text` of events is English. A front end that shows another language words it from `code`, `step` and
   `fields`.
-- `memory-low` is the only warning a front end may want to show while the run goes on; the others are for the log.
+- Vendor warnings explain optional availability to the player. The JSON code and fields are stable across front ends.
 
 ## Code files
 

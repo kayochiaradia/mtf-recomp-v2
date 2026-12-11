@@ -9,6 +9,7 @@ import errno
 import hashlib
 import http.client
 import re
+import shutil
 import stat
 import time
 from pathlib import Path
@@ -108,7 +109,8 @@ def receive(response, part, offset, file, progress, raw):
         if not match or (match[1].decode(), int(match[2])) != (file["sha256"], size):
             raise VendorFailure("vendor-hash", "LFS pointer differs from the manifest")
         return False
-    with part.open("ab" if offset else "wb") as stream:
+    # The runner cancels by killing the child. Publish each received chunk to the part immediately.
+    with part.open("ab" if offset else "wb", buffering=0) as stream:
         count = offset
         chunk = first
         while chunk:
@@ -136,6 +138,8 @@ def download(file, urls, hosts, temp, progress):
                 offset = 0
             try:
                 if offset < file["bytes"]:
+                    if shutil.disk_usage(temp).free < file["bytes"] - offset:
+                        raise OSError(errno.ENOSPC, f"insufficient space to stage {file['name']}")
                     response = request(opener, url, offset)
                     if response is None:
                         part.unlink(missing_ok=True)

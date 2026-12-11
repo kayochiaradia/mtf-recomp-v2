@@ -1,5 +1,6 @@
 {
   "schema": 2,
+  "lfs_pointer_fallback": true,
   "allowed_hosts": [
     "raw.githubusercontent.com",
     "media.githubusercontent.com"

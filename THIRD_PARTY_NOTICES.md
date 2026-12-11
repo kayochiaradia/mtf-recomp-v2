@@ -65,3 +65,7 @@ Later phases that port mkw-recomp modules (graphics, audio, the SM86 translator)
 files that carry it, in the same change.
 
 AMD FSR SDK v2.4.0, commit `7539ae8b6568ad29ed78a753404351daf3b5cca7`. The Vulkan C ABI in `runtime/gfx/vk/vk_ffx.h` describes a subset of AMD's MIT-licensed public headers. The optional binaries carry AMD's separate FSR SDK licence and are obtained by the installer. [Source and licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/docs/license.md)
+NVIDIA DLSS is an optional download from NVIDIA's DLSS repository. The installer keeps the corresponding NVIDIA
+RTX SDKs licence text beside the model. Windows and Linux pins and hashes are listed in
+[the manifest](assets/vendor-runtimes.json). [Windows licence](https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt)
+and [Linux licence](https://github.com/NVIDIA/DLSS/blob/374959484e79a640feaba44c93ac8cfb0a03f5b5/LICENSE.txt).

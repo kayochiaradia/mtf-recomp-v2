@@ -72,13 +72,22 @@ class Text:
             elif ev["state"] == "done":
                 self.line(f"      done in {ev['seconds']:.1f} s")
             elif ev["state"] == "skip" and self.order:
-                self.line(f"      {title}: current, skipped")
+                self.line(f"      {title}: {ev['why']}, skipped")
         elif t == "progress":
             if time.monotonic() - self.shown_at >= self.EVERY:
                 self.shown_at = time.monotonic()
                 self.line(f"      {ev['fraction']:6.1%} {ev['text']}{_counts(ev)}")
         elif t == "warning":
             self.line(f"warning: {ev['text']} ({ev['code']})")
+            if ev["code"] == "vendor-license":
+                fields = ev["fields"]
+                self.line(f"  Do you accept {fields['license']}? {fields['license_url']}")
+                for file in fields["files"]:
+                    self.line(f"    {file['name']} ({file['bytes']:,} bytes)")
+                self.line(f"  Total: {fields['total_bytes']:,} bytes. If you accept, rerun the same command "
+                          f"with --vendor {fields['engine']} --accept-licenses {fields['vendor']}.")
+            elif ev["code"].startswith("vendor-"):
+                self.line(f"  What to do: {ev['action']}")
         elif t == "error":
             self.line(f"error: {ev['text']} ({ev['code']}, step {ev['step']})\n  what to do: {ev['action']}"
                       + (f"\n  log: {ev['log']}" if ev.get("log") else ""))
@@ -119,6 +128,8 @@ class RecompLauncher:
             self.show(float(self.last[0] or 0), self.titles.get(ev["step"], ev["step"]))
         elif t == "progress":
             self.show(ev["overall"], self.titles.get(ev["step"], ev["step"]) + _counts(ev), ev.get("heartbeat", False))
+        elif t == "warning" and ev["code"].startswith("vendor-"):
+            self.show(float(self.last[0] or 0), f"{ev['text']} ({ev['action']})")
         elif t == "error":
             self.error = ev
         elif t == "done":

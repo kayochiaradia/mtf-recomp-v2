@@ -191,6 +191,7 @@ boots without graphics (`--gpu null`).
 | `shader-translate` | every shader to checked SPIR-V (`tools/shaders/translate_all.py`), workers by `#the-memory-rule` | the extracted shaders | `game/shaders/work/out` | yes |
 | `shader-pack` | the pack (`tools/shaders/pack.py`), renamed into place; its cleanup removes `shaders/work` | the translations | `game/shaders/shaders.pack` | |
 | `finish` | rename the new program over the old, remove what is left of the run, write `ready.json` last | everything | `mtf-recomp`, `game/ready.json` | |
+| `vendor` | optional graphics files, after readiness | manifest and vendor receipts | `vendor-libs/` | |
 
 The NVN probe runs before the capture because the capture boot needs the tables. The program without the NRO is a
 transient output: the last step removes it, and a later run that needs it (the tables or the NRO gone) links it again.
@@ -210,6 +211,53 @@ Only HTTPS on exact hosts listed in the manifest is accepted. urllib follows up 
 0.5 and 1 second backoff. A permanent HTTP error such as 404 ends that vendor. Parts are named by expected
 SHA-256 under the install temp directory. A 206 must describe the requested suffix of the pinned size.
 A 200 restarts from zero. The final read checks the complete SHA-256, including any resumed prefix.
+
+The runner registers `vendor` immediately after `finish`. Default `--vendor none` skips it, including on older
+installations. Select `--vendor fsr,dlss` or a single engine. Repeated selections accumulate. Windows x86-64
+has both rows. Linux x86-64 has DLSS. AMD publishes no Linux Vulkan runtime at its pin. DLSS-G is planned.
+The ready file belongs to game preparation and is already in place when downloads start. No game step reads
+the vendor key. A vendor-only run skips the environment probe and checks install-drive space during transfer.
+A warning leaves game preparation successful (exit 0). Explicit cancellation retains exit 124 and readiness.
+
+The vendor key includes its code, manifest, platform, requested engines and removal flag. On an otherwise
+current installation, setup checks consent and rehashes every selected file. With preparation pending it
+defers those hashes until after finish. Missing or changed bytes are checked again on the next requested run.
+`--accept-licenses` takes explicitly accepted vendor IDs (amd, nvidia, or both, also repeatable). A refusal
+leaves the vendor untouched. The text and JSON front ends describe the question in [setup events](setup-events.md).
+A persisted acceptance belongs only to the pair (full commit, SHA-256 of the licence).
+
+In `setup-state.json`, `steps.vendor.record` is keyed by `amd` or `nvidia`. Each entry has
+`accepted: {commit, license_sha256}` and `files: {installed_name: {sha256, owned}}`. The child checkpoints consent
+before fetching under the runner's setup lock. It stages the whole engine before publishing, licence first.
+Before each atomic rename it checkpoints `pending: {name, part, sha256}` with an empty step key. A consumed
+part and matching destination complete that receipt on resume. The parent writes the normal key at the end.
+The install-local vendor lock serializes simultaneous downloaders even with different data folders.
+
+Setup verifies matching hand-installed bytes and records them with `owned: false`. A differing file skips the
+whole engine unless its current bytes match an owned receipt from an earlier pin. An explicit
+`--vendor none --remove-vendor` rehashes names from receipts, removes only matching owned files (including their
+licences) and clears consent. Changed files are reported and retained. Ordinary deselection removes nothing.
+Temporary downloads can survive interruption and be reused. No temporary file is a final runtime filename.
+
+#### Security review
+
+A network peer can deny service, stall a request or send an error, a false pointer, a false range or different
+bytes. Socket timeouts, bounded retries, size limits and the pinned file digest protect publication. The same
+digest covers the prefix of a resumed transfer. The LFS fallback flag enables a fixed media URL built from the
+same immutable source. Redirect destinations are checked before contacting them. Credentials, alternate ports,
+downgrades and off-list hosts are refused. TLS uses Python's normal certificate verification.
+
+The packaged manifest and setup program are trusted installation inputs. Source components and output names
+are validated before joining paths. Absolute names, traversal, alternate data streams and reserved device names
+are rejected. Existing staged files must be regular, single-link files. Setup rejects symlinks and Windows
+reparse points in the vendor directories. It checks destination contents again after staging, then renames within
+the install filesystem. Downloaded code is never executed, loaded or probed by setup.
+
+Someone with concurrent write access to the installation can still swap a path between checks, edit the manifest
+or receipts, or replace a library after setup exits. The runtime deliberately supports local libraries. Use an
+installation writable only by trusted accounts. Publication is atomic per file. A stop during several renames
+can leave a mix of whole old and new files until the next accepted run finishes. An existing usable library may
+therefore remain available following a refusal or warning.
 
 ### The memory rule
 

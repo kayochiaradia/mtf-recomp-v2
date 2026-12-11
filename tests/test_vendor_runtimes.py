@@ -15,6 +15,7 @@ class VendorPins(unittest.TestCase):
     def test_manifest(self):
         manifest = json.loads((ROOT / "assets/vendor-runtimes.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["schema"], 2)
+        self.assertIs(manifest["lfs_pointer_fallback"], True)
         self.assertEqual(set(manifest["allowed_hosts"]), {"raw.githubusercontent.com", "media.githubusercontent.com"})
         settings = tomllib.loads((ROOT / "runtime/core/base/cfg_table.toml").read_text(encoding="utf-8"))
         choices = {r["setting"]: {c["value"] for c in r["choices"]} for r in settings["row"] if "choices" in r}

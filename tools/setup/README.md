@@ -46,6 +46,7 @@ uv run python tools/setup/run.py --install "D:/test install é" --game COPY [--o
 | `steps/shader_extract.py` | Every shader by key (`tools/shaders/extract.py`) |
 | `steps/shader_translate.py` | Every shader to SPIR-V (`tools/shaders/translate_all.py`), workers by the memory rule |
 | `steps/shader_pack.py` | The pack, renamed into place; removes the loose files and the work folder |
+| `steps/vendor.py` | Checks consent, retains ownership receipts and publishes verified vendor files after the game is ready. |
 | `steps/finish.py` | The new program over the old, the leftovers removed, `ready.json` last |
 | `steps/_link.py` | What the two link steps share: compile the units with counts, link |
 | `steps/_tools.py` | What steps share: importing a tool script, the version, the kit's and clang's identity, file identity, removing a folder |
