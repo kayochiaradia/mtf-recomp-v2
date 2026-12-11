@@ -35,6 +35,7 @@
 typedef struct VkCaps {
     uint32_t api;                     // the device's Vulkan version
     int discrete, integrated;         // VkPhysicalDeviceType
+    int ngx_candidate;                // vendor eligibility only; NGX probes the selected device
     int host_import;                  // VK_EXT_external_memory_host: pools are imported, not copied
     uint32_t max_push_descriptors;    // VK_KHR_push_descriptor, zero when unavailable
     uint64_t import_align;            // minImportedHostPointerAlignment
@@ -84,6 +85,7 @@ typedef struct {
     int window;                       // a window will be opened (surface extensions on the instance)
     int validation;                   // Khronos validation layer (vk-validation)
     int device_index;                 // -1: automatic; else the index in vkEnumeratePhysicalDevices
+    int probe_dlss;                   // only for a backend started with the dlss view provider
 } VkCtxOptions;
 // Creates the instance and the device. 0 with why filled (naming what the GPU or the PC lacks) when it cannot.
 int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap);

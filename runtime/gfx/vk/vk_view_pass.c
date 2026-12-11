@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "vk_exec.h"
+#include "vk_dlss.h"
 #include "vk_view_pass.h"
 
 typedef struct {
@@ -13,7 +14,17 @@ typedef struct {
 
 static void observe_draw(const ViewDraw *d);
 
-static int enabled;
+static const struct {
+    const char *name;
+    const ViewProvider *provider;
+    int at_scene;
+    void (*start)(void);
+} providers[] = {{"copy", &vk_view_copy, 0, NULL}, {"dlss", &vk_view_dlss, 1, vk_dlss_start}};
+static const ViewProvider *selected;
+static int enabled, at_scene;
+static unsigned missing;
+static uint64_t evaluations;
+static int supplied;
 static ViewCounts counts;
 static ViewRefusal refusal;
 static enum { EMPTY, SCENE, POST, COMPOSITE } phase;
@@ -29,7 +40,19 @@ static ViewRefusal suffix;   // keep observing the window after a HUD draw or a 
 int vk_view_observing(void) { return enabled; }
 
 void vk_view_start(const char *setting) {
-    enabled = !strcmp(setting, "copy");
+    selected = NULL;
+    at_scene = 0;
+    for (unsigned i = 0; i < sizeof providers / sizeof *providers; i++) {
+        if (strcmp(setting, providers[i].name)) continue;
+        selected = providers[i].provider;
+        at_scene = providers[i].at_scene;
+        if (providers[i].start) providers[i].start();
+        break;
+    }
+    enabled = selected != NULL;
+    missing = 0;
+    evaluations = 0;
+    supplied = 0;
     if (!enabled && strcmp(setting, "off")) rt_log("vk: unknown vk-view-provider '%s', using off", setting);
     counts = (ViewCounts){0};
     phase = EMPTY, refusal = suffix = VIEW_OK, nviews = ninsets = 0;
@@ -148,6 +171,8 @@ static void observe_draw(const ViewDraw *d) {
         return vk_view_refuse(VIEW_ATTACHMENT);
     if (phase == SCENE && !d->composite && subresource(&scene.color, &d->sampled) &&
         same_rect(scene.color.rect, d->target.rect)) {
+        // The observed writer has a depth attachment but no verified temporal producer yet.
+        if (at_scene && !supplied) missing |= vk_view_missing(selected, &scene);
         post = d->target;
         phase = POST;
     } else if (phase == POST && d->composite && subresource(&post, &d->sampled) &&
@@ -182,21 +207,42 @@ static ViewRefusal prepare_output(ViewSurface window, ViewSurface dst) {
         v->output = dst;
         v->output.rect = (VkRect2D){{rect.offset.x - window.rect.offset.x, rect.offset.y - window.rect.offset.y},
                                     rect.extent};
-        if (!vk_view_supported(&vk_view_copy, v)) return VIEW_FORMAT;
+        if (!vk_view_supported(selected, v)) return VIEW_FORMAT;
     }
     return covered == (uint64_t)window.rect.extent.width * window.rect.extent.height ? VIEW_OK : VIEW_CROP;
 }
 
 // doc: docs/dev/reference/vk-backend.md#recognising-a-view
+int vk_view_scene_size(VkExtent2D output, VkExtent2D *render) {
+    return at_scene && selected->render_size && selected->render_size(output, render);
+}
+
+// The producer submits a complete scene before its next reader and consumes output only on success.
+// doc: docs/dev/reference/vk-backend.md#temporal-inputs
+int vk_view_scene(VkCommandBuffer cb, const ViewInput *v) {
+    if (!at_scene) return 0;
+    supplied = 1;
+    missing = vk_view_missing(selected, v);
+    if (!vk_view_evaluate(&session, selected, cb, v)) return 0;
+    evaluations++;
+    return 1;
+}
+
 int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window, ViewSurface dst) {
     if (!enabled) return 0;
+    if (at_scene) {
+        vk_view_end_frame(&session);
+        vk_dlss_collect(vk_sync_completed());
+        phase = EMPTY, refusal = suffix = VIEW_OK, nviews = ninsets = 0;
+        return 0;
+    }
     if (!refusal) refusal = prepare_output(window, dst);
     int copied = refusal == VIEW_OK;
     if (copied) {
         for (unsigned i = 0; i < nviews; i++) {
             completed[i].submission = submission;
             // Copy has no fallible work after prepare_output validated every region.
-            if (!vk_view_evaluate(&session, &vk_view_copy, cb, &completed[i])) rt_fatal("vk views: invalid copy plan");
+            if (!vk_view_evaluate(&session, selected, cb, &completed[i])) rt_fatal("vk views: invalid copy plan");
             counts.copies++;
         }
     } else counts.untouched[refusal]++;
@@ -209,6 +255,24 @@ ViewCounts vk_view_counts(void) { return counts; }
 
 void vk_view_stop(void) {
     if (!enabled) return;
+    if (at_scene) {
+        vk_dlss_join();
+        const char *status = vk_dlss_status();
+        if (!evaluations && !strcmp(status, "ready")) {
+            if (!supplied && !missing) missing = vk_view_missing(selected, &(ViewInput){0});
+            if ((missing & (VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER)) == (VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER))
+                rt_log("dlss: ready, waiting for motion vectors/jitter (stage 4)");
+            else rt_log("dlss: ready, waiting for an eligible scene");
+            static const char *const fields[] = {"motion vectors and scale", "jitter in pixels", "depth convention",
+                                                 "exposure or auto-exposure", "camera identity", "cut/reset flag"};
+            for (unsigned i = 0; i < sizeof fields / sizeof *fields; i++)
+                if (missing & (1u << i)) rt_log("dlss: missing %s", fields[i]);
+        } else rt_log("dlss: %s, evaluated %llu views", status, (unsigned long long)evaluations);
+        vk_view_close(&session);
+        at_scene = enabled = 0;
+        selected = NULL;
+        return;
+    }
     static const char *const reasons[] = {"ok", "attachment", "sequence", "later-window-write", "window-reader",
                                           "present-crop", "transfer-or-dispatch", "retired-image", "copy-format"};
     uint64_t untouched = 0;

@@ -5,8 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/cfg_hooks.h"
 #include "vk_int.h"
+#include "vk_dlss.h"
 
 VkCtx g_vk;
 
@@ -110,18 +112,41 @@ static int has_layer(const char *name) {
     return found;
 }
 
-static int has_instance_ext(const char *name) {
+static int has_extension(VkPhysicalDevice pd, const char *name) {
     uint32_t n = 0;
-    vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
-    VkExtensionProperties *e = calloc(n ? n : 1, sizeof *e);
-    vkEnumerateInstanceExtensionProperties(NULL, &n, e);
+    VkResult r = pd ? vkEnumerateDeviceExtensionProperties(pd, NULL, &n, NULL) :
+                      vkEnumerateInstanceExtensionProperties(NULL, &n, NULL);
+    if (r != VK_SUCCESS || !n) return 0;
+    VkExtensionProperties *e = calloc(n, sizeof *e);
+    if (!e) return 0;
+    r = pd ? vkEnumerateDeviceExtensionProperties(pd, NULL, &n, e) : vkEnumerateInstanceExtensionProperties(NULL, &n, e);
     int found = 0;
-    for (uint32_t i = 0; i < n; i++) found |= !strcmp(e[i].extensionName, name);
+    for (uint32_t i = 0; r == VK_SUCCESS && i < n; i++) found |= !strcmp(e[i].extensionName, name);
     free(e);
     return found;
 }
 
-static int make_instance(const VkCtxOptions *o, char *why, unsigned cap) {
+enum { EXT_LIMIT = 64 };
+
+static int add_extensions(const char **ext, uint32_t *count, const char **extra, unsigned n, VkPhysicalDevice pd) {
+    uint32_t base = *count;
+    for (unsigned i = 0; i < n; i++) {
+        unsigned j = 0;
+        while (j < *count && strcmp(extra[i], ext[j])) j++;
+        if (j < *count) continue;
+        if (*count == EXT_LIMIT || !has_extension(pd, extra[i])) {
+            char why[400];
+            snprintf(why, sizeof why, "cannot enable NGX %s extension %s", pd ? "device" : "instance", extra[i]);
+            vk_dlss_refuse(why);
+            *count = base;
+            return 0;
+        }
+        ext[(*count)++] = extra[i];
+    }
+    return 1;
+}
+
+static int make_instance(const VkCtxOptions *o, const DlssExtensions *ngx, char *why, unsigned cap) {
     uint32_t api = 0;
     vkEnumerateInstanceVersion(&api);
     if (api < VK_API_VERSION_1_3) {
@@ -129,10 +154,10 @@ static int make_instance(const VkCtxOptions *o, char *why, unsigned cap) {
                  VK_API_VERSION_MINOR(api));
         return 0;
     }
-    const char *ext[4], *layers[1];
+    const char *ext[EXT_LIMIT], *layers[1];
     uint32_t next = 0, nlay = 0;
     if (o->window) {
-        if (has_instance_ext(VK_KHR_SURFACE_EXTENSION_NAME) && has_instance_ext(plat_window_vk_extension())) {
+        if (has_extension(NULL, VK_KHR_SURFACE_EXTENSION_NAME) && has_extension(NULL, plat_window_vk_extension())) {
             ext[next++] = VK_KHR_SURFACE_EXTENSION_NAME;
             ext[next++] = plat_window_vk_extension();
             g_vk.windowed = 1;
@@ -140,12 +165,13 @@ static int make_instance(const VkCtxOptions *o, char *why, unsigned cap) {
             rt_say("vk: the Vulkan loader has no %s: off-screen only", plat_window_vk_extension());
         }
     }
-    int debug = has_instance_ext(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    int debug = has_extension(NULL, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debug) ext[next++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     if (o->validation) {
         if (has_layer("VK_LAYER_KHRONOS_validation")) layers[nlay++] = "VK_LAYER_KHRONOS_validation";
         else rt_say("vk: --vk-validation: the Khronos validation layer is not installed (Vulkan SDK): running without");
     }
+    if (ngx && !add_extensions(ext, &next, ngx->instance, ngx->instances, NULL)) return 0;
     VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "mtf-recomp", 1, "mtf-recomp", 1,
                             VK_API_VERSION_1_3};
     VkDebugUtilsMessengerCreateInfoEXT mi = {
@@ -239,6 +265,7 @@ static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
         snprintf(why, cap, "no Vulkan device on this PC (install the GPU's driver)");
         return 0;
     }
+    g_usable.n = 0;
     vk_ctx_list_devices();
     int best = -1, best_rank = -1;
     char reasons[512] = "";
@@ -284,7 +311,7 @@ static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
     return 1;
 }
 
-static int make_device(char *why, unsigned cap) {
+static int make_device(const DlssExtensions *ngx, char *why, unsigned cap) {
     uint32_t n = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.pd, &n, NULL);
     VkQueueFamilyProperties q[32];
@@ -301,28 +328,67 @@ static int make_device(char *why, unsigned cap) {
     void *features;
     vk_caps_device_setup(g_vk.pd, &g_vk.caps, &ext, &next, &features);
     VkDeviceCreateInfo ci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, features, 0, 1, &qi, 0, NULL, next, ext, NULL};
-    VkResult r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+    const char *combined[EXT_LIMIT];
+    VkResult r = VK_SUCCESS;
+    if (ngx) {
+        memcpy(combined, ext, next * sizeof *combined);
+        uint32_t count = next;
+        if (add_extensions(combined, &count, ngx->device, ngx->devices, g_vk.pd)) {
+            ci.ppEnabledExtensionNames = combined;
+            ci.enabledExtensionCount = count;
+            r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+            if (r != VK_SUCCESS) {
+                char msg[150];
+                snprintf(msg, sizeof msg, "NGX device extension request refused (%s)", vk_result_name(r));
+                vk_dlss_refuse(msg);
+            }
+        }
+    }
+    if (!g_vk.dev) {
+        ci.ppEnabledExtensionNames = ext;
+        ci.enabledExtensionCount = next;
+        r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+    }
     if (r != VK_SUCCESS) {
         snprintf(why, cap, "vkCreateDevice failed: %s", vk_result_name(r));
         return 0;
     }
     if (!vk_load_device(g_vk.dev, why, cap)) return 0;
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
-    for (uint32_t i = 0; i < next; i++) rt_log("vk: device extension %s", ext[i]);
+    for (uint32_t i = 0; i < ci.enabledExtensionCount; i++) rt_log("vk: device extension %s", ci.ppEnabledExtensionNames[i]);
     return 1;
+}
+
+static void close_instance(void) {
+    if (g_vk.messenger && vkDestroyDebugUtilsMessengerEXT)
+        vkDestroyDebugUtilsMessengerEXT(g_vk.inst, g_vk.messenger, NULL);
+    if (g_vk.inst) vkDestroyInstance(g_vk.inst, NULL);
+    g_vk = (VkCtx){0};
 }
 
 int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
     if (g_vk.dev) return 1;
-    if (!vk_load_global(why, cap) || !make_instance(o, why, cap) || !pick(o, why, cap) || !make_device(why, cap))
-        return 0;
+    if (!vk_load_global(why, cap) || !make_instance(o, NULL, why, cap) || !pick(o, why, cap)) return 0;
+    const DlssExtensions *ngx = NULL;
+    if (o->probe_dlss) ngx = vk_dlss_prepare(g_vk.caps.ngx_candidate, vk_ngx_open, cfg_str("vk-dlss-path"));
+    if (ngx && ngx->instances) {
+        // Device eligibility is only known after Vulkan has enumerated the baseline instance.
+        close_instance();
+        if (!make_instance(o, ngx, why, cap) || !pick(o, why, cap) || !g_vk.caps.ngx_candidate) {
+            close_instance();
+            if (!strcmp(vk_dlss_status(), "waiting for Vulkan device"))
+                vk_dlss_refuse("NGX instance extension request refused");
+            ngx = NULL;
+            if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap)) { vk_dlss_stop(); return 0; }
+        }
+    }
+    if (!make_device(ngx, why, cap)) { vk_ctx_destroy(); return 0; }
     vk_caps_log(&g_vk.caps);
     return 1;
 }
 
 void vk_ctx_destroy(void) {
+    vk_dlss_stop();
     if (g_vk.dev) vkDestroyDevice(g_vk.dev, NULL);
-    if (g_vk.messenger && vkDestroyDebugUtilsMessengerEXT) vkDestroyDebugUtilsMessengerEXT(g_vk.inst, g_vk.messenger, NULL);
-    if (g_vk.inst) vkDestroyInstance(g_vk.inst, NULL);
-    memset(&g_vk, 0, sizeof g_vk);
+    close_instance();
 }

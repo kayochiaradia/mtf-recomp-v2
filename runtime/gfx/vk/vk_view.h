@@ -23,6 +23,7 @@ typedef struct {
     ViewSurface color, depth, output;
     // Stage 4 supplies these for a single scene writer. Zero means unconfirmed.
     ViewSurface motion, exposure;
+    // Render-resolution motion includes moving objects and excludes projection jitter.
     enum { VIEW_MOTION_UNKNOWN, VIEW_CURRENT_TO_PREVIOUS } motion_convention;
     float motion_scale[2];   // multiply encoded components to obtain render pixels, +x right, +y down
     int jitter_known;

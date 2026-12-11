@@ -10,6 +10,7 @@
 
 #include "base/cfg.h"
 #include "base/mem_account.h"
+#include "vk_dlss.h"
 #include "vk_view_pass.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
@@ -153,6 +154,7 @@ static void be_finish(void) {
     }
     vk_present_stop();
     vk_sync_stop();
+    vk_view_stop();
     vk_tex_prefetch_stop();   // after the replay thread: it makes images from the prepared contents
     stats_log();
     vk_overlay_destroy();
@@ -162,7 +164,6 @@ static void be_finish(void) {
     vk_sampler_destroy();
     vk_tex_gc_destroy();
     vk_tex_destroy();
-    vk_view_stop();
     vk_exec_destroy();
     vk_pool_destroy();
     vk_mem_destroy();
@@ -204,27 +205,30 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     g_vkcfg = *cfg;
     g_closing = 0, g_inside = 0, g_close_started = 0, g_submits = g_presents = g_bytes = 0;
     vk_trace_set(cfg->trace_frame);
-    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index};
+    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index, !strcmp(cfg_str("vk-view-provider"), "dlss")};
     if (!vk_ctx_init(&o, why, cap)) return NULL;
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
     vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots
     vk_pipe_cache_load();
-    vk_view_start(cfg_str("vk-view-provider"));
+
     vk_tex_gc_start();
     vk_tex_prefetch_start();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a
     // capture's DEVICE record, says what the game set; a version-1 capture has none.
     be_device(&(GfxDevice){0, NVN_DEPTH_MODE_NEAR_IS_MINUS_W, NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT});
     if (!vk_sync_start()) {
+        vk_dlss_stop();
         snprintf(why, cap, "the back end's threads could not be started");
         return NULL;
     }
     VkPresentOptions po = {cfg->window && g_vk.caps.swapchain, cfg->present_mode, cfg->shots, cfg->shot_dir,
                            cfg->shot_prefix, cfg->fullscreen};
     if (!vk_present_init(&po)) {
+        vk_dlss_stop();
         snprintf(why, cap, "the present thread could not be started");
         return NULL;
     }
+    vk_view_start(cfg_str("vk-view-provider"));
     rt_log("vk: back end ready on %s (%s), %s, present-mode %s", g_vk.props.deviceName, g_vk.driver.driverInfo,
            po.window ? "windowed" : "off-screen", vk_present_want_name(cfg->present_mode));
     return &g_be;
