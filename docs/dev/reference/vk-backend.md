@@ -135,6 +135,9 @@ host write (a movie picture) and a GPU write into its storage through a buffer m
   while an open render pass references them, even when a guest thread describes more ids. An
 image lives until the game finalizes its storage's pool; its views then leave their entries between two jobs on the
 replay thread, and the image is freed once the GPU is past them (`vk-memory.md#textures-given-back`).
+With `--vk-tex-prefetch 1` (default 0) a compressed texture's image may be made before its first use, from contents
+helper threads prepared when the game registered it, and the first use reads memory again when it changed meanwhile
+(`vk-formats.md#prepared-ahead`).
 
 ### Transfers, reports and events
 
@@ -224,8 +227,9 @@ gives again:
 | `vk-serial` | `vk_live.c` -> `vk_sync_serial_set` (`vk_sync.c`) | the next job | jobs waited for at once |
 
 What a change leaves as it was: a draw already recorded keeps its plan; NVIDIA's diagnostic checkpoints
-(`vk_caps.c`) exist only when the run started with `vk-serial` on. `vk-device`, `vk-unwritten-inputs` and
-`vk-pools-lazy` need a restart (the device, programs already compiled, pools already imported). `vk-translate` and
+(`vk_caps.c`) exist only when the run started with `vk-serial` on. `vk-device`, `vk-unwritten-inputs`,
+`vk-pools-lazy` and `vk-tex-prefetch` need a restart (the device, programs already compiled, pools already imported,
+the helpers started with the back end). `vk-translate` and
 `vk-validation` have no menu row since plano-23 (tools of a development PC: `settings.md#the-advanced-tab`); they
 are read once at the start, from the command line or the environment. Each change's proof in a game run:
 `docs/tested/settings.md`.

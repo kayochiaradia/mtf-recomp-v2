@@ -43,10 +43,12 @@ static uint64_t g_guest_waits, g_guest_wait_ns, g_guest_wait_max, g_calls, g_cal
 
 // The back end's own threads by OS id: a call that would wait for one of them (the end of a run after a fatal error on
 // that thread) must not be made from it.
-static struct { uint32_t id; const char *name; } g_own[8];   // replay, completion, present, pool import, and room
+// replay, completion, present, pool import, the texture prefetch helpers (vk_tex_prefetch.c, up to 7), and room
+enum { OWN_MAX = 16 };
+static struct { uint32_t id; const char *name; } g_own[OWN_MAX];
 
 void vk_sync_thread_mark(const char *name) {
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < OWN_MAX; i++)
         if (!__atomic_load_n(&g_own[i].id, __ATOMIC_ACQUIRE)) {
             g_own[i].name = name;
             __atomic_store_n(&g_own[i].id, plat_thread_id(), __ATOMIC_RELEASE);
@@ -56,7 +58,7 @@ void vk_sync_thread_mark(const char *name) {
 
 const char *vk_sync_own_thread(void) {
     uint32_t me = plat_thread_id();
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < OWN_MAX; i++)
         if (__atomic_load_n(&g_own[i].id, __ATOMIC_ACQUIRE) == me) return g_own[i].name;
     return NULL;
 }

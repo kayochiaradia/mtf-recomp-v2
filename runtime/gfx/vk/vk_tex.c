@@ -22,6 +22,9 @@
 // Not done (logged once each, with the texture): depth/stencil and multisampled contents from memory (the image starts
 // cleared: the game draws them before reading), buffer textures, copies between buffers and decoded ASTC textures,
 // and the contents of a GPU-written texture seen through a storage of another shape ("alias").
+//
+// With --vk-tex-prefetch 1 (vk_tex_prefetch.c) an image may be made before its first use (vk_tex_adopt), and a first
+// use may take contents a helper thread prepared (vk_tex_contents); the checks above apply to both as they are.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,8 +33,9 @@
 #include "nvn/nvn.h"
 #include "vk_astc.h"
 #include "vk_int.h"
+#include "vk_tex_prefetch.h"
 
-enum { CHUNK = 65536, MAX_VIEWS = 6 };
+enum { CHUNK = VK_TEX_HASH_CHUNK, MAX_VIEWS = 6, ASTC_STRIP_BLOCKS = 4096 };
 
 typedef struct BlitImage {
     VkFormat format;
@@ -69,6 +73,7 @@ struct VkTex {
     uint64_t used_frame;          // the last job that looked one of its views up (the account's idle rows)
     uint32_t nchunks;
     TexViews *views;              // allocated on use and owned by the image until the GPU is done
+    int prefetched;               // made ahead (vk_tex_adopt): 1 no view looked up yet, 2 its first use, 3 checked since
     VkTex *next;
 };
 
@@ -90,6 +95,7 @@ static uint64_t g_made;             // images made in the run (replay thread)
 static uint64_t g_images, g_bytes, g_uploads, g_upload_bytes, g_hashed_bytes, g_hash_ns, g_reuploads, g_aliases;
 static uint64_t g_astc_ns, g_astc_texels;   // ASTC decoded on the CPU
 static uint64_t g_recording, g_gpu_refreshes, g_gpu_late;   // the job being recorded; buffer-written textures
+static uint64_t g_pf_drawn, g_pf_changed, g_pf_never;       // images made ahead: used, memory changed first, freed unused
 
 void vk_tex_set_gob_order(int x1) { g_x1 = x1; }
 
@@ -186,24 +192,29 @@ static VkFormat uint_of_size(uint32_t bpb) {
          : bpb == 2 ? VK_FORMAT_R16_UINT : bpb == 1 ? VK_FORMAT_R8_UINT : VK_FORMAT_UNDEFINED;
 }
 
-static VkTex *make_tex(const NvnTexView *v, const char *what) {
-    VkTex *t = calloc(1, sizeof *t);
+// The storage's shape as its image has it: what make_tex and vk_tex_contents (any thread) both use, no Vulkan call.
+static void shape(VkTex *t, const NvnTexView *v) {
     t->gpu = v->gpu, t->d = v->d, t->L = v->L, t->size = v->L.size;
     t->d.has_pkg = 1, t->d.pkg_byte0 = (uint8_t)(v->L.tile_h | v->L.tile_d << 4);   // the layout as interned
-    const VkFmt *fmt = vk_format(v->d.format);
-    int sub = 0;
-    t->format = vk_format_image(v->d.format, &sub);
     t->type = image_type(v->d.target);
-    if (vk_tex_astc_decoded(v->d.format)) {   // doc: docs/dev/reference/vk-backend.md#textures
-        t->format = fmt->flags & VKF_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-        t->astc = 1;
-    }
     t->w = v->d.width ? v->d.width : 1;
     t->h = t->type == VK_IMAGE_TYPE_1D ? 1 : (v->d.height ? v->d.height : 1);
     t->depth = t->type == VK_IMAGE_TYPE_3D ? (v->d.depth ? v->d.depth : 1) : 1;
     t->layers = t->type == VK_IMAGE_TYPE_3D ? 1 : (v->L.layers ? v->L.layers : 1);
     t->levels = v->d.levels ? v->d.levels : 1;
     t->samples = v->d.samples > 1 ? (uint32_t)v->d.samples : 1;
+}
+
+static VkTex *make_tex(const NvnTexView *v, const char *what) {
+    VkTex *t = calloc(1, sizeof *t);
+    shape(t, v);
+    const VkFmt *fmt = vk_format(v->d.format);
+    int sub = 0;
+    t->format = vk_format_image(v->d.format, &sub);
+    if (vk_tex_astc_decoded(v->d.format)) {   // doc: docs/dev/reference/vk-backend.md#textures
+        t->format = fmt->flags & VKF_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        t->astc = 1;
+    }
     t->aspect = vk_format_aspect(v->d.format);
     // doc: docs/dev/reference/vk-backend.md#textures
     // Cube-compatible: any square storage of 6 or more layers (a cube view may read a 2D array texture in NVN).
@@ -402,6 +413,7 @@ const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
         // (no image for a storage whose pool the game finalized: a stale handle reads the dummy, not a new image that
         // nothing would ever give back)
         if (!e->tex) e->tex = storage_of(&e->desc, what);
+        if (e->tex && e->tex->prefetched == 1) e->tex->prefetched = 2, g_pf_drawn++;   // made ahead: its first use
         if (!e->tex) {
             e->failed = 1;   // logged once by storage_of; draws bind the dummy texture of their type
         } else if (i == MAX_VIEWS) {
@@ -438,6 +450,15 @@ static uint64_t hash64(const uint8_t *p, uint64_t n) {
     return h;
 }
 
+uint32_t vk_tex_hash_chunks(const uint8_t *mem, uint64_t n, uint64_t *out) {   // any thread
+    uint32_t chunks = (uint32_t)((n + CHUNK - 1) / CHUNK);
+    for (uint32_t c = 0; c < chunks; c++) {
+        uint64_t lo = (uint64_t)c * CHUNK;
+        out[c] = hash64(mem + lo, n - lo < CHUNK ? n - lo : CHUNK);
+    }
+    return chunks;
+}
+
 // Hashes the storage's chunks; returns 1 when one changed (dirty range widened).
 static int rehash(VkTex *t) {
     uint64_t t0 = plat_now_ns(), avail;
@@ -460,7 +481,18 @@ static int rehash(VkTex *t) {
     return changed;
 }
 
+static int stale(VkTex *t);
 int vk_tex_stale(VkTex *t) {   // doc: docs/dev/reference/vk-backend.md#textures
+    if (t->prefetched != 2) return stale(t);
+    // An image made ahead, at its first use: memory that changed since it was read is read again now, as a first
+    // use without the option would have read it (doc: docs/dev/reference/vk-formats.md#prepared-ahead).
+    t->prefetched = 3;
+    int r = stale(t);
+    if (r) g_pf_changed++;
+    return r;
+}
+
+static int stale(VkTex *t) {
     if (t->fresh) return 1;
     if (t->wait_seq) {
         if (t->wait_seq >= g_recording) {   // written by this job: its draws see the old contents, the next job the new
@@ -546,48 +578,143 @@ static void clear_new(VkCommandBuffer cb, VkTex *t) {   // contents not read fro
     }
 }
 
-// One level of one layer (all depth slices) unswizzled into the arena, copied to the image.
-static void upload_level(VkCommandBuffer cb, VkTex *t, VkArena *ar, uint32_t level, uint32_t layer, const uint8_t *mem,
-                         uint64_t avail) {
+// One level's size: texels, blocks, its bytes in memory order (n) and the bytes its image takes (out: RGBA8 texels
+// for decoded ASTC, else the blocks).
+typedef struct { uint32_t lw, lh, ld, bw, bh; uint64_t row, img, n, slice, out; } LevelSize;
+static void level_size(const VkTex *t, uint32_t level, LevelSize *g) {
     const VkFmt *f = vk_format(t->d.format);
-    uint32_t lw = t->w >> level ? t->w >> level : 1, lh = t->h >> level ? t->h >> level : 1;
-    uint32_t ld = t->depth >> level ? t->depth >> level : 1;
-    uint32_t bw = (lw + f->bw - 1) / f->bw, bh = (lh + f->bh - 1) / f->bh;
-    uint64_t row = (uint64_t)bw * f->bpb, img = row * bh, n = img * ld;
-    VkBuffer buf;
-    VkDeviceSize off;
-    uint8_t *dst = vk_arena_get(ar, n, 16, &buf, &off);
+    g->lw = t->w >> level ? t->w >> level : 1, g->lh = t->h >> level ? t->h >> level : 1;
+    g->ld = t->depth >> level ? t->depth >> level : 1;
+    g->bw = (g->lw + f->bw - 1) / f->bw, g->bh = (g->lh + f->bh - 1) / f->bh;
+    g->row = (uint64_t)g->bw * f->bpb, g->img = g->row * g->bh, g->n = g->img * g->ld;
+    g->slice = (uint64_t)g->lw * g->lh * 4;
+    g->out = t->astc ? g->slice * g->ld : g->n;
+}
+
+// One level of one layer (all depth slices) from memory into dst: block-linear unswizzled, or pitch rows copied.
+static void level_blocks(const VkTex *t, const LevelSize *g, uint32_t level, uint32_t layer, const uint8_t *mem,
+                         uint64_t avail, uint8_t *dst) {
     if (t->L.linear) {   // pitch rows: the given stride, level 0 only (NVN has no mipmapped linear textures)
-        uint64_t stride = t->d.stride ? t->d.stride : ((row + t->L.align - 1) & ~(uint64_t)(t->L.align - 1));
+        uint64_t stride = t->d.stride ? t->d.stride : ((g->row + t->L.align - 1) & ~(uint64_t)(t->L.align - 1));
         uint64_t base = (uint64_t)layer * t->L.layer_size;
-        for (uint32_t y = 0; y < bh; y++) {
+        for (uint32_t y = 0; y < g->bh; y++) {
             uint64_t at = base + y * stride;
-            if (at + row <= avail) memcpy(dst + y * row, mem + at, row);
-            else memset(dst + y * row, 0, row);
+            if (at + g->row <= avail) memcpy(dst + y * g->row, mem + at, g->row);
+            else memset(dst + y * g->row, 0, g->row);
         }
     } else {
         unsigned th, td;
         nvn_layout_level_tiles(&t->d, level, &th, &td);
         uint64_t at = (uint64_t)layer * t->L.layer_size + nvn_layout_level_offset(&t->d, level);
-        VkSwz s = {bw, bh, ld, f->bpb, th, td, g_x1};
-        vk_swz_unpack(&s, at < avail ? mem + at : mem, at < avail ? avail - at : 0, dst, row, img);
+        VkSwz s = {g->bw, g->bh, g->ld, vk_format(t->d.format)->bpb, th, td, g_x1};
+        vk_swz_unpack(&s, at < avail ? mem + at : mem, at < avail ? avail - at : 0, dst, g->row, g->img);
     }
-    if (t->astc) {   // the blocks decoded: RGBA8 texels, rows packed
-        uint64_t slice = (uint64_t)lw * lh * 4;
-        VkBuffer dbuf;
-        VkDeviceSize doff;
-        uint8_t *rgba = vk_arena_get(ar, slice * ld, 16, &dbuf, &doff);
-        uint64_t t0 = plat_now_ns();
-        for (uint32_t z = 0; z < ld; z++)
-            vk_astc_decode_upload(dst + z * img, lw, lh, f->bw, f->bh, (f->flags & VKF_SRGB) != 0, rgba + z * slice);
-        g_astc_ns += plat_now_ns() - t0, g_astc_texels += (uint64_t)lw * lh * ld;
-        buf = dbuf, off = doff;
-    }
-    VkBufferImageCopy r = {off, 0, 0, {t->aspect, level, layer, 1}, {0, 0, 0}, {lw, lh, ld}};
-    vkCmdCopyBufferToImage(cb, buf, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-    g_upload_bytes += n;
 }
 
+static void copy_level(VkCommandBuffer cb, VkTex *t, const LevelSize *g, uint32_t level, uint32_t layer, VkBuffer buf,
+                       VkDeviceSize off) {
+    VkBufferImageCopy r = {off, 0, 0, {t->aspect, level, layer, 1}, {0, 0, 0}, {g->lw, g->lh, g->ld}};
+    vkCmdCopyBufferToImage(cb, buf, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    g_upload_bytes += g->n;
+}
+
+// One level of one layer (all depth slices) unswizzled into the arena, copied to the image.
+static void upload_level(VkCommandBuffer cb, VkTex *t, VkArena *ar, uint32_t level, uint32_t layer, const uint8_t *mem,
+                         uint64_t avail) {
+    const VkFmt *f = vk_format(t->d.format);
+    LevelSize g;
+    level_size(t, level, &g);
+    VkBuffer buf;
+    VkDeviceSize off;
+    uint8_t *dst = vk_arena_get(ar, g.n, 16, &buf, &off);
+    level_blocks(t, &g, level, layer, mem, avail, dst);
+    if (t->astc) {   // the blocks decoded: RGBA8 texels, rows packed
+        VkBuffer dbuf;
+        VkDeviceSize doff;
+        uint8_t *rgba = vk_arena_get(ar, g.out, 16, &dbuf, &doff);
+        uint64_t t0 = plat_now_ns();
+        for (uint32_t z = 0; z < g.ld; z++)
+            vk_astc_decode_upload(dst + z * g.img, g.lw, g.lh, f->bw, f->bh, (f->flags & VKF_SRGB) != 0, rgba + z * g.slice);
+        g_astc_ns += plat_now_ns() - t0, g_astc_texels += (uint64_t)g.lw * g.lh * g.ld;
+        buf = dbuf, off = doff;
+    }
+    copy_level(cb, t, &g, level, layer, buf, off);
+}
+
+// ---- contents prepared ahead (vk_tex_prefetch.c) doc: docs/dev/reference/vk-formats.md#prepared-ahead
+uint64_t vk_tex_contents_size(const NvnTexView *v) {
+    VkTex t = {0};
+    shape(&t, v);
+    t.astc = vk_tex_astc_decoded(v->d.format);
+    uint64_t n = 0;
+    for (uint32_t level = 0; level < t.levels; level++) {
+        LevelSize g;
+        level_size(&t, level, &g);
+        n += g.out;
+    }
+    return n * t.layers;
+}
+
+// What vk_tex_prepare uploads, made on the calling thread into out (every layer's levels in order): the serial ASTC
+// decoder over strips of whole block rows, as vk_astc_workers.c splits a level (the same bytes: gfx-vk-astc-upload).
+// stop(ctx) is asked between strips; 0 when it said stop.
+int vk_tex_contents(const NvnTexView *v, const uint8_t *mem, uint64_t avail, uint8_t *out, int (*stop)(void *),
+                    void *ctx) {
+    VkTex t = {0};
+    shape(&t, v);
+    t.astc = vk_tex_astc_decoded(v->d.format);
+    if (avail > t.size) avail = t.size;
+    const VkFmt *f = vk_format(t.d.format);
+    uint64_t most = 0;   // the largest level's blocks: where ASTC levels are unswizzled before decoding
+    for (uint32_t level = 0; level < t.levels; level++) {
+        LevelSize g;
+        level_size(&t, level, &g);
+        most = g.n > most ? g.n : most;
+    }
+    uint8_t *blocks = t.astc ? malloc(most ? most : 1) : NULL;
+    if (t.astc && !blocks) return 0;
+    for (uint32_t layer = 0; layer < t.layers; layer++)
+        for (uint32_t level = 0; level < t.levels; level++) {
+            LevelSize g;
+            level_size(&t, level, &g);
+            if (!t.astc) {
+                level_blocks(&t, &g, level, layer, mem, avail, out);
+                out += g.out;
+                if (stop && stop(ctx)) return 0;
+                continue;
+            }
+            level_blocks(&t, &g, level, layer, mem, avail, blocks);
+            uint32_t rows = ASTC_STRIP_BLOCKS / g.bw ? ASTC_STRIP_BLOCKS / g.bw : 1;   // block rows a strip
+            for (uint32_t z = 0; z < g.ld; z++)
+                for (uint32_t r0 = 0; r0 < g.bh; r0 += rows) {
+                    uint32_t n = g.bh - r0 < rows ? g.bh - r0 : rows, y0 = r0 * f->bh;
+                    uint32_t h = g.lh - y0 < n * f->bh ? g.lh - y0 : n * f->bh;
+                    astc_decode_ldr(blocks + z * g.img + r0 * g.row, g.lw, h, f->bw, f->bh, (f->flags & VKF_SRGB) != 0,
+                                    out + z * g.slice + (uint64_t)y0 * g.lw * 4);
+                    if (stop && stop(ctx)) return free(blocks), 0;
+                }
+            out += g.out;
+        }
+    free(blocks);
+    return 1;
+}
+
+// Every level of every layer from prepared contents (vk_tex_contents' bytes) through the arena into the image.
+static void upload_contents(VkCommandBuffer cb, VkTex *t, VkArena *ar, const uint8_t *bytes) {
+    for (uint32_t layer = 0; layer < t->layers; layer++)
+        for (uint32_t level = 0; level < t->levels; level++) {
+            LevelSize g;
+            level_size(t, level, &g);
+            VkBuffer buf;
+            VkDeviceSize off;
+            memcpy(vk_arena_get(ar, g.out, 16, &buf, &off), bytes, g.out);
+            bytes += g.out;
+            copy_level(cb, t, &g, level, layer, buf, off);
+        }
+    g_uploads++;
+}
+
+static int from_prefetch(VkCommandBuffer cb, VkTex *t, VkArena *ar);
 void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
     if (t->fresh) image_to_general(cb, t->image, t->aspect);
     if (t->skip_upload || t->gpu_written) {
@@ -606,12 +733,76 @@ void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
         // Read the pool backing the image even before its first Vulkan buffer import. A nonresident page can
         // hold texture data. doc: docs/dev/reference/vk-memory.md#lazy-import
         if (t->cpu_visible && !t->chunk_hash) rehash(t);   // the hashes the next checks compare with
-        for (uint32_t layer = 0; layer < t->layers; layer++)
-            for (uint32_t level = 0; level < t->levels; level++) upload_level(cb, t, ar, level, layer, mem, avail);
-        g_uploads++;
+        if (!(t->fresh && !t->prefetched && from_prefetch(cb, t, ar))) {
+            for (uint32_t layer = 0; layer < t->layers; layer++)
+                for (uint32_t level = 0; level < t->levels; level++) upload_level(cb, t, ar, level, layer, mem, avail);
+            g_uploads++;
+        }
     }
     t->fresh = 0, t->dirty_lo = t->dirty_hi = 0;
     barrier_all(cb);
+}
+
+// doc: docs/dev/reference/vk-formats.md#prepared-ahead
+// A first use: the contents a helper prepared for this storage, taken when the memory they came from is the memory now
+// (a CPU-visible pool: the same chunk hashes; a pool the CPU cannot write: no GPU write since, vk_tex_prefetch.c).
+static int from_prefetch(VkCommandBuffer cb, VkTex *t, VkArena *ar) {
+    const uint64_t *hash;
+    uint32_t nchunks;
+    void *h;
+    const uint8_t *c = vk_tex_prefetch_take(t->gpu, &t->d, &t->L, &hash, &nchunks, &h);
+    if (!c) return 0;
+    int same = !t->cpu_visible ||
+               (hash && t->chunk_hash && nchunks == t->nchunks && !memcmp(hash, t->chunk_hash, (size_t)nchunks * 8));
+    if (same) upload_contents(cb, t, ar, c);
+    vk_tex_prefetch_release(h, same);
+    return same;
+}
+
+// The image of v's storage made now, before any use, and filled from contents (vk_tex_contents' bytes; hash: the
+// chunk hashes of the memory they came from, kept as a first use's would be). 1 made, 0 the storage has an image
+// already, -1 it cannot be made (logged by make_tex). *bytes: the source bytes uploaded (as upload_mib counts them).
+int vk_tex_adopt(VkCommandBuffer cb, VkArena *ar, const NvnTexView *v, const uint8_t *contents, const uint64_t *hash,
+                 uint32_t nchunks, uint64_t *bytes) {
+    *bytes = 0;
+    plat_mutex_lock(&g_lock);
+    VkTex *t = g_texs;
+    while (t && !same_storage(t, v)) t = t->next;
+    if (t) {
+        plat_mutex_unlock(&g_lock);
+        return 0;
+    }
+    t = storage_of(v, "a texture prepared ahead");
+    if (t) t->prefetched = 1;
+    plat_mutex_unlock(&g_lock);
+    if (!t) return -1;
+    uint64_t before = g_upload_bytes;
+    image_to_general(cb, t->image, t->aspect);
+    upload_contents(cb, t, ar, contents);   // compressed colour only (vk_tex_prefetch.c eligible): never skip_upload
+    if (t->cpu_visible && hash && nchunks && (t->chunk_hash = malloc((size_t)nchunks * 8)))
+        memcpy(t->chunk_hash, hash, (size_t)nchunks * 8), t->nchunks = nchunks;
+    t->fresh = 0, t->dirty_lo = t->dirty_hi = 0;
+    barrier_all(cb);
+    *bytes = g_upload_bytes - before;
+    return 1;
+}
+
+// A GPU write into memory of images made ahead and not used yet, through a binding or an update the buffer-copy check
+// does not see: they are read again once the write completed, as their first use would have read the memory then.
+void vk_tex_mark_undrawn(uint64_t gpu, uint64_t size, uint64_t seq) {
+    plat_mutex_lock(&g_lock);
+    for (VkTex *t = g_texs; t; t = t->next)
+        if (t->prefetched == 1 && t->gpu < gpu + size && gpu < t->gpu + t->size)
+            t->dirty_lo = 0, t->dirty_hi = t->size, t->wait_seq = seq > t->wait_seq ? seq : t->wait_seq;
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_tex_prefetched_counts(uint64_t *drawn, uint64_t *changed, uint64_t *never_drawn) {
+    plat_mutex_lock(&g_lock);
+    uint64_t live = 0;
+    for (const VkTex *t = g_texs; t; t = t->next) live += t->prefetched == 1;
+    *drawn = g_pf_drawn, *changed = g_pf_changed, *never_drawn = __atomic_load_n(&g_pf_never, __ATOMIC_RELAXED) + live;
+    plat_mutex_unlock(&g_lock);
 }
 
 void vk_tex_written(VkTex *t) {
@@ -817,6 +1008,7 @@ static void free_tex(VkTex *t) {   // not reachable from the tables any more; th
         free(b);
     }
     __atomic_sub_fetch(&g_images, 1, __ATOMIC_RELAXED), __atomic_sub_fetch(&g_bytes, t->a.size, __ATOMIC_RELAXED);
+    if (t->prefetched == 1) __atomic_add_fetch(&g_pf_never, 1, __ATOMIC_RELAXED);   // made ahead, never used
     vkDestroyImage(g_vk.dev, t->image, NULL);
     vk_mem_free(&t->a);
     free(t->chunk_hash);
@@ -863,5 +1055,5 @@ void vk_tex_destroy(void) {
     if (g_dummy.t.image) vkDestroyImage(g_vk.dev, g_dummy.t.image, NULL), vk_mem_free(&g_dummy.t.a);
     if (g_dummy.img3d) vkDestroyImage(g_vk.dev, g_dummy.img3d, NULL), vk_mem_free(&g_dummy.a3d);
     memset(&g_dummy, 0, sizeof g_dummy);
-    g_made = 0;
+    g_made = 0, g_pf_drawn = g_pf_changed = g_pf_never = 0;
 }

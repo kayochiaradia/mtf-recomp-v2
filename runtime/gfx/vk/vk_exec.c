@@ -15,6 +15,7 @@
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_tex_prefetch.h"
 
 VkNvnState g_st;
 int g_depth_minus_one = 0, g_lower_left = 0;
@@ -962,6 +963,7 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     g_nrecent = 0;
     vk_tex_frame(job->seq);
     vk_pool_sync(cb, job->arena);
+    vk_tex_prefetch_job(cb, job->arena, job->seq);   // images of textures prepared ahead, within the present's budget
     for (const uint8_t *p = job->ops, *end = job->ops + job->bytes; p < end;) {
         const NvnOp *op = (const NvnOp *)p;
         if (!op->words) break;

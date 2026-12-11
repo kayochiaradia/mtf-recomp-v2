@@ -767,6 +767,30 @@
       }
     },
     {
+      "id": "vk-tex-prefetch",
+      "label": "Prepare textures ahead",
+      "group": "Advanced",
+      "help": "Textures are prepared for the graphics card in the background as soon as the game loads them, a little each frame, instead of all at once on the first frame that shows them (a stall when a court appears). Off is the default. Not proven in the game yet.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-tex-prefetch": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-tex-prefetch": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-tex-prefetch": "false"
+      }
+    },
+    {
       "id": "vk-prewarm",
       "label": "Prepare graphics ahead",
       "group": "Advanced",

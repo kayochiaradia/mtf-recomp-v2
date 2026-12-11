@@ -239,6 +239,11 @@ static void c_texview(uint32_t id, const NvnTexView *v) {
     g_in->texview(id, v);
 }
 
+// A registration is not recorded (a capture's replay has none): forwarded only.
+static void c_texture_registered(uint32_t id, const NvnTexView *v) {
+    if (g_in->texture_registered) g_in->texture_registered(id, v);
+}
+
 static void c_sampler(uint32_t id, const uint8_t *s) {
     plat_mutex_lock(&g_lock);
     if (on()) head(R_SAMPLER, 4 + NVN_SAMPLER_STATE_BYTES), put(&id, 4), put(s, NVN_SAMPLER_STATE_BYTES);
@@ -344,7 +349,8 @@ static void c_finish(void) {
 
 static GfxBackend g_cap = {
     .name = "capture",
-    .device = c_device, .pool = c_pool, .map = c_map, .texview = c_texview, .sampler = c_sampler, .shader = c_shader, .program = c_program,
+    .device = c_device, .pool = c_pool, .map = c_map, .texview = c_texview, .texture_registered = c_texture_registered,
+    .sampler = c_sampler, .shader = c_shader, .program = c_program,
     .submit = c_submit, .fence = c_fence, .completed = c_completed, .wait = c_wait, .present = c_present,
     .read_texels = c_read_texels, .write_texels = c_write_texels, .host_write = c_host_write, .finish = c_finish,
     .present_cost = c_present_cost,
