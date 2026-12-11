@@ -32,6 +32,7 @@ void cfg_set(const char *key, const char *value, const char *from);
 void cfg_log(void);                   // every option, its value and where the value came from
 int cfg_is_option(const char *arg);   // 1 when arg names one of the table's keys ("--timeout", "--timeout=5")
 // How many command-line words the option at arg takes with next (NULL at the end): 0 not an option, 1 or 2. A
-// boolean takes a following "0" or "1"; another option without "=" takes the next word.
+// boolean takes a following "0" or "1", a number that was a boolean a following number (settings.md#old-types);
+// another option without "=" takes the next word.
 int cfg_option_words(const char *arg, const char *next);
 void cfg_print_help(void);

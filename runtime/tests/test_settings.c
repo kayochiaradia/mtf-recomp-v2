@@ -30,12 +30,12 @@
 enum { O_SPEED, O_MODE, O_LOUD, O_NAME, O_EXTRA, O_WHO };
 enum { R_SPEED, R_MODE, R_LINK, R_LOUD, R_EXTRA, R_WHO };
 static const CfgOption T_OPTIONS[] = {
-    {"speed", "ST_SPEED", CFG_INT, "5", 1, 10, "a number", R_SPEED},
-    {"mode", "ST_MODE", CFG_STR, "a", 0, 0, "a word", R_MODE},
-    {"loud", "ST_LOUD", CFG_BOOL, "1", 0, 1, "a switch", R_LOUD},
-    {"name", "ST_NAME", CFG_STR, "x", 0, 0, "not a player's", -1},
-    {"extra", "ST_EXTRA", CFG_BOOL, "0", 0, 1, "an advanced switch", R_EXTRA},
-    {"who", "ST_WHO", CFG_STR, "auto", 0, 0, "a controller", R_WHO},
+    {"speed", "ST_SPEED", CFG_INT, "5", 1, 10, "a number", R_SPEED, 0},
+    {"mode", "ST_MODE", CFG_STR, "a", 0, 0, "a word", R_MODE, 0},
+    {"loud", "ST_LOUD", CFG_BOOL, "1", 0, 1, "a switch", R_LOUD, 0},
+    {"name", "ST_NAME", CFG_STR, "x", 0, 0, "not a player's", -1, 0},
+    {"extra", "ST_EXTRA", CFG_BOOL, "0", 0, 1, "an advanced switch", R_EXTRA, 0},
+    {"who", "ST_WHO", CFG_STR, "auto", 0, 0, "a controller", R_WHO, 0},
 };
 static const CfgChoice T_MODE[] = {{"a", "m.a", "m.a.help"}, {"b", "m.b", "m.b.help"}, {"c", "m.c", "m.c.help"}};
 static const CfgChoice T_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};

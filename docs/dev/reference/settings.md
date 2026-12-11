@@ -27,7 +27,7 @@ error at once.
 | `[[capability]]` | `name`, `owner` | a fact of this PC a row's visibility can depend on; same names and order as `CfgCapability` in `cfg_hooks.h` |
 | `[[list]]` | `name`, `owner` | values only this PC knows (its GPUs, its controllers), offered after a row's own choices; same as `CfgList` |
 | `[[page]]` | `id`, `tab`, `notice`, `advanced`, `sections` | the tabs in order, then the pages links open. `notice`: a warning shown at the page's top (text `page.<id>.notice`). `advanced`: every row of the page is advanced; advanced tabs come after the others. A section no row uses is refused; a page that is not a tab must be opened by a link |
-| `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder |
+| `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help`, `was_bool` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder. `was_bool = true`: an `int` that was a `bool` ([old types](#old-types)) |
 | `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore` | one row of the menu, in menu order within its section (file order). Below |
 
 A row:
@@ -157,6 +157,21 @@ the option it now sets (`to`) and how each old value maps to a new one (`values`
 The generator checks an alias (its key and variable unused by any option or alias, its target an option, each new
 value valid for the target and, for a strict row, one of its choices) and lists the old names on the players' page.
 
+### Old types
+
+An option that keeps its name but goes from on and off to a number, its old values meaning the same numbers, says
+`was_bool = true` in the table (`CfgOption.was_bool`). The generator accepts it only on an `int` whose range holds 0
+and 1. Such an option:
+
+- in `settings.toml`: an earlier version's `true` reads as `1` and `false` as `0`, with a `cfg:` line in the log; the
+  next save writes the number (`cfg_store.c`, `on_entry`). A string stays refused, as for any `int`;
+- on the command line: a bare `--key` is `1`, as it was; a following whole number is its value (`--key 2`); another
+  word is left for the next option (`cfg_word_is_value`, shared by the store and `cfg_option_words`). The environment
+  takes a number, as `0` and `1` were before;
+- on the players' page: the row says what the old `true` and `false` read as.
+
+An alias cannot do this: its key must differ from every option's.
+
 ### Where the file is
 
 `<config-dir>/settings.toml`. `config-dir` (`MTF_CONFIG_DIR`) defaults to `build/config` in the project folder. When
@@ -264,7 +279,8 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     the environment and the file (read, rewritten under the new key; the new name first or after it wins; a wrong
     type refused), with the new name winning in each layer; the real table's `--vsync` an option word.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
-  hooks checks, the three outputs, check mode) and the real table's outputs against the committed files.
+  hooks checks, the three outputs, check mode, `was_bool` and its refusals) and the real table's outputs against the
+  committed files.
 - `uv run python tools/settings/gen.py --check` (gate step 14).
 
 What each setting's proof is, and what is not proven yet: `docs/tested/settings.md`.

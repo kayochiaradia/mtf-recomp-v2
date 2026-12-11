@@ -233,6 +233,52 @@ class AliasTests(unittest.TestCase):
         self.assertIn("`fast = true`: text of setting.mode.choice.bee (`b`)", page)
 
 
+LEVEL = """
+[[option]]
+key = "level"
+env = "MTF_LEVEL"
+type = "int"
+default = "1"
+min = 0
+max = 2
+was_bool = true
+help = "a level that was a switch"
+
+[[row]]
+setting = "level"
+page = "main"
+section = "top"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "0", name = "low" }, { value = "1", name = "mid" }, { value = "2", name = "high" }]
+"""
+
+
+class OldTypeTests(unittest.TestCase):
+    """An int option that was a bool (docs/dev/reference/settings.md#old-types): checked, written into the C table and
+    named on the player's page."""
+
+    def test_loads_and_outputs(self):
+        t = table.load(TABLE + LEVEL)
+        self.assertTrue(t.option("level").was_bool)
+        self.assertFalse(t.option("speed").was_bool)
+        c = emit.c_source(t)
+        self.assertIn('"a level that was a switch",\n     3, 1},', c)
+        self.assertIn('{"speed", "MTF_SPEED", CFG_INT, "5", 1, 10,\n     "a number",\n     1, 0},', c)
+        page = " ".join(emit.user_page(t, strings_for(t)).split())
+        self.assertIn("An earlier version's `true` (on) reads as text of setting.level.choice.mid, its `false` (off) "
+                      "as text of setting.level.choice.low.", page)
+
+    def test_refusals(self):
+        for old, new in (('type = "int"\ndefault = "1"\nmin = 0', 'type = "bool"\ndefault = "1"\nmin = 0'),
+                         ("min = 0\nmax = 2", "min = 1\nmax = 2"),
+                         ("was_bool = true", 'was_bool = "yes"')):
+            with self.subTest(new=new), self.assertRaises(table.TableError) as e:
+                self.assertIn(old, LEVEL)
+                table.load(TABLE + LEVEL.replace(old, new, 1))
+            self.assertIn("was_bool = true is for an int", str(e.exception))
+
+
 class StringsAndHooksTests(unittest.TestCase):
     def setUp(self):
         self.t = table.load(TABLE)
