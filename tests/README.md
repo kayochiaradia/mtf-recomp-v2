@@ -5,6 +5,7 @@ only; no game files.
 
 | File | Covers |
 |---|---|
+| `test_frame_passes.py` | Synthetic trace with a shadow, overlapping viewport, two colour views of the same storage, masked writes, copies, skipped draws and compute bindings. |
 | `_load.py` | Helper that loads a tool script by path (registered in `sys.modules`, as an import would) |
 | `_fake.py` | Builders of made-up game files: tiny NSOs (raw and lz4) and NROs, optionally holding given instruction words, an npdm, a game folder; puts `recomp/` and `tools/prepare/` on the path |
 | `test_check_content.py` | `tools/git/check_content.py` |

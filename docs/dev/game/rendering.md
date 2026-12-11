@@ -224,6 +224,58 @@ and right for 20 points: with `--fnprof 1`, on grass the squeeze job ran every f
 traced with `--vk-trace` on each: 9 decal draws on clay, none on grass, both grass maps at their clear colours.
 What the console shows on grass was not captured.
 
+## Scene, post-processing and the presentation crop
+
+On 2026-12-11 the Windows 11 i9-11900K / RTX 5080 PC (NVIDIA 621.47) ran the 1.1.1 tournament serve route
+offscreen with the AVX2 runtime of `bb286ac` and the pipeline list of `67fe53c`. At frame 5,500 the player was
+waiting to serve. Both runs below used the handheld profile with automatic scene scale. Only `output-lines` changed.
+The same 2560×1440 window allocation served two different pictures.
+
+| Observation at the serve | Explicit 1440 lines | Game-selected output |
+|---|---:|---:|
+| Linear scene sampled by the tone mapper | 2560×1440 | 1920×1080 |
+| Bloom sampled by the tone mapper | 640×360 | 480×270 |
+| Tone-mapped target and FXAA source | 2560×1440 | 1920×1080 |
+| FXAA target allocation | 2560×1440 | 2560×1440 |
+| FXAA viewport and main scoreboard viewport | 2560×1440 | 1920×1080 |
+| Late depth-tested inset viewport, width × height | about 533×533 | 400×400 |
+| Presented crop, origin (0,0) | 2560×1440 | 1920×1080 |
+
+Two more runs forced the scene to 100%, one at each output setting. Both then sampled a 2560×1440
+tone-mapped image and presented the full 2560×1440 crop. At this serve, selecting an explicit 1440-line output
+and selecting the game's own output had different effects with automatic scaling enabled.
+
+Bloom and tone mapping followed the scene size. In the smaller case the FXAA draw wrote into the upper-left
+1920×1080 of the window image. The game used that rectangle for the subsequent HUD and requested that crop at
+present. Replacing the FXAA sampler alone would therefore leave the HUD and the present using the smaller rectangle.
+An experiment that writes a reconstructed 2560×1440 picture must also check the later draws, the inset, reads back
+from the window image and the final crop. The two dimensions in the composite log describe the source and target
+allocations. The viewport and present record establish the active picture size.
+
+Use `tools/gfx/frame_passes.py` on the full log to follow the last bloom pass into the tone mapper and its colour
+view into the FXAA sampler. The colour targets and their sampled views can use different formats over the same
+storage. The clay (frame 9,500) and grass (6,610) traces also contain six depth-tested draws to a small viewport
+after FXAA and then 114 draws to the main viewport. Frame 3,400 in the earlier capture has seven final draws.
+These counts identify examples for comparisons. They depend on the scene and its visible UI.
+
+Two other frames on the handheld automatic route illustrate why the court composite alone cannot classify the
+whole picture. A screenshot at each traced present identifies the screen.
+
+- Opening movie (frame 300). After the FXAA draw, two buffer-to-texture copies supply 2560×1440 and 1280×720
+  planes. A subsequent draw samples both planes, followed by eight overlay draws. Applying a temporal filter at
+  the court composite would precede the visible movie.
+- Character selection (frame 3,100). After the background composite and the first UI draws, a 2048×2048 depth pass
+  precedes 30 draws into the window with viewport (311, −40), 1454×1080. A draw into a 1120×962 target samples
+  the window colour and depth. A subsequent draw composites the result into the window, followed later by the
+  character grid and text. The character preview needs its own rendering history.
+
+The same route with the scene forced to 100% also reached the point replay after the scripted serve. The adjacent
+screenshots show the camera following the point and the skip-replay prompt at frame 6,450. Its 642 draws include
+the court tone map, FXAA, seven subsequent window draws, the depth-tested inset and 29 final window draws.
+The replay therefore uses the court composite from another camera. A temporal renderer needs to detect the camera
+cut even when the composite and output extent stay the same. This single-frame trace establishes the pass order
+inside the replay. Timing the first frame of the cut requires consecutive observations.
+
 ## How this was measured
 
 ```

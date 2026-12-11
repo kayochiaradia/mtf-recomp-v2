@@ -178,6 +178,20 @@ and, at its present, saves every texture the frame used as PNG under the shot fo
 the 20 longest intervals. `--vk-trace-pixel x,y[,key]` adds one pixel's colour and depth after every draw, and the
 uniform banks of the fragment shader whose key starts with `key`. Debugging only: the traced frame is slow.
 
+`uv run python tools/gfx/frame_passes.py RUN.log` prints a TSV of the first traced frame through its present.
+Consecutive draws with the same logged colour slots, depth attachment, viewport, extent and reported write/test state
+share a row. Use `--per-draw` to see reads within such a group. The draw bindings appear before their draw in the log.
+The table gives depth tests and sampler reads, colour slots with an enabled write mask, depth writes and texture
+transfer endpoints. Storage image bindings have their own column because the trace gives no access direction for them.
+The extent is the render area for draws, the view size for transfers and the workgroup counts for dispatches.
+The viewport is the guest's first viewport, without scissor clipping.
+
+For each possible write the final column identifies the next later row with an observed read of the view. A candidate
+alias is marked `alias?` when two dumped views have identical guest storage ranges, extents and first layers. The
+colour dumps omit the complete mip range. The first four colour slots, the limited set of dumped views and the
+absence of per-pixel coverage, stencil operations and blend reads bound what can be inferred from an older trace.
+Several draws may contribute to the same later read. An empty link means the log gives no later matching read.
+
 ### A lost GPU
 
 A lost device (`VK_ERROR_DEVICE_LOST`) ends the run with a report: the driver's fault addresses and codes
