@@ -38,8 +38,10 @@ const char *vk_dlss_status(void) {
 // doc: docs/dev/reference/vk-backend.md#the-upscaler-row
 void vk_dlss_upscale_status(GfxUpscaleStatus *out) {
     int s = state();
-    *out = (GfxUpscaleStatus){s == READY ? GFX_UPSCALE_READY : s == REFUSED ? GFX_UPSCALE_REFUSED
-                              : s == OFF ? GFX_UPSCALE_UNCHECKED : GFX_UPSCALE_CHECKING};
+    *out = (GfxUpscaleStatus){.state = s == READY     ? GFX_UPSCALE_READY
+                                       : s == REFUSED ? GFX_UPSCALE_REFUSED
+                                       : s == OFF     ? GFX_UPSCALE_UNCHECKED
+                                                      : GFX_UPSCALE_CHECKING};
     if (s == REFUSED) out->why = __atomic_load_n(&why_class, __ATOMIC_ACQUIRE);
     out->model = preset ? (char)('a' + preset - 1) : 0;
 }

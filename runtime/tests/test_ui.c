@@ -856,21 +856,21 @@ static void t_upscale(Cpu *c) {
     ui_menu_init(&m, s);
     int up = cfg_menu_row(s, "upscaler");
     // the probes still running: both checking; the chosen value's own help first
-    g_up[0] = g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_CHECKING};
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_CHECKING};
     ui_menu_value_help(&m, up, text, sizeof text);
     const char *own = ui_str("setting.upscaler.choice.game.help");
     CHECK(!strncmp(text, own, strlen(own)));
     CHECK(help_line(&m, "DLSS: checking whether it can run here…"));
     CHECK(help_line(&m, "FSR: checking whether it can run here…"));
     // both can run, neither chosen
-    g_up[0] = (GfxUpscaleStatus){GFX_UPSCALE_READY, .model = 'k'};
-    g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_READY, .version = "FSR 4.0.2"};
+    g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .model = 'k'};
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .version = "FSR 4.0.2"};
     CHECK(help_line(&m, "DLSS: can run here (model K).") && help_line(&m, "FSR: can run here (FSR 4.0.2)."));
     g_up[0].model = 0;
     CHECK(help_line(&m, "DLSS: can run here (the driver's choice of model)."));
     // refusals in the player's words; the files' folder named
-    g_up[0] = (GfxUpscaleStatus){GFX_UPSCALE_REFUSED, GFX_UPSCALE_WHY_GPU};
-    g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_REFUSED, GFX_UPSCALE_WHY_NOT_INSTALLED};
+    g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU};
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_NOT_INSTALLED};
     CHECK(help_line(&m, "DLSS: cannot run here: this graphics card does not support it."));
     CHECK(help_line(&m, "FSR: files not installed. The setup program downloads them into the vendor-libs folder beside "
                         "the game once you accept AMD's licence."));
@@ -882,7 +882,7 @@ static void t_upscale(Cpu *c) {
     CHECK(help_line(&m, "DLSS: cannot run here: its files could not be loaded (a damaged file, or a wrong path given "
                         "for them)."));
     CHECK(help_line(&m, "FSR: cannot run here: it refused to start (the log says why)."));
-    g_up[0] = g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_UNCHECKED};
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_UNCHECKED};
     CHECK(help_line(&m, "DLSS: not checked in this run (the game is not drawing with Vulkan)."));
     // DLSS shown (after a restart): Native is DLAA; DLSS's shares until it answers, as NGX measured them; then its own
     int q = cfg_menu_row(s, "upscale-quality");
@@ -892,7 +892,7 @@ static void t_upscale(Cpu *c) {
     CHECK(!strcmp(quality_text(&m, "balanced"), "Balanced · 1114 × 626"));
     CHECK(!strcmp(quality_text(&m, "performance"), "Performance · 960 × 540"));
     g_up_answers = 1;
-    g_up[0] = g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_READY};
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY};
     CHECK(!strcmp(quality_text(&m, "quality"), "Quality · 1903 × 1071"));
     CHECK(help_line(&m, "DLSS: can run here (the driver's choice of model)."));   // shown, not this run's: not chosen
     g_up_answers = 0;
@@ -908,17 +908,17 @@ static void t_upscale(Cpu *c) {
     CHECK(!strcmp(quality_text(&mf, "ultra-performance"), "Ultra performance · 640 × 360"));
     ui_menu_value_help(&mf, q, text, sizeof text);
     CHECK(strcmp(text, ui_str("ui.upscale.native.fsr")));   // Native's own words only on Native
-    g_up[0] = g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_READY};
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY};
     CHECK(help_line(&mf, "FSR: chosen and ready (FSR), but it does not draw yet in this version: the picture is the "
                          "game's own."));
-    g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_READY, .drawing = 1, .version = "FSR 3.1.6"};
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .drawing = 1, .version = "FSR 3.1.6"};
     CHECK(help_line(&mf, "FSR: drawing the 3D scene (FSR 3.1.6)."));
-    g_up[1] = (GfxUpscaleStatus){GFX_UPSCALE_REFUSED, GFX_UPSCALE_WHY_GPU};
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU};
     CHECK(help_line(&mf, "FSR: cannot run here: this graphics card does not support it. This run shows the game's own "
                          "picture; your choice stays saved."));
     // pt-BR
     ui_strings_language("pt-BR");
-    g_up[0] = (GfxUpscaleStatus){GFX_UPSCALE_CHECKING};
+    g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_CHECKING};
     CHECK(help_line(&mf, "DLSS: verificando se funciona aqui…"));
     CHECK(help_line(&mf, "FSR: não funciona aqui: esta placa de vídeo não o suporta. Nesta execução a imagem é a do "
                          "próprio jogo; sua escolha continua salva."));

@@ -4,7 +4,7 @@
 
 static void null_status(GfxUpscaler e, GfxUpscaleStatus *out) {
     (void)e;
-    *out = (GfxUpscaleStatus){GFX_UPSCALE_UNCHECKED};
+    *out = (GfxUpscaleStatus){.state = GFX_UPSCALE_UNCHECKED};
 }
 static int null_size(GfxUpscaler e, const char *q, uint32_t ow, uint32_t oh, uint32_t *w, uint32_t *h) {
     (void)e, (void)q, (void)ow, (void)oh, (void)w, (void)h;

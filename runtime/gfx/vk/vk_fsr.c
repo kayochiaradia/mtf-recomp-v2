@@ -25,8 +25,10 @@ int vk_fsr_ready(void) { return __atomic_load_n(&status, __ATOMIC_ACQUIRE) == RE
 // doc: docs/dev/reference/vk-backend.md#the-upscaler-row
 void vk_fsr_upscale_status(GfxUpscaleStatus *out) {
     int s = __atomic_load_n(&status, __ATOMIC_ACQUIRE);
-    *out = (GfxUpscaleStatus){s == READY ? GFX_UPSCALE_READY : s == REFUSED ? GFX_UPSCALE_REFUSED
-                              : s == OFF ? GFX_UPSCALE_UNCHECKED : GFX_UPSCALE_CHECKING};
+    *out = (GfxUpscaleStatus){.state = s == READY     ? GFX_UPSCALE_READY
+                                       : s == REFUSED ? GFX_UPSCALE_REFUSED
+                                       : s == OFF     ? GFX_UPSCALE_UNCHECKED
+                                                      : GFX_UPSCALE_CHECKING};
     if (s == REFUSED) out->why = __atomic_load_n(&why_class, __ATOMIC_ACQUIRE);
     if (s == READY || s == REFUSED)   // written by the probe before it published either
         snprintf(out->version, sizeof out->version, "%s", short_version);
