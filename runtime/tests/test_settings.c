@@ -70,6 +70,38 @@ static const char *const T_FAST_OLD[] = {"1", "0"}, *const T_FAST_NEW[] = {"b", 
 static const CfgAlias T_ALIASES[] = {{"fast", "ST_FAST", CFG_BOOL, O_MODE, T_FAST_OLD, T_FAST_NEW, 2, "old"}};
 static const CfgTable T = {T_OPTIONS, 6, T_ROWS, 6, T_PAGES, 3, T_SECTIONS, 3, T_ALIASES, 1};
 
+// ---- a made-up table with a preset (docs/dev/reference/settings.md#presets): look sets detail (choice low/mid/high,
+// restart) and filter (toggle, live), the two rows under it; other is a row of the same section it does not set.
+// Levels: low (low, off), normal (mid, on: every default), high (high, on).
+enum { PO_DETAIL, PO_FILTER, PO_OTHER };
+enum { PR_LOOK, PR_DETAIL, PR_FILTER, PR_OTHER };
+static const CfgOption P_OPTIONS[] = {
+    {"detail", "SP_DETAIL", CFG_STR, "mid", 0, 0, "a level of detail", PR_DETAIL},
+    {"filter", "SP_FILTER", CFG_BOOL, "1", 0, 1, "a switch", PR_FILTER},
+    {"other", "SP_OTHER", CFG_BOOL, "0", 0, 1, "another switch", PR_OTHER},
+};
+static const CfgChoice P_DETAIL[] = {{"low", "d.low", NULL}, {"mid", "d.mid", NULL}, {"high", "d.high", NULL}};
+static const int P_MEMBERS[] = {PR_DETAIL, PR_FILTER};
+static const char *const P_LOW[] = {"low", "0"}, *const P_NORMAL[] = {"mid", "1"}, *const P_HIGH[] = {"high", "1"};
+static const CfgLevel P_LEVELS[] = {{"low", "k.low", "k.low.help", P_LOW},
+                                    {"normal", "k.normal", "k.normal.help", P_NORMAL},
+                                    {"high", "k.high", "k.high.help", P_HIGH}};
+static const CfgPreset P_PRESET = {P_MEMBERS, 2, P_LEVELS, 3, "k.custom", "k.custom.help"};
+static const CfgRow P_ROWS[] = {
+    {.id = "look", .option = -1, .kind = CFG_KIND_PRESET, .applies = CFG_APPLIES_RESTART, .list = -1, .opens = -1,
+     .label = "k", .help = "k.h", .preset = &P_PRESET},
+    {.id = "detail", .option = PO_DETAIL, .order = 1, .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART,
+     .choices = P_DETAIL, .nchoices = 3, .list = -1, .opens = -1, .label = "d", .help = "d.h",
+     .flags = CFG_ROW_STRICT | CFG_ROW_UNDER},
+    {.id = "filter", .option = PO_FILTER, .order = 2, .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE,
+     .choices = T_TOGGLE, .nchoices = 2, .list = -1, .opens = -1, .label = "f", .help = "f.h", .flags = CFG_ROW_UNDER},
+    {.id = "other", .option = PO_OTHER, .order = 3, .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE,
+     .choices = T_TOGGLE, .nchoices = 2, .list = -1, .opens = -1, .label = "o", .help = "o.h"},
+};
+static const CfgPage P_PAGES[] = {{"main", "p.main", NULL, CFG_PAGE_TAB}};
+static const CfgSection P_SECTIONS[] = {{"q", "s.q", 0}};
+static const CfgTable P = {P_OPTIONS, 3, P_ROWS, 4, P_PAGES, 1, P_SECTIONS, 1, NULL, 0};
+
 // ---- the environment a test gives: name=value pairs
 static const char *const *g_env;
 static const char *fake_env(void *ctx, const char *name) {
@@ -737,6 +769,156 @@ static void t_players(Cpu *c) {
     back_to(was);
 }
 
+// ---- rows taken out of the menu (plano-23 stage 1: vk-translate and vk-validation, tools of a development PC): an
+// old file's lines are read without error and not used (warned about as "not a player setting"), the rest of the file
+// is read, and the lines are kept at the next save. doc: docs/dev/reference/settings.md#the-advanced-tab
+static void t_removed_rows(Cpu *c) {
+    (void)c;
+    char path[1200], from[96], why[128];
+    path_of("removed", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    path_of("removed/settings.toml", path, sizeof path);
+    write_file(path, "vk-translate = 2\nvk-validation = true\nfxaa = false\n");
+    CfgStore *s, *was = start_with(path, &s);
+    int tr = cfg_store_find(s, "vk-translate"), val = cfg_store_find(s, "vk-validation");
+    CHECK(tr >= 0 && val >= 0);   // still options of the command line and the environment
+    CHECK(cfg_menu_row(s, "vk-translate") < 0 && cfg_menu_row(s, "vk-validation") < 0);
+    CHECK(is(cfg_store_get(s, tr), "1") && is(cfg_store_from(s, tr, from, sizeof from), "default"));
+    CHECK(is(cfg_store_get(s, val), "0") && is(cfg_store_from(s, val, from, sizeof from), "default"));
+    int fxaa = cfg_menu_row(s, "fxaa");
+    CHECK(fxaa >= 0 && is(cfg_store_get(s, cfg_store_find(s, "fxaa")), "0"));   // the line after them read
+    CHECK_EQ(cfg_menu_set(s, fxaa, "1", why, sizeof why), CFG_SET_DONE);       // its default: it leaves the file
+    char *text = read_file(path);
+    CHECK(strstr(text, "vk-translate = 2\n") && strstr(text, "vk-validation = true\n") && !strstr(text, "fxaa"));
+    free(text);
+    back_to(was);
+}
+
+// ---- the old Original scene scale switch on the run's table (plano-23 stage 3a): game-scene-scale on the command line,
+// in the environment and in the file is read as scene-scale (1 game, 0 100); the file's line is written under the new
+// name, or dropped when the value is the default
+static void t_scene_scale_old_name(Cpu *c) {
+    (void)c;
+    char path[1200], from[96], why[128], root[1200];
+    path_of("root", root, sizeof root);
+    char *argv[] = {"mtf-recomp", "--game-scene-scale", "1"};
+    const char *env[] = {"MTF_GAME_SCENE_SCALE", "1", NULL};
+    CfgSources src = {3, argv, root, fake_env, NULL};
+    g_env = NULL;
+    CfgStore *s = cfg_store_new(&CFG_TABLE, &src);
+    int o = cfg_store_find(s, "scene-scale");
+    CHECK(o >= 0 && is(cfg_store_get(s, o), "game") && is(cfg_store_from(s, o, from, sizeof from), "command line"));
+    cfg_store_free(s);
+    src.argc = 1;
+    g_env = env;
+    s = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(is(cfg_store_get(s, o), "game") && is(cfg_store_from(s, o, from, sizeof from), "MTF_GAME_SCENE_SCALE"));
+    cfg_store_free(s);
+    g_env = NULL;
+    s = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(is(cfg_store_get(s, o), "100"));   // the default: the whole Resolution
+    cfg_store_free(s);
+    CHECK(cfg_is_option("--game-scene-scale") && cfg_option_words("--game-scene-scale", "0") == 2);
+    // a file of before with the switch off (the owner's): 100, the default, so the next save drops the line
+    path_of("scene", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    path_of("scene/settings.toml", path, sizeof path);
+    write_file(path, "game-scene-scale = false\nfxaa = false\n");
+    CfgStore *was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "100"));   // read as the default: nothing of the line is kept
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "1", why, sizeof why), CFG_SET_DONE);
+    char *text = read_file(path);
+    CHECK(!strstr(text, "scene-scale") && !strstr(text, "fxaa"));
+    free(text);
+    back_to(was);
+    // with the switch on: game, written as scene-scale = "game"
+    write_file(path, "game-scene-scale = true\n");
+    was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "game") && strstr(cfg_store_from(s, o, from, sizeof from), "(game-scene-scale)"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "0", why, sizeof why), CFG_SET_DONE);
+    text = read_file(path);
+    CHECK(strstr(text, "scene-scale = \"game\"\n") && !strstr(text, "game-scene-scale") && strstr(text, "fxaa = false\n"));
+    free(text);
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "scene-scale"), "75", why, sizeof why), CFG_SET_BAD_VALUE);   // 3b's
+    back_to(was);
+}
+
+static int refuse_filter_off(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
+    (void)ctx, (void)s, (void)key;
+    return strcmp(value, "0") ? 1 : (snprintf(why, cap, "filter stays on here"), 0);
+}
+
+static const char *preset_value(CfgStore *s, CfgRowState *st) {
+    cfg_menu_row_state(s, PR_LOOK, st);
+    return st->value;
+}
+
+// ---- a preset (plano-23 stage 5) on a made-up table: its value derived from its rows, a level set (all its rows or
+// none of them), Custom after one row changed (offered only then; choosing it does nothing), restored with its rows,
+// the restart its rows wait for; nothing of it in the file
+static void t_preset(Cpu *c) {
+    (void)c;
+    char root[1200], path[1200], why[128];
+    path_of("root", root, sizeof root);
+    path_of("preset.toml", path, sizeof path);
+    write_file(path, "");
+    char *argv[] = {"mtf-recomp"};
+    CfgSources src = {1, argv, root, no_env, NULL};
+    CfgStore *s = cfg_store_new(&P, &src);
+    cfg_store_load(s, path);
+    CfgRowState st;
+    CfgChoiceItem items[8];
+    CHECK(is(preset_value(s, &st), "normal") && is(st.value_text, "k.normal"));
+    CHECK(st.at_default && !st.pending_restart && !st.from[0]);
+    CHECK_EQ(cfg_menu_choices(s, PR_LOOK, items, 8), 3);   // the levels; no Custom while a level holds
+    CHECK(is(items[2].value, "high") && is(items[2].label, "k.high") && is(items[2].help, "k.high.help"));
+    CHECK_EQ(cfg_menu_set(s, PR_LOOK, "high", why, sizeof why), CFG_SET_DONE);
+    CHECK(is(preset_value(s, &st), "high") && !st.at_default && st.pending_restart);   // detail waits for a restart
+    CHECK(is(cfg_store_get(s, PO_FILTER), "1"));
+    CfgRowState d;
+    cfg_menu_row_state(s, PR_DETAIL, &d);
+    CHECK(is(d.value, "high") && d.pending_restart);
+    char *text = read_file(path);
+    CHECK(strstr(text, "detail = \"high\"\n") && !strstr(text, "look") && !strstr(text, "filter"));
+    free(text);
+    CHECK_EQ(cfg_menu_set(s, PR_LOOK, "high", why, sizeof why), CFG_SET_SAME);
+    CHECK_EQ(cfg_menu_set(s, PR_LOOK, "ultra", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(strstr(why, "levels") != NULL);
+    // one row changed on its own: Custom, offered last and only now; choosing it changes nothing
+    CHECK_EQ(cfg_menu_set(s, PR_FILTER, "0", why, sizeof why), CFG_SET_DONE);
+    CHECK(is(preset_value(s, &st), CFG_PRESET_CUSTOM) && is(st.value_text, "k.custom"));
+    CHECK_EQ(cfg_menu_choices(s, PR_LOOK, items, 8), 4);
+    CHECK(is(items[3].value, CFG_PRESET_CUSTOM) && is(items[3].label, "k.custom") && is(items[3].help, "k.custom.help"));
+    CHECK_EQ(cfg_menu_set(s, PR_LOOK, CFG_PRESET_CUSTOM, why, sizeof why), CFG_SET_SAME);
+    CHECK(is(cfg_store_get(s, PO_FILTER), "0"));
+    // a level one of whose rows refuses its value: none of them is set
+    cfg_store_check(s, "filter", refuse_filter_off, NULL);
+    CHECK_EQ(cfg_menu_set(s, PR_LOOK, "low", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(strstr(why, "stays on") != NULL);
+    cfg_menu_row_state(s, PR_DETAIL, &d);
+    CHECK(is(d.value, "high"));
+    // restoring the preset restores its rows (not the other row of its section); the restart no longer waits
+    CHECK_EQ(cfg_menu_set(s, PR_OTHER, "1", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_ROW, PR_LOOK), 2);
+    CHECK(is(preset_value(s, &st), "normal") && st.at_default && !st.pending_restart);
+    CHECK(is(cfg_store_get(s, PO_OTHER), "1"));
+    CHECK_EQ(cfg_menu_restart_list(s, NULL, 0), 0);
+    // a page's restore covers the rows under it as rows; a preset row is no restart row of its own
+    CHECK_EQ(cfg_menu_set(s, PR_LOOK, "low", why, sizeof why), CFG_SET_BAD_VALUE);   // the check still refuses
+    CHECK_EQ(cfg_menu_set(s, PR_DETAIL, "low", why, sizeof why), CFG_SET_DONE);
+    CHECK(is(preset_value(s, &st), CFG_PRESET_CUSTOM));
+    int rows[8];
+    CHECK_EQ(cfg_menu_restart_list(s, rows, 8), 1);
+    CHECK_EQ(rows[0], PR_DETAIL);
+    CHECK_EQ(cfg_menu_restore(s, CFG_RESTORE_PAGE, 0), 2);   // detail and other
+    CHECK(is(preset_value(s, &st), "normal"));
+    text = read_file(path);
+    CHECK(!strstr(text, "detail") && !strstr(text, "other") && !strstr(text, "look"));
+    free(text);
+    CHECK_EQ(cfg_menu_live_unwatched(s, rows, 8), 2);   // filter and other: a preset row is never one
+    cfg_store_free(s);
+}
+
 // A value of row r other than its default that the menu accepts (the first such of its choices, or a key changed for
 // keyboard-map); NULL when it has none. Recorded in out.
 static const char *change_row(CfgStore *s, int r, char *out, size_t cap) {
@@ -817,6 +999,9 @@ const SelfTest st_settings[] = {
     {"settings-unreadable", NULL, t_unreadable},
     {"settings-live-rows", NULL, t_live_rows},
     {"settings-players", NULL, t_players},
+    {"settings-removed-rows", NULL, t_removed_rows},
+    {"settings-scene-scale-old-name", NULL, t_scene_scale_old_name},
+    {"settings-preset", NULL, t_preset},
     {"settings-next-start", NULL, t_next_start},
     {NULL, NULL, NULL},
 };

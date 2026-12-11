@@ -235,6 +235,22 @@ void plat_window_close(PlatWindow *w);
 // Full screen: the window without its frame covering the monitor it is on (the display mode unchanged), or back to
 // the frame and place it had. On the thread that opened it. 1 on success.
 int plat_window_fullscreen(PlatWindow *w, int on);
+// ---- the window's size (the window-size setting). doc: docs/dev/reference/window.md#the-size
+// The largest drawable area a framed window can have on the monitor w is on (NULL: the monitor a new window opens on),
+// in pixels: the monitor's work area (without the taskbar) less the window's frame at that monitor's scale. 1 when
+// known; 0 otherwise (*width, *height left as they were).
+int plat_window_work_area(PlatWindow *w, int *width, int *height);
+// Makes the drawable area width x height pixels, the window centred on its monitor's work area, made smaller keeping
+// its shape where that does not fit. fixed 1: a size the player chose, kept in pixels when the window moves to a
+// monitor of another scale; 0: the system's proposal is taken then (Automatic). In full screen it is the size the
+// window gets back on leaving it. On the thread that opened it. 1 when done.
+int plat_window_resize(PlatWindow *w, int width, int height, int fixed);
+// 1, once, after the player resized the window by hand (a drag of its frame that ended with another size; not
+// maximised, not full screen), with its drawable area then; 0 otherwise. On the thread that pumps it.
+int plat_window_resized_by_hand(PlatWindow *w, int *width, int *height);
+// 1 where the desktop lets a program size its own window (Windows; Linux on an X11 or XWayland desktop); 0 under a
+// compositor that sizes every window itself (gamescope: the Steam Deck's Game Mode).
+int plat_window_sizable(void);
 // The icon windows opened from now on show, RGBA rows of size x size pixels (copied). Linux sets it on the window;
 // Windows shows the program's own icon resource and ignores this.
 void plat_window_icon(const uint8_t *rgba, int size);

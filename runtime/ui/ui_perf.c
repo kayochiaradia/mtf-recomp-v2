@@ -147,9 +147,13 @@ typedef struct {
     int counts_apart;                // the Breakdown's two counts on rows of their own (one does not fit its half)
 } Plan;
 
-static const char *const DEV_NAME[UI_PERF_DEV_LINES] = {"VRAM",   "Textures",   "Draws",    "Dispatches",
-                                                        "Passes", "Skipped draw/compute",    "Uploads",  "Pipelines",
-                                                        "Slot waits", "Submits", "Write-backs", "RAM", "CPU"};
+// The Dev lines' names: text keys, in the menu's language (perf-monitor.md#what-it-shows).
+static const char *const DEV_KEY[UI_PERF_DEV_LINES] = {
+    "ui.perf.dev.vram",    "ui.perf.dev.textures",   "ui.perf.dev.draws",       "ui.perf.dev.dispatches",
+    "ui.perf.dev.passes",  "ui.perf.dev.skipped",    "ui.perf.dev.uploads",     "ui.perf.dev.pipelines",
+    "ui.perf.dev.slot_waits", "ui.perf.dev.submits", "ui.perf.dev.write_backs", "ui.perf.dev.ram",
+    "ui.perf.dev.cpu"};
+#define DEV_NAME(i) ui_str(DEV_KEY[i])
 enum { DEV_ALONE = 3 };   // VRAM, then the PC's RAM and CPU: rows of their own (as Longshot's NR VRAM under VRAM)
 static const int DEV_TOP[DEV_ALONE] = {0, UI_PERF_DEV_RAM, UI_PERF_DEV_CPU};
 static const int DEV_GRID[UI_PERF_DEV_LINES - DEV_ALONE] = {1, 6, 2, 3, 4, 5, 8, 9, 10, 7};   // then pairs
@@ -195,7 +199,7 @@ static void dev_rows(UiList *l, Plan *p, const UiPerfStats *s) {
     for (int k = 0; k < DEV_ALONE; k++) p->dev[p->ndev][0] = DEV_TOP[k], p->dev[p->ndev++][1] = -1;
     for (int k = 0; k < UI_PERF_DEV_LINES - DEV_ALONE; k++) {
         int g = DEV_GRID[k];
-        float need = text_width(l, DEV_NAME[g], LABEL * p->s) + text_width(l, s->dev[g], SMALL * p->s) + 8 * p->s;
+        float need = text_width(l, DEV_NAME(g), LABEL * p->s) + text_width(l, s->dev[g], SMALL * p->s) + 8 * p->s;
         g_wide[g] = need > room || (g_wide[g] && need > room * 0.85f);
         if (g_wide[g]) p->dev[p->ndev][0] = g, p->dev[p->ndev++][1] = -1;
         else if (pending < 0) pending = g;
@@ -243,7 +247,9 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     // console's heights (fonts.md#how-it-works), so that line is measured with our font at its widest ("99.9 ms",
     // "1% low 999 ms": ms_text's longest), and the column is never narrower than it (the text stayed out of it, 12-10)
     if (p.level >= UI_PERF_FRAMETIME) {
-        float line = text_width(l, "00.0 ms", SMALL * p.s) + 10 * p.s + text_width(l, "1% low 00.0 ms", SMALL * p.s);
+        char low[48];
+        ui_strf(low, sizeof low, "ui.perf.low", "time", "00.0 ms", NULL);
+        float line = text_width(l, "00.0 ms", SMALL * p.s) + 10 * p.s + text_width(l, low, SMALL * p.s);
         raw = line > raw ? line : raw;
     }
     for (int i = 0; i < p.nfoot; i++) {
@@ -270,15 +276,16 @@ static void head(UiList *l, const Plan *p, const UiPerfStats *s) {
                                                               : UI_C_PERF_GREEN;
     char n[16];
     snprintf(n, sizeof n, "%d", s->rate);
-    float nw = (float)strlen(n) * digit_cell(l, big), fw = text_width(l, "FPS", small);
+    const char *fps = ui_str("ui.perf.fps");
+    float nw = (float)strlen(n) * digit_cell(l, big), fw = text_width(l, fps, small);
     float nx = p->left ? p->x : p->r - fw - gap - nw;
     say(l, p->o, nx, p->top, n, big, c, RING_OUTLINE, START);
-    say(l, p->o, nx + nw + gap, p->top + 14 * p->s, "FPS", small, c, RING_OUTLINE, START);
+    say(l, p->o, nx + nw + gap, p->top + 14 * p->s, fps, small, c, RING_OUTLINE, START);
     if (p->level < UI_PERF_FRAMETIME || !s->have_ms) return;
-    char ms[32], low[48], t[32];
+    char ms[32], low[48], t[32] = "-";
     ms_text(ms, sizeof ms, s->frame_ms);
-    if (s->low_ms > 0) ms_text(t, sizeof t, s->low_ms), snprintf(low, sizeof low, "1%% low %s", t);
-    else snprintf(low, sizeof low, "1%% low -");
+    if (s->low_ms > 0) ms_text(t, sizeof t, s->low_ms);
+    ui_strf(low, sizeof low, "ui.perf.low", "time", t, NULL);
     float mw = text_width(l, ms, small), lw = text_width(l, low, small), y = p->top + 32 * p->s;
     float x = p->left ? p->x : p->r - mw - 10 * p->s - lw;
     uint32_t mc = s->frame_ms > 0 ? GRADE[ui_perf_grade(1000.0f / s->frame_ms, s->target_ms)] : UI_C_PERF_GREEN;
@@ -433,7 +440,7 @@ static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
                 if (k && i < 0) break;
                 const char *val = s->dev[i][0] ? s->dev[i] : "-";
                 int alarm = (i == 0 && s->vram_over) || (i == 5 && strcmp(val, "0 / 0") && strcmp(val, "-"));
-                cell(&b, k ? 1 : p->dev[r][1] == -1 ? -1 : 0, 0, 0, DEV_NAME[i], val, alarm ? UI_C_PERF_RED : UI_C_PERF_INK);
+                cell(&b, k ? 1 : p->dev[r][1] == -1 ? -1 : 0, 0, 0, DEV_NAME(i), val, alarm ? UI_C_PERF_RED : UI_C_PERF_INK);
             }
             b.by += p->lh;
         }

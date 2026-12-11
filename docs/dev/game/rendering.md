@@ -280,7 +280,8 @@ inside the replay. Timing the first frame of the cut requires consecutive observ
 
 Measured on 2026-12-11 with 1.1.1, Windows 11, i9-11900K and RTX 5080, driver 621.47, using `62e2bf5` with
 the frame-trace changes described here. Run `--pad-script docs/dev/game/routes/doubles-serve-vk.txt` on a copy
-of a save past the tutorial, with `--output-lines game --game-scene-scale 1`. Repeat with `--console-mode docked`
+of a save past the tutorial, with `--output-lines game --scene-scale game` (measured as `--game-scene-scale 1`,
+its old name). Repeat with `--console-mode docked`
 and `handheld`. Free Play can select different CPU opponents. Identify the shot by the camera, prompt and score.
 
 At the waiting serve on the Academy hard court (frame 8,900), each final screenshot was resized to the same

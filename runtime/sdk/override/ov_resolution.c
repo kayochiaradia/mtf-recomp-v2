@@ -54,7 +54,7 @@ void ov_resolution_layer(const Cpu *c) {
     const Module *m = video_caller(c, VIDEO_111.layer_lr);
     if (!m) return;
     unsigned h = (unsigned)atoi(cfg_choice("output-lines"));
-    int automatic = cfg_bool("game-scene-scale");
+    int automatic = !strcmp(cfg_choice("scene-scale"), "game");   // the size the game picks; else 100 %
     uint64_t size = c->x[0] + 0x20;   // layer at +0xe8 and width at +0x108 of its renderer
     if ((cfg_int("vk-trace") || cfg_bool("vk-trace-shots")) && mem_guest_ok(size, 8, 0))
         rt_log("video: game requested layer %ux%u before output settings", LD32(size), LD32(size + 4));
@@ -79,7 +79,7 @@ void ov_resolution_layer(const Cpu *c) {
     g_video = mode;
     __atomic_store_n(&g_query_lr, m->base + VIDEO_111.query_lr, __ATOMIC_RELEASE);
     plat_mutex_unlock(&g_mode_lock);
-    rt_log("video: renderer output %ux%u, scene scale %s", mode.width, mode.height, automatic ? "automatic" : "100%");
+    rt_log("video: renderer output %ux%u, scene scale %s", mode.width, mode.height, automatic ? "game" : "100%");
 }
 
 // The verified caller compares tiers 0..3 to the console's limits and leaves its supplied size alone for a higher

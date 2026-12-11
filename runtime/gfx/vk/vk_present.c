@@ -21,6 +21,7 @@
 
 #include "base/cfg.h"
 #include "base/cfg_hooks.h"
+#include "base/cfg_menu.h"
 #include "base/cpu_account.h"
 #include "base/log.h"
 #include "base/png.h"
@@ -68,6 +69,8 @@ static uint64_t g_reshow_at;    // present thread: the last picture may be shown
 static int g_remake;            // atomic: the present mode changed: the swapchain is made again before the next picture
 static int g_fullscreen = -1;   // atomic: the full-screen setting the window should be in (-1: as opened)
 static int g_window_fullscreen; // what the window is in (present thread)
+static uint64_t g_wsize;        // atomic: the window size wanted, width << 32 | height (0: Automatic)
+static int g_wsize_pending;     // atomic: the present thread has yet to give the window that size
 static uint64_t g_sizes;        // atomic: the last picture's width, height, and the size shown (16 bits each)
 static uint32_t g_pace;         // atomic: the display's refresh in Hz under the window, bit 31 V-Sync (FIFO)
 // what a picture needs from the game's present call to its GPU work done, over the last COSTS paced frames (present
@@ -307,14 +310,29 @@ static int swapchain_make(void) {
     return 1;
 }
 
+// The window-size wanted, as the setting writes it ("auto", "WxH").
+static void wsize_text(char *out, size_t cap) {
+    uint64_t v = __atomic_load_n(&g_wsize, __ATOMIC_ACQUIRE);
+    if (v) snprintf(out, cap, "%ux%u", (unsigned)(v >> 32), (unsigned)(v & 0xffffffffu));
+    else snprintf(out, cap, "auto");
+}
+
 static void window_open(const Slot *s) {
-    char why[256];
-    g_win = plat_window_open("mtf-recomp (Vulkan)", (int)s->w, (int)s->h, why, sizeof why);
+    char why[256], size[24];
+    int aw = 0, ah = 0, w, h;
+    wsize_text(size, sizeof size);
+    __atomic_store_n(&g_wsize_pending, 0, __ATOMIC_RELEASE);
+    plat_window_work_area(NULL, &aw, &ah);   // doc: docs/dev/reference/window.md#the-size
+    int fixed = vk_window_size_want(size, (int)s->w, (int)s->h, aw, ah, &w, &h);
+    g_win = plat_window_open("mtf-recomp (Vulkan)", w, h, why, sizeof why);
     if (!g_win) {
         rt_say("vk present: no window (%s): the frames are drawn off-screen", why);
         g_o.window = 0;
         return;
     }
+    if (fixed) plat_window_resize(g_win, w, h, 1);   // the player's size: kept in pixels across a monitor's scale
+    rt_log("vk present: window-size %s: the window's drawable area asked for is %dx%d (the work area allows %dx%d)",
+           size, w, h, aw, ah);
     uint64_t surf = 0;
     if (!plat_window_vk_surface(g_win, g_vk.inst, (void *)vkGetInstanceProcAddr, &surf, why, sizeof why)) {
         rt_say("vk present: no Vulkan surface for the window (%s): off-screen", why);
@@ -400,13 +418,33 @@ static void reshow(void) {
     plat_mutex_unlock(&g_lock);
 }
 
+// The window given the size the setting now asks for (in full screen: the size it gets back on leaving it); a
+// window already that size is left where it is. doc: docs/dev/reference/window.md#the-size
+static void window_size(void) {
+    if (!__atomic_exchange_n(&g_wsize_pending, 0, __ATOMIC_ACQ_REL)) return;
+    char size[24];
+    uint32_t pw, ph, ow, oh;
+    int aw = 0, ah = 0, w, h, cw, ch;
+    wsize_text(size, sizeof size);
+    vk_present_sizes(&pw, &ph, &ow, &oh);
+    plat_window_size(g_win, &cw, &ch);
+    if (!pw || !ph) pw = (uint32_t)cw, ph = (uint32_t)ch;   // no picture yet: Automatic keeps the window as it is
+    plat_window_work_area(g_win, &aw, &ah);
+    int fixed = vk_window_size_want(size, (int)pw, (int)ph, aw, ah, &w, &h);
+    if (g_window_fullscreen || w != cw || h != ch) plat_window_resize(g_win, w, h, fixed);
+    rt_log("vk present: window-size %s: the drawable area %dx%d%s", size, w, h,
+           g_window_fullscreen ? ", given when the window leaves full screen" : "");
+}
+
 // The window put in (or out of) full screen as the setting now says. doc: docs/dev/reference/vk-present.md#full-screen
 static void window_mode(void) {
     int want = __atomic_load_n(&g_fullscreen, __ATOMIC_RELAXED);
-    if (want < 0 || want == g_window_fullscreen) return;
-    plat_window_fullscreen(g_win, want);
-    g_window_fullscreen = want;
-    rt_log("vk present: the window is %s", want ? "full screen (borderless, on its monitor)" : "a window again");
+    if (want >= 0 && want != g_window_fullscreen) {
+        plat_window_fullscreen(g_win, want);
+        g_window_fullscreen = want;
+        rt_log("vk present: the window is %s", want ? "full screen (borderless, on its monitor)" : "a window again");
+    }
+    window_size();
 }
 
 // ---- the present thread
@@ -509,6 +547,8 @@ static void present_main(void *arg) {
             __atomic_store_n(&g_window_open, 0, __ATOMIC_RELEASE);
             vk_backend_window_closed();   // the run ends on a thread of its own (vk-backend.md#the-end-of-a-run)
         }
+        int dw, dh;
+        if (g_win && plat_window_resized_by_hand(g_win, &dw, &dh)) vk_present_window_dragged(dw, dh);
         if (g_win) window_mode();
         Slot *s = next_frame();
         if (!s) {
@@ -542,6 +582,9 @@ int vk_present_init(const VkPresentOptions *o) {
     __atomic_store_n(&g_cost_p95, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_remake, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_fullscreen, o->fullscreen, __ATOMIC_RELEASE);
+    int ww, wh;
+    if (!vk_window_size_parse(cfg_str("window-size"), &ww, &wh)) ww = wh = 0;   // the check said why: Automatic
+    __atomic_store_n(&g_wsize, (uint64_t)ww << 32 | (uint64_t)wh, __ATOMIC_RELEASE);
     g_stop = 0, g_window_open = 1, g_close = 0;   // a back end made again in the same process (the self-tests)
     g_times = malloc(MAX_TIMES * sizeof *g_times);
     char path[1300];
@@ -584,9 +627,41 @@ static void on_fullscreen(void *ctx, const char *key, const char *value) {
     __atomic_store_n(&g_fullscreen, strtol(value, NULL, 0) != 0, __ATOMIC_RELEASE);
 }
 
+// doc: docs/dev/reference/window.md#the-size
+static void on_window_size(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    int w, h;
+    if (!vk_window_size_parse(value, &w, &h)) return;   // its check refuses such a value before it gets here
+    __atomic_store_n(&g_wsize, (uint64_t)w << 32 | (uint64_t)h, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_wsize_pending, 1, __ATOMIC_RELEASE);
+}
+
 void vk_present_settings(void) {
     cfg_watch("present-mode", on_present_mode, NULL);
     cfg_watch("fullscreen", on_fullscreen, NULL);
+    cfg_watch("window-size", on_window_size, NULL);
+    vk_window_size_hooks();
+}
+
+void vk_present_window_wanted(char *size, size_t cap, int *pending) {
+    wsize_text(size, cap);
+    *pending = __atomic_load_n(&g_wsize_pending, __ATOMIC_ACQUIRE);
+}
+
+int vk_present_window_dragged(int width, int height) {
+    char v[24], why[192];
+    int w, h;
+    snprintf(v, sizeof v, "%dx%d", width, height);
+    if (!vk_window_size_parse(v, &w, &h)) {
+        rt_log("vk present: the window was resized by hand to %s, outside the sizes window-size takes: not saved", v);
+        return 0;
+    }
+    CfgStore *s = cfg_main();
+    CfgSetResult r = cfg_menu_set(s, cfg_menu_row(s, "window-size"), v, why, sizeof why);
+    __atomic_store_n(&g_wsize_pending, 0, __ATOMIC_RELEASE);   // the window already has that size, where it was put
+    rt_log("vk present: the window was resized by hand to %s: %s", v,
+           r == CFG_SET_DONE ? "saved as window-size" : r == CFG_SET_SAME ? "window-size already says so" : why);
+    return r == CFG_SET_DONE;
 }
 
 void vk_present_wanted(int *present_mode, int *fullscreen, int *remake) {

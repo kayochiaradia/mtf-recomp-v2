@@ -130,7 +130,7 @@ void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap) {
 
 const char *ui_menu_value_help(UiMenu *m, int row) {
     const CfgRow *r = &table(m)->rows[row];
-    if (r->kind != CFG_KIND_CHOICE) return "";
+    if (r->kind != CFG_KIND_CHOICE && r->kind != CFG_KIND_PRESET) return "";
     CfgChoiceItem c[40];
     int cur, n = choices(m, row, c, 40, &cur);
     if (cur < 0 || cur >= n) return "";
@@ -140,6 +140,16 @@ const char *ui_menu_value_help(UiMenu *m, int row) {
 void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap) {
     const CfgRow *r = &table(m)->rows[row];
     out[0] = 0;
+    for (int l = 0; r->preset && l < r->preset->nlevels; l++) {   // a preset: the level of every row's default
+        const CfgPreset *p = r->preset;
+        int all = 1;
+        for (int k = 0; k < p->nmembers && all; k++)
+            all = same(p->levels[l].values[k], cfg_store_default(m->store, table(m)->rows[p->members[k]].option));
+        if (all) {
+            snprintf(out, cap, "%s", ui_str(p->levels[l].label));
+            return;
+        }
+    }
     if (r->option < 0) return;
     const char *d = cfg_store_default(m->store, r->option);
     if (r->kind == CFG_KIND_TOGGLE) {
@@ -209,7 +219,7 @@ static void change(UiMenu *m, int row, int dir, uint64_t now) {
         char s[32];
         snprintf(s, sizeof s, "%lld", v < r->lo ? r->lo : v > r->hi ? r->hi : v);
         ui_menu_set(m, row, s, now);
-    } else if (r->kind == CFG_KIND_CHOICE) {
+    } else if (r->kind == CFG_KIND_CHOICE || r->kind == CFG_KIND_PRESET) {   // a preset's levels, Custom while it is
         CfgChoiceItem c[40];
         int cur, n = choices(m, row, c, 40, &cur);
         if (n <= 0) return;
@@ -290,7 +300,7 @@ static void accept(UiMenu *m, int item, int dir, uint64_t now) {
 
 static void to_default(UiMenu *m, int item, uint64_t now) {
     UiItem it = m->items[item];
-    if (it.kind == UI_IT_ROW && table(m)->rows[it.index].option >= 0) {
+    if (it.kind == UI_IT_ROW && (table(m)->rows[it.index].option >= 0 || table(m)->rows[it.index].preset)) {
         m->changes += (uint32_t)cfg_menu_restore(m->store, CFG_RESTORE_ROW, it.index);
     } else if (it.kind == UI_IT_KEY) {
         ui_pages_key_set(m, it.index, -1, now);

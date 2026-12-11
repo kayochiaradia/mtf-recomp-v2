@@ -26,6 +26,9 @@
 #include "ui/ui_menu.h"
 #include "ui/ui_render.h"
 #include "ui/ui_strings.h"
+#include "ui/ui_text.h"
+#include "ui/ui_theme.h"
+#include "ui/ui_view.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
 
@@ -179,16 +182,17 @@ static void t_menu(Cpu *c) {
     int tabs[UI_MAX_TABS];
     CHECK_EQ(m.ntabs, cfg_menu_tabs(s, tabs, UI_MAX_TABS));
     ui_menu_refresh(&m, 1);
-    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "fullscreen"));   // the first row of the first tab
+    CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "display"));   // the first tab
+    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "fullscreen"));   // its first row
     act(&m, UI_ACT_RIGHT, 0);
     CHECK(!strcmp(value_of(s, "fullscreen"), "1"));
     CHECK_EQ(m.changes, 1);
     act(&m, UI_ACT_DEFAULT, 0);                                // X / Backspace: the game's default again
     CHECK(!strcmp(value_of(s, "fullscreen"), "0"));
     act(&m, UI_ACT_DOWN, 0);
-    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "present-mode"));
+    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "present-mode"));   // V-Sync, in the next section
     act(&m, UI_ACT_ACCEPT, 0);                                 // A on a choice row takes the next choice
-    CHECK(!strcmp(value_of(s, "present-mode"), "mailbox"));   // the default is fifo; auto comes before it
+    CHECK(!strcmp(value_of(s, "present-mode"), "mailbox"));   // the default fifo (On) is the first; mailbox next
     CHECK_EQ(ui_menu_restart_count(&m), 0);                     // both live: nothing waits
     act(&m, UI_ACT_RESTORE_TAB, 0);
     CHECK_EQ(m.dialog, UI_DLG_RESTORE);
@@ -198,6 +202,8 @@ static void t_menu(Cpu *c) {
     CHECK_EQ(m.dialog, UI_DLG_NONE);
     CHECK(!strcmp(value_of(s, "present-mode"), "fifo"));
     CHECK(m.note[0] != 0);
+    act(&m, UI_ACT_TAB_NEXT, 0);                               // Graphics
+    CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "graphics"));
     act(&m, UI_ACT_TAB_NEXT, 0);                               // Sound
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "sound"));
     act(&m, UI_ACT_RIGHT, 0);                                  // audio-output: a restart row
@@ -209,10 +215,12 @@ static void t_menu(Cpu *c) {
     CHECK(m.want_close && !m.want_restart && m.restart_later);
     ui_menu_opened(&m);
     act(&m, UI_ACT_TAB_PREV, 0);
-    act(&m, UI_ACT_TAB_PREV, 0);                               // wraps: Sound -> Graphics -> Advanced
+    act(&m, UI_ACT_TAB_PREV, 0);
+    act(&m, UI_ACT_TAB_PREV, 0);                               // wraps: Sound -> Graphics -> Display -> Advanced
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "advanced"));
+    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "slot-phase"));  // Picture timing: the Pacing section, first
     // a link opens its page; Close from there asks about the waiting restart, Restart now says so
-    act(&m, UI_ACT_TAB, 2);                                    // Controls: its first row is the Players link
+    act(&m, UI_ACT_TAB, 3);                                    // Controls: its first row is the Players link
     act(&m, UI_ACT_ACCEPT, 0);
     CHECK_EQ(m.depth, 2);
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "players"));
@@ -227,6 +235,230 @@ static void t_menu(Cpu *c) {
     CHECK_EQ(m.dialog, UI_DLG_RESTART);
     act(&m, UI_ACT_ACCEPT, 0);                                 // Restart now (focused first)
     CHECK(m.want_close && m.want_restart);
+    ui_menu_free(&m);
+    cfg_store_free(s);
+}
+
+// ---- ui-menu-fit: no text of a tab is cut or runs past the page's padding, in either language, at each menu size, in
+// small to 4K windows (the view clips a label or a value silently; pt-BR's are the longest). Each row is focused (so
+// it is in view) with each of its values in turn, a changed restart row with its dot and Restart tag; every capability
+// is answered yes, and a row's visibility rules are met first. doc: docs/dev/reference/ui.md#how-to-test-it
+static int has_all(void *ctx) {
+    (void)ctx;
+    return 1;
+}
+
+// Every recorded line and icon lies inside its clip and inside the page's padding, across, give or take 1.5 pixels
+// (glyphs and icons land on whole pixels). Each text that does not is told once, the first 24 of them.
+static int all_fit(const UiList *l, const UiTextSeen *t, int n, const char *what) {
+    static char told[24][48];
+    static int ntold;
+    UiRect s = ui_screen(l);
+    float lo = ui_to_px_x(l, s.x + UI_PAD_X) - 1.5f, hi = ui_to_px_x(l, s.x + s.w - UI_PAD_X) + 1.5f;
+    int ok = 1;
+    for (int i = 0; i < n; i++) {
+        const UiTextSeen *r = &t[i];
+        int cut = r->x0 < (float)r->clip0 - 1.5f || r->x1 > (float)r->clip1 + 1.5f, out = r->x0 < lo || r->x1 > hi;
+        if (!cut && !out) continue;
+        ok = 0;
+        int known = 0;
+        for (int k = 0; k < ntold; k++) known |= !strcmp(told[k], r->text);
+        if (known || ntold == 24) continue;
+        snprintf(told[ntold++], sizeof told[0], "%s", r->text);
+        rt_say("selftest: ui-menu-fit: %s: \"%s\" %s (%.0f to %.0f px; %s %.0f to %.0f)", what, r->text,
+               cut ? "is cut by its clip" : "runs past the page's padding", r->x0, r->x1, cut ? "clip" : "page",
+               cut ? (float)r->clip0 : lo, cut ? (float)r->clip1 : hi);
+    }
+    return ok;
+}
+
+// The row's rules met: each setting rule's row set to a value it accepts (capabilities: has_all).
+static void show_row(CfgStore *s, const CfgRow *row) {
+    char why[256];
+    for (int k = 0; k < row->nrules; k++) {
+        const CfgRule *u = &row->rules[k];
+        if (u->kind != CFG_RULE_SETTING) continue;
+        int other = CFG_TABLE.options[u->option].row;
+        const CfgRow *o = &CFG_TABLE.rows[other];
+        const char *v = u->negate ? NULL : u->values[0];
+        for (int c = 0; !v && c < o->nchoices; c++) {
+            int listed = 0;
+            for (int j = 0; j < u->nvalues; j++) listed |= !strcmp(o->choices[c].value, u->values[j]);
+            if (!listed) v = o->choices[c].value;
+        }
+        if (v) cfg_menu_set(s, other, v, why, sizeof why);
+    }
+}
+
+// The values a row is drawn with: a toggle's two, a choice's own, a slider's ends; a link as it is.
+static int row_values(const CfgRow *row, const char **v, int cap) {
+    static char lo[24], hi[24];
+    int n = 0;
+    if (row->kind == CFG_KIND_TOGGLE) v[n++] = "1", v[n++] = "0";
+    else if (row->kind == CFG_KIND_PRESET)   // its levels; Custom is drawn when a row under it is changed alone
+        for (int k = 0; k < row->preset->nlevels && n < cap; k++) v[n++] = row->preset->levels[k].value;
+    else if (row->kind == CFG_KIND_CHOICE)
+        for (int c = 0; c < row->nchoices && n < cap; c++) v[n++] = row->choices[c].value;
+    else if (row->kind == CFG_KIND_SLIDER) {
+        snprintf(lo, sizeof lo, "%lld", row->lo), snprintf(hi, sizeof hi, "%lld", row->hi);
+        v[n++] = lo, v[n++] = hi;
+    } else v[n++] = NULL;
+    return n;
+}
+
+static void t_menu_fit(Cpu *c) {
+    (void)c;
+    char why[256], was[16], what[160];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    if (!fonts) rt_say("selftest: ui-menu-fit: %s", why);
+    CHECK(fonts);
+    if (!fonts) return;
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    static const char *const LANG[2] = {"en", "pt-BR"};
+    static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+    static const uint32_t WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+    static UiTextSeen seen[400];
+    UiViewOptions vo = {0, "keyboard", 0};
+    UiList l = {0};
+    int draws = 0;
+    for (int g = 0; g < 2; g++) {
+        ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
+        CfgStore *s = fresh_store();
+        for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
+        UiMenu m = {0};
+        ui_menu_init(&m, s);
+        CHECK_EQ(m.ntabs, 7);   // Display, Graphics, Sound, Controls, Game, Interface, Advanced
+        for (int t = 0; t < m.ntabs; t++) {
+            ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
+            for (int r = 0; r < CFG_TABLE.nrows; r++) {
+                const CfgRow *row = &CFG_TABLE.rows[r];
+                if (row->page != m.tabs[t]) continue;
+                show_row(s, row);
+                const char *v[24];
+                int nv = row_values(row, v, 24);
+                for (int k = 0; k < nv; k++) {
+                    if (v[k]) cfg_menu_set(s, r, v[k], why, sizeof why);
+                    ui_menu_refresh(&m, 1);
+                    int item = -1;
+                    for (int i = 0; i < m.nitems; i++)
+                        if (m.items[i].kind == UI_IT_ROW && m.items[i].index == r) item = i;
+                    CHECK(item >= 0);   // shown: its rules hold
+                    m.level[m.depth - 1].focus = item, m.follow = 1;
+                    for (int zw = 0; zw < 3 * 5; zw++) {
+                        int z = zw / 5, w = zw % 5, n = 0;
+                        ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
+                        ui_text_record(seen, 400, &n);
+                        ui_view_draw(&l, &m, &vo);
+                        ui_text_record(NULL, 0, NULL);
+                        snprintf(what, sizeof what, "%s, %ux%u, size %d, row %s = %s", LANG[g], WIN[w][0], WIN[w][1],
+                                 z, row->id, v[k] ? v[k] : "(link)");
+                        CHECK(n > 0 && n < 400);
+                        CHECK(all_fit(&l, seen, n, what));
+                        draws++;
+                    }
+                }
+                cfg_menu_restore(s, CFG_RESTORE_ALL, 0);
+            }
+        }
+        ui_menu_free(&m);
+        cfg_store_free(s);
+    }
+    rt_log("selftest: ui-menu-fit: %d drawings checked", draws);
+    ui_list_free(&l);
+    ui_strings_language(was), ui_fonts_language(was);
+}
+
+// ---- a preset row in the menu (plano-23 stage 5), on a made-up table: left and right step through its levels, a row
+// under it changed alone makes it Custom (then right goes back to the first level), X restores its rows; the rows
+// under it are drawn indented by UI_UNDER_INDENT. doc: docs/dev/reference/ui.md#the-menu
+static const CfgOption PM_OPTIONS[] = {{"pm-detail", "PM_DETAIL", CFG_STR, "mid", 0, 0, "detail", 1},
+                                       {"pm-filter", "PM_FILTER", CFG_BOOL, "1", 0, 1, "filter", 2}};
+static const CfgChoice PM_DETAIL[] = {{"low", "pm.d.low", NULL}, {"mid", "pm.d.mid", NULL}, {"high", "pm.d.high", NULL}};
+static const CfgChoice PM_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
+static const int PM_MEMBERS[] = {1, 2};
+static const char *const PM_LOW[] = {"low", "0"}, *const PM_NORMAL[] = {"mid", "1"}, *const PM_HIGH[] = {"high", "1"};
+static const CfgLevel PM_LEVELS[] = {{"low", "pm.low", "pm.low.help", PM_LOW},
+                                     {"normal", "pm.normal", "pm.normal.help", PM_NORMAL},
+                                     {"high", "pm.high", "pm.high.help", PM_HIGH}};
+static const CfgPreset PM_PRESET = {PM_MEMBERS, 2, PM_LEVELS, 3, "pm.custom", "pm.custom.help"};
+static const CfgRow PM_ROWS[] = {
+    {.id = "pm-look", .option = -1, .kind = CFG_KIND_PRESET, .applies = CFG_APPLIES_RESTART, .list = -1,
+     .opens = -1, .label = "pm.look", .help = "pm.look.help", .preset = &PM_PRESET},
+    {.id = "pm-detail", .option = 0, .order = 1, .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART,
+     .choices = PM_DETAIL, .nchoices = 3, .list = -1, .opens = -1, .label = "pm.detail", .help = "pm.detail.help",
+     .flags = CFG_ROW_STRICT | CFG_ROW_UNDER},
+    {.id = "pm-filter", .option = 1, .order = 2, .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE,
+     .choices = PM_TOGGLE, .nchoices = 2, .list = -1, .opens = -1, .label = "pm.filter", .help = "pm.filter.help",
+     .flags = CFG_ROW_UNDER},
+};
+static const CfgPage PM_PAGES[] = {{"pm", "pm.page", NULL, CFG_PAGE_TAB}};
+static const CfgSection PM_SECTIONS[] = {{"q", "pm.section", 0}};
+static const CfgTable PM = {PM_OPTIONS, 2, PM_ROWS, 3, PM_PAGES, 1, PM_SECTIONS, 1, NULL, 0};
+
+// The x where the recorded text t starts; -1 when it was not drawn.
+static float drawn_at(const UiTextSeen *seen, int n, const char *t) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(seen[i].text, t)) return seen[i].x0;
+    return -1;
+}
+
+static void t_menu_preset(Cpu *c) {
+    (void)c;
+    char why[256], text[96];
+    ui_strings_language("en");
+    char *argv[] = {"mtf-recomp"};
+    CfgSources src = {1, argv, ".", no_env, NULL};
+    CfgStore *s = cfg_store_new(&PM, &src);
+    UiMenu m = {0};
+    ui_menu_init(&m, s);
+    ui_menu_refresh(&m, 1);
+    CHECK_EQ(focused_row(&m), 0);
+    ui_menu_value_text(&m, 0, text, sizeof text);
+    CHECK(!strcmp(text, "pm.normal"));   // its rows' defaults: the level normal (an unknown key shows as itself)
+    ui_menu_default_text(&m, 0, text, sizeof text);
+    CHECK(!strcmp(text, "pm.normal"));
+    CHECK(!strcmp(ui_menu_value_help(&m, 0), "pm.normal.help"));
+    act(&m, UI_ACT_RIGHT, 0);
+    CHECK(!strcmp(value_of(s, "pm-look"), "high") && !strcmp(value_of(s, "pm-detail"), "high"));
+    CHECK_EQ(ui_menu_restart_count(&m), 1);   // detail's change waits
+    act(&m, UI_ACT_RIGHT, 0);                 // wraps to the first level
+    CHECK(!strcmp(value_of(s, "pm-look"), "low") && !strcmp(value_of(s, "pm-filter"), "0"));
+    act(&m, UI_ACT_LEFT, 0);
+    CHECK(!strcmp(value_of(s, "pm-look"), "high"));
+    act(&m, UI_ACT_DOWN, 0);                  // detail, under it
+    CHECK_EQ(focused_row(&m), 1);
+    act(&m, UI_ACT_LEFT, 0);                  // high -> mid: filter on, detail mid is normal; -> low with filter on
+    act(&m, UI_ACT_LEFT, 0);
+    CHECK(!strcmp(value_of(s, "pm-detail"), "low") && !strcmp(value_of(s, "pm-look"), CFG_PRESET_CUSTOM));
+    ui_menu_value_text(&m, 0, text, sizeof text);
+    CHECK(!strcmp(text, "pm.custom") && !strcmp(ui_menu_value_help(&m, 0), "pm.custom.help"));
+    act(&m, UI_ACT_UP, 0);
+    act(&m, UI_ACT_RIGHT, 0);                 // from Custom (the last value) to the first level
+    CHECK(!strcmp(value_of(s, "pm-look"), "low"));
+    act(&m, UI_ACT_DEFAULT, 0);               // X on the preset: its rows' defaults
+    CHECK(!strcmp(value_of(s, "pm-look"), "normal") && !strcmp(value_of(s, "pm-detail"), "mid"));
+    CHECK(!strcmp(value_of(s, "pm-filter"), "1"));
+    CHECK_EQ(cfg_menu_set(s, 0, CFG_PRESET_CUSTOM, why, sizeof why), CFG_SET_SAME);
+    // drawn: the rows under it start UI_UNDER_INDENT further right than its own label (all at their defaults: no dot)
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    CHECK(fonts);
+    if (fonts) {
+        static UiTextSeen seen[200];
+        UiViewOptions vo = {0, "keyboard", 0};
+        UiList l = {0};
+        int n = 0;
+        ui_list_begin(&l, 1920, 1080, 1.0f);
+        ui_text_record(seen, 200, &n);
+        ui_view_draw(&l, &m, &vo);
+        ui_text_record(NULL, 0, NULL);
+        float look = drawn_at(seen, n, "pm.look"), detail = drawn_at(seen, n, "pm.detail");
+        float filter = drawn_at(seen, n, "pm.filter");
+        CHECK(look > 0 && detail > 0 && filter > 0);
+        CHECK(fabsf(detail - look - UI_UNDER_INDENT) < 0.5f && fabsf(filter - detail) < 0.5f);
+        ui_list_free(&l);
+    }
     ui_menu_free(&m);
     cfg_store_free(s);
 }
@@ -442,6 +674,44 @@ static void t_mailbox(Cpu *c) {
     CHECK_EQ(st.drawn, 0);
 }
 
+// window-size (plano-23 stage 2), from ui-appliers: the size reaches the present thread's request; a bad size is
+// refused with the check's reason; a size dragged by hand is saved and listed by the row; in full screen the row is
+// hidden and a size chosen meanwhile is kept for leaving it. Leaves full screen on and 1280x720 chosen.
+static void appliers_window_size(CfgStore *s) {
+    char why[256], size[24];
+    int mode, full, remake, pending, ws = cfg_menu_row(s, "window-size");
+    CfgRowState st;
+#define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
+    SET("window-size", "1920x1080");
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1920x1080") && pending == 1);
+    CHECK_EQ(cfg_menu_set(s, ws, "320x200", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(strstr(why, "640x360") != NULL);
+    CHECK_EQ(cfg_menu_set(s, ws, "big", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(vk_present_window_dragged(1700, 956), 1);
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1700x956") && pending == 0);   // the window already has it: not resized again
+    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
+    CfgChoiceItem items[16];
+    int nitems = cfg_menu_choices(s, ws, items, 16);
+    CHECK(nitems == 7 && !strcmp(items[6].value, "1700x956") && !strcmp(items[6].name, "1700 \xc3\x97 956"));
+    CHECK_EQ(vk_present_window_dragged(320, 200), 0);   // smaller than the setting takes: not saved
+    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
+    SET("window-size", "2560x1440");
+    CHECK_EQ(cfg_menu_choices(s, ws, items, 16), 6);    // a listed size: no extra item
+    cfg_menu_row_state(s, ws, &st);
+    CHECK(st.shown == CFG_SHOWN || st.shown == CFG_HIDDEN_CAPABILITY);   // the capability is the desktop's
+    SET("fullscreen", "1");
+    vk_present_wanted(&mode, &full, &remake);
+    CHECK(full == 1 && mode == VK_PM_MAILBOX);
+    cfg_menu_row_state(s, ws, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_SETTING);   // hidden in full screen
+    SET("window-size", "1280x720");           // from the launcher or the file meanwhile: for leaving full screen
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1280x720") && pending == 1);
+#undef SET
+}
+
 // ---- the appliers: each live row of the menu reaches its module at once
 static void t_appliers(Cpu *c) {
     (void)c;
@@ -470,17 +740,16 @@ static void t_appliers(Cpu *c) {
     SET("slot-phase", "fixed");
     CHECK_EQ(nvn_pace_mode(), NVN_SLOT_FIXED);
     SET("slot-phase", "follow");
-    SET("fullscreen", "1");
-    vk_present_wanted(&mode, &full, &remake);
-    CHECK(full == 1 && mode == VK_PM_MAILBOX);
+    appliers_window_size(s);
     SET("vk-mem-trim", "0");
     CHECK_EQ(vk_mem_trim_set(-1), 0);
     SET("vk-indirect-draws", "0");
     CHECK_EQ(vk_indirect_set(-1), 0);
     SET("vk-viewport-fix", "0");
     CHECK_EQ(vk_viewport_fix_set(-1), 0);
-    SET("vk-translate", "2");
-    CHECK_EQ(g_vkcfg.translate, 2);
+    // vk-translate and vk-validation have no row since plano-23 stage 1 (command-line options, read at the start)
+    CHECK(cfg_menu_row(s, "vk-translate") < 0 && cfg_menu_row(s, "vk-validation") < 0);
+    int translate = g_vkcfg.translate;
     SET("vk-serial", "1");
     CHECK_EQ(g_vkcfg.serial, 1);
     SET("menu-size", "large");
@@ -493,9 +762,13 @@ static void t_appliers(Cpu *c) {
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     vk_present_wanted(&mode, &full, &remake);
     CHECK(mode == VK_PM_FIFO && full == 0);
+    char size[24];
+    int pending;
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "auto") && !strcmp(cfg_str("window-size"), "auto"));
     CHECK(!strcmp(nvn_pace_mode_name(nvn_pace_mode()), cfg_str("slot-phase")));   // the table's default
     CHECK(vk_mem_trim_set(-1) == 1 && vk_indirect_set(-1) == 1 && vk_viewport_fix_set(-1) == 1);
-    CHECK(g_vkcfg.translate == 1 && g_vkcfg.serial == 0 && ui_size_percent() == 100);
+    CHECK(g_vkcfg.translate == translate && g_vkcfg.serial == 0 && ui_size_percent() == 100);
     CHECK(ui_perf_mode() == UI_PERF_OFF && ui_perf_corner() == UI_PERF_TOP_RIGHT && perf_frames_on() == 0);
 #undef SET
     cfg_main_swap(was);   // the test's store is kept: a module may still hold one of its strings
@@ -504,6 +777,8 @@ static void t_appliers(Cpu *c) {
 const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
+    {"ui-menu-fit", NULL, t_menu_fit},
+    {"ui-menu-preset", NULL, t_menu_preset},
     {"ui-hd-page", NULL, t_hd_page},
     {"ui-applet-screen", NULL, t_applet_screen},
     {"ui-input", NULL, t_input},

@@ -1,7 +1,8 @@
 # The runtime's settings: the one declarative table (AGENTS.md; docs/dev/reference/settings.md).
 #
 # Every option of the runtime is an [[option]] here: the command line's --key, the environment's variable, the default
-# (what the console does), the check, the --help line. A [[row]] that names an option makes it a player setting: it is
+# (what the console does, or the measured better PC way where AGENTS.md "PC first" allows it, the console's way kept as a
+# value), the check, the --help line. A [[row]] that names an option makes it a player setting: it is
 # saved in settings.toml, shown in the in-game menu, listed in docs/user/settings.md and, unless it says otherwise, in
 # recomplauncher.json. A [[row]] without a setting is a link to a page.
 #
@@ -29,6 +30,10 @@ owner = "runtime/input"
 name = "keep-awake"
 owner = "runtime/app"
 
+[[capability]]
+name = "desktop-window"
+owner = "runtime/app"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -39,12 +44,23 @@ owner = "runtime/gfx/vk"
 name = "controllers"
 owner = "runtime/input"
 
+[[list]]
+name = "window-size-now"
+owner = "runtime/gfx/vk"
+
 # ---- pages: the tabs in order, then the pages links open
 
+# The window and how pictures reach the monitor (plano-23 section 3: Display and Graphics as two tabs, as mkw has).
+[[page]]
+id = "display"
+tab = true
+sections = ["window", "sync", "play", "gpu"]
+
+# How the game draws its picture.
 [[page]]
 id = "graphics"
 tab = true
-sections = ["display", "quality", "window", "gpu"]
+sections = ["quality", "resolution", "aa"]
 
 [[page]]
 id = "sound"
@@ -59,7 +75,7 @@ sections = ["players", "keyboard", "buttons", "vibration"]
 [[page]]
 id = "game"
 tab = true
-sections = ["language", "amiibo"]
+sections = ["language", "console", "amiibo"]
 
 # The menu itself: its language and size, the performance monitor, and the About page.
 [[page]]
@@ -72,7 +88,7 @@ id = "advanced"
 tab = true
 notice = true
 advanced = true
-sections = ["rendering", "memory", "shaders", "diagnostics", "system"]
+sections = ["pacing", "rendering", "memory", "shaders", "diagnostics", "system"]
 
 [[page]]
 id = "players"
@@ -388,14 +404,15 @@ type = "str"
 default = "game"
 help = "native 16:9 rendering height: game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320"
 
+# The default is 100, not the game's choice: on a TV both give the whole Resolution today, and 100 % stays the default
+# when "game" becomes the console's 80 % there (plano-23 decision 5, owner 11/12); in handheld mode the game's choice
+# is a smaller scene, the console's way, kept as a choice (PC-first defaults).
 [[option]]
-key = "game-scene-scale"
-env = "MTF_GAME_SCENE_SCALE"
-type = "bool"
-default = "1"
-min = 0
-max = 1
-help = "let the game choose its scene scale at video setup; 0 uses the full selected render resolution"
+key = "scene-scale"
+env = "MTF_SCENE_SCALE"
+type = "str"
+default = "100"
+help = "how much of the Resolution the 3D scene is drawn at: game (the size the game picks for the console mode) or 100 (vi.md)"
 
 [[option]]
 key = "fxaa"
@@ -414,6 +431,13 @@ default = "0"
 min = 0
 max = 1
 help = "the window without its frame over its whole monitor (borderless full screen; F11 switches)"
+
+[[option]]
+key = "window-size"
+env = "MTF_WINDOW_SIZE"
+type = "str"
+default = "auto"
+help = "the window's drawable area: auto (the picture's size, made smaller to fit the screen) or WxH from 640x360 to 7680x4320, made smaller keeping its shape where the screen is smaller; a drag of the window's frame saves its size here (window.md#the-size)"
 
 [[option]]
 key = "window-focus"
@@ -874,6 +898,14 @@ help = "folder of the dumped shaders"
 # new name wins when both are given; a settings file's old line becomes the new key when the settings are next saved.
 
 [[alias]]
+key = "game-scene-scale"
+env = "MTF_GAME_SCENE_SCALE"
+type = "bool"
+to = "scene-scale"
+values = [{ old = "1", new = "game" }, { old = "0", new = "100" }]
+help = "the Original scene scale switch scene-scale replaced (plano-23 stage 3a): 1 (on, the old default) is game; 0 (off) is 100"
+
+[[alias]]
 key = "vsync"
 env = "MTF_VSYNC"
 type = "bool"
@@ -889,75 +921,50 @@ help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo
 
 [[row]]
 setting = "fullscreen"
-page = "graphics"
-section = "display"
+page = "display"
+section = "window"
 kind = "toggle"
 applies = "live"
 
+# A size the player drags the window to is not one of these: the list shows it (vk_present.c). Hidden in full screen
+# and where the desktop sizes the window itself (gamescope). The value is checked by vk_present.c (WxH in range).
+[[row]]
+setting = "window-size"
+page = "display"
+section = "window"
+kind = "choice"
+applies = "live"
+choices = [{ value = "auto" }, { value = "1280x720" }, { value = "1600x900" }, { value = "1920x1080" }, { value = "2560x1440" }, { value = "3840x2160" }]
+list = "window-size-now"
+visible = [{ setting = "fullscreen", is = ["0"] }, { capability = "desktop-window" }]
+
+# Labelled V-Sync, as every reference names it; the four stored values are the Vulkan present modes (vk-present.md).
 [[row]]
 setting = "present-mode"
-page = "graphics"
-section = "display"
+page = "display"
+section = "sync"
 kind = "choice"
 applies = "live"
-choices = [{ value = "auto" }, { value = "fifo" }, { value = "mailbox" }, { value = "immediate" }]
-
-[[row]]
-setting = "slot-phase"
-page = "graphics"
-section = "display"
-kind = "choice"
-applies = "live"
-choices = [{ value = "follow" }, { value = "fixed" }]
-
-[[row]]
-setting = "console-mode"
-page = "graphics"
-section = "quality"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "docked" }, { value = "handheld" }]
-
-[[row]]
-setting = "output-lines"
-page = "graphics"
-section = "quality"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1440" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
-
-[[row]]
-setting = "game-scene-scale"
-page = "graphics"
-section = "quality"
-kind = "toggle"
-applies = "restart"
-
-[[row]]
-setting = "fxaa"
-page = "graphics"
-section = "quality"
-kind = "toggle"
-applies = "live"
+choices = [{ value = "fifo" }, { value = "mailbox" }, { value = "immediate" }, { value = "auto" }]
 
 [[row]]
 setting = "cursor-hide"
-page = "graphics"
-section = "window"
+page = "display"
+section = "play"
 kind = "toggle"
 applies = "live"
 
 [[row]]
 setting = "keep-awake"
-page = "graphics"
-section = "window"
+page = "display"
+section = "play"
 kind = "toggle"
 applies = "live"
 visible = [{ capability = "keep-awake" }]
 
 [[row]]
 setting = "vk-device"
-page = "graphics"
+page = "display"
 section = "gpu"
 kind = "choice"
 applies = "restart"
@@ -965,6 +972,31 @@ choices = [{ value = "-1", name = "auto" }]
 list = "gpus"
 visible = [{ capability = "several-gpus" }]
 launcher = false   # the GPUs are known only to the game
+
+[[row]]
+setting = "scene-scale"
+page = "graphics"
+section = "quality"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "100" }]
+
+# 1440 is no row value: the game's own size is 2560x1440, so it was the same picture as "game" (plano-23 finding C).
+# The row is strict, so a --output-lines 1440 is read as game with a warning (cfg_choice): the same picture.
+[[row]]
+setting = "output-lines"
+page = "graphics"
+section = "resolution"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
+
+[[row]]
+setting = "fxaa"
+page = "graphics"
+section = "aa"
+kind = "toggle"
+applies = "live"
 
 [[row]]
 setting = "audio-output"
@@ -1143,6 +1175,15 @@ choices = [
     { value = "zh-Hant", label = "language.zh-Hant" },
 ]
 
+# How the game believes the console is used: a console state, like its language, not a quality row (plano-23).
+[[row]]
+setting = "console-mode"
+page = "game"
+section = "console"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "docked" }, { value = "handheld" }]
+
 [[row]]
 id = "amiibo"
 page = "game"
@@ -1197,6 +1238,17 @@ section = "about"
 kind = "link"
 opens = "about"
 
+# The Advanced tab's rule (docs/dev/reference/settings.md#the-advanced-tab): a switch gets a row only if a helper would
+# ask a player to flip it; an "as before <date>" switch loses its row two releases after its default was proven.
+
+[[row]]
+setting = "slot-phase"
+page = "advanced"
+section = "pacing"
+kind = "choice"
+applies = "live"
+choices = [{ value = "follow" }, { value = "fixed" }]
+
 [[row]]
 setting = "vk-indirect-draws"
 page = "advanced"
@@ -1246,6 +1298,7 @@ page = "advanced"
 section = "shaders"
 kind = "toggle"
 applies = "restart"
+visible = [{ setting = "vk-prewarm", is = ["1"] }]   # it prepares nothing without Prepare graphics ahead
 
 [[row]]
 setting = "vk-shader-preload"
@@ -1254,27 +1307,15 @@ section = "shaders"
 kind = "toggle"
 applies = "restart"
 
-[[row]]
-setting = "vk-translate"
-page = "advanced"
-section = "shaders"
-kind = "choice"
-applies = "live"
-choices = [{ value = "0", name = "skip" }, { value = "1", name = "background" }, { value = "2", name = "wait" }]
-
+# vk-translate and vk-validation have no row (plano-23 decision 11): both matter only on a development PC (the project's
+# shader tools, the Vulkan SDK). They stay options of the command line; a settings.toml line of either is kept and
+# warned about as "not a player setting" (docs/dev/reference/settings.md#precedence).
 [[row]]
 setting = "vk-serial"
 page = "advanced"
 section = "diagnostics"
 kind = "toggle"
 applies = "live"
-
-[[row]]
-setting = "vk-validation"
-page = "advanced"
-section = "diagnostics"
-kind = "toggle"
-applies = "restart"
 
 [[row]]
 setting = "hid-batch"

@@ -35,7 +35,7 @@ frames with `--shots`; both stay under `build/` (they show the game).
 | `vk-indirect-draws` | at once | R3 (on): `1830 indirect draws ..., 0 not drawn`. R2 (off at 23.27 s, before the first indirect draw): `0 indirect draws ..., 1576 not drawn`, `indirect draws not drawn: --vk-indirect-draws 0` at 92.6 s. (R1 had none: their shaders were still being translated.) |
 | `vk-viewport-fix` | at once | R3 (on, `--vk-viewport-max 16384`): 3,886 draws past the limit corrected by the program, 59,398 kept inside. R2 (off at 24.48 s, "so far 0 ... fixed, 0 kept"): 0 corrected, 97,650 kept. |
 | `vk-mem-trim` | at once | R2: off at 25.68 s, "so far 4 upload arena chunks and 0 blocks given back"; at the end 4 chunks (`--vk-mem-trim 0`). With it on: 84 chunks (R3), 30 (R1). |
-| `vk-translate` | at once | R3 (1): at 78.7 to 78.9 s eleven `is not translated: translating it now; its draws are skipped until then`, translated on the worker. R2 (2 from 26.47 s): the same shaders translated on the replay thread one after another (85.8 to 92.1 s, 0.47 to 0.60 s each) with no "skipped until then" line: their draws waited. The value 0 was not run. |
+| `vk-translate` (no row since plano-23 stage 1: the command line only) | at once | R3 (1): at 78.7 to 78.9 s eleven `is not translated: translating it now; its draws are skipped until then`, translated on the worker. R2 (2 from 26.47 s): the same shaders translated on the replay thread one after another (85.8 to 92.1 s, 0.47 to 0.60 s each) with no "skipped until then" line: their draws waited. The value 0 was not run. |
 | `vk-serial` | at once | R2: on at 27.27 s ("so far 0 jobs waited for"), off at 28.87 s ("380"); at the end `380 jobs waited for at once`. R3 (off): 0. |
 | `ipc-yield` | at once | R2: off at 30.47 s ("10404 of 10404 requests" gave their core up), on at 32.48 s ("10404 of 11205"): 801 requests in those 2 s without; at the end 42,441 requests, 41,640 with the core given up (all but those 801). |
 | `vibration` | at once | R2: off at 35.87 s ("so far 0 vibration values held back"); at the end `41388 vibration values held back by the vibration setting`, none played to any device. R3 (on): 0 held back. No real controller in these runs: the values stop at npad, before any device. |
@@ -52,7 +52,8 @@ The pause: [The game's pause](#the-games-pause).
 Not proven through the menu in a game run (only by the self-tests below): `vk-device` (one GPU in this PC),
 `audio-output` (every run had `--audio null`), `keyboard`, `keyboard-map` (the keys page), `face-buttons`,
 `button-glyphs`, `hd-rumble`, `player1`..`player4` (no real controller was used: `--gamepads 0`), `vk-unwritten-inputs`,
-`vk-pools-lazy`, `vk-validation`, `hid-batch` (restart rows not changed in these runs), the amiibo page.
+`vk-pools-lazy`, `hid-batch` (restart rows not changed in these runs), the amiibo page, `window-size` (plano-23 stage
+2, 2026-12-11: no game run since it was added).
 
 ### The game's pause
 
@@ -198,8 +199,10 @@ its first commit (both variants).
 | `slot-phase` | `nvn_pace.c`: its mode, set at the start and by its applier (`nvn_pace_settings`), read at each present of the window | `settings-next-start` | `ui-appliers` (the row's change reaches the window's next present); `present-slot-follow` (`follow`'s rule on a made-up clock; `fixed` the same slots as the rule before the row on 20,000 made-up presents) |
 | `precise-wait` | `platform` `plat_sleep_until`, at each frame-pacing wait (command line and environment only: no menu row) | not a menu row | `present-precise-wait` (never early; median lateness 0.001 ms against 0.321 ms) |
 | `fullscreen` | `vk_present.c`: `g_fullscreen`, the window's mode changed on the present thread | (default) | `ui-appliers` |
+| `window-size` (plano-23 stage 2) | `vk_present.c`: `g_wsize`, set by its applier, the window resized on the present thread before the next picture; a drag saved through `cfg_menu_set`; `vk_window_size.c` its check and list | `settings-next-start` | `ui-appliers` (the request, a bad size refused, a drag saved and listed, full screen); `present-window-size` (the area asked for); `window-appliers` (the capability, hidden in full screen). The window's real size on a desktop: not proven (no game run) |
 | `cursor-hide` | `desktop.c`: its copy, set at the start and by its applier, read four times a second | `settings-next-start` (the desktop's copy at the next start) | `window-appliers` (the menu's change and Restore reach the copy); `window-cursor-rule` (2.5 s at rest, a controller, the menu, the focus) |
 | `keep-awake` | `desktop.c`: the same; the row is shown only where the system can do it (capability `keep-awake`: Windows) | `settings-next-start` | `window-appliers`; `window-awake-rule` (in front, not minimized) |
+| `scene-scale` (plano-23 stage 3a; was `game-scene-scale`) | `ov_resolution.c` `ov_resolution_layer`, once when the game makes its layer (`cfg_choice`) | `settings-next-start`; the old name in a file, on the command line and in the environment: `settings-scene-scale-old-name` | not proven by a self-test (the game's renderer); in games before stage 3a under its old name: `README.md#video-settings-and-skipped-work`. The new default (100) was not run in a game when this was written |
 | `vk-device` | `main.c` (`VkConfig`), then `vk_ctx.c` `pick`; the menu lists the GPUs (`CFG_LIST_GPUS`) when there are two or more | not proven: one GPU | not proven: needs a PC with two GPUs |
 | `audio-output` | `runtime/audio/adsp.c` `adsp_register` | `settings-next-start` | partly: `audio-layout` reads each value; `audio-adsp` mixes for stereo and 5.1 given the layout directly |
 | `keyboard` | `runtime/input/input.c` `input_start` | `settings-next-start` | not proven |
@@ -216,22 +219,22 @@ its first commit (both variants).
 | `vk-viewport-fix` | `vk_exec.c`: `vk_viewport_fix_set`, at each draw's viewports | `settings-next-start` | `ui-appliers` |
 | `vk-mem-trim` | `vk_mem.c`: `vk_mem_trim_set`, at each sweep | `settings-next-start` | `ui-appliers` |
 | `vk-prewarm` | `vk_pipe.c` `vk_pipe_cache_load`, at the back end's start (the key list read, the prewarm's threads started) | `settings-next-start` | `gfx-vk-prewarm` (2026-12-08): with 1 the listed pipelines are made before the draws and the draws take them; game runs on three routes with 0 and 1 (`../dev/reference/vk-pipelines.md#made-ahead`) |
-| `vk-translate` | `vk_shader.c`: `g_vkcfg.translate`, at each missing shader | `settings-next-start` | `ui-appliers` |
 | `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
 | `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |
 | `vk-pools-lazy` (0, 1, 2 since 2026-12-11; on and off before) | `vk_pool.c` `vk_pool_made` (a copy at each back-end start's first pool) | `settings-next-start`; `settings-old-types` (an earlier file's `true` and `false` read as 1 and 0) | partly, 2026-12-11 on branch `pool-import` (RTX 5080): `gfx-vk-pools-*` (2: the helper, a pool used or finalized before and during its import, many threads, restarts), `gfx-vk-replay-pools-lazy` and `gfx-vk-pools-same-bytes` (0, 1 and 2 give the same bytes). 2 is not proven in the game: the court route's frames are not measured yet (`../dev/reference/vk-memory.md#lazy-import`) |
-| `vk-validation` | `main.c` (`VkConfig`): the Vulkan instance | `settings-next-start` | the gate's step 7 runs `gfx-vk-replay` with `--vk-validation 1` (the command line) |
 | `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |
 | `perf-monitor`, `perf-position` | `ui_main.c`: the monitor's level and corner, set by their appliers; the frame ring turned on with the level (`perf_frames_enable`) | `settings-next-start` | `ui-appliers`; `perf-place` (the corners) |
 | `ipc-yield` | `kern_ipc.c`: the kernel's copy, read once per IPC request | `settings-next-start` | `settings-live-rows` |
 
 The rows `players` (the players' page), `amiibo` (the amiibo page), `hd-rumble-settings` (the HD rumble page: its
 options are RenHDrum's, kept in `renhdrum.ini`; `ui-hd-page`, `input-hd-page`) and the keyboard's keys page are links
-with no value of their own.
+with no value of their own. `vk-translate` and `vk-validation` lost their rows in plano-23 stage 1 (tools of a
+development PC, `../dev/reference/settings.md#the-advanced-tab`): `ui-appliers` checks they have none; a
+`settings.toml` line for either is kept and warned about, never read.
 
 ## Could become live
 
-The rows that still apply after a restart, and why: `vk-device` and `vk-validation` (the device and the instance),
+The rows that still apply after a restart, and why: `vk-device` (the device),
 `vk-unwritten-inputs` (programs already compiled), `vk-pools-lazy` (pools already imported), `hid-batch` (a change
 between a batch's start and its end would leave the shared memory's batch open), `audio-output` (the sink is opened
 for its layout), `language` (the game reads it once), the players, the keyboard and its keys, `face-buttons`,

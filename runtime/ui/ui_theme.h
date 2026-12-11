@@ -66,6 +66,7 @@
 #define UI_SEC_GAP 14.0f
 #define UI_ROW_H 46.0f
 #define UI_ROW_PAD 18.0f
+#define UI_UNDER_INDENT 28.0f   // a row under a preset (Quality): its label this much further in
 #define UI_ROW_SIZE 16.0f
 #define UI_VALUE_W 340.0f
 #define UI_ARROW_SIZE 15.0f

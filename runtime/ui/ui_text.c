@@ -5,6 +5,7 @@
 #include "ui_text.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 uint32_t ui_utf8_next(const char **s) {
@@ -70,8 +71,26 @@ float ui_text_width(const UiList *l, const char *s, const UiStyle *st) {
     return run(NULL, l, 0, 0, s, strlen(s), st) / l->scale;
 }
 
+// ---- the self-tests' record (ui_text_record): one thread draws while it is on (the test's)
+static UiTextSeen *g_seen;
+static int g_seen_cap, *g_seen_n;
+
+void ui_text_record(UiTextSeen *out, int cap, int *n) {
+    g_seen = out, g_seen_cap = cap, g_seen_n = n;
+    if (n) *n = 0;
+}
+
+static void seen(const UiList *l, float x0, float x1, const char *s) {
+    if (!g_seen || *g_seen_n >= g_seen_cap) return;
+    UiTextSeen *r = &g_seen[(*g_seen_n)++];
+    *r = (UiTextSeen){x0, x1, l->clip[0], l->clip[2], {0}};
+    snprintf(r->text, sizeof r->text, "%s", s);
+}
+
 float ui_text(UiList *l, float x, float y, const char *s, const UiStyle *st) {
-    return run(l, l, ui_to_px_x(l, x), ui_to_px_y(l, y), s, strlen(s), st) / l->scale;
+    float px = ui_to_px_x(l, x), w = run(l, l, px, ui_to_px_y(l, y), s, strlen(s), st);
+    if (g_seen && *s) seen(l, px, px + w - st->tracking * l->scale, s);   // the last letter's spacing is not drawn
+    return w / l->scale;
 }
 
 float ui_baseline_centred(float cy, const UiStyle *st) {
@@ -136,6 +155,7 @@ float ui_icon(UiList *l, float cx, float cy, uint32_t cp, const char *family, in
         float x0 = roundf(ui_to_px_x(l, cx) - g->aw * 0.5f), y0 = roundf(ui_to_px_y(l, cy) - g->ah * 0.5f);
         ui_quad_px(l, x0, y0, x0 + g->aw, y0 + g->ah, (float)g->ax / UI_ATLAS, (float)g->ay / UI_ATLAS,
                    (float)(g->ax + g->aw) / UI_ATLAS, (float)(g->ay + g->ah) / UI_ATLAS, rgba, OV_TEX_ATLAS);
+        if (g_seen) seen(l, x0, x0 + g->aw, key ? key : "(icon)");
     }
     return g->advance / l->scale;
 }

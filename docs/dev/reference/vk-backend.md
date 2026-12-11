@@ -221,13 +221,14 @@ gives again:
 | `vk-indirect-draws` | `vk_live.c` -> `vk_indirect_set` (`vk_exec_indirect.c`) | the next indirect draw recorded | indirect draws, not drawn |
 | `vk-viewport-fix` | `vk_live.c` -> `vk_viewport_fix_set` (`vk_exec.c`) | the next draw's viewports | draws past the limits fixed, kept inside them |
 | `vk-mem-trim` | `vk_live.c` -> `vk_mem_trim_set` (`vk_mem.c`) | the next sweep | upload arena chunks and blocks given back |
-| `vk-translate` | `vk_live.c`: `g_vkcfg.translate`, read at each shader the loader cannot find | the next missing shader (one queued or being translated finishes as it started) | shaders translated at run time, unusable |
 | `vk-serial` | `vk_live.c` -> `vk_sync_serial_set` (`vk_sync.c`) | the next job | jobs waited for at once |
 
 What a change leaves as it was: a draw already recorded keeps its plan; NVIDIA's diagnostic checkpoints
-(`vk_caps.c`) exist only when the run started with `vk-serial` on. `vk-device`, `vk-validation`,
-`vk-unwritten-inputs` and `vk-pools-lazy` need a restart (the device, the instance, programs already compiled, pools
-already imported). Each change's proof in a game run: `docs/tested/settings.md`.
+(`vk_caps.c`) exist only when the run started with `vk-serial` on. `vk-device`, `vk-unwritten-inputs` and
+`vk-pools-lazy` need a restart (the device, programs already compiled, pools already imported). `vk-translate` and
+`vk-validation` have no menu row since plano-23 (tools of a development PC: `settings.md#the-advanced-tab`); they
+are read once at the start, from the command line or the environment. Each change's proof in a game run:
+`docs/tested/settings.md`.
 
 ### The end of a run
 

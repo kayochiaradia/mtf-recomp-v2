@@ -16,3 +16,10 @@ The [boot measurements](../boot.md#routes) describe save prerequisites and the s
 | `perf-monitor-vk.txt` | Exercise the performance monitor. |
 | `practice-vk.txt`, `practice-pause-vk.txt` | Reach the practice court and its pause prompt. |
 | `tournament-vk.txt`, `tournament-serve-vk.txt` | Reach the first tournament match and play a serve. |
+
+The settings-menu routes (`menu-*-vk.txt`, `perf-monitor-vk.txt`) press the keys the menu took when each was built
+(2026-12-08 and 12-09). Since then the menu changed: plano-23 stage 1 (2026-12-11) opens it on a new first tab, Display
+(seven tabs: Display, Graphics, Sound, Controls, Game, Interface, Advanced), V-Sync follows Full screen and (stage 2,
+out of full screen) Window size, and the Advanced tab starts with Picture timing and has no Missing shaders or Vulkan
+validation row (the Shaders rows came before that). Adapt a route's steps to the menu of the day before running it
+again; they were not run on the new menu.

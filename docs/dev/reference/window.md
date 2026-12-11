@@ -9,11 +9,45 @@ screen) is `vk-present.md#the-window`; closing it asks the game to close first (
 | Option | Default | Menu | What it does |
 |---|---|---|---|
 | `window-focus` | `1` | none (command line, `MTF_WINDOW_FOCUS`) | the window opens in front with the keyboard focus; `0` behind what has the focus (automated runs) |
-| `cursor-hide` | `1` | Graphics, Window, "Hide mouse pointer" | the pointer hides over the picture when a controller is used or the mouse rests 2.5 s |
-| `keep-awake` | `1` | Graphics, Window, "Keep screen awake" (Windows only) | the display does not dim or sleep while the window is in front |
+| `cursor-hide` | `1` | Display, While you play, "Hide mouse pointer" | the pointer hides over the picture when a controller is used or the mouse rests 2.5 s |
+| `keep-awake` | `1` | Display, While you play, "Keep screen awake" (Windows only) | the display does not dim or sleep while the window is in front |
+| `window-size` | `auto` | Display, Window, "Window size" (not in full screen, not under gamescope) | the window's drawable area: the picture's size made smaller to fit the screen, or a size in pixels (`#the-size`) |
 
-`cursor-hide` and `keep-awake` apply at once (their appliers, `runtime/app/desktop.c`); `window-focus` is read when the
-window opens. How each effect was proven: `../../tested/settings.md#the-window-on-the-desktop`.
+`cursor-hide` and `keep-awake` apply at once (their appliers, `runtime/app/desktop.c`); `window-size` too (its applier,
+`runtime/gfx/vk/vk_present.c`, on the present thread); `window-focus` is read when the window opens. How each effect was proven: `../../tested/settings.md#the-window-on-the-desktop`.
+
+## The size
+
+(plano-23 stage 2.) `window-size` is `auto` or `WxH`, from 640x360 to 7680x4320, in physical pixels (the process is
+per-monitor DPI aware, `#the-manifest`). The menu offers Automatic, 1280 x 720, 1600 x 900, 1920 x 1080,
+2560 x 1440 and 3840 x 2160; the list `window-size-now` adds the size the window has when it is none of those (a
+drag's, "1700 x 956"). `vk_window_size.c` checks a value (the menu's, the launcher's, the file's: anything else is
+refused with the range) and works out the drawable area (`vk_window_size_want`, pure):
+
+- Automatic: the picture's size (the game's 2560 x 1440, or Resolution's), made smaller keeping its shape where the
+  work area is smaller: 2405 x 1353 on a 2560 x 1440 monitor with the taskbar (plano-10 D3). As before this setting.
+- A size: that size, made smaller keeping its shape where the work area of the window's monitor is smaller (3840 x
+  2160 on that monitor gives 2405 x 1353 too). It does not change how sharp the game is drawn: that is Resolution.
+
+The window opens at that area, centred on the work area of the monitor it opens on (`plat_window_open`, then
+`plat_window_resize`; `plat_window_work_area` is the work area less the frame at that monitor's scale,
+`AdjustWindowRectExForDpi`: no longer the primary monitor's `SPI_GETWORKAREA` and the system's scale). A change from
+the menu or the launcher reaches the present thread (the applier sets the request; `window_size`, before the next
+picture) and the window takes the new size at once, centred on the monitor it is on; a window already that size is
+left where it is. In full screen the row is hidden and a new value is the size the window gets back when it leaves
+full screen. Maximised, a chosen size restores the window first (Windows).
+
+A drag of the window's frame stays free (black bars around the picture). When the drag ends with another size
+(Windows: `WM_EXITSIZEMOVE`; X11: no `ConfigureNotify` for half a second; not maximised, not full screen), the present
+thread saves it as `window-size = "WxH"` through the menu's interface (`vk_present_window_dragged`, `cfg_menu_set`):
+the next start opens at that size and the row shows it. A drag below 640 x 360 is not saved (logged).
+
+Moved to a monitor of another scale (`WM_DPICHANGED`), a size the player chose or dragged keeps its pixels (only the
+frame follows the scale); Automatic takes Windows' proposal, which keeps it as large to the eye.
+
+The capability `desktop-window` (`desktop.c`, `plat_window_sizable`) is 0 under gamescope (the Steam Deck's Game Mode:
+`GAMESCOPE_WAYLAND_DISPLAY` set, or `XDG_CURRENT_DESKTOP` naming it), which sizes every window itself: the row is
+hidden there. The window's place and its monitor are not remembered (plano-23 stage 6).
 
 ## The focus
 
@@ -138,7 +172,14 @@ Self-tests (`runtime/tests/test_app.c`, no window, no game):
   moved, the option off, the window behind, the menu open;
 - `window-awake-rule`: `desktop_awake_rule` with the option, the focus and the minimized window;
 - `window-appliers`: the menu's change of each row, and Restore, reach the copies the thread reads; `settings-next-start`
-  finds them changed at the next start;
+  finds them changed at the next start; the `desktop-window` capability is the platform's answer, the `window-size`
+  row shown with it and hidden in full screen;
+- `present-window-size` (`runtime/tests/test_present.c`): the setting's values (auto, sizes in range, 14 bad texts) and
+  the drawable area each asks for (Automatic the picture's size, 2405 x 1353 in the owner's work area; each listed size
+  its own, 4K made 3733 x 2100 where 2100 lines fit; a 1280 x 720 laptop's area; a bad value Automatic's);
+- `ui-appliers` (`runtime/tests/test_ui.c`): a size set through the menu reaches the present thread's request; a bad
+  one refused with the range; a drag of 1700 x 956 saved and listed by the row, one of 320 x 200 not saved; in full
+  screen the row hidden and a size kept for leaving it; Restore gives Automatic;
 - `window-manifest`: on Windows, the self-test executable itself runs per-monitor DPI aware (v2) with code page 65001
   (`plat_manifest_in_effect`); elsewhere there is nothing to check;
 - closing (`runtime/tests/test_services.c`, `services-application`): the close request with the exit not locked asks
@@ -156,16 +197,24 @@ beforehand: it takes the keyboard from whoever uses the PC) and `../../tested/se
   (`../../tested/settings.md#the-window-on-the-desktop`).
 - Windows' foreground lock can refuse the focus at the start (above): the taskbar button flashes and a controller
   waits for a click. Not seen in the runs (started from a terminal in front).
-- Linux: the display is not kept awake (above); the X11 parts (the focus hint, the blank pointer) were only checked by
-  the compiler (clang in WSL's Ubuntu 24.04, `-fsyntax-only -Wall -Wextra`, no warning), not run.
+- Linux: the display is not kept awake (above); the X11 parts (the focus hint, the blank pointer, the window's size:
+  `_NET_WORKAREA`, `_NET_FRAME_EXTENTS`, the settled `ConfigureNotify`) were only checked by the compiler (clang in
+  WSL's Ubuntu 24.04), not run with a display. `_NET_WORKAREA` spans every monitor: with two, a size is centred on the
+  whole desktop's work area, not on the window's monitor.
+- The window size was not tried in a game run when this was written (no game run in plano-23 stage 2): the menu's
+  change, a drag saved and its next start, a monitor of another scale, the full-screen case are proven by the
+  self-tests' models only.
 - Closing: the game answers message 4 on its own message thread (thread 0x74) in under a millisecond; a save commit
   under way at the close was not met in a run, only in the self-test.
 
 ## Files
 
-`runtime/app/desktop.c`, `desktop.h` (the rules, their thread, the two rows' appliers and the `keep-awake` capability);
-`runtime/platform/platform.h` (`plat_window_focus_on_open`, `plat_window_state`, `plat_cursor_hide`,
-`plat_display_awake`, `plat_manifest_in_effect`), `win32/plat_win32_window.c`, `linux/plat_linux_window.c`;
+`runtime/app/desktop.c`, `desktop.h` (the rules, their thread, the two rows' appliers, the `keep-awake` and
+`desktop-window` capabilities); `runtime/platform/platform.h` (`plat_window_focus_on_open`, `plat_window_state`,
+`plat_cursor_hide`, `plat_display_awake`, `plat_manifest_in_effect`, `plat_window_work_area`, `plat_window_resize`,
+`plat_window_resized_by_hand`, `plat_window_sizable`), `win32/plat_win32_window.c`, `linux/plat_linux_window.c`; the
+size: `runtime/gfx/vk/vk_window_size.c` (its values, check and list) and `vk_present.c` (its applier, `window_size`, the
+drag's save);
 `runtime/input/npad.c` (`npad_idle_ns`, behind `input_idle_ns`); `tools/brand/mtf-recomp.manifest`, `make_icon.py`;
 `tools/build/build.py` (`brand`, `icon_resource`); `runtime/tests/test_app.c`. Closing: `runtime/app/main.c`
 (`on_window_closed`, `close_wait`), `runtime/sdk/services/applet.c` (`applet_exit_request`, `applet_exit_wait`),

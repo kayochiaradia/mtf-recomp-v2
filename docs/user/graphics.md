@@ -6,29 +6,35 @@ alike, but only an NVIDIA RTX 5080 has been tried so far (`docs/tested/README.md
 
 ## The picture
 
-The game draws its own picture at its own size (2560x1440), as on the console: no upscaling, no resolution change,
-no HDR, no frame generation. It is shown in a window you can resize; the picture keeps its shape (black bars around
-it). It opens in front of your other windows, so a controller works at once without a click. It goes full screen
-(borderless) only when you ask (F11 or the menu) and never captures your mouse or keyboard. While you play, the
-mouse pointer hides over the picture as soon as you use a controller or leave the mouse still for 2.5 s (moving it
-brings it back), and on Windows the screen does not dim or go to sleep while the game's window is in front: the
-menu's Graphics tab, Window, turns either off. Closing the window ends the game.
+The game draws its own picture at its own size (2560x1440), as on the console, unless the menu's Graphics tab,
+Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling, no
+HDR, no frame generation. The 3D scene uses the whole of that size; Graphics, 3D scene resolution, Game original instead
+lets the game pick a smaller scene the way the console does (in handheld mode, three quarters). It is shown in a window
+you can resize; the picture keeps its shape (black bars around it). The window opens as large as the picture, or as
+large as fits your screen; the menu's Display tab, Window size, gives it a size in pixels instead (at once), and a size
+you drag it to is kept for the next time. It opens in front of your other windows, so a controller works at once without
+a click. It goes full screen (borderless) only when you ask (F11 or the menu's Display tab, Full screen) and never
+captures your mouse or keyboard. While you play, the mouse pointer hides over the picture as soon as you use a
+controller or leave the mouse still for 2.5 s (moving it brings it back), and on Windows the screen does not dim or go
+to sleep while the game's window is in front: the menu's Display tab, While you play, turns either off. Closing the
+window ends the game.
 
 ## Options
 
 | Option | What it does |
 |---|---|
-| `--present-mode auto` | mailbox where your driver has it: each refresh shows the newest frame, without tearing and without waiting in a queue; else the closest your driver has |
-| `--present-mode fifo` (default) | V-Sync: each frame waits for your monitor's next refresh, as the console's display does (choose this on a Steam Deck in Game Mode) |
-| `--present-mode mailbox` | as `auto`, asked for by name |
-| `--present-mode immediate` | each frame at once: may tear |
-| `--slot-phase fixed` (default) | the menu's Picture timing, Console clock: each finished picture waits for the next turn of a fixed 60 Hz clock, as the console's display does (0 to 17 ms, by chance) |
+| `--present-mode fifo` (default) | the menu's Display tab, V-Sync, On: each frame waits for your monitor's next refresh, as the console's display does (choose this on a Steam Deck in Game Mode) |
+| `--present-mode mailbox` | V-Sync, On, newest picture (Mailbox): each refresh shows the newest frame, without tearing and without waiting in a queue; where your driver lacks it, as `auto` |
+| `--present-mode immediate` | V-Sync, Off, can tear: each frame at once |
+| `--present-mode auto` | V-Sync, Automatic: mailbox where your driver has it; else the closest your driver has |
+| `--slot-phase fixed` (default) | the menu's Advanced tab, Picture timing, Console clock: each finished picture waits for the next turn of a fixed 60 Hz clock, as the console's display does (0 to 17 ms, by chance) |
 | `--slot-phase follow` | Picture timing, Follow the game: the 60 Hz turns move, at most a quarter of a millisecond a frame, to just after the game sends each picture, so a ready picture waits less; not yet measured on a monitor that is on, so not the default |
 | `--precise-wait 1` (default) | the game's waits between frames end on time (a timer kept for the purpose, then a short busy wait), at the cost of a little processor time; it made frames more evenly spaced when measured with mailbox, and that was not shown with FIFO |
 | `--precise-wait 0` | the waits the console build used: they end up to a millisecond late |
 | `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
 | `--vk-device N` | draws with GPU number N of that list (default: a dedicated GPU first) |
+| `--window-size 1920x1080` | the window's picture area in pixels, `640x360` to `7680x4320` (default `auto`: the picture's size, made smaller to fit the screen); the menu's Window size. Made smaller, keeping its shape, where the screen is smaller |
 | `--window 0` | no window (for screenshots only) |
 | `--window-focus 0` | the window opens behind what you are using, without taking the keyboard (for automated runs) |
 | `--cursor-hide 0` | the mouse pointer always shown over the game |
@@ -51,4 +57,5 @@ menu's Graphics tab, Window, turns either off. Closing the window ends the game.
 
 - The practice court's grass may look flatter than on the console: the game's tessellated grass is never drawn
   there, and why is not known yet.
-- No full-screen mode yet.
+- No exclusive full-screen mode: full screen is a borderless window over the whole monitor (the display's mode is
+  never changed).

@@ -54,10 +54,17 @@ static int cap_keep_awake(void *ctx) {
     return plat_display_awake_supported();
 }
 
+// doc: docs/dev/reference/window.md#the-size
+static int cap_desktop_window(void *ctx) {
+    (void)ctx;
+    return plat_window_sizable();
+}
+
 void desktop_settings(void) {
     cfg_watch("cursor-hide", on_cursor, NULL);
     cfg_watch("keep-awake", on_awake, NULL);
     cfg_capability_provide(CFG_CAP_KEEP_AWAKE, cap_keep_awake, NULL);
+    cfg_capability_provide(CFG_CAP_DESKTOP_WINDOW, cap_desktop_window, NULL);
     __atomic_store_n(&g_cursor_on, cfg_bool("cursor-hide"), __ATOMIC_RELAXED);
     __atomic_store_n(&g_awake_on, cfg_bool("keep-awake"), __ATOMIC_RELAXED);
 }

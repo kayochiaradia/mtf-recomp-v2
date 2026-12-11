@@ -139,6 +139,9 @@ static int near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
 static void t_model(Cpu *c) {
     (void)c;
+    char was[16];   // the Dev and render lines are the menu's texts (ui.perf.*): English here, Portuguese below
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    ui_strings_language("en");
     uint64_t at = 1000 * MS;
     for (int i = 0; i < NF; i++) {
         uint64_t gap = i == 300 || i == 700 ? 100 * MS : i % 100 == 50 ? 40 * MS : 20 * MS;
@@ -205,6 +208,19 @@ static void t_model(Cpu *c) {
     CHECK(near(s->target_ms, 20.0f));
     g_fhz = 144;
     ui_perf_model_free(&m);
+    // the same readings as A and B on a new model, in the menu's other language
+    ui_strings_language("pt-BR");
+    CHECK(ui_perf_model_init(&m));
+    t = g_ff[NF - 1].at_ns - 600 * MS, g_fnow = t;
+    ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
+    CHECK(!strcmp(s->dev[0], "9.0 de 8.0 GB") && !strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 de 64.0 GB"));
+    CHECK(!strcmp(s->render[0], "Resolução 1920x1080 para 2560x1440 (75%)"));
+    CHECK(!strcmp(s->render[1], "Upscaling: desligado (esticado), FXAA: ligado"));
+    t += 500 * MS, g_fnow = t;
+    ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
+    CHECK(!strcmp(s->dev[UI_PERF_DEV_CPU], "3% de 12 CPUs lógicas"));
+    ui_perf_model_free(&m);
+    ui_strings_language(was);
     // Longshot's rules
     CHECK(ui_perf_steady(50, 50.6f) == 50 && ui_perf_steady(50, 50.8f) == 51 && ui_perf_steady(50, 49.3f) == 50);
     CHECK(ui_perf_steady(0, 49.5f) == 50 && ui_perf_steady(50, 0) == 0 && ui_perf_steady(50, 44.2f) == 44);
@@ -267,18 +283,23 @@ static int texts_apart(const UiList *l, const UiPerfText *t, int n, const char *
     return 1;
 }
 
-// The widest values a PC gives each line (perf-monitor.md#what-it-shows): five-digit counters, a 46-character
-// processor name, a slow frame.
+// The widest values a PC gives each line (perf-monitor.md#what-it-shows), in the menu's language: five-digit counters,
+// a 46-character processor name, a slow frame.
 static void widest_stats(UiPerfStats *s) {
-    static const char *const DEV[UI_PERF_DEV_LINES] = {"15.9 of 15.9 GB", "12345, 12.3 GB", "123456", "12345", "12345",
+    static const char *const DEV[UI_PERF_DEV_LINES] = {"", "12345, 12.3 GB", "123456", "12345", "12345",
                                                         "12345 / 12345", "1234.5 MB/s", "123456", "1234", "12345",
-                                                        "1234.5 MB", "12.4 GB, PC 63.9 of 64.0 GB",
-                                                        "100% of 128 logical CPUs"};
+                                                        "1234.5 MB", "", ""};
     s->rate = 144, s->frame_ms = 99.9f, s->low_ms = 999.0f, s->gpu_ms = 99.9f;
     s->shaders_built = 99999, s->left_out = 99999, s->counts_known = 1;
     for (int i = 0; i < UI_PERF_DEV_LINES; i++) snprintf(s->dev[i], sizeof s->dev[i], "%s", DEV[i]);
-    snprintf(s->render[0], sizeof s->render[0], "Resolution 3840x2160 to 7680x4320 (50%%)");
-    snprintf(s->render[1], sizeof s->render[1], "Upscaling: off (stretched), FXAA: on");
+    ui_strf(s->dev[0], sizeof s->dev[0], "ui.perf.dev.vram.value", "used", "15.9", "budget", "15.9", NULL);
+    ui_strf(s->dev[UI_PERF_DEV_RAM], sizeof s->dev[0], "ui.perf.dev.ram.value", "process", "12.4", "used", "63.9",
+            "total", "64.0", NULL);
+    ui_strf(s->dev[UI_PERF_DEV_CPU], sizeof s->dev[0], "ui.perf.dev.cpu.value", "share", "100", "n", "128", NULL);
+    ui_strf(s->render[0], sizeof s->render[0], "ui.perf.render.scaled", "w", "3840", "h", "2160", "out_w", "7680",
+            "out_h", "4320", "share", "50", NULL);
+    ui_strf(s->render[1], sizeof s->render[1], "ui.perf.render.methods", "upscaling",
+            ui_str("ui.perf.upscaling.stretched"), "fxaa", ui_str("ui.perf.off"), NULL);
     s->cpu = "11th Gen Intel(R) Core(TM) i9-11900K @ 3.50GHz";
     s->gpu = "NVIDIA GeForce RTX 5080 Laptop GPU";
     s->driver = "NVIDIA 621.47, Vulkan 1.4.357";
@@ -297,8 +318,7 @@ static void t_place(Cpu *c) {
     CHECK(fonts);
     if (!fonts) return;
     snprintf(was, sizeof was, "%s", ui_strings_code());
-    static UiPerfStats S[UI_PERF_MODES];   // the docs pictures' numbers (large: not on the stack)
-    for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) ui_perf_fixed_stats(&S[mode], (UiPerfMode)mode);
+    static UiPerfStats S[UI_PERF_MODES];   // the docs pictures' numbers (large: not on the stack), in each language
     static const char *const LANG[2] = {"en", "pt-BR"};   // pt-BR: the longer names
     static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
     static const float UNIT[3] = {0.78f, 0.9f, 1.2f}, EDGE[3] = {0.025f, 0.025f, 0.05f};   // Longshot's Auto size
@@ -308,6 +328,7 @@ static void t_place(Cpu *c) {
     for (int gz = 0; gz < 2 * 3; gz++) {   // each language at each menu size
         const int g = gz / 3, z = gz % 3;
         ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
+        for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) ui_perf_fixed_stats(&S[mode], (UiPerfMode)mode);
         for (int w = 0; w < 5; w++) {
             ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
             const float W = (float)WIN[w][0], H = (float)WIN[w][1], m = roundf(H * EDGE[z]);

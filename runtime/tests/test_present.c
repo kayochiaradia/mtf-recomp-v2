@@ -5,7 +5,9 @@
 //   present-slots          the window's 60 Hz slots on a made-up clock, the console's late rule (nvn_pace.c)
 //   present-slot-follow    slot-phase = follow on a made-up clock: the bounded slide, the late present re-phased, the
 //                          30 fps interval, the slot kept on the grid when the game waited; fixed unchanged bit for bit
+//   present-window-size    the window-size setting's values and the drawable area each asks for (vk_window_size.c)
 // doc: docs/dev/reference/vk-present.md#how-to-test-it
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -50,6 +52,44 @@ static void t_present_mode(Cpu *c) {
     CHECK_EQ(vk_present_mode_parse("vsync"), VK_PM_FIFO);   // not a word of this setting: the default
     CHECK(!strcmp(vk_present_want_name(VK_PM_MAILBOX), "mailbox"));
     CHECK(!strcmp(vk_present_mode_name(VK_PRESENT_MODE_FIFO_RELAXED_KHR), "FIFO_RELAXED"));
+}
+
+// ---- present-window-size: auto is the picture's size, each listed size its own, a size larger than the work area
+// made smaller keeping its shape, a bad text refused (and Automatic used meanwhile). The full screen case (the size
+// kept for leaving it, the row hidden) is ui-appliers'. doc: docs/dev/reference/window.md#the-size
+static void t_window_size(Cpu *c) {
+    (void)c;
+    int w = -1, h = -1;
+    CHECK(vk_window_size_parse("auto", &w, &h) && w == 0 && h == 0);
+    CHECK(vk_window_size_parse("1700x956", &w, &h) && w == 1700 && h == 956);   // a drag's: any size in range
+    CHECK(vk_window_size_parse("640x360", &w, &h) && vk_window_size_parse("7680x4320", &w, &h));
+    static const char *const BAD[] = {"", "1920", "1920x", "x1080", "639x360", "640x359", "7681x4320", "7680x4321",
+                                      "1920x1080x", "1920X1080", "-1920x1080", "1920 x 1080", "big", "Auto"};
+    for (uint32_t i = 0; i < N(BAD); i++) CHECK(!vk_window_size_parse(BAD[i], &w, &h));
+    // Automatic: the picture's size; on the owner's 2560 x 1440 monitor less the taskbar and the frame (plano-10 D3)
+    CHECK_EQ(vk_window_size_want("auto", 2560, 1440, 3840, 2100, &w, &h), 0);
+    CHECK(w == 2560 && h == 1440);
+    CHECK_EQ(vk_window_size_want("auto", 2560, 1440, 2546, 1353, &w, &h), 0);
+    CHECK(w == 2405 && h == 1353);
+    CHECK_EQ(vk_window_size_want("auto", 3840, 2160, 0, 0, &w, &h), 0);   // the work area not known: as asked
+    CHECK(w == 3840 && h == 2160);
+    // each listed size: itself where the work area holds it, the player's (kept in pixels)
+    static const int LISTED[5][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+    for (int i = 0; i < 5; i++) {
+        char v[24];
+        snprintf(v, sizeof v, "%dx%d", LISTED[i][0], LISTED[i][1]);
+        CHECK_EQ(vk_window_size_want(v, 2560, 1440, 3840, 2100, &w, &h), 1);
+        CHECK(i < 4 ? w == LISTED[i][0] && h == LISTED[i][1] : w == 3733 && h == 2100);   // 4K: 2100 lines fit
+    }
+    // larger than the work area: as large as fits, still 16:9 (within a pixel of rounding)
+    CHECK_EQ(vk_window_size_want("3840x2160", 2560, 1440, 2546, 1353, &w, &h), 1);
+    CHECK(h == 1353 && w == 2405 && w <= 2546);
+    CHECK(abs(w * 9 - h * 16) <= 16);
+    CHECK_EQ(vk_window_size_want("1920x1080", 2560, 1440, 1266, 680, &w, &h), 1);   // a 1280 x 720 laptop's
+    CHECK(w == 1208 && h == 680);
+    // a bad value: Automatic's size, not the player's
+    CHECK_EQ(vk_window_size_want("320x200", 2560, 1440, 3840, 2100, &w, &h), 0);
+    CHECK(w == 2560 && h == 1440);
 }
 
 // ---- precise-wait: plat_sleep_until never returns early; precise, it returns close to the deadline
@@ -235,5 +275,6 @@ const SelfTest st_present[] = {
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},
     {"present-slot-follow", NULL, t_follow},
+    {"present-window-size", NULL, t_window_size},
     {NULL, NULL, NULL},
 };

@@ -3,7 +3,8 @@
 ## What it is
 
 Every option of the runtime comes from one declarative table, `runtime/core/base/cfg_table.toml`: the command line's
-`--key`, the environment's `MTF_...` variable, the default (what the console does), the check, the `--help` line.
+`--key`, the environment's `MTF_...` variable, the default (what the console does, or the measured better PC way where
+AGENTS.md's "PC first" allows it), the check, the `--help` line.
 Options with a **row** are the player's settings. A player setting is:
 
 - saved in `settings.toml`;
@@ -28,13 +29,14 @@ error at once.
 | `[[list]]` | `name`, `owner` | values only this PC knows (its GPUs, its controllers), offered after a row's own choices; same as `CfgList` |
 | `[[page]]` | `id`, `tab`, `notice`, `advanced`, `sections` | the tabs in order, then the pages links open. `notice`: a warning shown at the page's top (text `page.<id>.notice`). `advanced`: every row of the page is advanced; advanced tabs come after the others. A section no row uses is refused; a page that is not a tab must be opened by a link |
 | `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help`, `was_bool` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder. `was_bool = true`: an `int` that was a `bool` ([old types](#old-types)) |
-| `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore` | one row of the menu, in menu order within its section (file order). Below |
+| `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore`, `levels`, `under` | one row of the menu, in menu order within its section (file order). Below |
 
 A row:
 
 - `kind`: `toggle` (a bool; its choices are on and off), `choice` (`choices = [{ value, name?, label?, help? }]`, a
   `list` after them), `slider` (an int from `lo` to `hi` in steps of `step`, with a `unit` text), `button`, or `link`
-  (`opens` a page; with a `setting`, the page edits that setting, as the keys page edits `keyboard-map`).
+  (`opens` a page; with a `setting`, the page edits that setting, as the keys page edits `keyboard-map`), or `preset`
+  (an `id` with `levels` that set the rows `under` it: `#presets`).
 - `applies`: `live` or `restart`, required for a row with a setting. A row says `live` only when its owner module
   registers an applier that changes the module's behaviour at once (below); the self-tests refuse to start otherwise.
 - `visible`: a list of rules, all of which must hold: `{ setting = "x", is = [...] }`, `{ setting = "x", is_not = [...] }`
@@ -145,7 +147,10 @@ for the file, and the source below is used. When reading the file:
 An option that replaced another keeps the old one working, as an `[[alias]]` of the table: its key, variable and type,
 the option it now sets (`to`) and how each old value maps to a new one (`values`; a `bool` alias maps both `0` and
 `1`). `vsync` (`MTF_VSYNC`, bool) is the old name of `present-mode`: `1` (V-Sync on, the old default) is read as
-`fifo`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. An old name works:
+`fifo`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. `game-scene-scale`
+(`MTF_GAME_SCENE_SCALE`, bool, "Original scene scale") is the old name of `scene-scale` (plano-23 stage 3a): `1` is
+`game`, `0` is `100` (the new default, so an old `game-scene-scale = false` line leaves the file at the next save;
+`vi.md#native-render-resolution`). An old name works:
 
 - on the command line (`--vsync 0`, `--vsync=0`, a bare `--vsync` as `1`) and in the environment, one layer each as the
   new name, which wins when both are given; the log says it: `cfg: vsync=0 from command line is the old name of
@@ -206,7 +211,8 @@ the run.
   sections and rows in menu order.
 - `cfg_menu_row_state`: the value shown and its text key, shown or hidden and why (the rule and the setting or
   capability), `pending_restart`, `at_default`, where the run's value came from.
-- `cfg_menu_choices`: the row's own choices, then its list's items with their names.
+- `cfg_menu_choices`: the row's own choices, then its list's items with their names; a preset's levels, then Custom
+  while it is the value (`#presets`).
 - `cfg_menu_set`: `CFG_SET_DONE`, `SAME`, `NO_VALUE` (a link), `BAD_VALUE` with the reason, `NO_ROW`.
 - `cfg_menu_restore`: one row, one page (with the pages its links open), or every row; returns how many changed.
 - `cfg_menu_restart_list`: the rows waiting for a restart.
@@ -221,12 +227,67 @@ counts); a capability rule asks the owner's hook now, and no hook counts as abse
 that fails, so the menu can say why ("shown when the keyboard plays", "shown when this PC has more than one graphics
 card").
 
+### The Advanced tab
+
+A switch gets a row there only if a helper would ask a player to flip it (to compare, or to name a failing GPU job in
+the log). An "as before <date>" switch, one that keeps the old way only to compare against, loses its row two releases
+after its default was proven (`docs/tested/settings.md`); it stays an option of the command line. Switches that need a
+development PC have no row: `vk-translate` (the project's shader tools) and `vk-validation` (the Vulkan SDK) were
+removed in plano-23 stage 1. A settings file that still names one keeps the line and warns that it is not a player
+setting (Precedence, above). The tab's first section, Pacing, holds `slot-phase`, the expert row that left the
+Display tab.
+
 ### Restoring defaults
 
 `CFG_RESTORE_ROW` puts one row back. `CFG_RESTORE_PAGE` does every row of a page and of the pages its links open
 (the Advanced tab's "restore this tab"); `CFG_RESTORE_ALL` every row. The last two leave `restore = false` rows alone.
 A restore is a set to the default: a `live` row applies at once, a `restart` row waits. A value the command line holds
 stays the run's.
+
+### Presets
+
+(plano-23 stage 5.) A preset row sets several rows of its section in one step, as a Quality row sets the rows below
+it. It holds no value of its own, so it cannot contradict them:
+
+```toml
+[[row]]
+id = "quality"
+page = "graphics"
+section = "quality"
+kind = "preset"
+levels = [{ name = "low", set = { scene-scale = "67", aniso = "game" } },
+          { name = "game", set = { scene-scale = "100", aniso = "game" } }]
+
+[[row]]
+setting = "scene-scale"
+...
+under = "quality"
+```
+
+- Its value is the level whose values all its rows show (a waiting change counts), else `custom` (Custom). The menu
+  offers its levels in order, and Custom only while it is the value; choosing Custom does nothing (`CFG_SET_SAME`).
+- Choosing a level checks every row's value (the table's and the owner module's checks) and then sets them all: one
+  refusal sets none. It shows the Restart tag while one of its rows waits for a restart, and the changed dot while one
+  is not at its default. Restoring the preset (X on it) restores its rows; restoring a page or every row restores them
+  as rows. It is never in `settings.toml`, and it takes effect as its rows do (`applies` is `restart` when one of them
+  is, made by the generator).
+- The rows under it are drawn `UI_UNDER_INDENT` (28) further in (`CFG_ROW_UNDER`).
+- Texts: `setting.<id>.label`, `.help`, `setting.<id>.choice.<level>` and `.help`, and `setting.<id>.choice.custom`
+  and `.help`.
+- The generator refuses: a preset with a setting, `applies` or `under`; fewer than two rows under it or two levels; a
+  row under it that is not a toggle, choice or slider with a setting, or not after it in its section; `under` naming
+  a row that is not a preset; a level named `custom` or twice; a level that sets a key that is not a row under it, or
+  does not set every one of them; a value the row would refuse (its type, a strict row's choices, a slider's steps);
+  two levels with the same values; a table where no level is every row's default (that level is the preset's
+  default).
+- C side: `CFG_KIND_PRESET`, `CfgRow.preset` (a `CfgPreset`: the rows, the `CfgLevel`s with one value per row, the
+  Custom texts), `option` -1. The launcher gets one setting whose choices each `set` every row under it and whose
+  `defaults` are theirs; the players' page a table of the levels.
+
+No row of the run's table is a preset yet: the plan ships the Quality row once it has two rows under it (3D scene
+resolution, and texture filtering or a percentage of plano-23 stages 3b and 4). Its levels must then include one
+equal to every row's default: since `scene-scale`'s default is `100` (stage 3a), the plan's "Game original" level
+(`scene-scale = game`) is not that level; see the plan's open question.
 
 ### The generator
 
@@ -242,8 +303,10 @@ The launcher's block: `config` names `{data}/config/settings.toml` in TOML; each
 ## What the console does
 
 The console's own settings (language, controllers, vibration) live in the system settings, not in the game. The
-game has no settings of its own beyond its saves. Every default here is what the console does, so a player who
-changes nothing gets the console's behaviour; the texts say so for each setting.
+game has no settings of its own beyond its saves. A default here is what the console does, so a player who changes
+nothing gets the console's behaviour, unless AGENTS.md's "PC first" made a way measured better on a PC the default;
+the console's way is then one of the row's values. The menu's fact says "Default", not "the game's default", for
+that reason; the texts say which value is the console's.
 
 ## What we do the same and where we differ
 
@@ -273,6 +336,9 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
   - `settings-live-rows`: on the run's table, no live row without an applier, and each live row's module copy
     changing through the menu;
   - `settings-players`: the players' and keys' checks on the run's table, through the menu and through a file;
+  - `settings-removed-rows`: an old file naming `vk-translate` and `vk-validation`, rows no more, is read without
+    error on the run's table: both stay at their defaults, the line after them is read, and both lines are kept when
+    the file is written again;
   - `settings-next-start`: one start changes every row through the menu, a second start (a new store, the modules
     registered as `main.c` does, the file read) has each value from the file, and the modules read it;
   - `settings-old-names`: an alias on a made-up table from the command line (`--fast 0`, bare, `--fast=7` refused),
@@ -281,9 +347,17 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
   - `settings-old-types`: on the run's table, `vk-pools-lazy = false` read as 0 and written back as `0`, `true` as 1,
     `2` as 2, `3` and `"2"` refused; a bare `--vk-pools-lazy` is 1 and leaves the next option's words alone,
     `--vk-pools-lazy 2` is 2; `cfg_option_words` agrees.
+  - `settings-scene-scale-old-name`: the real table's `game-scene-scale` on the command line, in the environment and
+    in a file (off is the default 100 and its line leaves the file; on is written as `scene-scale = "game"`); a value
+    of stage 3b (75) refused by the row;
+  - `settings-preset`: a preset on a made-up table: its value derived from its rows (at the default, the Restart tag
+    of a restart row under it), a level set and written (the preset itself never), the same level again, an unknown
+    level, Custom after one row changed (offered last, only then; choosing it changes nothing), a level one of whose
+    rows a check refuses (none set), restoring it (its rows, not the section's other row), a page's restore, no live
+    row of its own.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
-  hooks checks, the three outputs, check mode, `was_bool` and its refusals) and the real table's outputs against the
-  committed files.
+  hooks checks, the three outputs, check mode, `was_bool` and its refusals; a preset's refusals and outputs,
+  `PresetTests`) and the real table's outputs against the committed files.
 - `uv run python tools/settings/gen.py --check` (gate step 14).
 
 What each setting's proof is, and what is not proven yet: `docs/tested/settings.md`.

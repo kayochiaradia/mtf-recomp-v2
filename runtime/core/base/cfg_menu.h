@@ -30,10 +30,17 @@ typedef struct {
     char from[96];           // where the run's value came from: default, settings.toml:N, MTF_..., command line, menu
 } CfgRowState;
 
+// A preset row (CFG_KIND_PRESET): value is the level its rows all show, else CFG_PRESET_CUSTOM; pending_restart while
+// one of them waits for a restart; at_default while all are at theirs; from is empty.
 void cfg_menu_row_state(CfgStore *s, int row, CfgRowState *out);
 
-// A row's values: its own choices, then its list's items (the PC's GPUs, controllers). label: a text key (its own
-// choices) or NULL with name the item's own name (a list's).
+// A preset's value when its rows match none of its levels. Offered by cfg_menu_choices only while it is the value;
+// setting it does nothing (CFG_SET_SAME). doc: docs/dev/reference/settings.md#presets
+#define CFG_PRESET_CUSTOM "custom"
+
+// A row's values: its own choices, then its list's items (the PC's GPUs, controllers); a preset's levels, then Custom
+// while it is the value. label: a text key (its own choices, a preset's levels) or NULL with name the item's own name
+// (a list's).
 typedef struct {
     char value[256], name[128];
     const char *label, *help;
@@ -47,11 +54,12 @@ typedef enum {
     CFG_SET_BAD_VALUE,     // not one of the row's values (why says which)
     CFG_SET_NO_ROW,
 } CfgSetResult;
+// A preset row's level sets each row under it, once every one of them accepts its value (else none is set).
 CfgSetResult cfg_menu_set(CfgStore *s, int row, const char *value, char *why, size_t cap);
 
 typedef enum { CFG_RESTORE_ROW, CFG_RESTORE_PAGE, CFG_RESTORE_ALL } CfgRestore;
-// Puts rows back to their defaults: one row (index), the rows of one page (index, those flagged CFG_ROW_NO_RESTORE
-// left alone), or every row (the same). Returns how many rows changed.
+// Puts rows back to their defaults: one row (index; a preset row: the rows under it), the rows of one page (index,
+// those flagged CFG_ROW_NO_RESTORE left alone), or every row (the same). Returns how many rows changed.
 int cfg_menu_restore(CfgStore *s, CfgRestore what, int index);
 
 // The rows whose change waits for a restart, in menu order; returns how many.
