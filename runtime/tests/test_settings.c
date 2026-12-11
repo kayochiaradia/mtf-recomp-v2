@@ -76,9 +76,9 @@ static const CfgTable T = {T_OPTIONS, 6, T_ROWS, 6, T_PAGES, 3, T_SECTIONS, 3, T
 enum { PO_DETAIL, PO_FILTER, PO_OTHER };
 enum { PR_LOOK, PR_DETAIL, PR_FILTER, PR_OTHER };
 static const CfgOption P_OPTIONS[] = {
-    {"detail", "SP_DETAIL", CFG_STR, "mid", 0, 0, "a level of detail", PR_DETAIL},
-    {"filter", "SP_FILTER", CFG_BOOL, "1", 0, 1, "a switch", PR_FILTER},
-    {"other", "SP_OTHER", CFG_BOOL, "0", 0, 1, "another switch", PR_OTHER},
+    {"detail", "SP_DETAIL", CFG_STR, "mid", 0, 0, "a level of detail", PR_DETAIL, 0},
+    {"filter", "SP_FILTER", CFG_BOOL, "1", 0, 1, "a switch", PR_FILTER, 0},
+    {"other", "SP_OTHER", CFG_BOOL, "0", 0, 1, "another switch", PR_OTHER, 0},
 };
 static const CfgChoice P_DETAIL[] = {{"low", "d.low", NULL}, {"mid", "d.mid", NULL}, {"high", "d.high", NULL}};
 static const int P_MEMBERS[] = {PR_DETAIL, PR_FILTER};
