@@ -144,4 +144,4 @@ The console keeps a game's program, its data and its saves in places the system 
 
 ### Optional vendor libraries
 
-`assets/vendor-runtimes.json` gives source paths relative to each immutable repository commit. The installer records licence acceptance for that pin before fetching any file. A changed pin requires fresh acceptance. Verify size and SHA-256 before installing, keep the licence beside the libraries and preserve any existing file with different contents. The runtime only opens local files.
+`assets/vendor-runtimes.json` gives source paths relative to each immutable repository commit. The installer records licence acceptance for that pin before fetching any file. A changed pin requires fresh acceptance. Verify size and SHA-256 before installing, keep the licence beside the libraries and preserve any existing file with different contents. The runtime only opens local files. Each active file has an `option` key and a `value`. The planned `framegen` row identifies the DLSS-G provider so the setup runner can leave it dormant until frame generation is available.

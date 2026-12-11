@@ -5,6 +5,7 @@ Run python -m unittest discover -s tests -p test_vendor_runtimes.py.
 
 import json
 import re
+import tomllib
 import unittest
 from pathlib import PurePosixPath
 
@@ -15,6 +16,8 @@ class VendorPins(unittest.TestCase):
     def test_manifest(self):
         manifest = json.loads((ROOT / "assets/vendor-runtimes.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["schema"], 1)
+        settings = tomllib.loads((ROOT / "runtime/core/base/cfg_table.toml").read_text(encoding="utf-8"))
+        choices = {r["setting"]: {c["value"] for c in r["choices"]} for r in settings["row"] if "choices" in r}
         names = set()
         for runtime in manifest["runtimes"]:
             self.assertRegex(runtime["repository"], r"^https://github\.com/[\w-]+/[\w-]+$")
@@ -24,11 +27,15 @@ class VendorPins(unittest.TestCase):
             self.assertEqual(runtime["destination"], "vendor-libs")
             self.assertEqual(runtime["platform"], "windows-x86_64")
             for file in runtime["files"]:
-                self.assertTrue(file["option"])
+                if file.get("planned"):
+                    self.assertEqual((file["option"], file["provider"]), ("framegen", "dlssg"))
+                else:
+                    self.assertIn(file["value"], choices[file["option"]])
                 self.assertNotIn(file["name"], names)
                 names.add(file["name"])
                 self.assertEqual(PurePosixPath(file["name"]).name, file["name"])
                 src = PurePosixPath(file["source"])
+                self.assertTrue(src.parts)
                 self.assertFalse(src.is_absolute() or ".." in src.parts)
                 for field in ("bytes", "sha256"):
                     value = file[field]
