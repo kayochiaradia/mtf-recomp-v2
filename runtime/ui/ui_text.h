@@ -27,7 +27,7 @@ float ui_text(UiList *l, float x, float y, const char *s, const UiStyle *st);
 // The baseline that centres a line of text of style st on cy (CSS's line box: the ascent and descent around it).
 float ui_baseline_centred(float cy, const UiStyle *st);
 // Draws s within `width` from (x, top), lines `line_h` apart (CSS line-height), at most max_lines (0: all); returns
-// the number of lines. draw 0: only counts them.
+// the number of lines. A '\n' starts a new line ("\n\n" leaves one empty). draw 0: only counts them.
 int ui_text_wrap(UiList *l, float x, float top, float width, float line_h, int max_lines, const char *s,
                  const UiStyle *st, int draw);
 // Draws a button icon (ui_glyph_button / ui_glyph_key: one of them NULL) centred on (cx, cy) at `size` virtual

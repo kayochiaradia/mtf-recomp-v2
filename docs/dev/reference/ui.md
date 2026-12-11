@@ -295,6 +295,8 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   visibility rules met first. No line or icon may be cut by its clip or run past the page's padding: the seven tabs
   fit their bar, each label (with its tag) fits before the value column, each value between its arrows, each detail
   title and fact in the pane. Lists the PC fills (graphics cards, controllers) are not drawn there.
+- `ui-text-breaks`: a line break in a wrapped text starts a line after a word as after a space, two leave an empty
+  line, one at the start gives an empty first line.
 - `ui-menu-preset`: a preset row on a made-up table (`settings.md#presets`): right and left step through its levels and
   wrap, a row under it changed alone makes it Custom (its text and help), right from Custom goes to the first level, X
   restores its rows, its default text is the level of every default; drawn at 1920x1080, the rows under it start

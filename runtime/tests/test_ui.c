@@ -774,10 +774,31 @@ static void t_appliers(Cpu *c) {
     cfg_main_swap(was);   // the test's store is kept: a module may still hold one of its strings
 }
 
+// ---- a line break in a wrapped text starts a line, after a word as after a space; two leave an empty line (the
+// Upscaler's status lines; before 2026-12-11 a break right after a word was drawn inside the line)
+static void t_text_breaks(Cpu *c) {
+    (void)c;
+    char why[256];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    CHECK(fonts);
+    if (!fonts) return;
+    UiList l = {0};
+    ui_list_begin(&l, 1920, 1080, 1.0f);
+    UiStyle p = {16, UI_REGULAR, 0, 0, 0xffffffffu};
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one two", &p, 0), 1);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one\ntwo", &p, 0), 2);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one \ntwo", &p, 0), 2);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one\n\ntwo\nthree", &p, 0), 4);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "\none", &p, 0), 2);
+    ui_list_free(&l);
+}
+
 const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-menu-fit", NULL, t_menu_fit},
+    {"ui-text-breaks", NULL, t_text_breaks},
     {"ui-menu-preset", NULL, t_menu_preset},
     {"ui-hd-page", NULL, t_hd_page},
     {"ui-applet-screen", NULL, t_applet_screen},
