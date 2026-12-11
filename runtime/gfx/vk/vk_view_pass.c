@@ -277,7 +277,8 @@ void vk_view_stop(void) {
         if (!strcmp(status, "ready")) {
             static const char *const fields[] = {"motion-vector image", "jitter in pixels", "depth convention",
                 "exposure or auto-exposure", "camera identity", "cut/reset flag", "accepted colour domain", "storage output",
-                "sampled scene colour", "sampled depth", "motion-vector scale", "motion-vector convention", "pre-exposure"};
+                "sampled scene colour", "sampled depth", "motion-vector scale", "motion-vector convention", "pre-exposure",
+                "camera projection and world scale", "frame interval (ms)", "whole per-view images"};
             for (unsigned i = 0; i < sizeof fields / sizeof *fields; i++)
                 if (missing & (1u << i)) rt_log("%s: missing %s", entry->name, fields[i]);
         }

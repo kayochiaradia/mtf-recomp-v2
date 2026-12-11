@@ -75,6 +75,16 @@ unsigned vk_view_missing(const ViewProvider *p, const ViewInput *v) {
     if (v->domain == VIEW_DOMAIN_UNKNOWN || (unsigned)v->domain > VIEW_AFTER_TONE_MAP ||
         !(p->domains & (1u << v->domain))) missing |= VIEW_NEEDS_DOMAIN;
     if (!v->storage_output || !v->output.view || !inside(&v->output)) missing |= VIEW_NEEDS_STORAGE;
+    if (!isfinite(v->delta_ms) || v->delta_ms <= 0) missing |= VIEW_NEEDS_FRAME_TIME;
+    if (!isfinite(v->near_plane) || v->near_plane <= 0 ||
+        !(v->planes == VIEW_INFINITE_FAR || (v->planes == VIEW_FINITE_FAR &&
+          isfinite(v->far_plane) && v->far_plane > v->near_plane)) ||
+        !isfinite(v->vertical_fov) || !(v->vertical_fov > 0 && v->vertical_fov < 3.14159265f) ||
+        !isfinite(v->meters_per_unit) || v->meters_per_unit <= 0) missing |= VIEW_NEEDS_PROJECTION;
+    if (!v->color.whole_image || !v->depth.whole_image || !v->motion.whole_image || !v->output.whole_image ||
+        (v->exposure_mode == VIEW_EXPOSURE_IMAGE && !v->exposure.whole_image) ||
+        (v->reactive.image && !v->reactive.whole_image) || (v->transparency.image && !v->transparency.whole_image))
+        missing |= VIEW_NEEDS_WHOLE_IMAGES;
     unsigned required = VIEW_NEEDS_DOMAIN | p->requirements | (p->needs_history ? VIEW_NEEDS_CAMERA | VIEW_NEEDS_CUT : 0);
     if (required & VIEW_NEEDS_MOTION) required |= VIEW_NEEDS_MOTION_SCALE | VIEW_NEEDS_MOTION_CONVENTION;
     if (required & VIEW_NEEDS_EXPOSURE) required |= VIEW_NEEDS_PRE_EXPOSURE;
@@ -98,6 +108,7 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
                           v->output.extent, v->output.rect.extent};
     VkFormat formats[] = {v->color.format, v->depth.format, v->output.format};
     if (h->provider != p || h->camera != v->camera || h->domain != v->domain || h->family != v->family ||
+        (p->requirements & VIEW_NEEDS_PROJECTION && h->planes != (int)v->planes) ||
         h->exposure_mode != (int)v->exposure_mode || h->depth_direction != v->depth_direction || h->clip_minus_one != v->clip_minus_one ||
         memcmp(h->sizes, sizes, sizeof sizes) || memcmp(h->formats, formats, sizeof formats)) {
         release(h);
@@ -107,6 +118,7 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
             return 0;
         }
         h->exposure_mode = v->exposure_mode;
+        h->planes = v->planes;
         h->depth_direction = v->depth_direction, h->clip_minus_one = v->clip_minus_one;
         h->provider = p, h->camera = v->camera, h->domain = v->domain, h->family = v->family;
         memcpy(h->sizes, sizes, sizeof sizes);

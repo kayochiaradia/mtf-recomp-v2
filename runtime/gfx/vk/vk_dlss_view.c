@@ -132,8 +132,7 @@ void vk_dlss_collect(uint64_t completed) {
 
 const ViewProvider vk_view_dlss = {
     .domains = 1u << VIEW_LINEAR, .needs_history = 1,
-    .requirements = VIEW_NEEDS_COLOR | VIEW_NEEDS_DEPTH | VIEW_NEEDS_STORAGE | VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER |
-                    VIEW_NEEDS_DEPTH_DIRECTION | VIEW_NEEDS_EXPOSURE,
+    .requirements = VIEW_TEMPORAL_INPUTS,
     .render_size = vk_dlss_render_size, .accepts = accepts, .init = camera_init, .evaluate = evaluate,
     .reset = reset, .destroy = retire,
 };

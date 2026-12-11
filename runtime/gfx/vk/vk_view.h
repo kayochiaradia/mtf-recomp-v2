@@ -15,6 +15,7 @@ typedef struct {
     VkRect2D rect;       // active pixels in this image's own coordinates
     VkImageAspectFlags aspect;
     VkImageView view;    // caller's interpretation (format and swizzle), optional for transfer-only outputs
+    int whole_image;   // identity format/swizzle, single mip/layer/sample 2D allocation, producer verified
 } ViewSurface;
 
 typedef enum { VIEW_DEPTH_UNCONFIRMED, VIEW_NEAR_AT_ZERO, VIEW_NEAR_AT_ONE } ViewDepthDirection;
@@ -23,6 +24,10 @@ typedef struct {
     ViewSurface color, depth, output;
     // Stage 4 supplies these for a single scene writer. Zero means unconfirmed.
     ViewSurface motion, exposure;
+    ViewSurface reactive, transparency;   // optional render-resolution masks, absent when image is zero
+    enum { VIEW_PLANES_UNKNOWN, VIEW_FINITE_FAR, VIEW_INFINITE_FAR } planes;
+    float near_plane, far_plane, vertical_fov, meters_per_unit, delta_ms;
+    int perceptual_srgb;   // confirmed sRGB transfer for post-tone-map input
     // Render-resolution motion includes moving objects and excludes projection jitter.
     enum { VIEW_MOTION_UNKNOWN, VIEW_CURRENT_TO_PREVIOUS } motion_convention;
     float motion_scale[2];   // multiply encoded components to obtain render pixels, +x right, +y down
@@ -46,7 +51,10 @@ enum {
     VIEW_NEEDS_MOTION = 1, VIEW_NEEDS_JITTER = 2, VIEW_NEEDS_DEPTH_DIRECTION = 4,
     VIEW_NEEDS_EXPOSURE = 8, VIEW_NEEDS_CAMERA = 16, VIEW_NEEDS_CUT = 32,
     VIEW_NEEDS_DOMAIN = 64, VIEW_NEEDS_STORAGE = 128, VIEW_NEEDS_COLOR = 256, VIEW_NEEDS_DEPTH = 512,
-    VIEW_NEEDS_MOTION_SCALE = 1024, VIEW_NEEDS_MOTION_CONVENTION = 2048, VIEW_NEEDS_PRE_EXPOSURE = 4096
+    VIEW_NEEDS_MOTION_SCALE = 1024, VIEW_NEEDS_MOTION_CONVENTION = 2048, VIEW_NEEDS_PRE_EXPOSURE = 4096,
+    VIEW_NEEDS_PROJECTION = 8192, VIEW_NEEDS_FRAME_TIME = 16384, VIEW_NEEDS_WHOLE_IMAGES = 32768,
+    VIEW_TEMPORAL_INPUTS = VIEW_NEEDS_COLOR | VIEW_NEEDS_DEPTH | VIEW_NEEDS_STORAGE | VIEW_NEEDS_MOTION |
+                           VIEW_NEEDS_JITTER | VIEW_NEEDS_DEPTH_DIRECTION | VIEW_NEEDS_EXPOSURE
 };
 typedef struct {
     unsigned domains;    // bit (1 << ViewDomain)
@@ -70,7 +78,7 @@ typedef struct {
     ViewFamily family;
     VkExtent2D sizes[6];  // allocation and active extent of colour, depth and output
     VkFormat formats[3];
-    int exposure_mode;
+    int exposure_mode, planes;
     int seen;
 } ViewHistory;
 

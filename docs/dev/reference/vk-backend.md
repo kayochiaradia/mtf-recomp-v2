@@ -141,6 +141,12 @@ The replay recogniser currently establishes none of the motion, jitter, exposure
 FSR SDK 2.4.0 supplies a Windows Vulkan loader and upscaler. An explicit absolute directory
 (`vk-fsr-path`) selects a pair. With `auto`, search `vendor-libs/` beneath the executable, then beside it.
 Both files must be in the same directory. The installer owns pin-specific licence acceptance and verification.
+The API receives image handles and creates its own views. Stage 4 must attest identity interpretation, one mip,
+one layer and one sample, with each rectangle covering its dedicated image at origin zero. Packed split-screen
+views need isolated inputs and outputs. The producer supplies the physical near plane, finite far plane or explicit
+infinity, vertical field of view in radians, meters per view-space unit and the interval between rendered frames in
+milliseconds. An sRGB transfer after tone mapping must be confirmed. Reactive and transparency/composition R8 masks
+are optional per-view inputs. The recogniser supplies neither mask today.
 AMD publishes no Linux runtime at this pin. [Library pins](../../../assets/vendor-runtimes.json)
 
 ### NGX ABI
