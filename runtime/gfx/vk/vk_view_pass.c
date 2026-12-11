@@ -3,6 +3,7 @@
 
 #include "vk_exec.h"
 #include "vk_dlss.h"
+#include "vk_fsr.h"
 #include "vk_view_pass.h"
 
 typedef struct {
@@ -22,11 +23,13 @@ typedef struct {
     void (*collect)(uint64_t completed);
     void (*join)(void);
     const char *(*status)(void);
+    int (*ready)(void);
 } ProviderEntry;
 
 static const ProviderEntry providers[] = {
     {"copy", &vk_view_copy, 0},
-    {"dlss", &vk_view_dlss, 1, vk_dlss_start, vk_dlss_collect, vk_dlss_join, vk_dlss_status},
+    {"dlss", &vk_view_dlss, 1, vk_dlss_start, vk_dlss_collect, vk_dlss_join, vk_dlss_status, vk_dlss_ready},
+    {"fsr", &vk_view_fsr, 1, vk_fsr_start, vk_fsr_collect, vk_fsr_join, vk_fsr_status, vk_fsr_ready},
 };
 static const ProviderEntry *entry;
 static const ViewProvider *selected;
@@ -270,14 +273,15 @@ void vk_view_stop(void) {
         if (entry->join) entry->join();
         const char *status = entry->status ? entry->status() : "ready";
         if (!supplied) missing = observed_missing ? observed_missing : vk_view_missing(selected, &(ViewInput){0});
-        if (!strcmp(status, "ready") && !evaluations &&
+        if (entry->ready() && !evaluations &&
             (missing & (VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER)) == (VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER))
-            rt_log("%s: ready, waiting for motion vectors/jitter (stage 4)", entry->name);
+            rt_log("%s: %s, waiting for motion vectors/jitter (stage 4)", entry->name, status);
         else rt_log("%s: %s, evaluated %llu views", entry->name, status, (unsigned long long)evaluations);
-        if (!strcmp(status, "ready")) {
+        if (entry->ready()) {
             static const char *const fields[] = {"motion-vector image", "jitter in pixels", "depth convention",
                 "exposure or auto-exposure", "camera identity", "cut/reset flag", "accepted colour domain", "storage output",
-                "sampled scene colour", "sampled depth", "motion-vector scale", "motion-vector convention", "pre-exposure"};
+                "sampled scene colour", "sampled depth", "motion-vector scale", "motion-vector convention", "pre-exposure",
+                "camera projection and world scale", "frame interval (ms)", "whole per-view images"};
             for (unsigned i = 0; i < sizeof fields / sizeof *fields; i++)
                 if (missing & (1u << i)) rt_log("%s: missing %s", entry->name, fields[i]);
         }

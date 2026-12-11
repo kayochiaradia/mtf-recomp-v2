@@ -35,6 +35,8 @@
 typedef struct VkCaps {
     uint32_t api;                     // the device's Vulkan version
     int discrete, integrated;         // VkPhysicalDeviceType
+    int fsr_matrix, fsr_matrix_fp8, fsr_derivatives;   // advertised optional compute features for AMD's providers
+    int fsr_storage;                  // typed RGBA16 UNORM storage image
     int ngx_candidate;                // vendor eligibility only; NGX probes the selected device
     int host_import;                  // VK_EXT_external_memory_host: pools are imported, not copied
     uint32_t max_push_descriptors;    // VK_KHR_push_descriptor, zero when unavailable
@@ -86,6 +88,7 @@ typedef struct {
     int validation;                   // Khronos validation layer (vk-validation)
     int device_index;                 // -1: automatic; else the index in vkEnumeratePhysicalDevices
     int probe_dlss;                   // only for a backend started with the dlss view provider
+    int probe_fsr;                    // request advertised FidelityFX compute features on the optional path
 } VkCtxOptions;
 // Creates the instance and the device. 0 with why filled (naming what the GPU or the PC lacks) when it cannot.
 int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap);
@@ -105,7 +108,7 @@ void vk_name(VkObjectType t, uint64_t h, const char *fmt, ...) __attribute__((fo
 int vk_caps_probe(VkPhysicalDevice pd, VkCaps *caps, char *why, unsigned cap);
 void vk_caps_log(const VkCaps *caps);
 // The device extensions and the feature chain to enable for caps (pointers into static storage).
-void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char ***ext, uint32_t *n_ext, void **features);
+void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, const char ***ext, uint32_t *n_ext, void **features);
 // 1 when a shader's "needs" entry (sm86-interface.md#needs) holds on this device for a stage (VkShaderStageFlagBits).
 int vk_caps_need(const VkCaps *caps, const char *need, uint32_t stage);
 // A compute program's workgroup (its local size and shared bytes) against the device's compute limits: 1 fits, else 0

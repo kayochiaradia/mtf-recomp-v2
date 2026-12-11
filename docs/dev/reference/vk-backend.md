@@ -108,7 +108,7 @@ and viewed one slice at a time.
 
 ### The per-view contract
 
-`--vk-view-provider off|copy|dlss` takes effect at back-end start. The default is `off`. Advanced → Rendering exposes the
+`--vk-view-provider off|copy|fsr|dlss` takes effect at back-end start. The default is `off`. Advanced → Rendering exposes the
 same choice in the menu and launcher. Copy is a diagnostic at 1:1. It leaves the game's scene scale and FXAA selection
 under their existing settings.
 
@@ -136,6 +136,64 @@ The producer must explicitly identify the colour domain. A temporal output needs
 provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
 The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
 
+### FidelityFX Vulkan
+
+The console game has no FSR. On PC, **Original** is the default. Selecting **FSR** in Advanced → Rendering starts
+a device probe on a worker. The Windows runtime loads the signed FidelityFX API from AMD's FSR SDK 2.4.0. It asks
+for the device's upscaler count, then reads the names and opaque IDs together. It prefers the highest listed 4.x
+version and otherwise takes the highest listed 3.1.x. Equal versions preserve AMD's order. A 64×64 device probe
+context verifies creation and the active provider ID before replay can ask for a render size. It never dispatches.
+The log records the offers, verified version and the reason for a 3.1 selection. Only AMD decides device eligibility.
+[ABI and sources](../../research/fidelityfx-vulkan.md)
+
+**Installation and options.** `vk-fsr-path` selects an absolute directory containing both
+`amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll`. Its default, `auto`, checks
+`vendor-libs/` under the executable directory, then beside the executable. The installer records licence acceptance
+for the pin before fetching anything, checks sizes and hashes, and preserves any different file found there.
+`LICENSE-AMD-FSR-SDK.md` belongs beside the DLLs. The runtime opens local files. AMD publishes no Linux runtime at
+this pin. [Installer manifest](../../../assets/vendor-runtimes.json)
+
+`vk-fsr-mode` takes `native` (1:1 AA, default), `quality`, `balanced`, `performance` or `ultra-performance`.
+The selected provider computes the render size for the actual output size. `vk-fsr-sharpness` runs from 0 to 100
+percent, with zero disabling sharpening. Both menu settings apply on restart.
+
+**Stage 4 producer contract.** Submit one scene before its next reader. Route the consumer to the new output only
+when `vk_view_scene` returns success. A camera's first eligible frame schedules creation on a worker. Pending
+frames draw the original, with no borrowed image held by the worker. The first successful dispatch resets history.
+Each camera keeps its own context. A cut resets just that camera, a size or projection-mode change recreates its
+context, and retirement waits for both outstanding creation and its last GPU submission.
+
+| Stage 4 supplies | What the provider consumes |
+|---|---|
+| Scene colour and domain | Sampled RGBA16F scene-linear HDR, or confirmed perceptual sRGB after tone mapping in RGBA8 UNORM or RGBA16F. Creation declares HDR or non-linear input. Non-linear dispatch specifies sRGB. |
+| Depth and projection | Sampled D32F at render size. Declare near-at-zero or near-at-one, a positive physical near distance, a finite far distance or explicit infinity, vertical FOV in radians and meters per view-space unit. Inverted depth swaps the API's plane endpoints. Infinity uses the SDK sentinel at the far endpoint. |
+| Motion and jitter | Sampled RG16F or RG32F current-to-previous motion at render resolution including moving objects and excluding projection jitter. Signed X/Y scales convert it to pixels, right/down positive. Provide the actual two-axis projection offset in render pixels, including an explicitly known zero. |
+| Exposure and masks | Supply positive pre-exposure and either automatic exposure or a 1×1 R32F exposure image. Optional reactive and transparency/composition masks are sampled render-size R8 UNORM, absent today. |
+| Time and history | Positive elapsed milliseconds for this camera, stable camera identity and family, continuous or first-after-cut. |
+| Output, bounds and lifetime | Separate storage image matching the input colour format at the requested output size. Every surface is a dedicated identity-view 2D image with one mip, layer and sample. Its active rectangle covers the allocation from (0,0). Split-screen producers must isolate packed rectangles. Record outside rendering, order the producer and next reader, and supply the submission timeline value. |
+
+AMD receives image handles and creates its own views. The adapter transitions sampled images from GENERAL to
+shader-read-only, orders writes to the GENERAL storage output, and restores the borrowed layouts on return.
+
+| Condition | What happens |
+|---|---|
+| Missing RGBA16 UNORM storage capability | The capability row names the device requirement. The original scene is used. |
+| Vulkan rejects optional FSR device features | Reports the Vulkan result and retries the ordinary device configuration for original rendering. |
+| Pair unavailable, bad explicit directory, DLL load or missing export | The status identifies the path problem, failed library or entry point. |
+| Version query failed, no eligible offer or unexpected active ID | The device probe reports the query result, missing family or ID mismatch. |
+| AMD offers 3.1 without 4 | The report names the verified 3.1 version and the device/driver eligibility result. The API supplies no finer exclusion reason. |
+| Context creation or dispatch refused | The status reports the operation and FidelityFX return code. The caller uses the original frame. |
+| Temporal data missing or creation pending | No evaluation. No camera is allocated for incomplete input. The end report names missing stage 4 fields. |
+| Size query invalid, render extent mismatched, unsupported surface or crop | No dispatch into the output. The original scene remains available. |
+
+**Tests and known limits.** Build with `uv run python tools/build/build.py --no-game --jobs 4`. Run the self-test
+executable with `--selftest=gfx-vk-fsr` for the driver double or `--selftest=gfx-vk-fsr-real` for a local
+device and library. The latter prints a skip reason when the pair is absent. `gfx-vk-view-replay` compares all
+seven synthetic presented frames against Original when FSR is refused. On Windows, RTX 5080 driver 621.47,
+the real device passed the storage requirement and enabled cooperative matrix, FP8 matrix and compute derivatives. The AMD pair was absent. AMD, Intel, integrated GPUs and Linux
+have not been tested here. **Not run in the game: waits for stage 4.** No FSR image-quality or timing measurement
+exists for this game. [Settings evidence](../../tested/settings.md)
+
 ### NGX ABI
 
 The console game has no DLSS. On PC, selecting `dlss` starts a helper which initialises the installed NGX core and
@@ -147,7 +205,7 @@ separate output. HUD and video stay on the original path. Each split-screen or i
 When a camera leaves or changes size, release waits for its last submission to complete.
 
 **Feature discovery.** An explicit absolute `vk-dlss-path` selects one file. A bad explicit path gives a refusal.
-With the default `auto`, the loader searches beside the executable, then its `libs/` directory. The expected filename
+With the default `auto`, the loader searches `vendor-libs/`, beside the executable, then the legacy `libs/` directory. The expected filename
 is `nvngx_dlss.dll` on Windows and `libnvidia-ngx-dlss.so` on Linux. NGX receives the chosen directory in its
 feature search list. Windows locates the driver core through the installed NGXCore registry entry. Linux opens
 `libnvidia-ngx.so.1`. The installer plan pins the optional Windows download to 310.9.16, 58,956,912 bytes, SHA-256
@@ -475,6 +533,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 |---|---|
 | `runtime/gfx/vk/vk_backend.c/.h` | the `GfxBackend`, the end of a run |
 | `runtime/gfx/vk/vk_ctx.c`, `vk_load.c/.h`, `vk_fns.inc` | instance, device, validation, a lost GPU; loading Vulkan |
+| `runtime/gfx/vk/vk_fsr.c`, `vk_fsr_view.c`, `vk_ffx.c/.h`, `vk_vendor_lib.c/.h` | FSR device negotiation, per-camera dispatch and local library discovery |
 | `runtime/gfx/vk/vk_caps.c` | the capability table (`vk-caps.md`) |
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |

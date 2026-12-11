@@ -45,3 +45,5 @@ The differential and compile parts need a clang: set `MTF_CLANG` (any clang; on 
 `PATH`. The gate fails without one, so those tests cannot be skipped unnoticed. The SM86 tests' SPIR-V parts need the
 Vulkan SDK (`sm86/spirv/sdk.py`); the gate fails without it too. Their specification parts need an SM86 encoding
 specification on the machine (decision 0010): without one they are skipped and the gate says so.
+
+`test_vendor_runtimes.py` validates the optional vendor runtime manifest and its file pins.

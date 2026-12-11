@@ -583,7 +583,30 @@ key = "vk-view-provider"
 env = "MTF_VK_VIEW_PROVIDER"
 type = "str"
 default = "off"
-help = "per-view Vulkan provider: off (original), copy (1:1 diagnostic), dlss (requires temporal inputs)"
+help = "per-view Vulkan provider: off (original), copy (1:1 diagnostic), fsr or dlss (require temporal inputs)"
+
+[[option]]
+key = "vk-fsr-mode"
+env = "MTF_VK_FSR_MODE"
+type = "str"
+default = "native"
+help = "FSR render size: native AA, quality, balanced, performance or ultra-performance"
+
+[[option]]
+key = "vk-fsr-sharpness"
+env = "MTF_VK_FSR_SHARPNESS"
+type = "int"
+default = "0"
+min = 0
+max = 100
+help = "FSR sharpening strength in percent (0 disables sharpening)"
+
+[[option]]
+key = "vk-fsr-path"
+env = "MTF_VK_FSR_PATH"
+type = "str"
+default = "auto"
+help = "absolute directory containing both AMD Vulkan runtime libraries"
 
 [[option]]
 key = "vk-dlss-mode"
@@ -604,7 +627,7 @@ key = "vk-dlss-path"
 env = "MTF_VK_DLSS_PATH"
 type = "str"
 default = "auto"
-help = "absolute path to the DLSS feature library (takes precedence over the executable directory and its libs folder)"
+help = "absolute path to the DLSS feature library (takes precedence over vendor-libs and the executable directory)"
 
 [[option]]
 key = "vk-pools"
@@ -1339,7 +1362,26 @@ page = "advanced"
 section = "rendering"
 kind = "choice"
 applies = "restart"
-choices = [{ value = "off" }, { value = "copy" }, { value = "dlss" }]
+choices = [{ value = "off" }, { value = "copy" }, { value = "fsr" }, { value = "dlss" }]
+
+[[row]]
+setting = "vk-fsr-mode"
+page = "advanced"
+section = "rendering"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "native" }, { value = "quality" }, { value = "balanced" }, { value = "performance" }, { value = "ultra-performance" }]
+
+[[row]]
+setting = "vk-fsr-sharpness"
+page = "advanced"
+section = "rendering"
+kind = "slider"
+applies = "restart"
+lo = 0
+hi = 100
+step = 1
+unit = "unit.percent"
 
 [[row]]
 setting = "vk-dlss-mode"

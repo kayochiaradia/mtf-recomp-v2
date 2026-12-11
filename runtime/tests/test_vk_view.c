@@ -107,13 +107,16 @@ static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *c
 
 static void t_vk_view_replay(Cpu *c) {
     if (st_vk_skipped("gfx-vk-view-replay")) return;
-    char was[32], previous_path[2048], dir[3][1000], path[1100];
+    char was[32], previous_path[2048], fsr_path[2048], dir[4][1000], path[1100];
     snprintf(previous_path, sizeof previous_path, "%s", cfg_str("vk-dlss-path"));
+    snprintf(fsr_path, sizeof fsr_path, "%s", cfg_str("vk-fsr-path"));
+    cfg_set("vk-fsr-path", "missing-test-directory", "view self-test");
     cfg_set("vk-dlss-path", "missing-test-library", "view self-test");
     snprintf(was, sizeof was, "%s", cfg_str("vk-view-provider"));
-    ViewCounts off, copy, dlss;
+    ViewCounts off, copy, dlss, fsr;
     if (view_replay("off", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy) &&
-        view_replay("dlss", dir[2], sizeof dir[2], &dlss)) {
+        view_replay("dlss", dir[2], sizeof dir[2], &dlss) && view_replay("fsr", dir[3], sizeof dir[3], &fsr)) {
+        CHECK_EQ(fsr.copies, 0);
         CHECK_EQ(dlss.copies, 0);
         CHECK_EQ(off.copies, 0);
         CHECK_EQ(copy.copies, 4);
@@ -123,18 +126,21 @@ static void t_vk_view_replay(Cpu *c) {
         CHECK_EQ(copy.untouched[VIEW_WINDOW_READ], 1);
         CHECK_EQ(copy.untouched[VIEW_SEQUENCE], 2);
         for (int f = 1; f <= 7; f++) {
-            uint64_t n[3] = {0};
-            uint8_t *png[3];
-            for (int k = 0; k < 3; k++) {
+            uint64_t size;
+            snprintf(path, sizeof path, "%s/view-f%05d.png", dir[0], f);
+            uint8_t *original = plat_file_read(path, &size);
+            for (unsigned k = 1; k < 4; k++) {
+                uint64_t other_size;
                 snprintf(path, sizeof path, "%s/view-f%05d.png", dir[k], f);
-                png[k] = plat_file_read(path, &n[k]);
+                uint8_t *other = plat_file_read(path, &other_size);
+                CHECK(original && other && size && size == other_size && !memcmp(original, other, size));
+                free(other);
             }
-            CHECK(png[0] && png[1] && n[0] && n[0] == n[1] && !memcmp(png[0], png[1], n[0]));
-            CHECK(png[0] && png[2] && n[0] && n[0] == n[2] && !memcmp(png[0], png[2], n[0]));
-            free(png[0]), free(png[1]), free(png[2]);
+            free(original);
         }
     }
     gfx_host_set(NULL);
+    cfg_set("vk-fsr-path", fsr_path, "view self-test");
     cfg_set("vk-dlss-path", previous_path, "view self-test");
     cfg_set("vk-view-provider", was, "view self-test");
 }

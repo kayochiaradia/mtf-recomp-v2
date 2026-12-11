@@ -75,6 +75,16 @@ unsigned vk_view_missing(const ViewProvider *p, const ViewInput *v) {
     if (v->domain == VIEW_DOMAIN_UNKNOWN || (unsigned)v->domain > VIEW_AFTER_TONE_MAP ||
         !(p->domains & (1u << v->domain))) missing |= VIEW_NEEDS_DOMAIN;
     if (!v->storage_output || !v->output.view || !inside(&v->output)) missing |= VIEW_NEEDS_STORAGE;
+    if (!isfinite(v->delta_ms) || v->delta_ms <= 0) missing |= VIEW_NEEDS_FRAME_TIME;
+    if (!isfinite(v->near_plane) || v->near_plane <= 0 ||
+        !(v->planes == VIEW_INFINITE_FAR || (v->planes == VIEW_FINITE_FAR &&
+          isfinite(v->far_plane) && v->far_plane > v->near_plane)) ||
+        !isfinite(v->vertical_fov) || !(v->vertical_fov > 0 && v->vertical_fov < 3.14159265f) ||
+        !isfinite(v->meters_per_unit) || v->meters_per_unit <= 0) missing |= VIEW_NEEDS_PROJECTION;
+    if (!v->color.whole_image || !v->depth.whole_image || !v->motion.whole_image || !v->output.whole_image ||
+        (v->exposure_mode == VIEW_EXPOSURE_IMAGE && !v->exposure.whole_image) ||
+        (v->reactive.image && !v->reactive.whole_image) || (v->transparency.image && !v->transparency.whole_image))
+        missing |= VIEW_NEEDS_WHOLE_IMAGES;
     unsigned required = VIEW_NEEDS_DOMAIN | p->requirements | (p->needs_history ? VIEW_NEEDS_CAMERA | VIEW_NEEDS_CUT : 0);
     if (required & VIEW_NEEDS_MOTION) required |= VIEW_NEEDS_MOTION_SCALE | VIEW_NEEDS_MOTION_CONVENTION;
     if (required & VIEW_NEEDS_EXPOSURE) required |= VIEW_NEEDS_PRE_EXPOSURE;
@@ -98,6 +108,7 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
                           v->output.extent, v->output.rect.extent};
     VkFormat formats[] = {v->color.format, v->depth.format, v->output.format};
     if (h->provider != p || h->camera != v->camera || h->domain != v->domain || h->family != v->family ||
+        (p->requirements & VIEW_NEEDS_PROJECTION && h->planes != (int)v->planes) ||
         h->exposure_mode != (int)v->exposure_mode || h->depth_direction != v->depth_direction || h->clip_minus_one != v->clip_minus_one ||
         memcmp(h->sizes, sizes, sizeof sizes) || memcmp(h->formats, formats, sizeof formats)) {
         release(h);
@@ -107,15 +118,17 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
             return 0;
         }
         h->exposure_mode = v->exposure_mode;
+        h->planes = v->planes;
         h->depth_direction = v->depth_direction, h->clip_minus_one = v->clip_minus_one;
         h->provider = p, h->camera = v->camera, h->domain = v->domain, h->family = v->family;
         memcpy(h->sizes, sizes, sizeof sizes);
         memcpy(h->formats, formats, sizeof formats);
     }
     if (v->cut == VIEW_FIRST_AFTER_CUT) p->reset(h->state);
+    if (p->pending && p->pending(h->state)) { h->seen = 1; return 0; }
     h->last_submission = v->submission;
     if (p->evaluate(h->state, cb, v)) {
-        h->seen = 1;
+        h->seen = h->evaluated = 1;
         return 1;
     }
     release(h);
@@ -134,7 +147,7 @@ int vk_view_evaluate(ViewSession *s, const ViewProvider *p, VkCommandBuffer cb, 
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
         ViewHistory *h = &s->views[i];
         if (h->provider && h->camera == v->camera && h->family == v->family)
-            return !h->seen && evaluate(h, p, cb, v);
+            return !h->evaluated && evaluate(h, p, cb, v);
         if (!h->provider && !empty) empty = h;
     }
     return empty && evaluate(empty, p, cb, v);
@@ -143,10 +156,25 @@ int vk_view_evaluate(ViewSession *s, const ViewProvider *p, VkCommandBuffer cb, 
 void vk_view_end_frame(ViewSession *s) {
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
         if (!s->views[i].seen) release(&s->views[i]);
-        s->views[i].seen = 0;
+        s->views[i].seen = s->views[i].evaluated = 0;
     }
 }
 
 void vk_view_close(ViewSession *s) {
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) release(&s->views[i]);
+}
+
+void vk_view_retire(ViewRetired **list, ViewRetired *camera, uint64_t fence) {
+    camera->fence = fence;
+    camera->next = *list;
+    *list = camera;
+}
+
+void vk_view_collect(ViewRetired **list, uint64_t completed, void (*dispose)(ViewRetired *)) {
+    while (*list) {
+        ViewRetired *camera = *list;
+        if (camera->fence > completed) { list = &camera->next; continue; }
+        *list = camera->next;
+        dispose(camera);
+    }
 }

@@ -18,6 +18,10 @@ static wchar_t *wide(const char *s) {
     return w;
 }
 
+int plat_path_absolute(const char *s) {
+    return (*s && s[1] == ':' && (s[2] == '/' || s[2] == '\\')) || !strncmp(s, "\\\\", 2);
+}
+
 int plat_file_create(const char *path, uint64_t size) {
     wchar_t *w = wide(path);
     if (!w) return 0;

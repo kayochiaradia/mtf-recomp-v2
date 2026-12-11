@@ -17,7 +17,3 @@ void *plat_ngx_core(void) {
 int plat_ngx_directory(const char *s, wchar_t *out, size_t cap) {
     return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, out, (int)cap) > 0;
 }
-int plat_ngx_absolute(const char *s) {
-    return (*s && s[1] == ':' && (s[2] == '/' || s[2] == '\\')) || !strncmp(s, "\\\\", 2);
-}
-

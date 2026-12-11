@@ -24,6 +24,9 @@ typedef struct {
     VkPhysicalDeviceRobustness2FeaturesEXT robust2;
     VkPhysicalDeviceIndexTypeUint8FeaturesEXT u8;
     VkPhysicalDeviceFaultFeaturesEXT fault;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix;
+    VkPhysicalDeviceShaderFloat8FeaturesEXT fp8;
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives;
     VkPhysicalDeviceDiagnosticsConfigFeaturesNV nvdiag;
     VkExtensionProperties *ext;
     uint32_t next;
@@ -54,6 +57,10 @@ static void probe_read(VkPhysicalDevice pd, Probe *p) {
         p->s.pNext = chain;                                                                                            \
         chain = &p->s;                                                                                                 \
     }
+    LINK(matrix, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)
+    LINK(fp8, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME)
+    LINK(derivatives, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
+         VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)
     LINK(clip, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT, VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME)
     LINK(border, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT,
          VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME)
@@ -84,6 +91,17 @@ typedef struct {
 } Row;
 
 #define T(fn) static int fn(VkPhysicalDevice pd, const Probe *p, VkCaps *c)
+// doc: docs/dev/reference/vk-caps.md#fidelityfx-upscaling
+T(t_fsr_matrix) { return c->fsr_matrix = p->matrix.cooperativeMatrix; }
+T(t_fsr_fp8) {
+    return c->fsr_matrix_fp8 = p->matrix.cooperativeMatrix && p->fp8.shaderFloat8 && p->fp8.shaderFloat8CooperativeMatrix;
+}
+T(t_fsr_derivatives) {
+    return c->fsr_derivatives = p->derivatives.computeDerivativeGroupLinear || p->derivatives.computeDerivativeGroupQuads;
+}
+T(t_fsr_storage) {
+    return c->fsr_storage = fmt_ok(pd, VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+}
 // doc: docs/dev/reference/vk-caps.md#ngx-super-sampling
 T(t_ngx) { (void)pd; return c->ngx_candidate = p->p.properties.vendorID == 0x10de; }
 T(t_api) { (void)pd, (void)c; return p->p.properties.apiVersion >= VK_API_VERSION_1_3; }
@@ -207,6 +225,10 @@ static const Row ROWS[] = {
      "a lost GPU is reported without the driver's fault addresses", 'O', t_fault},
     {"nv-diagnostics", "VK_NV_device_diagnostics_config (with --vk-serial: shader error details in a lost GPU's dump)",
      "a lost GPU's dump has no shader error details", 'O', t_nvdiag},
+    {"fsr-matrix", "cooperative matrix", "AMD selects from the available implementations", 'O', t_fsr_matrix},
+    {"fsr-matrix-fp8", "FP8 cooperative matrix", "AMD selects from the available implementations", 'O', t_fsr_fp8},
+    {"fsr-derivatives", "compute shader derivatives", "AMD selects from the available implementations", 'O', t_fsr_derivatives},
+    {"fsr-storage", "RGBA16 UNORM storage-image load", "original scene rendering", 'O', t_fsr_storage},
     {"ngx-candidate", "NVIDIA adapter eligible for NGX probing", "original scene rendering", 'O', t_ngx},
     {"swapchain", "VK_KHR_swapchain (a window)", "off-screen only (no window)", 'O', t_swapchain},
     {"memory-budget", "VK_EXT_memory_budget (the driver's usage and budget per memory heap)",
@@ -273,6 +295,8 @@ void vk_caps_log(const VkCaps *c) {
         {"multi-draw-indirect", c->multi_draw_indirect}, {"draw-indirect-first-instance", c->indirect_first_instance},
         {"draw-indirect-count", c->draw_indirect_count},
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
+        {"fsr-matrix", c->fsr_matrix}, {"fsr-matrix-fp8", c->fsr_matrix_fp8}, {"fsr-derivatives", c->fsr_derivatives},
+        {"fsr-storage", c->fsr_storage},
         {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
         {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
@@ -310,9 +334,12 @@ static VkPhysicalDeviceRobustness2FeaturesEXT g_robust2;
 static VkPhysicalDeviceIndexTypeUint8FeaturesEXT g_u8;
 static VkPhysicalDeviceFaultFeaturesEXT g_fault;
 static VkDeviceDiagnosticsConfigCreateInfoNV g_nvdiag;
+static VkPhysicalDeviceCooperativeMatrixFeaturesKHR g_matrix;
+static VkPhysicalDeviceShaderFloat8FeaturesEXT g_fp8;
+static VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR g_derivatives;
 static const char *g_ext[16];
 
-void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char ***ext, uint32_t *n_ext, void **features) {
+void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, const char ***ext, uint32_t *n_ext, void **features) {
     Probe p;
     probe_read(pd, &p);
     uint32_t n = 0;
@@ -336,6 +363,22 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char **
 #define LINK(s)                                                                                                        \
     s.pNext = chain;                                                                                                   \
     chain = &s;
+    if (fsr && caps->fsr_matrix) {
+        g_ext[n++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
+        g_matrix = p.matrix;
+        g_matrix.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+        LINK(g_matrix)
+    }
+    if (fsr && caps->fsr_matrix_fp8) {
+        g_ext[n++] = VK_EXT_SHADER_FLOAT8_EXTENSION_NAME;
+        g_fp8 = p.fp8;
+        LINK(g_fp8)
+    }
+    if (fsr && caps->fsr_derivatives) {
+        g_ext[n++] = VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME;
+        g_derivatives = p.derivatives;
+        LINK(g_derivatives)
+    }
     if (caps->depth_clip_control) {
         g_ext[n++] = VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME;
         g_clip = (VkPhysicalDeviceDepthClipControlFeaturesEXT){VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT,

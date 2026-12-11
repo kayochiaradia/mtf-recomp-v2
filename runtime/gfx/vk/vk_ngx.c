@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "vk_ngx.h"
+#include "vk_vendor_lib.h"
 #include "platform/plat_ngx.h"
 
 #ifdef _WIN32
@@ -13,13 +14,14 @@
 static const char *find_model(NgxLibrary *lib, const char *explicit_path) {
     char path[2048], exe[1800];
     if (*explicit_path && strcmp(explicit_path, "auto")) {
-        if (!plat_ngx_absolute(explicit_path) || strlen(explicit_path) >= sizeof path)
+        if (!plat_path_absolute(explicit_path) || strlen(explicit_path) >= sizeof path)
             return "vk-dlss-path needs an absolute feature library path";
         strcpy(path, explicit_path);
     } else {
-        if (!plat_exe_dir(exe, sizeof exe)) return "cannot determine executable directory";
-        snprintf(path, sizeof path, "%s/%s", exe, MODEL);
-        if (!plat_file_exists(path)) snprintf(path, sizeof path, "%s/libs/%s", exe, MODEL);
+        if (!vk_vendor_find(path, sizeof path, MODEL, NULL)) {
+            if (!plat_exe_dir(exe, sizeof exe)) return "cannot determine executable directory";
+            snprintf(path, sizeof path, "%s/libs/%s", exe, MODEL);   // older DLSS installations
+        }
     }
     if (!plat_file_exists(path)) return "feature DLL missing (install DLSS or set vk-dlss-path)";
     char *name = strrchr(path, '/');

@@ -708,6 +708,12 @@
           }
         },
         {
+          "label": "FSR",
+          "set": {
+            "vk-view-provider": "\"fsr\""
+          }
+        },
+        {
           "label": "DLSS",
           "set": {
             "vk-view-provider": "\"dlss\""
@@ -716,6 +722,48 @@
       ],
       "defaults": {
         "vk-view-provider": "\"off\""
+      }
+    },
+    {
+      "id": "vk-fsr-mode",
+      "label": "FSR mode",
+      "group": "Advanced",
+      "help": "Select the reconstruction mode for each 3D view.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "Native AA",
+          "set": {
+            "vk-fsr-mode": "\"native\""
+          }
+        },
+        {
+          "label": "Quality",
+          "set": {
+            "vk-fsr-mode": "\"quality\""
+          }
+        },
+        {
+          "label": "Balanced",
+          "set": {
+            "vk-fsr-mode": "\"balanced\""
+          }
+        },
+        {
+          "label": "Performance",
+          "set": {
+            "vk-fsr-mode": "\"performance\""
+          }
+        },
+        {
+          "label": "Ultra performance",
+          "set": {
+            "vk-fsr-mode": "\"ultra-performance\""
+          }
+        }
+      ],
+      "defaults": {
+        "vk-fsr-mode": "\"native\""
       }
     },
     {

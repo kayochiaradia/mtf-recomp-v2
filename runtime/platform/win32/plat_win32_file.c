@@ -19,6 +19,13 @@ static wchar_t *wide(const char *s) {
     return w;
 }
 
+void *plat_lib_open_local(const char *path) {
+    wchar_t *name = wide(path);
+    HMODULE module = name ? LoadLibraryExW(name, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) : NULL;
+    free(name);
+    return module;
+}
+
 struct PlatFile { HANDLE h; };
 
 PlatFile *plat_file_open(const char *path) {

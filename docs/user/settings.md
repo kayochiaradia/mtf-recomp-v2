@@ -336,7 +336,24 @@ Default: Original. Takes effect the next time the game starts. In `settings.toml
 |---|---|
 | Original | Use the original rendering path. |
 | Copy (1:1) | Copy eligible views at their original size. |
+| FSR | Use the FSR version offered for this GPU once temporal inputs are available. |
 | DLSS | Probe NVIDIA DLSS. Rendering stays original until temporal inputs are available. |
+
+**FSR mode** Select the reconstruction mode for each 3D view.
+
+Default: Native AA. Takes effect the next time the game starts. In `settings.toml`: `vk-fsr-mode`.
+
+| Choice | What it does |
+|---|---|
+| Native AA | Native render size. |
+| Quality | Use the render size FSR recommends for this mode. |
+| Balanced | Use the render size FSR recommends for this mode. |
+| Performance | Use the render size FSR recommends for this mode. |
+| Ultra performance | Use the render size FSR recommends for this mode. |
+
+**FSR sharpness** Sharpen the reconstructed image. Zero disables sharpening.
+
+Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `vk-fsr-sharpness`.
 
 **DLSS mode** Select the reconstruction mode for each 3D view.
 

@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "runtimes": [
+    {
+      "repository": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+      "commit": "7539ae8b6568ad29ed78a753404351daf3b5cca7",
+      "tag": "v2.4.0",
+      "platform": "windows-x86_64",
+      "destination": "vendor-libs",
+      "license": "AMD FSR SDK license",
+      "license_url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/docs/license.md",
+      "files": [
+        {
+          "source": "Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll",
+          "name": "amd_fidelityfx_loader_vk.dll",
+          "bytes": 39184,
+          "sha256": "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9",
+          "option": "vk-view-provider",
+          "value": "fsr"
+        },
+        {
+          "source": "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll",
+          "name": "amd_fidelityfx_upscaler_vk.dll",
+          "bytes": 36135696,
+          "sha256": "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7",
+          "option": "vk-view-provider",
+          "value": "fsr"
+        },
+        {
+          "source": "Kits/FidelityFX/docs/license.md",
+          "name": "LICENSE-AMD-FSR-SDK.md",
+          "bytes": 65770,
+          "sha256": "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb",
+          "option": "vk-view-provider",
+          "value": "fsr"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/NVIDIA/DLSS",
+      "commit": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+      "tag": "v310.9.16",
+      "platform": "windows-x86_64",
+      "destination": "vendor-libs",
+      "license": "NVIDIA RTX SDKs license",
+      "license_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt",
+      "files": [
+        {
+          "source": "lib/Windows_x86_64/rel/nvngx_dlss.dll",
+          "name": "nvngx_dlss.dll",
+          "bytes": 58956912,
+          "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+          "option": "vk-view-provider",
+          "value": "dlss"
+        },
+        {
+          "source": "lib/Windows_x86_64/rel/nvngx_dlssg.dll",
+          "name": "nvngx_dlssg.dll",
+          "bytes": 7506544,
+          "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+          "option": "framegen",
+          "provider": "dlssg",
+          "planned": true
+        }
+      ]
+    }
+  ]
+}

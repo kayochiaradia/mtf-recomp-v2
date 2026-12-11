@@ -63,3 +63,5 @@ unless the row says so. GPL projects (Longshot and others) and nxnative are read
 
 Later phases that port mkw-recomp modules (graphics, audio, the SM86 translator) add one row per module, with its commit and the
 files that carry it, in the same change.
+
+AMD FSR SDK v2.4.0, commit `7539ae8b6568ad29ed78a753404351daf3b5cca7`. The Vulkan C ABI in `runtime/gfx/vk/vk_ffx.h` describes a subset of AMD's MIT-licensed public headers. The optional binaries carry AMD's separate FSR SDK licence and are obtained by the installer. [Source and licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/docs/license.md)

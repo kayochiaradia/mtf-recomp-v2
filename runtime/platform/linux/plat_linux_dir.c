@@ -15,6 +15,8 @@
 
 #include "../platform.h"
 
+int plat_path_absolute(const char *s) { return *s == '/'; }
+
 int plat_file_create(const char *path, uint64_t size) {
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
     if (fd < 0) return 0;

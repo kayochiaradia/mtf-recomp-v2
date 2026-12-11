@@ -15,3 +15,5 @@
 | `flicker.py` | Finds flicker in consecutive screenshots (`--shots a-b`): a tile unlike both neighbour frames while those agree; prints frames and regions, writes a contact sheet (`--sheet`) and JSON; exit 1 when anything is flagged |
 
 Captures and dumped shaders hold the game's data: they stay under `build/`.
+
+`check_ffx_abi.py` compiles size, offset and constant checks against local AMD SDK headers.

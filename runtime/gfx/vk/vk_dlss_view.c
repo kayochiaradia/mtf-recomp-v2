@@ -3,14 +3,13 @@
 #include "vk_dlss_internal.h"
 
 typedef struct Camera {
+    ViewRetired retired;
     NgxParams *params;
     NgxHandle *feature;
     int reset;
-    uint64_t fence;
-    struct Camera *next;
 } Camera;
 
-static Camera *retired;
+static ViewRetired *retired;
 
 static int equal(VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; }
 
@@ -113,27 +112,21 @@ static void reset(void *state) { ((Camera *)state)->reset = 1; }
 
 static void retire(void *state, uint64_t fence) {
     Camera *camera = state;
-    camera->fence = fence;
-    camera->next = retired;
-    retired = camera;
+    vk_view_retire(&retired, &camera->retired, fence);
 }
 
-void vk_dlss_collect(uint64_t completed) {
-    Camera **link = &retired;
-    while (*link) {
-        Camera *camera = *link;
-        if (camera->fence > completed) { link = &camera->next; continue; }
-        *link = camera->next;
-        if (camera->feature) vk_dlss_api()->release(camera->feature);
-        if (camera->params) vk_dlss_api()->dispose(camera->params);
-        free(camera);
-    }
+static void dispose(ViewRetired *node) {
+    Camera *camera = (Camera *)node;
+    if (camera->feature) vk_dlss_api()->release(camera->feature);
+    if (camera->params) vk_dlss_api()->dispose(camera->params);
+    free(camera);
 }
+
+void vk_dlss_collect(uint64_t completed) { vk_view_collect(&retired, completed, dispose); }
 
 const ViewProvider vk_view_dlss = {
     .domains = 1u << VIEW_LINEAR, .needs_history = 1,
-    .requirements = VIEW_NEEDS_COLOR | VIEW_NEEDS_DEPTH | VIEW_NEEDS_STORAGE | VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER |
-                    VIEW_NEEDS_DEPTH_DIRECTION | VIEW_NEEDS_EXPOSURE,
+    .requirements = VIEW_TEMPORAL_INPUTS,
     .render_size = vk_dlss_render_size, .accepts = accepts, .init = camera_init, .evaluate = evaluate,
     .reset = reset, .destroy = retire,
 };
