@@ -4,7 +4,9 @@
 // Adrià; from totk-pc-recomp, MIT): flat tables of 32-bit offsets from an anchor function, one slot per guest
 // instruction, the musttail jump, the preemption check on every indirect call. Changed: one table per range of
 // adjacent modules (the module window and the host-function window are 4 GiB apart), a miss first tries the guest's
-// setjmp owners (a guest longjmp ends in a branch to the middle of the function that called setjmp: sjlj.c).
+// setjmp owners (a guest longjmp ends in a branch to the middle of the function that called setjmp: sjlj.c), and the
+// tables are reserved whole but committed only up to each module's last function (an empty slot is 0, not a filled
+// sentinel), so the NRO's 128 MiB slot and the data of a module cost no memory until code is there.
 #include "dispatch.h"
 
 #include <stdarg.h>
@@ -16,12 +18,14 @@
 #include "platform/platform.h"
 #include "sjlj.h"
 
-#define EMPTY INT32_MIN
+#define EMPTY 0   // the anchor is not a guest function, so offset 0 is never a real entry; fresh pages read as empty
 #define MAX_RANGES 4
 #define MAX_MODS 16
 #define MERGE_GAP (256ull << 20)   // modules closer than this share one table
 
-typedef struct { uint64_t lo, hi; int32_t *tab; } Range;
+// [lo, hi) is what the layout reserved (the table is reserved for all of it); [lo, ext) is what holds functions and is
+// committed: ext only grows, and is published after the entries it covers are written (an NRO arrives at run time).
+typedef struct { uint64_t lo, hi, ext; int32_t *tab; } Range;
 static Range ranges[MAX_RANGES];
 static int nranges;
 static const RtModule *mods[MAX_MODS];
@@ -45,14 +49,37 @@ void rt_fatal(const char *fmt, ...) {
     plat_exit(70);
 }
 
-static Range *range_of(uint64_t pc) {
+static Range *range_in(uint64_t pc) {   // the table reserved for pc, committed or not
     for (int i = 0; i < nranges; i++)
         if (pc - ranges[i].lo < ranges[i].hi - ranges[i].lo) return &ranges[i];
     return NULL;
 }
 
+static Range *range_of(uint64_t pc) {   // the table that holds pc's entry: the lookup's range check
+    const int n = nranges;                // read once: the acquire load below would make the compiler re-read it
+    for (int i = 0; i < n; i++) {
+        uint64_t ext = __atomic_load_n(&ranges[i].ext, __ATOMIC_ACQUIRE);
+        if (pc - ranges[i].lo < ext - ranges[i].lo) return &ranges[i];
+    }
+    return NULL;
+}
+
+// Commits the table pages m's functions need and returns the extent to publish once fill() has written them.
+// doc: docs/dev/reference/loader.md#dispatch
+static uint64_t commit_for(const Range *r, const RtModule *m) {
+    uint64_t page = plat_page_size();
+    uint64_t end = m->addrs[m->count - 1] + 4;   // a table entry covers 4 guest bytes and is 4 bytes: the same offset
+    uint64_t ext = r->lo + ((end - r->lo + page - 1) & ~(page - 1));
+    if (ext > r->hi) ext = r->hi;
+    if (ext <= r->ext) return r->ext;
+    uint64_t from = (r->ext - r->lo) & ~(page - 1), to = (ext - r->lo + page - 1) & ~(page - 1);
+    if (!plat_mem_commit((uint64_t)(uintptr_t)r->tab + from, to - from))
+        rt_fatal("dispatch: cannot commit %llu KiB of table for %s", (unsigned long long)((to - from) >> 10), m->name);
+    return ext;
+}
+
 static void fill(const RtModule *m) {
-    Range *r = range_of(m->base);
+    Range *r = range_in(m->base);
     if (!r || m->base + m->size > r->hi) rt_fatal("dispatch: module %s outside every table", m->name);
     for (uint64_t i = 0; i < m->count; i++) {
         uint64_t a = m->addrs[i];
@@ -61,10 +88,20 @@ static void fill(const RtModule *m) {
                      (unsigned long long)i, (unsigned long long)a, (unsigned long long)m->base,
                      (unsigned long long)m->size);
         intptr_t d = (intptr_t)(uintptr_t)m->fns[i] - ANCHOR;
-        if (d <= INT32_MIN || d > INT32_MAX) rt_fatal("dispatch: %s function %#llx too far from the anchor", m->name,
+        if (d == EMPTY || d <= INT32_MIN || d > INT32_MAX) rt_fatal("dispatch: %s function %#llx too far from the anchor", m->name,
                                                       (unsigned long long)a);
         r->tab[(a - r->lo) >> 2] = (int32_t)d;
     }
+}
+
+// Commit, fill, then publish, in that order: a thread that sees the new extent finds every entry in place.
+static void install(const RtModule *m) {
+    if (!m->count) return;   // an empty slot (the NRO's) gets its pages when its functions arrive
+    Range *r = range_in(m->base);
+    if (!r) rt_fatal("dispatch: module %s outside every table", m->name);
+    uint64_t ext = commit_for(r, m);
+    fill(m);
+    if (ext > r->ext) __atomic_store_n(&r->ext, ext, __ATOMIC_RELEASE);
 }
 
 void rt_dispatch_init(const RtModule *list, int count) {
@@ -85,24 +122,23 @@ void rt_dispatch_init(const RtModule *list, int count) {
             ranges[nranges - 1].hi = s[i]->base + s[i]->size;
         } else {
             if (nranges == MAX_RANGES) rt_fatal("dispatch: too many module ranges");
-            ranges[nranges++] = (Range){s[i]->base, s[i]->base + s[i]->size, NULL};
+            ranges[nranges++] = (Range){s[i]->base, s[i]->base + s[i]->size, s[i]->base, NULL};
         }
         mods[nmods++] = s[i];
     }
     for (int i = 0; i < nranges; i++) {
         uint64_t n = (ranges[i].hi - ranges[i].lo) >> 2;
-        ranges[i].tab = plat_mem_alloc(n * sizeof(int32_t));
-        if (!ranges[i].tab) rt_fatal("dispatch: no memory for a table of %llu entries", (unsigned long long)n);
-        for (uint64_t k = 0; k < n; k++) ranges[i].tab[k] = EMPTY;
+        ranges[i].tab = plat_mem_reserve_any(n * sizeof(int32_t));
+        if (!ranges[i].tab) rt_fatal("dispatch: no address space for a table of %llu entries", (unsigned long long)n);
     }
-    for (int i = 0; i < count; i++) fill(s[i]);
+    for (int i = 0; i < count; i++) install(s[i]);
 }
 
 void rt_dispatch_add(const RtModule *m) {
     for (int i = 0; i < nmods; i++)
         if (mods[i]->base == m->base && mods[i]->size == m->size && mods[i]->count == 0) {
             mods[i] = m;
-            fill(m);
+            install(m);
             return;
         }
     rt_fatal("dispatch: %s at %#llx is not a slot the layout reserved", m->name, (unsigned long long)m->base);
@@ -143,8 +179,7 @@ const char *rt_guest_name(uint64_t pc, char *buf, int size) {
 static void __attribute__((noreturn, noinline)) miss(Cpu *c) {
     rt_sj_resume(c);   // returns only when no setjmp owner covers c->pc
     char a[80], b[80];
-    Range *r = range_of(c->pc);
-    const char *why = !r ? "outside every module" : (c->pc & 3) ? "misaligned" : "not a function start";
+    const char *why = !range_in(c->pc) ? "outside every module" : (c->pc & 3) ? "misaligned" : "not a function start";
     rt_fatal("dispatch: indirect call to %s (%s), from lr %s", rt_guest_name(c->pc, a, sizeof a), why,
              rt_guest_name(c->x[30], b, sizeof b));
 }

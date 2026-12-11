@@ -55,6 +55,7 @@ int64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, int reset) 
 void *plat_mem_alloc(size_t n) {   // tracked too: the replayer's pools are host memory from here
     return VirtualAlloc(NULL, n, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
 }
+void *plat_mem_reserve_any(size_t n) { return VirtualAlloc(NULL, n, MEM_RESERVE, PAGE_NOACCESS); }
 void plat_mem_free(void *p, size_t n) {
     (void)n;
     if (p) VirtualFree(p, 0, MEM_RELEASE);

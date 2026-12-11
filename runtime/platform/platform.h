@@ -147,6 +147,9 @@ int plat_mem_commit(uint64_t addr, uint64_t n);     // read-write pages inside a
 int plat_mem_decommit(uint64_t addr, uint64_t n);   // pages dropped and inaccessible again; 1 on success
 int plat_mem_protect(uint64_t addr, uint64_t n, int prot);   // committed pages only; 1 on success
 void *plat_mem_alloc(size_t n);             // host pages anywhere, read-write and zeroed (NULL on failure)
+// n bytes of address space anywhere, no access and no write tracking (NULL on failure): plat_mem_commit makes pages of
+// it read-write and zeroed, plat_mem_free gives it all back. For a big table that is mostly never used.
+void *plat_mem_reserve_any(size_t n);
 // The pages of [addr, addr+n) (inside one reservation) the CPU wrote since the last reset (reset: from now on):
 // their addresses in pages[] (room for n / 4096). The count; -1 when this host does not track writes.
 int64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, int reset);
