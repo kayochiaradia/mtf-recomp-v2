@@ -79,6 +79,29 @@
       }
     },
     {
+      "id": "slot-phase",
+      "label": "Picture timing",
+      "group": "Graphics",
+      "help": "When each finished picture goes to the screen. The game keeps its own 60 frames a second either way; this decides how long a picture that is ready waits for its turn, which is part of how soon the game answers a button.",
+      "choices": [
+        {
+          "label": "Follow the game",
+          "set": {
+            "slot-phase": "\"follow\""
+          }
+        },
+        {
+          "label": "Console clock",
+          "set": {
+            "slot-phase": "\"fixed\""
+          }
+        }
+      ],
+      "defaults": {
+        "slot-phase": "\"fixed\""
+      }
+    },
+    {
       "id": "cursor-hide",
       "label": "Hide mouse pointer",
       "group": "Graphics",

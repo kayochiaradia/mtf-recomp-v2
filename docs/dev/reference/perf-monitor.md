@@ -263,10 +263,6 @@ at Dev with the RAM, CPU and VRAM lines), and the end of the run gives its cost.
 
 ## Known problems
 
-- While any overlay list is shown, the present thread shows the last picture again when no new frame came within
-  10 ms (`vk_present.c` `next_frame`, `reshow`: meant for a paused game under the open menu). With the monitor always
-  on, a frame that comes late by more than that gets the previous picture presented once more first. The fix (reshow
-  only after a longer gap, or only for the menu's list) belongs to the Vulkan back end and is left to its developer.
 - The GPU time ring of `vk_gputime.c` is written by the completion thread with plain stores and read by the monitor's
   thread (as `vk_present.c`'s frame table reads it): a value read during its write may be a frame's old or new time.
   It is a display value; the ring was not changed in this work.

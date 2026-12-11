@@ -74,6 +74,10 @@ typedef struct GfxBackend {
     void (*write_texels)(const GfxTexels *t);
     void (*host_write)(const GfxHostWrite *w);       // any thread (the decoder's), no front-end lock held
     void (*finish)(void);                            // end of the run: write out what is pending
+    // What a presented picture needs: the 95th percentile of the recent frames' time from the game's present call to
+    // their work done on the GPU (ns), 0 while not known; NULL: a back end without the measure. slot-phase = follow's
+    // target (frame-pipeline.md#pacing). Any thread.
+    uint64_t (*present_cost)(void);
 } GfxBackend;
 
 // What the front end gives every back end (nvn_backend.c): guest memory behind a GPU address, the interned

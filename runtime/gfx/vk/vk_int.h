@@ -475,6 +475,9 @@ void vk_sync_enqueue(VkJob *j);    // guest thread, in submission order; the job
 uint64_t vk_sync_fence(void);
 uint64_t vk_sync_completed(void);
 int vk_sync_wait(uint64_t value, uint64_t timeout_ns);
+// When the completion thread published value as done (plat_now_ns), for one of the last 1,024 values completed; 0
+// otherwise. The present thread's measure of a frame's GPU work done, whenever it gets to the frame.
+uint64_t vk_sync_done_ns(uint64_t value);
 void vk_sync_drain(void);          // everything enqueued is done
 void vk_sync_thread_mark(const char *name);   // the calling thread is one of the back end's own (at its start)
 const char *vk_sync_own_thread(void);         // the calling thread's name if it is one of the back end's, else NULL
@@ -498,6 +501,9 @@ typedef struct {
 int vk_present_init(const VkPresentOptions *o);
 // Replay thread: records the copy of the presented texture into a frame image of the back end (job j's commands).
 void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb);
+// The 95th percentile of the last 64 paced frames' time from the game's present call to their GPU work done (ns);
+// 0 until 16 are known. GfxBackend.present_cost. doc: docs/dev/reference/vk-present.md#the-frame
+uint64_t vk_present_cost(void);
 void vk_present_after_submit(uint64_t seq);   // the frame's work is queued: the present thread may take it
 void vk_present_stop(void);
 void vk_present_stats_log(void);

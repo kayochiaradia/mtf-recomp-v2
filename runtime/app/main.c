@@ -290,6 +290,7 @@ int mtf_main(int argc, char **argv) {
     // checked and reach the copies. doc: docs/dev/reference/settings.md#appliers-and-capabilities
     input_settings();
     kern_ipc_settings();
+    nvn_pace_settings();
     vk_present_settings();
     vk_live_settings();
     ui_settings();

@@ -17,6 +17,10 @@ void nvn_procs_register_hosts(void);
 // finish.
 void nvn_front_report(void);
 
+// The front end's settings (slot-phase, nvn_pace.c): its applier and its copy, registered by the composition root
+// before the settings file is read. doc: docs/dev/reference/frame-pipeline.md#pacing
+void nvn_pace_settings(void);
+
 // Called after each present (any window), with the frame count so far and the display time; the composition root
 // ends a bounded run from here (--frames, --seconds). One hook.
 void nvn_set_present_hook(void (*fn)(uint64_t frames, uint64_t display_ns));

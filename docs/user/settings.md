@@ -29,6 +29,16 @@ Default: FIFO (V-Sync). Takes effect at once. In `settings.toml`: `present-mode`
 | Mailbox | The newest picture is shown at each refresh, without a queue: no tearing and no added delay. |
 | Immediate | Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear. |
 
+**Picture timing** When each finished picture goes to the screen. The game keeps its own 60 frames a second either way;
+this decides how long a picture that is ready waits for its turn, which is part of how soon the game answers a button.
+
+Default: Console clock. Takes effect at once. In `settings.toml`: `slot-phase`.
+
+| Choice | What it does |
+|---|---|
+| Follow the game | The 60 Hz turns move, a fraction of a millisecond a frame, to just after the game sends each picture: a ready picture waits about 2 to 8 ms instead of anything up to a whole frame. A picture the game sends late is shown that soon after it, instead of a frame later. |
+| Console clock | The turns stay on one fixed 60 Hz clock, as the console's display does: a ready picture waits for the next turn, 0 to 17 ms by chance, and a picture the game sends late waits one whole frame more. |
+
 ### Window
 
 **Hide mouse pointer** On hides the mouse pointer over the game as soon as you use a controller, or when the mouse rests

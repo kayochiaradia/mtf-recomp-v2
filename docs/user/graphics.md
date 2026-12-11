@@ -22,6 +22,8 @@ menu's Graphics tab, Window, turns either off. Closing the window ends the game.
 | `--present-mode fifo` (default) | V-Sync: each frame waits for your monitor's next refresh, as the console's display does (choose this on a Steam Deck in Game Mode) |
 | `--present-mode mailbox` | as `auto`, asked for by name |
 | `--present-mode immediate` | each frame at once: may tear |
+| `--slot-phase fixed` (default) | the menu's Picture timing, Console clock: each finished picture waits for the next turn of a fixed 60 Hz clock, as the console's display does (0 to 17 ms, by chance) |
+| `--slot-phase follow` | Picture timing, Follow the game: the 60 Hz turns move, at most a quarter of a millisecond a frame, to just after the game sends each picture, so a ready picture waits less; not yet measured on a monitor that is on, so not the default |
 | `--precise-wait 1` (default) | the game's waits between frames end on time (a timer kept for the purpose, then a short busy wait), at the cost of a little processor time; it made frames more evenly spaced when measured with mailbox, and that was not shown with FIFO |
 | `--precise-wait 0` | the waits the console build used: they end up to a millisecond late |
 | `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
