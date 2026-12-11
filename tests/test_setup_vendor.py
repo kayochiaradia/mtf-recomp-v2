@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests._vendor_http import Server, route
+from tools.setup import registry
 from tools.setup import vendor_transfer as transfer
 from tools.setup.layout import MARKER, this_target
 from tools.setup.runner import parse
@@ -286,6 +287,12 @@ class VendorSetupTest(unittest.TestCase):
                     "    patch.object(vendor_transfer.shutil, 'disk_usage', return_value=fake).start()\n")
         self.assertIn("vendor-space", [e.get("code") for e in self.invoke(*self.accept)])
         self.assertFalse(self.server.requests)
+
+    def test_production_registry_places_vendor_after_readiness(self):
+        self.assertEqual([step.id for step in registry.STEPS[-2:]], ["finish", "vendor"])
+        optional = registry.STEPS[-1]
+        self.assertTrue(optional.optional)
+        self.assertFalse(optional.live or optional.inputs or optional.needs)
 
     def test_repeated_option_groups_accumulate_without_implicit_consent(self):
         args = parse(["--install", ".", "--vendor", "dlss", "--vendor", "fsr", "--accept-licenses", "amd"])

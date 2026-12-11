@@ -29,6 +29,7 @@ def contents(path):
     return digest(path) if path.exists() else None
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def pin(row):
     return {"commit": row["commit"], "license_sha256": row["files"][0]["sha256"]}
 
@@ -40,6 +41,7 @@ def report_disk(ctx, exc):
         ctx.warn("vendor-destination", str(exc))
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def checkpoint(ctx, record):
     saved, why = state.load(ctx.layout.state)
     if why:
@@ -52,6 +54,7 @@ def foreign(ctx, name):
     ctx.warn("vendor-foreign", f"keeping the existing {name} in vendor-libs", file=name)
 
 
+# doc: docs/dev/reference/setup-steps.md#security-review
 def validate_record(record):
     """Read all ownership claims before acting on one, including during removal."""
     if not isinstance(record, dict) or record.keys() - {"amd", "nvidia"}:
@@ -68,6 +71,7 @@ def validate_record(record):
                 raise ValueError("invalid pending vendor rename")
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def recover(entry, dest, temp):
     """A consumed staging name and matching final bytes identify an interrupted rename."""
     pending = entry.get("pending")
@@ -78,6 +82,7 @@ def recover(entry, dest, temp):
         del entry["pending"]
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def wanted(ctx, record):
     hosts, rows = vendor_manifest.read(ctx.layout.target)
     selected = []
@@ -97,6 +102,7 @@ def wanted(ctx, record):
     return hosts, selected
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def install(ctx, record, row, hosts, dest, temp, progress):
     entry = record.setdefault(row["vendor"], {"files": {}})
     files = row["files"]
@@ -145,6 +151,7 @@ def install(ctx, record, row, hosts, dest, temp, progress):
         checkpoint(ctx, record)
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def remove(ctx, record, dest, temp):
     for vendor, entry in list(record.items()):
         recover(entry, dest, temp)

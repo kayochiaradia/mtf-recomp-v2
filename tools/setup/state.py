@@ -36,6 +36,7 @@ def load(path: Path) -> tuple[dict, str]:
         return empty(), f"{path} cannot be read ({e})"
 
 
+# doc: docs/dev/reference/setup-steps.md#security-review
 def write_atomic(path: Path, text: str) -> None:
     """text into path through a temporary file renamed over it: a reader sees the old file or the new one."""
     path.parent.mkdir(parents=True, exist_ok=True)

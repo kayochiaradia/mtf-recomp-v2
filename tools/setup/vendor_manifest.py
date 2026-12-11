@@ -16,6 +16,7 @@ MANIFEST = CODE_ROOT / "assets" / "vendor-runtimes.json"
 DEVICE_NAMES = {"CON", "NUL", "AUX", "PRN"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
+# doc: docs/dev/reference/setup-steps.md#security-review
 def safe_name(name: str) -> str:
     if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name)
             or name.endswith(".") or name.split(".", 1)[0].upper() in DEVICE_NAMES):
@@ -23,6 +24,7 @@ def safe_name(name: str) -> str:
     return name
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def urls(row: dict, file: dict) -> tuple[str, ...]:
     repo = row["repository"].removeprefix("https://github.com/")
     path = f"{repo}/{row['commit']}/{file['source']}"

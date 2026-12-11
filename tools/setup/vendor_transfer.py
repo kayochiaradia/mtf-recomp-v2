@@ -34,6 +34,7 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+# doc: docs/dev/reference/setup-steps.md#security-review
 def checked_path(path: Path, *, directory=False, private=False) -> Path:
     """Reject existing reparse points, special files and shared temporary inodes before opening."""
     try:
@@ -47,6 +48,7 @@ def checked_path(path: Path, *, directory=False, private=False) -> Path:
     return path
 
 
+# doc: docs/dev/reference/setup-steps.md#security-review
 def allowed(url: str, hosts: set[str]) -> None:
     addr = urlsplit(url)
     if addr.scheme != "https" or addr.netloc not in hosts:
@@ -92,6 +94,7 @@ def request(opener, url, offset):
         raise VendorFailure("vendor-network", f"could not connect: {exc}", True) from exc
 
 
+# doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
 def receive(response, part, offset, file, progress, raw):
     size = file["bytes"]
     if response.status == 206:

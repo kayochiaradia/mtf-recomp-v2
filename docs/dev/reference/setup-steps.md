@@ -90,6 +90,7 @@ A step is a class in a file of its own under `tools/setup/steps/` and a row of `
 - `transient`: its outputs are removed by a later step (generated C, objects, extracted shaders) and it runs again
   only when a step that must run reads them;
 - `live`: it rewrites in place files the installed game reads (`#what-an-interrupted-run-leaves`);
+- `optional` and `enabled(ctx)` for opt-in work after readiness. Optional work retains its receipts on retry;
 - `sources`: globs of the code it runs (its own file is always in);
 - `key_extra(ctx)` (what else its outputs depend on: the copy, the kit's files, clang's version), `tools(ctx)`,
   `present(ctx, record)` (its outputs are there, checked against what it recorded), `run(ctx)` (returns its record)
