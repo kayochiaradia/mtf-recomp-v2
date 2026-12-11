@@ -280,7 +280,7 @@ change restarts the game.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `menu-language` | `auto` | the menu's language: `auto` (the language `settings.md#languages` gives the console's, else English) or a code of that list (`en`, `pt-BR`, `es-419`, `es-ES`, `fr`, `de`, `it`, `nl`, `pl`, `ru`); live |
+| `menu-language` | `auto` | the menu's language: `auto` (the language `settings.md#languages` gives the console's, else English) or a code of that list (`en`, `pt-BR`, `es-419`, `es-ES`, `fr`, `de`, `it`, `nl`, `pl`, `ru`, `ja`); live |
 | `menu-size` | `medium` | `small`, `medium`, `large`: the menu's scale over the window; live |
 | `fullscreen` | `0` | borderless over the window's monitor (F11); live (`vk-present.md#full-screen`) |
 | `--ui-render=DIR` | | draws every page into DIR as PNG and exits (no game files needed): in English, or in the language `menu-language` names when it is not `auto` (`--ui-render=DIR --menu-language=ja`, to look at a translation without the game; the performance monitor's pictures stay English) |

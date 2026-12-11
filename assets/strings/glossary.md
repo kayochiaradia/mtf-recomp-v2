@@ -571,3 +571,91 @@ Review first:
   "Dispatch-вызовы", "Пайплайны", "Пропуски draw/compute". A reviewer may want "ограждение"/"конвейеры" instead.
 - "amiibo" given neuter agreement ("amiibo убрано со считывателя"), and "Время вывода кадров" / "Такты 60 Hz" /
   "Часы консоли" for the picture-timing row; "Пакетный опрос контроллеров" (shortened: the longer name pushed its "Перезапуск" tag out of the 1280x720 menu) and its choices: check against Nintendo's Russian usage and a native reader.
+
+## ja: Japanese
+
+Register: the player is not addressed by a pronoun (no あなた), as in Nintendo's Japanese system settings. Help texts
+are in です/ます and say what happens: 〜します / 〜になります / 〜してください. Row names, choices, tabs, section titles
+and fact labels are short nouns (体言止め). Console terms follow Nintendo's Switch system settings and manuals (TVモード,
+携帯モード, プレイモード, HD振動, Proコントローラー, Lスティック, 十字ボタン, amiibo「タッチ」, ON/OFF in Latin capitals).
+PC terms follow Windows' Japanese UI and Japanese PC games' option menus (フルスクリーン, 解像度, 垂直同期, ドライバー,
+Microsoft's long-sound rule: ドライバー, コントローラー, プレイヤー, but メモリ, テクスチャ). Punctuation is full-width
+（、。（）「」：～）, with no spaces between Japanese words. Numbers and units have no space (60Hz, 5ms, 130%, 400MiB),
+except in the overlay's GB figures, which keep English's layout. A setting or tab named inside a help text is quoted in 「」.
+
+| English | ja |
+|---|---|
+| Settings | 設定 |
+| Display (tab) | 画面 |
+| Graphics (tab) | グラフィック |
+| Sound (tab) | サウンド |
+| Controls (tab) | 操作 |
+| Game (tab) | ゲーム |
+| Interface (tab) | インターフェース |
+| Advanced (tab) / Advanced settings | 詳細設定 |
+| About | バージョン情報 (Windows' term) |
+| Full screen | フルスクリーン |
+| window / window size | ウィンドウ / ウィンドウサイズ |
+| Resolution | 解像度 |
+| Game original | オリジナル |
+| V-Sync | 垂直同期 |
+| refresh / tearing | リフレッシュ / ティアリング |
+| picture (a finished frame) | フレーム; the whole image: 映像 |
+| Anti-aliasing | アンチエイリアス |
+| graphics card / GPU | グラフィックボード / GPU (GPU where English writes GPU) |
+| graphics memory / video memory | ビデオメモリ; GPU memory: GPUメモリ |
+| driver / graphics driver | ドライバー / グラフィックドライバー |
+| frame rate | フレームレート |
+| frame time / 1% low | フレームタイム / 下位1% |
+| 60 frames a second | 毎秒60フレーム |
+| controller | コントローラー |
+| Pro Controller | Proコントローラー (Switch Proコントローラー, Switch 2 Proコントローラー) |
+| gamepad | ゲームパッド |
+| keyboard | キーボード |
+| key / Keys (key mapping) | キー / キー割り当て |
+| button | ボタン (Aボタン, +ボタン, −ボタン, ZLボタン) |
+| stick / stick press | スティック (Lスティック, Rスティック) / Lスティック押し込み |
+| D-pad | 十字ボタン (十字ボタン上/下/左/右) |
+| vibration / rumble | 振動 (ordinary rumble: 通常の振動) |
+| HD rumble | HD振動 |
+| Console (the Switch) | 本体 |
+| Console mode | プレイモード |
+| TV mode / docked | TVモード (dock: ドック) |
+| Handheld mode | 携帯モード |
+| Joy-Con strap | Joy-Conストラップ |
+| amiibo / hold to the reader / take away | amiibo / リーダーにタッチ / 離す |
+| player | プレイヤー (プレイヤー1); "{n} players": {n}人プレイ |
+| Automatic | 自動 |
+| Default / The default. | 初期設定 / 初期設定です。 |
+| Default (prompt) | 初期設定に戻す |
+| Restore tab / Restore | タブをリセット / リセット |
+| Recommended / Reset to recommended | 推奨 / 推奨値に戻す |
+| Restart / needs a restart (tag) | 再起動 / 要再起動 |
+| Takes effect: At once / After a restart | 反映：すぐに / 再起動後 |
+| Off / On | OFF / ON (also in sentences: ONにすると…) |
+| shader | シェーダー |
+| texture | テクスチャ |
+| thread / main thread | スレッド / メインスレッド |
+| draw (user text) / draw (dev counters) | 描画 / ドロー |
+| pipeline / render pass / dispatch | パイプライン / レンダーパス / ディスパッチ |
+| built (shaders, pipelines) | 生成 |
+| log | ログ |
+| bug report | バグレポート |
+| setting / option | 設定 / オプション (command-line options: 起動オプション) |
+| folder | フォルダー |
+| your copy of the game | お手持ちのゲーム |
+| for comparing (only) | 比較用です。 / 比較専用です。 |
+
+Review first:
+- グラフィックボード for "graphics card": the usual Japanese consumer and PC-shop term; vendors (NVIDIA, AMD Japan)
+  write グラフィックスカード and some games グラフィックカード. One term is used throughout; swapping it is one replace.
+- ON/OFF in Latin capitals (Nintendo's and most Japanese games' usage) rather than Windows' オン/オフ.
+- オリジナル for "Game original" (scene scale, resolution) and also for the view provider's "Original": short, but
+  "ゲーム本来" would be more literal.
+- Prompt bar lengths: 初期設定に戻す (Default) and タブをリセット (Restore tab) are 7 characters each; if the bar
+  overflows, 初期値 / リセット are the fallbacks.
+- Pacing rows: "Picture timing" → フレームの表示タイミング, "Console clock" → 本体と同じ固定周期, and the slot-phase help
+  sentences, which render the 60 Hz "turns" as 表示タイミング.
+- Developer and RenHDrum terms chosen without a fixed Japanese convention: インダイレクト描画, GPUプレゼント,
+  スロット待ち, サブミット, 書き戻し, 待機 (Waiting on), 並列 (in parallel); 音の出だしを強調 (Accent each note) and
+  インパクトの強調 (Hit accents).
