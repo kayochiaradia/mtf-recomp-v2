@@ -226,3 +226,5 @@ If Vulkan refuses the optional extension set, device creation retries with the o
 ### FidelityFX upscaling
 
 The optional `fsr-storage` row checks optimal-tiling storage support for RGBA16 UNORM, AMD’s typed-load requirement. AMD’s two-pass version query takes the actual logical and physical Vulkan device. A worker verifies creation and the selected opaque provider ID. Missing storage support, an unavailable runtime, an empty device list and a refused context have separate log messages. Each leaves the scene on its original path. [AMD requirements](https://gpuopen.com/amd-fsr-sdk/)
+
+When FSR is selected, `fsr-matrix`, `fsr-matrix-fp8` and `fsr-derivatives` enable the cooperative matrix, FP8 matrix and compute-derivative features the device advertises. Support for these optional paths varies by device. The Vulkan 1.2/1.3 feature chain already carries available float16, int8 and integer dot product features. The SDK chooses an implementation for that device. If Vulkan refuses the added feature set, the runtime logs the result and retries device creation with the ordinary feature chain.

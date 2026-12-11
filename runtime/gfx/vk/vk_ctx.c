@@ -312,7 +312,7 @@ static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
     return 1;
 }
 
-static int make_device(const DlssExtensions *ngx, char *why, unsigned cap) {
+static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned cap) {
     uint32_t n = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.pd, &n, NULL);
     VkQueueFamilyProperties q[32];
@@ -327,7 +327,7 @@ static int make_device(const DlssExtensions *ngx, char *why, unsigned cap) {
     const char **ext;
     uint32_t next;
     void *features;
-    vk_caps_device_setup(g_vk.pd, &g_vk.caps, &ext, &next, &features);
+    vk_caps_device_setup(g_vk.pd, &g_vk.caps, fsr, &ext, &next, &features);
     VkDeviceCreateInfo ci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, features, 0, 1, &qi, 0, NULL, next, ext, NULL};
     const char *combined[EXT_LIMIT];
     VkResult r = VK_SUCCESS;
@@ -347,6 +347,14 @@ static int make_device(const DlssExtensions *ngx, char *why, unsigned cap) {
         }
     }
     if (!g_vk.dev) {
+        ci.ppEnabledExtensionNames = ext;
+        ci.enabledExtensionCount = next;
+        r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+    }
+    if (r != VK_SUCCESS && fsr && (g_vk.caps.fsr_matrix || g_vk.caps.fsr_derivatives)) {
+        vk_fsr_device_error(r);
+        vk_caps_device_setup(g_vk.pd, &g_vk.caps, 0, &ext, &next, &features);
+        ci.pNext = features;
         ci.ppEnabledExtensionNames = ext;
         ci.enabledExtensionCount = next;
         r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
@@ -384,7 +392,7 @@ int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
             if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap)) { vk_dlss_stop(); return 0; }
         }
     }
-    if (!make_device(ngx, why, cap)) { vk_ctx_destroy(); return 0; }
+    if (!make_device(ngx, o->probe_fsr, why, cap)) { vk_ctx_destroy(); return 0; }
     vk_caps_log(&g_vk.caps);
     return 1;
 }

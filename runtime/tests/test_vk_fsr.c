@@ -323,7 +323,7 @@ static void t_fake(Cpu *cpu) {
 static void t_real(Cpu *cpu) {
     if (st_vk_skipped("gfx-vk-fsr-real")) return;
     char why[256];
-    if (!vk_ctx_init(&(VkCtxOptions){0, 0, -1}, why, sizeof why)) {
+    if (!vk_ctx_init(&(VkCtxOptions){.device_index = -1, .probe_fsr = 1}, why, sizeof why)) {
         rt_say("selftest: FSR device setup failed: %s", why);
         CHECK(0);
         return;

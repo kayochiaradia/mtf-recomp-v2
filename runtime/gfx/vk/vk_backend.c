@@ -205,7 +205,8 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     g_vkcfg = *cfg;
     g_closing = 0, g_inside = 0, g_close_started = 0, g_submits = g_presents = g_bytes = 0;
     vk_trace_set(cfg->trace_frame);
-    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index, !strcmp(cfg_str("vk-view-provider"), "dlss")};
+    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index,
+                      !strcmp(cfg_str("vk-view-provider"), "dlss"), !strcmp(cfg_str("vk-view-provider"), "fsr")};
     if (!vk_ctx_init(&o, why, cap)) return NULL;
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
     vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots

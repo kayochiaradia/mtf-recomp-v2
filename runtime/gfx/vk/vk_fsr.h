@@ -3,6 +3,7 @@
 #include "vk_ffx.h"
 #include "vk_view.h"
 
+void vk_fsr_device_error(VkResult result);
 void vk_fsr_start(void);
 void vk_fsr_probe(FfxLoader loader, int storage_supported);
 void vk_fsr_join(void);

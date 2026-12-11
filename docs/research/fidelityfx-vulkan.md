@@ -27,6 +27,8 @@ The check covers structure sizes, field offsets including both booleans in dispa
 structure tags, creation flags, dispatch flags, resource states and surface formats. The SDK and optional vendor
 libraries are outside the project's build and packaging dependencies.
 
+The SDK's Vulkan sample enables available cooperative matrix, FP8 matrix and compute-derivative features during device creation. The runtime exposes these to the library only on the selected FSR path, using capability rows for the advertised features. [AMD device setup at the pin](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/Cauldron2/framework/render/vk/device_vk.cpp)
+
 ## Installation references
 
 | Source | Pin and licence | Facts used |

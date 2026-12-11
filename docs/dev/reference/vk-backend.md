@@ -178,6 +178,7 @@ shader-read-only, orders writes to the GENERAL storage output, and restores the 
 | Condition | What happens |
 |---|---|
 | Missing RGBA16 UNORM storage capability | The capability row names the device requirement. The original scene is used. |
+| Vulkan rejects optional FSR device features | Reports the Vulkan result and retries the ordinary device configuration for original rendering. |
 | Pair unavailable, bad explicit directory, DLL load or missing export | The status identifies the path problem, failed library or entry point. |
 | Version query failed, no eligible offer or unexpected active ID | The device probe reports the query result, missing family or ID mismatch. |
 | AMD offers 3.1 without 4 | The report names the verified 3.1 version and the device/driver eligibility result. The API supplies no finer exclusion reason. |

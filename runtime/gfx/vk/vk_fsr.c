@@ -141,7 +141,14 @@ void vk_fsr_probe(FfxLoader loader, int storage_supported) {
     worker = plat_thread_start(probe, NULL, 1 << 20, "fsr-init");
     if (!worker) vk_fsr_refuse("could not start FidelityFX initialisation thread");
 }
-void vk_fsr_start(void) { vk_fsr_probe(vk_ffx_open, g_vk.caps.fsr_storage); }
+void vk_fsr_device_error(VkResult result) {
+    char why[150];
+    snprintf(why, sizeof why, "Vulkan rejected FSR device features (%s)", vk_result_name(result));
+    vk_fsr_refuse(why);
+}
+void vk_fsr_start(void) {
+    if (__atomic_load_n(&status, __ATOMIC_ACQUIRE) == OFF) vk_fsr_probe(vk_ffx_open, g_vk.caps.fsr_storage);
+}
 float vk_fsr_sharpness(void) { return sharpness; }
 void vk_fsr_join(void) {
     if (worker) plat_thread_join(worker);
