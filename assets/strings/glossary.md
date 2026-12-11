@@ -406,3 +406,95 @@ Review first:
   list too" (the "too" is carried by the help).
 - Developer overlay labels kept in English as Dutch developers write them: Draws, Dispatches, Passes, Uploads,
   Pipelines, Submits, Renderer, Upscaling, 1% low; "Write-backs" became "Terugschrijvingen".
+
+## pl: Polish
+
+Register: second person singular, as Polish PC games (CD Projekt, Techland) and Steam's Polish do: imperatives
+("naciśnij", "zmniejsz", "wyłącz") and present tense ("naciskasz", "wybierzesz"), never "Pan/Pani"; possessive
+"Twoje" capitalised as Windows and Steam write it, used sparingly. Past-tense second person (gendered in Polish) is
+avoided: impersonal forms instead ("kort, na którym jeszcze nie grano"). Row names are nouns or verbal nouns
+("Pełny ekran", "Ukrywanie wskaźnika myszy"). Option names inside help texts keep their capital letter, without
+quotes, as en.json does. Terms follow Windows' and Steam's Polish and Polish game option menus; the Switch has no
+Polish, so Nintendo terms are those in common Polish use. Numbers: decimal comma (2,5 sekundy), "130%" with no
+space, dates as 11.12.2026. Counts with a placeholder use a form correct for every number ("Liczba graczy: {n}",
+"Zmiany czekające na ponowne uruchomienie: {n}").
+
+| English | pl |
+|---|---|
+| Settings | Ustawienia |
+| Display (tab) | Ekran |
+| Graphics (tab) | Grafika |
+| Sound (tab) | Dźwięk |
+| Controls (tab) | Sterowanie |
+| Game (tab) | Gra |
+| Interface (tab) | Interfejs |
+| Advanced (tab) | Zaawansowane |
+| About | Informacje |
+| tab | zakładka (not "karta", to stay clear of "karta graficzna") |
+| Full screen | Pełny ekran |
+| window | okno |
+| Resolution | Rozdzielczość |
+| V-Sync | Synchronizacja pionowa (V-Sync) / synchronizacja pionowa; choices Włączona / Wyłączona |
+| tearing | rozrywanie obrazu |
+| Anti-aliasing | Wygładzanie krawędzi |
+| graphics card / GPU | karta graficzna / GPU (masculine: "sam GPU") |
+| graphics memory / GPU memory | pamięć karty graficznej / Pamięć GPU |
+| driver | sterownik |
+| frame / picture | klatka (the English "picture" of a frame is also "klatka"; "obraz" for the image as a whole) |
+| frame rate | liczba klatek na sekundę; FPS |
+| frame time | czas klatki |
+| frame pacing / pacing | taktowanie klatek / Taktowanie |
+| draw (noun) | wywołanie rysowania; "Rysowania" in the overlay's short labels |
+| controller | kontroler |
+| gamepad | kontroler (one term for both, as Steam's Polish) |
+| Pro Controller | kontroler Pro (do konsoli Switch) |
+| keyboard | klawiatura |
+| key | klawisz |
+| key binding (page) | Przypisanie klawiszy |
+| button | przycisk |
+| face buttons | przyciski akcji |
+| stick (Control Stick) | gałka (lewa / prawa gałka) |
+| D-pad | krzyżak |
+| vibration / rumble | wibracje (ordinary rumble: zwykłe wibracje) |
+| HD rumble | wibracje HD |
+| rumble motors | silniki wibracyjne / silniki |
+| TV mode / docked | tryb TV (w stacji dokującej) |
+| Handheld mode | tryb przenośny |
+| dock | stacja dokująca |
+| Joy-Con strap | pasek Joy-Con |
+| the Switch | konsola Switch (the trademark is not inflected: "konsoli Switch") |
+| amiibo | amiibo (lower case, not inflected); dump: zrzut amiibo; hold to / take away: przyłóż do / odsuń od czytnika |
+| Automatic | Automatycznie |
+| Default | Domyślne; "The default." = "Ustawienie domyślne."; "this is the default" = "to ustawienie domyślne" |
+| Restart | ponowne uruchomienie / Uruchom ponownie (Windows); the row tag "Restart" |
+| Restore | Przywróć |
+| On / Off | Włączone / Wyłączone (agreeing with the row where it has its own choices: Włączona, Wyłączony) |
+| shader | shader (shadery, shaderów) |
+| texture | tekstura |
+| pipeline | potok (in the dev overlay and help) |
+| graphics states | stany graficzne |
+| render pass | przebieg renderowania |
+| thread | wątek |
+| mutex | mutex (mutexu) |
+| log | dziennik |
+| build (of the program) | kompilacja |
+| checkout | kopia robocza |
+| setting / option | ustawienie / opcja |
+| saves | zapisy |
+
+Review first:
+- `setting.present-mode.choice.mailbox` = "Włączona, najnowsza klatka": "(Mailbox)" does not fit the 30-character
+  choice, so the mode's name opens its help instead ("Tryb Mailbox: ..."). The alternative, "Wł., najnowsza klatka
+  (Mailbox)", is 31 characters.
+- `setting.slot-phase.*`: "Moment wyświetlania klatek" for "Picture timing" and "takt" for the 60 Hz "turns"
+  (also the overlay's "Oczekiwania na takt" for "Slot waits"). Plain, but the phrasing is my own rather than an
+  established term.
+- Developer overlay labels: "Rysowania" (draws), "Pominięte rysowania", "Dispatche", "Potoki", "Przesłania" (submits),
+  "Zapisy zwrotne" (write-backs), "Fence GPU". Polish developers mix calques and English here, and another developer
+  might choose "draw calle", "pipeline'y" or "submity".
+- `setting.ipc-yield.label` = "Zwalnianie rdzenia przy czekaniu" (the English "for the system" was dropped to fit) and
+  `setting.mutex-spin.label` = "Czas aktywnego czekania mutexu" (aktywne czekanie = spin/busy-wait).
+- `ui.tag.restart` = "Restart": a word Polish has adopted, kept short for the tag, while the sentences say "ponowne
+  uruchomienie" the way Windows does.
+- `setting.keep-awake.label` = "Blokada wygaszania ekranu" and `setting.vk-prewarm-shipped.label` = "Również lista
+  dołączona do gry": both fit, but there is no established Polish term for either.
