@@ -145,9 +145,13 @@ static void write_names(void) {
     for (int i = 0; i < THREADS; i++) {
         Th *t = &P.th[i];
         if (!t->tid) continue;
+        // The OS reuses an ended thread's id: a live thread's name comes first, else the latest ended thread's
         const char *name = "";
         for (int k = 0; k < n; k++)
-            if (g_list[k].id == t->tid) name = g_list[k].name;
+            if (g_list[k].id == t->tid) {
+                name = g_list[k].name;
+                if (g_list[k].alive) break;
+            }
         char label[256] = "";
         if (g_namer && !g_namer(t->tid, label, sizeof label)) label[0] = 0;
         char text[320];
