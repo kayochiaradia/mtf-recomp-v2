@@ -33,6 +33,7 @@ uv run python tools/setup/run.py --install "D:/test install é" --game COPY [--o
 | `events.py` | The emitter: schema version, overall progress that never goes back, heartbeats |
 | `frontends.py` | The front ends: JSON Lines, text, the RecompLauncher's lines |
 | `dev_install.py` | Assembles an installation folder from a checkout's build (marker, kit, fonts, pipeline list, libraries): a developer aid, not the release package |
+| `steps/README.md` | Index of the preparation steps. |
 | `steps/environment.py` | Folders writable, path length, tools present, the processor level, a Vulkan device (warning) |
 | `steps/check.py` | The copy is the game in this release's version |
 | `steps/extract.py` | The ExeFS (`tools/prepare/extract.py`) |
@@ -46,8 +47,8 @@ uv run python tools/setup/run.py --install "D:/test install é" --game COPY [--o
 | `steps/shader_extract.py` | Every shader by key (`tools/shaders/extract.py`) |
 | `steps/shader_translate.py` | Every shader to SPIR-V (`tools/shaders/translate_all.py`), workers by the memory rule |
 | `steps/shader_pack.py` | The pack, renamed into place; removes the loose files and the work folder |
-| `steps/vendor.py` | Checks consent, retains ownership receipts and publishes verified vendor files after the game is ready. |
 | `steps/finish.py` | The new program over the old, the leftovers removed, `ready.json` last |
+| `steps/vendor.py` | Checks consent, retains ownership receipts and publishes verified vendor files after the game is ready. |
 | `steps/_link.py` | What the two link steps share: compile the units with counts, link |
 | `steps/_tools.py` | What steps share: importing a tool script, the version, the kit's and clang's identity, file identity, removing a folder |
 | `steps/__init__.py` | Marks the package |

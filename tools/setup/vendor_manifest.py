@@ -6,18 +6,19 @@ Used by tools/setup/run.py --vendor fsr,dlss. Only the packaged manifest supplie
 from __future__ import annotations
 
 import json
+import platform
 import re
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 from tools.setup.toolbox import CODE_ROOT
 
 MANIFEST = CODE_ROOT / "assets" / "vendor-runtimes.json"
+DEVICE_NAMES = {"CON", "NUL", "AUX", "PRN"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
 def safe_name(name: str) -> str:
     if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name)
-            or name.endswith(".") or PureWindowsPath(name).stem.split(".")[0].upper() in
-            {"CON", "NUL", "AUX", "PRN", *(f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10))}):
+            or name.endswith(".") or name.split(".", 1)[0].upper() in DEVICE_NAMES):
         raise ValueError(f"unsafe vendor filename {name!r}")
     return name
 
@@ -41,9 +42,11 @@ def read(target: str, path: Path = MANIFEST) -> tuple[set[str], dict]:
     names = set()
     if type(data["lfs_pointer_fallback"]) is not bool:
         raise ValueError("invalid LFS fallback flag")
+    machine = platform.machine().lower()
+    architecture = "x86_64" if machine == "amd64" else machine
     for row in data["runtimes"]:
         row = row | {"lfs_pointer_fallback": data["lfs_pointer_fallback"]}
-        if row["platform"] != target + "-x86_64":
+        if row["platform"] != f"{target}-{architecture}":
             continue
         if (not re.fullmatch(r"https://github\.com/[\w-]+/[\w-]+", row["repository"], re.ASCII)
                 or not re.fullmatch("[0-9a-f]{40}", row["commit"]) or row["destination"] != "vendor-libs"):

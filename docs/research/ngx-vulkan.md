@@ -38,8 +38,9 @@ shows how an optional prepare argument group presents a licence. Only those form
 [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot)
 
 Linux uses NVIDIA's 310.9.1 release at `374959484e79a640feaba44c93ac8cfb0a03f5b5`. The Linux release
-object has a public size and digest pair in NX2navi's download table. The installer saves it under the
+object has a public size and digest pair in NX2navi's download table (MIT, `main`; published release
+0.12.0 at `62cc3b131264680d5d88957c53640ea31abfaa6a`). Only pin metadata was used. The installer saves it under the
 unversioned name the current runtime opens. The 310.9.16 Linux digest was available, but its exact byte count
-was not independently available here. These Linux bytes have not been tested on hardware.
+was not independently available here. The licence text at both immutable raw URLs matched line for line. Binary responses and the Linux runtime on hardware were not tested.
 [NVIDIA release](https://github.com/NVIDIA/DLSS/releases/tag/v310.9.1) ·
 [Published Linux pin](https://github.com/tangerineturtle1/NX2navi/blob/main/tools/dlss_pin.py)

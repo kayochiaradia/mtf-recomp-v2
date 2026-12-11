@@ -22,7 +22,8 @@ window ends the game.
 ## Upscaling
 
 To get **DLSS** (Windows or Linux x86-64) or **FSR** (Windows x86-64), request the engine during setup.
-Read the linked vendor licence, check its acceptance box if you agree, then let setup finish. The game stays
+The command-line runner prints the vendor licence link. In a front end with licence boxes, check the box only
+after reading and accepting the terms. The game stays
 ready if you decline or the connection fails. Run setup again later to retry. Start the game again after adding
 the files so Graphics can check the engine and driver.
 
