@@ -221,7 +221,7 @@ its first commit (both variants).
 | `rumble-strength` (plano-14, 2026-12-09) | `rumble.c`: its copy, set at the start and by its applier, read at each round of plain rumble | `settings-next-start` | `settings-live-rows` (the menu's change and Restore reach the copy; a value off the slider's steps refused); `input-rumble` (0 keeps the motors still, 200 % doubles the drive) |
 | `player1`..`player4` | `input.c` `read_players` | `settings-next-start` | partly: `input-players`, `settings-players` |
 | `language` | `system_settings.c` `settings_language`, once | `settings-next-start` | `services-language`, `services-application` |
-| `menu-language`, `menu-size` | `ui_main.c`: the menu's appliers | `settings-next-start` | `ui-appliers` (size); `ui-menu` (texts in the language set) |
+| `menu-language`, `menu-size` | `ui_main.c`: the menu's appliers | `settings-next-start` | `ui-appliers` (size); `ui-menu` (texts in the language set); every language of `assets/strings/languages.tsv` (2026-12-11, branch `menu-languages`): `ui-glyphs` (each character in a shipped font, a CJK one in the language's own), `ui-menu-fit` (every page's texts fit, at 3 menu sizes in 5 windows), `ui-wrap` (where CJK and Korean lines break), the launcher's `texts::tests`; the pages drawn with `--ui-render --menu-language=<code>` and looked at, not in the game |
 | `vk-indirect-draws` | `vk_exec_indirect.c`: `vk_indirect_set`, at each indirect draw | `settings-next-start` | `ui-appliers` |
 | `vk-viewport-fix` | `vk_exec.c`: `vk_viewport_fix_set`, at each draw's viewports | `settings-next-start` | `ui-appliers` |
 | `vk-mem-trim` | `vk_mem.c`: `vk_mem_trim_set`, at each sweep | `settings-next-start` | `ui-appliers` |

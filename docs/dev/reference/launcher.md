@@ -149,7 +149,9 @@ its own log, which the launcher does not read: the message then names the folder
 
 The message box is the system's (`MessageBoxW`, error icon, in front), in the system's UI language: the first language
 of the user's list that the launcher has, as `assets/strings/languages.tsv` says (`settings.md#languages`: every
-Portuguese tag, `pt-PT` too, takes `pt-BR`), else English. A text missing in a language is the English one. The texts are the `launcher.*` keys of every
+Portuguese tag, `pt-PT` too, takes `pt-BR`; `es-MX` takes `es-419`, `es` and `es-ES` take `es-ES`; `zh-TW`, `zh-HK`
+and `zh-Hant` take `zh-Hant`, `zh`, `zh-CN` and `zh-SG` `zh-Hans`; Polish is chosen too, though the console has
+none), else English. A text missing in a language is the English one. The texts are the `launcher.*` keys of every
 `assets/strings/<code>.json`, the files the menu and the player's pages come from, embedded in the program when it is
 built (an installation has no strings folder to lose): `launcher/core/src/languages.rs`, written by
 `tools/settings/gen.py` from the list, names them. A test keeps every key in every language, every placeholder, and

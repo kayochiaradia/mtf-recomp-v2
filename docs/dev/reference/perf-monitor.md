@@ -129,7 +129,7 @@ All the frame numbers are the game's presents (the pictures it hands to the syst
 - **The footer** (Dev): the version, the processor's and the GPU's names, the driver, and the render size.
 
 Every word the monitor draws is a text key in the menu's language (`ui.perf.*` in `assets/strings/<language>.json`,
-English and Brazilian Portuguese, as the menu's: `ui.md#texts`), the Dev lines' names and formats ("{used} of
+every language of the menu's: `ui.md#texts`), the Dev lines' names and formats ("{used} of
 {budget} GB", "Resolution {w}x{h} to {out_w}x{out_h} ({share}%)") and "FPS" and "1% low" included (plano-23 stage 1;
 before, those were English in the code).
 
@@ -234,8 +234,8 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
   render lines, and the same lines in Brazilian Portuguese: "9.0 de 8.0 GB", "3% de 12 CPUs lógicas", "Resolução
   1920x1080 para 2560x1440 (75%)"); the target 16.7 ms under a 144 Hz display and 20 ms under a 50 Hz one with V-Sync; Steady, the
   grades, the graph's top, the hardware names, the settings' values.
-- `perf-place`: the default corner is the top right; for every level, at the three menu sizes, in English and
-  Portuguese, and in 1280 x 720, 1920 x 1080, 2560 x 1440, 3840 x 2160 and 2560 x 1080 windows: the point and the
+- `perf-place`: the default corner is the top right; for every level, at the three menu sizes, in every language of
+  the menu, and in 1280 x 720, 1920 x 1080, 2560 x 1440, 3840 x 2160 and 2560 x 1080 windows: the point and the
   margin are Longshot's; the column's right and top edges (bottom-left: left and bottom) are the margin from the
   window's edges in pixels; the whole column is inside the window; everything the level draws (each triangle cut by
   its clip) stays in the column within Longshot's room for outlines and glyph tops, and something is drawn in its last

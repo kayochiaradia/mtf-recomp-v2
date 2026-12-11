@@ -96,15 +96,15 @@ by its own name and explained by the row's `choice_help`.
 
 Choices that follow from the list:
 
-- `auto` follows the console's language, as the game does: the row whose `console` names it (`pt` and `pt-BR` pick
-  Brazilian Portuguese); a console language no row names is English.
+- `auto` follows the console's language, as the game does: `pt` and `pt-BR` pick Brazilian Portuguese, `es` Spanish
+  of Spain and `es-419` Latin American Spanish, `zh-CN` / `zh-Hans` and `zh-TW` / `zh-Hant` the two Chinese, `fr-CA`
+  French; the console has no Polish, so `auto` never picks it (a player chooses it).
 - The launcher follows the system's language (`launcher.md#messages`): the first tag of the user's list some row
   answers for, trying the whole tag (`zh-Hant-TW`), then without its last subtags down to language and one subtag
-  (`zh-Hant`), then the language's `xx-*` row (`es-*`: `es-MX`), then the language alone (`pt-PT` is `pt-BR`);
-  none: English.
-- The font: a language whose `face` is `standard` draws a CJK character with the standard font's (Noto Sans CJK
-  JP's, so Japanese), `sc`, `tc` and `ko` with their own font first, so a character is drawn in its language's
-  form.
+  (`zh-Hant`), then the language's `xx-*` row (`es-MX` is `es-419`), then the language alone (`pt-PT` is `pt-BR`,
+  `es` is `es-ES`); none: English. Unlike `auto`, a Polish system gets Polish.
+- The font: Japanese uses the standard font's kanji (Noto Sans CJK JP's), the two Chinese their own font first
+  (Simplified, Traditional) and Korean the Korean font, so a character is drawn in its language's form.
 
 The self-test `ui-glyphs` proves the fonts: every character of every language's texts, and its capital, is drawn by a
 font of the shipped set with the menu in that language, and a CJK character by the language's own first font (so a

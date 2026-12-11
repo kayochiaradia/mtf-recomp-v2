@@ -66,8 +66,9 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      survey itself (the commands, the request shapes, what the game's imports lead to) is rerun by hand with one.
      docs/dev/reference/system-surface.md#how-to-regenerate
  14. settings: tools/settings/gen.py --check: runtime/core/base/cfg_table.c, docs/user/settings.md and
-     recomplauncher.json's settings are what runtime/core/base/cfg_table.toml gives, every text a row names is in
-     assets/strings/en.json and pt-BR.json, and the table's capabilities and lists are cfg_hooks.h's. (The runtime's
+     recomplauncher.json's settings and launcher/core/src/languages.rs are what runtime/core/base/cfg_table.toml and
+     assets/strings/languages.tsv give, every text a row names is in every language's assets/strings file, and the
+     table's capabilities and lists are cfg_hooks.h's. (The runtime's
      own check that every row applying at once has its module's applier runs with the self-tests of step 7.)
      docs/dev/reference/settings.md#the-generator
  15. launcher (Rust): with the toolchain launcher/rust-toolchain.toml pins, found by tools/build/launcher_exe.py (a

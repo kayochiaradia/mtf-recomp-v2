@@ -100,8 +100,9 @@ logo.
 
 `ui_strings.c/.h`. Every word the menu shows is a text key: the table's (`setting.<key>.label`, `.help`, choices)
 and the menu's own (`ui.*`), in `assets/strings/<language>.json`, compiled into the program by
-`tools/settings/strings_c.py`. The languages are those of `assets/strings/languages.tsv` (`settings.md#languages`).
-A key missing in the menu's language is shown in English. The
+`tools/settings/strings_c.py`. The languages are those of `assets/strings/languages.tsv` (`settings.md#languages`):
+English, Brazilian Portuguese, Latin American and European Spanish, French, German, Italian, Dutch, Polish, Russian,
+Japanese, Korean, Simplified and Traditional Chinese. A key missing in the menu's language is shown in English. The
 menu's language is the `menu-language` setting: `auto` follows the console's language (`language`, `services.md`) to
 the language the list gives it, else English; the setting's applier also sets the font the language prefers. A module's refusal comes
 with a code in brackets (`[controller-taken] ...`); the menu shows its own text for the code (`ui.refused.<code>`).
@@ -149,7 +150,7 @@ own theme:
 
 A row that has no effect at the chosen value of the row it depends on is hidden (RenHDrum's `requires`: the
 DualSense's Strength while its rumble is Standard). The DualSense has a haptics switch and a strength control. Its synthesized adaptive trigger effects are disabled. A row's text is ours by
-RenHDrum's key (`ui.hd.opt.<key>`, English and Brazilian Portuguese); a row a newer RenHDrum adds shows its own English
+RenHDrum's key (`ui.hd.opt.<key>`, in every language of the menu); a row a newer RenHDrum adds shows its own English
 text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
 `renhdrum.ini`; X puts a row back to RenHDrum's recommended value.
 
@@ -364,7 +365,9 @@ details and the other rows: `docs/tested/settings.md`):
   the game's picture as in the mock. The game's answer to focus 2 (the controller applet in front) is not measured:
   in the runs of 2026-12-10 the game asked for the applet from its main thread, which waits in the call until the
   applet ends; the applet's screen is opaque, so whatever the game draws meanwhile does not show.
-- Strings: English and Brazilian Portuguese only; the other 12 of the game's languages show the menu in English.
+- The 12 languages after English and Brazilian Portuguese were translated by a model (2026-12-11), not by native
+  speakers; `assets/strings/glossary.md` lists the terms and the sentences a native speaker should review first. Their
+  layout and glyphs are proved by the self-tests and `--ui-render`, not in the game.
 - The amiibo page lists the files; it has not been driven through a game that reads an amiibo (no route yet).
 - The keyboard's key page changes `keyboard-map`, a restart row: the keys change at the next start.
 - The HD rumble page with a controller in use was looked at once (R2, a DualSense by Bluetooth,
