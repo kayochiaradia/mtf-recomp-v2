@@ -50,7 +50,7 @@ static VkSampler make(uint32_t id, int shadow) {
     ci.minFilter = vk_state_min_filter((int)vk_state_field(VKS_SMP_MIN, b), &ci.mipmapMode, &mip);
     ci.minLod = f32(b, 0), ci.maxLod = mip ? f32(b, 4) : 0.25f;   // 0.25: Vulkan's "no mipmaps" (spec's note)
     if (ci.maxLod < ci.minLod) ci.maxLod = ci.minLod;
-    ci.mipLodBias = f32(b, 8);
+    ci.mipLodBias = vk_state_lod_bias(f32(b, 8), g_vk.caps.limits.maxSamplerLodBias);
     float aniso = f32(b, 12);
     if (aniso > 1.0f && g_vk.caps.aniso) {
         ci.anisotropyEnable = VK_TRUE;

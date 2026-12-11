@@ -190,13 +190,15 @@ static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey 
     return vk_shader_module(st[i], &c);
 }
 
-// The vertex input: the attributes the vertex shader reads; one without a format reads (0, 0, 0, 1) from binding 16.
+// The vertex input: the attributes the vertex shader reads; one without a format reads (0, 0, 0, 1) from the default binding (16, or a free one on a device with 16: vk-caps.md#vertex-bindings).
 typedef struct { VkVertexInputAttributeDescription at[32]; VkVertexInputBindingDescription bd[17]; } VertexInput;
 
 static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, const VkShader *vs, VertexInput *v) {
     VkVertexInputAttributeDescription *at = v->at;
     VkVertexInputBindingDescription *bd = v->bd;
-    uint32_t nat = 0, nbd = 0, used_streams = 0, need_default = 0;
+    uint32_t nat = 0, nbd = 0, used_streams = 0, need_default = 0, no_default = 0;
+    uint32_t maxb = g_vk.caps.limits.maxVertexInputBindings;
+    uint32_t def = vk_state_default_binding(vk_state_used_streams(k), maxb);
     for (uint32_t loc = 0; loc < 16; loc++) {
         if (!(vs->inputs_mask >> loc & 1)) continue;
         uint32_t w = k->vattr[loc];
@@ -205,7 +207,11 @@ static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, cons
         if (!fmt || !vf) {
             if (fmt) rt_log("vk pipe: vertex attribute %u has format %s, which has no Vulkan vertex format: it reads "
                             "(0, 0, 0, 1)", loc, vk_format_name((int)fmt));
-            at[nat++] = (VkVertexInputAttributeDescription){loc, 16, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
+            if (def >= maxb) {   // no free binding: the attribute is left undescribed (said below)
+                no_default = 1;
+                continue;
+            }
+            at[nat++] = (VkVertexInputAttributeDescription){loc, def, VK_FORMAT_R32G32B32A32_SFLOAT, 0};
             need_default = 1;
             continue;
         }
@@ -217,7 +223,10 @@ static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, cons
         if (used_streams >> s & 1)
             bd[nbd++] = (VkVertexInputBindingDescription){s, 0, k->vinstance >> s & 1 ? VK_VERTEX_INPUT_RATE_INSTANCE
                                                                                       : VK_VERTEX_INPUT_RATE_VERTEX};
-    if (need_default) bd[nbd++] = (VkVertexInputBindingDescription){16, 0, VK_VERTEX_INPUT_RATE_INSTANCE};
+    if (no_default)
+        rt_log("vk pipe: every one of this device's %u vertex bindings carries a stream: an attribute without a format "
+               "has no place to read (0, 0, 0, 1) from: left undescribed", maxb);
+    if (need_default) bd[nbd++] = (VkVertexInputBindingDescription){def, 0, VK_VERTEX_INPUT_RATE_INSTANCE};
     return (VkPipelineVertexInputStateCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, NULL, 0, nbd,
                                                   bd, nat, at};
 }

@@ -156,3 +156,30 @@ VkFilter vk_state_min_filter(int nvn, VkSamplerMipmapMode *mode, int *mip) {
     *mode = T[i].m, *mip = T[i].mip;
     return T[i].f;
 }
+
+// doc: docs/dev/reference/vk-caps.md#vertex-bindings
+uint32_t vk_state_used_streams(const VkGfxKey *k) {
+    uint32_t used = 0;
+    for (int loc = 0; loc < 16; loc++)
+        if (k->vattr[loc] && vk_state_field(VKS_VATTR_FORMAT, (const uint8_t *)&k->vattr[loc]))
+            used |= 1u << (vk_state_field(VKS_VATTR_STREAM, (const uint8_t *)&k->vattr[loc]) & 15);
+    return used;
+}
+
+uint32_t vk_state_default_binding(uint32_t used, uint32_t max_bindings) {
+    if (max_bindings > 16) return 16;   // every NVN stream is below 16: a binding of its own, as before this check
+    for (uint32_t b = 0; b < max_bindings; b++)
+        if (!(used >> b & 1)) return b;
+    return max_bindings;
+}
+
+// doc: docs/dev/reference/vk-caps.md#state-limits
+float vk_state_lod_bias(float bias, float limit) {
+    if (bias != bias) return 0.0f;
+    return bias > limit ? limit : bias < -limit ? -limit : bias;
+}
+
+void vk_state_depth_bounds(const float in[2], float out[2]) {
+    for (int k = 0; k < 2; k++) out[k] = in[k] != in[k] ? 0.0f : in[k] < 0.0f ? 0.0f : in[k] > 1.0f ? 1.0f : in[k];
+    if (out[1] < out[0]) out[1] = out[0];
+}

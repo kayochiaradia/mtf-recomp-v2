@@ -4,6 +4,8 @@
 //   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
 //   gfx-vk-viewport   a viewport past the device's limits: the target's extent and the clip-space correction
 //   gfx-vk-pipe-keys  the pipeline key list's file format (vk_pipe_keys.c)
+//   gfx-vk-caps       the capability table's answers on made-up devices: shader needs, a compute workgroup, the
+//                     vertex bindings of a 16-binding device, the sampler and depth bounds a device allows
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
 #include <math.h>
 #include <stddef.h>
@@ -488,10 +490,93 @@ static void t_vk_pipe_keys(Cpu *c) {
     CHECK(vk_keys_rec_check(&ok, why, sizeof why));   // the hash made here is the file's
 }
 
+// What a device without a feature or with the least limits Vulkan allows makes of a program's needs, on made-up
+// capabilities (vk_caps.c, vk_state.c): no GPU. What no made-up device can show (a driver's own answer) stays untested.
+// doc: docs/dev/reference/vk-caps.md#how-to-test-it
+static void t_vk_caps(Cpu *c) {
+    (void)c;
+    const uint32_t FRAG = VK_SHADER_STAGE_FRAGMENT_BIT, COMP = VK_SHADER_STAGE_COMPUTE_BIT;
+    VkCaps none = {0}, rd = {.storage_read_wo_format = 1}, wr = {.storage_write_wo_format = 1};
+    VkCaps both = {.storage_read_wo_format = 1, .storage_write_wo_format = 1};
+    // the two storage-image features are asked apart: a device with one runs the programs that need only that one
+    CHECK_EQ(vk_caps_need(&none, "shaderStorageImageReadWithoutFormat", COMP), 0);
+    CHECK_EQ(vk_caps_need(&none, "shaderStorageImageWriteWithoutFormat", COMP), 0);
+    CHECK_EQ(vk_caps_need(&rd, "shaderStorageImageReadWithoutFormat", COMP), 1);
+    CHECK_EQ(vk_caps_need(&rd, "shaderStorageImageWriteWithoutFormat", COMP), 0);
+    CHECK_EQ(vk_caps_need(&wr, "shaderStorageImageReadWithoutFormat", COMP), 0);
+    CHECK_EQ(vk_caps_need(&wr, "shaderStorageImageWriteWithoutFormat", COMP), 1);
+    CHECK_EQ(vk_caps_need(&both, "shaderStorageImageWriteWithoutFormat", COMP), 1);
+    // a need the table does not name is -1 (left to the driver, said once by the shader loader); the table's own: not
+    CHECK_EQ(vk_caps_need(&both, "shaderNoSuchFeature", FRAG), -1);
+    CHECK_EQ(vk_caps_need(&both, "maxNoSuchLimit>=4", FRAG), -1);
+    VkCaps lim = {0};
+    lim.limits.maxPerStageDescriptorSampledImages = 16;
+    CHECK_EQ(vk_caps_need(&lim, "maxPerStageDescriptorSampledImages>=16", FRAG), 1);
+    CHECK_EQ(vk_caps_need(&lim, "maxPerStageDescriptorSampledImages>=30", FRAG), 0);
+
+    // a compute workgroup against the least Vulkan guarantees: 128 invocations, 128 x 128 x 64, 16 KiB shared
+    VkCaps least = {0};
+    least.limits.maxComputeWorkGroupInvocations = 128, least.limits.maxComputeSharedMemorySize = 16384;
+    least.limits.maxComputeWorkGroupSize[0] = 128, least.limits.maxComputeWorkGroupSize[1] = 128;
+    least.limits.maxComputeWorkGroupSize[2] = 64;
+    VkCaps big = least;
+    big.limits.maxComputeWorkGroupInvocations = 1024, big.limits.maxComputeWorkGroupSize[0] = 1024;
+    big.limits.maxComputeWorkGroupSize[1] = 1024;
+    static const uint32_t W32[3] = {32, 1, 1}, W16[3] = {16, 16, 1}, W1024[3] = {32, 32, 1}, WIDE[3] = {256, 1, 1};
+    char why[160];
+    CHECK(vk_caps_compute_fits(&least, W32, 1024, why, sizeof why));   // the game's 72 programs of 32 x 1 x 1
+    CHECK(!vk_caps_compute_fits(&least, W16, 0, why, sizeof why));     // 256 invocations: past a 128 device
+    CHECK(strstr(why, "128 invocations") && strstr(why, "16 x 16 x 1"));
+    CHECK(vk_caps_compute_fits(&big, W16, 256, why, sizeof why));
+    CHECK(vk_caps_compute_fits(&big, W1024, 0, why, sizeof why));
+    CHECK(!vk_caps_compute_fits(&least, W1024, 0, why, sizeof why));
+    CHECK(!vk_caps_compute_fits(&least, WIDE, 0, why, sizeof why));    // one axis past its limit
+    CHECK(strstr(why, "axis 0"));
+    CHECK(!vk_caps_compute_fits(&big, W32, 16385, why, sizeof why));   // shared memory
+    CHECK(strstr(why, "shared memory"));
+
+    // the binding of an attribute without a format: 16 where the device has more than 16 (as always), else a free one
+    CHECK_EQ(vk_state_default_binding(0x0007, 32), 16);
+    CHECK_EQ(vk_state_default_binding(0xffff, 32), 16);
+    CHECK_EQ(vk_state_default_binding(0x0007, 16), 3);
+    CHECK_EQ(vk_state_default_binding(0x0005, 16), 1);
+    CHECK_EQ(vk_state_default_binding(0x7fff, 16), 15);
+    CHECK_EQ(vk_state_default_binding(0xffff, 16), 16);   // none free: the device's count, which the callers refuse
+    CHECK_EQ(vk_state_default_binding(0x0001, 8), 1);
+    VkGfxKey k = {0};
+    CHECK_EQ(vk_state_used_streams(&k), 0u);
+    uint32_t w = 0;   // NVN vertex attribute word: stream in bits 0-3, offset 7-20, format 21-28 (vk_state.c)
+    w |= 5u | (1u << 21);
+    k.vattr[2] = w;
+    CHECK_EQ(vk_state_used_streams(&k), 1u << 5);
+    k.vattr[3] = 9u;   // a stream with no format: not carried
+    CHECK_EQ(vk_state_used_streams(&k), 1u << 5);
+
+    // sampler LOD bias inside the device's limit (Vulkan guarantees 2), NaN reads 0; depth bounds inside 0..1
+    CHECK(vk_state_lod_bias(1.5f, 2.0f) == 1.5f);
+    CHECK(vk_state_lod_bias(8.0f, 2.0f) == 2.0f);
+    CHECK(vk_state_lod_bias(-9.5f, 2.0f) == -2.0f);
+    CHECK(vk_state_lod_bias(NAN, 2.0f) == 0.0f);
+    float b[2], o[2];
+    b[0] = 0.25f, b[1] = 0.75f;
+    vk_state_depth_bounds(b, o);
+    CHECK(o[0] == 0.25f && o[1] == 0.75f);
+    b[0] = -1.0f, b[1] = 3.0f;
+    vk_state_depth_bounds(b, o);
+    CHECK(o[0] == 0.0f && o[1] == 1.0f);
+    b[0] = 0.8f, b[1] = 0.2f;   // the upper below the lower: the lower
+    vk_state_depth_bounds(b, o);
+    CHECK(o[0] == 0.8f && o[1] == 0.8f);
+    b[0] = NAN, b[1] = 2.0f;
+    vk_state_depth_bounds(b, o);
+    CHECK(o[0] == 0.0f && o[1] == 1.0f);
+}
+
 const SelfTest st_vk_parts[] = {
     {"gfx-vk-spirv", NULL, t_vk_spirv},
     {"gfx-vk-indirect", NULL, t_vk_indirect},
     {"gfx-vk-viewport", NULL, t_vk_viewport},
     {"gfx-vk-pipe-keys", NULL, t_vk_pipe_keys},
+    {"gfx-vk-caps", NULL, t_vk_caps},
     {NULL, NULL, NULL},
 };
