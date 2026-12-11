@@ -2,6 +2,7 @@
 # recomp/LICENSE.mkw-recomp). Unchanged below this header except where a line says "mtf-recomp-v2:" (the module's
 # executable is mod.exe, an NSO or an NRO, where mkw-recomp had mod.nso), the import order, and ruff's bugbear rules:
 # zip(..., strict=False) spelled out (the behaviour zip already had) and one unused loop variable renamed `_b`.
+# mtf-recomp-v2: br classification reports truncated windows to the generator.
 """Static jump-table resolution for computed `br`.
 
 Clang lowers a dense switch to a bounds check (`cmp wI, #N; b.hi default`, or `b.ls` to a dispatch block placed
@@ -27,12 +28,13 @@ Work per function is capped (MAX_STEPS); past the cap nothing in the function is
 import bisect
 import itertools
 import weakref
+from enum import Enum, auto
 from operator import is_not
 
 import numpy as np
 from lifter import bits, decode_bit_masks, sext
 
-MAX_BLOCK = 64       # instructions in one block
+MAX_BLOCK = 256      # longest window tested on 1.1.1; 96, 128 and 256 all recover the same two NRO tables
 MAX_DEPTH = 4        # predecessor blocks above the dispatch block
 MAX_PATHS = 32       # paths explored per br
 MAX_COUNT = 4096     # table entries
@@ -1282,12 +1284,28 @@ def _resolve_all(mod, entry, end, brs, pads):
 
 # ---------------------------------------------------------------- interface
 
+class BrKind(Enum):
+    POINTER = auto()
+    COMPUTED = auto()
+    CUT_WINDOW = auto()
+
+
+def branch_targets(mod, br_pc, entry, end, *, local_only=True):
+    """Branch classification and sorted proved targets, restricted to this function by default."""
+    kind = _br_kind(mod, br_pc, entry)
+    if kind is BrKind.POINTER:
+        return kind, None
+    targets = _function(mod, entry, end).get(br_pc)
+    if targets:
+        ordered = sorted(targets)
+        if not local_only or entry <= ordered[0] and ordered[-1] < end:
+            return kind, ordered
+    return kind, None
+
+
 def table_targets(mod, br_pc, entry, end):
     """Every target the `br` at br_pc can reach through a proved table index, anywhere in .text; None if unproved."""
-    if not is_computed(mod, br_pc, entry):
-        return None
-    t = _function(mod, entry, end).get(br_pc)
-    return sorted(t) if t is not None else None
+    return branch_targets(mod, br_pc, entry, end, local_only=False)[1]
 
 
 def resolve(mod, br_pc, entry, end):
@@ -1296,10 +1314,7 @@ def resolve(mod, br_pc, entry, end):
     mod is a recomp.module.Module. Returns a sorted list of distinct target addresses, every one in [entry, end)
     and 4-byte aligned, or None when the br is not a recognised table jump.
     """
-    t = table_targets(mod, br_pc, entry, end)
-    if t is None or t[0] < entry or t[-1] >= end:
-        return None
-    return t
+    return branch_targets(mod, br_pc, entry, end)[1]
 
 
 def _table_shape(mod, t):
@@ -1334,15 +1349,21 @@ def _refers(mod, e):
     return has_addr and has_var
 
 
-def is_computed(mod, br_pc, entry):
-    """True if the br register comes from address arithmetic (a table) rather than a load (a pointer call).
-
-    Decided on the straight-line code before the br alone, so it does not depend on the function bounds.
-    """
+# doc: docs/dev/reference/lifter.md#jump-tables
+def _br_kind(mod, br_pc, entry):
+    """Classify a br from its straight-line prefix, recording when the cap hid part of that prefix."""
     w = mod.word(br_pc)
     if not _is_br(w):
-        return False
+        return BrKind.POINTER
     s = br_pc
-    while s > entry and br_pc - s < 4 * MAX_BLOCK and not _ends_block(mod.word(s - 4)):
+    while s > entry and not _ends_block(mod.word(s - 4)):
+        if br_pc - s == 4 * MAX_BLOCK:
+            return BrKind.CUT_WINDOW
         s -= 4
-    return _table_shape(mod, _run(mod, [(s, br_pc, None)], bits(w, 5, 5), None, spend=False)[1])
+    target = _run(mod, [(s, br_pc, None)], bits(w, 5, 5), None, spend=False)[1]
+    return BrKind.COMPUTED if _table_shape(mod, target) else BrKind.POINTER
+
+
+def is_computed(mod, br_pc, entry):
+    """Include cut windows in function-wide resolution and unresolved-table control flow."""
+    return _br_kind(mod, br_pc, entry) is not BrKind.POINTER

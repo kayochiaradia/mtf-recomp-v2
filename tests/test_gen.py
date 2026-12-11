@@ -12,6 +12,7 @@ from pathlib import Path
 
 import _fake
 import gen
+import jumptables
 import layout
 from _load import load
 from module import Module
@@ -19,6 +20,7 @@ from module import Module
 toolchain = load("tools/cpu/toolchain.py", "toolchain")
 coverage = load("tools/cpu/lift_coverage.py", "lift_coverage")
 spin_waits = load("tools/cpu/spin_waits.py", "spin_waits")
+lift_diff = load("tools/cpu/lift_diff.py", "lift_diff")
 
 # main's code at 0x600: foo (exported, a seed) calls bar_ at 0x620, then waits until [x0] is not zero.
 CODE = _fake.words(
@@ -35,6 +37,45 @@ CODE = _fake.words(
     0xD5033BBF,  # 628 dmb ish
     0xD65F0FFF,  # 62c retab
 )
+
+
+class JumpTableTests(unittest.TestCase):
+    def emit(self, instructions, data=()):
+        executable = lift_diff.SyntheticExecutable([*instructions, *data])
+        mod = Module("jump", executable, 0x10000)
+        emitter = gen.Emitter(mod, {mod.lo})
+        lines, _ = emitter.function(mod.lo, mod.lo + 4 * len(instructions))
+        return emitter.stats, "\n".join(lines)
+
+    def test_jump_table_base_more_than_64_instructions_before_br(self):
+        stats, body = self.emit([
+            0x100009CA,  # adr x10, .+312 (byte table after both cases)
+            0x12000000,  # and w0, w0, #1
+            0x38606949,  # ldrb w9, [x10, x0]
+            0x10000928,  # adr x8, .+292 (first case)
+            0x8B090908,  # add x8, x8, x9, lsl #2
+            *([0xD503201F] * 70),  # nop
+            0xD61F0100,  # br x8
+            0xD65F03C0, 0xD65F03C0,  # both cases return
+        ], data=[0x00000100])  # byte offsets in instruction units: 0, 1
+        self.assertEqual((stats["jump_tables"], stats["jump_table_targets"], stats["br_dispatch"]), (1, 2, 0))
+        self.assertIn("case 0x10130ull: goto L_10130; case 0x10134ull: goto L_10134;", body)
+        self.assertEqual((stats["cut_windows"], stats["all_label_fallbacks"]), (0, 0))
+
+    def test_jump_window_cut_uses_local_labels(self):
+        stats, body = self.emit([0x8B010008,  # add x8, x0, x1 (unbounded target)
+                                 *([0xD503201F] * jumptables.MAX_BLOCK),  # nop
+                                 0xD61F0100])  # br x8
+        self.assertEqual((stats["all_label_fallbacks"], stats["br_dispatch"]), (1, 0))
+        self.assertEqual(stats["cut_windows"], 1)
+        self.assertIn("c->pc = c->x[8]; __attribute__((musttail)) return fb_10000(c);", body)
+
+    def test_jump_window_exactly_reaches_block_boundary(self):
+        for prefix in ([], [0xD65F03C0]):  # function entry or the instruction after a ret
+            with self.subTest(prefix=prefix):
+                stats, _ = self.emit([*prefix, *([0xD503201F] * (jumptables.MAX_BLOCK - 1)),
+                                      0xF9400008, 0xD61F0100])  # ldr x8, [x0]; br x8
+                self.assertEqual((stats["cut_windows"], stats["all_label_fallbacks"], stats["br_dispatch"]), (0, 0, 1))
 
 
 class GenTests(unittest.TestCase):
@@ -61,6 +102,7 @@ class GenTests(unittest.TestCase):
         self.assertEqual(self.gen("--exefs", str(self.exefs)), 0)
         m = self.manifest("main")
         self.assertEqual((m["kind"], m["function_count"], m["marker"]), ("nso", 2, layout.GENERATED_MARKER))
+        self.assertEqual(m["stats"]["cut_windows"], 0)
         self.assertEqual(m["base"], hex(layout.FIRST_BASE))
         chunk = (self.out / "main" / "main_0000.c").read_text(encoding="utf-8")
         self.assertTrue(chunk.startswith(f"// {layout.GENERATED_MARKER}"))

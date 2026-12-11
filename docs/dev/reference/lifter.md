@@ -33,15 +33,30 @@ that leaves the function it is in. A function ends where the next one starts.
 
 Each guest function becomes `void f_<address>(Cpu *c)` over the guest CPU state of `runtime/cpu/cpu.h`. Inside it:
 
-- **Branches inside the function** are `goto`s; jump tables are resolved by `recomp/jumptables.py` into a `switch`
-  (124 in `main`, 669 in `sdk`); a `br` that cannot be resolved goes through `rt_dispatch` (292 and 11,922), and a
-  computed `br` whose targets are unknown re-enters the function through a `switch` on every instruction (27
-  functions in `sdk`).
+- **Branches inside the function** are `goto`s. A resolved jump table becomes a `switch` over its proved targets
+  (124 in `main`, 669 in `sdk`). Pointer branches use `rt_dispatch` (292 and 11,922).
 - **Calls** are C calls; a branch to another function is a tail call (`__attribute__((musttail))`).
 - **Flags** live in function-local variables (`recomp/flags.py`) and **the 6 most used registers** in C locals
   (`recomp/regs.py`); both are written back to the `Cpu` wherever the runtime can look (calls, exits, SVCs).
 - **A loop without calls** gets a compiler barrier on its back-edge, so a load another thread changes is read again
   on every pass.
+
+### Jump tables
+
+`recomp/jumptables.py` walks backward from each `br` to the function entry or the preceding block terminator.
+It evaluates that straight-line code to tell a computed code address from a function pointer. The window holds
+256 instructions. In a scan of all three 1.1.1 modules, 64 instructions missed two NRO tables. Windows of 96,
+128 and 256 recovered the same two. The largest tested window leaves the most room for a distant base.
+
+If the window ends inside the block, the branch enters the function-wide table resolver as a candidate. When
+the resolver proves local targets, the generator emits their case labels. Otherwise the branch uses the same
+all-label fallback as an unresolved computed jump (27 functions in `sdk` use this fallback). The fallback can
+reach a case in the middle of the function and passes an address outside the function on to `rt_dispatch`.
+
+Each module's `manifest.json` records one `stats.cut_windows` per emitted `br` whose scan omitted part of its
+block, including cuts that the resolver subsequently proved. Each such branch also counts once under either
+`jump_tables` or `all_label_fallbacks`. Reaching the block boundary exactly at the limit counts as a complete
+window. Run `uv run pytest tests/test_gen.py -k jump -q` for the synthetic table, fallback and boundary cases.
 
 ### Instruction classes
 

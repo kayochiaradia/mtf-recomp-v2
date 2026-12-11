@@ -279,13 +279,15 @@ class Emitter:
                     labels.add(ins.target)
             elif k == 'br':
                 a = entry + 4 * i
-                jt = jumptables.resolve(mod, a, entry, end)
+                kind, jt = jumptables.branch_targets(mod, a, entry, end)
+                if kind is jumptables.BrKind.CUT_WINDOW:
+                    self.stats['cut_windows'] += 1
                 if jt:
                     tables[a] = jt
                     labels.update(jt)
                     self.stats['jump_tables'] += 1
                     self.stats['jump_table_targets'] += len(jt)
-                elif jumptables.is_computed(mod, a, entry):
+                elif kind is not jumptables.BrKind.POINTER:
                     tables[a] = 'all'
                     self.stats['all_label_fallbacks'] += 1
                 else:
@@ -869,6 +871,7 @@ def main(argv=None):
                 'jump_tables': stats['jump_tables'],
                 'jump_table_targets': stats['jump_table_targets'],
                 'all_label_fallbacks': stats['all_label_fallbacks'],
+                'cut_windows': stats['cut_windows'],
                 'br_dispatch': stats['br_dispatch'],
                 'traps': stats['traps'],
                 'patched_sites': stats['patched_sites'],
@@ -906,7 +909,8 @@ def main(argv=None):
         s = manifest['stats']
         print(f'{name}: {s["emitted_functions"]} functions, {s["instructions"]} instructions, {len(rs)} chunks, '
               f'{s["c_bytes"] / 1e6:.0f} MB of C, {s["jump_tables"]} jump tables, {s["all_label_fallbacks"]} '
-              f'all-label fallbacks, {s["br_dispatch"]} br via dispatch, {s["traps"]} traps '
+              f'all-label fallbacks, {s["br_dispatch"]} br via dispatch, {s["cut_windows"]} cut windows, '
+              f'{s["traps"]} traps '
               f'({s["unsupported"]} unsupported encodings), {s["spin_gates"]} spin gates', file=sys.stderr)
     print(f'total {time.perf_counter() - t0:.0f}s', file=sys.stderr)
     if errors:
