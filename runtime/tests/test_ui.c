@@ -242,10 +242,13 @@ static void t_menu(Cpu *c) {
     cfg_store_free(s);
 }
 
-// ---- ui-menu-fit: no text of a tab is cut or runs past the page's padding, in either language, at each menu size, in
-// small to 4K windows (the view clips a label or a value silently; pt-BR's are the longest). Each row is focused (so
-// it is in view) with each of its values in turn, a changed restart row with its dot and Restart tag; every capability
-// is answered yes, and a row's visibility rules are met first. doc: docs/dev/reference/ui.md#how-to-test-it
+// ---- ui-menu-fit: no text of any page is cut or runs past the page's padding, and no help runs into the facts under
+// it, in every language of the list, at each menu size, in small to 4K windows (the view clips a label or a value
+// silently). Each row is focused (so it is in view) with each of its values in turn, a changed restart row with its
+// dot and Restart tag; every capability is answered yes, and a row's visibility rules are met first. The pages a link
+// opens too: the players' rows, the keys, the amiibo list, About and HD rumble's page (over a fake table of every
+// option our strings name); and the Upscaler's help with every engine state (over a fake upscaling back end).
+// doc: docs/dev/reference/ui.md#how-to-test-it
 static int has_all(void *ctx) {
     (void)ctx;
     return 1;
@@ -309,24 +312,216 @@ static int row_values(const CfgRow *row, const char **v, int cap) {
     return n;
 }
 
+// A fake upscaling back end (ui-menu-fit draws the Upscaler's status lines with it, ui-upscale checks them): each
+// engine says what g_up holds.
+static GfxUpscaleStatus g_up[GFX_UPSCALER_COUNT];
+static int g_up_answers;   // 1: the fake engines answer sizes (17 + engine and 9 pixels under the output)
+static void fake_up_status(GfxUpscaler e, GfxUpscaleStatus *out) { *out = g_up[e]; }
+static int fake_up_size(GfxUpscaler e, const char *q, uint32_t ow, uint32_t oh, uint32_t *w, uint32_t *h) {
+    (void)q;
+    if (!g_up_answers) return 0;
+    *w = ow - 17 - (uint32_t)e, *h = oh - 9;
+    return 1;
+}
+static const GfxUpscale FAKE_UP = {"fake", fake_up_status, fake_up_size};
+
+static CfgStore *store_args(int argc, char **argv) {
+    CfgSources src = {argc, argv, ".", no_env, NULL, NULL, NULL};
+    CfgStore *s = cfg_store_new(&CFG_TABLE, &src);
+    for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
+    return s;
+}
+
+static int hd_item(UiMenu *m, int index);
+
+// The window sizes and menu sizes every page is drawn at, and what they found.
+static const float FIT_ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+static const uint32_t FIT_WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+typedef struct {
+    UiList l;
+    const char *lang;
+    int draws, tall;
+} Fit;
+
+// The page as it is now, focused on item, drawn at every size: no line cut or past the padding, the detail pane's
+// help above its facts.
+static void fit_draw(Fit *f, UiMenu *m, int item, const char *what) {
+    static UiTextSeen seen[400];
+    char where[200];
+    m->level[m->depth - 1].focus = item, m->follow = 1;
+    UiViewOptions vo = {0, "keyboard", 0};
+    for (int zw = 0; zw < 3 * 5; zw++) {
+        int z = zw / 5, w = zw % 5, n = 0;
+        ui_list_begin(&f->l, FIT_WIN[w][0], FIT_WIN[w][1], FIT_ZOOM[z]);
+        ui_text_record(seen, 400, &n);
+        ui_view_draw(&f->l, m, &vo);
+        ui_text_record(NULL, 0, NULL);
+        snprintf(where, sizeof where, "%s, %ux%u, size %d, %s", f->lang, FIT_WIN[w][0], FIT_WIN[w][1], z, what);
+        CHECK(n > 0 && n < 400);
+        CHECK(all_fit(&f->l, seen, n, where));
+        float room = ui_view_detail_room();   // the help above the facts, within the pane
+        CHECK(room >= -0.5f);
+        if (room < -0.5f && f->tall++ < 24)
+            rt_say("selftest: ui-menu-fit: %s: the help runs %.0f units into the facts", where, -room);
+        f->draws++;
+    }
+}
+
+// A table page's rows, each focused with each of its values.
+static void fit_rows(Fit *f, UiMenu *m, CfgStore *s, int page) {
+    char why[256], what[160];
+    for (int r = 0; r < CFG_TABLE.nrows; r++) {
+        const CfgRow *row = &CFG_TABLE.rows[r];
+        if (row->page != page) continue;
+        show_row(s, row);
+        const char *v[24];
+        int nv = row_values(row, v, 24);
+        for (int k = 0; k < nv; k++) {
+            if (v[k]) cfg_menu_set(s, r, v[k], why, sizeof why);
+            ui_menu_refresh(m, 1);
+            int item = -1;
+            for (int i = 0; i < m->nitems; i++)
+                if (m->items[i].kind == UI_IT_ROW && m->items[i].index == r) item = i;
+            CHECK(item >= 0);   // shown: its rules hold
+            snprintf(what, sizeof what, "row %s = %s", row->id, v[k] ? v[k] : "(link)");
+            fit_draw(f, m, item, what);
+        }
+        cfg_menu_restore(s, CFG_RESTORE_ALL, 0);
+    }
+}
+
+// HD rumble's page over a fake table of every option our strings name (ui.hd.opt.*), each family's card, the other
+// controllers' and the advanced settings shown.
+static const HdOption FIT_HD_OPTS[] = {
+    {"switch_bt_mode", "Bluetooth mode", "", "Detailed (5 ms)|Compatible", HD_OPT_CHOICE, 0, 1, 1, 0, 1, 0, 2, -1, 0},
+    {"dualsense_haptics", "Haptics", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, -1, 0},
+    {"dualsense_volume", "Strength", "", "", HD_OPT_INT, 10, 100, 5, 100, 2, 0, 0, -1, 0},
+    {"xbox_enabled", "HD Rumble on Xbox", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 4, 0, 0, -1, 0},
+    {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 15, 1, 0, -1, 0},
+    {"low_boost", "Low boost", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 15, 1, 0, -1, 0},
+    {"usb_no_queue", "No queue", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"envelope_5ms", "5 ms", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"frequency_in_packet", "Pitch", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"frequency_both_bands", "Pitch both", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"crisp_notes", "Crisp", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"usb_interval_ms", "Interval", "", "10 ms|15 ms|20 ms|30 ms", HD_OPT_CHOICE, 0, 3, 1, 0, 1, 1, 1, -1, 0},
+    {"usb_auto_slow", "Slow", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"bt_after_input", "After input", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 2, -1, 0},
+    {"bt_crisp_notes", "Crisp BT", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 2, -1, 0},
+    {"dualsense_crisp_notes", "Crisp DS", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 2, 1, 0, -1, 0},
+    {"xbox_mode", "Mode", "", "RenHDrum|Direct", HD_OPT_CHOICE, 0, 1, 1, 0, 4, 1, 0, -1, 0},
+    {"xbox_strength", "Motor strength", "", "", HD_OPT_INT, 0, 200, 5, 100, 4, 1, 0, -1, 0},
+    {"xbox_detail", "Detail", "", "", HD_OPT_INT, 0, 100, 5, 50, 4, 1, 0, -1, 0},
+    {"xbox_accents", "Accents", "", "", HD_OPT_INT, 0, 100, 5, 50, 4, 1, 0, -1, 0},
+    {"xbox_trigger_mix", "Trigger mix", "", "", HD_OPT_INT, 0, 100, 5, 50, 4, 1, 0, -1, 0},
+};
+#define FIT_HD_N ((int)(sizeof FIT_HD_OPTS / sizeof *FIT_HD_OPTS))
+static int g_fit_hd[FIT_HD_N];
+static int fh_index(const char *key) {
+    for (int i = 0; i < FIT_HD_N; i++)
+        if (!strcmp(FIT_HD_OPTS[i].key, key)) return i;
+    return -1;
+}
+static int fh_count(void *ctx) { (void)ctx; return FIT_HD_N; }
+static int fh_at(void *ctx, int i, HdOption *o) { (void)ctx; return i >= 0 && i < FIT_HD_N ? (*o = FIT_HD_OPTS[i], 1) : 0; }
+static int fh_get(void *ctx, const char *k, int *v) { (void)ctx; int i = fh_index(k); return i >= 0 ? (*v = g_fit_hd[i], 1) : 0; }
+static int fh_set(void *ctx, const char *k, int v) { (void)ctx; int i = fh_index(k); return i >= 0 ? (g_fit_hd[i] = v, 1) : 0; }
+static void fh_reset(void *ctx) { (void)ctx; for (int i = 0; i < FIT_HD_N; i++) g_fit_hd[i] = FIT_HD_OPTS[i].def; }
+static void fh_status(void *ctx, char *out, size_t cap) { (void)ctx, snprintf(out, cap, "-"); }
+
+// A page a link opens, item by item: HD rumble's options with each value (a toggle's two, a choice's own, a number's
+// ends), with the other controllers and the advanced settings shown.
+static void fit_items(Fit *f, UiMenu *m, const char *page) {
+    char what[160];
+    int drawn[FIT_HD_N] = {0}, options = 0;
+    if (ui_menu_page_kind(m) == UI_PAGE_HD)
+        for (int show = UI_HD_OTHERS; show >= UI_HD_ADVANCED; show--) {
+            m->level[m->depth - 1].focus = hd_item(m, show);
+            if (m->level[m->depth - 1].focus >= 0) ui_menu_act(m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 0);
+            ui_menu_refresh(m, 1);
+        }
+    for (int i = 0; i < m->nitems; i++) {
+        if (!ui_menu_focusable(m, i) && i) continue;   // the first is drawn anyway: a page of facts only
+        HdOption o;
+        int k = m->items[i].index, opt = m->items[i].kind == UI_IT_HD && k >= 0 && pad_hd_page_option(k, &o);
+        int lo = opt ? o.min : 0, hi = opt ? (o.kind == HD_OPT_INT ? o.min + 1 : o.max) : 0, at = opt ? fh_index(o.key) : -1;
+        for (int v = lo; v <= hi; v++) {
+            if (at >= 0) g_fit_hd[at] = o.kind == HD_OPT_INT && v > lo ? o.max : v;
+            ui_menu_refresh(m, 1);
+            snprintf(what, sizeof what, "page %s, item %d%s", page, i, opt ? " (a value of it)" : "");
+            fit_draw(f, m, ui_menu_focusable(m, i) ? i : -1, what);
+        }
+        if (at >= 0) g_fit_hd[at] = o.def;
+        if (at >= 0) options += !drawn[at]++;
+    }
+    if (ui_menu_page_kind(m) == UI_PAGE_HD) CHECK_EQ(options, FIT_HD_N);   // every option drawn
+}
+
+// The Upscaler's help over the fake back end (ui.md#the-upscaling-rows): every state and reason of each engine, with
+// each engine in turn this run's (so a ready one says it waits and a refused one adds the fallback sentence), the
+// longest help of the Graphics tab. Without it the fit only sees the null back end's "not checked" lines.
+static const GfxUpscaleStatus FIT_UP[][GFX_UPSCALER_COUNT] = {
+    {{.state = GFX_UPSCALE_CHECKING}, {.state = GFX_UPSCALE_CHECKING}},
+    {{.state = GFX_UPSCALE_READY, .model = 'k'}, {.state = GFX_UPSCALE_READY, .version = "FSR 4.0.2"}},
+    {{.state = GFX_UPSCALE_READY, .drawing = 1}, {.state = GFX_UPSCALE_READY, .drawing = 1, .version = "FSR 3.1.6"}},
+    {{.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_NOT_INSTALLED},
+     {.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_NOT_INSTALLED}},
+    {{.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_FILES},
+     {.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_DRIVER}},
+    {{.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_DRIVER},
+     {.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_FILES}},
+    {{.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_SYSTEM},
+     {.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_OTHER}},
+    {{.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU}, {.state = GFX_UPSCALE_UNCHECKED}},
+};
+
+static void fit_upscale(Fit *f) {
+    char what[160];
+    gfx_upscale_set(&FAKE_UP);
+    for (int e = 0; e < GFX_UPSCALER_COUNT; e++) {
+        char *argv[] = {"mtf-recomp", "--upscaler", e == GFX_UPSCALER_DLSS ? "dlss" : "fsr"};
+        CfgStore *s = store_args(3, argv);
+        UiMenu m = {0};
+        ui_menu_init(&m, s);
+        int row = cfg_menu_row(s, "upscaler"), tab = -1, item = -1;
+        for (int t = 0; t < m.ntabs; t++)
+            if (m.tabs[t] == CFG_TABLE.rows[row].page) tab = t;
+        CHECK(tab >= 0);
+        if (tab >= 0) ui_menu_act(&m, (UiAct){UI_ACT_TAB, tab, 0}, 0);
+        ui_menu_refresh(&m, 1);
+        for (int i = 0; i < m.nitems; i++)
+            if (m.items[i].kind == UI_IT_ROW && m.items[i].index == row) item = i;
+        CHECK(item >= 0);
+        for (int k = 0; item >= 0 && k < (int)(sizeof FIT_UP / sizeof *FIT_UP); k++) {
+            memcpy(g_up, FIT_UP[k], sizeof g_up);
+            snprintf(what, sizeof what, "row upscaler, %s this run's, engine states %d", argv[2], k);
+            fit_draw(f, &m, item, what);
+        }
+        ui_menu_free(&m);
+        cfg_store_free(s);
+    }
+    memset(g_up, 0, sizeof g_up);
+    gfx_upscale_set(NULL);
+}
+
 static void t_menu_fit(Cpu *c) {
     (void)c;
-    char why[256], was[16], what[160];
+    char why[256], was[16];
     st_golden_fonts();
     int fonts = ui_fonts_open(why, sizeof why);
     if (!fonts) rt_say("selftest: ui-menu-fit: %s", why);
     CHECK(fonts);
     if (!fonts) return;
     snprintf(was, sizeof was, "%s", ui_strings_code());
-    static const char *const LANG[2] = {"en", "pt-BR"};
-    static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
-    static const uint32_t WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
-    static UiTextSeen seen[400];
-    UiViewOptions vo = {0, "keyboard", 0};
-    UiList l = {0};
-    int draws = 0;
-    for (int g = 0; g < 2; g++) {
-        ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
+    const char *const *languages;
+    int nlangs = ui_strings_languages(&languages);
+    fh_reset(NULL);
+    pad_hd_page_start(&(HdOptionsSource){.count = fh_count, .at = fh_at, .get = fh_get, .set = fh_set,
+                                         .reset = fh_reset, .status = fh_status, .version = 0x000702});
+    Fit f = {0};
+    for (int g = 0; g < nlangs; g++) {
+        f.lang = languages[g];
+        ui_strings_language(languages[g]), ui_fonts_prefer(ui_strings_face());
         CfgStore *s = fresh_store();
         for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
         UiMenu m = {0};
@@ -334,42 +529,126 @@ static void t_menu_fit(Cpu *c) {
         CHECK_EQ(m.ntabs, 7);   // Display, Graphics, Sound, Controls, Game, Interface, Advanced
         for (int t = 0; t < m.ntabs; t++) {
             ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
-            for (int r = 0; r < CFG_TABLE.nrows; r++) {
-                const CfgRow *row = &CFG_TABLE.rows[r];
-                if (row->page != m.tabs[t]) continue;
-                show_row(s, row);
-                const char *v[24];
-                int nv = row_values(row, v, 24);
-                for (int k = 0; k < nv; k++) {
-                    if (v[k]) cfg_menu_set(s, r, v[k], why, sizeof why);
-                    ui_menu_refresh(&m, 1);
-                    int item = -1;
-                    for (int i = 0; i < m.nitems; i++)
-                        if (m.items[i].kind == UI_IT_ROW && m.items[i].index == r) item = i;
-                    CHECK(item >= 0);   // shown: its rules hold
-                    m.level[m.depth - 1].focus = item, m.follow = 1;
-                    for (int zw = 0; zw < 3 * 5; zw++) {
-                        int z = zw / 5, w = zw % 5, n = 0;
-                        ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
-                        ui_text_record(seen, 400, &n);
-                        ui_view_draw(&l, &m, &vo);
-                        ui_text_record(NULL, 0, NULL);
-                        snprintf(what, sizeof what, "%s, %ux%u, size %d, row %s = %s", LANG[g], WIN[w][0], WIN[w][1],
-                                 z, row->id, v[k] ? v[k] : "(link)");
-                        CHECK(n > 0 && n < 400);
-                        CHECK(all_fit(&l, seen, n, what));
-                        draws++;
-                    }
-                }
-                cfg_menu_restore(s, CFG_RESTORE_ALL, 0);
-            }
+            fit_rows(&f, &m, s, m.tabs[t]);
+        }
+        // the pages a link opens (as the link would: its own level over the first tab)
+        for (int p = 0; p < CFG_TABLE.npages; p++) {
+            int tab = 0;
+            for (int t = 0; t < m.ntabs; t++) tab |= m.tabs[t] == p;
+            if (tab) continue;
+            ui_menu_act(&m, (UiAct){UI_ACT_TAB, 0, 0}, 0);
+            m.level[m.depth++] = (UiLevel){p, -1, 0};
+            ui_menu_refresh(&m, 1);
+            if (ui_menu_page_kind(&m) == UI_PAGE_TABLE) fit_rows(&f, &m, s, p);
+            else fit_items(&f, &m, CFG_TABLE.pages[p].id);
+            m.depth--;
+            ui_menu_refresh(&m, 1);
         }
         ui_menu_free(&m);
         cfg_store_free(s);
+        fit_upscale(&f);
     }
-    rt_log("selftest: ui-menu-fit: %d drawings checked", draws);
+    pad_hd_page_stop();
+    rt_log("selftest: ui-menu-fit: %d drawings checked", f.draws);
+    ui_list_free(&f.l);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
+}
+
+// ---- ui-glyphs: every character of every text of every language, and its capital (the menu draws section titles,
+// tabs and prompts in capitals), is drawn by a font of the shipped set with the menu set to that language; a CJK
+// character (from U+2E80) by the language's own first font, so a Japanese text never shows a Chinese form of a kanji
+// nor a Traditional Chinese one a Japanese form. The other languages' own names (language.*, shown in the language
+// row of every menu) need only some font. A language whose characters no shipped font has is not offered until its
+// font is in the set. doc: docs/dev/reference/settings.md#languages
+static void t_glyphs(Cpu *c) {
+    (void)c;
+    char why[256], was[16];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    if (!fonts) rt_say("selftest: ui-glyphs: %s", why);
+    CHECK(fonts);
+    if (!fonts) return;
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    // the check sees what it is for: a code point no font has, Hangul outside the standard font, and 们 (simplified
+    // only) outside the traditional one, so it comes from another font with Traditional Chinese first
+    CHECK(ui_font_face_of(0x10fffd) < 0);
+    CHECK(ui_font_face_of(0xd55c) != UI_FACE_STANDARD);
+    ui_fonts_prefer(UI_FACE_TC);
+    CHECK(ui_font_face_of(0x4eec) >= 0 && ui_font_face_of(0x4eec) != UI_FACE_TC);
+    CHECK_EQ(ui_font_face_of(0x9ad4), UI_FACE_TC);   // 體
+    const char *const *langs, *const *keys;
+    int nlangs = ui_strings_languages(&langs), nkeys = ui_strings_keys(&keys), told = 0, chars = 0;
+    for (int g = 0; g < nlangs; g++) {
+        ui_strings_language(langs[g]);
+        UiFace own = ui_strings_face();
+        ui_fonts_prefer(own);
+        int before = told;
+        for (int k = 0; k < nkeys; k++) {
+            const char *s = ui_strings_text(g, k);
+            int name = !strncmp(keys[k], "language.", 9);
+            for (uint32_t cp; (cp = ui_utf8_next(&s));) {
+                for (int up = 0; up < 2; up++) {
+                    uint32_t x = up ? ui_upper(cp) : cp;
+                    int face = ui_font_face_of(x), bad = face < 0 || (x >= 0x2e80 && !name && face != (int)own);
+                    chars++;
+                    if (bad && told++ < 24)
+                        rt_say("selftest: ui-glyphs: %s: %s: U+%04X %s", langs[g], keys[k], (unsigned)x,
+                               face < 0 ? "is in no font of the set" : "comes from another language's font");
+                }
+            }
+        }
+        CHECK_EQ(told, before);   // every character of the language found
+    }
+    rt_log("selftest: ui-glyphs: %d characters of %d languages found", chars, nlangs);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
+}
+
+// ---- ui-wrap: where a paragraph breaks (ui.md#text). Latin at spaces; Japanese and Chinese between characters, but
+// never before 。、」ー or a small kana nor after 「; a word of Latin letters inside them kept whole with the mark
+// after it; Korean at the spaces between its words. Each width is measured from the text itself, so the breaks do not
+// depend on the fonts' advances.
+static void wrap_case(const UiList *l, const UiStyle *st, const char *text, float width, const char *const *want,
+                      int nwant) {
+    UiTextLine got[8];
+    int n = ui_text_lines(l, width, text, st, got, 8), same = n == nwant;
+    for (int i = 0; same && i < n; i++)
+        same = got[i].len == strlen(want[i]) && !memcmp(text + got[i].start, want[i], got[i].len);
+    CHECK(same);
+    if (same) return;
+    rt_say("selftest: ui-wrap: \"%s\" at %.1f made %d lines:", text, width, n);
+    for (int i = 0; i < n && i < 8; i++) rt_say("selftest: ui-wrap:   \"%.*s\"", (int)got[i].len, text + got[i].start);
+}
+
+static void t_wrap(Cpu *c) {
+    (void)c;
+    char why[256], was[16];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    if (!fonts) rt_say("selftest: ui-wrap: %s", why);
+    CHECK(fonts);
+    if (!fonts) return;
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    UiList l = {0};
+    ui_list_begin(&l, 1920, 1080, 1.0f);
+    UiStyle st = {20, UI_REGULAR, 0, 0, 0xffffffffu};
+    ui_fonts_prefer(UI_FACE_STANDARD);
+    float a = ui_text_width(&l, "あ", &st);   // a CJK character's advance: a full em
+    wrap_case(&l, &st, "one two three", ui_text_width(&l, "one two", &st) + 1, (const char *[]){"one two", "three"}, 2);
+    // the stop would start line 2 after five characters: お goes down with it
+    wrap_case(&l, &st, "あいうえお。かきくけこ", a * 5.5f, (const char *[]){"あいうえ", "お。かきく", "けこ"}, 3);
+    // 「 would end line 1: it goes down with か; 」 stays with け
+    wrap_case(&l, &st, "あいうえ「かきくけ」", a * 5.5f, (const char *[]){"あいうえ", "「かきく", "け」"}, 3);
+    // ャ, ッ and ー never start a line
+    wrap_case(&l, &st, "あいうえおシャッター", a * 5.5f, (const char *[]){"あいうえお", "シャッター"}, 2);
+    wrap_case(&l, &st, "あいうえおシャッター", a * 8.5f, (const char *[]){"あいうえおシャッ", "ター"}, 2);
+    // a Latin word between CJK characters stays whole, with the stop after it
+    float w = ui_text_width(&l, "使用DLSS。", &st) + 1;
+    wrap_case(&l, &st, "画面使用DLSS。下一", w, (const char *[]){"画面使用", "DLSS。下一"}, 2);
+    ui_fonts_prefer(UI_FACE_KO);
+    w = ui_text_width(&l, "가나다 라마", &st) + 1;
+    wrap_case(&l, &st, "가나다 라마바사 아자", w, (const char *[]){"가나다", "라마바사", "아자"}, 3);
     ui_list_free(&l);
-    ui_strings_language(was), ui_fonts_language(was);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
 }
 
 // ---- a preset row in the menu (plano-23 stage 5), on a made-up table: left and right step through its levels, a row
@@ -804,24 +1083,6 @@ static void t_text_breaks(Cpu *c) {
 // ---- the upscaling rows (ui.md#the-upscaling-rows) over a fake back end: the Upscaler's help pane with one status
 // line per engine in each state, in both languages; Native named per engine; each Quality's size from the engine's own
 // answer, else from the documented shares; the size of the game's picture before its first frame
-static GfxUpscaleStatus g_up[GFX_UPSCALER_COUNT];
-static int g_up_answers;   // 1: the fake engines answer sizes (17 + engine and 9 pixels under the output)
-static void fake_up_status(GfxUpscaler e, GfxUpscaleStatus *out) { *out = g_up[e]; }
-static int fake_up_size(GfxUpscaler e, const char *q, uint32_t ow, uint32_t oh, uint32_t *w, uint32_t *h) {
-    (void)q;
-    if (!g_up_answers) return 0;
-    *w = ow - 17 - (uint32_t)e, *h = oh - 9;
-    return 1;
-}
-static const GfxUpscale FAKE_UP = {"fake", fake_up_status, fake_up_size};
-
-static CfgStore *store_args(int argc, char **argv) {
-    CfgSources src = {argc, argv, ".", no_env, NULL, NULL, NULL};
-    CfgStore *s = cfg_store_new(&CFG_TABLE, &src);
-    for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
-    return s;
-}
-
 // The help pane's text has line (an exact one, after a line break).
 static int help_line(UiMenu *m, const char *line) {
     char text[2048], want[700];
@@ -945,6 +1206,8 @@ const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-menu-fit", NULL, t_menu_fit},
+    {"ui-glyphs", NULL, t_glyphs},
+    {"ui-wrap", NULL, t_wrap},
     {"ui-upscale", NULL, t_upscale},
     {"ui-text-breaks", NULL, t_text_breaks},
     {"ui-menu-preset", NULL, t_menu_preset},

@@ -13,6 +13,9 @@ from _load import ROOT, load
 table = load("tools/settings/settings_table.py", "settings_table")
 emit = load("tools/settings/settings_emit.py", "settings_emit")
 gen = load("tools/settings/gen.py", "settings_gen")
+langs = load("tools/settings/menu_languages.py", "settings_menu_languages")
+strings_c = load("tools/settings/strings_c.py", "settings_strings_c")
+todo = load("tools/settings/strings_todo.py", "settings_strings_todo")
 
 HOOKS = """typedef enum {
     CFG_CAP_GAMEPAD,   // a gamepad
@@ -462,11 +465,16 @@ class StringsAndHooksTests(unittest.TestCase):
         self.assertTrue(gen.check_strings(self.t, {"en": empty, "pt-BR": dict(empty)}))
 
     def test_the_menu_header_leaves_out_the_launchers_texts(self):
-        strings_c = load("tools/settings/strings_c.py", "settings_strings_c")
+        two = [langs.Language("en", "English", "standard", ("en-US", "en-GB"), ()),
+               langs.Language("zh-Hant", "繁體中文", "tc", ("zh-TW",), ("zh-HK",))]
         text = strings_c.header({"en": {"ui.back": "Back", "launcher.title": "MTF Recomp"},
-                                 "pt-BR": {"ui.back": "Voltar", "launcher.title": "MTF Recomp"}})
+                                 "zh-Hant": {"ui.back": "返回", "launcher.title": "MTF Recomp"}}, two)
         self.assertIn("ui.back", text)
         self.assertNotIn("launcher.", text)
+        self.assertIn('UI_LANG_CODES[UI_NLANGS] = {"en", "zh-Hant"}', text)
+        self.assertIn("UI_LANG_FACES[UI_NLANGS] = {UI_FACE_STANDARD, UI_FACE_TC}", text)
+        self.assertIn('{"en-GB", 0},\n    {"zh-TW", 1},', text)   # the console codes auto follows
+        self.assertIn("#define UI_NCONSOLE 3", text)
 
     def test_language_names_alike(self):
         en = {**self.en, "language.ja": "日本語"}
@@ -522,6 +530,103 @@ class OutputTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= 120 for line in page.splitlines() if not line.startswith(("|", "<!--"))))
 
 
+LIST = ("code\tname\tface\tconsole\tdesktop\n"
+        "en\tEnglish\tstandard\ten-US en-GB\t\n"
+        "pt-BR\tPortuguês (Brasil)\tstandard\tpt pt-BR\tpt\n")
+CONSOLE = ('static const char *const CODES[SETTINGS_LANGUAGE_COUNT] = {\n'
+           '    "ja", "en-US", "pt", "en-GB", "pt-BR",\n};\n')
+
+
+class LanguageListTests(unittest.TestCase):
+    """menu_languages.py: assets/strings/languages.tsv read and checked against the files and the console's codes."""
+
+    def repo(self, tmp: str, rows: str, files=("en", "pt-BR")) -> Path:
+        root = Path(tmp)
+        (root / "assets/strings").mkdir(parents=True, exist_ok=True)
+        (root / "runtime/sdk/services").mkdir(parents=True, exist_ok=True)
+        (root / "runtime/sdk/services/system_settings.c").write_text(CONSOLE, encoding="utf-8")
+        (root / "assets/strings/languages.tsv").write_text(rows, encoding="utf-8")
+        for f in files:
+            (root / f"assets/strings/{f}.json").write_text('{"ui.back": "x"}', encoding="utf-8")
+        return root
+
+    def problems(self, rows: str, files=("en", "pt-BR")) -> str:
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(langs.LanguageError) as e:
+            langs.load(self.repo(tmp, rows, files))
+        return str(e.exception)
+
+    def test_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            got = langs.load(self.repo(tmp, LIST))
+        self.assertEqual([x.code for x in got], ["en", "pt-BR"])
+        self.assertEqual(got[1], langs.Language("pt-BR", "Português (Brasil)", "standard", ("pt", "pt-BR"), ("pt",)))
+        self.assertEqual(got[1].key, "language.pt-BR")
+        self.assertEqual(langs.console_codes(ROOT)[:3], ["ja", "en-US", "fr"])   # nn::settings::Language order
+
+    def test_refusals(self):
+        self.assertIn("is listed twice", self.problems(LIST + "pt-BR\tP\tstandard\t\t\n"))
+        self.assertIn("not a language tag", self.problems(LIST + "Klingon\tK\tstandard\t\t\n"))
+        self.assertIn("face 'arabic'", self.problems(LIST.replace("standard\tpt", "arabic\tpt")))
+        self.assertIn("'fr' is not a language code of the console", self.problems(LIST.replace("pt pt-BR", "fr")))
+        self.assertIn("the console's en-GB already picks en", self.problems(LIST.replace("pt pt-BR", "en-GB")))
+        self.assertIn("the desktop tag pt already picks pt-BR", self.problems(LIST + "ja\tJ\tstandard\t\tpt\n",
+                                                                             ("en", "pt-BR", "ja")))
+        self.assertIn("is the code", self.problems(LIST.replace("pt\n", "pt-BR\n")))
+        self.assertIn("ja.json does not exist", self.problems(LIST + "ja\t日本語\tstandard\tja\t\n"))
+        self.assertIn("es.json: no row", self.problems(LIST, ("en", "pt-BR", "es")))
+        self.assertIn("English (en) is the first", self.problems(LIST.replace("en\tEnglish", "en-US\tEnglish"),
+                                                                 ("en-US", "pt-BR")))
+        self.assertIn("the columns are", self.problems(LIST.replace("desktop", "aliases")))
+        self.assertIn("no own name", self.problems(LIST.replace("English", " ")))
+
+    def test_own_names(self):
+        two = [langs.Language("en", "English", "standard", (), ()), langs.Language("ja", "日本語", "standard", (), ())]
+        named = langs.with_names({"en": {"ui.back": "Back"}, "ja": {"language.ja": "日本語"}}, two)
+        self.assertEqual(named["en"], {"ui.back": "Back", "language.en": "English", "language.ja": "日本語"})
+        with self.assertRaises(langs.LanguageError) as e:
+            langs.with_names({"en": {"language.ja": "Japanese"}}, two)
+        self.assertIn("not the own name '日本語'", str(e.exception))
+
+    def test_launcher_table(self):
+        long = langs.Language("zh-Hans", "简体中文", "sc", (), ("zh", "zh-CN", "zh-SG", "zh-MY"))
+        rust = langs.rust_source([langs.Language("en", "English", "standard", (), ()), long])
+        one = '    Language { code: "en", desktop: &[], json: include_str!("../../../assets/strings/en.json") },'
+        self.assertIn(one, rust)
+        self.assertIn('    Language {\n        code: "zh-Hans",\n        desktop: &["zh", "zh-CN", "zh-SG", "zh-MY"],',
+                      rust)   # longer than 120 columns: cargo fmt's form
+
+    def test_what_a_file_lacks(self):
+        strings = {"en": {"a": "One", "b": "Two \"2\"", "c": "Three"}, "fr": {"a": "Un", "c": "Trois", "z": "Zut"},
+                   "de": {"a": "Eins", "b": "Zwei", "c": "Drei"}}
+        lines, differ = todo.todo(strings, ["fr", "de"])
+        self.assertEqual(differ, 1)
+        self.assertEqual(lines, ["fr: 1 to translate, 1 not in en.json", '  "b": "Two \\"2\\"",', "  remove z",
+                                 "de: up to date (3 texts)"])
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            root = self.repo(tmp, LIST)
+            self.assertEqual(todo.main(["--root", str(root)]), 0)
+            (root / "assets/strings/pt-BR.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(todo.main(["--root", str(root), "pt-BR"]), 1)
+            self.assertEqual(todo.main(["--root", str(root), "xx"]), 2)
+        self.assertIn('pt-BR: 1 to translate, 0 not in en.json\n  "ui.back": "x",', out.getvalue())
+
+    def test_the_language_row(self):
+        row = 'setting = "mode"\npage = "main"\nsection = "top"\nkind = "choice"\napplies = "restart"\n'
+        text = TABLE.replace(row + 'choices = [{ value = "a" }, { value = "b", name = "bee" }]',
+                             row + 'choice_help = "x.help"\nchoices = [{ value = "a" }]\nlanguages = true')
+        t = table.load(text, ["b", "pt-BR"])
+        mode = t.rows[0]
+        self.assertEqual([(c.value, c.label, c.help) for c in mode.choices],
+                         [("a", "setting.mode.choice.a", "setting.mode.choice.a.help"),
+                          ("b", "language.b", "x.help"), ("pt-BR", "language.pt-BR", "x.help")])
+        with self.assertRaises(table.TableError) as e:
+            table.load(text)
+        self.assertIn("no list of them was given", str(e.exception))
+        with self.assertRaises(table.TableError) as e:
+            table.load(text.replace('choice_help = "x.help"\n', ""), ["b"])
+        self.assertIn("is for a choice row with a choice_help", str(e.exception))
+
+
 def run_gen(*args: str) -> int:
     with contextlib.redirect_stdout(io.StringIO()):
         return gen.main(list(args))
@@ -535,6 +640,9 @@ class RepositoryTests(unittest.TestCase):
             (root / "runtime/core/base/cfg_table.toml").write_text(TABLE, encoding="utf-8")
             (root / "runtime/core/base/cfg_hooks.h").write_text(HOOKS, encoding="utf-8")
             (root / "assets/strings").mkdir(parents=True)
+            (root / "assets/strings/languages.tsv").write_text(LIST, encoding="utf-8")
+            (root / "runtime/sdk/services").mkdir(parents=True)
+            (root / "runtime/sdk/services/system_settings.c").write_text(CONSOLE, encoding="utf-8")
             en = strings_for(table.load(TABLE))
             for lang in ("en", "pt-BR"):
                 (root / f"assets/strings/{lang}.json").write_text(json.dumps(en), encoding="utf-8")
@@ -542,6 +650,7 @@ class RepositoryTests(unittest.TestCase):
             self.assertEqual(run_gen("--root", str(root)), 0)
             self.assertEqual(run_gen("--check", "--root", str(root)), 0)
             self.assertTrue((root / "recomplauncher.json").exists() and (root / "docs/user/settings.md").exists())
+            self.assertIn('code: "pt-BR", desktop: &["pt"]', (root / langs.RUST_OUT).read_text(encoding="utf-8"))
             src = root / "runtime/core/base/cfg_table.toml"
             src.write_text(TABLE.replace('help = "a number"', 'help = "a count"'), encoding="utf-8")
             self.assertEqual(run_gen("--check", "--root", str(root)), 1)   # the C table is stale

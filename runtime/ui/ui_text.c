@@ -97,28 +97,76 @@ float ui_baseline_centred(float cy, const UiStyle *st) {
     return cy + (ui_font_ascent(st->size) - ui_font_descent(st->size)) * 0.5f;
 }
 
-static int breakable_cjk(uint32_t cp) { return cp >= 0x2e80 && !(cp >= 0xff01 && cp <= 0xff0f); }
+// ---- where a line may break: a subset of Unicode's line breaking (UAX #14) and of Japanese kinsoku shori (JIS X
+// 4051), enough for the menu's texts. A break comes at a space, or between two CJK characters (Han, kana, CJK symbols
+// and full-width forms), but never before a closing mark, a small kana or the prolonged sound mark, nor after an
+// opening bracket. Hangul is a letter: Korean is written with spaces between words, and wraps at them.
+// doc: docs/dev/reference/ui.md#text
 
-// The length of the next piece that may not be split: a word with the spaces after it, or one CJK character. A line
-// break ends a piece and is none itself (0): ui_text_wrap starts a new line there.
+// Never at the start of a line: closing brackets and quotes, CJK and full-width stops, commas, colons, question and
+// exclamation marks, the middle dot, iteration marks, small kana, the prolonged sound mark, the wave dash.
+static int no_start(uint32_t c) {
+    static const char LIST[] = ")]},.:;!?%"
+                               "、。〃々〉》」』】〕〗〙〛〜〟〻ぁぃぅぇぉっゃゅょゎゕゖ゛゜ゝゞ"
+                               "゠ァィゥェォッャュョヮヵヶ・ーヽヾ"
+                               "’”‥…‼⁇⁈⁉！％），．：；？］｝～｡｣､･ｧｨｩｪｫｬｭｮｯｰ";
+    if (c >= 0x31f0 && c <= 0x31ff) return 1;   // small katakana for Ainu
+    const char *s = LIST;
+    for (uint32_t x; (x = ui_utf8_next(&s));)
+        if (x == c) return 1;
+    return 0;
+}
+
+// Never at the end of a line: opening brackets and quotes.
+static int no_end(uint32_t c) {
+    static const char LIST[] = "([{‘“〈《「『【〔〖〘〚〝（［｛｢";
+    const char *s = LIST;
+    for (uint32_t x; (x = ui_utf8_next(&s));)
+        if (x == c) return 1;
+    return 0;
+}
+
+// A character a line may break before and after: CJK from U+2E80, but Hangul (a letter of a word).
+static int cjk(uint32_t c) {
+    if (c < 0x2e80) return 0;
+    return !((c >= 0x3130 && c <= 0x318f) || (c >= 0xa960 && c <= 0xa97f) || (c >= 0xac00 && c <= 0xd7ff) ||
+             (c >= 0xffa0 && c <= 0xffdc));
+}
+
+// The length of the next piece that may not be split: the opening brackets before it, one CJK character or a word,
+// the closing marks after it, and the spaces after those. A line break ends a piece and is none itself (0): line_end
+// starts a new line there, also straight after a word ("word\nnext": ui-text-breaks).
 static size_t piece(const char *s) {
-    if (*s == '\n') return 0;
-    const char *p = s;
-    uint32_t cp = ui_utf8_next(&p);
-    if (breakable_cjk(cp)) {
-        const char *q = p;   // CJK punctuation stays with the character before it
-        uint32_t next = ui_utf8_next(&q);
-        if (next >= 0x3000 && next <= 0x303f) p = q;
-        else if (next >= 0xff01 && next <= 0xff1f) p = q;
-        return (size_t)(p - s);
-    }
-    for (;;) {
-        const char *q = p;
-        uint32_t c = ui_utf8_next(&q);
-        if (!c || c == '\n' || breakable_cjk(c) || (cp == ' ' && c != ' ')) break;
-        cp = c, p = q;
-    }
+    const char *p = s, *q;
+    uint32_t c;
+    while ((q = p, c = ui_utf8_next(&q)) && no_end(c)) p = q;
+    q = p, c = ui_utf8_next(&q);
+    if (c && cjk(c) && !no_start(c)) p = q;
+    else
+        while ((q = p, c = ui_utf8_next(&q)) && c != ' ' && c != '\n' && !cjk(c)) p = q;
+    while ((q = p, c = ui_utf8_next(&q)) && no_start(c) && c != ' ') p = q;
+    while (*p == ' ') p++;
+    if (p == s && *p && *p != '\n') ui_utf8_next(&p);   // never empty
     return (size_t)(p - s);
+}
+
+// The end of the line that starts at s within `limit` pixels (its trailing spaces left out: *len) and where the next
+// line starts.
+static const char *line_end(const UiList *l, const char *s, float limit, const UiStyle *st, size_t *len) {
+    const char *start = s;
+    float used = 0;
+    while (*s && *s != '\n') {
+        size_t n = piece(s);
+        size_t visible = n;   // the piece's width without its trailing spaces decides whether it fits
+        while (visible && s[visible - 1] == ' ') visible--;
+        float need = run(NULL, l, 0, 0, s, visible, st), whole = run(NULL, l, 0, 0, s, n, st);
+        if (used > 0 && used + need > limit) break;
+        used += whole, s += n;
+    }
+    if (s == start && *s != '\n') s += piece(s);   // a piece wider than the line: on a line of its own
+    *len = (size_t)(s - start);
+    while (*len && start[*len - 1] == ' ') (*len)--;
+    return *s == '\n' ? s + 1 : s;
 }
 
 int ui_text_wrap(UiList *l, float x, float top, float width, float line_h, int max_lines, const char *s,
@@ -126,26 +174,24 @@ int ui_text_wrap(UiList *l, float x, float top, float width, float line_h, int m
     float limit = width * l->scale, base = ui_baseline_centred(top + line_h * 0.5f, st);
     int lines = 0;
     while (*s && (!max_lines || lines < max_lines)) {
+        size_t len;
         const char *start = s;
-        float used = 0;
-        while (*s) {
-            if (*s == '\n') break;
-            size_t n = piece(s);
-            const char *w = s;   // the piece's width without its trailing spaces decides whether it fits
-            size_t visible = n;
-            while (visible && w[visible - 1] == ' ') visible--;
-            float need = run(NULL, l, 0, 0, s, visible, st), whole = run(NULL, l, 0, 0, s, n, st);
-            if (used > 0 && used + need > limit) break;
-            used += whole, s += n;
-        }
-        if (s == start) s += piece(s);   // a word wider than the line: on a line of its own
-        size_t len = (size_t)(s - start);
-        while (len && start[len - 1] == ' ') len--;
+        s = line_end(l, s, limit, st, &len);
         if (draw) run(l, l, ui_to_px_x(l, x), ui_to_px_y(l, base + line_h * (float)lines), start, len, st);
         lines++;
-        if (*s == '\n') s++;
     }
     return lines;
+}
+
+int ui_text_lines(const UiList *l, float width, const char *text, const UiStyle *st, UiTextLine *out, int cap) {
+    int n = 0;
+    for (const char *s = text; *s; n++) {
+        size_t len;
+        const char *start = s;
+        s = line_end(l, s, width * l->scale, st, &len);
+        if (n < cap) out[n] = (UiTextLine){(size_t)(start - text), len};
+    }
+    return n;
 }
 
 float ui_icon(UiList *l, float cx, float cy, uint32_t cp, const char *family, int position, const char *key,

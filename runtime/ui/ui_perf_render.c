@@ -143,7 +143,7 @@ static int fonts(char *why, size_t cap, char *was, size_t was_cap) {
     if (!ui_fonts_open(why, cap)) return 0;
     snprintf(was, was_cap, "%s", ui_strings_code());
     ui_strings_language("en");   // the pictures and the golden scene are in English
-    ui_fonts_language("en");
+    ui_fonts_prefer(UI_FACE_STANDARD);
     ui_perf_layout_forget();     // from a fresh layout, whatever was drawn before
     return 1;
 }
@@ -180,7 +180,7 @@ int ui_perf_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_
     char was[16];
     if (!fonts(why, cap, was, sizeof was)) return 0;
     draw_golden(rgb, w, h);
-    ui_strings_language(was);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
     return 1;
 }
 
@@ -208,6 +208,6 @@ int ui_perf_render_pages(const char *dir, char *why, size_t cap) {
     }
     ui_list_free(&l);
     free(rgb);
-    ui_strings_language(was);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
     return n;
 }
