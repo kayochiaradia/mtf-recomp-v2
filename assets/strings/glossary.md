@@ -498,3 +498,76 @@ Review first:
   uruchomienie" the way Windows does.
 - `setting.keep-awake.label` = "Blokada wygaszania ekranu" and `setting.vk-prewarm-shipped.label` = "Również lista
   dołączona do gry": both fit, but there is no established Polish term for either.
+
+## ru: Russian
+
+Register: "вы" in lower case, as Nintendo's Russian Switch texts and Windows do; help texts are impersonal descriptions
+("Если включено, ...", "По умолчанию включено."), instructions in the imperative of "вы" ("Выключите", "Подключите").
+Nintendo's Russian terms for the console, Windows' and Steam's for the PC (Steam Deck's "оверлей производительности").
+
+| English | ru |
+|---|---|
+| Settings | Настройки |
+| Display (tab) | Экран |
+| Graphics | Графика |
+| Sound | Звук |
+| Controls | Управление |
+| Game | Игра |
+| Interface | Интерфейс |
+| Advanced | Дополнительно (tab) / дополнительные настройки |
+| Full screen | Полноэкранный режим |
+| window | окно |
+| Resolution | Разрешение / разрешение рендеринга (render size) |
+| V-Sync | Вертикальная синхронизация |
+| Anti-aliasing | Сглаживание |
+| graphics card / GPU | видеокарта / GPU (where English uses GPU); graphics memory: видеопамять |
+| driver | драйвер (драйвер видеокарты) |
+| frame rate | частота кадров |
+| frame time | время кадра |
+| controller | контроллер (Pro Controller: контроллер Pro / контроллер Switch Pro) |
+| gamepad | геймпад |
+| keyboard | клавиатура |
+| key | клавиша; key binding page: Назначение клавиш |
+| button | кнопка (+ button: кнопка +; − button: кнопка −) |
+| stick | стик (stick press: нажатие левого/правого стика) |
+| D-pad | крестовина |
+| vibration / rumble | вибрация (motors: вибромоторы / моторы) |
+| HD rumble | HD-вибрация |
+| TV mode / docked | режим телевизора / в док-станции (dock: док-станция) |
+| Handheld mode | портативный режим |
+| Joy-Con strap | ремешок для Joy-Con |
+| amiibo | amiibo (lower case, neuter agreement: «amiibo убрано»); reader: считыватель; hold to: поднести к |
+| Automatic | Автоматически |
+| Default | По умолчанию ("The default." = «По умолчанию.») |
+| Restart | Перезапуск / перезапустить |
+| Restore | Сбросить (к значениям по умолчанию); Restore tab: Сбросить вкладку |
+| Off / On | Выкл. / Вкл. (overlay values: выкл. / вкл.; in sentences: «Если выключено/включено») |
+| shader | шейдер |
+| texture | текстура |
+| thread | поток |
+| log | журнал |
+| setting / option | настройка / параметр |
+| tab | вкладка |
+| Performance monitor | Оверлей производительности (position: Положение оверлея) |
+| draw (call) | вызов отрисовки; dispatch: dispatch-вызов; render pass: проход рендеринга |
+| pipeline | пайплайн |
+| PC | ПК |
+| bug report | отчёт об ошибке |
+
+Numbers: decimal comma (2,5 секунды), percent with a no-break space (130 %, 100 %), «ёлочки» for names of rows and
+choices, "—" for the dash. Counts are written as "Игроков: {n}", "Игроков: от {min} до {max}", "Изменений, ожидающих
+перезапуска: {n}", so they are right for any number. Units in Cyrillic as Russian Windows and game menus write them
+(мс, мкс, Гц, МиБ, ГБ); "1% low" kept as the overlay term.
+
+Review first:
+- Units in Cyrillic (мс, мкс, Гц, МиБ, ГБ); "Esc" stays, as Russian keyboards print it.
+- Tab "Дополнительно" (13 letters, the longest tab; the seven tabs total 52 letters against English's 49). If the tab
+  bar overflows, use "Расширенные" (11).
+- "Оверлей производительности" for "Performance monitor" (the Steam Deck's Russian term): "монитор" would be read as the
+  display, especially in "Monitor position", now "Положение оверлея".
+- Restore = "Сбросить" ("Сбросить вкладку", "Сбросить эту вкладку?"): "Восстановить вкладку" reads like reopening a
+  closed browser tab.
+- Developer overlay labels kept the way Russian graphics programmers write them: "Fence GPU", "Present GPU",
+  "Dispatch-вызовы", "Пайплайны", "Пропуски draw/compute". A reviewer may want "ограждение"/"конвейеры" instead.
+- "amiibo" given neuter agreement ("amiibo убрано со считывателя"), and "Время вывода кадров" / "Такты 60 Hz" /
+  "Часы консоли" for the picture-timing row; "Пакетный опрос контроллеров" (shortened: the longer name pushed its "Перезапуск" tag out of the 1280x720 menu) and its choices: check against Nintendo's Russian usage and a native reader.

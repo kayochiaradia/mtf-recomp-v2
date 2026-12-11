@@ -262,6 +262,7 @@ Default: Automatic. Takes effect at once. In `settings.toml`: `menu-language`.
 | Italiano | This menu in this language. |
 | Nederlands | This menu in this language. |
 | Polski | This menu in this language. |
+| Русский | This menu in this language. |
 
 **Menu size** How large this menu's text and rows are on the screen.
 
