@@ -156,6 +156,10 @@ int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out);
 int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out);   // the same for a binding that only reads (a mirror)
 void vk_pool_wrote(uint64_t gpu, uint64_t size);   // a GPU write recorded there: reads of it use the import from now
 void vk_pool_sync(VkCommandBuffer cb, VkArena *arena);   // a job's start: mirrors or copies brought up to date
+// A submission's recording starts (replay thread): 1 when its mirrors are brought up to date after the recording,
+// in a command buffer submitted before the job's (vk_pool_sync_used; vk-memory.md#mirror-refresh).
+int vk_pool_job_begin(void);
+void vk_pool_sync_used(VkCommandBuffer pre);   // after the recording: the mirrors the job reads, refreshed in pre
 struct VkJob;
 void vk_pool_job_end(VkCommandBuffer cb, struct VkJob *j);   // copy mode: the job's GPU writes back (vk-memory.md#copy-mode)
 // The last run's (self-tests): mode 0 in place, 1 mirrors, 2 copies; bytes copied into mirrors or uploaded to copies;

@@ -39,7 +39,7 @@ import of reserved pages. The first pool decides the mode for the run:
 | Mode | When (`--vk-pools auto`) | The GPU reads | The GPU writes |
 |---|---|---|---|
 | import | an integrated GPU (its memory is the host's); no host write tracking (Linux today) | the imported host memory | the imported host memory |
-| mirror | a discrete GPU with host write tracking (Windows) | device-local mirrors, kept up to date at each job's start | the imported host memory |
+| mirror | a discrete GPU with host write tracking (Windows) | device-local mirrors, brought up to date before each job's commands | the imported host memory |
 | copy | the driver cannot import host memory (`vk-caps.md#host-import`) | the pool's own device buffer | that buffer, copied back after the job |
 
 `--vk-pools import|mirror|copy` forces a mode (mirror and copy need write tracking: without it mirror falls back to
@@ -54,14 +54,41 @@ device-local copy at the same offsets:
 
 - draws read vertices, indices, uniform and read-only storage buffers from the mirror (`vk_pool_read`); a binding the
   shader writes uses the import (`vk_pool_span`);
-- the first read of a pool requests a mirror. At the next submission it is copied in full. An active mirror
-  refreshes the CPU-written 4 KiB pages before the job's commands, between the usual two barriers. After three
-  submissions without a read, the write-watch bits accumulate untouched. The first read after the idle period uses
-  the coherent import. The next refresh consumes all accumulated dirty pages before a draw can bind the mirror;
+- the first read of a pool requests a mirror, copied in full before the commands of the job that asked
+  (`#mirror-refresh`). An active mirror gets the CPU-written 4 KiB pages copied before the commands of each job that
+  reads it, between the usual two barriers;
 - what the GPU writes (storage stores, copies, fills, uniform updates) goes to the import; the 64 KiB granules it
   wrote are read from the import from then on (`vk_pool_wrote`), so nothing is ever written back;
 - mirrors take at most half of the largest device-local heap; a pool past that budget, or whose memory the host does
   not track, is read in place (logged once, counted at the end).
+
+### Mirror refresh
+
+Before a job's commands read a mirror, the pages the CPU wrote since that mirror's last refresh are copied into it
+from the import: GPU copy commands between two barriers (the copies wait for host writes and for earlier reads; shader
+reads wait for the copies). The copies read the import when the GPU runs them. `--vk-mirror-sync` says which pools
+are asked and when:
+
+- `use` (the default since 2026-12-11): while a job is recorded, the 64 KiB granules of each mirror its commands read
+  are noted (vertex and index ranges, uniform and storage bindings, indirect arguments; an indirect draw's indices to
+  the pool's end). After the recording, the host is asked (`plat_mem_written`, `GetWriteWatch` with reset) for the
+  written pages of just those granules, in runs (runs 512 KiB apart or closer are asked as one: a call costs ~0.5 us
+  plus ~0.8 us a MiB scanned, measured on an i9-11900K), and the mirrors requested during the recording are made there
+  (copied whole). The copies go into a command buffer of their own, submitted before the job's in the same
+  `vkQueueSubmit2`, so they run first. A job therefore sees every CPU write made before its recording ended, its start
+  included. A granule no job reads is not asked: the host keeps its written pages (per page) and the next job that
+  reads it copies them.
+- `job` (the way before 2026-12-11): at the start of each job's recording, every mirror read in the last three jobs
+  is asked and refreshed inside the job's own command buffer. A job sees the CPU writes made before its start; the
+  first read after three jobs without one reads the import, and the next refresh catches up.
+
+Measured before the change (2026-12-11, i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200; Academy clay
+court, 127 s profile of 6328e01, `job`): 0.539 ms and 35 queries a job (~15 us a query), 20.6 % of the replay
+thread's busy samples in `GetWriteWatch` (1,874 of 9,117). After it (the same machine and court, 433377c against
+433377c with this change, 3 runs each way alternated): the replay thread's recording in the match 9.45, 9.47 and 9.79
+ms a frame with `job`, 8.42, 8.33 and 7.89 with `use`; 40 queries a job against 15; 60 fps both ways. Device losses
+and validation: 40 boots each way under `--vk-validation 1` and 40 without, each through the swapchain's re-creation
+at full screen: none lost, the same messages both ways (all from the overlay's placeholder textures, a defect of their own).
 
 ### Copy mode
 
@@ -200,6 +227,9 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 
 `--vk-pools auto|import|mirror|copy` (`MTF_VK_POOLS`).
 
+`--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
+and when (`#mirror-refresh`); job is the way before 2026-12-11.
+
 `--vk-pools-lazy 0|1` (`MTF_VK_POOLS_LAZY`, default 1): import a pool without CPU access at the first command
 that addresses it as a buffer (`#lazy-import`); 0 imports every pool when it is made, as before.
 
@@ -215,6 +245,10 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   copied), `--vk-pools copy` (4.0 MiB uploaded, 49,216 bytes written back, 4 page uploads waited for a write-back),
   `--vk-pools import`; each also under `--vk-validation 1` (0 messages). Frames 2 and 3 of its capture rewrite a
   uniform block from the CPU between frames and have the GPU copy into one before a draw reads it.
+- `gfx-vk-replay-mirror-sync`: `gfx-vk-replay` with mirrors forced, once with `--vk-mirror-sync use` and once with
+  `job`: the same pixels and bytes both ways. Then a three-frame capture each way: frame 1 draws with a uniform block
+  far into the pool, the CPU rewrites it, frame 2 reads only the pool's first granule, frame 3 the far block again and
+  must draw the rewrite (the far granule's written page kept for it by the host while frame 2 asked only for its own).
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
 - `gfx-vk-tex-release`: a capture whose GPU-only pool holds a texture the GPU clears (frame 1), copied out by frame 2
@@ -242,7 +276,8 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_mem.c` | device memory blocks, buffers, upload arenas |
-| `runtime/gfx/vk/vk_pool.c` | pools: import, mirrors, copy mode |
+| `runtime/gfx/vk/vk_pool.c` | pools: import, mirrors and their refresh, copy mode |
+| `runtime/gfx/vk/vk_sync.c` | the command buffer of a job's mirror copies, submitted before the job's |
 | `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
-| `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
+| `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |

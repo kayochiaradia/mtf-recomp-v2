@@ -517,6 +517,13 @@ default = "auto"
 help = "how the GPU reads the game's memory pools: auto (a device-local mirror on a discrete GPU, in place otherwise; copies when the driver cannot import host memory), import (in place), mirror, or copy (vk-memory.md#copy-mode)"
 
 [[option]]
+key = "vk-mirror-sync"
+env = "MTF_VK_MIRROR_SYNC"
+type = "str"
+default = "use"
+help = "when the pools' device-local mirrors are brought up to date: use (the pools each job reads, after its recording, in a command buffer run before it) or job (every pool read in the last three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)"
+
+[[option]]
 key = "vk-pools-lazy"
 env = "MTF_VK_POOLS_LAZY"
 type = "bool"

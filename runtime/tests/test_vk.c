@@ -1235,10 +1235,101 @@ static void t_vk_mem_holes(Cpu *c) {
     be->finish();
 }
 
+// A mirror's 64 KiB granules: frame 1 draws with a uniform block far into pool A (blue; read in place, the mirror is
+// made after the job), the CPU rewrites it (yellow), frame 2 reads only the pool's first granule (green), frame 3 the
+// far block again. With --vk-mirror-sync use frame 2's refresh asks only for the granule it reads: the far block's
+// written page must still be copied before frame 3 (the host's bits for it kept), or frame 3 draws the old blue.
+#define MG_UBO (A + 0x60000)
+static void mirror_granule_frames(Cap *c) {
+    float quad[4][2] = {{-1, -1}, {0, -1}, {-1, 1}, {0, 1}};   // a strip: the target's left half
+    float green[8] = {0, 1, 0, 1, 0, 0, 0, 0}, blue[8] = {0, 0, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0};
+    memory(c, VP_VTX, quad, sizeof quad), memory(c, A + 0x2000, green, sizeof green);
+    memory(c, MG_UBO, blue, sizeof blue);
+    static const uint64_t ubo[3] = {MG_UBO, A + 0x2000, MG_UBO}, out[3] = {READBACK, READBACK2, READBACK3};
+    for (int f = 0; f < 3; f++) {
+        if (f == 1) memory(c, MG_UBO, yellow, sizeof yellow);
+        g_nops = g_count = 0;
+        OP(SetTexturePool, A + 0x10000, 16ull);
+        OP(SetSamplerPool, A + 0x11000, 16ull);
+        OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+        OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+        OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+        OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
+        OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+        OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
+        OP(BindVertexStreamState, 1ull, 8ull);
+        OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
+        OP(BindUniformBuffer, 1ull, 0ull, ubo[f], 32ull);
+        OP(DrawArrays, 5ull, 0ull, 4ull);
+        OP(Barrier, 0ull);
+        OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), out[f], 0ull);
+        submit_present(c, (uint64_t)f + 1);
+    }
+    uint64_t frames = 3;
+    rec(c, 11, &frames, 8, NULL, 0);
+}
+
+static void mirror_granule_case(void) {
+    if (vk_skipped("gfx-vk-replay-mirror-sync")) return;
+    char why[512], dir[1000], path[1100];
+    CHECK(st_folder("vk-mirror-granules", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
+    snprintf(path, sizeof path, "%s/granules.nvncap", dir);
+    CHECK(write_capture_with(path, mirror_granule_frames));
+    gfx_host_set(replay_host());
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir,
+                    "granules", ".", NULL, 0};
+    cfg.pools = cfg_str("vk-pools");
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) {
+        rt_say("selftest: gfx-vk-replay-mirror-sync: the Vulkan back end could not be made: %s", why);
+        gfx_host_set(NULL);
+        return;
+    }
+    uint64_t validation_before = vk_backend_validation_count();
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    CHECK_EQ(replay_run(path, be, &o, &st, why, sizeof why), 0);
+    static const uint64_t out[3] = {READBACK, READBACK2, READBACK3};
+    static const uint32_t want[3] = {0xffff0000u, 0xff00ff00u, 0xff00ffffu};   // blue, green, yellow
+    for (int f = 0; f < 3; f++) {
+        uint64_t avail;
+        const uint8_t *img = replay_host()->gpu_to_host(out[f], &avail);
+        CHECK(img && avail >= 64 * 256);
+        if (img && avail >= 64 * 256) {
+            CHECK_EQ(pixel(img, 16, 32), want[f]);
+            CHECK_EQ(pixel(img, 48, 32), 0xff0000ffu);   // red: the clear
+        }
+    }
+    if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
+    gfx_host_set(NULL);
+}
+
+// The synthetic capture with mirrors forced, once for each --vk-mirror-sync: frame 3's CPU rewrite of a block the GPU
+// read two frames before (an idle mirror) is drawn, and the GPU's copy into a uniform block is read where it wrote;
+// then mirror_granule_frames. Without host write tracking (Linux) mirrors fall back to in-place reads and this checks
+// the pictures only. doc: docs/dev/reference/vk-memory.md#mirror-refresh
+static void t_vk_replay_mirror_sync(Cpu *c) {
+    char pools[64], sync[64];
+    snprintf(pools, sizeof pools, "%s", cfg_str("vk-pools")), snprintf(sync, sizeof sync, "%s", cfg_str("vk-mirror-sync"));
+    cfg_set("vk-pools", "mirror", "self-test");
+    for (int i = 0; i < 2; i++) {
+        cfg_set("vk-mirror-sync", i ? "job" : "use", "self-test");
+        t_vk_replay(c);
+        mirror_granule_case();
+    }
+    cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", sync, "self-test");
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-astc-upload", NULL, t_vk_astc_upload},
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
+    {"gfx-vk-replay-mirror-sync", NULL, t_vk_replay_mirror_sync},
     {"gfx-vk-import", NULL, t_vk_import},
     {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},

@@ -623,7 +623,8 @@ static int indices(VkRec *r, Draw *d, VkPrimitiveTopology *topo) {
     static const uint32_t SIZE[3] = {1, 2, 4};
     uint32_t isz = d->indexed ? SIZE[d->type < 3 && d->type >= 0 ? d->type : 2] : 4;
     VkSpan sp = {0};
-    if (d->indexed && !vk_pool_read(d->index_addr, (uint64_t)d->count * isz, &sp)) {
+    // the draw reads indices first..first+count: the span asked for covers them (a mirror is refreshed where read)
+    if (d->indexed && !vk_pool_read(d->index_addr, (uint64_t)(d->first + d->count) * isz, &sp)) {
         vk_exec_once("index buffer", "vk exec: an index buffer at %#llx is in no memory pool: draw skipped",
                      (unsigned long long)d->index_addr);
         return 0;

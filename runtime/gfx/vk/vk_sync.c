@@ -16,6 +16,7 @@
 
 typedef struct Slot {
     VkCommandBuffer cb;
+    VkCommandBuffer pre;            // submitted before cb: the mirrors the job reads (vk_pool_sync_used); made on need
     VkQueryPool qp;                 // the job's GPU time (vk_gputime.c)
     VkDescriptorPool *dp;
     uint32_t ndp, dp_cap;
@@ -132,9 +133,23 @@ static Slot *slot_get(void) {
         s->qp = vk_gputime_pool();
     } else {
         VK_CHECK(vkResetCommandBuffer(s->cb, 0));
+        if (s->pre) VK_CHECK(vkResetCommandBuffer(s->pre, 0));
         for (uint32_t i = 0; i < s->ndp; i++) VK_CHECK(vkResetDescriptorPool(g_vk.dev, s->dp[i], 0));
     }
     return s;
+}
+
+// The slot's command buffer that runs before the job's, begun (vk-memory.md#mirror-refresh).
+static VkCommandBuffer pre_begin(Slot *s) {
+    if (!s->pre) {
+        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, g_pool,
+                                          VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        VK_CHECK(vkAllocateCommandBuffers(g_vk.dev, &ai, &s->pre));
+    }
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VK_CHECK(vkBeginCommandBuffer(s->pre, &bi));
+    return s->pre;
 }
 
 // A descriptor set for the job (pools of 256 sets; a new pool when the current one is full).
@@ -166,11 +181,13 @@ VkDescriptorSet vk_job_descriptor_set(VkJob *j, VkDescriptorSetLayout layout) {
     }
 }
 
-static void submit_cb(VkCommandBuffer cb, uint64_t value) {
-    VkCommandBufferSubmitInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb};
+static void submit_cb(VkCommandBuffer pre, VkCommandBuffer cb, uint64_t value) {   // pre: run first (may be null)
+    VkCommandBufferSubmitInfo ci[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, pre},
+                                       {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb}};
     VkSemaphoreSubmitInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, g_timeline, value,
                                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
-    VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, 0, NULL, 1, &ci, value ? 1u : 0u, &si};
+    VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, 0, NULL, pre ? 2u : 1u, pre ? ci : ci + 1,
+                         value ? 1u : 0u, &si};
     plat_mutex_lock(&g_qlock);
     VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, VK_NULL_HANDLE));
     plat_mutex_unlock(&g_qlock);
@@ -203,13 +220,20 @@ static void run_job(VkJob *j) {
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
                                    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     VK_CHECK(vkBeginCommandBuffer(s->cb, &bi));
-    vk_gputime_mark(s->cb, s->qp, 0);
+    // The job's GPU time starts with the first command buffer it runs: pre's copies count as the job-start refresh's
+    // did inside cb before 2026-12-11 (vk-mirror-sync job).
+    VkCommandBuffer pre = j->kind == VKJ_SUBMIT && vk_pool_job_begin() ? pre_begin(s) : VK_NULL_HANDLE;
+    vk_gputime_mark(pre ? pre : s->cb, s->qp, 0);
     if (j->kind == VKJ_SUBMIT) vk_exec_record(j, s->cb), vk_pool_job_end(s->cb, j);
     else if (j->kind == VKJ_PRESENT) vk_present_record(&j->present, j, s->cb);
+    if (pre) {
+        vk_pool_sync_used(pre);
+        VK_CHECK(vkEndCommandBuffer(pre));
+    }
     vk_gputime_trace_mark(s->cb, j->kind == VKJ_PRESENT ? "the present job's end" : "a job's end");
     vk_gputime_mark(s->cb, s->qp, 1);
     VK_CHECK(vkEndCommandBuffer(s->cb));
-    submit_cb(s->cb, j->seq);
+    submit_cb(pre, s->cb, j->seq);
     __atomic_store_n(&g_submitted, j->seq, __ATOMIC_RELEASE);
     if (__atomic_load_n(&g_vkcfg.serial, __ATOMIC_RELAXED) && j->seq) serial_wait(j);
     if (j->kind == VKJ_PRESENT) vk_present_after_submit(j->seq), vk_trace_present(&j->present);
