@@ -21,6 +21,15 @@ typedef enum { VIEW_DEPTH_UNCONFIRMED, VIEW_NEAR_AT_ZERO, VIEW_NEAR_AT_ONE } Vie
 
 typedef struct {
     ViewSurface color, depth, output;
+    // Stage 4 supplies these for a single scene writer. Zero means unconfirmed.
+    ViewSurface motion, exposure;
+    enum { VIEW_MOTION_UNKNOWN, VIEW_CURRENT_TO_PREVIOUS } motion_convention;
+    float motion_scale[2];   // multiply encoded components to obtain render pixels, +x right, +y down
+    int jitter_known;
+    float jitter[2];         // projection offset actually used, in render pixels
+    enum { VIEW_EXPOSURE_UNKNOWN, VIEW_EXPOSURE_IMAGE, VIEW_AUTO_EXPOSURE } exposure_mode;
+    float pre_exposure;      // multiplier already applied to linear scene colour
+    int storage_output;      // producer verified storage usage and created a writable image view
     ViewDomain domain;
     ViewFamily family;
     uint64_t camera;     // supplied stable identity, zero when replay cannot establish it
@@ -32,6 +41,10 @@ typedef struct {
     int clip_minus_one;
 } ViewInput;
 
+enum {
+    VIEW_NEEDS_MOTION = 1, VIEW_NEEDS_JITTER = 2, VIEW_NEEDS_DEPTH_DIRECTION = 4,
+    VIEW_NEEDS_EXPOSURE = 8, VIEW_NEEDS_CAMERA = 16, VIEW_NEEDS_CUT = 32
+};
 typedef struct {
     unsigned domains;    // bit (1 << ViewDomain)
     int needs_history;
@@ -40,6 +53,8 @@ typedef struct {
     int (*evaluate)(void *state, VkCommandBuffer cb, const ViewInput *view);
     void (*reset)(void *state);
     void (*destroy)(void *state, uint64_t last_submission);   // retire GPU objects after this fence
+    unsigned requirements;
+    int (*render_size)(VkExtent2D output, VkExtent2D *render);
 } ViewProvider;
 
 typedef struct {
@@ -52,6 +67,7 @@ typedef struct {
     ViewFamily family;
     VkExtent2D sizes[6];  // allocation and active extent of colour, depth and output
     VkFormat formats[3];
+    int exposure_mode;
     int seen;
 } ViewHistory;
 
@@ -61,6 +77,7 @@ typedef struct {
 } ViewSession;
 
 extern const ViewProvider vk_view_copy;
+unsigned vk_view_missing(const ViewProvider *provider, const ViewInput *view);
 int vk_view_supported(const ViewProvider *p, const ViewInput *v);
 int vk_view_evaluate(ViewSession *session, const ViewProvider *provider, VkCommandBuffer cb, const ViewInput *view);
 void vk_view_end_frame(ViewSession *session);

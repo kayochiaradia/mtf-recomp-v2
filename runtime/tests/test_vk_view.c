@@ -175,6 +175,11 @@ static void t_vk_view_history(Cpu *cpu) {
                    .max_depth = 1, .submission = 4};
     a.depth.image = (VkImage)(uintptr_t)2, a.depth.format = VK_FORMAT_D32_SFLOAT, a.depth.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     a.output.image = (VkImage)(uintptr_t)3, a.output.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ViewProvider temporal = provider;
+    temporal.requirements = VIEW_NEEDS_DEPTH_DIRECTION | VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER | VIEW_NEEDS_EXPOSURE;
+    CHECK_EQ(vk_view_missing(&temporal, &a), VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER | VIEW_NEEDS_EXPOSURE);
+    a.jitter_known = 1;
+    CHECK_EQ(vk_view_missing(&temporal, &a), VIEW_NEEDS_MOTION | VIEW_NEEDS_EXPOSURE);
     ViewInput b = a;
     b.camera = 2, b.family = VIEW_INSET;
     CHECK(vk_view_evaluate(&session, &provider, NULL, &a));
