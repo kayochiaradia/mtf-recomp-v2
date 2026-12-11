@@ -227,8 +227,16 @@ static void screenshot(const Slot *s) {
 }
 
 // ---- the window and its swapchain (present thread)
-static void swapchain_destroy(void) {
+// vkDeviceWaitIdle needs every queue of the device kept from other threads (the specification's host
+// synchronisation rule), and the replay thread submits to ours: the queue lock is held across the wait.
+static void device_idle(void) {
+    plat_mutex_lock(&g_qlock);
     vkDeviceWaitIdle(g_vk.dev);
+    plat_mutex_unlock(&g_qlock);
+}
+
+static void swapchain_destroy(void) {
+    device_idle();
     vk_overlay_forget_targets();
     vk_overlay_target_size(0, 0);
     for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
@@ -328,7 +336,7 @@ static void window_open(const Slot *s) {
 }
 
 static void show(const Slot *s) {
-    if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) vkDeviceWaitIdle(g_vk.dev), swapchain_make();
+    if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) device_idle(), swapchain_make();
     if (!g_swap && !swapchain_make()) return;
     uint32_t i;
     VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, 1000000000ull, g_acquired, VK_NULL_HANDLE, &i);
@@ -339,7 +347,7 @@ static void show(const Slot *s) {
             submit_wait(g_acquired, VK_NULL_HANDLE);
             VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));
         }
-        vkDeviceWaitIdle(g_vk.dev);
+        device_idle();
         swapchain_make();
         return;
     }
@@ -369,7 +377,7 @@ static void show(const Slot *s) {
     r = vkQueuePresentKHR(g_vk.queue, &pi);
     plat_mutex_unlock(&g_qlock);
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));   // the frame image may be reused
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) vkDeviceWaitIdle(g_vk.dev), swapchain_make();
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) device_idle(), swapchain_make();
     else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
 }
 
