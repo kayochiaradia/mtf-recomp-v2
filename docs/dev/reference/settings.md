@@ -146,7 +146,10 @@ for the file, and the source below is used. When reading the file:
 An option that replaced another keeps the old one working, as an `[[alias]]` of the table: its key, variable and type,
 the option it now sets (`to`) and how each old value maps to a new one (`values`; a `bool` alias maps both `0` and
 `1`). `vsync` (`MTF_VSYNC`, bool) is the old name of `present-mode`: `1` (V-Sync on, the old default) is read as
-`fifo`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. An old name works:
+`fifo`, `0` (off, which gave mailbox where the driver had it) as `mailbox`. `game-scene-scale`
+(`MTF_GAME_SCENE_SCALE`, bool, "Original scene scale") is the old name of `scene-scale` (plano-23 stage 3a): `1` is
+`game`, `0` is `100` (the new default, so an old `game-scene-scale = false` line leaves the file at the next save;
+`vi.md#native-render-resolution`). An old name works:
 
 - on the command line (`--vsync 0`, `--vsync=0`, a bare `--vsync` as `1`) and in the environment, one layer each as the
   new name, which wins when both are given; the log says it: `cfg: vsync=0 from command line is the old name of
@@ -278,7 +281,10 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     registered as `main.c` does, the file read) has each value from the file, and the modules read it;
   - `settings-old-names`: an alias on a made-up table from the command line (`--fast 0`, bare, `--fast=7` refused),
     the environment and the file (read, rewritten under the new key; the new name first or after it wins; a wrong
-    type refused), with the new name winning in each layer; the real table's `--vsync` an option word.
+    type refused), with the new name winning in each layer; the real table's `--vsync` an option word;
+  - `settings-scene-scale-old-name`: the real table's `game-scene-scale` on the command line, in the environment and
+    in a file (off is the default 100 and its line leaves the file; on is written as `scene-scale = "game"`); a value
+    of stage 3b (75) refused by the row.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
   hooks checks, the three outputs, check mode) and the real table's outputs against the committed files.
 - `uv run python tools/settings/gen.py --check` (gate step 14).

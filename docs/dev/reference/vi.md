@@ -39,14 +39,25 @@ whether the game reads the answer later, past the boot reached so far, is not kn
 
 ## Native render resolution
 
-The menu saves the console mode (Game tab, Console), the output height (Graphics tab, Resolution) and the
-original scene scale (Graphics tab, Quality) for the next boot; 1440 lines is no menu value since plano-23, being
-the game's own 2560 x 1440 ("Game original"), and the command line still takes it. The default
-uses the game resolution in docked mode with the original scale selection. A chosen height sets the renderer's
-16:9 output in guest memory before it creates its layer. Its display-mode update then uses that size for the
-scene. With automatic scale off the update uses 100%. With it on the original mode can reduce the scene to 80%
-or two thirds. The game checks its display mode during play. No frame-time target or feedback loop was found in
-that selection. The presentation window fits the finished image to the screen.
+The menu saves the console mode (Game tab, Console), the output height (Graphics tab, Resolution) and the 3D scene
+resolution (`scene-scale`, Graphics tab, Quality) for the next boot. 1440 lines is no menu value since plano-23, being
+the game's own 2560 x 1440 ("Game original"); a `--output-lines 1440` is now refused by the row's check and read as
+`game` (logged "cfg: output-lines=1440: not one of ...; using game"), the same picture. A chosen height sets the
+renderer's 16:9 output in guest memory before it creates its layer. Its display-mode update then uses that size for
+the scene. `scene-scale` decides the scene's share of it:
+
+- `100` (the default since plano-23 stage 3a): the update uses 100 % in either console mode (the scale mode written
+  0 when the game asks for its tier, `ov_resolution_query`).
+- `game`: the game's own selection for the console mode, which can reduce the scene to 80 % or two thirds. Measured
+  (`../../tested/README.md#video-settings-and-skipped-work`, plano-23 finding A): docked 2560x1440 into 2560x1440,
+  the same as `100`; handheld 1920x1080 into 2560x1440 (2560x1440 with `100`). On a TV the console renders 80 % (2048x1152, nxnative, not compared yet); answering its scaling
+  parameters so that `game` gives that is plano-23 stage 3b.
+
+`scene-scale` replaced the switch `game-scene-scale` ("Original scene scale", on by default), which reads as its old
+name (`settings.md#old-names`): on (1) is `game`, off (0) is `100`. The default moved with it from the game's choice
+to 100 %: the same picture on a TV, the whole Resolution in handheld mode (plano-23 decision 5, owner 11/12; the
+game's way stays a choice). No frame-time target or feedback loop was found in that selection. The presentation
+window fits the finished image to the screen.
 
 The 1.1.1 NRO build ID and the two caller offsets guard these overrides. The layer caller has completed the
 renderer dimensions and their halves. The mode-update caller has a width/height pair and a mode index. The
@@ -54,7 +65,8 @@ original paths and offsets were checked against the local lifted functions. The 
 `ov_resolution.c` at `cf470a7` identified those fields. Above 2160p this specific caller receives a PC display
 tier above the console's table. It keeps the supplied dimensions. Other VI queries keep the normal SDK tiers.
 With `--vk-trace N` or `--vk-trace-shots 1`, the layer log records the game's dimensions before applying output settings.
-The Vulkan log reports the source and target dimensions actually used by the scene composite.
+The layer log says "video: renderer output WxH, scene scale game" (or "100%"; before stage 3a "automatic"). The
+Vulkan log reports the source and target dimensions actually used by the scene composite.
 
 ## What the console does
 

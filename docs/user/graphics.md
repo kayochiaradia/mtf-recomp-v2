@@ -7,15 +7,17 @@ alike, but only an NVIDIA RTX 5080 has been tried so far (`docs/tested/README.md
 ## The picture
 
 The game draws its own picture at its own size (2560x1440), as on the console, unless the menu's Graphics tab,
-Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling,
-no HDR, no frame generation. It is shown in a window you can resize; the picture keeps its shape (black bars around
-it). The window opens as large as the picture, or as large as fits your screen; the menu's Display tab, Window size,
-gives it a size in pixels instead (at once), and a size you drag it to is kept for the next time. It opens in front of your other windows, so a controller works at once without a click. It goes full screen
-(borderless) only when you ask (F11 or the menu's Display tab, Full screen) and never captures your mouse or
-keyboard. While you play, the mouse pointer hides over the picture as soon as you use a controller or leave the
-mouse still for 2.5 s (moving it brings it back), and on Windows the screen does not dim or go to sleep while the
-game's window is in front: the menu's Display tab, While you play, turns either off. Closing the window ends the
-game.
+Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling, no
+HDR, no frame generation. The 3D scene uses the whole of that size; Graphics, 3D scene resolution, Game original instead
+lets the game pick a smaller scene the way the console does (in handheld mode, three quarters). It is shown in a window
+you can resize; the picture keeps its shape (black bars around it). The window opens as large as the picture, or as
+large as fits your screen; the menu's Display tab, Window size, gives it a size in pixels instead (at once), and a size
+you drag it to is kept for the next time. It opens in front of your other windows, so a controller works at once without
+a click. It goes full screen (borderless) only when you ask (F11 or the menu's Display tab, Full screen) and never
+captures your mouse or keyboard. While you play, the mouse pointer hides over the picture as soon as you use a
+controller or leave the mouse still for 2.5 s (moving it brings it back), and on Windows the screen does not dim or go
+to sleep while the game's window is in front: the menu's Display tab, While you play, turns either off. Closing the
+window ends the game.
 
 ## Options
 

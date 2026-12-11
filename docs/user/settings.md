@@ -74,10 +74,15 @@ more than one graphics card that can run the game. The menu also lists each GPU 
 
 ### Quality
 
-**Original scene scale** On uses the scene scale selected by the game. Off renders the 3D scene at 100% of the selected
-resolution.
+**3D scene resolution** How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the
+full Resolution.
 
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `game-scene-scale`.
+Default: 100 %. Takes effect the next time the game starts. In `settings.toml`: `scene-scale`.
+
+| Choice | What it does |
+|---|---|
+| Game original | The size the game picks for the console mode: all of it on a TV, three quarters in handheld mode. |
+| 100 % | The whole Resolution, in either console mode. The default. |
 
 ### Resolution
 
@@ -224,7 +229,7 @@ Default: Automatic. Takes effect the next time the game starts. In `settings.tom
 ### Console
 
 **Console mode** How the game believes the console is being used. In handheld mode the game draws the 3D scene smaller
-when Original scene scale is on; nothing else was seen to change.
+when 3D scene resolution is Game original; nothing else was seen to change.
 
 Default: TV (docked). Takes effect the next time the game starts. In `settings.toml`: `console-mode`.
 
@@ -436,4 +441,5 @@ name the next time it saves your settings.
 
 | Old name | Read as |
 |---|---|
+| `game-scene-scale` | 3D scene resolution (`scene-scale`): `game-scene-scale = true`: Game original (`game`); `game-scene-scale = false`: 100 % (`100`) |
 | `vsync` | V-Sync (`present-mode`): `vsync = true`: On (`fifo`); `vsync = false`: On, newest picture (Mailbox) (`mailbox`) |

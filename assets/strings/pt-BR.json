@@ -75,8 +75,12 @@
   "setting.vk-device.choice.auto": "Automático",
   "setting.vk-device.choice.auto.help": "Uma placa de vídeo dedicada primeiro, depois qualquer outra que rode o jogo.",
 
-  "setting.game-scene-scale.label": "Escala original da cena",
-  "setting.game-scene-scale.help": "Ligado usa a escala que o jogo escolhe. Desligado desenha a cena 3D a 100% da resolução escolhida.",
+  "setting.scene-scale.label": "Resolução da cena 3D",
+  "setting.scene-scale.help": "Quanto da Resolução a cena 3D usa. Os menus e o placar sempre usam a Resolução inteira.",
+  "setting.scene-scale.choice.game": "Original do jogo",
+  "setting.scene-scale.choice.game.help": "O tamanho que o jogo escolhe para o modo do console: inteiro na TV, três quartos no modo portátil.",
+  "setting.scene-scale.choice.100": "100 %",
+  "setting.scene-scale.choice.100.help": "A Resolução inteira, nos dois modos do console. O padrão.",
   "setting.output-lines.label": "Resolução",
   "setting.output-lines.help": "O tamanho em que o jogo desenha a imagem, antes de ajustá-la à janela ou à tela.",
   "setting.output-lines.choice.game": "Original do jogo (2560 × 1440)",
@@ -189,7 +193,7 @@
   "language.zh-Hant": "繁體中文",
 
   "setting.console-mode.label": "Modo do console",
-  "setting.console-mode.help": "Como o jogo acredita que o console está sendo usado. No modo portátil o jogo desenha a cena 3D menor quando a Escala original da cena está ligada; nada mais mudou nos testes.",
+  "setting.console-mode.help": "Como o jogo acredita que o console está sendo usado. No modo portátil o jogo desenha a cena 3D menor quando a Resolução da cena 3D está em Original do jogo; nada mais mudou nos testes.",
   "setting.console-mode.choice.docked": "TV (no dock)",
   "setting.console-mode.choice.docked.help": "Como um console no dock, jogando numa TV. O padrão.",
   "setting.console-mode.choice.handheld": "Portátil",

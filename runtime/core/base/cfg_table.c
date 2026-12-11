@@ -138,8 +138,9 @@ static const CfgOption OPTIONS[] = {
     {"output-lines", "MTF_OUTPUT_LINES", CFG_STR, "game", 0, 0,
      "native 16:9 rendering height: game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320",
      7},
-    {"game-scene-scale", "MTF_GAME_SCENE_SCALE", CFG_BOOL, "1", 0, 1,
-     "let the game choose its scene scale at video setup; 0 uses the full selected render resolution",
+    {"scene-scale", "MTF_SCENE_SCALE", CFG_STR, "100", 0, 0,
+     "how much of the Resolution the 3D scene is drawn at: game (the size the game picks for the "
+        "console mode) or 100 (vi.md)",
      6},
     {"fxaa", "MTF_FXAA", CFG_BOOL, "1", 0, 1,
      "use the game's FXAA edge filter; 0 samples the scene at the same coordinates without filtering "
@@ -433,9 +434,9 @@ static const CfgRule RULES_vk_device[] = {
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_SEVERAL_GPUS},
 };
 
-static const CfgChoice CHOICES_game_scene_scale[] = {
-    {"1", "value.on", NULL},
-    {"0", "value.off", NULL},
+static const CfgChoice CHOICES_scene_scale[] = {
+    {"game", "setting.scene-scale.choice.game", "setting.scene-scale.choice.game.help"},
+    {"100", "setting.scene-scale.choice.100", "setting.scene-scale.choice.100.help"},
 };
 
 static const CfgChoice CHOICES_output_lines[] = {
@@ -692,11 +693,11 @@ static const CfgRow ROWS[] = {
      .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_vk_device, .nrules = 1,
      .label = "setting.vk-device.label", .help = "setting.vk-device.help", .value_default = NULL,
      .value_changed = NULL, .flags = 0},
-    {.id = "game-scene-scale", .option = 35 /* game-scene-scale */, .page = 1, .section = 4, .order = 0,
-     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_game_scene_scale, .nchoices = 2,
+    {.id = "scene-scale", .option = 35 /* scene-scale */, .page = 1, .section = 4, .order = 0,
+     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_scene_scale, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
-     .label = "setting.game-scene-scale.label", .help = "setting.game-scene-scale.help", .value_default = NULL,
-     .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
+     .label = "setting.scene-scale.label", .help = "setting.scene-scale.help", .value_default = NULL,
+     .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
     {.id = "output-lines", .option = 34 /* output-lines */, .page = 1, .section = 5, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_output_lines, .nchoices = 8,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
@@ -916,10 +917,16 @@ static const CfgSection SECTIONS[] = {
     {"", NULL, 7 /* players */},
 };
 
+static const char *const OLD_game_scene_scale[] = {"1", "0"};
+static const char *const NEW_game_scene_scale[] = {"game", "100"};
+
 static const char *const OLD_vsync[] = {"1", "0"};
 static const char *const NEW_vsync[] = {"fifo", "mailbox"};
 
 static const CfgAlias ALIASES[] = {
+    {"game-scene-scale", "MTF_GAME_SCENE_SCALE", CFG_BOOL, 35 /* scene-scale */, OLD_game_scene_scale, NEW_game_scene_scale, 2,
+     "the Original scene scale switch scene-scale replaced (plano-23 stage 3a): 1 (on, the old "
+        "default) is game; 0 (off) is 100"},
     {"vsync", "MTF_VSYNC", CFG_BOOL, 42 /* present-mode */, OLD_vsync, NEW_vsync, 2,
      "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo; 0 (off, which gave "
         "mailbox where the driver had it) is mailbox"},

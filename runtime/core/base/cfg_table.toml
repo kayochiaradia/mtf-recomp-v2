@@ -404,14 +404,15 @@ type = "str"
 default = "game"
 help = "native 16:9 rendering height: game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320"
 
+# The default is 100, not the game's choice: on a TV both give the whole Resolution today, and 100 % stays the default
+# when "game" becomes the console's 80 % there (plano-23 decision 5, owner 11/12); in handheld mode the game's choice
+# is a smaller scene, the console's way, kept as a choice (PC-first defaults).
 [[option]]
-key = "game-scene-scale"
-env = "MTF_GAME_SCENE_SCALE"
-type = "bool"
-default = "1"
-min = 0
-max = 1
-help = "let the game choose its scene scale at video setup; 0 uses the full selected render resolution"
+key = "scene-scale"
+env = "MTF_SCENE_SCALE"
+type = "str"
+default = "100"
+help = "how much of the Resolution the 3D scene is drawn at: game (the size the game picks for the console mode) or 100 (vi.md)"
 
 [[option]]
 key = "fxaa"
@@ -896,6 +897,14 @@ help = "folder of the dumped shaders"
 # new name wins when both are given; a settings file's old line becomes the new key when the settings are next saved.
 
 [[alias]]
+key = "game-scene-scale"
+env = "MTF_GAME_SCENE_SCALE"
+type = "bool"
+to = "scene-scale"
+values = [{ old = "1", new = "game" }, { old = "0", new = "100" }]
+help = "the Original scene scale switch scene-scale replaced (plano-23 stage 3a): 1 (on, the old default) is game; 0 (off) is 100"
+
+[[alias]]
 key = "vsync"
 env = "MTF_VSYNC"
 type = "bool"
@@ -964,14 +973,15 @@ visible = [{ capability = "several-gpus" }]
 launcher = false   # the GPUs are known only to the game
 
 [[row]]
-setting = "game-scene-scale"
+setting = "scene-scale"
 page = "graphics"
 section = "quality"
-kind = "toggle"
+kind = "choice"
 applies = "restart"
+choices = [{ value = "game" }, { value = "100" }]
 
 # 1440 is no row value: the game's own size is 2560x1440, so it was the same picture as "game" (plano-23 finding C).
-# The command line still takes it.
+# The row is strict, so a --output-lines 1440 is read as game with a warning (cfg_choice): the same picture.
 [[row]]
 setting = "output-lines"
 page = "graphics"

@@ -710,6 +710,55 @@ static void t_removed_rows(Cpu *c) {
     back_to(was);
 }
 
+// ---- the old Original scene scale switch on the run's table (plano-23 stage 3a): game-scene-scale on the command line,
+// in the environment and in the file is read as scene-scale (1 game, 0 100); the file's line is written under the new
+// name, or dropped when the value is the default
+static void t_scene_scale_old_name(Cpu *c) {
+    (void)c;
+    char path[1200], from[96], why[128], root[1200];
+    path_of("root", root, sizeof root);
+    char *argv[] = {"mtf-recomp", "--game-scene-scale", "1"};
+    const char *env[] = {"MTF_GAME_SCENE_SCALE", "1", NULL};
+    CfgSources src = {3, argv, root, fake_env, NULL};
+    g_env = NULL;
+    CfgStore *s = cfg_store_new(&CFG_TABLE, &src);
+    int o = cfg_store_find(s, "scene-scale");
+    CHECK(o >= 0 && is(cfg_store_get(s, o), "game") && is(cfg_store_from(s, o, from, sizeof from), "command line"));
+    cfg_store_free(s);
+    src.argc = 1;
+    g_env = env;
+    s = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(is(cfg_store_get(s, o), "game") && is(cfg_store_from(s, o, from, sizeof from), "MTF_GAME_SCENE_SCALE"));
+    cfg_store_free(s);
+    g_env = NULL;
+    s = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(is(cfg_store_get(s, o), "100"));   // the default: the whole Resolution
+    cfg_store_free(s);
+    CHECK(cfg_is_option("--game-scene-scale") && cfg_option_words("--game-scene-scale", "0") == 2);
+    // a file of before with the switch off (the owner's): 100, the default, so the next save drops the line
+    path_of("scene", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    path_of("scene/settings.toml", path, sizeof path);
+    write_file(path, "game-scene-scale = false\nfxaa = false\n");
+    CfgStore *was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "100"));   // read as the default: nothing of the line is kept
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "1", why, sizeof why), CFG_SET_DONE);
+    char *text = read_file(path);
+    CHECK(!strstr(text, "scene-scale") && !strstr(text, "fxaa"));
+    free(text);
+    back_to(was);
+    // with the switch on: game, written as scene-scale = "game"
+    write_file(path, "game-scene-scale = true\n");
+    was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "game") && strstr(cfg_store_from(s, o, from, sizeof from), "(game-scene-scale)"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "0", why, sizeof why), CFG_SET_DONE);
+    text = read_file(path);
+    CHECK(strstr(text, "scene-scale = \"game\"\n") && !strstr(text, "game-scene-scale") && strstr(text, "fxaa = false\n"));
+    free(text);
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "scene-scale"), "75", why, sizeof why), CFG_SET_BAD_VALUE);   // 3b's
+    back_to(was);
+}
+
 // A value of row r other than its default that the menu accepts (the first such of its choices, or a key changed for
 // keyboard-map); NULL when it has none. Recorded in out.
 static const char *change_row(CfgStore *s, int r, char *out, size_t cap) {
@@ -790,6 +839,7 @@ const SelfTest st_settings[] = {
     {"settings-live-rows", NULL, t_live_rows},
     {"settings-players", NULL, t_players},
     {"settings-removed-rows", NULL, t_removed_rows},
+    {"settings-scene-scale-old-name", NULL, t_scene_scale_old_name},
     {"settings-next-start", NULL, t_next_start},
     {NULL, NULL, NULL},
 };

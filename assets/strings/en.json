@@ -75,8 +75,12 @@
   "setting.vk-device.choice.auto": "Automatic",
   "setting.vk-device.choice.auto.help": "A dedicated graphics card first, then any other that can run the game.",
 
-  "setting.game-scene-scale.label": "Original scene scale",
-  "setting.game-scene-scale.help": "On uses the scene scale selected by the game. Off renders the 3D scene at 100% of the selected resolution.",
+  "setting.scene-scale.label": "3D scene resolution",
+  "setting.scene-scale.help": "How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the full Resolution.",
+  "setting.scene-scale.choice.game": "Game original",
+  "setting.scene-scale.choice.game.help": "The size the game picks for the console mode: all of it on a TV, three quarters in handheld mode.",
+  "setting.scene-scale.choice.100": "100 %",
+  "setting.scene-scale.choice.100.help": "The whole Resolution, in either console mode. The default.",
   "setting.output-lines.label": "Resolution",
   "setting.output-lines.help": "The size the game draws its picture at, before it is fitted to the window or the screen.",
   "setting.output-lines.choice.game": "Game original (2560 × 1440)",
@@ -189,7 +193,7 @@
   "language.zh-Hant": "繁體中文",
 
   "setting.console-mode.label": "Console mode",
-  "setting.console-mode.help": "How the game believes the console is being used. In handheld mode the game draws the 3D scene smaller when Original scene scale is on; nothing else was seen to change.",
+  "setting.console-mode.help": "How the game believes the console is being used. In handheld mode the game draws the 3D scene smaller when 3D scene resolution is Game original; nothing else was seen to change.",
   "setting.console-mode.choice.docked": "TV (docked)",
   "setting.console-mode.choice.docked.help": "As a console in its dock, playing on a TV. The default.",
   "setting.console-mode.choice.handheld": "Handheld",

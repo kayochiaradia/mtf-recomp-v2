@@ -175,26 +175,26 @@
       }
     },
     {
-      "id": "game-scene-scale",
-      "label": "Original scene scale",
+      "id": "scene-scale",
+      "label": "3D scene resolution",
       "group": "Graphics",
-      "help": "On uses the scene scale selected by the game. Off renders the 3D scene at 100% of the selected resolution.",
+      "help": "How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the full Resolution.",
       "choices": [
         {
-          "label": "On",
+          "label": "Game original",
           "set": {
-            "game-scene-scale": "true"
+            "scene-scale": "\"game\""
           }
         },
         {
-          "label": "Off",
+          "label": "100 %",
           "set": {
-            "game-scene-scale": "false"
+            "scene-scale": "\"100\""
           }
         }
       ],
       "defaults": {
-        "game-scene-scale": "true"
+        "scene-scale": "\"100\""
       }
     },
     {
@@ -597,7 +597,7 @@
       "id": "console-mode",
       "label": "Console mode",
       "group": "Game",
-      "help": "How the game believes the console is being used. In handheld mode the game draws the 3D scene smaller when Original scene scale is on; nothing else was seen to change.",
+      "help": "How the game believes the console is being used. In handheld mode the game draws the 3D scene smaller when 3D scene resolution is Game original; nothing else was seen to change.",
       "choices": [
         {
           "label": "TV (docked)",
