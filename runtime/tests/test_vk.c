@@ -28,6 +28,7 @@
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
 #include "vk/vk_pool_import.h"
+#include "test_vk_view.h"
 
 // The shaders, compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
 //   vertex:   layout(location = 0) in vec4 a; void main() { gl_Position = vec4(a.xy, 0.0, 1.0); }
@@ -224,16 +225,18 @@ static void commands_later(uint64_t readback) {
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), readback, 0ull);
 }
 
-static void submit_present(Cap *c, uint64_t frame) {
+static void submit_crop(Cap *c, uint64_t frame, int view, int w, int h) {
     uint64_t sh[2] = {1, (uint64_t)g_count};
     rec(c, 7, sh, 16, g_ops, g_nops);
     uint64_t pr[2] = {1, frame};
-    int32_t pv[6] = {RT_VIEW, 0, 0, 64, 64, 1};
+    int32_t pv[6] = {view, 0, 0, w, h, 1};
     uint64_t when = 0;
     uint8_t pbody[48];
     memcpy(pbody, pr, 16), memcpy(pbody + 16, pv, 24), memcpy(pbody + 40, &when, 8);
     rec(c, 8, pbody, 48, NULL, 0);
 }
+
+static void submit_present(Cap *c, uint64_t frame) { submit_crop(c, frame, RT_VIEW, 64, 64); }
 
 static void texview(Cap *c, uint32_t id, uint32_t w, uint32_t h, uint64_t gpu, int format, uint64_t *size) {
     NvnTexDesc d = {0};
@@ -321,6 +324,108 @@ static int write_capture_with(const char *path, void (*frames)(Cap *c)) {
     return fclose(c.f) == 0;
 }
 
+// The two viewports reuse the scene and post allocations. Each has a separate depth target.
+
+static void view_draw(uint64_t target, uint64_t depth, uint64_t program, uint64_t texture, uint64_t uniform,
+                      uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
+    OP(SetRenderTargets, 1ull, target, depth);
+    OP(SetViewport, x, y, w, h);
+    OP(SetScissor, x, y, w, h);
+    OP(BindDepthStencilState, depth ? 0x83ull : 0x80ull);   // ALWAYS; test and write when a depth target is bound
+    OP(BindProgram, program, 3ull);
+    OP(BindTexture, 1ull, 0ull, texture | 3ull << 20);
+    OP(BindUniformBuffer, 1ull, 0ull, uniform, 32ull);
+    OP(DrawArrays, 5ull, 0ull, 4ull);
+}
+
+// A complete, known pass list lets the fixture evaluate at the earlier read boundary. The three synthetic
+// queue IDs label those boundaries for the test driver. Ordinary replay has no such annotations.
+static void known_view_frame(Cap *c, int copy) {
+    NvnDescriptor td = {NVN_DESC_TEXTURE, copy ? V_POST : V_SCENE, {0}};
+    memory(c, A + 0x10000 + 11 * 32, &td, sizeof td);
+    g_nops = g_count = 0;
+    for (unsigned camera = 1; camera <= 3; camera++) {
+        int inset = camera == 3;
+        unsigned origin = inset ? 12 : 0, width = inset ? 12 : 32;
+        OP(SetDepthRange, inset ? 0x3f400000ull : 0x3e800000ull, 0x3f800000ull);
+        view_draw(V_SCENE, camera == 1 ? V_Z0 : V_Z1, PROGRAM, 5,
+                  A + (inset ? 0x2400 : camera == 1 ? 0x2000 : 0x2100), origin, origin, width, width);
+        uint64_t submit[] = {100 + camera, g_count};
+        rec(c, 7, submit, sizeof submit, g_ops, g_nops);
+        g_nops = g_count = 0;
+        view_draw(V_WINDOW, 0, V_COMPOSITE_PROGRAM, 11, A + 0x2200, inset ? 4 : (camera - 1) * 32,
+                  inset ? 4 : 0, width, width);
+    }
+    view_draw(V_WINDOW, 0, PROGRAM1, 5, A + 0x2000, 8, 8, 12, 8);
+    submit_crop(c, 7, V_WINDOW, 64, 32);
+}
+
+static void view_frames(Cap *c, int copy) {
+    uint64_t size, read_mode = A + 0x2200;
+    texview(c, V_SCENE, 32, 32, B + 0x50000, NVN_FORMAT_RGBA8, &size);
+    texview(c, V_ALIAS, 32, 32, B + 0x50000, NVN_FORMAT_RGBA8_SRGB, &size);
+    texview(c, V_POST, 32, 32, B + 0x60000, NVN_FORMAT_RGBA8, &size);
+    texview(c, V_WINDOW, 80, 48, B + 0x70000, NVN_FORMAT_RGBA8, &size);
+    for (int i = 0; i < 3; i++) texview(c, V_Z0 + i, 32, 32, B + 0x80000 + i * 0x10000, NVN_FORMAT_DEPTH32F, &size);
+    float quad[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    memory(c, A, quad, sizeof quad);
+    float inset_color[8] = {1, 0, 0, 0.25f};
+    memory(c, A + 0x2400, inset_color, sizeof inset_color);
+    int ids[] = {V_ALIAS, V_POST, V_WINDOW};
+    for (int i = 0; i < 3; i++) {
+        NvnDescriptor td = {NVN_DESC_TEXTURE, (uint32_t)ids[i], {0}};
+        memory(c, A + 0x10000 + (6 + i) * 32, &td, sizeof td);
+    }
+    shader(c, V_COMPOSITE_FS, 1, 0xd4, NULL, 0);
+    uint64_t prog[10] = {V_COMPOSITE_PROGRAM, 3 | (uint64_t)1 << 32, VS_ID, V_COMPOSITE_FS};
+    rec(c, 6, prog, sizeof prog, NULL, 0);
+    for (unsigned frame = 1; frame <= 5; frame++) {
+        g_nops = g_count = 0;
+        OP(SetTexturePool, A + 0x10000, 16ull);
+        OP(SetSamplerPool, A + 0x11000, 16ull);
+        OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
+        OP(BindVertexStreamState, 1ull, 8ull);
+        OP(BindVertexBuffer, 0ull, A, sizeof quad * 1ull);
+        OP(SetDepthRange, 0x3e800000ull, 0x3f800000ull);   // z = 0 writes 0.25
+        view_draw(0, V_SHADOW, PROGRAM, 5, A + 0x2000, 0, 0, 32, 32);
+        unsigned views = frame == 1 ? 1 : 2;
+        for (unsigned i = 0; i < views; i++) {
+            view_draw(V_SCENE, V_Z0 + i, PROGRAM, 5, A + 0x2000 + i * 256, 0, 0, 32, 32);
+            view_draw(V_POST, 0, PROGRAM, 6, read_mode, 0, 0, 32, 32);
+            view_draw(V_WINDOW, 0, V_COMPOSITE_PROGRAM, 7, read_mode, i * 32, 0, 32, 32);
+        }
+        if (frame == 3) {
+            OP(SetDepthRange, 0x3f400000ull, 0x3f800000ull);   // only the inset writes 0.75
+            view_draw(V_WINDOW, V_Z1, PROGRAM, 5, A + 0x2400, 4, 4, 12, 12);
+            view_draw(V_WINDOW, 0, PROGRAM1, 5, A + 0x2000, 8, 8, 12, 8);   // HUD covers part of the inset
+        }
+        if (frame == 4) view_draw(V_POST, 0, PROGRAM, 8, read_mode, 0, 0, 24, 24);   // reads the window
+        if (frame == 5) view_draw(V_POST, 0, PROGRAM, 5, read_mode, 0, 0, 32, 32);   // unrelated final writer
+        submit_crop(c, frame, V_WINDOW, views * 32, 32);
+    }
+    // The handheld first reader's measured active and allocated sizes, supplied explicitly by this fixture.
+    uint64_t pool[] = {3, B + 0x1000000, 0x1000000};
+    uint32_t flags[] = {NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, 1};
+    rec(c, 2, pool, sizeof pool, flags, sizeof flags);
+    for (int i = 0; i < 4; i++)
+        texview(c, 30 + i, 960, 540, pool[1] + i * 0x400000, i == 3 ? NVN_FORMAT_DEPTH32F : NVN_FORMAT_RGBA8, &size);
+    for (int i = 0; i < 2; i++) {
+        NvnDescriptor td = {NVN_DESC_TEXTURE, (uint32_t)(30 + i), {0}};
+        memory(c, A + 0x10000 + (9 + i) * 32, &td, sizeof td);
+    }
+    g_nops = g_count = 0;
+    view_draw(30, 33, PROGRAM, 5, A + 0x2000, 0, 0, 720, 405);
+    view_draw(31, 0, PROGRAM, 9, read_mode, 0, 0, 720, 405);
+    view_draw(32, 0, V_COMPOSITE_PROGRAM, 10, read_mode, 0, 0, 720, 405);
+    submit_crop(c, 6, 32, 720, 405);
+    known_view_frame(c, copy);
+    uint64_t frames = 7;
+    rec(c, 11, &frames, sizeof frames, NULL, 0);
+}
+
+static void view_frames_off(Cap *c) { view_frames(c, 0); }
+static void view_frames_copy(Cap *c) { view_frames(c, 1); }
+
 // The synthetic capture's three frames (the header comment): what gfx-vk-replay and the tests made over it check.
 static void synthetic_frames(Cap *c) {
     float white[8] = {1, 1, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0}, magenta[8] = {1, 0, 1, 1, 0, 0, 0, 0};
@@ -384,6 +489,14 @@ static int write_shader(const char *dir, uint8_t key_byte, const uint32_t *spv, 
     int ok = plat_file_write(path, spv, n * 4);
     snprintf(path, sizeof path, "%s/%s.json", dir, key);
     return ok && plat_file_write(path, json, strlen(json));
+}
+
+int st_vk_view_capture(const char *path, const char *dir, int copy) {
+    return write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON) &&
+           write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON) &&
+           write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON) &&
+           write_shader(dir, 0xd4, FS_SPV, sizeof FS_SPV / 4, FS_JSON) &&
+           write_capture_with(path, copy ? view_frames_copy : view_frames_off);
 }
 
 static uint32_t pixel(const uint8_t *img, int x, int y) {
@@ -645,7 +758,7 @@ static const GfxBackend *replayed(const char *name, VkConfig *cfg, void (*on_clo
     return be;
 }
 
-static int vk_skipped(const char *test) {
+int st_vk_skipped(const char *test) {
     char why[512];
     int devices = vk_backend_list_devices(why, sizeof why);
     if (devices > 0) return 0;
@@ -669,7 +782,7 @@ static void closed(void) {   // the game's on_close ends the process; this one e
 static void t_vk_window_closed(Cpu *c) {
     (void)c;
     char why[512], dir[1000], cache[1300];
-    if (vk_skipped("gfx-vk-window-closed")) return;
+    if (st_vk_skipped("gfx-vk-window-closed")) return;
     VkConfig cfg;
     g_closed = 0, g_closed_on = NULL;
     const GfxBackend *be = g_close_be = replayed("vk-close", &cfg, closed, dir, sizeof dir, cache, sizeof cache);
@@ -706,7 +819,7 @@ static void t_vk_window_closed(Cpu *c) {
 static void t_vk_cache_autosave(Cpu *c) {
     (void)c;
     char dir[1000], cache[1300];
-    if (vk_skipped("gfx-vk-cache-autosave")) return;
+    if (st_vk_skipped("gfx-vk-cache-autosave")) return;
     if (!cfg_bool("vk-cache-autosave")) {
         rt_say("selftest: gfx-vk-cache-autosave skipped: --vk-cache-autosave 0");
         return;
@@ -736,7 +849,7 @@ static void t_vk_cache_autosave(Cpu *c) {
 static void t_vk_view_ids(Cpu *c) {
     (void)c;
     char dir[1000], cache[1300];
-    if (vk_skipped("gfx-vk-view-ids")) return;
+    if (st_vk_skipped("gfx-vk-view-ids")) return;
     VkConfig cfg;
     const GfxBackend *be = replayed("vk-view-ids", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
     if (!be) return;
@@ -768,7 +881,7 @@ static void rehash(VkKeyRec *r) {   // the record's FNV-1a, as vk_pipe_keys.c wr
 static void t_vk_prewarm(Cpu *c) {
     (void)c;
     char dir[1000], cache[1300], keys[1300], why[512], path[1100];
-    if (vk_skipped("gfx-vk-prewarm")) return;
+    if (st_vk_skipped("gfx-vk-prewarm")) return;
     if (!cfg_bool("vk-prewarm")) {
         rt_say("selftest: gfx-vk-prewarm skipped: --vk-prewarm 0");
         return;
@@ -894,7 +1007,7 @@ static void variant_thread(void *arg) {
 static void t_vk_shader_by_key(Cpu *c) {
     (void)c;
     char dir[1000], cache[1300], a1[65], b2[65], dd[65], bad[65];
-    if (vk_skipped("gfx-vk-shader-by-key")) return;
+    if (st_vk_skipped("gfx-vk-shader-by-key")) return;
     VkConfig cfg;
     const GfxBackend *be = made_over("vk-by-key", &cfg, NULL, dir, sizeof dir, cache, sizeof cache);
     if (!be) return;
@@ -1016,7 +1129,7 @@ static int viewport_case(int fix, uint32_t *left, uint32_t *right) {
 
 static void t_vk_viewport_fix(Cpu *c) {
     (void)c;
-    if (vk_skipped("gfx-vk-viewport-fix")) return;
+    if (st_vk_skipped("gfx-vk-viewport-fix")) return;
     char was[24];
     snprintf(was, sizeof was, "%lld", (long long)cfg_int("vk-viewport-max"));
     cfg_set("vk-viewport-max", "64", "self-tests");
@@ -1181,7 +1294,7 @@ static void release_run(int on, const char *dir, uint32_t px[3], uint64_t given[
 static void t_vk_tex_release(Cpu *c) {
     (void)c;
     char dir[1000], path[1100];
-    if (vk_skipped("gfx-vk-tex-release")) return;
+    if (st_vk_skipped("gfx-vk-tex-release")) return;
     CHECK(st_folder("vk-release", dir, sizeof dir));
     CHECK(plat_mkdir_p(dir));
     CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
@@ -1239,7 +1352,7 @@ static void check_idle_staging(void) {
 static void t_vk_mem_holes(Cpu *c) {
     (void)c;
     char why[512], dir[1000];
-    if (vk_skipped("gfx-vk-mem-holes")) return;
+    if (st_vk_skipped("gfx-vk-mem-holes")) return;
     CHECK(st_folder("vk", dir, sizeof dir));
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir, "holes", ".",
                     NULL, 0};
@@ -1299,7 +1412,7 @@ static void mirror_granule_frames(Cap *c) {
 }
 
 static void mirror_granule_case(void) {
-    if (vk_skipped("gfx-vk-replay-mirror-sync")) return;
+    if (st_vk_skipped("gfx-vk-replay-mirror-sync")) return;
     char why[512], dir[1000], path[1100];
     CHECK(st_folder("vk-mirror-granules", dir, sizeof dir));
     CHECK(plat_mkdir_p(dir));
@@ -1364,7 +1477,7 @@ static void t_vk_replay_pools_lazy(Cpu *c) {
                                   BLIT_READBACK + 0x4000};
     enum { N = sizeof AT / sizeof AT[0], BYTES = 0x4000 };
     static uint8_t first[N][BYTES];
-    if (vk_skipped("gfx-vk-replay-pools-lazy")) return;
+    if (st_vk_skipped("gfx-vk-replay-pools-lazy")) return;
     char was[16];
     snprintf(was, sizeof was, "%lld", cfg_int("vk-pools-lazy"));
     for (int v = 0; v < 3; v++) {

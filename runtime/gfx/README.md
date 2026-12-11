@@ -54,6 +54,8 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_caps.c` | The capability table (`vk-caps.md`) |
 | `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts; calls run on the replay thread in queue order, waited for (`vk_sync_on_replay`) or not (`vk_sync_post`) |
 | `vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c`, `vk_exec.h` | The replay of NVN commands: state and draws, descriptors and banks, transfers and reports |
+| `vk_view.c/.h` | Per-camera provider lifecycle and the raw 1:1 colour copy |
+| `vk_view_pass.c/.h` | Recognises scene writers and readers through the present crop on the replay thread |
 | `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the program applies (`vk-caps.md#viewport-limits`) |
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
@@ -122,6 +124,8 @@ start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy 2`, up to se
 | the next texture to prepare (`--vk-tex-prefetch 1`) | `vk_tex_prefetch.c` `helper_main` (`vk-tex-prefetch`): a condition wait (`g_work` with `g_lock`), timed at 2 ms while the oldest queued textures wait for the GPU to complete the jobs queued before their registration (each submission's start wakes them too) | nothing queued, the prepared bytes at the cap, or a registration's earlier jobs not done yet (memory is read only after them) |
 | a pool finalized while a texture in it is read | `vk_tex_prefetch.c` `pool_gone` (a guest thread in `be->pool`, holding no front-end lock): a condition wait (`g_done` with `g_lock`) | a helper preparing one of its textures stops at its next strip and lets go; the replay thread making its image or taking its contents lets go once recorded; the game frees nothing being read; counted, with the time, in the end line (`vk-formats.md#prepared-ahead`) |
 | the helpers at the end | `vk_backend.c` `be_finish` -> `vk_tex_prefetch_stop`, after `vk_sync_stop` (the end of a run, a restart of the back end) | each stops at its next strip and is joined before the entries are freed; the replay thread is already stopped, so no image is being made; never from a helper itself (they are the back end's own threads) |
+
+`vk_view_pass.c` owns its frame observations and provider session on the replay thread. It takes no locks. The back end reads the final counters after replay stops.
 
 Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and presents); `vk_pipe.c`'s `g_save_lock`
 (one save at a time) before `g_cache_use` (shared while a pipeline is made, exclusive while the cache's data is copied),

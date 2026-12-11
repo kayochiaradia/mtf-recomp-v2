@@ -24,6 +24,7 @@
 
 #include "base/cfg.h"
 #include "vk_int.h"
+#include "vk_view_pass.h"
 
 typedef struct { uint64_t serial, gpu, size; } Live;   // a pool the game has not finalized (as the replay thread sees)
 typedef struct Batch {
@@ -90,6 +91,7 @@ static void gone_run(void *arg) {
     uint64_t bytes = 0;
     VkTex *list = vk_tex_detach(g.gpu, g.size, overlaps, &n, &bytes);
     if (!list) return;
+    if (vk_view_observing()) vk_view_refuse(VIEW_RETIRED);
     Batch *b = malloc(sizeof *b);
     if (!b) rt_fatal("vk tex: out of host memory");
     *b = (Batch){list, vk_sync_submitted(), bytes, n, NULL};

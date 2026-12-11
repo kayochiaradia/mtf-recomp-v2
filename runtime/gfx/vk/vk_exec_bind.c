@@ -19,6 +19,7 @@
 
 #include "nvn/nvn_obj.h"
 #include "vk_exec.h"
+#include "vk_view_pass.h"
 
 enum { BANK_BYTES = 0x1000 };
 
@@ -207,7 +208,7 @@ static void unregistered(const VkShader *s, const VkBinding *b, uint32_t h, int 
                  e[0], e[1], e[2], e[3]);
 }
 
-static void bind_texture(const VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
+static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
     const uint8_t *bank = b->bank == 2 ? g_st.texture_bank[stage].bytes : bank0(B);
     uint32_t h = rd32(bank, b->byte), tid = h & 0xfffff, sid = h >> 20, view = 0, sdesc = 0;
     int image = b->kind == VKB_IMAGE;
@@ -217,6 +218,11 @@ static void bind_texture(const VkRec *r, Binds *B, const VkShader *s, const VkBi
         v = vk_tex_view(view, b->type, image ? "image" : "texture");
     else if (h)
         unregistered(s, b, h, image);
+    if (r->observe_views) {
+        if (!v || image || r->view_sample || v->layers != 1 || v->levels != 1 || v->samples != 1)
+            vk_view_refuse(VIEW_ATTACHMENT);
+        r->view_sample = v;
+    }
     if (s->game_composite && v && r->color[0]) vk_fxaa_sizes(v->width, v->height, r->color[0]->width, r->color[0]->height);
     vk_trace_note(v ? view : 0, image ? "image" : "sampled");
     vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
@@ -243,6 +249,7 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
             if (!bind_bank(r, B, s, b, stage)) return 0;
             break;
         case VKB_STORAGE: {
+            if (r->observe_views) vk_view_refuse(VIEW_ATTACHMENT);
             const uint8_t *bank = bank0(B);   // the address is a bank-0 word (driver segment)
             VkRange g = {rd64(bank, b->byte), rd32(bank, b->byte + 8)};
             if (!guest_buffer(r, B, b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, g, "storage buffer")) return 0;

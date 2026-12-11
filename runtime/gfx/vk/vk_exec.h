@@ -55,6 +55,8 @@ typedef struct {
 typedef struct {
     VkJob *job;
     VkCommandBuffer cb;
+    int observe_views;             // setting sampled once per replay job
+    const VkTexView *view_sample;   // first resolved sampled view of this draw (copy provider only)
     int rendering;                 // a dynamic render pass is open
     int targets_dirty;             // the render targets changed since it was opened
     uint32_t width, height;        // the open pass's area
@@ -72,6 +74,8 @@ typedef struct {
     float vp_k[16][4];             // per viewport: the clip-space correction (identity inside the limits): the fan-out
                                    // program's binding, viewport 0's the constant a vp_fix pipeline is pushed
 } VkRec;
+
+void vk_view_record_draw(const VkRec *r, const VkGfxKey *key, const VkPipe *pipe);
 
 extern VkNvnState g_st;
 extern int g_depth_minus_one, g_lower_left;

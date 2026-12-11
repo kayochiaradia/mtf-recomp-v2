@@ -1,0 +1,222 @@
+// Synthetic per-view histories and the pictures presented by off and copy when replaying the capture of test_vk.c.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "base/cfg.h"
+#include "replay/replay.h"
+#include "selftest.h"
+#include "test_vk_view.h"
+#include "vk/vk_view_pass.h"
+
+static const GfxBackend *view_original;
+
+static uint32_t view_pixel(uint32_t id, int x, int y) {
+    uint32_t rgba = 0;
+    GfxTexels pixel = {id, {x, y, 0, 1, 1, 1}, (uint8_t *)&rgba};
+    view_original->read_texels(&pixel);
+    return rgba;
+}
+
+static void view_check_present(const GfxPresent *p) {
+    view_original->present(p);
+    if (p->frame == 6) {
+        CHECK_EQ(view_pixel(32, 719, 404), 0xff00ff00);
+        CHECK_EQ(view_pixel(33, 719, 404), 0x3e800000);
+        return;
+    }
+    CHECK_EQ(view_pixel(V_WINDOW, 0, 0), 0xff00ff00);
+    CHECK_EQ(view_pixel(V_Z0, 6, 6), 0x3e800000);
+    if (p->frame > 1) CHECK_EQ(view_pixel(V_WINDOW, 63, 31), 0xffff0000);
+    if (p->frame == 3 || p->frame == 7) {
+        CHECK_EQ(view_pixel(V_Z1, 14, 14), 0x3f400000);
+        CHECK_EQ(view_pixel(V_WINDOW, 6, 6), 0x400000ff);
+        CHECK_EQ(view_pixel(V_WINDOW, 9, 9), 0xffffff00);
+    }
+}
+
+static void copy_known_view(void *arg) {
+    unsigned camera = *(unsigned *)arg;
+    VkRect2D active = camera == 3 ? (VkRect2D){{12, 12}, {12, 12}} : (VkRect2D){{0, 0}, {32, 32}};
+    const VkTexView *color = vk_tex_view(V_SCENE, NULL, "synthetic view");
+    const VkTexView *depth = vk_tex_view(camera == 1 ? V_Z0 : V_Z1, NULL, "synthetic depth");
+    const VkTexView *output = vk_tex_view(V_POST, NULL, "synthetic output");
+    CHECK(color && depth && output);
+    if (!color || !depth || !output) return;
+    ViewSession session = {0};
+    ViewInput v = {.color = vk_view_surface(color, active), .depth = vk_view_surface(depth, active),
+                   .output = vk_view_surface(output, active), .camera = camera, .cut = VIEW_FIRST_AFTER_CUT,
+                   .family = camera == 3 ? VIEW_INSET : VIEW_SCENE,
+                   .domain = camera == 3 ? VIEW_AFTER_TONE_MAP : VIEW_LINEAR,
+                   .depth_compare = VK_COMPARE_OP_ALWAYS, .min_depth = camera == 3 ? 0.75f : 0.25f, .max_depth = 1};
+    VkCommandBuffer cb = vk_sync_one_shot_begin();
+    vk_exec_barrier(cb);
+    CHECK(vk_view_evaluate(&session, &vk_view_copy, cb, &v));
+    vk_exec_barrier(cb);
+    vk_sync_one_shot_end(cb);
+    vk_view_close(&session);
+}
+
+static void submit_known_view(const GfxSubmit *submit) {
+    view_original->submit(submit);
+    if (submit->queue >= 101 && submit->queue <= 103 && vk_view_observing()) {
+        unsigned camera = (unsigned)(submit->queue - 100);
+        vk_sync_on_replay(copy_known_view, &camera);
+    }
+}
+
+static void mark_test_composite(void *unused) {
+    VkShader *fs = vk_shader_get(V_COMPOSITE_FS);
+    CHECK(fs && fs->module);
+    if (fs) fs->game_composite = 1;
+}
+
+static void view_shader(const GfxShader *s) {
+    view_original->shader(s);
+    // The fixture supplies the classification normally supplied by vk_fxaa_interface for the measured shader.
+    if (s->id == V_COMPOSITE_FS) vk_sync_on_replay(mark_test_composite, NULL);
+}
+
+static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *counts) {
+    char name[64], path[1100], why[512];
+    snprintf(name, sizeof name, "vk-view-%s", setting);
+    CHECK(st_folder(name, dir, cap) && plat_mkdir_p(dir));
+    snprintf(path, sizeof path, "%s/views.nvncap", dir);
+    CHECK(st_vk_view_capture(path, dir, !strcmp(setting, "copy")));
+    cfg_set("vk-view-provider", setting, "view self-test");
+    gfx_host_set(replay_host());
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir,
+                    "1-7", dir, "view", "."};
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) { rt_say("selftest: view replay: %s", why); return 0; }
+    GfxBackend fixture = *be;
+    view_original = be;
+    fixture.shader = view_shader;
+    fixture.present = view_check_present;
+    fixture.submit = submit_known_view;
+    ReplayStats st;
+    uint64_t before = vk_backend_validation_count();
+    CHECK_EQ(replay_run(path, &fixture, &(ReplayOptions){0}, &st, why, sizeof why), 0);
+    CHECK_EQ(st.frames, 7);
+    CHECK_EQ(vk_backend_validation_count(), before);
+    *counts = vk_view_counts();
+    return 1;
+}
+
+static void t_vk_view_replay(Cpu *c) {
+    if (st_vk_skipped("gfx-vk-view-replay")) return;
+    char was[32], dir[2][1000], path[1100];
+    snprintf(was, sizeof was, "%s", cfg_str("vk-view-provider"));
+    ViewCounts off, copy;
+    if (view_replay("off", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy)) {
+        CHECK_EQ(off.copies, 0);
+        CHECK_EQ(copy.copies, 4);
+        CHECK_EQ(copy.scene, 8);
+        CHECK_EQ(copy.inset, 1);
+        CHECK_EQ(copy.untouched[VIEW_LATER_WRITE], 1);
+        CHECK_EQ(copy.untouched[VIEW_WINDOW_READ], 1);
+        CHECK_EQ(copy.untouched[VIEW_SEQUENCE], 2);
+        for (int f = 1; f <= 7; f++) {
+            uint64_t n[2] = {0};
+            uint8_t *png[2];
+            for (int k = 0; k < 2; k++) {
+                snprintf(path, sizeof path, "%s/view-f%05d.png", dir[k], f);
+                png[k] = plat_file_read(path, &n[k]);
+            }
+            CHECK(png[0] && png[1] && n[0] && n[0] == n[1] && !memcmp(png[0], png[1], n[0]));
+            free(png[0]), free(png[1]);
+        }
+    }
+    gfx_host_set(NULL);
+    cfg_set("vk-view-provider", was, "view self-test");
+}
+
+// A stateful provider exposes the lifecycle that stateless copy cannot exercise. The fixtures share image
+// handles, switch evaluation order and change size without changing camera identity.
+typedef struct {
+    unsigned made, destroyed, resets, evaluated;
+    uint64_t retired;
+} HistoryProbe;
+static HistoryProbe probe[2];
+
+static int history_init(const ViewInput *v, void **state) {
+    HistoryProbe *p = &probe[v->camera - 1];
+    p->made++;
+    *state = p;
+    return 1;
+}
+static void history_reset(void *state) { ((HistoryProbe *)state)->resets++; }
+static void history_destroy(void *state, uint64_t last) {
+    HistoryProbe *p = state;
+    p->destroyed++;
+    p->retired = last;
+}
+static int history_eval(void *state, VkCommandBuffer cb, const ViewInput *v) {
+    HistoryProbe *p = state;
+    CHECK(p == &probe[v->camera - 1]);
+    p->evaluated++;
+    return 1;
+}
+
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+static void t_vk_view_history(Cpu *cpu) {
+    ViewSession session = {0};
+    ViewProvider provider = vk_view_copy;
+    provider.needs_history = 1;
+    provider.init = history_init, provider.reset = history_reset;
+    provider.destroy = history_destroy, provider.evaluate = history_eval;
+    memset(probe, 0, sizeof probe);
+    ViewSurface color = {.image = (VkImage)(uintptr_t)1, .format = VK_FORMAT_R8G8B8A8_SRGB,
+                         .extent = {960, 540}, .rect = {{0, 0}, {720, 405}}, .aspect = VK_IMAGE_ASPECT_COLOR_BIT};
+    ViewInput a = {.color = color, .depth = color, .output = color, .domain = VIEW_LINEAR, .camera = 1,
+                   .cut = VIEW_CONTINUOUS, .depth_direction = VIEW_NEAR_AT_ONE, .depth_compare = VK_COMPARE_OP_GREATER,
+                   .max_depth = 1, .submission = 4};
+    a.depth.image = (VkImage)(uintptr_t)2, a.depth.format = VK_FORMAT_D32_SFLOAT, a.depth.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    a.output.image = (VkImage)(uintptr_t)3, a.output.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ViewInput b = a;
+    b.camera = 2, b.family = VIEW_INSET;
+    CHECK(vk_view_evaluate(&session, &provider, NULL, &a));
+    CHECK(vk_view_evaluate(&session, &provider, NULL, &b));
+    vk_view_end_frame(&session);
+    b.submission = a.submission = 8;
+    a.cut = VIEW_FIRST_AFTER_CUT;
+    CHECK(vk_view_evaluate(&session, &provider, NULL, &b));
+    CHECK(vk_view_evaluate(&session, &provider, NULL, &a));
+    CHECK(!vk_view_evaluate(&session, &provider, NULL, &a));
+    CHECK_EQ(probe[0].resets, 1);
+    CHECK_EQ(probe[1].resets, 0);
+    vk_view_end_frame(&session);
+    a.cut = VIEW_CONTINUOUS, a.submission = 9;
+    a.color.rect.extent = a.depth.rect.extent = a.output.rect.extent = (VkExtent2D){640, 360};
+    CHECK(vk_view_evaluate(&session, &provider, NULL, &a));
+    CHECK_EQ(probe[0].made, 2);
+    CHECK_EQ(probe[0].retired, 8);
+    CHECK_EQ(probe[0].resets, 1);
+    vk_view_end_frame(&session);   // inset left the frame
+    CHECK_EQ(probe[1].destroyed, 1);
+    CHECK_EQ(probe[1].retired, 8);
+    vk_view_close(&session);
+    CHECK_EQ(probe[0].retired, 9);
+    CHECK_EQ(probe[0].made, probe[0].destroyed);
+    CHECK_EQ(probe[1].made, probe[1].destroyed);
+    CHECK(vk_view_evaluate(&session, &provider, NULL, &a));   // restarted
+    CHECK_EQ(probe[0].made, 3);
+    vk_view_end_frame(&session);
+    a.cut = VIEW_CUT_UNKNOWN;
+    CHECK(!vk_view_evaluate(&session, &provider, NULL, &a));
+    CHECK_EQ(probe[0].destroyed, 3);
+    a.camera = 0, a.cut = VIEW_CONTINUOUS;
+    CHECK(!vk_view_supported(&provider, &a));
+    CHECK(vk_view_supported(&vk_view_copy, &a));
+    a.output.rect.extent.width++;
+    CHECK(!vk_view_supported(&vk_view_copy, &a));
+    vk_view_close(&session);
+}
+
+const SelfTest st_vk_view[] = {
+    {"gfx-vk-view-replay", NULL, t_vk_view_replay},
+    {"gfx-vk-view-history", NULL, t_vk_view_history},
+    {NULL, NULL, NULL},
+};

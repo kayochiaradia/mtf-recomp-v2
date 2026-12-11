@@ -323,6 +323,11 @@ the first sampled window read used the same fragment shader and the same 960×54
 the read across the camera transition. The 720×405 pixel-content measurement above comes from the serve's full
 texture dump. Frame dimensions alone cannot identify the change of camera.
 
+The Vulkan view contract keeps allocation extent and active rectangle for each image. The 720×405 measurement
+belongs to the first reader at this serve. Its viewport alone cannot establish that content rectangle in another
+frame. The shared court composite also cannot distinguish the replay camera from the serve camera.
+[Per-view contract and recognition](../reference/vk-backend.md#the-per-view-contract).
+
 ## How this was measured
 
 ```

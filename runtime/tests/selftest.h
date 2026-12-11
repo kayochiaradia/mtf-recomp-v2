@@ -36,6 +36,8 @@ uint32_t st_thread(Cpu *c, GuestFn fn, uint64_t arg, int prio, int core);
 uint64_t st_guest_fn(const char *name, GuestFn fn);
 // Runs command cmd of an IPC object with a request built by the test (no message encoding); returns the result.
 uint32_t st_call(IpcObject *o, uint32_t cmd, const IpcRequest *rq, IpcResponse *rs);
+// A GPU test can skip when the device probe says why.
+int st_vk_skipped(const char *test);
 // <exe dir>/selftest-<name> into out, removed when it was there (each run starts empty); 1 on success.
 int st_folder(const char *name, char *out, size_t cap);
 // The golden pictures (test_ui.c): the project's font set for a drawing; then the drawing `now` (w x h RGB, or NULL

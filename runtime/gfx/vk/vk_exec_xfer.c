@@ -12,6 +12,7 @@
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_view_pass.h"
 
 typedef struct { int32_t x, y, z, w, h, d; } Region;   // NVNcopyRegion
 
@@ -332,6 +333,7 @@ void vk_exec_xfer(VkRec *r, const NvnOp *op) {
     case NVN_ID_nvnCommandBufferCopyTextureToBuffer: texel_copy(r, op, w, 0); break;
     case NVN_ID_nvnCommandBufferCopyTextureToTexture: copy_tex_tex(r, w); break;
     case NVN_ID_nvnCommandBufferUpdateUniformBuffer: update_ubo(r, w); break;
-    default: reports(r, op, w); break;
+    default: reports(r, op, w); return;
     }
+    if (r->observe_views) vk_view_refuse(VIEW_TRANSFER);
 }

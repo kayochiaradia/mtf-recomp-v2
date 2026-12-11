@@ -219,6 +219,12 @@
   "setting.vk-viewport-fix.label": "Large viewports",
   "setting.vk-viewport-fix.help": "A viewport larger than the graphics card allows keeps the game's projection; this is the default. Off shrinks it to the card's limits, which moves and stretches what it draws: for comparing only.",
 
+  "setting.vk-view-provider.label": "Scene view provider",
+  "setting.vk-view-provider.help": "Compare the original picture with a pixel-for-pixel copy of recognised scene views.",
+  "setting.vk-view-provider.choice.off": "Original",
+  "setting.vk-view-provider.choice.off.help": "Use the original rendering path.",
+  "setting.vk-view-provider.choice.copy": "Copy (1:1)",
+  "setting.vk-view-provider.choice.copy.help": "Copy eligible views at their original size.",
   "setting.vk-pools-lazy.label": "Set up GPU memory",
   "setting.vk-pools-lazy.help": "When the memory the game makes is set up for the graphics card. For comparing memory use and loading times.",
   "setting.vk-pools-lazy.choice.made": "When made",

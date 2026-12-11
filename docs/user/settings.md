@@ -328,6 +328,15 @@ default. Off leaves it to the driver: for comparing when a surface shows wrong c
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-unwritten-inputs`.
 
+**Scene view provider** Compare the original picture with a pixel-for-pixel copy of recognised scene views.
+
+Default: Original. Takes effect the next time the game starts. In `settings.toml`: `vk-view-provider`.
+
+| Choice | What it does |
+|---|---|
+| Original | Use the original rendering path. |
+| Copy (1:1) | Copy eligible views at their original size. |
+
 **Large viewports** A viewport larger than the graphics card allows keeps the game's projection; this is the default.
 Off shrinks it to the card's limits, which moves and stretches what it draws: for comparing only.
 

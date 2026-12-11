@@ -33,6 +33,7 @@
 #include "nvn/nvn.h"
 #include "vk_astc.h"
 #include "vk_int.h"
+#include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
 enum { CHUNK = VK_TEX_HASH_CHUNK, MAX_VIEWS = 6, ASTC_STRIP_BLOCKS = 4096 };
@@ -383,6 +384,7 @@ static int make_view(IdEntry *e, const char *type, VkTexView *out, const char *w
     out->tex = t, out->image = t->image, out->format = f, out->aspect = aspect;
     out->width = t->w >> base_level ? t->w >> base_level : 1, out->height = t->h >> base_level ? t->h >> base_level : 1;
     out->layers = layers, out->base_level = base_level, out->levels = levels, out->base_layer = base_layer;
+    out->image_3d = t->type == VK_IMAGE_TYPE_3D;
     out->samples = (uint8_t)t->samples, out->integer = (uint8_t)integer;
     out->depth = (t->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0, out->stencil = (t->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
     return 1;
@@ -900,6 +902,7 @@ typedef struct { const GfxTexels *t; int write; } TexelJob;
 
 static void texels_run(void *ctx) {
     TexelJob *j = ctx;
+    if (j->write && vk_view_observing()) vk_view_refuse(VIEW_TRANSFER);
     const GfxTexels *x = j->t;
     const VkTexView *v = vk_tex_view(x->texview, NULL, j->write ? "WriteTexels" : "ReadTexels");
     const NvnTexView *d = gfx_texview(x->texview);
