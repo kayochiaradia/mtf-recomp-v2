@@ -219,7 +219,7 @@ its first commit (both variants).
 | `vk-translate` | `vk_shader.c`: `g_vkcfg.translate`, at each missing shader | `settings-next-start` | `ui-appliers` |
 | `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
 | `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |
-| `vk-pools-lazy` | `vk_pool.c` `vk_pool_made` (a static copy at the first pool) | `settings-next-start` | not proven |
+| `vk-pools-lazy` (0, 1, 2 since 2026-12-11; on and off before) | `vk_pool.c` `vk_pool_made` (a copy at each back-end start's first pool) | `settings-next-start`; `settings-old-types` (an earlier file's `true` and `false` read as 1 and 0) | partly, 2026-12-11 on branch `pool-import` (RTX 5080): `gfx-vk-pools-*` (2: the helper, a pool used or finalized before and during its import, many threads, restarts), `gfx-vk-replay-pools-lazy` and `gfx-vk-pools-same-bytes` (0, 1 and 2 give the same bytes). 2 is not proven in the game: the court route's frames are not measured yet (`../dev/reference/vk-memory.md#lazy-import`) |
 | `vk-validation` | `main.c` (`VkConfig`): the Vulkan instance | `settings-next-start` | the gate's step 7 runs `gfx-vk-replay` with `--vk-validation 1` (the command line) |
 | `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |
 | `perf-monitor`, `perf-position` | `ui_main.c`: the monitor's level and corner, set by their appliers; the frame ring turned on with the level (`perf_frames_enable`) | `settings-next-start` | `ui-appliers`; `perf-place` (the corners) |

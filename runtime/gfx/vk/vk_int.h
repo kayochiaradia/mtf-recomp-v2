@@ -1,10 +1,11 @@
 // The Vulkan back end's parts and what each gives the others. doc: docs/dev/reference/vk-backend.md
 //
-// Owners (each part's state lives in its file; the lock order is in runtime/gfx/vk/README.md):
+// Owners (each part's state lives in its file; the lock order is in runtime/gfx/README.md):
 //   vk_ctx.c     the instance, the device, the queue and the capability table's results (VkCtx g_vk)
 //   vk_caps.c    the capability table: what the back end needs, what it can use, the fallback of each
 //   vk_mem.c     device memory blocks and the per-submission upload arenas
 //   vk_pool.c    the game's memory pools as Vulkan buffers (imported host memory, or a copy)
+//   vk_pool_import.c the helper thread that imports pools in the background (vk-pools-lazy 2; vk_pool_import.h)
 //   vk_format.c  NVN formats as Vulkan formats
 //   vk_tex.c     images and views for interned texture views; uploads from and reads back to guest memory
 //   vk_swz.c     the block-linear order of the Switch 2's textures (CPU side)

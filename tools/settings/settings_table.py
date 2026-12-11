@@ -37,6 +37,7 @@ class Option:
     min: int = 0
     max: int = 0
     row: int = -1   # index in Table.rows; -1: command line and environment only
+    was_bool: bool = False   # an int that was a bool: old true/false and a bare --key read as 1/0 (#old-types)
 
 
 @dataclass
@@ -171,7 +172,7 @@ def _options(raw: list[dict], errors: list[str]) -> list[Option]:
     envs: set[str] = set()
     for n, d in enumerate(raw, 1):
         what = f"option {n} ({d.get('key', '?')})"
-        extra = set(d) - {"key", "env", "type", "default", "min", "max", "help"}
+        extra = set(d) - {"key", "env", "type", "default", "min", "max", "help", "was_bool"}
         if extra:
             errors.append(f"{what}: unknown fields {sorted(extra)}")
         try:
@@ -196,6 +197,9 @@ def _options(raw: list[dict], errors: list[str]) -> list[Option]:
                 errors.append(f"{what}: a bool takes min 0 and max 1")
         elif "min" in d or "max" in d:
             errors.append(f"{what}: a str has no min or max")
+        o.was_bool = d.get("was_bool", False)
+        if o.was_bool is not False and (o.was_bool is not True or o.type != "int" or not (o.min <= 0 and o.max >= 1)):
+            errors.append(f"{what}: was_bool = true is for an int whose range holds 0 and 1 (it was a bool)")
         if not isinstance(o.default, str):
             errors.append(f"{what}: default is written as a string")
         elif o.type != "str" and (why := value_ok(o, o.default)):   # a str's default may be "" (none)

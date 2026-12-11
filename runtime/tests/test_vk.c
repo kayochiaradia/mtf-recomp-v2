@@ -27,6 +27,7 @@
 #include "vk/vk_astc.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
+#include "vk/vk_pool_import.h"
 
 // The shaders, compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
 //   vertex:   layout(location = 0) in vec4 a; void main() { gl_Position = vec4(a.xy, 0.0, 1.0); }
@@ -1353,11 +1354,61 @@ static void t_vk_replay_mirror_sync(Cpu *c) {
     cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", sync, "self-test");
 }
 
+// The synthetic capture once for each --vk-pools-lazy (0: every pool imported when made; 1: a pool the CPU cannot
+// access at its first use; 2: as 1, the CPU-accessible ones by the helper thread): each run's pictures are checked by
+// t_vk_replay, and each read-back region holds the same bytes in the three. The regions are zeroed before each run
+// (the replay's pools keep their memory from run to run), so a run that drew nothing cannot pass on an earlier run's
+// pictures. doc: docs/dev/reference/vk-memory.md#lazy-import
+static void t_vk_replay_pools_lazy(Cpu *c) {
+    static const uint64_t AT[] = {READBACK, READBACK2, READBACK3, READBACK3 + 0x4000, BLIT_READBACK,
+                                  BLIT_READBACK + 0x4000};
+    enum { N = sizeof AT / sizeof AT[0], BYTES = 0x4000 };
+    static uint8_t first[N][BYTES];
+    if (vk_skipped("gfx-vk-replay-pools-lazy")) return;
+    char was[16];
+    snprintf(was, sizeof was, "%lld", cfg_int("vk-pools-lazy"));
+    for (int v = 0; v < 3; v++) {
+        char value[4];
+        snprintf(value, sizeof value, "%d", v);
+        cfg_set("vk-pools-lazy", value, "self-test");
+        const GfxHost *h = replay_host();
+        uint64_t avail;
+        for (int k = 0; k < N; k++) {
+            uint8_t *at = h->gpu_to_host(AT[k], &avail);
+            if (at && avail >= BYTES) memset(at, 0, BYTES);
+        }
+        t_vk_replay(c);
+        int mode;
+        uint64_t mirrors, copied, back;
+        vk_pool_counts(&mode, &mirrors, &copied, &back);
+        VkPoolImports n;
+        vk_pool_imports(&n);
+        if (mode != 2) {   // copies (no host import, --vk-pools copy) are made when the pool is: nothing waits
+            CHECK_EQ(n.lazy > 0, v > 0);           // pool B: the GPU's only
+            CHECK_EQ(n.queued > 0, v == 2);        // pool A
+            CHECK_EQ(n.queued, n.helper + n.first_queued + n.dropped + n.waiting);
+        }
+        for (int k = 0; k < N; k++) {
+            const uint8_t *at = h->gpu_to_host(AT[k], &avail);
+            CHECK(at && avail >= BYTES);
+            if (!at || avail < BYTES) continue;
+            if (!v) memcpy(first[k], at, BYTES);
+            else if (memcmp(first[k], at, BYTES)) {
+                rt_say("selftest: gfx-vk-replay-pools-lazy: --vk-pools-lazy %d gives other bytes than 0 at %#llx", v,
+                       (unsigned long long)AT[k]);
+                CHECK(0);
+            }
+        }
+    }
+    cfg_set("vk-pools-lazy", was, "self-test");
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-astc-upload", NULL, t_vk_astc_upload},
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
     {"gfx-vk-replay-mirror-sync", NULL, t_vk_replay_mirror_sync},
+    {"gfx-vk-replay-pools-lazy", NULL, t_vk_replay_pools_lazy},
     {"gfx-vk-import", NULL, t_vk_import},
     {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},

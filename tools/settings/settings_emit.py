@@ -55,7 +55,7 @@ def c_source(t: Table) -> str:
     out.append("static const CfgOption OPTIONS[] = {\n")
     for o in t.options:
         out.append(f'    {{"{o.key}", "{o.env}", {CTYPE[o.type]}, {c_str(o.default)}, {o.min}, {o.max},\n'
-                   f"     {c_str(o.help)},\n     {o.row}}},\n")
+                   f"     {c_str(o.help)},\n     {o.row}, {int(o.was_bool)}}},\n")
     out.append("};\n")
     for r in t.rows:
         name = ident(r.id)
@@ -249,6 +249,10 @@ def _user_row(r: Row, t: Table, en: dict[str, str]) -> str:
         facts.append(f"Default: {_default_text(t, r, en)}.")
         facts.append(f"Takes effect {_when(r, en, t)}.")
         facts.append(f"In `settings.toml`: `{r.setting}`.")
+        if t.option(r.setting).was_bool:   # docs/dev/reference/settings.md#old-types
+            names = {c.value: en[c.label] for c in r.choices}
+            facts.append(f"An earlier version's `true` (on) reads as {names.get('1', '`1`')}, its `false` (off) as "
+                         f"{names.get('0', '`0`')}.")
     if shown := _shown(r, t, en):
         facts.append(f"Shown when: {shown}.")
     if r.list_name == "gpus":

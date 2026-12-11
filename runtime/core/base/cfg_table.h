@@ -14,6 +14,9 @@ typedef struct {
     long long min, max;   // CFG_INT and CFG_BOOL: the range the command line and the environment accept
     const char *help;     // --help's line (English)
     int row;              // its row in CfgTable.rows: a player setting; -1: command line and environment only
+    // CFG_INT that was a CFG_BOOL: the settings file's true and false read as 1 and 0, and a --key without a number
+    // after it as 1, so files and command lines of the earlier version keep their meaning (settings.md#old-types)
+    int was_bool;
 } CfgOption;
 
 typedef enum { CFG_KIND_TOGGLE, CFG_KIND_CHOICE, CFG_KIND_SLIDER, CFG_KIND_BUTTON, CFG_KIND_LINK } CfgKind;

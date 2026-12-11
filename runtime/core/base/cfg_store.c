@@ -108,6 +108,18 @@ static int arg_valid(const CfgOption *o, const char *v) {
     return *v && !*end && n >= o->min && n <= o->max;
 }
 
+// doc: docs/dev/reference/settings.md#old-types
+int cfg_word_is_value(CfgType type, int was_bool, const char *next) {
+    if (!next) return 0;
+    if (type == CFG_BOOL) return !strcmp(next, "0") || !strcmp(next, "1");
+    if (was_bool) {
+        char *end;
+        (void)strtoll(next, &end, 0);
+        return *next && !*end;
+    }
+    return 1;
+}
+
 static const char *env_of(const CfgStore *s, const char *name) {
     return s->env ? s->env(s->env_ctx, name) : getenv(name);
 }
@@ -211,8 +223,8 @@ CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
         const CfgOption *o = &t->options[i];
         const char *v = NULL, *next = a + 1 < src->argc ? src->argv[a + 1] : NULL;
         if (eq) v = eq + 1;
-        else if (o->type == CFG_BOOL) v = next && (!strcmp(next, "0") || !strcmp(next, "1")) ? src->argv[++a] : "1";
-        else if (next) v = src->argv[++a];
+        else if (cfg_word_is_value(o->type, o->was_bool, next)) v = src->argv[++a];
+        else if (o->type == CFG_BOOL || o->was_bool) v = "1";
         if (!v) continue;
         Slot *sl = &s->slot[i];
         const char *from, *keep = layered(sl, &from);
@@ -405,6 +417,11 @@ static void on_entry(void *ctx, const CfgTomlEntry *e) {
     char why[256] = "";
     int typed = o->type == CFG_BOOL ? e->type == CFG_TOML_BOOL : o->type == CFG_INT ? e->type == CFG_TOML_INT
                                                                                     : e->type == CFG_TOML_STRING;
+    if (!typed && o->was_bool && e->type == CFG_TOML_BOOL) {   // written when the option was a bool: 1 or 0
+        typed = 1;   // doc: docs/dev/reference/settings.md#old-types
+        rt_say("cfg: %s:%d: %s: %s was on or off before it took a number: read as %s, written so when the settings "
+               "are next saved", L->name, e->line, e->raw, o->key, e->text);
+    }
     if (!typed) snprintf(why, sizeof why, "%s", o->type == CFG_BOOL ? "write true or false"
                                               : o->type == CFG_INT   ? "write a whole number, without quotes"
                                                                      : "write it in quotes");

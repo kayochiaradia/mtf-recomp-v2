@@ -112,15 +112,27 @@ yet, it stops with advice.
 
 ### Lazy import
 
-The driver holds every page of an imported range in RAM from the import on, written or not (measured with NVIDIA
-621.47: the working set holds all of a pool the moment it is imported). Most of the game's pools without CPU
-access (`CPU_NO_ACCESS`: 770 pools, 2,434 MiB, on the way to the practice court) are storage of render targets and
-of textures the game fills with texture commands: on a PC those exist as Vulkan images, and nothing ever addresses
-the pool as a buffer. With `--vk-pools-lazy` (on by default; import and mirror modes):
+`--vk-pools-lazy` says when a pool becomes a Vulkan buffer (import and mirror modes; copy mode makes its copies when
+the pool is made, at every value):
+
+| Value | A pool the CPU cannot access (`CPU_NO_ACCESS`) | A pool the CPU can access |
+|---|---|---|
+| 0 (as before 2026-12-08) | when made, on the game's thread | when made, on the game's thread |
+| 1 (the default) | when a command first addresses it as a buffer (the replay thread) | when made, on the game's thread |
+| 2 (not proven in the game) | as 1 | by the helper thread `vk-pool-import`, in the order the game made them; at its first use if that comes first |
+
+An earlier version's `vk-pools-lazy = true` reads as 1 and `false` as 0 (`settings.md#old-types`).
+
+**Pools the CPU cannot access.** The driver holds every page of an imported range in RAM from the import on, written
+or not (measured with NVIDIA 621.47: the working set holds all of a pool the moment it is imported). Most of the
+game's pools without CPU access (`CPU_NO_ACCESS`: 770 pools, 2,434 MiB, on the way to the practice court) are storage
+of render targets and of textures the game fills with texture commands: on a PC those exist as Vulkan images, and
+nothing ever addresses the pool as a buffer. With 1 and 2:
 
 - a pool without CPU access is recorded when it is made and **imported when a command first addresses it as a
   buffer** (a copy into or out of it, a binding): `span_of` imports it there, on the replay thread, before the
-  command is recorded. On the practice route 1 of the 770 pools was ever imported.
+  command is recorded. On the practice route 1 of the 770 pools was ever imported; on the Academy clay court route
+  of plano-25 (below), 1 of 1,133.
 - Texture uploads read the bytes of the game's backing storage. Reading can bring a page into RAM. The OS may
   evict a page that already contains texture data, so residency alone cannot establish that its contents are zero.
 
@@ -128,6 +140,52 @@ The pool's memory stays committed throughout its lifetime. `--vk-pools-lazy 0` i
 
 The previous implementation queried page residency before each eligible texture upload. On the practice route,
 direct reads cut the pause at entry from 2.33–2.70 s to 0.61–0.69 s. [Test conditions and peak RAM](../../tested/README.md).
+
+**Pools the CPU can access: 2, the helper.** The import of a pool is the driver walking and pinning its pages under
+a lock of the driver's own. Measured (plano-25, 2026-12-11: i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11,
+2560x1440; the Academy clay court route, main at `b0f9815`; a profile of the whole court load): at 74–76 s, 4 to 10
+frames of 50–420 ms with the GPU at 0.5 ms and nothing uploaded. Six of the game's loader threads were in
+`nvnMemoryPoolInitialize` -> `vk_pool_made` -> `import_range` (`ZwQueryVirtualMemory`, `NtGdiDdDDICreateAllocation`),
+17 % of their samples in the import, and the replay thread was queued on the driver's lock
+(`RtlAcquireSRWLockExclusive` under `nvoglv64`). A prototype that imported every pool at its first use (not in the
+code; two pairs of runs alternated with today's, the same route): those frames went from 10 and 4 frames over 40 ms
+(the longest 418 and 131 ms) to none (the longest 33 and 17 ms), but 197–198 pools (549 MiB) were then imported on
+the replay thread at their first use, and the frame that enters the court (frame B) went from 482 and 522 ms to 748
+and 929 ms. 2,010 pools (5,149 MiB) were not imported when made.
+
+So with 2 no pool is imported on the game's thread, and the CPU-accessible ones are imported soon after, off the
+replay thread:
+
+- `vk_pool_made` records the pool, `IMP_QUEUED`, and gives the helper a ticket (where the import starts, and the
+  pool's creation number: the table moves its entries, and a pool may be finalized and its address used again).
+- The helper (`vk_pool_import.c`, one thread, below normal priority, started at the first ticket) takes the tickets
+  in order and imports one pool at a time. Around the driver's import `vk_pool.c` lets its lock go: the pool is
+  `IMP_BUSY` meanwhile, and the guest threads that make pools, the completion thread's collection and the replay
+  thread's other lookups go on.
+- A command that addresses a pool not imported yet imports it then, as 1 does (the replay thread). One that addresses
+  a pool the helper is importing waits for the end of that import (`g_import_cond`), then uses it: a pool is imported
+  once, and never used before its import ended.
+- `vk_pool_gone` of a pool that still waits for the helper marks it finalized: the helper passes its ticket by and it
+  is never imported. Of a pool being imported: it waits for the end of that import, then marks it as today, so the
+  collection never frees a pool whose import is in progress.
+- The end of the run and a restart of the back end stop the helper after the import it is in and join it, before the
+  table is freed (`vk_pool_destroy`). The thread counts as one of the back end's own (`vk_sync_thread_mark`): a fatal
+  error in an import ends the run without waiting for itself.
+- With 0 and 1 nothing of this runs: 1 imports a pool at its first use under the lock, exactly as before.
+
+The end of the run says what happened, for 1 and 2:
+
+```
+vk pool: N pools the CPU cannot access (... MiB) were not imported when made; N of them (... MiB) were imported when a command first addressed them as buffers
+vk pool: the imports at a first use took ... ms of the threads that first used the pools (in the game, the replay thread), ... ms the longest
+vk pool: background import (vk-pools-lazy 2): N pools the CPU can access (... MiB) were given to the helper when made; it imported N (... MiB) in ... ms of the driver's time (... ms the longest); N (... MiB) were imported at their first use before it reached them; N were finalized before either; N still waited at the end. N waits for an import in progress, ... ms in all, ... ms the longest
+```
+
+Whether 2 becomes the default is decided by a rule written before measuring (plano-25; 3 runs of each value,
+alternated, the same route, the same day): in each run of 2 at most 1 frame over 40 ms at the court load; frame B no
+longer than the median of 1 plus 10 %; no device lost; frames 5300, 6100 and 6700 with no visible difference; the MiB
+imported at the end within 5 % of 1's. Measured with 2: not measured yet (the frames at the court load, frame B, the
+helper's line above).
 
 ### Giving memory back
 
@@ -208,7 +266,9 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 - Import: the same bytes, read over the bus by a discrete GPU (slow, above).
 - Lazy import: the console's pool is GPU memory from its creation; here the host pages of a pool without CPU access
   become the GPU's (an import) only when a command needs them as a buffer. The game cannot observe the difference:
-  it may not read or write such a pool from the CPU.
+  it may not read or write such a pool from the CPU. With 2, a pool the CPU can access becomes the GPU's a little
+  after it is made, or at the first command that addresses it if that comes first: the import changes no byte of the
+  pool, and that command waits for it, so the game cannot observe this either.
 - Mirror: a job sees the CPU's writes made before its start (the console: before the GPU reads them; a CPU write made
   after a submission and before the GPU reached the draw is seen by the console's GPU, not by the mirror). The game's
   own synchronisation does not rely on that window on the routes measured. GPU writes stay in the import: same as the
@@ -230,8 +290,10 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 `--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
 and when (`#mirror-refresh`); job is the way before 2026-12-11.
 
-`--vk-pools-lazy 0|1` (`MTF_VK_POOLS_LAZY`, default 1): import a pool without CPU access at the first command
-that addresses it as a buffer (`#lazy-import`); 0 imports every pool when it is made, as before.
+`--vk-pools-lazy 0|1|2` (`MTF_VK_POOLS_LAZY`, default 1; a menu choice under Advanced, GPU memory): 1 imports a
+pool without CPU access at the first command that addresses it as a buffer; 0 imports every pool when it is made, as
+before 2026-12-08; 2 as 1, and the pools the CPU can access by the helper thread (`#lazy-import`). A bare
+`--vk-pools-lazy` is 1, and an old settings file's `true`/`false` reads as 1/0.
 
 `--vk-mem-trim 0|1` (`MTF_VK_MEM_TRIM`, default 1): give empty blocks and idle upload arena chunks back during a
 run (`#giving-memory-back`); 0 keeps everything until the end, as before.
@@ -251,6 +313,22 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   must draw the rewrite (the far granule's written page kept for it by the host while frame 2 asked only for its own).
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
+- `gfx-vk-replay-pools-lazy`: `gfx-vk-replay` once with each `--vk-pools-lazy` (0, 1, 2), its read-back regions zeroed
+  before each run: every run's pictures right, the six regions the same bytes in the three, and the counts of each
+  value (with 2 the CPU-visible pool went to the helper; pool B, the GPU's only, waits for a first use with 1 and 2).
+- `gfx-vk-pools-*` (`runtime/tests/test_vk_pools.c`), pools of the test's own memory given to a running back end
+  with `--vk-pools-lazy 2`; where the helper is is made certain by a hold (`vk_pool_test_hold`: the helper stops
+  after it claimed that pool until a thread waits for it), never by a sleep:
+  - `-queue`: with the helper held on the first pool, a second is used (imported by its user), a third finalized
+    (never imported), a GPU-only one never queued; the first finalized while the helper holds it (the finalize waits,
+    1 wait); the counts; a GPU copy out of the used one and out of the GPU-only one gives their bytes;
+  - `-busy`: a pool used while the helper imports it: the user waits (1 wait), the helper imported it once, nobody
+    else; a GPU copy gives its bytes;
+  - `-threads`: 8 threads make 48 pools at once, use every other one at once and finalize every third, the helper
+    running: each pool used is whole, the counts add up, a GPU copy out of each live pool gives its bytes;
+  - `-restart`: the back end ended and made again three times, the helper busy, held or idle at the end: no
+    `vk-pool-import` thread is left, each start counts its own pools;
+  - `-same-bytes`: 0, 1 and 2 each: a GPU copy out of a CPU-visible pool and out of a GPU-only one gives their bytes.
 - `gfx-vk-tex-release`: a capture whose GPU-only pool holds a texture the GPU clears (frame 1), copied out by frame 2
   while the replay thread is held, so the finalize reaches the back end before the copy is recorded; the pool is
   finalized and a new one made at the same address with other bytes and the same view id. The copy queued before the
@@ -270,14 +348,21 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 - Copy mode uploads a lot (15.9 GB in 85 s on the route): the court runs at ~50 fps on the PC measured.
 - GPU memory past the mirrors' budget is not evicted: further pools are read in place (`ARCHITECTURE.md` section 8's
   eviction order is not written).
+- `--vk-pools-lazy 2` is not proven in the game: the court route's frames, frame B and the helper's line are not
+  measured yet (`#lazy-import`). A pool the helper has not reached is imported by its first use on the replay thread,
+  as with 1; how many that leaves on a load is what the end line counts.
+- A pool finalized while it waits for the helper keeps its ticket in the queue until the helper reaches it and
+  passes it by (it is not searched out of the queue).
 
 ## Code files
 
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_mem.c` | device memory blocks, buffers, upload arenas |
-| `runtime/gfx/vk/vk_pool.c` | pools: import, mirrors and their refresh, copy mode |
+| `runtime/gfx/vk/vk_pool.c` | pools: import (and when: `#lazy-import`), mirrors and their refresh, copy mode |
+| `runtime/gfx/vk/vk_pool_import.c`, `vk_pool_import.h` | `--vk-pools-lazy 2`: the helper thread and its queue |
 | `runtime/gfx/vk/vk_sync.c` | the command buffer of a job's mirror copies, submitted before the job's |
 | `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
-| `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
+| `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
+| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes` |

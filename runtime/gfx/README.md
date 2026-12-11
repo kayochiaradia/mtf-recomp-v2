@@ -69,6 +69,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start: this PC's key list and the shipped list, each pipeline once (`vk-pipelines.md#made-ahead`) |
 | `vk_pipe_states.c` | The shipped pipeline list (`assets/pipeline-states/`): its text read and written, its depth formats for this device, where it is found (`vk-pipelines.md#the-shipped-list`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
+| `vk_pool_import.c/.h` | `--vk-pools-lazy 2`: the helper thread that imports the CPU-accessible pools in the order made, and its queue (`vk-memory.md#lazy-import`) |
 | `vk_present.c`, `vk_present_mode.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
 | `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
@@ -85,7 +86,8 @@ other way round (the composition root, `app/main.c`, makes it).
 `ARCHITECTURE.md` section 6 asks for every such wait to be listed here with its reason. The null back end runs on the
 calling guest thread. The Vulkan back end has three threads of its own (`vk-replay`, `vk-complete`, `vk-present`,
 plus `vk-translate` on a development PC, `vk-cache-save` with `--vk-cache-autosave 1`, up to six `vk-prewarm` at the
-start with `--vk-prewarm 1`, and `vk-close` once the window is closed); its waits are in the second table.
+start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy 2`, and `vk-close` once the window is closed); its
+waits are in the second table.
 
 | Wait | Where | Why |
 |---|---|---|
@@ -113,6 +115,9 @@ start with `--vk-prewarm 1`, and `vk-close` once the window is closed); its wait
 | a pipeline being made ahead | `vk_pipe.c` `made_for_draw` (replay thread): a condition wait (`g_made_cond` with `g_made_lock`) | a draw needs a pipeline a `vk-prewarm` thread is making: waiting is shorter than making it again; counted, logged as a hitch past 17 ms (`vk-pipelines.md#made-ahead`) |
 | the prewarm's threads at the end | `vk_pipe_prewarm.c` `vk_prewarm_stop` (`vk_pipe_destroy`) | each finishes the pipeline it is making, then the cache is written |
 | a translation another thread is loading | `vk_shader.c` `tr_load`: a condition wait (`g_loaded_cond` with `g_lock`) | a translation is loaded once, whichever thread asks first (the replay thread, or a load by key ahead); the loader holds no lock while it reads the files and makes the module |
+| a pool's import in progress (`--vk-pools-lazy 2`) | `vk_pool.c` `wait_import`: a condition wait (`g_import_cond` with `g_lock`); the replay thread at a pool's first use (`span_of`), a guest thread finalizing it (`vk_pool_gone`) | the import runs with `g_lock` let go (the helper's, or another thread's first use): a pool is imported once and used or finalized only when whole, and the collection never frees one in the middle; counted, the longest in the end line (`vk-memory.md#lazy-import`) |
+| the next pool to import | `vk_pool_import.c` `helper` (`vk-pool-import`): a condition wait (`g_tcond` with `g_tlock`) | nothing queued: it sleeps until a pool the CPU can access is made, or the run ends |
+| the helper at the end | `vk_pool.c` `vk_pool_destroy` -> `vk_pool_bg_stop` (the end of a run, a restart of the back end) | it finishes the import it is in and is joined before the pools' table is freed; never from the helper itself (it is one of the back end's own threads) |
 
 Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and presents); `vk_pipe.c`'s `g_save_lock`
 (one save at a time) before `g_cache_use` (shared while a pipeline is made, exclusive while the cache's data is copied),
@@ -124,7 +129,14 @@ is made and filled: inside it `vk_mem.c`'s and `vk_pool.c`'s locks, the front en
 and `vk_tex_gc.c`'s `g_lock` (the live pools, the images waiting for the GPU) are taken, never the other way round;
 `vk_tex_gc.c` takes its lock alone everywhere else and calls `vk_tex_detach` and `vk_tex_free` without it; the other
 Vulkan locks (`vk_mem.c`, `vk_pool.c`, `vk_present.c`, `vk_pipe_keys.c`: its list, released before the file is written)
-guard their own tables, are taken alone and never held across a wait or a call into the front end.
+guard their own tables, are taken alone and never held across a wait or a call into the front end. `vk_pool.c`'s
+`g_lock` and `vk_pool_import.c`'s `g_tlock` (the helper's queue) are never held together: a pool goes into the table
+under `g_lock` and its ticket into the queue after `g_lock` is let go; the helper takes a ticket under `g_tlock`, lets
+it go, then takes `g_lock`. `g_import_cond` is waited on with `g_lock`, which the wait lets go; with
+`--vk-pools-lazy 2` `g_lock` is also let go around the driver's import (the pool is `IMP_BUSY` meanwhile, and a pool
+in that state is found again by its start and creation number, the table having moved); with 0 and 1 the first-use
+import is made under it, as before. A thread that waits for an import holds no other lock (`vk_tex.c` calls only
+`vk_pool_flags` and `vk_pool_serial`, which never wait).
 
 Other locks (`nvn_obj.c`, `nvn_pool.c`, `nvn_shader.c`, `nvn_intern.c`, `nvn_cmdbuf.c`, `gfx_capture.c`) guard their own
 tables only and are never held across a wait.
@@ -133,6 +145,7 @@ tables only and are never held across a wait.
 
 Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
 `gfx-sdk-overrides`, `gfx-nvn-procs` (`runtime/tests/test_gfx.c`); `tests/test_gfx_tools.py` for the capture reader
-and the names check; `gfx-nvn-gpu-window` (the window's ranges given out again). Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-prewarm`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` (`runtime/tests/test_vk.c`;
-`docs/dev/reference/vk-backend.md#how-to-test-it`), `gfx-vk-spirv` and the other parts that need no GPU
-(`runtime/tests/test_vk_parts.c`).
+and the names check; `gfx-nvn-gpu-window` (the window's ranges given out again). Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-prewarm`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` (`runtime/tests/test_vk.c`;
+`docs/dev/reference/vk-backend.md#how-to-test-it`), `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`,
+`-same-bytes` (`runtime/tests/test_vk_pools.c`: the pools' imports not made when the pool is, a running back end over
+the test's own memory), `gfx-vk-spirv` and the other parts that need no GPU (`runtime/tests/test_vk_parts.c`).

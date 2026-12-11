@@ -30,6 +30,10 @@ int cfg_store_load(CfgStore *s, const char *path);
 const char *cfg_store_path(const CfgStore *s);   // "" without a settings file
 
 int cfg_store_find(const CfgStore *s, const char *key);   // the option's index; -1
+// Whether next (NULL at the end) is the value of a --key given without '=': a bool takes a following "0" or "1", an
+// int option that was a bool (CfgOption.was_bool) a following whole number; either one alone reads 1. Any other option
+// takes the next word. doc: docs/dev/reference/settings.md#old-types
+int cfg_word_is_value(CfgType type, int was_bool, const char *next);
 // The old name (CfgAlias) of key's first n characters: its index in t->aliases; -1 when none. doc: settings.md#old-names
 int cfg_alias_find(const CfgTable *t, const char *key, size_t n);
 // The run's value of option i: never NULL, kept valid while the store lives (a change makes a new string).

@@ -669,26 +669,32 @@
     },
     {
       "id": "vk-pools-lazy",
-      "label": "Load GPU memory when used",
+      "label": "Set up GPU memory",
       "group": "Advanced",
-      "help": "Memory only the GPU reads is set up when a draw first uses it; this is the default. Off sets it all up as soon as the game makes it: for comparing memory use and loading times.",
+      "help": "When the memory the game makes is set up for the graphics card. For comparing memory use and loading times.",
       "advanced": true,
       "choices": [
         {
-          "label": "On",
+          "label": "When made",
           "set": {
-            "vk-pools-lazy": "true"
+            "vk-pools-lazy": "0"
           }
         },
         {
-          "label": "Off",
+          "label": "GPU-only when used",
           "set": {
-            "vk-pools-lazy": "false"
+            "vk-pools-lazy": "1"
+          }
+        },
+        {
+          "label": "In the background",
+          "set": {
+            "vk-pools-lazy": "2"
           }
         }
       ],
       "defaults": {
-        "vk-pools-lazy": "true"
+        "vk-pools-lazy": "1"
       }
     },
     {

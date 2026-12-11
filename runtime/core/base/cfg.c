@@ -37,8 +37,7 @@ int cfg_option_words(const char *arg, const char *next) {
     if (i < 0 && k < 0) return 0;
     if (strchr(arg, '=')) return 1;
     CfgType type = i >= 0 ? CFG_TABLE.options[i].type : CFG_TABLE.aliases[k].type;
-    if (type == CFG_BOOL) return next && (!strcmp(next, "0") || !strcmp(next, "1")) ? 2 : 1;
-    return next ? 2 : 1;
+    return 1 + cfg_word_is_value(type, i >= 0 && CFG_TABLE.options[i].was_bool, next);
 }
 
 int cfg_is_option(const char *arg) { return key_of(arg) >= 0 || alias_of(arg) >= 0; }

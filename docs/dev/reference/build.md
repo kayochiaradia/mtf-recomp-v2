@@ -319,7 +319,11 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 - The Linux build was compiled and its self-tests run only in WSL from a copy under WSL's `/tmp` (the WSL sandbox of
   the development machine mounts no Windows drive); a native Linux machine runs `tools/build/build.py` directly.
   That WSL has no numpy, so the synthetic guest's C (`synth_guest.c`, made by `recomp/gen.py`'s emitter) was made on
-  Windows and copied with the sources.
+  Windows and copied with the sources. Nor has it skia-pathops, which `tools/fonts` needs since the project builds its
+  own fonts: on 2026-12-11 `build/fonts` was made on Windows and copied too, and the copy's `build_fonts.py` replaced
+  by a `main` that does nothing. There, then, `mem-account` (`test_account.c:43`, as `loader.md` notes) and
+  `ui-golden` (`test_ui.c:82`; that build has no logo, numpy being missing; the cause not looked into) failed on
+  `b0f9815` as well.
 - The Linux target links the runtime and the self-tests only; the game's generated C is not built for Linux yet.
 - No zig toolchain was found, so no cross build from Windows to Linux without WSL.
 
