@@ -7,7 +7,7 @@
 | `cpu/` | (phase 2) Checks of the lifter: coverage, differential test against Unicorn, compile check, spin-wait finder |
 | `git/` | `check_content.py` and the `pre-commit` hook that keep game content out of git |
 | `coverage/` | `make.py`: builds and merges `docs/coverage.tsv` from the survey (rows have a `kind`) |
-| `survey/` | `imports.py`: lists the names the game's modules import (output under `build/survey/`); (phase 5a) `nvn_driver.py`, `nvn_names.py`: the game's NVN2 driver and the runtime's procedure list |
+| `survey/` | `imports.py`: lists the names the game's modules import (output under `build/survey/`); (phase 5a) `nvn_driver.py`, `nvn_names.py`: the game's NVN2 driver and the runtime's procedure list; (installer I2) `nvn_probe_check.py`: the program's probe against the survey |
 | `gfx/` | (phase 5a) `capture_read.py`: reads and summarizes graphics capture files (`.nvncap`) |
 | `shaders/` | (phase 5b) The SM86 translator over the game's shaders: the static extraction, the translation with its results table, the instruction class census, one program's decodes (each with the model `MTF_SM86_ENCODING` picks: a specification or the own table) |
 | `sm86table/` | The project's own SM86 encoding table: its pinned sources, its coverage of the game's shaders and the game's evidence for its rows (no specification needed), and its check against a developer's specification, decode and GLSL |

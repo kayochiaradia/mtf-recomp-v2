@@ -17,10 +17,11 @@ map 64 GiB, the modules) and the game's pool alone is 9.6 GiB, far beyond the 4 
    the system clang on Linux). The build prints the clang it used.
 2. **Regenerate when stale.** When any input of the generated C is newer than it (the ExeFS modules, the patch table,
    `recomp/*.py`), `recomp/gen.py` runs first. It rewrites only the chunks whose text changed, so an unchanged chunk
-   keeps its object. Then the NVN driver survey (`tools/survey/nvn_driver.py`, under 2 s) runs when its tables under
-   `build/game/<version>/nvn/` are missing or older than `sdk` or the survey (`nvn-objects.md#the-drivers-procedure-table`);
-   it needs Unicorn (`uv sync --group dev`). A game build also makes the project's font set into `build/fonts/`
-   (`tools/fonts/build_fonts.py`, `fonts.md#rebuild`: 27 s the first time, kept while unchanged).
+   keeps its object. After the first link of a game build, the program's NVN probe (`mtf-recomp --nvn-probe`, 0.2 s)
+   writes the driver's tables under `build/game/<version>/nvn/` when they are missing or older than `sdk` or the
+   probe's code (`nvn-objects.md#the-probe`); before stage I2 the Unicorn survey `tools/survey/nvn_driver.py` wrote them
+   before the compile, and it stays as the cross-check the gate runs. A game build also makes the project's font set
+   into `build/fonts/` (`tools/fonts/build_fonts.py`, `fonts.md#rebuild`: 27 s the first time, kept while unchanged).
 3. **Compile in parallel with cached objects.** One object per source in `build/obj/<target>-avx2[-nogame]/`, as
    many jobs as logical processors (`--jobs`). An object is rebuilt when its source, a header it includes (from
    clang's `-MD` dependency files) or its flags change (a flags hash is stored beside each object;
@@ -182,8 +183,12 @@ yet (`#known-problems`).
 ### Running
 
 ```
-build/bin/avx2/mtf-recomp.exe [--selftest[=NAME]] [--folders] [--OPTION VALUE ...]
+build/bin/avx2/mtf-recomp.exe [--selftest[=NAME]] [--folders] [--nvn-probe[=DIR]] [--OPTION VALUE ...]
 ```
+
+`--nvn-probe[=DIR]` (a boot without the game) writes the NVN driver's tables, `procs.tsv` and `devinfo.tsv`, into DIR
+(default `<game-dir>/nvn`) by running the driver's lifted code, and exits 0, or 70 (a fatal runtime error) when a check fails
+(`nvn-objects.md#the-probe`).
 
 `--bench-romfs` (no boot) opens the prepared RomFS and measures reads of the archive `42` (`archive-42.md#measurements`).
 `--folders` (no boot, no log) prints whether the run is in a checkout or an installation and every folder it would use
@@ -202,7 +207,7 @@ says how it ended:
 | 3 | the watchdog ended the run: `--timeout` reached or the game hung (each guest thread's state is in the log) |
 | 4 | the CPU lacks instructions this build needs (above) |
 | 5 | an installation's data folder cannot be made or written (the message names it and what to do: `install-folders.md#a-folder-that-cannot-be-written`) |
-| 70 | a fatal runtime error (the log names it) |
+| 70 | a fatal runtime error (the log names it; `--nvn-probe`: a check failed or the tables cannot be written) |
 | 71 | a guest thread returned from its entry function |
 | 72-74 | an unimplemented named port, GetInfo type or SVC was reached (the log names it) |
 | 75 | the game aborted (`svcBreak`) |

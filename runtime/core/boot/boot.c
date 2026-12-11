@@ -141,6 +141,10 @@ uint64_t boot_map_nro(int slot, uint64_t nro, uint64_t nro_size, uint64_t bss, u
 }
 
 void boot_game(const GameGlue *g, const char *game_dir) {
+    boot_run(g, game_dir, "<rtld: main thread start>", guest_main);
+}
+
+void boot_run(const GameGlue *g, const char *game_dir, const char *entry_name, GuestFn entry_fn) {
     char path[1024];
     KProcessInfo p;
     g_glue = g;
@@ -160,7 +164,7 @@ void boot_game(const GameGlue *g, const char *game_dir) {
     g_cb[0] = rt_hostfn_register("<rtld: modules linked>", cb_loader_ready);
     g_cb[1] = rt_hostfn_register("<rtld: module initializers>", cb_module_inits);
     g_cb[2] = rt_hostfn_register("<rtld: module finalizers>", cb_module_finis);
-    uint64_t entry = rt_hostfn_register("<rtld: main thread start>", guest_main);
+    uint64_t entry = rt_hostfn_register(entry_name, entry_fn);
     ovr_bind();   // the SDK overrides and the host functions their areas hand out (core/loader/override.h)
     rtld_prepare(g_mods, g_nmods);
     int unresolved = ldr_link(g_mods, g_nmods, ovr_lookup);

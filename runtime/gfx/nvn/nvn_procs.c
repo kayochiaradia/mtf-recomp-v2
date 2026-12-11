@@ -3,7 +3,7 @@
 //
 // Each name has a kind:
 //   D  the driver's own lifted function in sdk (its address from build/game/<v>/nvn/procs.tsv): plain-data procedures
-//      that only read and write the object the game passes (tools/survey/nvn_driver.py checks they are pure);
+//      that only read and write the object the game passes (the probe, nvn_probe.c, checks they are pure);
 //   H  a host function of this front end (nvn_h_<name>), counted per call;
 //   T  a trap: a host function that ends the run naming the procedure, for paths not implemented.
 // Written for mtf-recomp-v2; mkw-recomp hands out a host function for every name (procs/nvn_procs.c, weak traps).
@@ -63,7 +63,9 @@ static uint8_t g_devinfo_set[0x100];
 static FILE *survey_open(const char *file, char *path, size_t n) {
     snprintf(path, n, "%s/nvn/%s", cfg_str("game-dir"), file);
     FILE *f = fopen(path, "r");
-    if (!f) rt_fatal("nvn: %s is missing: run `uv run python tools/survey/nvn_driver.py` (tools/README.md)", path);
+    if (!f)
+        rt_fatal("nvn: %s is missing: prepare the game again (its NVN step runs `mtf-recomp --nvn-probe`; in a checkout "
+                 "tools/build/build.py does; docs/dev/reference/nvn-objects.md#the-probe)", path);
     return f;
 }
 
@@ -77,7 +79,9 @@ static const Module *sdk_module(void) {
 static void check_build(const char *path, const char *line, const Module *sdk) {
     char hex[41];
     for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", sdk->build_id[i]);
-    if (!strstr(line, hex)) rt_fatal("nvn: %s was made from another sdk build (this one is %s): run the survey again", path, hex);
+    if (!strstr(line, hex))
+        rt_fatal("nvn: %s was made from another sdk build (this one is %s): prepare the game again (its NVN step, "
+                 "`mtf-recomp --nvn-probe`)", path, hex);
 }
 
 static int by_name(const void *k, const void *e) { return strcmp(k, ((const ProcRow *)e)->name); }

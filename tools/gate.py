@@ -38,7 +38,10 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      docs/dev/reference/build.md#the-cpu-level, docs/dev/reference/build.md#the-link-only-mode
   8. nvn (phase 5): tools/survey/nvn_names.py --check: runtime/gfx/nvn/nvn_names.inc is sorted, every procedure
      with a host function is kind H, and (with the driver survey under build/game/) the list and every kind are
-     what the rules give. docs/dev/reference/nvn-objects.md#procedures
+     what the rules give. docs/dev/reference/nvn-objects.md#procedures. Then (installer I2)
+     tools/survey/nvn_probe_check.py: the game program's NVN probe and the Unicorn survey write the same two tables
+     byte for byte (skipped, saying why, without the game copy, a game build no older than the probe's code, or
+     Unicorn). docs/dev/reference/nvn-objects.md#the-probe
   9. shaders (phase 5a2): when build/shaders/ holds dumped shaders (`--shader-dump`), tools/gfx/shader_stats.py reads
      them all: each is whole (its control section, its key, its declared size) and has its pair. Skipped without a
      dump. docs/dev/reference/nvn-objects.md#known-problems
@@ -477,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     results["runtime"] = runtime_stage()
     print(f"-- runtime: {'ok' if results['runtime'] else 'FAILED'}", flush=True)
     results["nvn"] = run("nvn names", [py, "tools/survey/nvn_names.py", "--check"])
+    results["nvn probe"] = run("nvn probe", [py, "tools/survey/nvn_probe_check.py"], timeout=600)
     results["shaders"] = shader_stage()
     print("== overrides", flush=True)
     ovr_errors, ovr = check_overrides(ROOT, ROOT / "build" / "survey" / "imports.tsv", ROOT / "docs" / "coverage.tsv")

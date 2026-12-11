@@ -132,7 +132,8 @@ def main() -> int:
         print(f"nvn_names: {'FAILED' if errors else 'ok'} ({len(read_inc())} procedures)")
         return 1 if errors else 0
     if not a.procs.exists():
-        print(f"nvn_names: {a.procs} is missing: run tools/survey/nvn_driver.py first", file=sys.stderr)
+        print(f"nvn_names: {a.procs} is missing: run `mtf-recomp --nvn-probe` (tools/build/build.py does) or "
+              "tools/survey/nvn_driver.py first", file=sys.stderr)
         return 2
     k = kinds(read_procs(a.procs), host_names())
     INC.write_text(render(k), encoding="utf-8", newline="\n")

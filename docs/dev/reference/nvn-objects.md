@@ -35,7 +35,7 @@ a device's flags at +0x8.
 
 | Kind | Count | What the game gets |
 |---|---|---|
-| D | 381 | the driver's own lifted function in `sdk` (its address from the survey) |
+| D | 381 | the driver's own lifted function in `sdk` (its address from `procs.tsv`, `#the-probe`) |
 | H | 272 | a host function `nvn_h_<name>` of the front end (`NVN_HOST(...)` in a `.c` file, or a command recorded by its signature, `nvn_cmd_sig.inc`), counted per call |
 | T | 73 | a trap: a host function that ends the run with the procedure's name and its caller |
 
@@ -53,11 +53,13 @@ rate images, exclusive scissors, workload priorities, compute and copy enables, 
 
 ### The driver's procedure table
 
-On a Switch 2 the driver is compiled into the game's `sdk`. `tools/survey/nvn_driver.py` finds its table: a pool of
+On a Switch 2 the driver is compiled into the game's `sdk`. The game program's probe (`#the-probe`) and the
+developer's survey `tools/survey/nvn_driver.py` find its table the same way: a pool of
 NUL-terminated names without the `nvn` prefix (found from `"QueueFinish"`), a sorted table of u32 offsets into that pool
 right after it, and a parallel run of relocated pointers to the functions (the one that `adrp`+`add` code references,
 not the second table of trampolines of the same length). It writes `build/game/<version>/nvn/procs.tsv` (name, offset
-in `sdk`, purity) with the `sdk` build id in its header; the runtime refuses a table of another build.
+in `sdk`, purity) with the `sdk` build id in its header; the runtime refuses a table of another build, and refuses
+to start without one (`nvn: ... procs.tsv is missing`: the build or the setup's NVN step makes it).
 
 ### Pure accessors
 
@@ -67,12 +69,12 @@ procedures of plain-data families become D.
 
 ### Driver code the runtime runs
 
-Five driver procedures that do call other code are still D, because running them in Unicorn over several inputs shows
+Five driver procedures that do call other code are still D, because running them over several inputs shows
 they touch only their arguments: `nvnMultisampleStateGetSampleLocationsGrid`, the builder forms
 `nvnTextureBuilderGetRawStorageClass`, `GetZCullStorageSize`, `GetSparseTileLayout`, and
 `nvnQueueBuilderGetQueueMemorySize`, which may read the device's +0x8, +0xb4, +0xbc, +0x10c and +0x1dc0 (the host
 device writes the builder's flags at +0x8 and leaves the rest zero, the driver's state without its debug layer). A read
-of any other device field, of `.bss`, or a write outside the stack and the outputs fails the survey.
+of any other device field, of `.bss`, or a write outside the stack and the outputs fails the probe (and the survey).
 
 ### The device
 
@@ -84,12 +86,60 @@ registrations are counted and logged: they are a compression hint with no effect
 
 ### Device information
 
-`nvnDeviceGetInteger` answers from `build/game/<version>/nvn/devinfo.tsv`, which the survey writes by running the
-driver's own `nvnDeviceGetInteger` in Unicorn for every item over a zeroed device: 180 items, API version 231.30. 163
+`nvnDeviceGetInteger` answers from `build/game/<version>/nvn/devinfo.tsv`, which the probe writes by running the
+driver's own `nvnDeviceGetInteger` for every item over a zeroed device: 180 items, API version 231.30. 163
 are driver constants. 17 read the device object, which the console's driver fills from the GPU at run time; a binary
 cannot give those, so they keep the values NVN1 gave (mkw-recomp's NVN1 table; an assumption, listed under
 "Known problems"): items 0x17 (2), 0x18 (256), 0x2b (262144), 0x2d (2048), 0x37 (128), 0x38 (32), 0x3a (65536),
 0x3d (16384), 0x3e (134217728), 0x3f (2048), 0x40 (16384), 0x41 (16384), 0x62, 0x7d, 0x87, 0x99, 0x9a (0).
+
+### The probe
+
+`mtf-recomp --nvn-probe[=DIR]` writes `procs.tsv` and `devinfo.tsv` into DIR (default `<game-dir>/nvn`) and exits: 0
+when both are written and every check holds, 70 when not (a fatal runtime error: the log says which check;
+`build.md#running`). A player's preparation has neither Python packages nor an emulator, so the tables come from the
+game program itself, running the driver's lifted code; `tools/build/build.py` runs it, and so does the installer's
+step runner (stage I3). It takes 0.2 s, boot included (2026-12-11, i9-11900K, the 1.1.1 copy).
+
+**How it starts without the tables it makes.** The runtime reads the tables when the NVN front end's registrar runs
+(`ovr_bind` in the boot) and refuses to start without them. In this mode `runtime/app/main.c` branches off before the
+services, the GPU, the menu and `nvn_front_register`, so no registrar reads them; `boot_run` (`runtime/core/boot/boot.h`)
+loads, links and seals the ExeFS modules and builds the dispatch table as for the game, and the main guest thread runs
+the probe (`nvn_probe.c`) instead of `nn::init::Start`. No module initializer and no game code runs; only the driver
+procedures the probe calls, each with `rt_call`.
+
+**What it does**, in the survey's order with the survey's rules, so both reach the same table:
+
+1. The table (`nvn_probe_table.c`): the names, the pointer table and purity read from `sdk` as loaded. A RELATIVE
+   relocation's addend, which the survey reads from the file, is the word the loader wrote minus the module's base; the
+   relocations are the module's own RELR, RELA and PLT tables in memory.
+2. The run checks and the device information (`nvn_probe_run.c`) over the survey's made-up pages, allocated in host
+   memory: a zeroed 64 KiB device object, an argument page, a result page. The survey sees memory accesses through
+   Unicorn's hooks; the probe through watched pages (`plat_watch_begin`, `runtime/platform/platform.h`): around each
+   recorded call the device's pages are closed to every access, the argument page and every other module's `.data`
+   and `.bss` to writes, `sdk`'s `.data` and `.bss` to every access. A fault on a watched page is noted (a device field
+   read, a `.bss` read, a write), the page opened for that one instruction with the processor's trap flag set, and
+   closed again by the single-step trap that follows (Windows: a vectored handler ahead of the runtime's; Linux:
+   SIGSEGV and SIGTRAP handlers that pass on what they do not claim). Everything else is the survey's: the same calls,
+   arguments and setters in the same order, the same allowed device fields, NVN1's values for the items that read the
+   device.
+3. The names against the runtime's list (`nvn_names.inc`), as the survey's `--check`: a difference fails the probe,
+   since the runtime would refuse to start.
+
+Both files are written whole and then put in place (`plat_file_replace`). Their headers name
+`tools/survey/nvn_driver.py`, the format's reference: the probe writes the survey's bytes exactly, so either can stand
+for the other and `cmp` compares them.
+
+**Evidence.** On 2026-12-11 (commit `10cc295` with stage I2's changes, the 1.1.1 copy, Windows 11, i9-11900K) the
+probe's two files were byte for byte the ones the survey had written on 2026-12-07 and the ones it wrote again that day
+(726 procedures, 452 pure accessors, 5 checked by run; 180 items, 17 device fields). With the allowance of
+`nvnQueueBuilderGetQueueMemorySize`'s device fields removed for one run, the probe named exactly the five fields the
+survey allows (+0x8, +0xb4, +0xbc, +0x10c, +0x1dc0) and exited 70. The gate compares the two whenever the copy, a game
+build and Unicorn are present (`tools/survey/nvn_probe_check.py`).
+
+**Where it differs from the survey.** The calls run on the main guest thread's stack, not a fresh page. A read of
+another module's memory is not a finding (the survey's emulator maps only `sdk` and its pages and would stop there).
+A watched page is closed and opened per access, so a string instruction is reported once per element.
 
 ### Memory pools
 
@@ -223,8 +273,16 @@ Self-tests (`runtime/tests/test_gfx.c`, no game; the tests run in order and shar
   used again); with `--tex-release 0` a new pool never gets a finalized range.
 - `gfx-nvn-submit`, `gfx-nvn-window`, `gfx-capture`: `frame-pipeline.md#how-to-test-it`, `gfx-backend.md`.
 - `tests/test_gfx_tools.py`: `nvn_names.py`'s rules and its check; the gate runs `nvn_names.py --check`.
-- `uv run python tools/survey/nvn_driver.py`: the table, purity, the run checks, device information, and the names
-  against `nvn_names.inc` (needs the prepared game).
+- `nvn-probe-watch` (`runtime/tests/test_nvn_probe.c`): watched pages report each read and write with its address,
+  allow it and close again; read-only pages report writes only; one watch at a time. `nvn-probe-table`: a made-up
+  driver image (a name pool after a byte that is no name, its offset table, a table of trampolines sorted before the
+  procedures' pointer table, both referenced by code): 120 names, the procedures' table chosen, purity of a RET, a BL,
+  a conditional branch over a RETAB, an MRS, an ADRP into the data, a CBZ to a BL; without the code's reference, no
+  table. Both pass on Windows and in WSL Ubuntu 24.04.
+- `uv run python tools/survey/nvn_probe_check.py` (the gate): the survey and the probe write the same two files byte
+  for byte (needs the prepared game, a game build and Unicorn; skipped saying which is missing).
+- `uv run python tools/survey/nvn_driver.py`: the survey alone (the table, purity, the run checks, device
+  information, the names against `nvn_names.inc`; needs the prepared game and Unicorn).
 
 ## Known problems
 
@@ -244,4 +302,7 @@ Self-tests (`runtime/tests/test_gfx.c`, no game; the tests run in order and shar
 
 `runtime/gfx/nvn/nvn_obj.h/.c`, `nvn_procs.c`, `nvn_names.inc`, `nvn_device.c`, `nvn_pool.c`, `nvn_descpool.c`,
 `nvn_intern.c`, `nvn_texture.c`, `nvn_layout.c/.h`, `nvn_shader.c`, `nvn_api.h`, `nvn_front.h`, `nvn.h`;
-`tools/survey/nvn_driver.py`, `nvn_names.py`; `runtime/tests/test_gfx.c`; `tests/test_gfx_tools.py`.
+`nvn_probe.c/.h` (the mode), `nvn_probe_table.c` (the table and purity), `nvn_probe_run.c` (the runs),
+`nvn_probe_int.h`; `runtime/platform/win32/plat_win32_watch.c`, `linux/plat_linux_watch.c` (watched pages);
+`tools/survey/nvn_driver.py`, `nvn_probe_check.py`, `nvn_names.py`; `runtime/tests/test_gfx.c`, `test_nvn_probe.c`;
+`tests/test_gfx_tools.py`.
