@@ -12,4 +12,5 @@ pub struct Language {
 pub const LANGUAGES: &[Language] = &[
     Language { code: "en", desktop: &[], json: include_str!("../../../assets/strings/en.json") },
     Language { code: "pt-BR", desktop: &["pt"], json: include_str!("../../../assets/strings/pt-BR.json") },
+    Language { code: "es-419", desktop: &["es-*"], json: include_str!("../../../assets/strings/es-419.json") },
 ];
