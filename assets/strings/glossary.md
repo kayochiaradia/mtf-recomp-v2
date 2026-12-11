@@ -48,3 +48,36 @@ es-ES in vocabulary (below), not only spelling; decimal point (2.5), as in Mexic
 Review first: "Altavoces" (chosen over Mexico's "bocinas" and the Southern Cone's "parlantes" as the neutral term);
 "Activada, más reciente (Mailbox)" for V-Sync's mailbox mode; "Viewports grandes" (the developer row keeps the
 English "viewport"); "Cruz direccional" for the D-pad.
+
+## es-ES: Spanish (Spain)
+
+Register: "tú", present perfect for recent events ("Has retirado el amiibo"), as Nintendo España. Decimal comma
+(2,5), "130 %" with a space, as the RAE writes it.
+
+| English | es-ES |
+|---|---|
+| Settings | Ajustes |
+| Display / Graphics / Sound / Controls / Game / Interface / Advanced | Pantalla / Gráficos / Sonido / Controles / Juego / Interfaz / Avanzado |
+| On / Off (a toggle) | Activado / Desactivado (V-Sync: Activada / Desactivada) |
+| Full screen | Pantalla completa |
+| Resolution | Resolución |
+| V-Sync | Sincronización vertical |
+| Anti-aliasing | Suavizado de bordes |
+| graphics card / driver | tarjeta gráfica / controlador (gráfico) |
+| frame, frame rate, frame time | fotograma, fotogramas por segundo (FPS), tiempo por fotograma |
+| controller / gamepad | mando / mando genérico |
+| keyboard, key, mouse pointer | teclado, tecla, puntero (ratón) |
+| press | pulsar |
+| stick, D-pad, + button | palanca, cruceta, botón + |
+| vibration, HD rumble | vibración, vibración HD |
+| TV mode (docked), handheld mode | televisor (en la base), modo portátil |
+| Joy-Con strap | correa de Joy-Con |
+| court | pista |
+| shader, texture, thread, log | sombreador, textura, hilo, registro |
+| computer | ordenador / equipo |
+| Default (fact, prompt) | Por defecto; "Es la opción predeterminada." in help |
+| Restart / Restore tab | Reiniciar / Restablecer pestaña |
+
+Review first: "Cruceta" for the D-pad (Nintendo España's manuals say "botones de dirección" on a Joy-Con);
+"Sombreadores" (Microsoft's term; many players say "shaders"); "Activada, más reciente (Mailbox)"; "Viewports
+grandes".
