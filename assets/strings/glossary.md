@@ -739,3 +739,66 @@ Review first:
 - 하위 1% for "1% low" (overlay `ui.perf.low`): Korean hardware reviews use both 하위 1% and the English "1% Low".
 - 장면 뷰 프로바이더 (Scene view provider) and 서브밋 / 라이트백 / GPU 프레젠트 in the dev overlay: transliterated as
   Korean graphics developers say them; 제출 / 쓰기 저장 are the formal alternatives.
+
+## zh-Hans: Simplified Chinese (mainland)
+
+Register: neutral and impersonal, like mainland option menus: no 你/您 (help texts state what the setting does; instructions use 请 + verb). Nintendo China's (Tencent) Switch terms for the console's own things (TV 模式, 掌机模式, HD 震动, Pro 手柄, 摇杆, 十字键, + 按钮, Joy-Con 腕带, 底座, amiibo); Windows' and Steam's zh-CN terms for the PC side (显卡, 驱动程序, 分辨率, 垂直同步, 文件夹, 日志). Full-width punctuation ，。：；（）“”; a half-width space between Chinese and Latin letters or numbers ("HD 震动", "玩家 1", "60 Hz"), none next to full-width punctuation, none before % ("130%"). Setting and choice names inside a sentence go in “”. "The default." is "默认设置。"; "; this is the default" is "；此为默认设置".
+
+| English | zh-Hans |
+|---|---|
+| Settings | 设置 |
+| Display | 显示 |
+| Graphics | 图形 (section Quality: 画质) |
+| Sound | 声音 |
+| Controls | 操作 |
+| Game | 游戏 |
+| Interface | 界面 |
+| Advanced | 高级 |
+| Full screen | 全屏 |
+| window | 窗口 |
+| Resolution | 分辨率 |
+| V-Sync | 垂直同步 |
+| Anti-aliasing | 抗锯齿 |
+| graphics card / GPU | 显卡 / GPU (graphics memory: 显存; VRAM kept as a label) |
+| driver | 驱动程序 |
+| frame rate | 帧率 |
+| frame time | 帧时间 |
+| controller | 手柄 |
+| gamepad | 手柄 (Any gamepad: 通用手柄) |
+| keyboard | 键盘 |
+| key | 按键 (the key map row: 键位) |
+| button | 按钮 ("A 按钮", "+ 按钮", "− 按钮") |
+| stick | 摇杆 (左摇杆 / 右摇杆; stick press: 按下左摇杆) |
+| D-pad | 十字键 |
+| vibration / rumble | 震动 |
+| HD rumble | HD 震动 |
+| TV mode / docked | TV 模式（放入底座）; console mode row: 游玩模式 |
+| Handheld mode | 掌机模式 |
+| Joy-Con strap | Joy-Con 腕带 |
+| Pro Controller | Pro 手柄 (Switch Pro 手柄) |
+| amiibo | amiibo |
+| Automatic | 自动 |
+| Default | 默认 |
+| Restart | 重启 (a row's tag: 需重启) |
+| Restore | 恢复 (Restore tab: 恢复本页默认) |
+| Off / On | 关闭 / 开启 |
+| shader | 着色器 |
+| texture | 纹理 |
+| thread | 线程 |
+| log | 日志 |
+| setting / option | 设置 / 选项 |
+| tab | 页 ("游戏"页) |
+| Game original | 游戏原版 |
+| draw / draws (developer rows) | 绘制 / 绘制调用 |
+| pacing | 帧节奏 |
+| Bluetooth | 蓝牙 (as Windows and the Switch say in mainland China) |
+| mutex | 互斥锁 |
+| pipeline | 管线 |
+
+Review first:
+
+- **Spaces between Chinese and Latin**: I used Windows 11's and Steam's convention ("HD 震动", "TV 模式", "Pro 手柄", "Joy-Con 腕带"). Nintendo China writes these without the space ("HD震动"). Choose one and apply it to the whole file.
+- **操作** for the Controls tab (Nintendo-style), not 控制 (more common in PC menus). **游玩模式** for "Console mode" (Nintendo's term for TV/tabletop/handheld), because 主机模式 is sometimes read as docked mode.
+- **游戏原版** for "Game original" (both resolution rows), and **显示时段** for the slot-phase "60 Hz turns". Neither has an established term.
+- **1% low** kept in Latin (help and overlay), as Chinese hardware reviews write it. The alternative is 1% 低帧.
+- Developer rows: **时域输入** (temporal inputs), **场景视图提供程序** (scene view provider), **计算调度** (dispatches), **槽位等待** (slot waits), **GPU 栅栏 / GPU 呈现** (fence / present). These are precise, but developers may prefer to leave some in English.
