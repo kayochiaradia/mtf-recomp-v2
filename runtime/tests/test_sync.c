@@ -365,9 +365,11 @@ static void t_mutex_spin(Cpu *c) {
         if (i == 1) kern_core_enter();
         CHECK_EQ(st_svc(c, 0x19, 1, b), R_OK);
         cancelled_during_poll += queued(b, 0) && polling;
-        unlock(c, addr, tag);
+        // Both waiters are enrolled. The winner can run its CHECKs as soon as this SVC releases G.
+        uint64_t grant = st_svc(c, 0x1B, 1, addr);
         await_step(&low.done, i);
         await_step(&high.done, i);
+        CHECK_EQ(grant, R_OK);
         CHECK_EQ(m->order[2 * i - 2], b | W);
         CHECK_EQ(m->order[2 * i - 1], a);
         if (i == 1) {
