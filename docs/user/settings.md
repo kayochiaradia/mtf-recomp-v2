@@ -17,6 +17,22 @@ time.
 
 Default: Off. Takes effect at once. In `settings.toml`: `fullscreen`.
 
+**Window size** The size of the game's window, in pixels. It does not change how sharp the game is drawn: that is
+Resolution, in Graphics.
+
+Default: Automatic. Takes effect at once. In `settings.toml`: `window-size`. Shown when: Full screen is Off; the desktop
+lets the game choose its window's size. A size you give the window by dragging its frame is kept here, and the menu
+shows it.
+
+| Choice | What it does |
+|---|---|
+| Automatic | As large as the game's picture, or as large as fits your screen. |
+| 1280 × 720 | The window's picture area is this many pixels. A size larger than the screen is made as large as fits. |
+| 1600 × 900 | The window's picture area is this many pixels. A size larger than the screen is made as large as fits. |
+| 1920 × 1080 | The window's picture area is this many pixels. A size larger than the screen is made as large as fits. |
+| 2560 × 1440 | The window's picture area is this many pixels. A size larger than the screen is made as large as fits. |
+| 3840 × 2160 | The window's picture area is this many pixels. A size larger than the screen is made as large as fits. |
+
 ### Sync
 
 **V-Sync** How each finished picture meets your monitor's refresh. The game keeps its 60 frames a second in every mode.

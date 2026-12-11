@@ -307,8 +307,8 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
 - `ui-mailbox`: the producer's newest list taken once, a hidden list, no allocation for a steady list; the null
   overlay.
 - `ui-appliers`: each live row set through the menu's interface reaches its module (the present mode and the swapchain remade,
-  full screen, the four Vulkan switches, the menu size), and restoring the defaults brings each back; `vk-translate`
-  and `vk-validation` have no row.
+  full screen, the window size and a drag's save (`window.md#the-size`), the four Vulkan switches, the menu size), and
+  restoring the defaults brings each back; `vk-translate` and `vk-validation` have no row.
 
 Game runs: a pad script can open the menu (`PLUS+MINUS`), move, change a row and close it like a player, and press a
 key (`KEY=F1`, `KEY=F11`: `input.md#pad-scripts`). The routes `docs/dev/game/routes/menu-*-vk.txt` drive the checks

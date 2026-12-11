@@ -618,6 +618,25 @@ void vk_present_pace(uint32_t *refresh_hz, uint32_t *vsync);
 // full screen the window should be in (-1: as opened), whether the swapchain is still to be made again.
 void vk_present_wanted(int *present_mode, int *fullscreen, int *remake);
 
+// ---- the window's size (vk_window_size.c). doc: docs/dev/reference/window.md#the-size
+#define VK_WINDOW_MIN_W 640
+#define VK_WINDOW_MIN_H 360
+#define VK_WINDOW_MAX_W 7680
+#define VK_WINDOW_MAX_H 4320
+// A window-size value read: auto (*w = *h = 0) or "WxH" in range; 0 for anything else.
+int vk_window_size_parse(const char *v, int *w, int *h);
+// The drawable area the setting asks for: its size, or the picture's (pic_w x pic_h) for auto or a bad value; made
+// smaller, its shape kept, to fit area_w x area_h (0: not known). Returns 1 for a size the player chose (kept in
+// pixels across a monitor's scale), 0 for Automatic.
+int vk_window_size_want(const char *setting, int pic_w, int pic_h, int area_w, int area_h, int *w, int *h);
+void vk_window_size_hooks(void);   // its check and its list (window-size-now) registered (vk_present_settings)
+// The window-size applier's request and the drag's write (the self-tests): the size wanted ("auto" or "WxH"), whether
+// the present thread still has to apply it.
+void vk_present_window_wanted(char *size, size_t cap, int *pending);
+// A size the player dragged the window to, saved as the setting through the menu's interface (the present thread,
+// at the end of a drag; the self-tests). 1 when the setting changed.
+int vk_present_window_dragged(int width, int height);
+
 // ---- the present mode (vk_present_mode.c). doc: docs/dev/reference/vk-present.md#present-mode
 // The mode for want (VkPmWant) from the n modes the surface offers, and why, for the log: a mode asked for that the
 // surface lacks falls back to auto's choice (MAILBOX, else FIFO_RELAXED, else FIFO).

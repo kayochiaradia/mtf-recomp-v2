@@ -87,7 +87,7 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
     X(XSelectInput) X(XPending) X(XNextEvent) X(XInternAtom) X(XSetWMProtocols) X(XGetWindowAttributes) X(XFlush)      \
     X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)                \
     X(XSendEvent) X(XChangeProperty) X(XCreateBitmapFromData) X(XCreatePixmapCursor) X(XFreePixmap)                    \
-    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor)
+    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor) X(XGetWindowProperty) X(XFree) X(XMoveResizeWindow)
 static struct {
     void *lib;
 #define X(f) __typeof__(f) *f;
@@ -217,8 +217,12 @@ struct PlatWindow {
     Window win;
     Atom wm_delete;
     int closed, focused, w, h, fullscreen;
-    int cursor_hidden;   // what the pump last applied
-    Cursor blank;        // an empty 1x1 cursor, made at the first hide
+    int cursor_hidden;     // what the pump last applied
+    Cursor blank;          // an empty 1x1 cursor, made at the first hide
+    int later_w, later_h;  // a size asked for while full screen: given when it leaves (0: none)
+    int asked_w, asked_h;  // the size this program asked for last: its ConfigureNotify is not the player's
+    int moved;             // a size the player made has not settled yet (plat_window_resized_by_hand)
+    uint64_t moved_ns, quiet_ns;   // the last such ConfigureNotify; sizes before quiet_ns are full screen's
 };
 static int g_windows, g_focused;   // windows open, of them with the focus (atomic: read from any thread)
 static int g_focus_on_open;
@@ -271,6 +275,96 @@ int plat_manifest_in_effect(int *dpi_v2, int *utf8) {   // executables carry no 
     return 0;
 }
 
+// ---- the size. doc: docs/dev/reference/window.md#the-size
+// A window property of `count` longs (CARDINAL or ATOM) read into out; how many were read.
+static int prop_longs(Display *d, Window win, const char *name, Atom type, long *out, int count) {
+    Atom got;
+    int format;
+    unsigned long n = 0, after;
+    unsigned char *data = NULL;
+    if (xl.XGetWindowProperty(d, win, xl.XInternAtom(d, name, False), 0, count, False, type, &got, &format, &n, &after,
+                              &data) != Success || !data || format != 32) {
+        if (data) xl.XFree(data);
+        return 0;
+    }
+    int k = (int)(n < (unsigned long)count ? n : (unsigned long)count);
+    for (int i = 0; i < k; i++) out[i] = ((long *)data)[i];
+    xl.XFree(data);
+    return k;
+}
+
+// The desktop's work area (EWMH _NET_WORKAREA of the first desktop; else the screen) and the frame the window manager
+// puts around w (_NET_FRAME_EXTENTS: left, right, top, bottom; none known before it is mapped).
+static void work_of(Display *d, Window w, long area[4], long frame[4]) {
+    int scr = xl.XDefaultScreen(d);
+    if (prop_longs(d, xl.XRootWindow(d, scr), "_NET_WORKAREA", XA_CARDINAL, area, 4) < 4 || area[2] <= 0 || area[3] <= 0)
+        area[0] = area[1] = 0, area[2] = xl.XDisplayWidth(d, scr), area[3] = xl.XDisplayHeight(d, scr);
+    frame[0] = frame[1] = frame[2] = frame[3] = 0;
+    if (w) prop_longs(d, w, "_NET_FRAME_EXTENTS", XA_CARDINAL, frame, 4);
+}
+
+static void fit(int *width, int *height, long aw, long ah) {
+    if (*width <= aw && *height <= ah) return;
+    double s = (double)aw / *width, t = (double)ah / *height, k = s < t ? s : t;
+    *width = (int)(*width * k), *height = (int)(*height * k);
+}
+
+int plat_window_work_area(PlatWindow *w, int *width, int *height) {
+    char why[128];
+    if (!xlib_load(why, sizeof why)) return 0;
+    Display *d = w ? w->dpy : xl.XOpenDisplay(NULL);
+    if (!d) return 0;
+    long area[4], frame[4];
+    work_of(d, w ? w->win : 0, area, frame);
+    if (!w) xl.XCloseDisplay(d);
+    *width = (int)(area[2] - frame[0] - frame[1]), *height = (int)(area[3] - frame[2] - frame[3]);
+    return 1;
+}
+
+// The window's drawable area made width x height, centred on the work area (made smaller keeping its shape to fit).
+static void place(PlatWindow *w, int width, int height) {
+    long area[4], frame[4];
+    work_of(w->dpy, w->win, area, frame);
+    fit(&width, &height, area[2] - frame[0] - frame[1], area[3] - frame[2] - frame[3]);
+    w->asked_w = width, w->asked_h = height;
+    xl.XMoveResizeWindow(w->dpy, w->win, (int)(area[0] + (area[2] - width - frame[0] - frame[1]) / 2),
+                         (int)(area[1] + (area[3] - height - frame[2] - frame[3]) / 2), (unsigned)width,
+                         (unsigned)height);
+    xl.XFlush(w->dpy);
+}
+
+int plat_window_resize(PlatWindow *w, int width, int height, int fixed) {
+    (void)fixed;   // X11 has no per-monitor scale to follow: a size is always kept in pixels
+    if (!w || width <= 0 || height <= 0) return 0;
+    if (w->fullscreen) w->later_w = width, w->later_h = height;
+    else place(w, width, height);
+    return 1;
+}
+
+// The window manager says it is maximised (_NET_WM_STATE holds both maximised atoms).
+static int maximised(PlatWindow *w) {
+    long st[16];
+    int n = prop_longs(w->dpy, w->win, "_NET_WM_STATE", XA_ATOM, st, 16), found = 0;
+    Atom h = xl.XInternAtom(w->dpy, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+    Atom v = xl.XInternAtom(w->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+    for (int i = 0; i < n; i++) found |= ((Atom)st[i] == h) | ((Atom)st[i] == v) << 1;
+    return found == 3;
+}
+
+// X11 has no end of a drag: a size the player made counts once no other ConfigureNotify came for half a second.
+int plat_window_resized_by_hand(PlatWindow *w, int *width, int *height) {
+    if (!w || !w->moved || plat_now_ns() - w->moved_ns < 500000000ull) return 0;
+    w->moved = 0;
+    if (w->fullscreen || maximised(w)) return 0;
+    *width = w->w, *height = w->h;
+    return 1;
+}
+
+int plat_window_sizable(void) {   // gamescope (the Steam Deck's Game Mode) sizes every window itself
+    const char *gs = getenv("GAMESCOPE_WAYLAND_DISPLAY"), *de = getenv("XDG_CURRENT_DESKTOP");
+    return !(gs && *gs) && !(de && strstr(de, "gamescope"));
+}
+
 PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t cap) {
     if (!xlib_load(why, cap)) return NULL;
     Display *d = xl.XOpenDisplay(NULL);
@@ -305,7 +399,8 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
                            PropModeReplace, (const unsigned char *)&zero, 1);
     }
     xl.XMapWindow(d, pw->win);
-    xl.XFlush(d);
+    pw->asked_w = w, pw->asked_h = h;
+    place(pw, w, h);   // centred on the work area
     __atomic_add_fetch(&g_windows, 1, __ATOMIC_RELAXED);
     return pw;
 }
@@ -322,7 +417,15 @@ int plat_window_pump(PlatWindow *w) {
         }
         else if (e.type == KeyPress || e.type == KeyRelease)
             plat_key_set(key_of(xl.XLookupKeysym(&e.xkey, 0)), e.type == KeyPress);
-        else if (e.type == ConfigureNotify) w->w = e.xconfigure.width, w->h = e.xconfigure.height;
+        else if (e.type == ConfigureNotify) {
+            int cw = e.xconfigure.width, ch = e.xconfigure.height;
+            uint64_t now = plat_now_ns();
+            // another size that this program did not ask for, outside full screen and its change: the player's
+            if ((cw != w->w || ch != w->h) && (cw != w->asked_w || ch != w->asked_h) && !w->fullscreen &&
+                now >= w->quiet_ns)
+                w->moved = 1, w->moved_ns = now;
+            w->w = cw, w->h = ch;
+        }
         else if (e.type == MotionNotify || e.type == ButtonPress || e.type == ButtonRelease || e.type == EnterNotify ||
                  e.type == LeaveNotify)
             mouse_event(&e);
@@ -362,6 +465,9 @@ int plat_window_fullscreen(PlatWindow *w, int on) {
                   SubstructureRedirectMask | SubstructureNotifyMask, &e);
     xl.XFlush(w->dpy);
     w->fullscreen = !!on;
+    w->moved = 0, w->quiet_ns = plat_now_ns() + 1000000000ull;   // the sizes of the change are the window manager's
+    if (!on && w->later_w) place(w, w->later_w, w->later_h);       // a size chosen meanwhile
+    w->later_w = w->later_h = 0;
     return 1;
 }
 

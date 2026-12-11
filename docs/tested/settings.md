@@ -52,7 +52,8 @@ The pause: [The game's pause](#the-games-pause).
 Not proven through the menu in a game run (only by the self-tests below): `vk-device` (one GPU in this PC),
 `audio-output` (every run had `--audio null`), `keyboard`, `keyboard-map` (the keys page), `face-buttons`,
 `button-glyphs`, `hd-rumble`, `player1`..`player4` (no real controller was used: `--gamepads 0`), `vk-unwritten-inputs`,
-`vk-pools-lazy`, `hid-batch` (restart rows not changed in these runs), the amiibo page.
+`vk-pools-lazy`, `hid-batch` (restart rows not changed in these runs), the amiibo page, `window-size` (plano-23 stage
+2, 2026-12-11: no game run since it was added).
 
 ### The game's pause
 
@@ -198,6 +199,7 @@ its first commit (both variants).
 | `slot-phase` | `nvn_pace.c`: its mode, set at the start and by its applier (`nvn_pace_settings`), read at each present of the window | `settings-next-start` | `ui-appliers` (the row's change reaches the window's next present); `present-slot-follow` (`follow`'s rule on a made-up clock; `fixed` the same slots as the rule before the row on 20,000 made-up presents) |
 | `precise-wait` | `platform` `plat_sleep_until`, at each frame-pacing wait (command line and environment only: no menu row) | not a menu row | `present-precise-wait` (never early; median lateness 0.001 ms against 0.321 ms) |
 | `fullscreen` | `vk_present.c`: `g_fullscreen`, the window's mode changed on the present thread | (default) | `ui-appliers` |
+| `window-size` (plano-23 stage 2) | `vk_present.c`: `g_wsize`, set by its applier, the window resized on the present thread before the next picture; a drag saved through `cfg_menu_set`; `vk_window_size.c` its check and list | `settings-next-start` | `ui-appliers` (the request, a bad size refused, a drag saved and listed, full screen); `present-window-size` (the area asked for); `window-appliers` (the capability, hidden in full screen). The window's real size on a desktop: not proven (no game run) |
 | `cursor-hide` | `desktop.c`: its copy, set at the start and by its applier, read four times a second | `settings-next-start` (the desktop's copy at the next start) | `window-appliers` (the menu's change and Restore reach the copy); `window-cursor-rule` (2.5 s at rest, a controller, the menu, the focus) |
 | `keep-awake` | `desktop.c`: the same; the row is shown only where the system can do it (capability `keep-awake`: Windows) | `settings-next-start` | `window-appliers`; `window-awake-rule` (in front, not minimized) |
 | `vk-device` | `main.c` (`VkConfig`), then `vk_ctx.c` `pick`; the menu lists the GPUs (`CFG_LIST_GPUS`) when there are two or more | not proven: one GPU | not proven: needs a PC with two GPUs |

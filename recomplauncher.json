@@ -44,6 +44,56 @@
       }
     },
     {
+      "id": "window-size",
+      "label": "Window size",
+      "group": "Display",
+      "help": "The size of the game's window, in pixels. It does not change how sharp the game is drawn: that is Resolution, in Graphics.",
+      "when": {
+        "fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "window-size": "\"auto\""
+          }
+        },
+        {
+          "label": "1280 × 720",
+          "set": {
+            "window-size": "\"1280x720\""
+          }
+        },
+        {
+          "label": "1600 × 900",
+          "set": {
+            "window-size": "\"1600x900\""
+          }
+        },
+        {
+          "label": "1920 × 1080",
+          "set": {
+            "window-size": "\"1920x1080\""
+          }
+        },
+        {
+          "label": "2560 × 1440",
+          "set": {
+            "window-size": "\"2560x1440\""
+          }
+        },
+        {
+          "label": "3840 × 2160",
+          "set": {
+            "window-size": "\"3840x2160\""
+          }
+        }
+      ],
+      "defaults": {
+        "window-size": "\"auto\""
+      }
+    },
+    {
       "id": "present-mode",
       "label": "V-Sync",
       "group": "Display",

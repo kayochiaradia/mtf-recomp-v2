@@ -42,8 +42,10 @@ the change, present thread CPU 0.80 ms a frame; after it 9 in 4,676 (`fixed`) an
 
 ### The window
 
-Opened by the present thread on the first frame (`plat_window_open`), titled "mtf-recomp (Vulkan)", the picture's
-size; it can be resized and keeps the picture's aspect ratio (black bars, a linear blit when scaled). Never
+Opened by the present thread on the first frame (`plat_window_open`), titled "mtf-recomp (Vulkan)", at the size
+`window-size` asks for (Automatic: the picture's size, made smaller to fit the screen; or a size the player chose,
+changed at once from the menu and saved when the player drags the frame: `window.md#the-size`); it can be resized and
+keeps the picture's aspect ratio (black bars, a linear blit when scaled). Never
 exclusive full screen; it does not capture the mouse or grab the keyboard (the pad comes from `input.md`). It opens in
 front with the focus unless `--window-focus 0`, hides the pointer over the picture and keeps the display awake while
 in front: `window.md`. A swapchain out of date
@@ -228,6 +230,7 @@ uploaded).
 | `--slot-phase follow\|fixed` | where the 60 Hz display slots sit: a target after the game's present, or the console's clock (`frame-pipeline.md#pacing`); live from the menu |
 | `--precise-wait 0\|1` | the frame-pacing waits on one high-resolution timer per thread plus a short spin (default 1), or the old waits (0) (`#frame-pacing`) |
 | `--fullscreen 0\|1` | borderless over the window's monitor; F11 and the menu change it while the game runs |
+| `--window-size auto\|WxH` | the window's drawable area (`window.md#the-size`); live from the menu, saved by a drag |
 | `--shots`, `--shot-dir` | frames saved as PNG and where |
 | `--frames N`, `--seconds N` | end the run after N frames or seconds |
 
@@ -247,13 +250,14 @@ Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftes
   slot, the picture before held two periods), late by a period or more (a new phase), interval 2 and 0.
 - `present-slot-follow`: `slot-phase = follow` on a made-up clock, and `fixed` bit for bit against the rule before it
   (`frame-pipeline.md#how-to-test-it`).
+- `present-window-size`: the `window-size` values and the drawable area each asks for (`window.md#how-to-test-it`).
 
 The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 runs each).
 
 ## Known problems
 
-- No full-screen mode, no window position saved, no output scaling choice: phase 6's present chain
-  (`ARCHITECTURE.md` section 6) is not written.
+- No exclusive full-screen mode, no window position saved (its size is: `window.md#the-size`), no output scaling
+  choice: phase 6's present chain (`ARCHITECTURE.md` section 6) is not written.
 - The window's close button ends the run (after the game's answer, `window.md#closing`); there is no pause.
 
 ## Code files
@@ -264,6 +268,7 @@ The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 r
 | `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (`slot-phase`: the console's clock or following the game's present) and the texture's wait (`frame-pipeline.md#pacing`) |
 | `runtime/platform/platform.h` and the `plat_*` files | `plat_sleep_until`, the precise wait (`kernel.md#sleeping-until-a-deadline`) |
 | `runtime/gfx/vk/vk_present_mode.c` | the `present-mode` setting: its values, the mode picked from what a surface offers, and why |
+| `runtime/gfx/vk/vk_window_size.c` | the `window-size` setting: its values, the drawable area it asks for, its check and its list (`window.md#the-size`) |
 | `runtime/tests/test_present.c` | the present self-tests (`#how-to-test-it`) |
 | `tools/gfx/pacing.py` | the frame-pacing figures of route runs (`#frame-pacing`) |
 | `runtime/gfx/vk/vk_gputime.c` | GPU time per job and per frame, `--vk-trace`'s GPU marks |

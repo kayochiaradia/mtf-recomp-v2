@@ -30,6 +30,10 @@ owner = "runtime/input"
 name = "keep-awake"
 owner = "runtime/app"
 
+[[capability]]
+name = "desktop-window"
+owner = "runtime/app"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -39,6 +43,10 @@ owner = "runtime/gfx/vk"
 [[list]]
 name = "controllers"
 owner = "runtime/input"
+
+[[list]]
+name = "window-size-now"
+owner = "runtime/gfx/vk"
 
 # ---- pages: the tabs in order, then the pages links open
 
@@ -422,6 +430,13 @@ default = "0"
 min = 0
 max = 1
 help = "the window without its frame over its whole monitor (borderless full screen; F11 switches)"
+
+[[option]]
+key = "window-size"
+env = "MTF_WINDOW_SIZE"
+type = "str"
+default = "auto"
+help = "the window's drawable area: auto (the picture's size, made smaller to fit the screen) or WxH from 640x360 to 7680x4320, made smaller keeping its shape where the screen is smaller; a drag of the window's frame saves its size here (window.md#the-size)"
 
 [[option]]
 key = "window-focus"
@@ -900,6 +915,18 @@ page = "display"
 section = "window"
 kind = "toggle"
 applies = "live"
+
+# A size the player drags the window to is not one of these: the list shows it (vk_present.c). Hidden in full screen
+# and where the desktop sizes the window itself (gamescope). The value is checked by vk_present.c (WxH in range).
+[[row]]
+setting = "window-size"
+page = "display"
+section = "window"
+kind = "choice"
+applies = "live"
+choices = [{ value = "auto" }, { value = "1280x720" }, { value = "1600x900" }, { value = "1920x1080" }, { value = "2560x1440" }, { value = "3840x2160" }]
+list = "window-size-now"
+visible = [{ setting = "fullscreen", is = ["0"] }, { capability = "desktop-window" }]
 
 # Labelled V-Sync, as every reference names it; the four stored values are the Vulkan present modes (vk-present.md).
 [[row]]

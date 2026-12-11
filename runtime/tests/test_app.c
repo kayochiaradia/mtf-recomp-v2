@@ -43,7 +43,7 @@ static void t_awake_rule(Cpu *c) {
 }
 
 // ---- the two rows apply at once: the menu's change reaches the copies the desktop thread reads, and a restore puts
-// the defaults (both on) back
+// the defaults (both on) back; the window-size row follows the desktop's capability
 static const char *no_env(void *ctx, const char *name) {
     (void)ctx, (void)name;
     return NULL;
@@ -67,6 +67,16 @@ static void t_appliers(Cpu *c) {
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     desktop_options(&cursor, &awake);
     CHECK(cursor == 1 && awake == 1);
+    // the desktop's capability for window-size (plano-23 stage 2): the platform's answer (Windows: yes; Linux: not
+    // under gamescope); the row shown with it while not full screen, hidden in full screen
+    CHECK_EQ(cfg_store_has(s, CFG_CAP_DESKTOP_WINDOW), plat_window_sizable());
+    int ws = cfg_menu_row(s, "window-size");
+    CfgRowState st;
+    cfg_menu_row_state(s, ws, &st);
+    CHECK_EQ(st.shown, plat_window_sizable() ? CFG_SHOWN : CFG_HIDDEN_CAPABILITY);
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fullscreen"), "1", why, sizeof why), CFG_SET_DONE);
+    cfg_menu_row_state(s, ws, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_SETTING);
     cfg_main_swap(was);   // the test's store is kept: a module may still hold one of its strings
 }
 

@@ -606,9 +606,39 @@ static void t_appliers(Cpu *c) {
     SET("slot-phase", "fixed");
     CHECK_EQ(nvn_pace_mode(), NVN_SLOT_FIXED);
     SET("slot-phase", "follow");
+    // window-size (plano-23 stage 2): the size reaches the present thread's request; a bad size is refused with the
+    // check's reason; a size dragged by hand is saved and listed by the row; in full screen the row is hidden and a
+    // size chosen meanwhile is kept for leaving it
+    char size[24];
+    int pending, ws = cfg_menu_row(s, "window-size");
+    CfgRowState st;
+    SET("window-size", "1920x1080");
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1920x1080") && pending == 1);
+    CHECK_EQ(cfg_menu_set(s, ws, "320x200", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(strstr(why, "640x360") != NULL);
+    CHECK_EQ(cfg_menu_set(s, ws, "big", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK_EQ(vk_present_window_dragged(1700, 956), 1);
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1700x956") && pending == 0);   // the window already has it: not resized again
+    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
+    CfgChoiceItem items[16];
+    int nitems = cfg_menu_choices(s, ws, items, 16);
+    CHECK(nitems == 7 && !strcmp(items[6].value, "1700x956") && !strcmp(items[6].name, "1700 \xc3\x97 956"));
+    CHECK_EQ(vk_present_window_dragged(320, 200), 0);   // smaller than the setting takes: not saved
+    CHECK(!strcmp(cfg_str("window-size"), "1700x956"));
+    SET("window-size", "2560x1440");
+    CHECK_EQ(cfg_menu_choices(s, ws, items, 16), 6);    // a listed size: no extra item
+    cfg_menu_row_state(s, ws, &st);
+    CHECK(st.shown == CFG_SHOWN || st.shown == CFG_HIDDEN_CAPABILITY);   // the capability is the desktop's
     SET("fullscreen", "1");
     vk_present_wanted(&mode, &full, &remake);
     CHECK(full == 1 && mode == VK_PM_MAILBOX);
+    cfg_menu_row_state(s, ws, &st);
+    CHECK_EQ(st.shown, CFG_HIDDEN_SETTING);   // hidden in full screen
+    SET("window-size", "1280x720");           // from the launcher or the file meanwhile: for leaving full screen
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "1280x720") && pending == 1);
     SET("vk-mem-trim", "0");
     CHECK_EQ(vk_mem_trim_set(-1), 0);
     SET("vk-indirect-draws", "0");
@@ -630,6 +660,8 @@ static void t_appliers(Cpu *c) {
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     vk_present_wanted(&mode, &full, &remake);
     CHECK(mode == VK_PM_FIFO && full == 0);
+    vk_present_window_wanted(size, sizeof size, &pending);
+    CHECK(!strcmp(size, "auto") && !strcmp(cfg_str("window-size"), "auto"));
     CHECK(!strcmp(nvn_pace_mode_name(nvn_pace_mode()), cfg_str("slot-phase")));   // the table's default
     CHECK(vk_mem_trim_set(-1) == 1 && vk_indirect_set(-1) == 1 && vk_viewport_fix_set(-1) == 1);
     CHECK(g_vkcfg.translate == translate && g_vkcfg.serial == 0 && ui_size_percent() == 100);

@@ -14,6 +14,7 @@ typedef enum {
     CFG_CAP_GAMEPAD,        // a gamepad is connected (owner: runtime/input)
     CFG_CAP_HD_RUMBLE,      // RenHDrum's library is up: HD rumble can play (owner: runtime/input)
     CFG_CAP_KEEP_AWAKE,     // this system can keep the display awake (owner: runtime/app/desktop.c)
+    CFG_CAP_DESKTOP_WINDOW, // the desktop lets the game size its window: not gamescope (owner: runtime/app/desktop.c)
     CFG_CAP_COUNT
 } CfgCapability;
 
@@ -21,6 +22,7 @@ typedef enum {
 typedef enum {
     CFG_LIST_GPUS,          // the GPUs that can draw the game: value their number, name the device's (runtime/gfx/vk)
     CFG_LIST_CONTROLLERS,   // the controllers connected: value their identity, name the device's (runtime/input)
+    CFG_LIST_WINDOW_SIZE_NOW, // the window's size when it is none of the row's (a drag's): "WxH" (runtime/gfx/vk)
     CFG_LIST_COUNT
 } CfgList;
 

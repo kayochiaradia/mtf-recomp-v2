@@ -256,6 +256,8 @@ def _user_row(r: Row, t: Table, en: dict[str, str]) -> str:
         facts.append("The menu also lists each GPU of this PC.")
     if r.list_name == "controllers":
         facts.append("The menu also lists each controller connected.")
+    if r.list_name == "window-size-now":
+        facts.append("A size you give the window by dragging its frame is kept here, and the menu shows it.")
     if facts:
         lines.append("\n" + " ".join(facts) + "\n")
     choices = [c for c in r.choices if c.help]

@@ -208,6 +208,10 @@ struct PlatWindow {
     int fullscreen;
     int cursor_hidden;           // what the window's thread last applied (plat_cursor_hide asks; the pump applies)
     WINDOWPLACEMENT placement;   // the framed window's, while full screen
+    int fixed;                   // the size is the player's: kept in pixels across a change of scale (plat_window_resize)
+    int later_w, later_h;        // a size asked for while full screen: given when it leaves (0: none)
+    int drag_w, drag_h;          // the drawable area when a move or size loop began
+    int hand, hand_w, hand_h;    // a drag ended with another size (plat_window_resized_by_hand)
 };
 static HICON g_icon, g_icon_small;
 static volatile LONG g_windows, g_focused;   // windows open, of them with the focus
@@ -238,6 +242,78 @@ static void cursor_apply(PlatWindow *w) {
     if (InterlockedCompareExchange(&g_minside, 0, 0)) SetCursor(hide ? NULL : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
 }
 
+// ---- the size. doc: docs/dev/reference/window.md#the-size
+static void client_size(HWND h, int *width, int *height) {
+    RECT r = {0};
+    GetClientRect(h, &r);
+    *width = r.right - r.left, *height = r.bottom - r.top;
+}
+
+// The frame's extra size around a drawable area at dpi: the framed window's (full screen has none, but a size is
+// always a framed window's).
+static void frame_extra(UINT dpi, int *fw, int *fh) {
+    RECT r = {0, 0, 1000, 1000};
+    if (!dpi || !AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi))
+        AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    *fw = r.right - r.left - 1000, *fh = r.bottom - r.top - 1000;
+}
+
+// The work area of h's monitor (NULL: the primary's) and the frame's extra size there.
+static int work_of(HWND h, RECT *work, int *fw, int *fh) {
+    HMONITOR mon = h ? MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi = {.cbSize = sizeof mi};
+    if (!GetMonitorInfoW(mon, &mi)) return 0;
+    *work = mi.rcWork;
+    frame_extra(h ? GetDpiForWindow(h) : GetDpiForSystem(), fw, fh);
+    return 1;
+}
+
+// width x height made smaller, its shape kept, until it fits aw x ah.
+static void fit(int *width, int *height, int aw, int ah) {
+    if (*width <= aw && *height <= ah) return;
+    double s = (double)aw / *width, t = (double)ah / *height, k = s < t ? s : t;
+    *width = (int)(*width * k), *height = (int)(*height * k);
+}
+
+// The framed window's drawable area made width x height, centred on its monitor's work area.
+static int place(HWND h, int width, int height) {
+    RECT work;
+    int fw, fh;
+    if (!work_of(h, &work, &fw, &fh)) return 0;
+    int ww = work.right - work.left, wh = work.bottom - work.top;
+    fit(&width, &height, ww - fw, wh - fh);
+    if (IsZoomed(h)) ShowWindow(h, SW_RESTORE);   // a chosen size is a framed window's, not a maximised one
+    return SetWindowPos(h, NULL, work.left + (ww - width - fw) / 2, work.top + (wh - height - fh) / 2, width + fw,
+                        height + fh, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE) != 0;
+}
+
+int plat_window_work_area(PlatWindow *w, int *width, int *height) {
+    RECT work;
+    int fw, fh;
+    if (!work_of(w ? w->hwnd : NULL, &work, &fw, &fh)) return 0;
+    *width = work.right - work.left - fw, *height = work.bottom - work.top - fh;
+    return 1;
+}
+
+int plat_window_resize(PlatWindow *w, int width, int height, int fixed) {
+    if (!w || width <= 0 || height <= 0) return 0;
+    w->fixed = fixed;
+    if (w->fullscreen) {   // given when it leaves full screen
+        w->later_w = width, w->later_h = height;
+        return 1;
+    }
+    return place(w->hwnd, width, height);
+}
+
+int plat_window_resized_by_hand(PlatWindow *w, int *width, int *height) {
+    if (!w || !w->hand) return 0;
+    w->hand = 0;
+    *width = w->hand_w, *height = w->hand_h;
+    return 1;
+}
+
+int plat_window_sizable(void) { return 1; }
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     PlatWindow *w = (PlatWindow *)GetWindowLongPtrW(h, GWLP_USERDATA);
     switch (m) {
@@ -252,12 +328,26 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_DPICHANGED:   // moved to a monitor of another scale: the size Windows proposes keeps it as large to the eye
-        if (w && !w->fullscreen) {
+        if (w && !w->fullscreen) {   // a size the player chose keeps its pixels: only the frame follows the scale
             const RECT *r = (const RECT *)lp;
-            SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
+            int cw, ch, fw, fh;
+            client_size(h, &cw, &ch);
+            frame_extra(HIWORD(wp), &fw, &fh);
+            int pw = w->fixed ? cw + fw : r->right - r->left, ph = w->fixed ? ch + fh : r->bottom - r->top;
+            SetWindowPos(h, NULL, r->left, r->top, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return 0;
+    case WM_ENTERSIZEMOVE:   // the player drags the window or its frame
+        if (w) client_size(h, &w->drag_w, &w->drag_h);
+        break;
+    case WM_EXITSIZEMOVE:   // the drag ended: another size is the player's (not a move, not maximised)
+        if (w && !w->fullscreen && !IsZoomed(h) && !IsIconic(h)) {
+            int cw, ch;
+            client_size(h, &cw, &ch);
+            if (cw > 0 && ch > 0 && (cw != w->drag_w || ch != w->drag_h))   // the player's size from now on
+                w->hand = 1, w->hand_w = cw, w->hand_h = ch, w->fixed = 1;
+        }
+        break;
     case WM_SIZE:   // minimized to the taskbar, or shown again
         if (wp == SIZE_MINIMIZED || wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED)
             InterlockedExchange(&g_minimized, wp == SIZE_MINIMIZED);
@@ -314,24 +404,12 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
             return NULL;
         }
     }
-    RECT work;
-    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) work = (RECT){0, 0, 1280, 720};
-    DWORD style = WS_OVERLAPPEDWINDOW;
-    RECT r = {0, 0, w, h};
-    AdjustWindowRect(&r, style, FALSE);
-    int fw = r.right - r.left, fh = r.bottom - r.top, ww = work.right - work.left, wh = work.bottom - work.top;
-    if (fw > ww || fh > wh) {   // shrink the drawable area, keeping its shape, until the frame fits the work area
-        double s = (double)(ww - (fw - w)) / w, t = (double)(wh - (fh - h)) / h;
-        double k = s < t ? s : t;
-        w = (int)(w * k), h = (int)(h * k);
-        r = (RECT){0, 0, w, h};
-        AdjustWindowRect(&r, style, FALSE);
-        fw = r.right - r.left, fh = r.bottom - r.top;
-    }
     PlatWindow *pw = calloc(1, sizeof *pw);
     wchar_t *wt = widen(title);
-    pw->hwnd = CreateWindowExW(0, L"MtfRecompWindow", wt, style, work.left + (ww - fw) / 2, work.top + (wh - fh) / 2,
-                               fw, fh, NULL, NULL, inst, NULL);
+    // made hidden, then sized and centred on the work area of the monitor it landed on, at that monitor's scale (a
+    // frame's size depends on it); larger than that area, made smaller keeping its shape
+    pw->hwnd = CreateWindowExW(0, L"MtfRecompWindow", wt, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h, NULL,
+                               NULL, inst, NULL);
     free(wt);
     if (!pw->hwnd) {
         snprintf(why, cap, "CreateWindowEx failed (error %lu)", GetLastError());
@@ -339,6 +417,7 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
         return NULL;
     }
     SetWindowLongPtrW(pw->hwnd, GWLP_USERDATA, (LONG_PTR)pw);
+    place(pw->hwnd, w, h);
     InterlockedIncrement(&g_windows);
     // doc: docs/dev/reference/window.md#the-focus
     if (InterlockedCompareExchange(&g_focus_on_open, 0, 0)) {
@@ -413,6 +492,8 @@ int plat_window_fullscreen(PlatWindow *w, int on) {
         SetWindowPlacement(w->hwnd, &w->placement);
         SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        if (w->later_w) place(w->hwnd, w->later_w, w->later_h);   // a size chosen meanwhile
+        w->later_w = w->later_h = 0;
     }
     w->fullscreen = !!on;
     return 1;

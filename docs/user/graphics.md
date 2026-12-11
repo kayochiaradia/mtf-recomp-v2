@@ -9,7 +9,8 @@ alike, but only an NVIDIA RTX 5080 has been tried so far (`docs/tested/README.md
 The game draws its own picture at its own size (2560x1440), as on the console, unless the menu's Graphics tab,
 Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling,
 no HDR, no frame generation. It is shown in a window you can resize; the picture keeps its shape (black bars around
-it). It opens in front of your other windows, so a controller works at once without a click. It goes full screen
+it). The window opens as large as the picture, or as large as fits your screen; the menu's Display tab, Window size,
+gives it a size in pixels instead (at once), and a size you drag it to is kept for the next time. It opens in front of your other windows, so a controller works at once without a click. It goes full screen
 (borderless) only when you ask (F11 or the menu's Display tab, Full screen) and never captures your mouse or
 keyboard. While you play, the mouse pointer hides over the picture as soon as you use a controller or leave the
 mouse still for 2.5 s (moving it brings it back), and on Windows the screen does not dim or go to sleep while the
@@ -31,6 +32,7 @@ game.
 | `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
 | `--vk-device N` | draws with GPU number N of that list (default: a dedicated GPU first) |
+| `--window-size 1920x1080` | the window's picture area in pixels, `640x360` to `7680x4320` (default `auto`: the picture's size, made smaller to fit the screen); the menu's Window size. Made smaller, keeping its shape, where the screen is smaller |
 | `--window 0` | no window (for screenshots only) |
 | `--window-focus 0` | the window opens behind what you are using, without taking the keyboard (for automated runs) |
 | `--cursor-hide 0` | the mouse pointer always shown over the game |
