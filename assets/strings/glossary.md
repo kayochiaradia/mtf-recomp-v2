@@ -659,3 +659,83 @@ Review first:
 - Developer and RenHDrum terms chosen without a fixed Japanese convention: インダイレクト描画, GPUプレゼント,
   スロット待ち, サブミット, 書き戻し, 待機 (Waiting on), 並列 (in parallel); 音の出だしを強調 (Accent each note) and
   インパクトの強調 (Hit accents).
+
+## ko: Korean
+
+Register: help texts and statements in 합니다체 (formal polite, as Nintendo Korea's system settings and Microsoft's
+Korean style); instructions always end in -하세요 (Windows 11 / Microsoft Korean style: 끄세요, 누르세요, 연결하세요);
+dialog questions in -하시겠습니까? (Nintendo Korea's dialogs). Row names and choices are short nouns. Console terms
+follow Nintendo Korea (본체, 플레이 모드, TV 모드, 휴대 모드, 독, Pro 컨트롤러, A버튼, L스틱, 방향 버튼, HD 진동,
+Joy-Con 스트랩, amiibo + 터치); PC terms follow Windows Korean and the NVIDIA/AMD Korean control panels (전체 화면,
+수직 동기화, 해상도, 프레임 속도, 품질/균형/성능/울트라 성능). Numbers and units written together as Korean tech
+text does (60Hz, 5ms, 400MiB, 130%), decimal point (2.5초), ranges with ~ (2~8ms). Menu names quoted with '...'
+since Korean has no capitals to mark them.
+
+| English | ko |
+|---|---|
+| Settings | 설정 |
+| Display (tab) | 화면 |
+| Graphics | 그래픽 |
+| Sound | 사운드 |
+| Controls | 조작 |
+| Game | 게임 |
+| Interface | 인터페이스 |
+| Advanced | 고급 |
+| Full screen | 전체 화면 |
+| window | 창 |
+| Resolution | 해상도 |
+| V-Sync | 수직 동기화 |
+| Anti-aliasing | 안티앨리어싱 |
+| graphics card / GPU | 그래픽 카드 / GPU (dev rows and overlay) |
+| driver | 드라이버 |
+| frame rate | 프레임 속도 (NVIDIA Korean, Windows) |
+| frame time | 프레임 시간 |
+| 1% low | 하위 1% |
+| controller | 컨트롤러 |
+| gamepad | 게임패드 |
+| keyboard | 키보드 |
+| key | 키 (Keys row: 키 배치) |
+| button | 버튼 (A버튼, +버튼, −버튼: no space, Nintendo Korea) |
+| stick | 스틱 (L스틱 / R스틱; stick press: L스틱 누르기) |
+| D-pad | 방향 버튼 (방향 버튼 왼쪽/위/오른쪽/아래) |
+| vibration / rumble | 진동 (ordinary rumble: 일반 진동) |
+| HD rumble | HD 진동 |
+| console | 본체 |
+| Console mode | 플레이 모드 |
+| TV mode / docked | TV 모드(독 연결) |
+| Handheld mode | 휴대 모드 |
+| dock | 독 |
+| Pro Controller | Pro 컨트롤러 (Switch Pro 컨트롤러) |
+| Joy-Con strap | Joy-Con 스트랩 |
+| amiibo | amiibo (hold to the reader: 리더에 터치; take away: 떼기) |
+| Automatic | 자동 |
+| Default | 기본값 |
+| Restart | 다시 시작 (tag: 재시작) |
+| Restore / Restore tab | 초기화 / 탭 초기화 |
+| Reset to recommended | 권장값으로 초기화 |
+| Off / On | 끔 / 켬 (in sentences: 끄면 / 켜면) |
+| shader | 셰이더 |
+| texture | 텍스처 |
+| thread | 스레드 |
+| log | 로그 |
+| setting / option | 설정 / 옵션 |
+| Game original | 게임 원본 |
+| picture (finished frame) | 프레임 |
+| tearing | 티어링 |
+| draw / dispatch / pipeline | 드로우 / 디스패치 / 파이프라인 |
+| Bluetooth | 블루투스 |
+| mutex / yield | 뮤텍스 / 양보 |
+| crash | 비정상 종료 |
+
+Review first:
+- 켬/끔 for On/Off: Windows Korean's toggle words, chosen because the helps refer to them in sentences (켜면/끄면);
+  Nintendo Korea's own system settings show ON/OFF in Latin letters.
+- 플레이 모드 for "Console mode" and 본체 for "console": Nintendo Korea's words for TV/table/handheld modes and for
+  the Switch unit; a player may read 본체 as "the PC" in launcher texts (exit.71: 본체에서 허용되지 않는 방식).
+- Joy-Con strap text (ui.applet.strap.body): 잠금 스위치 and 딸깍 are my wording; Nintendo Korea's strap manual may
+  name the lock switch differently.
+- HD rumble expert options: "note" as 음 (각 음 강조), "pitch" as 주파수, "low band" as 저대역, "grip motors" as
+  손잡이 모터: no Korean reference exists for RenHDrum's terms.
+- 하위 1% for "1% low" (overlay `ui.perf.low`): Korean hardware reviews use both 하위 1% and the English "1% Low".
+- 장면 뷰 프로바이더 (Scene view provider) and 서브밋 / 라이트백 / GPU 프레젠트 in the dev overlay: transliterated as
+  Korean graphics developers say them; 제출 / 쓰기 저장 are the formal alternatives.
