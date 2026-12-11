@@ -574,7 +574,28 @@ key = "vk-view-provider"
 env = "MTF_VK_VIEW_PROVIDER"
 type = "str"
 default = "off"
-help = "per-view Vulkan provider: off (original), copy (1:1 for recognised views)"
+help = "per-view Vulkan provider: off (original), copy (1:1 diagnostic), dlss (requires temporal inputs)"
+
+[[option]]
+key = "vk-dlss-mode"
+env = "MTF_VK_DLSS_MODE"
+type = "str"
+default = "dlaa"
+help = "DLAA at native resolution, or an NGX render size for quality, balanced, performance or ultra-performance"
+
+[[option]]
+key = "vk-dlss-preset"
+env = "MTF_VK_DLSS_PRESET"
+type = "str"
+default = "default"
+help = "NGX model hint: default (SDK selection), e, f, j, k, l or m"
+
+[[option]]
+key = "vk-dlss-path"
+env = "MTF_VK_DLSS_PATH"
+type = "str"
+default = "auto"
+help = "absolute path to the DLSS feature library (takes precedence over the executable directory and its libs folder)"
 
 [[option]]
 key = "vk-pools"
@@ -1303,7 +1324,15 @@ page = "advanced"
 section = "rendering"
 kind = "choice"
 applies = "restart"
-choices = [{ value = "off" }, { value = "copy" }]
+choices = [{ value = "off" }, { value = "copy" }, { value = "dlss" }]
+
+[[row]]
+setting = "vk-dlss-mode"
+page = "advanced"
+section = "rendering"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "dlaa" }, { value = "quality" }, { value = "balanced" }, { value = "performance" }, { value = "ultra-performance" }]
 
 [[row]]
 setting = "vk-viewport-fix"

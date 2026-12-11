@@ -13,6 +13,9 @@ void vk_view_start(const char *setting);
 void vk_view_refuse(ViewRefusal reason);
 // Called once per present, including invalid presents. A true result recorded the complete crop into dst.
 int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window, ViewSurface dst);
+// Stage 4 scene producer, on the replay thread before post-processing. Output is consumed only on success.
+int vk_view_scene_size(VkExtent2D output, VkExtent2D *render);
+int vk_view_scene(VkCommandBuffer cb, const ViewInput *view);
 void vk_view_stop(void);
 typedef struct {
     uint64_t scene, inset, copies, untouched[VIEW_REASON_COUNT];

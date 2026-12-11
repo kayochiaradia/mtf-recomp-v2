@@ -1,6 +1,6 @@
 // The capability table: everything the Vulkan back end relies on, read once from the chosen physical device, each row
 // either required (missing: the back end refuses the device, naming what it lacks) or optional with the fallback the
-// back end then takes. Nothing here is gated on the vendor: a row tests a feature, an extension or a limit.
+// back end then takes. Vendor SDK eligibility belongs here alongside features, extensions and limits.
 // doc: docs/dev/reference/vk-caps.md
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +84,8 @@ typedef struct {
 } Row;
 
 #define T(fn) static int fn(VkPhysicalDevice pd, const Probe *p, VkCaps *c)
+// doc: docs/dev/reference/vk-caps.md#ngx-super-sampling
+T(t_ngx) { (void)pd; return c->ngx_candidate = p->p.properties.vendorID == 0x10de; }
 T(t_api) { (void)pd, (void)c; return p->p.properties.apiVersion >= VK_API_VERSION_1_3; }
 T(t_dynrender) { (void)pd, (void)c; return p->f13.dynamicRendering && p->f13.synchronization2; }
 T(t_timeline) { (void)pd, (void)c; return p->f12.timelineSemaphore; }
@@ -205,6 +207,7 @@ static const Row ROWS[] = {
      "a lost GPU is reported without the driver's fault addresses", 'O', t_fault},
     {"nv-diagnostics", "VK_NV_device_diagnostics_config (with --vk-serial: shader error details in a lost GPU's dump)",
      "a lost GPU's dump has no shader error details", 'O', t_nvdiag},
+    {"ngx-candidate", "NVIDIA adapter eligible for NGX probing", "original scene rendering", 'O', t_ngx},
     {"swapchain", "VK_KHR_swapchain (a window)", "off-screen only (no window)", 'O', t_swapchain},
     {"memory-budget", "VK_EXT_memory_budget (the driver's usage and budget per memory heap)",
      "the memory account shows what the back end holds without the driver's own count; budgets are the heaps' sizes",
@@ -270,7 +273,7 @@ void vk_caps_log(const VkCaps *c) {
         {"multi-draw-indirect", c->multi_draw_indirect}, {"draw-indirect-first-instance", c->indirect_first_instance},
         {"draw-indirect-count", c->draw_indirect_count},
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
-        {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
+        {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
         {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
         {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines},

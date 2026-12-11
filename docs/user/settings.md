@@ -328,7 +328,7 @@ default. Off leaves it to the driver: for comparing when a surface shows wrong c
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-unwritten-inputs`.
 
-**Scene view provider** Compare the original picture with a pixel-for-pixel copy of recognised scene views.
+**Scene view provider** Scene processing for recognised 3D views.
 
 Default: Original. Takes effect the next time the game starts. In `settings.toml`: `vk-view-provider`.
 
@@ -336,6 +336,19 @@ Default: Original. Takes effect the next time the game starts. In `settings.toml
 |---|---|
 | Original | Use the original rendering path. |
 | Copy (1:1) | Copy eligible views at their original size. |
+| DLSS | Probe NVIDIA DLSS. Rendering stays original until temporal inputs are available. |
+
+**DLSS mode** Select the reconstruction mode for each 3D view.
+
+Default: DLAA. Takes effect the next time the game starts. In `settings.toml`: `vk-dlss-mode`.
+
+| Choice | What it does |
+|---|---|
+| DLAA | Native render size. |
+| Quality | Use the render size NGX recommends for this mode. |
+| Balanced | Use the render size NGX recommends for this mode. |
+| Performance | Use the render size NGX recommends for this mode. |
+| Ultra performance | Use the render size NGX recommends for this mode. |
 
 **Large viewports** A viewport larger than the graphics card allows keeps the game's projection; this is the default.
 Off shrinks it to the card's limits, which moves and stretches what it draws: for comparing only.

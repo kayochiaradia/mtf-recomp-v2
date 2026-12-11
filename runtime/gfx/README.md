@@ -55,6 +55,10 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts; calls run on the replay thread in queue order, waited for (`vk_sync_on_replay`) or not (`vk_sync_post`) |
 | `vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c`, `vk_exec.h` | The replay of NVN commands: state and draws, descriptors and banks, transfers and reports |
 | `vk_view.c/.h` | Per-camera provider lifecycle and the raw 1:1 colour copy |
+| `vk_dlss.c/.h` | Probes NGX asynchronously and asks the driver for the selected render size |
+| `vk_dlss_internal.h` | Exposes the ready session to its camera implementation |
+| `vk_dlss_view.c` | Records one temporal evaluation per eligible camera and retires its history by fence |
+| `vk_ngx.c/.h` | Locates the feature library and binds the installed driver's Vulkan ABI |
 | `vk_view_pass.c/.h` | Recognises scene writers and readers through the present crop on the replay thread |
 | `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the program applies (`vk-caps.md#viewport-limits`) |
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
@@ -165,3 +169,5 @@ and the names check; `gfx-nvn-gpu-window` (the window's ranges given out again).
 the test's own memory), `gfx-vk-prefetch-same`, `-changed`, `-gone`, `-drop`, `-budget`, `-restart`
 (`runtime/tests/test_vk_prefetch.c`: textures prepared ahead, `vk-formats.md#how-to-test-it`), `gfx-vk-spirv` and the
 other parts that need no GPU (`runtime/tests/test_vk_parts.c`).
+
+The NGX worker owns the driver during initialisation. Release/acquire publication hands it to the replay thread. Stop joins the worker and drains retired features before destroying the device.

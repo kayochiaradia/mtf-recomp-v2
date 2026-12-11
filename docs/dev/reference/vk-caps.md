@@ -4,8 +4,7 @@
 
 (Phase 5c.) Everything the Vulkan back end relies on, read once from a physical device, in one table
 (`runtime/gfx/vk/vk_caps.c`): each row a feature, extension or limit, either required (missing: the device is
-refused, naming what it lacks) or optional with the fallback the back end then takes. Nothing in the back end is
-gated on a vendor: a row tests a capability, so any vendor's driver that has the required rows runs the game.
+refused, naming what it lacks) or optional with the fallback the back end then takes. The baseline renderer tests Vulkan capabilities. Vendor SDKs have separate optional eligibility rows.
 
 ## How it works
 
@@ -31,6 +30,7 @@ no translated shader asks for stay off).
 
 | Row | Without it |
 |---|---|
+| ngx-candidate | DLSS keeps original rendering. See [NGX super sampling](#ngx-super-sampling). |
 | push-descriptors | allocate and bind a set from the submission pool. Layouts exceeding the device’s push limit use this path too |
 | host-import | pools are device copies (`vk-memory.md#copy-mode`) |
 | memory-budget | `VK_EXT_memory_budget`: without it the memory account shows the heaps' sizes and no driver usage (`memory-budget.md#gpu-memory`) |
@@ -212,3 +212,13 @@ clamp instead of the correction (above).
 | `runtime/gfx/vk/vk_ctx.c` | device choice, `--vk-devices` |
 | `runtime/gfx/vk/vk_viewport.c` | a viewport past the limits: the target's extent and the correction (`vk_exec.c` `viewports` applies it) |
 | `runtime/gfx/vk/vk_spirv_position.c` | the position variant: the pushed correction in the last stage before the rasteriser (`vk_exec.c` `pushed_fix` asks for it) |
+
+### NGX super sampling
+
+| Row | Evidence | Consequence |
+|---|---|---|
+| `ngx-candidate` | The selected physical device reports NVIDIA's PCI vendor ID. | Permits the optional NGX probe only when DLSS is selected. All other devices use original rendering. |
+| Super sampling availability | The worker checks the driver's capability parameters and update requirement. | Only a ready session may query render sizes or create a per-camera feature. |
+
+The baseline instance establishes device eligibility before a second instance requests NGX extensions.
+If Vulkan refuses the optional extension set, device creation retries with the original set.

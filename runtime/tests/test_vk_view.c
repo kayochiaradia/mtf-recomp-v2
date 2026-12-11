@@ -95,7 +95,7 @@ static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *c
     view_original = be;
     fixture.shader = view_shader;
     fixture.present = view_check_present;
-    fixture.submit = submit_known_view;
+    if (!strcmp(setting, "copy")) fixture.submit = submit_known_view;
     ReplayStats st;
     uint64_t before = vk_backend_validation_count();
     CHECK_EQ(replay_run(path, &fixture, &(ReplayOptions){0}, &st, why, sizeof why), 0);
@@ -107,10 +107,14 @@ static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *c
 
 static void t_vk_view_replay(Cpu *c) {
     if (st_vk_skipped("gfx-vk-view-replay")) return;
-    char was[32], dir[2][1000], path[1100];
+    char was[32], previous_path[2048], dir[3][1000], path[1100];
+    snprintf(previous_path, sizeof previous_path, "%s", cfg_str("vk-dlss-path"));
+    cfg_set("vk-dlss-path", "missing-test-library", "view self-test");
     snprintf(was, sizeof was, "%s", cfg_str("vk-view-provider"));
-    ViewCounts off, copy;
-    if (view_replay("off", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy)) {
+    ViewCounts off, copy, dlss;
+    if (view_replay("off", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy) &&
+        view_replay("dlss", dir[2], sizeof dir[2], &dlss)) {
+        CHECK_EQ(dlss.copies, 0);
         CHECK_EQ(off.copies, 0);
         CHECK_EQ(copy.copies, 4);
         CHECK_EQ(copy.scene, 8);
@@ -119,17 +123,19 @@ static void t_vk_view_replay(Cpu *c) {
         CHECK_EQ(copy.untouched[VIEW_WINDOW_READ], 1);
         CHECK_EQ(copy.untouched[VIEW_SEQUENCE], 2);
         for (int f = 1; f <= 7; f++) {
-            uint64_t n[2] = {0};
-            uint8_t *png[2];
-            for (int k = 0; k < 2; k++) {
+            uint64_t n[3] = {0};
+            uint8_t *png[3];
+            for (int k = 0; k < 3; k++) {
                 snprintf(path, sizeof path, "%s/view-f%05d.png", dir[k], f);
                 png[k] = plat_file_read(path, &n[k]);
             }
             CHECK(png[0] && png[1] && n[0] && n[0] == n[1] && !memcmp(png[0], png[1], n[0]));
-            free(png[0]), free(png[1]);
+            CHECK(png[0] && png[2] && n[0] && n[0] == n[2] && !memcmp(png[0], png[2], n[0]));
+            free(png[0]), free(png[1]), free(png[2]);
         }
     }
     gfx_host_set(NULL);
+    cfg_set("vk-dlss-path", previous_path, "view self-test");
     cfg_set("vk-view-provider", was, "view self-test");
 }
 
@@ -175,6 +181,13 @@ static void t_vk_view_history(Cpu *cpu) {
                    .max_depth = 1, .submission = 4};
     a.depth.image = (VkImage)(uintptr_t)2, a.depth.format = VK_FORMAT_D32_SFLOAT, a.depth.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     a.output.image = (VkImage)(uintptr_t)3, a.output.format = VK_FORMAT_R8G8B8A8_UNORM;
+    ViewProvider temporal = provider;
+    temporal.requirements = VIEW_NEEDS_DEPTH_DIRECTION | VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER | VIEW_NEEDS_EXPOSURE;
+    unsigned absent = VIEW_NEEDS_MOTION | VIEW_NEEDS_MOTION_SCALE | VIEW_NEEDS_MOTION_CONVENTION |
+                      VIEW_NEEDS_EXPOSURE | VIEW_NEEDS_PRE_EXPOSURE;
+    CHECK_EQ(vk_view_missing(&temporal, &a), absent | VIEW_NEEDS_JITTER);
+    a.jitter_known = 1;
+    CHECK_EQ(vk_view_missing(&temporal, &a), absent);
     ViewInput b = a;
     b.camera = 2, b.family = VIEW_INSET;
     CHECK(vk_view_evaluate(&session, &provider, NULL, &a));

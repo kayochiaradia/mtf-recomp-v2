@@ -1,5 +1,6 @@
 // A provider instance belongs to one camera. Its caller closes it when the view leaves or the back end stops.
 // doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+#include <math.h>
 #include <string.h>
 
 #include "vk_view.h"
@@ -53,10 +54,36 @@ static void release(ViewHistory *h) {
     *h = (ViewHistory){0};
 }
 
+// doc: docs/dev/reference/vk-backend.md#temporal-inputs
+unsigned vk_view_missing(const ViewProvider *p, const ViewInput *v) {
+    unsigned missing = 0;
+    if (!inside(&v->motion) || !v->motion.view) missing |= VIEW_NEEDS_MOTION;
+    if (!isfinite(v->motion_scale[0]) || !isfinite(v->motion_scale[1]) || !v->motion_scale[0] || !v->motion_scale[1])
+        missing |= VIEW_NEEDS_MOTION_SCALE;
+    if (v->motion_convention != VIEW_CURRENT_TO_PREVIOUS) missing |= VIEW_NEEDS_MOTION_CONVENTION;
+    if (!inside(&v->color) || !v->color.view) missing |= VIEW_NEEDS_COLOR;
+    if (!inside(&v->depth) || !v->depth.view) missing |= VIEW_NEEDS_DEPTH;
+    if (!v->jitter_known || !isfinite(v->jitter[0]) || !isfinite(v->jitter[1])) missing |= VIEW_NEEDS_JITTER;
+    if (v->depth_direction != VIEW_NEAR_AT_ZERO && v->depth_direction != VIEW_NEAR_AT_ONE)
+        missing |= VIEW_NEEDS_DEPTH_DIRECTION;
+    if (!(v->pre_exposure > 0) || !isfinite(v->pre_exposure)) missing |= VIEW_NEEDS_PRE_EXPOSURE;
+    if (v->exposure_mode != VIEW_AUTO_EXPOSURE &&
+        !(v->exposure_mode == VIEW_EXPOSURE_IMAGE && inside(&v->exposure) && v->exposure.view))
+        missing |= VIEW_NEEDS_EXPOSURE;
+    if (!v->camera) missing |= VIEW_NEEDS_CAMERA;
+    if (v->cut != VIEW_CONTINUOUS && v->cut != VIEW_FIRST_AFTER_CUT) missing |= VIEW_NEEDS_CUT;
+    if (v->domain == VIEW_DOMAIN_UNKNOWN || (unsigned)v->domain > VIEW_AFTER_TONE_MAP ||
+        !(p->domains & (1u << v->domain))) missing |= VIEW_NEEDS_DOMAIN;
+    if (!v->storage_output || !v->output.view || !inside(&v->output)) missing |= VIEW_NEEDS_STORAGE;
+    unsigned required = VIEW_NEEDS_DOMAIN | p->requirements | (p->needs_history ? VIEW_NEEDS_CAMERA | VIEW_NEEDS_CUT : 0);
+    if (required & VIEW_NEEDS_MOTION) required |= VIEW_NEEDS_MOTION_SCALE | VIEW_NEEDS_MOTION_CONVENTION;
+    if (required & VIEW_NEEDS_EXPOSURE) required |= VIEW_NEEDS_PRE_EXPOSURE;
+    return required & missing;
+}
+
 int vk_view_supported(const ViewProvider *p, const ViewInput *v) {
-    return (unsigned)v->domain <= VIEW_AFTER_TONE_MAP && (p->domains & (1u << v->domain)) &&
-           (unsigned)v->cut <= VIEW_FIRST_AFTER_CUT && (unsigned)v->depth_direction <= VIEW_NEAR_AT_ONE &&
-           (!p->needs_history || (v->camera && v->cut != VIEW_CUT_UNKNOWN)) &&
+    return (unsigned)v->cut <= VIEW_FIRST_AFTER_CUT && (unsigned)v->depth_direction <= VIEW_NEAR_AT_ONE &&
+           !vk_view_missing(p, v) &&
            v->color.aspect == VK_IMAGE_ASPECT_COLOR_BIT && v->output.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
            (v->depth.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && v->depth.image != v->color.image &&
            inside(&v->color) && inside(&v->depth) && inside(&v->output) && p->accepts(v);
@@ -71,7 +98,7 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
                           v->output.extent, v->output.rect.extent};
     VkFormat formats[] = {v->color.format, v->depth.format, v->output.format};
     if (h->provider != p || h->camera != v->camera || h->domain != v->domain || h->family != v->family ||
-        h->depth_direction != v->depth_direction || h->clip_minus_one != v->clip_minus_one ||
+        h->exposure_mode != (int)v->exposure_mode || h->depth_direction != v->depth_direction || h->clip_minus_one != v->clip_minus_one ||
         memcmp(h->sizes, sizes, sizeof sizes) || memcmp(h->formats, formats, sizeof formats)) {
         release(h);
         if (!p->init(v, &h->state)) {
@@ -79,6 +106,7 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
             h->state = NULL;
             return 0;
         }
+        h->exposure_mode = v->exposure_mode;
         h->depth_direction = v->depth_direction, h->clip_minus_one = v->clip_minus_one;
         h->provider = p, h->camera = v->camera, h->domain = v->domain, h->family = v->family;
         memcpy(h->sizes, sizes, sizeof sizes);

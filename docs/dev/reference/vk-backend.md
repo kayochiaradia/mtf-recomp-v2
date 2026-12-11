@@ -108,7 +108,7 @@ and viewed one slice at a time.
 
 ### The per-view contract
 
-`--vk-view-provider off|copy` takes effect at back-end start. The default is `off`. Advanced → Rendering exposes the
+`--vk-view-provider off|copy|dlss` takes effect at back-end start. The default is `off`. Advanced → Rendering exposes the
 same choice in the menu and launcher. Copy is a diagnostic at 1:1. It leaves the game's scene scale and FXAA selection
 under their existing settings.
 
@@ -124,6 +124,78 @@ Providers declare accepted colour domains, history requirements and surface capa
 identified views. Copy uses one `vkCmdCopyImage` per view and borrows its destination. It accepts matching active
 extents, RGBA8 or BGRA8 with their sRGB interpretations, or RGBA16F. It needs zero additional GPU bytes. Stored values
 survive the transfer, including alpha. The existing present slots still own their images and fences.
+
+### Temporal inputs
+
+A provider declares the inputs it consumes. `vk_view_missing` returns one bit for each missing requirement before
+the session creates a history. The scene producer supplies a complete current-to-previous motion field including
+object motion, its signed conversion factors to render pixels, the applied projection jitter in pixels, confirmed
+depth direction, camera identity and cut. Exposure is an explicitly selected automatic calculation or a 1×1 linear
+exposure image, with the pre-exposure multiplier used by the renderer. A zero jitter is valid when declared known.
+The producer must explicitly identify the colour domain. A temporal output needs a writable storage view. The producer orders accesses to the borrowed subresources and
+provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
+The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
+
+### NGX ABI
+
+The console game has no DLSS. On PC, selecting `dlss` starts a helper which initialises the installed NGX core and
+probes super sampling. The renderer continues on the original path during initialisation and whenever a view is
+ineligible. The Stage 3 copy diagnostic observes the final composite. DLSS accepts linear scene light before
+post-processing. Stage 4 must call `vk_view_scene_size` for the output rectangle, produce a full scene at the
+accepted size and call `vk_view_scene` before its first consumer. Only success permits the consumer to use the
+separate output. HUD and video stay on the original path. Each split-screen or inset camera gets its own handle.
+When a camera leaves or changes size, release waits for its last submission to complete.
+
+**Feature discovery.** An explicit absolute `vk-dlss-path` selects one file. A bad explicit path gives a refusal.
+With the default `auto`, the loader searches beside the executable, then its `libs/` directory. The expected filename
+is `nvngx_dlss.dll` on Windows and `libnvidia-ngx-dlss.so` on Linux. NGX receives the chosen directory in its
+feature search list. Windows locates the driver core through the installed NGXCore registry entry. Linux opens
+`libnvidia-ngx.so.1`. The installer plan pins the optional Windows download to 310.9.16, 58,956,912 bytes, SHA-256
+`d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e`. The installer owns download verification.
+SDK headers, static libraries, model DLLs and driver binaries are excluded from source control and packages.
+
+**Interface.** The 64-bit C declarations cover extension discovery, project-ID initialisation, capability and
+per-camera parameters, feature creation, evaluation, release and device shutdown. The resource descriptor carries
+the actual image, view, format, mip, layer, aspect and allocation extent. NGX subrectangle parameters carry each
+surface's independent origin and the render dimensions. The output view must support storage writes. Input views
+must support sampling and the producer must order shader reads and writes in GENERAL layout outside rendering.
+The motion field is RG16F or RG32F, includes object and camera motion, excludes jitter, and points from the current
+pixel to its previous position. Render-space X increases rightwards and Y downwards. Exposure can use a 1×1 R32F
+image or NGX auto-exposure with the declared pre-exposure multiplier.
+
+Declarations were compared to DLSS 310.9.16, NGX API 1.5 (0x15). The raw driver exports differ from NVIDIA's
+static wrapper. In particular `Shutdown1` takes the device and an output pointer for the remaining reference count.
+The real probe checked exports, feature search, initialisation and the parameter interface for size queries.
+[Sources and ABI checks](../../research/ngx-vulkan.md)
+
+| Condition | Result in the log |
+|---|---|
+| Ineligible adapter | Non-NVIDIA device, before opening the driver core |
+| Feature file absent or wrong explicit path | Missing feature DLL or the path error |
+| Driver core absent or incomplete | Missing NGX core or the missing Vulkan export |
+| NGX extension unavailable | Instance or device extension name, or Vulkan's device creation error |
+| Old driver | Update required by capability parameter or NGX out-of-date result |
+| Unsupported GPU | NGX reports super sampling unsupported |
+| Other NGX refusal | Operation and numeric result, including feature denial, or unavailable with no failure code |
+| Size unavailable or mismatched | Mode and output size refused, or actual scene and required render size |
+| Temporal data unconfirmed | Ready, waiting for Stage 4, followed by each missing input |
+
+**Modes.** Advanced → Rendering selects `vk-dlss-mode` on restart. DLAA requires the queried size to equal output.
+Quality, Balanced, Performance and Ultra Performance use the driver's optimal settings callback on the output
+rectangle. `vk-dlss-preset` accepts `default` (omit the model hint), `e`, `f`, `j`, `k`, `l` or `m`. E and F
+are deprecated in this SDK. Sharpening is off.
+
+**Testing and known problems.** Run either no-game executable with `--selftest=gfx-vk-dlss` for the fake driver or
+`--selftest=gfx-vk-dlss-real` for the installed driver. The real probe prints a skip reason when the DLL is absent.
+`gfx-vk-view-replay` compares all seven original, copy and refused-DLSS frames byte for byte.
+On Windows, i9-11900K, RTX 5080, driver 621.47, 2026-12-11, the no-game probe from the integration in `dd269aa` at 1920×1080 returned 1920×1080,
+1280×720, 1114×626, 960×540 and 640×360 in the above order. The real shutdown call then waited in NVIDIA telemetry
+inside the sandbox. A 55-second repeat timed out. Real teardown and restart remain unverified. The driver double covers feature creation,
+evaluation, cuts, resizing, fence retirement and restart. Linux, AMD, Intel and Steam Deck are not tested for this
+change. Not run in the game: waits for Stage 4. Image quality, cost and coverage of 3D screens are unmeasured.
+
+**Code.** `vk_ngx.c/.h` binds the driver ABI. `vk_dlss.c/.h` owns the worker and capability parameters.
+`vk_dlss_view.c` owns camera features and retirement. `vk_view_pass.c/.h` exposes the scene producer seam.
 
 ### Recognising a view
 
@@ -351,7 +423,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-prewarm-threads N` | threads that make pipelines ahead (default 0: half the logical processors less one, 1 to 6) |
 | `--vk-prewarm-shipped 0` | only this PC's key list made ahead, as before 2026-12-11 (default 1: the shipped list's pipelines too, `vk-pipelines.md#the-shipped-list`) |
 | `--vk-pipeline-states FILE` | the shipped pipeline list (default `@assets/pipeline-states/pipeline-states.txt`; `pipeline-states.txt` beside the program when that is not there) |
-| `--vk-view-provider off\|copy` | original path (default) or the 1:1 diagnostic for recognised views, after restart |
+| `--vk-view-provider off\|copy\|dlss` | original path (default), 1:1 diagnostic, or NGX temporal provider for verified scene inputs, after restart |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
