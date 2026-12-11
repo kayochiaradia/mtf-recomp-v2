@@ -60,6 +60,7 @@ static Module mods[MAX_MODULES];
 static int nmods;
 static uint64_t heap_size;                   // atomic for the fault hook
 static uint64_t alias_bytes;
+static int g_trace_physical;   // trace-svc, set before guest threads start
 static uint8_t *alias_pages;                 // one byte per 4 KiB page of the alias region: 1 mapped
 static StackMap stack_maps[MAX_STACK_MAPS];
 static unsigned nstack_maps;
@@ -177,6 +178,7 @@ int mem_init(uint64_t lo, uint64_t hi) {
     }
     rt_log("memory: pool %llu MiB, system resource %llu MiB", (unsigned long long)(POOL >> 20),
            (unsigned long long)(SYSTEM_RESOURCE >> 20));
+    g_trace_physical = cfg_bool("trace-svc");
     check_mode(NULL, "mem-check", cfg_str("mem-check"));
     cfg_watch("mem-check", check_mode, NULL);   // the self-tests compare both ways
     return 1;
@@ -668,9 +670,11 @@ static uint32_t alias_map(int unmap, uint64_t a, uint64_t n) {
         for (uint64_t i = 0; i < count; i++) __atomic_store_n(&alias_pages[first + i], 1, __ATOMIC_RELEASE);
         alias_bytes += k * PAGE;   // committed on first touch (mem_fault_retry)
     }
+    uint64_t mapped_mib = alias_bytes >> 20;
     plat_mutex_unlock(&g_lock);
-    rt_log("memory: %sMapPhysicalMemory %#llx+%#llx -> %#x (alias %llu MiB mapped)", unmap ? "Un" : "",
-           (unsigned long long)a, (unsigned long long)n, r, (unsigned long long)(alias_bytes >> 20));
+    if (r || g_trace_physical)
+        rt_log("memory: %sMapPhysicalMemory %#llx+%#llx -> %#x (alias %llu MiB mapped)", unmap ? "Un" : "",
+               (unsigned long long)a, (unsigned long long)n, r, (unsigned long long)mapped_mib);
     return r;
 }
 

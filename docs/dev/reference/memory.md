@@ -62,6 +62,12 @@ mapped and counted against the pool; pages already mapped keep their contents. `
 to the pool (decommitted: they read zero when mapped again). The SDK's `StandardAllocator` grows into the alias region
 this way (21 calls on the boot to the NRO capture).
 
+The default run log records the first SVC and the end-of-run call count. Use `--trace-svc 1` to see each successful
+physical map or unmap with the alias MiB mapped at that call. Pool-limit and overlapping-stack-map failures keep
+their detail in either mode. On the Free Play court load (2026-12-11, i9-11900K, Windows 11, RTX 5080, driver 621.47,
+`cd08c61`), the previous default flushed 10,243 successful map lines between 77.0 and 80.08 s in final-4. This is a
+count of log writes. The effect on loading time still needs a paired run.
+
 ### Stack moves
 
 `svcMapMemory(dst, src, size)` moves a thread stack into the stack region from the heap, the alias region, or a
