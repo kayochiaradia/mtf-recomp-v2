@@ -9,6 +9,7 @@
 #include "base/cfg_hooks.h"
 #include "vk_int.h"
 #include "vk_dlss.h"
+#include "vk_fsr.h"
 
 VkCtx g_vk;
 
@@ -389,6 +390,7 @@ int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
 }
 
 void vk_ctx_destroy(void) {
+    vk_fsr_stop();
     vk_dlss_stop();
     if (g_vk.dev) vkDestroyDevice(g_vk.dev, NULL);
     close_instance();

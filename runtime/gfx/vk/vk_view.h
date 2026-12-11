@@ -87,6 +87,13 @@ typedef struct {
     ViewHistory views[VK_VIEW_LIMIT];
 } ViewSession;
 
+// Embed first in each provider's camera object. The replay thread owns the list.
+typedef struct ViewRetired {
+    struct ViewRetired *next;
+    uint64_t fence;
+} ViewRetired;
+void vk_view_retire(ViewRetired **list, ViewRetired *camera, uint64_t fence);
+void vk_view_collect(ViewRetired **list, uint64_t completed, void (*dispose)(ViewRetired *));
 extern const ViewProvider vk_view_copy;
 unsigned vk_view_missing(const ViewProvider *provider, const ViewInput *view);
 int vk_view_supported(const ViewProvider *p, const ViewInput *v);

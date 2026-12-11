@@ -222,3 +222,7 @@ clamp instead of the correction (above).
 
 The baseline instance establishes device eligibility before a second instance requests NGX extensions.
 If Vulkan refuses the optional extension set, device creation retries with the original set.
+
+### FidelityFX upscaling
+
+The optional `fsr-storage` row checks optimal-tiling storage support for RGBA16 UNORM, AMD’s typed-load requirement. AMD’s two-pass version query takes the actual logical and physical Vulkan device. A worker verifies creation and the selected opaque provider ID. Missing storage support, an unavailable runtime, an empty device list and a refused context have separate log messages. Each leaves the scene on its original path. [AMD requirements](https://gpuopen.com/amd-fsr-sdk/)

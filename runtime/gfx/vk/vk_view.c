@@ -162,3 +162,18 @@ void vk_view_end_frame(ViewSession *s) {
 void vk_view_close(ViewSession *s) {
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) release(&s->views[i]);
 }
+
+void vk_view_retire(ViewRetired **list, ViewRetired *camera, uint64_t fence) {
+    camera->fence = fence;
+    camera->next = *list;
+    *list = camera;
+}
+
+void vk_view_collect(ViewRetired **list, uint64_t completed, void (*dispose)(ViewRetired *)) {
+    while (*list) {
+        ViewRetired *camera = *list;
+        if (camera->fence > completed) { list = &camera->next; continue; }
+        *list = camera->next;
+        dispose(camera);
+    }
+}

@@ -35,6 +35,7 @@
 typedef struct VkCaps {
     uint32_t api;                     // the device's Vulkan version
     int discrete, integrated;         // VkPhysicalDeviceType
+    int fsr_storage;                  // typed RGBA16 UNORM storage image
     int ngx_candidate;                // vendor eligibility only; NGX probes the selected device
     int host_import;                  // VK_EXT_external_memory_host: pools are imported, not copied
     uint32_t max_push_descriptors;    // VK_KHR_push_descriptor, zero when unavailable
