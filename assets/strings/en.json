@@ -166,6 +166,7 @@
 
   "setting.rumble-strength.label": "Rumble strength",
   "setting.rumble-strength.help": "How strongly ordinary rumble motors play the game's vibration, on every controller HD rumble is not playing. The console has no such motors: at 130 % the game's light touches are clear on them. Lower it if the rumble feels too strong; 0 keeps the motors still.",
+  "unit.microseconds": "µs",
   "unit.percent": "%",
   "setting.hd-rumble-settings.label": "HD rumble settings",
   "setting.hd-rumble-settings.help": "How RenHDrum plays the HD rumble on player 1's controller: that controller's own settings, a test vibration, the advanced settings. RenHDrum keeps them in renhdrum.ini, beside the game.",
@@ -248,6 +249,8 @@
   "setting.hid-batch.label": "Batch controller updates",
   "setting.hid-batch.help": "Each round of controller readings is written into the game's memory in one go; this is the default. Off writes each reading on its own, which is slower: for comparing only.",
 
+  "setting.mutex-spin.label": "Mutex spin time",
+  "setting.mutex-spin.help": "Time in microseconds (0–200) to check for a mutex hand-over before sleeping. Zero sleeps immediately. Longer waits can use more CPU.",
   "setting.ipc-yield.label": "Yield while waiting for the system",
   "setting.ipc-yield.help": "A game thread waiting for a system service lets another thread run, as on the console; this is the default. Off keeps the waiting thread on its core: for comparing.",
 

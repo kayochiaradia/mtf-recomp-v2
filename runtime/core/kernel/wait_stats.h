@@ -10,6 +10,7 @@ typedef struct {
     uint64_t sleeps[WK_COUNT], asleep_ns[WK_COUNT];
     uint64_t handovers, handover_ns, handover_max_ns, histogram[HANDOVER_BUCKETS];
     uint64_t lock_contended, lock_wait_ns;
+    uint64_t spin_handovers, spin_timeouts, spin_ns;
 } KernWaitStats;
 
 // Cumulative completed waits. The interval reader also takes and clears the maximum since its previous read.

@@ -49,7 +49,8 @@ void frames_start(void) {
         kern_wait_stats_read(&g_last_waits, &max_ns);
         fprintf(g_tsv, "frame\tdisplay_ms\tpresent_ms\tthread_cpu_ms\tprocess_cpu_ms\tmemory_mib"
                        "\tmutex_sleeps\tmutex_handover_ms\tmutex_handover_max_ms\tkern_lock_contended\tkern_lock_wait_ms"
-                       "\tcondvar_sleeps\taddress_sleeps\tsync_sleeps\tthread_sleeps\n");
+                       "\tcondvar_sleeps\taddress_sleeps\tsync_sleeps\tthread_sleeps"
+                       "\tmutex_spin_handovers\tmutex_spin_timeouts\tmutex_spin_ms\n");
     }
 }
 
@@ -66,13 +67,16 @@ static void note_memory(uint64_t frame, char *out, size_t n) {
 static const char *wait_columns(char *out, size_t cap) {
     KernWaitStats w;
     uint64_t max_ns;
-    if (!kern_wait_stats_read(&w, &max_ns)) return "\t\t\t\t\t\t\t\t";   // nine empty fields
+    if (!kern_wait_stats_read(&w, &max_ns)) return "\t\t\t\t\t\t\t\t\t\t\t";   // twelve empty fields
     uint64_t sleeps[WK_COUNT];
     for (int k = 0; k < WK_COUNT; k++) sleeps[k] = w.sleeps[k] - g_last_waits.sleeps[k];
-    snprintf(out, cap, "%" PRIu64 "\t%.6f\t%.6f\t%" PRIu64 "\t%.6f\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64,
+    snprintf(out, cap, "%" PRIu64 "\t%.6f\t%.6f\t%" PRIu64 "\t%.6f\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64
+                       "\t%" PRIu64 "\t%" PRIu64 "\t%.6f",
              sleeps[WK_MUTEX], (w.handover_ns - g_last_waits.handover_ns) / 1e6, max_ns / 1e6,
              w.lock_contended - g_last_waits.lock_contended, (w.lock_wait_ns - g_last_waits.lock_wait_ns) / 1e6,
-             sleeps[WK_CONDVAR], sleeps[WK_ARBITER], sleeps[WK_SYNC], sleeps[WK_SLEEP]);
+             sleeps[WK_CONDVAR], sleeps[WK_ARBITER], sleeps[WK_SYNC], sleeps[WK_SLEEP],
+             w.spin_handovers - g_last_waits.spin_handovers, w.spin_timeouts - g_last_waits.spin_timeouts,
+             (w.spin_ns - g_last_waits.spin_ns) / 1e6);
     g_last_waits = w;
     return out;
 }
@@ -92,7 +96,7 @@ void frames_on_present(uint64_t frames, uint64_t display_ns) {
     char mem[32];
     note_memory(frames, mem, sizeof mem);
     if (g_tsv) {
-        char waits[256];
+        char waits[384];
         fprintf(g_tsv, "%" PRIu64 "\t%.3f\t%.3f\t%.3f\t%.3f\t%s\t%s\n", frames, display_ns / 1e6, wall / 1e6,
                 dcpu / 1e6, dproc / 1e6, mem, wait_columns(waits, sizeof waits));
     }
@@ -112,6 +116,8 @@ static void report_waits(void) {
         rt_log("waits: %s %" PRIu64 " sleeps, %.6f ms asleep", names[k], w.sleeps[k], w.asleep_ns[k] / 1e6);
     rt_log("waits: mutex hand-overs %" PRIu64 ", %.6f ms total, %.6f ms max",
            w.handovers, w.handover_ns / 1e6, w.handover_max_ns / 1e6);
+    rt_log("waits: mutex spin %" PRIu64 " hand-overs without sleep, %" PRIu64 " timeouts into sleep, %.6f ms polling",
+           w.spin_handovers, w.spin_timeouts, w.spin_ns / 1e6);
     unsigned lower = 0;
     for (int i = 0; i < HANDOVER_BUCKETS - 1; i++) {
         unsigned upper = kern_handover_upper_us[i];

@@ -50,6 +50,14 @@ static RtThread *kq_best(int kind, uint64_t key, RtThread *owner, int *count) {
     return best;
 }
 
+// doc: docs/dev/reference/threads.md#mutex-spin
+void sync_owner_off_core_locked(RtThread *owner) {
+    for (RtThread *w = kq; w; w = w->wnext)
+        if (w->wait_kind == WK_MUTEX && w->lock_owner == owner)
+            atomic_store_explicit(&w->polling, 0, memory_order_relaxed);
+    owner->has_pollers = 0;
+}
+
 static void wake_kq(RtThread *t, uint32_t result) {
     kq_remove(t);
     thread_wake_locked(t, result);
@@ -120,7 +128,7 @@ uint32_t sync_wait(RtThread *t, uint64_t handles_addr, int n, int64_t timeout, i
         objs[i]->refs++;
     }
     t->wait_kind = WK_SYNC;
-    t->woken = 0;
+    atomic_store_explicit(&t->woken, 0, memory_order_relaxed);
     int woke = thread_sleep_locked(t, timeout);
     sync_forget_locked(t);
     uint32_t r = woke ? t->wait_result : R_TIMED_OUT;
@@ -165,7 +173,7 @@ uint32_t sync_arbitrate_lock(RtThread *t, uint32_t owner_h, uint64_t addr, uint3
     t->key = addr;
     t->key_value = tag;
     t->lock_owner = owner;
-    t->woken = 0;
+    atomic_store_explicit(&t->woken, 0, memory_order_relaxed);
     kq_push(t);
     thread_sleep_locked(t, -1);
     uint32_t r = t->wait_result;
@@ -181,7 +189,10 @@ static uint32_t hand_over(RtThread *t, uint64_t addr) {
     if (next) {
         v = next->key_value | (n > 1 ? HANDLE_WAIT_MASK : 0);
         for (RtThread *w = kq; w; w = w->wnext)   // the other waiters now wait on the new owner
-            if (w != next && w->wait_kind == WK_MUTEX && w->key == addr && w->lock_owner == t) w->lock_owner = next;
+            if (w != next && w->wait_kind == WK_MUTEX && w->key == addr && w->lock_owner == t) {
+                w->lock_owner = next;
+                if (t->has_pollers) atomic_store_explicit(&w->polling, 0, memory_order_relaxed);
+            }
     }
     if (!user_ok(addr, 4, 1)) {
         if (next) wake_kq(next, R_INVALID_CURRENT_MEMORY);
@@ -215,7 +226,7 @@ uint32_t sync_cv_wait(RtThread *t, uint64_t addr, uint64_t key, uint32_t tag, in
     t->key = addr;
     t->key_value = tag;
     t->lock_owner = NULL;
-    t->woken = 0;
+    atomic_store_explicit(&t->woken, 0, memory_order_relaxed);
     kq_push(t);
     int woke = thread_sleep_locked(t, timeout);
     if (!woke) kq_remove(t);   // still waiting on the condition variable or, handed over, on the mutex's owner
@@ -288,7 +299,7 @@ uint32_t sync_wait_for_address(RtThread *t, uint64_t addr, uint32_t type, int64_
     }
     t->wait_kind = WK_ARBITER;
     t->key = addr;
-    t->woken = 0;
+    atomic_store_explicit(&t->woken, 0, memory_order_relaxed);
     kq_push(t);
     int woke = thread_sleep_locked(t, timeout);
     if (!woke) kq_remove(t);

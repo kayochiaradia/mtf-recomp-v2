@@ -403,6 +403,11 @@ console; this is the default. Off keeps the waiting thread on its core: for comp
 
 Default: On. Takes effect at once. In `settings.toml`: `ipc-yield`.
 
+**Mutex spin time** Time in microseconds (0–200) to check for a mutex hand-over before sleeping. Zero sleeps
+immediately. Longer waits can use more CPU.
+
+Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `mutex-spin`.
+
 ## Players
 
 The page that Players opens (Controls).

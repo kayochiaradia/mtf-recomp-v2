@@ -3,8 +3,10 @@
 // doc: docs/dev/reference/threads.md#how-to-test-it
 #include <string.h>
 
+#include "base/cfg.h"
+#include "base/log.h"
 #include "base/result.h"
-#include "kernel/kernel.h"
+#include "kernel/kern_int.h"
 #include "kernel/wait_stats.h"
 #include "selftest.h"
 
@@ -281,8 +283,175 @@ static void t_arbiter(Cpu *c) {
     st_svc(c, 0x16, 1, (uint64_t)h);
 }
 
+enum { SPIN_ROUNDS = 12 };
+typedef struct {
+    uint32_t mutex, counter, order[2 * SPIN_ROUNDS], count;
+} SpinMutex;
+
+typedef struct {
+    SpinMutex *mutex;
+    atomic_int go, done;
+    int cancel;
+} SpinWorker;
+
+// The owner keeps running while arranging contention. A broken queue fails the test with its blocked phase.
+static void await_step(atomic_int *step, int want) {
+    uint64_t start = plat_now_ns();
+    while (atomic_load_explicit(step, memory_order_acquire) < want) {
+        if (plat_now_ns() - start > 5000000000ull) rt_fatal("selftest: mutex-spin step %d timed out", want);
+        __builtin_ia32_pause();
+    }
+}
+
+static void join_spin_worker(Cpu *c, uint32_t h, uint64_t slot) {
+    *(uint32_t *)(uintptr_t)slot = h;
+    CHECK_EQ(st_svc(c, 0x18, 4, 0, slot, 1, 5000000000ull), R_OK);
+    CHECK_EQ(st_svc(c, 0x16, 1, h), R_OK);
+}
+
+static void spin_worker(Cpu *c) {
+    SpinWorker *w = (SpinWorker *)(uintptr_t)c->x[0];
+    SpinMutex *m = w->mutex;
+    uint32_t tag = kern_self_handle_value();
+    for (int i = 1; i <= SPIN_ROUNDS; i++) {
+        await_step(&w->go, i);
+        lock(c, (uintptr_t)m, tag);
+        m->order[m->count++] = ld((uintptr_t)m);
+        m->counter++;
+        unlock(c, (uintptr_t)m, tag);
+        if (w->cancel) {
+            CHECK_EQ(st_svc(c, 0x18, 4, 0, 0, 0, 1000000), R_CANCELLED);
+            CHECK_EQ(st_svc(c, 0x18, 4, 0, 0, 0, 1), R_TIMED_OUT);
+        }
+        atomic_store_explicit(&w->done, i, memory_order_release);
+    }
+    st_svc(c, 0x0A, 0);
+}
+
+// Seeing the guest's waiters bit alone doesn't prove a thread has entered arbitration.
+static int queued(uint32_t handle, int require_sleep) {
+    uint64_t start = plat_now_ns();
+    for (;;) {
+        kern_lock();
+        RtThread *t = (RtThread *)handle_get_locked(handle, KO_THREAD);
+        int polling = t && atomic_load_explicit(&t->polling, memory_order_relaxed);
+        int waiting = t && t->wait_kind == WK_MUTEX && !t->woken && (!require_sleep || !polling);
+        kern_unlock();
+        if (waiting) return polling;
+        if (plat_now_ns() - start > 5000000000ull) rt_fatal("selftest: mutex-spin waiter failed to queue");
+        __builtin_ia32_pause();
+    }
+}
+
+// doc: docs/dev/reference/threads.md#mutex-spin
+static void t_mutex_spin(Cpu *c) {
+    uint64_t addr = st_alloc(sizeof(SpinMutex)), slot = st_alloc(sizeof(uint32_t));
+    SpinMutex *m = (SpinMutex *)(uintptr_t)addr;
+    SpinWorker low = {.mutex = m}, high = {.mutex = m, .cancel = 1};
+    uint32_t a = st_thread(c, spin_worker, (uintptr_t)&low, 45, 1);
+    uint32_t b = st_thread(c, spin_worker, (uintptr_t)&high, 42, 2);
+    uint32_t tag = kern_self_handle_value();
+    KernWaitStats before, after;
+    CHECK(kern_wait_stats_read(&before, NULL));
+    int cancelled_during_poll = 0;
+    for (int i = 1; i <= SPIN_ROUNDS; i++) {
+        lock(c, addr, tag);
+        m->counter++;
+        if (i == 1) kern_core_leave();   // an off-core owner must send both waiters straight to sleep
+        atomic_store_explicit(&low.go, i, memory_order_release);
+        queued(a, 1);   // low arrived first and has entered the condition wait before high starts
+        atomic_store_explicit(&high.go, i, memory_order_release);
+        int polling = queued(b, 0);
+        if (i == 1) kern_core_enter();
+        CHECK_EQ(st_svc(c, 0x19, 1, b), R_OK);
+        cancelled_during_poll += queued(b, 0) && polling;
+        unlock(c, addr, tag);
+        await_step(&low.done, i);
+        await_step(&high.done, i);
+        CHECK_EQ(m->order[2 * i - 2], b | W);
+        CHECK_EQ(m->order[2 * i - 1], a);
+        if (i == 1) {
+            CHECK(kern_wait_stats_read(&after, NULL));
+            CHECK_EQ(after.spin_ns, before.spin_ns);
+        }
+    }
+    CHECK_EQ(m->counter, 3 * SPIN_ROUNDS);
+    CHECK_EQ(m->count, 2 * SPIN_ROUNDS);
+    CHECK_EQ(ld(addr), 0);
+    CHECK(kern_wait_stats_read(&after, NULL));
+    CHECK_EQ(after.handovers - before.handovers, 2 * SPIN_ROUNDS);
+    CHECK_EQ(after.sleeps[WK_MUTEX] - before.sleeps[WK_MUTEX] + after.spin_handovers - before.spin_handovers,
+             2 * SPIN_ROUNDS);
+    if (cfg_int("mutex-spin") && plat_has_multiple_cores()) {
+        CHECK(after.spin_timeouts - before.spin_timeouts >= SPIN_ROUNDS - 1);
+        CHECK(after.spin_ns > before.spin_ns);
+        if (cfg_int("mutex-spin") == 200) {
+            CHECK(cancelled_during_poll > 0);
+            CHECK(after.spin_handovers > before.spin_handovers);
+        }
+    } else {
+        CHECK_EQ(after.spin_ns, before.spin_ns);
+        CHECK_EQ(after.spin_timeouts, before.spin_timeouts);
+        CHECK_EQ(after.spin_handovers, before.spin_handovers);
+    }
+    join_spin_worker(c, a, slot);
+    join_spin_worker(c, b, slot);
+}
+
+typedef struct {
+    uint32_t mutex;
+    atomic_int holders, release, contend, seventh;
+} BusyCores;
+
+static void hold_core(Cpu *c) {
+    BusyCores *job = (BusyCores *)(uintptr_t)c->x[0];
+    atomic_fetch_add(&job->holders, 1);
+    while (!atomic_load(&job->release)) plat_sleep_ns(100000);
+    st_svc(c, 0x0A, 0);
+}
+
+static void contend_on_core(Cpu *c) {
+    BusyCores *job = (BusyCores *)(uintptr_t)c->x[0];
+    atomic_fetch_add(&job->holders, 1);
+    await_step(&job->contend, 1);
+    uint32_t tag = kern_self_handle_value();
+    lock(c, (uintptr_t)job, tag);
+    unlock(c, (uintptr_t)job, tag);
+    st_svc(c, 0x0A, 0);
+}
+
+static void seventh_on_core(Cpu *c) {
+    BusyCores *job = (BusyCores *)(uintptr_t)c->x[0];
+    atomic_store(&job->seventh, 1);
+    st_svc(c, 0x0A, 0);
+}
+
+// doc: docs/dev/reference/threads.md#mutex-spin
+static void t_spin_cores(Cpu *c) {
+    uint64_t addr = st_alloc(sizeof(BusyCores)), slot = st_alloc(sizeof(uint32_t));
+    BusyCores *job = (BusyCores *)(uintptr_t)addr;
+    uint32_t tag = kern_self_handle_value(), workers[6];
+    lock(c, addr, tag);
+    workers[0] = st_thread(c, contend_on_core, addr, 44, 1);
+    for (int i = 1; i < 5; i++) workers[i] = st_thread(c, hold_core, addr, 44, i + 1);
+    await_step(&job->holders, 5);   // main still owns core 0
+    workers[5] = st_thread(c, seventh_on_core, addr, 44, 1);
+    CHECK_EQ(kern_thread_scheduled(workers[5]), 1);
+    CHECK_EQ(atomic_load(&job->seventh), 0);
+    atomic_store(&job->contend, 1);
+    await_step(&job->seventh, 1);   // the mutex wait gave core 1 to the seventh thread before the grant
+    unlock(c, addr, tag);
+    atomic_store(&job->release, 1);
+    for (int i = 0; i < 6; i++) join_spin_worker(c, workers[i], slot);
+    CHECK_EQ(ld(addr), 0);
+}
+
 // the thread entries, registered as guest code before the dispatch table is built
 static void setup(void) {
+    st_guest_fn("<selftest spin waiter>", spin_worker);
+    st_guest_fn("<selftest occupied core>", hold_core);
+    st_guest_fn("<selftest contended core>", contend_on_core);
+    st_guest_fn("<selftest seventh thread>", seventh_on_core);
     st_guest_fn("<selftest mutex worker>", mutex_worker);
     st_guest_fn("<selftest hand-over worker>", handover_worker);
     st_guest_fn("<selftest condvar consumer>", cv_consumer);
@@ -328,6 +497,8 @@ const SelfTest st_sync[] = {
     {"events-cancel-debug", NULL, t_events_more},
     {"mutex", NULL, t_mutex},
     {"wait-stats", NULL, t_wait_stats},
+    {"mutex-spin", NULL, t_mutex_spin},
+    {"mutex-spin-cores", NULL, t_spin_cores},
     {"condvar", NULL, t_condvar},
     {"arbiter", NULL, t_arbiter},
     {NULL, NULL, NULL},

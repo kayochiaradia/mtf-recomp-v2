@@ -22,6 +22,7 @@ void plat_yield(void);                      // gives the rest of the time slice 
 // The calling thread runs below normal priority from now on: background work (a cache saved, pipelines made ahead)
 // that must not take a core from the game's threads when they want it.
 void plat_thread_background(void);
+int plat_has_multiple_cores(void);          // two physical cores available to this process, including affinity
 uint32_t plat_cpu_count(void);              // logical processors of the host
 // The host processor's name as the system gives it (Windows: the registry's ProcessorNameString, what Task Manager
 // shows; Linux: /proc/cpuinfo's "model name"); 0 and "" when it gives none. doc: docs/dev/reference/perf-monitor.md#the-sources

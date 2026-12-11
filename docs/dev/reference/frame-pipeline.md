@@ -188,7 +188,8 @@ around each late picture.
 (`runtime/app/frames.c`). Every present writes a row of `<log>-frames.tsv`: the frame, when the display shows it
 (`display_ms`), when it was presented (`present_ms`, host time from the start), the presenting thread's CPU time since
 its previous present, the whole process's CPU time since the previous present, and the process's memory every 60
-frames. After memory come the kernel sleep counts, mutex hand-over total and maximum, and kernel-lock contention.
+frames. After memory come the kernel sleep counts, mutex hand-over total and maximum, kernel-lock contention, and
+finally mutex spin hand-overs, timeouts and elapsed ms.
 The column definitions and end-of-run histogram are in [Wait counters](threads.md#wait-counters).
 The frame summary logs frames presented, time, average and maximum time between presents, presents
 more than 17 ms apart, the presenting thread's CPU per frame, process CPU, memory now and peak; then the window's

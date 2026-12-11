@@ -166,6 +166,7 @@
 
   "setting.rumble-strength.label": "Força da vibração",
   "setting.rumble-strength.help": "Com que força os motores de vibração comum tocam a vibração do jogo, em todo controle que a vibração HD não está tocando. O console não tem esses motores: em 130 % os toques leves do jogo ficam claros neles. Diminua se a vibração parecer forte demais; 0 deixa os motores parados.",
+  "unit.microseconds": "µs",
   "unit.percent": "%",
   "setting.hd-rumble-settings.label": "Ajustes da vibração HD",
   "setting.hd-rumble-settings.help": "Como o RenHDrum toca a vibração HD no controle do jogador 1: os ajustes desse controle, um teste de vibração, os ajustes avançados. O RenHDrum guarda tudo em renhdrum.ini, ao lado do jogo.",
@@ -248,6 +249,8 @@
   "setting.hid-batch.label": "Atualizar controles em lote",
   "setting.hid-batch.help": "Cada rodada de leituras dos controles é escrita na memória do jogo de uma vez; este é o padrão. Desligado escreve cada leitura sozinha, o que é mais lento: só para comparar.",
 
+  "setting.mutex-spin.label": "Tempo de espera ativa do mutex",
+  "setting.mutex-spin.help": "Tempo em microssegundos (0–200) para verificar se a thread recebeu o mutex antes de dormir. Com zero, ela dorme imediatamente. Valores maiores podem aumentar o uso da CPU.",
   "setting.ipc-yield.label": "Ceder ao esperar o sistema",
   "setting.ipc-yield.help": "Uma thread do jogo que espera um serviço do sistema deixa outra rodar, como no console; este é o padrão. Desligado mantém a thread que espera no seu núcleo: para comparar.",
 

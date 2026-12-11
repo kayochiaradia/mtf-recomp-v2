@@ -5,6 +5,7 @@
 // takes another lock under it except the log's leaf lock and the memory books' lock (mem.c, for TLS pages and user
 // memory checks). The design is mkw-recomp's (runtime/core/kernel/kernel_int.h @ 6de36c19, MIT).
 #pragma once
+#include <stdatomic.h>
 #include <stdint.h>
 
 #include "kernel.h"
@@ -45,9 +46,12 @@ struct RtThread {
     PlatCond cv;
     PlatThread *host;
     // waiting
-    int wait_kind, woken, cancel;
+    int wait_kind, cancel;
+    atomic_int woken;
+    atomic_int polling;                // cleared under G when the owner changes or gives up its core
+    int has_pollers;                   // owner had a polling waiter since last taking its core (G)
     uint64_t handover_start_ns;        // successful mutex grant, consumed on return to a core (G)
-    uint32_t wait_result;
+    _Atomic uint32_t wait_result;
     int wait_index;
     WaitNode nodes[MAX_WAIT_OBJS];
     int nnodes;
@@ -107,6 +111,7 @@ uint32_t sync_cv_wait(RtThread *t, uint64_t addr, uint64_t key, uint32_t tag, in
 void sync_cv_signal(uint64_t key, int count);
 uint32_t sync_wait_for_address(RtThread *t, uint64_t addr, uint32_t type, int64_t value, int64_t timeout);
 uint32_t sync_signal_to_address(uint64_t addr, uint32_t type, int32_t value, int count);
+void sync_owner_off_core_locked(RtThread *owner);
 void sync_forget_locked(RtThread *t);                              // drop t from every wait list (timeout, exit)
 
 // events (kern_object.c)

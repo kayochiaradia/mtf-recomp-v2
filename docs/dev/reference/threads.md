@@ -87,6 +87,33 @@ The SDK's mutex is a 32-bit tag word in guest memory: 0 when free, the owner's h
   goes on to wait on the owner (keeping its timeout). When no waiter is left on the key, the key's word becomes 0;
   a waiter that timed out leaves the word at 1 until the next signal clears it.
 
+### Mutex spin
+
+Horizon takes a mutex waiter off its core and transfers ownership to the best waiter on unlock. The PC keeps that
+queue, priority and arrival order, the tag and waiters bit, and the transfer of the remaining waiters to the new
+owner. The kernel uses the waiters' current priorities. It has no priority donation. A cancellation during
+ArbitrateLock stays pending for the next blocking WaitSynchronization. ExitThread runs on the exiting thread itself.
+
+`--mutex-spin N` (Advanced → System, **Mutex spin time**) sets a 0–200 µs budget at startup. Zero takes the original
+condition wait immediately. With a positive budget, the waiting host thread gives up its virtual core before
+polling. A seventh runnable thread can use that core even if the mutex owner needs the seventh thread to make
+progress. Every grantee takes a virtual core through the usual scheduler before returning to guest code.
+
+Under the kernel lock, a nonnegative `cur_core` identifies an owner to which the virtual scheduler has assigned a
+core. The host OS can still deschedule that thread. A waiter polls only when the owner has a core and startup found
+at least two physical cores available to the process. Missing topology information falls back to sleep. An owner
+giving up its core or handing another waiter the mutex ends polling for its affected waiters. Each poll checks the
+wake flag and executes the x86 PAUSE instruction. Every 16 pauses it checks the monotonic clock. Host preemption
+can extend the elapsed time beyond the budget. The waiter always checks for a grant under the kernel lock before
+entering the condition wait. [Kernel lock order](../../../runtime/core/kernel/README.md#lock-order)
+
+**The spin option is not measured in the game yet.** The baseline was measured on 2026-12-11, Windows 11,
+i9-11900K (8 cores, 16 threads), Free Play court route, `--wait-stats 1`. At the players' entrance, about seven
+116–134 ms frames each contained 14,300–15,100 mutex sleeps and 57–64 ms of summed hand-over time. In a match the
+mean was 0.18 mutex sleeps per frame. The supplied baseline did not identify the GPU, driver or commit. Compare the same
+route at zero and a positive budget. Fewer sleeps together with shorter entrance frames would support the change.
+More polling time with similar frame times would show extra CPU work without a demonstrated pacing benefit.
+
 ### Address arbiter
 
 `svcWaitForAddress(addr, type, value, timeout)`: type 0 waits if `*addr < value`, type 1 decrements and waits if it
@@ -98,9 +125,10 @@ mkw-recomp stored `value - 1`, a difference nxnative's notes also record).
 ### Wait counters
 
 Horizon arbitrates the same guest mutex and grants it to the selected waiter. Its wake-up and scheduling cost on the
-console is unknown. The PC counters use monotonic host time across all guest threads. They are **not measured in the
-game yet**. Enable `--wait-stats 1` for a profiling run, or turn on **Measure thread waits** under Advanced,
-Diagnostics and restart. With the default off, the nine TSV fields are empty and the log omits the wait report.
+console is unknown. The PC counters use monotonic host time across all guest threads. The court baseline appears
+under [Mutex spin](#mutex-spin). Enable `--wait-stats 1` for a profiling run, or turn on **Measure thread waits**
+under Advanced, Diagnostics and restart. With the default off, the twelve wait-counter TSV fields are empty and the
+log omits the wait report.
 
 The option is off by default because the try-lock changed the uncontended path measurably. On 2026-12-11, on
 Windows with an i9-11900K and RTX 5080 (driver 32.0.16.2147, GPU idle), a synthetic single-thread loop on base
@@ -108,7 +136,8 @@ Windows with an i9-11900K and RTX 5080 (driver 32.0.16.2147, GPU idle), a synthe
 per pair over eleven pairs of runs after warm-up was 9.62 ns for the original path and 11.18 ns with counters on.
 In a separate comparison it was 9.63 ns for the original path and 9.79 ns with the option off.
 
-A sleep starts when the thread gives up its virtual core and ends when it has reacquired the kernel lock and a core.
+Sleep timing starts after the thread gives up its virtual core and finishes any optional polling. It ends after the
+waiter reacquires the kernel lock and a core.
 Each completed sleep counts once under the SVC that began it, including a timeout or cancellation. A spurious wake
 inside the wait loop adds no sleep. Immediate returns and SleepThread yields add none. A successful mutex grant
 starts a second timer just before the owner signals the chosen waiter. It ends at the same point as the sleep, so
@@ -128,6 +157,13 @@ frame logging for the first row). A wait spanning frames appears in full in the 
 | `address_sleeps` | Completed WaitForAddress sleeps |
 | `sync_sleeps` | Completed WaitSynchronization sleeps |
 | `thread_sleeps` | Completed timed SleepThread calls |
+| `mutex_spin_handovers` | Successful grants after polling, including grants found at the final locked check, with no mutex condition wait |
+| `mutex_spin_timeouts` | Poll budgets exhausted followed by a mutex condition wait |
+| `mutex_spin_ms` | Summed elapsed ms in polling, excluding time reacquiring the kernel lock or a virtual core |
+
+A polling waiter that learns of an owner change or departure can sleep early. Its polling time counts even when
+neither spin outcome applies. Error wakes also contribute polling time. Successful grants on either path contribute
+to hand-over time and its histogram. The end-of-run report gives all three spin totals.
 
 The end-of-run `waits:` lines give sleep count and elapsed ms per kind, kernel-lock contention, and the hand-over
 count, total, maximum and histogram. The histogram's exclusive upper bounds are 8, 16, 32, 64, 128, 256 and 512 µs,
@@ -224,6 +260,8 @@ every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, 
 | `thread-start` | with every new host thread held back 60 ms (`thread-start-delay`): StartThread returns with the thread on the scheduler and after the delay; with `thread-start-wait 0` before it; with a 10 ms bound at the bound, the thread still running later |
 | `mutex` | contended ArbitrateLock/Unlock across threads, hand-over order by priority, the tag and waiters bit |
 | `wait-stats` | Two threads on one core force eight mutex hand-overs, including a wake delayed by the busy core. Checks sleep totals for all five kinds, hand-over timing, histogram counts and interval resets. |
+| `mutex-spin` | Three threads, 24 forced transfers. Checks priority, tags, waiters bit, the protected counter, deferred cancellation and off-core admission. With `--mutex-spin 200` on a multicore host it checks both spin outcomes. |
+| `mutex-spin-cores` | Occupies all six application cores and queues a seventh thread on the contender's core. That thread must run before the owner releases the mutex. Repeat with `--mutex-spin 0` and `--mutex-spin 200`. |
 | `condvar` | WaitProcessWideKeyAtomic with signal one and all, timeouts, the key's word after a timeout and after the signal |
 | `arbiter` | the four wait types and three signal types, `value - 2`, alignment and timeout errors |
 | `handles-events`, `events-cancel-debug` | waits on events, a zero timeout, CancelSynchronization's order |
