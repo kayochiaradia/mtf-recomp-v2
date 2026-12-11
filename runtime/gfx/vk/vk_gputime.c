@@ -129,7 +129,7 @@ static int g_tr_n, g_tr_done;
 static char (*g_tr_label)[96];
 
 void vk_gputime_trace_mark(VkCommandBuffer cb, const char *label) {
-    if (!vk_trace_active() || g_tr_done || g_tr_n >= TR_MAX || !enabled()) return;
+    if (!vk_trace_full() || g_tr_done || g_tr_n >= TR_MAX || !enabled()) return;
     if (!g_tr) {
         VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, TR_MAX, 0};
         g_tr_label = calloc(TR_MAX, sizeof *g_tr_label);
@@ -149,7 +149,7 @@ static int cmp_desc(const void *a, const void *b) {
 }
 
 static void trace_read(void) {
-    if (g_tr_done || g_tr_n < 2 || vk_trace_active()) return;
+    if (g_tr_done || g_tr_n < 2 || vk_trace_full()) return;
     g_tr_done = 1;
     uint64_t *t = calloc((size_t)g_tr_n, 8);
     float (*d)[2] = calloc((size_t)g_tr_n, sizeof *d);

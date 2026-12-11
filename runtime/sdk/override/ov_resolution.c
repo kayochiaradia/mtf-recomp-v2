@@ -55,8 +55,10 @@ void ov_resolution_layer(const Cpu *c) {
     if (!m) return;
     unsigned h = (unsigned)atoi(cfg_choice("output-lines"));
     int automatic = cfg_bool("game-scene-scale");
-    if (!h && automatic) return;
     uint64_t size = c->x[0] + 0x20;   // layer at +0xe8 and width at +0x108 of its renderer
+    if ((cfg_int("vk-trace") || cfg_bool("vk-trace-shots")) && mem_guest_ok(size, 8, 0))
+        rt_log("video: game requested layer %ux%u before output settings", LD32(size), LD32(size + 4));
+    if (!h && automatic) return;
     if (!mem_guest_ok(size, 8, 1)) rt_fatal("video: renderer dimensions are inaccessible");
     VideoMode mode;
     mode.width = h ? h * 16 / 9 : LD32(size);

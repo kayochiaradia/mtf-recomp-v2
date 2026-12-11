@@ -1,4 +1,4 @@
-"""List the draws, transfers and texture consumers of one --vk-trace frame in execution order.
+"""List the draws, transfers and texture consumers of a Vulkan frame trace in execution order.
 
 Use this to locate the scene-to-output composite and the views drawn after it at different game render sizes.
 Run: uv run python tools/gfx/frame_passes.py RUN.log [--frame N]
@@ -27,6 +27,7 @@ TRANSFER = re.compile(r"(ClearTexture|CopyBufferToTexture|CopyTextureToBuffer|Co
 CLEAR = re.compile(r"Clear(?:DepthStencil .*?depth view (\d+)|Color target \d+ \(view (\d+)\)), "
                    r"rect (-?\d+,-?\d+) (\d+)x(\d+)")
 PRESENT = re.compile(r"present view (\d+), crop (\S+ \S+)")
+DEVICE_RECT = re.compile(r"; device viewport0 (\S+ \S+); scissor0 (\S+ [^;\s]+)")
 
 
 @dataclass
@@ -51,6 +52,13 @@ class Pass:
     reads: set[int] = field(default_factory=set)
     writes: set[int] = field(default_factory=set)
     images: set[int] = field(default_factory=set)
+    device_viewport: str = ""
+    scissor: str = ""
+    composite: bool = False
+
+    def draw_group(self):
+        return (self.op, self.targets, self.depth, self.size, self.area, self.state,
+                self.device_viewport, self.scissor, self.composite)
 
 
 def operation(line: str) -> Pass | None:
@@ -58,6 +66,9 @@ def operation(line: str) -> Pass | None:
         _, shader, colors, z, size, viewport, mask, test, write, stencil = m.groups()
         targets = tuple(map(int, colors.split()))
         p = Pass("draw", targets, int(z), size, viewport, f"{test}/{write}/{stencil} {mask}", 1, shader, shader)
+        if rect := DEVICE_RECT.search(line):
+            p.device_viewport, p.scissor = rect.groups()
+        p.composite = line.endswith("; scene composite")
         p.writes.update(v for i, v in enumerate(targets) if v and int(mask, 0) & (15 << (4 * i)))
         if p.depth and int(test):
             p.reads.add(p.depth)
@@ -107,6 +118,8 @@ def parse(lines: Iterable[str], frame: int | None, per_draw: bool = False) -> tu
         n = int(m[1])
         if frame is None:
             frame = n
+        if selected and n != frame:
+            break
         selected = n == frame
         if not selected:
             continue
@@ -123,9 +136,7 @@ def parse(lines: Iterable[str], frame: int | None, per_draw: bool = False) -> tu
             images.clear()
             if passes and p.op == "draw" and not per_draw:
                 prev = passes[-1]
-                if (prev.op, prev.targets, prev.depth, prev.size, prev.area, prev.state) == (
-                    p.op, p.targets, p.depth, p.size, p.area, p.state
-                ):
+                if prev.draw_group() == p.draw_group():
                     prev.draws += 1
                     prev.last = p.last
                     prev.reads.update(p.reads)
@@ -166,7 +177,7 @@ def rows(passes: list[Pass], views: dict[int, View]):
 
         result.append((i + 1, p.op, p.draws, p.size, p.area, labels(p.targets), p.depth or "", p.state,
                        p.first, p.last, labels(sorted(p.reads)), labels(sorted(p.writes)), labels(sorted(p.images)),
-                       " ".join(consumers)))
+                       p.device_viewport, p.scissor, "scene composite" if p.composite else "", " ".join(consumers)))
     return reversed(result)
 
 
@@ -182,7 +193,7 @@ def main() -> int:
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow(("frame", "pass", "command", "draws", "extent", "viewport_or_rect", "color_slots", "depth",
                          "depth_test/write/stencil color_mask", "first_fs_or_cs", "last_fs_or_cs", "reads", "writes",
-                         "storage_images", "next_reader_pass"))
+                         "storage_images", "device_viewport0", "device_scissor0", "role", "next_reader_pass"))
         writer.writerows((frame, *row) for row in rows(passes, views))
     except (OSError, ValueError) as e:
         ap.exit(1, f"frame_passes: {e}\n")

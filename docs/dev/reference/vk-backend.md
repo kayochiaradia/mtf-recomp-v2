@@ -178,13 +178,21 @@ and, at its present, saves every texture the frame used as PNG under the shot fo
 the 20 longest intervals. `--vk-trace-pixel x,y[,key]` adds one pixel's colour and depth after every draw, and the
 uniform banks of the fragment shader whose key starts with `key`. Debugging only: the traced frame is slow.
 
+For a camera cut, `--shots 600-620 --vk-trace-shots 1` records commands, view dimensions, formats and guest
+storage alongside each selected final screenshot. Use `frame_passes.py RUN.log --frame 612` to inspect one present.
+`--vk-trace N` adds the individual texture PNGs, GPU timestamps and optional pixel history for frame N.
+
 `uv run python tools/gfx/frame_passes.py RUN.log` prints a TSV of the first traced frame through its present.
-Consecutive draws with the same logged colour slots, depth attachment, viewport, extent and reported write/test state
-share a row. Use `--per-draw` to see reads within such a group. The draw bindings appear before their draw in the log.
+Consecutive draws with the same logged colour slots, depth attachment, rectangles, extent, composite role and
+reported write/test state share a row. Use `--per-draw` to see reads within such a group. The draw bindings appear
+before their draw in the log.
 The table gives depth tests and sampler reads, colour slots with an enabled write mask, depth writes and texture
 transfer endpoints. Storage image bindings have their own column because the trace gives no access direction for them.
 The extent is the render area for draws, the view size for transfers and the workgroup counts for dispatches.
-The viewport is the guest's first viewport, without scissor clipping.
+The viewport is the guest's first viewport, without scissor clipping. The device viewport and scissor columns give
+slot zero as recorded on the Vulkan command buffer. A negative viewport height flips Y. The role column marks the
+recognised game scene composite using the same shader check as the FXAA option. Older traces leave these columns
+empty. A draw's geometry, depth and stencil can further restrict the pixels it writes.
 
 For each possible write the final column identifies the next later row with an observed read of the view. A candidate
 alias is marked `alias?` when two dumped views have identical guest storage ranges, extents and first layers. The

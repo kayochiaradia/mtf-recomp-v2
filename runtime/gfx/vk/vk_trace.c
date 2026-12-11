@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/log.h"
 #include "base/png.h"
 #include "vk_exec.h"
@@ -37,11 +38,16 @@ static PxMeta g_pxm[MAX_PX];
 static uint32_t g_npx;
 
 static uint64_t g_want, g_cur = 1;
+static const char *g_shots;
+static int g_shot_selected;
 static uint32_t g_views[MAX_NOTED], g_nviews;
 static char g_roles[MAX_NOTED][12];
 
 void vk_trace_set(uint64_t frame) {
     g_want = frame;
+    g_cur = 1;
+    g_shots = cfg_bool("vk-trace-shots") ? g_vkcfg.shots : NULL;
+    g_shot_selected = vk_shot_selected(g_shots, g_cur);
     g_pxkey[0] = 0;
     if (g_vkcfg.trace_pixel && sscanf(g_vkcfg.trace_pixel, "%f,%f,%64s", &g_fx, &g_fy, g_pxkey) < 2) g_fx = g_fy = -1;
 }
@@ -106,7 +112,7 @@ static void bank_log(const char *who, uint8_t bank, const uint8_t *bytes) {
 // first colour target and of its depth target copied to a read-back buffer; the next draw opens the pass again (its
 // contents kept). Read and logged at the frame's present, a line per draw that changed a value.
 void vk_trace_pixel(VkRec *r, uint64_t draw, const VkShader *vs, const VkShader *fs) {
-    if (!vk_trace_active() || g_fx < 0 || g_npx == MAX_PX || !r->rendering) return;
+    if (!vk_trace_full() || g_fx < 0 || g_npx == MAX_PX || !r->rendering) return;
     if (!g_pxbuf.buf && !vk_buf_make(&g_pxbuf, (VkDeviceSize)MAX_PX * PX_SLOT, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                      "trace pixel read-back"))
@@ -160,7 +166,8 @@ static void pixel_log(void) {   // after the frame's dumps: its GPU work is done
     g_npx = 0, g_nbank_slots = 0;
 }
 
-int vk_trace_active(void) { return g_want && g_cur == g_want; }
+int vk_trace_full(void) { return g_want && g_cur == g_want; }
+int vk_trace_active(void) { return g_shot_selected || vk_trace_full(); }
 uint64_t vk_trace_frame(void) { return g_cur; }
 
 void vk_trace_log(const char *fmt, ...) {
@@ -245,6 +252,15 @@ static void dump_depth(uint32_t id, const char *role, const VkTexView *v) {
 // One texture view, converted by a blit to 8-bit RGBA (sRGB kept as stored), read back and written as a PNG.
 static void dump(uint32_t id, const char *role) {
     const VkTexView *v = vk_tex_view(id, NULL, "trace");
+    if (!vk_trace_full()) {
+        if (v) {
+            char why[300] = "";
+            if (v->tex) vk_tex_explain(v->tex, why, sizeof why);
+            rt_log("vk trace: view %u (%s), %ux%u layer %u format %d (%s)", id, role, v->width, v->height,
+                   v->base_layer, (int)v->format, why);
+        }
+        return;
+    }
     if (v && v->depth && v->samples <= 1) return dump_depth(id, role, v);
     if (!v || v->aspect != VK_IMAGE_ASPECT_COLOR_BIT || v->integer || v->samples > 1) {
         rt_log("vk trace: view %u (%s): %s: not saved", id, role,
@@ -334,4 +350,5 @@ void vk_trace_present(const GfxPresent *p) {
         }
     }
     g_cur = p->frame + 1;
+    g_shot_selected = g_shots && vk_shot_selected(g_shots, g_cur);
 }

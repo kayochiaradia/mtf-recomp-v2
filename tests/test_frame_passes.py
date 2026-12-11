@@ -18,6 +18,18 @@ def trace(*commands):
 
 
 class FramePassesTest(unittest.TestCase):
+    def test_recorded_rectangles_and_scene_composite_split_passes(self):
+        cmd = draw(1, "8 0 0 0")
+        rect = "; device viewport0 0,60 80x-60; scissor0 0,0 80x60"
+        _, groups, _ = passes.parse(trace(cmd + rect + "; scene composite", cmd + rect,
+                                          cmd + rect.replace("scissor0 0,0", "scissor0 3,0"),
+                                          cmd, "present view 8, crop 0,0 80x60"), None)
+        self.assertEqual([p.draws for p in groups], [1, 1, 1, 1, 0])
+        self.assertTrue(groups[0].composite)
+        self.assertEqual(groups[0].device_viewport, "0,60 80x-60")
+        self.assertEqual(groups[2].scissor, "3,0 80x60")
+        self.assertEqual(groups[3].device_viewport, "")
+
     def test_shadow_alias_and_late_view(self):
         lines = trace(draw(1, "0 0 0 0", 2, test=1, write=1), draw(2, "5 0 0 0"),
                       "  abc binding 1 (sampler2D): handle 0x2 -> view 7", draw(3, "8 0 0 0"),
@@ -49,6 +61,14 @@ class FramePassesTest(unittest.TestCase):
         for cmds, frame in [(trace("present view 1, crop 0,0 80x60"), 2), (trace(draw(1, "1 0 0 0")), 3)]:
             with self.assertRaisesRegex(ValueError, "complete traced frame"):
                 passes.parse(cmds, frame)
+
+    def test_shot_metadata_belongs_to_the_selected_frame(self):
+        commands = trace(draw(1, "5 0 0 0"), "present view 5, crop 0,0 80x60")
+        meta = "vk trace: view 5 (target), 80x60 layer 0 format 37 (storage 0x100+0x400, pool flags 1)"
+        lines = [*commands, meta, *(line.replace("f3:", "f4:") for line in commands),
+                 meta.replace("80x60", "40x30")]
+        self.assertEqual(passes.parse(lines, 3)[2][5].size, "80x60")
+        self.assertEqual(passes.parse(lines, 4)[2][5].size, "40x30")
 
     def test_masked_attachment_partial_clear_and_per_draw(self):
         lines = trace("ClearDepthStencil 1 (depth mask 0) stencil 1 mask 0: depth view 5, rect 2,3 80x60, 1 layers",

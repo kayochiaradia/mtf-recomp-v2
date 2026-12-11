@@ -51,6 +51,7 @@ renderer dimensions and their halves. The mode-update caller has a width/height 
 original paths and offsets were checked against the local lifted functions. The previous project's
 `ov_resolution.c` at `cf470a7` identified those fields. Above 2160p this specific caller receives a PC display
 tier above the console's table. It keeps the supplied dimensions. Other VI queries keep the normal SDK tiers.
+With `--vk-trace N` or `--vk-trace-shots 1`, the layer log records the game's dimensions before applying output settings.
 The Vulkan log reports the source and target dimensions actually used by the scene composite.
 
 ## What the console does

@@ -599,6 +599,7 @@ typedef struct {
     int fullscreen;                // the window starts full screen (borderless, on its monitor)
 } VkPresentOptions;
 int vk_present_init(const VkPresentOptions *o);
+int vk_shot_selected(const char *shots, uint64_t frame);
 // Replay thread: records the copy of the presented texture into a frame image of the back end (job j's commands).
 void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb);
 // The 95th percentile of the last 64 paced frames' time from the game's present call to their GPU work done (ns);
@@ -656,6 +657,7 @@ void vk_exec_once(const char *what, const char *fmt, ...) __attribute__((format(
 // ---- vk_trace.c: --vk-trace=N (replay thread)
 void vk_trace_set(uint64_t frame);
 int vk_trace_active(void);                         // the job being recorded belongs to the traced frame
+int vk_trace_full(void);                           // texture dumps, pixel history and GPU timestamps for --vk-trace
 uint64_t vk_trace_frame(void);                     // the number of the frame being recorded (presents so far)
 void vk_trace_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_trace_note(uint32_t view, const char *role);   // a texture view the traced frame used

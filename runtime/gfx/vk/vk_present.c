@@ -160,8 +160,7 @@ void vk_present_after_submit(uint64_t seq) {
 }
 
 // ---- screenshots: "120,300", "100-200", "100-200/10"
-static int wanted(uint64_t frame) {
-    const char *s = g_o.shots;
+int vk_shot_selected(const char *s, uint64_t frame) {
     while (s && *s) {
         char *end;
         unsigned long long a = strtoull(s, &end, 10), b = a, step = 1;
@@ -481,7 +480,7 @@ static void frame(Slot *s) {
         if (s->display_ns > now)   // precise-wait: kernel.md#sleeping-until-a-deadline
             plat_sleep_until(host + (s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull));
     }
-    if (wanted(s->frame)) screenshot(s);
+    if (vk_shot_selected(g_o.shots, s->frame)) screenshot(s);
     if (g_o.window && !g_win && g_window_open) window_open(s);
     if (g_win) show(s), g_last = s, g_last_seq = s->seq;
     uint64_t t = plat_now_ns();

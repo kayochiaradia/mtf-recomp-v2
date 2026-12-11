@@ -276,6 +276,52 @@ The replay therefore uses the court composite from another camera. A temporal re
 cut even when the composite and output extent stay the same. This single-frame trace establishes the pass order
 inside the replay. Timing the first frame of the cut requires consecutive observations.
 
+### Doubles framing and the first window read
+
+Measured on 2026-12-11 with 1.1.1, Windows 11, i9-11900K and RTX 5080, driver 621.47, using `62e2bf5` with
+the frame-trace changes described here. Run `--pad-script docs/dev/game/routes/doubles-serve-vk.txt` on a copy
+of a save past the tutorial, with `--output-lines game --game-scene-scale 1`. Repeat with `--console-mode docked`
+and `handheld`. Free Play can select different CPU opponents. Identify the shot by the camera, prompt and score.
+
+At the waiting serve on the Academy hard court (frame 8,900), each final screenshot was resized to the same
+800×450 coordinate system. Local RGB patches matched at the same position for Peach's shoes, both net posts and
+both scores. Toad's cap moved one pixel on each axis between the two idle poses. The near left corner projects
+outside this camera. After playing the first point with A, the receiving camera showed all four corners at 1–0
+(docked frame 7,224, handheld 7,100 in separate runs). Fitting straight lines through the white doubles sidelines
+and baselines gave the following intersections in that same coordinate system, measured from the top left.
+
+| Court corner | Docked (x, y) | Handheld (x, y) |
+|---|---:|---:|
+| Far left | 296.6, 110.2 | 296.6, 109.9 |
+| Far right | 547.2, 109.9 | 547.2, 109.7 |
+| Near left | 153.9, 307.5 | 153.6, 307.3 |
+| Near right | 751.9, 307.5 | 752.1, 307.2 |
+
+At the waiting serve, `--vk-trace 9000` showed a layer request of 2560×1440 in both profiles. The first sampled
+read of window colour after FXAA used an sRGB view over the same storage as the colour target. Its destination
+used half the active scene width and height. The bounds below come from the nonblack RGB pixels in the view
+dumps at present. In each case the visible court reached the measured bottom and right edges.
+
+| Observation (origin 0,0) | Docked | Handheld |
+|---|---:|---:|
+| FXAA source, device viewport extent and scissor | 2560×1440 | 1920×1080 |
+| Window allocation sampled by the first reader | 2560×1440 | 2560×1440 |
+| First reader's viewport and target | 1280×720 | 960×540 |
+| Picture inside that target | 1280×720 | 720×405 |
+| Presented crop | 2560×1440 | 1920×1080 |
+
+The handheld read includes the unused right and bottom of the window image. Its picture occupies 75% of each
+target dimension even though the read pass has a full-target scissor. This is the first observed downstream
+consumer whose image coordinates would change if a reconstruction filled the window. A test of that change
+needs to inspect this intermediate image as well as the final scoreboard.
+
+In a handheld doubles rally, the consecutive screenshots at frames 6,550–6,600 included the close-up labelled
+“Golpe eufórico”, the impact ring, and the return to the wide court. With `--vk-trace-shots 1`, all 51 frames
+had the same FXAA input extent, output viewport, scissor and crop as the waiting handheld serve. In every frame
+the first sampled window read used the same fragment shader and the same 960×540 destination. This identifies
+the read across the camera transition. The 720×405 pixel-content measurement above comes from the serve's full
+texture dump. Frame dimensions alone cannot identify the change of camera.
+
 ## How this was measured
 
 ```

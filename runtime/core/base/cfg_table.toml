@@ -505,6 +505,15 @@ max = 100000000
 help = "log what the Vulkan back end did with each command of this frame and save every texture it used as PNG (vk-backend.md#the-frame-trace); 0: none"
 
 [[option]]
+key = "vk-trace-shots"
+env = "MTF_VK_TRACE_SHOTS"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "log commands and texture view metadata for frames selected by --shots (vk-backend.md#the-frame-trace)"
+
+[[option]]
 key = "vk-serial"
 env = "MTF_VK_SERIAL"
 type = "bool"

@@ -175,6 +175,8 @@ Routes of the hardware measurements and the flicker captures (2026-12-07, `--gpu
   match's introduction skipped; the first match (against Goomba, the stadium grass court) is on screen from about
   87 s (frame 5200) with Mario waiting to serve. A real match without the amiibo service that Free Play asks for;
 - `routes/tournament-serve-vk.txt`: the same, then A at 100 s (toss) and at 100.8 s (hit): a rally follows;
+- `routes/doubles-serve-vk.txt`, a save past the tutorial: Free Play doubles on the Academy hard court. Input ends
+  before the first serve. Use the waiting players and the court lines to compare the two console profiles;
 - `routes/adventure-story-vk.txt` (`hw_measure.py --route adventure`), a save past the tutorial: A at 46 s on
   Aventura (the file select), A at 55 s on "Novo jogo" of the first file; the story's opening movie (VP9 2560x1440)
   starts at once at about 56 s and stops at each caption until A shows the next one, 18 presses from 86 s to 356 s

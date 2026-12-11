@@ -150,7 +150,7 @@ int vk_exec_begin_pass(VkRec *r) {
         layers = v->layers < layers ? v->layers : layers;
     }
     if (w == UINT32_MAX) return 0;   // no render target: nothing to draw into
-    if (vk_trace_active()) {
+    if (vk_trace_full()) {
         char label[96];
         snprintf(label, sizeof label, "pass %llu: targets %u %u %u %u depth %u, %ux%u", (unsigned long long)g_passes,
                  g_st.nrt > 0 ? g_st.rt[0] : 0, g_st.nrt > 1 ? g_st.rt[1] : 0, g_st.nrt > 2 ? g_st.rt[2] : 0,
@@ -657,13 +657,16 @@ static int indices(VkRec *r, Draw *d, VkPrimitiveTopology *topo) {
 
 static void trace_draw(const VkRec *r, const Draw *d, const VkPipe *p, VkPrimitiveTopology topo) {
     const VkViewport *v = &g_st.vp[0];
+    const VkViewport *device = &r->recorded_viewports[0];
+    const VkRect2D *sc = &r->recorded_scissors[0];
     char extra[64] = "";   // the geometry and tessellation stages, when the program has them
     for (int i = 2, n = 0; i < 5; i++)
         if (p->stage[i]) n += snprintf(extra + n, sizeof extra - (size_t)n, " %s %.12s", i == 2 ? "gs" : i == 3 ? "tcs" : "tes",
                                        p->stage[i]->key);
     vk_trace_log("draw %u: mode %d topology %d, %u vertices x %u, first %u, base vertex %d; program %#llx vs %.12s fs %.12s%s; "
                  "targets %u %u %u %u depth %u (%ux%u); viewport %g,%g %gx%g depth %g..%g; blend %#x mask %#x; "
-                 "a2c %u, depth test %u write %u func %u, stencil %u, cull %u",
+                 "a2c %u, depth test %u write %u func %u, stencil %u, cull %u; "
+                 "device viewport0 %g,%g %gx%g; scissor0 %d,%d %ux%u%s",
                  (unsigned)g_draws, d->mode, (int)topo, d->count, d->instances, d->first, d->base_vertex,
                  (unsigned long long)g_st.program, p->stage[0] ? p->stage[0]->key : "-", p->stage[1] ? p->stage[1]->key : "-",
                  extra,
@@ -672,7 +675,9 @@ static void trace_draw(const VkRec *r, const Draw *d, const VkPipe *p, VkPrimiti
                  g_st.depth[0][0], g_st.depth[0][1], vk_state_field(VKS_COLOR_BLEND_MASK, (const uint8_t *)&g_st.color),
                  g_st.channel_mask, vk_state_field(VKS_MS_A2C, g_st.ms), vk_state_field(VKS_DS_DEPTH_TEST, g_st.ds),
                  vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds), vk_state_field(VKS_DS_DEPTH_FUNC, g_st.ds),
-                 vk_state_field(VKS_DS_STENCIL_TEST, g_st.ds), vk_state_field(VKS_POLY_CULL, (const uint8_t *)&g_st.poly));
+                 vk_state_field(VKS_DS_STENCIL_TEST, g_st.ds), vk_state_field(VKS_POLY_CULL, (const uint8_t *)&g_st.poly),
+                 device->x, device->y, device->width, device->height, sc->offset.x, sc->offset.y,
+                 sc->extent.width, sc->extent.height, p->stage[1] && p->stage[1]->game_composite ? "; scene composite" : "");
     if (p->stage[2] && g_st.nvp > 1) {   // a geometry stage may send a primitive to the other viewports
         char vps[640];
         int m = 0;
@@ -788,7 +793,7 @@ static void draw(VkRec *r, Draw *d) {
     dynamic_state(r, topo);
     bind_vertex_buffers(r, &k);
     uint32_t inst = d->instances ? d->instances : 1;
-    if (vk_trace_active()) {
+    if (vk_trace_full()) {
         char label[96];
         snprintf(label, sizeof label, "draw %llu: vs %.8s fs %.8s, %u x %u%s", (unsigned long long)g_draws,
                  p->stage[0] ? p->stage[0]->key : "-", p->stage[1] ? p->stage[1]->key : "-", d->count, inst,
@@ -876,7 +881,7 @@ H(h_dispatch) {
         return;
     }
     vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipe);
-    if (vk_trace_active()) {
+    if (vk_trace_full()) {
         char label[96];
         snprintf(label, sizeof label, "dispatch %ux%ux%u", g[0], g[1], g[2]);
         vk_gputime_trace_mark(r->cb, label);
