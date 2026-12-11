@@ -553,11 +553,12 @@ help = "when the pools' device-local mirrors are brought up to date: use (the po
 [[option]]
 key = "vk-pools-lazy"
 env = "MTF_VK_POOLS_LAZY"
-type = "bool"
+type = "int"
 default = "1"
 min = 0
-max = 1
-help = "a pool the CPU cannot access is imported when a command first addresses it as a buffer (0: when it is made, as before; vk-memory.md#lazy-import)"
+max = 2
+was_bool = true
+help = "when a pool is imported for the GPU: 0 when the game makes it, on the game's thread (as before 2026-12-08); 1 the same, but a pool the CPU cannot access when a command first addresses it as a buffer; 2 as 1, but a pool the CPU can access on a helper thread, in the order the game made them, or at its first use if that comes first (vk-memory.md#lazy-import)"
 
 [[option]]
 key = "vk-unwritten-inputs"
@@ -1221,8 +1222,9 @@ applies = "live"
 setting = "vk-pools-lazy"
 page = "advanced"
 section = "memory"
-kind = "toggle"
+kind = "choice"
 applies = "restart"
+choices = [{ value = "0", name = "made" }, { value = "1", name = "used" }, { value = "2", name = "background" }]
 
 [[row]]
 setting = "vk-mem-trim"

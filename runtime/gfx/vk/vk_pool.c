@@ -20,6 +20,13 @@
 // wrote are copied to staging and written into the game's memory by the completion thread before the job's other
 // posts (vk-memory.md#copy-mode). A page whose GPU write-back is still pending waits (its CPU bytes would overwrite
 // the GPU's). Copies need the host's write tracking.
+//
+// When a pool is imported (--vk-pools-lazy, vk-memory.md#lazy-import): 0 when the game makes it, on the game's thread;
+// 1 (the default) the same, but a pool the CPU cannot access when a command first addresses it as a buffer; 2 as 1,
+// and a pool the CPU can access by a helper thread (vk_pool_import.c) in the order the game made them, or at its
+// first use if that comes first. In 2 the lock is let go around the driver's import: the pool is IMP_BUSY meanwhile,
+// and a first use or a finalize of it waits (g_import_cond) for the end. A pool is imported once, and never used
+// before its import ended.
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +35,7 @@
 #include "memory/mem.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
+#include "vk_pool_import.h"
 
 typedef struct {
     uint8_t *lo, *hi;          // the imported host range (aligned outwards to the import alignment)
@@ -46,12 +54,17 @@ typedef struct {
     int fresh;                 // copy mode: uploaded whole at the next job
     uint64_t *dirty;           // copy mode: a bit per 4 KiB page the CPU wrote and the GPU has not been given
     uint64_t *wb;              // copy mode: per 4 KiB page, the last job that writes it back (pending until done)
-    int lazy;                  // not imported yet (buf and mem are null): imported when a command first addresses it
+    int imp;                   // IMP_DONE, or not imported yet (buf and mem null): IMP_LAZY, IMP_QUEUED, IMP_BUSY
+    uint64_t id;               // the creation number: with lo, finds the entry again after the lock was let go
     uint64_t *rg;              // --vk-mirror-sync use: a bit per 64 KiB granule the job being recorded reads through
                                // the mirror (asked for its written pages after the recording, then cleared)
 } Import;
 
 enum { M_NONE, M_WANTED, M_ON, M_REFUSED };
+// IMP_DONE: imported (or tried: buf null when the driver refused), or a copy. IMP_LAZY: at its first use only (a pool
+// the CPU cannot access). IMP_QUEUED: the helper's, or its first use's if that comes first. IMP_BUSY: being imported
+// with g_lock let go (vk-pools-lazy 2); never finalized meanwhile (vk_pool_gone waits), so never freed by gc.
+enum { IMP_DONE, IMP_LAZY, IMP_QUEUED, IMP_BUSY };
 enum { GRAN_SHIFT = 16 };
 enum { POOLS_UNDECIDED = -1, POOLS_IMPORT, POOLS_MIRROR, POOLS_COPY };
 typedef struct { uint8_t *host; uint64_t n; } WbRange;
@@ -83,9 +96,10 @@ static uint32_t g_cp_cap;
 
 static Import *g_imp;
 static uint32_t g_nimp, g_cap;
-static PlatMutex g_lock;        // the table (guest threads add, the replay thread looks up)
+static PlatMutex g_lock;        // the table (guest threads add, the replay thread looks up, the helper imports)
+static PlatCond g_import_cond;  // with g_lock: an import with the lock let go ended; a thread waits for one (the hold)
 static VkBuf g_zero;
-static uint64_t g_bytes, g_failed;
+static uint64_t g_bytes, g_failed, g_next_id;
 
 static const VkBufferUsageFlags USAGE =
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
@@ -95,11 +109,18 @@ static const VkBufferUsageFlags USAGE =
 
 // --vk-pools-lazy: a pool the CPU cannot access is imported when a command first addresses it as a buffer, not when
 // it is made. The driver holds every page of an import in RAM; most of such pools are storage of render targets and
-// of textures, which exist as images and are never addressed as buffers. doc: docs/dev/reference/vk-memory.md#lazy-import
-static int g_lazy = -1;
-static uint64_t g_lazy_pools, g_lazy_bytes, g_lazy_imported, g_lazy_imported_bytes;
+// of textures, which exist as images and are never addressed as buffers. 2: the CPU-accessible ones by the helper.
+// doc: docs/dev/reference/vk-memory.md#lazy-import
+static int g_lazy = -1;           // read at the back end's first pool (g_lock)
+static VkPoolImports g_ic;        // the counts (g_lock)
+static uint64_t g_first_ns, g_first_max, g_bg_ns, g_bg_max, g_wait_ns;   // time in the driver's import; waiting
+static uint64_t g_first_queued_bytes;   // the bytes of the first uses of pools that waited for the helper
+static unsigned g_waiting;        // threads in wait_import (the self-tests' hold lets the helper go on then)
+static uint64_t g_hold;           // self-tests: the helper stops after claiming this pool (0: none)
+static int g_held;                // the helper is stopped at g_hold
 
 static int g_import_heap = -1;   // the heap the driver counts imported host memory in (the account's row); -1 none yet
+                                 // (atomic: written by whichever thread imports)
 
 static int import_range(uint8_t *lo, uint64_t size, VkBuffer *buf, VkDeviceMemory *mem) {
     VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
@@ -127,7 +148,7 @@ static int import_range(uint8_t *lo, uint64_t size, VkBuffer *buf, VkDeviceMemor
                                            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, lo};
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &ii, size, (uint32_t)type};
     r = vkAllocateMemory(g_vk.dev, &ai, NULL, mem);
-    if (r == VK_SUCCESS) g_import_heap = (int)g_vk.memp.memoryTypes[type].heapIndex;
+    if (r == VK_SUCCESS) __atomic_store_n(&g_import_heap, (int)g_vk.memp.memoryTypes[type].heapIndex, __ATOMIC_RELAXED);
     if (r != VK_SUCCESS) {
         rt_log("vk pool: importing %llu bytes at %p failed (%s)", (unsigned long long)size, (void *)lo,
                vk_result_name(r));
@@ -141,6 +162,8 @@ static int import_range(uint8_t *lo, uint64_t size, VkBuffer *buf, VkDeviceMemor
 // The first pool decides how pools are read: in place, or through mirrors (above).
 static void decide(const uint8_t *lo, uint64_t n) {   // g_lock held
     g_scan_ns = g_scans = g_sync_jobs = g_copied = g_regions = g_refused = g_gpu_granules = g_made_mirrors = 0;
+    memset(&g_ic, 0, sizeof g_ic);   // the import counts: the last start's stay readable until here (self-tests)
+    g_first_ns = g_first_max = g_bg_ns = g_bg_max = g_wait_ns = g_first_queued_bytes = 0;
     const char *want = g_vkcfg.pools && *g_vkcfg.pools ? g_vkcfg.pools : "auto";
     uint64_t heap = 0;
     for (uint32_t i = 0; i < g_vk.memp.memoryHeapCount; i++)
@@ -190,6 +213,112 @@ static int copy_make(uint8_t *lo, uint64_t size, VkBuf *b) {
                                                                   (unsigned long long)size, (void *)lo), 0);
 }
 
+// ---- imports not made when the pool was (vk-memory.md#lazy-import)
+static Import *find_id(const uint8_t *lo, uint64_t id) {   // g_lock held: the entry made as id, wherever it moved
+    uint32_t a = 0, b = g_nimp;
+    while (a < b) {
+        uint32_t mid = (a + b) / 2;
+        if (g_imp[mid].lo < lo) a = mid + 1;
+        else b = mid;
+    }
+    for (; a < g_nimp && g_imp[a].lo == lo; a++)
+        if (g_imp[a].id == id) return &g_imp[a];
+    return NULL;
+}
+
+// A thread waits for m's import in progress (IMP_BUSY, by another thread with g_lock let go). g_lock held; returns
+// with it held, once that import ended. m is stale afterwards: the table may have moved.
+static void wait_import(Import *m) {
+    const uint8_t *lo = m->lo;
+    uint64_t id = m->id, t0 = plat_now_ns();
+    g_waiting++;
+    plat_cond_broadcast(&g_import_cond);   // the self-tests' hold lets the helper go on
+    const Import *e;
+    while ((e = find_id(lo, id)) && e->imp == IMP_BUSY) plat_cond_wait(&g_import_cond, &g_lock);
+    g_waiting--;
+    uint64_t dt = plat_now_ns() - t0;
+    g_ic.waits++, g_wait_ns += dt;
+    if (dt > g_ic.wait_max_ns) g_ic.wait_max_ns = dt;
+}
+
+// Self-tests: the helper, having claimed the held pool, stops until a thread waits for it or the hold is lifted.
+static void hold_here(void) {   // g_lock held
+    g_held = 1;
+    plat_cond_broadcast(&g_import_cond);
+    while (g_hold && !g_waiting) plat_cond_wait(&g_import_cond, &g_lock);
+    g_held = 0;
+}
+
+// m (IMP_LAZY or IMP_QUEUED, live) imported now, by the helper or at its first use. g_lock held, and held on return;
+// with vk-pools-lazy 2 it is let go around the driver's import (m is IMP_BUSY meanwhile), otherwise kept, as before
+// (vk-pools-lazy 1 imports at the first use under the lock). m is stale afterwards.
+static void import_now(Import *m, int helper) {
+    uint8_t *lo = m->lo;
+    uint64_t n = (uint64_t)(m->hi - m->lo), id = m->id, serial = m->serial;
+    uint32_t flags = m->flags;
+    int was = m->imp, unlocked = g_lazy == 2;
+    m->imp = IMP_BUSY;
+    if (helper && g_hold && serial == g_hold) hold_here();
+    if (unlocked) plat_mutex_unlock(&g_lock);
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    uint64_t t0 = plat_now_ns();
+    int ok = import_range(lo, n, &buf, &mem);
+    uint64_t dt = plat_now_ns() - t0;
+    if (ok) vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)buf, "pool %llu flags %#x", (unsigned long long)serial, flags);
+    else rt_say("vk: pool %llu (%llu bytes, flags %#x) could not be imported: draws reading it read zeros",
+                (unsigned long long)serial, (unsigned long long)n, flags);
+    if (unlocked) plat_mutex_lock(&g_lock);
+    Import *e = unlocked ? find_id(lo, id) : m;   // there: an IMP_BUSY entry is never finalized, so never freed
+    e->buf = buf, e->mem = mem, e->imp = IMP_DONE;
+    if (!ok) __atomic_fetch_add(&g_failed, 1, __ATOMIC_RELAXED);
+    if (helper) {
+        g_ic.helper++, g_ic.helper_bytes += n, g_bg_ns += dt;
+        if (dt > g_bg_max) g_bg_max = dt;
+    } else {
+        g_ic.first++, g_ic.first_bytes += n, g_first_ns += dt;
+        if (was == IMP_QUEUED) g_ic.first_queued++, g_first_queued_bytes += n;
+        if (dt > g_first_max) g_first_max = dt;
+    }
+    if (unlocked) plat_cond_broadcast(&g_import_cond);
+}
+
+void vk_pool_bg_import(const uint8_t *lo, uint64_t id) {
+    plat_mutex_lock(&g_lock);
+    Import *m = find_id(lo, id);
+    // Not there (finalized and freed), finalized, or imported at its first use (done or in progress): nothing to do.
+    if (m && m->imp == IMP_QUEUED && !m->dead_after) import_now(m, 1);
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_pool_imports(VkPoolImports *out) {   // after the end: the last start's (its waiting as at its end)
+    plat_mutex_lock(&g_lock);
+    *out = g_ic;
+    if (g_mode != POOLS_UNDECIDED) out->waiting = 0;
+    for (uint32_t i = 0; i < g_nimp && g_mode != POOLS_UNDECIDED; i++)
+        out->waiting += g_imp[i].imp == IMP_QUEUED && !g_imp[i].dead_after;
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_pool_test_hold(uint64_t serial) {
+    plat_mutex_lock(&g_lock);
+    g_hold = serial;
+    plat_cond_broadcast(&g_import_cond);
+    plat_mutex_unlock(&g_lock);
+}
+
+int vk_pool_test_held(uint64_t timeout_ns) {
+    uint64_t end = plat_now_ns() + timeout_ns;
+    plat_mutex_lock(&g_lock);
+    while (!g_held) {
+        uint64_t now = plat_now_ns();
+        if (now >= end || !plat_cond_wait_ns(&g_import_cond, &g_lock, end - now)) break;
+    }
+    int held = g_held;
+    plat_mutex_unlock(&g_lock);
+    return held;
+}
+
 void vk_pool_made(const GfxPool *p) {
     if (!p->mem || !p->size) return;   // a virtual pool: its pages are imported as part of physical pools
     uint64_t a = g_vk.caps.host_import && g_vk.caps.import_align ? g_vk.caps.import_align : 4096;
@@ -197,6 +326,8 @@ void vk_pool_made(const GfxPool *p) {
     uint8_t *hi = (uint8_t *)(((uintptr_t)p->mem + p->size + a - 1) & ~(uintptr_t)(a - 1));
     plat_mutex_lock(&g_lock);
     if (g_mode == POOLS_UNDECIDED) decide(lo, (uint64_t)(hi - lo));
+    if (g_lazy < 0) g_lazy = (int)cfg_int("vk-pools-lazy");
+    int lazy = g_lazy;
     for (uint32_t i = 0; i < g_nimp; i++)   // two pools in one aligned stretch: a page shared at the seam
         if (!g_imp[i].dead_after && lo < g_imp[i].hi && hi > g_imp[i].lo) {
             rt_log("vk pool: pool %llu at %p overlaps import of pool %llu: its seam pages are imported once",
@@ -211,11 +342,13 @@ void vk_pool_made(const GfxPool *p) {
     VkBuf own = {0};
     int copy = g_mode == POOLS_COPY;
     uint64_t n = (uint64_t)(hi - lo);
-    if (g_lazy < 0) g_lazy = (int)cfg_int("vk-pools-lazy");
-    int lazy = g_lazy && !copy && (p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
-    if (lazy) g_lazy_pools++, g_lazy_bytes += n;
-    else if (copy ? !copy_make(lo, n, &own) : !import_range(lo, n, &buf, &mem)) {
-        g_failed++;
+    // doc: docs/dev/reference/vk-memory.md#lazy-import
+    int imp = copy || !lazy                                       ? IMP_DONE
+              : p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS ? IMP_LAZY
+              : lazy == 2                                      ? IMP_QUEUED
+                                                               : IMP_DONE;
+    if (imp == IMP_DONE && (copy ? !copy_make(lo, n, &own) : !import_range(lo, n, &buf, &mem))) {
+        __atomic_fetch_add(&g_failed, 1, __ATOMIC_RELAXED);
         rt_say("vk: pool %llu (%llu bytes, flags %#x) could not be %s: draws reading it read zeros",
                (unsigned long long)p->serial, (unsigned long long)p->size, p->flags, copy ? "copied" : "imported");
         return;
@@ -231,21 +364,37 @@ void vk_pool_made(const GfxPool *p) {
     if (g_nimp == g_cap) {
         g_cap = g_cap ? g_cap * 2 : 256;
         g_imp = realloc(g_imp, g_cap * sizeof *g_imp);
+        if (!g_imp) rt_fatal("vk: out of host memory for the pools' table");
     }
     uint32_t i = 0;
     while (i < g_nimp && g_imp[i].lo < lo) i++;
     memmove(&g_imp[i + 1], &g_imp[i], (g_nimp - i) * sizeof *g_imp);
-    g_imp[i] = (Import){lo, hi, p->serial, p->flags, buf, mem, 0, M_NONE, 0, 0, 0, own, NULL, copy, copy, dirty, wb, lazy};
+    uint64_t id = ++g_next_id;
+    g_imp[i] = (Import){.lo = lo, .hi = hi, .serial = p->serial, .flags = p->flags, .buf = buf, .mem = mem,
+                        .mstate = M_NONE, .mirror = own, .copy = copy, .fresh = copy, .dirty = dirty, .wb = wb,
+                        .imp = imp, .id = id};
     g_nimp++;
-    g_bytes += (uint64_t)(hi - lo);
+    g_bytes += n;
+    if (imp == IMP_LAZY) g_ic.lazy++, g_ic.lazy_bytes += n;
+    if (imp == IMP_QUEUED) g_ic.queued++, g_ic.queued_bytes += n;
     plat_mutex_unlock(&g_lock);
+    if (imp == IMP_QUEUED) vk_pool_bg_add(lo, id);   // after the table has it, with g_lock let go (taken alone)
 }
 
 void vk_pool_gone(const GfxPool *p) {
-    uint64_t f = vk_sync_fence();
     plat_mutex_lock(&g_lock);
-    for (uint32_t i = 0; i < g_nimp; i++)
-        if (g_imp[i].serial == p->serial && !g_imp[i].dead_after) g_imp[i].dead_after = f ? f : 1;
+    for (uint32_t i = 0; i < g_nimp; i++) {
+        Import *m = &g_imp[i];
+        if (m->serial != p->serial || m->dead_after) continue;
+        if (m->imp == IMP_BUSY) {   // being imported with the lock let go: finalized once that ended
+            wait_import(m);
+            i = UINT32_MAX;   // the table may have moved: from the start again
+            continue;
+        }
+        if (m->imp == IMP_QUEUED) g_ic.dropped++;   // never imported: the helper passes it by
+        uint64_t f = vk_sync_fence();
+        m->dead_after = f ? f : 1;
+    }
     plat_mutex_unlock(&g_lock);
 }
 
@@ -318,19 +467,12 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
     }
     plat_mutex_lock(&g_lock);
     Import *m = find(host);
-    int ok = m != NULL;
-    if (ok && m->lazy) {   // the first command that addresses this pool as a buffer: imported now (replay thread)
-        m->lazy = 0;
-        if (import_range(m->lo, (uint64_t)(m->hi - m->lo), &m->buf, &m->mem)) {
-            vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)m->buf, "pool %llu flags %#x", (unsigned long long)m->serial, m->flags);
-            g_lazy_imported++, g_lazy_imported_bytes += (uint64_t)(m->hi - m->lo);
-        } else {
-            g_failed++;
-            rt_say("vk: pool %llu (%llu bytes, flags %#x) could not be imported: draws reading it read zeros",
-                   (unsigned long long)m->serial, (unsigned long long)(m->hi - m->lo), m->flags);
-        }
+    while (m && m->imp != IMP_DONE) {   // the first command that addresses this pool as a buffer (replay thread)
+        if (m->imp == IMP_BUSY) wait_import(m);   // the helper is importing it: its end awaited, never half of it
+        else import_now(m, 0);
+        m = find(host);
     }
-    ok = ok && m->buf != VK_NULL_HANDLE;
+    int ok = m && m->buf != VK_NULL_HANDLE;
     if (ok) {
         uint64_t to_end = (uint64_t)(m->hi - host);
         *out = (VkSpan){m->buf, (VkDeviceSize)(host - m->lo), host, run < to_end ? run : to_end};
@@ -446,9 +588,9 @@ static void account_probe(void) {
     }
     free(p);
     // An import is the game's own memory, not more memory: the driver counts it in a heap all the same.
-    if (g_import_heap >= 0)
-        ma_set(ma_row(g_import_heap, "NVN pools imported (guest memory counted by the driver)", NULL),
-               imported, imported);
+    int heap_row = __atomic_load_n(&g_import_heap, __ATOMIC_RELAXED);
+    if (heap_row >= 0)
+        ma_set(ma_row(heap_row, "NVN pools imported (guest memory counted by the driver)", NULL), imported, imported);
     for (int w = 0; w < 2; w++)
         for (int k = 0; k < NCLASS; k++)
             if (c[w][k] || ma_bytes(ma_row(MA_HOST, NAME[k], w ? MEM_ROW_ALIAS : MEM_ROW_HEAP)))
@@ -784,14 +926,40 @@ VkBuffer vk_pool_zero(VkDeviceSize *size) {
     return g_zero.buf;
 }
 
-void vk_pool_destroy(void) {
-    uint32_t mirrored = 0, copies = 0;
-    if (g_lazy_pools)
+// The end of the run's lines of the imports not made when the pool was (vk-memory.md#lazy-import).
+static void imports_log(void) {
+    VkPoolImports c;
+    vk_pool_imports(&c);
+    g_ic.waiting = c.waiting;
+    uint64_t lazy_first = c.first - c.first_queued, lazy_first_bytes = c.first_bytes - g_first_queued_bytes;
+    if (c.lazy)
         rt_log("vk pool: %llu pools the CPU cannot access (%.1f MiB) were not imported when made; %llu of them (%.1f "
                "MiB) were imported when a command first addressed them as buffers",
-               (unsigned long long)g_lazy_pools, g_lazy_bytes / 1048576.0, (unsigned long long)g_lazy_imported,
-               g_lazy_imported_bytes / 1048576.0);
-    g_lazy_pools = g_lazy_bytes = g_lazy_imported = g_lazy_imported_bytes = 0, g_lazy = -1;
+               (unsigned long long)c.lazy, c.lazy_bytes / 1048576.0, (unsigned long long)lazy_first,
+               lazy_first_bytes / 1048576.0);
+    if (c.first)
+        rt_log("vk pool: the imports at a first use took %.1f ms of the threads that first used the pools (in the "
+               "game, the replay thread), %.2f ms the longest", g_first_ns / 1e6, g_first_max / 1e6);
+    if (c.queued)
+        rt_log("vk pool: background import (vk-pools-lazy 2): %llu pools the CPU can access (%.1f MiB) were given to "
+               "the helper when made; it imported %llu (%.1f MiB) in %.1f ms of the driver's time (%.2f ms the "
+               "longest); %llu (%.1f MiB) were imported at their first use before it reached them; %llu were "
+               "finalized before either; %llu still waited at the end. %llu waits for an import in progress, %.2f ms "
+               "in all, %.2f ms the longest", (unsigned long long)c.queued, c.queued_bytes / 1048576.0,
+               (unsigned long long)c.helper, c.helper_bytes / 1048576.0, g_bg_ns / 1e6, g_bg_max / 1e6,
+               (unsigned long long)c.first_queued, g_first_queued_bytes / 1048576.0, (unsigned long long)c.dropped,
+               (unsigned long long)c.waiting, (unsigned long long)c.waits, g_wait_ns / 1e6, c.wait_max_ns / 1e6);
+}
+
+void vk_pool_destroy(void) {
+    uint32_t mirrored = 0, copies = 0;
+    plat_mutex_lock(&g_lock);
+    g_hold = 0;   // a self-test's hold lifted: the helper ends the import it holds
+    plat_cond_broadcast(&g_import_cond);
+    plat_mutex_unlock(&g_lock);
+    vk_pool_bg_stop();   // joined: no import runs from here on, and none waits
+    imports_log();
+    g_lazy = -1, g_next_id = 0;
     for (uint32_t i = 0; i < g_nimp; i++) {
         if (g_imp[i].mstate == M_ON) vk_buf_free(&g_imp[i].mirror), mirrored++;
         free(g_imp[i].gw), free(g_imp[i].dirty), free(g_imp[i].wb), free(g_imp[i].rg);
@@ -824,4 +992,5 @@ void vk_pool_destroy(void) {
     vk_buf_free(&g_zero);
     rt_log("vk pool: %llu bytes were imported at the end, %llu pools could not be", (unsigned long long)g_bytes,
            (unsigned long long)g_failed);
+    g_bytes = 0, g_failed = 0;   // the next start's own (self-tests restart the back end)
 }

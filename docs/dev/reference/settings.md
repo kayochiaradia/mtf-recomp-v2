@@ -161,7 +161,7 @@ value valid for the target and, for a strict row, one of its choices) and lists 
 
 An option that keeps its name but goes from on and off to a number, its old values meaning the same numbers, says
 `was_bool = true` in the table (`CfgOption.was_bool`). The generator accepts it only on an `int` whose range holds 0
-and 1. Such an option:
+and 1. Today: `vk-pools-lazy` (0, 1 and 2 since 2026-12-11; it was a bool, its default 1 unchanged). Such an option:
 
 - in `settings.toml`: an earlier version's `true` reads as `1` and `false` as `0`, with a `cfg:` line in the log; the
   next save writes the number (`cfg_store.c`, `on_entry`). A string stays refused, as for any `int`;
@@ -277,7 +277,10 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     registered as `main.c` does, the file read) has each value from the file, and the modules read it;
   - `settings-old-names`: an alias on a made-up table from the command line (`--fast 0`, bare, `--fast=7` refused),
     the environment and the file (read, rewritten under the new key; the new name first or after it wins; a wrong
-    type refused), with the new name winning in each layer; the real table's `--vsync` an option word.
+    type refused), with the new name winning in each layer; the real table's `--vsync` an option word;
+  - `settings-old-types`: on the run's table, `vk-pools-lazy = false` read as 0 and written back as `0`, `true` as 1,
+    `2` as 2, `3` and `"2"` refused; a bare `--vk-pools-lazy` is 1 and leaves the next option's words alone,
+    `--vk-pools-lazy 2` is 2; `cfg_option_words` agrees.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
   hooks checks, the three outputs, check mode, `was_bool` and its refusals) and the real table's outputs against the
   committed files.

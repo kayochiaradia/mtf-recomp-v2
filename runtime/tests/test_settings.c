@@ -301,6 +301,58 @@ static void t_old_names(Cpu *c) {
     cfg_store_free(s);
 }
 
+static const char *no_env(void *ctx, const char *name);
+
+// ---- an option that was a bool and takes a number now (the run's vk-pools-lazy, CfgOption.was_bool): an earlier
+// version's true and false in the file read as 1 and 0 and are written as numbers at the next save; a bare
+// --vk-pools-lazy is 1 and leaves the next option alone. doc: docs/dev/reference/settings.md#old-types
+static const char *lazy_from(const char *const *argv, const char *name, const char *text, CfgStore **out) {
+    char *args[8] = {"mtf-recomp"}, root[1200], path[1200];
+    int argc = 1;
+    for (; argv && *argv && argc < 7; argv++) args[argc++] = (char *)*argv;
+    path_of("root", root, sizeof root);
+    CfgSources src = {argc, args, root, no_env, NULL};
+    *out = cfg_store_new(&CFG_TABLE, &src);
+    if (name) {
+        path_of(name, path, sizeof path);
+        write_file(path, text);
+        cfg_store_load(*out, path);
+    }
+    return cfg_store_get(*out, cfg_store_find(*out, "vk-pools-lazy"));
+}
+
+static void t_old_types(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    CfgStore *s;
+    int lazy = cfg_store_find(cfg_main(), "vk-pools-lazy");
+    CHECK(lazy >= 0 && CFG_TABLE.options[lazy].type == CFG_INT && CFG_TABLE.options[lazy].was_bool);
+    CHECK(is(lazy_from(NULL, "t1.toml", "vk-pools-lazy = false\n", &s), "0"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "vk-mem-trim"), "0", why, sizeof why), CFG_SET_DONE);   // a save
+    path_of("t1.toml", path, sizeof path);
+    char *text = read_file(path);
+    CHECK(strstr(text, "\nvk-pools-lazy = 0\n") && !strstr(text, "vk-pools-lazy = false"));
+    free(text);
+    cfg_store_free(s);
+    // true, a number, one out of range (the default), a string (the default)
+    static const char *const FILES[][2] = {{"vk-pools-lazy = true\n", "1"}, {"vk-pools-lazy = 2\n", "2"},
+                                           {"vk-pools-lazy = 3\n", "1"}, {"vk-pools-lazy = \"2\"\n", "1"}};
+    for (int k = 0; k < 4; k++) {
+        char name[32];
+        snprintf(name, sizeof name, "t%d.toml", k + 2);
+        CHECK(is(lazy_from(NULL, name, FILES[k][0], &s), FILES[k][1]));
+        cfg_store_free(s);
+    }
+    const char *bare[] = {"--vk-pools-lazy", "--vk-mem-trim", "0", NULL}, *two[] = {"--vk-pools-lazy", "2", NULL};
+    CHECK(is(lazy_from(bare, NULL, NULL, &s), "1"));
+    CHECK(is(cfg_store_get(s, cfg_store_find(s, "vk-mem-trim")), "0"));   // the next option kept its own word
+    cfg_store_free(s);
+    CHECK(is(lazy_from(two, NULL, NULL, &s), "2"));
+    cfg_store_free(s);
+    CHECK(cfg_option_words("--vk-pools-lazy", "--x") == 1 && cfg_option_words("--vk-pools-lazy", "2") == 2);
+    CHECK(cfg_option_words("--vk-pools-lazy", NULL) == 1 && cfg_option_words("--vk-pools-lazy", "x") == 1);
+}
+
 // ---- lines this version does not use are kept, and written back as they were
 static void t_unknown_kept(Cpu *c) {
     (void)c;
@@ -753,6 +805,7 @@ const SelfTest st_settings[] = {
     {"settings-bad-values", NULL, t_bad_values},
     {"settings-round-trip", NULL, t_round_trip},
     {"settings-old-names", NULL, t_old_names},
+    {"settings-old-types", NULL, t_old_types},
     {"settings-unknown-kept", NULL, t_unknown_kept},
     {"settings-not-written", NULL, t_default_and_cmd_not_written},
     {"settings-visibility", NULL, t_visibility},

@@ -222,10 +222,12 @@ static const CfgOption OPTIONS[] = {
         "after its recording, in a command buffer run before it) or job (every pool read in the last "
         "three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)",
      -1, 0},
-    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_BOOL, "1", 0, 1,
-     "a pool the CPU cannot access is imported when a command first addresses it as a buffer (0: when "
-        "it is made, as before; vk-memory.md#lazy-import)",
-     30, 0},
+    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "1", 0, 2,
+     "when a pool is imported for the GPU: 0 when the game makes it, on the game's thread (as before "
+        "2026-12-08); 1 the same, but a pool the CPU cannot access when a command first addresses it as "
+        "a buffer; 2 as 1, but a pool the CPU can access on a helper thread, in the order the game made "
+        "them, or at its first use if that comes first (vk-memory.md#lazy-import)",
+     30, 1},
     {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
      "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the "
         "console (0: undefined, as before 2026-12-08; vk-pipelines.md#module-variants)",
@@ -577,8 +579,9 @@ static const CfgChoice CHOICES_vk_viewport_fix[] = {
 };
 
 static const CfgChoice CHOICES_vk_pools_lazy[] = {
-    {"1", "value.on", NULL},
-    {"0", "value.off", NULL},
+    {"0", "setting.vk-pools-lazy.choice.made", "setting.vk-pools-lazy.choice.made.help"},
+    {"1", "setting.vk-pools-lazy.choice.used", "setting.vk-pools-lazy.choice.used.help"},
+    {"2", "setting.vk-pools-lazy.choice.background", "setting.vk-pools-lazy.choice.background.help"},
 };
 
 static const CfgChoice CHOICES_vk_mem_trim[] = {
@@ -796,10 +799,10 @@ static const CfgRow ROWS[] = {
      .label = "setting.vk-viewport-fix.label", .help = "setting.vk-viewport-fix.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
     {.id = "vk-pools-lazy", .option = 55 /* vk-pools-lazy */, .page = 5, .section = 15, .order = 0,
-     .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_pools_lazy, .nchoices = 2,
+     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_pools_lazy, .nchoices = 3,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-pools-lazy.label", .help = "setting.vk-pools-lazy.help", .value_default = NULL,
-     .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
+     .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
     {.id = "vk-mem-trim", .option = 29 /* vk-mem-trim */, .page = 5, .section = 15, .order = 1,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_mem_trim, .nchoices = 2, .list = -1,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
