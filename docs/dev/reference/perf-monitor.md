@@ -128,6 +128,11 @@ All the frame numbers are the game's presents (the pictures it hands to the syst
   waits and Submits are not timed by v2 ("-"). A first reading, or one after 2 s away, shows "-".
 - **The footer** (Dev): the version, the processor's and the GPU's names, the driver, and the render size.
 
+Every word the monitor draws is a text key in the menu's language (`ui.perf.*` in `assets/strings/<language>.json`,
+English and Brazilian Portuguese, as the menu's: `ui.md#texts`), the Dev lines' names and formats ("{used} of
+{budget} GB", "Resolution {w}x{h} to {out_w}x{out_h} ({share}%)") and "FPS" and "1% low" included (plano-23 stage 1;
+before, those were English in the code).
+
 ### How it looks
 
 Longshot's, element by element (`../../research/perf-monitor-longshot.md`): no plate, every text outlined; a point is
@@ -226,7 +231,8 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
   the shaders were built in marked once it is complete; no reading without a present half a second past the last
   one, a reading at the moment after a whole second, then 0 and nothing shown; the Dev lines' formats ("-" at the
   first reading, VRAM over its budget, the PC's RAM "1.5 GB, PC 21.0 of 64.0 GB", CPU "3% of 12 logical CPUs", the
-  render lines); the target 16.7 ms under a 144 Hz display and 20 ms under a 50 Hz one with V-Sync; Steady, the
+  render lines, and the same lines in Brazilian Portuguese: "9.0 de 8.0 GB", "3% de 12 CPUs lógicas", "Resolução
+  1920x1080 para 2560x1440 (75%)"); the target 16.7 ms under a 144 Hz display and 20 ms under a 50 Hz one with V-Sync; Steady, the
   grades, the graph's top, the hardware names, the settings' values.
 - `perf-place`: the default corner is the top right; for every level, at the three menu sizes, in English and
   Portuguese, and in 1280 x 720, 1920 x 1080, 2560 x 1440, 3840 x 2160 and 2560 x 1080 windows: the point and the

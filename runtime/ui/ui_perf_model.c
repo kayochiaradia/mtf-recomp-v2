@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ui_strings.h"
+
 #define MS 1000000ull
 #define TEXTS_NS (250 * MS)    // the texts: four times a second
 #define HALF_NS (500 * MS)     // the rate, the frame time, the GPU's time, the Dev lines: the last half second
@@ -256,6 +258,30 @@ static void per_frame_line(char *b, size_t n, uint64_t moved, int frames) {
     else snprintf(b, n, "%llu", (unsigned long long)((moved + (uint64_t)frames / 2) / (uint64_t)frames));
 }
 
+// The footer's render lines in the menu's language (ui.perf.render.*): the game's picture and the window's, the share
+// of the window's width it has, and what made it fit (no upscaler yet: a plain stretch). doc:
+// docs/dev/reference/perf-monitor.md#what-it-shows
+static void render_lines(UiPerfStats *s, const GfxPerfCounters *c) {
+    char w[16], h[16], ow[16], oh[16], share[16];
+    int native = c->in_w == c->out_w && c->in_h == c->out_h;
+    snprintf(w, sizeof w, "%u", c->in_w), snprintf(h, sizeof h, "%u", c->in_h);
+    snprintf(ow, sizeof ow, "%u", c->out_w), snprintf(oh, sizeof oh, "%u", c->out_h);
+    snprintf(share, sizeof share, "%u", (200u * c->in_w + c->out_w) / (2u * c->out_w));
+    if (native) ui_strf(s->render[0], sizeof s->render[0], "ui.perf.render.native", "w", w, "h", h, NULL);
+    else
+        ui_strf(s->render[0], sizeof s->render[0], "ui.perf.render.scaled", "w", w, "h", h, "out_w", ow, "out_h", oh,
+                "share", share, NULL);
+    ui_strf(s->render[1], sizeof s->render[1], "ui.perf.render.methods", "upscaling",
+            ui_str(native ? "ui.perf.upscaling.off" : "ui.perf.upscaling.stretched"), "fxaa",
+            ui_str(c->fxaa ? "ui.perf.on" : "ui.perf.off"), NULL);
+}
+
+// One decimal of a size in GiB, as the Dev lines show it.
+static const char *gb(char *b, size_t n, double bytes) {
+    snprintf(b, n, "%.1f", bytes / GIB);
+    return b;
+}
+
 // The Dev lines (every half second): the counters' growth since the last reading by the frames presented in that
 // time; a first reading, or one after 2 s away, has no stretch yet: "-". VRAM, textures and pipelines are now's.
 static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
@@ -270,8 +296,11 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     uint64_t used = 0, budget = 0;
     int vram = src->gpu_memory(&used, &budget);
     s->vram_over = vram && budget && used > budget;
+    char a[16], b[16], d[16];
     if (!vram) snprintf(t[0], sizeof t[0], "-");
-    else if (budget) snprintf(t[0], sizeof t[0], "%.1f of %.1f GB", used / GIB, budget / GIB);
+    else if (budget)
+        ui_strf(t[0], sizeof t[0], "ui.perf.dev.vram.value", "used", gb(a, sizeof a, (double)used), "budget",
+                gb(b, sizeof b, (double)budget), NULL);
     else snprintf(t[0], sizeof t[0], "%.1f GB", used / GIB);
     if (known) snprintf(t[1], sizeof t[1], "%llu, %.1f GB", (unsigned long long)c.textures, c.texture_bytes / GIB);
     else snprintf(t[1], sizeof t[1], "-");
@@ -293,24 +322,18 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     else snprintf(t[10], sizeof t[10], "-");
     uint64_t proc = 0, used_ram = 0, total = 0, cpu_ns = src->process_cpu_ns();
     if (src->ram(&proc, &used_ram, &total) && total)   // the PC's: this process's private RAM, the PC's in use of its total
-        snprintf(t[UI_PERF_DEV_RAM], sizeof t[0], "%.1f GB, PC %.1f of %.1f GB", proc / GIB, used_ram / GIB, total / GIB);
+        ui_strf(t[UI_PERF_DEV_RAM], sizeof t[0], "ui.perf.dev.ram.value", "process", gb(a, sizeof a, (double)proc),
+                "used", gb(b, sizeof b, (double)used_ram), "total", gb(d, sizeof d, (double)total), NULL);
     else snprintf(t[UI_PERF_DEV_RAM], sizeof t[0], "-");
     uint32_t ncpu = src->cpus();   // this process's CPU time over the half second, of all the PC's logical processors
-    if (secs > 0 && ncpu && cpu_ns >= m->dev_cpu_ns)
-        snprintf(t[UI_PERF_DEV_CPU], sizeof t[0], "%.0f%% of %u logical CPUs",
-                 100.0 * (double)(cpu_ns - m->dev_cpu_ns) / 1e9 / secs / ncpu, ncpu);
-    else snprintf(t[UI_PERF_DEV_CPU], sizeof t[0], "-");
+    if (secs > 0 && ncpu && cpu_ns >= m->dev_cpu_ns) {
+        snprintf(a, sizeof a, "%.0f", 100.0 * (double)(cpu_ns - m->dev_cpu_ns) / 1e9 / secs / ncpu);
+        snprintf(b, sizeof b, "%u", ncpu);
+        ui_strf(t[UI_PERF_DEV_CPU], sizeof t[0], "ui.perf.dev.cpu.value", "share", a, "n", b, NULL);
+    } else snprintf(t[UI_PERF_DEV_CPU], sizeof t[0], "-");
     m->dev_cpu_ns = cpu_ns;
     s->render[0][0] = s->render[1][0] = 0;
-    if (known && c.in_w && c.in_h && c.out_w && c.out_h) {   // no upscaler: the picture stretched to the window
-        int native = c.in_w == c.out_w && c.in_h == c.out_h;
-        unsigned share = (200u * c.in_w + c.out_w) / (2u * c.out_w);
-        if (native) snprintf(s->render[0], sizeof s->render[0], "Resolution %ux%u (100%%)", c.in_w, c.in_h);
-        else
-            snprintf(s->render[0], sizeof s->render[0], "Resolution %ux%u to %ux%u (%u%%)", c.in_w, c.in_h, c.out_w,
-                     c.out_h, share);
-        snprintf(s->render[1], sizeof s->render[1], "Upscaling: off%s, FXAA: %s", native ? "" : " (stretched)", c.fxaa ? "on" : "off");
-    }
+    if (known && c.in_w && c.in_h && c.out_w && c.out_h) render_lines(s, &c);
     *l = c;
     m->dev_at = now, m->have_dev = 1;
 }

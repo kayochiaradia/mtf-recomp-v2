@@ -34,3 +34,13 @@ int ui_text_wrap(UiList *l, float x, float top, float width, float line_h, int m
 // units; returns its advance.
 float ui_icon(UiList *l, float cx, float cy, uint32_t cp, const char *family, int position, const char *key,
               float size, uint32_t rgba);
+
+// The self-tests' view of the single lines (ui_text) and icons the next draws make: each one's extent across, in
+// window pixels, the clip it was drawn under, and its first characters. ui_text_record(out, cap, &n) starts it, NULL
+// stops it. Wrapped paragraphs are not recorded (they wrap to their width). doc: docs/dev/reference/ui.md#how-to-test-it
+typedef struct {
+    float x0, x1;            // the line's or icon's left and right edges, pixels
+    int32_t clip0, clip1;    // the clip's left and right then, pixels
+    char text[48];
+} UiTextSeen;
+void ui_text_record(UiTextSeen *out, int cap, int *n);

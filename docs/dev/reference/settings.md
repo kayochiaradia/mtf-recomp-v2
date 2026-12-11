@@ -3,7 +3,8 @@
 ## What it is
 
 Every option of the runtime comes from one declarative table, `runtime/core/base/cfg_table.toml`: the command line's
-`--key`, the environment's `MTF_...` variable, the default (what the console does), the check, the `--help` line.
+`--key`, the environment's `MTF_...` variable, the default (what the console does, or the measured better PC way where
+AGENTS.md's "PC first" allows it), the check, the `--help` line.
 Options with a **row** are the player's settings. A player setting is:
 
 - saved in `settings.toml`;
@@ -206,6 +207,16 @@ counts); a capability rule asks the owner's hook now, and no hook counts as abse
 that fails, so the menu can say why ("shown when the keyboard plays", "shown when this PC has more than one graphics
 card").
 
+### The Advanced tab
+
+A switch gets a row there only if a helper would ask a player to flip it (to compare, or to name a failing GPU job in
+the log). An "as before <date>" switch, one that keeps the old way only to compare against, loses its row two releases
+after its default was proven (`docs/tested/settings.md`); it stays an option of the command line. Switches that need a
+development PC have no row: `vk-translate` (the project's shader tools) and `vk-validation` (the Vulkan SDK) were
+removed in plano-23 stage 1. A settings file that still names one keeps the line and warns that it is not a player
+setting (Precedence, above). The tab's first section, Pacing, holds `slot-phase`, the expert row that left the
+Display tab.
+
 ### Restoring defaults
 
 `CFG_RESTORE_ROW` puts one row back. `CFG_RESTORE_PAGE` does every row of a page and of the pages its links open
@@ -227,8 +238,10 @@ The launcher's block: `config` names `{data}/config/settings.toml` in TOML; each
 ## What the console does
 
 The console's own settings (language, controllers, vibration) live in the system settings, not in the game. The
-game has no settings of its own beyond its saves. Every default here is what the console does, so a player who
-changes nothing gets the console's behaviour; the texts say so for each setting.
+game has no settings of its own beyond its saves. A default here is what the console does, so a player who changes
+nothing gets the console's behaviour, unless AGENTS.md's "PC first" made a way measured better on a PC the default;
+the console's way is then one of the row's values. The menu's fact says "Default", not "the game's default", for
+that reason; the texts say which value is the console's.
 
 ## What we do the same and where we differ
 
@@ -258,6 +271,9 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
   - `settings-live-rows`: on the run's table, no live row without an applier, and each live row's module copy
     changing through the menu;
   - `settings-players`: the players' and keys' checks on the run's table, through the menu and through a file;
+  - `settings-removed-rows`: an old file naming `vk-translate` and `vk-validation`, rows no more, is read without
+    error on the run's table: both stay at their defaults, the line after them is read, and both lines are kept when
+    the file is written again;
   - `settings-next-start`: one start changes every row through the menu, a second start (a new store, the modules
     registered as `main.c` does, the file read) has each value from the file, and the modules read it;
   - `settings-old-names`: an alias on a made-up table from the command line (`--fast 0`, bare, `--fast=7` refused),

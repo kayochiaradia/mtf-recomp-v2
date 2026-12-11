@@ -1,7 +1,8 @@
 # The runtime's settings: the one declarative table (AGENTS.md; docs/dev/reference/settings.md).
 #
 # Every option of the runtime is an [[option]] here: the command line's --key, the environment's variable, the default
-# (what the console does), the check, the --help line. A [[row]] that names an option makes it a player setting: it is
+# (what the console does, or the measured better PC way where AGENTS.md "PC first" allows it, the console's way kept as a
+# value), the check, the --help line. A [[row]] that names an option makes it a player setting: it is
 # saved in settings.toml, shown in the in-game menu, listed in docs/user/settings.md and, unless it says otherwise, in
 # recomplauncher.json. A [[row]] without a setting is a link to a page.
 #
@@ -41,10 +42,17 @@ owner = "runtime/input"
 
 # ---- pages: the tabs in order, then the pages links open
 
+# The window and how pictures reach the monitor (plano-23 section 3: Display and Graphics as two tabs, as mkw has).
+[[page]]
+id = "display"
+tab = true
+sections = ["window", "sync", "play", "gpu"]
+
+# How the game draws its picture.
 [[page]]
 id = "graphics"
 tab = true
-sections = ["display", "quality", "window", "gpu"]
+sections = ["quality", "resolution", "aa"]
 
 [[page]]
 id = "sound"
@@ -59,7 +67,7 @@ sections = ["players", "keyboard", "buttons", "vibration"]
 [[page]]
 id = "game"
 tab = true
-sections = ["language", "amiibo"]
+sections = ["language", "console", "amiibo"]
 
 # The menu itself: its language and size, the performance monitor, and the About page.
 [[page]]
@@ -72,7 +80,7 @@ id = "advanced"
 tab = true
 notice = true
 advanced = true
-sections = ["rendering", "memory", "shaders", "diagnostics", "system"]
+sections = ["pacing", "rendering", "memory", "shaders", "diagnostics", "system"]
 
 [[page]]
 id = "players"
@@ -888,42 +896,45 @@ help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo
 
 [[row]]
 setting = "fullscreen"
-page = "graphics"
-section = "display"
+page = "display"
+section = "window"
+kind = "toggle"
+applies = "live"
+
+# Labelled V-Sync, as every reference names it; the four stored values are the Vulkan present modes (vk-present.md).
+[[row]]
+setting = "present-mode"
+page = "display"
+section = "sync"
+kind = "choice"
+applies = "live"
+choices = [{ value = "fifo" }, { value = "mailbox" }, { value = "immediate" }, { value = "auto" }]
+
+[[row]]
+setting = "cursor-hide"
+page = "display"
+section = "play"
 kind = "toggle"
 applies = "live"
 
 [[row]]
-setting = "present-mode"
-page = "graphics"
-section = "display"
-kind = "choice"
+setting = "keep-awake"
+page = "display"
+section = "play"
+kind = "toggle"
 applies = "live"
-choices = [{ value = "auto" }, { value = "fifo" }, { value = "mailbox" }, { value = "immediate" }]
+visible = [{ capability = "keep-awake" }]
 
 [[row]]
-setting = "slot-phase"
-page = "graphics"
-section = "display"
-kind = "choice"
-applies = "live"
-choices = [{ value = "follow" }, { value = "fixed" }]
-
-[[row]]
-setting = "console-mode"
-page = "graphics"
-section = "quality"
+setting = "vk-device"
+page = "display"
+section = "gpu"
 kind = "choice"
 applies = "restart"
-choices = [{ value = "docked" }, { value = "handheld" }]
-
-[[row]]
-setting = "output-lines"
-page = "graphics"
-section = "quality"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1440" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
+choices = [{ value = "-1", name = "auto" }]
+list = "gpus"
+visible = [{ capability = "several-gpus" }]
+launcher = false   # the GPUs are known only to the game
 
 [[row]]
 setting = "game-scene-scale"
@@ -932,38 +943,22 @@ section = "quality"
 kind = "toggle"
 applies = "restart"
 
+# 1440 is no row value: the game's own size is 2560x1440, so it was the same picture as "game" (plano-23 finding C).
+# The command line still takes it.
+[[row]]
+setting = "output-lines"
+page = "graphics"
+section = "resolution"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
+
 [[row]]
 setting = "fxaa"
 page = "graphics"
-section = "quality"
+section = "aa"
 kind = "toggle"
 applies = "live"
-
-[[row]]
-setting = "cursor-hide"
-page = "graphics"
-section = "window"
-kind = "toggle"
-applies = "live"
-
-[[row]]
-setting = "keep-awake"
-page = "graphics"
-section = "window"
-kind = "toggle"
-applies = "live"
-visible = [{ capability = "keep-awake" }]
-
-[[row]]
-setting = "vk-device"
-page = "graphics"
-section = "gpu"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "-1", name = "auto" }]
-list = "gpus"
-visible = [{ capability = "several-gpus" }]
-launcher = false   # the GPUs are known only to the game
 
 [[row]]
 setting = "audio-output"
@@ -1142,6 +1137,15 @@ choices = [
     { value = "zh-Hant", label = "language.zh-Hant" },
 ]
 
+# How the game believes the console is used: a console state, like its language, not a quality row (plano-23).
+[[row]]
+setting = "console-mode"
+page = "game"
+section = "console"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "docked" }, { value = "handheld" }]
+
 [[row]]
 id = "amiibo"
 page = "game"
@@ -1196,6 +1200,17 @@ section = "about"
 kind = "link"
 opens = "about"
 
+# The Advanced tab's rule (docs/dev/reference/settings.md#the-advanced-tab): a switch gets a row only if a helper would
+# ask a player to flip it; an "as before <date>" switch loses its row two releases after its default was proven.
+
+[[row]]
+setting = "slot-phase"
+page = "advanced"
+section = "pacing"
+kind = "choice"
+applies = "live"
+choices = [{ value = "follow" }, { value = "fixed" }]
+
 [[row]]
 setting = "vk-indirect-draws"
 page = "advanced"
@@ -1244,6 +1259,7 @@ page = "advanced"
 section = "shaders"
 kind = "toggle"
 applies = "restart"
+visible = [{ setting = "vk-prewarm", is = ["1"] }]   # it prepares nothing without Prepare graphics ahead
 
 [[row]]
 setting = "vk-shader-preload"
@@ -1252,27 +1268,15 @@ section = "shaders"
 kind = "toggle"
 applies = "restart"
 
-[[row]]
-setting = "vk-translate"
-page = "advanced"
-section = "shaders"
-kind = "choice"
-applies = "live"
-choices = [{ value = "0", name = "skip" }, { value = "1", name = "background" }, { value = "2", name = "wait" }]
-
+# vk-translate and vk-validation have no row (plano-23 decision 11): both matter only on a development PC (the project's
+# shader tools, the Vulkan SDK). They stay options of the command line; a settings.toml line of either is kept and
+# warned about as "not a player setting" (docs/dev/reference/settings.md#precedence).
 [[row]]
 setting = "vk-serial"
 page = "advanced"
 section = "diagnostics"
 kind = "toggle"
 applies = "live"
-
-[[row]]
-setting = "vk-validation"
-page = "advanced"
-section = "diagnostics"
-kind = "toggle"
-applies = "restart"
 
 [[row]]
 setting = "hid-batch"

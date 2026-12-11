@@ -685,6 +685,31 @@ static void t_players(Cpu *c) {
     back_to(was);
 }
 
+// ---- rows taken out of the menu (plano-23 stage 1: vk-translate and vk-validation, tools of a development PC): an
+// old file's lines are read without error and not used (warned about as "not a player setting"), the rest of the file
+// is read, and the lines are kept at the next save. doc: docs/dev/reference/settings.md#the-advanced-tab
+static void t_removed_rows(Cpu *c) {
+    (void)c;
+    char path[1200], from[96], why[128];
+    path_of("removed", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    path_of("removed/settings.toml", path, sizeof path);
+    write_file(path, "vk-translate = 2\nvk-validation = true\nfxaa = false\n");
+    CfgStore *s, *was = start_with(path, &s);
+    int tr = cfg_store_find(s, "vk-translate"), val = cfg_store_find(s, "vk-validation");
+    CHECK(tr >= 0 && val >= 0);   // still options of the command line and the environment
+    CHECK(cfg_menu_row(s, "vk-translate") < 0 && cfg_menu_row(s, "vk-validation") < 0);
+    CHECK(is(cfg_store_get(s, tr), "1") && is(cfg_store_from(s, tr, from, sizeof from), "default"));
+    CHECK(is(cfg_store_get(s, val), "0") && is(cfg_store_from(s, val, from, sizeof from), "default"));
+    int fxaa = cfg_menu_row(s, "fxaa");
+    CHECK(fxaa >= 0 && is(cfg_store_get(s, cfg_store_find(s, "fxaa")), "0"));   // the line after them read
+    CHECK_EQ(cfg_menu_set(s, fxaa, "1", why, sizeof why), CFG_SET_DONE);       // its default: it leaves the file
+    char *text = read_file(path);
+    CHECK(strstr(text, "vk-translate = 2\n") && strstr(text, "vk-validation = true\n") && !strstr(text, "fxaa"));
+    free(text);
+    back_to(was);
+}
+
 // A value of row r other than its default that the menu accepts (the first such of its choices, or a key changed for
 // keyboard-map); NULL when it has none. Recorded in out.
 static const char *change_row(CfgStore *s, int r, char *out, size_t cap) {
@@ -764,6 +789,7 @@ const SelfTest st_settings[] = {
     {"settings-unreadable", NULL, t_unreadable},
     {"settings-live-rows", NULL, t_live_rows},
     {"settings-players", NULL, t_players},
+    {"settings-removed-rows", NULL, t_removed_rows},
     {"settings-next-start", NULL, t_next_start},
     {NULL, NULL, NULL},
 };

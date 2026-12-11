@@ -14,5 +14,12 @@ The [boot measurements](../boot.md#routes) describe save prerequisites and the s
 | `menu-advanced-vk.txt`, `menu-match-vk.txt` | Exercise the settings menu on the title screen and during a match. |
 | `menu-restart-vk.txt`, `menu-restore-vk.txt` | Exercise restart and restore actions in settings. |
 | `perf-monitor-vk.txt` | Exercise the performance monitor. |
+
+The settings-menu routes (`menu-*-vk.txt`, `perf-monitor-vk.txt`) press the keys the menu took when each was built
+(2026-12-08 and 12-09). Since then the menu changed: plano-23 stage 1 (2026-12-11) opens it on a new first tab,
+Display (seven tabs: Display, Graphics, Sound, Controls, Game, Interface, Advanced), V-Sync is Display's second row,
+and the Advanced tab starts with Picture timing and has no Missing shaders or Vulkan validation row (the Shaders rows
+came before that). Adapt a route's steps to the menu of the day before running it again; they were not run on the
+new menu.
 | `practice-vk.txt`, `practice-pause-vk.txt` | Reach the practice court and its pause prompt. |
 | `tournament-vk.txt`, `tournament-serve-vk.txt` | Reach the first tournament match and play a serve. |

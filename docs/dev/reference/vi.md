@@ -39,7 +39,9 @@ whether the game reads the answer later, past the boot reached so far, is not kn
 
 ## Native render resolution
 
-The Graphics menu saves the console mode, output height and original scene scale for the next boot. The default
+The menu saves the console mode (Game tab, Console), the output height (Graphics tab, Resolution) and the
+original scene scale (Graphics tab, Quality) for the next boot; 1440 lines is no menu value since plano-23, being
+the game's own 2560 x 1440 ("Game original"), and the command line still takes it. The default
 uses the game resolution in docked mode with the original scale selection. A chosen height sets the renderer's
 16:9 output in guest memory before it creates its layer. Its display-mode update then uses that size for the
 scene. With automatic scale off the update uses 100%. With it on the original mode can reduce the scene to 80%

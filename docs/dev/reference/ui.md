@@ -9,7 +9,12 @@ it offers. It is a layer of its own, `runtime/ui`, at the top of the dependency 
 the settings, the controllers and the window, and draws through a small overlay interface that a graphics back end
 implements; nothing below it knows the menu.
 
-![The Graphics tab](../../images/menu-graphics.png)
+![The Display tab](../../images/menu-display.png)
+
+The tabs, in order: Display (the window, V-Sync, the mouse pointer and the screen's sleep, the graphics card),
+Graphics (how the game draws its picture: scene scale, resolution, anti-aliasing), Sound, Controls, Game (the
+console's language and mode, amiibo), Interface (this menu, the performance monitor, About) and Advanced (plano-23
+stage 1; the rule for its rows: `settings.md#the-advanced-tab`).
 
 The pictures on this page are drawn by the CPU rasteriser of this layer (`#the-cpu-rasteriser`) over a plain
 gradient, not over the game: they hold nothing of the game's.
@@ -100,8 +105,8 @@ or a link), back, close, the row's default, restore the tab, change tab, click, 
 `cfg_menu_set`: a live row is applied at once by its module's applier, a restart row is saved and waits; a refused
 change shows the module's reason in the footer.
 
-Two questions: Restore tab (Cancel focused first; Restore puts the tab's rows, and its links' pages, back to the
-game's defaults) and, on closing with a change waiting for a restart, Restart now / Later. Restart now starts the
+Two questions: Restore tab (Cancel focused first; Restore puts the tab's rows, and its links' pages, back to their
+defaults) and, on closing with a change waiting for a restart, Restart now / Later. Restart now starts the
 program again with the same command line (`plat_process_start`) and ends this run; Later closes and the footer keeps
 saying a restart is pending.
 
@@ -140,11 +145,14 @@ text until we write ours. Every change applies at once (on the gamepads thread's
 ### The view
 
 `ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
-with the logo, "MTF RECOMP · V2", the title and the breadcrumbs ("Game paused · Graphics"); the tabs with the prompt
+with the logo, "MTF RECOMP · V2", the title and the breadcrumbs ("Game paused · Display"); the tabs with the prompt
 icons for the previous and next tab; the page's list (sections, rows with their value and arrows, a toggle's pips, a
 slider, a link's arrow; the focused row lit with a lime bar); the detail pane (the row's name, its help, the chosen
-value's help, then Chosen, Game's default and Takes effect: at once, or after a restart in amber); the footer's
-prompts; the questions. It also notes where it drew what the mouse can point at.
+value's help, then Chosen, Default and Takes effect: at once, or after a restart in amber; "Default" and not "the
+game's default", since a default may be the PC's better way, AGENTS.md "PC first"); the footer's prompts; the
+questions. It also notes where it drew what the mouse can point at. A row's label and its value are drawn inside
+their columns and cut at the column's edge; `ui-menu-fit` (below) proves that no text of a tab is cut in either
+language.
 
 ### Input
 
@@ -275,10 +283,17 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
 - `ui-golden`: the golden scene drawn now against `docs/images/ui-golden.png`: at most 0.2% of the pixels may differ
   by more than 24 in a channel, and the mean difference must stay under 0.6 (another compiler's or CPU's rounding
   moves an edge pixel, never the picture). Needs the font set (`build/fonts`: every build makes it).
-- `ui-menu`: the model on the run's table: the first tab and its first row, a toggle changed and put back to its
-  default, a live row with nothing waiting, Restore tab (Cancel first, then Restore), a restart row on another tab,
-  Close asking Restart now / Later, tabs wrapping, a link opening its page, a module's refusal shown with the menu's
-  own text, Restart now.
+- `ui-menu`: the model on the run's table: the first tab (Display) and its first row, a toggle changed and put back
+  to its default, a live row with nothing waiting, Restore tab (Cancel first, then Restore), the tabs in order, a
+  restart row on another tab, Close asking Restart now / Later, tabs wrapping to Advanced (its first row Picture
+  timing), a link opening its page, a module's refusal shown with the menu's own text, Restart now.
+- `ui-menu-fit`: every tab drawn (the view's draw list, `ui_text_record`: each line and icon with the clip it was drawn
+  under) in English and Brazilian Portuguese, at the three menu sizes, in windows of 1280 x 720, 1280 x 800,
+  1920 x 1080, 2560 x 1440 and 3840 x 2160; each row focused with each of its values (a toggle's two, a choice's own,
+  a slider's ends), so a changed restart row shows its dot and Restart tag; every capability answered yes and a row's
+  visibility rules met first. No line or icon may be cut by its clip or run past the page's padding: the seven tabs
+  fit their bar, each label (with its tag) fits before the value column, each value between its arrows, each detail
+  title and fact in the pane. Lists the PC fills (graphics cards, controllers) are not drawn there.
 - `ui-hd-page`: the HD rumble page over a fake RenHDrum table (no DLL), no controller in use: its items and which
   take the focus, the status line in our words, the credit with the version; Other controllers shown (the DualSense's
   haptics switch and a future row in the core's English); Haptics switched off through
@@ -292,7 +307,8 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
 - `ui-mailbox`: the producer's newest list taken once, a hidden list, no allocation for a steady list; the null
   overlay.
 - `ui-appliers`: each live row set through the menu's interface reaches its module (the present mode and the swapchain remade,
-  full screen, the five Vulkan switches, the menu size), and restoring the defaults brings each back.
+  full screen, the four Vulkan switches, the menu size), and restoring the defaults brings each back; `vk-translate`
+  and `vk-validation` have no row.
 
 Game runs: a pad script can open the menu (`PLUS+MINUS`), move, change a row and close it like a player, and press a
 key (`KEY=F1`, `KEY=F11`: `input.md#pad-scripts`). The routes `docs/dev/game/routes/menu-*-vk.txt` drive the checks

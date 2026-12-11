@@ -378,8 +378,8 @@ static float detail_text(UiList *l, const Layout *L, const char *title, const ch
     UiStyle p = style(UI_P_SIZE, UI_REGULAR, 0, 0, UI_C_PARA);
     float y = L->body_top;
     ui_clip(l, (UiRect){L->detail_x, y, L->detail_w, L->body_bottom - y});
-    ui_text(l, L->detail_x, ui_baseline_centred(y + 14, &h2), title, &h2);
-    y += 28 + UI_DETAIL_GAP;
+    // the title wraps: a long name in a large menu in a small window is wider than the pane (ui-menu-fit)
+    y += (float)ui_text_wrap(l, L->detail_x, y, L->detail_w, 28, 0, title, &h2, 1) * 28 + UI_DETAIL_GAP;
     y += (float)ui_text_wrap(l, L->detail_x, y, L->detail_w, UI_P_LINE, 0, help, &p, 1) * UI_P_LINE;
     if (more && more[0]) {
         p.rgba = UI_C_DIM;
