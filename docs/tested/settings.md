@@ -267,3 +267,5 @@ after themselves (`fixed`: 13 to 81 a little late, no such line); the wait from 
 plano-17's acceptance (pre-registered: press to picture, the slot's wait, spacing, the serve route) needs the
 observer of a monitor that is on, and the default stays `fixed` (`../dev/reference/frame-pipeline.md#measured-slot-phase`).
 Through the menu in the game: not proven (the live change is proven by `ui-appliers`).
+
+| `vk-fsr-mode`, `vk-fsr-sharpness` | Advanced → Rendering, restart. Native AA and zero sharpening by default. | Generator validates choices, slider and both languages. | The provider queries AMD for the render size and passes sharpness as a fraction. Game verification awaits stage 4. |
