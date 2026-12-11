@@ -185,6 +185,26 @@ class TableTests(unittest.TestCase):
         self.assertIn("capability 'mouse'", self.bad('{ setting = "mode", is = ["b"] }', '{ capability = "mouse" }'))
         self.assertIn("cannot be the launcher's", self.bad('is = ["b"]', 'is_not = ["b"]'))
 
+    def test_values_a_pc_may_lack(self):
+        """docs/dev/reference/settings.md#values-a-pc-may-lack: a choice offered only where the PC has a capability."""
+        bee = '{ value = "b", name = "bee" }'
+        t = table.load(TABLE.replace(bee, '{ value = "b", name = "bee", capability = "gamepad" }'))
+        mode = next(r for r in t.rows if r.id == "mode")
+        self.assertEqual([c.capability for c in mode.choices], ["", "gamepad"])
+        c = emit.c_source(t)
+        self.assertIn('{"a", "setting.mode.choice.a", "setting.mode.choice.a.help", 0},', c)
+        self.assertIn('"setting.mode.choice.bee.help", CFG_NEEDS(CFG_CAP_GAMEPAD)},', c)
+        page = " ".join(emit.user_page(t, strings_for(t)).split())
+        self.assertIn("text of setting.mode.choice.bee.help Offered when text of capability.gamepad.", page)
+        mouse = '{ value = "b", name = "bee", capability = "mouse" }'
+        self.assertIn("not declared", self.bad(bee, mouse))
+        default = '{ value = "a", capability = "gamepad" }'
+        self.assertIn("cannot need a capability", self.bad('{ value = "a" }', default))
+        auto = 'choices = [{ value = "auto" }]'
+        listed = 'choices = [{ value = "auto" }, { value = "x", capability = "gamepad" }]'
+        self.assertIn("without a list", self.bad(auto, listed))
+        self.assertIn("capability?}", self.bad(bee, '{ value = "b", name = "bee", needs = "x" }'))
+
     def test_installed_defaults(self):
         """docs/dev/reference/install-folders.md#the-defaults: a '@' default says where it is in an installation."""
         t = table.load(TABLE)

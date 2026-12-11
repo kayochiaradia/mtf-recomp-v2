@@ -62,7 +62,8 @@ def c_source(t: Table) -> str:
         if r.choices:
             out.append(f"\nstatic const CfgChoice CHOICES_{name}[] = {{\n")
             for c in r.choices:
-                out.append(f"    {{{c_str(c.value)}, {c_str(c.label)}, {c_str(c.help or None)}}},\n")
+                needs = f"CFG_NEEDS({enum_name('CFG_CAP_', c.capability)})" if c.capability else "0"
+                out.append(f"    {{{c_str(c.value)}, {c_str(c.label)}, {c_str(c.help or None)}, {needs}}},\n")
             out.append("};\n")
         for k, rule in enumerate(r.rules):
             if rule.setting:
@@ -310,7 +311,9 @@ def _user_row(r: Row, t: Table, en: dict[str, str]) -> str:
     if choices:
         lines.append("\n| Choice | What it does |\n|---|---|\n")
         for c in choices:
-            lines.append(f"| {en[c.label]} | {en[c.help]} |\n")
+            # docs/dev/reference/settings.md#values-a-pc-may-lack
+            offered = f" Offered when {en[f'capability.{c.capability}'].rstrip('.')}." if c.capability else ""
+            lines.append(f"| {en[c.label]} | {en[c.help]}{offered} |\n")
     return "".join(lines) + "\n"
 
 

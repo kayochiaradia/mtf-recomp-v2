@@ -11,6 +11,7 @@
 #include "base/cfg.h"
 #include "base/mem_account.h"
 #include "vk_dlss.h"
+#include "vk_fsr.h"
 #include "vk_view_pass.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
@@ -205,9 +206,13 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     g_vkcfg = *cfg;
     g_closing = 0, g_inside = 0, g_close_started = 0, g_submits = g_presents = g_bytes = 0;
     vk_trace_set(cfg->trace_frame);
-    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index,
-                      !strcmp(cfg_str("vk-view-provider"), "dlss"), !strcmp(cfg_str("vk-view-provider"), "fsr")};
+    // The game looks for both engines whatever upscaler chose: the menu offers an engine only once its own probe says
+    // it runs here, and neither probe holds up the start (vk-backend.md#the-upscaler-row).
+    const char *up = cfg_str("upscaler");
+    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index, cfg->upscalers || !strcmp(up, "dlss"),
+                      cfg->upscalers || !strcmp(up, "fsr")};
     if (!vk_ctx_init(&o, why, cap)) return NULL;
+    vk_upscale_settings();
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
     vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots
     vk_pipe_cache_load();
@@ -229,7 +234,9 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
         snprintf(why, cap, "the present thread could not be started");
         return NULL;
     }
-    vk_view_start(cfg_str("vk-view-provider"));
+    if (o.probe_dlss) vk_dlss_start();   // the probes, on their own threads
+    if (o.probe_fsr) vk_fsr_start();
+    vk_view_start(up);
     rt_log("vk: back end ready on %s (%s), %s, present-mode %s", g_vk.props.deviceName, g_vk.driver.driverInfo,
            po.window ? "windowed" : "off-screen", vk_present_want_name(cfg->present_mode));
     return &g_be;

@@ -84,10 +84,11 @@ static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *c
     CHECK(st_folder(name, dir, cap) && plat_mkdir_p(dir));
     snprintf(path, sizeof path, "%s/views.nvncap", dir);
     CHECK(st_vk_view_capture(path, dir, !strcmp(setting, "copy")));
-    cfg_set("vk-view-provider", setting, "view self-test");
+    cfg_set("upscaler", setting, "view self-test");
     gfx_host_set(replay_host());
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir,
                     "1-7", dir, "view", "."};
+    cfg.upscalers = 1;   // both engines looked for, as the game does: both refused by the paths below
     const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
     CHECK(be != NULL);
     if (!be) { rt_say("selftest: view replay: %s", why); return 0; }
@@ -112,9 +113,9 @@ static void t_vk_view_replay(Cpu *c) {
     snprintf(fsr_path, sizeof fsr_path, "%s", cfg_str("vk-fsr-path"));
     cfg_set("vk-fsr-path", "missing-test-directory", "view self-test");
     cfg_set("vk-dlss-path", "missing-test-library", "view self-test");
-    snprintf(was, sizeof was, "%s", cfg_str("vk-view-provider"));
+    snprintf(was, sizeof was, "%s", cfg_str("upscaler"));
     ViewCounts off, copy, dlss, fsr;
-    if (view_replay("off", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy) &&
+    if (view_replay("game", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy) &&
         view_replay("dlss", dir[2], sizeof dir[2], &dlss) && view_replay("fsr", dir[3], sizeof dir[3], &fsr)) {
         CHECK_EQ(fsr.copies, 0);
         CHECK_EQ(dlss.copies, 0);
@@ -142,7 +143,7 @@ static void t_vk_view_replay(Cpu *c) {
     gfx_host_set(NULL);
     cfg_set("vk-fsr-path", fsr_path, "view self-test");
     cfg_set("vk-dlss-path", previous_path, "view self-test");
-    cfg_set("vk-view-provider", was, "view self-test");
+    cfg_set("upscaler", was, "view self-test");
 }
 
 // A stateful provider exposes the lifecycle that stateless copy cannot exercise. The fixtures share image

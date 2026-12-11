@@ -14,10 +14,25 @@ static uint64_t selected;
 static unsigned mode;
 static float sharpness;
 static const char *directory;
-static char reason[256], version[160];
+static char reason[256], version[160], short_version[64];
+static GfxUpscaleWhy why_class;
 static enum { OFF, PROBING, READY, REFUSED } status;
+// The probe context's size queries (the menu's thread, a camera's) and its teardown.
+static PlatMutex size_lock = PLAT_MUTEX_INIT;
+static const char *const modes[] = {"native", "quality", "balanced", "performance", "ultra-performance"};
 static void publish(int s) { __atomic_store_n(&status, s, __ATOMIC_RELEASE); }
 int vk_fsr_ready(void) { return __atomic_load_n(&status, __ATOMIC_ACQUIRE) == READY; }
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+void vk_fsr_upscale_status(GfxUpscaleStatus *out) {
+    int s = __atomic_load_n(&status, __ATOMIC_ACQUIRE);
+    *out = (GfxUpscaleStatus){.state = s == READY     ? GFX_UPSCALE_READY
+                                       : s == REFUSED ? GFX_UPSCALE_REFUSED
+                                       : s == OFF     ? GFX_UPSCALE_UNCHECKED
+                                                      : GFX_UPSCALE_CHECKING};
+    if (s == REFUSED) out->why = __atomic_load_n(&why_class, __ATOMIC_ACQUIRE);
+    if (s == READY || s == REFUSED)   // written by the probe before it published either
+        snprintf(out->version, sizeof out->version, "%s", short_version);
+}
 const char *vk_fsr_status(void) {
     switch (__atomic_load_n(&status, __ATOMIC_ACQUIRE)) {
     case READY: return version;
@@ -27,13 +42,16 @@ const char *vk_fsr_status(void) {
     }
 }
 
-int vk_fsr_refuse(const char *why) {
-    if (vk_fsr_ready()) snprintf(reason, sizeof reason, "%s: %s", version, why);
-    else snprintf(reason, sizeof reason, "%s", why);
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+int vk_fsr_refuse_as(GfxUpscaleWhy why, const char *text) {
+    if (vk_fsr_ready()) snprintf(reason, sizeof reason, "%s: %s", version, text);
+    else snprintf(reason, sizeof reason, "%s", text);
+    __atomic_store_n(&why_class, why, __ATOMIC_RELEASE);
     rt_log("fsr: %s; keeping original rendering", reason);
     publish(REFUSED);
     return 0;
 }
+int vk_fsr_refuse(const char *text) { return vk_fsr_refuse_as(GFX_UPSCALE_WHY_OTHER, text); }
 static int failed(const char *operation, uint32_t code) {
     char message[250];
     snprintf(message, sizeof message, "%s refused (FidelityFX %u)", operation, code);
@@ -46,7 +64,7 @@ static int choose(void) {
     FfxVersions q = {{FFX_VERSIONS}, FFX_UPSCALE, &device, &count};
     uint32_t result = api.query(NULL, &q.h);
     if (result) return failed("device version count", result);
-    if (!count) return vk_fsr_refuse("AMD lists no upscaler for this device and driver");
+    if (!count) return vk_fsr_refuse_as(GFX_UPSCALE_WHY_GPU, "AMD lists no upscaler for this device and driver");
     uint64_t capacity = count;
     if (capacity > SIZE_MAX / sizeof(uint64_t)) return vk_fsr_refuse("invalid AMD provider count");
     uint64_t *ids = calloc(capacity, sizeof *ids);
@@ -72,7 +90,7 @@ static int choose(void) {
             if (selected) {
                 ok = 1;
                 if (major == 3) rt_log("fsr: AMD did not list FSR 4 for this device/driver; selecting FSR 3.1");
-            } else vk_fsr_refuse("AMD listed neither FSR 4 nor FSR 3.1 for this device/driver");
+            } else vk_fsr_refuse_as(GFX_UPSCALE_WHY_GPU, "AMD listed neither FSR 4 nor FSR 3.1 for this device/driver");
         }
     }
     free(names);
@@ -101,9 +119,11 @@ int vk_fsr_create(FsrContext *ctx, unsigned flags, VkExtent2D render, VkExtent2D
         snprintf(error, FSR_ERROR_SIZE, "active provider differs from the selected AMD version");
         return 0;
     }
-    if (ctx == &probe_context)
+    if (ctx == &probe_context) {
         snprintf(version, sizeof version, "FSR %s%s", active.name,
                  !strncmp(active.name, "3.1.", 4) ? " (AMD did not list FSR 4 for this device/driver)" : "");
+        snprintf(short_version, sizeof short_version, "FSR %s", active.name);
+    }
     return 1;
 }
 
@@ -116,8 +136,9 @@ void vk_fsr_destroy(FsrContext *ctx) {
 
 static void probe(void *unused) {
     (void)unused;
-    const char *error = open_library(&api, directory);
-    if (error) { vk_fsr_refuse(error); return; }
+    GfxUpscaleWhy kind = GFX_UPSCALE_WHY_OTHER;
+    const char *error = open_library(&api, directory, &kind);
+    if (error) { vk_fsr_refuse_as(kind, error); return; }
     if (!choose()) return;
     // This small device context proves creation and services size queries before any view exists.
     VkExtent2D size = {64, 64};
@@ -128,15 +149,17 @@ static void probe(void *unused) {
 }
 
 void vk_fsr_probe(FfxLoader loader, int storage_supported) {
-    if (!storage_supported) { vk_fsr_refuse("device lacks RGBA16 UNORM storage-image support"); return; }
+    if (!storage_supported) {
+        vk_fsr_refuse_as(GFX_UPSCALE_WHY_GPU, "device lacks RGBA16 UNORM storage-image support");
+        return;
+    }
     device = (FfxDevice){g_vk.dev, g_vk.pd, vkGetDeviceProcAddr};
     open_library = loader;
     directory = cfg_str("vk-fsr-path");
-    const char *name = cfg_str("vk-fsr-mode");
-    static const char *const modes[] = {"native", "quality", "balanced", "performance", "ultra-performance"};
+    const char *name = cfg_str("upscale-quality");
     for (mode = 0; mode < 5 && strcmp(modes[mode], name); mode++) {}
-    if (mode == 5) { rt_log("fsr: unknown mode '%s', using native", name); mode = 0; }
-    sharpness = (float)cfg_int("vk-fsr-sharpness") / 100.f;
+    if (mode == 5) { rt_log("fsr: unknown upscale-quality '%s', using native (Native AA)", name); mode = 0; }
+    sharpness = (float)cfg_int("upscale-sharpness") / 100.f;
     publish(PROBING);
     worker = plat_thread_start(probe, NULL, 1 << 20, "fsr-init");
     if (!worker) vk_fsr_refuse("could not start FidelityFX initialisation thread");
@@ -144,7 +167,7 @@ void vk_fsr_probe(FfxLoader loader, int storage_supported) {
 void vk_fsr_device_error(VkResult result) {
     char why[150];
     snprintf(why, sizeof why, "Vulkan rejected FSR device features (%s)", vk_result_name(result));
-    vk_fsr_refuse(why);
+    vk_fsr_refuse_as(GFX_UPSCALE_WHY_DRIVER, why);
 }
 void vk_fsr_start(void) {
     if (__atomic_load_n(&status, __ATOMIC_ACQUIRE) == OFF) vk_fsr_probe(vk_ffx_open, g_vk.caps.fsr_storage);
@@ -156,19 +179,35 @@ void vk_fsr_join(void) {
     vk_fsr_join_camera();
 }
 
-int vk_fsr_render_size(VkExtent2D output, VkExtent2D *render) {
+static int query_size(unsigned m, VkExtent2D output, VkExtent2D *render) {
     *render = (VkExtent2D){0};
-    if (!vk_fsr_ready() || !output.width || !output.height) return 0;
+    if (!output.width || !output.height) return 0;
+    plat_mutex_lock(&size_lock);
     VkExtent2D size = {0};
-    FfxSize q = {{FFX_SIZE}, output.width, output.height, mode, &size.width, &size.height};
-    uint32_t result = api.query(&probe_context.handle, &q.h);
+    uint32_t result = 1;
+    int asked = vk_fsr_ready() && probe_context.handle;
+    if (asked) {
+        FfxSize q = {{FFX_SIZE}, output.width, output.height, m, &size.width, &size.height};
+        result = api.query(&probe_context.handle, &q.h);
+    }
+    plat_mutex_unlock(&size_lock);
+    if (!asked) return 0;
     if (result || !size.width || !size.height || size.width > output.width || size.height > output.height ||
-        (!mode && (size.width != output.width || size.height != output.height))) {
-        rt_log("fsr: mode %u size unavailable for %ux%u (FidelityFX %u)", mode, output.width, output.height, result);
+        (!m && (size.width != output.width || size.height != output.height))) {
+        rt_log("fsr: %s size unavailable for %ux%u (FidelityFX %u)", modes[m], output.width, output.height, result);
         return 0;
     }
     *render = size;
     return 1;
+}
+
+int vk_fsr_render_size(VkExtent2D output, VkExtent2D *render) { return query_size(mode, output, render); }
+
+int vk_fsr_mode_size(const char *quality, VkExtent2D output, VkExtent2D *render) {
+    for (unsigned m = 0; m < 5; m++)
+        if (!strcmp(modes[m], quality)) return query_size(m, output, render);
+    *render = (VkExtent2D){0};
+    return 0;
 }
 
 int vk_fsr_dispatch(FsrContext *ctx, FfxDispatch *dispatch) {
@@ -178,11 +217,16 @@ int vk_fsr_dispatch(FsrContext *ctx, FfxDispatch *dispatch) {
 void vk_fsr_stop(void) {
     vk_fsr_join();
     vk_fsr_collect(UINT64_MAX);
+    plat_mutex_lock(&size_lock);   // no size query from here on: it sees OFF
+    publish(OFF);
     vk_fsr_destroy(&probe_context);
     plat_lib_close(api.loader);
     plat_lib_close(api.upscaler);
     api = (FfxLibrary){0};
     probe_context = (FsrContext){0};
+    plat_mutex_unlock(&size_lock);
+    vk_upscale_forget(GFX_UPSCALER_FSR);
     selected = 0;
-    publish(OFF);
+    short_version[0] = 0;
+    __atomic_store_n(&why_class, GFX_UPSCALE_WHY_NONE, __ATOMIC_RELEASE);
 }

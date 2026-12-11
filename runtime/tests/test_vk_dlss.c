@@ -4,6 +4,7 @@
 #include <string.h>
 #include "base/cfg.h"
 #include "selftest.h"
+#include "vk/vk_backend.h"
 #include "vk/vk_dlss.h"
 #include "vk/vk_view_pass.h"
 
@@ -152,16 +153,25 @@ static NgxResult evaluate(VkCommandBuffer cb, const NgxHandle *h, const NgxParam
     fake.evaluations++;
     return fake.deny_eval ? 0xbad00005 : NGX_SUCCESS;
 }
-static const char *load(NgxLibrary *lib, const char *path) {
-    if (!strcmp(path, "absent")) return "feature DLL missing";
+static const char *load(NgxLibrary *lib, const char *path, GfxUpscaleWhy *why) {
+    if (!strcmp(path, "absent")) { *why = GFX_UPSCALE_WHY_NOT_INSTALLED; return "feature DLL missing"; }
+    if (!strcmp(path, "damaged")) { *why = GFX_UPSCALE_WHY_FILES; return "feature DLL damaged"; }
     lib->api = (NgxApi){extensions, init, allocate, allocate, dispose, create, evaluate, release, shutdown};
     return NULL;
+}
+// What the settings menu reads for DLSS (gfx_upscale.h), through the back end's own table.
+static GfxUpscaleStatus menu_status(void) {
+    GfxUpscaleStatus st;
+    memset(&st, 0x55, sizeof st);
+    vk_upscale()->status(GFX_UPSCALER_DLSS, &st);
+    return st;
 }
 static void begin(void) {
     fake.hold = 1;
     CHECK(vk_dlss_prepare(1, load, ""));
     vk_view_start("dlss");
     CHECK(!strcmp(vk_dlss_status(), "initialising"));
+    CHECK_EQ(menu_status().state, GFX_UPSCALE_CHECKING);   // the probe is still running: the menu says checking
     __atomic_store_n(&fake.hold, 0, __ATOMIC_RELEASE);
     vk_dlss_join();
 }
@@ -185,38 +195,64 @@ static void frame(void) { vk_view_present(NULL, 0, (ViewSurface){0}, (ViewSurfac
 
 static void t_fake(Cpu *cpu) {
     char mode[64], preset[64];
-    snprintf(mode, sizeof mode, "%s", cfg_str("vk-dlss-mode"));
-    snprintf(preset, sizeof preset, "%s", cfg_str("vk-dlss-preset"));
-    cfg_set("vk-dlss-mode", "quality", "DLSS test");
-    cfg_set("vk-dlss-preset", "k", "DLSS test");
+    snprintf(mode, sizeof mode, "%s", cfg_str("upscale-quality"));
+    snprintf(preset, sizeof preset, "%s", cfg_str("dlss-model"));
+    cfg_set("upscale-quality", "quality", "DLSS test");
+    cfg_set("dlss-model", "k", "DLSS test");
     memset(&fake, 0, sizeof fake);
+    CHECK_EQ(menu_status().state, GFX_UPSCALE_UNCHECKED);   // no probe in this back end yet
+    // Each refusal reaches the menu as a class in the player's words (vk-backend.md#the-upscaler-row).
     CHECK(!vk_dlss_prepare(0, load, ""));
     CHECK(strstr(vk_dlss_status(), "non-NVIDIA"));
+    GfxUpscaleStatus st = menu_status();
+    CHECK(st.state == GFX_UPSCALE_REFUSED && st.why == GFX_UPSCALE_WHY_GPU && !st.drawing);
     vk_dlss_stop();
     CHECK(!vk_dlss_prepare(1, load, "absent"));
     CHECK(strstr(vk_dlss_status(), "DLL missing"));
+    st = menu_status();
+    CHECK(st.state == GFX_UPSCALE_REFUSED && st.why == GFX_UPSCALE_WHY_NOT_INSTALLED);
     vk_dlss_stop();
+    CHECK(!vk_dlss_prepare(1, load, "damaged"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_FILES);
+    vk_dlss_stop();
+    CHECK_EQ(menu_status().state, GFX_UPSCALE_UNCHECKED);   // stopped: no class left over from the last refusal
     fake.init_result = 0xbad0000c;
     begin();
     CHECK(strstr(vk_dlss_status(), "driver out of date"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_DRIVER);
     end();
     CHECK_EQ(fake.shutdowns, 0);
     fake.init_result = 0xbad00002;
     begin();
     CHECK(strstr(vk_dlss_status(), "0xbad00002"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_OTHER);
     end();
     fake.init_result = NGX_SUCCESS;
     begin();
     CHECK(strstr(vk_dlss_status(), "does not support"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_GPU);
     end();
     fake.update = 1;
     begin();
     CHECK(strstr(vk_dlss_status(), "driver out of date"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_DRIVER);
     end();
     fake.update = 0;
     fake.available = 1;
     begin();
     CHECK(!strcmp(vk_dlss_status(), "ready"));
+    st = menu_status();
+    CHECK(st.state == GFX_UPSCALE_READY && st.why == GFX_UPSCALE_WHY_NONE && st.model == 'k' && !st.drawing);
+    // The menu's sizes come from NGX's own query, once per quality and output (the fake answers 17 and 9 smaller).
+    unsigned asked = fake.queries;
+    uint32_t w, h;
+    CHECK(vk_upscale()->render_size(GFX_UPSCALER_DLSS, "performance", 1920, 1080, &w, &h));
+    CHECK(w == 1903 && h == 1071);
+    CHECK(vk_upscale()->render_size(GFX_UPSCALER_DLSS, "performance", 1920, 1080, &w, &h));
+    CHECK_EQ(fake.queries, asked + 1);
+    CHECK(vk_upscale()->render_size(GFX_UPSCALER_DLSS, "native", 1920, 1080, &w, &h));
+    CHECK(w == 1920 && h == 1080);
+    CHECK(!vk_upscale()->render_size(GFX_UPSCALER_DLSS, "dlaa", 1920, 1080, &w, &h));   // not a quality any more
     VkExtent2D render;
     CHECK(vk_view_scene_size((VkExtent2D){1920, 1080}, &render));
     CHECK(render.width == 1903 && render.height == 1071);
@@ -252,6 +288,7 @@ static void t_fake(Cpu *cpu) {
     b.exposure.extent = (VkExtent2D){1, 1};
     b.exposure.rect.offset = (VkOffset2D){0, 0};
     CHECK(submit(&a, 1));
+    CHECK(menu_status().drawing);   // an evaluation recorded: the menu says DLSS draws the scene
     unsigned first = last_id;
     CHECK(submit(&b, 1));
     unsigned second = last_id;
@@ -287,8 +324,8 @@ static void t_fake(Cpu *cpu) {
     CHECK(!submit(&a, 1));
     CHECK(strstr(vk_dlss_status(), "feature denied"));
     end();
-    cfg_set("vk-dlss-mode", mode, "DLSS test");
-    cfg_set("vk-dlss-preset", preset, "DLSS test");
+    cfg_set("upscale-quality", mode, "DLSS test");
+    cfg_set("dlss-model", preset, "DLSS test");
 }
 
 static void t_real(Cpu *cpu) {
@@ -304,10 +341,13 @@ static void t_real(Cpu *cpu) {
     if (!strcmp(vk_dlss_status(), "ready")) {
         VkExtent2D size;
         CHECK(vk_view_scene_size((VkExtent2D){1920, 1080}, &size));
-        const char *const modes[] = {"dlaa", "quality", "balanced", "performance", "ultra-performance"};
+        CHECK_EQ(menu_status().state, GFX_UPSCALE_READY);
+        // The sizes the menu's Upscaler quality shows, through the back end's table (vk-backend.md#the-upscaler-row).
+        const char *const modes[] = {"native", "quality", "balanced", "performance", "ultra-performance"};
         for (unsigned i = 0; i < sizeof modes / sizeof *modes; i++) {
-            if (vk_dlss_mode_size(modes[i], (VkExtent2D){1920, 1080}, &size))
-                rt_say("selftest: DLSS %s at 1920x1080: NGX render size %ux%u", modes[i], size.width, size.height);
+            uint32_t w, h;
+            CHECK(vk_upscale()->render_size(GFX_UPSCALER_DLSS, modes[i], 1920, 1080, &w, &h));
+            rt_say("selftest: DLSS %s at 1920x1080: NGX render size %ux%u", modes[i], w, h);
         }
     } else {
         rt_say("selftest: gfx-vk-dlss-real skipped: %s", vk_dlss_status());

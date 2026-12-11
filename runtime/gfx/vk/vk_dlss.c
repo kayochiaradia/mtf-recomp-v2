@@ -12,8 +12,12 @@ static NgxParams *caps;
 static int initialised, mode;
 static unsigned preset;
 static char reason[220];
+static GfxUpscaleWhy why_class;
 static enum { OFF, PREPARED, INITIALISING, READY, REFUSED } status;
-static const char *const modes[] = {"performance", "balanced", "quality", "ultra-performance", NULL, "dlaa"};
+// NGX's PerfQualityValue by index; upscale-quality's native is DLAA (5)
+static const char *const modes[] = {"performance", "balanced", "quality", "ultra-performance", NULL, "native"};
+// The capability parameters a size query writes: the menu's thread and the replay's.
+static PlatMutex size_lock = PLAT_MUTEX_INIT;
 
 static void publish(int value) { __atomic_store_n(&status, value, __ATOMIC_RELEASE); }
 static int state(void) { return __atomic_load_n(&status, __ATOMIC_ACQUIRE); }
@@ -31,11 +35,25 @@ const char *vk_dlss_status(void) {
     }
 }
 
-void vk_dlss_refuse(const char *why) {
-    snprintf(reason, sizeof reason, "%s", why);
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+void vk_dlss_upscale_status(GfxUpscaleStatus *out) {
+    int s = state();
+    *out = (GfxUpscaleStatus){.state = s == READY     ? GFX_UPSCALE_READY
+                                       : s == REFUSED ? GFX_UPSCALE_REFUSED
+                                       : s == OFF     ? GFX_UPSCALE_UNCHECKED
+                                                      : GFX_UPSCALE_CHECKING};
+    if (s == REFUSED) out->why = __atomic_load_n(&why_class, __ATOMIC_ACQUIRE);
+    out->model = preset ? (char)('a' + preset - 1) : 0;
+}
+
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+void vk_dlss_refuse_as(GfxUpscaleWhy why, const char *text) {
+    snprintf(reason, sizeof reason, "%s", text);
+    __atomic_store_n(&why_class, why, __ATOMIC_RELEASE);
     rt_log("dlss: %s; keeping original rendering", reason);
     publish(REFUSED);
 }
+void vk_dlss_refuse(const char *text) { vk_dlss_refuse_as(GFX_UPSCALE_WHY_OTHER, text); }
 
 void vk_dlss_error(const char *operation, NgxResult result) {
     const char *detail = result == 0xbad0000c ? "driver out of date" :
@@ -43,14 +61,16 @@ void vk_dlss_error(const char *operation, NgxResult result) {
                          result == 0xbad00011 ? "feature denied" : "request refused";
     char message[180];
     snprintf(message, sizeof message, "%s: %s (NGX %#x)", operation, detail, result);
-    vk_dlss_refuse(message);
+    vk_dlss_refuse_as(result == 0xbad0000c ? GFX_UPSCALE_WHY_DRIVER :
+                      result == 0xbad00001 ? GFX_UPSCALE_WHY_GPU : GFX_UPSCALE_WHY_OTHER, message);
 }
 
 // doc: docs/dev/reference/vk-backend.md#ngx-abi
 const DlssExtensions *vk_dlss_prepare(int eligible, NgxLoader loader, const char *path) {
-    if (!eligible) { vk_dlss_refuse("non-NVIDIA device"); return NULL; }
-    const char *why = loader(&library, path);
-    if (why) { vk_dlss_refuse(why); return NULL; }
+    if (!eligible) { vk_dlss_refuse_as(GFX_UPSCALE_WHY_GPU, "non-NVIDIA device"); return NULL; }
+    GfxUpscaleWhy kind = GFX_UPSCALE_WHY_OTHER;
+    const char *why = loader(&library, path, &kind);
+    if (why) { vk_dlss_refuse_as(kind, why); return NULL; }
     NgxResult r = library.api.extensions(&extensions.instances, &extensions.instance,
                                          &extensions.devices, &extensions.device);
     if (r != NGX_SUCCESS) { vk_dlss_error("extension query", r); return NULL; }
@@ -77,10 +97,11 @@ static void probe(void *unused) {
     if (r != NGX_SUCCESS || !caps) return vk_dlss_error("capability parameters", r);
     int update = 0, available = 0, feature_result = 0;
     ngx_read_int(caps, "SuperSampling.NeedsUpdatedDriver", &update);
-    if (update) return vk_dlss_refuse("driver out of date");
+    if (update) return vk_dlss_refuse_as(GFX_UPSCALE_WHY_DRIVER, "driver out of date");
     if (!ngx_read_int(caps, "SuperSampling.Available", &available) || !available) {
         if (ngx_read_int(caps, "SuperSampling.FeatureInitResult", &feature_result)) {
-            if ((unsigned)feature_result == 0xbad00001) return vk_dlss_refuse("GPU does not support NGX super sampling");
+            if ((unsigned)feature_result == 0xbad00001)
+                return vk_dlss_refuse_as(GFX_UPSCALE_WHY_GPU, "GPU does not support NGX super sampling");
             if (feature_result && feature_result != NGX_SUCCESS)
                 return vk_dlss_error("super sampling feature", (unsigned)feature_result);
         }
@@ -92,15 +113,15 @@ static void probe(void *unused) {
 
 void vk_dlss_start(void) {
     if (state() != PREPARED) return;
-    const char *name = cfg_str("vk-dlss-mode");
+    const char *name = cfg_str("upscale-quality");
     for (mode = 0; mode < 6; mode++)
         if (modes[mode] && !strcmp(name, modes[mode])) break;
-    if (mode == 6) { rt_log("dlss: unknown mode '%s', using dlaa", name); mode = 5; }
-    name = cfg_str("vk-dlss-preset");
+    if (mode == 6) { rt_log("dlss: unknown upscale-quality '%s', using native (DLAA)", name); mode = 5; }
+    name = cfg_str("dlss-model");
     preset = 0;
     if (strcmp(name, "default")) {
         if (*name && !name[1] && strchr("efjklm", *name)) preset = (unsigned)(*name - 'a' + 1);
-        else rt_log("dlss: unknown preset '%s', using the SDK default", name);
+        else rt_log("dlss: unknown dlss-model '%s', using the driver's default", name);
     }
     publish(INITIALISING);
     rt_log("dlss: initialising");
@@ -114,12 +135,11 @@ void vk_dlss_join(void) {
 }
 
 // doc: docs/dev/reference/vk-backend.md#ngx-abi
-static int query_size(int quality, VkExtent2D output, VkExtent2D *render) {
-    *render = (VkExtent2D){0};
-    if (state() != READY || !output.width || !output.height) return 0;
+static int query_locked(int quality, VkExtent2D output, VkExtent2D *render) {
+    if (state() != READY || !caps || !output.width || !output.height) return 0;
     void *callback = NULL;
     if (!ngx_read_pointer(caps, "DLSSOptimalSettingsCallback", &callback) || !callback) {
-        vk_dlss_refuse("optimal render size callback unavailable");
+        vk_dlss_refuse_as(GFX_UPSCALE_WHY_DRIVER, "optimal render size callback unavailable");
         return 0;
     }
     ngx_uint(caps, "Width", output.width);
@@ -138,6 +158,14 @@ static int query_size(int quality, VkExtent2D output, VkExtent2D *render) {
     return 1;
 }
 
+static int query_size(int quality, VkExtent2D output, VkExtent2D *render) {
+    *render = (VkExtent2D){0};
+    plat_mutex_lock(&size_lock);
+    int ok = query_locked(quality, output, render);
+    plat_mutex_unlock(&size_lock);
+    return ok;
+}
+
 int vk_dlss_render_size(VkExtent2D output, VkExtent2D *render) {
     return query_size(mode, output, render);
 }
@@ -152,7 +180,13 @@ int vk_dlss_mode_size(const char *name, VkExtent2D output, VkExtent2D *render) {
 void vk_dlss_stop(void) {
     vk_dlss_join();
     vk_dlss_collect(UINT64_MAX);   // session closed and GPU drained by the caller
-    if (caps) library.api.dispose(caps);
+    plat_mutex_lock(&size_lock);   // no size query from here on: it sees OFF and no parameters
+    publish(OFF);
+    NgxParams *was = caps;
+    caps = NULL;
+    plat_mutex_unlock(&size_lock);
+    vk_upscale_forget(GFX_UPSCALER_DLSS);
+    if (was) library.api.dispose(was);
     if (initialised) {
         unsigned remaining = 0;
         NgxResult r = library.api.shutdown(g_vk.dev, &remaining);
@@ -161,7 +195,6 @@ void vk_dlss_stop(void) {
     if (library.library) plat_lib_close(library.library);
     library = (NgxLibrary){0};
     extensions = (DlssExtensions){0};
-    caps = NULL;
     initialised = 0;
-    publish(OFF);
+    __atomic_store_n(&why_class, GFX_UPSCALE_WHY_NONE, __ATOMIC_RELEASE);
 }

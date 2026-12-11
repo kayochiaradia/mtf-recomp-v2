@@ -49,6 +49,7 @@ class Choice:
     name: str
     label: str   # text key
     help: str    # text key, or "" (a toggle's on and off)
+    capability: str = ""   # a [[capability]] this PC must have for the menu to offer the value; "" none
 
 
 @dataclass
@@ -331,9 +332,9 @@ def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str]) 
     out: list[Choice] = []
     shared = d.get("choice_help", "")
     for c in d.get("choices", []):
-        extra = set(c) - {"value", "name", "label", "help"}
+        extra = set(c) - {"value", "name", "label", "help", "capability"}
         if extra or "value" not in c:
-            errors.append(f"{what}: a choice is {{value, name?, label?, help?}}, not {c!r}")
+            errors.append(f"{what}: a choice is {{value, name?, label?, help?, capability?}}, not {c!r}")
             continue
         value = c["value"]
         name = c.get("name", value)
@@ -345,7 +346,7 @@ def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str]) 
         label = c.get("label", own)
         # A choice with a shared label (a language's own name) takes the row's shared help, unless it names its own.
         help_ = c.get("help", shared if "label" in c and shared else f"{own}.help")
-        out.append(Choice(value, name, label, help_))
+        out.append(Choice(value, name, label, help_, c.get("capability", "")))
     return out
 
 
@@ -431,6 +432,20 @@ def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], error
     return row
 
 
+def _choice_capabilities(row: Row, opts: dict[str, Option], caps: list[str], what: str, errors: list[str]) -> None:
+    """A value offered only where this PC has a capability (docs/dev/reference/settings.md#values-a-pc-may-lack): the
+    capability is declared, and the default needs none (it is what a PC without the capability gets)."""
+    for c in row.choices:
+        if not c.capability:
+            continue
+        if c.capability not in caps:
+            errors.append(f"{what}: choice {c.value!r} needs capability {c.capability!r}, which is not declared")
+        if row.kind != "choice" or row.list_name:
+            errors.append(f"{what}: only a choice row without a list offers a value by capability")
+        if row.setting and c.value == opts[row.setting].default:
+            errors.append(f"{what}: the default {c.value!r} cannot need a capability (a PC without it gets it)")
+
+
 def load(text: str) -> Table:
     """The table in text (cfg_table.toml's), checked: raises TableError naming every problem."""
     errors: list[str] = []
@@ -479,6 +494,7 @@ def load(text: str) -> Table:
                 row.rules.append(rule)
         if row.list_name and row.list_name not in lists:
             errors.append(f"{what}: list {row.list_name!r} is not declared")
+        _choice_capabilities(row, opts, caps, what, errors)
         if any(x.id == row.id for x in rows):
             errors.append(f"{what}: the id is used twice")
         rows.append(row)

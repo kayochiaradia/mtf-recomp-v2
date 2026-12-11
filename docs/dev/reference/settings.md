@@ -33,8 +33,8 @@ error at once.
 
 A row:
 
-- `kind`: `toggle` (a bool; its choices are on and off), `choice` (`choices = [{ value, name?, label?, help? }]`, a
-  `list` after them), `slider` (an int from `lo` to `hi` in steps of `step`, with a `unit` text), `button`, or `link`
+- `kind`: `toggle` (a bool; its choices are on and off), `choice` (`choices = [{ value, name?, label?, help?,
+  capability? }]`, a `list` after them; `capability`: [values a PC may lack](#values-a-pc-may-lack)), `slider` (an int from `lo` to `hi` in steps of `step`, with a `unit` text), `button`, or `link`
   (`opens` a page; with a `setting`, the page edits that setting, as the keys page edits `keyboard-map`), or `preset`
   (an `id` with `levels` that set the rows `under` it: `#presets`).
 - `applies`: `live` or `restart`, required for a row with a setting. A row says `live` only when its owner module
@@ -95,7 +95,10 @@ What a module that owns a player setting gives the settings (`cfg_hooks.h`), reg
 are checked and reach the modules' copies. A row marked `live` whose setting has no applier is a bug:
 `cfg_menu_live_unwatched` lists such rows, and the self-tests count each as a failure before running.
 
-Hooks M2 and M3 still need (none is provided yet; their rows say so):
+The capabilities `dlss` and `fsr` are provided by the Vulkan back end (`vk_upscale.c`, `vk_upscale_settings`, right
+after the device is made): each answers its engine's own probe, so it is absent while the probe runs and when the
+engine cannot run here (`vk-backend.md#the-upscaler-row`). Hooks M2 and M3 still need (none is provided yet; their rows
+say so):
 
 | Hook | Owner | Call site |
 |---|---|---|
@@ -212,14 +215,32 @@ the run.
   sections and rows in menu order.
 - `cfg_menu_row_state`: the value shown and its text key, shown or hidden and why (the rule and the setting or
   capability), `pending_restart`, `at_default`, where the run's value came from.
-- `cfg_menu_choices`: the row's own choices, then its list's items with their names; a preset's levels, then Custom
-  while it is the value (`#presets`).
-- `cfg_menu_set`: `CFG_SET_DONE`, `SAME`, `NO_VALUE` (a link), `BAD_VALUE` with the reason, `NO_ROW`.
+- `cfg_menu_choices`: the row's own choices (those offered on this PC, and the row's value), then its list's items
+  with their names; a preset's levels, then Custom while it is the value (`#presets`).
+- `cfg_menu_offered`: whether the menu offers a value now ([values a PC may lack](#values-a-pc-may-lack)).
+- `cfg_menu_set`: `CFG_SET_DONE`, `SAME`, `NO_VALUE` (a link), `BAD_VALUE` with the reason (`[not-offered]` for a
+  value this PC lacks), `NO_ROW`.
 - `cfg_menu_restore`: one row, one page (with the pages its links open), or every row; returns how many changed.
 - `cfg_menu_restart_list`: the rows waiting for a restart.
 - `cfg_menu_advanced_changed`: the advanced rows whose run value is not the default, whoever set it, for the bug
   report's "advanced settings changed" line.
 - `cfg_menu_live_unwatched`: the self-tests' start check.
+
+### Values a PC may lack
+
+A choice can need a capability: `{ value = "dlss", capability = "dlss" }` on the Upscaler row
+(`vk-backend.md#the-upscaler-row`). Such a value exists on every PC (the file, the command line and the environment
+take it), but the menu offers it only while the capability's hook answers yes: `cfg_menu_choices` leaves it out,
+`cfg_menu_offered` says 0, and `cfg_menu_set` refuses it with `[not-offered]` (the menu's text
+`ui.refused.not-offered`). The one exception is the row's own value: a saved choice this PC cannot run now (another
+graphics card, a removed file) stays listed and named while it is the value, setting it again is `CFG_SET_SAME`, and
+once the player leaves it, it is not offered again. The owner module decides what a run does with a value it cannot
+honour and says so in the menu (the Upscaler's status lines).
+
+The generator refuses a capability that is not declared, one on a row that is not a `choice` or that has a `list`,
+and one on the row's default (a PC without the capability gets the default). In C the choice's `needs` is
+`CFG_NEEDS(CFG_CAP_X)` (the capability plus one, so 0 is "none" and a zeroed choice needs nothing); the user page adds
+"Offered when <the capability's text>." to the choice's cell. The launcher cannot ask the hooks: it lists every value.
 
 ### When a row is shown
 
@@ -351,6 +372,12 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
   - `settings-scene-scale-old-name`: the real table's `game-scene-scale` on the command line, in the environment and
     in a file (off is the default 100 and its line leaves the file; on is written as `scene-scale = "game"`); a value
     of stage 3b (75) refused by the row;
+  - `settings-values-a-pc-may-lack`: on the run's table, the Upscaler's `dlss` and `fsr` left out and refused
+    (`[not-offered]`) until a fake hook answers yes; Quality, DLSS model and Sharpness shown and hidden with the
+    engine (the model also needs `dlss`); a saved engine whose capability goes away still listed, set again as
+    `SAME`, not offered once left; a file's `upscaler = "dlss"` read and kept without the capability; the old
+    `vk-view-provider` read from a file (rewritten as `upscaler`), `copy` there unused and dropped, `off` on the command
+    line read as `game`, `--upscaler copy` accepted; `vk-dlss-mode` and `vk-fsr-sharpness` lines kept as unknown keys;
   - `settings-preset`: a preset on a made-up table: its value derived from its rows (at the default, the Restart tag
     of a restart row under it), a level set and written (the preset itself never), the same level again, an unknown
     level, Custom after one row changed (offered last, only then; choosing it changes nothing), a level one of whose
@@ -358,7 +385,8 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     row of its own.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
   hooks checks, the three outputs, check mode, `was_bool` and its refusals; a preset's refusals and outputs,
-  `PresetTests`) and the real table's outputs against the committed files.
+  `PresetTests`; a choice's capability, its C `needs`, its user-page sentence and its refusals,
+  `test_values_a_pc_may_lack`) and the real table's outputs against the committed files.
 - `uv run python tools/settings/gen.py --check` (gate step 14).
 
 What each setting's proof is, and what is not proven yet: `docs/tested/settings.md`.
@@ -367,8 +395,9 @@ What each setting's proof is, and what is not proven yet: `docs/tested/settings.
 
 - Most settings apply after a restart. Those of `runtime/gfx` and `runtime/video` could become live with an applier
   on their side; none is wired (`docs/tested/settings.md` lists the candidates).
-- No capability or list hook is provided yet: the GPU row and the players' controllers list show only their own
-  choices, and the rows that need a gamepad or HD rumble stay hidden in the menu.
+- Of the capability and list hooks, only `dlss` and `fsr` (`runtime/gfx/vk`, `vk_upscale.c`) are provided: the GPU
+  row and the players' controllers list show only their own choices, and the rows that need a gamepad or HD rumble
+  stay hidden in the menu.
 - The refusal reasons (`why`) are English text for the log; the menu (M3) needs text keys for the ones it shows.
 - The launcher block has no slider kind (no slider row exists yet) and leaves out capability rules.
 - The file's comments are not kept when the runtime rewrites it.

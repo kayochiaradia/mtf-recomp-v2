@@ -5,8 +5,9 @@
 #pragma once
 #include <stddef.h>
 
-// The facts of this PC a row's visibility can depend on (cfg_table.toml's [[capability]]; the generator checks the two
-// lists agree). Each is answered by a hook its owner module provides; one nobody provides counts as absent. A new one
+// The facts of this PC a row's visibility, or one of a row's values (CfgChoice.needs), can depend on (cfg_table.toml's
+// [[capability]]; the generator checks the two lists agree). Each is answered by a hook its owner module provides; one
+// nobody provides counts as absent. A new one
 // is a line here, a [[capability]] in cfg_table.toml and its owner's cfg_capability_provide call: never a test of a
 // vendor or a device in the middle of the code.
 typedef enum {
@@ -15,6 +16,8 @@ typedef enum {
     CFG_CAP_HD_RUMBLE,      // RenHDrum's library is up: HD rumble can play (owner: runtime/input)
     CFG_CAP_KEEP_AWAKE,     // this system can keep the display awake (owner: runtime/app/desktop.c)
     CFG_CAP_DESKTOP_WINDOW, // the desktop lets the game size its window: not gamescope (owner: runtime/app/desktop.c)
+    CFG_CAP_DLSS,           // DLSS's own probe says it can run here (owner: runtime/gfx/vk, vk_upscale.c)
+    CFG_CAP_FSR,            // FSR's own probe says it can run here (owner: runtime/gfx/vk, vk_upscale.c)
     CFG_CAP_COUNT
 } CfgCapability;
 

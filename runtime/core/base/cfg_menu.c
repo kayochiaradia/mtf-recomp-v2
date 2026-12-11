@@ -148,6 +148,30 @@ void cfg_menu_row_state(CfgStore *s, int row, CfgRowState *out) {
         if (same_value(o, r->choices[c].value, out->value)) out->value_text = r->choices[c].label;
 }
 
+// A value offered only while this PC has a capability. doc: docs/dev/reference/settings.md#values-a-pc-may-lack
+static int offered(CfgStore *s, const CfgChoice *c) {
+    return !c->needs || cfg_store_has(s, (CfgCapability)(c->needs - 1)) == 1;
+}
+
+int cfg_menu_offered(CfgStore *s, int row, const char *value) {
+    const CfgTable *t = cfg_store_table(s);
+    if (row < 0 || row >= t->nrows) return 0;
+    const CfgRow *r = &t->rows[row];
+    if (r->option < 0) return 1;
+    for (int c = 0; c < r->nchoices; c++)
+        if (same_value(&t->options[r->option], r->choices[c].value, value)) return offered(s, &r->choices[c]);
+    return 1;   // not one of its choices: a list's item, a slider's number, a command line's own value
+}
+
+// The row's value as the menu shows it is listed even when not offered: the row names the saved choice (a run that
+// cannot use it says so in the help pane) and the player moves away from it; once left, it is not offered again.
+static int is_shown(CfgStore *s, int row, const char *value) {
+    CfgRowState st;
+    cfg_menu_row_state(s, row, &st);
+    const CfgTable *t = cfg_store_table(s);
+    return same_value(&t->options[t->rows[row].option], st.value, value);
+}
+
 int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap) {
     const CfgTable *t = cfg_store_table(s);
     if (row < 0 || row >= t->nrows) return 0;
@@ -167,11 +191,14 @@ int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap) {
         }
         return n;
     }
-    for (int c = 0; c < r->nchoices; c++, n++)
+    for (int c = 0; c < r->nchoices; c++) {
+        if (!offered(s, &r->choices[c]) && !is_shown(s, row, r->choices[c].value)) continue;
         if (n < cap) {
             out[n] = (CfgChoiceItem){.label = r->choices[c].label, .help = r->choices[c].help};
             snprintf(out[n].value, sizeof out[n].value, "%s", r->choices[c].value);
         }
+        n++;
+    }
     if (r->list < 0) return n;
     for (int i = 0;; i++, n++) {
         CfgChoiceItem item = {0};
@@ -189,6 +216,8 @@ CfgSetResult cfg_menu_set(CfgStore *s, int row, const char *value, char *why, si
     if (r->preset) return preset_set(s, r, value, why, cap);
     if (r->option < 0) return snprintf(why, cap, "%s has no value to set", r->id), CFG_SET_NO_VALUE;
     if (!cfg_store_valid(s, r->option, value, why, cap)) return CFG_SET_BAD_VALUE;
+    if (!cfg_menu_offered(s, row, value) && !is_shown(s, row, value))
+        return snprintf(why, cap, "[not-offered] %s: %s cannot run on this PC now", r->id, value), CFG_SET_BAD_VALUE;
     return cfg_store_choose(s, r->option, value) ? CFG_SET_DONE : CFG_SET_SAME;
 }
 

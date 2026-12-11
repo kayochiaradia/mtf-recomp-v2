@@ -101,9 +101,58 @@ Default: Game original (2560 × 1440). Takes effect the next time the game start
 | 5120 × 2880 | More pixels than the game's own; above your screen's size the gain is small and the cost in graphics memory is large. |
 | 7680 × 4320 | More pixels than the game's own; above your screen's size the gain is small and the cost in graphics memory is large. |
 
+### Upscaling
+
+**Upscaler** Which engine rebuilds the 3D scene from a smaller drawing and smooths its edges. One that cannot run on
+this PC gives the game's own picture, and the menu offers only those that can.
+
+Default: Game original. Takes effect the next time the game starts. In `settings.toml`: `upscaler`.
+
+| Choice | What it does |
+|---|---|
+| Game original | The game's own picture, as on the console. The default. |
+| NVIDIA DLSS | NVIDIA's DLSS rebuilds the 3D scene at the size Upscaler quality picks. Offered when DLSS can run on this PC. |
+| AMD FSR | AMD's FSR rebuilds the 3D scene at the size Upscaler quality picks. Offered when FSR can run on this PC. |
+
+**Upscaler quality** The size the 3D scene is drawn at before the upscaler rebuilds it at the full size. Each choice
+shows that size for your picture.
+
+Default: Native. Takes effect the next time the game starts. In `settings.toml`: `upscale-quality`. Shown when: Upscaler
+is NVIDIA DLSS or AMD FSR.
+
+| Choice | What it does |
+|---|---|
+| Native | The full size: the upscaler only smooths edges (DLAA with DLSS, Native AA with FSR). The default. |
+| Quality | Two thirds of the full size across and down. |
+| Balanced | A little under 60 % of the full size across and down. |
+| Performance | Half the full size across and down. |
+| Ultra performance | A third of the full size across and down. |
+
+**DLSS model** Which of NVIDIA's models DLSS rebuilds the picture with.
+
+Default: Driver's choice. Takes effect the next time the game starts. In `settings.toml`: `dlss-model`. Shown when:
+Upscaler is NVIDIA DLSS; DLSS can run on this PC.
+
+| Choice | What it does |
+|---|---|
+| Driver's choice | NVIDIA's choice for each quality: in DLSS 310.9.16, K for Native, Quality and Balanced, M for Performance, L for Ultra performance. A driver update may change it. The default. |
+| E | An older model NVIDIA marks as deprecated. |
+| F | An older model NVIDIA marks as deprecated. |
+| J | Like K, with slightly less ghosting and a little more flicker; NVIDIA recommends K over it. |
+| K | NVIDIA's transformer model for Native, Quality and Balanced: its best picture, at a higher cost. |
+| L | NVIDIA's model for Ultra performance. |
+| M | NVIDIA's model for Performance. |
+
+**Sharpness** How much FSR sharpens the picture it rebuilds. 0 % turns sharpening off. DLSS has no sharpening of its
+own.
+
+Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `upscale-sharpness`. Shown when: Upscaler
+is AMD FSR.
+
 ### Anti-aliasing
 
-**Anti-aliasing (FXAA)** Smooth edges with the game's original filter. Turn it off to see the unfiltered picture.
+**Anti-aliasing (FXAA)** Smooth edges with the game's original filter. Turn it off to see the unfiltered picture. An
+upscaler chosen above does not draw in this version yet, so this filter works the same with one chosen or not.
 
 Default: On. Takes effect at once. In `settings.toml`: `fxaa`.
 
@@ -328,45 +377,6 @@ default. Off leaves it to the driver: for comparing when a surface shows wrong c
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-unwritten-inputs`.
 
-**Scene view provider** Scene processing for recognised 3D views.
-
-Default: Original. Takes effect the next time the game starts. In `settings.toml`: `vk-view-provider`.
-
-| Choice | What it does |
-|---|---|
-| Original | Use the original rendering path. |
-| Copy (1:1) | Copy eligible views at their original size. |
-| FSR | Use the FSR version offered for this GPU once temporal inputs are available. |
-| DLSS | Probe NVIDIA DLSS. Rendering stays original until temporal inputs are available. |
-
-**FSR mode** Select the reconstruction mode for each 3D view.
-
-Default: Native AA. Takes effect the next time the game starts. In `settings.toml`: `vk-fsr-mode`.
-
-| Choice | What it does |
-|---|---|
-| Native AA | Native render size. |
-| Quality | Use the render size FSR recommends for this mode. |
-| Balanced | Use the render size FSR recommends for this mode. |
-| Performance | Use the render size FSR recommends for this mode. |
-| Ultra performance | Use the render size FSR recommends for this mode. |
-
-**FSR sharpness** Sharpen the reconstructed image. Zero disables sharpening.
-
-Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `vk-fsr-sharpness`.
-
-**DLSS mode** Select the reconstruction mode for each 3D view.
-
-Default: DLAA. Takes effect the next time the game starts. In `settings.toml`: `vk-dlss-mode`.
-
-| Choice | What it does |
-|---|---|
-| DLAA | Native render size. |
-| Quality | Use the render size NGX recommends for this mode. |
-| Balanced | Use the render size NGX recommends for this mode. |
-| Performance | Use the render size NGX recommends for this mode. |
-| Ultra performance | Use the render size NGX recommends for this mode. |
-
 **Large viewports** A viewport larger than the graphics card allows keeps the game's projection; this is the default.
 Off shrinks it to the card's limits, which moves and stretches what it draws: for comparing only.
 
@@ -505,3 +515,4 @@ name the next time it saves your settings.
 |---|---|
 | `game-scene-scale` | 3D scene resolution (`scene-scale`): `game-scene-scale = true`: Game original (`game`); `game-scene-scale = false`: 100 % (`100`) |
 | `vsync` | V-Sync (`present-mode`): `vsync = true`: On (`fifo`); `vsync = false`: On, newest picture (Mailbox) (`mailbox`) |
+| `vk-view-provider` | Upscaler (`upscaler`): `vk-view-provider = "off"`: Game original (`game`); `vk-view-provider = "dlss"`: NVIDIA DLSS (`dlss`); `vk-view-provider = "fsr"`: AMD FSR (`fsr`) |

@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include <wchar.h>
+#include "backend/gfx_upscale.h"
 #include "vk_view.h"
 
 typedef uint32_t NgxResult;
@@ -70,6 +71,7 @@ typedef struct {
     void *library;
     wchar_t directory[2048];
 } NgxLibrary;
-// On success the driver will load the feature from directory during init.
-typedef const char *(*NgxLoader)(NgxLibrary *, const char *explicit_path);
-const char *vk_ngx_open(NgxLibrary *lib, const char *explicit_path);
+// On success the driver will load the feature from directory during init. A refusal's reason is returned and its class
+// (not installed, the files, the driver) written to *why for the settings menu (gfx_upscale.h).
+typedef const char *(*NgxLoader)(NgxLibrary *, const char *explicit_path, GfxUpscaleWhy *why);
+const char *vk_ngx_open(NgxLibrary *lib, const char *explicit_path, GfxUpscaleWhy *why);

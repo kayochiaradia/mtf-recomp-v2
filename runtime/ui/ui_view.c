@@ -396,7 +396,9 @@ static void row_detail(UiList *l, UiMenu *m, const Layout *L, int row) {
     const CfgRow *r = &cfg_store_table(m->store)->rows[row];
     CfgRowState st;
     cfg_menu_row_state(m->store, row, &st);
-    detail_text(l, L, ui_str(r->label), ui_str(r->help), ui_menu_value_help(m, row));
+    char more[1600];
+    ui_menu_value_help(m, row, more, sizeof more);
+    detail_text(l, L, ui_str(r->label), ui_str(r->help), more);
     if (r->option < 0 && !r->preset) return;
     Fact f[4];
     int n = 0;

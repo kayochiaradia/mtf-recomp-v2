@@ -99,8 +99,10 @@ float ui_baseline_centred(float cy, const UiStyle *st) {
 
 static int breakable_cjk(uint32_t cp) { return cp >= 0x2e80 && !(cp >= 0xff01 && cp <= 0xff0f); }
 
-// The length of the next piece that may not be split: a word with the spaces after it, or one CJK character.
+// The length of the next piece that may not be split: a word with the spaces after it, or one CJK character. A line
+// break ends a piece and is none itself (0): ui_text_wrap starts a new line there.
 static size_t piece(const char *s) {
+    if (*s == '\n') return 0;
     const char *p = s;
     uint32_t cp = ui_utf8_next(&p);
     if (breakable_cjk(cp)) {
@@ -113,7 +115,7 @@ static size_t piece(const char *s) {
     for (;;) {
         const char *q = p;
         uint32_t c = ui_utf8_next(&q);
-        if (!c || breakable_cjk(c) || (cp == ' ' && c != ' ')) break;
+        if (!c || c == '\n' || breakable_cjk(c) || (cp == ' ' && c != ' ')) break;
         cp = c, p = q;
     }
     return (size_t)(p - s);

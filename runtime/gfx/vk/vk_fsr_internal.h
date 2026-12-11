@@ -12,7 +12,8 @@ typedef struct {
 
 enum { FSR_ERROR_SIZE = 160 };
 int vk_fsr_create(FsrContext *ctx, unsigned flags, VkExtent2D render, VkExtent2D output, char error[FSR_ERROR_SIZE]);
-int vk_fsr_refuse(const char *why);
+int vk_fsr_refuse(const char *why);                          // class GFX_UPSCALE_WHY_OTHER
+int vk_fsr_refuse_as(GfxUpscaleWhy why, const char *text);   // text to the log, why to the menu
 void vk_fsr_join_camera(void);
 void vk_fsr_destroy(FsrContext *ctx);
 int vk_fsr_dispatch(FsrContext *ctx, FfxDispatch *dispatch);

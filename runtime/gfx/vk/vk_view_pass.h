@@ -9,7 +9,10 @@ typedef enum {
 } ViewRefusal;
 
 int vk_view_observing(void);
+// The upscaler setting's value: game (none), copy, dlss or fsr; another is logged and taken as game.
 void vk_view_start(const char *setting);
+// 1 when provider name ("dlss", "fsr") is this run's and has evaluated a view (any thread).
+int vk_view_drawn(const char *name);
 void vk_view_refuse(ViewRefusal reason);
 // Called once per present, including invalid presents. A true result recorded the complete crop into dst.
 int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window, ViewSurface dst);

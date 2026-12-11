@@ -5,6 +5,7 @@
 #include <string.h>
 #include "base/cfg.h"
 #include "selftest.h"
+#include "vk/vk_backend.h"
 #include "vk/vk_fsr.h"
 #include "vk/vk_view_pass.h"
 
@@ -139,16 +140,25 @@ static uint32_t dispatch(void **ctx, FfxHeader *header) {
     fake.evaluations++;
     return fake.deny_dispatch ? 3 : 0;
 }
-static const char *load(FfxLibrary *lib, const char *directory) {
+static const char *load(FfxLibrary *lib, const char *directory, GfxUpscaleWhy *why) {
     while (__atomic_load_n(&fake.hold, __ATOMIC_ACQUIRE)) plat_sleep_ns(1000000);
-    if (fake.missing) return "AMD runtime pair missing";
+    if (fake.missing) { *why = GFX_UPSCALE_WHY_NOT_INSTALLED; return "AMD runtime pair missing"; }
     *lib = (FfxLibrary){create, destroy, query, dispatch};
     return NULL;
+}
+// What the settings menu reads for FSR (gfx_upscale.h), through the back end's own table.
+static GfxUpscaleStatus menu_status(void) {
+    GfxUpscaleStatus st;
+    memset(&st, 0x55, sizeof st);
+    vk_upscale()->status(GFX_UPSCALER_FSR, &st);
+    return st;
 }
 static void begin(void) {
     __atomic_store_n(&fake.hold, 1, __ATOMIC_RELEASE);
     vk_fsr_probe(load, 1);
     CHECK(!strcmp(vk_fsr_status(), "probing FidelityFX"));
+    GfxUpscaleStatus st = menu_status();
+    CHECK(st.state == GFX_UPSCALE_CHECKING && !st.version[0]);   // the probe is still running: the menu says checking
     __atomic_store_n(&fake.hold, 0, __ATOMIC_RELEASE);
     vk_fsr_join();
 }
@@ -266,24 +276,32 @@ static void t_fake(Cpu *cpu) {
     vkCmdPipelineBarrier2 = barriers;
     barrier_calls = 0;
     char mode[64], sharp[20];
-    snprintf(mode, sizeof mode, "%s", cfg_str("vk-fsr-mode"));
-    snprintf(sharp, sizeof sharp, "%lld", cfg_int("vk-fsr-sharpness"));
-    cfg_set("vk-fsr-sharpness", "37", "FSR test");
+    snprintf(mode, sizeof mode, "%s", cfg_str("upscale-quality"));
+    snprintf(sharp, sizeof sharp, "%lld", cfg_int("upscale-sharpness"));
+    cfg_set("upscale-sharpness", "37", "FSR test");
     memset(&fake, 0, sizeof fake);
+    CHECK_EQ(menu_status().state, GFX_UPSCALE_UNCHECKED);   // no probe in this back end yet
+    // Each refusal reaches the menu as a class in the player's words (vk-backend.md#the-upscaler-row).
     vk_fsr_probe(load, 0);
     CHECK(strstr(vk_fsr_status(), "lacks RGBA16"));
+    GfxUpscaleStatus st = menu_status();
+    CHECK(st.state == GFX_UPSCALE_REFUSED && st.why == GFX_UPSCALE_WHY_GPU && !st.drawing);
     end();
+    CHECK_EQ(menu_status().state, GFX_UPSCALE_UNCHECKED);
     fake.missing = 1;
     begin();
     CHECK(strstr(vk_fsr_status(), "pair missing"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_NOT_INSTALLED);
     end();
     fake.missing = 0, fake.empty = 1;
     begin();
     CHECK(strstr(vk_fsr_status(), "no upscaler"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_GPU);
     end();
     fake.empty = 0, fake.nversions = 1, fake.deny_create = 1;
     begin();
     CHECK(strstr(vk_fsr_status(), "context creation refused"));
+    CHECK_EQ(menu_status().why, GFX_UPSCALE_WHY_OTHER);
     end();
     fake.deny_create = 0, fake.bad_version = 1;
     begin();
@@ -292,11 +310,22 @@ static void t_fake(Cpu *cpu) {
     fake.bad_version = 0;
     const char *modes[] = {"native", "quality", "balanced", "performance", "ultra-performance"};
     for (fake.mode = 0; fake.mode < 5; fake.mode++) {
-        cfg_set("vk-fsr-mode", modes[fake.mode], "FSR test");
+        cfg_set("upscale-quality", modes[fake.mode], "FSR test");
         fake.nversions = fake.mode == 0 ? 1 : 3;
         begin();
         CHECK(vk_fsr_ready());
         CHECK(strstr(vk_fsr_status(), fake.mode ? "4.1.2" : "3.1.6 (AMD did not list FSR 4"));
+        GfxUpscaleStatus ready = menu_status();   // the menu's version is the short one, without the explanation
+        CHECK(ready.state == GFX_UPSCALE_READY && !strcmp(ready.version, fake.mode ? "FSR 4.1.2" : "FSR 3.1.6"));
+        // The menu's sizes come from AMD's own query for the quality it shows, whatever quality this run uses.
+        uint32_t w, h;
+        unsigned asked = fake.queries, was = fake.mode;
+        fake.mode = 3;   // the fake checks the mode it is asked for
+        CHECK(vk_upscale()->render_size(GFX_UPSCALER_FSR, "performance", 1351, 777, &w, &h));
+        CHECK(w == 1351 - 21 && h == 777 - 9);
+        CHECK(vk_upscale()->render_size(GFX_UPSCALER_FSR, "performance", 1351, 777, &w, &h));
+        CHECK_EQ(fake.queries, asked + 1);   // asked once: the menu draws the row every frame
+        fake.mode = was;
         VkExtent2D render;
         CHECK(vk_view_fsr.render_size((VkExtent2D){1351, 777}, &render));
         check_extent(render, (VkExtent2D){1351 - fake.mode * 7, 777 - fake.mode * 3});
@@ -316,8 +345,8 @@ static void t_fake(Cpu *cpu) {
     }
     CHECK_EQ(barrier_calls, 2 * fake.evaluations);
     vkCmdPipelineBarrier2 = saved;
-    cfg_set("vk-fsr-mode", mode, "FSR test");
-    cfg_set("vk-fsr-sharpness", sharp, "FSR test");
+    cfg_set("upscale-quality", mode, "FSR test");
+    cfg_set("upscale-sharpness", sharp, "FSR test");
 }
 
 static void t_real(Cpu *cpu) {

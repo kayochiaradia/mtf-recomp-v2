@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include "backend/gfx_overlay.h"
+#include "backend/gfx_perf.h"
+#include "backend/gfx_upscale.h"
 #include "base/cfg.h"
 #include "base/cfg_menu.h"
 #include "base/cfg_store.h"
@@ -28,6 +30,7 @@
 #include "ui/ui_strings.h"
 #include "ui/ui_text.h"
 #include "ui/ui_theme.h"
+#include "ui/ui_upscale.h"
 #include "ui/ui_view.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
@@ -374,8 +377,9 @@ static void t_menu_fit(Cpu *c) {
 // under it are drawn indented by UI_UNDER_INDENT. doc: docs/dev/reference/ui.md#the-menu
 static const CfgOption PM_OPTIONS[] = {{"pm-detail", "PM_DETAIL", CFG_STR, "mid", 0, 0, "detail", 1, 0, NULL},
                                        {"pm-filter", "PM_FILTER", CFG_BOOL, "1", 0, 1, "filter", 2, 0, NULL}};
-static const CfgChoice PM_DETAIL[] = {{"low", "pm.d.low", NULL}, {"mid", "pm.d.mid", NULL}, {"high", "pm.d.high", NULL}};
-static const CfgChoice PM_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
+static const CfgChoice PM_DETAIL[] = {{"low", "pm.d.low", NULL, 0}, {"mid", "pm.d.mid", NULL, 0},
+                                      {"high", "pm.d.high", NULL, 0}};
+static const CfgChoice PM_TOGGLE[] = {{"1", "value.on", NULL, 0}, {"0", "value.off", NULL, 0}};
 static const int PM_MEMBERS[] = {1, 2};
 static const char *const PM_LOW[] = {"low", "0"}, *const PM_NORMAL[] = {"mid", "1"}, *const PM_HIGH[] = {"high", "1"};
 static const CfgLevel PM_LEVELS[] = {{"low", "pm.low", "pm.low.help", PM_LOW},
@@ -418,7 +422,9 @@ static void t_menu_preset(Cpu *c) {
     CHECK(!strcmp(text, "pm.normal"));   // its rows' defaults: the level normal (an unknown key shows as itself)
     ui_menu_default_text(&m, 0, text, sizeof text);
     CHECK(!strcmp(text, "pm.normal"));
-    CHECK(!strcmp(ui_menu_value_help(&m, 0), "pm.normal.help"));
+    char help[256];
+    ui_menu_value_help(&m, 0, help, sizeof help);
+    CHECK(!strcmp(help, "pm.normal.help"));
     act(&m, UI_ACT_RIGHT, 0);
     CHECK(!strcmp(value_of(s, "pm-look"), "high") && !strcmp(value_of(s, "pm-detail"), "high"));
     CHECK_EQ(ui_menu_restart_count(&m), 1);   // detail's change waits
@@ -432,7 +438,8 @@ static void t_menu_preset(Cpu *c) {
     act(&m, UI_ACT_LEFT, 0);
     CHECK(!strcmp(value_of(s, "pm-detail"), "low") && !strcmp(value_of(s, "pm-look"), CFG_PRESET_CUSTOM));
     ui_menu_value_text(&m, 0, text, sizeof text);
-    CHECK(!strcmp(text, "pm.custom") && !strcmp(ui_menu_value_help(&m, 0), "pm.custom.help"));
+    ui_menu_value_help(&m, 0, help, sizeof help);
+    CHECK(!strcmp(text, "pm.custom") && !strcmp(help, "pm.custom.help"));
     act(&m, UI_ACT_UP, 0);
     act(&m, UI_ACT_RIGHT, 0);                 // from Custom (the last value) to the first level
     CHECK(!strcmp(value_of(s, "pm-look"), "low"));
@@ -774,10 +781,172 @@ static void t_appliers(Cpu *c) {
     cfg_main_swap(was);   // the test's store is kept: a module may still hold one of its strings
 }
 
+// ---- a line break in a wrapped text starts a line, after a word as after a space; two leave an empty line (the
+// Upscaler's status lines; before 2026-12-11 a break right after a word was drawn inside the line)
+static void t_text_breaks(Cpu *c) {
+    (void)c;
+    char why[256];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    CHECK(fonts);
+    if (!fonts) return;
+    UiList l = {0};
+    ui_list_begin(&l, 1920, 1080, 1.0f);
+    UiStyle p = {16, UI_REGULAR, 0, 0, 0xffffffffu};
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one two", &p, 0), 1);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one\ntwo", &p, 0), 2);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one \ntwo", &p, 0), 2);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "one\n\ntwo\nthree", &p, 0), 4);
+    CHECK_EQ(ui_text_wrap(&l, 0, 0, 1000, 20, 0, "\none", &p, 0), 2);
+    ui_list_free(&l);
+}
+
+// ---- the upscaling rows (ui.md#the-upscaling-rows) over a fake back end: the Upscaler's help pane with one status
+// line per engine in each state, in both languages; Native named per engine; each Quality's size from the engine's own
+// answer, else from the documented shares; the size of the game's picture before its first frame
+static GfxUpscaleStatus g_up[GFX_UPSCALER_COUNT];
+static int g_up_answers;   // 1: the fake engines answer sizes (17 + engine and 9 pixels under the output)
+static void fake_up_status(GfxUpscaler e, GfxUpscaleStatus *out) { *out = g_up[e]; }
+static int fake_up_size(GfxUpscaler e, const char *q, uint32_t ow, uint32_t oh, uint32_t *w, uint32_t *h) {
+    (void)q;
+    if (!g_up_answers) return 0;
+    *w = ow - 17 - (uint32_t)e, *h = oh - 9;
+    return 1;
+}
+static const GfxUpscale FAKE_UP = {"fake", fake_up_status, fake_up_size};
+
+static CfgStore *store_args(int argc, char **argv) {
+    CfgSources src = {argc, argv, ".", no_env, NULL, NULL, NULL};
+    CfgStore *s = cfg_store_new(&CFG_TABLE, &src);
+    for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
+    return s;
+}
+
+// The help pane's text has line (an exact one, after a line break).
+static int help_line(UiMenu *m, const char *line) {
+    char text[2048], want[700];
+    ui_menu_value_help(m, cfg_menu_row(m->store, "upscaler"), text, sizeof text);
+    snprintf(want, sizeof want, "\n%s", line);
+    const char *at = strstr(text, want);
+    if (at && (at[strlen(want)] == '\n' || !at[strlen(want)])) return 1;
+    rt_say("selftest: ui-upscale: \"%s\" not in \"%s\"", line, text);
+    return 0;
+}
+
+static const char *quality_text(UiMenu *m, const char *quality) {
+    static char out[160];
+    char why[128];
+    int q = cfg_menu_row(m->store, "upscale-quality");
+    cfg_menu_set(m->store, q, quality, why, sizeof why);
+    ui_menu_value_text(m, q, out, sizeof out);
+    return out;
+}
+
+static void t_upscale(Cpu *c) {
+    (void)c;
+    char was[16], text[2048], why[128];
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    const GfxPerf *perf = gfx_perf();
+    gfx_perf_set(&gfx_null_perf);   // no picture yet: the output's size comes from output-lines
+    gfx_upscale_set(&FAKE_UP);
+    ui_strings_language("en");
+    char *game[] = {"mtf-recomp", "--output-lines", "1080"};
+    CfgStore *s = store_args(3, game);
+    UiMenu m = {0};
+    ui_menu_init(&m, s);
+    int up = cfg_menu_row(s, "upscaler");
+    // the probes still running: both checking; the chosen value's own help first
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_CHECKING};
+    ui_menu_value_help(&m, up, text, sizeof text);
+    const char *own = ui_str("setting.upscaler.choice.game.help");
+    CHECK(!strncmp(text, own, strlen(own)));
+    CHECK(help_line(&m, "DLSS: checking whether it can run here…"));
+    CHECK(help_line(&m, "FSR: checking whether it can run here…"));
+    // both can run, neither chosen
+    g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .model = 'k'};
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .version = "FSR 4.0.2"};
+    CHECK(help_line(&m, "DLSS: can run here (model K).") && help_line(&m, "FSR: can run here (FSR 4.0.2)."));
+    g_up[0].model = 0;
+    CHECK(help_line(&m, "DLSS: can run here (the driver's choice of model)."));
+    // refusals in the player's words; the files' folder named
+    g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU};
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_NOT_INSTALLED};
+    CHECK(help_line(&m, "DLSS: cannot run here: this graphics card does not support it."));
+    CHECK(help_line(&m, "FSR: files not installed. The setup program downloads them into the vendor-libs folder beside "
+                        "the game once you accept AMD's licence."));
+    g_up[0].why = GFX_UPSCALE_WHY_DRIVER, g_up[1].why = GFX_UPSCALE_WHY_SYSTEM;
+    CHECK(help_line(&m, "DLSS: cannot run here: the graphics driver is too old or lacks a part it needs: update the "
+                        "driver."));
+    CHECK(help_line(&m, "FSR: cannot run here: its maker publishes no version for this system."));
+    g_up[0].why = GFX_UPSCALE_WHY_FILES, g_up[1].why = GFX_UPSCALE_WHY_OTHER;
+    CHECK(help_line(&m, "DLSS: cannot run here: its files could not be loaded (a damaged file, or a wrong path given "
+                        "for them)."));
+    CHECK(help_line(&m, "FSR: cannot run here: it refused to start (the log says why)."));
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_UNCHECKED};
+    CHECK(help_line(&m, "DLSS: not checked in this run (the game is not drawing with Vulkan)."));
+    // DLSS shown (after a restart): Native is DLAA; DLSS's shares until it answers, as NGX measured them; then its own
+    int q = cfg_menu_row(s, "upscale-quality");
+    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_DONE);
+    ui_menu_value_help(&m, q, text, sizeof text);
+    CHECK(!strcmp(text, ui_str("ui.upscale.native.dlss")));
+    CHECK(!strcmp(quality_text(&m, "balanced"), "Balanced · 1114 × 626"));
+    CHECK(!strcmp(quality_text(&m, "performance"), "Performance · 960 × 540"));
+    g_up_answers = 1;
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY};
+    CHECK(!strcmp(quality_text(&m, "quality"), "Quality · 1903 × 1071"));
+    CHECK(help_line(&m, "DLSS: can run here (the driver's choice of model)."));   // shown, not this run's: not chosen
+    g_up_answers = 0;
+    // FSR this run's engine: Native is Native AA; FSR's shares; waiting, drawing, refused with the fallback said
+    char *fsr[] = {"mtf-recomp", "--upscaler", "fsr", "--output-lines", "1080"};
+    CfgStore *f = store_args(5, fsr);
+    UiMenu mf = {0};
+    ui_menu_init(&mf, f);
+    ui_menu_value_help(&mf, q, text, sizeof text);
+    CHECK(!strcmp(text, ui_str("ui.upscale.native.fsr")));
+    CHECK(!strcmp(quality_text(&mf, "native"), "Native · 1920 × 1080"));
+    CHECK(!strcmp(quality_text(&mf, "balanced"), "Balanced · 1129 × 635"));
+    CHECK(!strcmp(quality_text(&mf, "ultra-performance"), "Ultra performance · 640 × 360"));
+    ui_menu_value_help(&mf, q, text, sizeof text);
+    CHECK(strcmp(text, ui_str("ui.upscale.native.fsr")));   // Native's own words only on Native
+    g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY};
+    CHECK(help_line(&mf, "FSR: chosen and ready (FSR), but it does not draw yet in this version: the picture is the "
+                         "game's own."));
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .drawing = 1, .version = "FSR 3.1.6"};
+    CHECK(help_line(&mf, "FSR: drawing the 3D scene (FSR 3.1.6)."));
+    g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU};
+    CHECK(help_line(&mf, "FSR: cannot run here: this graphics card does not support it. This run shows the game's own "
+                         "picture; your choice stays saved."));
+    // pt-BR
+    ui_strings_language("pt-BR");
+    g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_CHECKING};
+    CHECK(help_line(&mf, "DLSS: verificando se funciona aqui…"));
+    CHECK(help_line(&mf, "FSR: não funciona aqui: esta placa de vídeo não o suporta. Nesta execução a imagem é a do "
+                         "próprio jogo; sua escolha continua salva."));
+    // no output-lines number: the game's own 2560 x 1440
+    uint32_t w, h;
+    ui_upscale_output(&m, &w, &h);
+    CHECK(w == 1920 && h == 1080);
+    char *plain[] = {"mtf-recomp"};
+    CfgStore *p = store_args(1, plain);
+    UiMenu mp = {0};
+    ui_menu_init(&mp, p);
+    ui_upscale_output(&mp, &w, &h);
+    CHECK(w == 2560 && h == 1440);
+    CHECK(!ui_upscale_render_size("game", "quality", 2560, 1440, &w, &h) && !w && !h);
+    CHECK(!ui_upscale_render_size("dlss", "performance", 2560, 1440, &w, &h) && w == 1280 && h == 720);
+    ui_menu_free(&mp), ui_menu_free(&mf), ui_menu_free(&m);
+    cfg_store_free(p), cfg_store_free(f), cfg_store_free(s);
+    gfx_upscale_set(NULL);
+    gfx_perf_set(perf);
+    ui_strings_language(was);
+}
+
 const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-menu-fit", NULL, t_menu_fit},
+    {"ui-upscale", NULL, t_upscale},
+    {"ui-text-breaks", NULL, t_text_breaks},
     {"ui-menu-preset", NULL, t_menu_preset},
     {"ui-hd-page", NULL, t_hd_page},
     {"ui-applet-screen", NULL, t_applet_screen},

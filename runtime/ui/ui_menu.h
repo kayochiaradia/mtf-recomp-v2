@@ -121,10 +121,12 @@ void ui_menu_act(UiMenu *m, UiAct a, uint64_t now_ns);
 UiPageKind ui_menu_page_kind(const UiMenu *m);
 int ui_menu_page(const UiMenu *m);   // the CFG_TABLE page shown
 int ui_menu_focusable(const UiMenu *m, int item);
-// The text a row's value shows (its choice's label, On / Off, a list item's name, a slider's number).
+// The text a row's value shows (its choice's label, On / Off, a list item's name, a slider's number; the upscaling
+// Quality's with its size, ui_upscale.h).
 void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap);
-// The text of the chosen value's own help (a choice's), "" when it has none.
-const char *ui_menu_value_help(UiMenu *m, int row);
+// The text of the chosen value's own help (a choice's), "" when it has none; the Upscaler row's with one status line
+// per engine after it (ui_upscale.h).
+void ui_menu_value_help(UiMenu *m, int row, char *out, size_t cap);
 // The text of a row's default (what the console does).
 void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap);
 // The keys of a keyboard target, as names joined by " / " (pad_map_key_name), and whether they are the defaults.

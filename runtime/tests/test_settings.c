@@ -37,9 +37,10 @@ static const CfgOption T_OPTIONS[] = {
     {"extra", "ST_EXTRA", CFG_BOOL, "0", 0, 1, "an advanced switch", R_EXTRA, 0, NULL},
     {"who", "ST_WHO", CFG_STR, "auto", 0, 0, "a controller", R_WHO, 0, NULL},
 };
-static const CfgChoice T_MODE[] = {{"a", "m.a", "m.a.help"}, {"b", "m.b", "m.b.help"}, {"c", "m.c", "m.c.help"}};
-static const CfgChoice T_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
-static const CfgChoice T_WHO[] = {{"auto", "w.auto", NULL}, {"none", "w.none", NULL}};
+static const CfgChoice T_MODE[] = {{"a", "m.a", "m.a.help", 0}, {"b", "m.b", "m.b.help", 0},
+                                   {"c", "m.c", "m.c.help", 0}};
+static const CfgChoice T_TOGGLE[] = {{"1", "value.on", NULL, 0}, {"0", "value.off", NULL, 0}};
+static const CfgChoice T_WHO[] = {{"auto", "w.auto", NULL, 0}, {"none", "w.none", NULL, 0}};
 static const char *const T_IS_B[] = {"b"};
 static const CfgRule T_EXTRA_RULES[] = {{CFG_RULE_SETTING, O_MODE, T_IS_B, 1, 0, 0},
                                         {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_GAMEPAD}};
@@ -80,7 +81,8 @@ static const CfgOption P_OPTIONS[] = {
     {"filter", "SP_FILTER", CFG_BOOL, "1", 0, 1, "a switch", PR_FILTER, 0, NULL},
     {"other", "SP_OTHER", CFG_BOOL, "0", 0, 1, "another switch", PR_OTHER, 0, NULL},
 };
-static const CfgChoice P_DETAIL[] = {{"low", "d.low", NULL}, {"mid", "d.mid", NULL}, {"high", "d.high", NULL}};
+static const CfgChoice P_DETAIL[] = {{"low", "d.low", NULL, 0}, {"mid", "d.mid", NULL, 0},
+                                     {"high", "d.high", NULL, 0}};
 static const int P_MEMBERS[] = {PR_DETAIL, PR_FILTER};
 static const char *const P_LOW[] = {"low", "0"}, *const P_NORMAL[] = {"mid", "1"}, *const P_HIGH[] = {"high", "1"};
 static const CfgLevel P_LEVELS[] = {{"low", "k.low", "k.low.help", P_LOW},
@@ -981,6 +983,109 @@ static void t_next_start(Cpu *c) {
     CHECK(cursor == cfg_bool("cursor-hide") && awake == cfg_bool("keep-awake"));
 }
 
+// ---- values a PC may lack (docs/dev/reference/settings.md#values-a-pc-may-lack), on the run's table: the Upscaler's
+// dlss and fsr offered only once their engine's probe says they run here; the rows under it shown with their engine;
+// the saved engine still named after it stops running here; the old names of the upscaling rows
+static int g_dlss, g_fsr;
+static int cap_dlss(void *ctx) { return (void)ctx, g_dlss; }
+static int cap_fsr(void *ctx) { return (void)ctx, g_fsr; }
+
+static int listed(CfgStore *s, int row, const char *value) {
+    CfgChoiceItem items[8];
+    int n = cfg_menu_choices(s, row, items, 8);
+    for (int i = 0; i < n && i < 8; i++)
+        if (is(items[i].value, value)) return 1;
+    return 0;
+}
+
+static CfgShown row_shown(CfgStore *s, int row) {
+    CfgRowState st;
+    cfg_menu_row_state(s, row, &st);
+    return st.shown;
+}
+
+static void t_values_a_pc_may_lack(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    path_of("upscale", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    path_of("upscale/settings.toml", path, sizeof path);
+    write_file(path, "");
+    CfgStore *s, *was = start_with(path, &s);
+    int up = cfg_menu_row(s, "upscaler"), q = cfg_menu_row(s, "upscale-quality");
+    int model = cfg_menu_row(s, "dlss-model"), sharp = cfg_menu_row(s, "upscale-sharpness");
+    CHECK(up >= 0 && q >= 0 && model >= 0 && sharp >= 0);
+    // no answer yet (the probes still running, or no Vulkan back end): the game's own picture only
+    CHECK(listed(s, up, "game") && !listed(s, up, "dlss") && !listed(s, up, "fsr"));
+    CHECK(cfg_menu_offered(s, up, "game") && !cfg_menu_offered(s, up, "fsr"));
+    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_BAD_VALUE);
+    CHECK(!strncmp(why, "[not-offered]", 13));
+    cfg_store_capability(s, CFG_CAP_DLSS, cap_dlss, NULL);
+    cfg_store_capability(s, CFG_CAP_FSR, cap_fsr, NULL);
+    g_dlss = 0, g_fsr = 1;
+    CHECK(!listed(s, up, "dlss") && listed(s, up, "fsr"));
+    CHECK(row_shown(s, q) == CFG_HIDDEN_SETTING && row_shown(s, sharp) == CFG_HIDDEN_SETTING);
+    CHECK_EQ(cfg_menu_set(s, up, "fsr", why, sizeof why), CFG_SET_DONE);
+    CHECK(row_shown(s, q) == CFG_SHOWN && row_shown(s, sharp) == CFG_SHOWN);
+    CHECK_EQ(row_shown(s, model), CFG_HIDDEN_SETTING);
+    g_dlss = 1;
+    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_DONE);
+    CHECK(row_shown(s, q) == CFG_SHOWN && row_shown(s, model) == CFG_SHOWN);
+    CHECK_EQ(row_shown(s, sharp), CFG_HIDDEN_SETTING);   // DLSS takes no sharpening
+    // the saved engine stops running here (another card, a removed file): still named, choosing it again is nothing;
+    // once left, it is not offered again
+    g_dlss = 0;
+    CHECK_EQ(row_shown(s, model), CFG_HIDDEN_CAPABILITY);
+    CHECK(listed(s, up, "dlss"));
+    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_SAME);
+    CHECK_EQ(cfg_menu_set(s, up, "game", why, sizeof why), CFG_SET_DONE);
+    CHECK(!listed(s, up, "dlss"));
+    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_BAD_VALUE);
+    back_to(was);
+    // a file may hold an engine this PC lacks: read and kept, the run gives the game's picture (vk_view_start)
+    int o = cfg_store_find(s, "upscaler");
+    write_file(path, "upscaler = \"dlss\"\n");
+    was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "dlss"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "0", why, sizeof why), CFG_SET_DONE);
+    char *text = read_file(path);
+    CHECK(strstr(text, "upscaler = \"dlss\"\n") != NULL);
+    free(text);
+    back_to(was);
+    // the old provider row: read as upscaler (off is game); its copy is none of upscaler's values. The other old rows
+    // of 2026-12-11 are not settings of this version: their lines are kept, not used
+    write_file(path, "vk-view-provider = \"fsr\"\nvk-dlss-mode = \"dlaa\"\nvk-fsr-sharpness = 40\n");
+    was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "fsr") && cfg_store_find(s, "vk-dlss-mode") < 0);
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "0", why, sizeof why), CFG_SET_DONE);
+    text = read_file(path);
+    CHECK(strstr(text, "upscaler = \"fsr\"\n") && !strstr(text, "vk-view-provider"));
+    CHECK(strstr(text, "vk-dlss-mode = \"dlaa\"\n") && strstr(text, "vk-fsr-sharpness = 40\n"));
+    free(text);
+    back_to(was);
+    write_file(path, "vk-view-provider = \"copy\"\nfxaa = false\n");
+    was = start_with(path, &s);
+    CHECK(is(cfg_store_get(s, o), "game") && is(cfg_store_get(s, cfg_store_find(s, "fxaa")), "0"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "1", why, sizeof why), CFG_SET_DONE);
+    text = read_file(path);
+    CHECK(!strstr(text, "vk-view-provider") && !strstr(text, "upscaler"));
+    free(text);
+    back_to(was);
+    // the command line: the old name and its values; copy (a diagnostic) by the new name only
+    char root[1200], *old[] = {"mtf-recomp", "--vk-view-provider", "off"};
+    char *diag[] = {"mtf-recomp", "--upscaler", "copy"};
+    path_of("root", root, sizeof root);
+    CfgSources src = {3, old, root, fake_env, NULL, NULL, NULL};
+    g_env = NULL;
+    CfgStore *cmd = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(is(cfg_store_get(cmd, o), "game"));
+    cfg_store_free(cmd);
+    src.argv = diag;
+    cmd = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(is(cfg_store_get(cmd, o), "copy"));
+    cfg_store_free(cmd);
+}
+
 const SelfTest st_settings[] = {
     {"settings-toml", NULL, t_toml},
     {"settings-precedence", NULL, t_precedence},
@@ -1003,5 +1108,6 @@ const SelfTest st_settings[] = {
     {"settings-scene-scale-old-name", NULL, t_scene_scale_old_name},
     {"settings-preset", NULL, t_preset},
     {"settings-next-start", NULL, t_next_start},
+    {"settings-values-a-pc-may-lack", NULL, t_values_a_pc_may_lack},
     {NULL, NULL, NULL},
 };
