@@ -368,7 +368,7 @@ static void t_old_types(Cpu *c) {
     cfg_store_free(s);
     // true, a number, one out of range (the default), a string (the default)
     static const char *const FILES[][2] = {{"vk-pools-lazy = true\n", "1"}, {"vk-pools-lazy = 2\n", "2"},
-                                           {"vk-pools-lazy = 3\n", "1"}, {"vk-pools-lazy = \"2\"\n", "1"}};
+                                           {"vk-pools-lazy = 3\n", "2"}, {"vk-pools-lazy = \"1\"\n", "2"}};
     for (int k = 0; k < 4; k++) {
         char name[32];
         snprintf(name, sizeof name, "t%d.toml", k + 2);

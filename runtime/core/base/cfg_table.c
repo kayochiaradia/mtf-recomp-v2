@@ -228,7 +228,7 @@ static const CfgOption OPTIONS[] = {
         "after its recording, in a command buffer run before it) or job (every pool read in the last "
         "three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)",
      -1, 0},
-    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "1", 0, 2,
+    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "2", 0, 2,
      "when a pool is imported for the GPU: 0 when the game makes it, on the game's thread (as before "
         "2026-12-08); 1 the same, but a pool the CPU cannot access when a command first addresses it as "
         "a buffer; 2 as 1, but a pool the CPU can access on a helper thread, in the order the game made "

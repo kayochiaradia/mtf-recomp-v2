@@ -223,9 +223,9 @@
   "setting.vk-pools-lazy.choice.made": "When made",
   "setting.vk-pools-lazy.choice.made.help": "All of it as soon as the game makes it, on the game's own threads.",
   "setting.vk-pools-lazy.choice.used": "GPU-only when used",
-  "setting.vk-pools-lazy.choice.used.help": "The default: memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it.",
+  "setting.vk-pools-lazy.choice.used.help": "Memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. The default before 2026-12-11.",
   "setting.vk-pools-lazy.choice.background": "In the background",
-  "setting.vk-pools-lazy.choice.background.help": "Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. Not proven in the game yet.",
+  "setting.vk-pools-lazy.choice.background.help": "Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default.",
 
   "setting.vk-mem-trim.label": "Give GPU memory back",
   "setting.vk-mem-trim.help": "Graphics memory the game no longer uses goes back to your PC while you play; this is the default. Off keeps it until the game closes: for comparing.",

@@ -166,7 +166,7 @@ value valid for the target and, for a strict row, one of its choices) and lists 
 
 An option that keeps its name but goes from on and off to a number, its old values meaning the same numbers, says
 `was_bool = true` in the table (`CfgOption.was_bool`). The generator accepts it only on an `int` whose range holds 0
-and 1. Today: `vk-pools-lazy` (0, 1 and 2 since 2026-12-11; it was a bool, its default 1 unchanged). Such an option:
+and 1. Today: `vk-pools-lazy` (0, 1 and 2 since 2026-12-11; it was a bool; its default went from 1 to 2 the same day, `vk-memory.md#lazy-import`). Such an option:
 
 - in `settings.toml`: an earlier version's `true` reads as `1` and `false` as `0`, with a `cfg:` line in the log; the
   next save writes the number (`cfg_store.c`, `on_entry`). A string stays refused, as for any `int`;

@@ -338,14 +338,14 @@ Default: On. Takes effect at once. In `settings.toml`: `vk-viewport-fix`.
 **Set up GPU memory** When the memory the game makes is set up for the graphics card. For comparing memory use and
 loading times.
 
-Default: GPU-only when used. Takes effect the next time the game starts. In `settings.toml`: `vk-pools-lazy`. An earlier
+Default: In the background. Takes effect the next time the game starts. In `settings.toml`: `vk-pools-lazy`. An earlier
 version's `true` (on) reads as GPU-only when used, its `false` (off) as When made.
 
 | Choice | What it does |
 |---|---|
 | When made | All of it as soon as the game makes it, on the game's own threads. |
-| GPU-only when used | The default: memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. |
-| In the background | Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. Not proven in the game yet. |
+| GPU-only when used | Memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. The default before 2026-12-11. |
+| In the background | Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default. |
 
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.

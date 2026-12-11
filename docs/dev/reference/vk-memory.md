@@ -181,11 +181,27 @@ vk pool: the imports at a first use took ... ms of the threads that first used t
 vk pool: background import (vk-pools-lazy 2): N pools the CPU can access (... MiB) were given to the helper when made; it imported N (... MiB) in ... ms of the driver's time (... ms the longest); N (... MiB) were imported at their first use before it reached them; N were finalized before either; N still waited at the end. N waits for an import in progress, ... ms in all, ... ms the longest
 ```
 
-Whether 2 becomes the default is decided by a rule written before measuring (plano-25; 3 runs of each value,
-alternated, the same route, the same day): in each run of 2 at most 1 frame over 40 ms at the court load; frame B no
-longer than the median of 1 plus 10 %; no device lost; frames 5300, 6100 and 6700 with no visible difference; the MiB
-imported at the end within 5 % of 1's. Measured with 2: not measured yet (the frames at the court load, frame B, the
-helper's line above).
+The rule written before measuring (plano-25; 3 runs of each value, alternated, the same route, the same day): in each
+run of 2 at most 1 frame over 40 ms at the court load; frame B no longer than the median of 1 plus 10 %; no device
+lost; frames 5300, 6100 and 6700 with no visible difference; the MiB imported at the end within 5 % of 1's.
+
+Measured (2026-12-11, i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440; Academy clay Free Play
+route, 127 s, an idle machine, commit `4a992d5`). Court load: the frames over 40 ms in the 250 frames before frame B,
+the sum of their time over 16.7 ms, the longest.
+
+| Run | Court load | Frame B | Imported at the end |
+|---|---|---|---|
+| 1, three runs | 10 frames, 690 ms, 160 ms / 8, 539, 192 / 8, 331, 81 | 502 / 460 / 477 ms | 665 / 663 / 667 MiB |
+| 2, three runs | 0 / 2 frames, 54 ms, 44 ms / 1, 31, 47 | 480 / 493 / 482 ms | 665 / 660 / 664 MiB |
+
+With 2 the helper imported 861 to 872 pools (about 906 MiB) in 4.3 to 4.6 s of the driver's time, 51 ms the longest,
+and 1 pool a run was imported at its first use. No device was lost. The screenshots of the match are not comparable
+frame by frame between two runs of either value (the scene is not deterministic), and the court-select screen differs
+only in its animated preview, as it does between two runs of 1.
+
+**The rule failed by one frame** (the second run of 2 had two frames over 40 ms, 44 ms the longest; the limit was one).
+The owner made 2 the default all the same on 2026-12-11, for the 8 to 10 frames of up to 192 ms it removes; 1 remains
+the way before. The frames left are the helper's long imports (up to 51 ms each) holding the driver's lock.
 
 ### Giving memory back
 
@@ -290,7 +306,7 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 `--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
 and when (`#mirror-refresh`); job is the way before 2026-12-11.
 
-`--vk-pools-lazy 0|1|2` (`MTF_VK_POOLS_LAZY`, default 1; a menu choice under Advanced, GPU memory): 1 imports a
+`--vk-pools-lazy 0|1|2` (`MTF_VK_POOLS_LAZY`, default 2; a menu choice under Advanced, GPU memory): 1 imports a
 pool without CPU access at the first command that addresses it as a buffer; 0 imports every pool when it is made, as
 before 2026-12-08; 2 as 1, and the pools the CPU can access by the helper thread (`#lazy-import`). A bare
 `--vk-pools-lazy` is 1, and an old settings file's `true`/`false` reads as 1/0.
@@ -348,8 +364,8 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 - Copy mode uploads a lot (15.9 GB in 85 s on the route): the court runs at ~50 fps on the PC measured.
 - GPU memory past the mirrors' budget is not evicted: further pools are read in place (`ARCHITECTURE.md` section 8's
   eviction order is not written).
-- `--vk-pools-lazy 2` is not proven in the game: the court route's frames, frame B and the helper's line are not
-  measured yet (`#lazy-import`). A pool the helper has not reached is imported by its first use on the replay thread,
+- `--vk-pools-lazy 2` (the default) failed its pre-set rule by one frame and is measured on one route, one GPU
+  (`#lazy-import`). A pool the helper has not reached is imported by its first use on the replay thread,
   as with 1; how many that leaves on a load is what the end line counts.
 - A pool finalized while it waits for the helper keeps its ticket in the queue until the helper reaches it and
   passes it by (it is not searched out of the queue).
