@@ -1,7 +1,8 @@
 # docs/tested
 
 What was run on which machine, GPU and driver, and the result. A device or system not listed here is not tested.
-There is no git history yet: each row gives the date of the tree it ran.
+There is no git history yet: each row gives the date of the tree it ran. Rows before 2026-12-11 name the two CPU
+builds the project had then (`avx2` and `noavx2`); since that day it builds one, x86-64-v3 (decision 0016).
 
 ## Graphics (phase 5c, the Vulkan back end)
 

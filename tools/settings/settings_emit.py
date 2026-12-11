@@ -55,7 +55,7 @@ def c_source(t: Table) -> str:
     out.append("static const CfgOption OPTIONS[] = {\n")
     for o in t.options:
         out.append(f'    {{"{o.key}", "{o.env}", {CTYPE[o.type]}, {c_str(o.default)}, {o.min}, {o.max},\n'
-                   f"     {c_str(o.help)},\n     {o.row}, {int(o.was_bool)}}},\n")
+                   f"     {c_str(o.help)},\n     {o.row}, {int(o.was_bool)}, {c_str(o.installed)}}},\n")
     out.append("};\n")
     for r in t.rows:
         name = ident(r.id)

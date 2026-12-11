@@ -254,7 +254,7 @@ every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, 
 
 ## How to test it
 
-`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME`, in both variants (the gate runs them all):
+`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them all):
 
 | Test | Checks |
 |---|---|

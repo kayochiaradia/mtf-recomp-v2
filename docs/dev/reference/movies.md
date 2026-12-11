@@ -171,7 +171,7 @@ None. `trace-ipc` (`build.md#options`) also logs the RomFS reads, which show the
 
 ### Self-tests
 
-`mtf-recomp-selftest --selftest` runs five video tests in both CPU variants, without the game:
+`mtf-recomp-selftest --selftest` runs five video tests, without the game:
 
 | Test | What it checks |
 |---|---|

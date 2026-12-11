@@ -1,14 +1,14 @@
-"""Fetches the runtime's third-party libraries at pinned versions and builds them with the project's clang, once per
-CPU variant: libvpx (the VP9 decoder that stands in for the console's hardware decoder, decision 0009) and the Khronos
-Vulkan headers (header-only: the Vulkan back end loads the system's Vulkan loader at run time,
+"""Fetches the runtime's third-party libraries at pinned versions and builds them with the project's clang for the
+build's CPU level: libvpx (the VP9 decoder that stands in for the console's hardware decoder, decision 0009) and the
+Khronos Vulkan headers (header-only: the Vulkan back end loads the system's Vulkan loader at run time,
 runtime/gfx/vk/vk_load.c), SDL3 (its headers; on Windows its library, built from SDL's source with libusb loaded at
 run time, and libusb's own DLL), RenHDrum, and stb_truetype and stb_image (the settings menu's text, its golden test).
 
 Why: the movies are VP9 (measured: all 164, tools/survey/movies.py), decoded on the PC below `nn::codec`'s API. The
-library is built from its release source with the same compiler and CPU flags as the runtime, so both variants
-(avx2 = x86-64-v3, noavx2 = x86-64-v2) are reproducible from a pinned, hash-checked archive; nothing prebuilt by a
-third party is linked. libvpx picks its SIMD paths at run time (its RTCD), so each variant also carries the paths of
-newer CPUs, called only when CPUID has them.
+library is built from its release source with the same compiler and CPU flags as the runtime (x86-64-v3,
+tools/cpu/toolchain.py MARCH), so it is reproducible from a pinned, hash-checked archive; nothing prebuilt by a third
+party is linked. libvpx picks its SIMD paths at run time (its RTCD), so it also carries the paths of newer CPUs
+(AVX-512), called only when CPUID has them.
 
 How: `configure` (libvpx's own, run with bash) writes the configuration; the source list is read from libvpx's `.mk`
 files by a small evaluator of the make subset they use (`+=`, `:=`, `ifeq`/`ifneq`/`else`/`endif`, `$(filter)`,
@@ -22,12 +22,12 @@ dev tools (pyproject.toml, from PyPI). Linux builds the same way when nasm
 is on PATH; without it the build says so and uses the distribution's libvpx (pkg-config `vpx`, e.g. Ubuntu's
 libvpx-dev) instead.
 
-Output: build/deps/<target>-<variant>/include/vpx/*.h, lib/libvpx.a, stamp.json; build/deps/windows-sdl3/SDL3.dll
-and its stamp.json; the Vulkan headers in
-build/deps/src/Vulkan-Headers-<version>/include (the same for every target and variant); sources in build/deps/src,
+Output: build/deps/<target>-avx2/include/vpx/*.h, lib/libvpx.a, stamp.json (avx2: tools/cpu/toolchain.py BUILD);
+build/deps/windows-sdl3/SDL3.dll and its stamp.json; the Vulkan headers in
+build/deps/src/Vulkan-Headers-<version>/include (the same for every target); sources in build/deps/src,
 archives in build/deps/dl. doc: docs/dev/reference/build.md#third-party-libraries
 
-Usage: uv run python tools/build/deps.py [--target windows|linux] [--variant avx2|noavx2|both] [--jobs N] [--force]
+Usage: uv run python tools/build/deps.py [--target windows|linux] [--jobs N] [--force]
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEPS = ROOT / 'build' / 'deps'
 sys.path.insert(0, str(ROOT / 'tools' / 'cpu'))
-from toolchain import NO_CLANG, VARIANTS, find_clang  # noqa: E402
+from toolchain import BUILD, MARCH, NO_CLANG, find_clang  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -393,9 +393,9 @@ def _posix(p: Path) -> str:
     return str(p).replace('\\', '/')
 
 
-def build_libvpx(target: str, variant: str, clang: str, jobs: int, force: bool = False) -> Path:
-    """build/deps/<target>-<variant> with include/ and lib/libvpx.a; rebuilt only when its stamp changes."""
-    prefix = DEPS / f'{target}-{variant}'
+def build_libvpx(target: str, clang: str, jobs: int, force: bool = False) -> Path:
+    """build/deps/<target>-avx2 with include/ and lib/libvpx.a; rebuilt only when its stamp changes."""
+    prefix = DEPS / f'{target}-{BUILD}'
     bindir = Path(clang).parent
     ar = bindir / ('llvm-ar.exe' if os.name == 'nt' else 'llvm-ar')
     if not ar.is_file():
@@ -405,7 +405,7 @@ def build_libvpx(target: str, variant: str, clang: str, jobs: int, force: bool =
         nasm = str(fetch(NASM_WIN64, DEPS / 'tools') / 'nasm.exe')
     if not nasm:
         raise DepsError('nasm not found: install it (apt install nasm) to build the pinned libvpx')
-    flags = [*CFLAGS, VARIANTS[variant]]
+    flags = [*CFLAGS, MARCH]
     stamp = {'libvpx': LIBVPX.sha256, 'clang': clang, 'nasm': nasm, 'flags': flags, 'configure': CONFIGURE,
              'script': _sha256(Path(__file__))}
     stamp_file = prefix / 'stamp.json'
@@ -413,11 +413,11 @@ def build_libvpx(target: str, variant: str, clang: str, jobs: int, force: bool =
             and json.loads(stamp_file.read_text(encoding='utf-8')) == stamp:
         return prefix
     src = fetch(LIBVPX, DEPS / 'src')
-    work = DEPS / 'build' / f'libvpx-{target}-{variant}'
+    work = DEPS / 'build' / f'libvpx-{target}-{BUILD}'
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    print(f'deps: building libvpx {LIBVPX.version} for {target} {variant} with {clang}', flush=True)
+    print(f'deps: building libvpx {LIBVPX.version} for {target} with {clang}', flush=True)
     env = dict(os.environ)
     env['PATH'] = os.pathsep.join([str(bindir), str(Path(nasm).parent), env.get('PATH', '')])
     env.update(CC=Path(clang).name, CXX=Path(clang).name.replace('clang', 'clang++'), AR=ar.name, LD=Path(clang).name,
@@ -489,11 +489,11 @@ def build_libvpx(target: str, variant: str, clang: str, jobs: int, force: bool =
     shutil.copy2(src / 'LICENSE', prefix / 'licenses' / 'libvpx-LICENSE')
     shutil.copy2(src / 'PATENTS', prefix / 'licenses' / 'libvpx-PATENTS')
     stamp_file.write_text(json.dumps(stamp, indent=1), encoding='utf-8')
-    print(f'deps: libvpx {target} {variant}: {len(sources)} sources, {prefix / "lib" / "libvpx.a"}', flush=True)
+    print(f'deps: libvpx {target}: {len(sources)} sources, {prefix / "lib" / "libvpx.a"}', flush=True)
     return prefix
 
 
-def link_flags(target: str, variant: str, clang: str, jobs: int, via_wsl: bool = False) -> tuple[list[str], list[str]]:
+def link_flags(target: str, clang: str, jobs: int, via_wsl: bool = False) -> tuple[list[str], list[str]]:
     """(compile flags, link flags) for code that uses libvpx, building it when needed. On Linux without nasm: the
     distribution's libvpx through pkg-config, said on the console."""
     if target == 'linux' and (via_wsl or not shutil.which('nasm')):
@@ -508,7 +508,7 @@ def link_flags(target: str, variant: str, clang: str, jobs: int, via_wsl: bool =
               f'{LIBVPX.version})', flush=True)
         words = r.stdout.split()
         return [w for w in words if not w.startswith('-l')], [w for w in words if w.startswith('-l')]
-    prefix = build_libvpx(target, variant, clang, jobs)
+    prefix = build_libvpx(target, clang, jobs)
     return [f'-I{prefix / "include"}'], [str(prefix / 'lib' / 'libvpx.a')]
 
 
@@ -647,7 +647,6 @@ def renhdrum_bridge(target: str) -> tuple[Path, list[Path]] | None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--target', default='windows' if os.name == 'nt' else 'linux', choices=sorted(TARGETS))
-    ap.add_argument('--variant', default='both', choices=['avx2', 'noavx2', 'both'])
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--force', action='store_true', help='rebuild even when the stamp matches')
     args = ap.parse_args(argv)
@@ -663,8 +662,7 @@ def main(argv: list[str] | None = None) -> int:
             build_sdl3(clang, args.jobs, args.force)
         for f, _name in runtime_files(args.target, clang, args.jobs):
             print(f'deps: {f}')
-        for v in (['avx2', 'noavx2'] if args.variant == 'both' else [args.variant]):
-            print(f'deps: {build_libvpx(args.target, v, clang, args.jobs, args.force)}')
+        print(f'deps: {build_libvpx(args.target, clang, args.jobs, args.force)}')
     except DepsError as e:
         print(f'deps: {e}', file=sys.stderr)
         return 1

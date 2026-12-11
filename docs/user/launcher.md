@@ -16,7 +16,6 @@ own place, so where the shortcut starts it does not matter.
 ## What it chooses for you
 
 - The graphics: Vulkan (`--gpu vulkan`), the way to play.
-- The processor's build: the fastest the PC can run (`avx2`, else `noavx2`).
 - In a checkout, your saves go to `build\save-dono`, apart from the tests' saves.
 
 Everything else is your settings: the game's menu and `settings.toml` (`settings.md`). The launcher does not
@@ -38,7 +37,7 @@ game's exit code and where its log is (`build\logs\` in a checkout). Cases with 
 | The game's program was not found | no `mtf-recomp.exe` where the launcher looked (the box lists the paths) | build the game (a checkout) or install it again |
 | The game's files are not prepared | the game could not read its data (exit 2) | prepare the game from your copy again (`docs/dev/setup.md`) |
 | The game could not start its graphics (Vulkan) | no Vulkan 1.3 driver | install or update the graphics driver |
-| Your processor is too old, or has no AVX2 and only the avx2 build exists | the build does not run on this PC | build the other one (`--variant noavx2`) |
+| This PC's processor cannot run the game | the game needs an x86-64-v3 processor (AVX2, FMA, BMI2: Intel Core from 2013, AMD from 2015, every Ryzen), and there is no build for older ones | play on a PC with such a processor |
 | The game stopped responding (exit 3) | it drew no picture for two minutes; the log says what each part waited for | send the log with the bug report |
 | Any other code | the box explains the code | send the log |
 

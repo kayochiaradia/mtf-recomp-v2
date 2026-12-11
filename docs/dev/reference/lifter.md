@@ -262,8 +262,8 @@ branch, a fall-through, a jump table). Exit status 1 when a module has more unha
 
 ### Differential test
 
-`uv run --with unicorn python tools/cpu/lift_diff.py [--n 200] [--seed S] [--classes ...] [--variant noavx2]
-[--code-opts NAME=0|1,...]` generates random cases per class (one table row per class), lifts them through the whole
+`uv run --with unicorn python tools/cpu/lift_diff.py [--n 200] [--seed S] [--classes ...] [--code-opts NAME=0|1,...]`
+generates random cases per class (one table row per class), lifts them through the whole
 generator (`gen.Emitter`: lifter, local flags and registers, spills), compiles them with clang into a shared library
 (with the build's code options, or those of `--code-opts`: `build.md#code-options`), and runs each case from the same
 registers, flags, FPCR, vector registers and 64 KiB of memory both there and in Unicorn (CPU model "max"), comparing
@@ -314,6 +314,6 @@ emits `rt_spin_gate(c, head)` on each back-edge.
 | `recomp/branches.py` | direct branch targets |
 | `recomp/module.py` | one module: words, seeds, lift cache |
 | `recomp/patches.py` | the patch table (`spin`, `site`, `set`) |
-| `runtime/cpu/cpu.h`, `simd.h`, `simd_fp.h`, `fma.c`, `dispatch.h` | the C the generated code includes |
+| `runtime/cpu/cpu.h`, `simd.h`, `simd_fp.h`, `dispatch.h` | the C the generated code includes |
 | `tools/cpu/lift_coverage.py`, `lift_diff.py`, `compile_check.py`, `spin_waits.py` | the checks above |
 | `tools/cpu/insn_class.py`, `modules_cli.py`, `toolchain.py` | their shared parts |

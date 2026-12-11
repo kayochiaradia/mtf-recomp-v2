@@ -1,6 +1,6 @@
 //! The processor's x86-64 level (the psABI's micro-architecture levels), counted as the runtime counts it
-//! (`runtime/app/cpucheck.c`, `cpu_level`), so the launcher never starts a variant the game would refuse.
-//! doc: docs/dev/reference/launcher.md#the-cpu-variant
+//! (`runtime/app/cpucheck.c`, `cpu_level`), so the launcher never starts a game that would refuse this processor.
+//! doc: docs/dev/reference/launcher.md#the-processor
 
 /// The environment variable that lowers the level for tests, read as `cpucheck.c` reads it (its first character, 1 to
 /// 3, used only when lower): the launcher and the game it starts then agree.
@@ -68,7 +68,7 @@ fn lahf_sahf() -> bool {
     top >= 0x8000_0001 && std::arch::x86_64::__cpuid(0x8000_0001).ecx & 1 == 1
 }
 
-/// This processor's level. Not an x86-64 processor: 3, as `cpucheck.c` says (the variants do not apply).
+/// This processor's level. Not an x86-64 processor: 3, as `cpucheck.c` says (the levels do not apply).
 pub fn level() -> u8 {
     #[cfg(target_arch = "x86_64")]
     let level = level_of(&features());

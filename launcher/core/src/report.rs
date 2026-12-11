@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
-use crate::install::{Installation, Layout, oldest_level};
+use crate::install::{Installation, Layout};
 use crate::platform::Ended;
 use crate::texts::{self, Texts};
 
 /// The codes of the runtime's table but 0, each with its text `launcher.exit.<code>` (a test reads the table).
-pub const EXIT_CODES: [i64; 19] = [1, 2, 3, 4, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
+pub const EXIT_CODES: [i64; 20] = [1, 2, 3, 4, 5, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
 
 /// The launcher's own exit codes, past the runtime's (a launcher that started the game ends with the game's code).
 pub const EXIT_NO_GAME: i32 = 100;
@@ -52,14 +52,9 @@ pub fn no_game(t: &Texts, inst: &Installation) -> Message {
     message(t, vec![text])
 }
 
-/// No built program runs on this processor (`install::Found::CpuCannot`).
-pub fn cpu_cannot(t: &Texts, level: u8, built: &Path) -> Message {
-    let text = if level < oldest_level() {
-        t.get(texts::CPU_TOO_OLD)
-    } else {
-        t.fill(texts::CPU_NEEDS_NOAVX2, &[("path", &shown_path(built))])
-    };
-    message(t, vec![text])
+/// This processor is below the level the game is built for (`install::Found::CpuCannot`): no build runs on it.
+pub fn cpu_cannot(t: &Texts) -> Message {
+    message(t, vec![t.get(texts::CPU_TOO_OLD)])
 }
 
 /// The system refused to start the program.
@@ -115,12 +110,13 @@ mod tests {
     use std::path::PathBuf;
 
     fn dev() -> Installation {
-        let programs = vec![PathBuf::from("r/build/bin/avx2/x.exe"), PathBuf::from("r/build/bin/noavx2/x.exe")];
-        Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs }
+        let programs = vec![PathBuf::from("r/build/bin/avx2/x.exe")];
+        Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs, marked: false }
     }
 
     fn installed() -> Installation {
-        Installation { layout: Layout::Installed, root: PathBuf::from("g"), programs: vec![PathBuf::from("g/x.exe")] }
+        let programs = vec![PathBuf::from("g/x.exe")];
+        Installation { layout: Layout::Installed, root: PathBuf::from("g"), programs, marked: true }
     }
 
     fn end(code: i64, stderr: &str) -> Ended {
@@ -189,12 +185,10 @@ mod tests {
     fn the_start_problems() {
         let pt = Texts::new("pt-BR");
         let m = no_game(&pt, &dev());
-        let paths = format!("{}, {}", shown("r/build/bin/avx2/x.exe"), shown("r/build/bin/noavx2/x.exe"));
+        let paths = shown("r/build/bin/avx2/x.exe");
         assert_eq!(m.text, pt.fill(texts::NO_GAME_DEV, &[("paths", &paths)]));
         assert_eq!(no_game(&pt, &installed()).text, pt.fill(texts::NO_GAME_INSTALLED, &[("path", &shown("g/x.exe"))]));
-        let built = PathBuf::from("r/build/bin/avx2/x.exe");
-        assert_eq!(cpu_cannot(&pt, 1, &built).text, pt.get(texts::CPU_TOO_OLD));
-        assert!(cpu_cannot(&pt, 2, &built).text.contains(&shown("r/build/bin/avx2/x.exe")));
+        assert_eq!(cpu_cannot(&pt).text, pt.get(texts::CPU_TOO_OLD));
         assert!(start_failed(&pt, "access denied").text.contains("access denied"));
     }
 

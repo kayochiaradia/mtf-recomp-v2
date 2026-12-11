@@ -4,7 +4,7 @@ What was read in other projects: source, commit, licence, and what was done with
 
 | File | Subject |
 |---|---|
-| `mkw-recomp-runtime.md` | mkw-recomp's runtime (MIT, 6de36c19): what phase 3 took (platform, dispatch, kernel, memory, loader, the CPU variants), what changed and why; the facts read in Atmosphère, switchbrew, libnx, nxnative and Ryujinx. |
+| `mkw-recomp-runtime.md` | mkw-recomp's runtime (MIT, 6de36c19): what phase 3 took (platform, dispatch, kernel, memory, loader, the CPU variants, since reduced to one level by decision 0016), what changed and why; the facts read in Atmosphère, switchbrew, libnx, nxnative and Ryujinx. |
 | `atmosphere-ro.md` | (phase 4) Atmosphère's ro and fs results (GPL-2.0: behaviour and values only, the licence note), switchbrew, libnx (layouts), mkw-recomp's graphics path (facts). |
 | `mkw-recomp-lifter.md` | mkw-recomp's lifter (MIT, 6de36c19), with its totk-pc-recomp and LAS Recomp origins: what phase 2 took, what changed and why, where its shape was kept. |
 | `lifter-speed-references.md` | Plano 4, lote 1: the speed changes of the generated code ported from totk-pc-recomp and mkw-recomp (MIT), commit by commit: what was read, taken and changed, and the result; 1.8 kept, the rest measured and removed. |

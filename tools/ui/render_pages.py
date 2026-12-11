@@ -36,9 +36,9 @@ GOLDEN = ("ui-golden.png", "perf-golden.png")
 
 
 def runtime_exe() -> Path | None:
-    """The newest runtime build of either variant: the game's executable or the self-test one."""
+    """The newest runtime build: the game's executable or the self-test one."""
     names = ("mtf-recomp.exe", "mtf-recomp-selftest.exe", "mtf-recomp", "mtf-recomp-selftest")
-    found = [p for v in ("avx2", "noavx2") for n in names if (p := ROOT / "build" / "bin" / v / n).is_file()]
+    found = [p for n in names if (p := ROOT / "build" / "bin" / "avx2" / n).is_file()]
     return max(found, key=lambda p: p.stat().st_mtime) if found else None
 
 

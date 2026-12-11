@@ -1,5 +1,5 @@
 // The libvpx implementation of VideoDecoder: VP9, 8-bit 4:2:0 (profile 0, every movie of the game: decision 0009).
-// libvpx 1.17.0 (BSD-3-Clause), built from its release by tools/build/deps.py for each CPU variant; it picks its SIMD
+// libvpx 1.17.0 (BSD-3-Clause), built from its release by tools/build/deps.py for x86-64-v3; it picks its SIMD
 // paths by CPUID at run time. doc: docs/dev/reference/video-decoder.md
 //
 // Setup as mkw-recomp's runtime/sdk/ov/ov_codec.c vpx_open and nxnative's (docs/reference/movies.md, "One libvpx

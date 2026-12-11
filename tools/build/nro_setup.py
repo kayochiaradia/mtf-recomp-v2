@@ -71,14 +71,3 @@ def regenerate(version: str) -> bool:
     r = subprocess.run([sys.executable, "recomp/gen.py", "--module", str(nro), "--name", SLOT, "--out", str(gen)],
                        cwd=ROOT, check=False)  # fmt: skip
     return r.returncode == 0
-
-
-def lifted(version: str) -> dict[str, str]:
-    """{slot: SHA-256 of the file it was lifted from} for the NRO slots that have generated C."""
-    gen = ROOT / "build" / "generated" / version
-    out = {}
-    for mark in gen.glob("nro*/manifest.json"):
-        m = json.loads(mark.read_text(encoding="utf-8"))
-        if m.get("kind") == "nro" and m.get("file_sha256"):
-            out[m["module"]] = m["file_sha256"]
-    return out

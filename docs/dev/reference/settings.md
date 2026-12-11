@@ -28,7 +28,7 @@ error at once.
 | `[[capability]]` | `name`, `owner` | a fact of this PC a row's visibility can depend on; same names and order as `CfgCapability` in `cfg_hooks.h` |
 | `[[list]]` | `name`, `owner` | values only this PC knows (its GPUs, its controllers), offered after a row's own choices; same as `CfgList` |
 | `[[page]]` | `id`, `tab`, `notice`, `advanced`, `sections` | the tabs in order, then the pages links open. `notice`: a warning shown at the page's top (text `page.<id>.notice`). `advanced`: every row of the page is advanced; advanced tabs come after the others. A section no row uses is refused; a page that is not a tab must be opened by a link |
-| `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help`, `was_bool` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder. `was_bool = true`: an `int` that was a `bool` ([old types](#old-types)) |
+| `[[option]]` | `key`, `env`, `type` (`int`, `bool`, `str`), `default`, `min`, `max`, `help`, `was_bool`, `installed` | the runtime's options, in `--help` order. A default starting with `@` is a path under the project folder. `was_bool = true`: an `int` that was a `bool` ([old types](#old-types)). `installed`: the default in an installation, with `{data}` (where it writes) and `{program}` (the program's folder) as its only folders; required with a `@` default, refused on a player setting (a setting has one default everywhere), checked as the type's value (`install-folders.md#the-defaults`) |
 | `[[row]]` | `setting` or `id`, `page`, `section`, `kind`, `applies`, `choices`, `choice_help`, `list`, `lo`, `hi`, `step`, `unit`, `opens`, `visible`, `launcher`, `restore`, `levels`, `under` | one row of the menu, in menu order within its section (file order). Below |
 
 A row:
@@ -179,10 +179,11 @@ An alias cannot do this: its key must differ from every option's.
 
 ### Where the file is
 
-`<config-dir>/settings.toml`. `config-dir` (`MTF_CONFIG_DIR`) defaults to `build/config` in the project folder. When
-`config-dir` is at its default and `RECOMPLAUNCHER_DATA` is set (the RecompLauncher starts the game), the file is
-`<RECOMPLAUNCHER_DATA>/config/settings.toml`: the file the launcher's `config` entry names (`{data}/config/...`). The
-self-tests never read it: their stores are their own.
+`<config-dir>/settings.toml`. `config-dir` (`MTF_CONFIG_DIR`) defaults to `build/config` in the project folder, and
+to `<data>/config` in an installation (`install-folders.md`: the installation's folder, or `RECOMPLAUNCHER_DATA` when
+it is set). In a checkout, when `config-dir` is at its default and `RECOMPLAUNCHER_DATA` is set, the file is
+`<RECOMPLAUNCHER_DATA>/config/settings.toml` too: the file the launcher's `config` entry names (`{data}/config/...`).
+The self-tests never read it: their stores are their own.
 
 ### Changing a setting
 

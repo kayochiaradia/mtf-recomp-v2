@@ -8,8 +8,8 @@ until its movie player starts the video decoder, which needs a part of the graph
 main menu, which it holds with its movies until the run ends (`Phase 5a3: to the main menu`). As the runtime measures
 it (`fnprof` and the run's log). Measured on an Intel Core i9-11900K,
 64 GB, GeForce RTX 5080 (driver 32.0.16.2147, unused: no GPU work yet), Windows 11 Pro 26200, `avx2` build, 2026-12-06
-(to the capture) and 2026-12-07 (after it), tree not committed; the `noavx2` build follows the same path and stops at
-the same command. Times are seconds from process start; they move by a few milliseconds between runs, and the counts of
+(to the capture) and 2026-12-07 (after it), tree not committed; the `noavx2` build the project had then (removed by
+decision 0016) followed the same path and stopped at the same command. Times are seconds from process start; they move by a few milliseconds between runs, and the counts of
 the lock SVCs move by a few with thread timing.
 
 ## Sequence

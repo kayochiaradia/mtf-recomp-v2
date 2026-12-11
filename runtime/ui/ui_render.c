@@ -173,7 +173,7 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
     ui_strings_language("en");   // the docs are in English
     UiMenu m = {0};
     ui_menu_init(&m, cfg_main());
-    snprintf(m.about.version, sizeof m.about.version, "mtf-recomp v2, %s build", MTF_VARIANT);
+    snprintf(m.about.version, sizeof m.about.version, "mtf-recomp v2, %s build", MTF_BUILD);
     snprintf(m.about.data_dir, sizeof m.about.data_dir, "<your data folder>");
     snprintf(m.about.settings, sizeof m.about.settings, "<your settings folder>/settings.toml");
     char name[96];

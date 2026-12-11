@@ -199,7 +199,7 @@ memory SVC (`build.md#options`).
 
 ## How to test it
 
-`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them in both variants), `runtime/tests/
+`build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them), `runtime/tests/
 test_memory.c`:
 
 | Test | Checks |

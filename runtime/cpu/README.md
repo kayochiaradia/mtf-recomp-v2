@@ -13,7 +13,6 @@ unaligned, may-alias pointers. The memory-order rules these helpers keep are in
 | `fnprof.h`, `fnprof.c` | (phase 3) The function-entry profiler behind `--fnprof` (`FN_ENTER` in the generated C). |
 | `simd.h` | FP / AdvSIMD / crypto / CRC32 helpers with the Arm pseudocode's semantics (NaNs, FPCR rounding, flush-to-zero, default NaN). |
 | `simd_fp.h` | The FP helpers of one precision, included twice by `simd.h`. |
-| `fma.c` | Correctly rounded `fma`/`fmaf` for a host without FMA3 (the `noavx2` build, x86-64-v2); empty on x86-64-v3 (`avx2`). |
 
 State: `cpu.h` holds no global state of its own except the declarations `g_fnprof` (defined in `fnprof.c`) and
 `rt_patch_on` (defined in `core/boot/game_glue.c`, or `game_none.c` in the no-game build).

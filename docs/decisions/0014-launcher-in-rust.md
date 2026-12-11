@@ -31,7 +31,7 @@ platform are further implementations of it.
 
 ## Choice, in short
 
-- `build/MTF Recomp.exe` for a checkout (the launcher in `build/`, the game in `build/bin/<variant>/`, the working
+- `build/MTF Recomp.exe` for a checkout (the launcher in `build/`, the game in `build/bin/avx2/`, the working
   folder the repo root, the saves in `build/save-dono`), and the same program beside `mtf-recomp.exe` in an installation.
 - It passes `--gpu vulkan` and, in a checkout, `--save-dir`; the rest is the game's settings table, `settings.toml` and
   the player's own arguments, passed on unchanged.

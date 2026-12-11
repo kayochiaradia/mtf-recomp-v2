@@ -180,6 +180,23 @@ static void take_alias(CfgStore *s, const CfgAlias *a, const char *v, const char
     }
 }
 
+// An installed default with its {data} and {program} made the folders.
+static void installed_value(const char *v, const CfgSources *src, char *out, size_t cap) {
+    size_t n = 0;
+    out[0] = 0;
+    while (*v && n + 1 < cap) {
+        const char *with = !strncmp(v, "{data}", 6) ? src->data : !strncmp(v, "{program}", 9) ? src->program : NULL;
+        if (with) {
+            n += (size_t)snprintf(out + n, cap - n, "%s", with);
+            if (n >= cap) n = cap - 1;
+            v += v[1] == 'd' ? 6 : 9;
+        } else {
+            out[n++] = *v++;
+            out[n] = 0;
+        }
+    }
+}
+
 CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
     CfgStore *s = calloc(1, sizeof *s);
     if (!s || !(s->slot = calloc((size_t)t->noptions, sizeof *s->slot))) rt_fatal("cfg: out of memory");
@@ -189,7 +206,8 @@ CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
         const CfgOption *o = &t->options[i];
         Slot *sl = &s->slot[i];
         char d[1200];
-        if (o->def[0] == '@') snprintf(d, sizeof d, "%s/%s", src->root ? src->root : ".", o->def + 1);
+        if (src->data && o->installed) installed_value(o->installed, src, d, sizeof d);
+        else if (o->def[0] == '@') snprintf(d, sizeof d, "%s/%s", src->root ? src->root : ".", o->def + 1);
         else snprintf(d, sizeof d, "%s", o->def);
         sl->def = dup(d);
         const char *e = cfg_store_env(s, o->env);

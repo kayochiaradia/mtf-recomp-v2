@@ -43,7 +43,7 @@ reserve the alias region (`plat_mem_reserve` refused, the address was taken by a
 ordinary ASLR still applies. Linux places nothing there by default (`mmap` with `MAP_FIXED_NOREPLACE` checks).
 
 This also rules out 32-bit Windows: the reservations alone are over 130 GiB of address space
-(`docs/dev/reference/build.md#cpu-variants`).
+(`docs/dev/reference/build.md#what-it-is`).
 
 ## Revisit if
 

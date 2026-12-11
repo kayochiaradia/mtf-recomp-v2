@@ -52,7 +52,7 @@ static const char *no_env(void *ctx, const char *name) {
 static void t_appliers(Cpu *c) {
     (void)c;
     char *argv[] = {"mtf-recomp"}, why[256];
-    CfgSources src = {1, argv, ".", no_env, NULL};
+    CfgSources src = {1, argv, ".", no_env, NULL, NULL, NULL};
     CfgStore *s = cfg_store_new(&CFG_TABLE, &src), *was = cfg_main_swap(s);
     desktop_settings();
     int cursor = -1, awake = -1;

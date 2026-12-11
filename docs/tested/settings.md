@@ -2,7 +2,8 @@
 
 One row per setting of the menu (`../dev/reference/settings.md`): whether it applies at once or after a restart, where
 its module reads it, and what was run to prove it. Literal: a test or run named here ran on the date and tree given,
-with the result given; anything else says "not proven". Two kinds of proof:
+with the result given; anything else says "not proven". Runs before 2026-12-11 that name "both CPU variants" ran the
+`avx2` and the `noavx2` build the project had then (decision 0016 left one, x86-64-v3). Two kinds of proof:
 
 - **Through the menu, in the game** (plano-7 M3, `#through-the-menu-in-the-game`): the game run with a pad script
   that opens the settings menu, changes the row like a player and closes it; the log's lines with their times, the

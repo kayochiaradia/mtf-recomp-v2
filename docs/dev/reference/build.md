@@ -3,9 +3,9 @@
 ## What it is
 
 `tools/build/build.py` turns the runtime (`runtime/`) and the game's generated C (`build/generated/<version>/`) into
-one executable per CPU variant: `build/bin/<variant>/mtf-recomp.exe`. With `--no-game` it builds the runtime and its
-self-tests only (`mtf-recomp-selftest.exe`), which is what the gate runs. The executable boots the game from
-`build/game/<version>/` (prepared by `tools/prepare`), or runs the self-tests with `--selftest`.
+one executable for the one CPU level, x86-64-v3: `build/bin/avx2/mtf-recomp.exe`. With `--no-game` it builds the
+runtime and its self-tests only (`mtf-recomp-selftest.exe`), which is what the gate runs. The executable boots the
+game from `build/game/<version>/` (prepared by `tools/prepare`), or runs the self-tests with `--selftest`.
 
 **Requirement: 64-bit Windows 10/11** (x86-64), or 64-bit Linux. 32-bit Windows is out of scope: the guest address
 space the runtime reserves (decision 0001) is over 130 GiB (alias 64 GiB, heap 8 GiB, stack 2 GiB, kernel 1 GiB,
@@ -21,48 +21,53 @@ map 64 GiB, the modules) and the game's pool alone is 9.6 GiB, far beyond the 4 
    `build/game/<version>/nvn/` are missing or older than `sdk` or the survey (`nvn-objects.md#the-drivers-procedure-table`);
    it needs Unicorn (`uv sync --group dev`). A game build also makes the project's font set into `build/fonts/`
    (`tools/fonts/build_fonts.py`, `fonts.md#rebuild`: 27 s the first time, kept while unchanged).
-3. **Compile in parallel with cached objects.** One object per source in `build/obj/<target>-<variant>[-nogame]/`, as
+3. **Compile in parallel with cached objects.** One object per source in `build/obj/<target>-avx2[-nogame]/`, as
    many jobs as logical processors (`--jobs`). An object is rebuilt when its source, a header it includes (from
-   clang's `-MD` dependency files) or its flags change (a flags hash is stored beside each object).
+   clang's `-MD` dependency files) or its flags change (a flags hash is stored beside each object;
+   `tools/build/objects.py`, which the link-only mode uses too).
 4. **Third-party libraries.** Before compiling, `tools/build/deps.py` makes sure the pinned libraries are built for the
-   variant (below); only `runtime/video/vdec_vpx.c` sees their headers.
-5. **Link.** One executable per variant, with `-Wl,--disable-high-entropy-va` on Windows (decision 0001). The
-   libraries' DLLs and the shipped pipeline list (`assets/pipeline-states/pipeline-states.txt`, as
-   `pipeline-states.txt`: `vk-pipelines.md#the-shipped-list`) are copied beside it, where an installation's runtime
-   finds them.
+   CPU level (below); only `runtime/video/vdec_vpx.c` sees their headers.
+5. **The runtime kit.** Every runtime object but the game glue is archived into the runtime's static library, and
+   the library, the glue's source and the few headers it and the generated C include are kept together in
+   `build/lib/<target>-avx2[-nogame]/` ([the runtime kit](#the-runtime-kit)).
+6. **Link.** One executable from that library, the glue and the game's generated objects, by the same
+   function the link-only mode runs ([the link-only mode](#the-link-only-mode)), with
+   `-Wl,--disable-high-entropy-va` on Windows (decision 0001). The libraries' DLLs and the shipped pipeline list
+   (`assets/pipeline-states/pipeline-states.txt`, as `pipeline-states.txt`: `vk-pipelines.md#the-shipped-list`) are
+   copied beside it, where an installation's runtime finds them.
 
-### CPU variants
+### The CPU level
 
-| Variant | Flags | Needs | Output |
+The project builds one CPU level, on Windows and on Linux: x86-64-v3. The reason is the owner's decision of
+2026-12-11: one level, x86-64-v3, as Longshot; CPUs without AVX2 are not supported (decision 0016).
+
+| Level | Flags | Needs | Output |
 |---|---|---|---|
-| `avx2` | `-march=x86-64-v3` | AVX, AVX2, FMA, BMI1/2, F16C, MOVBE (Intel Haswell 2013+, AMD Excavator 2015+ / Zen) | `build/bin/avx2/` (Linux: `build/bin/linux-avx2/`) |
-| `noavx2` | `-march=x86-64-v2` | SSE3, SSSE3, SSE4.1/4.2, POPCNT, CX16 (Intel Nehalem 2008+, AMD Bulldozer 2011+) | `build/bin/noavx2/` (Linux: `build/bin/linux-noavx2/`) |
+| x86-64-v3 | `-march=x86-64-v3` (`tools/cpu/toolchain.py` `MARCH`) | the x86-64-v2 set (SSE3 to SSE4.2, POPCNT, CMPXCHG16B, LAHF/SAHF) and AVX, AVX2, FMA, BMI1/2, F16C, LZCNT, MOVBE: Intel Core from 2013 (Haswell), AMD from 2015 (Excavator, every Ryzen); some later Pentium, Celeron and Atom models lack it | `build/bin/avx2/` (Linux: `build/bin/linux-avx2/`) |
 
-The two differ only in what the compiler may emit. The lifted C calls `fma`/`fmaf` for AArch64's fused multiply-add;
-on `avx2` that is one instruction, on `noavx2` it is the exact software version in `runtime/cpu/fma.c` (musl's, through
-totk-pc-recomp), so both variants give bit-identical results (the differential test checks floating point in both:
-`tests/test_lift_diff.py`). mkw-recomp's `tools/build/build.py` builds the same pair (its v2 and v3).
+The build's name in its folders and logs stays `avx2` (`tools/cpu/toolchain.py` `BUILD`), where the x86-64-v3 build
+was when the project also had an x86-64-v2 one: `build/bin/avx2/`, `build/obj/<target>-avx2[-nogame]/`,
+`build/lib/<target>-avx2[-nogame]/`, `build/deps/<target>-avx2/`. The lifted C calls `fma`/`fmaf` for AArch64's fused
+multiply-add; at x86-64-v3 clang makes that one instruction (`vfmadd`), so no software `fma` is linked.
 
-The default variant is this PC's level: a small probe (`runtime/app/cpucheck.c` built with `-DCPU_PROBE`, kept in
-`build/obj/cpuprobe.exe`) prints the CPUID level once. `--variant both` builds the two.
-
-**Start-up check.** `runtime/app/cpucheck.c` holds the process's `main` and is compiled for baseline x86-64 in every
-variant, so it runs before any code compiled with the variant's flags (the C library's start-up code before it is
-prebuilt for baseline x86-64). It reads CPUID (and XGETBV for the AVX state the OS saves) and compares the CPU's level
-with the one the binary was built for. When the CPU is older, the program exits with code 4 and says what is missing
-and what to run instead (the output of `MTF_TEST_CPU_LEVEL=2 build/bin/avx2/mtf-recomp-selftest.exe --selftest`):
+**Start-up check.** `runtime/app/cpucheck.c` holds the process's `main` and is compiled for baseline x86-64, so it
+runs before any code compiled for x86-64-v3 (the C library's start-up code before it is prebuilt for baseline x86-64).
+It reads CPUID (and XGETBV for the AVX state the OS saves) and lists each x86-64-v2 and x86-64-v3 feature the
+processor lacks. When one is missing, the program exits with code 4, says that no build runs on that processor, and
+names what is missing on its last line (the line the launcher shows; the output of
+`MTF_TEST_CPU_LEVEL=2 build/bin/avx2/mtf-recomp-selftest.exe --selftest`):
 
 ```
-mtf-recomp: this build (avx2) needs an x86-64-v3 processor (AVX2, FMA, BMI1/2); this one is x86-64-v2.
-Use the noavx2 build instead (build/bin/noavx2/mtf-recomp.exe; tools/build/build.py --variant noavx2).
+mtf-recomp: this processor cannot run mtf-recomp, which is built for x86-64-v3 processors only (Intel Core from 2013, AMD from 2015, every Ryzen; some later Pentium, Celeron and Atom models are not): no build of it runs on older ones. Play on a PC with such a processor.
+This processor lacks AVX (with the operating system's YMM state), AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE.
 ```
 
-A CPU below x86-64-v2 is told that no build runs on it. `MTF_TEST_CPU_LEVEL=N` makes the check believe the CPU is at
-level N (tests only; the gate runs the `avx2` build with level 2 and expects exit 4 and the word `noavx2`).
+`MTF_TEST_CPU_LEVEL=N` (1 or 2) makes the check believe the processor is at level N, lacking every feature above it
+(tests only; the gate runs the build with level 2 and expects exit 4, `lacks`, `AVX2` and `x86-64-v3`).
 
 ### Code options
 
-(Plano 4.) How the generated game code is compiled beyond the variant's flags: one table, `CODE_OPTS` in
+(Plano 4.) How the generated game code is compiled beyond the level's flags: one table, `CODE_OPTS` in
 `tools/cpu/toolchain.py`, that the build (`--code-opts NAME=0|1,...`) and the differential test
 (`tools/cpu/lift_diff.py --code-opts`) both read. Each option ports one change of a reference project
 (`docs/research/lifter-speed-references.md`) and is on by default only where it measured better (`lifter.md#speed`).
@@ -82,19 +87,19 @@ rebuilt.
 against the pin (`1020f184…0dc0a`, also in `THIRD_PARTY_NOTICES.md`); a mismatch is refused, not used. It then
 configures it with libvpx's own `configure` (VP9 decoder only: no VP8, no encoder, no high bit depth, no
 post-processing, no tools or tests, run-time CPU detection, threads), reads the source list from libvpx's `.mk` files,
-writes the CPU-dispatch headers with libvpx's `rtcd.pl`, and compiles with the project's clang and the variant's
+writes the CPU-dispatch headers with libvpx's `rtcd.pl`, and compiles with the project's clang and the level's
 `-march` (the per-file SIMD flags of libvpx's Makefile on top), assembling its `.asm` files with nasm. The result is
-`build/deps/<target>-<variant>/include/vpx/` and `lib/libvpx.a` (668 KiB each variant), kept while its stamp (the pin,
+`build/deps/<target>-avx2/include/vpx/` and `lib/libvpx.a` (668 KiB), kept while its stamp (the pin,
 the clang, the flags, the configure line, the script's hash) is unchanged.
 
 | Platform | What is needed | What is linked |
 |---|---|---|
-| Windows | bash and perl (on PATH, else Git for Windows' own); nasm 2.16.03 is fetched and hash-checked too (a build tool, not linked) | the pinned libvpx 1.17.0, built per variant |
+| Windows | bash and perl (on PATH, else Git for Windows' own); nasm 2.16.03 is fetched and hash-checked too (a build tool, not linked) | the pinned libvpx 1.17.0, built for x86-64-v3 |
 | Linux with nasm | nasm, bash and perl (make is not used) | the same pinned build |
 | Linux without nasm, and `--target linux` through WSL | the distribution's libvpx development package (`libvpx-dev` on Ubuntu) | the distribution's libvpx through `pkg-config vpx` (WSL Ubuntu 24.04: 1.14.0); the build says so |
 
-libvpx picks its SIMD code by CPUID when a decoder starts, so the `noavx2` build carries AVX2 and AVX-512 paths too and
-uses them on a CPU that has them; only the code around them is compiled for x86-64-v2 (`video-decoder.md#libvpx`).
+libvpx picks its SIMD code by CPUID when a decoder starts, so it also uses its AVX-512 paths on a CPU that has them
+(`video-decoder.md#libvpx`).
 
 (Phase 9.) Three more are opened at run time, not linked (`input.md#gamepads`), each fetched and hash-checked the
 same way:
@@ -114,15 +119,78 @@ rules distributions and Steam install).
 fetched and hash-checked the same way (`deps.py` `FONT_PINS`), by `tools/fonts/build_fonts.py`; nothing of them is
 linked or compiled (`fonts.md#rebuild`).
 
+### The runtime kit
+
+(Installer stage I1.) The runtime does not come from the game, so it can travel compiled; only the game's generated
+C must be compiled where the game is installed (`notes/plano-26`, decision 3). Each build therefore keeps, per
+target, a kit (`tools/build/runtime_kit.py`):
+
+| File | What |
+|---|---|
+| `libmtf-runtime.a` | every runtime object but the game glue (`runtime/core/boot/game_glue.c`, `game_none.c`), with RenHDrum's bridge (Windows) and the self-tests' synthetic guest. Linked whole (`-Wl,--whole-archive`), so the program holds every object a build from objects held, in the same way (the one constructor, `plat_win32_acct.c`, included) |
+| `runtime/core/boot/game_glue.c`, `game.h`; `runtime/cpu/cpu.h`, `simd.h`, `simd_fp.h`, `dispatch.h` | the glue's source and every header of the runtime the glue and the generated C include (`runtime_kit.SOURCES`). The build checks each time that the glue's and the generated C's dependency files name nothing else under `runtime/`, and fails naming the header otherwise |
+| `libvpx.a` | the pinned libvpx, when the build made it (Windows, Linux with nasm). Linux without nasm links the distribution's (`-lvpx` in `kit.json`) |
+| `mtf-recomp-res.o` | Windows: the icon and the manifest (UTF-8 code page, DPI awareness: `window.md#the-manifest`), linked as an object after the game's |
+| `kit.json` | format 2: the target, the CPU level its code needs (`x86-64-v3`; format 1 named the variant), the program's name, the include folders, the glue's and the generated C's flags (without `-I` and `GAME_VERSION`), the link flags and libraries, the lists above |
+
+The library is made with the archiver of the target's clang (`llvm-ar` beside it, else the one `-print-prog-name`
+names, else `llvm-ar` or `ar` on `PATH`), with only what both take: `qcsD` (no member lookup, so two objects of one
+name could not replace each other; no dates, so the same objects make the same library) and a response file of
+quoted forward-slash paths. It is written beside the old one and renamed over it, and made again only when an object
+is newer or the list changed. A `--no-game` build has its own kit (`-nogame`), so the gate's build and a game build
+never rebuild each other's library.
+
+### The link-only mode
+
+`tools/build/link_game.py` links the game from a kit alone, without the runtime's sources or objects (Python's
+standard library and clang only):
+
+```
+python tools/build/link_game.py --kit KIT --generated build/generated/1.1.1 --out DIR/mtf-recomp.exe [--work DIR]
+```
+
+Its inputs, all of them: the kit (above) and the generated C of one version (`layout.json`, `layout.h`, `patches.h`
+and, per lifted module, `manifest.json` and its `<module>_*.c`). It writes `game_lifted.h` (the lifted modules and
+each lifted NRO's SHA-256) into the work folder, compiles the glue and every chunk with the kit's flags against the
+kit's headers (objects kept in `--work`, so a run again compiles only what is missing) and links
+`--whole-archive libmtf-runtime.a`, the glue, the chunks, the kit's objects and libraries. `build.py` links its own
+program with the same function (`link_game.link`) and the same glue header, so a checkout and an installation link
+alike; only their include folders differ (a checkout compiles against `runtime/`, which holds the kit's headers at
+the same paths, so its objects stay cached).
+
+Inputs on 2026-12-11 (Windows, `avx2`, game 1.1.1):
+
+| Input | Size |
+|---|---|
+| `libmtf-runtime.a` | 5,519,316 bytes |
+| `libvpx.a` | 681,708 bytes |
+| `mtf-recomp-res.o` | 96,622 bytes |
+| `game_glue.c`, `game.h`, `cpu.h`, `simd.h`, `simd_fp.h`, `dispatch.h` | 2,612 + 824 + 26,800 + 44,894 + 16,128 + 2,903 bytes |
+| `kit.json` | 1,345 bytes |
+| the generated C: `layout.json`, `layout.h`, `patches.h`, 3 manifests, 208 `.c` files | 478 MB |
+
+Proved on 2026-12-11 by copying exactly those into a temporary folder whose path held a space and `é`, linking there
+(209 compiled in 85 s, exit 0; the glue's dependency file names only the kit's and the generated folder's files) and
+comparing the program with `build/bin/avx2/mtf-recomp.exe`: the same defined symbols (`llvm-nm`), the same sizes of
+`.text`, `.rdata`, `.data`, `.pdata`, `.tls`, `.rsrc` and `.reloc`; only the debug sections differ (the paths in them).
+The gate links a stand-in game the same way (`tools/build/link_check.py`: [how to test it](#how-to-test-it)).
+
+Linux: the kit is made the same way (`build/lib/linux-avx2[-nogame]/`, Ubuntu's clang 18 and its
+`llvm-ar`) and the gate's link check links and runs the stand-in from them; the game's own C is not compiled for Linux
+yet (`#known-problems`).
+
 ### Running
 
 ```
-build/bin/avx2/mtf-recomp.exe [--selftest[=NAME]] [--OPTION VALUE ...]
+build/bin/avx2/mtf-recomp.exe [--selftest[=NAME]] [--folders] [--OPTION VALUE ...]
 ```
 
 `--bench-romfs` (no boot) opens the prepared RomFS and measures reads of the archive `42` (`archive-42.md#measurements`).
+`--folders` (no boot, no log) prints whether the run is in a checkout or an installation and every folder it would use
+(`install-folders.md#seeing-what-a-run-would-use`).
 
-Every run writes one log to `build/logs/<boot|selftest>-<date>-<time>-<variant>-<pid>.log`. A run has no time limit
+Every run writes one log to `<log-dir>/<boot|selftest>-<date>-<time>-avx2-<pid>.log` (`build/logs` in a
+checkout, `logs/` of the data folder in an installation: `install-folders.md`). A run has no time limit
 unless it is given one (`--timeout N`); the watchdog ends a game that stops drawing (`#the-watchdog`). The exit code
 says how it ended:
 
@@ -133,6 +201,7 @@ says how it ended:
 | 2 | the game folder, the NPDM or a module cannot be read; the address space cannot be reserved; no such self-test |
 | 3 | the watchdog ended the run: `--timeout` reached or the game hung (each guest thread's state is in the log) |
 | 4 | the CPU lacks instructions this build needs (above) |
+| 5 | an installation's data folder cannot be made or written (the message names it and what to do: `install-folders.md#a-folder-that-cannot-be-written`) |
 | 70 | a fatal runtime error (the log names it) |
 | 71 | a guest thread returned from its entry function |
 | 72-74 | an unimplemented named port, GetInfo type or SVC was reached (the log names it) |
@@ -169,6 +238,9 @@ measuring run writing screenshots), 35.6 s (the last frame of runs capturing 2,5
 A run that captures or traces many frames may need more: `--hang 0` or a larger N.
 
 ### Measurements
+
+The measurements dated before 2026-12-11 include the `noavx2` (x86-64-v2) build the project had then; it was removed
+that day (decision 0016) and the tables keep it as measured.
 
 Intel Core i9-11900K (8 cores, 16 threads), 64 GB, Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), the
 sources and `build/` on one NVMe SSD, 2026-12-07, tree not committed. The game build with the NRO lifted
@@ -225,6 +297,31 @@ Phase 5a3 (2026-12-07, the video decoders and libvpx added): the gate passed wit
 in each Windows variant; the self-tests on Linux (the same WSL, the distribution's libvpx 1.14.0), cold, both
 variants: 116 objects each, 3.4 s and 3.2 s, 59 tests passed in each.
 
+Installer stage I1 (2026-12-11, the same machine, from commit `6ba9de8` with the stage's changes not committed yet;
+`avx2`, the game with the NRO lifted, the libraries already built): the runtime kit and the link through it against
+the link from objects of `6ba9de8`'s `build.py`, on the same tree (`build/logs` of the stage are not kept):
+
+| Step | Objects linked (before) | The kit (after) |
+|---|---|---|
+| cold build (`--clean`): 444 compiled, linked | 92.7 s, 116.1 s | 96.6 s, 99.3 s |
+| nothing changed | 0.3 s (three runs) | 0.3 s (three runs) |
+| one runtime file changed (`touch runtime/sdk/services/aoc.c`): 1 compiled, archived, linked | 0.8 s (three runs) | 0.9 s (three runs: 0.05 s of it the archive) |
+| `mtf-recomp.exe` | the same defined symbols and the same code, data and resource sections | |
+
+The cold builds differ by the machine's noise more than by the archive; a changed runtime file costs the library's
+update (about 0.05 s) and a link of the same size. The kits: `windows-avx2` 5,519,316 bytes of library
+(`libvpx.a` 681,708 and `mtf-recomp-res.o` 96,622 beside it), `linux-avx2-nogame` 7,135,066 and
+`linux-noavx2-nogame` 7,006,852 (WSL Ubuntu 24.04, clang 18.1.3: 235 objects each, 19 s for both cold). The link-only
+mode in an empty folder: 209 compiled (the glue and 208 chunks, 478 MB of C) and linked in 85 s.
+
+One CPU level (decision 0016, 2026-12-11, the same machine and tree with the removal not committed yet): the whole
+gate took 101 s against 136 s with both variants (the self-test build, the self-tests, the replay under the validation
+layer, the link check and the compile check now run once). The first build after the change compiled every runtime
+object again (their flags changed) and rebuilt libvpx and SDL3 once (`deps.py` changed, and its hash is in their
+stamps): `--no-game` 234 compiled in 91 s; the game build then compiled 239 and kept the 204 objects of the generated
+C (their flags did not change), 18 s. The `windows-avx2` library is 5,519,162 bytes (the empty `fma.c` object gone).
+Linux (WSL Ubuntu 24.04, clang 18.1.3), `--no-game` cold: 233 compiled, 8.4 s; `linux-avx2-nogame` 7,135,142 bytes.
+
 ## What the console does
 
 Nothing to compare: the console runs the game's own ARM code. The build's job is to keep the PC's output the same on
@@ -232,13 +329,14 @@ every x86-64 CPU it supports.
 
 ## What we do the same and where we differ
 
-- Same as mkw-recomp: the two variants and their flags; generated C at `-O1` (`tools/cpu/toolchain.py GEN_FLAGS`),
-  runtime at `-O2`.
-- Different: the variant is a build option with its own object and output folders, chosen from CPUID by default
-  (mkw-recomp builds both for a release); the start-up check is ours.
+- Same as mkw-recomp: the x86-64-v3 flags; generated C at `-O1` (`tools/cpu/toolchain.py GEN_FLAGS`), runtime at
+  `-O2`.
+- Different: one CPU level only, as Longshot (mkw-recomp also builds an x86-64-v2 variant with a software `fma`, as
+  this project did until decision 0016); the start-up check is ours and names what the processor lacks.
 - Measured in phase 3, before the NRO was lifted (the build with it: Measurements, above), on an Intel Core i9-11900K
   (8 cores, 16 threads, x86-64-v3), 64 GB, NVIDIA GeForce RTX 5080 (driver 32.0.16.2147; no GPU work in this phase),
-  Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), 2026-12-06, tree not committed:
+  Windows 11 Pro 26200, clang 23.1.5 (llvm-mingw 20261104), 2026-12-06, tree not committed (with the `noavx2` build
+  the project had then, removed by decision 0016):
 
 | Build | Objects | Time |
 |---|---|---|
@@ -257,12 +355,11 @@ Build (`tools/build/build.py`):
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--variant auto\|avx2\|noavx2\|both` | `auto` (this PC's level) | which variant(s) to build |
 | `--no-game` | off | the runtime and its self-tests only |
 | `--version` | `1.1.1` | the game version whose generated C is linked |
-| `--target windows\|linux` | this OS | `linux` on Windows builds through WSL (`--no-game` only) |
+| `--target windows\|linux` | this OS | `linux` on Windows builds through WSL (`--no-game` only; that WSL must see the tree) |
 | `--jobs N` | logical processors | parallel compiles |
-| `--clean` | off | drop the variant's cached objects first |
+| `--clean` | off | drop the cached objects and the runtime kit first |
 | `--no-capture` | off | a game build stops after the first build when no NRO was captured yet (`nro-module.md#setup-order`) |
 | `--code-opts NAME=0\|1,...` | the table's defaults | change code options of the generated code ([Code options](#code-options)); a bad entry warns and keeps the default |
 | `MTF_CLANG` | found | the clang to use |
@@ -270,7 +367,9 @@ Build (`tools/build/build.py`):
 Runtime (the table `runtime/core/base/cfg_table.toml`, `settings.md#the-table`; each is `--key value`,
 `--key=value` or the environment variable; the command line wins over the environment, which wins over the player's
 `settings.toml` for the player settings, which wins over the default; a bad value warns and keeps the default; the log
-lists every value and where it came from; `mtf-recomp --help` lists every option and marks the player settings):
+lists every value and where it came from; `mtf-recomp --help` lists every option and marks the player settings; in an
+installation the folder options, `gpu` and `vk-translate` take the installation's defaults instead:
+`install-folders.md#the-defaults`):
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
@@ -290,7 +389,7 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 | `thread-start-delay` | `MTF_THREAD_START_DELAY` | 0 | development: ms each new guest thread's host thread sleeps before it reaches the scheduler, to make start-up races show at every run (`threads.md#what-we-do-the-same-and-where-we-differ`) |
 | `frames` | `MTF_FRAMES` | 0 | end the run (exit 0) after this many presented frames; 0: no limit (`frame-pipeline.md#measuring-a-run`) |
 | `seconds` | `MTF_SECONDS` | 0 | end the run (exit 0) at the first present this many seconds after the start; 0: no limit |
-| `gpu` | `MTF_GPU` | `null` | the graphics back end: `null` only in this build (`gfx-backend.md`) |
+| `gpu` | `MTF_GPU` | `null` (an installation: `vulkan`) | the graphics back end: `null` (no GPU, for tests) or `vulkan` (`gfx-backend.md`, `vk-backend.md`) |
 | `capture` | `MTF_CAPTURE` | 0 | write the graphics work of the first N presented frames to `<capture-dir>/<run>.nvncap` (`gfx-backend.md#capture-files`) |
 | `capture-dir` | `MTF_CAPTURE_DIR` | `build/captures` | folder of the graphics captures |
 | `shader-dump` | `MTF_SHADER_DUMP` | 1 | write each new shader to `<shader-dir>/<key>.ctl` and `.code` (`nvn-objects.md#programs`) |
@@ -308,32 +407,52 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 
 ## How to test it
 
-- `uv run python -m unittest tests.test_build`: variants and flags, the source lists, the staleness rules (including
-  paths with spaces in dependency files), the synthetic guest program in both variants, the start-up check with a
-  simulated older CPU.
-- `uv run python tools/gate.py`: builds `--variant both --no-game`, runs each self-test executable, and checks the
-  refusal (`avx2` with `MTF_TEST_CPU_LEVEL=2` must exit 4 naming `noavx2`).
+- `uv run python -m unittest tests.test_build`: the one level and its flags, the source lists, the staleness rules
+  (including paths with spaces in dependency files), the synthetic guest program, the start-up check with a simulated
+  x86-64-v2 and x86-64-v1 processor (exit 4, the features it lacks).
+- `uv run python tools/gate.py`: builds `--no-game`, runs the self-test executable, the link check below, and checks
+  the refusal (`MTF_TEST_CPU_LEVEL=2` must exit 4 naming `x86-64-v3` and what is missing, `AVX2` among it).
+- `uv run python tools/build/link_check.py` (the gate runs it; Windows and Linux): copies the
+  `-nogame` kit into a temporary folder whose path holds a space and `é`, writes a stand-in for the
+  generated C (one module, one function, its table), links it with the link-only mode, checks that no dependency file
+  names the checkout's `runtime/`, and runs the program with `--folders` in each situation of `install-folders.md`
+  (neither, the marker, `RECOMPLAUNCHER_DATA`, options over them, a data folder that cannot be made: exit 5).
+  `--keep` leaves the folder.
+- `uv run python -m unittest tests.test_build`: also the kit's description, its archiver's flags and the link-only
+  mode's glue header and units, without a compiler.
 - By hand: `MTF_TEST_CPU_LEVEL=2 build/bin/avx2/mtf-recomp.exe --selftest` prints the refusal and exits 4.
 
 ## Known problems
 
-- The Linux build was compiled and its self-tests run only in WSL from a copy under WSL's `/tmp` (the WSL sandbox of
-  the development machine mounts no Windows drive); a native Linux machine runs `tools/build/build.py` directly.
+- The Linux build was compiled and its self-tests run only in WSL from a copy under WSL's `/tmp` (the WSL of the
+  development machine sees only another project's folder of the Windows drive, so `--target linux` from Windows
+  cannot reach this tree); a native Linux machine runs `tools/build/build.py` directly. On 2026-12-11 (stage I1) the
+  copy also held `build/brand` made on Windows, and `ui-golden` passed there; `mem-account` failed as before.
   That WSL has no numpy, so the synthetic guest's C (`synth_guest.c`, made by `recomp/gen.py`'s emitter) was made on
   Windows and copied with the sources. Nor has it skia-pathops, which `tools/fonts` needs since the project builds its
   own fonts: on 2026-12-11 `build/fonts` was made on Windows and copied too, and the copy's `build_fonts.py` replaced
   by a `main` that does nothing. There, then, `mem-account` (`test_account.c:43`, as `loader.md` notes) and
   `ui-golden` (`test_ui.c:82`; that build has no logo, numpy being missing; the cause not looked into) failed on
   `b0f9815` as well.
-- The Linux target links the runtime and the self-tests only; the game's generated C is not built for Linux yet.
+- The Linux target links the runtime and the self-tests only; the game's generated C is not built for Linux yet
+  (installer stage I1b). So Linux has a runtime kit and a link-only mode proved with a stand-in game,
+  but no game program: what the game's C needs on Linux (its compile flags there, the boot) is untried. A Linux kit
+  made without nasm links the distribution's libvpx (`-lvpx`), so the PC that links and runs it needs libvpx's
+  development and run-time packages; one made with nasm carries the pinned `libvpx.a` as Windows does.
 - No zig toolchain was found, so no cross build from Windows to Linux without WSL.
 
 ## Code files
 
 - `tools/build/build.py`: the build.
+- `tools/build/objects.py`: the parallel compile with cached objects (the build's and the link-only mode's).
+- `tools/build/runtime_kit.py`: the runtime kit (the library, its files, `kit.json`, the archiver).
+- `tools/build/link_game.py`: the link-only mode (and the link `build.py` runs); `tools/build/link_check.py`: its
+  check with a stand-in game.
 - `tools/build/deps.py`: the pinned third-party libraries (libvpx, and nasm on Windows; SDL3 and RenHDrum).
-- `tools/cpu/toolchain.py`: clang search, variant flags, `FMA_C`.
-- `runtime/app/cpucheck.c`, `runtime/app/cpucheck.h`: the start-up check and the CPUID probe.
+- `tools/cpu/toolchain.py`: clang search, the level's flag (`MARCH`), the build's folder name (`BUILD`), the generated
+  code's flags.
+- `runtime/app/cpucheck.c`, `runtime/app/cpucheck.h`: the start-up check.
 - `runtime/app/main.c`: options, log, self-tests or boot; `runtime/app/watchdog.c`: the run limit and the hang rule.
+- `runtime/core/base/folders.c`: a checkout or an installation, and its folders (`install-folders.md`).
 - `runtime/core/base/cfg_table.toml`: the options table (`settings.md`); `cfg.c`: the reads.
 - `tests/test_build.py`.

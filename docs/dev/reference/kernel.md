@@ -193,7 +193,7 @@ IPC commands.
 
 ## How to test it
 
-`build/bin/avx2/mtf-recomp-selftest.exe --selftest` (the gate runs it in both variants). The kernel's tests:
+`build/bin/avx2/mtf-recomp-selftest.exe --selftest` (the gate runs it). The kernel's tests:
 `ticks`, `sleep` (test_base.c); `handles-events`, `events-cancel-debug` (test_sync.c: ClearEvent on both sides,
 CancelSynchronization's order, OutputDebugString, Break with the notification flag, SynchronizePreemptionState);
 `ipc`, `ipc-time`, `ipc-pctl` (test_ipc.c); `memory-shared` (test_memory.c).

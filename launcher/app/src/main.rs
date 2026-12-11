@@ -1,5 +1,5 @@
 //! MTF Recomp.exe: double-click it and the game opens. It finds the game beside it (an installation) or in the
-//! checkout it was built in, starts the variant this processor runs with the few options playing needs, keeps one
+//! checkout it was built in, starts it when this processor can run it, with the few options playing needs, keeps one
 //! game per installation, waits for the game without a window of its own, and says in a message box, in the
 //! player's language, why a game that failed ended. The logic is `mtf-launcher-core` (`launcher/core`); this
 //! program is its platform.

@@ -1,6 +1,7 @@
 // The generated code's tables, gathered for the boot: built only with a game's generated code (layout.h of
-// build/generated/<version>, and game_lifted.h, which tools/build/build.py writes from layout.json: the modules
-// with a function table, as X(name, NAME)). doc: docs/dev/reference/loader.md#the-game-glue
+// build/generated/<version>, and game_lifted.h, which tools/build/link_game.py writes from layout.json: the modules
+// with a function table, as X(name, NAME)). Linked beside the runtime library, never in it, and shipped in the runtime
+// kit with the headers it includes (build.md#the-runtime-kit). doc: docs/dev/reference/loader.md#the-game-glue
 #include "game.h"
 #include "game_lifted.h"
 #include "layout.h"

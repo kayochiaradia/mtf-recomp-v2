@@ -39,21 +39,28 @@ fn place(from: &str, to: &Path) {
     }
 }
 
-/// An installation: the launcher and the game beside it.
+/// An installation: the launcher, the game beside it and the runtime's installation marker.
 fn installation(name: &str) -> PathBuf {
+    let dir = unmarked(name);
+    std::fs::write(dir.join(mtf_launcher_core::install::INSTALL_MARKER), "made up\n").unwrap();
+    dir
+}
+
+/// The launcher and the game beside it without the marker (a folder made before installations had one).
+fn unmarked(name: &str) -> PathBuf {
     let dir = folder(name);
     place(LAUNCHER, &dir.join("MTF Recomp.exe"));
     place(CHILD, &dir.join("mtf-recomp.exe"));
     dir
 }
 
-/// A checkout: ARCHITECTURE.md at its root, the launcher in build/, the variants built.
-fn checkout(name: &str, variants: &[&str]) -> PathBuf {
+/// A checkout: ARCHITECTURE.md at its root, the launcher in build/, the game built in build/bin/avx2 or not.
+fn checkout(name: &str, built: bool) -> PathBuf {
     let dir = folder(name);
     std::fs::write(dir.join("ARCHITECTURE.md"), "made up\n").unwrap();
     place(LAUNCHER, &dir.join("build").join("MTF Recomp.exe"));
-    for v in variants {
-        place(CHILD, &dir.join("build").join("bin").join(v).join("mtf-recomp.exe"));
+    if built {
+        place(CHILD, &dir.join("build").join("bin").join("avx2").join("mtf-recomp.exe"));
     }
     dir
 }
@@ -120,7 +127,7 @@ fn shown(p: &Path) -> String {
 }
 
 #[test]
-fn an_installation_starts_its_game_with_vulkan_and_the_players_arguments() {
+fn an_installation_starts_its_game_with_the_players_arguments() {
     let dir = installation("installed");
     let args = ["--fullscreen", "1", "a \"b\" c", "x y\\", "é"];
     let out = launch(&dir, "exit:0", &[], &args);
@@ -130,30 +137,39 @@ fn an_installation_starts_its_game_with_vulkan_and_the_players_arguments() {
     assert_eq!(s.len(), 1);
     assert!(same(&s[0].program, &dir.join("mtf-recomp.exe")));
     assert!(same(&s[0].cwd, &dir));
-    let mut want = vec!["--gpu".to_string(), "vulkan".into()];
-    want.extend(args.iter().map(|a| a.to_string()));
-    assert_eq!(s[0].args, want);
+    // the marked game takes Vulkan from its own table (install-folders.md#the-defaults): nothing but the player's
+    assert_eq!(s[0].args, args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
 }
 
 #[test]
-fn a_checkout_starts_the_variant_the_cpu_runs_on_the_players_save() {
-    let dir = checkout("checkout", &["avx2", "noavx2"]);
-    let out = launch(&dir, "exit:0", &[("MTF_TEST_CPU_LEVEL", "2")], &[]);
+fn a_folder_without_the_marker_starts_its_game_with_vulkan() {
+    let dir = unmarked("unmarked");
+    let out = launch(&dir, "exit:0", &[], &["--seconds=5"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(starts(&dir)[0].args, ["--gpu", "vulkan", "--seconds=5"]);
+}
+
+#[test]
+fn a_checkout_starts_its_build_on_the_players_save() {
+    if mtf_launcher_core::cpu::level() < 3 {
+        return; // this PC runs no build of the game: the next tests check what it is told
+    }
+    let dir = checkout("checkout", true);
+    let out = launch(&dir, "exit:0", &[], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let s = starts(&dir);
-    assert!(same(&s[0].program, &dir.join("build/bin/noavx2/mtf-recomp.exe")), "{:?}", s[0].program);
+    assert!(same(&s[0].program, &dir.join("build/bin/avx2/mtf-recomp.exe")), "{:?}", s[0].program);
     assert!(same(&s[0].cwd, &dir));
     assert_eq!(s[0].args[..3], ["--gpu", "vulkan", "--save-dir"]);
     assert!(same(Path::new(&s[0].args[3]), &dir.join("build/save-dono")));
-    if mtf_launcher_core::cpu::level() >= 3 {
-        launch(&dir, "exit:0", &[], &[]);
-        assert!(same(&starts(&dir)[1].program, &dir.join("build/bin/avx2/mtf-recomp.exe")));
-    }
 }
 
 #[test]
 fn an_option_in_the_environment_is_left_to_the_game() {
-    let dir = checkout("environment", &["noavx2"]);
+    if mtf_launcher_core::cpu::level() < 3 {
+        return;
+    }
+    let dir = checkout("environment", true);
     launch(&dir, "exit:0", &[("MTF_GPU", "null")], &[]);
     assert_eq!(starts(&dir)[0].args[0], "--save-dir");
 }
@@ -165,27 +181,26 @@ fn no_game_says_where_it_looked() {
     let out = launch(&dir, "exit:0", &[], &[]);
     assert_eq!(out.status.code(), Some(EXIT_NO_GAME));
     assert!(says(&out.stderr, texts::NO_GAME_INSTALLED, &[("path", &shown(&dir.join("mtf-recomp.exe")))]));
-    let dir = checkout("no-build", &[]);
+    let dir = checkout("no-build", false);
     let out = launch(&dir, "exit:0", &[], &[]);
     assert_eq!(out.status.code(), Some(EXIT_NO_GAME));
-    let paths = format!(
-        "{}, {}",
-        shown(&dir.join("build/bin/avx2/mtf-recomp.exe")),
-        shown(&dir.join("build/bin/noavx2/mtf-recomp.exe"))
-    );
+    let paths = shown(&dir.join("build/bin/avx2/mtf-recomp.exe"));
     assert!(says(&out.stderr, texts::NO_GAME_DEV, &[("paths", &paths)]), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[test]
-fn a_cpu_without_the_built_variant_is_told_and_nothing_starts() {
-    let dir = checkout("cpu", &["avx2"]);
+fn a_processor_below_x86_64_v3_is_told_and_nothing_starts() {
+    let dir = checkout("cpu", true);
+    for level in ["2", "1"] {
+        let out = launch(&dir, "exit:0", &[("MTF_TEST_CPU_LEVEL", level)], &[]);
+        assert_eq!(out.status.code(), Some(EXIT_CPU));
+        assert!(says(&out.stderr, texts::CPU_TOO_OLD, &[]), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    assert!(starts(&dir).is_empty());
+    let dir = installation("cpu-installed");
     let out = launch(&dir, "exit:0", &[("MTF_TEST_CPU_LEVEL", "2")], &[]);
     assert_eq!(out.status.code(), Some(EXIT_CPU));
     assert!(starts(&dir).is_empty());
-    let path = shown(&dir.join("build/bin/avx2/mtf-recomp.exe"));
-    assert!(says(&out.stderr, texts::CPU_NEEDS_NOAVX2, &[("path", &path)]));
-    let out = launch(&dir, "exit:0", &[("MTF_TEST_CPU_LEVEL", "1")], &[]);
-    assert!(says(&out.stderr, texts::CPU_TOO_OLD, &[]));
 }
 
 #[test]

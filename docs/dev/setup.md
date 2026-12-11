@@ -9,14 +9,14 @@ Every step writes under `build/` only; nothing of the game goes into git.
 | What | Version used (2026-12-06) | Notes |
 |---|---|---|
 | 64-bit Windows 10/11 | Windows 11 Pro 26200 | or 64-bit Linux; 32-bit Windows is out of scope (`reference/build.md`) |
-| CPU | x86-64-v2 or newer | `avx2` build for v3 CPUs, `noavx2` for v2 (`reference/build.md#cpu-variants`) |
+| CPU | x86-64-v3 (AVX2, FMA, BMI1/2: Intel Core from 2013, AMD from 2015, every Ryzen) | the one level built, on Windows and Linux; no build runs on an older processor (`reference/build.md#the-cpu-level`, decision 0016) |
 | [uv](https://docs.astral.sh/uv/) | 0.12.16 | runs every Python tool with the project's locked dependencies |
 | Python | 3.14.7 (through uv) | |
 | clang | 23.1.5 (llvm-mingw 20261104, UCRT, x86-64) | set `MTF_CLANG` to its `bin/clang.exe`; on Linux the system clang (18.1.3 tested in WSL Ubuntu 24.04) |
 | ruff | 0.17.6 (through uv) | |
 | Vulkan SDK | 1.4.363.0 | (phase 5b) its libshaderc and SPIRV-Tools translate and validate the shaders; found through `VULKAN_SDK`, `MTF_VULKAN_SDK` or `C:/VulkanSDK/<version>`; on Ubuntu `libshaderc-dev` and `spirv-tools` (`sm86/spirv/sdk.py`) |
 | SM86 encoding specification | optional: any `instructions.json` already on the machine | not needed to translate the shaders: every tool decodes with the project's own table (`sm86/table/`). Only the checker that compares the table with a specification (`tools/sm86table/compare.py`, `speed.py`, the gate's step 12 checker, the tests of the specification's reader) uses one, and skips with the reason without it; never downloaded by this project: point at one with `MTF_SM86_SPEC` or `build/sm86/spec-path.txt` (`docs/decisions/0010-sm86-encoding-spec.md`) |
-| Disk | about 2 GB for `build/` | measured 2026-12-07 with both variants built: generated C 500 MB, objects 495 MB, executables 416 MB, the prepared game 295 MB (of which the archive `42`'s index and side file 249 MB, the NRO 25 MB) |
+| Disk | about 2 GB for `build/` | measured 2026-12-07 with the two CPU builds the project had then (decision 0016 left one): generated C 500 MB, objects 495 MB, executables 416 MB, the prepared game 295 MB (of which the archive `42`'s index and side file 249 MB, the NRO 25 MB) |
 | The game | a decrypted `.nup` or a dump folder of Mario Tennis Fever 1.1.1 | no keys, no firmware (`README.md`, input policy) |
 
 ## 2. Prepare the game copy
@@ -39,10 +39,10 @@ uv run python tools/build/build.py
 ```
 
 The build regenerates the C from the ExeFS when it is stale (`recomp/gen.py`, about 9 s), compiles the runtime and
-the generated chunks in parallel and links `build/bin/<variant>/mtf-recomp.exe` for this CPU's variant. `--variant
-both` builds `avx2` and `noavx2`. The first time, no NRO is captured yet, so the build goes on by itself
-(`reference/nro-module.md#setup-order`): it boots that build once until `ldr:ro` captures the NRO (about 0.2 s),
-lifts the NRO (about 13 s) and builds again with it. It also reads the game's NVN2 driver once
+the generated chunks in parallel and links `build/bin/avx2/mtf-recomp.exe` (x86-64-v3, the one level). The first
+time, no NRO is captured yet, so the build goes on by itself (`reference/nro-module.md#setup-order`): it boots that
+build once until `ldr:ro` captures the NRO (about 0.2 s), lifts the NRO (about 13 s) and builds again with it. It
+also reads the game's NVN2 driver once
 (`tools/survey/nvn_driver.py`, under 2 s, `reference/nvn-objects.md#the-drivers-procedure-table`) and makes the
 project's font set into `build/fonts/` (the Noto fonts downloaded once, about 27 s, `reference/fonts.md#rebuild`).
 With the NRO: about 97 s cold for one variant on 16 threads, 0.3 s when nothing changed, 0.8 s for one runtime file
@@ -69,8 +69,8 @@ uv run python tools/gate.py
 ```
 
 Ruff, the Python tests, the content guard, the coverage table, the doc anchors and the links between pages, the
-lifter checks (coverage, differential test, compile check in both variants), the runtime's self-tests in both
-variants, the NVN procedure list, the dumped shaders when `build/shaders/` holds any (`tools/gfx/shader_stats.py`),
+lifter checks (coverage, differential test, compile check), the runtime's self-tests and the processor refusal,
+the NVN procedure list, the dumped shaders when `build/shaders/` holds any (`tools/gfx/shader_stats.py`),
 the SDK overrides, the translation of those shaders to SPIR-V (`tools/shaders/translate_all.py --check`, with the
 project's own encoding table), and the table's own checks (with a specification on the machine, also its comparison
 with it). It needs no game

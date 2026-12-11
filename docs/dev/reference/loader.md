@@ -151,8 +151,7 @@ beyond the run-to-run spread (the cost is the cache miss on the table entry, whi
 - The self-test `synthetic-guest` (`runtime/tests/test_guest.c`): a tiny guest module assembled by
   `tools/build/synth_guest.py`, linked with its own generated function table, that goes through `rt_dispatch`,
   host functions, threads and events.
-- `tests/test_build.py` `SynthGuestTests`: the synthetic module's result offsets match the C test, and it compiles
-  in both variants.
+- `tests/test_build.py` `SynthGuestTests`: the synthetic module's result offsets match the C test, and it compiles.
 - The boot itself: `build/bin/avx2/mtf-recomp.exe --timeout 20` must log both modules linked with 1 unresolved name
   in `main` and reach the NRO capture (exit 0).
 - Self-tests `dispatch-lookup` and `dispatch-add` (`runtime/tests/test_dispatch.c`): every function start of the
@@ -160,7 +159,7 @@ beyond the run-to-run spread (the cost is the cache miss on the table entry, whi
   the misaligned ones, the empty slot and the addresses outside every module give NULL (the lookup's miss, which
   `rt_dispatch` turns into the fatal error naming the caller) without a fault; a module added at run time into the
   empty slot, with functions on the first page, the next page and the very last word of the slot, is found, and
-  everything else around it still gives NULL. They run in both variants and on Linux (`docs/dev/setup.md`: 145 tests
+  everything else around it still gives NULL. They run on Windows and on Linux (`docs/dev/setup.md`: 145 tests
 in WSL Ubuntu 24.04, clang 18.1.3, 10/12/2026, both variants, both pass; there `mem-account` fails
 (`test_account.c:43`, committed bytes 2 MiB against 8 MiB) on the base commit too, unrelated to this change).
 - `rt_dispatch`'s code has the same instruction count: `llvm-objdump -d --disassemble-symbols=rt_dispatch` on the

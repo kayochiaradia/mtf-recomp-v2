@@ -19,7 +19,7 @@ Layers, each including headers only from the layers below it (`ARCHITECTURE.md` 
 | `core/` | (phase 3) Kernel (SVCs, handles, threads on six virtual cores, synchronization, IPC sessions), memory, loader and boot, log and options. |
 | `cpu/` | (phase 2) The guest CPU state and the helpers the generated C includes: memory access, atomics and exclusives, flags, FP/SIMD; (phase 3) dispatch tables, host functions, guest setjmp, the function profiler. |
 | `platform/` | (phase 3) Windows and Linux behind `platform.h`: threads, locks, time, fixed-address memory, faults, files. |
-| `tests/` | (phase 3) The runtime's self-tests (`--selftest`), run by the gate in both CPU variants without the game. |
+| `tests/` | (phase 3) The runtime's self-tests (`--selftest`), run by the gate without the game. |
 
 Build: `tools/build/build.py` (`docs/dev/reference/build.md`). State of phase 5a2: `mtf-recomp` boots the game through
 its graphics (null back end: no window), controllers, audio renderer and built-in fonts, presents 73 to 75 frames at 60 Hz,

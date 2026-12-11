@@ -35,7 +35,7 @@ capture-time coverage had 1 unhandled word, `+0x48`, a header field inside `.tex
 is none.
 
 `nro0/manifest.json` records `kind: nro` and the SHA-256 of the file it was lifted from. The build writes it into the
-glue header (`NRO_LIFTED(X)`, `build.py`'s `glue_header`), and `boot_nro_slot(sha)` (`runtime/core/boot/boot.c`)
+glue header (`NRO_LIFTED(X)`, `tools/build/link_game.py`'s `write_glue_header`), and `boot_nro_slot(sha)` (`runtime/core/boot/boot.c`)
 returns the slot whose lifted NRO has that hash. `ldr:ro` hashes the NRO the game hands it: the same hash maps the
 lifted code; a build without an NRO captures (setup's step 2); any other hash is a fatal error naming both hashes
 and saying to build again.
@@ -48,7 +48,7 @@ Measured on 1.1.1 (Intel Core i9-11900K, Windows 11 Pro 26200, 2026-12-07, tree 
 | `tools/cpu/lift_coverage.py` on nro0 | 60,959 functions; 4,955,104 `.text` words, 4,709,812 reached from a function start; lifted 4,955,104, **unhandled 0**; 18.1 s |
 | undefined words, emitted as traps | 47,053 (46,712 zero words, 341 `udf`); 2,225 reachable, 1,846 of them right after a call that does not return (alignment padding) |
 | `recomp/gen.py` nro0 | 60,959 functions, 4,954,112 instructions, 151 chunks, 338 MB of C, 1,369 jump tables, 29 all-label fallbacks, 4,746 `br` via dispatch, 0 unsupported encodings, 0 spin gates; 13.4 s |
-| compiled objects (151 chunks and the table) | avx2 171,366,638 bytes, noavx2 173,787,865 bytes |
+| compiled objects (151 chunks and the table) | avx2 171,366,638 bytes (noavx2, the build removed by decision 0016: 173,787,865 bytes) |
 
 Build times with the NRO are in `build.md#measurements`.
 

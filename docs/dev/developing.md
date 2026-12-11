@@ -5,7 +5,7 @@ The everyday loop. `setup.md` gets a machine to the first boot; `AGENTS.md` has 
 ## The loop
 
 1. Change the code.
-2. `uv run python tools/build/build.py --no-game --variant both` (about 1.7 s cold, under a second warm) and
+2. `uv run python tools/build/build.py --no-game` (about 1.7 s cold, under a second warm) and
    `build/bin/avx2/mtf-recomp-selftest.exe --selftest`: the runtime's 34 self-tests, no game needed.
    `--selftest=NAME` runs one (`reference/kernel.md#self-tests` lists them).
 3. `uv run python tools/build/build.py` (one changed runtime file: about 0.6 s) and
@@ -55,8 +55,8 @@ call), the date and the commit (AGENTS.md).
 
 ## Without the game
 
-The gate's runtime stage builds `--no-game` (the runtime and `runtime/tests/` with `game_none.c`) in both variants
-and runs `--selftest`: memory, handles and events, mutex, condition variable and arbiter, threads and TLS, the tick, a
+The gate's runtime stage builds `--no-game` (the runtime and `runtime/tests/` with `game_none.c`) and runs
+`--selftest`: memory, handles and events, mutex, condition variable and arbiter, threads and TLS, the tick, a
 synthetic guest program (`tools/build/synth_guest.py`), IPC, the time and pctl services, the RomFS map, the blob
 readers and a hand-made block index, the save store and `fsp-srv` 51, acc:u0, aoc:u, applet storages, the launch
 parameters and the language, ldr:ro's checks and the code mapping. The Python tests (`tests/`) cover the tools, the

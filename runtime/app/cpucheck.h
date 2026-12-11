@@ -1,12 +1,11 @@
-// The CPU variant this binary was built for, and the level of the CPU it runs on. doc: docs/dev/reference/build.md#cpu-variants
+// The CPU level this program is built for, and the level of the CPU it runs on.
+// doc: docs/dev/reference/build.md#the-cpu-level
 #pragma once
 
-#ifndef MTF_CPU_LEVEL
-#define MTF_CPU_LEVEL 3          // tools/build/build.py passes 3 (avx2) or 2 (noavx2)
-#endif
-#ifndef MTF_VARIANT
-#define MTF_VARIANT "avx2"
+#define MTF_CPU_LEVEL 3          // x86-64-v3, the one level (tools/cpu/toolchain.py MARCH; decision 0016)
+#ifndef MTF_BUILD
+#define MTF_BUILD "avx2"         // the build's name in its folders and logs: tools/build/build.py passes toolchain.BUILD
 #endif
 
-int cpu_level(void);         // 1, 2 or 3: the x86-64 micro-architecture level the CPU supports
-int cpu_build_level(void);   // MTF_CPU_LEVEL
+// 1, 2 or 3: the x86-64 micro-architecture level this CPU supports, lowered by MTF_TEST_CPU_LEVEL (tests only)
+int cpu_level(void);

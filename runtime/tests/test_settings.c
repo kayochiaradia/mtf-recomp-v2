@@ -30,12 +30,12 @@
 enum { O_SPEED, O_MODE, O_LOUD, O_NAME, O_EXTRA, O_WHO };
 enum { R_SPEED, R_MODE, R_LINK, R_LOUD, R_EXTRA, R_WHO };
 static const CfgOption T_OPTIONS[] = {
-    {"speed", "ST_SPEED", CFG_INT, "5", 1, 10, "a number", R_SPEED, 0},
-    {"mode", "ST_MODE", CFG_STR, "a", 0, 0, "a word", R_MODE, 0},
-    {"loud", "ST_LOUD", CFG_BOOL, "1", 0, 1, "a switch", R_LOUD, 0},
-    {"name", "ST_NAME", CFG_STR, "x", 0, 0, "not a player's", -1, 0},
-    {"extra", "ST_EXTRA", CFG_BOOL, "0", 0, 1, "an advanced switch", R_EXTRA, 0},
-    {"who", "ST_WHO", CFG_STR, "auto", 0, 0, "a controller", R_WHO, 0},
+    {"speed", "ST_SPEED", CFG_INT, "5", 1, 10, "a number", R_SPEED, 0, NULL},
+    {"mode", "ST_MODE", CFG_STR, "a", 0, 0, "a word", R_MODE, 0, NULL},
+    {"loud", "ST_LOUD", CFG_BOOL, "1", 0, 1, "a switch", R_LOUD, 0, NULL},
+    {"name", "ST_NAME", CFG_STR, "x", 0, 0, "not a player's", -1, 0, NULL},
+    {"extra", "ST_EXTRA", CFG_BOOL, "0", 0, 1, "an advanced switch", R_EXTRA, 0, NULL},
+    {"who", "ST_WHO", CFG_STR, "auto", 0, 0, "a controller", R_WHO, 0, NULL},
 };
 static const CfgChoice T_MODE[] = {{"a", "m.a", "m.a.help"}, {"b", "m.b", "m.b.help"}, {"c", "m.c", "m.c.help"}};
 static const CfgChoice T_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
@@ -76,9 +76,9 @@ static const CfgTable T = {T_OPTIONS, 6, T_ROWS, 6, T_PAGES, 3, T_SECTIONS, 3, T
 enum { PO_DETAIL, PO_FILTER, PO_OTHER };
 enum { PR_LOOK, PR_DETAIL, PR_FILTER, PR_OTHER };
 static const CfgOption P_OPTIONS[] = {
-    {"detail", "SP_DETAIL", CFG_STR, "mid", 0, 0, "a level of detail", PR_DETAIL, 0},
-    {"filter", "SP_FILTER", CFG_BOOL, "1", 0, 1, "a switch", PR_FILTER, 0},
-    {"other", "SP_OTHER", CFG_BOOL, "0", 0, 1, "another switch", PR_OTHER, 0},
+    {"detail", "SP_DETAIL", CFG_STR, "mid", 0, 0, "a level of detail", PR_DETAIL, 0, NULL},
+    {"filter", "SP_FILTER", CFG_BOOL, "1", 0, 1, "a switch", PR_FILTER, 0, NULL},
+    {"other", "SP_OTHER", CFG_BOOL, "0", 0, 1, "another switch", PR_OTHER, 0, NULL},
 };
 static const CfgChoice P_DETAIL[] = {{"low", "d.low", NULL}, {"mid", "d.mid", NULL}, {"high", "d.high", NULL}};
 static const int P_MEMBERS[] = {PR_DETAIL, PR_FILTER};
@@ -138,7 +138,7 @@ static CfgStore *store_with(const char *const *argv, const char *const *env, con
     g_env = env;
     char root[1200];
     path_of("root", root, sizeof root);
-    CfgSources src = {argc, args, root, fake_env, NULL};
+    CfgSources src = {argc, args, root, fake_env, NULL, NULL, NULL};
     CfgStore *s = cfg_store_new(&T, &src);
     if (file) {
         char path[1200];
@@ -343,7 +343,7 @@ static const char *lazy_from(const char *const *argv, const char *name, const ch
     int argc = 1;
     for (; argv && *argv && argc < 7; argv++) args[argc++] = (char *)*argv;
     path_of("root", root, sizeof root);
-    CfgSources src = {argc, args, root, no_env, NULL};
+    CfgSources src = {argc, args, root, no_env, NULL, NULL, NULL};
     *out = cfg_store_new(&CFG_TABLE, &src);
     if (name) {
         path_of(name, path, sizeof path);
@@ -722,7 +722,7 @@ static const char *no_env(void *ctx, const char *name) {
 static CfgStore *start_with(const char *path, CfgStore **made) {
     char *argv[] = {"mtf-recomp"}, root[1200];
     path_of("root", root, sizeof root);
-    CfgSources src = {1, argv, root, no_env, NULL};
+    CfgSources src = {1, argv, root, no_env, NULL, NULL, NULL};
     *made = cfg_store_new(&CFG_TABLE, &src);
     CfgStore *was = cfg_main_swap(*made);
     input_settings();
@@ -803,7 +803,7 @@ static void t_scene_scale_old_name(Cpu *c) {
     path_of("root", root, sizeof root);
     char *argv[] = {"mtf-recomp", "--game-scene-scale", "1"};
     const char *env[] = {"MTF_GAME_SCENE_SCALE", "1", NULL};
-    CfgSources src = {3, argv, root, fake_env, NULL};
+    CfgSources src = {3, argv, root, fake_env, NULL, NULL, NULL};
     g_env = NULL;
     CfgStore *s = cfg_store_new(&CFG_TABLE, &src);
     int o = cfg_store_find(s, "scene-scale");
@@ -863,7 +863,7 @@ static void t_preset(Cpu *c) {
     path_of("preset.toml", path, sizeof path);
     write_file(path, "");
     char *argv[] = {"mtf-recomp"};
-    CfgSources src = {1, argv, root, no_env, NULL};
+    CfgSources src = {1, argv, root, no_env, NULL, NULL, NULL};
     CfgStore *s = cfg_store_new(&P, &src);
     cfg_store_load(s, path);
     CfgRowState st;
