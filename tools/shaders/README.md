@@ -7,6 +7,7 @@ shaders, their translations, their decodes) and stays under `build/`.
 |---|---|
 | `extract.py` | Every shader of the game, without running it, into `build/shaders-static` by key (`<key>.ctl`, `.code`, `.c1`) with `index.tsv` (stage, folder, first file, nxnative's key); the BNSH walk of `sm86/front/bnsh.py` (`docs/dev/reference/sm86-shaders.md#finding-them-the-bnsh-walk`) |
 | `translate_all.py` | A folder of shaders to checked SPIR-V in parallel: `<key>.spv` and `<key>.json` under `build/sm86/out/<folder>`, a results table and a summary (`build/sm86/results-<folder>.tsv`, `summary-<folder>.json`): counts by cause, time per shader and step, sizes, needs, the flow check, `--cli N` the spirv-val program on a sample; `--check` is the gate's step (`docs/dev/reference/sm86-translator.md#failures`) |
+| `pack.py` | A folder of translations into `<folder>/shaders.pack`: one file with each translation's SPIR-V and its interface as a binary record, which the runtime reads at the start (`docs/dev/reference/vk-shaders.md#the-pack`); `translate_all.py` runs it after each run |
 | `class_census.py` | The instruction classes a folder of shaders uses, by stage, with the decoder's round trip on every word (`build/sm86/classes-<folder>.tsv`; `docs/dev/reference/sm86-decoder.md#what-the-game-uses`) |
 | `sass_list.py` | One program's decodes, word by word (printed, never written to the tree) |
 
