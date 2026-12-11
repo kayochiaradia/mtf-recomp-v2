@@ -25,7 +25,7 @@ static int g_stop;                       // the run ends: take no more (atomic)
 static int g_running;                    // threads not yet done (atomic)
 static uint64_t g_t0, g_end_ns;          // the start; when the last thread was done
 // atomics: made, their time and the longest, failed, skipped (a shader, the device), made already by a draw
-static uint64_t g_made, g_ns, g_max_ns, g_failed, g_skip_shader, g_skip_device, g_already, g_device_logs;
+static uint64_t g_made, g_ns, g_max_ns, g_failed, g_skip_shader, g_skip_device, g_already, g_device_logs, g_compute;
 
 static void add(uint64_t *v, uint64_t n) { __atomic_add_fetch(v, n, __ATOMIC_RELAXED); }
 
@@ -98,7 +98,24 @@ static int any(const uint8_t *p, size_t n) {
     return 0;
 }
 
+// A compute record: the translation by key, then its pipeline into the compute table (vk_pipe.c compute_for).
+static void make_compute(const VkKeyRec *r) {
+    char key[65];
+    hex(r->key[5], key);
+    VkShader *cs = vk_shader_by_key(key, 5);
+    if (!cs || !cs->module) {   // vk_shader.c logs why, once per translation
+        add(&g_skip_shader, 1);
+        return;
+    }
+    uint64_t ns = 0;
+    int got = vk_pipe_make_compute_ahead(cs, &ns);
+    if (got > 0) add(&g_made, 1), add(&g_ns, ns), max_of(&g_max_ns, ns), add(&g_compute, 1);
+    else if (got == 0) add(&g_already, 1);
+    else add(&g_failed, 1);
+}
+
 static void make_one(const VkKeyRec *r) {
+    if (any(r->key[5], 32)) return make_compute(r);
     VkShader *st[6] = {0};
     char key[65], why[160];
     for (int i = 0; i < 5; i++) {
@@ -138,7 +155,8 @@ static void worker(void *arg) {
 }
 
 // --vk-prewarm-threads, or 0: half the logical processors less one, 1 to 6 (the game's own threads keep the rest).
-static int thread_count(void) {
+// The shader preload (vk_shader_preload.c) uses the same count: both are background work started with the device.
+int vk_prewarm_thread_count(void) {
     int64_t n = cfg_int("vk-prewarm-threads");
     if (n <= 0) n = (int64_t)plat_cpu_count() / 2 - 1;
     return n < 1 ? 1 : n > MAX_THREADS ? MAX_THREADS : (int)n;
@@ -146,10 +164,19 @@ static int thread_count(void) {
 
 void vk_prewarm_start(void) {
     g_next = 0, g_stop = 0, g_nthr = 0, g_running = 0, g_end_ns = 0, g_device_logs = 0;
-    g_made = g_ns = g_max_ns = g_failed = g_skip_shader = g_skip_device = g_already = 0;
+    g_made = g_ns = g_max_ns = g_failed = g_skip_shader = g_skip_device = g_already = g_compute = 0;
     g_list = vk_keys_list(&g_n);
     if (!g_n) return;
-    int want = thread_count();
+    // The compute pipelines first: a dispatch has no draw's slack, and there are few (6 or 7 in a run, 2026-12-08)
+    VkKeyRec *sorted = malloc(g_n * sizeof *sorted);
+    if (sorted) {
+        size_t k = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (size_t i = 0; i < g_n; i++)
+                if (any(g_list[i].key[5], 32) == !pass) sorted[k++] = g_list[i];
+        free(g_list), g_list = sorted;
+    }
+    int want = vk_prewarm_thread_count();
     g_t0 = plat_now_ns();
     g_running = want;
     for (int i = 0; i < want; i++)
@@ -173,10 +200,10 @@ void vk_prewarm_stop(void) {
     if (g_n) {
         uint64_t waits, wait_ns, wait_max, used, end = g_end_ns ? g_end_ns : plat_now_ns();
         vk_pipe_ahead_stats(&waits, &wait_ns, &wait_max, &used);
-        rt_log("vk prewarm: %zu listed: %llu made ahead in %.0f ms from the start on %d threads (%.1f ms of making, "
+        rt_log("vk prewarm: %zu listed: %llu made ahead (%llu of them compute) in %.0f ms from the start on %d threads (%.1f ms of making, "
                "longest %.1f ms), %llu failed, %llu skipped for a shader that cannot be loaded and %llu for this device, "
                "%llu made by their draw first; %s; draws took %llu made ahead and waited for one being made %llu times "
-               "(%.1f ms, longest %.1f ms)", g_n, (unsigned long long)g_made, (end - g_t0) / 1e6, g_nthr, g_ns / 1e6,
+               "(%.1f ms, longest %.1f ms)", g_n, (unsigned long long)g_made, (unsigned long long)g_compute, (end - g_t0) / 1e6, g_nthr, g_ns / 1e6,
                g_max_ns / 1e6, (unsigned long long)g_failed, (unsigned long long)g_skip_shader,
                (unsigned long long)g_skip_device, (unsigned long long)g_already,
                g_end_ns ? "the list was done" : "the run ended first", (unsigned long long)used,

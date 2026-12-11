@@ -1,8 +1,10 @@
 // Translated shaders by key, and the programs that group them. doc: docs/dev/reference/vk-shaders.md
 //
 // The front end names every shader by its key (sha256 of control and code). The translation (sm86/, run ahead by
-// tools/shaders/translate_all.py) leaves <key>.spv and <key>.json (sm86-interface.md) in a shader folder; the back end
-// loads both on first use, checks the description's needs against the capability table, renumbers the module's
+// tools/shaders/translate_all.py) leaves <key>.spv and <key>.json (sm86-interface.md) in a shader folder, and a pack of
+// them (shaders.pack, vk_shader_pack.c); the back end loads a translation from the pack, or from the two files when the
+// folder has no pack in use or the pack lacks the key, ahead of its use (vk_shader_preload.c: all of them at the start,
+// on background threads) or at its first use; it checks the description's needs against the capability table, renumbers the module's
 // bindings into its stage's range of the pipeline's one descriptor set (VK_STAGE_BINDINGS per stage) and makes the
 // module. A key found in no folder is translated on a dev machine (vk-translate): the shader's bytes are written to the
 // dump folder and the same tool runs on that one key, on a worker thread (the draws that need it are skipped and
@@ -51,6 +53,10 @@ static PlatCond g_loaded_cond;   // a translation being loaded by another thread
 static uint64_t g_ntr;           // translations made: the last tid
 static uint64_t g_loaded, g_translated, g_missing, g_translate_ns, g_ahead, g_adopted;
 static uint64_t g_bank1, g_bank1_none;   // loaded shaders that read bank 1; those of them with no constants
+// Translation loads by who asked (LOAD_USE, LOAD_PREWARM, LOAD_PRELOAD): how many, their time and the longest. A load at
+// first use is on the thread that draws (vk-shaders.md#loaded-at-the-start). Under g_lock.
+enum { LOAD_USE, LOAD_PREWARM, LOAD_PRELOAD, LOAD_KINDS };
+static uint64_t g_loads[LOAD_KINDS], g_load_ns[LOAD_KINDS], g_load_max_ns[LOAD_KINDS], g_preload_refused;
 static PlatThread *g_worker;
 static ShEntry *g_queue[256];
 static int g_qhead, g_qtail, g_stop;
@@ -165,13 +171,12 @@ static void unknown_need(const VkShader *s, const char *need) {
     rt_log("vk shader %.12s: need %s is not in the capability table: left to the driver (said once per need)", s->key, need);
 }
 
-static int check_needs(VkShader *s, const Json *needs, char *why, size_t cap) {
-    for (const Json *n = needs ? needs->child : NULL; n; n = n->next) {
-        if (n->kind != JSON_STRING) continue;
-        int ok = vk_caps_need(&g_vk.caps, n->str, VKSTAGE[s->stage]);
-        if (!strcmp(n->str, "warp32")) s->warp32 = 1;
-        if (ok == 0) return snprintf(why, cap, "the GPU lacks %s for this %s shader", n->str, STAGE[s->stage]), 0;
-        if (ok < 0) unknown_need(s, n->str);
+static int check_needs(VkShader *s, const VkIface *f, char *why, size_t cap) {
+    for (const char *n = f->needs; *n; n += strlen(n) + 1) {
+        int ok = vk_caps_need(&g_vk.caps, n, VKSTAGE[s->stage]);
+        if (!strcmp(n, "warp32")) s->warp32 = 1;
+        if (ok == 0) return snprintf(why, cap, "the GPU lacks %s for this %s shader", n, STAGE[s->stage]), 0;
+        if (ok < 0) unknown_need(s, n);
     }
     if (s->stage == 5 && !vk_caps_compute_fits(&g_vk.caps, s->workgroup, s->shared_bytes, why, cap)) return 0;
     return 1;
@@ -183,44 +188,77 @@ static uint32_t hexnum(const Json *v) {
     return v->kind == JSON_STRING ? (uint32_t)strtoul(v->str, NULL, 0) : 0;
 }
 
-static int parse_json(VkShader *s, const char *text, size_t n, char *why, size_t cap) {
+// The description's JSON read into its interface. 0 with why for a text that is not JSON; what the back end refuses
+// in it (a format, a stage, a binding it does not implement) is for iface_apply, so that the pack's record, which
+// holds the same fields, is refused in the same words. tools/shaders/pack.py iface_record mirrors this reading.
+// doc: docs/dev/reference/vk-shaders.md#the-pack
+int vk_iface_from_json(VkIface *f, const char *text, size_t n, char *why, size_t cap) {
     Json *j = json_parse(text, n, why, cap);
     if (!j) return 0;
-    int ok = 0;
+    memset(f, 0, sizeof *f);
+    f->format = (uint32_t)json_int(j, "format", 0);
     const char *stage = json_str(j, "stage");
-    if (json_int(j, "format", 0) != 1) snprintf(why, cap, "interface format %ld (this back end reads 1)", json_int(j, "format", 0));
-    else if (!stage || strcmp(stage, STAGE_JSON[s->stage])) snprintf(why, cap, "stage %s, the front end says %s", stage, STAGE[s->stage]);
-    else ok = 1;
+    f->stage = -1;
+    for (int i = 0; stage && i < 6; i++)
+        if (!strcmp(stage, STAGE_JSON[i])) f->stage = i;
     const Json *b = json_get(j, "bindings");
-    int nb = 0;
-    for (const Json *c = b ? b->child : NULL; c; c = c->next) nb++;
-    if (ok && nb > VK_STAGE_BINDINGS) snprintf(why, cap, "%d bindings (at most %d a stage)", nb, VK_STAGE_BINDINGS), ok = 0;
-    s->bind = calloc(nb ? (size_t)nb : 1, sizeof *s->bind);
-    for (const Json *c = b ? b->child : NULL; ok && c; c = c->next) ok = parse_binding(c, &s->bind[s->nbind++], why, cap);
+    for (const Json *c = b ? b->child : NULL; c; c = c->next) f->nbind++;
+    int k = 0;
+    for (const Json *c = b ? b->child : NULL; c && f->nbind <= VK_STAGE_BINDINGS; c = c->next)
+        if (!parse_binding(c, &f->bind[k++], f->refuse, sizeof f->refuse)) break;
     const Json *st = json_get(j, "state");
-    s->outputs_mask = hexnum(json_get(st, "targets_mask"));
-    s->writes_depth = json_bool(st, "writes_depth"), s->kills = json_bool(st, "kills");
+    f->outputs_mask = hexnum(json_get(st, "targets_mask"));
+    f->writes_depth = json_bool(st, "writes_depth"), f->kills = json_bool(st, "kills");
     const Json *wg = json_get(st, "workgroup");
-    for (const Json *c = wg ? wg->child : NULL; c && wg; c = c->next) s->workgroup[c == wg->child ? 0 : c == wg->child->next ? 1 : 2] = (uint32_t)c->num;
-    s->shared_bytes = (uint32_t)json_int(st, "shared_bytes", 0);
+    for (const Json *c = wg ? wg->child : NULL; c && wg; c = c->next) f->workgroup[c == wg->child ? 0 : c == wg->child->next ? 1 : 2] = (uint32_t)c->num;
+    f->shared_bytes = (uint32_t)json_int(st, "shared_bytes", 0);
     const char *topo = json_str(st, "input_topology");
-    s->gs_input = !topo ? -1 : !strcmp(topo, "points") ? 0 : !strncmp(topo, "lines", 5) ? 1 : 4;
-    s->layer_is_viewport = json_bool(st, "layer_is_viewport");
+    f->gs_input = !topo ? -1 : !strcmp(topo, "points") ? 0 : !strncmp(topo, "lines", 5) ? 1 : 4;
+    f->layer_is_viewport = json_bool(st, "layer_is_viewport");
     const Json *io = json_get(j, "io");
     const Json *in = json_get(io, "inputs");
     for (const Json *c = in ? in->child : NULL; c; c = c->next) {
         long g = json_int(c, "generic", -1);
-        if (g >= 0 && g < 32) s->inputs_mask |= 1u << g;
+        if (g >= 0 && g < 32) f->inputs_mask |= 1u << g;
     }
     const Json *out = json_get(io, "outputs");
     for (const Json *c = out ? out->child : NULL; c; c = c->next) {
         long g = json_int(c, "generic", -1);
-        if (g >= 0 && g < 32) s->outputs_generic |= 1u << g;
+        if (g >= 0 && g < 32) f->outputs_generic |= 1u << g;
     }
-    s->passthrough = s->stage == 2 && json_bool(st, "passthrough");
-    if (ok) ok = check_needs(s, json_get(j, "needs"), why, cap);
+    f->passthrough = json_bool(st, "passthrough");
+    const Json *needs = json_get(j, "needs");
+    size_t at = 0;
+    for (const Json *c = needs ? needs->child : NULL; c; c = c->next) {
+        size_t len = c->kind == JSON_STRING ? strlen(c->str) + 1 : 0;
+        if (at + len >= sizeof f->needs) {
+            snprintf(f->refuse, sizeof f->refuse, "a needs list longer than %d bytes", VK_IFACE_NEEDS - 1);
+            break;
+        }
+        if (len) memcpy(f->needs + at, c->str, len), at += len;
+    }
     json_free(j);
-    return ok;
+    return 1;
+}
+
+// Checks interface f against this back end and the device, and gives s its fields. 1 when s can be used, else 0 with
+// why. The same for a description read from JSON and one from the pack.
+static int iface_apply(VkShader *s, const VkIface *f, char *why, size_t cap) {
+    if (f->format != 1) return snprintf(why, cap, "interface format %u (this back end reads 1)", f->format), 0;
+    if (f->stage != s->stage)
+        return snprintf(why, cap, "stage %s, the front end says %s", f->stage < 0 ? "(unknown)" : STAGE_JSON[f->stage], STAGE[s->stage]), 0;
+    if (f->nbind > VK_STAGE_BINDINGS) return snprintf(why, cap, "%d bindings (at most %d a stage)", f->nbind, VK_STAGE_BINDINGS), 0;
+    if (f->refuse[0]) return snprintf(why, cap, "%s", f->refuse), 0;
+    s->bind = calloc(f->nbind ? (size_t)f->nbind : 1, sizeof *s->bind);
+    if (!s->bind) return snprintf(why, cap, "out of host memory"), 0;
+    memcpy(s->bind, f->bind, (size_t)f->nbind * sizeof *s->bind);
+    s->nbind = f->nbind;
+    s->outputs_mask = f->outputs_mask, s->writes_depth = f->writes_depth, s->kills = f->kills;
+    memcpy(s->workgroup, f->workgroup, sizeof s->workgroup);
+    s->shared_bytes = f->shared_bytes, s->gs_input = f->gs_input, s->layer_is_viewport = f->layer_is_viewport;
+    s->inputs_mask = f->inputs_mask, s->outputs_generic = f->outputs_generic;
+    s->passthrough = s->stage == 2 && f->passthrough;
+    return check_needs(s, f, why, cap);
 }
 
 // ---- the module: bindings moved into the stage's range (OpDecorate Binding, opcode 71, decoration 33)
@@ -281,20 +319,51 @@ static void bank1_check(const VkShader *s) {
            STAGE[s->stage]);
 }
 
+// The translation's key as bytes (it is 64 lower-case hex digits: a front-end shader's from its SHA-256, a key given
+// by key checked by vk_shader_by_key).
+static void key_bytes(const char *hex, uint8_t out[32]) {
+    for (int i = 0; i < 32; i++) {
+        unsigned v = 0;
+        sscanf(hex + 2 * i, "%2x", &v);
+        out[i] = (uint8_t)v;
+    }
+}
+
+// Looks for the translation in each folder of the list in order: its pack when the folder has one in use
+// (vk_shader_pack.c), else its two files. 1 loaded, 0 refused, -1 none (why says).
 static int load(VkShader *s, char *why, size_t cap) {
     char dirs[1024], path[1200];
     snprintf(dirs, sizeof dirs, "%s", g_vkcfg.shader_dirs ? g_vkcfg.shader_dirs : "");
+    uint8_t key[32];
+    key_bytes(s->key, key);
     char *save = NULL;
+    int di = -1;
     for (char *d = strtok_r(dirs, ";", &save); d; d = strtok_r(NULL, ";", &save)) {
+        di++;   // the folder's place in the list, as vk_pack_open_all counts it
+        uint8_t *packed = NULL;
+        uint64_t npacked = 0;
+        VkIface *f = malloc(sizeof *f);   // 3 KiB: not on a worker's small stack
+        if (!f) return snprintf(why, cap, "out of host memory"), 0;
+        int pr = vk_pack_get(di, key, &packed, &npacked, f, why, cap);
+        if (pr == 1) {
+            int ok = iface_apply(s, f, why, cap) && make_module(s, (uint32_t *)packed, npacked / 4, why, cap);
+            free(packed), free(f);
+            return ok;
+        }
+        if (pr < 0) rt_log("vk shader %.16s: its record in %s/shaders.pack cannot be read (%s): the loose files are read", s->key, d, why);
         uint64_t nspv, njson;
         snprintf(path, sizeof path, "%s/%s.spv", d, s->key);
         uint8_t *spv = plat_file_read(path, &nspv);
-        if (!spv) continue;
+        if (!spv) {
+            free(f);
+            continue;
+        }
         snprintf(path, sizeof path, "%s/%s.json", d, s->key);
         char *js = (char *)plat_file_read(path, &njson);
-        int ok = js && parse_json(s, js, njson, why, cap) && make_module(s, (uint32_t *)spv, nspv / 4, why, cap);
+        int ok = js && vk_iface_from_json(f, js, njson, why, cap) && iface_apply(s, f, why, cap) &&
+                 make_module(s, (uint32_t *)spv, nspv / 4, why, cap);
         if (!js) snprintf(why, cap, "%s.spv has no .json beside it in %s", s->key, d);
-        free(spv), free(js);
+        free(spv), free(js), free(f);
         return ok;
     }
     snprintf(why, cap, "no translation in %s", g_vkcfg.shader_dirs ? g_vkcfg.shader_dirs : "(no shader folder)");
@@ -336,7 +405,8 @@ static TrEntry *tr_of(VkShader *s) { return (TrEntry *)(s->tr ? s->tr : s); }   
 
 // Loads translation t once, on any thread; one another thread is loading is waited for. 1 loaded, 0 refused (why
 // says why), -1 no translation file: looked for again at the next use (a run-time translation may write one). ahead:
-// loaded by key, before a front-end shader with it was used; such a load leaves a key being translated alone.
+// LOAD_USE 0, or loaded by key before a front-end shader with it was used (LOAD_PREWARM by a pipeline made ahead,
+// LOAD_PRELOAD by the start's preload); such a load leaves a key being translated alone.
 // *already: it was loaded before this call.
 static int tr_load(TrEntry *t, int ahead, int *already, char *why, size_t cap) {
     plat_mutex_lock(&g_lock);
@@ -353,14 +423,22 @@ static int tr_load(TrEntry *t, int ahead, int *already, char *why, size_t cap) {
     uint64_t t0 = plat_now_ns();
     int r = load(&t->s, why, cap);
     uint64_t ns = plat_now_ns() - t0;
-    if (r == 1 && ns > 2000000)
+    if (r == 1 && ns > 2000000 && ahead != LOAD_PRELOAD)   // the preload's are counted, not logged one by one
         rt_log("vk shader %.16s: loading took %.1f ms%s", t->s.key, ns / 1e6, ahead ? " (ahead of its first use)" : "");
-    if (r == 0 && ahead)   // a front-end shader with it says so when it is used
+    // A refusal is said for each key asked ahead of its use, except the preload's, which asks for all of them: the
+    // first eight are said, the rest counted (the device lacking a feature refuses many alike).
+    static int said;
+    if (r == 0 && ahead && (ahead != LOAD_PRELOAD || __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8))
         rt_log("vk shader %.16s (%s), asked for ahead of its first use: it cannot be used: %s", t->s.key,
                STAGE[t->s.stage], why);
     plat_mutex_lock(&g_lock);
     if (r == 0) t->s.missing = strdup(why);
-    if (r == 1) g_ahead += (uint64_t)ahead;
+    if (r == 1) g_ahead += ahead != LOAD_USE;
+    if (r >= 0) {
+        g_loads[ahead]++, g_load_ns[ahead] += ns;
+        if (ns > g_load_max_ns[ahead]) g_load_max_ns[ahead] = ns;
+        g_preload_refused += r == 0 && ahead == LOAD_PRELOAD;
+    }
     t->state = r < 0 ? 0 : 1;
     plat_cond_broadcast(&g_loaded_cond);
     plat_mutex_unlock(&g_lock);
@@ -467,7 +545,7 @@ VkShader *vk_shader_get(uint64_t id) {
     return &e->s;
 }
 
-VkShader *vk_shader_by_key(const char *key, int stage) {
+static VkShader *by_key(const char *key, int stage, int ahead) {
     if (!key || stage < 0 || stage > 5) return NULL;
     for (int i = 0; i < 64; i++)   // the name of its files: 64 lower-case hex digits and nothing else
         if (!((key[i] >= '0' && key[i] <= '9') || (key[i] >= 'a' && key[i] <= 'f'))) return NULL;
@@ -477,8 +555,12 @@ VkShader *vk_shader_by_key(const char *key, int stage) {
     plat_mutex_unlock(&g_lock);
     char why[512] = "";
     int already = 0;
-    return tr_load(t, 1, &already, why, sizeof why) == 1 ? &t->s : NULL;
+    return tr_load(t, ahead, &already, why, sizeof why) == 1 ? &t->s : NULL;
 }
+
+VkShader *vk_shader_by_key(const char *key, int stage) { return by_key(key, stage, LOAD_PREWARM); }
+
+int vk_shader_preload_one(const char *key, int stage) { return by_key(key, stage, LOAD_PRELOAD) != NULL; }
 
 struct VkModVariant { VkSpirvChange c; VkShaderModule m; };
 
@@ -566,6 +648,14 @@ void vk_shader_destroy(void) {
         }
     }
     g_ntr = 0;
+    rt_log("vk shader: translation loads: %llu at first use (%.1f ms, longest %.1f ms; on the thread that draws), %llu by "
+           "the pipelines made ahead (%.1f ms, longest %.1f ms), %llu by the preload at the start (%.1f ms, longest %.1f "
+           "ms; %llu refused)", (unsigned long long)g_loads[LOAD_USE], g_load_ns[LOAD_USE] / 1e6,
+           g_load_max_ns[LOAD_USE] / 1e6, (unsigned long long)g_loads[LOAD_PREWARM], g_load_ns[LOAD_PREWARM] / 1e6,
+           g_load_max_ns[LOAD_PREWARM] / 1e6, (unsigned long long)g_loads[LOAD_PRELOAD], g_load_ns[LOAD_PRELOAD] / 1e6,
+           g_load_max_ns[LOAD_PRELOAD] / 1e6, (unsigned long long)g_preload_refused);
+    memset(g_loads, 0, sizeof g_loads), memset(g_load_ns, 0, sizeof g_load_ns), memset(g_load_max_ns, 0, sizeof g_load_max_ns);
+    g_preload_refused = 0;
     rt_log("vk shader: %llu loaded, %llu translated at run time (%.1f s), %llu unusable; %llu read bank 1 (their own "
            "constants), %llu of them have none (read zeros: should be 0); translations: %llu loaded and usable of the "
            "%llu keys known, %llu loaded by key ahead of their first use, %llu shaders took one already loaded",

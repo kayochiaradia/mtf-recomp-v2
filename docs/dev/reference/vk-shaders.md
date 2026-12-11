@@ -27,9 +27,11 @@ binding it does not implement (a bindless handle), with the reason.
 
 ### Loading
 
-`vk_shader.c` reads both files, checks the needs against the capability table (`vk-caps.md#shader-needs`), renumbers
-the module's bindings into its stage's range of the one descriptor set (`VK_STAGE_BINDINGS` each) and makes the
-module. Vertex, fragment and passthrough geometry shaders keep their words for module variants
+`vk_shader.c` takes the translation from its folder's pack when that has one in use (`#the-pack`), else reads both
+files; either way the interface description reaches one function (`iface_apply`) as the same struct (`VkIface`), which
+checks the format, the stage and the bindings, then the needs against the capability table (`vk-caps.md#shader-needs`);
+it renumbers the module's bindings into its stage's range of the one descriptor set (`VK_STAGE_BINDINGS` each) and
+makes the module. Vertex, fragment and passthrough geometry shaders keep their words for module variants
 (`vk-pipelines.md#module-variants`). A refused shader's draws are skipped and logged once with the reason.
 
 ### Translations and front-end shaders
@@ -53,6 +55,59 @@ A translation's module variants (`vk-pipelines.md#module-variants`) are made und
 pipelines may be made on more than one thread; before 2026-12-08 the list of variants was grown without one (only
 the replay thread made pipelines then).
 
+### The pack
+
+`<folder>/shaders.pack` holds every translation of a folder in one file, written by `tools/shaders/pack.py`
+(`tools/shaders/translate_all.py` runs it after every run that writes translations, for a folder of up to 4,096
+of them: the game's own set, not the extraction of all its shaders, `--pack yes` forces it). The idea is mkw-recomp's
+(MIT, `docs/research/shader-pack.md`); the format is this project's, little endian:
+
+- header 16 bytes: `MTFSHPK\0`, version (1), count; then count entries of 56 bytes sorted by key: the key (32
+  bytes, binary), the offset of its data (8), the bytes of SPIR-V (4), of its record (4), of the loose `.json` (4), the
+  stage (1: vertex 0, fragment 1, geometry 2, tess control 3, tess evaluation 4, compute 5), 3 zeros;
+- an entry's data is its SPIR-V, then its record, each padded to 8. The record is the interface description already
+  read: a 40-byte head (stage, binding count, flags `writes_depth` `kills` `layer_is_viewport` `passthrough`, the
+  geometry input class, format, the targets mask, the generics read and written, shared bytes, workgroup, the lengths of
+  the two texts that follow), then 40 bytes a binding (`VkBinding`'s fields), the needs as NUL-ended names, and the
+  text of a refusal the JSON reading decides (a kind this build does not implement, a bindless handle) when there is
+  one. `runtime/gfx/vk/vk_shader.c` `iface_from_json` and `tools/shaders/pack.py` `iface_record` are the same reading;
+  `tests/test_shader_pack.py` holds the Python to one fixture and to the C sources' tables, and `gfx-vk-shader-pack` holds
+  the C reader to the same bytes.
+
+A translation the record cannot hold (a needs list over 255 bytes, a stage name this build does not know, a file that is
+not JSON) is left out and the loose files serve it, as they serve every key a pack lacks (a run-time translation, a
+key made since).
+
+The runtime reads a pack whole when the device exists (`vk_pack_open_all`: one read, then the checks: the magic and
+version, every entry inside the file, keys in order, stages 0 to 5) and **uses it only if no loose file of a key it
+holds has another size than the pack recorded**: the file is then older than its folder, the reason is logged
+(`vk shader pack: ... is older than its folder (<file> is N bytes, the pack's M)`) and the folder's loose files are read as
+before. A cut or changed pack is refused with the reason in the log (`cannot be used (...)`), and one whole pack with one
+record that does not add up refuses only that translation (`its record ... cannot be read`: its loose files are
+read). The pack carries no checksum: a flipped byte in SPIR-V or a record is not seen until the module is made (the
+module's magic and instruction lengths are checked then); the loose files have none either. The platform layer gives no
+file times, so the size is the comparison; the translator writes the pack again after each run, so a retranslated key
+leaves no older pack. The pack holds the game's translations: it stays under `build/`.
+
+The pack's memory (11 MB here) is given back when the preload is done (`vk_pack_close_all`): later lookups find none and
+the loose files serve any key a pack did not.
+
+### Loaded at the start
+
+`vk_shader_preload.c` (`--vk-shader-preload 1`, the default) reads the packs when the device exists and starts
+background threads (below normal priority, the count of the prewarm's: `--vk-prewarm-threads`, else half the logical
+processors less one, 1 to 6) that take the packs' keys in turn and load each translation by key
+(`vk_shader_preload_one`, the loader of `#translations-and-front-end-shaders`). Plano 15 measured 88 loads of 7 to 9 ms
+each on the replay thread in a play session, half a frame each; with the preload a draw finds its shader loaded. A
+draw that needs a translation no thread has reached loads it itself; one being loaded is waited for, never loaded
+twice. The preload logs how many it loaded, refused and how long it took; a refusal is said for the first eight, then
+counted. The end of the run logs how many translations were loaded at first use, by the pipelines made ahead and by
+the preload, each with its time (`vk shader: translation loads: ...`). `--vk-shader-preload 0` restores the earlier
+behaviour exactly: no pack read, every translation read from its loose files at its first use.
+
+Without a pack in use nothing is preloaded (the log says so): to learn the loose files' stages their JSON would have
+to be read, which is the cost this removes; `tools/shaders/pack.py --dir <folder>` makes the pack.
+
 ### A shader not translated yet
 
 `--vk-translate` decides: 0 skips its draws (logged); 1 (the default on a development PC) writes the shader's bytes
@@ -73,7 +128,11 @@ compiles nothing.
 
 ## Options
 
-`--vk-shaders`, `--vk-translate`, `--shader-dump` (`gfx-backend.md`).
+`--vk-shaders`, `--vk-translate`, `--shader-dump` (`gfx-backend.md`); `--vk-shader-preload 0|1` (default 1: the packs
+read and every translation loaded at the start on background threads; 0: neither, each translation read from its loose
+files at its first use, as before 2026-12-11; menu: Advanced, Shaders). `tools/shaders/translate_all.py --pack
+auto|yes|no` (default auto: the pack of a folder of at most 4,096 translations, and again after a run over some keys
+when the folder has one).
 
 ## How to test it
 
@@ -83,7 +142,15 @@ the test); the live route's end line counts loaded, translated and missing shade
 wrong stage, a key with no files, an upper-case digit, a `../` and a 63-digit key give none; eight threads asking for
 16 module variants of one translation at once get one module per change and the translation holds 16 (with the lock
 removed the test failed or crashed in 5 runs of 5); the replay's front-end shaders with the two keys then take the
-loaded translations (the same module and `tid`), the third is loaded as before.
+loaded translations (the same module and `tid`), the third is loaded as before. `gfx-vk-shader-pack` (no GPU,
+`runtime/tests/test_vk_pack.c`): a pack of two translations written by `tools/shaders/pack.py` (the same bytes
+`tests/test_shader_pack.py` checks the writer against) is read back, each record's fields and a record's refusal text
+as written, a key the pack lacks and a folder the list lacks give none, the memory given back gives none, and the
+pack is refused (loose files read) when a loose file has another size, it is cut, its magic, version, count, a stage or
+an offset is wrong or its index is out of order; a whole pack with one bad record refuses that translation only.
+`tests/test_shader_pack.py`: the writer's bytes, the record's fields and defaults, what it leaves out, and that its tables
+are the C sources' (the binding kinds, the stage names, the limits). With a game's translations a comparison of each
+translation read from its pack against its loose files was run once by hand on 2026-12-11 (`#timing-the-translated-shader-load`).
 
 ## Known problems
 
@@ -97,7 +164,10 @@ loaded translations (the same module and `tid`), the third is loaded as before.
 
 | File | Contents |
 |---|---|
-| `runtime/gfx/vk/vk_shader.c` | translations and front-end shaders, lookup by id and by key, needs, renumbering, modules and their variants, run-time translation |
+| `runtime/gfx/vk/vk_shader.c` | translations and front-end shaders, lookup by id and by key, the interface description from JSON, its checks, needs, renumbering, modules and their variants, run-time translation |
+| `runtime/gfx/vk/vk_shader_pack.c` | the pack of a folder: its reader, the checks against the loose files, the interface record's decoder |
+| `runtime/gfx/vk/vk_shader_preload.c` | every translation of the packs loaded at the start on background threads |
+| `tools/shaders/pack.py` | the writer of `shaders.pack` (the record is the JSON reading of `vk_shader.c`, in Python) |
 | `runtime/core/base/json.c/.h` | the JSON reader |
 
 ## Timing the translated shader load
@@ -118,3 +188,25 @@ The passthrough rewrite is included in preparation. Total time also includes loo
 The filesystem cache was left under Windows' control. File access accounted for 97.7% on the first pass and
 75?77% on repeat passes. These measurements support comparing a packed store with the loose files before
 changing the JSON format. The experiment measured device-side setup from disk, with no match or frame rate sample.
+
+### With the pack and the preload (2026-12-11, warm only)
+
+Same machine, avx2, a piloted run of 127 s on the practice court (route 1 2, `build/scratch/run_court.py` of the plan),
+the file cache warm: the cold read of 1.6 s above could not be measured again without restarting the machine, so
+nothing here is a cold number.
+
+| Run | Translation loads | Where | Pipelines made on the draw thread | First frame (present of frame 1) |
+|---|---|---|---:|---:|
+| before: the commit before this change, list of 2,466 | 728 loaded; 0 lines `loading took` | prewarm threads, loose files | 204 (35.2 ms) | 445.8 ms |
+| `--vk-shader-preload 0`, list of 2,636 | 1,572 | prewarm threads (297 ms of loading in all, longest 0.8 ms) | 32 (0.3 ms) | 432.5 ms |
+| preload on, old (version 1) list, 2,466 | 4 at first use (1.0 ms) + 1,123 ahead + 734 preload | 12 ms wall for the 734 on 6 threads (38.5 ms of loading, longest 0.8 ms) | 170 (102.1 ms; compute not yet listed) | 438.1 ms |
+| preload on, list with compute, 2,636 | 50 at first use (11.3 ms, longest 0.3 ms) + 1,127 ahead + 734 preload | 13 ms wall (43.5 ms of loading) | 52 (16.9 ms) | 441.9 ms |
+
+The 88 loads of 7 to 9 ms in plan 15's session were on a cold file cache and a short key list; this route with a
+2,000-key list finds every shader loaded by the prewarm already, so before and after both show no `loading took` line
+over the threshold. What the change does is bounded and visible in the counters: the pack is read and checked in 4.8 ms
+(10.5 MiB), the 734 translations are loaded in 12 to 13 ms of wall time on 6 threads before the first frame needs any, and
+the 15 compute pipelines the list now holds (plan 15 counted 6 to 7 made on the replay thread per run) are made first by the
+prewarm. The 50 loads at first use in the last run were not explained by a measurement: the preload had loaded all 734
+keys by 13 ms, so they are probably keys outside the pack that the loose files serve (each 0.3 ms at most).
+

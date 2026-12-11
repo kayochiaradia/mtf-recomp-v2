@@ -300,9 +300,10 @@ def fnv1a(data: bytes) -> int:
     return h or 1
 
 
-def key_record(vs: int, fs: int, target_format: int) -> bytes:
-    """A record as runtime/gfx/vk/vk_pipe_keys.c writes it: five 32-byte keys, the 224-byte state, the hash."""
-    keys = bytes([vs]) * 32 + (bytes([fs]) * 32 if fs else bytes(32)) + bytes(96)
+def key_record(vs: int, fs: int, target_format: int, legacy: bool = False) -> bytes:
+    """A record as runtime/gfx/vk/vk_pipe_keys.c writes it: six 32-byte keys (five in version 1), the 224-byte state,
+    the hash."""
+    keys = bytes([vs]) * 32 + (bytes([fs]) * 32 if fs else bytes(32)) + bytes(96 if legacy else 128)
     state = struct.pack("<5Q16I2I8I2I2I", *([0] * 5), *([0] * 16), 0, 1, target_format, *([0] * 7), 0, 0, 0, 15)
     state += bytes(48) + bytes([0, 3, 1, 0, 3, 0, 0, 0, 3]) + bytes(3) + struct.pack("<f", 1.0)
     assert len(state) == 224
@@ -310,9 +311,15 @@ def key_record(vs: int, fs: int, target_format: int) -> bytes:
     return body + struct.pack("<Q", fnv1a(body))
 
 
-def key_file(records: list[bytes], count: int | None = None, version: int = 1) -> bytes:
+def compute_record(cs: int) -> bytes:
+    """A compute pipeline's record: only its compute key (the sixth), a zero state."""
+    body = bytes(160) + bytes([cs]) * 32 + bytes(224)
+    return body + struct.pack("<Q", fnv1a(body))
+
+
+def key_file(records: list[bytes], count: int | None = None, version: int = 2) -> bytes:
     n = len(records) if count is None else count
-    return struct.pack("<8sIIII", b"MTFPKEYS", version, 392, n, 0) + b"".join(records)
+    return struct.pack("<8sIIII", b"MTFPKEYS", version, 392 if version == 1 else 424, n, 0) + b"".join(records)
 
 
 class PipeKeysTest(unittest.TestCase):
@@ -320,9 +327,11 @@ class PipeKeysTest(unittest.TestCase):
 
     def test_pairs(self) -> None:
         recs = [key_record(0xA1, 0xB2, 37), key_record(0xA1, 0xB2, 44), key_record(0xA1, 0xC3, 37), key_record(7, 0, 0)]
+        recs.append(compute_record(0xD4))
         records, problems = pipe_keys.parse(key_file(recs))
         self.assertEqual(problems, [])
-        self.assertEqual(len(records), 4)
+        self.assertEqual(len(records), 5)
+        self.assertEqual(records[4]["shaders"], {"cs": "d4" * 32})
         self.assertEqual(records[0]["shaders"]["vs"], "a1" * 32)
         self.assertEqual(records[1]["color_formats"][0], 44)
         self.assertEqual((records[0]["topology"], records[0]["samples"]), ("triangles", 1))
@@ -333,16 +342,30 @@ class PipeKeysTest(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(pipe_keys.main([str(path)]), 0)
-            self.assertIn("4 pipelines, 3 vertex and fragment shader pairs", out.getvalue())
+            self.assertIn("5 pipelines (1 compute), 3 vertex and fragment shader pairs", out.getvalue())
             self.assertIn("    2  vs a1a1a1a1a1a1 fs b2b2b2b2b2b2", out.getvalue())
+
+    def test_version_1_is_read(self) -> None:
+        """A list from before compute pipelines was listed: read, with a note that the runtime writes it again."""
+        recs = [key_record(0xA1, 0xB2, 37, legacy=True), key_record(0xA1, 0xC3, 37, legacy=True)]
+        records, problems = pipe_keys.parse(key_file(recs, version=1))
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[1]["shaders"]["fs"], "c3" * 32)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("version 1", problems[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "keys.bin"
+            path.write_bytes(key_file(recs, version=1))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(pipe_keys.main([str(path)]), 0)
 
     def test_refused(self) -> None:
         recs = [key_record(0xA1, 0xB2, 37), key_record(0xA1, 0xC3, 37)]
-        self.assertTrue(pipe_keys.parse(key_file(recs, version=2))[1])
+        self.assertTrue(pipe_keys.parse(key_file(recs, version=3))[1])
         records, problems = pipe_keys.parse(key_file(recs)[:-10])   # cut
         self.assertEqual((len(records), len(problems)), (1, 1))
         bad = bytearray(key_file(recs))
-        bad[24 + 392 + 200] ^= 1   # a byte of the second record's state
+        bad[24 + 424 + 200] ^= 1   # a byte of the second record's state
         records, problems = pipe_keys.parse(bytes(bad))
         self.assertEqual(len(records), 1)
         self.assertIn("record 1: its hash does not match", problems[0])

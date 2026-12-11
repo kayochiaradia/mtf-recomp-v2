@@ -740,6 +740,30 @@
       }
     },
     {
+      "id": "vk-shader-preload",
+      "label": "Load shaders at the start",
+      "group": "Advanced",
+      "help": "At the start, loads every shader of the game in the background, so a scene's first frames do not wait to read them; this is the default. Off loads each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-shader-preload": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-shader-preload": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-shader-preload": "true"
+      }
+    },
+    {
       "id": "vk-translate",
       "label": "Missing shaders",
       "group": "Advanced",

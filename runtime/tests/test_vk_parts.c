@@ -422,7 +422,7 @@ static void t_vk_pipe_keys(Cpu *c) {
     (void)c;
     VkShader vs = {0}, fs = {0};
     for (int i = 0; i < 32; i++) snprintf(vs.key + 2 * i, 3, "%02x", i), snprintf(fs.key + 2 * i, 3, "%02x", 255 - i);
-    VkShader *st[5] = {&vs, &fs, NULL, NULL, NULL};
+    VkShader *st[6] = {&vs, &fs, NULL, NULL, NULL, NULL};
     VkKeyRec r[4];
     for (int i = 0; i < 3; i++) {
         VkGfxKey k = key_of(i);
@@ -458,7 +458,7 @@ static void t_vk_pipe_keys(Cpu *c) {
     memcpy(more + 24 + 2 * sizeof(VkKeyRec), &r[0], sizeof r[0]);   // the third repeats the first
     CHECK_EQ(parsed(more, size, &whole, &bad), 2);
     CHECK(!whole && bad == 0);
-    static const struct { size_t at; uint32_t value; } WRONG[] = {{0, 'X'}, {8, 2}, {12, 391}};   // magic, version, size
+    static const struct { size_t at; uint32_t value; } WRONG[] = {{0, 'X'}, {8, 3}, {12, 391}};   // magic, version, size
     for (size_t w = 0; w < sizeof WRONG / sizeof *WRONG; w++) {
         memcpy(more, b, size);
         memcpy(more + WRONG[w].at, &WRONG[w].value, 4);
@@ -488,6 +488,49 @@ static void t_vk_pipe_keys(Cpu *c) {
     VkKeyRec ok = r[0];
     rehash(&ok);
     CHECK(vk_keys_rec_check(&ok, why, sizeof why));   // the hash made here is the file's
+
+    // a compute pipeline: only its compute shader's key (the sixth) and a zero state; listed with the graphics ones
+    VkShader cs = {0};
+    for (int i = 0; i < 32; i++) snprintf(cs.key + 2 * i, 3, "%02x", 100 + i);
+    VkKeyRec comp;
+    vk_keys_rec_make_compute(&comp, &cs);
+    CHECK(vk_keys_rec_check(&comp, why, sizeof why));
+    CHECK(comp.key[5][0] == 100 && comp.key[5][31] == 131 && comp.key[0][0] == 0 && comp.state.samples == 0);
+    for (int f = 0; f < 3; f++) {   // each way a compute record can be wrong
+        VkKeyRec x = comp;
+        if (f == 0) x.key[0][0] = 1;       // and a vertex stage
+        if (f == 1) x.state.samples = 1;   // and a state
+        if (f == 2) memset(x.key[5], 0, 32), x.key[1][3] = 9;   // no compute key and no vertex one
+        rehash(&x);
+        CHECK(!vk_keys_rec_check(&x, why, sizeof why));
+    }
+    VkKeyRec mixed[3] = {r[0], comp, r[1]};
+    b = vk_keys_bytes(mixed, 3, &size);
+    CHECK(b && vk_keys_parse(b, size, &back, &n, &bad, why, sizeof why) == 1);
+    CHECK(n == 3 && back && !memcmp(back, mixed, sizeof mixed));
+    free(back), free(b);
+
+    // a version 1 list (before compute pipelines were listed: five keys, 392 bytes a record, the hash over 384) is read
+    // whole and asks to be written again; a changed byte refuses that record only
+    enum { LEGACY = 392 };
+    uint8_t v1[24 + 2 * LEGACY];
+    memset(v1, 0, sizeof v1);
+    memcpy(v1, "MTFPKEYS", 8);
+    uint32_t head[4] = {1, LEGACY, 2, 0};
+    memcpy(v1 + 8, head, sizeof head);
+    for (int i = 0; i < 2; i++) {
+        uint8_t *p = v1 + 24 + i * LEGACY;
+        memcpy(p, r[i].key, 160), memcpy(p + 160, &r[i].state, sizeof r[i].state);
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (size_t k = 0; k < LEGACY - 8; k++) h = (h ^ p[k]) * 0x100000001b3ull;
+        memcpy(p + LEGACY - 8, &h, 8);
+    }
+    CHECK(vk_keys_parse(v1, sizeof v1, &back, &n, &bad, why, sizeof why) == 0);   // read, but to be written again
+    CHECK(n == 2 && bad == 0 && back && !memcmp(&back[0], &r[0], sizeof r[0]) && !memcmp(&back[1], &r[1], sizeof r[1]));
+    free(back);
+    v1[24 + LEGACY + 200] ^= 1;
+    CHECK_EQ(parsed(v1, sizeof v1, &whole, &bad), 1);
+    CHECK(!whole && bad == 1);
 }
 
 // What a device without a feature or with the least limits Vulkan allows makes of a program's needs, on made-up

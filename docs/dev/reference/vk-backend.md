@@ -256,6 +256,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-cache-dir` | the pipeline cache's folder (`vk-pipelines.md`) |
 | `--vk-cache-autosave 0` | the pipeline cache written at the end of the run only, as before 2026-12-08 (default 1: also saved during the run, `vk-pipelines.md#saved-during-the-run`) |
 | `--vk-prewarm 0` | no pipeline key list read or written and no pipeline made ahead, as before 2026-12-08 (default 1: `vk-pipelines.md#made-ahead`) |
+| `--vk-shader-preload 0\|1` | read the shader packs and load every translation at the start on background threads (default 1; `vk-shaders.md#loaded-at-the-start`) |
 | `--vk-prewarm-threads N` | threads that make pipelines ahead (default 0: half the logical processors less one, 1 to 6) |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |

@@ -39,8 +39,18 @@ typedef struct MadeEntry {
     struct MadeEntry *next;
 } MadeEntry;
 
+// A compute pipeline by translation: made ahead by the prewarm, or at the first dispatch of any game shader with that
+// translation (its layout is by translation too). It owns the pipeline. retry: made ahead and failed, its dispatch makes it.
+typedef struct CsEntry {
+    uint64_t tid;
+    VkPipeline pipe;
+    uint8_t making, retry;
+    struct CsEntry *next;
+} CsEntry;
+
 enum { BUCKETS = 4096 };
 static PipeEntry *g_pipes[BUCKETS], *g_last_graphics;
+static CsEntry *g_cs_tab[256];
 static MadeEntry *g_made_tab[BUCKETS];
 static LayoutEntry *g_layouts;
 static PlatMutex g_made_lock;            // g_made_tab, g_layouts, the counters of waits; never held while making one
@@ -419,6 +429,59 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     return &e->p;
 }
 
+// The compute pipeline of translation cs (a game shader's or the translation's own): the one made or being made by
+// another thread (waited for), or made here. 1 when this call made it (*ns its time), else 0; *out the pipeline,
+// VK_NULL_HANDLE when making it failed. ahead: on a prewarm thread. doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static int compute_for(VkShader *cs, int ahead, VkPipeline *out, uint64_t *ns) {
+    plat_mutex_lock(&g_made_lock);
+    CsEntry *e = g_cs_tab[cs->tid & 255];
+    while (e && e->tid != cs->tid) e = e->next;
+    if (e) {
+        while (e->making) plat_cond_wait(&g_made_cond, &g_made_lock);
+        if (!e->retry || ahead) {
+            *out = e->pipe;
+            plat_mutex_unlock(&g_made_lock);
+            return 0;
+        }
+        e->retry = 0;   // made ahead and failed: this dispatch makes it
+    } else if ((e = calloc(1, sizeof *e))) {
+        e->tid = cs->tid, e->next = g_cs_tab[cs->tid & 255], g_cs_tab[cs->tid & 255] = e;
+    } else {
+        *out = VK_NULL_HANDLE;
+        plat_mutex_unlock(&g_made_lock);
+        return 0;
+    }
+    e->making = 1;
+    plat_mutex_unlock(&g_made_lock);
+    VkShader *st[6] = {cs};
+    LayoutEntry *l = layout_for(st, 0);
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub;
+    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = stage_info(cs, cs->module, NULL, &sub), ci.layout = l->layout;
+    if (ci.stage.pNext && cs->workgroup[0] % 32 == 0) ci.stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    uint64_t t0 = plat_now_ns();
+    VkPipeline p = VK_NULL_HANDLE;
+    plat_rw_lock_shared(&g_cache_use);
+    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, &p);
+    plat_rw_unlock_shared(&g_cache_use);
+    *ns = plat_now_ns() - t0;
+    timed(t0, r, "compute", cs->key, ahead);
+    if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
+    else vk_keys_note_compute(cs);   // listed for the next start, which makes it ahead (vk-pipelines.md#the-key-list)
+    plat_mutex_lock(&g_made_lock);
+    e->pipe = p, e->making = 0, e->retry = ahead && !p;
+    plat_cond_broadcast(&g_made_cond);
+    plat_mutex_unlock(&g_made_lock);
+    *out = p;
+    return 1;
+}
+
+int vk_pipe_make_compute_ahead(VkShader *cs, uint64_t *ns) {
+    VkPipeline p;
+    int made = compute_for(cs, 1, &p, ns);
+    return made ? (p ? 1 : -1) : 0;
+}
+
 VkPipe *vk_pipe_compute(VkShader *cs) {
     PipeEntry **b = &g_pipes[cs->id & (BUCKETS - 1)];
     for (PipeEntry *e = *b; e; e = e->next)
@@ -430,16 +493,8 @@ VkPipe *vk_pipe_compute(VkShader *cs) {
     VkShader *st[6] = {cs};
     LayoutEntry *l = layout_for(st, 0);
     fill_pipe(&e->p, l, st);
-    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub;
-    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.stage = stage_info(cs, cs->module, NULL, &sub), ci.layout = l->layout;
-    if (ci.stage.pNext && cs->workgroup[0] % 32 == 0) ci.stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
-    uint64_t t0 = plat_now_ns();
-    plat_rw_lock_shared(&g_cache_use);
-    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, &e->p.pipe);
-    plat_rw_unlock_shared(&g_cache_use);
-    timed(t0, r, "compute", cs->key, 0);
-    if (r != VK_SUCCESS) e->p.pipe = VK_NULL_HANDLE;
+    uint64_t ns;
+    compute_for(cs, 0, &e->p.pipe, &ns);
     return &e->p;
 }
 
@@ -607,8 +662,7 @@ void vk_pipe_destroy(void) {
         while (g_pipes[b]) {
             PipeEntry *e = g_pipes[b];
             g_pipes[b] = e->next;
-            if (e->cs && e->p.pipe) vkDestroyPipeline(g_vk.dev, e->p.pipe, NULL);   // a graphics one is the made table's
-            free(e);
+            free(e);   // its pipeline is the made table's (graphics) or the compute table's
         }
         while (g_made_tab[b]) {
             MadeEntry *e = g_made_tab[b];
@@ -617,6 +671,13 @@ void vk_pipe_destroy(void) {
             free(e);
         }
     }
+    for (int b = 0; b < 256; b++)
+        while (g_cs_tab[b]) {
+            CsEntry *e = g_cs_tab[b];
+            g_cs_tab[b] = e->next;
+            if (e->pipe) vkDestroyPipeline(g_vk.dev, e->pipe, NULL);
+            free(e);
+        }
     while (g_layouts) {
         LayoutEntry *l = g_layouts;
         g_layouts = l->next;
