@@ -28,3 +28,18 @@ render-preset comments give the model choices of the DLSS model row: E and F dep
 ghosting and more flicker, K recommended over it; K the default for DLAA, Quality and Balanced (transformer, best
 quality, higher cost); L the default for Ultra Performance; M the default for Performance; Default "may or may not
 change after OTA". [Header](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs.h)
+
+## Installer pins
+
+The Windows 310.9.16 licence in a commit-keyed local SDK cache measured 26,620 bytes and SHA-256
+`d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0`. Longshot (GPL-3,
+`8fd3b3beab772a38d0dd5c660281a3ad2a9e9951`) independently lists the same digest. Its RecompLauncher manifest
+shows how an optional prepare argument group presents a licence. Only those format and pin facts were used.
+[Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot)
+
+Linux uses NVIDIA's 310.9.1 release at `374959484e79a640feaba44c93ac8cfb0a03f5b5`. The Linux release
+object has a public size and digest pair in NX2navi's download table. The installer saves it under the
+unversioned name the current runtime opens. The 310.9.16 Linux digest was available, but its exact byte count
+was not independently available here. These Linux bytes have not been tested on hardware.
+[NVIDIA release](https://github.com/NVIDIA/DLSS/releases/tag/v310.9.1) ·
+[Published Linux pin](https://github.com/tangerineturtle1/NX2navi/blob/main/tools/dlss_pin.py)

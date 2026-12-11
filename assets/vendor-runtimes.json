@@ -1,5 +1,9 @@
 {
-  "schema": 1,
+  "schema": 2,
+  "allowed_hosts": [
+    "raw.githubusercontent.com",
+    "media.githubusercontent.com"
+  ],
   "runtimes": [
     {
       "repository": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
@@ -34,7 +38,10 @@
           "option": "upscaler",
           "value": "fsr"
         }
-      ]
+      ],
+      "vendor": "amd",
+      "engine": "fsr",
+      "license_file": "LICENSE-AMD-FSR-SDK.md"
     },
     {
       "repository": "https://github.com/NVIDIA/DLSS",
@@ -61,8 +68,49 @@
           "option": "framegen",
           "provider": "dlssg",
           "planned": true
+        },
+        {
+          "source": "LICENSE.txt",
+          "name": "LICENSE-NVIDIA-RTX-SDKs.txt",
+          "bytes": 26620,
+          "sha256": "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0",
+          "option": "upscaler",
+          "value": "dlss"
         }
-      ]
+      ],
+      "vendor": "nvidia",
+      "engine": "dlss",
+      "license_file": "LICENSE-NVIDIA-RTX-SDKs.txt"
+    },
+    {
+      "repository": "https://github.com/NVIDIA/DLSS",
+      "commit": "374959484e79a640feaba44c93ac8cfb0a03f5b5",
+      "tag": "v310.9.1",
+      "platform": "linux-x86_64",
+      "destination": "vendor-libs",
+      "license": "NVIDIA RTX SDKs license",
+      "license_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/374959484e79a640feaba44c93ac8cfb0a03f5b5/LICENSE.txt",
+      "files": [
+        {
+          "source": "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.1",
+          "name": "libnvidia-ngx-dlss.so",
+          "bytes": 59481944,
+          "sha256": "7561f16cab74e2b7ccf791bf44bb9cc43abb44bcf78f33c5663520ad4e857e02",
+          "option": "upscaler",
+          "value": "dlss"
+        },
+        {
+          "source": "LICENSE.txt",
+          "name": "LICENSE-NVIDIA-RTX-SDKs.txt",
+          "bytes": 26620,
+          "sha256": "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0",
+          "option": "upscaler",
+          "value": "dlss"
+        }
+      ],
+      "vendor": "nvidia",
+      "engine": "dlss",
+      "license_file": "LICENSE-NVIDIA-RTX-SDKs.txt"
     }
   ]
 }
