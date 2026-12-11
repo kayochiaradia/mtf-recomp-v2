@@ -1,0 +1,50 @@
+"""The preparation's state file, <data>/game/setup-state.json: each finished step's key and record, and the copy.
+
+Why: a run killed at any point resumes at the first step whose key or outputs are not current; that needs the keys
+of the steps that finished, written as each one finishes and never half-written (a temporary file renamed over the
+old one). A file that cannot be read is set aside and the run starts over (warning state-reset).
+doc: docs/dev/reference/setup-steps.md#keys-and-resume
+
+Usage: state, reset = load(path); state["steps"][id] = {...}; save(path, state)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+FORMAT = 1
+
+
+def empty() -> dict:
+    return {"format": FORMAT, "copy": {}, "steps": {}}
+
+
+def load(path: Path) -> tuple[dict, str]:
+    """(the state, why it was reset or ""). A missing file is a first run, not a reset."""
+    if not path.is_file():
+        return empty(), ""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(d, dict) or d.get("format") != FORMAT or not isinstance(d.get("steps"), dict):
+            raise ValueError(f"format {d.get('format') if isinstance(d, dict) else '?'}, this runner reads {FORMAT}")
+        d.setdefault("copy", {})
+        return d, ""
+    except (OSError, ValueError) as e:
+        return empty(), f"{path} cannot be read ({e})"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """text into path through a temporary file renamed over it: a reader sees the old file or the new one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def save(path: Path, state: dict) -> None:
+    write_atomic(path, json.dumps(state, indent=1, ensure_ascii=False) + "\n")

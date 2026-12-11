@@ -43,7 +43,9 @@ flowchart LR
 
 - **Setup** is a pipeline of steps, each a command with inputs, outputs and a key (a hash of its inputs and of the tool
   that runs it). A step whose key is unchanged is skipped; an interrupted setup resumes. Steps emit one JSON event per
-  line, which every front end reads the same way: the setup window, RecompLauncher's headless mode, the CLI.
+  line, which every front end reads the same way: the setup window, RecompLauncher's headless mode, the CLI
+  (`tools/setup/`, `docs/dev/reference/setup-steps.md`, `setup-events.md`). The NVN driver's tables come before the
+  capture: the program writes them with its own probe.
 - **Boot** is deterministic: the same installation boots the same way, and each stage logs what it decided.
 - **Run** is the guest (the game's own code, as native C) and the host (everything the console provided).
 
@@ -90,7 +92,7 @@ The launcher (launcher/, Rust, decision 0014) is outside this stack: it starts t
 | Controller | `PadDevice` (state, rumble, motion, identity) | SDL gamepad, keyboard, Steam Deck, scripted (tests) |
 | Network transport | `LanTransport` (announce, scan, session) | UDP/TCP on the LAN, loopback (tests) |
 | Setting | one declarative table (`runtime/core/base/cfg_table.toml`): key, type, values, default (the game's), live or restart, where shown; the owner module's applier, check and capability hooks | the runtime's C table, the player's docs and `recomplauncher.json` are generated from it; the menu reads it through `cfg_menu.h`; the player's values in `settings.toml` |
-| Setup step | `Step` (key, current, run) | check, extract, lift, capture, compile, shaders, index, warm |
+| Setup step | `Step` (`tools/setup/step.py`: inputs, key, outputs present, run, cleanup; a new step is a file and a row of `registry.py`) | environment, check, extract, romfs, lift, link, nvn, capture, lift-nro, link-nro, shader-extract, shader-translate, shader-pack, finish (`docs/dev/reference/setup-steps.md`); their events, codes and front ends: `setup-events.md` |
 
 Every engine and device reports *why* it is unavailable in words the menu can show. Nothing is silently replaced: a
 saved choice that cannot run here stays saved and its row says why.
@@ -191,21 +193,26 @@ The gate (`tools/gate.py`) runs every level that needs no game on each change, a
 
 ```
 <install>/
-  mtf-recomp(.exe)          the runtime, without the game; mtf-recomp-install.txt beside it marks the installation
+  mtf-recomp(.exe)          the game's program, linked on the player's PC by the setup steps from the runtime kit;
+                            mtf-recomp-install.txt beside it marks the installation
+  kit/                      the runtime kit the program is linked from (the runtime as a static library)
   fonts/                    the project's own font set and its licences (decision 0011), shipped with the runtime
   game/                     everything made from the player's copy
-    exefs/  code/           extracted modules; the compiled game library
+    exefs/                  extracted modules
+    nro/  nvn/              the captured NRO; the NVN driver's tables (the program's probe)
+    code/                   generated C and objects, only while the setup steps run
     shaders/                the shader pack; cache/ the driver's pipeline cache (per GPU and driver), dump/ shaders
                             the pack lacked (--shader-dump)
     captures/               graphics captures (--capture), which hold the game's data
     romfs/                  the archive's index and side file (the .nup is read in place)
-    setup-state.json        the steps' keys
+    setup-state.json        the steps' keys and records
+    ready.json              written last by the setup steps: the game is prepared
   save/  config/  logs/     the player's data; never touched by an update or a rebuild
   screenshots/  amiibo/     the player's own files
 ```
 
-An update replaces the runtime and reruns only the steps whose keys changed. Removing `game/` returns the folder to a
-state that holds nothing of the game.
+An update replaces the runtime and reruns only the steps whose keys changed. Removing `game/` and the program (which
+holds the game's code, compiled) returns the folder to a state that holds nothing of the game.
 
 The runtime knows an installation by its own marker beside the program (`mtf-recomp-install.txt`), never by
 `ARCHITECTURE.md`, which marks a checkout. Everything it writes goes under the installation, or, when the

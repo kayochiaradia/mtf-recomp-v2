@@ -8,6 +8,11 @@
 // Creates the process from build/game/<version> (game_dir) and runs it; never returns (the process ends through
 // kern_exit_process).
 void boot_game(const GameGlue *g, const char *game_dir) __attribute__((noreturn));
+// The same process, whose main thread runs entry_fn (a host function registered as entry_name) instead of rtld's
+// start: the modules loaded, linked and sealed, the overrides the registrars gave bound, no module initializer run.
+// The NVN driver probe runs this way (docs/dev/reference/nvn-objects.md#the-probe). Never returns.
+void boot_run(const GameGlue *g, const char *game_dir, const char *entry_name, GuestFn entry_fn)
+    __attribute__((noreturn));
 int boot_module_count(void);
 const Module *boot_module(int i);
 const char *boot_symbol_at(uint64_t addr, uint64_t *start);   // the symbol whose function holds addr, or NULL

@@ -13,10 +13,14 @@ runtime replaces that boundary (docs/decisions/0007-graphics-at-nvn2.md), so it 
     object; an item that reads the device object is a value the driver fills from the GPU at run time, which a binary
     cannot give: it keeps the value NVN1 gave (docs/dev/reference/nvn-objects.md#device-information).
 Facts about the driver, written under build/ (never into git): build/game/<version>/nvn/procs.tsv and devinfo.tsv.
+Since stage I2 of the installer the game program writes the same two files itself, byte for byte, by running the lifted
+driver (`mtf-recomp --nvn-probe`, docs/dev/reference/nvn-objects.md#the-probe): a player has neither Python packages nor
+Unicorn. This survey stays as the developer's cross-check (tools/survey/nvn_probe_check.py compares the two).
 Written for mtf-recomp-v2; the table's shape (names without "nvn" as u32 offsets from a name pool, a parallel table of
 relocated pointers) was read in mkw-recomp tools/gpu/nvn2_procs.py @ 6de36c19 (MIT), the code is new.
 
-Run: uv run python tools/survey/nvn_driver.py [--game build/game/1.1.1] [--check runtime/gfx/nvn/nvn_names.inc]
+Run: uv run python tools/survey/nvn_driver.py [--game build/game/1.1.1] [--out DIR]
+                                               [--check runtime/gfx/nvn/nvn_names.inc]
 """
 
 from __future__ import annotations
@@ -307,6 +311,7 @@ def read_names(path: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--game", default=str(ROOT / "build" / "game" / "1.1.1"), help="the prepared game folder")
+    ap.add_argument("--out", default="", help="the folder for the two tables (default: <game>/nvn)")
     ap.add_argument("--check", default=str(ROOT / "runtime" / "gfx" / "nvn" / "nvn_names.inc"),
                     help="the runtime's procedure list to compare with the driver's")
     args = ap.parse_args(argv)
@@ -315,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     names, addrs = proc_table(sdk)
     data_start = sdk.data[0]
     img = bytes(sdk.image)
-    out = game / "nvn"
+    out = Path(args.out) if args.out else game / "nvn"
     out.mkdir(parents=True, exist_ok=True)
     pure = [int(is_pure(img, a, data_start)) for a in addrs]
     emu = Emulator(sdk, names, addrs)

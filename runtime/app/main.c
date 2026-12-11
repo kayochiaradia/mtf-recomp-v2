@@ -36,6 +36,7 @@
 #include "loader/npdm.h"
 #include "memory/mem.h"
 #include "nvn/nvn_front.h"
+#include "nvn/nvn_probe.h"
 #include "override/overrides.h"
 #include "input/input.h"
 #include "platform/platform.h"
@@ -245,6 +246,8 @@ static void usage(void) {
            "  --list-controllers  prints the controllers connected now, one line each, for a launcher (no boot)\n"
            "  --ui-render=DIR  draws the settings menu's pages on the CPU into DIR as PNGs (no boot; ui.md)\n"
            "  --folders        prints where this run reads and writes (install-folders.md; no boot, no log)\n"
+           "  --nvn-probe[=DIR]  runs the game's NVN driver to write its tables, procs.tsv and devinfo.tsv, into DIR\n"
+           "                   (default <game-dir>/nvn) and exits: 0 written, 70 failed (nvn-objects.md#the-probe)\n"
            "  --help           this text\n"
            "Options (each also an environment variable):\n");
     cfg_print_help();
@@ -253,7 +256,7 @@ static void usage(void) {
 int mtf_main(int argc, char **argv) {
     const char *selftest = NULL;
     int bench = 0, devices = 0, controllers = 0, folders = 0;
-    const char *ui_render = NULL;
+    const char *ui_render = NULL, *nvn_probe = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             folders_find(&g_folders);
@@ -268,6 +271,8 @@ int mtf_main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--list-controllers")) controllers = 1;
         else if (!strcmp(argv[i], "--folders")) folders = 1;
         else if (!strncmp(argv[i], "--ui-render=", 12)) ui_render = argv[i] + 12;
+        else if (!strcmp(argv[i], "--nvn-probe")) nvn_probe = "";
+        else if (!strncmp(argv[i], "--nvn-probe=", 12)) nvn_probe = argv[i] + 12;
         else if (cfg_is_option(argv[i])) {
             i += cfg_option_words(argv[i], i + 1 < argc ? argv[i + 1] : NULL) - 1;   // its value, if it takes one
         } else {
@@ -290,7 +295,8 @@ int mtf_main(int argc, char **argv) {
 #else
     localtime_r(&now, &tmv);
 #endif
-    snprintf(name, sizeof name, "%s-%04d%02d%02d-%02d%02d%02d-%s-%u", selftest ? "selftest" : "boot",
+    snprintf(name, sizeof name, "%s-%04d%02d%02d-%02d%02d%02d-%s-%u",
+             selftest ? "selftest" : nvn_probe ? "nvn-probe" : "boot",
              tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, MTF_BUILD,
              plat_process_id());
     if (!log_open(cfg_str("log-dir"), name)) {
@@ -391,6 +397,9 @@ int mtf_main(int argc, char **argv) {
     char game_dir[1100];
     snprintf(game_dir, sizeof game_dir, "%s", cfg_str("game-dir"));
     rt_say("boot: game %s from %s", g->version, game_dir);
+    // The NVN tables' probe: the modules and the driver's code only, before the front end that needs its tables
+    // (nvn-objects.md#the-probe); exits 0 or 70
+    if (nvn_probe) nvn_probe_main(g, game_dir, nvn_probe);
     char npdm[1200], names[64][9];
     snprintf(npdm, sizeof npdm, "%s/exefs/main.npdm", game_dir);
     int nsac = npdm_services(npdm, names, 64);

@@ -42,8 +42,8 @@ The build regenerates the C from the ExeFS when it is stale (`recomp/gen.py`, ab
 the generated chunks in parallel and links `build/bin/avx2/mtf-recomp.exe` (x86-64-v3, the one level). The first
 time, no NRO is captured yet, so the build goes on by itself (`reference/nro-module.md#setup-order`): it boots that
 build once until `ldr:ro` captures the NRO (about 0.2 s), lifts the NRO (about 13 s) and builds again with it. It
-also reads the game's NVN2 driver once
-(`tools/survey/nvn_driver.py`, under 2 s, `reference/nvn-objects.md#the-drivers-procedure-table`) and makes the
+also has that build read the game's NVN2 driver once (`mtf-recomp --nvn-probe`, 0.2 s,
+`reference/nvn-objects.md#the-probe`) and makes the
 project's font set into `build/fonts/` (the Noto fonts downloaded once, about 27 s, `reference/fonts.md#rebuild`).
 With the NRO: about 97 s cold for one variant on 16 threads, 0.3 s when nothing changed, 0.8 s for one runtime file
 (`reference/build.md#measurements`).
@@ -61,6 +61,20 @@ graphics on the runtime's NVN2 driver (null back end: no window, no GPU work), i
 and stops at about 1.6 s when its movie player starts the video decoder, with exit 78 (`game/boot.md`, "The stop").
 The log is in `build/logs/`. No window opens.
 `reference/build.md#running` lists the exit codes.
+
+### As a player's installation
+
+What a player's PC does instead of `build/` (installer I3, `reference/setup-steps.md`): an installation folder made
+from this build, prepared by the step runner from the copy, then the installed program.
+
+```
+uv run python tools/setup/dev_install.py "D:/test install"
+uv run python tools/setup/run.py --install "D:/test install" --game <your copy>
+"D:/test install/mtf-recomp.exe" --timeout 20
+```
+
+About 11.5 minutes and 1.2 GB (2.2 GB at the peak) on the machine of `reference/setup-steps.md#the-measured-table`.
+The folder holds files made from the game: delete it when done.
 
 ## 5. Check everything
 

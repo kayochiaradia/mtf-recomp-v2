@@ -28,6 +28,7 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's textures and presents, the work lock |
 | `nvn_pace.c`, `nvn_pace.h` | The window's 60 Hz display slots of its presents, placed by the `slot-phase` setting (`frame-pipeline.md#pacing`) |
 | `nvn_backend.c`, `gfx_backend.h` | The back-end interface and the active back end |
+| `nvn_probe.c/.h`, `nvn_probe_table.c`, `nvn_probe_run.c`, `nvn_probe_int.h` | (installer I2) `mtf-recomp --nvn-probe`: the driver's procedure table and device answers (`procs.tsv`, `devinfo.tsv`) made by running the driver's lifted code: the mode and the files, the table and purity read from `sdk`, the runs over watched pages (`nvn-objects.md#the-probe`) |
 | `nvn.h` | NVN types and signatures (h1k421, MIT, unchanged) |
 
 ## backend/: the back ends

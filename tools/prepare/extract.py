@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -93,37 +94,52 @@ def copy_exefs(c: Checked, exefs: Path) -> dict[str, dict]:
     return out
 
 
+def write_exefs(c: Checked, out: Path, force: bool = False) -> dict | None:
+    """The ExeFS of a checked copy into out/exefs and out/state.json; None when they were already up to date (the
+    state key matches and every file is there), else the state written. The installer's extract step calls this
+    with its own folder (tools/setup/steps/extract.py); run() with build/game/<version>."""
+    exefs = out / "exefs"
+    state_file = out / "state.json"
+    key = state_key(c)
+    if not force and up_to_date(state_file, exefs, key):
+        return None
+    r = c.romfs
+    files = copy_exefs(c, exefs)
+    for mod in NSO_MODULES:
+        try:
+            Nso.from_file(exefs / mod, verify=True)
+        except NsoError as e:
+            raise GameSourceError(f"{mod} was copied but does not load: {e}", "damaged") from None
+    state = {
+        "schema": SCHEMA,
+        "key": key,
+        "version": c.version.name,
+        "title_id": c.version.title_id,
+        "source": {"kind": c.source.kind, "path": str(c.source.path)},
+        "files": files,
+        "romfs": {
+            "kind": r.kind, "path": r.path, "archive": "42", "offset": r.offset, "stored": r.stored,
+            "size": r.size, "storage": "zstd" if r.zstd else "raw", "nrr": r.nrr,
+        },
+    }  # fmt: skip
+    tmp = state_file.with_name(state_file.name + ".tmp")   # written whole or not at all: it is the step's key
+    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, state_file)
+    return state
+
+
 def run(game: Path, out_root: Path, force: bool = False) -> int:
     t0 = time.monotonic()
     c = check(game)
     out = out_root / c.version.name
     exefs = out / "exefs"
-    state_file = out / "state.json"
-    key = state_key(c)
     r = c.romfs
     print(f"found: {c.source.kind} {c.source.path}, Mario Tennis Fever {c.version.name}")
-    if not force and up_to_date(state_file, exefs, key):
-        print(f"up to date: {exefs} (state key {key[:12]}); use --force to redo it")
+    state = write_exefs(c, out, force)
+    if state is None:
+        print(f"up to date: {exefs} (state key {state_key(c)[:12]}); use --force to redo it")
     else:
-        files = copy_exefs(c, exefs)
-        for mod in NSO_MODULES:
-            try:
-                Nso.from_file(exefs / mod, verify=True)
-            except NsoError as e:
-                raise GameSourceError(f"{mod} was copied but does not load: {e}", "damaged") from None
-        state = {
-            "schema": SCHEMA,
-            "key": key,
-            "version": c.version.name,
-            "title_id": c.version.title_id,
-            "source": {"kind": c.source.kind, "path": str(c.source.path)},
-            "files": files,
-            "romfs": {
-                "kind": r.kind, "path": r.path, "archive": "42", "offset": r.offset, "stored": r.stored,
-                "size": r.size, "storage": "zstd" if r.zstd else "raw", "nrr": r.nrr,
-            },
-        }  # fmt: skip
-        state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        files = state["files"]
         total = sum(f["size"] for f in files.values())
         print(f"exefs: {len(files)} files, {total} bytes copied and verified to {exefs}")
         for name, f in files.items():

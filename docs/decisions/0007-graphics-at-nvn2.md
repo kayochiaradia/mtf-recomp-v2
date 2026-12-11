@@ -63,5 +63,14 @@ bytes are the console's without a host copy of each layout. Reasons:
 - a D procedure turns out to read a host object's private state (the survey's run checks list what each may read);
 - the game uses the native window or the GraphicsSupervisor for something other than the driver.
 
+## Follow-up (2026-12-11, installer stage I2): the tables without Unicorn
+
+A player's preparation cannot run the Unicorn survey (no Python packages, no emulator), so the game program writes the
+driver's tables itself: `mtf-recomp --nvn-probe` boots the modules without the NVN front end and runs the driver's
+lifted code under watched pages instead of an emulator's hooks. Its two files are the survey's byte for byte on the
+1.1.1 copy; the survey stays the developer's cross-check, compared by the gate (`tools/survey/nvn_probe_check.py`).
+Nothing above changes: the same table, purity, run checks and device answers. Reference:
+`../dev/reference/nvn-objects.md#the-probe`.
+
 Code: `runtime/gfx/nvn/`, `runtime/sdk/override/`, `tools/survey/nvn_driver.py`, `tools/survey/nvn_names.py`.
 Reference: `docs/dev/reference/nvn-objects.md`, `frame-pipeline.md`, `gfx-backend.md`, `vi.md`.

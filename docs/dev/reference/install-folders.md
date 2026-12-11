@@ -45,8 +45,11 @@ An installation (`<install>`; `<data>` is `<install>` itself, or `RECOMPLAUNCHER
   screenshots/  amiibo/       the player's own files
 ```
 
-Removing `<data>/game/` leaves nothing made from the game (ARCHITECTURE.md section 11). Nothing is written beside
-the program but in `<data>` (when `<data>` is the installation, that is the same folder).
+Removing `<data>/game/` and the program (linked on the player's PC, it holds the game's compiled code) leaves
+nothing made from the game (ARCHITECTURE.md section 11). Nothing is written beside
+the program but in `<data>` (when `<data>` is the installation, that is the same folder). The one exception is the
+program itself: the setup steps (installer I3) link it beside the marker and the kit, and write the rest of what
+they make under `<data>/game/` (`setup-steps.md#where-things-go`).
 
 On Linux the rule is the same: no XDG folder (the project's docs give a checkout none either; `window.md` reads
 `XDG_CURRENT_DESKTOP` only to name the desktop). Paths with spaces and any Unicode character work: the platform's

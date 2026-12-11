@@ -234,6 +234,16 @@ def pack(folder: Path, names: list[str] | None = None) -> tuple[int, int, list[s
     return len(found), offset, sorted(left_out)
 
 
+def index_keys(path: Path) -> set[str]:
+    """The keys a pack holds, read from its index (the installer's pack step keeps the loose files of the others)."""
+    with path.open("rb") as f:
+        magic, version, count = HEAD.unpack(f.read(HEAD.size))
+        if magic != MAGIC or version != VERSION:
+            raise ValueError(f"{path} is not a shader pack of version {VERSION}")
+        index = f.read(ENTRY.size * count)
+    return {ENTRY.unpack_from(index, i * ENTRY.size)[0].hex() for i in range(count)}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dir", type=Path, help="the folder of translations (default build/sm86/out/shaders)")

@@ -161,6 +161,17 @@ void plat_mem_free(void *p, size_t n);
 typedef struct { uint64_t addr, pc; int write; uint32_t os_code; } PlatFault;
 void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const PlatFault *f));
 
+// ---- watched pages: every access to some pages reported, one by one, while native code runs (the NVN driver probe,
+// docs/dev/reference/nvn-objects.md#the-probe). The caller closes pages with plat_mem_protect (PLAT_PROT_NONE: reads
+// and writes fault; PLAT_PROT_READ: writes fault). While a watch is open, a fault goes first to fn on the faulting
+// thread: fn returns -1 for an address it does not watch (the fault goes on to the other handlers), else the
+// protection the page gets back after the access. The page is opened for that one instruction (the CPU's trap flag),
+// then closed again, so each access is reported with its own address and the next one faults too. One watch at a
+// time; one thread at a time may run code that touches watched pages. 1 on success.
+typedef int (*PlatWatchFn)(void *ctx, uint64_t addr, int write);
+int plat_watch_begin(PlatWatchFn fn, void *ctx);
+void plat_watch_end(void);
+
 // ---- files (paths are UTF-8; '/' and '\\' both separate on Windows)
 typedef struct PlatFile PlatFile;
 PlatFile *plat_file_open(const char *path);                         // read-only; NULL when it cannot be opened

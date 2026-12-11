@@ -13,7 +13,8 @@ code area, c1 and padding included). It is kept so a shader nxnative's notes nam
 35,045 distinct shaders (docs/dev/reference/sm86-shaders.md#the-key).
 
 Usage: uv run python tools/shaders/extract.py [--game-dir build/game/1.1.1] [--out build/shaders-static] [--jobs N]
-The output is the game's: it stays under build/.
+The output is the game's: it stays under build/ (an installation's: under its data folder, through extract_all,
+which the installer's shader step calls with a progress callback).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import hashlib
 import os
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -34,6 +36,7 @@ import shader_census  # noqa: E402
 from sm86.front import bnsh  # noqa: E402
 from sm86.front.container import CONTROL_BYTES, ContainerError, from_area  # noqa: E402
 from sm86.front.store import ShaderStore  # noqa: E402
+from tools.shaders.memory import peak_bytes  # noqa: E402
 
 NX_KEY_CONTROL = 0x48  # nxnative's NVN2_KEY_CTL
 _ARC: cra.Archive | None = None
@@ -71,17 +74,52 @@ def save_blob(store: ShaderStore, blob: bytes) -> tuple[list[tuple[str, str, str
     return found, problems
 
 
-def extract_file(entry: cra.Entry) -> tuple[str, list[tuple[str, str, str]], list[str]]:
+def extract_file(entry: cra.Entry) -> tuple[str, list[tuple[str, str, str]], list[str], int]:
+    """(the file's path, its shaders, its problems, this worker's peak memory so far)."""
     assert _ARC is not None and _STORE is not None
     blobs, skip, err = shader_census.file_blobs(_ARC, entry)
     if err:
-        return entry.path, [], [err]
+        return entry.path, [], [err], peak_bytes()
     found, problems = [], []
     for b in blobs:
         f, p = save_blob(_STORE, b)
         found += f
         problems += p
-    return entry.path, found, problems
+    return entry.path, found, problems, peak_bytes()
+
+
+def extract_all(game_dir: Path, out: Path, jobs: int, progress: Callable[[int, int], None] | None = None
+                ) -> tuple[dict[str, tuple[str, str, str]], list[str], int]:  # fmt: skip
+    """Every shader of a game folder (romfs/ and nro/, as tools/prepare and the capture leave them) into out, and
+    out/index.tsv written last. (the index, the problems, the largest worker's peak memory). progress(files read,
+    files). Raises cra.CraError or OSError when the game folder cannot be read."""
+    files = cra.Archive(game_dir).table.entries()
+    out.mkdir(parents=True, exist_ok=True)
+    index: dict[str, tuple[str, str, str]] = {}
+    errors: list[str] = []
+    peak = 0
+    with ProcessPoolExecutor(jobs, initializer=_init, initargs=(str(game_dir), str(out))) as pool:
+        for n, (path, found, problems, worker_peak) in enumerate(pool.map(extract_file, files, chunksize=8), 1):
+            errors += [f"{path}: {p}" for p in problems]
+            peak = max(peak, worker_peak)
+            for key, stage, nx in found:
+                index.setdefault(key, (stage, path, nx))
+            if progress:
+                progress(n, len(files))
+    store = ShaderStore(out)
+    for nro in sorted((game_dir / "nro").glob("*.nro")):
+        found, problems = save_blob(store, nro.read_bytes())
+        errors += [f"{nro.name}: {p}" for p in problems]
+        for key, stage, nx in found:
+            index.setdefault(key, (stage, f"nro/{nro.name}", nx))
+    tmp = out / "index.tsv.tmp"
+    with tmp.open("w", encoding="utf-8", newline="\n") as f:
+        f.write("key\tstage\tfolder\tfirst_source\tnx_key\n")
+        for key, (stage, path, nx) in sorted(index.items()):
+            top = "nro" if path.startswith("nro/") else shader_census.folder(path)
+            f.write(f"{key}\t{stage}\t{top}\t{path}\t{nx}\n")
+    tmp.replace(out / "index.tsv")
+    return index, errors, peak
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -92,29 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     t0 = time.time()
     try:
-        files = cra.Archive(args.game_dir).table.entries()
+        index, errors, _ = extract_all(args.game_dir, args.out, args.jobs)
     except (cra.CraError, OSError) as e:
         print(f"extract: {e} (tools/prepare puts the game copy in build/game/<version>)", file=sys.stderr)
         return 1
-    args.out.mkdir(parents=True, exist_ok=True)
-    index: dict[str, tuple[str, str, str]] = {}
-    errors: list[str] = []
-    with ProcessPoolExecutor(args.jobs, initializer=_init, initargs=(str(args.game_dir), str(args.out))) as pool:
-        for path, found, problems in pool.map(extract_file, files, chunksize=8):
-            errors += [f"{path}: {p}" for p in problems]
-            for key, stage, nx in found:
-                index.setdefault(key, (stage, path, nx))
-    store = ShaderStore(args.out)
-    for nro in sorted((args.game_dir / "nro").glob("*.nro")):
-        found, problems = save_blob(store, nro.read_bytes())
-        errors += [f"{nro.name}: {p}" for p in problems]
-        for key, stage, nx in found:
-            index.setdefault(key, (stage, f"nro/{nro.name}", nx))
-    with (args.out / "index.tsv").open("w", encoding="utf-8", newline="\n") as f:
-        f.write("key\tstage\tfolder\tfirst_source\tnx_key\n")
-        for key, (stage, path, nx) in sorted(index.items()):
-            top = "nro" if path.startswith("nro/") else shader_census.folder(path)
-            f.write(f"{key}\t{stage}\t{top}\t{path}\t{nx}\n")
     nx_distinct = len({v[2] for v in index.values()})
     print(f"extract: {len(index):,} distinct shaders into {args.out} ({nx_distinct:,} distinct nxnative keys) in "
           f"{time.time() - t0:.1f} s")

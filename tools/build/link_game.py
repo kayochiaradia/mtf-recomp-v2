@@ -37,11 +37,13 @@ from runtime_kit import Kit, KitError, quote  # noqa: E402
 GLUE_HEADER = "game_lifted.h"
 
 
-def lifted_modules(gen: Path) -> list[str]:
-    """The layout's modules that have generated C (main, sdk, and the NRO slot once its NRO is lifted)."""
+def lifted_modules(gen: Path, nro: bool = True) -> list[str]:
+    """The layout's modules that have generated C (main, sdk, and the NRO slot once its NRO is lifted); nro=False
+    leaves the NRO slots out (the program that boots once to capture the NRO: tools/setup/steps/link.py)."""
     layout = json.loads((gen / "layout.json").read_text(encoding="utf-8"))
     mods = layout["modules"] if isinstance(layout, dict) else layout
-    return [m["name"] for m in mods if (gen / m["name"] / "manifest.json").is_file()]
+    return [m["name"] for m in mods if (gen / m["name"] / "manifest.json").is_file()
+            and (nro or m.get("kind") != "nro")]  # fmt: skip
 
 
 def nro_hashes(gen: Path) -> dict[str, str]:
@@ -54,12 +56,12 @@ def nro_hashes(gen: Path) -> dict[str, str]:
     return out
 
 
-def write_glue_header(gen: Path, out: Path) -> None:
+def write_glue_header(gen: Path, out: Path, nro: bool = True) -> None:
     """game_lifted.h: the modules with a function table, and for a lifted NRO the SHA-256 of the file it was lifted
     from, which ldr:ro compares with the NRO the game hands it (runtime/core/boot/game_glue.c). Written only when it
     changed, so the glue is not compiled again for nothing."""
-    lifted = lifted_modules(gen)
-    nros = " ".join(f'X({n}, {n.upper()}, "{h}")' for n, h in sorted(nro_hashes(gen).items()))
+    lifted = lifted_modules(gen, nro)
+    nros = " ".join(f'X({n}, {n.upper()}, "{h}")' for n, h in sorted(nro_hashes(gen).items()) if n in lifted)
     text = ("// Written by tools/build/link_game.py from layout.json: the modules with a lifted function table,\n"
             "// and the SHA-256 of each lifted NRO.\n#pragma once\n"
             f"#define MOD_LIFTED(X) {' '.join(f'X({n}, {n.upper()})' for n in lifted)}\n"
@@ -79,16 +81,16 @@ def include_flags(b: Builder, kit: Kit, base: Path, glue_dir: Path, gen: Path) -
 Unit = tuple[Path, Path, list[str]]   # (source, object, flags)
 
 
-def game_units(b: Builder, kit: Kit, base: Path, gen: Path, version: str, obj: Path) -> list[Unit]:
+def game_units(b: Builder, kit: Kit, base: Path, gen: Path, version: str, obj: Path, nro: bool = True) -> list[Unit]:
     """(source, object, flags) of the glue and of every chunk of the lifted modules. base: where the kit's sources
     are (the kit, or the checkout); obj: the object folder (glue: runtime/core/boot/game_glue.o, chunks:
-    gen/<module>/<chunk>.o, the paths a checkout's build has always used)."""
+    gen/<module>/<chunk>.o, the paths a checkout's build has always used); nro=False: without the NRO slots."""
     glue_dir = obj / "glue"
-    write_glue_header(gen, glue_dir)
+    write_glue_header(gen, glue_dir, nro)
     inc = include_flags(b, kit, base, glue_dir, gen)
     units = [(base / kit.glue, obj / Path(kit.glue).with_suffix(".o"),
               [*kit.glue_flags, f'-DGAME_VERSION="{version}"', *inc])]  # fmt: skip
-    for mod in lifted_modules(gen):
+    for mod in lifted_modules(gen, nro):
         for src in sorted((gen / mod).glob(f"{mod}_*.c")):
             units.append((src, obj / "gen" / mod / (src.stem + ".o"), [*kit.gen_flags, *inc]))
     return units

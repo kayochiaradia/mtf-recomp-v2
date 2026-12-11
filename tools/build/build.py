@@ -15,10 +15,11 @@ tools/cpu/toolchain.py MARCH, and BUILD, the name `avx2` its folders keep.
 
 A game build follows the setup order of docs/dev/reference/nro-module.md#setup-order: when no NRO was captured for
 the version yet, it builds without one, boots that build once until ldr:ro captures the NRO (tools/build/nro_setup.py),
-lifts the NRO into its slot and builds again with it (--no-capture stops after the first build). It also runs the NVN
-driver survey (tools/survey/nvn_driver.py) when its tables are missing or older than sdk. Every build makes the
-project's font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged): the game reads it, and so do
-the settings menu and its golden-image self-test (docs/dev/reference/ui.md#text). The shipped pipeline list
+lifts the NRO into its slot and builds again with it (--no-capture stops after the first build). Before the capture
+(whose boot reads them) it writes the NVN driver tables with the program's own probe (`--nvn-probe`,
+docs/dev/reference/nvn-objects.md#the-probe) when they are missing or older than sdk or the probe's code. Every build
+makes the project's font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged): the game reads it,
+and so do the settings menu and its golden-image self-test (docs/dev/reference/ui.md#text). The shipped pipeline list
 (assets/pipeline-states/pipeline-states.txt) is copied beside each executable as pipeline-states.txt, where an
 installation's runtime finds it (docs/dev/reference/vk-pipelines.md#the-shipped-list).
 
@@ -100,18 +101,31 @@ def regenerate(version: str) -> bool:
     return nro_setup.regenerate(version)
 
 
-def driver_survey(version: str) -> bool:
-    """Runs tools/survey/nvn_driver.py when its tables (build/game/<version>/nvn/procs.tsv, devinfo.tsv) are missing or
-    older than sdk or the survey: the runtime reads them at boot and refuses to start without them
-    (docs/dev/reference/nvn-objects.md#the-drivers-procedure-table)."""
+# The probe's code (tools/survey/nvn_probe_check.py lists the same files): tables older than one are made again
+PROBE_SOURCES = ("runtime/gfx/nvn/nvn_probe.c", "runtime/gfx/nvn/nvn_probe_run.c", "runtime/gfx/nvn/nvn_probe_table.c")
+PROBE_TIMEOUT = 120   # seconds; the probe takes 0.2 s (docs/dev/reference/nvn-objects.md#the-probe)
+
+
+def nvn_tables(exe: Path, version: str) -> bool:
+    """Runs the program's NVN probe (`exe --nvn-probe`) when its tables (build/game/<version>/nvn/procs.tsv,
+    devinfo.tsv) are missing or older than sdk or the probe's code: the runtime reads them at boot and refuses to
+    start without them (docs/dev/reference/nvn-objects.md#the-probe). tools/survey/nvn_driver.py, the Unicorn survey,
+    writes the same files byte for byte and stays the developer's cross-check (tools/survey/nvn_probe_check.py)."""
     game = ROOT / "build" / "game" / version
     tables = [game / "nvn" / "procs.tsv", game / "nvn" / "devinfo.tsv"]
-    inputs = [game / "exefs" / "sdk", ROOT / "tools" / "survey" / "nvn_driver.py"]
+    inputs = [game / "exefs" / "sdk", *(ROOT / p for p in PROBE_SOURCES)]
     newest = max((p.stat().st_mtime for p in inputs if p.is_file()), default=0)
     if all(t.is_file() for t in tables) and min(t.stat().st_mtime for t in tables) >= newest:
         return True
-    print(f"build: the NVN driver tables of {version} are stale: running tools/survey/nvn_driver.py", flush=True)
-    r = subprocess.run([sys.executable, "tools/survey/nvn_driver.py", "--game", str(game)], cwd=ROOT, check=False)
+    print(f"build: the NVN driver tables of {version} are stale: running {exe.name} --nvn-probe", flush=True)
+    try:
+        r = subprocess.run([str(exe), "--nvn-probe", "--game-dir", str(game), "--window-focus", "0", "--timeout",
+                            str(PROBE_TIMEOUT)], cwd=ROOT, check=False, timeout=PROBE_TIMEOUT + 60)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        print(f"error: {exe.name} --nvn-probe did not end within {PROBE_TIMEOUT + 60} s (killed)")
+        return False
+    if r.returncode:
+        print(f"error: {exe.name} --nvn-probe failed (exit {r.returncode}; its log, under build/logs, says why)")
     return r.returncode == 0
 
 
@@ -354,12 +368,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     via_wsl = args.target == "linux" and os.name == "nt"
     print(f"build: clang {'clang (WSL ' + WSL_DISTRO + ')' if via_wsl else clang}", flush=True)
-    if not args.no_game and not (regenerate(args.version) and driver_survey(args.version)):
+    if not args.no_game and not regenerate(args.version):
         return 1
     if fonts_main(["--jobs", str(min(4, args.jobs))]) != 0:   # the game's (pl:u) and the menu's
         return 1
     ok, _, exe = build_one(args, clang)
     windows_game = ok and not args.no_game and args.target == "windows"
+    if windows_game and not nvn_tables(Path(exe), args.version):   # the capture's boot reads them
+        return 1
     if windows_game and not args.no_capture and not nro_setup.captured(args.version):
         # setup order: the NRO-less build boots once to capture the NRO, which is then lifted and built in
         if not nro_setup.capture(Path(exe), args.version, CAPTURE_TIMEOUT) or not regenerate(args.version):
