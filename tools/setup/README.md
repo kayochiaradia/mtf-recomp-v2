@@ -50,3 +50,5 @@ uv run python tools/setup/run.py --install "D:/test install é" --game COPY [--o
 | `steps/_link.py` | What the two link steps share: compile the units with counts, link |
 | `steps/_tools.py` | What steps share: importing a tool script, the version, the kit's and clang's identity, file identity, removing a folder |
 | `steps/__init__.py` | Marks the package |
+| `vendor_manifest.py` | Validates source paths, per-platform pins and licence identity. |
+| `vendor_transfer.py` | Downloads and verifies a resumable file in the installation. |

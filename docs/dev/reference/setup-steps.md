@@ -195,6 +195,22 @@ boots without graphics (`--gpu null`).
 The NVN probe runs before the capture because the capture boot needs the tables. The program without the NRO is a
 transient output: the last step removes it, and a later run that needs it (the tables or the NRO gone) links it again.
 
+### Optional vendor downloads
+
+The packaged manifest supplies a GitHub repository, a full commit and relative source path. Setup requests
+`https://raw.githubusercontent.com/{owner}/{repo}/{commit}/{source}`. If the response is a Git LFS v1 pointer
+whose OID and size match the pin, it reads `https://media.githubusercontent.com/media/{owner}/{repo}/{commit}/{source}`.
+It never follows a URL from a pointer. These exact forms and Range responses were exercised over a loopback
+transport. The live binary endpoints, redirects and LFS status of individual binaries were not verified in this
+environment. Pointer detection uses the response bytes on either kind of repository.
+[GitHub LFS pointer format](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage)
+
+Only HTTPS on exact hosts listed in the manifest is accepted. urllib follows up to four redirects with a
+15-second socket timeout. Connection errors, 408, 429, 5xx and short bodies get up to three attempts with
+0.5 and 1 second backoff. A permanent HTTP error such as 404 ends that vendor. Parts are named by expected
+SHA-256 under the install temp directory. A 206 must describe the requested suffix of the pinned size.
+A 200 restarts from zero. The final read checks the complete SHA-256, including any resumed prefix.
+
 ### The memory rule
 
 The shader steps start worker processes; on a PC with many processors and little memory, one per processor would

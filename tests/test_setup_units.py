@@ -28,7 +28,7 @@ from tools.setup.step import Context, Step  # noqa: E402
 from tools.setup.steps.environment import Environment  # noqa: E402
 
 SETUP = ROOT / "tools" / "setup"
-RAISERS = {"SetupError": 0, "warn": 0, "warning": 0, "error": 0, "run_tool": 1}   # call -> index of its code
+RAISERS = {"VendorFailure": 0, "SetupError": 0, "warn": 0, "warning": 0, "error": 0, "run_tool": 1}
 
 
 def raised_codes() -> dict[str, list[str]]:

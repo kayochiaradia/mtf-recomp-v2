@@ -79,6 +79,10 @@ somewhere) and to this page's table (the same codes, kinds and exit codes).
 | `finish-failed` | error | 121 | the prepared game could not be put in place | see the log; try again |
 | `step-crashed` | error | 121 | a step's process ended without a result (`fields.exit`, `fields.last`: its last lines), or the runner itself failed (`fields.bug`) | report it with the log; starting again resumes |
 | `cancelled` | error | 124 | stopped before the end (`fields.by`: the signal or the cancel file) | start again: it resumes |
+| `vendor-http` | warning | - | The server refused the request, range or redirect | retry later or update setup |
+| `vendor-network` | warning | - | The connection could not be made or was interrupted | check the connection and retry |
+| `vendor-size` | warning | - | The received byte count differs from the pin | retry with a fresh download |
+| `vendor-hash` | warning | - | The received bytes differ from the pinned SHA-256 | retry or report the pin to the project |
 | `vulkan-missing` | warning | - | no Vulkan 1.3 device was found; the preparation goes on, the game will not start | update the graphics driver |
 | `memory-low` | warning | - | free memory allows fewer shader translators than processors (`fields.workers`, `cpus`, `free`) | close other programs to make it faster |
 | `copy-changed` | warning | - | the copy at the recorded path changed since the last preparation; it is prepared again | nothing |
