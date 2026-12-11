@@ -348,16 +348,16 @@ static const CfgOption OPTIONS[] = {
     {"player1", "MTF_PLAYER1", CFG_STR, "auto", 0, 0,
      "player 1's controller: auto (the order controllers connect, as on the console), keyboard, none, "
         "or an identity --list-controllers prints (docs/user/controllers.md#choosing-who-plays)",
-     41, 0},
+     42, 0},
     {"player2", "MTF_PLAYER2", CFG_STR, "auto", 0, 0,
      "player 2's controller, as player1",
-     42, 0},
+     43, 0},
     {"player3", "MTF_PLAYER3", CFG_STR, "auto", 0, 0,
      "player 3's controller, as player1",
-     43, 0},
+     44, 0},
     {"player4", "MTF_PLAYER4", CFG_STR, "auto", 0, 0,
      "player 4's controller, as player1",
-     44, 0},
+     45, 0},
     {"tv-lines", "MTF_TV_LINES", CFG_INT, "1440", 720, 2160,
      "the docked console's TV output: 720, 1080, 1440 or 2160 lines (vi.md; what "
         "QueryDisplayBufferMaxResolution says)",
@@ -397,6 +397,9 @@ static const CfgOption OPTIONS[] = {
     {"shader-dir", "MTF_SHADER_DIR", CFG_STR, "@build/shaders", 0, 0,
      "folder of the dumped shaders",
      -1, 0},
+    {"mutex-spin", "MTF_MUTEX_SPIN", CFG_INT, "0", 0, 200,
+     "microseconds to poll for a mutex hand-over before sleeping (threads.md#mutex-spin)",
+     41, 0},
 };
 
 static const CfgChoice CHOICES_fullscreen[] = {
@@ -884,6 +887,11 @@ static const CfgRow ROWS[] = {
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.ipc-yield.label",
      .help = "setting.ipc-yield.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
+    {.id = "mutex-spin", .option = 98 /* mutex-spin */, .page = 6, .section = 23, .order = 2,
+     .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
+     .hi = 200, .step = 1, .unit = "unit.microseconds", .opens = -1, .rules = NULL, .nrules = 0,
+     .label = "setting.mutex-spin.label", .help = "setting.mutex-spin.help", .value_default = NULL,
+     .value_changed = NULL, .flags = CFG_ROW_ADVANCED},
     {.id = "player1", .option = 83 /* player1 */, .page = 7, .section = 24, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player1, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,

@@ -122,7 +122,7 @@ static void svc_sleep_thread(Cpu *c, RtThread *t) {
     }
     kern_lock();
     t->wait_kind = WK_SLEEP;
-    t->woken = 0;
+    atomic_store_explicit(&t->woken, 0, memory_order_relaxed);
     thread_sleep_locked(t, ns);
     kern_unlock();
 }

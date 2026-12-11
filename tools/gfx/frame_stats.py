@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
                 mutex = (f", {waits['mutex_sleeps']} mutex sleeps, hand-over {waits['mutex_handover_ms']} ms total "
                          f"({waits['mutex_handover_max_ms']} ms max), kern_lock waited {waits['kern_lock_wait_ms']} ms "
                          f"across {waits['kern_lock_contended']} acquisitions")
+            if waits.get("mutex_spin_ms"):
+                mutex += (f", mutex spin {waits['mutex_spin_handovers']} hand-overs without sleep, "
+                          f"{waits['mutex_spin_timeouts']} timeouts into sleep, {waits['mutex_spin_ms']} ms polling")
             print(f"  hitch: frame {r['frame']} {gap:.1f} ms after the previous: GPU {float(r['gpu_ms']):.2f} ms, "
                   f"{r.get('pipelines', '?')} pipelines in {r.get('pipeline_ms', '?')} ms, "
                   f"{r.get('upload_mib', '?')} MiB uploaded, recording {r.get('record_ms', '?')} ms, "

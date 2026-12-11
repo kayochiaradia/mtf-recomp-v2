@@ -73,6 +73,21 @@ uint32_t plat_cpu_count(void) {
     return n ? n : 1;
 }
 
+// doc: docs/dev/reference/threads.md#mutex-spin
+int plat_has_multiple_cores(void) {
+    DWORD_PTR allowed, system;
+    DWORD size = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system)) return 0;
+    GetLogicalProcessorInformation(NULL, &size);
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION *info = size ? malloc(size) : NULL;
+    int cores = 0;
+    if (info && GetLogicalProcessorInformation(info, &size))
+        for (size_t i = 0; i < size / sizeof *info; i++)
+            if (info[i].Relationship == RelationProcessorCore && (info[i].ProcessorMask & allowed)) cores++;
+    free(info);
+    return cores > 1;
+}
+
 int plat_cpu_name(char *out, size_t n) {
     wchar_t w[128];
     DWORD size = sizeof w;

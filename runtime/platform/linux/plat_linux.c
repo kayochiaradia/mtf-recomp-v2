@@ -6,6 +6,7 @@
 #endif
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +85,27 @@ void plat_thread_background(void) { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_
 uint32_t plat_cpu_count(void) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     return n > 0 ? (uint32_t)n : 1;
+}
+
+// CPUs on the same physical core report the same sibling list, including across SMT configurations.
+// doc: docs/dev/reference/threads.md#mutex-spin
+int plat_has_multiple_cores(void) {
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof allowed, &allowed)) return 0;
+    char first[4096] = "";
+    for (int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
+        if (!CPU_ISSET(cpu, &allowed)) continue;
+        char path[128], siblings[sizeof first];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        int valid = fgets(siblings, sizeof siblings, f) && strchr(siblings, '\n');
+        fclose(f);
+        if (!valid) continue;
+        if (!first[0]) strcpy(first, siblings);
+        else if (strcmp(first, siblings)) return 1;
+    }
+    return 0;
 }
 
 int plat_cpu_name(char *out, size_t n) {

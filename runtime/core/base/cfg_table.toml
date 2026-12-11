@@ -911,6 +911,15 @@ type = "str"
 default = "@build/shaders"
 help = "folder of the dumped shaders"
 
+[[option]]
+key = "mutex-spin"
+env = "MTF_MUTEX_SPIN"
+type = "int"
+default = "0"
+min = 0
+max = 200
+help = "microseconds to poll for a mutex hand-over before sleeping (threads.md#mutex-spin)"
+
 # ---- old names: an option renamed or replaced keeps its old command-line name, environment variable and settings-file
 # key, each old value read as a value of the option that replaced it (docs/dev/reference/settings.md#old-names). The
 # new name wins when both are given; a settings file's old line becomes the new key when the settings are next saved.
@@ -1362,3 +1371,14 @@ page = "advanced"
 section = "system"
 kind = "toggle"
 applies = "live"
+
+[[row]]
+setting = "mutex-spin"
+page = "advanced"
+section = "system"
+kind = "slider"
+applies = "restart"
+lo = 0
+hi = 200
+step = 1
+unit = "unit.microseconds"
