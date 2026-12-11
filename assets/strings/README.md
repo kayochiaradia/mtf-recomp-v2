@@ -21,6 +21,7 @@ in `en.json`'s order; the languages are the rows of `languages.tsv` (`settings.m
 | `ja.json` | Japanese |
 | `ko.json` | Korean |
 | `zh-Hans.json` | Simplified Chinese |
+| `zh-Hant.json` | Traditional Chinese |
 
 A setting's help says what it does, what the default is (what the console does) and when someone would change it,
 in plain words. A translation says the same in the words a player of that language expects in a PC game's settings:

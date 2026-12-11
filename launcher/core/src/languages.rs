@@ -27,4 +27,9 @@ pub const LANGUAGES: &[Language] = &[
         desktop: &["zh", "zh-CN", "zh-SG", "zh-MY"],
         json: include_str!("../../../assets/strings/zh-Hans.json"),
     },
+    Language {
+        code: "zh-Hant",
+        desktop: &["zh-TW", "zh-HK", "zh-MO"],
+        json: include_str!("../../../assets/strings/zh-Hant.json"),
+    },
 ];

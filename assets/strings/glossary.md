@@ -802,3 +802,77 @@ Review first:
 - **游戏原版** for "Game original" (both resolution rows), and **显示时段** for the slot-phase "60 Hz turns". Neither has an established term.
 - **1% low** kept in Latin (help and overlay), as Chinese hardware reviews write it. The alternative is 1% 低帧.
 - Developer rows: **时域输入** (temporal inputs), **场景视图提供程序** (scene view provider), **计算调度** (dispatches), **槽位等待** (slot waits), **GPU 栅栏 / GPU 呈现** (fence / present). These are precise, but developers may prefer to leave some in English.
+
+## zh-Hant: Traditional Chinese (Taiwan usage)
+
+Register: neutral and impersonal, as Taiwan game option menus are: no "你", no "您" (avoided everywhere; "your copy" is
+"自己的遊戲副本"), instructions start with "請" only in prompts and dialogs. Terms follow Nintendo Taiwan/Hong Kong for
+the console (主機, TV模式, 手提模式, HD震動, Pro控制器, Joy-Con腕帶, 十字按鈕, 搖桿, +/−按鈕), Windows zh-TW for the
+PC (驅動程式, 執行緒, 記錄檔, 組建, 佇列, 檢視區, 中斷點, 喇叭) and NVIDIA Taiwan for graphics (影格, 影格率, 渲染,
+升頻). Spacing: no space between Chinese and Latin letters or digits (Nintendo's "Joy-Con腕帶", "TV模式"); Latin
+phrases keep their own spaces ("Xbox One S控制器", "60 Hz", "5 ms", "400 MiB"). Full-width ，。：；（）「」; setting
+and tab names quoted in sentences with 「」. Percent without a space ("130%", "100%"), decimal point ("2.5秒"),
+dates as "2026年12月11日". "The default." is "預設值。", "this is the default" "此為預設值".
+
+| English | zh-Hant |
+|---|---|
+| Settings | 設定 |
+| Display | 顯示 |
+| Graphics | 圖形 |
+| Sound | 音效 |
+| Controls | 操作 |
+| Game | 遊戲 |
+| Interface | 介面 |
+| Advanced | 進階 |
+| Full screen | 全螢幕 |
+| window | 視窗 |
+| Resolution | 解析度 |
+| V-Sync | 垂直同步 |
+| Anti-aliasing | 反鋸齒 |
+| graphics card / GPU | 顯示卡 / GPU (graphics memory 顯示記憶體; dedicated card 獨立顯示卡) |
+| driver | 驅動程式 |
+| frame rate | 影格率 (frame 影格; "60 frames a second" 每秒60影格) |
+| frame time | 影格時間 |
+| picture (a finished image) | 畫面 |
+| controller | 控制器 (Pro Controller: Pro控制器) |
+| gamepad | 控制器 ("Any gamepad": 通用控制器) |
+| keyboard | 鍵盤 |
+| key | 按鍵 |
+| button | 按鈕 (A按鈕, +按鈕) |
+| stick | 搖桿 (類比搖桿 in full; 左搖桿 / 右搖桿) |
+| D-pad | 十字按鈕 |
+| vibration / rumble | 震動 (ordinary rumble 一般震動) |
+| HD rumble | HD震動 |
+| TV mode / docked | TV模式 / 底座 (choice: TV模式（底座）) |
+| Handheld mode | 手提模式 |
+| Joy-Con strap | Joy-Con腕帶 |
+| amiibo | amiibo (amiibo dump: amiibo傾印檔; reader: 讀取器; hold to: 觸碰) |
+| console | 主機 |
+| Automatic | 自動 |
+| Default | 預設 / 預設值 |
+| Restart | 重新啟動 |
+| Restore | 還原 (Restore tab: 還原分頁; tab: 分頁); Reset: 重設 |
+| Off / On | 關閉 / 開啟 |
+| shader | 著色器 |
+| texture | 材質 |
+| thread | 執行緒 |
+| log | 記錄檔 |
+| setting / option | 設定 / 選項 |
+| Bluetooth | 藍牙 |
+| render / renderer | 渲染 / 渲染器 |
+| draw / dispatch / pipeline | 繪製 / 分派 / 管線 |
+| upscaling | 升頻 |
+| build (a program build) | 組建 (to build: 建置) |
+| bug report | 錯誤回報 |
+
+Review first:
+- 影格 / 影格率 / 影格時間 for frame / frame rate / frame time: NVIDIA Taiwan's and Microsoft's term. Many Taiwan players
+  say 幀 / 幀數 / FPS; if the reviewer finds 影格 too formal for a game menu, 幀率 / 幀時間 is the swap, everywhere.
+- 操作 for the Controls tab (Nintendo's 操作方式) and 圖形 for Graphics. 控制 and 畫面 are the alternatives; 控制 was
+  avoided because 控制器 (controller) fills that tab.
+- amiibo傾印檔 for "amiibo dumps" (傾印 is Microsoft zh-TW's "dump") and 觸碰讀取器 for "hold to the reader": correct
+  terms, but players may say "amiibo備份檔" / "dump檔" and Nintendo's own verb for amiibo should be checked.
+- 十字按鈕（左） and 左搖桿向上 for the key-binding targets: the form of Nintendo TW's manuals is not confirmed.
+- "Picture timing" as 畫面輸出時機 with "turns" as 時槽 (60 Hz的顯示時槽), and "Console clock" as 主機時脈: a free
+  rendering of a technical idea.
+- "1% low" left in English in 影格時間's help and the overlay (`ui.perf.low`), as Taiwan hardware reviews write it.
