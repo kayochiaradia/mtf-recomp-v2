@@ -56,7 +56,7 @@ sleep between uploads and join at backend shutdown. Each lane requires at least 
 
 ### Prepared ahead
 
-`--vk-tex-prefetch 1` (default 0; `runtime/gfx/vk/vk_tex_prefetch.c`). Without it a texture's image is made and filled
+`--vk-tex-prefetch 1` (the default since 2026-12-11; `runtime/gfx/vk/vk_tex_prefetch.c`). Without it a texture's image is made and filled
 at the first draw that binds it: entering a court, one frame made about 500 MiB of images that way, although the game
 had built the court on its loader threads seconds before (plano-25 group B, 2026-12-11, i9-11900K, 64 GB, RTX 5080,
 NVIDIA 621.47, Windows 11, 2560x1440, Free Play on the Academy clay court, main b0f9815: 496-525 MiB in one frame of
@@ -133,8 +133,8 @@ The GPU reads and writes block-linear textures directly and decodes ASTC and BC 
 thread. Values 1 through 8 set the maximum lane count explicitly. Native ASTC sampling uses no decoder workers.
 
 `--vk-tex-prefetch` (`MTF_VK_TEX_PREFETCH`, Advanced tab, Memory, applies at the next start): 1 prepares compressed
-textures from their registration (`#prepared-ahead`); 0 (the default) fills each at its first draw, as before
-2026-12-11. Its helper count follows `--vk-astc-threads` (lanes less one, one to seven).
+textures from their registration (`#prepared-ahead`); 0 fills each at its first draw, as before
+2026-12-11. 1 is the default: see the measurement below. Its helper count follows `--vk-astc-threads` (lanes less one, one to seven).
 
 ## How to test it
 
@@ -168,9 +168,15 @@ proof in the game; not measured yet.
 
 ## Known problems
 
-- GPUs without native ASTC support wait for CPU decoding at first use (with `--vk-tex-prefetch 0`, the default).
-  Uploads and other work still contribute to the court's loading pause; `--vk-tex-prefetch 1` is not proven in the
-  game yet.
+- With `--vk-tex-prefetch 0`, GPUs without native ASTC support wait for CPU decoding at first use.
+- Measured 2026-12-11 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, 2560x1440, Free Play on the Academy clay court,
+  piloted route, commit 6c3f112, one quiet pass, two valid runs a setting; a third round stopped early and is not
+  counted): the worst frame entering the court 586 and 539 ms with 0, 209 and 244 ms with 1; GPU memory held at the end
+  2,249 and 2,232 MiB with 0, 2,616 and 2,680 MiB with 1 (about 18 % more: of about 1,690 images made ahead about 940
+  were never drawn on this route); no device loss; match frames unchanged. The rule set before the pass (no frame after
+  600 with more than 8 MiB uploaded and more than 33 ms recorded; memory within 10 %) failed on both counts: 1 or 2
+  such frames remain with either setting, and the memory rose more. The owner chose 1 as the default knowing both.
+  Other vendors, a GPU with less memory and other courts are not tested.
 - With `--vk-tex-prefetch 1` a CPU write into a pool the CPU cannot access, after the registration, is not seen (the
   same as without the option after a first use: such a pool is the GPU's alone on the console).
 - No CPU decode of BC textures (a device without BC is refused).

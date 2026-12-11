@@ -293,10 +293,10 @@ static const CfgOption OPTIONS[] = {
      "CPU threads for large ASTC texture uploads (0: automatic, 1: serial, up to 8 including the "
         "replay thread)",
      -1, 0},
-    {"vk-tex-prefetch", "MTF_VK_TEX_PREFETCH", CFG_BOOL, "0", 0, 1,
+    {"vk-tex-prefetch", "MTF_VK_TEX_PREFETCH", CFG_BOOL, "1", 0, 1,
      "prepare compressed textures when the game registers them: helper threads decode the ASTC ones, "
-        "the replay thread makes their images a little at each submission, before their first draw (0: "
-        "at their first draw, as before 2026-12-11; vk-formats.md#prepared-ahead)",
+        "the replay thread makes their images a little at each submission, before their first draw (the "
+        "default since 2026-12-11; 0: at their first draw, as before; vk-formats.md#prepared-ahead)",
      33, 0},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits "

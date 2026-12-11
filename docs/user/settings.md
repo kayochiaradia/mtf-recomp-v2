@@ -353,10 +353,10 @@ default. Off keeps it until the game closes: for comparing.
 Default: On. Takes effect at once. In `settings.toml`: `vk-mem-trim`.
 
 **Prepare textures ahead** Textures are prepared for the graphics card in the background as soon as the game loads them,
-a little each frame, instead of all at once on the first frame that shows them (a stall when a court appears). Off is
-the default. Not proven in the game yet.
+a little each frame, instead of all at once on the first frame that shows them (a stall when a court appears). On is the
+default; it uses more graphics memory (about 400 MiB more on a court), so turn it off on a card with little memory.
 
-Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-tex-prefetch`.
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-tex-prefetch`.
 
 ### Shaders
 

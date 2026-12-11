@@ -770,7 +770,7 @@
       "id": "vk-tex-prefetch",
       "label": "Prepare textures ahead",
       "group": "Advanced",
-      "help": "Textures are prepared for the graphics card in the background as soon as the game loads them, a little each frame, instead of all at once on the first frame that shows them (a stall when a court appears). Off is the default. Not proven in the game yet.",
+      "help": "Textures are prepared for the graphics card in the background as soon as the game loads them, a little each frame, instead of all at once on the first frame that shows them (a stall when a court appears). On is the default; it uses more graphics memory (about 400 MiB more on a court), so turn it off on a card with little memory.",
       "advanced": true,
       "choices": [
         {
@@ -787,7 +787,7 @@
         }
       ],
       "defaults": {
-        "vk-tex-prefetch": "false"
+        "vk-tex-prefetch": "true"
       }
     },
     {

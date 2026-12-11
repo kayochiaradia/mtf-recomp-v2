@@ -135,7 +135,7 @@ host write (a movie picture) and a GPU write into its storage through a buffer m
   while an open render pass references them, even when a guest thread describes more ids. An
 image lives until the game finalizes its storage's pool; its views then leave their entries between two jobs on the
 replay thread, and the image is freed once the GPU is past them (`vk-memory.md#textures-given-back`).
-With `--vk-tex-prefetch 1` (default 0) a compressed texture's image may be made before its first use, from contents
+With `--vk-tex-prefetch 1` (the default) a compressed texture's image may be made before its first use, from contents
 helper threads prepared when the game registered it, and the first use reads memory again when it changed meanwhile
 (`vk-formats.md#prepared-ahead`).
 
