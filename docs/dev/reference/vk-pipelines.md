@@ -124,8 +124,8 @@ for a draw or a dispatch (graphics and, since 2026-12-11, compute).
 - Per vendor and device, not per driver: a driver update keeps the list (its pipelines are made again from it).
 
 `tools/gfx/pipe_keys.py FILE [--list] [--json]` reads it without the runtime (the format's second reader) and counts
-pipelines per vertex and fragment shader pair. The list holds the game's draw state and shader keys: it stays in the
-cache folder, never in git or a release.
+pipelines per vertex and fragment shader pair. This PC's list stays in the cache folder, never in git or a release;
+what PCs listed reaches git only as the shipped list (`#the-shipped-list`), whose records are the same.
 
 ### Made ahead
 
@@ -177,6 +177,66 @@ those graphics pipelines the earlier runs had not met; no draw waited for one be
 done before the first frame was shown, so no frame of the opening movie ran beside them. The cache file was there
 after each window closed.
 
+### The shipped list
+
+This PC's key list knows only what this PC drew: a first start has none, and a court, character or mode not played
+yet on the PC makes its pipelines on the replay thread at their first draws (150 to 196 pipelines in a piloted Free
+Play match on 2026-12-11; `#known-problems`). The shipped list holds what PCs listed, so every installation makes those
+pipelines ahead from its first start. The repository keeps it at `assets/pipeline-states/pipeline-states.txt`, the
+owner's decision of 2026-12-11 (`docs/decisions/0015-shipped-pipeline-states.md`, the exception in `AGENTS.md`): it
+holds shader keys (SHA-256 hashes), formats and state bits, never shader code or the game's data. The idea of a list of
+pipeline states kept in the repository and merged from runs comes from Longshot
+(`docs/research/pipeline-states-longshot.md`); the format and the code are ours.
+
+The file is text, one pipeline a line, so that git diffs and merges it line by line and a change of the runtime's
+structures does not change its lines:
+
+- `#` lines and empty lines are comments; the first other line is the header `mtf-pipeline-states 1`.
+- A compute pipeline is `cs=<key>`. A graphics pipeline is its shader keys (`vs fs gs tcs tes`) and the fields of
+  its state (`VkGfxKey`, the run's shader ids left out) that differ from their defaults, as `name=value` in one fixed
+  order: `va0`..`va15` (the NVN vertex attribute words, hex), `inst` (streams read per instance), `smask` (sample mask,
+  default `1`), `ct0`..`ct7` (each target's `VkFormat`, decimal), `depth`, `stencil`, `blend` (blending on, per target),
+  `cmask` (default `ffffffff`), `bl0`..`bl7` (six NVN blend bytes a target), `cint`, `topo` (default `3`), `samples`
+  (`1`), `poly` (`2`), `patch` (`3`), `clamp`, `a2c`, `depthm1` (`1`), `logic` (`3`), `vpfix`, `psize` (a float's bits,
+  `3f800000`). Keys are 64 lower-case hex digits; a number has no leading zero.
+- Lines are sorted and each is there once. A line with an unknown, repeated or malformed field, or a state the key
+  list's checks refuse (`#the-key-list`), is refused alone and logged; the other lines are kept. A wrong header gives
+  no records. The table of fields is `FIELDS` in `vk_pipe_states.c` and in `tools/gfx/pipe_states.py`; the Python test
+  compares the two.
+
+What in a record depends on the PC that listed it, and what the list does about it:
+
+- Depth and stencil formats: a device without `D24_UNORM_S8_UINT` or `X8_D24_UNORM_PACK32` gives those images
+  `D32_SFLOAT_S8_UINT` or `D32_SFLOAT` (`vk_format.c` `vk_format_device`, `vk-caps.md`), and its pipelines say so. The
+  list holds the format table's formats; each device maps them when it reads the list. A list made on a device without
+  D24 would hold the substitutes, which a device with D24 makes for nothing: lists are merged from NVIDIA GPUs (D24 on
+  every one; the log's line `vk caps: d24s8: yes`).
+- `vpfix` (a viewport past the device's limits, `vk-caps.md#viewport-limits`): kept as listed. A device with larger
+  limits makes those few pipelines without using them (13 of 2,646 in a listed run); one with smaller limits makes its
+  own at the draw and lists them in its own list.
+- The FXAA switch's sampler pipelines are never listed (`#game-anti-aliasing`); everything else is the game's own
+  state: the same game and version draw the same states on every PC. Settings that change the game's targets (console
+  mode, scene scale) give other states, which the tour lists from runs with each setting (`#how-to-test-it`).
+
+At the start, after this PC's key list is read (`vk_pipe_prewarm.c` `take_union`), the shipped list is read
+(`vk_pipe_states.c`; about 2 ms for 2,600 lines) and the pipelines made ahead are the union of the two, each once:
+compute first (this PC's, then the shipped list's), then graphics (this PC's in the order they were first made, then
+the shipped list's in its sorted order), with the rules of `#made-ahead` (threads, device checks, a record whose shader
+cannot be loaded skipped and counted). The log says how many of each list there are and how many of the shipped list's
+own were made ahead or skipped. This PC's key list does not take a pipeline the shipped list holds
+(`vk_keys_hold_back`): it keeps what the shipped list lacks, as Longshot's runs do.
+
+`--vk-pipeline-states FILE` names the list (default `@assets/pipeline-states/pipeline-states.txt`, in the source
+tree); when that default is not there, as in an installation, `pipeline-states.txt` beside the program is read
+(`tools/build/build.py` copies it beside each executable). `--vk-prewarm-shipped 0` reads only this PC's list, as
+before 2026-12-11.
+
+`tools/gfx/pipe_states.py merge RUN/cache/vk-pipeline-keys-*.bin ...` adds lists (this PC's `.bin`, version 1 or 2,
+or text lists) to the shipped one: the union, sorted, each once, each record checked as the runtime checks it, without
+the records whose shader keys the static extraction's translations do not have at their stage (read from
+`build/sm86/out/shaders-static/shaders.pack`'s index; `--shaders DIR` names others). `check` reads the file as the
+runtime does and says whether it is sorted, unique and written as the tool writes it.
+
 ## What the console does
 
 NVN has no pipelines: the GPU's state is set by methods and shaders are bound per stage; nothing is compiled at draw
@@ -202,7 +262,10 @@ time (the game's shaders are already machine code).
 
 `--vk-cache-dir DIR` (default `build/cache`); `--vk-cache-autosave 0|1` (default 1: the cache saved during the run;
 0: written at the end of the run only, as before 2026-12-08); `--vk-prewarm 0|1` (default 1: the key list read and
-written, its pipelines made ahead of their draws; 0: neither, each pipeline made at its first draw, as before 2026-12-08); `--vk-prewarm-threads N` (default 0: half the logical processors less one, 1 to 6); `--vk-skip KEYS` for debugging;
+written, its pipelines made ahead of their draws; 0: neither, each pipeline made at its first draw, as before 2026-12-08); `--vk-prewarm-threads N` (default 0: half the logical processors less one, 1 to 6);
+`--vk-prewarm-shipped 0|1` (default 1: the shipped list's pipelines made ahead too; 0: this PC's list only, as before
+2026-12-11); `--vk-pipeline-states FILE` (default `@assets/pipeline-states/pipeline-states.txt`, else
+`pipeline-states.txt` beside the program; `#the-shipped-list`); `--vk-skip KEYS` for debugging;
 `--vk-unwritten-inputs 0|1` (default 1: a demoted input starts at (0, 0, 0, 1); 0 leaves it undefined, the behaviour
 before 2026-12-08).
 
@@ -224,18 +287,32 @@ a graphics stage or a state; a list of both kinds reads back whole; a version 1 
 be written again, with a changed byte refusing that record only; a file of them reads back whole; a cut file, bytes past its count, a
 changed byte, a repeated record and each field out of range keep the valid records and ask for the file again;
 another magic, version or record size keeps none. `tests/test_gfx_tools.py` checks `tools/gfx/pipe_keys.py` on files
-written by Python, and the self-tests' own key files read with it agree. `gfx-vk-prewarm` (`test_vk.c`): a second
-back end over the first one's folder, its cache deleted, makes the listed pipelines on its threads before any draw
-(one record whose shader has no files and one with 64 samples skipped, each counted), and the replay's draws take
-them with none made on the replay thread and none waited for, drawing `gfx-vk-replay`'s picture; also under
-`--vk-validation 1` (0 messages). The
+written by Python, and the self-tests' own key files read with it agree. `gfx-vk-pipe-states` (no GPU,
+`test_vk_parts.c`): the shipped list's text read into records with each field where `VkGfxKey` has it and the
+defaults of the fields a line leaves out, every line written back as it was, the record hashes those of
+`tests/test_pipe_states.py` (the same fixture), the depth formats a device without D24 uses, a repeated line kept once,
+CRLF line ends, and each bad line (an unknown, repeated or malformed field, a leading zero, a state the key list's
+checks refuse, a compute line with a state) refused alone, the header wrong or missing giving none.
+`tests/test_pipe_states.py`: the same fixture through `tools/gfx/pipe_states.py`, its field table against the C one,
+the merge of key lists written by Python (union, sorted, each once, a record with a changed byte refused, a record
+whose key a made-up `shaders.pack` lacks at its stage dropped, a version 1 list), `check` finding order, repeats and
+fields out of order, and the committed list reading whole. `gfx-vk-prewarm` (`test_vk.c`): a second
+back end over the first one's folder, its cache deleted, its key list without one of the first run's records, makes on
+its threads before any draw the union of its key list and a shipped list (that record, one its key list also holds,
+and one more whose shader has no files), skipping one record whose shader has no files in each list and one with 64
+samples, each counted, and the replay's draws take them with none made on the replay thread and none waited for,
+drawing `gfx-vk-replay`'s picture; the key list written at the end does not take the record only the shipped list
+holds; also under `--vk-validation 1` (0 messages). The self-tests read a shipped list only in their own folder
+(`selftest-states`, `selftest.c`). The
 live route under `--vk-validation 1` checks every pipeline the game makes (run L91: 0 messages); a cold run with a new
 `--vk-cache-dir` measures creation.
 
 ## Known problems
 
-- A pipeline no earlier run made (not in the key list) is made on the replay thread at its first draw; a scene that
-  makes many at once waits (the court's 246 on a first run, inside its load screen).
+- A pipeline no earlier run made (in neither the key list nor the shipped list) is made on the replay thread at its
+  first draw; a scene that makes many at once waits (the court's 246 on a first run, inside its load screen).
+- The shipped list is as complete as the runs merged into it (`#the-shipped-list`); a court or mode no run reached is
+  not in it.
 - A draw that waits for a pipeline being made ahead waits for a below-normal-priority thread; totk-pc-recomp raises
   that thread's priority (`docs/research/pipelines-ahead.md#made-ahead`). Not done: no draw waited in the measured runs (`#made-ahead`).
 - A listed record that is skipped (its shader cannot be loaded, the device lacks something) stays in the list and
@@ -261,8 +338,10 @@ back reuses the original pipeline. A driver failure building the scene sampler f
 | `runtime/gfx/vk/vk_fxaa.c` | identification of the game composite and the host fragment which samples its scene |
 | `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines (compute by translation, made ahead or at the first dispatch), the cache file and its saver |
 | `runtime/gfx/vk/vk_pipe_keys.c` | the key list: records, the file, its checks |
-| `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the threads, the device checks, the counts |
+| `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the union of the two lists, the threads, the device checks, the counts |
+| `runtime/gfx/vk/vk_pipe_states.c` | the shipped list: its text read and written, its depth formats for this device, where it is found |
 | `tools/gfx/pipe_keys.py` | the key list read without the runtime |
+| `tools/gfx/pipe_states.py` | the shipped list: key lists merged into it, its check |
 | `runtime/gfx/vk/vk_spirv.c` | module variants |
 | `runtime/gfx/vk/vk_spirv_position.c` | the position variant: a pushed viewport correction in the last stage before the rasteriser |
 | `runtime/gfx/vk/vk_shader.c` | modules and their variants per translation |

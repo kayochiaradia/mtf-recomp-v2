@@ -46,8 +46,10 @@ def fnv1a(data: bytes) -> int:
     return h or 1
 
 
-def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
-    """The records of a key file and what is wrong with it (empty: a whole, current file)."""
+def raw(data: bytes) -> tuple[list[tuple[int, bytes]], list[str]]:
+    """The whole records of a key file whose hash matches, each as (its index, the bytes of a version 2 record: a
+    version 1 record converted as the runtime converts it), and what is wrong with the file (empty: whole, current).
+    tools/gfx/pipe_states.py merges these into the shipped list."""
     problems: list[str] = []
     if len(data) < HEADER.size:
         return [], [f"{len(data)} bytes: no header"]
@@ -61,19 +63,30 @@ def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
     body = len(data) - HEADER.size
     if body != count * size:
         problems.append(f"{count} records said, {body} bytes after the header")
-    records = []
+    out = []
     for i in range(min(count, body // size)):
-        raw = data[HEADER.size + i * size : HEADER.size + (i + 1) * size]
-        (stored,) = struct.unpack_from("<Q", raw, size - 8)
-        if stored != fnv1a(raw[: size - 8]):
+        rec = data[HEADER.size + i * size : HEADER.size + (i + 1) * size]
+        (stored,) = struct.unpack_from("<Q", rec, size - 8)
+        if stored != fnv1a(rec[: size - 8]):
             problems.append(f"record {i}: its hash does not match its bytes")
             continue
+        body2 = rec[:keys_at] + bytes(32 * len(STAGES) - keys_at) + rec[keys_at : keys_at + STATE.size]
+        out.append((i, body2 + struct.pack("<Q", fnv1a(body2))))
+    return out, problems
+
+
+def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
+    """The records of a key file and what is wrong with it (empty: a whole, current file)."""
+    found, problems = raw(data)
+    keys_at = 32 * len(STAGES)
+    records = []
+    for i, rec in found:
         # fields: shader ids 0-4, vertex attributes 5-20, per-instance streams 21, sample mask 22, colour formats
         # 23-30, depth 31, stencil 32, blend targets 33, channel masks 34, blend 35-82, colour integer 83, topology
         # 84, samples 85, polygon mode 86, patch points 87, depth clamp 88, alpha to coverage 89, depth mode 90,
         # logic op 91, viewport correction pushed 92, padding 93-94, point size 95
-        f = STATE.unpack_from(raw, keys_at)
-        slots = {name: raw[32 * s : 32 * s + 32] for s, name in enumerate(STAGES[: LAYOUTS[version]])}
+        f = STATE.unpack_from(rec, keys_at)
+        slots = {name: rec[32 * s : 32 * s + 32] for s, name in enumerate(STAGES)}
         keys = {name: k.hex() for name, k in slots.items() if any(k)}
         records.append(
             {

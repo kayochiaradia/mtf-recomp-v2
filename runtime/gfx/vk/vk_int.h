@@ -185,6 +185,7 @@ const VkFmt *vk_format(int nvn);    // every NVN format has an entry (vk UNDEFIN
 const char *vk_format_name(int nvn);
 // The format the device can use for this NVN format as an image (depth fallbacks), and whether it is substituted.
 VkFormat vk_format_image(int nvn, int *substituted);
+VkFormat vk_format_device(VkFormat table_format, int *substituted);   // the same for a format of the table
 int vk_format_int_kind(VkFormat f);   // 1: an unsigned integer format, 2: a signed one, 0: any other
 VkImageAspectFlags vk_format_aspect(int nvn);
 
@@ -467,6 +468,7 @@ typedef struct {
 int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap);   // 1: a record this build can use (no device needed)
 void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[6]);   // st[5] ignored: a graphics pipeline
 void vk_keys_rec_make_compute(VkKeyRec *r, const VkShader *cs);   // a compute pipeline's record
+void vk_keys_rec_seal(VkKeyRec *r);   // its hash made from its bytes (a record built field by field)
 // A key file's bytes: its whole, valid, distinct records in *out (malloc'd; *bad: those refused). 1 when the file was
 // whole and current; 0 when it must be written again (why says why: another format, cut, a bad or repeated record).
 int vk_keys_parse(const uint8_t *data, size_t size, VkKeyRec **out, size_t *n, uint64_t *bad, char *why, size_t cap);
@@ -476,7 +478,24 @@ void vk_keys_note(const VkGfxKey *k, VkShader *const st[6]);   // a graphics pip
 void vk_keys_note_compute(const VkShader *cs);                 // a compute pipeline made for a dispatch (any thread)
 int vk_keys_flush(void);           // writes the list when it has something new (the cache saver; the end of the run)
 VkKeyRec *vk_keys_list(size_t *n); // a copy of the records read at the start (malloc'd), in the order first made
+// Records this PC's list does not take from now on (the shipped list's: this PC's list holds what it lacks).
+void vk_keys_hold_back(const VkKeyRec *r, size_t n);
 void vk_keys_close(void);
+
+// ---- the shipped pipeline state list (vk_pipe_states.c): assets/pipeline-states/pipeline-states.txt, a sorted text
+// list in the repository, merged from PCs' key lists by tools/gfx/pipe_states.py. doc: docs/dev/reference/vk-pipelines.md#the-shipped-list
+// A list's text (NUL-ended): its valid, distinct records in *out (malloc'd), in the order of the text, formats as the
+// table has them (not mapped to a device). 1 when every line was read; 0 when the header is wrong (no record) or a
+// line was refused (*bad counts them; why says the first, with its line number).
+int vk_states_parse(const char *text, VkKeyRec **out, size_t *n, uint64_t *bad, char *why, size_t cap);
+// The line of a record (no newline), as tools/gfx/pipe_states.py writes it; the length, 0 when cap is too small.
+size_t vk_states_line(const VkKeyRec *r, char *out, size_t cap);
+int vk_states_for_device(VkKeyRec *r);   // the depth formats this device uses for the table's (vk_format_device): 1 changed
+// The list's file: --vk-pipeline-states, or (that option at its default and its file missing) pipeline-states.txt beside
+// the executable. 1 when that file exists.
+int vk_states_path(char *out, size_t cap);
+// The start (--vk-prewarm-shipped 1): the list read, checked and mapped to this device (malloc'd; NULL: none, said why).
+VkKeyRec *vk_states_load(size_t *n);
 
 // ---- pipelines made ahead of their draws from the key list (vk_pipe_prewarm.c; the made table in vk_pipe.c).
 // doc: docs/dev/reference/vk-pipelines.md#made-ahead
@@ -485,6 +504,8 @@ void vk_prewarm_stop(void);        // the end: they stop after the one they are 
 uint64_t vk_prewarm_made(void);    // pipelines made ahead so far
 // Made ahead, skipped for a shader that cannot be loaded, for this device, failed; 1 when every thread is done.
 int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_device, uint64_t *failed);
+// The records taken at the start: this PC's list's, the shipped list's it lacked, and the shipped list's it held.
+void vk_prewarm_listed(size_t *own, size_t *shipped, size_t *both);
 // The pipeline of translation key tk (shader[]: VkShader.tid) made ahead by a prewarm thread into the made table:
 // 1 made (*ns its time), 0 made or being made already, -1 failed (its draw makes it).
 int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns);

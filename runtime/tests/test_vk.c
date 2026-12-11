@@ -756,10 +756,13 @@ static void rehash(VkKeyRec *r) {   // the record's FNV-1a, as vk_pipe_keys.c wr
     r->hash = h ? h : 1;
 }
 
-// Pipelines made ahead of their draws from the key list: a first back end replays the capture and writes the list; a
-// second one over the same folder, its pipeline cache deleted, makes the listed pipelines on its prewarm threads
-// before any draw, skipping one record whose shader has no files and one with a sample count no device has; then the
-// capture's draws take those pipelines (none made on the replay thread) and draw the same picture.
+// Pipelines made ahead of their draws from the key list and the shipped list: a first back end replays the capture and
+// writes the key list; a second one over the same folder, its pipeline cache deleted, its key list without the last
+// record and with one record whose shader has no files and one with a sample count no device has, and a shipped list
+// with that last record, the first one (which the key list holds too) and another record whose shader has no files,
+// makes the union's pipelines on its prewarm threads before any draw, skipping the three records it cannot make; then
+// the capture's draws take those pipelines (none made on the replay thread) and draw the same picture, and the key list
+// written at the end does not take the record only the shipped list holds.
 // doc: docs/dev/reference/vk-pipelines.md#made-ahead
 static void t_vk_prewarm(Cpu *c) {
     (void)c;
@@ -791,12 +794,29 @@ static void t_vk_prewarm(Cpu *c) {
     CHECK(more != NULL);
     if (!more) return free(rec);
     rec = more;
-    rec[n] = rec[0], memset(rec[n].key[0], 0xdd, 32), rehash(&rec[n]);   // no files with that key
-    rec[n + 1] = rec[0], rec[n + 1].state.samples = 64, rehash(&rec[n + 1]);   // no device has 64 samples
+    VkKeyRec last = rec[n - 1];   // the shipped list's alone
+    rec[n - 1] = rec[0], memset(rec[n - 1].key[0], 0xdd, 32), rehash(&rec[n - 1]);   // no files with that key
+    rec[n] = rec[0], rec[n].state.samples = 64, rehash(&rec[n]);   // no device has 64 samples
     size_t bytes = 0;
-    uint8_t *file = vk_keys_bytes(rec, n + 2, &bytes);
+    uint8_t *file = vk_keys_bytes(rec, n + 1, &bytes);
     CHECK(file && plat_file_replace(keys, file, bytes));
-    free(file), free(rec);
+    free(file);
+    // the shipped list: the last record, the first (also in the key list), one more whose shader has no files
+    VkKeyRec ship[3] = {last, rec[0], rec[0]};
+    memset(ship[2].key[1], 0xee, 32), rehash(&ship[2]);
+    char states[1100], text[4096] = "# the self-test's own\nmtf-pipeline-states 1\n";
+    snprintf(states, sizeof states, "%s", cfg_str("vk-pipeline-states"));
+    for (int i = 0; i < 3; i++) {
+        size_t at = strlen(text), len = vk_states_line(&ship[i], text + at, sizeof text - at - 2);
+        CHECK(len > 0);
+        text[at + len] = '\n', text[at + len + 1] = 0;
+    }
+    char folder[1100];
+    snprintf(folder, sizeof folder, "%s", states);
+    char *cut = strrchr(folder, '/');
+    if (cut) *cut = 0;
+    CHECK(plat_mkdir_p(folder) && plat_file_replace(states, text, strlen(text)));
+    free(rec);
     plat_file_delete(cache);
     gfx_host_set(replay_host());
     be = vk_backend_make(&cfg, why, sizeof why);
@@ -806,9 +826,12 @@ static void t_vk_prewarm(Cpu *c) {
     while (!vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed) && plat_now_ns() < end) plat_sleep_ns(1000000);
     CHECK(vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed));
     CHECK_EQ(made, n);
-    CHECK_EQ(skip_shader, 1);
+    CHECK_EQ(skip_shader, 2);
     CHECK_EQ(skip_device, 1);
     CHECK_EQ(failed, 0);
+    size_t own, shipped, both;
+    vk_prewarm_listed(&own, &shipped, &both);
+    CHECK(own == n + 1 && shipped == 2 && both == 1);
     uint64_t r0, r1, pfailed, ns, max_ns, loaded, waits, wait_ns, wait_max, used;
     vk_pipe_stats(&r0, &pfailed, &ns, &max_ns, &loaded);
     GfxBackend held = *be;
@@ -833,6 +856,11 @@ static void t_vk_prewarm(Cpu *c) {
     }
     be->finish();
     gfx_host_set(NULL);
+    plat_file_delete(states);   // the other tests' back ends read no shipped list
+    data = plat_file_read(keys, &size);   // this PC's list: its own records, not the one only the shipped list held
+    CHECK(data && vk_keys_parse(data, (size_t)size, &rec, &n, &bad, why, sizeof why) && n == own);
+    for (size_t i = 0; rec && i < n; i++) CHECK(rec[i].hash != last.hash);
+    free(data), free(rec);
 }
 
 // Translations loaded by key ahead of their first use (for pipelines made ahead of their draws), on any thread: a key with its files loads once however many threads ask at once; a wrong stage, a key with no files and a

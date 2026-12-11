@@ -17,7 +17,9 @@ the version yet, it builds without one, boots that build once until ldr:ro captu
 lifts the NRO into its slot and builds again with it (--no-capture stops after the first build). It also runs the NVN
 driver survey (tools/survey/nvn_driver.py) when its tables are missing or older than sdk. Every build makes the
 project's font set (tools/fonts/build_fonts.py, into build/fonts; kept while unchanged): the game reads it, and so do
-the settings menu and its golden-image self-test (docs/dev/reference/ui.md#text).
+the settings menu and its golden-image self-test (docs/dev/reference/ui.md#text). The shipped pipeline list
+(assets/pipeline-states/pipeline-states.txt) is copied beside each executable as pipeline-states.txt, where an
+installation's runtime finds it (docs/dev/reference/vk-pipelines.md#the-shipped-list).
 
 A game build for Windows ends with the launcher, build/MTF Recomp.exe, the program the player double-clicks
 (tools/build/launcher_exe.py: Rust, the toolchain launcher/rust-toolchain.toml pins; docs/dev/reference/launcher.md);
@@ -65,6 +67,7 @@ RUNTIME_FLAGS = ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter"]
 GEN_FLAGS = ["-O1", "-w"]
 INCLUDES = ["runtime", "runtime/core", "runtime/cpu", "runtime/sdk", "runtime/gfx"]
 WSL_DISTRO = "Ubuntu-24.04"
+STATES = ROOT / "assets" / "pipeline-states" / "pipeline-states.txt"   # the shipped pipeline list
 CAPTURE_TIMEOUT = 300   # seconds; the measured capture boot takes under 10 (docs/dev/reference/nro-capture.md)
 LAUNCHER = launcher_exe.OUT_NAME
 
@@ -365,6 +368,8 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
         if r.returncode:
             print(f"error: link failed:\n{r.stderr[-4000:]}")
             return False, time.perf_counter() - t0, ""
+    if STATES.is_file():   # the shipped pipeline list, read from beside the executable in an installation
+        runtime_files = [*runtime_files, (STATES, "pipeline-states.txt")]
     for f, name in runtime_files:   # SDL3.dll, libusb's files and renhdrum.dll go beside the executable
         to = out_dir / name
         if not to.is_file() or to.stat().st_size != f.stat().st_size or to.stat().st_mtime < f.stat().st_mtime:

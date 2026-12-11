@@ -207,15 +207,18 @@ const char *vk_format_name(int nvn) {
     return nvn > 0 && nvn < 256 && g_names[nvn] ? g_names[nvn] : "unknown";
 }
 
-// The image format on this device: packed 24-bit depth falls back to 32-bit float depth where the device lacks it
-// (the capability table's d24s8 row).
-VkFormat vk_format_image(int nvn, int *substituted) {
-    const VkFmt *f = vk_format(nvn);
+// A format of the table on this device: packed 24-bit depth falls back to 32-bit float depth where the device lacks
+// it (the capability table's d24s8 row). The shipped pipeline list holds the table's formats and maps them with this
+// (vk-pipelines.md#the-shipped-list).
+VkFormat vk_format_device(VkFormat f, int *substituted) {
     *substituted = 0;
-    if (f->vk == VK_FORMAT_D24_UNORM_S8_UINT && !g_vk.caps.d24s8) return *substituted = 1, VK_FORMAT_D32_SFLOAT_S8_UINT;
-    if (f->vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !g_vk.caps.x8d24) return *substituted = 1, VK_FORMAT_D32_SFLOAT;
-    return f->vk;
+    if (f == VK_FORMAT_D24_UNORM_S8_UINT && !g_vk.caps.d24s8) return *substituted = 1, VK_FORMAT_D32_SFLOAT_S8_UINT;
+    if (f == VK_FORMAT_X8_D24_UNORM_PACK32 && !g_vk.caps.x8d24) return *substituted = 1, VK_FORMAT_D32_SFLOAT;
+    return f;
 }
+
+// The image format on this device of an NVN format.
+VkFormat vk_format_image(int nvn, int *substituted) { return vk_format_device(vk_format(nvn)->vk, substituted); }
 
 VkImageAspectFlags vk_format_aspect(int nvn) {
     const VkFmt *f = vk_format(nvn);

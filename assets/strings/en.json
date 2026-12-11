@@ -166,6 +166,8 @@
 
   "setting.vk-prewarm.label": "Prepare graphics ahead",
   "setting.vk-prewarm.help": "At the start, prepares in the background the graphics states earlier sessions used, so a scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
+  "setting.vk-prewarm-shipped.label": "Prepare the game's list too",
+  "setting.vk-prewarm-shipped.help": "With Prepare graphics ahead on, also prepares at the start the graphics states that came with the game, gathered on other PCs, so a first start and a court you have not played yet do not stutter; this is the default. Off prepares only what this PC already drew: for comparing.",
   "setting.vk-shader-preload.label": "Load shaders at the start",
   "setting.vk-shader-preload.help": "At the start, loads every shader of the game in the background, so a scene's first frames do not wait to read them; this is the default. Off loads each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
 

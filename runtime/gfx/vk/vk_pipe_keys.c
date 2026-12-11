@@ -9,7 +9,9 @@
 // a version 1 file (graphics records of 392 bytes, before 2026-12-11) is read, converted, and written again as version
 // 2 at the end of the run; a cut file, one with bytes past its count or with a record whose hash or
 // fields are wrong keeps its whole, valid records and is written again. The file is written whole and atomically
-// (plat_file_replace) by the cache saver and at the end of the run, when there is something new. Adapted from
+// (plat_file_replace) by the cache saver and at the end of the run, when there is something new. The shipped list's
+// records (vk_pipe_states.c) are held back: put in the set of hashes, not in the list, so this PC's list keeps what the
+// shipped list lacks (vk-pipelines.md#the-shipped-list). Adapted from
 // mkw-recomp's pipe/vk_pipe_keys.c (MIT, 67e85335): the record of the state with the shaders named by key, the set of
 // record hashes, the rule for a cut file (THIRD_PARTY_NOTICES.md).
 #include <math.h>
@@ -21,12 +23,14 @@
 #include "vk_int.h"
 
 static const char MAGIC[8] = {'M', 'T', 'F', 'P', 'K', 'E', 'Y', 'S'};
-enum { KEYS_VERSION = 2, LEGACY_VERSION = 1, LEGACY_REC = 392, SEEN = 65536 };   // the set of hashes: twice MAX_RECS, a power of two
+// The set of hashes: this PC's records and those held back for the shipped list (each at most VK_KEYS_MAX), twice
+// that, a power of two
+enum { KEYS_VERSION = 2, LEGACY_VERSION = 1, LEGACY_REC = 392, SEEN = 131072 };
 typedef struct { char magic[8]; uint32_t version, rec_size, count, reserved; } KeysHeader;
 _Static_assert(sizeof(KeysHeader) == 24, "the key file's header is 24 bytes (tools/gfx/pipe_keys.py)");
 _Static_assert(sizeof(VkGfxKey) == 224 && offsetof(VkGfxKey, point_size) == 220, "VkGfxKey has no hidden padding");
 _Static_assert(sizeof(VkKeyRec) == 424 && offsetof(VkKeyRec, hash) == 416, "tools/gfx/pipe_keys.py reads this layout");
-_Static_assert(SEEN >= 2 * VK_KEYS_MAX, "the hash set stays at most half full");
+_Static_assert(SEEN >= 2 * (2 * VK_KEYS_MAX), "the hash set stays at most half full");
 
 static PlatMutex g_lock;            // everything below
 static VkKeyRec *g_rec;             // the file's records, then this run's new ones, in the order first made
@@ -35,7 +39,7 @@ static size_t g_written;            // records the file holds (as read, or as la
 static size_t g_from_file;          // records read from the file at the start (the first of g_rec)
 static int g_rewrite;              // the file must be written even with nothing new (refused, cut, bad records)
 static uint64_t *g_seen;            // open addressing; 0 empty. NULL: the list is not kept (--vk-prewarm 0)
-static uint64_t g_dropped, g_writes;
+static uint64_t g_dropped, g_writes, g_held;   // g_held: the shipped list's records held back (in g_seen, not g_rec)
 static char g_path[1200];
 
 static uint64_t rec_hash(const VkKeyRec *r) {
@@ -113,6 +117,8 @@ void vk_keys_rec_make_compute(VkKeyRec *r, const VkShader *cs) {
     r->hash = rec_hash(r);
 }
 
+void vk_keys_rec_seal(VkKeyRec *r) { r->hash = rec_hash(r); }
+
 // A version 1 record (five keys, the state, its own hash over 384 bytes) as a current one. 0 when its hash is wrong.
 static int legacy_rec(const uint8_t *src, VkKeyRec *r) {
     uint64_t h = 0xcbf29ce484222325ull, want;
@@ -184,7 +190,7 @@ void vk_keys_open(void) {
     snprintf(g_path, sizeof g_path, "%s/vk-pipeline-keys-%04x-%04x.bin", g_vkcfg.cache_dir, g_vk.props.vendorID,
              g_vk.props.deviceID);
     g_seen = calloc(SEEN, sizeof *g_seen);
-    g_rec = NULL, g_n = g_cap = g_written = g_from_file = 0, g_rewrite = 0, g_dropped = g_writes = 0;
+    g_rec = NULL, g_n = g_cap = g_written = g_from_file = 0, g_rewrite = 0, g_dropped = g_writes = g_held = 0;
     uint64_t size = 0, bad = 0;
     uint8_t *data = g_seen ? plat_file_read(g_path, &size) : NULL;
     int found = data != NULL;
@@ -263,12 +269,22 @@ VkKeyRec *vk_keys_list(size_t *n) {
     return r;
 }
 
+// doc: docs/dev/reference/vk-pipelines.md#the-shipped-list
+// The shipped list's records go into the set of hashes without being listed: a draw of one of them is not added to
+// this PC's list, which keeps what the shipped list lacks (what a merge into it needs). At most VK_KEYS_MAX.
+void vk_keys_hold_back(const VkKeyRec *r, size_t n) {
+    plat_mutex_lock(&g_lock);
+    for (size_t i = 0; g_seen && i < n && g_held < VK_KEYS_MAX; i++)
+        if (seen_add(g_seen, r[i].hash)) g_held++;
+    plat_mutex_unlock(&g_lock);
+}
+
 void vk_keys_close(void) {
     plat_mutex_lock(&g_lock);
     if (g_seen)
         rt_log("vk keys: %zu pipelines in the list at the end, %zu of them new this run; written %llu times; %llu not "
-               "listed (the list was full)", g_n, g_n - g_from_file, (unsigned long long)g_writes,
-               (unsigned long long)g_dropped);
+               "listed (the list was full); %llu of the shipped list's not listed here", g_n, g_n - g_from_file,
+               (unsigned long long)g_writes, (unsigned long long)g_dropped, (unsigned long long)g_held);
     free(g_rec), free(g_seen);
     g_rec = NULL, g_seen = NULL, g_n = g_cap = g_written = g_from_file = 0;
     plat_mutex_unlock(&g_lock);

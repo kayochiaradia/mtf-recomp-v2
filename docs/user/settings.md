@@ -321,6 +321,12 @@ comparing when a scene stutters or looks wrong.
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-prewarm`.
 
+**Prepare the game's list too** With Prepare graphics ahead on, also prepares at the start the graphics states that came
+with the game, gathered on other PCs, so a first start and a court you have not played yet do not stutter; this is the
+default. Off prepares only what this PC already drew: for comparing.
+
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-prewarm-shipped`.
+
 **Load shaders at the start** At the start, loads every shader of the game in the background, so a scene's first frames
 do not wait to read them; this is the default. Off loads each one when it is first drawn: for comparing when a scene
 stutters or looks wrong.

@@ -740,6 +740,30 @@
       }
     },
     {
+      "id": "vk-prewarm-shipped",
+      "label": "Prepare the game's list too",
+      "group": "Advanced",
+      "help": "With Prepare graphics ahead on, also prepares at the start the graphics states that came with the game, gathered on other PCs, so a first start and a court you have not played yet do not stutter; this is the default. Off prepares only what this PC already drew: for comparing.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-prewarm-shipped": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-prewarm-shipped": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-prewarm-shipped": "true"
+      }
+    },
+    {
       "id": "vk-shader-preload",
       "label": "Load shaders at the start",
       "group": "Advanced",

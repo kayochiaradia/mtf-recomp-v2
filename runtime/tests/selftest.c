@@ -153,6 +153,12 @@ int selftest_main(const char *only) {
     if (!st_folder("shaders", shaders, sizeof shaders) || !st_folder("captures", captures, sizeof captures)) return 2;
     cfg_set("shader-dir", shaders, "self-tests");
     cfg_set("capture-dir", captures, "self-tests");
+    // the shipped pipeline list holds the game's shaders: the tests' back ends read a list of their own (none unless
+    // gfx-vk-prewarm writes one), never the repository's or the one beside the program
+    char states[1100];
+    if (!st_folder("states", states, sizeof states)) return 2;
+    snprintf(states + strlen(states), sizeof states - strlen(states), "/pipeline-states.txt");
+    cfg_set("vk-pipeline-states", states, "self-tests");
     if (!mem_init(synth_base, synth_base + 2 * WINDOW)) return 2;
     if (!mem_module_commit(synth_base, WINDOW)) return 2;
     memcpy((void *)(uintptr_t)synth_base, synth_words, synth_word_count * 4);

@@ -4,6 +4,7 @@
 //   gfx-vk-indirect   what an indirect draw needs from the device (vk_exec_indirect.c)
 //   gfx-vk-viewport   a viewport past the device's limits: the target's extent and the clip-space correction
 //   gfx-vk-pipe-keys  the pipeline key list's file format (vk_pipe_keys.c)
+//   gfx-vk-pipe-states  the shipped pipeline list's text (vk_pipe_states.c)
 //   gfx-vk-caps       the capability table's answers on made-up devices: shader needs, a compute workgroup, the
 //                     vertex bindings of a 16-binding device, the sampler and depth bounds a device allows
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
@@ -533,6 +534,131 @@ static void t_vk_pipe_keys(Cpu *c) {
     CHECK(!whole && bad == 1);
 }
 
+// The shipped pipeline list's text (vk_pipe_states.c): the fixture tests/test_pipe_states.py writes and reads (the same
+// text, the same three record hashes), each field where VkGfxKey has it and the defaults of the fields a line leaves out,
+// every line written back as it was, the depth formats a device without D24 uses, spaces before and between fields, and
+// every way a line or the header can be wrong: the line refused alone, the others kept. doc: docs/dev/reference/vk-pipelines.md#the-shipped-list
+static const char STATES_GOLDEN[] =
+    "# made-up records: a compute pipeline, a graphics one with most fields, one with a geometry stage\n"
+    "mtf-pipeline-states 1\n"
+    "cs=1111111111111111111111111111111111111111111111111111111111111111\n"
+    "vs=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1 "
+    "fs=b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2 va0=a40000 va3=1 inst=4 ct0=37 ct1=43 "
+    "depth=129 stencil=129 blend=1 cmask=fffffff0 bl0=010203040506 patch=4 vpfix=1 psize=40000000\n"
+    "vs=c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3 "
+    "gs=d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4 smask=f depth=125 topo=0 samples=4\n";
+static const uint64_t STATES_HASHES[3] = {0x8cd8c7b98afe27c5ull, 0x61ce9ec5029165cbull, 0x7a7a8d69231b2cfbull};
+
+static size_t states_of(const char *text, int *whole, uint64_t *bad) {
+    VkKeyRec *r = NULL;
+    size_t n = 0;
+    char why[300];
+    *whole = vk_states_parse(text, &r, &n, bad, why, sizeof why);
+    free(r);
+    return n;
+}
+
+static void t_vk_pipe_states(Cpu *c) {
+    (void)c;
+    VkKeyRec *r = NULL;
+    size_t n = 0;
+    uint64_t bad = 0;
+    char why[300], line[1200];
+    CHECK_EQ(vk_states_parse(STATES_GOLDEN, &r, &n, &bad, why, sizeof why), 1);
+    CHECK(n == 3 && bad == 0 && r);
+    if (!r || n != 3) return free(r);
+    const char *body = strchr(strchr(STATES_GOLDEN, '\n') + 1, '\n') + 1;   // the records' lines
+    for (size_t i = 0; i < 3; i++) {
+        CHECK_EQ(r[i].hash, STATES_HASHES[i]);
+        CHECK(vk_keys_rec_check(&r[i], why, sizeof why));
+        size_t len = vk_states_line(&r[i], line, sizeof line);
+        const char *end = strchr(body, '\n');
+        CHECK(len == (size_t)(end - body) && !memcmp(line, body, len));   // written back as it was
+        body = end + 1;
+    }
+    CHECK(r[0].key[5][0] == 0x11 && r[0].key[0][0] == 0 && r[0].state.samples == 0 && r[0].state.sample_mask == 0);
+    const VkGfxKey *k = &r[1].state;
+    CHECK(r[1].key[0][31] == 0xa1 && r[1].key[1][0] == 0xb2 && r[1].key[2][0] == 0);
+    CHECK(k->vattr[0] == 0xa40000 && k->vattr[3] == 1 && k->vinstance == 4 && k->sample_mask == 1);
+    CHECK(k->color_fmt[0] == 37 && k->color_fmt[1] == 43 && k->depth_fmt == 129 && k->stencil_fmt == 129);
+    CHECK(k->blend_enable == 1 && k->channel_mask == 0xfffffff0 && k->blend[0][0] == 1 && k->blend[0][5] == 6);
+    CHECK(k->topology_class == 3 && k->samples == 1 && k->polygon_mode == 2 && k->patch_points == 4);
+    CHECK(k->depth_minus_one == 1 && k->logic_op == 3 && k->vp_fix == 1 && k->point_size == 2.0f && !k->shader[0]);
+    k = &r[2].state;
+    CHECK(r[2].key[2][0] == 0xd4 && k->sample_mask == 0xf && k->depth_fmt == 125 && k->stencil_fmt == 0);
+    CHECK(k->topology_class == 0 && k->samples == 4 && k->patch_points == 3 && k->point_size == 1.0f);
+    // a device without D24 depth: the substitutes vk_format_image gives its images, the hash made again
+    VkCaps saved = g_vk.caps;
+    g_vk.caps.d24s8 = 0, g_vk.caps.x8d24 = 0;
+    VkKeyRec m[3];
+    memcpy(m, r, sizeof m);
+    CHECK_EQ(vk_states_for_device(&m[0]), 0);
+    CHECK_EQ(vk_states_for_device(&m[1]), 1);
+    CHECK_EQ(vk_states_for_device(&m[2]), 1);
+    CHECK(m[1].state.depth_fmt == VK_FORMAT_D32_SFLOAT_S8_UINT);
+    CHECK(m[1].state.stencil_fmt == VK_FORMAT_D32_SFLOAT_S8_UINT && m[2].state.depth_fmt == VK_FORMAT_D32_SFLOAT);
+    CHECK(m[1].hash != r[1].hash && vk_keys_rec_check(&m[1], why, sizeof why));
+    g_vk.caps.d24s8 = 1, g_vk.caps.x8d24 = 1;
+    memcpy(m, r, sizeof m);
+    CHECK(!vk_states_for_device(&m[1]) && !vk_states_for_device(&m[2]) && !memcmp(m, r, sizeof m));
+    g_vk.caps = saved;
+    free(r);
+
+    // each bad line refused alone; the others kept
+    static const char *BAD[] = {
+        " foo=1",                // not a field
+        " va0=1 va0=2",          // given twice
+        " ct0=37=1",             // not a value
+        " inst=04",              // a leading zero
+        " samples=300",          // past a byte
+        " samples=3",            // not a power of two (vk_keys_rec_check)
+        " va16=1",               // no 17th attribute
+        " va01=1",               // an index with a leading zero
+        " psize=7fc00000",       // NaN
+        " ct0=5000",             // not a format
+        " cs=1111111111111111111111111111111111111111111111111111111111111111",   // cs not first
+        " gs=A4",                // not a key
+    };
+    enum { NBAD = sizeof BAD / sizeof *BAD };
+    size_t cap = sizeof STATES_GOLDEN + NBAD * 120 + 400;
+    char *text = malloc(cap);
+    if (!text) return;
+    size_t at = (size_t)snprintf(text, cap, "%s", STATES_GOLDEN);
+    static const char VS[] = "vs=c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+    for (int i = 0; i < NBAD; i++) at += (size_t)snprintf(text + at, cap - at, "%s%s\n", VS, BAD[i]);
+    snprintf(text + at, cap - at, "cs=1111111111111111111111111111111111111111111111111111111111111111 ct0=37\n"
+             "fs=b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\n");   // a state on cs; no vs
+    int whole;
+    CHECK_EQ(states_of(text, &whole, &bad), 3);
+    CHECK(!whole && bad == NBAD + 2);
+    // a repeated record is kept once; CRLF line ends read the same; the header wrong or missing gives none
+    at = (size_t)snprintf(text, cap, "%s", STATES_GOLDEN);
+    snprintf(text + at, cap - at, "cs=1111111111111111111111111111111111111111111111111111111111111111\n");
+    CHECK_EQ(states_of(text, &whole, &bad), 3);
+    CHECK(whole && bad == 0);
+    at = 0;
+    for (const char *p = STATES_GOLDEN; *p && at + 2 < cap; p++) {
+        if (*p == '\n') text[at++] = '\r';
+        text[at++] = *p;
+    }
+    text[at] = 0;
+    CHECK_EQ(states_of(text, &whole, &bad), 3);
+    CHECK(whole);
+    at = (size_t)snprintf(text, cap, "%s", STATES_GOLDEN);   // spaces before and between fields: the same records
+    snprintf(text + at, cap - at, "  cs=1111111111111111111111111111111111111111111111111111111111111111 \n"
+             " vs=c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3  "
+             "gs=d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4 smask=f   depth=125 topo=0 samples=4\n");
+    CHECK_EQ(states_of(text, &whole, &bad), 3);
+    CHECK(whole && bad == 0);
+    CHECK_EQ(states_of("mtf-pipeline-states 2\ncs=11\n", &whole, &bad), 0);
+    CHECK(!whole);
+    CHECK_EQ(states_of("# a comment only\n", &whole, &bad), 0);
+    CHECK(!whole);
+    CHECK_EQ(states_of("", &whole, &bad), 0);
+    CHECK(!whole);
+    free(text);
+}
+
 // What a device without a feature or with the least limits Vulkan allows makes of a program's needs, on made-up
 // capabilities (vk_caps.c, vk_state.c): no GPU. What no made-up device can show (a driver's own answer) stays untested.
 // doc: docs/dev/reference/vk-caps.md#how-to-test-it
@@ -620,6 +746,7 @@ const SelfTest st_vk_parts[] = {
     {"gfx-vk-indirect", NULL, t_vk_indirect},
     {"gfx-vk-viewport", NULL, t_vk_viewport},
     {"gfx-vk-pipe-keys", NULL, t_vk_pipe_keys},
+    {"gfx-vk-pipe-states", NULL, t_vk_pipe_states},
     {"gfx-vk-caps", NULL, t_vk_caps},
     {NULL, NULL, NULL},
 };

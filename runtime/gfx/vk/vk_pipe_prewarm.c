@@ -1,6 +1,11 @@
-// Pipelines made ahead of their draws (--vk-prewarm 1): at the start, a few background threads make the graphics
-// pipelines of the key list (vk_pipe_keys.c), the ones earlier runs made for draws, while the game boots, so that the
-// replay thread finds them made instead of making each at its first draw. doc: docs/dev/reference/vk-pipelines.md#made-ahead
+// Pipelines made ahead of their draws (--vk-prewarm 1): at the start, a few background threads make the pipelines of
+// this PC's key list (vk_pipe_keys.c), the ones earlier runs made for draws and dispatches, and of the shipped list
+// (vk_pipe_states.c, --vk-prewarm-shipped 1), the ones other PCs made, while the game boots, so that the replay thread
+// finds them made instead of making each at its first draw. doc: docs/dev/reference/vk-pipelines.md#made-ahead
+//
+// The union is taken once: this PC's records in the order they were first made, then the shipped list's records this
+// PC's list does not hold; compute records before all graphics ones. Each record keeps where it came from, so the end
+// of the run counts what the shipped list added and what of it this device could not use.
 //
 // Each record's shaders are loaded by key (vk_shader_by_key: the translation, not yet any game shader); a record whose
 // shader cannot be loaded, or whose state this device cannot make (a format, a sample count, a stage, a limit), is
@@ -19,13 +24,16 @@ enum { MAX_THREADS = 6, DEVICE_LOGS = 8 };
 static PlatThread *g_thr[MAX_THREADS];
 static int g_nthr;
 static VkKeyRec *g_list;
-static size_t g_n;
+static uint8_t *g_shipped;               // per record of g_list: 1 when only the shipped list holds it
+static size_t g_n, g_own, g_from_shipped, g_in_both;
 static size_t g_next;                    // the next record to take (atomic)
 static int g_stop;                       // the run ends: take no more (atomic)
 static int g_running;                    // threads not yet done (atomic)
 static uint64_t g_t0, g_end_ns;          // the start; when the last thread was done
 // atomics: made, their time and the longest, failed, skipped (a shader, the device), made already by a draw
 static uint64_t g_made, g_ns, g_max_ns, g_failed, g_skip_shader, g_skip_device, g_already, g_device_logs, g_compute;
+// the same for the records only the shipped list holds: made, skipped for a shader, for the device
+static uint64_t g_s_made, g_s_skip_shader, g_s_skip_device;
 
 static void add(uint64_t *v, uint64_t n) { __atomic_add_fetch(v, n, __ATOMIC_RELAXED); }
 
@@ -98,46 +106,51 @@ static int any(const uint8_t *p, size_t n) {
     return 0;
 }
 
+static void made(int shipped, uint64_t ns) {
+    add(&g_made, 1), add(&g_ns, ns), max_of(&g_max_ns, ns);
+    if (shipped) add(&g_s_made, 1);
+}
+
+static void skipped_shader(int shipped) {   // vk_shader.c logs why, once per translation
+    add(&g_skip_shader, 1);
+    if (shipped) add(&g_s_skip_shader, 1);
+}
+
 // A compute record: the translation by key, then its pipeline into the compute table (vk_pipe.c compute_for).
-static void make_compute(const VkKeyRec *r) {
+static void make_compute(const VkKeyRec *r, int shipped) {
     char key[65];
     hex(r->key[5], key);
     VkShader *cs = vk_shader_by_key(key, 5);
-    if (!cs || !cs->module) {   // vk_shader.c logs why, once per translation
-        add(&g_skip_shader, 1);
-        return;
-    }
+    if (!cs || !cs->module) return skipped_shader(shipped);
     uint64_t ns = 0;
     int got = vk_pipe_make_compute_ahead(cs, &ns);
-    if (got > 0) add(&g_made, 1), add(&g_ns, ns), max_of(&g_max_ns, ns), add(&g_compute, 1);
+    if (got > 0) made(shipped, ns), add(&g_compute, 1);
     else if (got == 0) add(&g_already, 1);
     else add(&g_failed, 1);
 }
 
-static void make_one(const VkKeyRec *r) {
-    if (any(r->key[5], 32)) return make_compute(r);
+static void make_one(const VkKeyRec *r, int shipped) {
+    if (any(r->key[5], 32)) return make_compute(r, shipped);
     VkShader *st[6] = {0};
     char key[65], why[160];
     for (int i = 0; i < 5; i++) {
         if (!any(r->key[i], 32)) continue;
         hex(r->key[i], key);
-        if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) {   // vk_shader.c logs why, once per translation
-            add(&g_skip_shader, 1);
-            return;
-        }
+        if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) return skipped_shader(shipped);
     }
     if (!device_ok(&r->state, st, why, sizeof why)) {
         if (__atomic_fetch_add(&g_device_logs, 1, __ATOMIC_RELAXED) < DEVICE_LOGS)
-            rt_log("vk prewarm: a listed pipeline (vs %.12s) is not made ahead: this device lacks %s; its draw makes it",
-                   st[0]->key, why);
+            rt_log("vk prewarm: a listed pipeline (vs %.12s%s) is not made ahead: this device lacks %s; its draw makes it",
+                   st[0]->key, shipped ? ", of the shipped list" : "", why);
         add(&g_skip_device, 1);
+        if (shipped) add(&g_s_skip_device, 1);
         return;
     }
     VkGfxKey tk = r->state;
     for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
     uint64_t ns = 0;
     int got = vk_pipe_make_ahead(&tk, st, &ns);   // 1 made, 0 made or being made by another thread, -1 failed
-    if (got > 0) add(&g_made, 1), add(&g_ns, ns), max_of(&g_max_ns, ns);
+    if (got > 0) made(shipped, ns);
     else if (got == 0) add(&g_already, 1);
     else add(&g_failed, 1);
 }
@@ -149,7 +162,7 @@ static void worker(void *arg) {
         if (__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) break;
         size_t i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED);
         if (i >= g_n) break;
-        make_one(&g_list[i]);
+        make_one(&g_list[i], g_shipped[i]);
     }
     if (!__atomic_sub_fetch(&g_running, 1, __ATOMIC_ACQ_REL)) __atomic_store_n(&g_end_ns, plat_now_ns(), __ATOMIC_RELEASE);
 }
@@ -162,28 +175,67 @@ int vk_prewarm_thread_count(void) {
     return n < 1 ? 1 : n > MAX_THREADS ? MAX_THREADS : (int)n;
 }
 
+// The union of this PC's records (first) and the shipped list's (vk_states_load) into g_list and g_shipped, compute
+// records first: a dispatch has no draw's slack, and there are few (6 or 7 in a run, 2026-12-08). The shipped list's
+// records are held back from this PC's list (vk_keys_hold_back). 0 when out of host memory (this PC's list alone, in
+// its order, is kept then).
+// doc: docs/dev/reference/vk-pipelines.md#the-shipped-list
+static int take_union(VkKeyRec *own, size_t n_own) {
+    size_t n_ship = 0;
+    VkKeyRec *ship = vk_states_load(&n_ship);
+    size_t total = n_own + n_ship, cap = 1;
+    while (cap < 2 * total) cap <<= 1;
+    VkKeyRec *all = malloc((total ? total : 1) * sizeof *all);
+    uint8_t *from = malloc(total ? total : 1);
+    uint64_t *set = calloc(cap, sizeof *set);
+    if (!all || !from || !set) {
+        free(all), free(from), free(set), free(ship);
+        rt_log("vk prewarm: out of host memory: the shipped list is not used this run");
+        g_list = own, g_n = g_own = n_own, g_shipped = calloc(n_own ? n_own : 1, 1);
+        return 0;
+    }
+    if (ship) vk_keys_hold_back(ship, n_ship);
+    size_t k = 0;
+    for (int pass = 0; pass < 4; pass++) {   // compute of this PC's, of the shipped list's, then graphics the same way
+        const VkKeyRec *src = pass & 1 ? ship : own;
+        size_t n = pass & 1 ? n_ship : n_own;
+        for (size_t i = 0; i < n; i++) {
+            if (any(src[i].key[5], 32) != (pass < 2)) continue;
+            size_t j = (size_t)src[i].hash & (cap - 1);
+            while (set[j] && set[j] != src[i].hash) j = (j + 1) & (cap - 1);
+            if (set[j]) {
+                g_in_both++;   // only a shipped record can repeat one: each list holds a record once
+                continue;
+            }
+            set[j] = src[i].hash, all[k] = src[i], from[k++] = (uint8_t)(pass & 1);
+            g_from_shipped += pass & 1;
+        }
+    }
+    free(set), free(ship), free(own);
+    g_list = all, g_shipped = from, g_n = k, g_own = n_own;
+    return 1;
+}
+
 void vk_prewarm_start(void) {
     g_next = 0, g_stop = 0, g_nthr = 0, g_running = 0, g_end_ns = 0, g_device_logs = 0;
     g_made = g_ns = g_max_ns = g_failed = g_skip_shader = g_skip_device = g_already = g_compute = 0;
-    g_list = vk_keys_list(&g_n);
-    if (!g_n) return;
-    // The compute pipelines first: a dispatch has no draw's slack, and there are few (6 or 7 in a run, 2026-12-08)
-    VkKeyRec *sorted = malloc(g_n * sizeof *sorted);
-    if (sorted) {
-        size_t k = 0;
-        for (int pass = 0; pass < 2; pass++)
-            for (size_t i = 0; i < g_n; i++)
-                if (any(g_list[i].key[5], 32) == !pass) sorted[k++] = g_list[i];
-        free(g_list), g_list = sorted;
-    }
+    g_s_made = g_s_skip_shader = g_s_skip_device = 0;
+    g_own = g_from_shipped = g_in_both = 0;
+    size_t n_own = 0;
+    VkKeyRec *own = vk_keys_list(&n_own);
+    take_union(own, n_own);
+    if (!g_n || !g_list || !g_shipped) return;
     int want = vk_prewarm_thread_count();
     g_t0 = plat_now_ns();
     g_running = want;
     for (int i = 0; i < want; i++)
         if ((g_thr[g_nthr] = plat_thread_start(worker, NULL, 1 << 20, "vk-prewarm"))) g_nthr++;
     if (g_nthr < want) __atomic_sub_fetch(&g_running, want - g_nthr, __ATOMIC_ACQ_REL);
-    rt_log("vk prewarm: making the %zu listed pipelines ahead of their draws on %d threads", g_n, g_nthr);
+    rt_log("vk prewarm: making the %zu listed pipelines ahead of their draws on %d threads (%zu of this PC's list, %zu "
+           "more of the shipped list, whose other %zu this PC's list holds)", g_n, g_nthr, g_own, g_from_shipped, g_in_both);
 }
+
+void vk_prewarm_listed(size_t *own, size_t *shipped, size_t *both) { *own = g_own, *shipped = g_from_shipped, *both = g_in_both; }
 
 uint64_t vk_prewarm_made(void) { return __atomic_load_n(&g_made, __ATOMIC_RELAXED); }
 
@@ -208,7 +260,11 @@ void vk_prewarm_stop(void) {
                (unsigned long long)g_skip_device, (unsigned long long)g_already,
                g_end_ns ? "the list was done" : "the run ended first", (unsigned long long)used,
                (unsigned long long)waits, wait_ns / 1e6, wait_max / 1e6);
+        if (g_from_shipped)
+            rt_log("vk prewarm: of the %zu only the shipped list holds: %llu made ahead, %llu skipped for a shader that "
+                   "cannot be loaded and %llu for this device", g_from_shipped, (unsigned long long)g_s_made,
+                   (unsigned long long)g_s_skip_shader, (unsigned long long)g_s_skip_device);
     }
-    free(g_list);
-    g_list = NULL, g_n = 0, g_nthr = 0;
+    free(g_list), free(g_shipped);
+    g_list = NULL, g_shipped = NULL, g_n = 0, g_nthr = 0;
 }

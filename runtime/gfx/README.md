@@ -66,7 +66,8 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_shader_pack.c` | The pack of a shader folder (`shaders.pack`): its reader (held in memory, or lazily an entry at a time for the big static one), its checks against the loose files, the interface record's decoder (`vk-shaders.md#the-pack`, `#the-static-pack`) |
 | `vk_shader_preload.c` | Every translation of the packs loaded at the start on background threads (`vk-shaders.md#loaded-at-the-start`) |
 | `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
-| `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start (`vk-pipelines.md#made-ahead`) |
+| `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start: this PC's key list and the shipped list, each pipeline once (`vk-pipelines.md#made-ahead`) |
+| `vk_pipe_states.c` | The shipped pipeline list (`assets/pipeline-states/`): its text read and written, its depth formats for this device, where it is found (`vk-pipelines.md#the-shipped-list`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
 | `vk_present.c`, `vk_present_mode.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |

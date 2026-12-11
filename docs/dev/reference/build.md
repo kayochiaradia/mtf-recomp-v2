@@ -26,7 +26,10 @@ map 64 GiB, the modules) and the game's pool alone is 9.6 GiB, far beyond the 4 
    clang's `-MD` dependency files) or its flags change (a flags hash is stored beside each object).
 4. **Third-party libraries.** Before compiling, `tools/build/deps.py` makes sure the pinned libraries are built for the
    variant (below); only `runtime/video/vdec_vpx.c` sees their headers.
-5. **Link.** One executable per variant, with `-Wl,--disable-high-entropy-va` on Windows (decision 0001).
+5. **Link.** One executable per variant, with `-Wl,--disable-high-entropy-va` on Windows (decision 0001). The
+   libraries' DLLs and the shipped pipeline list (`assets/pipeline-states/pipeline-states.txt`, as
+   `pipeline-states.txt`: `vk-pipelines.md#the-shipped-list`) are copied beside it, where an installation's runtime
+   finds them.
 
 ### CPU variants
 

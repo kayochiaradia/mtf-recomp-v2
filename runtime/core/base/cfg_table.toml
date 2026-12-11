@@ -594,6 +594,22 @@ max = 1
 help = "make the graphics pipelines earlier runs made for draws ahead of their draws, on background threads at the start, from the list kept beside the pipeline cache (vk-pipeline-keys-<vendor>-<device>.bin) (0: no list read or written, each pipeline made at its first draw, as before 2026-12-08; vk-pipelines.md#made-ahead)"
 
 [[option]]
+key = "vk-prewarm-shipped"
+env = "MTF_VK_PREWARM_SHIPPED"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "with --vk-prewarm 1, also make ahead the pipelines of the list shipped with the game (--vk-pipeline-states), which other PCs made, so a first start and a court never played here find them made (0: this PC's list only, as before 2026-12-11; vk-pipelines.md#the-shipped-list)"
+
+[[option]]
+key = "vk-pipeline-states"
+env = "MTF_VK_PIPELINE_STATES"
+type = "str"
+default = "@assets/pipeline-states/pipeline-states.txt"
+help = "the shipped pipeline list read with --vk-prewarm-shipped 1; at its default, pipeline-states.txt beside the program when the checkout's file is missing (an installation; vk-pipelines.md#the-shipped-list)"
+
+[[option]]
 key = "vk-shader-preload"
 env = "MTF_VK_SHADER_PRELOAD"
 type = "bool"
@@ -1190,6 +1206,13 @@ applies = "live"
 
 [[row]]
 setting = "vk-prewarm"
+page = "advanced"
+section = "shaders"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-prewarm-shipped"
 page = "advanced"
 section = "shaders"
 kind = "toggle"
