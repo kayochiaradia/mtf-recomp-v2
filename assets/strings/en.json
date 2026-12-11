@@ -240,6 +240,9 @@
   "setting.vk-serial.label": "Wait for each GPU job",
   "setting.vk-serial.help": "Waits for every graphics job before the next, so one the GPU fails on is named in the log. Much slower. Off, the default, lets jobs overlap.",
 
+  "setting.wait-stats.label": "Measure thread waits",
+  "setting.wait-stats.help": "Record how long threads wait for locks and how quickly they resume. Enable this before restarting to collect a log for slow frames.",
+
   "setting.hid-batch.label": "Batch controller updates",
   "setting.hid-batch.help": "Each round of controller readings is written into the game's memory in one go; this is the default. Off writes each reading on its own, which is slower: for comparing only.",
 

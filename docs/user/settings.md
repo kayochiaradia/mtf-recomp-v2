@@ -380,6 +380,11 @@ Much slower. Off, the default, lets jobs overlap.
 
 Default: Off. Takes effect at once. In `settings.toml`: `vk-serial`.
 
+**Measure thread waits** Record how long threads wait for locks and how quickly they resume. Enable this before
+restarting to collect a log for slow frames.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `wait-stats`.
+
 ### Input and system
 
 **Batch controller updates** Each round of controller readings is written into the game's memory in one go; this is the

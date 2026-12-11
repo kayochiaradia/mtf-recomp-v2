@@ -39,14 +39,48 @@ RtThread *g_threads;
 static int g_alive;
 static uint64_t g_next_id = FIRST_THREAD_ID;
 
-void kern_lock(void) { plat_mutex_lock(&G); }
+static KernWaitStats g_wait_stats;
+static uint64_t g_interval_max_ns;
+static int g_measure_waits;   // set once at kernel init, host threads can already be running
+static int measure_waits(void) { return __atomic_load_n(&g_measure_waits, __ATOMIC_RELAXED); }
+const unsigned kern_handover_upper_us[HANDOVER_BUCKETS - 1] = {8, 16, 32, 64, 128, 256, 512, 1000, 2000, 4000};
+
+// doc: docs/dev/reference/threads.md#wait-counters
+void kern_lock(void) {
+    if (!measure_waits()) {
+        plat_mutex_lock(&G);
+        return;
+    }
+    if (plat_mutex_trylock(&G)) return;
+    uint64_t start = plat_now_ns();
+    plat_mutex_lock(&G);
+    g_wait_stats.lock_wait_ns += plat_now_ns() - start;
+    g_wait_stats.lock_contended++;
+}
+
+// doc: docs/dev/reference/threads.md#wait-counters
+int kern_wait_stats_read(KernWaitStats *totals, uint64_t *interval_max_ns) {
+    if (!measure_waits()) return 0;
+    plat_mutex_lock(&G);   // reading the counters must not charge the reader's acquisition
+    *totals = g_wait_stats;
+    if (interval_max_ns) {
+        *interval_max_ns = g_interval_max_ns;
+        g_interval_max_ns = 0;
+    }
+    plat_mutex_unlock(&G);
+    return 1;
+}
+
 void kern_unlock(void) { plat_mutex_unlock(&G); }
 RtThread *kern_self(void) { return tls_self; }
 RtThread *kern_thread_of(Cpu *c) { return (RtThread *)c->thread; }
 const KProcessInfo *kern_process(void) { return &g_proc; }
 uint64_t kern_process_id(void) { return 0x81; }   // an application's process id; system processes take the low ids
 
-void kern_init(const KProcessInfo *p) { g_proc = *p; }
+void kern_init(const KProcessInfo *p) {
+    g_proc = *p;
+    __atomic_store_n(&g_measure_waits, cfg_bool("wait-stats"), __ATOMIC_RELAXED);
+}
 
 // ---- virtual cores. doc: docs/dev/reference/threads.md#virtual-cores
 static RtThread *core_owner[NCORE];
@@ -154,9 +188,24 @@ void kern_core_enter(void) {
 }
 
 // ---- sleeping and waking (G held)
+// doc: docs/dev/reference/threads.md#wait-counters
+static void record_handover(uint64_t ns) {
+    g_wait_stats.handovers++;
+    g_wait_stats.handover_ns += ns;
+    if (ns > g_wait_stats.handover_max_ns) g_wait_stats.handover_max_ns = ns;
+    if (ns > g_interval_max_ns) g_interval_max_ns = ns;
+    unsigned bucket = 0;
+    while (bucket < HANDOVER_BUCKETS - 1 && ns >= kern_handover_upper_us[bucket] * 1000u) bucket++;
+    g_wait_stats.histogram[bucket]++;
+}
+
+// doc: docs/dev/reference/threads.md#wait-counters
 int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
+    int kind = t->wait_kind;   // a condition waiter can be requeued on the mutex during this single sleep
     core_put_locked(t);
-    uint64_t end = timeout_ns >= 0 ? plat_now_ns() + (uint64_t)timeout_ns : 0;
+    int measuring = measure_waits();
+    uint64_t start = timeout_ns >= 0 || measuring ? plat_now_ns() : 0;
+    uint64_t end = timeout_ns >= 0 ? start + (uint64_t)timeout_ns : 0;
     while (!t->woken) {
         if (timeout_ns < 0) {
             plat_cond_wait(&t->cv, &G);
@@ -171,12 +220,22 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
     else t->n_wait++, t->n_timeout += !woke;
     t->wait_kind = WK_NONE;
     core_take_locked(t);
+    if (!measuring) return woke;
+    uint64_t resumed = plat_now_ns();
+    g_wait_stats.sleeps[kind]++;
+    g_wait_stats.asleep_ns[kind] += resumed - start;
+    if (t->handover_start_ns) {
+        record_handover(resumed - t->handover_start_ns);
+        t->handover_start_ns = 0;
+    }
     return woke;
 }
 
+// doc: docs/dev/reference/threads.md#wait-counters
 void thread_wake_locked(RtThread *t, uint32_t result) {
     t->wait_result = result;
     t->woken = 1;
+    if (t->wait_kind == WK_MUTEX && result == R_OK && measure_waits()) t->handover_start_ns = plat_now_ns();
     plat_cond_signal(&t->cv);
 }
 

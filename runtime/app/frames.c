@@ -3,9 +3,10 @@
 //
 // <log>-frames.tsv: the frame, when the console's display shows it, when it was presented (host time from the run's
 // start), the CPU time the presenting thread used since its previous present, the whole process's CPU time since the
-// previous present, and the process's memory every 60 frames. The summary goes to the log at the end.
+// previous present, the process's memory every 60 frames, and kernel waits completed between presents.
 #include "frames.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -14,12 +15,14 @@
 #include "base/perf_frames.h"
 #include "base/prof.h"
 #include "kernel/kernel.h"
+#include "kernel/wait_stats.h"
 #include "platform/platform.h"
 
 static FILE *g_tsv;
 static uint64_t g_start, g_last_wall, g_last_cpu, g_last_proc, g_limit_frames, g_limit_ns;
 static uint64_t g_frames, g_cpu_sum, g_cpu_max, g_gap_sum, g_gap_max, g_over_period;
 static uint64_t g_mem_peak;
+static KernWaitStats g_last_waits;
 static RtThread *g_presenter;   // the guest thread of the last present (its CPU time is per thread)
 static uint64_t g_last_run;     // the monitor's clock of that thread at its last present while shown; 0: none
 
@@ -41,8 +44,13 @@ void frames_start(void) {
     snprintf(path, sizeof path, "%s", log_path());
     char *dot = strrchr(path, '.');
     snprintf(dot ? dot : path + strlen(path), 32, "-frames.tsv");
-    if ((g_tsv = fopen(path, "w")))
-        fprintf(g_tsv, "frame\tdisplay_ms\tpresent_ms\tthread_cpu_ms\tprocess_cpu_ms\tmemory_mib\n");
+    if ((g_tsv = fopen(path, "w"))) {
+        uint64_t max_ns;
+        kern_wait_stats_read(&g_last_waits, &max_ns);
+        fprintf(g_tsv, "frame\tdisplay_ms\tpresent_ms\tthread_cpu_ms\tprocess_cpu_ms\tmemory_mib"
+                       "\tmutex_sleeps\tmutex_handover_ms\tmutex_handover_max_ms\tkern_lock_contended\tkern_lock_wait_ms"
+                       "\tcondvar_sleeps\taddress_sleeps\tsync_sleeps\tthread_sleeps\n");
+    }
 }
 
 static void note_memory(uint64_t frame, char *out, size_t n) {
@@ -52,6 +60,21 @@ static void note_memory(uint64_t frame, char *out, size_t n) {
     plat_process_memory(&now, &peak);
     if (peak > g_mem_peak) g_mem_peak = peak;
     snprintf(out, n, "%.1f", (double)now / (1 << 20));
+}
+
+// doc: docs/dev/reference/threads.md#wait-counters
+static const char *wait_columns(char *out, size_t cap) {
+    KernWaitStats w;
+    uint64_t max_ns;
+    if (!kern_wait_stats_read(&w, &max_ns)) return "\t\t\t\t\t\t\t\t";   // nine empty fields
+    uint64_t sleeps[WK_COUNT];
+    for (int k = 0; k < WK_COUNT; k++) sleeps[k] = w.sleeps[k] - g_last_waits.sleeps[k];
+    snprintf(out, cap, "%" PRIu64 "\t%.6f\t%.6f\t%" PRIu64 "\t%.6f\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64 "\t%" PRIu64,
+             sleeps[WK_MUTEX], (w.handover_ns - g_last_waits.handover_ns) / 1e6, max_ns / 1e6,
+             w.lock_contended - g_last_waits.lock_contended, (w.lock_wait_ns - g_last_waits.lock_wait_ns) / 1e6,
+             sleeps[WK_CONDVAR], sleeps[WK_ARBITER], sleeps[WK_SYNC], sleeps[WK_SLEEP]);
+    g_last_waits = w;
+    return out;
 }
 
 void frames_on_present(uint64_t frames, uint64_t display_ns) {
@@ -68,11 +91,35 @@ void frames_on_present(uint64_t frames, uint64_t display_ns) {
     if (gap > 17000000) g_over_period++;
     char mem[32];
     note_memory(frames, mem, sizeof mem);
-    if (g_tsv)
-        fprintf(g_tsv, "%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%s\n", (unsigned long long)frames, display_ns / 1e6, wall / 1e6,
-                dcpu / 1e6, dproc / 1e6, mem);
+    if (g_tsv) {
+        char waits[256];
+        fprintf(g_tsv, "%" PRIu64 "\t%.3f\t%.3f\t%.3f\t%.3f\t%s\t%s\n", frames, display_ns / 1e6, wall / 1e6,
+                dcpu / 1e6, dproc / 1e6, mem, wait_columns(waits, sizeof waits));
+    }
     if ((g_limit_frames && frames >= g_limit_frames) || (g_limit_ns && wall >= g_limit_ns))
         kern_exit_process(0, g_limit_frames && frames >= g_limit_frames ? "--frames reached" : "--seconds reached");
+}
+
+// doc: docs/dev/reference/threads.md#wait-counters
+static void report_waits(void) {
+    static const char *const names[WK_COUNT] = {
+        [WK_MUTEX] = "ArbitrateLock", [WK_CONDVAR] = "WaitProcessWideKeyAtomic", [WK_ARBITER] = "WaitForAddress",
+        [WK_SYNC] = "WaitSynchronization", [WK_SLEEP] = "SleepThread",
+    };
+    KernWaitStats w;
+    if (!kern_wait_stats_read(&w, NULL)) return;
+    for (int k = 1; k < WK_COUNT; k++)
+        rt_log("waits: %s %" PRIu64 " sleeps, %.6f ms asleep", names[k], w.sleeps[k], w.asleep_ns[k] / 1e6);
+    rt_log("waits: mutex hand-overs %" PRIu64 ", %.6f ms total, %.6f ms max",
+           w.handovers, w.handover_ns / 1e6, w.handover_max_ns / 1e6);
+    unsigned lower = 0;
+    for (int i = 0; i < HANDOVER_BUCKETS - 1; i++) {
+        unsigned upper = kern_handover_upper_us[i];
+        rt_log("waits: mutex hand-over [%u, %u) us: %" PRIu64, lower, upper, w.histogram[i]);
+        lower = upper;
+    }
+    rt_log("waits: mutex hand-over >= %u us: %" PRIu64, lower, w.histogram[HANDOVER_BUCKETS - 1]);
+    rt_log("waits: kern_lock %" PRIu64 " contended, %.6f ms waiting", w.lock_contended, w.lock_wait_ns / 1e6);
 }
 
 void frames_report(void) {
@@ -86,4 +133,5 @@ void frames_report(void) {
            (unsigned long long)g_frames, (plat_now_ns() - g_start) / 1e9, g_gap_sum / n / 1e6, g_gap_max / 1e6,
            (unsigned long long)g_over_period, g_cpu_sum / n / 1e6, g_cpu_max / 1e6, plat_process_cpu_ns() / 1e9,
            (double)now / (1 << 20), (double)g_mem_peak / (1 << 20));
+    report_waits();
 }

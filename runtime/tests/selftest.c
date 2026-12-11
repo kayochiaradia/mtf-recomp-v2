@@ -166,6 +166,7 @@ int selftest_main(const char *only) {
     KProcessInfo p = {.program_id = 0x0100000000001000ull, .main_priority = 44, .main_core = 0,
                       .main_stack_size = 0x100000, .prio_hi = 28, .prio_lo = 59, .core_mask = 0x3f,
                       .handle_table_size = 512};
+    if (!only || !*only || !strcmp(only, "wait-stats")) cfg_set("wait-stats", "1", "wait-stats self-test");
     kern_init(&p);
     MemRange hf = mem_region("hostfn");
     rt_hostfn_window(hf.base, hf.size);

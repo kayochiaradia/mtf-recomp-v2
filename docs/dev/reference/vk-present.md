@@ -128,7 +128,9 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   frame's cause.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
-  `<log>-frames.tsv`, and the longest gaps with those columns.
+  `<log>-frames.tsv`, and the longest gaps with those columns. For runs with kernel counters each hitch also shows
+  mutex sleeps, total and maximum hand-over time, and kernel-lock contention for the matching guest frame.
+  See [Wait counters](threads.md#wait-counters).
 
 ## What the console does
 

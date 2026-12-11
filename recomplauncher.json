@@ -866,6 +866,30 @@
       }
     },
     {
+      "id": "wait-stats",
+      "label": "Measure thread waits",
+      "group": "Advanced",
+      "help": "Record how long threads wait for locks and how quickly they resume. Enable this before restarting to collect a log for slow frames.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "wait-stats": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "wait-stats": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "wait-stats": "false"
+      }
+    },
+    {
       "id": "hid-batch",
       "label": "Batch controller updates",
       "group": "Advanced",

@@ -247,6 +247,8 @@ class ShaderStatsTest(unittest.TestCase):
 VK_COLUMNS = ["frame", "display_ns", "queued_to_done_ms", "done_to_shown_ms", "shown_ms", "gpu_ms", "pipelines",
               "pipeline_ms", "upload_mib", "record_ms", "game_wait_ms"]
 GUEST_COLUMNS = ["frame", "display_ms", "present_ms", "thread_cpu_ms", "process_cpu_ms", "memory_mib"]
+WAIT_COLUMNS = ["mutex_sleeps", "mutex_handover_ms", "mutex_handover_max_ms", "kern_lock_contended",
+                "kern_lock_wait_ms", "condvar_sleeps", "address_sleeps", "sync_sleeps", "thread_sleeps"]
 
 
 def tsv_line(values: list[object]) -> str:
@@ -287,6 +289,18 @@ class FrameStatsTest(unittest.TestCase):
                 self.assertEqual(frame_stats.main([str(log), "--scene", "x:100-160", "--hitches", "1"]), 0)
             self.assertIn("hitch: frame 130 40.0 ms after the previous", out.getvalue())
             self.assertIn("3 pipelines in 6.00 ms", out.getvalue())
+
+    def test_hitch_wait_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.tables(Path(tmp))
+            row = [130, 0, 0, 2, 0, 0, 8, 5.2, 2.1, 3, 0.4, 1, 2, 3, 4]
+            (log.parent / "run-frames.tsv").write_text(tsv_line(GUEST_COLUMNS + WAIT_COLUMNS) + tsv_line(row),
+                                                       encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(frame_stats.main([str(log), "--hitches", "1"]), 0)
+            self.assertIn("8 mutex sleeps, hand-over 5.2 ms total (2.1 ms max)", out.getvalue())
+            self.assertIn("kern_lock waited 0.4 ms across 3 acquisitions", out.getvalue())
 
     def test_missing_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):

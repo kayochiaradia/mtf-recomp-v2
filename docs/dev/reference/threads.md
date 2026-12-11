@@ -95,6 +95,51 @@ was less, type 2 waits if `*addr == value`, type 3 waits if the 64-bit `*addr ==
 modifies by the number of waiters then signals; with count <= 0 and waiters, type 2 stores `value - 2` (mesosphere;
 mkw-recomp stored `value - 1`, a difference nxnative's notes also record).
 
+### Wait counters
+
+Horizon arbitrates the same guest mutex and grants it to the selected waiter. Its wake-up and scheduling cost on the
+console is unknown. The PC counters use monotonic host time across all guest threads. They are **not measured in the
+game yet**. Enable `--wait-stats 1` for a profiling run, or turn on **Measure thread waits** under Advanced,
+Diagnostics and restart. With the default off, the nine TSV fields are empty and the log omits the wait report.
+
+The option is off by default because the try-lock changed the uncontended path measurably. On 2026-12-11, on
+Windows with an i9-11900K and RTX 5080 (driver 32.0.16.2147, GPU idle), a synthetic single-thread loop on base
+`a5a83f3` with this instrumentation alternated two million uncontended lock/unlock pairs per path. Median time
+per pair over eleven pairs of runs after warm-up was 9.62 ns for the original path and 11.18 ns with counters on.
+In a separate comparison it was 9.63 ns for the original path and 9.79 ns with the option off.
+
+A sleep starts when the thread gives up its virtual core and ends when it has reacquired the kernel lock and a core.
+Each completed sleep counts once under the SVC that began it, including a timeout or cancellation. A spurious wake
+inside the wait loop adds no sleep. Immediate returns and SleepThread yields add none. A successful mutex grant
+starts a second timer just before the owner signals the chosen waiter. It ends at the same point as the sleep, so
+it includes the host wake, reacquiring the kernel lock and waiting for a virtual core. A process-wide-key waiter
+requeued on an owned mutex still has one condition-variable sleep and contributes a hand-over if granted the mutex.
+
+The final columns in `<log>-frames.tsv` cover completions since the previous sample at present (since the start of
+frame logging for the first row). A wait spanning frames appears in full in the frame where it completes.
+
+| Column | What it counts |
+|---|---|
+| `mutex_sleeps` | Completed ArbitrateLock sleeps |
+| `mutex_handover_ms` | Sum of successful mutex grant-to-resume times, in ms |
+| `mutex_handover_max_ms` | Longest such hand-over in this interval, zero if none |
+| `kern_lock_contended`, `kern_lock_wait_ms` | Explicit kernel-lock acquisitions whose try-lock failed, and their total time from failed try to acquisition, in ms |
+| `condvar_sleeps` | Completed WaitProcessWideKeyAtomic sleeps |
+| `address_sleeps` | Completed WaitForAddress sleeps |
+| `sync_sleeps` | Completed WaitSynchronization sleeps |
+| `thread_sleeps` | Completed timed SleepThread calls |
+
+The end-of-run `waits:` lines give sleep count and elapsed ms per kind, kernel-lock contention, and the hand-over
+count, total, maximum and histogram. The histogram's exclusive upper bounds are 8, 16, 32, 64, 128, 256 and 512 µs,
+then 1, 2 and 4 ms, with a final bucket for 4 ms or more. Totals include completions after the last present, up to
+the report's snapshot. The snapshot acquisition itself is excluded from the contention count. The condition variable's
+implicit reacquisition of the kernel lock is included in sleep and hand-over time.
+
+On a slow frame, a large hand-over maximum shows that at least one grantee took that long to resume after the owner
+released the mutex. A large total with a small maximum points to repeated transfers. Time before the grant includes
+waiting for other owners and their work. These process-wide sums can overlap across threads and mutexes, so they
+cannot by themselves identify one mutex, the time spent in its critical section, or its contribution to frame time.
+
 ### Leaving guest code
 
 `svcExitThread` and the process's exit must leave a stack of generated C frames without returning through them.
@@ -167,6 +212,7 @@ for 20 boots of the earlier path, none of which crashed.
 `ipc-yield` (default 1, as the console blocks a client in IPC; 0 keeps the core through requests), `thread-start-wait`
 (default 1000 ms: StartThread's bound; 0 returns at once, the earlier behaviour), `thread-start-delay` (development:
 every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, `trace-svc` (`build.md#options`).
+`wait-stats` (default off) enables the [wait counters](#wait-counters) at kernel startup.
 
 ## How to test it
 
@@ -177,6 +223,7 @@ every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, 
 | `threads` | create, start, exit, priorities and their limits, core masks and their errors, thread ids, TLS (`TPIDRRO`, the TLR), waiting on a thread's end |
 | `thread-start` | with every new host thread held back 60 ms (`thread-start-delay`): StartThread returns with the thread on the scheduler and after the delay; with `thread-start-wait 0` before it; with a 10 ms bound at the bound, the thread still running later |
 | `mutex` | contended ArbitrateLock/Unlock across threads, hand-over order by priority, the tag and waiters bit |
+| `wait-stats` | Two threads on one core force eight mutex hand-overs, including a wake delayed by the busy core. Checks sleep totals for all five kinds, hand-over timing, histogram counts and interval resets. |
 | `condvar` | WaitProcessWideKeyAtomic with signal one and all, timeouts, the key's word after a timeout and after the signal |
 | `arbiter` | the four wait types and three signal types, `value - 2`, alignment and timeout errors |
 | `handles-events`, `events-cancel-debug` | waits on events, a zero timeout, CancelSynchronization's order |
@@ -199,5 +246,5 @@ threads"): 256 MiB are reserved per thread and only what the thread's deepest ca
 
 ## Code files
 
-`runtime/core/kernel/kern_thread.c`, `kern_sync.c`, `kern_int.h`; `runtime/platform/plat_jmp.h`;
+`runtime/core/kernel/kern_thread.c`, `kern_sync.c`, `kern_int.h`, `wait_stats.h`, `runtime/app/frames.c`; `runtime/platform/plat_jmp.h`;
 `runtime/cpu/sjlj.c`, `sjlj.h`; `runtime/tests/test_threads.c`, `test_sync.c`, `test_guest.c`.
