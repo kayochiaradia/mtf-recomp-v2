@@ -4,7 +4,10 @@ executable per CPU variant.
 Why: one command that turns a prepared game copy (tools/prepare) into build/bin/<variant>/mtf-recomp.exe, and that
 the gate can run without the game (--no-game: the runtime and its self-tests only). Objects are cached per variant
 (build/obj/<target>-<variant>/) and rebuilt when their source, a header they include (clang's dependency files) or
-their flags change; the game's C is regenerated first when its inputs are newer than it.
+their flags change (tools/build/objects.py); the game's C is regenerated first when its inputs are newer than it.
+Every build archives the variant's runtime objects into its runtime kit (build/lib/<target>-<variant>[-nogame]/,
+tools/build/runtime_kit.py) and links the program from that library, the game glue and the generated objects with
+tools/build/link_game.py, the link an installation runs alone (docs/dev/reference/build.md#the-runtime-kit).
 doc: docs/dev/reference/build.md
 
 Variants (64-bit only; docs/dev/reference/build.md#cpu-variants), as mkw-recomp's tools/build/build.py (v2 / v3):
@@ -35,14 +38,12 @@ Usage: uv run python tools/build/build.py [--variant auto|avx2|noavx2|both] [--n
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import os
 import shutil
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,7 +51,10 @@ sys.path.insert(0, str(ROOT / "tools" / "cpu"))
 sys.path.insert(0, str(ROOT / "tools" / "build"))
 import deps  # noqa: E402
 import launcher_exe  # noqa: E402
+import link_game  # noqa: E402
 import nro_setup  # noqa: E402
+import runtime_kit  # noqa: E402
+from objects import WSL_DISTRO, Builder, win_to_wsl  # noqa: E402,F401  (Builder, win_to_wsl: also the tests')
 from toolchain import NO_CLANG, code_opts, find_clang, opt_defines, opt_flags  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tools" / "fonts"))
@@ -66,7 +70,7 @@ RUNTIME_FLAGS = ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter"]
 # compile check.
 GEN_FLAGS = ["-O1", "-w"]
 INCLUDES = ["runtime", "runtime/core", "runtime/cpu", "runtime/sdk", "runtime/gfx"]
-WSL_DISTRO = "Ubuntu-24.04"
+GLUES = ("game_glue.c", "game_none.c")   # linked beside the runtime library, never in it
 STATES = ROOT / "assets" / "pipeline-states" / "pipeline-states.txt"   # the shipped pipeline list
 CAPTURE_TIMEOUT = 300   # seconds; the measured capture boot takes under 10 (docs/dev/reference/nro-capture.md)
 LAUNCHER = launcher_exe.OUT_NAME
@@ -81,70 +85,6 @@ def runtime_sources(target: str, game: bool) -> list[Path]:
     out += sorted((rt / "platform" / plat).glob("*.c"))
     skip = "game_none.c" if game else "game_glue.c"
     return [p for p in out if p.name != skip]
-
-
-def win_to_wsl(p: Path | str) -> str:
-    s = str(Path(p).resolve()).replace("\\", "/")
-    return f"/mnt/{s[0].lower()}{s[2:]}" if len(s) > 1 and s[1] == ":" else s
-
-
-class Builder:
-    def __init__(self, clang: str, target: str, variant: str, obj: Path, jobs: int):
-        self.clang, self.target, self.variant, self.obj, self.jobs = clang, target, variant, obj, jobs
-        self.via_wsl = target == "linux" and os.name == "nt"   # a Linux build from Windows runs clang in WSL
-        self.compiled = 0
-        self.cached = 0
-        self.errors: list[str] = []
-
-    def cmd(self, args: list[str]) -> list[str]:
-        if self.via_wsl:
-            return ["wsl.exe", "-d", WSL_DISTRO, "--exec", "clang", *args]
-        return [self.clang, *args]
-
-    def path(self, p: Path | str) -> str:
-        return win_to_wsl(p) if self.via_wsl else str(p)
-
-    def stale(self, src: Path, o: Path, flags_key: str) -> bool:
-        stamp = o.with_suffix(".key")
-        if not o.is_file() or not stamp.is_file() or stamp.read_text(encoding="utf-8") != flags_key:
-            return True
-        t = o.stat().st_mtime
-        d = o.with_suffix(".d")
-        if not d.is_file():
-            return True
-        # "target: deps", continued with backslash-newline; a space inside a path is written "\ "; a Windows target
-        # has a drive colon of its own, so the separator is ": "
-        text = d.read_text(encoding="utf-8", errors="replace").replace("\\\n", " ").replace("\\ ", "\0")
-        dep_files = [p.replace("\0", " ") for p in text.split(": ", 1)[-1].split()]
-        for dep in dep_files:
-            if self.via_wsl and dep.startswith("/mnt/"):
-                dep = f"{dep[5]}:{dep[6:]}"
-            dp = Path(dep)
-            if not dp.is_file() or dp.stat().st_mtime > t:
-                return True
-        return src.stat().st_mtime > t
-
-    def compile(self, src: Path, o: Path, flags: list[str]) -> None:
-        key = hashlib.sha256(" ".join([self.clang, *flags]).encode()).hexdigest()
-        if not self.stale(src, o, key):
-            self.cached += 1
-            return
-        o.parent.mkdir(parents=True, exist_ok=True)
-        args = [*flags, "-MMD", "-MF", self.path(o.with_suffix(".d")), "-c", self.path(src), "-o", self.path(o)]
-        r = subprocess.run(self.cmd(args), capture_output=True, text=True, check=False, cwd=ROOT)
-        if r.returncode:
-            self.errors.append(f"{src.relative_to(ROOT)}:\n{r.stderr[-3000:]}")
-            return
-        if r.stderr.strip():
-            print(r.stderr.rstrip(), flush=True)
-        o.with_suffix(".key").write_text(key, encoding="utf-8")
-        self.compiled += 1
-
-    def run(self, units: list[tuple[Path, Path, list[str]]]) -> None:
-        # the biggest sources first, so the longest compiles start early
-        units = sorted(units, key=lambda u: -u[0].stat().st_size)
-        with ThreadPoolExecutor(self.jobs) as pool:
-            list(pool.map(lambda u: self.compile(*u), units))
 
 
 def cpu_probe(clang: str) -> int:
@@ -188,29 +128,6 @@ def driver_survey(version: str) -> bool:
     print(f"build: the NVN driver tables of {version} are stale: running tools/survey/nvn_driver.py", flush=True)
     r = subprocess.run([sys.executable, "tools/survey/nvn_driver.py", "--game", str(game)], cwd=ROOT, check=False)
     return r.returncode == 0
-
-
-def lifted_modules(version: str) -> list[str]:
-    """The layout's modules that have generated C (main, sdk, and the NRO slot once its NRO is lifted)."""
-    layout = json.loads((ROOT / "build" / "generated" / version / "layout.json").read_text(encoding="utf-8"))
-    mods = layout["modules"] if isinstance(layout, dict) else layout
-    gen = ROOT / "build" / "generated" / version
-    return [m["name"] for m in mods if (gen / m["name"] / "manifest.json").is_file()]
-
-
-def glue_header(version: str, out: Path) -> None:
-    """game_lifted.h: the modules with a function table, and for a lifted NRO the SHA-256 of the file it was lifted
-    from, which ldr:ro compares with the NRO the game hands it (runtime/core/boot/game_glue.c)."""
-    lifted = lifted_modules(version)
-    nros = " ".join(f'X({n}, {n.upper()}, "{h}")' for n, h in sorted(nro_setup.lifted(version).items()))
-    text = ("// Written by tools/build/build.py from layout.json: the modules with a lifted function table, and the\n"
-            "// SHA-256 of each lifted NRO.\n#pragma once\n"
-            f"#define MOD_LIFTED(X) {' '.join(f'X({n}, {n.upper()})' for n in lifted)}\n"
-            f"#define NRO_LIFTED(X) {nros}\n")
-    out.mkdir(parents=True, exist_ok=True)
-    p = out / "game_lifted.h"
-    if not p.is_file() or p.read_text(encoding="utf-8") != text:
-        p.write_text(text, encoding="utf-8")
 
 
 def synth_guest(out: Path) -> Path:
@@ -264,19 +181,29 @@ def icon_resource(clang: str, brand_dir: Path, obj: Path) -> Path | None:
     return o
 
 
-def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
-    t0 = time.perf_counter()
+@dataclass
+class Flags:
+    """A variant's compile and link inputs, worked out once per build."""
+    defs: list[str]          # the runtime's macros (the variant, the version, the target, the code options)
+    inc: list[str]           # the runtime's -I folders
+    rt: list[str]            # a runtime source's flags
+    gen: list[str]           # the generated C's flags without -I (the synthetic guest adds inc)
+    glue: list[str]          # the game glue's flags without -I and GAME_VERSION (link_game.py adds them)
+    vpx_cflags: list[str]
+    vpx_libs: list[str]      # files or -l flags
+    hd: tuple[Path, list[Path]] | None   # RenHDrum's bridge (Windows)
+    hd_flags: list[str]
+    runtime_files: list[tuple[Path, str]]
+    brand_dir: Path | None
+
+
+def variant_flags(args, b: Builder, variant: str, obj: Path) -> Flags:
+    """The flags of one variant; deps.DepsError when a pinned library cannot be had."""
     march, level = VARIANTS[variant]
-    tag = f"{args.target}-{variant}" + ("-nogame" if args.no_game else "")
-    obj = ROOT / "build" / "obj" / tag
-    if args.clean and obj.is_dir():
-        shutil.rmtree(obj)
-    b = Builder(clang, args.target, variant, obj, args.jobs)
     gen = ROOT / "build" / "generated" / args.version
     inc = [f"-I{b.path(ROOT / i)}" for i in INCLUDES] + [f"-I{b.path(obj / 'glue')}"]
     if not args.no_game:
         inc.append(f"-I{b.path(gen)}")
-        glue_header(args.version, obj / "glue")
     defs = [f"-DMTF_CPU_LEVEL={level}", f'-DMTF_VARIANT="{variant}"', f'-DGAME_VERSION="{args.version}"']
     if args.target == "windows":
         defs.append("-D_WIN32_WINNT=0x0A00")
@@ -288,92 +215,131 @@ def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
     # for the generated C only
     opts = code_opts(args.code_opts)
     defs += opt_defines(opts)
-    gen_flags = [*COMMON, *GEN_FLAGS, *opt_flags(opts, b.cmd([])), *opt_defines(opts), march, *inc]
+    gen_flags = [*COMMON, *GEN_FLAGS, *opt_flags(opts, b.cmd([])), *opt_defines(opts), march]
+    glue = [*COMMON, *RUNTIME_FLAGS, march, *(d for d in defs if not d.startswith("-DGAME_VERSION="))]
     rt = [*COMMON, *RUNTIME_FLAGS, march, *defs, *inc]
-    try:   # libvpx, for the VP9 decoder behind nn::codec (decision 0009): built from its pinned release when needed
-        vpx_cflags, vpx_libs = deps.link_flags(args.target, variant, clang, args.jobs, b.via_wsl)
-    except deps.DepsError as e:
-        print(f"error: {e}")
-        return False, time.perf_counter() - t0, ""
+    # libvpx, for the VP9 decoder behind nn::codec (decision 0009): built from its pinned release when needed
+    vpx_cflags, vpx_libs = deps.link_flags(args.target, variant, b.clang, args.jobs, b.via_wsl)
     vpx_cflags = [f"-I{b.path(f[2:])}" if f.startswith("-I") else f for f in vpx_cflags]
-    try:   # the Khronos Vulkan headers (header-only; the loader is opened at run time: runtime/gfx/vk/vk_load.c)
-        rt = [*rt, "-isystem", b.path(deps.vulkan_include())]
-        # SDL3's headers (the library is opened at run time: runtime/input/pad_sdl.c) and, on Windows, RenHDrum's
-        # bridge, built from its pinned source with its own flags (third-party code: its warnings are not ours)
-        rt = [*rt, "-isystem", b.path(deps.sdl3_include())]
-        # stb_truetype (the settings menu's text; its implementation is runtime/ui/ui_stb.c, built with -w)
-        rt = [*rt, "-isystem", b.path(deps.stb_include())]
-        hd = deps.renhdrum_bridge(args.target)
-        runtime_files = deps.runtime_files(args.target, clang, args.jobs)
-    except deps.DepsError as e:
-        print(f"error: {e}")
-        return False, time.perf_counter() - t0, ""
+    # the Khronos Vulkan headers (header-only; the loader is opened at run time: runtime/gfx/vk/vk_load.c), SDL3's
+    # headers (the library is opened at run time: runtime/input/pad_sdl.c), stb_truetype (the settings menu's text; its
+    # implementation is runtime/ui/ui_stb.c, built with -w)
+    for d in (deps.vulkan_include(), deps.sdl3_include(), deps.stb_include()):
+        rt = [*rt, "-isystem", b.path(d)]
+    # on Windows, RenHDrum's bridge, built from its pinned source with its own flags (third-party code: its warnings
+    # are not ours)
+    hd = deps.renhdrum_bridge(args.target)
     hd_flags = ["-DMTF_RENHDRUM=1", *(f for d in (hd[1] if hd else []) for f in ("-isystem", b.path(d)))]
+    runtime_files = deps.runtime_files(args.target, b.clang, args.jobs)
     brand_dir = brand()   # the logo's pixels for runtime/ui/ui_image.c, the icon for the Windows executable
     if brand_dir:
         rt = [*rt, f"-I{b.path(brand_dir)}"]
     # the menu's texts, from assets/strings (runtime/ui/ui_strings.c)
     rt = [*rt, f"-I{b.path(strings_c.write(ROOT / 'build' / 'gen-ui').parent)}"]
-    units = []
+    return Flags(defs, inc, rt, gen_flags, glue, vpx_cflags, vpx_libs, hd, hd_flags, runtime_files, brand_dir)
+
+
+def runtime_units(args, b: Builder, f: Flags, variant: str, obj: Path) -> tuple[list[link_game.Unit], link_game.Unit]:
+    """The runtime library's members (every runtime source but the glues, RenHDrum's bridge, the self-tests'
+    synthetic guest), and game_none.c, the no-game build's glue."""
+    march = VARIANTS[variant][0]
+    lib, none = [], None
     for src in runtime_sources(args.target, not args.no_game):
-        rel = src.relative_to(ROOT / "runtime").with_suffix(".o")
-        flags = rt
+        o = obj / "runtime" / src.relative_to(ROOT / "runtime").with_suffix(".o")
+        flags = f.rt
         if src.name == "cpucheck.c":   # runs before the CPU is checked: baseline x86-64 only
-            flags = [*COMMON, *RUNTIME_FLAGS, "-march=x86-64", *defs, *inc]
+            flags = [*COMMON, *RUNTIME_FLAGS, "-march=x86-64", *f.defs, *f.inc]
         elif src.name == "vdec_vpx.c":
-            flags = [*rt, *vpx_cflags]
-        elif src.name == "pad_sdl.c" and hd:
-            flags = [*rt, *hd_flags]
+            flags = [*f.rt, *f.vpx_cflags]
+        elif src.name == "pad_sdl.c" and f.hd:
+            flags = [*f.rt, *f.hd_flags]
         elif src.name == "ui_stb.c":   # third-party code: its warnings are not ours
-            flags = [*rt, "-w"]
-        units.append((src, obj / "runtime" / rel, flags))
-    if hd:
-        units.append((hd[0], obj / "third_party" / "renhdrum_recomp_bridge.o", [*COMMON, "-O2", "-w", march, *defs,
-                                                                                *hd_flags]))
+            flags = [*f.rt, "-w"]
+        if src.name == "game_none.c":
+            none = (src, o, flags)
+        elif src.name not in GLUES:   # game_glue.c is link_game.py's (game_units)
+            lib.append((src, o, flags))
+    if f.hd:
+        lib.append((f.hd[0], obj / "third_party" / "renhdrum_recomp_bridge.o",
+                    [*COMMON, "-O2", "-w", march, *f.defs, *f.hd_flags]))  # fmt: skip
     synth = synth_guest(obj / "synth")
-    units.append((synth, obj / "synth" / "synth_guest.o", gen_flags))
-    if not args.no_game:
-        for mod in lifted_modules(args.version):
-            for src in sorted((gen / mod).glob(f"{mod}_*.c")):
-                units.append((src, obj / "gen" / mod / (src.stem + ".o"), gen_flags))
-    b.run(units)
-    if b.errors:
-        for e in b.errors:
-            print(f"error: {e}")
-        return False, time.perf_counter() - t0, ""
-    name = "mtf-recomp" if not args.no_game else "mtf-recomp-selftest"
-    if args.target == "windows":
-        name += ".exe"
-    out_dir = ROOT / "build" / "bin" / (variant if args.target == "windows" else f"linux-{variant}")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    exe = out_dir / name
-    objs = [u[1] for u in units]
-    res = icon_resource(clang, brand_dir, obj) if brand_dir and args.target == "windows" else None
-    if res:
-        objs.append(res)
-    libs = [b.path(x) if not x.startswith("-") else x for x in vpx_libs]
+    lib.append((synth, obj / "synth" / "synth_guest.o", [*f.gen, *f.inc]))
+    return lib, none
+
+
+def variant_kit(args, variant: str, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit.Kit, dict[str, Path]]:
+    """The kit's description and the files it copies ({name in the kit: file}): libvpx when it is a file of the
+    build, the icon and manifest's object."""
+    march = VARIANTS[variant][0]
+    files = {Path(x).name: Path(x) for x in f.vpx_libs if not x.startswith("-")}
+    libs = [x if x.startswith("-") else Path(x).name for x in f.vpx_libs]
     # user32: the window of the Vulkan back end (runtime/platform/win32/plat_win32_window.c); on Linux the X11 client
     # library is opened at run time (plat_linux_window.c), so a build needs only its headers
     libs += ["-lbcrypt", "-lole32", "-luser32"] if args.target == "windows" else ["-lpthread", "-lm", "-ldl"]
-    newest = max(o.stat().st_mtime for o in objs)
-    if b.compiled or not exe.is_file() or exe.stat().st_mtime < newest:
-        rsp = obj / "link.rsp"
-        rsp.write_text("\n".join(b.path(o).replace("\\", "/") for o in objs), encoding="utf-8")
-        link = [march, "-g1", f"@{b.path(rsp)}", "-o", b.path(exe), *libs]
-        if args.target == "windows":
-            # The guest regions sit at fixed addresses below 1 TiB (docs/decisions/0001-guest-address-equals-host-
-            # address.md); with high-entropy ASLR Windows spreads heaps and thread stacks over that same terabyte.
-            link[0:0] = ["-fuse-ld=lld", "-Wl,--disable-high-entropy-va"]
-        r = subprocess.run(b.cmd(link), capture_output=True, text=True, check=False, cwd=ROOT)
-        if r.returncode:
-            print(f"error: link failed:\n{r.stderr[-4000:]}")
-            return False, time.perf_counter() - t0, ""
+    link = [march, "-g1"]
+    if args.target == "windows":
+        # The guest regions sit at fixed addresses below 1 TiB (docs/decisions/0001-guest-address-equals-host-
+        # address.md); with high-entropy ASLR Windows spreads heaps and thread stacks over that same terabyte.
+        link[0:0] = ["-fuse-ld=lld", "-Wl,--disable-high-entropy-va"]
+    objects = []
+    if res:
+        files[runtime_kit.RESOURCES] = res
+        objects.append(runtime_kit.RESOURCES)
+    program = "mtf-recomp" + (".exe" if args.target == "windows" else "")
+    kit = runtime_kit.Kit(args.target, variant, program, INCLUDES, f.glue, f.gen, link, libs, objects)
+    kit.root = root
+    return kit, files
+
+
+def build_variant(args, clang: str, variant: str) -> tuple[bool, float, str]:
+    t0 = time.perf_counter()
+    tag = f"{args.target}-{variant}" + ("-nogame" if args.no_game else "")
+    obj, kit_dir = ROOT / "build" / "obj" / tag, ROOT / "build" / "lib" / tag
+    for d in (obj, kit_dir) if args.clean else ():
+        if d.is_dir():
+            shutil.rmtree(d)
+    b = Builder(clang, args.target, variant, obj, args.jobs)
+
+    def failed(what: str) -> tuple[bool, float, str]:
+        print(f"error: {what}")
+        return False, time.perf_counter() - t0, ""
+
+    try:
+        f = variant_flags(args, b, variant, obj)
+    except deps.DepsError as e:
+        return failed(str(e))
+    lib, none = runtime_units(args, b, f, variant, obj)
+    res = icon_resource(clang, f.brand_dir, obj) if f.brand_dir and args.target == "windows" else None
+    kit, files = variant_kit(args, variant, f, res, kit_dir)
+    gen = ROOT / "build" / "generated" / args.version
+    glue = [none] if args.no_game else link_game.game_units(b, kit, ROOT, gen, args.version, obj)
+    b.run([*lib, *glue])
+    if b.errors:
+        return failed("\nerror: ".join(b.errors))
+    try:
+        runtime_kit.make(b, kit_dir, [u[1] for u in lib], kit, files, obj / "lib.rsp")
+    except runtime_kit.KitError as e:
+        return failed(str(e))
+    # the headers of the glue, of the generated C and of the synthetic guest (generated C too) are all in the kit (a
+    # no-game build compiles game_none.c instead of the glue: the gate's link check covers the glue there)
+    checked = [lib[-1], *([] if args.no_game else glue[:2])]
+    lack = runtime_kit.check_sources([u[1].with_suffix(".d") for u in checked], b.via_wsl)
+    if lack:
+        return failed(f"the runtime kit lacks {', '.join(lack)}, which the game glue or the generated C includes: add "
+                      "it to SOURCES in tools/build/runtime_kit.py (docs/dev/reference/build.md#the-runtime-kit)")
+    name = ("mtf-recomp" if not args.no_game else "mtf-recomp-selftest") + (".exe" if args.target == "windows" else "")
+    out_dir = ROOT / "build" / "bin" / (variant if args.target == "windows" else f"linux-{variant}")
+    exe = out_dir / name
+    err = link_game.link(b, kit, [u[1] for u in glue], exe, obj / "link.rsp")
+    if err:
+        return failed(err)
+    runtime_files = f.runtime_files
     if STATES.is_file():   # the shipped pipeline list, read from beside the executable in an installation
         runtime_files = [*runtime_files, (STATES, "pipeline-states.txt")]
-    for f, name in runtime_files:   # SDL3.dll, libusb's files and renhdrum.dll go beside the executable
+    for src, name in runtime_files:   # SDL3.dll, libusb's files and renhdrum.dll go beside the executable
         to = out_dir / name
-        if not to.is_file() or to.stat().st_size != f.stat().st_size or to.stat().st_mtime < f.stat().st_mtime:
-            shutil.copy2(f, to)
+        if not to.is_file() or to.stat().st_size != src.stat().st_size or to.stat().st_mtime < src.stat().st_mtime:
+            shutil.copy2(src, to)
     dt = time.perf_counter() - t0
     print(f"build: {variant}: {b.compiled} compiled, {b.cached} cached, linked {exe.relative_to(ROOT).as_posix()} "
           f"in {dt:.1f} s", flush=True)  # fmt: skip

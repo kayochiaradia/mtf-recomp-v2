@@ -30,9 +30,12 @@ Checks, in order (all run even when one fails, so one run shows every problem):
      (`mtf-recomp-selftest --selftest`, the runtime's own watchdog at 60 s and a 180 s bound on the process; they
      include the Vulkan back end's synthetic replay, skipped with the reason on a PC without a Vulkan device), then
      (phase 5c) that replay again under the Khronos validation layer (`--selftest=gfx-vk-replay --vk-validation 1`),
-     which must report no error or warning, then the CPU check: the avx2 build told it runs on an x86-64-v2 CPU
-     (MTF_TEST_CPU_LEVEL=2) must refuse with exit 4.
-     docs/dev/reference/build.md#cpu-variants
+     which must report no error or warning, then (stage I1 of the installer) tools/build/link_check.py: a stand-in game
+     linked by the link-only mode from a copy of the variant's runtime kit alone, in a folder whose path holds a space
+     and a non-ASCII character, started in each situation of install-folders.md (none, installed, RecompLauncher's
+     data folder, options over them, a data folder that cannot be made: exit 5); then the CPU check: the avx2 build
+     told it runs on an x86-64-v2 CPU (MTF_TEST_CPU_LEVEL=2) must refuse with exit 4.
+     docs/dev/reference/build.md#cpu-variants, docs/dev/reference/build.md#the-link-only-mode
   8. nvn (phase 5): tools/survey/nvn_names.py --check: runtime/gfx/nvn/nvn_names.inc is sorted, every procedure
      with a host function is kind H, and (with the driver survey under build/game/) the list and every kind are
      what the rules give. docs/dev/reference/nvn-objects.md#procedures
@@ -397,6 +400,8 @@ def runtime_stage() -> bool:
         ok &= run(f"selftest {v}", [str(exe), "--selftest", *behind, "--timeout", "60"], timeout=180)
         replay = [str(exe), "--selftest=gfx-vk-replay", "--vk-validation", "1", *behind, "--timeout", "60"]
         ok &= run(f"vk replay under validation {v}", replay, timeout=120)
+        # the link-only mode from a copy of the variant's runtime kit, and the installation's folders (build.md)
+        ok &= run(f"link check {v}", [py, "tools/build/link_check.py", "--variant", v], timeout=300)
     env = {**os.environ, "MTF_TEST_CPU_LEVEL": "2"}
     print(f"== cpu check: {bins['avx2']} --selftest with MTF_TEST_CPU_LEVEL=2", flush=True)
     try:

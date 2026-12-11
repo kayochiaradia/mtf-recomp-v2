@@ -39,8 +39,15 @@ fn place(from: &str, to: &Path) {
     }
 }
 
-/// An installation: the launcher and the game beside it.
+/// An installation: the launcher, the game beside it and the runtime's installation marker.
 fn installation(name: &str) -> PathBuf {
+    let dir = unmarked(name);
+    std::fs::write(dir.join(mtf_launcher_core::install::INSTALL_MARKER), "made up\n").unwrap();
+    dir
+}
+
+/// The launcher and the game beside it without the marker (a folder made before installations had one).
+fn unmarked(name: &str) -> PathBuf {
     let dir = folder(name);
     place(LAUNCHER, &dir.join("MTF Recomp.exe"));
     place(CHILD, &dir.join("mtf-recomp.exe"));
@@ -120,7 +127,7 @@ fn shown(p: &Path) -> String {
 }
 
 #[test]
-fn an_installation_starts_its_game_with_vulkan_and_the_players_arguments() {
+fn an_installation_starts_its_game_with_the_players_arguments() {
     let dir = installation("installed");
     let args = ["--fullscreen", "1", "a \"b\" c", "x y\\", "é"];
     let out = launch(&dir, "exit:0", &[], &args);
@@ -130,9 +137,16 @@ fn an_installation_starts_its_game_with_vulkan_and_the_players_arguments() {
     assert_eq!(s.len(), 1);
     assert!(same(&s[0].program, &dir.join("mtf-recomp.exe")));
     assert!(same(&s[0].cwd, &dir));
-    let mut want = vec!["--gpu".to_string(), "vulkan".into()];
-    want.extend(args.iter().map(|a| a.to_string()));
-    assert_eq!(s[0].args, want);
+    // the marked game takes Vulkan from its own table (install-folders.md#the-defaults): nothing but the player's
+    assert_eq!(s[0].args, args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_folder_without_the_marker_starts_its_game_with_vulkan() {
+    let dir = unmarked("unmarked");
+    let out = launch(&dir, "exit:0", &[], &["--seconds=5"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(starts(&dir)[0].args, ["--gpu", "vulkan", "--seconds=5"]);
 }
 
 #[test]

@@ -35,7 +35,7 @@ capture-time coverage had 1 unhandled word, `+0x48`, a header field inside `.tex
 is none.
 
 `nro0/manifest.json` records `kind: nro` and the SHA-256 of the file it was lifted from. The build writes it into the
-glue header (`NRO_LIFTED(X)`, `build.py`'s `glue_header`), and `boot_nro_slot(sha)` (`runtime/core/boot/boot.c`)
+glue header (`NRO_LIFTED(X)`, `tools/build/link_game.py`'s `write_glue_header`), and `boot_nro_slot(sha)` (`runtime/core/boot/boot.c`)
 returns the slot whose lifted NRO has that hash. `ldr:ro` hashes the NRO the game hands it: the same hash maps the
 lifted code; a build without an NRO captures (setup's step 2); any other hash is a fatal error naming both hashes
 and saying to build again.

@@ -55,11 +55,16 @@ Two layouts (`install::find`), told apart by where the launcher is:
 
 | Layout | The launcher is | The game | Working folder | Save folder |
 |---|---|---|---|---|
-| development (a checkout) | `<root>/build/MTF Recomp.exe`, with `<root>/ARCHITECTURE.md` (the file the runtime itself looks for: `runtime/app/main.c` `find_root`) | `<root>/build/bin/<variant>/mtf-recomp.exe` (Linux: `linux-<variant>`) | `<root>` | `<root>/build/save-dono`, as `jogar.bat` kept it |
-| installed | the installation's folder | `mtf-recomp.exe` beside it | that folder | the game's own default |
+| development (a checkout) | `<root>/build/MTF Recomp.exe`, with `<root>/ARCHITECTURE.md` (the file the runtime itself looks for: `runtime/core/base/folders.c`) | `<root>/build/bin/<variant>/mtf-recomp.exe` (Linux: `linux-<variant>`) | `<root>` | `<root>/build/save-dono`, as `jogar.bat` kept it |
+| installed | the installation's folder | `mtf-recomp.exe` beside it | that folder | the game's own default (`<data>/save`: `install-folders.md`) |
 
 Neither is guessed from the working folder: the launcher's own path decides, so a double-click from Explorer, a
 shortcut and a start from another folder behave the same.
+
+An installed folder is `marked` when the runtime's marker, `mtf-recomp-install.txt`, is beside the launcher
+(`install::INSTALL_MARKER`, the runtime's `FOLDERS_MARKER`; a test keeps them equal). The game then takes the
+installation's defaults itself, Vulkan among them (`install-folders.md#the-defaults`); a folder without it is an older
+or hand-made one, run as before.
 
 ### The CPU variant
 
@@ -79,7 +84,7 @@ Only what must be passed (`command.rs`); each is an option of the settings table
 
 | Option | When | Why |
 |---|---|---|
-| `--gpu vulkan` | always | the table's default is `null`, the back end without a GPU, meant for tests; playing needs Vulkan |
+| `--gpu vulkan` | a checkout, or an installed folder without the marker | there the table's default is `null`, the back end without a GPU, meant for tests; playing needs Vulkan. A marked installation's default is already `vulkan` (the table's `installed` value, its one owner), so nothing is passed |
 | `--save-dir <root>/build/save-dono` | development layout only | the player's saves apart from the tests' `build/save` (what `jogar.bat` did) |
 
 A value is not passed when the player already gave it: on the command line (`--gpu null`, `--gpu=null`) or in the
@@ -159,7 +164,7 @@ crash code also in hexadecimal), and where the log is. The causes:
 | the system refused to start the program | `CreateProcess`'s reason | 102 |
 | Vulkan missing | exit 2 and the game's `--gpu vulkan:` line | the game's |
 | game not prepared (no data folder) | exit 2 and the `main.npdm` line | the game's |
-| any other code | the runtime's table (`build.md#running`): 1, 2, 3, 4, 70 to 84 | the game's |
+| any other code | the runtime's table (`build.md#running`): 1, 2, 3, 4, 5, 70 to 84 | the game's |
 | a code not in the table (a crash) | the generic text | the game's |
 | 0 | nothing is said | 0 |
 

@@ -10,396 +10,396 @@ static const CfgOption OPTIONS[] = {
     {"timeout", "MTF_TIMEOUT", CFG_INT, "0", 0, 86400,
      "seconds before the watchdog ends the run (exit code 3), with each guest thread's state in the "
         "log; 0: no limit (tests and measuring tools pass one)",
-     -1, 0},
+     -1, 0, NULL},
     {"hang", "MTF_HANG", CFG_INT, "120", 0, 86400,
      "seconds without a presented frame, once the game has drawn one, before the watchdog calls the "
         "run stuck and ends it (exit code 3) with each guest thread's state in the log; the settings "
         "menu's time is not counted; 0: off",
-     -1, 0},
+     -1, 0, NULL},
     {"log-dir", "MTF_LOG_DIR", CFG_STR, "@build/logs", 0, 0,
      "folder of the run's log",
-     -1, 0},
+     -1, 0, "{data}/logs"},
     {"game-dir", "MTF_GAME_DIR", CFG_STR, "@build/game/1.1.1", 0, 0,
      "the prepared game folder: exefs/, romfs/ (tools/prepare), nro/ (written here)",
-     -1, 0},
+     -1, 0, "{data}/game"},
     {"save-dir", "MTF_SAVE_DIR", CFG_STR, "@build/save", 0, 0,
      "the console's own storage: the user account (account/) and the game's save data (saves.md)",
-     -1, 0},
+     -1, 0, "{data}/save"},
     {"config-dir", "MTF_CONFIG_DIR", CFG_STR, "@build/config", 0, 0,
      "folder of the player's settings file, settings.toml (docs/user/settings.md); not given and "
         "RECOMPLAUNCHER_DATA set: <RECOMPLAUNCHER_DATA>/config",
-     -1, 0},
+     -1, 0, "{data}/config"},
     {"menu-language", "MTF_MENU_LANGUAGE", CFG_STR, "auto", 0, 0,
      "the settings menu's language: auto (the console language's, else English), en or pt-BR",
-     22, 0},
+     22, 0, NULL},
     {"menu-size", "MTF_MENU_SIZE", CFG_STR, "medium", 0, 0,
      "the settings menu's size on the screen: small, medium or large",
-     23, 0},
+     23, 0, NULL},
     {"perf-monitor", "MTF_PERF_MONITOR", CFG_STR, "off", 0, 0,
      "the performance monitor over the game, Longshot's FPS counter's levels (F10 cycles them): off, "
         "fps, frametime, graph, breakdown or dev (perf-monitor.md)",
-     24, 0},
+     24, 0, NULL},
     {"perf-position", "MTF_PERF_POSITION", CFG_STR, "top-right", 0, 0,
      "the performance monitor's corner of the window: top-right, top-left, bottom-right or bottom-left",
-     25, 0},
+     25, 0, NULL},
     {"language", "MTF_LANGUAGE", CFG_STR, "auto", 0, 0,
      "the console's system language: a LanguageCode (en-US, pt-BR, ja...) or auto, the computer's "
         "(services.md)",
-     19, 0},
+     19, 0, NULL},
     {"trace-svc", "MTF_TRACE_SVC", CFG_BOOL, "0", 0, 1,
      "log every SVC with its arguments and result",
-     -1, 0},
+     -1, 0, NULL},
     {"wait-stats", "MTF_WAIT_STATS", CFG_BOOL, "0", 0, 1,
      "measure kernel sleeps, mutex hand-over latency and kernel-lock contention "
         "(threads.md#wait-counters)",
-     38, 0},
+     38, 0, NULL},
     {"trace-ipc", "MTF_TRACE_IPC", CFG_BOOL, "0", 0, 1,
      "log every IPC request, RomFS reads with their offset and size (the first of each service and "
         "command is always logged; tools/survey/cra.py reads names the files read)",
-     -1, 0},
+     -1, 0, NULL},
     {"fnprof", "MTF_FNPROF", CFG_BOOL, "0", 0, 1,
      "record every guest function entered, in first-entry order with counts "
         "(build/logs/<run>-calls.tsv)",
-     -1, 0},
+     -1, 0, NULL},
     {"prof", "MTF_PROF", CFG_BOOL, "0", 0, 1,
      "sampling profiler: every prof-interval each thread's call chain, with the frame being made, to "
         "<log>-prof.bin; tools/perf/prof_report.py names it (profiler.md)",
-     -1, 0},
+     -1, 0, NULL},
     {"prof-interval", "MTF_PROF_INTERVAL", CFG_INT, "1000", 100, 100000,
      "microseconds between the profiler's rounds",
-     -1, 0},
+     -1, 0, NULL},
     {"prof-frames", "MTF_PROF_FRAMES", CFG_STR, "", 0, 0,
      "profile only while the game makes frames LO to HI-1 (LO-HI, the numbers of <log>-frames.tsv); "
         "empty: the whole run",
-     -1, 0},
+     -1, 0, NULL},
     {"prof-slow", "MTF_PROF_SLOW", CFG_INT, "0", 0, 60000,
      "keep only the samples of frames at least this many ms after the previous present (and of the 50 "
         "ms before each); 0: every sample",
-     -1, 0},
+     -1, 0, NULL},
     {"ipc-yield", "MTF_IPC_YIELD", CFG_BOOL, "1", 0, 1,
      "a guest thread waiting for a system service gives its core up, as on the console (threads.md)",
-     40, 0},
+     40, 0, NULL},
     {"thread-start-wait", "MTF_THREAD_START_WAIT", CFG_INT, "1000", 0, 60000,
      "ms svcStartThread waits at most for the new thread's host thread to reach the scheduler (to "
         "hold a core or wait for one), as the console's StartThread returns with the thread on it; past "
         "it StartThread returns and the log says so; 0: return at once, the earlier behaviour "
         "(threads.md#creating-and-starting)",
-     -1, 0},
+     -1, 0, NULL},
     {"thread-start-delay", "MTF_THREAD_START_DELAY", CFG_INT, "0", 0, 10000,
      "development: ms each new guest thread's host thread sleeps before it reaches the scheduler, "
         "which makes start-up races show at every run "
         "(threads.md#what-we-do-the-same-and-where-we-differ); 0: off",
-     -1, 0},
+     -1, 0, NULL},
     {"frames", "MTF_FRAMES", CFG_INT, "0", 0, 100000000,
      "end the run (exit 0) after this many presented frames; 0: no limit (frame-pipeline.md)",
-     -1, 0},
+     -1, 0, NULL},
     {"seconds", "MTF_SECONDS", CFG_INT, "0", 0, 86400,
      "end the run (exit 0) at the first present this many seconds after the start; 0: no limit",
-     -1, 0},
+     -1, 0, NULL},
     {"mem-report", "MTF_MEM_REPORT", CFG_INT, "0", 0, 86400,
      "write the memory account to the log every this many seconds, besides the one at the end of a "
         "run; 0: only at the end (memory-budget.md)",
-     -1, 0},
+     -1, 0, NULL},
     {"mem-check", "MTF_MEM_CHECK", CFG_STR, "fast", 0, 0,
      "how host code checks the guest memory it is handed (svcWaitForAddress words, IPC buffers): fast "
         "(the heap, the alias region and the modules answered from bitmaps, the rest from the books) or "
         "books (the books under their lock every time, as before 2026-12-11; memory.md#the-fast-check)",
-     -1, 0},
+     -1, 0, NULL},
     {"mem-scan-pools", "MTF_MEM_SCAN_POOLS", CFG_BOOL, "0", 0, 1,
      "measuring: the memory account also counts the pages of CPU-inaccessible pools that hold data "
         "(it reads every such page at each report; memory-budget.md)",
-     -1, 0},
+     -1, 0, NULL},
     {"hid-batch", "MTF_HID_BATCH", CFG_BOOL, "1", 0, 1,
      "hid writes a sampling round into the game's read-only shared memory as one run (0: each write "
         "changes the pages' protection twice, as before; input.md)",
-     39, 0},
+     39, 0, NULL},
     {"gpu", "MTF_GPU", CFG_STR, "null", 0, 0,
      "the graphics back end: null (no GPU; gfx-backend.md) or vulkan (vk-backend.md; "
         "docs/user/graphics.md)",
-     -1, 0},
+     -1, 0, "vulkan"},
     {"vk-device", "MTF_VK_DEVICE", CFG_INT, "-1", -1, 63,
      "the GPU to draw with: its number in --vk-devices' list; -1: automatic (a discrete GPU first)",
-     5, 0},
+     5, 0, NULL},
     {"vk-mem-trim", "MTF_VK_MEM_TRIM", CFG_BOOL, "1", 0, 1,
      "give Vulkan memory back during a run: empty 64 MiB blocks and upload arena chunks idle for 10 s "
         "(0: kept until the end of the run; vk-memory.md)",
-     32, 0},
+     32, 0, NULL},
     {"tex-release", "MTF_TEX_RELEASE", CFG_BOOL, "1", 0, 1,
      "when the game finalizes a memory pool, the back end gives back the images of the textures in it "
         "and its GPU address range is used again (0: kept until the end of the run, as before "
         "2026-12-10; vk-memory.md#textures-given-back)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-validation", "MTF_VK_VALIDATION", CFG_BOOL, "0", 0, 1,
      "the Khronos validation layer checks every Vulkan call (slow; the Vulkan SDK or its layer must "
         "be installed)",
-     -1, 0},
+     -1, 0, NULL},
     {"window", "MTF_WINDOW", CFG_BOOL, "1", 0, 1,
      "show the picture in a window (0: drawn off-screen, for screenshots)",
-     -1, 0},
+     -1, 0, NULL},
     {"console-mode", "MTF_CONSOLE_MODE", CFG_STR, "docked", 0, 0,
      "the console profile reported to the game: docked (boost) or handheld (normal)",
-     20, 0},
+     20, 0, NULL},
     {"output-lines", "MTF_OUTPUT_LINES", CFG_STR, "game", 0, 0,
      "native 16:9 rendering height: game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320",
-     7, 0},
+     7, 0, NULL},
     {"scene-scale", "MTF_SCENE_SCALE", CFG_STR, "100", 0, 0,
      "how much of the Resolution the 3D scene is drawn at: game (the size the game picks for the "
         "console mode) or 100 (vi.md)",
-     6, 0},
+     6, 0, NULL},
     {"fxaa", "MTF_FXAA", CFG_BOOL, "1", 0, 1,
      "use the game's FXAA edge filter; 0 samples the scene at the same coordinates without filtering "
         "its edges",
-     8, 0},
+     8, 0, NULL},
     {"fullscreen", "MTF_FULLSCREEN", CFG_BOOL, "0", 0, 1,
      "the window without its frame over its whole monitor (borderless full screen; F11 switches)",
-     0, 0},
+     0, 0, NULL},
     {"window-size", "MTF_WINDOW_SIZE", CFG_STR, "auto", 0, 0,
      "the window's drawable area: auto (the picture's size, made smaller to fit the screen) or WxH "
         "from 640x360 to 7680x4320, made smaller keeping its shape where the screen is smaller; a drag "
         "of the window's frame saves its size here (window.md#the-size)",
-     1, 0},
+     1, 0, NULL},
     {"window-focus", "MTF_WINDOW_FOCUS", CFG_BOOL, "1", 0, 1,
      "the window opens in front with the keyboard focus, so a controller works at once (0: behind, "
         "for automated runs)",
-     -1, 0},
+     -1, 0, NULL},
     {"cursor-hide", "MTF_CURSOR_HIDE", CFG_BOOL, "1", 0, 1,
      "hide the mouse pointer over the picture when a controller is used or the mouse rests 2.5 s "
         "(window.md)",
-     3, 0},
+     3, 0, NULL},
     {"keep-awake", "MTF_KEEP_AWAKE", CFG_BOOL, "1", 0, 1,
      "keep the display from sleeping while the window is in front (Windows; window.md#keep-awake)",
-     4, 0},
+     4, 0, NULL},
     {"present-mode", "MTF_PRESENT_MODE", CFG_STR, "fifo", 0, 0,
      "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto "
         "(mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the "
         "monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or "
         "immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes "
         "(vk-present.md#present-mode)",
-     2, 0},
+     2, 0, NULL},
     {"precise-wait", "MTF_PRECISE_WAIT", CFG_BOOL, "1", 0, 1,
      "the frame-pacing waits (the present thread's display slot, the window's texture) on one "
         "high-resolution timer per thread to just before the deadline, then a short spin (0: a timer "
         "made per wait, then 1 ms sleeps: the old waits) (kernel.md#sleeping-until-a-deadline)",
-     -1, 0},
+     -1, 0, NULL},
     {"slot-phase", "MTF_SLOT_PHASE", CFG_STR, "fixed", 0, 0,
      "where the 60 Hz display slots sit: fixed (the console's clock, the first present's phase: a "
         "frame late by less than a period takes the next slot, the picture before shown two periods) or "
         "follow (each present moves its slot at most 0.25 ms toward the present plus what a picture "
         "needs, the back end's recent present-to-GPU-done 95th percentile plus 2 ms, 2 to 8 ms; a late "
         "frame is shown that long after its present and becomes the phase) (frame-pipeline.md#pacing)",
-     27, 0},
+     27, 0, NULL},
     {"shots", "MTF_SHOTS", CFG_STR, "", 0, 0,
      "frames to save as PNG in <shot-dir>: \"120,300\", \"100-200\" or \"100-600/100\" (empty: none)",
-     -1, 0},
+     -1, 0, NULL},
     {"shot-dir", "MTF_SHOT_DIR", CFG_STR, "@build/screens", 0, 0,
      "folder of the screenshots",
-     -1, 0},
+     -1, 0, "{data}/screenshots"},
     {"vk-shaders", "MTF_VK_SHADERS", CFG_STR, "@build/sm86/out/shaders;@build/sm86/out/shaders-static", 0, 0,
      "';'-separated folders of translated shaders (<key>.spv and .json), searched in order",
-     -1, 0},
+     -1, 0, "{data}/game/shaders"},
     {"vk-translate", "MTF_VK_TRANSLATE", CFG_INT, "1", 0, 2,
      "a shader not translated yet: 0 its draws are skipped (logged), 1 translated on a worker (a "
         "development PC with the tools), 2 translated before the draw",
-     -1, 0},
+     -1, 0, "0"},
     {"vk-trace", "MTF_VK_TRACE", CFG_INT, "0", 0, 100000000,
      "log what the Vulkan back end did with each command of this frame and save every texture it used "
         "as PNG (vk-backend.md#the-frame-trace); 0: none",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-trace-shots", "MTF_VK_TRACE_SHOTS", CFG_BOOL, "0", 0, 1,
      "log commands and texture view metadata for frames selected by --shots "
         "(vk-backend.md#the-frame-trace)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-serial", "MTF_VK_SERIAL", CFG_BOOL, "0", 0, 1,
      "debugging a lost GPU: each GPU job is waited for after its submission, and one the GPU fails is "
         "named with the programs it drew with (vk-backend.md#a-lost-gpu); slow",
-     37, 0},
+     37, 0, NULL},
     {"vk-trace-pixel", "MTF_VK_TRACE_PIXEL", CFG_STR, "", 0, 0,
      "debugging, with --vk-trace: \"x,y[,key]\", x and y fractions (0..1) of each render target; that "
         "pixel's colour (target 0) and depth are logged after every draw of the traced frame, and the "
         "uniform banks of the fragment shaders whose key starts with key (vk-backend.md#the-frame-trace)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-skip", "MTF_VK_SKIP", CFG_STR, "", 0, 0,
      "debugging: ','-separated shader key prefixes; draws and dispatches using such a shader are not "
         "drawn (logged)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-pools", "MTF_VK_POOLS", CFG_STR, "auto", 0, 0,
      "how the GPU reads the game's memory pools: auto (a device-local mirror on a discrete GPU, in "
         "place otherwise; copies when the driver cannot import host memory), import (in place), mirror, "
         "or copy (vk-memory.md#copy-mode)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-mirror-sync", "MTF_VK_MIRROR_SYNC", CFG_STR, "use", 0, 0,
      "when the pools' device-local mirrors are brought up to date: use (the pools each job reads, "
         "after its recording, in a command buffer run before it) or job (every pool read in the last "
         "three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "2", 0, 2,
      "when a pool is imported for the GPU: 0 when the game makes it, on the game's thread (as before "
         "2026-12-08); 1 the same, but a pool the CPU cannot access when a command first addresses it as "
         "a buffer; 2 as 1, but a pool the CPU can access on a helper thread, in the order the game made "
         "them, or at its first use if that comes first (vk-memory.md#lazy-import)",
-     31, 1},
+     31, 1, NULL},
     {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
      "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the "
         "console (0: undefined, as before 2026-12-08; vk-pipelines.md#module-variants)",
-     29, 0},
+     29, 0, NULL},
     {"vk-viewport-fix", "MTF_VK_VIEWPORT_FIX", CFG_BOOL, "1", 0, 1,
      "a viewport past the device's limits drawn by the program that fans out by its viewport mask "
         "keeps the game's projection (0: kept inside the limits, the projection changes, as before "
         "2026-12-08; vk-caps.md#viewport-limits)",
-     30, 0},
+     30, 0, NULL},
     {"vk-viewport-max", "MTF_VK_VIEWPORT_MAX", CFG_INT, "0", 0, 32768,
      "debugging: the viewport limit taken as this many pixels when the device's is larger, as on "
         "devices with 16,384 (0: the device's; vk-caps.md#viewport-limits)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-indirect-draws", "MTF_VK_INDIRECT_DRAWS", CFG_BOOL, "1", 0, 1,
      "indirect draws (the stadium's tessellated grass) drawn with the GPU's own arguments (0: not "
         "drawn, as before 2026-12-08; vk-backend.md#indirect-draws)",
-     28, 0},
+     28, 0, NULL},
     {"vk-cache-dir", "MTF_VK_CACHE_DIR", CFG_STR, "@build/cache", 0, 0,
      "folder of the Vulkan pipeline cache",
-     -1, 0},
+     -1, 0, "{data}/game/shaders/cache"},
     {"vk-cache-autosave", "MTF_VK_CACHE_AUTOSAVE", CFG_BOOL, "1", 0, 1,
      "save the pipeline cache during the run, on a background thread, once pipelines were made and "
         "none for 5 s, so a run that crashes keeps them (0: written at the end of the run only, as "
         "before 2026-12-08; vk-pipelines.md#saved-during-the-run)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-prewarm", "MTF_VK_PREWARM", CFG_BOOL, "1", 0, 1,
      "make the graphics pipelines earlier runs made for draws ahead of their draws, on background "
         "threads at the start, from the list kept beside the pipeline cache "
         "(vk-pipeline-keys-<vendor>-<device>.bin) (0: no list read or written, each pipeline made at its "
         "first draw, as before 2026-12-08; vk-pipelines.md#made-ahead)",
-     34, 0},
+     34, 0, NULL},
     {"vk-prewarm-shipped", "MTF_VK_PREWARM_SHIPPED", CFG_BOOL, "1", 0, 1,
      "with --vk-prewarm 1, also make ahead the pipelines of the list shipped with the game "
         "(--vk-pipeline-states), which other PCs made, so a first start and a court never played here "
         "find them made (0: this PC's list only, as before 2026-12-11; vk-pipelines.md#the-shipped-list)",
-     35, 0},
+     35, 0, NULL},
     {"vk-pipeline-states", "MTF_VK_PIPELINE_STATES", CFG_STR, "@assets/pipeline-states/pipeline-states.txt", 0, 0,
      "the shipped pipeline list read with --vk-prewarm-shipped 1; at its default, pipeline-states.txt "
         "beside the program when the checkout's file is missing (an installation; "
         "vk-pipelines.md#the-shipped-list)",
-     -1, 0},
+     -1, 0, "{program}/pipeline-states.txt"},
     {"vk-shader-preload", "MTF_VK_SHADER_PRELOAD", CFG_BOOL, "1", 0, 1,
      "load every translated shader at the start, on background threads, from the pack (shaders.pack, "
         "written by tools/shaders/pack.py) of each shader folder, so a draw finds its shaders loaded (0: "
         "no pack read, each shader read from its loose files at its first draw on the thread that draws, "
         "as before 2026-12-11; vk-shaders.md#loaded-at-the-start)",
-     36, 0},
+     36, 0, NULL},
     {"vk-prewarm-threads", "MTF_VK_PREWARM_THREADS", CFG_INT, "0", 0, 6,
      "threads that make pipelines ahead with --vk-prewarm 1 (0: half the logical processors less one, "
         "1 to 6; vk-pipelines.md#made-ahead)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-astc-threads", "MTF_VK_ASTC_THREADS", CFG_INT, "0", 0, 8,
      "CPU threads for large ASTC texture uploads (0: automatic, 1: serial, up to 8 including the "
         "replay thread)",
-     -1, 0},
+     -1, 0, NULL},
     {"vk-tex-prefetch", "MTF_VK_TEX_PREFETCH", CFG_BOOL, "1", 0, 1,
      "prepare compressed textures when the game registers them: helper threads decode the ASTC ones, "
         "the replay thread makes their images a little at each submission, before their first draw (the "
         "default since 2026-12-11; 0: at their first draw, as before; vk-formats.md#prepared-ahead)",
-     33, 0},
+     33, 0, NULL},
     {"replay", "MTF_REPLAY", CFG_STR, "", 0, 0,
      "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits "
         "it",
-     -1, 0},
+     -1, 0, NULL},
     {"pad-script", "MTF_PAD_SCRIPT", CFG_STR, "", 0, 0,
      "';'-separated scripts, one Pro Controller each, players 1, 2... in order "
         "(input.md#pad-scripts); empty: none",
-     -1, 0},
+     -1, 0, NULL},
     {"amiibo-dir", "MTF_AMIIBO_DIR", CFG_STR, "@build/amiibo", 0, 0,
      "the folder of the player's own amiibo dumps (NTAG215, 532, 540 or 572 bytes); nothing is "
         "downloaded (docs/user/amiibo.md)",
-     -1, 0},
+     -1, 0, "{data}/amiibo"},
     {"amiibo", "MTF_AMIIBO", CFG_STR, "", 0, 0,
      "an amiibo dump (a path, or a file name inside amiibo-dir) held to the reader at the first "
         "search for a tag; empty: none (docs/user/amiibo.md)",
-     -1, 0},
+     -1, 0, NULL},
     {"keyboard", "MTF_KEYBOARD", CFG_STR, "player1", 0, 0,
      "the keyboard as a controller: player1 (its keys add to player 1's, or are player 1's controller "
         "when none is connected), own (a player of its own) or off (docs/user/controllers.md)",
-     11, 0},
+     11, 0, NULL},
     {"keyboard-map", "MTF_KEYBOARD_MAP", CFG_STR, "default", 0, 0,
      "the keyboard's keys: default, or changes as button=key[/key] pairs joined by ',', e.g. "
         "\"A=SPACE,B=X\" (docs/user/controllers.md#the-keyboard)",
-     12, 0},
+     12, 0, NULL},
     {"vibration", "MTF_VIBRATION", CFG_BOOL, "1", 0, 1,
      "controllers vibrate when the game asks, as on the console (0: never)",
-     15, 0},
+     15, 0, NULL},
     {"gamepads", "MTF_GAMEPADS", CFG_BOOL, "1", 0, 1,
      "the computer's gamepads (through SDL3) as controllers, each a player as it connects "
         "(docs/user/controllers.md)",
-     -1, 0},
+     -1, 0, NULL},
     {"face-buttons", "MTF_FACE_BUTTONS", CFG_STR, "label", 0, 0,
      "a gamepad's A, B, X, Y: label (the button printed with that letter; shapes by position) or "
         "position (where the Switch has it) (docs/user/controllers.md#face-buttons)",
-     13, 0},
+     13, 0, NULL},
     {"gamepad-mappings", "MTF_GAMEPAD_MAPPINGS", CFG_STR, "", 0, 0,
      "a file of SDL gamepad mappings (gamecontrollerdb.txt lines) adding to or correcting SDL's own "
         "(docs/user/controllers.md#other-gamepads)",
-     -1, 0},
+     -1, 0, NULL},
     {"hd-rumble", "MTF_HD_RUMBLE", CFG_BOOL, "1", 0, 1,
      "HD rumble through RenHDrum on one controller that takes it "
         "(docs/user/controllers.md#vibration); 0: plain rumble",
-     16, 0},
+     16, 0, NULL},
     {"rumble-strength", "MTF_RUMBLE_STRENGTH", CFG_INT, "130", 0, 300,
      "the plain rumble motors' strength in percent, on every controller HD rumble is not playing "
         "(input.md#plain-rumble); 0: still",
-     17, 0},
+     17, 0, NULL},
     {"player1", "MTF_PLAYER1", CFG_STR, "auto", 0, 0,
      "player 1's controller: auto (the order controllers connect, as on the console), keyboard, none, "
         "or an identity --list-controllers prints (docs/user/controllers.md#choosing-who-plays)",
-     42, 0},
+     42, 0, NULL},
     {"player2", "MTF_PLAYER2", CFG_STR, "auto", 0, 0,
      "player 2's controller, as player1",
-     43, 0},
+     43, 0, NULL},
     {"player3", "MTF_PLAYER3", CFG_STR, "auto", 0, 0,
      "player 3's controller, as player1",
-     44, 0},
+     44, 0, NULL},
     {"player4", "MTF_PLAYER4", CFG_STR, "auto", 0, 0,
      "player 4's controller, as player1",
-     45, 0},
+     45, 0, NULL},
     {"tv-lines", "MTF_TV_LINES", CFG_INT, "1440", 720, 2160,
      "the docked console's TV output: 720, 1080, 1440 or 2160 lines (vi.md; what "
         "QueryDisplayBufferMaxResolution says)",
-     -1, 0},
+     -1, 0, NULL},
     {"audio", "MTF_AUDIO", CFG_STR, "device", 0, 0,
      "the audio back end: device (the default output device) or null (no sound, the console's timing "
         "kept)",
-     -1, 0},
+     -1, 0, NULL},
     {"audio-output", "MTF_AUDIO_OUTPUT", CFG_STR, "auto", 0, 0,
      "speaker layout: auto (the device's), stereo, 5.1 or mono (docs/user/audio.md)",
-     9, 0},
+     9, 0, NULL},
     {"audio-capture", "MTF_AUDIO_CAPTURE", CFG_INT, "0", 0, 3600,
      "seconds of the game's mixed audio to write to <capture-dir>/<run>.wav (0: none)",
-     -1, 0},
+     -1, 0, NULL},
     {"shared-font", "MTF_SHARED_FONT", CFG_STR, "", 0, 0,
      "other fonts in place of the project's for the console's built-in fonts: a TrueType or OpenType "
         "file for every type, system (the system's font), or <type>=<file> items joined by ';' "
         "(docs/user/fonts.md#options)",
-     -1, 0},
+     -1, 0, NULL},
     {"font-dir", "MTF_FONT_DIR", CFG_STR, "@build/fonts", 0, 0,
      "folder of the project's fonts (tools/fonts/build_fonts.py); fonts/ beside the executable when "
         "it has none",
-     -1, 0},
+     -1, 0, "{program}/fonts"},
     {"button-glyphs", "MTF_BUTTON_GLYPHS", CFG_STR, "auto", 0, 0,
      "the buttons drawn on screen: auto (those of player 1's controller), nintendo, xbox, xbox360, "
         "playstation, dualshock3, steam, generic or keyboard (docs/user/fonts.md#button-icons)",
-     14, 0},
+     14, 0, NULL},
     {"capture", "MTF_CAPTURE", CFG_INT, "0", 0, 100000,
      "write the graphics work of the first N presented frames to <capture-dir>/<run>.nvncap; 0: off",
-     -1, 0},
+     -1, 0, NULL},
     {"capture-dir", "MTF_CAPTURE_DIR", CFG_STR, "@build/captures", 0, 0,
      "folder of the graphics captures",
-     -1, 0},
+     -1, 0, "{data}/game/captures"},
     {"shader-dump", "MTF_SHADER_DUMP", CFG_BOOL, "1", 0, 1,
      "write each new shader's control section and code to <shader-dir>/<key>.ctl and .code",
-     -1, 0},
+     -1, 0, NULL},
     {"shader-dir", "MTF_SHADER_DIR", CFG_STR, "@build/shaders", 0, 0,
      "folder of the dumped shaders",
-     -1, 0},
+     -1, 0, "{data}/game/shaders/dump"},
     {"mutex-spin", "MTF_MUTEX_SPIN", CFG_INT, "0", 0, 200,
      "microseconds to poll for a mutex hand-over before sleeping (threads.md#mutex-spin)",
-     41, 0},
+     41, 0, NULL},
 };
 
 static const CfgChoice CHOICES_fullscreen[] = {

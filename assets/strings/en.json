@@ -548,6 +548,7 @@
   "launcher.exit.2": "The game could not start. What it reported says why.",
   "launcher.exit.3": "The game was ended by its watchdog: it drew no new picture for a long time (it stopped responding), or the run limit given with --timeout was reached. Its log says what each part of the game was waiting for; that is what a bug report needs.",
   "launcher.exit.4": "This build of the game needs processor instructions this PC's processor does not have. What the game reported says which build to use instead.",
+  "launcher.exit.5": "The game cannot write to the folder it keeps its files in. What the game reported names the folder and what to do.",
   "launcher.exit.70": "The game stopped because of an error in MTF Recomp.",
   "launcher.exit.71": "The game stopped: one of its threads ended in a way the console does not allow.",
   "launcher.exit.72": "The game asked for a system service this version of MTF Recomp does not provide yet.",

@@ -18,7 +18,10 @@ pub struct LauncherOption {
     pub env: &'static str,
 }
 
-/// `--gpu vulkan`: the table's default is `null`, the back end without a GPU (for tests); playing needs Vulkan.
+/// `--gpu vulkan` where the game would not take Vulkan itself: a checkout or a folder without the installation marker,
+/// where the table's default is `null`, the back end without a GPU (for tests). In a marked installation the table's
+/// own installed default is `vulkan` (`docs/dev/reference/install-folders.md#the-defaults`), the one owner of that
+/// choice there, so nothing is passed.
 pub const GPU: LauncherOption = LauncherOption { key: "gpu", env: "MTF_GPU" };
 pub const GPU_VALUE: &str = "vulkan";
 /// `--save-dir`, only in a checkout: the player's saves apart from the tests' `build/save` (as `build/jogar.bat`
@@ -48,7 +51,9 @@ pub fn build(inst: &Installation, program: &Path, extra: &[OsString], env_set: i
             args.push(value);
         }
     };
-    pass(GPU, OsString::from(GPU_VALUE));
+    if !inst.marked {
+        pass(GPU, OsString::from(GPU_VALUE));
+    }
     if inst.layout == Layout::Dev {
         pass(SAVE_DIR, inst.root.join(CHECKOUT_PLAYER_SAVE).into_os_string());
     }
@@ -68,11 +73,17 @@ mod tests {
     use super::*;
 
     fn dev() -> Installation {
-        Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs: vec![] }
+        Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs: vec![], marked: false }
     }
 
+    /// An installation the game sees as one (the marker beside it).
     fn installed() -> Installation {
-        Installation { layout: Layout::Installed, root: PathBuf::from("g"), programs: vec![] }
+        Installation { layout: Layout::Installed, root: PathBuf::from("g"), programs: vec![], marked: true }
+    }
+
+    /// The program beside the launcher without the marker (a folder made before installations had one).
+    fn unmarked() -> Installation {
+        Installation { marked: false, ..installed() }
     }
 
     fn os(list: &[&str]) -> Vec<OsString> {
@@ -92,16 +103,21 @@ mod tests {
     }
 
     #[test]
-    fn an_installation_passes_only_the_gpu() {
+    fn an_installation_passes_nothing_the_game_takes_itself() {
         let c = build(&installed(), Path::new("g/mtf-recomp.exe"), &[], |_| false);
-        assert_eq!(c.args, os(&["--gpu", "vulkan"]));
+        assert!(c.args.is_empty(), "{:?}", c.args);
         assert_eq!(c.cwd, PathBuf::from("g"));
+        // without the marker the game's default stays null: the gpu is passed, as before installations had one
+        let c = build(&unmarked(), Path::new("g/mtf-recomp.exe"), &[], |_| false);
+        assert_eq!(c.args, os(&["--gpu", "vulkan"]));
     }
 
     #[test]
     fn the_players_arguments_come_last_unchanged() {
         let extra = os(&["--fullscreen", "1", "a b", "--seconds=5"]);
         let c = build(&installed(), Path::new("g/mtf-recomp.exe"), &extra, |_| false);
+        assert_eq!(c.args, extra);
+        let c = build(&unmarked(), Path::new("g/mtf-recomp.exe"), &extra, |_| false);
         assert_eq!(c.args, os(&["--gpu", "vulkan", "--fullscreen", "1", "a b", "--seconds=5"]));
     }
 
@@ -112,7 +128,7 @@ mod tests {
         let c = build(&dev(), Path::new("p"), &os(&["--save-dir=x"]), |_| false);
         assert_eq!(c.args, os(&["--gpu", "vulkan", "--save-dir=x"]));
         // a longer key that starts the same is another option
-        let c = build(&installed(), Path::new("p"), &os(&["--gpu-x"]), |_| false);
+        let c = build(&unmarked(), Path::new("p"), &os(&["--gpu-x"]), |_| false);
         assert_eq!(c.args, os(&["--gpu", "vulkan", "--gpu-x"]));
     }
 
@@ -138,5 +154,7 @@ mod tests {
         }
         let gpu = options.iter().find(|b| b.contains("key = \"gpu\"")).unwrap();
         assert!(gpu.contains("vulkan"), "the table's gpu option names vulkan");
+        // the one owner of Vulkan in an installation: the table's installed default, which this launcher relies on
+        assert!(gpu.lines().any(|l| l == format!("installed = \"{GPU_VALUE}\"")), "the gpu option's installed value");
     }
 }

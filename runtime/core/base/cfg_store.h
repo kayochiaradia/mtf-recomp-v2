@@ -14,6 +14,9 @@ typedef struct {
     const char *root;   // the project folder '@' defaults are relative to
     const char *(*env)(void *ctx, const char *name);
     void *env_ctx;
+    // An installation's folders (folders.h): with data set, an option's installed value is its default, {data} and
+    // {program} made these folders. NULL data: the table's defaults (a checkout).
+    const char *data, *program;
 } CfgSources;
 
 // The defaults, then the environment over them, then the command line over that. Bad values warn and are not taken.
@@ -39,7 +42,8 @@ int cfg_alias_find(const CfgTable *t, const char *key, size_t n);
 // The run's value of option i: never NULL, kept valid while the store lives (a change makes a new string).
 const char *cfg_store_get(const CfgStore *s, int i);
 long long cfg_store_num(const CfgStore *s, int i);   // that value as a number (CFG_INT, CFG_BOOL)
-const char *cfg_store_default(const CfgStore *s, int i);   // the table's default, '@' made a path
+// The option's default in this run: the table's (its installed value in an installation), made a path.
+const char *cfg_store_default(const CfgStore *s, int i);
 const char *cfg_store_from(const CfgStore *s, int i, char *out, size_t cap);   // where it came from, for the log
 // A value for this run only (the self-tests' folders, a module correcting a value): not saved; the option's appliers
 // are called when the value changes, so a module's own copy follows. A bad value warns and keeps the old one.

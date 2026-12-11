@@ -548,6 +548,7 @@
   "launcher.exit.2": "O jogo não conseguiu iniciar. O que ele informou diz o porquê.",
   "launcher.exit.3": "O jogo foi encerrado pelo seu vigia: ficou muito tempo sem desenhar uma imagem nova (parou de responder), ou o limite de tempo dado com --timeout chegou. O registro (log) diz o que cada parte do jogo estava esperando; é isso que um relatório de erro precisa.",
   "launcher.exit.4": "Esta versão do jogo precisa de instruções que o processador deste PC não tem. O que o jogo informou diz qual versão usar no lugar dela.",
+  "launcher.exit.5": "O jogo não consegue gravar na pasta onde guarda os arquivos dele. O que o jogo informou diz qual é a pasta e o que fazer.",
   "launcher.exit.70": "O jogo parou por causa de um erro do MTF Recomp.",
   "launcher.exit.71": "O jogo parou: uma das suas threads terminou de um jeito que o console não permite.",
   "launcher.exit.72": "O jogo pediu um serviço do sistema que esta versão do MTF Recomp ainda não oferece.",

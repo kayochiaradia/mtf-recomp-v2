@@ -87,6 +87,7 @@ env = "MTF_DIR"
 type = "str"
 default = "@build/x"
 help = "a folder, command line only"
+installed = "{data}/x"
 
 [[row]]
 setting = "loud"
@@ -184,6 +185,22 @@ class TableTests(unittest.TestCase):
         self.assertIn("capability 'mouse'", self.bad('{ setting = "mode", is = ["b"] }', '{ capability = "mouse" }'))
         self.assertIn("cannot be the launcher's", self.bad('is = ["b"]', 'is_not = ["b"]'))
 
+    def test_installed_defaults(self):
+        """docs/dev/reference/install-folders.md#the-defaults: a '@' default says where it is in an installation."""
+        t = table.load(TABLE)
+        self.assertEqual(t.option("dir").installed, "{data}/x")
+        self.assertIsNone(t.option("mode").installed)
+        self.assertIn("needs installed", self.bad('installed = "{data}/x"\n', ""))
+        self.assertIn("only as {data} or {program}", self.bad('installed = "{data}/x"', 'installed = "{home}/x"'))
+        self.assertIn("only as {data} or {program}", self.bad('installed = "{data}/x"', 'installed = "@build/x"'))
+        self.assertIn("non-empty string", self.bad('installed = "{data}/x"', "installed = 3"))
+        speed = 'max = 10\nhelp = "a number"'
+        self.assertIn("installed '11' is", self.bad(speed, speed + '\ninstalled = "11"'))
+        word = 'help = "a word"'
+        self.assertIn("a player setting has one default", self.bad(word, word + '\ninstalled = "b"'))
+        ok = table.load(TABLE.replace('installed = "{data}/x"', 'installed = "{program}/x"'))
+        self.assertEqual(ok.option("dir").installed, "{program}/x")
+
 
 ALIAS = """
 [[alias]]
@@ -263,8 +280,8 @@ class OldTypeTests(unittest.TestCase):
         self.assertTrue(t.option("level").was_bool)
         self.assertFalse(t.option("speed").was_bool)
         c = emit.c_source(t)
-        self.assertIn('"a level that was a switch",\n     3, 1},', c)
-        self.assertIn('{"speed", "MTF_SPEED", CFG_INT, "5", 1, 10,\n     "a number",\n     1, 0},', c)
+        self.assertIn('"a level that was a switch",\n     3, 1, NULL},', c)
+        self.assertIn('{"speed", "MTF_SPEED", CFG_INT, "5", 1, 10,\n     "a number",\n     1, 0, NULL},', c)
         page = " ".join(emit.user_page(t, strings_for(t)).split())
         self.assertIn("An earlier version's `true` (on) reads as text of setting.level.choice.mid, its `false` (off) "
                       "as text of setting.level.choice.low.", page)
@@ -452,6 +469,8 @@ class OutputTests(unittest.TestCase):
     def test_c_source(self):
         c = emit.c_source(self.t)
         self.assertIn('{"dir", "MTF_DIR", CFG_STR, "@build/x", 0, 0,', c)
+        self.assertIn('-1, 0, "{data}/x"},', c)     # the installed default, last (CfgOption.installed)
+        self.assertIn('0, 0, NULL},', c)            # none: the default holds in an installation too
         self.assertIn(".flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED", c)
         self.assertIn(".flags = CFG_ROW_NO_RESTORE", c)
         self.assertIn(".list = CFG_LIST_CONTROLLERS", c)

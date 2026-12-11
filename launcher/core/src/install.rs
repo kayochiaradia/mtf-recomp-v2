@@ -9,7 +9,8 @@ pub enum Layout {
     /// A checkout: the launcher in `<root>/build/`, the game in `build/bin/<variant>/`, `<root>` holding
     /// `ARCHITECTURE.md` (the marker the runtime itself looks for to find its project folder).
     Dev,
-    /// An installation: the game's program beside the launcher.
+    /// An installation: the game's program beside the launcher (`Installation::marked` says whether the game sees an
+    /// installation too).
     Installed,
 }
 
@@ -27,8 +28,13 @@ pub const VARIANTS: [Variant; 2] = [Variant { name: "avx2", level: 3 }, Variant 
 
 /// The game's program.
 pub const GAME_PROGRAM: &str = if cfg!(windows) { "mtf-recomp.exe" } else { "mtf-recomp" };
-/// A checkout's root holds it (`runtime/app/main.c` `find_root` looks for the same file).
+/// A checkout's root holds it (`runtime/core/base/folders.h` `FOLDERS_CHECKOUT_FILE`: the game looks for the same
+/// file).
 pub const CHECKOUT_MARKER: &str = "ARCHITECTURE.md";
+/// Beside the game's program, the runtime's own installation marker (`runtime/core/base/folders.h` `FOLDERS_MARKER`,
+/// which a test keeps equal): with it the game takes an installation's folders and defaults by itself
+/// (`docs/dev/reference/install-folders.md`).
+pub const INSTALL_MARKER: &str = "mtf-recomp-install.txt";
 /// The folder a checkout's launcher sits in.
 pub const CHECKOUT_BUILD: &str = "build";
 
@@ -40,6 +46,8 @@ pub struct Installation {
     pub root: PathBuf,
     /// Every game program this installation may run, built or not: a running one is found by these (one instance).
     pub programs: Vec<PathBuf>,
+    /// `INSTALL_MARKER` is beside the program: the game takes an installation's defaults (Vulkan among them) itself.
+    pub marked: bool,
 }
 
 /// What `find` found to run.
@@ -60,7 +68,7 @@ pub fn find(launcher_dir: &Path, cpu_level: u8, is_file: impl Fn(&Path) -> bool)
         let programs: Vec<PathBuf> =
             VARIANTS.iter().map(|v| launcher_dir.join("bin").join(variant_folder(v.name)).join(GAME_PROGRAM)).collect();
         let found = choose(cpu_level, &programs, &is_file);
-        return (Installation { layout: Layout::Dev, root: root.to_path_buf(), programs }, found);
+        return (Installation { layout: Layout::Dev, root: root.to_path_buf(), programs, marked: false }, found);
     }
     let program = launcher_dir.join(GAME_PROGRAM);
     let found = if !is_file(&program) {
@@ -70,7 +78,9 @@ pub fn find(launcher_dir: &Path, cpu_level: u8, is_file: impl Fn(&Path) -> bool)
     } else {
         Found::Game { program: program.clone(), variant: None }
     };
-    let inst = Installation { layout: Layout::Installed, root: launcher_dir.to_path_buf(), programs: vec![program] };
+    let marked = is_file(&launcher_dir.join(INSTALL_MARKER));
+    let inst =
+        Installation { layout: Layout::Installed, root: launcher_dir.to_path_buf(), programs: vec![program], marked };
     (inst, found)
 }
 
@@ -183,9 +193,17 @@ mod tests {
         assert_eq!(inst.layout, Layout::Installed);
         assert_eq!(inst.root, PathBuf::from("g"));
         assert_eq!(found, Found::Game { program: PathBuf::from(&program), variant: None });
+        assert!(!inst.marked, "no marker: the game does not see an installation");
         let (inst, found) = find(Path::new("g"), 3, files(&[]));
         assert_eq!(inst.programs, vec![PathBuf::from(&program)]);
         assert_eq!(found, Found::NoGame);
+        let marker = format!("g/{INSTALL_MARKER}");
+        let (inst, _) = find(Path::new("g"), 3, files(&[&program, &marker]));
+        assert!(inst.marked);
+        // a checkout never counts as marked, whatever lies in build/
+        let (inst, _) =
+            find(Path::new("r/build"), 3, files(&["r/ARCHITECTURE.md", &format!("r/build/{INSTALL_MARKER}")]));
+        assert!(inst.layout == Layout::Dev && !inst.marked);
         // below the oldest variant's level the installed program cannot run either
         let (_, found) = find(Path::new("g"), 1, files(&[&program]));
         assert_eq!(found, Found::CpuCannot { level: 1, built: PathBuf::from(&program) });
@@ -202,7 +220,12 @@ mod tests {
 
     #[test]
     fn each_installation_has_its_own_instance_key() {
-        let at = |root: &str| Installation { layout: Layout::Installed, root: PathBuf::from(root), programs: vec![] };
+        let at = |root: &str| Installation {
+            layout: Layout::Installed,
+            root: PathBuf::from(root),
+            programs: vec![],
+            marked: true,
+        };
         let a = instance_key(&at("/games/a"));
         assert_eq!(a, instance_key(&at("/games/a")));
         assert_ne!(a, instance_key(&at("/games/b")));
@@ -223,6 +246,14 @@ mod tests {
         // a launcher at a drive's root has no parent
         let (inst, _) = find(Path::new("build"), 3, files(&["ARCHITECTURE.md"]));
         assert_eq!(inst.layout, Layout::Installed);
+    }
+
+    /// The markers are the runtime's (`#define FOLDERS_MARKER "..."` and `FOLDERS_CHECKOUT_FILE` in folders.h).
+    #[test]
+    fn the_markers_are_the_runtimes() {
+        let h = std::fs::read_to_string(crate::repo_file("runtime/core/base/folders.h")).unwrap();
+        assert!(h.contains(&format!("#define FOLDERS_MARKER \"{INSTALL_MARKER}\"")), "folders.h's FOLDERS_MARKER");
+        assert!(h.contains(&format!("#define FOLDERS_CHECKOUT_FILE \"{CHECKOUT_MARKER}\"")), "FOLDERS_CHECKOUT_FILE");
     }
 
     #[test]

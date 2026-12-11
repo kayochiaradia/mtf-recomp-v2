@@ -38,6 +38,9 @@ class Option:
     max: int = 0
     row: int = -1   # index in Table.rows; -1: command line and environment only
     was_bool: bool = False   # an int that was a bool: old true/false and a bare --key read as 1/0 (#old-types)
+    # the default in an installation (docs/dev/reference/install-folders.md): {data} and {program} are its folders;
+    # None: the default holds there too
+    installed: str | None = None
 
 
 @dataclass
@@ -189,7 +192,7 @@ def _options(raw: list[dict], errors: list[str]) -> list[Option]:
     envs: set[str] = set()
     for n, d in enumerate(raw, 1):
         what = f"option {n} ({d.get('key', '?')})"
-        extra = set(d) - {"key", "env", "type", "default", "min", "max", "help", "was_bool"}
+        extra = set(d) - {"key", "env", "type", "default", "min", "max", "help", "was_bool", "installed"}
         if extra:
             errors.append(f"{what}: unknown fields {sorted(extra)}")
         try:
@@ -221,8 +224,31 @@ def _options(raw: list[dict], errors: list[str]) -> list[Option]:
             errors.append(f"{what}: default is written as a string")
         elif o.type != "str" and (why := value_ok(o, o.default)):   # a str's default may be "" (none)
             errors.append(f"{what}: default {o.default!r} is {why}")
+        _installed(o, d.get("installed"), what, errors)
         out.append(o)
     return out
+
+
+PLACES = ("{data}", "{program}")   # an installed default's folders (runtime/core/base/folders.h)
+
+
+def _installed(o: Option, v: object, what: str, errors: list[str]) -> None:
+    """o.installed from the table, checked: a '@' default (a folder of the checkout) must say where it is in an
+    installation, in {data} (written) or {program} (read beside the executable)."""
+    if v is None:
+        if o.default.startswith("@"):
+            errors.append(f"{what}: a default under the checkout ('@') needs installed = \"{{data}}/...\" or "
+                          "\"{program}/...\" (docs/dev/reference/install-folders.md)")
+        return
+    if not isinstance(v, str) or not v:
+        errors.append(f"{what}: installed is a non-empty string")
+        return
+    o.installed = v
+    if "@" in v or re.sub("|".join(re.escape(p) for p in PLACES), "", v).count("{"):
+        errors.append(f"{what}: installed {v!r} names a folder only as {{data}} or {{program}} (no '@', no other "
+                      "{name})")
+    if o.type != "str" and (why := value_ok(o, v)):
+        errors.append(f"{what}: installed {v!r} is {why}")
 
 
 def _aliases(raw: list[dict], options: list[Option], rows: list[Row], errors: list[str]) -> list[Alias]:
@@ -462,6 +488,10 @@ def load(text: str) -> Table:
         r.order = sum(1 for x in rows[:i] if (x.page, x.section) == (r.page, r.section))
         if r.setting:
             opts[r.setting].row = i
+    for o in options:
+        if o.installed is not None and o.row >= 0:
+            errors.append(f"option {o.key}: a player setting has one default everywhere (no installed): the player "
+                          "changes it in the menu")
     for (pid, s), _ in where.items():
         if not any((r.page, r.section) == (pid, s) for r in rows):
             errors.append(f"page {pid}: section {s!r} has no row (declare it with its first row)")

@@ -191,18 +191,31 @@ The gate (`tools/gate.py`) runs every level that needs no game on each change, a
 
 ```
 <install>/
-  mtf-recomp(.exe)          the runtime, without the game
+  mtf-recomp(.exe)          the runtime, without the game; mtf-recomp-install.txt beside it marks the installation
   fonts/                    the project's own font set and its licences (decision 0011), shipped with the runtime
   game/                     everything made from the player's copy
     exefs/  code/           extracted modules; the compiled game library
-    shaders/                the shader pack and the driver's pipeline cache (per GPU and driver)
+    shaders/                the shader pack; cache/ the driver's pipeline cache (per GPU and driver), dump/ shaders
+                            the pack lacked (--shader-dump)
+    captures/               graphics captures (--capture), which hold the game's data
     romfs/                  the archive's index and side file (the .nup is read in place)
     setup-state.json        the steps' keys
   save/  config/  logs/     the player's data; never touched by an update or a rebuild
+  screenshots/  amiibo/     the player's own files
 ```
 
 An update replaces the runtime and reruns only the steps whose keys changed. Removing `game/` returns the folder to a
 state that holds nothing of the game.
+
+The runtime knows an installation by its own marker beside the program (`mtf-recomp-install.txt`), never by
+`ARCHITECTURE.md`, which marks a checkout. Everything it writes goes under the installation, or, when the
+RecompLauncher sets `RECOMPLAUNCHER_DATA`, under that folder with the same sub-layout (`game/`, `save/`, `config/`,
+`logs/`); what it only reads (`fonts/`, the pipeline list, the DLLs) stays beside the program. An installation plays
+on Vulkan and never starts the shader translator. An explicit option wins over all of it; a data folder that cannot be
+written stops the start with exit code 5 and what to do. Owner page: `docs/dev/reference/install-folders.md`.
+
+The game's program is linked on the player's PC from the runtime of its CPU variant as a static library (the runtime
+kit, `build/lib/<target>-<variant>/`), the game's generated C and the game glue: `docs/dev/reference/build.md`.
 
 ## 12. Decisions on record
 

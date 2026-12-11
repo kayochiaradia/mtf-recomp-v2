@@ -147,7 +147,7 @@ static const char *no_env(void *ctx, const char *name) {
 
 static CfgStore *fresh_store(void) {
     char *argv[] = {"mtf-recomp"};
-    CfgSources src = {1, argv, ".", no_env, NULL};
+    CfgSources src = {1, argv, ".", no_env, NULL, NULL, NULL};
     return cfg_store_new(&CFG_TABLE, &src);
 }
 
@@ -372,8 +372,8 @@ static void t_menu_fit(Cpu *c) {
 // ---- a preset row in the menu (plano-23 stage 5), on a made-up table: left and right step through its levels, a row
 // under it changed alone makes it Custom (then right goes back to the first level), X restores its rows; the rows
 // under it are drawn indented by UI_UNDER_INDENT. doc: docs/dev/reference/ui.md#the-menu
-static const CfgOption PM_OPTIONS[] = {{"pm-detail", "PM_DETAIL", CFG_STR, "mid", 0, 0, "detail", 1},
-                                       {"pm-filter", "PM_FILTER", CFG_BOOL, "1", 0, 1, "filter", 2}};
+static const CfgOption PM_OPTIONS[] = {{"pm-detail", "PM_DETAIL", CFG_STR, "mid", 0, 0, "detail", 1, 0, NULL},
+                                       {"pm-filter", "PM_FILTER", CFG_BOOL, "1", 0, 1, "filter", 2, 0, NULL}};
 static const CfgChoice PM_DETAIL[] = {{"low", "pm.d.low", NULL}, {"mid", "pm.d.mid", NULL}, {"high", "pm.d.high", NULL}};
 static const CfgChoice PM_TOGGLE[] = {{"1", "value.on", NULL}, {"0", "value.off", NULL}};
 static const int PM_MEMBERS[] = {1, 2};
@@ -408,7 +408,7 @@ static void t_menu_preset(Cpu *c) {
     char why[256], text[96];
     ui_strings_language("en");
     char *argv[] = {"mtf-recomp"};
-    CfgSources src = {1, argv, ".", no_env, NULL};
+    CfgSources src = {1, argv, ".", no_env, NULL, NULL, NULL};
     CfgStore *s = cfg_store_new(&PM, &src);
     UiMenu m = {0};
     ui_menu_init(&m, s);

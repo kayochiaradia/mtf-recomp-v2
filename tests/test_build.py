@@ -1,5 +1,6 @@
-"""Tests for the build (tools/build/build.py), the self-tests' synthetic guest (tools/build/synth_guest.py) and the
-runtime's CPU check (runtime/app/cpucheck.c), without the game.
+"""Tests for the build (tools/build/build.py), the runtime kit and the link-only mode (tools/build/runtime_kit.py,
+link_game.py, link_check.py), the self-tests' synthetic guest (tools/build/synth_guest.py) and the runtime's CPU check
+(runtime/app/cpucheck.c), without the game.
 
 The CPU check tests compile runtime/app/cpucheck.c alone with a stand-in mtf_main and need a clang
 (tools/cpu/toolchain.py); they are skipped with the reason when none is found. The gate builds the real self-test
@@ -8,6 +9,7 @@ binaries in both variants and checks their refusal too (tools/gate.py, runtime s
 
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -22,6 +24,9 @@ from _load import ROOT, load
 build = load("tools/build/build.py", "build_tool")
 toolchain = load("tools/cpu/toolchain.py", "toolchain")
 synth = load("tools/build/synth_guest.py", "synth_guest")
+kits = build.runtime_kit      # the modules build.py itself uses (tools/build is on the path once it is loaded)
+link = build.link_game
+link_check = load("tools/build/link_check.py", "link_check")
 
 
 class VariantTests(unittest.TestCase):
@@ -126,6 +131,160 @@ class StaleTests(unittest.TestCase):
     def test_a_missing_header_rebuilds(self):
         self.hdr.unlink()
         self.assertTrue(self.b.stale(self.src, self.obj, "k"))
+
+
+def made_kit(root: Path, **changes) -> object:
+    """A kit's description over root, with every file it names written (made-up bytes)."""
+    k = kits.Kit("linux", "avx2", "mtf-recomp", ["runtime", "runtime/cpu"], ["-O2", "-DMTF_VARIANT=\"avx2\""],
+                 ["-O1", "-w"], ["-march=x86-64-v3"], ["libvpx.a", "-lm"], ["res.o"], **changes)
+    k.root = root
+    for name in (k.library, *k.sources, *k.objects, "libvpx.a"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("x", encoding="utf-8")
+    (root / kits.KIT_FILE).write_text(k.to_json(), encoding="utf-8")
+    return k
+
+
+class KitTests(unittest.TestCase):
+    """The runtime kit (docs/dev/reference/build.md#the-runtime-kit): its description, its files, its archive."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "kit é"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_kit_reads_back_as_written(self):
+        k = made_kit(self.root)
+        got = kits.load(self.root)
+        self.assertEqual((got.target, got.variant, got.libs, got.objects, got.glue_flags),
+                         (k.target, k.variant, k.libs, k.objects, k.glue_flags))
+        self.assertEqual(got.lib_args(), [str(self.root / "libvpx.a"), "-lm"])
+        self.assertNotIn("root", json.loads((self.root / kits.KIT_FILE).read_text(encoding="utf-8")))
+
+    def test_what_is_wrong_with_a_kit_is_said(self):
+        with self.assertRaisesRegex(kits.KitError, "not a runtime kit"):
+            kits.load(self.root)
+        made_kit(self.root)
+        (self.root / "runtime/cpu/simd.h").unlink()
+        with self.assertRaisesRegex(kits.KitError, "lacks runtime/cpu/simd.h"):
+            kits.load(self.root)
+        d = json.loads((self.root / kits.KIT_FILE).read_text(encoding="utf-8"))
+        (self.root / kits.KIT_FILE).write_text(json.dumps({**d, "format": 99}), encoding="utf-8")
+        with self.assertRaisesRegex(kits.KitError, "format 99"):
+            kits.load(self.root)
+
+    def test_the_sources_are_the_glues_headers(self):
+        """SOURCES holds every runtime header the glue and the generated C (cpu.h, simd.h) include, found as clang
+        finds them through the kit's include folders; nothing else under runtime/ is needed."""
+        todo, seen = [kits.GLUE, "runtime/cpu/cpu.h", "runtime/cpu/simd.h"], set()
+        while todo:
+            rel = todo.pop()
+            if rel in seen:
+                continue
+            seen.add(rel)
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for name in re.findall(r'^#include "([^"]+)"', text, re.M):
+                for d in [str(Path(rel).parent), *build.INCLUDES]:
+                    if (ROOT / d / name).is_file():
+                        todo.append((Path(d) / name).as_posix())
+                        break
+        self.assertEqual(seen, set(kits.SOURCES))
+
+    def test_unlisted_headers_are_found_in_dependency_files(self):
+        d = Path(self.tmp.name) / "glue.d"
+        cpu, log = ROOT / "runtime/cpu/cpu.h", ROOT / "runtime/core/base/log.h"
+        d.write_text(f"glue.o: {cpu} \\\n {log} /usr/include/stdio.h\n", encoding="utf-8")
+        self.assertEqual(kits.check_sources([d]), ["runtime/core/base/log.h"])
+
+    def test_response_file_paths_read_alike_everywhere(self):
+        self.assertEqual(kits.quote("C:\\a b\\c.o"), '"C:/a b/c.o"')
+        self.assertEqual(kits.quote("/tmp/x é/y.o"), '"/tmp/x é/y.o"')
+
+    def test_the_archive_is_made_once_with_portable_flags(self):
+        """The archiver gets `qcsD`, the archive and a response file (nothing only llvm-ar or only GNU ar takes); an
+        unchanged list of members leaves the library alone."""
+        members = []
+        for n in ("a", "b"):
+            m = Path(self.tmp.name) / f"{n} é.o"
+            m.write_text(n, encoding="utf-8")
+            members.append(m)
+        rec = Path(self.tmp.name) / "fake_ar.py"
+        rec.write_text("import sys, pathlib\npathlib.Path(sys.argv[2]).write_text(repr(sys.argv[1:]), "
+                       "encoding='utf-8')\n", encoding="utf-8")
+        b = build.Builder("clang", "windows" if sys.platform == "win32" else "linux", "avx2", Path(self.tmp.name), 1)
+        old = kits._ARCHIVER.copy()
+        kits._ARCHIVER[(b.clang, b.via_wsl)] = [sys.executable, str(rec)]
+        try:
+            lib, rsp = Path(self.tmp.name) / "lib.a", Path(self.tmp.name) / "lib.rsp"
+            self.assertTrue(kits.archive(b, members, lib, rsp))
+            argv = eval(lib.read_text(encoding="utf-8"))  # noqa: S307  (the fake archiver's own repr)
+            self.assertEqual(argv[0], "qcsD")
+            self.assertEqual(argv[2], f"@{rsp}")
+            self.assertEqual(rsp.read_text(encoding="utf-8").splitlines(), [kits.quote(str(m)) for m in members])
+            self.assertFalse(kits.archive(b, members, lib, rsp))          # nothing changed
+            self.assertTrue(kits.archive(b, members[:1], lib, rsp))      # the list changed
+        finally:
+            kits._ARCHIVER.clear()
+            kits._ARCHIVER.update(old)
+
+
+class LinkOnlyTests(unittest.TestCase):
+    """The link-only mode's inputs (docs/dev/reference/build.md#the-link-only-mode), without a compiler."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.gen = Path(self.tmp.name) / "generated" / "1.1.1"
+        for rel, text in link_check.STANDIN.items():
+            (self.gen / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.gen / rel).write_text(text, encoding="utf-8")
+        nro = {"name": "nro0", "kind": "nro", "base": "0x7001e00000", "size": "0x1000"}
+        layout = json.loads(link_check.STANDIN["layout.json"])
+        layout["modules"] += [nro, {"name": "sdk", "kind": "nso", "base": "0x7000e00000", "size": "0x1000"}]
+        (self.gen / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+        (self.gen / "nro0").mkdir()
+        (self.gen / "nro0" / "manifest.json").write_text(json.dumps({"module": "nro0", "kind": "nro",
+                                                                      "file_sha256": "ab" * 32}), encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_glue_header_names_the_lifted_modules(self):
+        out = Path(self.tmp.name) / "glue"
+        link.write_glue_header(self.gen, out)
+        h = (out / link.GLUE_HEADER).read_text(encoding="utf-8")
+        self.assertIn("#define MOD_LIFTED(X) X(main, MAIN) X(nro0, NRO0)\n", h)   # sdk has no generated C here
+        self.assertIn(f'#define NRO_LIFTED(X) X(nro0, NRO0, "{"ab" * 32}")\n', h)
+        before = (out / link.GLUE_HEADER).stat().st_mtime_ns
+        link.write_glue_header(self.gen, out)                    # unchanged: not written again
+        self.assertEqual((out / link.GLUE_HEADER).stat().st_mtime_ns, before)
+
+    def test_units_compile_against_the_kit(self):
+        root = Path(self.tmp.name) / "kit"
+        k = made_kit(root)
+        obj = Path(self.tmp.name) / "work"
+        b = build.Builder("clang", "linux" if sys.platform != "win32" else "windows", "avx2", obj, 1)
+        units = link.game_units(b, k, root, self.gen, "9.9.9", obj)
+        glue, *chunks = units
+        self.assertEqual(glue[0], root / kits.GLUE)
+        self.assertEqual(glue[1], obj / "runtime/core/boot/game_glue.o")
+        self.assertEqual(glue[2][:2], k.glue_flags)
+        self.assertIn('-DGAME_VERSION="9.9.9"', glue[2])
+        inc = [f"-I{root / 'runtime'}", f"-I{root / 'runtime/cpu'}", f"-I{obj / 'glue'}", f"-I{self.gen}"]
+        self.assertEqual(glue[2][-4:], inc)
+        self.assertEqual([u[1].relative_to(obj).as_posix() for u in chunks], ["gen/main/main_0000.o",
+                                                                              "gen/main/main_table.o"])
+        self.assertEqual(chunks[0][2], [*k.gen_flags, *inc])
+
+
+class MarkerTests(unittest.TestCase):
+    def test_the_marker_and_exit_code_are_the_runtimes(self):
+        h = (ROOT / "runtime/core/base/folders.h").read_text(encoding="utf-8")
+        self.assertIn(f'#define FOLDERS_MARKER "{link_check.MARKER}"', h)
+        self.assertIn(f'#define FOLDERS_DATA_ENV "{link_check.DATA_ENV}"', h)
+        main = (ROOT / "runtime/app/main.c").read_text(encoding="utf-8")
+        self.assertIn(f"if (!data_writable()) return {link_check.EXIT_DATA};", main)
 
 
 class SynthGuestTests(unittest.TestCase):

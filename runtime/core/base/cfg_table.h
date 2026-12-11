@@ -6,7 +6,8 @@
 typedef enum { CFG_INT, CFG_BOOL, CFG_STR } CfgType;
 
 // One option: what the command line (--key), the environment (env) and the settings file (key, player settings only)
-// set. A default starting with '@' is a path relative to the project folder.
+// set. A default starting with '@' is a path relative to the project folder; in an installation (folders.h) the
+// option's installed value, when it has one, is the default instead.
 typedef struct {
     const char *key, *env;
     CfgType type;
@@ -17,6 +18,9 @@ typedef struct {
     // CFG_INT that was a CFG_BOOL: the settings file's true and false read as 1 and 0, and a --key without a number
     // after it as 1, so files and command lines of the earlier version keep their meaning (settings.md#old-types)
     int was_bool;
+    // The default in an installation: {data} the folder its files are written under, {program} the executable's;
+    // NULL: def holds there too. doc: docs/dev/reference/install-folders.md#the-defaults
+    const char *installed;
 } CfgOption;
 
 typedef enum {

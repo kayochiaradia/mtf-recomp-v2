@@ -13,6 +13,7 @@
 #include "log.h"
 
 static CfgStore *g;   // the run's store (atomic: cfg_main_swap)
+static int g_installed;   // the run's defaults are an installation's (folders.h)
 
 static CfgStore *store(void) { return __atomic_load_n(&g, __ATOMIC_ACQUIRE); }
 
@@ -42,9 +43,10 @@ int cfg_option_words(const char *arg, const char *next) {
 
 int cfg_is_option(const char *arg) { return key_of(arg) >= 0 || alias_of(arg) >= 0; }
 
-void cfg_init(int argc, char **argv, const char *root) {
+void cfg_init(int argc, char **argv, const Folders *f) {
     cfg_store_free(store());   // once per process in a run (main.c); the strings read from it end with it
-    CfgSources src = {argc, argv, root, NULL, NULL};
+    g_installed = f->situation == FOLDERS_INSTALLED || f->situation == FOLDERS_LAUNCHER;
+    CfgSources src = {argc, argv, f->root, NULL, NULL, g_installed ? f->data : NULL, f->program};
     __atomic_store_n(&g, cfg_store_new(&CFG_TABLE, &src), __ATOMIC_RELEASE);
 }
 
@@ -123,7 +125,8 @@ void cfg_log(void) {
 void cfg_print_help(void) {
     for (int i = 0; i < CFG_TABLE.noptions; i++) {
         const CfgOption *o = &CFG_TABLE.options[i];
-        printf("  --%-10s %-14s default %-20s %s%s\n", o->key, o->env, o->def, o->help,
+        const char *def = g_installed && o->installed ? o->installed : o->def;
+        printf("  --%-10s %-14s default %-20s %s%s\n", o->key, o->env, def, o->help,
                o->row >= 0 ? " [a player setting: also settings.toml]" : "");
     }
     for (int k = 0; k < CFG_TABLE.naliases; k++) {

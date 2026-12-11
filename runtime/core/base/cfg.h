@@ -4,11 +4,14 @@
 #pragma once
 #include <stddef.h>
 
+#include "folders.h"
+
 typedef struct CfgStore CfgStore;
 
 // Applies "--key value" / "--key=value" for the table's keys (other arguments are left for the caller) and the
-// environment. Bad values warn and fall back to the default. root: the project folder the defaults are relative to.
-void cfg_init(int argc, char **argv, const char *root);
+// environment. Bad values warn and fall back to the default. f: where the run is (folders.h): the defaults of a
+// checkout under its root, or an installation's own (CfgOption.installed).
+void cfg_init(int argc, char **argv, const Folders *f);
 // Reads the player's settings file (settings.toml in config-dir: cfg_settings_path) under the environment and the
 // command line, and saves the player's changes there from then on. Called once the log is open.
 void cfg_settings_load(void);

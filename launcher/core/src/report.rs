@@ -10,7 +10,7 @@ use crate::platform::Ended;
 use crate::texts::{self, Texts};
 
 /// The codes of the runtime's table but 0, each with its text `launcher.exit.<code>` (a test reads the table).
-pub const EXIT_CODES: [i64; 19] = [1, 2, 3, 4, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
+pub const EXIT_CODES: [i64; 20] = [1, 2, 3, 4, 5, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
 
 /// The launcher's own exit codes, past the runtime's (a launcher that started the game ends with the game's code).
 pub const EXIT_NO_GAME: i32 = 100;
@@ -116,11 +116,12 @@ mod tests {
 
     fn dev() -> Installation {
         let programs = vec![PathBuf::from("r/build/bin/avx2/x.exe"), PathBuf::from("r/build/bin/noavx2/x.exe")];
-        Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs }
+        Installation { layout: Layout::Dev, root: PathBuf::from("r"), programs, marked: false }
     }
 
     fn installed() -> Installation {
-        Installation { layout: Layout::Installed, root: PathBuf::from("g"), programs: vec![PathBuf::from("g/x.exe")] }
+        let programs = vec![PathBuf::from("g/x.exe")];
+        Installation { layout: Layout::Installed, root: PathBuf::from("g"), programs, marked: true }
     }
 
     fn end(code: i64, stderr: &str) -> Ended {

@@ -13,6 +13,7 @@
 #include "audio/adsp.h"
 #include "base/cfg.h"
 #include "base/cpu_account.h"
+#include "base/folders.h"
 #include "base/mem_account.h"
 #include "base/prof.h"
 #include "bench.h"
@@ -47,28 +48,45 @@
 
 int selftest_main(const char *only);   // runtime/tests/selftest.c
 
-static char g_root[1024];
+static Folders g_folders;   // where the run is: a checkout, an installation (base/folders.h)
+#if defined(_WIN32)
+#define SYSTEM_FOLDERS "not under Program Files"
+#else
+#define SYSTEM_FOLDERS "under your home folder, not a system folder such as /opt or /usr"
+#endif
 
-// The project folder: the nearest folder above the executable that has ARCHITECTURE.md (build/bin/<variant>/ in a
-// checkout), else the current folder.
-static void find_root(void) {
-    char d[1024];
-    if (plat_exe_dir(d, sizeof d)) {
-        for (int up = 0; up < 6; up++) {
-            char probe[1100];
-            snprintf(probe, sizeof probe, "%s/ARCHITECTURE.md", d);
-            if (plat_file_exists(probe)) {
-                snprintf(g_root, sizeof g_root, "%s", d);
-                return;
-            }
-            char *slash = strrchr(d, '/');
-            char *bslash = strrchr(d, '\\');
-            if (bslash > slash) slash = bslash;
-            if (!slash) break;
-            *slash = 0;
-        }
-    }
-    snprintf(g_root, sizeof g_root, ".");
+// An installation's data folder made and written to before anything else is: one that cannot be fails the start
+// with what to do (exit 5, build.md#running). doc: docs/dev/reference/install-folders.md#a-folder-that-cannot-be-written
+static int data_writable(void) {
+    if (g_folders.situation != FOLDERS_INSTALLED && g_folders.situation != FOLDERS_LAUNCHER) return 1;
+    char why[128];
+    if (folders_writable(g_folders.data, why, sizeof why)) return 1;
+    if (g_folders.situation == FOLDERS_LAUNCHER)
+        fprintf(stderr,
+                "mtf-recomp: the folder " FOLDERS_DATA_ENV " names, %s, cannot be used: %s. Set " FOLDERS_DATA_ENV
+                " to a folder your user may write to, or give your user write access to this one.\n",
+                g_folders.data, why);
+    else
+        fprintf(stderr,
+                "mtf-recomp: the installation's folder, %s, cannot be used: %s. Install the game in a folder your user "
+                "may write to (" SYSTEM_FOLDERS "), give your user write access to this one, or set " FOLDERS_DATA_ENV
+                " to a folder the game may write to.\n",
+                g_folders.data, why);
+    return 0;
+}
+
+// --folders: where this run would read and write, one "name value" line each, for an installer and the tests.
+static void print_folders(void) {
+    char settings[1200], shaders[4096];
+    cfg_settings_path(cfg_main(), settings, sizeof settings);
+    printf("situation %s\nprogram %s\ndata %s\nroot %s\nsettings %s\n", folders_name(g_folders.situation),
+           g_folders.program, g_folders.data, g_folders.root, settings);
+    static const char *const KEYS[] = {"game-dir", "save-dir", "config-dir", "log-dir", "vk-shaders", "vk-cache-dir",
+                                       "vk-pipeline-states", "font-dir", "shot-dir", "amiibo-dir", "capture-dir",
+                                       "shader-dir", "gpu", "vk-translate"};
+    folders_expand(&g_folders, cfg_str("vk-shaders"), shaders, sizeof shaders);
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
+        printf("%s %s\n", KEYS[i], strcmp(KEYS[i], "vk-shaders") ? cfg_str(KEYS[i]) : shaders);
 }
 
 static void on_fatal(const char *msg) {
@@ -163,27 +181,15 @@ static void on_window_closed(void) {
     plat_thread_detach(t);
 }
 
-// "@a;@b": each '@' part relative to the project folder.
-static void expand_dirs(const char *in, char *out, size_t cap) {
-    out[0] = 0;
-    char buf[2048];
-    snprintf(buf, sizeof buf, "%s", in);
-    for (char *save = NULL, *d = strtok_r(buf, ";", &save); d; d = strtok_r(NULL, ";", &save)) {
-        size_t n = strlen(out);
-        snprintf(out + n, cap - n, "%s%s%s%s", n ? ";" : "", d[0] == '@' ? g_root : "", d[0] == '@' ? "/" : "",
-                 d[0] == '@' ? d + 1 : d);
-    }
-}
-
 // The Vulkan back end with the options of the run (vk-backend.md). NULL after saying why.
 static const GfxBackend *make_vulkan(const char *run) {
     static char dirs[4096], dump[1200];
-    expand_dirs(cfg_str("vk-shaders"), dirs, sizeof dirs);
+    folders_expand(&g_folders, cfg_str("vk-shaders"), dirs, sizeof dirs);
     snprintf(dump, sizeof dump, "%s", cfg_str("shader-dir"));
     VkConfig c = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), cfg_bool("window"),
                   vk_present_mode_parse(cfg_str("present-mode")), dirs,
                   dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
-                  run, g_root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
+                  run, g_folders.root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
                   cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen")};
     char why[512];
     const GfxBackend *b = vk_backend_make(&c, why, sizeof why);
@@ -238,6 +244,7 @@ static void usage(void) {
            "  --bench-romfs    measures RomFS reads of the archive 42 on the prepared copy (no boot)\n"
            "  --list-controllers  prints the controllers connected now, one line each, for a launcher (no boot)\n"
            "  --ui-render=DIR  draws the settings menu's pages on the CPU into DIR as PNGs (no boot; ui.md)\n"
+           "  --folders        prints where this run reads and writes (install-folders.md; no boot, no log)\n"
            "  --help           this text\n"
            "Options (each also an environment variable):\n");
     cfg_print_help();
@@ -245,12 +252,12 @@ static void usage(void) {
 
 int mtf_main(int argc, char **argv) {
     const char *selftest = NULL;
-    int bench = 0, devices = 0, controllers = 0;
+    int bench = 0, devices = 0, controllers = 0, folders = 0;
     const char *ui_render = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
-            find_root();
-            cfg_init(argc, argv, g_root);
+            folders_find(&g_folders);
+            cfg_init(argc, argv, &g_folders);
             usage();
             return 0;
         }
@@ -259,6 +266,7 @@ int mtf_main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--bench-romfs")) bench = 1;
         else if (!strcmp(argv[i], "--vk-devices")) devices = 1;
         else if (!strcmp(argv[i], "--list-controllers")) controllers = 1;
+        else if (!strcmp(argv[i], "--folders")) folders = 1;
         else if (!strncmp(argv[i], "--ui-render=", 12)) ui_render = argv[i] + 12;
         else if (cfg_is_option(argv[i])) {
             i += cfg_option_words(argv[i], i + 1 < argc ? argv[i + 1] : NULL) - 1;   // its value, if it takes one
@@ -267,8 +275,13 @@ int mtf_main(int argc, char **argv) {
             return 2;
         }
     }
-    find_root();
-    cfg_init(argc, argv, g_root);
+    folders_find(&g_folders);
+    cfg_init(argc, argv, &g_folders);
+    if (!data_writable()) return 5;
+    if (folders) {
+        print_folders();
+        return 0;
+    }
     char name[128];
     time_t now = time(NULL);
     struct tm tmv;
@@ -299,6 +312,7 @@ int mtf_main(int argc, char **argv) {
     // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
     if (!selftest && !ui_render) cfg_settings_load();   // the docs' pictures show the defaults
     cfg_log();
+    folders_log(&g_folders);
     rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
     int dpi_v2, utf8;   // docs/dev/reference/window.md#the-manifest
     if (plat_manifest_in_effect(&dpi_v2, &utf8))
