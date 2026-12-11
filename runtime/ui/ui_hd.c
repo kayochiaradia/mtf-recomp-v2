@@ -3,8 +3,7 @@
 // Laid out as RenHDrum 0.7.2's ui-guidelines.md section 2 asks: the status and the test first; the card of the
 // controller in use (its family's basic rows, those of its link only); the other controllers' cards, hidden until
 // asked for; the advanced rows, hidden until asked for, with the reset; the credit line. A row that has no effect at
-// the chosen value of the row it depends on is hidden (its `requires`); the DualSense's two switches are one row,
-// Rumble type (section 3's mapping). Texts: ours by RenHDrum's keys (ui.hd.opt.<key>...), the core's English when we
+// the chosen value of the row it depends on is hidden (its `requires`). Texts: ours by RenHDrum's keys (ui.hd.opt.<key>...), the core's English when we
 // have none (a row a newer core adds).
 #include "ui_hd.h"
 
@@ -24,17 +23,6 @@ static int value_of(int i) {
     return v;
 }
 
-// The DualSense's two keys behind Rumble type (-1 each when the core has not both).
-static void type_keys(int *haptics, int *plus) {
-    *haptics = pad_hd_page_index("dualsense_haptics"), *plus = pad_hd_page_index("dualsense_hd_haptics");
-    if (*haptics < 0 || *plus < 0) *haptics = *plus = -1;
-}
-static int type_value(void) {   // Standard 0, HD Haptics 1, HD Haptics+ 2 (ui-guidelines.md section 3)
-    int h, p;
-    type_keys(&h, &p);
-    return h < 0 ? 0 : !value_of(h) ? 0 : value_of(p) ? 2 : 1;
-}
-
 static void push(UiMenu *m, UiItemKind k, int index) {
     if (m->nitems < UI_MAX_ITEMS) m->items[m->nitems++] = (UiItem){(uint8_t)k, (int16_t)index};
 }
@@ -42,18 +30,12 @@ static void push(UiMenu *m, UiItemKind k, int index) {
 // The rows of one family at one tier: `link` keeps only those for that link (0: any); `all` takes the rows every
 // family shares too (Intensity, Lift weak rumble).
 static void card(UiMenu *m, unsigned fam, int tier, int link, int all) {
-    int h, p, typed = 0;
-    type_keys(&h, &p);
     for (int i = 0; i < pad_hd_page_count(); i++) {
         HdOption o;
         if (!pad_hd_page_option(i, &o) || !(o.devices & fam) || o.tier != tier) continue;
         if (!all && (o.devices & ALL_DEVICES) == ALL_DEVICES) continue;
         if (link && o.link && o.link != link) continue;
         if (o.requires >= 0 && !value_of(o.requires)) continue;   // no effect at the chosen value: hidden
-        if (i == h || i == p) {
-            if (!typed++) push(m, UI_IT_HD, UI_HD_RUMBLE_TYPE);
-            continue;
-        }
         push(m, UI_IT_HD, i);
     }
 }
@@ -99,10 +81,6 @@ void ui_hd_change(UiMenu *m, int index, int dir, uint64_t now) {
         if (dir) return;   // an action: A only
         pad_hd_page_reset();
         note(m, now, ui_str("ui.hd.note.reset"));
-    } else if (index == UI_HD_RUMBLE_TYPE) {
-        int h, p, t = (type_value() + step + 3) % 3;
-        type_keys(&h, &p);
-        if (h >= 0) pad_hd_page_set(h, t > 0), pad_hd_page_set(p, t == 2);
     } else if (index >= 0) {
         HdOption o;
         if (!pad_hd_page_option(index, &o)) return;
@@ -118,26 +96,13 @@ void ui_hd_change(UiMenu *m, int index, int dir, uint64_t now) {
 void ui_hd_default(UiMenu *m, int index, uint64_t now) {
     (void)m, (void)now;
     HdOption o;
-    if (index == UI_HD_RUMBLE_TYPE) {
-        int h, p;
-        type_keys(&h, &p);
-        HdOption a, b;
-        if (h >= 0 && pad_hd_page_option(h, &a) && pad_hd_page_option(p, &b))
-            pad_hd_page_set(h, a.def), pad_hd_page_set(p, b.def);
-    } else if (index >= 0 && pad_hd_page_option(index, &o)) {
+    if (index >= 0 && pad_hd_page_option(index, &o)) {
         pad_hd_page_set(index, o.def);
     }
 }
 
 int ui_hd_changed(int index) {
     HdOption o;
-    if (index == UI_HD_RUMBLE_TYPE) {
-        int h, p;
-        type_keys(&h, &p);
-        HdOption a, b;
-        return h >= 0 && pad_hd_page_option(h, &a) && pad_hd_page_option(p, &b) &&
-               (value_of(h) != a.def || value_of(p) != b.def);
-    }
     return index >= 0 && pad_hd_page_option(index, &o) && value_of(index) != o.def;
 }
 
@@ -214,11 +179,6 @@ int ui_hd_texts(const UiMenu *m, int index, char *label, size_t lcap, char *valu
         ui_strf(label, lcap, "ui.hd.credit", "version", tmp, NULL);
         return 0;
     }
-    case UI_HD_RUMBLE_TYPE:
-        snprintf(label, lcap, "%s", ui_str("ui.hd.rumble-type"));
-        snprintf(tmp, sizeof tmp, "ui.hd.rumble-type.choice.%d", type_value());
-        snprintf(value, vcap, "%s", ui_str(tmp));
-        return 1;
     default: break;
     }
     HdOption o;
@@ -238,14 +198,8 @@ void ui_hd_help(const UiMenu *m, int index, char *title, size_t tcap, char *help
     help[0] = more[0] = 0;
     if (index < 0) {
         static const char *const HELP[] = {"ui.hd.status.help", "ui.hd.test.help", "ui.hd.others.help",
-                                           "ui.hd.advanced.help", "ui.hd.reset.help", "ui.hd.credit.help",
-                                           "ui.hd.rumble-type.help"};
+                                           "ui.hd.advanced.help", "ui.hd.reset.help", "ui.hd.credit.help"};
         if (-index - 1 < (int)(sizeof HELP / sizeof *HELP)) snprintf(help, hcap, "%s", ui_str(HELP[-index - 1]));
-        if (index == UI_HD_RUMBLE_TYPE) {
-            char k[48];
-            snprintf(k, sizeof k, "ui.hd.rumble-type.choice.%d.help", type_value());
-            snprintf(more, mcap, "%s", ui_str(k));
-        }
         return;
     }
     HdOption o;

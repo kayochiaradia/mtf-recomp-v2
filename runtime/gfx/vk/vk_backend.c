@@ -51,6 +51,7 @@ static void be_pool(const GfxPool *p, int alive) {
     if (!enter()) return;
     if (alive) vk_pool_made(p);
     else vk_pool_gone(p);
+    vk_tex_gc_pool(p, alive);
     leave();
 }
 static void be_map(const GfxMap *m) { vk_pool_mapped(m); }
@@ -108,6 +109,7 @@ static void stats_log(void) {
     vk_exec_stats_log();
     vk_present_stats_log();
     vk_tex_stats_log();
+    vk_tex_gc_stats_log();
     vk_mem_stats_log();
     uint64_t loaded, translated, missing, tns, made, failed, pns, pmax, cache;
     vk_shader_stats(&loaded, &translated, &missing, &tns);
@@ -148,6 +150,7 @@ static void be_finish(void) {
     vk_pipe_destroy();
     vk_shader_destroy();
     vk_sampler_destroy();
+    vk_tex_gc_destroy();
     vk_tex_destroy();
     vk_exec_destroy();
     vk_pool_destroy();
@@ -193,6 +196,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     if (!vk_ctx_init(&o, why, cap)) return NULL;
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
     vk_pipe_cache_load();
+    vk_tex_gc_start();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a
     // capture's DEVICE record, says what the game set; a version-1 capture has none.
     be_device(&(GfxDevice){0, NVN_DEPTH_MODE_NEAR_IS_MINUS_W, NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT});

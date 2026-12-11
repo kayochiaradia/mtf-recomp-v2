@@ -15,6 +15,8 @@ typedef struct {
     uint32_t in_w, in_h, out_w, out_h;             // the game's last picture, and the size it was shown at (0: none)
     uint32_t refresh_hz;                           // the host display's refresh under the window (0: not told)
     uint32_t vsync;                                // 1 while presents wait for the display (V-Sync on, FIFO)
+    uint64_t compute_skipped;                      // compute dispatches omitted
+    int fxaa;                                      // game FXAA enabled in settings
 } GfxPerfCounters;
 
 typedef struct GfxPerf {

@@ -130,8 +130,7 @@ own theme:
 5. The credit line, **Powered by RenHDrum 0.7.2** (the version the library reports).
 
 A row that has no effect at the chosen value of the row it depends on is hidden (RenHDrum's `requires`: the
-DualSense's Strength while its rumble is Standard). The DualSense's two switches are one row, **Rumble type**
-(Standard, HD Haptics, HD Haptics+), mapped onto its two keys as the guide's section 3 says. A row's text is ours by
+DualSense's Strength while its rumble is Standard). The DualSense has a haptics switch and a strength control. Its synthesized adaptive trigger effects are disabled. A row's text is ours by
 RenHDrum's key (`ui.hd.opt.<key>`, English and Brazilian Portuguese); a row a newer RenHDrum adds shows its own English
 text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
 `renhdrum.ini`; X puts a row back to RenHDrum's recommended value.
@@ -280,8 +279,8 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   own text, Restart now.
 - `ui-hd-page`: the HD rumble page over a fake RenHDrum table (no DLL), no controller in use: its items and which
   take the focus, the status line in our words, the credit with the version; Other controllers shown (the DualSense's
-  Rumble type as one row, a row our strings do not know in the core's English); Rumble type stepped to Standard through
-  the page's queue (both keys off, Strength hidden) and put back with X; the advanced rows and the reset (Custom, then
+  haptics switch and a future row in the core's English); Haptics switched off through
+  the page's queue (Strength hidden) and put back with X; the advanced rows and the reset (Custom, then
   Recommended); the texts in Brazilian Portuguese.
 - `ui-input`: each key, button and click to its action; a held direction's repeat; Plus with Minus closing; the
   prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.

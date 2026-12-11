@@ -31,6 +31,7 @@ no translated shader asks for stay off).
 
 | Row | Without it |
 |---|---|
+| push-descriptors | allocate and bind a set from the submission pool. Layouts exceeding the device’s push limit use this path too |
 | host-import | pools are device copies (`vk-memory.md#copy-mode`) |
 | memory-budget | `VK_EXT_memory_budget`: without it the memory account shows the heaps' sizes and no driver usage (`memory-budget.md#gpu-memory`) |
 | depth-clip-control | draws in NVN's -1..1 depth mode are drawn with 0..1 depth (wrong depth range; logged) |

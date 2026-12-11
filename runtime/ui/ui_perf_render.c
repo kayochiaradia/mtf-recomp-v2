@@ -70,7 +70,7 @@ static int f_counters(GfxPerfCounters *c) {
     uint64_t k = 0;
     while (k < (uint64_t)g_nf && g_f[k].at_ns <= g_now) k++;
     *c = (GfxPerfCounters){3662 * k, 83 * k, 941 * k, 0, 73, 239495168ull, 1800000ull + 7000 * k, 0,
-                           1920, 1080, 1920, 1080, 144, 1};
+                           1920, 1080, 1920, 1080, 144, 1, 0, 1};
     return 1;
 }
 

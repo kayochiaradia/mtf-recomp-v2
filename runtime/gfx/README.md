@@ -20,7 +20,7 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `nvn_ids.h`, `nvn_cmd_sig.inc`, `nvn_cmd.h` | Procedure ids; the recorded commands and their signatures; the record format |
 | `nvn_obj.c/.h` | The object model: a tag in the guest object, the record in a host table |
 | `nvn_device.c` | The device, device information (the survey's `devinfo.tsv`), timestamps, modes |
-| `nvn_pool.c` | Memory pools, GPU addresses, physical and virtual pools and their mapping, `nvn_gpu_to_host` |
+| `nvn_pool.c` | Memory pools, GPU addresses, physical and virtual pools and their mapping, `nvn_gpu_to_host`; the GPU window, whose finalized ranges are given out again (`nvn-objects.md#the-gpu-window`) |
 | `nvn_descpool.c`, `nvn_intern.c` | Texture and sampler pools; interned texture views and sampler states |
 | `nvn_texture.c`, `nvn_layout.c/.h` | Textures and the builder's storage questions; the block-linear layout (ported, `THIRD_PARTY_NOTICES.md`) |
 | `nvn_shader.c` | Programs and shaders: checks, keys, the shader dump |
@@ -52,13 +52,15 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_load.c/.h`, `vk_fns.inc` | Vulkan's entry points loaded at run time |
 | `vk_ctx.c` | Instance, device choice, validation, a lost GPU's report |
 | `vk_caps.c` | The capability table (`vk-caps.md`) |
-| `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts |
+| `vk_sync.c` | Jobs, the timeline, the replay and completion threads, posts; calls run on the replay thread in queue order, waited for (`vk_sync_on_replay`) or not (`vk_sync_post`) |
 | `vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c`, `vk_exec.h` | The replay of NVN commands: state and draws, descriptors and banks, transfers and reports |
 | `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the program applies (`vk-caps.md#viewport-limits`) |
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
+| `vk_tex_gc.c` | Textures given back with their pools: the live pools, the release posted to the replay thread, the images waiting for the GPU (`vk-memory.md#textures-given-back`) |
 | `vk_astc_workers.c` | Shares large ASTC uploads between the replay thread and sleeping decoder workers |
+| `vk_fxaa.c` | Game FXAA pass selection and its unfiltered scene sampler |
 | `vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | Shaders by key, module variants, pipelines and their cache (`vk-shaders.md`, `vk-pipelines.md`) |
 | `vk_spirv_position.c` | The position variant: the last stage before the rasteriser moves its position by a pushed viewport correction (`vk-caps.md#viewport-limits`) |
 | `vk_pipe_keys.c` | The pipeline key list beside the cache: the pipelines a run made for draws, for the next start (`vk-pipelines.md#the-key-list`) |
@@ -114,8 +116,12 @@ Lock order: `vk_sync.c`'s `g_lock` before `g_qlock` (the `VkQueue`: submits and 
 and its saver's `g_saver_lock` held across neither; its `g_made_lock` (the made table, the layouts) is taken alone and
 never held while a pipeline is made; `vk_shader.c`'s `g_lock` (its tables) and a translation's
 `var_lock` (its module variants, held while one is rewritten and made: `vk_spirv_change`, `vkCreateShaderModule`) are
-never held together, nor across a call into the front end; the other Vulkan locks (`vk_mem.c`, `vk_pool.c`, `vk_tex.c`,
-`vk_present.c`, `vk_pipe_keys.c`: its list, released before the file is written) guard their own tables, are taken alone and never held across a wait or a call into the front end.
+never held together, nor across a call into the front end; `vk_tex.c`'s `g_lock` (its tables) is held while an image
+is made and filled: inside it `vk_mem.c`'s and `vk_pool.c`'s locks, the front end's `nvn_pool.c` lock (`gfx_gpu_to_host`)
+and `vk_tex_gc.c`'s `g_lock` (the live pools, the images waiting for the GPU) are taken, never the other way round;
+`vk_tex_gc.c` takes its lock alone everywhere else and calls `vk_tex_detach` and `vk_tex_free` without it; the other
+Vulkan locks (`vk_mem.c`, `vk_pool.c`, `vk_present.c`, `vk_pipe_keys.c`: its list, released before the file is written)
+guard their own tables, are taken alone and never held across a wait or a call into the front end.
 
 Other locks (`nvn_obj.c`, `nvn_pool.c`, `nvn_shader.c`, `nvn_intern.c`, `nvn_cmdbuf.c`, `gfx_capture.c`) guard their own
 tables only and are never held across a wait.
@@ -124,6 +130,6 @@ tables only and are never held across a wait.
 
 Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
 `gfx-sdk-overrides`, `gfx-nvn-procs` (`runtime/tests/test_gfx.c`); `tests/test_gfx_tools.py` for the capture reader
-and the names check. Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-prewarm` (`runtime/tests/test_vk.c`;
+and the names check; `gfx-nvn-gpu-window` (the window's ranges given out again). Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-prewarm`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` (`runtime/tests/test_vk.c`;
 `docs/dev/reference/vk-backend.md#how-to-test-it`), `gfx-vk-spirv` and the other parts that need no GPU
 (`runtime/tests/test_vk_parts.c`).

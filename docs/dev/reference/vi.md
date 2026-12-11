@@ -37,6 +37,22 @@ so neither talks to a system service here: both are SDK overrides (`loader.md#sd
 Measured: the boot's window is 3 textures of 2560x1440 (RGBA8 sRGB) with `tv-lines` 720, 1080, 1440 and 2160 alike;
 whether the game reads the answer later, past the boot reached so far, is not known.
 
+## Native render resolution
+
+The Graphics menu saves the console mode, output height and original scene scale for the next boot. The default
+uses the game resolution in docked mode with the original scale selection. A chosen height sets the renderer's
+16:9 output in guest memory before it creates its layer. Its display-mode update then uses that size for the
+scene. With automatic scale off the update uses 100%. With it on the original mode can reduce the scene to 80%
+or two thirds. The game checks its display mode during play. No frame-time target or feedback loop was found in
+that selection. The presentation window fits the finished image to the screen.
+
+The 1.1.1 NRO build ID and the two caller offsets guard these overrides. The layer caller has completed the
+renderer dimensions and their halves. The mode-update caller has a width/height pair and a mode index. The
+original paths and offsets were checked against the local lifted functions. The previous project's
+`ov_resolution.c` at `cf470a7` identified those fields. Above 2160p this specific caller receives a PC display
+tier above the console's table. It keeps the supplied dimensions. Other VI queries keep the normal SDK tiers.
+The Vulkan log reports the source and target dimensions actually used by the scene composite.
+
 ## What the console does
 
 `nv::InitializeGraphics` boots the graphics system (GSV, `nvsrv`); `nn::vi` opens a session to the display service,
@@ -67,8 +83,8 @@ uses to queue the window's textures.
 
 - The fatal paths (called twice, NULL allocator, a stale layer) end the run and are not exercised by a self-test.
 - Assumption: the tier numbers of `BufferMaxResolution` (nxnative); not seen on a console here.
-- Handheld mode is not modelled: the display is always the TV.
+- The console profile is selected at startup. Physical docking during play is not modelled.
 
 ## Code files
 
-`runtime/sdk/override/ov_nv.c`, `ov_vi.c`, `overrides.c/.h`; `runtime/tests/test_gfx.c`.
+`runtime/sdk/override/ov_resolution.c`, `ov_nv.c`, `ov_vi.c`, `overrides.c/.h`; `runtime/tests/test_gfx.c`.

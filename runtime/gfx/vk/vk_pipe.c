@@ -26,6 +26,7 @@ typedef struct LayoutEntry {
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
     uint32_t nwrites;
+    int push_descriptors;
     struct LayoutEntry *next;
 } LayoutEntry;
 
@@ -39,7 +40,7 @@ typedef struct MadeEntry {
 } MadeEntry;
 
 enum { BUCKETS = 4096 };
-static PipeEntry *g_pipes[BUCKETS];
+static PipeEntry *g_pipes[BUCKETS], *g_last_graphics;
 static MadeEntry *g_made_tab[BUCKETS];
 static LayoutEntry *g_layouts;
 static PlatMutex g_made_lock;            // g_made_tab, g_layouts, the counters of waits; never held while making one
@@ -106,6 +107,8 @@ static LayoutEntry *layout_for(VkShader *const st[6], VkShaderStageFlags push) {
         memcpy(e->shader, ids, sizeof ids);
         e->push = push;
         VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, n, b};
+        e->push_descriptors = n && n <= g_vk.caps.max_push_descriptors && vkCmdPushDescriptorSetKHR;
+        if (e->push_descriptors) si.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
         VK_CHECK(vkCreateDescriptorSetLayout(g_vk.dev, &si, NULL, &e->set));
         VkPushConstantRange pc = {push, 0, VK_POSITION_FIX_BYTES};   // within the 128 bytes every device has
         VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &e->set,
@@ -120,6 +123,7 @@ static LayoutEntry *layout_for(VkShader *const st[6], VkShaderStageFlags push) {
 
 static void fill_pipe(VkPipe *p, LayoutEntry *l, VkShader *const st[6]) {
     p->layout = l->layout, p->set_layout = l->set, p->nwrites = l->nwrites, p->push = l->push;
+    p->push_descriptors = l->push_descriptors;
     for (int k = 0; k < 5; k++) p->stage[k] = st[k];
 }
 
@@ -296,11 +300,18 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     ci.pTessellationState = st[3] || st[4] ? &ts : NULL, ci.pViewportState = &vp, ci.pRasterizationState = &rs;
     ci.pMultisampleState = &ms, ci.pDepthStencilState = &ds, ci.pColorBlendState = &bs, ci.pDynamicState = &dy;
     ci.layout = layout;
+    VkShaderModule scene = VK_NULL_HANDLE;
+    if (k->fxaa_off) {
+        scene = vk_fxaa_scene_module();
+        if (!scene) return VK_NULL_HANDLE;
+        stages[1].module = scene;   // VS and FS are the first two stages of the scene composite
+    }
     VkPipeline pipe = VK_NULL_HANDLE;
     uint64_t t0 = plat_now_ns();
     plat_rw_lock_shared(&g_cache_use);
     VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, &ci, NULL, &pipe);
     plat_rw_unlock_shared(&g_cache_use);
+    if (scene) vkDestroyShaderModule(g_vk.dev, scene, NULL);
     char name[64];
     snprintf(name, sizeof name, "vs %.12s fs %.12s", st[0]->key, st[1] ? st[1]->key : "-");
     timed(t0, r, "graphics", name, ahead);
@@ -381,15 +392,20 @@ void vk_pipe_ahead_stats(uint64_t *waits, uint64_t *wait_ns, uint64_t *wait_max,
 }
 
 VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
+    if (g_last_graphics && !memcmp(&g_last_graphics->key, k, sizeof *k)) return &g_last_graphics->p;
     uint64_t h = key_hash(k, sizeof *k);
     PipeEntry **b = &g_pipes[h & (BUCKETS - 1)];
     for (PipeEntry *e = *b; e; e = e->next)
-        if (!e->cs && !memcmp(&e->key, k, sizeof *k)) return &e->p;
+        if (!e->cs && !memcmp(&e->key, k, sizeof *k)) {
+            g_last_graphics = e;
+            return &e->p;
+        }
     VkShader *st[6] = {0};
     for (int i = 0; i < 5; i++)
         if (k->shader[i] && !(st[i] = vk_shader_get(k->shader[i]))) return NULL;   // translating: not cached yet
     PipeEntry *e = calloc(1, sizeof *e);
     e->key = *k;
+    g_last_graphics = e;
     e->next = *b, *b = e;
     for (int i = 0; i < 5; i++)
         if (st[i] && !st[i]->module) return &e->p;   // a stage that cannot be used: no pipeline (logged by its shader)
@@ -399,7 +415,7 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     VkGfxKey tk = *k;   // the made table's key: the shaders' translations (vk-pipelines.md#made-ahead)
     for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
     e->p.pipe = made_for_draw(&tk, st, l->layout);
-    if (e->p.pipe) vk_keys_note(k, st);   // listed for the next start (vk-pipelines.md#the-key-list)
+    if (e->p.pipe && !k->fxaa_off) vk_keys_note(k, st);   // listed for the next start (vk-pipelines.md#the-key-list)
     return &e->p;
 }
 
@@ -581,6 +597,7 @@ void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max
 }
 
 void vk_pipe_destroy(void) {
+    g_last_graphics = NULL;
     vk_prewarm_stop();   // first: its threads make pipelines into the cache
     saver_stop();
     vk_pipe_cache_save();

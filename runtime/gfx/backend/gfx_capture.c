@@ -6,8 +6,9 @@
 // submission and present, and the guest memory those submissions read, written before the submission that reads it.
 // Memory is written by 4 KiB page, again only when its bytes changed since they were last written: the vertex, index,
 // uniform, storage and indirect buffers a submission binds or names, the source of buffer copies, the descriptors
-// its texture handles name, and the storage of each texture a descriptor names (once, at its first use: what the CPU
-// later rewrites in place, outside NVN, is not seen). Record layouts: tools/gfx/capture_read.py.
+// its texture handles name, and the storage of each texture a descriptor names (once, at its first use, and again
+// after its pool was finalized: what the CPU later rewrites in place, outside NVN, is not seen). Record layouts:
+// tools/gfx/capture_read.py.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,7 +58,7 @@ static void names(void) {
 }
 
 // ---- guest memory by page, written when its bytes changed
-typedef struct { uint64_t page, hash; } Seen;
+typedef struct { uint64_t page, hash; int stale; } Seen;   // stale: its pool was finalized, written again at next use
 static Seen *g_seen;
 static uint64_t g_seen_cap, g_seen_n;
 
@@ -103,8 +104,8 @@ static void memory(uint64_t gpu, uint64_t size) {
         else p = host + (lo - gpu);
         uint64_t h = hash_bytes(p, hi - lo);
         Seen *s = seen_slot(at);
-        if (s->hash == h) continue;
-        s->hash = h;
+        if (s->hash == h && !s->stale) continue;
+        s->hash = h, s->stale = 0;
         uint64_t rec[2] = {lo, hi - lo};
         head(R_MEMORY, 16 + (hi - lo));
         put(rec, 16), put(p, hi - lo);
@@ -189,12 +190,27 @@ static void c_device(const GfxDevice *d) {
     g_in->device(d);
 }
 
+// doc: docs/dev/reference/gfx-backend.md#capture-files
+// A finalized pool's addresses may come back with a new pool (the game's heap, the GPU window's ranges used again): its
+// pages are written again at their next use even when their bytes hash the same (the replay gives the new pool new,
+// zeroed memory), and so is the storage of every texture view in it.
+static void forget_range(uint64_t gpu, uint64_t size) {   // g_lock held
+    for (uint64_t i = 0; i < g_seen_cap; i++)
+        if (g_seen[i].page && g_seen[i].page >= (gpu & ~(PAGE - 1)) && g_seen[i].page < gpu + size)
+            g_seen[i].stale = 1;
+    for (uint64_t id = 0; id < g_tex_done_cap; id++) {
+        const NvnTexView *v = g_tex_done[id] ? gfx_texview((uint32_t)id) : NULL;
+        if (v && v->gpu >= gpu && v->gpu - gpu < size) g_tex_done[id] = 0;
+    }
+}
+
 static void c_pool(const GfxPool *p, int alive) {
     plat_mutex_lock(&g_lock);
     if (on()) {
         uint64_t r[3] = {p->serial, p->gpu, p->size};
         uint32_t f[2] = {p->flags, (uint32_t)alive};
         head(R_POOL, 32), put(r, 24), put(f, 8);
+        if (!alive && p->gpu) forget_range(p->gpu, p->size);
     }
     plat_mutex_unlock(&g_lock);
     g_in->pool(p, alive);

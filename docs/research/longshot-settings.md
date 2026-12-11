@@ -35,3 +35,12 @@ decision `0013-settings-table-as-data.md`). Ideas only: no code, no text and no 
 Longshot's code (Rust, TypeScript, Python), its texts and translations, its settings' names and keys, its mod and
 permission system, its `settings.ini` history, and its launcher file's steps. Its facts about the game were not
 needed for this stage.
+
+## Organizing video settings
+
+The local MKW-Recomp checkout (MIT, 97364a25) separates Screen from Graphics. Its
+`runtime/ui/menu/settings_tabs.cpp` places presentation on Screen and internal resolution in a Resolution section.
+TotK-Recomp (MIT, 1657c6b4) places the window, frame limit and V-Sync together ahead of render scale and the
+upscaler in `recomplauncher.json`. Longshot (GPL-3.0, 8fd3b3be) exposes frame pacing, resolution and output
+resolution separately in its launcher manifest. MTF keeps the existing Graphics tab and groups display timing,
+image quality, window behaviour and graphics device selection by task. All three references were read locally.

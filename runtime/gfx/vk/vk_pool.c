@@ -36,6 +36,8 @@ typedef struct {
     VkDeviceMemory mem;
     uint64_t dead_after;       // finalized: freed once the GPU completed this fence value (0: live)
     int mstate;                // M_NONE, M_WANTED (read: made at the next job's start), M_ON, M_REFUSED
+    unsigned mirror_jobs;          // submissions left to refresh after a read
+    int mirror_ready;              // this submission ran the write-watch check before drawing
     VkBuf mirror;              // M_ON: the device-local copy of [lo, hi); copy mode: the pool's own buffer
     uint8_t *gw;               // a bit per 64 KiB granule the GPU writes: read from the import (NULL: none)
     int copy;                  // copy mode: buf is mirror.buf, no import
@@ -207,7 +209,7 @@ void vk_pool_made(const GfxPool *p) {
     uint32_t i = 0;
     while (i < g_nimp && g_imp[i].lo < lo) i++;
     memmove(&g_imp[i + 1], &g_imp[i], (g_nimp - i) * sizeof *g_imp);
-    g_imp[i] = (Import){lo, hi, p->serial, p->flags, buf, mem, 0, M_NONE, own, NULL, copy, copy, dirty, wb, lazy};
+    g_imp[i] = (Import){lo, hi, p->serial, p->flags, buf, mem, 0, M_NONE, 0, 0, own, NULL, copy, copy, dirty, wb, lazy};
     g_nimp++;
     g_bytes += (uint64_t)(hi - lo);
     plat_mutex_unlock(&g_lock);
@@ -296,7 +298,8 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
         *out = (VkSpan){m->buf, (VkDeviceSize)(host - m->lo), host, run < to_end ? run : to_end};
         if (read && g_mode == POOLS_MIRROR) {
             uint64_t n = size && size < out->avail ? size : out->avail;
-            if (m->mstate == M_ON && !granules_written(m, out->off, n)) out->buf = m->mirror.buf;
+            m->mirror_jobs = 3;   // a frame can submit geometry, post-processing and display work separately
+            if (m->mirror_ready && !granules_written(m, out->off, n)) out->buf = m->mirror.buf;
             else if (m->mstate == M_NONE) m->mstate = M_WANTED, g_wanted++;
         }
     }
@@ -396,7 +399,7 @@ static void account_probe(void) {
     free(p);
     // An import is the game's own memory, not more memory: the driver counts it in a heap all the same.
     if (g_import_heap >= 0)
-        ma_set(ma_row(g_import_heap, "NVN pools imported (the game's own memory, no copy: counted by the driver)", NULL),
+        ma_set(ma_row(g_import_heap, "NVN pools imported (guest memory counted by the driver)", NULL),
                imported, imported);
     for (int w = 0; w < 2; w++)
         for (int k = 0; k < NCLASS; k++)
@@ -609,6 +612,11 @@ void vk_pool_sync(VkCommandBuffer cb, VkArena *arena) {
     for (uint32_t i = 0; i < g_nimp; i++) {
         Import *m = &g_imp[i];
         if (m->dead_after || (m->mstate != M_ON && m->mstate != M_WANTED)) continue;
+        // Leave the dirty bits intact while idle. The first returning read uses the coherent import. The
+        // following submission catches up every write since the previous refresh before it uses the mirror.
+        m->mirror_ready = 0;
+        if (!m->mirror_jobs) continue;
+        m->mirror_jobs--;
         uint64_t lo = (uint64_t)(uintptr_t)m->lo, n = (uint64_t)(m->hi - m->lo);
         if (n / 4096 + 1 > g_pages_cap) {
             g_pages_cap = n / 4096 + 1;
@@ -625,6 +633,7 @@ void vk_pool_sync(VkCommandBuffer cb, VkArena *arena) {
             if (got < 0) add_copy(0, n, &k);   // the host could not tell this time: all of it
             for (int64_t p = 0; p < got; p++) add_copy(g_pages[p] - lo, 4096, &k);
         }
+        m->mirror_ready = 1;
         if (!k) continue;
         if (!copied) sync_barrier(cb, 0), copied = 1;
         vkCmdCopyBuffer(cb, m->buf, m->mirror.buf, k, g_cp);

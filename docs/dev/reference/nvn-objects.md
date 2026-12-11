@@ -99,7 +99,8 @@ offsets: flags +4, memory +0x10, size +0x18.
 - **CPU-visible pools**: the GPU address is the memory's own address (guest address equals host address, decision
   0001).
 - **CPU_NO_ACCESS pools**: an address in a window nothing maps (from `0x8000000000`, 64 GiB, 64 KiB aligned), so a CPU
-  access through it faults as on the console; `nvnMemoryPoolMap` returns NULL.
+  access through it faults as on the console; `nvnMemoryPoolMap` returns NULL. The window's ranges are given out and
+  taken back as below (`#the-gpu-window`).
 - **Sparse pools**: a PHYSICAL pool is storage with no GPU address (64 KiB aligned); a VIRTUAL pool is a GPU range in
   the window with no storage and a 64 KiB page table; both flags together are refused. `nvnMemoryPoolMapVirtual`
   takes requests `{physical pool, physical offset, virtual offset, size, storage class, pad}` (0x28 bytes); every
@@ -109,6 +110,25 @@ offsets: flags +4, memory +0x10, size +0x18.
 A table sorted by GPU address turns a GPU address back into host memory (`nvn_gpu_to_host`, through a virtual pool's
 pages where the address lies in one); the null back end and the capture read GPU memory through it. Mapped-range flush
 and invalidate (pool and buffer) are no-ops on coherent host memory, after checking the range.
+
+#### The GPU window
+
+The console's driver gives a pool without CPU access a GPU virtual range from the GPU's memory manager and takes it
+back at `nvnMemoryPoolFinalize`. The runtime's window (64 GiB from `0x8000000000`, `nvn_pool.c`) does the same for
+`CPU_NO_ACCESS` and virtual pools:
+
+- a new pool takes the first free range that fits (whole 64 KiB pages), else the window grows from its end;
+- a finalized pool's range is free again once the back end completed the work queued before the finalize
+  (`GfxBackend.fence` at the finalize, `completed` at the next pool's initialization): until then a job queued
+  earlier may still name the old pool's addresses, and the next pool at the same place must not be mistaken for it.
+  Freed neighbours join;
+- the back end gives the old pool's texture images back at the same point of its own queue
+  (`vk-memory.md#textures-given-back`), so a texture made at the same addresses later is the new pool's.
+
+Until 2026-12-10 the window only grew: every court load of the tournament took about 2 GiB more of it (LONG-1, 7
+loads: 15.3 GiB used), so a long session would have stopped with "GPU window full" after about 30 loads. The end line
+`nvn: GPU window:` gives the high-water mark, what is in use and how many ranges were used again; a log line follows
+the high-water mark at each further GiB. `--tex-release 0` keeps the old behaviour.
 
 #### Pool memory is resident
 
@@ -182,6 +202,7 @@ driver's state in the game's memory.
 |---|---|---|---|
 | `shader-dump` | `MTF_SHADER_DUMP` | 1 | write each new shader to `<shader-dir>/<key>.ctl`, `.code` and `.c1` (its own constants, when it has any) |
 | `shader-dir` | `MTF_SHADER_DIR` | `build/shaders` | folder of the dumped shaders |
+| `tex-release` | `MTF_TEX_RELEASE` | 1 | a finalized pool's GPU window range is used again (`#the-gpu-window`) and its textures' images are given back (`vk-memory.md#textures-given-back`); 0: the window only grows and images stay to the end, as before 2026-12-10 (command line only, for comparisons) |
 
 ## How to test it
 
@@ -196,6 +217,10 @@ Self-tests (`runtime/tests/test_gfx.c`, no game; the tests run in order and shar
 - `gfx-nvn-procs`: `nvnBootstrapLoader` through the override registry hands out `nvnDeviceGetProcAddress`, whose
   answers match; an unknown name is NULL; a call through the handed-out address reaches the host function and is
   counted; every `nv::` and `nn::vi` override is registered.
+- `gfx-nvn-gpu-window`: a 64 MiB virtual pool finalized and made again gets the same address; two 32 MiB halves
+  given back in the other order join into one 64 MiB range; a range finalized while the back end's fence is ahead of
+  its completion is not given out until the completion reaches it; the counters (in use back to the start, ranges
+  used again); with `--tex-release 0` a new pool never gets a finalized range.
 - `gfx-nvn-submit`, `gfx-nvn-window`, `gfx-capture`: `frame-pipeline.md#how-to-test-it`, `gfx-backend.md`.
 - `tests/test_gfx_tools.py`: `nvn_names.py`'s rules and its check; the gate runs `nvn_names.py --check`.
 - `uv run python tools/survey/nvn_driver.py`: the table, purity, the run checks, device information, and the names

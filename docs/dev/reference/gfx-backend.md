@@ -88,8 +88,11 @@ what a back end needs to run the frames again without the game:
 Guest memory is written by 4 KiB page before the submission that reads it, and again only when its bytes changed
 since they were last written (a hash per page): the vertex, index, uniform, storage and indirect buffers a submission
 binds or names, the source of buffer copies, the descriptors its texture handles name, and the storage of each texture
-a descriptor names, once, at its first use. A range over 64 MiB is cut and counted. The exact field layout is in the
-reader's docstring (`tools/gfx/capture_read.py`), which is the format's second, independent implementation:
+a descriptor names, once, at its first use. A range over 64 MiB is cut and counted. When a pool is finalized, its
+pages and the storage of the texture views in it are written again at their next use even if their bytes hash the
+same: a new pool may take the same addresses (the game's heap; the GPU window's ranges, `nvn-objects.md#the-gpu-window`)
+and the replay gives it new memory, zeros until written. The exact field layout is in the reader's docstring
+(`tools/gfx/capture_read.py`), which is the format's second, independent implementation:
 
 ```
 uv run python tools/gfx/capture_read.py build/captures/<run>.nvncap [--frames N] [--commands N] [--json]

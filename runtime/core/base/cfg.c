@@ -91,6 +91,18 @@ const char *cfg_str(const char *key) {
     return cfg_store_get(s, must(s, key));
 }
 
+// A startup choice also accepts command-line and environment overrides, whose general parser permits any string.
+const char *cfg_choice(const char *key) {
+    CfgStore *s = store();
+    int i = must(s, key);
+    const char *value = cfg_store_get(s, i);
+    char why[192];
+    if (cfg_store_valid(s, i, value, why, sizeof why)) return value;
+    const char *fallback = cfg_store_default(s, i);
+    rt_say("cfg: %s=%s: %s; using %s", key, value, why, fallback);
+    return fallback;
+}
+
 void cfg_set(const char *key, const char *value, const char *from) {
     CfgStore *s = store();
     int i = must(s, key);

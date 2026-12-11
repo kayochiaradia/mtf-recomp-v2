@@ -63,7 +63,9 @@ mirror", "upload arena", "frame image" and so on), and takes it back at the free
 - "free inside the back end's 64 MiB blocks": bytes of the blocks no allocation uses (fragmentation and slack);
 - the classes of "texture" as parts: storage's pool finalized by the game, ASTC decoded to RGBA8, GPU-written
   (targets, storage images), sampled from a CPU-visible pool, sampled from a CPU-invisible pool, and (any class)
-  not used for 1,800 jobs;
+  not used for 1,800 jobs. Finalizing a pool removes its images from these classes on the replay thread.
+  Their allocations still count in the parent texture row until the GPU fence permits destruction.
+  The final `vk tex` line reports the peak bytes waiting for that fence;
 - "NVN pools imported": the game's own memory the driver counts in a heap because it was imported
   (`VK_EXT_external_memory_host`). It is the same RAM as the pools' host rows, not a second copy.
 

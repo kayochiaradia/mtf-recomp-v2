@@ -12,7 +12,9 @@ per-job upload arenas that carry banks and staging data, and the game's NVN memo
 
 64 MiB blocks per memory type, carved first-fit; an allocation of 16 MiB or more gets its own `vkAllocateMemory`.
 `vk_buf_make` makes a buffer with the wanted properties (device-local for mirrors and copies). The end-of-run line
-gives the device memory held.
+gives the device memory held. A block's list of free ranges grows as needed: until 2026-12-10 it held 512 ranges and
+a free past that, or an alignment gap past that, was dropped, so those bytes were lost to the block until the end of
+the run (reachable once textures are given back in numbers: `#textures-given-back`).
 
 ### Upload arenas
 
@@ -52,10 +54,10 @@ device-local copy at the same offsets:
 
 - draws read vertices, indices, uniform and read-only storage buffers from the mirror (`vk_pool_read`); a binding the
   shader writes uses the import (`vk_pool_span`);
-- a pool is mirrored at the first job after a draw read it (whole copy); from then on, at each job's start, the 4 KiB
-  pages the CPU wrote since the last job (the host's write tracking, `memory.md#write-tracking`) are copied import to
-  mirror by the GPU, between two barriers, so a job sees the bytes as of its start, as the console's GPU sees the
-  CPU's writes made before the submission;
+- the first read of a pool requests a mirror. At the next submission it is copied in full. An active mirror
+  refreshes the CPU-written 4 KiB pages before the job's commands, between the usual two barriers. After three
+  submissions without a read, the write-watch bits accumulate untouched. The first read after the idle period uses
+  the coherent import. The next refresh consumes all accumulated dirty pages before a draw can bind the mirror;
 - what the GPU writes (storage stores, copies, fills, uniform updates) goes to the import; the 64 KiB granules it
   wrote are read from the import from then on (`vk_pool_wrote`), so nothing is ever written back;
 - mirrors take at most half of the largest device-local heap; a pool past that budget, or whose memory the host does
@@ -110,14 +112,53 @@ court's own frames use a few). With it:
 - **an empty 64 MiB block is freed**, except one empty block per memory type, kept for the next allocation so
   that an image made and destroyed in turns does not allocate and free a block each time. Its slot in the block
   table is used again;
-- **a spare upload arena chunk idle for 10 s is freed**, past 32 MiB of spare chunks of its kind (banks,
-  staging) that stay whatever their age. The spare list is newest first and a taker takes the first chunk that
-  fits, so a chunk that old was not needed by any job since.
+- **spare upload chunks keep a 10 s grace period** after their job finishes. Older chunks can fill a reserve of up
+  to 32 MiB per kind (banks or staging) in the most recently used backing allocation for that kind. This lets other
+  blocks empty after a court load. Previously, 32 MiB of staging chunks could pin several 64 MiB blocks.
 
 Neither changes what a job reads: a chunk is spare only after the GPU finished the job that used it, a block is
 empty only after every image and buffer in it was destroyed. The end-of-run line `vk mem: given back during the
-run` counts both. What this does not give back: the game's pools (the rule for their host pages is below) and
-textures of a finished scene (`Known problems`).
+run` counts both. What this does not give back: the game's pools (the rule for their host pages is below); the
+images of a finished scene's textures go back with their pools (next).
+
+### Textures given back
+
+A texture on the console is a description of memory: `nvnTextureFinalize` frees nothing, and the bytes live as long
+as the memory pool they are in. Here a texture is a Vulkan image (`vk-backend.md#textures`) whose texels are the
+truth for what the GPU wrote, so the image lives as long as its storage's pool: **when the game finalizes a pool, the
+images of the textures in it are given back** (`vk_tex_gc.c`; `--tex-release`, on by default). Until 2026-12-10
+every image stayed to the end of the run: each court load of the tournament kept about 1.1 GiB more device memory
+(LONG-1: 7 loads, textures 1,756 to 8,409 MiB, the account's row "storage's pool finalized by the game" growing by
+the same) and the process's commit grew with it (`memory-budget.md#measured`).
+
+The order keeps every use right:
+
+- the finalize reaches the back end on the game's thread (`GfxBackend.pool`, alive 0); the back end posts a call to
+  the replay thread's queue (`vk_sync_post`), so the call runs after every job queued before the finalize was
+  recorded and before any job queued after it;
+- on the replay thread the pool leaves the live table and the images whose storage lies in it leave the texture
+  table (`vk_tex_detach`): their view entries forget them, the image views wait with them. The ids stay: a texture
+  id names a description (memory and format), and a texture made later at the same addresses with the same format is
+  the same id, which finds no image and makes one from the new pool's bytes. Overlapping live pool ranges keep the
+  image while another range still covers its storage address;
+- the detached images wait until the GPU completed the last job submitted before the call (the completion thread,
+  `vk_tex_gc`), then the views, images and memory are freed. If the fence already completed, the replay thread frees
+  them immediately, including when the game is paused and no further submissions arrive;
+- the front end gives the pool's GPU window range out again only after the same point
+  (`nvn-objects.md#the-gpu-window`).
+
+A view whose storage is in no live pool (the game used a texture after finalizing its pool, which the console would
+show as stale memory) is not made into an image: it reads zeros, counted at the end ("uses of a texture whose pool was
+gone"). The end line `vk tex: given back with their pools:` gives images, MiB and pools, and the most that waited for
+the GPU at once. `--tex-release 0` keeps the old behaviour for comparisons: every image to the end of the run, the
+window only growing.
+
+The tournament run measures resident RAM, private commit, driver-reported VRAM and frame times across two court loads.
+[Test conditions and results](../../tested/README.md#tournament-pool-lifetime)
+
+A capture (`gfx-backend.md#capture-files`) writes a finalized pool's pages and texture views again at their next use,
+so a replay sees the new pool's bytes at a reused address. Replay a capture with the setting it was made with: with
+`--tex-release 0` a replay keeps the old image for a texture at a reused address.
 
 ### The rule for a pool's host pages
 
@@ -165,6 +206,9 @@ that addresses it as a buffer (`#lazy-import`); 0 imports every pool when it is 
 `--vk-mem-trim 0|1` (`MTF_VK_MEM_TRIM`, default 1): give empty blocks and idle upload arena chunks back during a
 run (`#giving-memory-back`); 0 keeps everything until the end, as before.
 
+`--tex-release 0|1` (`MTF_TEX_RELEASE`, default 1, command line only): give a finalized pool's texture images back and
+its GPU window range out again (`#textures-given-back`); 0 keeps both to the end of the run, as before 2026-12-10.
+
 ## How to test it
 
 - `gfx-vk-replay` in each mode: `--selftest=gfx-vk-replay --vk-pools mirror` (1 mirror made, 1,060,864 bytes
@@ -173,6 +217,16 @@ run (`#giving-memory-back`); 0 keeps everything until the end, as before.
   uniform block from the CPU between frames and have the GPU copy into one before a draw reads it.
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
+- `gfx-vk-tex-release`: a capture whose GPU-only pool holds a texture the GPU clears (frame 1), copied out by frame 2
+  while the replay thread is held, so the finalize reaches the back end before the copy is recorded; the pool is
+  finalized and a new one made at the same address with other bytes and the same view id. The copy queued before the
+  finalize reads the old image (blue), frame 3 samples and copies the new pool's bytes (0x33), one image was given
+  back once the GPU was done with it, none waits, the images and bytes held are back where they were at the finalize.
+  After the last frame the test gives the new storage two overlapping pool ranges and checks that the image is freed
+  when the last range goes, without another frame. With `--tex-release 0` frame 3 shows the old image.
+- `gfx-vk-mem-holes`: 1,200 buffers of 16 KiB, every other one freed (more than 512 free ranges in a block), then the
+  rest. Every block's free ranges and allocations still add up to its size. Three dedicated staging chunks survive
+  a burst. After the grace period, the test checks that just one allocation backs their reserve.
 - The live route with `--vk-pools copy` (L92, L93: title, court, main menu right) and the default (M4).
 
 ## Known problems
@@ -189,5 +243,6 @@ run (`#giving-memory-back`); 0 keeps everything until the end, as before.
 |---|---|
 | `runtime/gfx/vk/vk_mem.c` | device memory blocks, buffers, upload arenas |
 | `runtime/gfx/vk/vk_pool.c` | pools: import, mirrors, copy mode |
+| `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
-| `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-import` |
+| `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |

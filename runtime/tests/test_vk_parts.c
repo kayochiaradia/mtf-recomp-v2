@@ -481,7 +481,7 @@ static void t_vk_pipe_keys(Cpu *c) {
         if (f == 3) x.state.point_size = NAN;
         if (f == 4) memset(x.key[0], 0, 32);
         if (f == 5) x.state.topology_class = 2;
-        if (f == 6) x.state.pad[1] = 1;
+        if (f == 6) x.state.pad = 1;
         rehash(&x);
         CHECK(!vk_keys_rec_check(&x, why, sizeof why));
     }

@@ -220,7 +220,7 @@ from that table and keep no rumble settings of its own (RenHDrum 0.7.2 `docs/int
 - **What is shown**: every option of the table but RenHDrum's own on/off (`enable_hd_rumble`: the host's switch is
   `hd-rumble`) and those this host cannot honour: `RENHDRUM_OPT_NEEDS_GAME_LAYER` (the DualSense's game-aware
   triggers: no layer here knows what the player does) and `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (the game's sounds on the
-  DualSense's speaker: the game's sounds are not routed per sound). With 0.7.2: 21 of its 38 options.
+  DualSense's speaker: the game's sounds are not routed per sound). The game supplies HD rumble. Haptics+ synthesizes trigger and speaker effects from it, so that option is hidden and disabled on startup and reset (20 of 38 options shown with 0.7.2).
 - **Reads** (the menu's thread): the option's texts and range, its value (RenHDrum's store, under the bridge's lock),
   the bridge's status line (`rh_status_line`), RenHDrum's version, and the controller it plays (its family's bit in
   the controller table, `hd_rumble`, and its link, by cable or not), the last as the gamepads thread saw it in its

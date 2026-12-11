@@ -71,8 +71,8 @@ After the NRO is mapped, the game's start-up asks for more of the same state:
 - 23 `GetDisplayVersion`: the 0x10-byte version string; the console copies the control data's, which a `.nup` does
   not carry; the version this build was generated for (`1.1.1`), as the game shows it, is the answer.
 - 210 (unnamed on switchbrew, 20.0.0+; named here after its SDK caller, `GetOperationModeChangedEvent`): a copy
-  handle to an event the SDK's `nn::oe` operation-mode cache polls; never signalled, as the console stays docked.
-- `ICommonStateGetter` 5 `GetOperationMode` 1 (docked), 6 `GetPerformanceMode` 1 (boost, the docked mode).
+  handle to an event the SDK's `nn::oe` operation-mode cache polls; never signalled, because the profile is selected at boot.
+- `ICommonStateGetter` 5 `GetOperationMode` and 6 `GetPerformanceMode` report 1/1 (docked/boost) or 0/0 (handheld/normal), from the saved console profile.
 - `ICommonStateGetter` 60 `GetDefaultDisplayResolution` (phase 5a2): 1920x1080 docked, 1280x720 handheld, as
   switchbrew gives the Switch's (nxnative answers a Switch 2 game the same). Assumption: the Switch 2 answers alike;
   a Switch 2 trace of the command would verify it. 61 `GetDefaultDisplayResolutionChangeEvent`: a copy handle to an

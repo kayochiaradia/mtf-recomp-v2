@@ -51,6 +51,9 @@ uint64_t nvn_now_ns(void);
 uint8_t *nvn_gpu_to_host(uint64_t gpu, uint64_t *avail);
 // The pool holding a GPU address: its serial, 0 when none.
 uint64_t nvn_gpu_pool(uint64_t gpu);
+// The window's bytes in use by live pools, its high-water mark (bytes from its base ever handed out) and how many
+// ranges of finalized pools were handed out again (nvn-objects.md#the-gpu-window).
+void nvn_window_counts(uint64_t *in_use, uint64_t *high_water, uint64_t *reused);
 // Copies n bytes to GPU address gpu, through the mappings of a virtual pool where it lies in one; fatal (naming proc)
 // for bytes no pool or mapping holds.
 void nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n, const char *proc);

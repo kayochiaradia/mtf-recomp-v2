@@ -109,6 +109,14 @@ T(t_storage_read_fmt) { (void)pd; return c->storage_read_wo_format = p->f.featur
 T(t_storage_write_fmt) { (void)pd; return c->storage_write_wo_format = p->f.features.shaderStorageImageWriteWithoutFormat; }
 T(t_demote) { (void)pd; return c->demote = p->f13.shaderDemoteToHelperInvocation; }
 T(t_bc) { (void)pd; return c->bc = p->f.features.textureCompressionBC; }
+T(t_push_descriptors) {
+    if (!has_ext(p, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) return 0;
+    VkPhysicalDevicePushDescriptorPropertiesKHR push = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR};
+    VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &push};
+    vkGetPhysicalDeviceProperties2(pd, &props);
+    c->max_push_descriptors = push.maxPushDescriptors;
+    return c->max_push_descriptors != 0;
+}
 T(t_host_import) {
     (void)pd;
     if (!has_ext(p, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) || !p->host.minImportedHostPointerAlignment) return 0;
@@ -173,6 +181,7 @@ static const Row ROWS[] = {
      "none yet: BC textures would need a decode (not written; refused)", 'R', t_bc},
     // Measured: NVIDIA and lavapipe have it. AMD, Intel and Mesa's hardware drivers: not tested. Without it pools are
     // copies (needs the host's write tracking: Windows; docs/dev/reference/vk-caps.md#host-import)
+    {"push-descriptors", "VK_KHR_push_descriptor", "allocate a descriptor set from the submission pool", 'O', t_push_descriptors},
     {"host-import", "VK_EXT_external_memory_host with an alignment of 64 KiB or less (the game's pools read in place)",
      "pools are device copies: the CPU's writes uploaded at each job, the GPU's written back at its end "
      "(vk-memory.md#copy-mode)", 'O', t_host_import},
@@ -256,7 +265,7 @@ int vk_caps_probe(VkPhysicalDevice pd, VkCaps *caps, char *why, unsigned cap) {
 void vk_caps_log(const VkCaps *c) {
     // The rows' results again from the filled caps (the probe is gone): one line per optional row.
     struct { const char *name; int on; } r[] = {
-        {"host-import", c->host_import}, {"depth-clip-control", c->depth_clip_control},
+        {"push-descriptors", c->max_push_descriptors != 0}, {"host-import", c->host_import}, {"depth-clip-control", c->depth_clip_control},
         {"custom-border-color", c->custom_border}, {"robustness2", c->robust2}, {"index-uint8", c->index_u8},
         {"multi-draw-indirect", c->multi_draw_indirect}, {"draw-indirect-first-instance", c->indirect_first_instance},
         {"draw-indirect-count", c->draw_indirect_count},
@@ -305,6 +314,7 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char **
     probe_read(pd, &p);
     uint32_t n = 0;
     if (caps->swapchain && g_vk.windowed) g_ext[n++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    if (caps->max_push_descriptors) g_ext[n++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
     if (caps->host_import) g_ext[n++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
     void *chain = NULL;
     g_f13 = p.f13, g_f12 = p.f12, g_f11 = p.f11, g_f = p.f;

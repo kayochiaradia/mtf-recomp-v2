@@ -245,6 +245,64 @@ Each setting of the menu, where its module reads it and what proved its effect: 
 change them through the settings menu (V-Sync, full screen, the Advanced switches, vibration, language and restart,
 Restore tab, the menu's own rows) and the game's pause while the menu is open.
 
+## Tournament pool lifetime
+
+Windows 11 Pro 10.0.26200, Core i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Vulkan 1.4.357, 2026-12-10.
+Local changes on `11a4b69`, Windows AVX2 build. Each 290 s run started with its own copy of the same tournament
+save, settings directory and warm pipeline cache. The same timed controller inputs loaded the court twice and
+returned to the main menu each time. Captures covered both matches at 2560 × 1440. The end-of-run memory report
+was taken in the menu before shutdown. Frame intervals come from `shown_ms` during play at 105–122 s and 225–242 s.
+
+| Measurement | Control | Pool release | Pool release and staging trim (default) |
+|---|---:|---:|---:|
+| Driver-reported device-local VRAM at the menu, MiB | 3,316.8 | 1,580.8 | 1,497.2 |
+| Texture allocations at the menu, MiB | 2,609.4 | 415.5 | 343.1 |
+| Of those, storage classified as a finalized pool, MiB | 2,251.8 | 1.0 | 1.0 |
+| Vulkan host memory mapped for staging and arenas, MiB | 272 | 336 | 192 |
+| Windows process private commit, MiB | 7,470.9 | 5,762.2 | 5,544.0 |
+| Windows process resident working set, MiB | 2,683.5 | 3,021.9 | 2,662.8 |
+| NVN GPU address window high-water mark, MiB | 5,711.2 | 2,325.9 | 2,338.9 |
+| FPS in the two matches | 60.0 / 60.0 | 60.0 / 60.0 | 60.0 / 60.0 |
+| Shown frame time p99 in the two matches, ms | 18.75 / 17.10 | 17.40 / 17.28 | 17.78 / 18.27 |
+| Shown frame time p99 over the full route, ms | 25.40 | 28.73 | 23.52 |
+
+The control used `--tex-release 0` and the previous 32 MiB spare policy. The middle run enabled pool release with
+that policy. The final run also confined the idle reserve to one backing allocation per kind. It freed 2,517
+texture images (2,186.9 MiB cumulatively) and reused 1,271 GPU address ranges. Each column represents one run.
+Process working set includes the game's resident pages, so its change differs from the change in driver allocations
+and private commit. The five captures per run showed the menu and both matches with the court, characters and HUD.
+Animation timing varied between runs. The synthetic replay checked specific pixel values before and after reuse.
+
+Under Windows Vulkan validation the retirement replay checked pixels across address reuse in import, mirror and copy
+modes. In WSL Ubuntu 24.04, llvmpipe (Mesa 25.2.8), the address-window, texture-retirement and free-range tests
+passed in both x86-64 variants. The general replay passed its pixel checks. With validation enabled it also reported
+`VUID-vkCmdBlitImage-dstImage-02000` for the packed-float blit destination on llvmpipe with texture release on
+and off.
+
+## Video settings and skipped work
+
+Windows 11, i9-11900K and RTX 5080 (621.47), Mario Tennis Fever 1.1.1. A controller script changed FXAA off
+and on in the Portuguese Graphics menu. It then saved handheld mode, 720 lines, and automatic scene scaling off.
+The next launch read all three from the isolated settings file and the composite sampled 1280×720 into 1280×720.
+
+- Real boots created three window textures at each requested 16:9 height: 720, 900, 1080, 1440, 1800, 2160,
+  2880 and 4320. In an 8K tournament the actual scene texture and output were both 7680×4320. The unscaled 8K
+  capture showed both players, the net, court markings and HUD. The display used for the test was below 8K.
+- At the game's default output, AM reported operation/performance 1/1 docked and 0/0 handheld. The composite
+  sampled 2560×1440 docked. Handheld with automatic scene scaling sampled 1920×1080 into 2560×1440. Turning
+  automatic scaling off there gave 2560×1440 into 2560×1440.
+- A 6,500-frame tournament replay used exactly the same GPU submissions, inputs and camera in both FXAA modes.
+  At frames 4,800, 5,200, 5,500 and 5,900, 11.47–12.58% of pixels changed. The three separately tested intro-movie
+  frames were identical and both intro replays reported zero Vulkan validation messages.
+- In the two live tournament runs at default resolution, graphics draws skipped: 0 each. Compute dispatches
+  skipped: 4,491 and 3,952, all without a usable compute shader. The translator reports an indexed texture handle
+  for program `2e1f4f9c…`. The same run called `ResetCounter` and `SetRenderEnableConditional`, unimplemented
+  commands reported independently at exit.
+- The DualSense settings test covers a saved Haptics+ value and a reset. Both disable the synthesized trigger
+  effects and leave the ordinary haptics switch available. This check uses a mock controller.
+- Both Linux x86-64 builds passed the menu applier, haptics page, monitor model and golden display, VI and
+  handheld AM self-tests in WSL. The live graphics measurements used Windows.
+
 ## Not tested
 
 - Every gamepad family on a real device (the controller table above), and the button icons `auto` chooses for each

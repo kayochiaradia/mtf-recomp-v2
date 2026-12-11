@@ -102,6 +102,140 @@
       }
     },
     {
+      "id": "console-mode",
+      "label": "Console mode",
+      "group": "Graphics",
+      "help": "Choose the hardware profile the game reads at startup.",
+      "choices": [
+        {
+          "label": "Docked",
+          "set": {
+            "console-mode": "\"docked\""
+          }
+        },
+        {
+          "label": "Handheld",
+          "set": {
+            "console-mode": "\"handheld\""
+          }
+        }
+      ],
+      "defaults": {
+        "console-mode": "\"docked\""
+      }
+    },
+    {
+      "id": "output-lines",
+      "label": "Render resolution",
+      "group": "Graphics",
+      "help": "Resolution used to draw the game before it is fitted to the window.",
+      "choices": [
+        {
+          "label": "Game default",
+          "set": {
+            "output-lines": "\"game\""
+          }
+        },
+        {
+          "label": "1280 × 720",
+          "set": {
+            "output-lines": "\"720\""
+          }
+        },
+        {
+          "label": "1600 × 900",
+          "set": {
+            "output-lines": "\"900\""
+          }
+        },
+        {
+          "label": "1920 × 1080",
+          "set": {
+            "output-lines": "\"1080\""
+          }
+        },
+        {
+          "label": "2560 × 1440",
+          "set": {
+            "output-lines": "\"1440\""
+          }
+        },
+        {
+          "label": "3200 × 1800",
+          "set": {
+            "output-lines": "\"1800\""
+          }
+        },
+        {
+          "label": "3840 × 2160",
+          "set": {
+            "output-lines": "\"2160\""
+          }
+        },
+        {
+          "label": "5120 × 2880",
+          "set": {
+            "output-lines": "\"2880\""
+          }
+        },
+        {
+          "label": "7680 × 4320",
+          "set": {
+            "output-lines": "\"4320\""
+          }
+        }
+      ],
+      "defaults": {
+        "output-lines": "\"game\""
+      }
+    },
+    {
+      "id": "game-scene-scale",
+      "label": "Original scene scale",
+      "group": "Graphics",
+      "help": "On uses the scene scale selected by the game. Off renders the 3D scene at 100% of the selected resolution.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "game-scene-scale": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "game-scene-scale": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "game-scene-scale": "true"
+      }
+    },
+    {
+      "id": "fxaa",
+      "label": "Anti-aliasing (FXAA)",
+      "group": "Graphics",
+      "help": "Smooth edges with the game's original filter. Turn it off to see the unfiltered picture.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "fxaa": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "fxaa": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "fxaa": "true"
+      }
+    },
+    {
       "id": "cursor-hide",
       "label": "Hide mouse pointer",
       "group": "Graphics",

@@ -233,10 +233,22 @@ live route under `--vk-validation 1` checks every pipeline the game makes (run L
 - No pipeline libraries or shader objects (`VK_EXT_graphics_pipeline_library`, `VK_EXT_shader_object`) to cut that
   cost; not needed on the route measured.
 
+## Game anti-aliasing
+
+The full-screen scene composite in 1.1.1 reads one scene texture at fragment binding 1 and writes a single colour
+target before the HUD. Its fragment input at location 0 uses screen-linear interpolation. The original FXAA shader
+runs by default. With the Graphics switch off, the same draw samples mip zero at the same coordinates, with the
+game's sampler, attachment format and scaling. The host identifies the pass by its triangle pipeline, attachments,
+fragment interface and guest shader identity. Other post-processing passes use their original pipelines.
+
+The scene sampler has its own in-memory pipeline key. Existing disk keys keep their original meaning. Switching
+back reuses the original pipeline. A driver failure building the scene sampler falls back to the game's shader.
+
 ## Code files
 
 | File | Contents |
 |---|---|
+| `runtime/gfx/vk/vk_fxaa.c` | identification of the game composite and the host fragment which samples its scene |
 | `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines, the cache file and its saver |
 | `runtime/gfx/vk/vk_pipe_keys.c` | the key list: records, the file, its checks |
 | `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the threads, the device checks, the counts |

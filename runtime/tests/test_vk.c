@@ -328,11 +328,20 @@ static void synthetic_frames(Cap *c) {
     submit_present(c, 1);
     commands_later(READBACK2);
     submit_present(c, 2);
+    // Let the mirror become idle. On the next draw its import must include the CPU rewrite, and the next
+    // submission that reads the mirror must see that same change after it catches up.
+    g_nops = g_count = 0;
+    OP(Barrier, 0ull);
+    uint64_t sh[2] = {1, (uint64_t)g_count};
+    for (int i = 0; i < 4; i++) rec(c, 7, sh, sizeof sh, g_ops, g_nops);
     memory(c, A + 0x2000, yellow, sizeof yellow);   // the CPU rewrites a block the GPU read (and may hold a copy of)
     memory(c, UBO_SRC, magenta, sizeof magenta);
     NvnDescriptor td = {NVN_DESC_TEXTURE, LAZY_TEX_VIEW, {0}};
     memory(c, A + 0x10000 + 5 * 32, &td, sizeof td);
     commands_later(READBACK3);
+    sh[1] = (uint64_t)g_count;
+    rec(c, 7, sh, sizeof sh, g_ops, g_nops);
+    commands_later(READBACK3 + 0x4000);
     submit_present(c, 3);
     uint64_t frames = 3;
     rec(c, 11, &frames, 8, NULL, 0);
@@ -453,7 +462,7 @@ static void t_vk_replay(Cpu *c) {
     uint64_t validation_before = vk_backend_validation_count();
     CHECK_EQ(replay_run(path, be, &o, &st, why, sizeof why), 0);
     CHECK_EQ(st.frames, 3);
-    CHECK_EQ(st.submits, 3);
+    CHECK_EQ(st.submits, 8);
     const GfxHost *h = replay_host();
     uint64_t avail;
     const uint8_t *img = h->gpu_to_host(READBACK, &avail);
@@ -470,6 +479,9 @@ static void t_vk_replay(Cpu *c) {
         CHECK_EQ(pixel(img, 0, 0), 0xff00ff00u);
     }
     const uint8_t *img2 = h->gpu_to_host(READBACK2, &avail), *img3 = h->gpu_to_host(READBACK3, &avail);
+    const uint8_t *resumed = h->gpu_to_host(READBACK3 + 0x4000, &avail);
+    CHECK(resumed && avail >= 64 * 256);
+    if (resumed && avail >= 64 * 256) CHECK_EQ(pixel(resumed, 8, 40), 0xff00ffffu);
     const uint8_t *packed = h->gpu_to_host(BLIT_READBACK, &avail);
     CHECK(packed && avail >= 64 * 64 * 4);
     if (packed && avail >= 64 * 64 * 4) {
@@ -992,6 +1004,237 @@ static void t_vk_viewport_fix(Cpu *c) {
     vk_viewport_fix_set((int)cfg_int("vk-viewport-fix"));
 }
 
+// ---- textures given back with their pool (vk-memory.md#textures-given-back)
+#define C 0x300000000ull               // pool C: GPU only, finalized after frame 2, then made again at the same address
+#define REL_VIEW 6
+#define REL_READ1 (A + 0xC0000)        // frame 2: the texture copied out, queued before the finalize
+#define REL_READ2 (A + 0xD0000)        // frame 3: the picture of a draw sampling the view in the new pool
+#define REL_READ3 (A + 0xE0000)        // frame 3: the view copied out
+
+static void pool_c(Cap *c, uint64_t serial, int alive) {
+    uint64_t q[3] = {serial, C, POOL_SIZE};
+    uint32_t f[2] = {NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, (uint32_t)alive};
+    rec(c, 2, q, 24, f, 8);
+}
+
+static void release_frames(Cap *c) {
+    uint64_t size;
+    pool_c(c, 3, 1);
+    texview(c, REL_VIEW, 64, 64, C, NVN_FORMAT_RGBA8, &size);
+    g_nops = g_count = 0;   // frame 1: the GPU clears it blue: the image holds it, memory does not
+    OP(ClearTexture, (uint64_t)REL_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(0, 0), f2(1, 1), 15ull);
+    OP(Barrier, 0ull);
+    submit_present(c, 1);
+    g_nops = g_count = 0;   // frame 2: a use queued before the finalize
+    OP(CopyTextureToBuffer, (uint64_t)REL_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), REL_READ1, 0ull);
+    submit_present(c, 2);
+    pool_c(c, 3, 0);        // finalized; a new pool at the same address, with its own texels, the same view id
+    pool_c(c, 4, 1);
+    uint8_t *tex = malloc(size);
+    memset(tex, 0x33, size);
+    memory(c, C, tex, size);
+    free(tex);
+    NvnDescriptor td = {NVN_DESC_TEXTURE, REL_VIEW, {0}};
+    memory(c, A + 0x10000 + 5 * 32, &td, sizeof td);
+    g_nops = g_count = 0;   // frame 3: drawn with and copied out
+    OP(SetTexturePool, A + 0x10000, 16ull);
+    OP(SetSamplerPool, A + 0x11000, 16ull);
+    OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+    OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+    OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+    OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);
+    OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+    OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
+    OP(BindVertexStreamState, 1ull, 8ull);
+    OP(BindVertexBuffer, 0ull, A, 256ull);
+    OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);   // the texture
+    OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
+    OP(DrawArrays, 5ull, 8ull, 4ull);                       // the bottom-right quarter
+    OP(Barrier, 0ull);
+    OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), REL_READ2, 0ull);
+    OP(CopyTextureToBuffer, (uint64_t)REL_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), REL_READ3, 0ull);
+    submit_present(c, 3);
+    uint64_t frames = 3;
+    rec(c, 11, &frames, 8, NULL, 0);
+}
+
+// The replay thread is held while frame 2 is queued and released when the replay waits after the finalize: the
+// finalize reaches the back end while the copy that reads the texture is not recorded yet (whatever the timing).
+static struct {
+    const GfxBackend *in;
+    int submits, blocked, go;
+    PlatThread *blocker;
+    uint64_t held_images, held_bytes;   // vk_tex_counts at the finalize and at the end
+    uint64_t end_images, end_bytes, end_given, end_pending;
+} g_rel;
+static void rel_block(void *arg) {
+    (void)arg;
+    __atomic_store_n(&g_rel.blocked, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&g_rel.go, __ATOMIC_ACQUIRE)) plat_sleep_ns(100000);
+}
+static void rel_blocker(void *arg) { (void)arg, vk_sync_on_replay(rel_block, NULL); }
+static void rel_submit(const GfxSubmit *s) {
+    if (++g_rel.submits == 2) {
+        g_rel.blocker = plat_thread_start(rel_blocker, NULL, 1 << 16, "selftest-hold");
+        while (g_rel.blocker && !__atomic_load_n(&g_rel.blocked, __ATOMIC_ACQUIRE)) plat_sleep_ns(100000);
+    }
+    g_rel.in->submit(s);
+}
+static void rel_pool(const GfxPool *p, int alive) {
+    if (!alive && p->serial == 3) vk_tex_counts(&g_rel.held_images, &g_rel.held_bytes);
+    g_rel.in->pool(p, alive);
+}
+static int rel_wait(uint64_t value, uint64_t timeout_ns) {
+    if (g_rel.blocker) {
+        __atomic_store_n(&g_rel.go, 1, __ATOMIC_RELEASE);
+        plat_thread_join(g_rel.blocker);
+        g_rel.blocker = NULL;
+    }
+    return g_rel.in->wait(value, timeout_ns);
+}
+static void release_barrier(void *ctx) { (void)ctx; }
+static void rel_finish(void) {   // after the replay's last wait: every job done
+    uint64_t bytes;
+    vk_tex_counts(&g_rel.end_images, &g_rel.end_bytes);
+    vk_tex_gc_counts(&g_rel.end_given, &bytes, &g_rel.end_pending);
+    if (cfg_bool("tex-release")) {
+        // Finalizing after the last fence must also release the image when the game stops submitting work.
+        GfxPool last = {.serial = 4, .gpu = C, .size = POOL_SIZE};
+        GfxPool alias = {.serial = 5, .gpu = C, .size = POOL_SIZE};
+        g_rel.in->pool(&alias, 1);
+        g_rel.in->pool(&last, 0);
+        vk_sync_on_replay(release_barrier, NULL);
+        uint64_t freed, pending;
+        vk_tex_gc_counts(&freed, &bytes, &pending);
+        CHECK_EQ(freed, g_rel.end_given);   // another live range still names the same storage
+        g_rel.in->pool(&alias, 0);
+        vk_sync_on_replay(release_barrier, NULL);
+        vk_tex_gc_counts(&freed, &bytes, &pending);
+        CHECK_EQ(freed, g_rel.end_given + 1);
+        CHECK_EQ(pending, 0);
+    }
+    g_rel.in->finish();
+}
+
+// One replay of the capture with --tex-release on (1) or off (0); the readbacks' pixel, or 0 when it did not run.
+static void release_run(int on, const char *dir, uint32_t px[3], uint64_t given[3]) {
+    char why[512], path[1100];
+    snprintf(path, sizeof path, "%s/release.nvncap", dir);
+    cfg_set("tex-release", on ? "1" : "0", "self-test");
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir, "release",
+                    ".", NULL, 0};
+    cfg.pools = cfg_str("vk-pools");
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) return;
+    memset(&g_rel, 0, sizeof g_rel);
+    g_rel.in = be;
+    GfxBackend held = *be;
+    held.submit = rel_submit, held.pool = rel_pool, held.wait = rel_wait, held.finish = rel_finish;
+    uint64_t validation_before = vk_backend_validation_count();
+    ReplayOptions o = {0, 0};
+    ReplayStats st;
+    CHECK_EQ(replay_run(path, &held, &o, &st, why, sizeof why), 0);
+    CHECK_EQ(st.frames, 3);
+    if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
+    const GfxHost *h = replay_host();
+    uint64_t avail;
+    const uint8_t *r1 = h->gpu_to_host(REL_READ1, &avail), *r2 = h->gpu_to_host(REL_READ2, &avail);
+    const uint8_t *r3 = h->gpu_to_host(REL_READ3, &avail);
+    CHECK(r1 && r2 && r3);
+    if (r1 && r2 && r3) px[0] = pixel(r1, 40, 20), px[1] = pixel(r2, 48, 48), px[2] = pixel(r3, 40, 20);
+    vk_tex_gc_counts(&given[0], &given[1], &given[2]);
+}
+
+// A finalized pool's texture image is given back once the GPU is done with it (counters back where they were), a
+// use queued before the finalize still reads it (blue), and the same view id in a new pool at the same address
+// shows the new pool's texels (0x33), not the old image; with --tex-release 0 the old image stays (blue), as before.
+static void t_vk_tex_release(Cpu *c) {
+    (void)c;
+    char dir[1000], path[1100];
+    if (vk_skipped("gfx-vk-tex-release")) return;
+    CHECK(st_folder("vk-release", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
+    CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
+    snprintf(path, sizeof path, "%s/release.nvncap", dir);
+    CHECK(write_capture_with(path, release_frames));
+    gfx_host_set(replay_host());
+    int was = cfg_bool("tex-release");
+    uint32_t px[3] = {0};
+    uint64_t given[3] = {0};
+    release_run(1, dir, px, given);
+    CHECK_EQ(px[0], 0xffff0000u);   // blue: the copy queued before the finalize read the old image
+    CHECK_EQ(px[1], 0x33333333u);   // the new pool's texels, sampled
+    CHECK_EQ(px[2], 0x33333333u);   // and copied
+    CHECK_EQ(g_rel.end_given, 1);    // the old image given back once the GPU was done...
+    CHECK(given[1] >= 64 * 64 * 4);
+    CHECK_EQ(g_rel.end_pending, 0);  // ...none left waiting for it
+    CHECK_EQ(g_rel.end_images, g_rel.held_images);   // one given back, one made for the new pool
+    CHECK_EQ(g_rel.end_bytes, g_rel.held_bytes);
+    release_run(0, dir, px, given);
+    CHECK_EQ(px[0], 0xffff0000u);
+    CHECK_EQ(px[2], 0xffff0000u);   // as before: the old image, kept to the end of the run
+    CHECK_EQ(given[0], 0);
+    cfg_set("tex-release", was ? "1" : "0", "self-test");
+    gfx_host_set(NULL);
+}
+
+static uint64_t upload_allocation_bytes(void) {
+    uint64_t bytes = 0;
+    for (uint32_t h = 0; h < g_vk.memp.memoryHeapCount; h++) bytes += ma_bytes(ma_row((int)h, "upload arena", NULL));
+    return bytes;
+}
+
+// Three dedicated staging chunks stay available during the burst. Once idle, one backs the spare reserve.
+static void check_idle_staging(void) {
+    int trim = vk_mem_trim_set(-1);
+    vk_mem_trim_set(1);
+    VkArena arena = {0};
+    VkBuffer buf;
+    VkDeviceSize off;
+    uint64_t base = upload_allocation_bytes(), now = plat_now_ns(), chunk = 16ull << 20;
+    for (int i = 0; i < 3; i++) vk_arena_get(&arena, chunk, 16, &buf, &off);
+    vk_arena_reset(&arena, now);
+    uint64_t burst = upload_allocation_bytes() - base;
+    CHECK(burst >= 3 * chunk);
+    vk_arena_reset(&arena, now + 11000000000ull);
+    CHECK_EQ(upload_allocation_bytes() - base, burst / 3);
+    vk_mem_trim_set(trim);
+}
+
+// The blocks' free lists never drop a range: 1,200 buffers of 16 KiB, every other one freed (600 holes in a block,
+// past the 512 the fixed list held), then the rest; the free ranges and allocations still add up to every block.
+// doc: docs/dev/reference/vk-memory.md#device-memory
+static void t_vk_mem_holes(Cpu *c) {
+    (void)c;
+    char why[512], dir[1000];
+    if (vk_skipped("gfx-vk-mem-holes")) return;
+    CHECK(st_folder("vk", dir, sizeof dir));
+    VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir, "holes", ".",
+                    NULL, 0};
+    const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
+    CHECK(be != NULL);
+    if (!be) return;
+    enum { N = 1200 };
+    VkBuf *b = calloc(N, sizeof *b);
+    int made = 0;
+    for (int i = 0; b && i < N; i++)
+        made += vk_buf_make(&b[i], 16u << 10, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                            "self-test holes");
+    CHECK_EQ(made, N);
+    int most;
+    for (int i = 0; b && i < N; i += 2) vk_buf_free(&b[i]);
+    CHECK(vk_mem_consistent(&most));
+    CHECK(most > 512);   // the case: more holes in one block than the old list held
+    for (int i = 1; b && i < N; i += 2) vk_buf_free(&b[i]);
+    CHECK(vk_mem_consistent(&most));
+    free(b);
+    check_idle_staging();
+    be->finish();
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-astc-upload", NULL, t_vk_astc_upload},
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
@@ -1003,5 +1246,7 @@ const SelfTest st_vk[] = {
     {"gfx-vk-view-ids", NULL, t_vk_view_ids},
     {"gfx-vk-prewarm", NULL, t_vk_prewarm},
     {"gfx-vk-viewport-fix", NULL, t_vk_viewport_fix},
+    {"gfx-vk-tex-release", NULL, t_vk_tex_release},
+    {"gfx-vk-mem-holes", NULL, t_vk_mem_holes},
     {NULL, NULL, NULL},
 };

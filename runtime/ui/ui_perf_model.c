@@ -275,9 +275,14 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     else snprintf(t[0], sizeof t[0], "%.1f GB", used / GIB);
     if (known) snprintf(t[1], sizeof t[1], "%llu, %.1f GB", (unsigned long long)c.textures, c.texture_bytes / GIB);
     else snprintf(t[1], sizeof t[1], "-");
-    const uint64_t now_c[4] = {c.draws, c.dispatches, c.passes, c.skipped}, was[4] = {l->draws, l->dispatches,
-                                                                                         l->passes, l->skipped};
-    for (int i = 0; i < 4; i++) per_frame_line(t[2 + i], sizeof t[0], now_c[i] - was[i], known ? frames : 0);
+    const uint64_t now_c[] = {c.draws, c.dispatches, c.passes}, was[] = {l->draws, l->dispatches, l->passes};
+    for (int i = 0; i < 3; i++) per_frame_line(t[2 + i], sizeof t[0], now_c[i] - was[i], known ? frames : 0);
+    if (known && frames > 0) {
+        char draws[16], dispatches[16];
+        per_frame_line(draws, sizeof draws, c.skipped - l->skipped, frames);
+        per_frame_line(dispatches, sizeof dispatches, c.compute_skipped - l->compute_skipped, frames);
+        snprintf(t[5], sizeof t[5], "%s / %s", draws, dispatches);
+    } else snprintf(t[5], sizeof t[5], "-");
     if (known && secs > 0) snprintf(t[6], sizeof t[6], "%.1f MB/s", (double)(c.upload_bytes - l->upload_bytes) / MIB / secs);
     else snprintf(t[6], sizeof t[6], "-");
     snprintf(t[7], sizeof t[7], "%llu", (unsigned long long)src->pipelines());
@@ -304,7 +309,7 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
         else
             snprintf(s->render[0], sizeof s->render[0], "Resolution %ux%u to %ux%u (%u%%)", c.in_w, c.in_h, c.out_w,
                      c.out_h, share);
-        snprintf(s->render[1], sizeof s->render[1], "%s", native ? "Upscaling: off, no AA" : "Upscaling: off (stretched)");
+        snprintf(s->render[1], sizeof s->render[1], "Upscaling: off%s, FXAA: %s", native ? "" : " (stretched)", c.fxaa ? "on" : "off");
     }
     *l = c;
     m->dev_at = now, m->have_dev = 1;

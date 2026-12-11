@@ -4,6 +4,7 @@
 // doc: docs/dev/reference/vk-backend.md#settings-applied-at-once
 #include <stdlib.h>
 
+#include "base/cfg.h"
 #include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "vk_int.h"
@@ -45,7 +46,14 @@ static void serial(void *ctx, const char *key, const char *v) {
     vk_sync_serial_set(on(v));
 }
 
+static void fxaa(void *ctx, const char *key, const char *v) {
+    (void)ctx, (void)key;
+    vk_fxaa_set(on(v));
+}
+
 void vk_live_settings(void) {
+    vk_fxaa_set(cfg_bool("fxaa"));
+    cfg_watch("fxaa", fxaa, NULL);
     cfg_watch("vk-mem-trim", trim, NULL);
     cfg_watch("vk-indirect-draws", indirect, NULL);
     cfg_watch("vk-viewport-fix", viewport_fix, NULL);

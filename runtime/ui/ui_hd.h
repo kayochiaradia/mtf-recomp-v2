@@ -16,7 +16,6 @@ enum {
     UI_HD_ADVANCED = -4,    // show or hide the advanced settings
     UI_HD_RESET = -5,       // back to RenHDrum's recommended values
     UI_HD_CREDIT = -6,      // "Powered by RenHDrum" and its version (not focusable)
-    UI_HD_RUMBLE_TYPE = -7, // the DualSense's rumble type: Standard, HD Haptics, HD Haptics+ (two of RenHDrum's keys)
 };
 // A UI_IT_HD_HEAD item's index: the controller in use's card, or another family's (UI_HD_HEAD_FAMILY + its index in
 // ui_hd.c's FAMILIES).

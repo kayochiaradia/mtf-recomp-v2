@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "gfx_backend.h"
 #include "memory/mem.h"
 #include "nvn_obj.h"
@@ -32,7 +33,6 @@ typedef struct { uint64_t gpu, size, serial; uint8_t *mem; NvnPool *virt; } Rang
 static Range *g_ranges;
 static uint32_t g_nranges, g_cap;
 static PlatMutex g_lock;   // the table and the virtual pools' page tables
-static uint64_t g_window_next = NVN_GPU_WINDOW_BASE;
 
 static uint32_t lower_bound(uint64_t gpu) {   // first range with gpu > its start
     uint32_t lo = 0, hi = g_nranges;
@@ -158,10 +158,89 @@ static void publish(const NvnPool *p) {
 
 static GfxPool info(const NvnPool *p) { return (GfxPool){p->h.serial, p->gpu, p->size, p->mem, p->flags}; }
 
+// ---- the GPU window: addresses of CPU_NO_ACCESS and virtual pools. doc: docs/dev/reference/nvn-objects.md#the-gpu-window
+// The range of a finalized pool is free again (first fit by address, in 64 KiB pages, joined with its neighbours) once
+// the back end has completed the work queued before the finalize, its fence: until then a job queued earlier may still
+// name the old pool. Until 2026-12-10 the window only grew (a bump pointer): about 2 GiB of its 64 GiB per court load,
+// "GPU window full" some 30 loads into a session (measured with the LONG route, docs/dev/reference/vk-memory.md). With
+// --tex-release 0 it only grows still: that back end keeps a finalized pool's images by address, and a pool made at
+// the same address would show them.
+typedef struct { uint64_t at, size, fence; } Hole;
+enum { WINDOW_LOG_STEP = 1024 };   // MiB: a log line each time the window's high-water mark passes another step
+static PlatMutex g_window_lock;    // the holes and the counters; taken alone
+static Hole *g_holes;
+static uint32_t g_nholes, g_holes_cap;
+static uint64_t g_window_next = NVN_GPU_WINDOW_BASE, g_window_used, g_window_reused, g_window_logged;
+
+static uint64_t whole_pages(uint64_t size) { return (size + NVN_SPARSE_PAGE - 1) & ~(NVN_SPARSE_PAGE - 1); }
+
 static uint64_t window_alloc(uint64_t size) {
-    uint64_t at = __atomic_fetch_add(&g_window_next, (size + NVN_SPARSE_PAGE - 1) & ~(NVN_SPARSE_PAGE - 1), __ATOMIC_RELAXED);
-    if (at + size > NVN_GPU_WINDOW_BASE + NVN_GPU_WINDOW_SIZE) nvn_fail("nvnMemoryPoolInitialize", "GPU window full");
+    if (size > NVN_GPU_WINDOW_SIZE) nvn_fail("nvnMemoryPoolInitialize", "pool exceeds the GPU window");
+    int reuse = cfg_bool("tex-release");
+    uint64_t n = whole_pages(size), done = reuse ? gfx_backend()->completed() : 0, at = 0;
+    plat_mutex_lock(&g_window_lock);
+    for (uint32_t i = 0; reuse && i < g_nholes; i++) {
+        Hole *h = &g_holes[i];
+        if (h->size < n || h->fence > done) continue;
+        at = h->at, h->at += n, h->size -= n, g_window_reused++;
+        if (!h->size) memmove(h, h + 1, (g_nholes-- - i - 1) * sizeof *h);
+        break;
+    }
+    if (!at && n > NVN_GPU_WINDOW_BASE + NVN_GPU_WINDOW_SIZE - g_window_next) {
+        uint64_t used = g_window_used;
+        plat_mutex_unlock(&g_window_lock);
+        nvn_fail("nvnMemoryPoolInitialize", "GPU window full: %#llx bytes asked, %llu MiB of %llu in use",
+                 (unsigned long long)size, (unsigned long long)(used >> 20), NVN_GPU_WINDOW_SIZE >> 20);
+    }
+    if (!at) at = g_window_next, g_window_next += n;
+    g_window_used += n;
+    uint64_t high = (g_window_next - NVN_GPU_WINDOW_BASE) >> 20, used = g_window_used >> 20, reused = g_window_reused;
+    int log_it = high >= g_window_logged + WINDOW_LOG_STEP;
+    if (log_it) g_window_logged = high - high % WINDOW_LOG_STEP;
+    plat_mutex_unlock(&g_window_lock);
+    if (log_it)
+        rt_log("nvn: GPU window: high-water mark %llu MiB of %llu (%llu in use, %llu ranges used again so far)",
+               (unsigned long long)high, NVN_GPU_WINDOW_SIZE >> 20, (unsigned long long)used,
+               (unsigned long long)reused);
     return at;
+}
+
+static void window_free(uint64_t at, uint64_t size) {
+    int reuse = cfg_bool("tex-release");
+    uint64_t n = whole_pages(size), fence = reuse ? gfx_backend()->fence() : 0;
+    plat_mutex_lock(&g_window_lock);
+    g_window_used -= n;
+    if (!reuse) {
+        plat_mutex_unlock(&g_window_lock);
+        return;
+    }
+    uint32_t i = 0;
+    while (i < g_nholes && g_holes[i].at < at) i++;
+    Hole *prev = i ? &g_holes[i - 1] : NULL, *next = i < g_nholes ? &g_holes[i] : NULL;
+    if (prev && prev->at + prev->size == at) {
+        prev->size += n, prev->fence = prev->fence > fence ? prev->fence : fence;
+        if (next && prev->at + prev->size == next->at) {
+            prev->size += next->size, prev->fence = prev->fence > next->fence ? prev->fence : next->fence;
+            memmove(next, next + 1, (g_nholes-- - i - 1) * sizeof *next);
+        }
+    } else if (next && at + n == next->at) {
+        next->at = at, next->size += n, next->fence = next->fence > fence ? next->fence : fence;
+    } else {
+        if (g_nholes == g_holes_cap) {
+            g_holes_cap = g_holes_cap ? g_holes_cap * 2 : 256;
+            if (!(g_holes = realloc(g_holes, g_holes_cap * sizeof *g_holes))) rt_fatal("nvn: out of host memory");
+        }
+        memmove(&g_holes[i + 1], &g_holes[i], (g_nholes - i) * sizeof *g_holes);
+        g_holes[i] = (Hole){at, n, fence};
+        g_nholes++;
+    }
+    plat_mutex_unlock(&g_window_lock);
+}
+
+void nvn_window_counts(uint64_t *in_use, uint64_t *high_water, uint64_t *reused) {
+    plat_mutex_lock(&g_window_lock);
+    *in_use = g_window_used, *high_water = g_window_next - NVN_GPU_WINDOW_BASE, *reused = g_window_reused;
+    plat_mutex_unlock(&g_window_lock);
 }
 
 // NVNboolean nvnMemoryPoolInitialize(NVNmemoryPool *pool, const NVNmemoryPoolBuilder *builder). The builder (the
@@ -205,6 +284,8 @@ NVN_HOST(nvnMemoryPoolFinalize) {
     GfxPool i = info(p);
     if (p->gpu) range_del(p->h.serial);
     gfx_backend()->pool(&i, 0);
+    // doc: docs/dev/reference/nvn-objects.md#the-gpu-window
+    if (p->gpu && (p->flags & (F_VIRTUAL | F_NO_CPU))) window_free(p->gpu, p->size);
     free(p->pages);
     nvn_obj_free(&nvn_fam_pool, arg_p(c, 0), "nvnMemoryPoolFinalize");
 }

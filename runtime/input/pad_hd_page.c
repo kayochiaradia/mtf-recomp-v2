@@ -33,11 +33,20 @@ static struct {
 } g = {.lock = PLAT_MUTEX_INIT};
 
 static int shown(const HdOption *o) {
-    return strcmp(o->key, "enable_hd_rumble") && !(o->flags & (HD_OPT_NEEDS_GAME_LAYER | HD_OPT_NEEDS_GAME_AUDIO));
+    return strcmp(o->key, "enable_hd_rumble") && strcmp(o->key, "dualsense_hd_haptics") &&
+           !(o->flags & (HD_OPT_NEEDS_GAME_LAYER | HD_OPT_NEEDS_GAME_AUDIO));
+}
+
+// Haptics+ adds synthesized trigger resistance and speaker output as one switch. The game supplies HD rumble.
+static void game_haptics(void) {
+    int plus = 0;
+    if (g.s.get(g.s.ctx, "dualsense_hd_haptics", &plus) && plus && !g.s.set(g.s.ctx, "dualsense_hd_haptics", 0))
+        rt_log("input: RenHDrum refused to disable its synthesized trigger effects");
 }
 
 void pad_hd_page_start(const HdOptionsSource *s) {
     g.s = *s;
+    game_haptics();
     g.n = 0, g.testing = 0;
     __atomic_store_n(&g.in_use, 0, __ATOMIC_RELEASE);
     plat_mutex_lock(&g.lock);
@@ -54,8 +63,7 @@ void pad_hd_page_start(const HdOptionsSource *s) {
         if (g.n < MAX_OPTIONS) g.src[g.n++] = i;
     }
     __atomic_store_n(&g.up, 1, __ATOMIC_RELEASE);
-    rt_log("input: HD rumble's page: %d of RenHDrum's %d options shown (%d need a game layer or the game's sounds, or "
-           "are the host's own switch)", g.n, total, hidden);
+    rt_log("input: HD rumble settings: %d shown, %d hidden", g.n, hidden);
 }
 
 static int up(void) { return __atomic_load_n(&g.up, __ATOMIC_ACQUIRE); }
@@ -159,6 +167,7 @@ void pad_hd_page_pump(uint64_t now) {
             pad_hd_recheck();   // an option can take the controller off RenHDrum's engines (DualSense: Standard)
         } else if (q[k].kind == REQ_RESET) {
             g.s.reset(g.s.ctx);
+            game_haptics();
             rt_log("input: RenHDrum's options back to its recommended values (the menu)");
             pad_hd_recheck();
         } else if (q[k].kind == REQ_TEST) {

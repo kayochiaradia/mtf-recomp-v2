@@ -59,6 +59,11 @@ The game binds NVN state objects by value; their bytes are the console driver's 
 table of where each field is, measured by running the game's driver (`tools/survey/nvn_state_layout.py`, which also
 checks the table), and maps NVN enums to Vulkan's. Everything Vulkan 1.3 can set at draw time is dynamic state.
 
+Each state field indexes its measured byte range directly. The replay thread remembers its last graphics
+pipeline lookup by the full key. Within one command buffer it also remembers the bound graphics pipeline,
+depth and stencil settings, viewports and scissors. The first draw records the required state again
+when the next command buffer starts.
+
 ### Banks and descriptors
 
 `vk_exec_bind.c` makes each draw's or dispatch's descriptor set: the constant banks the translated shader reads
@@ -70,6 +75,11 @@ command. The game's uniform buffers (bank 3 + k) and storage buffers (their `{ad
 bank) are bound as ranges of their pool's buffer: the mirror when the binding only reads, the import when the shader
 writes it (`vk-memory.md#mirrors`). A read-only range the device's offset alignment does not allow is copied into the
 arena instead; a written one is skipped (logged).
+
+On devices with `VK_KHR_push_descriptor`, layouts with at most `maxPushDescriptors` descriptors can record
+their bindings directly in the command buffer. Other layouts allocate a set from the job's pool. Both paths
+consume the same writes. Texture bindings update bank 2 at the console offsets below. Draws can read handles
+directly from that bank. Graphics bank 0 is materialized on its first use within the draw.
 
 ### Driver banks
 
@@ -120,9 +130,11 @@ destination) it is the texture and memory is not read again. A texture the GPU n
 write is checked once a submission by a hash of its storage in 64 KiB chunks and changed chunks are uploaded again; a
 host write (a movie picture) and a GPU write into its storage through a buffer mark it too. Textures over one storage
 (same address, shape and tiling) whose colour formats have the same block size share one image, viewed in each
-format (`formats_alias`: the game's sRGB and UNORM pair of its final picture). The views of each texture view id are
-kept in pages of 1,024 ids that never move (`id_entry`): the replay thread holds pointers to an open pass's attachment
-views while guest threads describe new ids (one array grown by `realloc` before 2026-12-08 freed them under it).
+  format (`formats_alias`, including the game's sRGB and UNORM pair of its final picture). Pages of 1,024 ids hold the
+  descriptions. The first use of an id allocates its Vulkan views alongside its image. Their addresses stay valid
+  while an open render pass references them, even when a guest thread describes more ids. An
+image lives until the game finalizes its storage's pool; its views then leave their entries between two jobs on the
+replay thread, and the image is freed once the GPU is past them (`vk-memory.md#textures-given-back`).
 
 ### Transfers, reports and events
 

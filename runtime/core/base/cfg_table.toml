@@ -44,7 +44,7 @@ owner = "runtime/input"
 [[page]]
 id = "graphics"
 tab = true
-sections = ["picture", "window", "gpu"]
+sections = ["display", "quality", "window", "gpu"]
 
 [[page]]
 id = "sound"
@@ -72,7 +72,7 @@ id = "advanced"
 tab = true
 notice = true
 advanced = true
-sections = ["rendering", "diagnostics"]
+sections = ["rendering", "memory", "shaders", "diagnostics", "system"]
 
 [[page]]
 id = "players"
@@ -323,6 +323,15 @@ max = 1
 help = "give Vulkan memory back during a run: empty 64 MiB blocks and upload arena chunks idle for 10 s (0: kept until the end of the run; vk-memory.md)"
 
 [[option]]
+key = "tex-release"
+env = "MTF_TEX_RELEASE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "when the game finalizes a memory pool, the back end gives back the images of the textures in it and its GPU address range is used again (0: kept until the end of the run, as before 2026-12-10; vk-memory.md#textures-given-back)"
+
+[[option]]
 key = "vk-validation"
 env = "MTF_VK_VALIDATION"
 type = "bool"
@@ -339,6 +348,38 @@ default = "1"
 min = 0
 max = 1
 help = "show the picture in a window (0: drawn off-screen, for screenshots)"
+
+[[option]]
+key = "console-mode"
+env = "MTF_CONSOLE_MODE"
+type = "str"
+default = "docked"
+help = "the console profile reported to the game: docked (boost) or handheld (normal)"
+
+[[option]]
+key = "output-lines"
+env = "MTF_OUTPUT_LINES"
+type = "str"
+default = "game"
+help = "native 16:9 rendering height: game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320"
+
+[[option]]
+key = "game-scene-scale"
+env = "MTF_GAME_SCENE_SCALE"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "let the game choose its scene scale at video setup; 0 uses the full selected render resolution"
+
+[[option]]
+key = "fxaa"
+env = "MTF_FXAA"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "use the game's FXAA edge filter; 0 samples the scene at the same coordinates without filtering its edges"
 
 [[option]]
 key = "fullscreen"
@@ -782,14 +823,14 @@ help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo
 [[row]]
 setting = "fullscreen"
 page = "graphics"
-section = "picture"
+section = "display"
 kind = "toggle"
 applies = "live"
 
 [[row]]
 setting = "present-mode"
 page = "graphics"
-section = "picture"
+section = "display"
 kind = "choice"
 applies = "live"
 choices = [{ value = "auto" }, { value = "fifo" }, { value = "mailbox" }, { value = "immediate" }]
@@ -797,10 +838,40 @@ choices = [{ value = "auto" }, { value = "fifo" }, { value = "mailbox" }, { valu
 [[row]]
 setting = "slot-phase"
 page = "graphics"
-section = "picture"
+section = "display"
 kind = "choice"
 applies = "live"
 choices = [{ value = "follow" }, { value = "fixed" }]
+
+[[row]]
+setting = "console-mode"
+page = "graphics"
+section = "quality"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "docked" }, { value = "handheld" }]
+
+[[row]]
+setting = "output-lines"
+page = "graphics"
+section = "quality"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1440" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
+
+[[row]]
+setting = "game-scene-scale"
+page = "graphics"
+section = "quality"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "fxaa"
+page = "graphics"
+section = "quality"
+kind = "toggle"
+applies = "live"
 
 [[row]]
 setting = "cursor-hide"
@@ -1083,28 +1154,28 @@ applies = "live"
 [[row]]
 setting = "vk-pools-lazy"
 page = "advanced"
-section = "rendering"
+section = "memory"
 kind = "toggle"
 applies = "restart"
 
 [[row]]
 setting = "vk-mem-trim"
 page = "advanced"
-section = "rendering"
+section = "memory"
 kind = "toggle"
 applies = "live"
 
 [[row]]
 setting = "vk-prewarm"
 page = "advanced"
-section = "rendering"
+section = "shaders"
 kind = "toggle"
 applies = "restart"
 
 [[row]]
 setting = "vk-translate"
 page = "advanced"
-section = "rendering"
+section = "shaders"
 kind = "choice"
 applies = "live"
 choices = [{ value = "0", name = "skip" }, { value = "1", name = "background" }, { value = "2", name = "wait" }]
@@ -1112,7 +1183,7 @@ choices = [{ value = "0", name = "skip" }, { value = "1", name = "background" },
 [[row]]
 setting = "vk-serial"
 page = "advanced"
-section = "rendering"
+section = "diagnostics"
 kind = "toggle"
 applies = "live"
 
@@ -1126,13 +1197,13 @@ applies = "restart"
 [[row]]
 setting = "hid-batch"
 page = "advanced"
-section = "diagnostics"
+section = "system"
 kind = "toggle"
 applies = "restart"
 
 [[row]]
 setting = "ipc-yield"
 page = "advanced"
-section = "diagnostics"
+section = "system"
 kind = "toggle"
 applies = "live"

@@ -215,16 +215,17 @@ static void application_modes(Cpu *c, IpcObject *proxy, IpcObject *af) {
     CHECK_EQ(st_call(proxy, 0, &rq, &rs), 0);   // GetCommonStateGetter
     IpcObject *csg = rs.nobjects ? rs.objects[0] : NULL;
     if (csg) {
+        int docked = strcmp(cfg_str("console-mode"), "handheld") != 0;
         CHECK_EQ(st_call(csg, 5, &rq, &rs), 0);   // GetOperationMode: 1, docked
         CHECK_EQ(rs.out_size, 1);
-        CHECK_EQ(rs.out[0], 1);
+        CHECK_EQ(rs.out[0], docked);
         CHECK_EQ(st_call(csg, 6, &rq, &rs), 0);   // GetPerformanceMode: 1, boost (docked)
-        CHECK_EQ(rs.out[0], 1);
+        CHECK_EQ(rs.out[0], docked);
         CHECK_EQ(st_call(csg, 60, &rq, &rs), 0);   // GetDefaultDisplayResolution: 1920x1080 docked
         int32_t wh[2] = {0, 0};
         CHECK_EQ(rs.out_size, 8);
         memcpy(wh, rs.out, 8);
-        CHECK(wh[0] == 1920 && wh[1] == 1080);
+        CHECK(wh[0] == (docked ? 1920 : 1280) && wh[1] == (docked ? 1080 : 720));
         CHECK_EQ(st_call(csg, 61, &rq, &rs), 0);   // its change event: a copy handle, never signalled
         CHECK_EQ(rs.ncopy, 1);
         if (rs.ncopy) {

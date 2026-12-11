@@ -28,6 +28,7 @@ static PlatCond g_cond;             // a job queued / completed / a function don
 static VkJob *g_head, *g_tail;      // queued for the replay thread
 static VkJob *g_chead, *g_ctail;    // submitted, waiting for the GPU
 static uint64_t g_seq, g_completed;
+static uint64_t g_submitted;        // the last job the replay thread submitted (written by it, read in its calls)
 static int g_stop;
 static PlatThread *g_replay, *g_completion;
 static VkSemaphore g_timeline;
@@ -209,6 +210,7 @@ static void run_job(VkJob *j) {
     vk_gputime_mark(s->cb, s->qp, 1);
     VK_CHECK(vkEndCommandBuffer(s->cb));
     submit_cb(s->cb, j->seq);
+    __atomic_store_n(&g_submitted, j->seq, __ATOMIC_RELEASE);
     if (__atomic_load_n(&g_vkcfg.serial, __ATOMIC_RELAXED) && j->seq) serial_wait(j);
     if (j->kind == VKJ_PRESENT) vk_present_after_submit(j->seq), vk_trace_present(&j->present);
     g_record_ns += plat_now_ns() - t0, g_jobs++;
@@ -241,10 +243,12 @@ static void replay_main(void *arg) {
         g_head = j->next;
         if (!g_head) g_tail = NULL;
         plat_mutex_unlock(&g_lock);
-        if (j->kind == VKJ_CALL) {   // a function the caller waits for (texels, one-shot work)
+        if (j->kind == VKJ_CALL) {   // a function the caller waits for (texels, one-shot work), or a posted one
+            int posted = j->fn_posted;
             j->fn(j->fn_ctx);
+            if (posted) free(j);     // nobody waits for it (vk_sync_post)
             plat_mutex_lock(&g_lock);
-            j->fn_done = 1;
+            if (!posted) j->fn_done = 1;
             plat_cond_broadcast(&g_cond);
             continue;
         }
@@ -266,6 +270,23 @@ void vk_sync_on_replay(void (*fn)(void *), void *ctx) {
     g_calls++, g_call_ns += plat_now_ns() - t0;
     plat_mutex_unlock(&g_lock);
 }
+
+// doc: docs/dev/reference/vk-memory.md#textures-given-back
+// A function for the replay thread in stream order that nobody waits for: it runs once every job queued before it
+// was submitted and before any job queued after it is recorded (the images of a finalized pool: vk_tex_gc.c).
+void vk_sync_post(void (*fn)(void *), void *ctx) {
+    VkJob *j = calloc(1, sizeof *j);
+    if (!j) rt_fatal("vk: out of host memory");
+    j->kind = VKJ_CALL, j->fn = fn, j->fn_ctx = ctx, j->fn_posted = 1;
+    plat_mutex_lock(&g_lock);
+    if (g_tail) g_tail->next = j;
+    else g_head = j;
+    g_tail = j;
+    plat_cond_broadcast(&g_cond);
+    plat_mutex_unlock(&g_lock);
+}
+
+uint64_t vk_sync_submitted(void) { return __atomic_load_n(&g_submitted, __ATOMIC_ACQUIRE); }
 
 // One-shot work on the replay thread: its own command buffer, submitted at once, waited for.
 VkCommandBuffer vk_sync_one_shot_begin(void) {
@@ -346,8 +367,10 @@ static void completion_main(void *arg) {
         g_wait_ns += plat_now_ns() - t0;
         finish_posts(j);
         vk_gputime_done(j->slot->qp, j->kind == VKJ_PRESENT ? j->present.frame + 1 : 0);
-        vk_arena_reset(&j->slot->arena), vk_arena_reset(&j->slot->banks);
+        uint64_t done = plat_now_ns();
+        vk_arena_reset(&j->slot->arena, done), vk_arena_reset(&j->slot->banks, done);
         vk_pool_gc(j->seq);
+        vk_tex_gc(j->seq);
         plat_mutex_lock(&g_lock);
         g_chead = j->next;
         if (!g_chead) g_ctail = NULL;
@@ -366,7 +389,7 @@ static void completion_main(void *arg) {
 int vk_sync_start(void) {
     // A back end made again in the same process (the self-tests make several) starts from nothing: the last one's
     // stop flag would end the new threads at once and every wait for them would hang.
-    g_stop = 0, g_head = g_tail = g_chead = g_ctail = NULL, g_seq = g_completed = 0, g_vk_frames = 0;
+    g_stop = 0, g_head = g_tail = g_chead = g_ctail = NULL, g_seq = g_completed = g_submitted = 0, g_vk_frames = 0;
     g_record_ns = g_jobs = g_wait_ns = g_guest_waits = g_guest_wait_ns = g_guest_wait_max = g_calls = g_call_ns = 0;
     VkSemaphoreTypeCreateInfo ti = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, NULL, VK_SEMAPHORE_TYPE_TIMELINE, 0};
     VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ti};

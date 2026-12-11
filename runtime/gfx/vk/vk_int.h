@@ -34,6 +34,7 @@ typedef struct VkCaps {
     uint32_t api;                     // the device's Vulkan version
     int discrete, integrated;         // VkPhysicalDeviceType
     int host_import;                  // VK_EXT_external_memory_host: pools are imported, not copied
+    uint32_t max_push_descriptors;    // VK_KHR_push_descriptor, zero when unavailable
     uint64_t import_align;            // minImportedHostPointerAlignment
     int depth_clip_control;           // VK_EXT_depth_clip_control: NVN's -1..1 depth without a shader rewrite
     int custom_border;                // VK_EXT_custom_border_color (customBorderColorWithoutFormat)
@@ -128,6 +129,7 @@ void vk_mem_account_start(void);
 uint32_t vk_mem_budget(uint64_t usage[VK_MAX_MEMORY_HEAPS], uint64_t budget[VK_MAX_MEMORY_HEAPS]);
 void vk_mem_stats_log(void);
 void vk_mem_destroy(void);   // after every other part was destroyed
+int vk_mem_consistent(int *most);   // 1: every block's free ranges and allocations add up to it (self-tests)
 // A buffer with its own memory (host-visible ones mapped).
 typedef struct { VkBuffer buf; VkAlloc a; VkDeviceSize size; } VkBuf;
 int vk_buf_make(VkBuf *b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags want, const char *what);
@@ -140,7 +142,7 @@ typedef struct {
 } VkArena;
 // Room for n bytes aligned to align: the host pointer, and the buffer and offset the GPU reads it at.
 void *vk_arena_get(VkArena *a, VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off);
-void vk_arena_reset(VkArena *a);    // the GPU is done with everything in it
+void vk_arena_reset(VkArena *a, uint64_t now);   // the GPU is done with this arena, at this monotonic time (ns)
 void vk_arena_free(VkArena *a);
 
 // ---- pools (vk_pool.c): guest memory as buffers
@@ -235,6 +237,23 @@ void vk_tex_stats_log(void);
 void vk_tex_account_start(void);    // the memory account's texture rows (memory-budget.md#gpu-memory)
 void vk_tex_destroy(void);
 void vk_tex_set_gob_order(int x1);
+// Replay thread, between jobs: the images whose storage starts in [gpu, gpu + size) leave the tables (their view ids'
+// entries forget them; a later use makes a new image from memory). Returns them linked, their image count and memory
+// added to *n and *bytes; the GPU may still be using them.
+VkTex *vk_tex_detach(uint64_t gpu, uint64_t size, int overlaps, uint32_t *n, uint64_t *bytes);
+void vk_tex_free(VkTex *list);      // detached images the GPU no longer uses: destroyed, their memory given back
+
+// ---- textures given back with their pool (vk_tex_gc.c) doc: docs/dev/reference/vk-memory.md#textures-given-back
+void vk_tex_gc_start(void);         // a back end starts: reads tex-release, forgets the last one's pools
+void vk_tex_gc_pool(const GfxPool *p, int alive);   // guest thread: record the pool change in stream order
+// 1 when an image may be made for a storage at gpu: a live pool holds it (always 1 with tex-release 0). Counts and logs
+// (once) a refusal when what names a use. NULL checks the remaining owners during a release.
+int vk_tex_gc_storage_live(uint64_t gpu, uint32_t id, const char *what);
+void vk_tex_gc(uint64_t completed);   // completion thread: destroys what jobs up to completed no longer use
+// Images given back so far, their memory, and what waits for the GPU (self-tests, the end of the run's log).
+void vk_tex_gc_counts(uint64_t *images, uint64_t *bytes, uint64_t *pending_bytes);
+void vk_tex_gc_stats_log(void);
+void vk_tex_gc_destroy(void);       // the end: whatever still waits (the GPU is idle)
 
 // ---- samplers (vk_sampler.c)
 VkSampler vk_sampler(uint32_t id, int depth_compare_ok);
@@ -265,7 +284,7 @@ typedef struct VkShader {
     int nbind;
     uint32_t inputs_mask;   // generic inputs read (vertex: the attributes)
     uint32_t outputs_mask;  // fragment: targets_mask (4 bits per colour target)
-    int writes_depth, warp32, kills;
+    int writes_depth, warp32, kills, game_composite;
     int gs_input;           // geometry: 0 points, 1 lines, 4 triangles (the translation's assumption); else -1
     int layer_is_viewport;  // geometry: a viewport mask's copy k goes to layer k as well (sm86-translator.md)
     uint32_t workgroup[3], shared_bytes;
@@ -354,15 +373,22 @@ typedef struct {
     uint8_t samples, polygon_mode, patch_points, depth_clamp, a2c, depth_minus_one, logic_op;
     uint8_t vp_fix;                // the last stage before the rasteriser moves its position by viewport 0's correction,
                                    // pushed (a draw past the device's viewport limits: vk-caps.md#viewport-limits)
-    uint8_t pad[2];
+    uint8_t fxaa_off, pad;         // fxaa_off selects the scene sampler in the in-memory pipeline caches
     float point_size;
 } VkGfxKey;
+void vk_fxaa_set(int on);
+int vk_fxaa_enabled(void);
+int vk_fxaa_interface(const VkShader *fs);
+void vk_fxaa_sizes(uint32_t width, uint32_t height, uint32_t out_w, uint32_t out_h);
+int vk_fxaa_bypass(const VkGfxKey *key);
+VkShaderModule vk_fxaa_scene_module(void);
 typedef struct VkPipe {
     VkPipeline pipe;               // NULL: could not be made (why logged once)
     VkPipelineLayout layout;
     VkDescriptorSetLayout set_layout;
     VkShader *stage[5];            // graphics: VS FS GS TCS TES; compute: stage[0]
     uint32_t nwrites;              // descriptors per set
+    int push_descriptors;          // this layout uses VK_KHR_push_descriptor
     VkShaderStageFlags push;       // a vp_fix pipeline: the stage its viewport correction is pushed to (0: none)
 } VkPipe;
 // The vertex bindings of a draw that carry buffers (bit s: NVN stream s), and the one binding where an attribute
@@ -429,7 +455,7 @@ void vk_exec_set_device_modes(int depth_minus_one, int lower_left);
 void vk_exec_barrier(VkCommandBuffer cb);   // every write before it seen by every access after it
 void vk_exec_stats_log(void);
 // The draw counters since the start (the performance monitor's, gfx_perf.h; any thread).
-void vk_exec_counts(uint64_t *draws, uint64_t *dispatches, uint64_t *passes, uint64_t *skipped);
+void vk_exec_counts(uint64_t *draws, uint64_t *dispatches, uint64_t *passes, uint64_t *skipped, uint64_t *compute_skipped);
 void vk_exec_destroy(void);
 
 // ---- the GPU's time per job and per frame (vk_gputime.c)
@@ -466,6 +492,7 @@ struct VkJob {
     void (*fn)(void *);            // VKJ_CALL
     void *fn_ctx;
     int fn_done;
+    int fn_posted;                 // VKJ_CALL from vk_sync_post: nobody waits, the replay thread frees the job
     uint64_t t_queued, t_recorded;
 };
 void vk_job_post(VkJob *j, uint32_t kind, uint64_t gpu, uint32_t size, uint64_t value);
@@ -484,6 +511,10 @@ const char *vk_sync_own_thread(void);         // the calling thread's name if it
 void vk_sync_stop(void);
 // Runs fn(ctx) on the replay thread after the jobs queued before it were submitted; returns when it is done.
 void vk_sync_on_replay(void (*fn)(void *), void *ctx);
+// The same without waiting: fn(ctx) runs on the replay thread once every job queued before this call was submitted,
+// before any job queued after it is recorded. fn owns ctx.
+void vk_sync_post(void (*fn)(void *), void *ctx);
+uint64_t vk_sync_submitted(void);   // the last job submitted (in a posted function: the last one queued before it)
 VkCommandBuffer vk_sync_one_shot_begin(void);   // replay thread (or inside vk_sync_on_replay) only
 void vk_sync_one_shot_end(VkCommandBuffer cb);  // submits and waits
 extern PlatMutex g_qlock;          // the VkQueue

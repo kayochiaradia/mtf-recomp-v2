@@ -86,7 +86,8 @@ static uint64_t perf_pipelines(void) {
 
 // The Dev level's counters: the draw counters, the textures, the pool write-backs, the picture's sizes.
 static int perf_counters(GfxPerfCounters *c) {
-    vk_exec_counts(&c->draws, &c->dispatches, &c->passes, &c->skipped);
+    vk_exec_counts(&c->draws, &c->dispatches, &c->passes, &c->skipped, &c->compute_skipped);
+    c->fxaa = vk_fxaa_enabled();
     vk_tex_counts(&c->textures, &c->texture_bytes);
     c->upload_bytes = vk_tex_upload_total();
     int mode;

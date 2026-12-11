@@ -148,7 +148,7 @@ typedef struct {
 } Plan;
 
 static const char *const DEV_NAME[UI_PERF_DEV_LINES] = {"VRAM",   "Textures",   "Draws",    "Dispatches",
-                                                        "Passes", "Skipped",    "Uploads",  "Pipelines",
+                                                        "Passes", "Skipped draw/compute",    "Uploads",  "Pipelines",
                                                         "Slot waits", "Submits", "Write-backs", "RAM", "CPU"};
 enum { DEV_ALONE = 3 };   // VRAM, then the PC's RAM and CPU: rows of their own (as Longshot's NR VRAM under VRAM)
 static const int DEV_TOP[DEV_ALONE] = {0, UI_PERF_DEV_RAM, UI_PERF_DEV_CPU};
@@ -432,7 +432,7 @@ static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
                 int i = p->dev[r][k];
                 if (k && i < 0) break;
                 const char *val = s->dev[i][0] ? s->dev[i] : "-";
-                int alarm = (i == 0 && s->vram_over) || (i == 5 && strcmp(val, "0") && strcmp(val, "-"));
+                int alarm = (i == 0 && s->vram_over) || (i == 5 && strcmp(val, "0 / 0") && strcmp(val, "-"));
                 cell(&b, k ? 1 : p->dev[r][1] == -1 ? -1 : 0, 0, 0, DEV_NAME[i], val, alarm ? UI_C_PERF_RED : UI_C_PERF_INK);
             }
             b.by += p->lh;

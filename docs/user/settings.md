@@ -10,7 +10,7 @@ for that run and is not saved.
 
 ## Graphics
 
-### Picture
+### Display and sync
 
 **Full screen** On fills the monitor the window is on, without a frame (borderless), as the console fills the TV. Off
 shows the game in a window. F11 switches at any time.
@@ -38,6 +38,42 @@ Default: Console clock. Takes effect at once. In `settings.toml`: `slot-phase`.
 |---|---|
 | Follow the game | The 60 Hz turns move, a fraction of a millisecond a frame, to just after the game sends each picture: a ready picture waits about 2 to 8 ms instead of anything up to a whole frame. A picture the game sends late is shown that soon after it, instead of a frame later. |
 | Console clock | The turns stay on one fixed 60 Hz clock, as the console's display does: a ready picture waits for the next turn, 0 to 17 ms by chance, and a picture the game sends late waits one whole frame more. |
+
+### Image quality
+
+**Console mode** Choose the hardware profile the game reads at startup.
+
+Default: Docked. Takes effect the next time the game starts. In `settings.toml`: `console-mode`.
+
+| Choice | What it does |
+|---|---|
+| Docked | TV output and the docked performance profile. |
+| Handheld | Built-in display and the portable performance profile. |
+
+**Render resolution** Resolution used to draw the game before it is fitted to the window.
+
+Default: Game default. Takes effect the next time the game starts. In `settings.toml`: `output-lines`.
+
+| Choice | What it does |
+|---|---|
+| Game default | Use the resolution chosen by the console profile. |
+| 1280 × 720 | Draw at 720p with the selected scene scale. |
+| 1600 × 900 | Draw at 900p with the selected scene scale. |
+| 1920 × 1080 | Draw at 1080p with the selected scene scale. |
+| 2560 × 1440 | Draw at 1440p with the selected scene scale. |
+| 3200 × 1800 | Draw at 1800p with the selected scene scale. |
+| 3840 × 2160 | Draw at 2160p with the selected scene scale. |
+| 5120 × 2880 | Draw at 2880p with the selected scene scale. |
+| 7680 × 4320 | Draw at 4320p with the selected scene scale. |
+
+**Original scene scale** On uses the scene scale selected by the game. Off renders the 3D scene at 100% of the selected
+resolution.
+
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `game-scene-scale`.
+
+**Anti-aliasing (FXAA)** Smooth edges with the game's original filter. Turn it off to see the unfiltered picture.
+
+Default: On. Takes effect at once. In `settings.toml`: `fxaa`.
 
 ### Window
 
@@ -265,6 +301,8 @@ Off shrinks it to the card's limits, which moves and stretches what it draws: fo
 
 Default: On. Takes effect at once. In `settings.toml`: `vk-viewport-fix`.
 
+### GPU memory
+
 **Load GPU memory when used** Memory only the GPU reads is set up when a draw first uses it; this is the default. Off
 sets it all up as soon as the game makes it: for comparing memory use and loading times.
 
@@ -274,6 +312,8 @@ Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk
 default. Off keeps it until the game closes: for comparing.
 
 Default: On. Takes effect at once. In `settings.toml`: `vk-mem-trim`.
+
+### Shaders
 
 **Prepare graphics ahead** At the start, prepares in the background the graphics states earlier sessions used, so a
 scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for
@@ -292,17 +332,19 @@ Default: Translate meanwhile. Takes effect at once. In `settings.toml`: `vk-tran
 | Translate meanwhile | The default: translated alongside the game; what it draws is left out until it is ready. |
 | Translate first | The game waits until it is translated, so every frame is complete. |
 
+### Diagnostics
+
 **Wait for each GPU job** Waits for every graphics job before the next, so one the GPU fails on is named in the log.
 Much slower. Off, the default, lets jobs overlap.
 
 Default: Off. Takes effect at once. In `settings.toml`: `vk-serial`.
 
-### Diagnostics
-
 **Vulkan validation** Checks every Vulkan call and writes each problem found to the log. Slow, and it needs the Vulkan
 SDK installed. Off by default.
 
 Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-validation`.
+
+### Input and system
 
 **Batch controller updates** Each round of controller readings is written into the game's memory in one go; this is the
 default. Off writes each reading on its own, which is slower: for comparing only.

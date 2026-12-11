@@ -205,6 +205,10 @@ void nvn_front_report(void) {
     nvn_shader_report();
     nvn_window_report();
     rt_log("nvn: %u texture views and %u sampler states interned", nvn_texdesc_count(), nvn_samplerdesc_count());
+    uint64_t w_used, w_high, w_reused;
+    nvn_window_counts(&w_used, &w_high, &w_reused);
+    rt_log("nvn: GPU window: high-water mark %.1f MiB of %llu, %.1f in use at the end, %llu ranges of finalized pools "
+           "used again", w_high / 1048576.0, NVN_GPU_WINDOW_SIZE >> 20, w_used / 1048576.0, (unsigned long long)w_reused);
     uint64_t hw_in, hw_out;
     nvn_host_writes(&hw_in, &hw_out);
     rt_log("nvn: host writes (decoded pictures): %llu inside memory pools (to the back end), %llu outside any pool",

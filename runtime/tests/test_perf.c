@@ -120,7 +120,7 @@ static uint64_t ff_pipes(void) { return g_fpipes; }
 static int ff_counters(GfxPerfCounters *c) {
     uint64_t k = (uint64_t)ff_count();
     *c = (GfxPerfCounters){100 * k, 3 * k, 20 * k, k / 400, 50, 3ull << 30, k << 20, 0, 1920, 1080, 2560, 1440,
-                           g_fhz, 1};
+                           g_fhz, 1, k, 1};
     return 1;
 }
 static int ff_vram(uint64_t *used, uint64_t *budget) {
@@ -161,7 +161,7 @@ static void t_model(Cpu *c) {
     CHECK(!strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 of 64.0 GB") && !strcmp(s->dev[UI_PERF_DEV_CPU], "-"));
     CHECK(near(s->target_ms, UI_PERF_TARGET_MS));   // a 144 Hz display: the game's own 60
     CHECK(!strcmp(s->render[0], "Resolution 1920x1080 to 2560x1440 (75%)"));
-    CHECK(!strcmp(s->render[1], "Upscaling: off (stretched)"));
+    CHECK(!strcmp(s->render[1], "Upscaling: off (stretched), FXAA: on"));
     // B: half a second later, 25 frames came: 50 a second; three pipelines were built
     t += 500 * MS, g_fnow = t, g_fpipes = 13;
     ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
@@ -169,8 +169,9 @@ static void t_model(Cpu *c) {
     CHECK(s->have_ms && near(s->frame_ms, 20.0f) && near(s->low_ms, 52.0f));
     CHECK(near(s->gpu_ms, 9.0f) && s->shaders_built == 3 && s->counts_known && s->left_out == 0);
     CHECK(near(s->thread_ms, 6.0f) && near(s->cores, 1.5f));   // the log's: 6 ms of the thread, 30 of the process
-    CHECK(!strcmp(s->dev[2], "100") && !strcmp(s->dev[3], "3") && !strcmp(s->dev[4], "20") && !strcmp(s->dev[5], "0"));
+    CHECK(!strcmp(s->dev[2], "100") && !strcmp(s->dev[3], "3") && !strcmp(s->dev[4], "20"));
     CHECK(!strcmp(s->dev[6], "50.0 MB/s") && !strcmp(s->dev[10], "0.0 MB"));   // 25 frames' MiB in half a second
+    CHECK(!strcmp(s->dev[5], "0 / 1"));
     CHECK(!strcmp(s->dev[UI_PERF_DEV_CPU], "3% of 12 logical CPUs"));   // 3/8 of a processor's time of 12
     // the graph: 67 complete columns, the newest 1.8 slots old, each a slot's slowest frame; two of 40 ms, spikes
     CHECK_EQ(s->ncols, UI_PERF_KEEP - 1);
@@ -187,7 +188,7 @@ static void t_model(Cpu *c) {
     t += 500 * MS, g_fnow = t;
     ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
     CHECK(s->rate == 50 && s->have_ms && near(s->frame_ms, 20.0f) && near(s->low_ms, 40.0f));
-    CHECK(near(s->top_ms, 2 * UI_PERF_TARGET_MS) && !strcmp(s->dev[5], "0"));
+    CHECK(near(s->top_ms, 2 * UI_PERF_TARGET_MS));
     marked = 0;
     for (int i = 0; i < s->ncols; i++) marked += s->cols[i].marked;
     CHECK_EQ(marked, 1);   // B's column complete now: its dot (pipelines built while it filled) at the Breakdown
@@ -270,14 +271,14 @@ static int texts_apart(const UiList *l, const UiPerfText *t, int n, const char *
 // processor name, a slow frame.
 static void widest_stats(UiPerfStats *s) {
     static const char *const DEV[UI_PERF_DEV_LINES] = {"15.9 of 15.9 GB", "12345, 12.3 GB", "123456", "12345", "12345",
-                                                        "12345", "1234.5 MB/s", "123456", "1234", "12345",
+                                                        "12345 / 12345", "1234.5 MB/s", "123456", "1234", "12345",
                                                         "1234.5 MB", "12.4 GB, PC 63.9 of 64.0 GB",
                                                         "100% of 128 logical CPUs"};
     s->rate = 144, s->frame_ms = 99.9f, s->low_ms = 999.0f, s->gpu_ms = 99.9f;
     s->shaders_built = 99999, s->left_out = 99999, s->counts_known = 1;
     for (int i = 0; i < UI_PERF_DEV_LINES; i++) snprintf(s->dev[i], sizeof s->dev[i], "%s", DEV[i]);
     snprintf(s->render[0], sizeof s->render[0], "Resolution 3840x2160 to 7680x4320 (50%%)");
-    snprintf(s->render[1], sizeof s->render[1], "Upscaling: off (stretched)");
+    snprintf(s->render[1], sizeof s->render[1], "Upscaling: off (stretched), FXAA: on");
     s->cpu = "11th Gen Intel(R) Core(TM) i9-11900K @ 3.50GHz";
     s->gpu = "NVIDIA GeForce RTX 5080 Laptop GPU";
     s->driver = "NVIDIA 621.47, Vulkan 1.4.357";

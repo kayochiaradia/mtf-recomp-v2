@@ -3,47 +3,66 @@
 // The game binds state objects by value (BindBlendState "b8", BindColorState "b4", ...): the bytes are the console
 // driver's own encoding, which its Set* functions write. The table below says where each field is; it was measured by
 // running the game's own driver (`tools/survey/nvn_state_layout.py`, which also checks this table against the driver).
-#include <string.h>
-
 #include "vk_int.h"
 
-typedef struct { uint8_t obj, field; uint16_t bit; uint8_t width; } Field;
+typedef struct { uint8_t byte, shift, size; uint32_t mask; } Field;
+#define FIELD(bit, width) {(bit) / 8, (bit) % 8, ((bit) % 8 + (width) + 7) / 8, (1u << (width)) - 1}
 static const Field FIELDS[] = {
-    {VKS_BLEND, VKS_BLEND_TARGET, 0, 3},       {VKS_BLEND, VKS_BLEND_ADVANCED, 8, 2},
-    {VKS_BLEND, VKS_BLEND_EQ, 24, 3},          {VKS_BLEND, VKS_BLEND_EQ_A, 28, 3},
-    {VKS_BLEND, VKS_BLEND_SRC, 32, 7},         {VKS_BLEND, VKS_BLEND_DST, 40, 7},
-    {VKS_BLEND, VKS_BLEND_SRC_A, 48, 7},       {VKS_BLEND, VKS_BLEND_DST_A, 56, 7},
-    {VKS_COLOR, VKS_COLOR_BLEND_MASK, 8, 8},   {VKS_COLOR, VKS_COLOR_LOGIC_OP, 16, 4},
-    {VKS_COLOR, VKS_COLOR_ALPHA_FUNC, 24, 4},
-    {VKS_DS, VKS_DS_DEPTH_TEST, 0, 1},         {VKS_DS, VKS_DS_DEPTH_WRITE, 1, 1},
-    {VKS_DS, VKS_DS_STENCIL_TEST, 2, 1},       {VKS_DS, VKS_DS_DEPTH_FUNC, 4, 4},
-    {VKS_DS, VKS_DS_FRONT_FUNC, 32, 4},        {VKS_DS, VKS_DS_FRONT_FAIL, 36, 4},
-    {VKS_DS, VKS_DS_FRONT_PASS, 40, 4},        {VKS_DS, VKS_DS_FRONT_DFAIL, 44, 4},
-    {VKS_DS, VKS_DS_BACK_FUNC, 48, 4},         {VKS_DS, VKS_DS_BACK_FAIL, 52, 4},
-    {VKS_DS, VKS_DS_BACK_PASS, 56, 4},         {VKS_DS, VKS_DS_BACK_DFAIL, 60, 4},
-    {VKS_MS, VKS_MS_ENABLE, 0, 1},             {VKS_MS, VKS_MS_A2C, 1, 1},
-    {VKS_MS, VKS_MS_SAMPLES, 8, 5},            {VKS_MS, VKS_MS_RASTER_SAMPLES, 15, 5},
-    {VKS_POLY, VKS_POLY_CULL, 0, 2},           {VKS_POLY, VKS_POLY_FRONT_CCW, 2, 1},
-    {VKS_POLY, VKS_POLY_MODE, 3, 2},           {VKS_POLY, VKS_POLY_OFFSET, 15, 3},
-    {VKS_VATTR, VKS_VATTR_STREAM, 0, 4},       {VKS_VATTR, VKS_VATTR_OFFSET, 7, 14},
-    {VKS_VATTR, VKS_VATTR_FORMAT, 21, 8},
-    {VKS_VSTREAM, VKS_VSTREAM_STRIDE, 0, 12},  {VKS_VSTREAM, VKS_VSTREAM_DIVISOR, 32, 17},
-    {VKS_SAMPLER, VKS_SMP_WRAP_S, 288, 4},     {VKS_SAMPLER, VKS_SMP_WRAP_T, 292, 4},
-    {VKS_SAMPLER, VKS_SMP_WRAP_R, 296, 4},     {VKS_SAMPLER, VKS_SMP_REDUCTION, 300, 4},
-    {VKS_SAMPLER, VKS_SMP_MIN, 304, 4},        {VKS_SAMPLER, VKS_SMP_MAG, 308, 4},
-    {VKS_SAMPLER, VKS_SMP_COMPARE_MODE, 312, 2}, {VKS_SAMPLER, VKS_SMP_COMPARE_FUNC, 314, 4},
+    [VKS_BLEND_TARGET] = FIELD(0, 3),
+    [VKS_BLEND_ADVANCED] = FIELD(8, 2),
+    [VKS_BLEND_EQ] = FIELD(24, 3),
+    [VKS_BLEND_EQ_A] = FIELD(28, 3),
+    [VKS_BLEND_SRC] = FIELD(32, 7),
+    [VKS_BLEND_DST] = FIELD(40, 7),
+    [VKS_BLEND_SRC_A] = FIELD(48, 7),
+    [VKS_BLEND_DST_A] = FIELD(56, 7),
+    [VKS_COLOR_BLEND_MASK] = FIELD(8, 8),
+    [VKS_COLOR_LOGIC_OP] = FIELD(16, 4),
+    [VKS_COLOR_ALPHA_FUNC] = FIELD(24, 4),
+    [VKS_DS_DEPTH_TEST] = FIELD(0, 1),
+    [VKS_DS_DEPTH_WRITE] = FIELD(1, 1),
+    [VKS_DS_STENCIL_TEST] = FIELD(2, 1),
+    [VKS_DS_DEPTH_FUNC] = FIELD(4, 4),
+    [VKS_DS_FRONT_FUNC] = FIELD(32, 4),
+    [VKS_DS_FRONT_FAIL] = FIELD(36, 4),
+    [VKS_DS_FRONT_PASS] = FIELD(40, 4),
+    [VKS_DS_FRONT_DFAIL] = FIELD(44, 4),
+    [VKS_DS_BACK_FUNC] = FIELD(48, 4),
+    [VKS_DS_BACK_FAIL] = FIELD(52, 4),
+    [VKS_DS_BACK_PASS] = FIELD(56, 4),
+    [VKS_DS_BACK_DFAIL] = FIELD(60, 4),
+    [VKS_MS_ENABLE] = FIELD(0, 1),
+    [VKS_MS_A2C] = FIELD(1, 1),
+    [VKS_MS_SAMPLES] = FIELD(8, 5),
+    [VKS_MS_RASTER_SAMPLES] = FIELD(15, 5),
+    [VKS_POLY_CULL] = FIELD(0, 2),
+    [VKS_POLY_FRONT_CCW] = FIELD(2, 1),
+    [VKS_POLY_MODE] = FIELD(3, 2),
+    [VKS_POLY_OFFSET] = FIELD(15, 3),
+    [VKS_VATTR_STREAM] = FIELD(0, 4),
+    [VKS_VATTR_OFFSET] = FIELD(7, 14),
+    [VKS_VATTR_FORMAT] = FIELD(21, 8),
+    [VKS_VSTREAM_STRIDE] = FIELD(0, 12),
+    [VKS_VSTREAM_DIVISOR] = FIELD(32, 17),
+    [VKS_SMP_WRAP_S] = FIELD(288, 4),
+    [VKS_SMP_WRAP_T] = FIELD(292, 4),
+    [VKS_SMP_WRAP_R] = FIELD(296, 4),
+    [VKS_SMP_REDUCTION] = FIELD(300, 4),
+    [VKS_SMP_MIN] = FIELD(304, 4),
+    [VKS_SMP_MAG] = FIELD(308, 4),
+    [VKS_SMP_COMPARE_MODE] = FIELD(312, 2),
+    [VKS_SMP_COMPARE_FUNC] = FIELD(314, 4),
 };
+#undef FIELD
 
 uint32_t vk_state_field(int field, const uint8_t *bytes) {
-    for (size_t i = 0; i < sizeof FIELDS / sizeof *FIELDS; i++) {
-        const Field *f = &FIELDS[i];
-        if (f->field != field) continue;
-        uint64_t w = 0;
-        unsigned byte = f->bit / 8, shift = f->bit % 8, n = (shift + f->width + 7) / 8;
-        memcpy(&w, bytes + byte, n);
-        return (uint32_t)(w >> shift) & ((1u << f->width) - 1);
-    }
-    rt_fatal("vk: state field %d has no row in vk_state.c", field);
+    if ((unsigned)field >= sizeof FIELDS / sizeof *FIELDS || !FIELDS[field].size)
+        rt_fatal("vk: state field %d has no row in vk_state.c", field);
+    const Field *f = &FIELDS[field];
+    const uint8_t *p = bytes + f->byte;
+    uint32_t word = p[0];
+    for (unsigned i = 1; i < f->size; i++) word |= (uint32_t)p[i] << (8 * i);
+    return (word >> f->shift) & f->mask;
 }
 
 // ---- NVN enums -> Vulkan, one table each (index: the NVN value)

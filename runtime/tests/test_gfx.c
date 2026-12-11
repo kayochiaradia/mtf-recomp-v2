@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "backend/gfx_backends.h"
+#include "base/cfg.h"
 #include "base/log.h"
 #include "base/sha256.h"
 #include "dispatch.h"
@@ -411,12 +412,78 @@ static void t_procs(Cpu *c) {
     CHECK(kinds[1] > 200 && kinds[0] > 300);
 }
 
+// The GPU window (nvn-objects.md#the-gpu-window): the range of a finalized virtual or CPU_NO_ACCESS pool is handed out
+// again, first fit, joined with a free neighbour, once the back end completed the work queued before the finalize (a
+// back end whose fence runs ahead of its completion holds it back); with --tex-release 0 the window only grows, as
+// before 2026-12-10. A null back end with its own fence and completion: the test sets both.
+static uint64_t g_fake_fence, g_fake_done;
+static uint64_t fake_fence(void) { return g_fake_fence; }
+static uint64_t fake_completed(void) { return g_fake_done; }
+
+static uint64_t vpool(Cpu *c, uint8_t **o, uint64_t size) {
+    uint32_t virt = NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    *o = pool(c, virt, NULL, size);
+    return CALL(c, nvnMemoryPoolGetBufferAddress, P(*o));
+}
+
+static void t_gpu_window(Cpu *c) {
+    const GfxBackend *before = gfx_backend_if_set();
+    GfxBackend fake = gfx_null_backend;
+    fake.fence = fake_fence, fake.completed = fake_completed;
+    gfx_backend_set(&fake);
+    int was = cfg_bool("tex-release");
+    cfg_set("tex-release", "1", "self-test");
+    const uint64_t M = 1ull << 20;
+    uint64_t used0, high0, reused0, used, high, reused;
+    nvn_window_counts(&used0, &high0, &reused0);
+    g_fake_fence = g_fake_done = 10;
+    uint8_t *a, *b, *x, *y, *z;
+    uint64_t ga = vpool(c, &a, 64 * M);
+    CALL(c, nvnMemoryPoolFinalize, P(a));
+    nvn_window_counts(&used, &high, &reused);
+    CHECK_EQ(used, used0);                                   // the range is free again
+    uint64_t fit = vpool(c, &b, 64 * M);                     // first fit may include a free neighbour from a prior test
+    CHECK(fit <= ga && ga - fit < 64 * M);
+    ga = fit;
+    CALL(c, nvnMemoryPoolFinalize, P(b));
+    CHECK_EQ(vpool(c, &x, 32 * M), ga);                      // two halves...
+    CHECK_EQ(vpool(c, &y, 32 * M), ga + 32 * M);
+    CALL(c, nvnMemoryPoolFinalize, P(y));
+    CALL(c, nvnMemoryPoolFinalize, P(x));                    // ...given back in the other order: joined
+    CHECK_EQ(vpool(c, &z, 64 * M), ga);
+    CALL(c, nvnMemoryPoolFinalize, P(z));
+    g_fake_fence = 20;                                       // work queued after the last completed job
+    CHECK_EQ(vpool(c, &a, 64 * M), ga);
+    CALL(c, nvnMemoryPoolFinalize, P(a));                    // finalized with job 20 not done: held back
+    uint64_t gb = vpool(c, &b, 64 * M);
+    CHECK(gb != ga);
+    g_fake_done = 20;
+    CHECK_EQ(vpool(c, &x, 64 * M), ga);                      // job 20 done: free again
+    CALL(c, nvnMemoryPoolFinalize, P(x));
+    CALL(c, nvnMemoryPoolFinalize, P(b));
+    nvn_window_counts(&used, &high, &reused);
+    CHECK_EQ(used, used0);
+    CHECK(high - high0 <= 128 * M);                          // one range past the first: the one held back
+    CHECK_EQ(reused - reused0, 6);
+    cfg_set("tex-release", "0", "self-test");                // as before: a finalized range is not used again
+    uint64_t gt = vpool(c, &a, 64 * M);
+    CHECK(gt >= NVN_GPU_WINDOW_BASE + high);
+    CALL(c, nvnMemoryPoolFinalize, P(a));
+    CHECK(vpool(c, &b, 64 * M) != gt);
+    CALL(c, nvnMemoryPoolFinalize, P(b));
+    nvn_window_counts(&used, &high, &reused);
+    CHECK_EQ(used, used0);
+    cfg_set("tex-release", was ? "1" : "0", "self-test");
+    gfx_backend_set(before);
+}
+
 const SelfTest st_gfx[] = {
     {"gfx-nvn-pools", NULL, t_pools},
     {"gfx-nvn-submit", NULL, t_submit},
     {"gfx-nvn-programs", NULL, t_programs},
     {"gfx-nvn-window", NULL, t_window},
     {"gfx-capture", NULL, t_capture},
+    {"gfx-nvn-gpu-window", NULL, t_gpu_window},
     {"gfx-sdk-overrides", NULL, t_sdk_overrides},
     {"gfx-nvn-procs", procs_setup, t_procs},
     {NULL, NULL, NULL},

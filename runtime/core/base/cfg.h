@@ -23,6 +23,7 @@ CfgStore *cfg_main_swap(CfgStore *s);
 
 long long cfg_int(const char *key);
 int cfg_bool(const char *key);
+const char *cfg_choice(const char *key);   // checked against its player choices, including for command-line overrides
 const char *cfg_str(const char *key);   // valid for the whole run
 // Sets an option for this run after cfg_init (the self-tests point save-dir at their own folder; a module corrects a
 // value it cannot use): not saved; its appliers hear of a change. A bad value warns and keeps the old one. from: who

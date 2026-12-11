@@ -9,16 +9,19 @@
 #include "base/mem_account.h"
 #include "vk_int.h"
 
-enum { BLOCK = 64u << 20, DEDICATED = 16u << 20, MAX_BLOCKS = 256, MAX_FREE = 512 };
+enum { BLOCK = 64u << 20, DEDICATED = 16u << 20, MAX_BLOCKS = 256 };
 
 typedef struct { VkDeviceSize off, size; } Range;
+// The free ranges of a block, by offset, joined when they touch. The list grows as needed: it held 512 and dropped a
+// range past that until the end of the run; with textures given back during the run (vk-memory.md#textures-given-back)
+// holes are the normal case. doc: docs/dev/reference/vk-memory.md#device-memory
 typedef struct {
     VkDeviceMemory mem;
     uint32_t type;
     void *map;
     VkDeviceSize used;
-    Range free[MAX_FREE];
-    int nfree;
+    Range *free;
+    int nfree, cap;
 } Block;
 
 static Block g_blocks[MAX_BLOCKS];
@@ -31,7 +34,7 @@ static uint64_t g_device_bytes, g_dedicated;
 static int g_trim = -1;
 static uint64_t g_blocks_freed, g_chunks_trimmed;
 #define TRIM_IDLE_NS 10000000000ull   // a spare chunk not taken again for 10 s: a load's burst is over
-#define TRIM_KEEP (32ull << 20)       // spare bytes per kind (banks, staging) kept whatever their age
+#define TRIM_KEEP (32ull << 20)       // idle reserve per kind, in one backing allocation
 
 static int trim_on(void) {
     int t = __atomic_load_n(&g_trim, __ATOMIC_RELAXED);
@@ -120,13 +123,23 @@ void vk_mem_account_start(void) {
     ma_heaps(account_heaps);
 }
 
+static void room_for_one(Block *b) {   // g_lock held: the free list can take one more range
+    if (b->nfree < b->cap) return;
+    int cap = b->cap ? b->cap * 2 : 64;
+    Range *r = realloc(b->free, (size_t)cap * sizeof *r);
+    if (!r) rt_fatal("vk mem: out of host memory for a block's free list");
+    b->free = r, b->cap = cap;
+}
+
 static int block_take(Block *b, VkDeviceSize size, VkDeviceSize align, VkDeviceSize *off) {
     for (int i = 0; i < b->nfree; i++) {
         Range *r = &b->free[i];
         VkDeviceSize a = (r->off + align - 1) & ~(align - 1);
         if (a + size > r->off + r->size) continue;
         VkDeviceSize end = r->off + r->size;
-        if (a > r->off && b->nfree < MAX_FREE) {   // keep the gap before the aligned start
+        if (a > r->off) {   // keep the gap before the aligned start
+            room_for_one(b);
+            r = &b->free[i];
             memmove(&b->free[i + 1], &b->free[i], sizeof *r * (size_t)(b->nfree - i));
             b->nfree++;
             b->free[i].size = a - r->off;
@@ -152,11 +165,12 @@ static void block_give(Block *b, VkDeviceSize off, VkDeviceSize size) {
         }
     } else if (i < b->nfree && off + size == b->free[i].off) {
         b->free[i].off = off, b->free[i].size += size;
-    } else if (b->nfree < MAX_FREE) {
+    } else {
+        room_for_one(b);
         memmove(&b->free[i + 1], &b->free[i], sizeof(Range) * (size_t)(b->nfree - i));
         b->free[i] = (Range){off, size};
         b->nfree++;
-    }   // else: the range is lost until the run ends (512 holes in one block: logged by vk_mem_stats)
+    }
     b->used -= size;
 }
 
@@ -194,7 +208,9 @@ int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, V
         if (!ok && slot < MAX_BLOCKS) {
             Block *b = &g_blocks[slot];
             if (raw_alloc(BLOCK, (uint32_t)type, &b->mem, &b->map)) {
-                b->type = (uint32_t)type, b->free[0] = (Range){0, BLOCK}, b->nfree = 1, b->used = 0;
+                b->type = (uint32_t)type, b->nfree = 0, b->used = 0;
+                room_for_one(b);
+                b->free[0] = (Range){0, BLOCK}, b->nfree = 1;
                 if (slot == g_nblocks) g_nblocks++;
                 if (block_take(b, reqs->size, reqs->alignment ? reqs->alignment : 1, &out->off)) {
                     out->mem = b->mem, out->size = reqs->size, out->block = (uint32_t)slot, ok = 1;
@@ -328,8 +344,7 @@ void *vk_arena_get(VkArena *a, VkDeviceSize n, VkDeviceSize align, VkBuffer *buf
     return (uint8_t *)c->b.a.map + at;
 }
 
-void vk_arena_reset(VkArena *a) {
-    uint64_t now = plat_now_ns();
+void vk_arena_reset(VkArena *a, uint64_t now) {
     VkArenaChunk *gone = NULL;
     plat_mutex_lock(&g_lock);
     while (a->chunks) {
@@ -338,20 +353,24 @@ void vk_arena_reset(VkArena *a) {
         c->spare_ns = now;
         c->next = g_spare, g_spare = c;
     }
-    // Trim: a load leaves hundreds of MiB of chunks that no later job needs. The list is newest first and a taker
-    // takes the first chunk that fits, so what sits past TRIM_KEEP bytes of its kind and is older than TRIM_IDLE_NS
-    // was not needed by any job since. doc: docs/dev/reference/vk-memory.md#giving-memory-back
+    // A 32 MiB reserve spread across blocks kept 304 MiB of unused mapped space after two court loads.
+    // Keep the idle reserve in the most recently used allocation of its kind. Recent chunks keep their grace period.
+    // doc: docs/dev/reference/vk-memory.md#giving-memory-back
     if (trim_on()) {
         uint64_t kept[2] = {0, 0};
+        VkDeviceMemory reserve[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+        uint64_t cutoff = now > TRIM_IDLE_NS ? now - TRIM_IDLE_NS : 0;
         for (VkArenaChunk **p = &g_spare; *p;) {
             VkArenaChunk *c = *p;
             int k = c->local != 0;
-            if (kept[k] >= TRIM_KEEP && now - c->spare_ns > TRIM_IDLE_NS) {
+            if (c->spare_ns < cutoff && (kept[k] + c->b.size > TRIM_KEEP ||
+                                         (reserve[k] && c->b.a.mem != reserve[k]))) {
                 *p = c->next;
                 c->next = gone, gone = c;
                 continue;
             }
             kept[k] += c->b.size;
+            if (!reserve[k]) reserve[k] = c->b.a.mem;
             p = &c->next;
         }
     }
@@ -365,7 +384,7 @@ void vk_arena_reset(VkArena *a) {
     }
 }
 
-void vk_arena_free(VkArena *a) { vk_arena_reset(a); }
+void vk_arena_free(VkArena *a) { vk_arena_reset(a, plat_now_ns()); }
 
 // The end of the run: the spare arena chunks, then every block (everything else gave its memory back first).
 void vk_mem_destroy(void) {
@@ -375,12 +394,33 @@ void vk_mem_destroy(void) {
         vk_buf_free(&c->b);
         free(c);
     }
-    for (int i = 0; i < g_nblocks; i++)
-        if (g_blocks[i].mem) {
-            raw_free(g_blocks[i].mem, BLOCK, g_blocks[i].type, g_blocks[i].map);
-            g_blocks[i].mem = VK_NULL_HANDLE;
-        }
+    for (int i = 0; i < g_nblocks; i++) {
+        if (g_blocks[i].mem) raw_free(g_blocks[i].mem, BLOCK, g_blocks[i].type, g_blocks[i].map);
+        free(g_blocks[i].free);
+        memset(&g_blocks[i], 0, sizeof g_blocks[i]);
+    }
     g_nblocks = 0, g_device_bytes = 0;
+}
+
+// Every block's free ranges and its allocations add up to the block, in order, none touching the next (self-test
+// gfx-vk-mem-holes: a range dropped from the list, as the fixed list of 512 did, shows here). *most: the longest list.
+int vk_mem_consistent(int *most) {
+    int ok = 1;
+    *most = 0;
+    plat_mutex_lock(&g_lock);
+    for (int i = 0; i < g_nblocks && ok; i++) {
+        const Block *b = &g_blocks[i];
+        if (!b->mem) continue;
+        if (b->nfree > *most) *most = b->nfree;
+        VkDeviceSize sum = 0;
+        for (int k = 0; k < b->nfree; k++) {
+            sum += b->free[k].size;
+            if (k && b->free[k - 1].off + b->free[k - 1].size >= b->free[k].off) ok = 0;
+        }
+        if (sum + b->used != BLOCK) ok = 0;
+    }
+    plat_mutex_unlock(&g_lock);
+    return ok;
 }
 
 void vk_mem_stats_log(void) {

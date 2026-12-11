@@ -145,7 +145,7 @@ HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro C
 `--hd-rumble 0`) uses the ordinary rumble everywhere; it, **Vibration** and **Rumble strength** change at once.
 
 **HD rumble settings** (Controls, below Rumble strength) is RenHDrum's own page: how it plays the controller in use
-(a DualSense's rumble type and strength, a Pro Controller's Bluetooth mode, an Xbox controller's HD rumble), **Test
+(a DualSense's haptics switch and strength, a Pro Controller's Bluetooth mode, an Xbox controller's HD rumble), **Test
 vibration** (a tap on the left, then on the right, of player 1's controller), the other controllers' settings and the
 advanced ones behind a switch each, and **Reset to recommended**. Changes apply at once and are kept in
 `renhdrum.ini`, beside the game.

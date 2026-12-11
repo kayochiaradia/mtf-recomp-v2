@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/log.h"
 #include "dispatch.h"
 #include "base/result.h"
@@ -39,6 +40,11 @@ static struct {
 
 static void am_init_once(void) {
     if (g_am.msg_event) return;
+    const char *profile = cfg_choice("console-mode");
+    g_am.operation_mode = strcmp(profile, "handheld") != 0;
+    g_am.performance_mode = g_am.operation_mode;
+    rt_log("appletOE: console profile %s (operation %u, performance %u)", profile,
+           g_am.operation_mode, g_am.performance_mode);
     g_am.msg_event = kern_event_new(0);
     // an application launched in focus finds these two (Ryujinx's AppletStateMgr.SetFocus(true))
     g_am.queue[0] = MSG_FOCUS_STATE_CHANGED;

@@ -73,10 +73,10 @@ view (the console's memory, its cores, its GPU).
 | frames: the rate, the frame time, the 1% low, the graph | `core/base/perf_frames.c` | the ring above, written at each of the game's presents with the host clock (`plat_now_ns`) |
 | GPU time of a frame | `gfx/backend/gfx_perf.h`, `vk_gputime.c` | the GPU's own time of each job between two presents (Vulkan timestamps around each command buffer, summed); -1 while the frame's last job has not completed |
 | shaders built, Pipelines | `gfx_perf.h`, `vk_pipe_stats` | the back end's count of pipelines made |
-| draws left out, Draws, Dispatches, Passes, Skipped | `vk_exec_counts` | the back end's counts of draws, dispatches, render passes recorded and draws not drawn |
+| draws left out, Draws, Dispatches, Passes, Skipped | `vk_exec_counts` | the back end's counts of draws, dispatches, render passes recorded and graphics draws omitted. The Dev skipped pair shows graphics draws and compute dispatches omitted per frame |
 | Textures, Uploads | `vk_tex_counts`, `vk_tex_upload_total` | the images the back end holds and their bytes; the bytes copied into textures |
 | Write-backs | `vk_pool_counts` | the bytes of GPU-written guest memory copied back (0 with the pools mirrored) |
-| Resolution, Upscaling | `vk_present_sizes` | the game's last picture and the size it was shown at in the window |
+| Resolution, Upscaling | `vk_present_sizes` | the game's last picture and the size it was shown at in the window. The FXAA indicator reads the live setting |
 | the target (dashed line, colours) | `vk_present_pace`, `plat_window_refresh_hz` | the game's own 60 frames a second; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (`MonitorFromWindow`, `EnumDisplaySettingsW` `dmDisplayFrequency`; Linux: not read, so the game's 60) |
 | VRAM | `core/base/mem_account.c` `ma_gpu_memory`, `vk_mem.c` `vk_mem_budget` | `VK_EXT_memory_budget` of the device in use: what this process uses of its device-local heaps (`heapUsage`) and the budget the driver gives it now (`heapBudget`); "-" without the extension. The budget, not the card's total (Longshot's choice): on the test PC 14.9 GiB of the RTX 5080's 16 |
 | RAM | `plat_process_memory_ex` | this process's private working set (`K32GetProcessMemoryInfo` `PrivateWorkingSetSize`, Task Manager's "Memory"; Linux `/proc/self/status` `RssAnon`); the PC's physical memory in use (total less available) and its total (`GlobalMemoryStatusEx` `ullTotalPhys`, `ullAvailPhys`; Linux `/proc/meminfo` `MemTotal`, `MemAvailable`) |
@@ -124,7 +124,7 @@ All the frame numbers are the game's presents (the pictures it hands to the syst
 - **GPU time**: the mean of the half second's frames' GPU times, and that as a share of the frame time.
 - **Shaders built**, **Draws left out**: in the last 4 s; red when not 0.
 - **Dev**: VRAM, RAM and CPU (`#the-sources`), then the back end's counters: Textures held now, Uploads a second,
-  Draws, Dispatches, Passes and Skipped a frame, Pipelines in all, Write-backs a frame, over the half second; Slot
+  Draws, Dispatches, Passes and Skipped draw/compute per frame, Pipelines in all, Write-backs a frame, over the half second; Slot
   waits and Submits are not timed by v2 ("-"). A first reading, or one after 2 s away, shows "-".
 - **The footer** (Dev): the version, the processor's and the GPU's names, the driver, and the render size.
 

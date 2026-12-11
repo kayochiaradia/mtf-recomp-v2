@@ -193,6 +193,19 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
 
 Screenshots of these scenes are game content: they stay under `build/`.
 
+### Grass at the service line
+
+On the grass Stadium court in Free Play, the 1.1.1 game read `parameter/grass.cbin`, its grass shader archive
+(`shader/grass/grass.narc`) and `texture/grass/squeeze.ntex` while loading the court. The shader archive names
+`uniform_squeeze_texture`. In a live service sequence the Vulkan trace at frame 6,610 recorded an indirect
+grass draw with tessellation and geometry stages (vertex key starting `143c6493`, fragment `61f2a451`).
+The skipped compute key starting `2e1f4f9c` resolves to `shader/audience/audience_compute.narc`.
+
+The game also loaded footprint parameters and shoe textures. Frames 5,800 and 8,440 were aligned using court
+markings and other stationary features to compare the same area through several points. No persistent bare
+patch at the service position could be verified in that interval. Loading a footprint texture or issuing the
+grass draw alone does not establish whether wear accumulates over a full match.
+
 ## How this was measured
 
 ```

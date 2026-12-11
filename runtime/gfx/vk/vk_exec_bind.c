@@ -29,9 +29,8 @@ typedef struct {
     VkTex *prep[6 * VK_STAGE_BINDINGS];
     VkTex *written[6 * VK_STAGE_BINDINGS];
     uint32_t n, nprep, nwritten;
-    uint8_t c0[BANK_BYTES], c2[BANK_BYTES];   // the driver banks of the stage being bound
-    VkBuffer c0_buf;
-    VkDeviceSize c0_off;
+    uint8_t c0[BANK_BYTES];
+    uint32_t base_instance;
     int c0_made;
 } Binds;
 
@@ -52,15 +51,14 @@ static void put_range(uint8_t *b, uint32_t at, VkRange r) {
 }
 
 // The banks the driver writes for a stage (graphics: one bank 0 for all stages, a bank 2 per stage).
-static void graphics_banks(Binds *B, int stage, uint32_t base_instance) {
-    memset(B->c0, 0, sizeof B->c0), memset(B->c2, 0, sizeof B->c2);
+static const uint8_t *bank0(Binds *B) {
+    if (B->c0_made) return B->c0;
+    B->c0_made = 1;
+    memset(B->c0, 0, sizeof B->c0);
     for (int k = 0; k < 16; k++) put_range(B->c0, 0x110 + 16 * k, g_st.ssbo[0][k]), put_range(B->c0, 0x510 + 16 * k, g_st.ssbo[1][k]);
     float f = 2047.0f;
-    memcpy(B->c0 + 0x610, &f, 4), memcpy(B->c0 + 0x644, &base_instance, 4);
-    for (int k = 0; k < 32; k++) memcpy(B->c2 + 0x20 + 8 * k, &g_st.tex[stage][k], 4);
-    for (int k = 0; k < 8; k++) memcpy(B->c2 + 0x120 + 8 * k, &g_st.img[stage][k], 4);
-    for (int k = 0; k < 128; k++) memcpy(B->c2 + 0x168 + 8 * k, &g_st.sep_tex[stage][k], 4);
-    for (int k = 0; k < 32 && 0x568 + 8 * k + 4 <= BANK_BYTES; k++) memcpy(B->c2 + 0x568 + 8 * k, &g_st.sep_smp[stage][k], 4);
+    memcpy(B->c0 + 0x610, &f, 4), memcpy(B->c0 + 0x644, &B->base_instance, 4);
+    return B->c0;
 }
 
 static int compute_bank(Binds *B, const VkShader *s, const uint32_t g[3]) {
@@ -69,10 +67,10 @@ static int compute_bank(Binds *B, const VkShader *s, const uint32_t g[3]) {
     uint32_t at = 0x10 + ((s->cs.push_words * 4u + 15u) & ~15u);
     for (int k = 0; k < s->cs.ubo; k++, at += 16) put_range(B->c0, at, g_st.ubo[5][k]);
     for (int k = 0; k < s->cs.ssbo; k++, at += 16) put_range(B->c0, at, g_st.ssbo[5][k]);
-    for (int k = 0; k < s->cs.tex; k++, at += 8) memcpy(B->c0 + at, &g_st.tex[5][k < 32 ? k : 31], 4);
-    for (int k = 0; k < s->cs.sep_tex; k++, at += 8) memcpy(B->c0 + at, &g_st.sep_tex[5][k < 128 ? k : 127], 4);
-    for (int k = 0; k < s->cs.sep_smp; k++, at += 8) memcpy(B->c0 + at, &g_st.sep_smp[5][k < 32 ? k : 31], 4);
-    for (int k = 0; k < s->cs.img; k++, at += 8) memcpy(B->c0 + at, &g_st.img[5][k < 8 ? k : 7], 4);
+    for (int k = 0; k < s->cs.tex; k++, at += 8) memcpy(B->c0 + at, &g_st.texture_bank[5].tex[k < 32 ? k : 31], 4);
+    for (int k = 0; k < s->cs.sep_tex; k++, at += 8) memcpy(B->c0 + at, &g_st.texture_bank[5].sep_tex[k < 128 ? k : 127], 4);
+    for (int k = 0; k < s->cs.sep_smp; k++, at += 8) memcpy(B->c0 + at, &g_st.texture_bank[5].sep_smp[k < 32 ? k : 31], 4);
+    for (int k = 0; k < s->cs.img; k++, at += 8) memcpy(B->c0 + at, &g_st.texture_bank[5].img[k < 8 ? k : 7], 4);
     uint16_t total = 0;
     if (s->control_size > 0xbb) memcpy(&total, s->control + 0xba, 2);
     if (total && total != at)
@@ -111,8 +109,8 @@ static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data,
     VkBuffer buf;
     VkDeviceSize off;
     uint8_t *p = vk_arena_get(r->job->banks, n, 256, &buf, &off);
-    memset(p, 0, n);
     memcpy(p, data, size < n ? size : n);
+    if (n > size) memset(p + size, 0, n - size);
     add_buffer(B, b, t, buf, off, n);
 }
 
@@ -159,13 +157,13 @@ static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType
 
 static int bind_bank(VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
     VkDescriptorType t = b->kind == VKB_UNIFORM_BANK ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    if (b->bank == 0) return arena_bank(r, B, b, B->c0, stage == 5 ? 0x400 : 0x650), 1;
+    if (b->bank == 0) return arena_bank(r, B, b, bank0(B), stage == 5 ? 0x400 : 0x650), 1;
     if (b->bank == 1) {
         if (s->c1) arena_bank(r, B, b, s->c1, s->c1_size);
         else zero_buffer(B, b, t);
         return 1;
     }
-    if (b->bank == 2 && stage != 5) return arena_bank(r, B, b, B->c2, 0x670), 1;
+    if (b->bank == 2 && stage != 5) return arena_bank(r, B, b, g_st.texture_bank[stage].bytes, 0x670), 1;
     if (b->bank >= 3 && b->bank < 3 + 18) return guest_buffer(r, B, b, t, g_st.ubo[stage][b->bank - 3], "uniform buffer");
     vk_exec_once(s->key, "vk exec: shader %.16s reads bank %u, which this back end does not fill: zeros", s->key, b->bank);
     zero_buffer(B, b, t);
@@ -209,8 +207,8 @@ static void unregistered(const VkShader *s, const VkBinding *b, uint32_t h, int 
                  e[0], e[1], e[2], e[3]);
 }
 
-static void bind_texture(Binds *B, const VkShader *s, const VkBinding *b) {
-    const uint8_t *bank = b->bank == 2 ? B->c2 : B->c0;
+static void bind_texture(const VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
+    const uint8_t *bank = b->bank == 2 ? g_st.texture_bank[stage].bytes : bank0(B);
     uint32_t h = rd32(bank, b->byte), tid = h & 0xfffff, sid = h >> 20, view = 0, sdesc = 0;
     int image = b->kind == VKB_IMAGE;
     const VkTexView *v = NULL;
@@ -219,6 +217,7 @@ static void bind_texture(Binds *B, const VkShader *s, const VkBinding *b) {
         v = vk_tex_view(view, b->type, image ? "image" : "texture");
     else if (h)
         unregistered(s, b, h, image);
+    if (s->game_composite && v && r->color[0]) vk_fxaa_sizes(v->width, v->height, r->color[0]->width, r->color[0]->height);
     vk_trace_note(v ? view : 0, image ? "image" : "sampled");
     vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
                  v ? "" : " (none: zeros)");
@@ -244,7 +243,7 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
             if (!bind_bank(r, B, s, b, stage)) return 0;
             break;
         case VKB_STORAGE: {
-            const uint8_t *bank = B->c0;   // the address is a bank-0 word (driver segment)
+            const uint8_t *bank = bank0(B);   // the address is a bank-0 word (driver segment)
             VkRange g = {rd64(bank, b->byte), rd32(bank, b->byte + 8)};
             if (!guest_buffer(r, B, b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, g, "storage buffer")) return 0;
             break;
@@ -252,7 +251,7 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
         case VKB_VIEWPORT_FIX:   // doc: docs/dev/reference/vk-caps.md#viewport-limits
             arena_bank(r, B, b, r->vp_k, sizeof r->vp_k);
             break;
-        default: bind_texture(B, s, b); break;
+        default: bind_texture(r, B, s, b, stage); break;
         }
     }
     return 1;
@@ -275,13 +274,15 @@ static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance) {
     static Binds B;
     B.n = B.nprep = B.nwritten = 0;
+    B.base_instance = base_instance;
+    B.c0_made = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
     int ok = 1;
     if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
         compute_bank(&B, p->stage[0], groups);
         ok = bind_stage(r, &B, p->stage[0], 5);
     } else {
         for (int k = 0; k < 5 && ok; k++)
-            if (p->stage[k]) graphics_banks(&B, k, base_instance), ok = bind_stage(r, &B, p->stage[k], k);
+            if (p->stage[k]) ok = bind_stage(r, &B, p->stage[k], k);
     }
     if (!ok) return 0;
     if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) note_feedback(r, p, &B);
@@ -296,6 +297,11 @@ int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t gro
     for (uint32_t i = 0; i < B.nwritten; i++) vk_tex_written(B.written[i]);
     if (B.n != p->nwrites)
         rt_fatal("vk exec: %u descriptors for a set of %u (vk_exec_bind.c and vk_pipe.c disagree)", B.n, p->nwrites);
+    if (!B.n) return 1;
+    if (p->push_descriptors) {
+        vkCmdPushDescriptorSetKHR(r->cb, bp, p->layout, 0, B.n, B.w);
+        return 1;
+    }
     VkDescriptorSet set = vk_job_descriptor_set(r->job, p->set_layout);
     for (uint32_t i = 0; i < B.n; i++) B.w[i].dstSet = set;
     vkUpdateDescriptorSets(g_vk.dev, B.n, B.w, 0, NULL);

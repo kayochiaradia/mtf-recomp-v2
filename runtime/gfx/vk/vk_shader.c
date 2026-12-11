@@ -234,6 +234,7 @@ static int make_module(VkShader *s, uint32_t *w, size_t nwords, char *why, size_
         k += len;
     }
     for (int i = 0; i < s->nbind; i++) s->bind[i].binding += (uint16_t)base;
+    s->game_composite = vk_fxaa_interface(s);
     if (s->stage != 3 && s->stage != 5) {   // kept for the pipeline variants (vk_spirv.c, vk_spirv_position.c)
         s->spv = malloc(nwords * 4);
         if (s->spv) memcpy(s->spv, w, nwords * 4), s->nspv = nwords;
@@ -321,9 +322,14 @@ static int translate(VkShader *s) {
     int rc = plat_process_run(argv, g_vkcfg.root, out, sizeof out);
     uint64_t ns = plat_now_ns() - t0;
     __atomic_add_fetch(&g_translate_ns, ns, __ATOMIC_RELAXED);
-    rt_log("vk shader %s: translated at run time in %.2f s (exit %d)%s%s", s->key, ns / 1e9, rc, rc ? ": " : "",
-           rc ? out : "");
-    return rc == 0;
+    // The survey tool can complete successfully while reporting an unsupported instruction for this key.
+    char module[1200], metadata[1200];
+    snprintf(module, sizeof module, "%s/%s.spv", outdir, s->key);
+    snprintf(metadata, sizeof metadata, "%s/%s.json", outdir, s->key);
+    int made = rc == 0 && plat_file_exists(module) && plat_file_exists(metadata);
+    rt_log("vk shader %s: %s in %.2f s (exit %d)%s%s", s->key, made ? "translated at run time" : "translation failed",
+           ns / 1e9, rc, made ? "" : ": ", made ? "" : out);
+    return made;
 }
 
 static TrEntry *tr_of(VkShader *s) { return (TrEntry *)(s->tr ? s->tr : s); }   // VkShader is TrEntry's first field
@@ -384,11 +390,12 @@ static void settle(ShEntry *e, int r, int already, int run, const char *why) {
     }
     __atomic_add_fetch(&g_missing, 1, __ATOMIC_RELAXED);
     e->s.missing = strdup(why);
+    const char *jobs = e->s.stage == 5 ? "dispatches" : "draws";
     if (run)
-        rt_say("vk: shader %s (%s) cannot be used: %s. Its draws are skipped; translate it with `uv run python "
-               "tools/shaders/translate_all.py --only %.16s`", e->s.key, STAGE[e->s.stage], why, e->s.key);
+        rt_say("vk: shader %s (%s) cannot be used: %s. Its %s are skipped; inspect the translator report with `uv run python "
+               "tools/shaders/translate_all.py --only %.16s`", e->s.key, STAGE[e->s.stage], why, jobs, e->s.key);
     else
-        rt_say("vk: shader %s (%s) cannot be used: %s. Its draws are skipped%s", e->s.key, STAGE[e->s.stage], why,
+        rt_say("vk: shader %s (%s) cannot be used: %s. Its %s are skipped%s", e->s.key, STAGE[e->s.stage], why, jobs,
                r < 0 ? " (vk-translate 1 translates missing shaders on a machine with the project's tools)" : "");
 }
 
@@ -443,8 +450,8 @@ VkShader *vk_shader_get(uint64_t id) {
         mark_translating(e);
         finish_load(e, translate(&e->s));
     } else if (r < 0 && g_vkcfg.translate == 1 && g_qtail - g_qhead < 256) {
-        rt_log("vk shader %s (%s) is not translated: translating it now; its draws are skipped until then", e->s.key,
-               STAGE[e->s.stage]);
+        rt_log("vk shader %s (%s) is not translated: translating it now; its %s are skipped until then", e->s.key,
+               STAGE[e->s.stage], e->s.stage == 5 ? "dispatches" : "draws");
         e->state = 2;
         mark_translating(e);
         plat_mutex_lock(&g_lock);

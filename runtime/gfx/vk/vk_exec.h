@@ -7,10 +7,22 @@ typedef struct { uint64_t addr, size; } VkRange;
 
 enum { VP_SWIZZLE_IDENTITY = 0 | 2 << 3 | 4 << 6 | 6 << 9 };   // +x +y +z +w
 
+// Bank 2 stores each 32-bit handle in the low word of an eight-byte slot. Keep this as the binding
+// state itself so a texture bind updates one slot and every draw reads the bank directly.
+typedef union {
+    struct {
+        uint8_t header[0x20];
+        uint64_t tex[32], img[8], reserved, sep_tex[128], sep_smp[32];
+    };
+    uint8_t bytes[0x1000];
+} VkTextureBank;
+_Static_assert(offsetof(VkTextureBank, img) == 0x120 && offsetof(VkTextureBank, sep_tex) == 0x168 &&
+               offsetof(VkTextureBank, sep_smp) == 0x568, "NVN graphics texture bank layout");
+
 // What NVN's command buffer state holds: it persists from one submission to the next, as the console's GPU state.
 typedef struct {
     VkRange ubo[6][18], ssbo[6][16], vb[16];
-    uint32_t tex[6][32], img[6][8], sep_tex[6][128], sep_smp[6][32];
+    VkTextureBank texture_bank[6];
     uint32_t vattr[16];
     uint64_t vstream[16];
     uint64_t program;
@@ -32,6 +44,14 @@ typedef struct {
     uint64_t copy_row, copy_img;
 } VkNvnState;
 
+// Values already emitted into this command buffer. All game graphics pipelines use dynamic depth and stencil.
+typedef struct {
+    uint8_t ds[8];
+    uint32_t ref[2], mask[2], vmask[2];
+    float bounds[2];
+    int bounds_test;
+} VkRecordedDepth;
+
 typedef struct {
     VkJob *job;
     VkCommandBuffer cb;
@@ -41,6 +61,12 @@ typedef struct {
     uint32_t layers;               // the open pass's layers (a layered target: a clear covers them all)
     const VkTexView *color[8], *depth;
     uint64_t draws, skipped, dispatches;
+    VkRecordedDepth recorded_depth;
+    int have_depth_state;
+    VkPipeline bound_graphics;
+    uint32_t viewport_count, scissor_count;
+    VkViewport recorded_viewports[16];
+    VkRect2D recorded_scissors[16];
     VkViewport vp[16];             // the draw's viewports as the device takes them (vk_viewport.c)
     uint32_t nvp;
     float vp_k[16][4];             // per viewport: the clip-space correction (identity inside the limits): the fan-out

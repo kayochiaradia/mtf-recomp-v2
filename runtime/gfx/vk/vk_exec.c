@@ -20,6 +20,7 @@ VkNvnState g_st;
 int g_depth_minus_one = 0, g_lower_left = 0;
 static VkBuf g_default_attr;     // (0, 0, 0, 1): what an attribute without a format reads
 static int g_ready;               // init() ran for this back end (vk_exec_destroy: the next one runs it again)
+static uint64_t g_compute_skipped, g_compute_shader_skipped;
 static uint64_t g_draws, g_skipped, g_dispatches, g_passes, g_tess_draws;
 static uint64_t g_disabled, g_patch_draws, g_tess_binds;   // draws under SetRenderEnable(false); PATCHES draws; binds of
                                                             // programs with tessellation stages
@@ -194,21 +195,21 @@ H(h_bind_ssbos) {
     int s = (int32_t)w[0], first = (int32_t)w[1], n = (int32_t)w[2];
     for (int i = 0; stage_ok(s) && i < n; i++) range_set(g_st.ssbo[s], 16, first + i, w[3 + 2 * i], w[4 + 2 * i]);
 }
-static void handles(uint32_t *t, int cap, const uint64_t *w, int many) {
+static void handles(uint64_t *t, int cap, const uint64_t *w, int many) {
     int s = (int32_t)w[0], first = (int32_t)w[1], n = many ? (int32_t)w[2] : 1;
     (void)s;
     const uint64_t *h = many ? w + 3 : w + 2;
     for (int i = 0; i < n; i++)
         if (first + i >= 0 && first + i < cap) t[first + i] = (uint32_t)h[i];
 }
-H(h_bind_tex) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.tex[(int32_t)w[0]], 32, w, 0); }
-H(h_bind_texs) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.tex[(int32_t)w[0]], 32, w, 1); }
-H(h_bind_img) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.img[(int32_t)w[0]], 8, w, 0); }
-H(h_bind_imgs) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.img[(int32_t)w[0]], 8, w, 1); }
-H(h_bind_septex) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.sep_tex[(int32_t)w[0]], 128, w, 0); }
-H(h_bind_septexs) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.sep_tex[(int32_t)w[0]], 128, w, 1); }
-H(h_bind_sepsmp) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.sep_smp[(int32_t)w[0]], 32, w, 0); }
-H(h_bind_sepsmps) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.sep_smp[(int32_t)w[0]], 32, w, 1); }
+H(h_bind_tex) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].tex, 32, w, 0); }
+H(h_bind_texs) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].tex, 32, w, 1); }
+H(h_bind_img) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].img, 8, w, 0); }
+H(h_bind_imgs) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].img, 8, w, 1); }
+H(h_bind_septex) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].sep_tex, 128, w, 0); }
+H(h_bind_septexs) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].sep_tex, 128, w, 1); }
+H(h_bind_sepsmp) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].sep_smp, 32, w, 0); }
+H(h_bind_sepsmps) { UNUSED; if (stage_ok((int32_t)w[0])) handles(g_st.texture_bank[(int32_t)w[0]].sep_smp, 32, w, 1); }
 H(h_bind_vb) { UNUSED; range_set(g_st.vb, 16, (int32_t)w[0], w[1], w[2]); }
 H(h_bind_vbs) {
     UNUSED;
@@ -497,31 +498,32 @@ static int pushed_fix(const VkGfxKey *k) {
 // made (vk_shader.c said why): the viewport is then kept inside the limits.
 static VkPipe *draw_pipe(VkGfxKey *k) {
     k->vp_fix = (uint8_t)pushed_fix(k);
+    k->fxaa_off = (uint8_t)vk_fxaa_bypass(k);
     VkPipe *p = vk_pipe_graphics(k);
+    if (k->fxaa_off) {
+        if (!p || !p->pipe) {
+            vk_exec_once("FXAA fallback", "vk exec: the scene sampler failed; using the original FXAA pass");
+            k->fxaa_off = 0;
+            p = vk_pipe_graphics(k);
+        } else vk_exec_once("FXAA off", "vk exec: FXAA off, sampling the scene before HUD composition");
+    }
     if (p && !p->pipe && k->vp_fix) k->vp_fix = 0, p = vk_pipe_graphics(k);
     return p;
 }
 
-static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
+// Depth and stencil persist across dynamic-rendering passes and graphics pipeline binds in the same command buffer.
+static void depth_state(VkRec *r) {
+    VkRecordedDepth state;
+    memcpy(state.ds, g_st.ds, sizeof state.ds);
+    memcpy(state.ref, g_st.stencil_ref, sizeof state.ref);
+    memcpy(state.mask, g_st.stencil_mask, sizeof state.mask);
+    memcpy(state.vmask, g_st.stencil_vmask, sizeof state.vmask);
+    memcpy(state.bounds, g_st.bounds, sizeof state.bounds);
+    state.bounds_test = g_st.depth_bounds;
+    if (r->have_depth_state && !memcmp(&r->recorded_depth, &state, sizeof state)) return;
+    r->recorded_depth = state;
+    r->have_depth_state = 1;
     VkCommandBuffer cb = r->cb;
-    VkRect2D sc[16];
-    uint32_t nvp = r->nvp, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;   // viewports(): nvp is at least nsc
-    if (!g_vk.caps.feat.multiViewport) nsc = 1;
-    if (nsc < nvp) nsc = nvp;
-    for (uint32_t i = 0; i < nsc; i++) {
-        VkRect2D s = g_st.nsc ? g_st.sc[i] : (VkRect2D){{0, 0}, {r->width, r->height}};
-        if (s.offset.x < 0) s.extent.width = (uint32_t)((int32_t)s.extent.width + s.offset.x > 0 ? (int32_t)s.extent.width + s.offset.x : 0), s.offset.x = 0;
-        if (s.offset.y < 0) s.extent.height = (uint32_t)((int32_t)s.extent.height + s.offset.y > 0 ? (int32_t)s.extent.height + s.offset.y : 0), s.offset.y = 0;
-        sc[i] = s;
-    }
-    vkCmdSetViewportWithCount(cb, nvp, r->vp);
-    vkCmdSetScissorWithCount(cb, nsc, sc);
-    static const VkCullModeFlags CULL[4] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT,
-                                            VK_CULL_MODE_FRONT_AND_BACK};
-    vkCmdSetCullMode(cb, CULL[vk_state_field(VKS_POLY_CULL, (const uint8_t *)&g_st.poly) & 3]);
-    vkCmdSetFrontFace(cb, vk_state_field(VKS_POLY_FRONT_CCW, (const uint8_t *)&g_st.poly) ? VK_FRONT_FACE_COUNTER_CLOCKWISE
-                                                                                         : VK_FRONT_FACE_CLOCKWISE);
-    vkCmdSetPrimitiveTopology(cb, topo);
     const uint8_t *ds = g_st.ds;
     vkCmdSetDepthTestEnable(cb, vk_state_field(VKS_DS_DEPTH_TEST, ds));
     vkCmdSetDepthWriteEnable(cb, vk_state_field(VKS_DS_DEPTH_WRITE, ds));
@@ -545,6 +547,38 @@ static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
     vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_BACK_BIT, g_st.stencil_mask[1]);
     vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_BIT, g_st.stencil_vmask[0]);
     vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_BACK_BIT, g_st.stencil_vmask[1]);
+}
+
+static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
+    VkCommandBuffer cb = r->cb;
+    VkRect2D sc[16];
+    uint32_t nvp = r->nvp, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;   // viewports(): nvp is at least nsc
+    if (!g_vk.caps.feat.multiViewport) nsc = 1;
+    if (nsc < nvp) nsc = nvp;
+    for (uint32_t i = 0; i < nsc; i++) {
+        VkRect2D s = g_st.nsc ? g_st.sc[i] : (VkRect2D){{0, 0}, {r->width, r->height}};
+        if (s.offset.x < 0) s.extent.width = (uint32_t)((int32_t)s.extent.width + s.offset.x > 0 ? (int32_t)s.extent.width + s.offset.x : 0), s.offset.x = 0;
+        if (s.offset.y < 0) s.extent.height = (uint32_t)((int32_t)s.extent.height + s.offset.y > 0 ? (int32_t)s.extent.height + s.offset.y : 0), s.offset.y = 0;
+        sc[i] = s;
+    }
+    size_t vp_bytes = nvp * sizeof *r->vp, sc_bytes = nsc * sizeof *sc;
+    if (r->viewport_count != nvp || memcmp(r->recorded_viewports, r->vp, vp_bytes)) {
+        vkCmdSetViewportWithCount(cb, nvp, r->vp);
+        memcpy(r->recorded_viewports, r->vp, vp_bytes);
+        r->viewport_count = nvp;
+    }
+    if (r->scissor_count != nsc || memcmp(r->recorded_scissors, sc, sc_bytes)) {
+        vkCmdSetScissorWithCount(cb, nsc, sc);
+        memcpy(r->recorded_scissors, sc, sc_bytes);
+        r->scissor_count = nsc;
+    }
+    static const VkCullModeFlags CULL[4] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT,
+                                            VK_CULL_MODE_FRONT_AND_BACK};
+    vkCmdSetCullMode(cb, CULL[vk_state_field(VKS_POLY_CULL, (const uint8_t *)&g_st.poly) & 3]);
+    vkCmdSetFrontFace(cb, vk_state_field(VKS_POLY_FRONT_CCW, (const uint8_t *)&g_st.poly) ? VK_FRONT_FACE_COUNTER_CLOCKWISE
+                                                                                         : VK_FRONT_FACE_CLOCKWISE);
+    vkCmdSetPrimitiveTopology(cb, topo);
+    depth_state(r);
     vkCmdSetRasterizerDiscardEnable(cb, g_st.discard);
     uint32_t pm = vk_state_field(VKS_POLY_MODE, (const uint8_t *)&g_st.poly) & 3;
     uint32_t offs = vk_state_field(VKS_POLY_OFFSET, (const uint8_t *)&g_st.poly);
@@ -553,8 +587,6 @@ static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
     vkCmdSetBlendConstants(cb, g_st.blend_color);
     float lw = g_st.line_width > 0 ? g_st.line_width : 1.0f;
     vkCmdSetLineWidth(cb, g_vk.caps.wide_lines ? lw : 1.0f);
-    int restart_ok;
-    vk_state_topology(0, &restart_ok);
     vkCmdSetPrimitiveRestartEnable(cb, g_st.restart && (topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP ||
                                                         topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP ||
                                                         topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN));
@@ -742,7 +774,10 @@ static void draw(VkRec *r, Draw *d) {
         g_skipped++;
         return;
     }
-    vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipe);
+    if (r->bound_graphics != p->pipe) {
+        vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipe);
+        r->bound_graphics = p->pipe;
+    }
     if (p->push) vkCmdPushConstants(r->cb, p->layout, p->push, 0, VK_POSITION_FIX_BYTES, r->vp_k[0]);
     if (!d->ind && !indices(r, d, &topo)) {   // an indirect draw binds its indices as it records
         vk_trace_log("draw of program %#llx: indices unusable: skipped", (unsigned long long)g_st.program);
@@ -821,18 +856,22 @@ H(h_dispatch) {
     uint32_t mask, g[3] = {(uint32_t)w[0], (uint32_t)w[1], (uint32_t)w[2]};
     uint64_t sh[8];
     if (!g[0] || !g[1] || !g[2] || !vk_program_get(g_st.program, &mask, sh) || !(mask & NVN_SHADER_STAGE_COMPUTE_BIT)) {
-        if (g[0] && g[1] && g[2]) vk_exec_once("dispatch", "vk exec: a dispatch with no compute program bound: skipped");
+        if (g[0] && g[1] && g[2]) {
+            vk_exec_once("dispatch", "vk exec: a dispatch with no compute program bound: skipped");
+            g_compute_skipped++;
+        }
         return;
     }
     VkShader *cs = vk_shader_get(sh[5]);
     VkPipe *p = cs && cs->module ? vk_pipe_compute(cs) : NULL;
     if (!p || !p->pipe) {
-        g_skipped++;
+        g_compute_shader_skipped += !cs || !cs->module;
+        g_compute_skipped++;
         return;
     }
     vk_exec_end_pass(r);
     if (!vk_exec_bind(r, p, VK_PIPELINE_BIND_POINT_COMPUTE, g, 0)) {
-        g_skipped++;
+        g_compute_skipped++;
         return;
     }
     vkCmdBindPipeline(r->cb, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipe);
@@ -936,15 +975,18 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     vkCmdPipelineBarrier2(cb, &di);
 }
 
-void vk_exec_counts(uint64_t *draws, uint64_t *dispatches, uint64_t *passes, uint64_t *skipped) {
+void vk_exec_counts(uint64_t *draws, uint64_t *dispatches, uint64_t *passes, uint64_t *skipped, uint64_t *compute_skipped) {
     *draws = __atomic_load_n(&g_draws, __ATOMIC_RELAXED), *dispatches = __atomic_load_n(&g_dispatches, __ATOMIC_RELAXED);
+    *compute_skipped = __atomic_load_n(&g_compute_skipped, __ATOMIC_RELAXED);
     *passes = __atomic_load_n(&g_passes, __ATOMIC_RELAXED), *skipped = __atomic_load_n(&g_skipped, __ATOMIC_RELAXED);
 }
 
 void vk_exec_stats_log(void) {
     rt_log("vk exec: %llu draws (%llu with tessellation stages), %llu dispatches, %llu skipped (logged above by "
            "reason), %llu render passes", (unsigned long long)g_draws, (unsigned long long)g_tess_draws,
-           (unsigned long long)g_dispatches, (unsigned long long)g_skipped, (unsigned long long)g_passes);
+           (unsigned long long)g_dispatches, (unsigned long long)(g_skipped + g_compute_skipped), (unsigned long long)g_passes);
+    rt_log("vk exec: skipped %llu graphics draws and %llu compute dispatches (%llu without a usable compute shader)",
+           (unsigned long long)g_skipped, (unsigned long long)g_compute_skipped, (unsigned long long)g_compute_shader_skipped);
     rt_log("vk exec: %llu draws under SetRenderEnable(false) (not drawn), %llu PATCHES draws, %llu binds of programs "
            "with tessellation stages", (unsigned long long)g_disabled, (unsigned long long)g_patch_draws,
            (unsigned long long)g_tess_binds);

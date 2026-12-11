@@ -38,12 +38,21 @@ MiB over a long session and the frame rate fell from 60 to 35-42 fps once the dr
 ## nxnative
 
 - A pool's `Finalize` ends the entries of the textures made over it (`docs/reference/memory.md`, "own_pool_finalize"):
-  a game that frees pools at scene changes otherwise keeps their GPU objects alive. This back end keeps every
-  image until the end of a run; the account's row "storage's pool finalized by the game" measures it.
+  a game that frees pools at scene changes otherwise keeps their GPU objects alive. The Vulkan back end now releases
+  those images after their last submission completes. [Texture lifetime](../dev/reference/vk-memory.md#textures-given-back)
 - Its periodic memory line names counts of host objects by serial and of freed-but-alive pool buffers, so that growth
   with those counts flat points outside them (`docs/reference/nvn-objects.md`). The same reasoning as "unaccounted".
 - On Darwin `mprotect(PROT_NONE)` leaves pages resident and `madvise(MADV_FREE)` on pages that are not writable does
   nothing (`docs/reference/memory.md`): a release path must be measured on each system, not assumed.
+
+## Console mode in other recompilations
+
+MKW's `runtime/sdk/ov/ov_system.c` (97364a25), TotK's `runtime/ov_system.c` (1657c6b4), and Longshot's
+`host/nn_applet.c` (8fd3b3be) select the operating profile at startup. The SDK operation and performance
+queries return console/boost or handheld/normal. Longshot also chooses its game's handheld output profile.
+MTF answers through its existing AM service so both queries and the default display size agree. The 1.1.1
+game chooses its own scene size. An explicit PC resolution overrides it at renderer setup
+(`../dev/reference/vi.md#native-render-resolution`). These are behavioural references, with no source copied.
 
 ## The old project's notes
 

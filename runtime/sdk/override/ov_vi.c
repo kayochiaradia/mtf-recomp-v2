@@ -63,6 +63,7 @@ static void create_layer(Cpu *c) {
         if (!g_layers[i].live) {
             g_layers[i] = (ViLayer){0x52594c56u, 1, (uint64_t)(uintptr_t)&g_windows[i]};   // "VLYR"
             g_windows[i] = (ViNativeWindow){0x4e574e56u, (uint32_t)i};                    // "VNWN"
+            ov_resolution_layer(c);
             *out = (uint64_t)(uintptr_t)&g_layers[i];
             rt_log("vi: layer %d created on the default display", i);
             ret_x(c, 0);
@@ -88,7 +89,7 @@ static void query_buffer_max_resolution(Cpu *c) {
         return;
     }
     long long lines = cfg_int("tv-lines");
-    *out = lines >= 2160 ? 3 : lines >= 1440 ? 2 : lines >= 1080 ? 1 : 0;
+    *out = ov_resolution_query(c, lines >= 2160 ? 3 : lines >= 1440 ? 2 : lines >= 1080 ? 1 : 0);
     ret_x(c, 0);
 }
 

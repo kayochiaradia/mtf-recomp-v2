@@ -444,7 +444,7 @@ static void detail(UiList *l, UiMenu *m, const Layout *L) {
         detail_text(l, L, title, help, more);
         Fact f[1] = {{ui_str("ui.fact.applies"), "", 0}};
         snprintf(f[0].value, sizeof f[0].value, "%s", ui_str("ui.applies.live"));
-        if (it.index >= 0 || it.index == UI_HD_RUMBLE_TYPE) facts(l, L, f, 1);
+        if (it.index >= 0) facts(l, L, f, 1);
     }
 }
 

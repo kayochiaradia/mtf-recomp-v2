@@ -237,7 +237,7 @@ static int acts_of(UiInput *in, UiMenu *m, UiDevices *d, uint64_t t, UiAct *out)
 }
 
 // ---- HD rumble's page (ui_hd.c) over a fake RenHDrum option table (no DLL), no controller in use: its items, the
-// switches that show the other controllers' and the advanced rows, the DualSense's Rumble type as one row, a change
+// switches that show the other controllers' and the advanced rows, the DualSense's haptics switch, a change
 // through the page's queue, the status line and the texts in both languages
 static const HdOption UI_HD_OPTS[] = {
     {"enable_hd_rumble", "HD Rumble", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 15, 0, 0, -1, 0},
@@ -277,6 +277,8 @@ static void t_hd_page(Cpu *c) {
     CfgStore *s = fresh_store();
     UiMenu m = {0};
     ui_menu_init(&m, s);
+    int haptics = pad_hd_page_index("dualsense_haptics");
+    CHECK(haptics >= 0 && pad_hd_page_index("dualsense_hd_haptics") < 0 && !g_ui_hd[uh_index("dualsense_hd_haptics")]);
     int page = -1;
     for (int p = 0; p < CFG_TABLE.npages; p++)
         if (!strcmp(CFG_TABLE.pages[p].id, "hd-rumble")) page = p;
@@ -287,36 +289,35 @@ static void t_hd_page(Cpu *c) {
     // no controller in use: the status, the test, the card's title, the two switches, the credit
     CHECK(m.items[0].kind == UI_IT_HD && m.items[0].index == UI_HD_STATUS && !ui_menu_focusable(&m, 0));
     CHECK(m.level[m.depth - 1].focus == hd_item(&m, UI_HD_TEST));
-    CHECK(hd_item(&m, UI_HD_RUMBLE_TYPE) < 0 && hd_item(&m, UI_HD_RESET) < 0);
+    CHECK(hd_item(&m, haptics) < 0 && hd_item(&m, UI_HD_RESET) < 0);
     char label[160], value[256];
     ui_hd_texts(&m, UI_HD_STATUS, label, sizeof label, value, sizeof value);
     CHECK(!strcmp(value, "Player 1's controller cannot play HD rumble: ordinary rumble"));   // the bridge's line, ours
     ui_hd_texts(&m, UI_HD_CREDIT, label, sizeof label, value, sizeof value);
     CHECK(!strcmp(label, "Powered by RenHDrum 0.7.2"));
-    // the other controllers: the DualSense's card with Rumble type (its two keys as one row) and Strength, the Xbox
+    // the other controllers: the DualSense's card with Haptics and Strength, the Xbox
     // card; a row our strings do not know shows the core's English
     act(&m, UI_ACT_DOWN, 0);
     CHECK(m.items[m.level[m.depth - 1].focus].index == UI_HD_OTHERS);
     act(&m, UI_ACT_ACCEPT, 0);
-    int type = hd_item(&m, UI_HD_RUMBLE_TYPE), vol = hd_item(&m, pad_hd_page_index("dualsense_volume"));
-    CHECK(type >= 0 && vol > type && hd_item(&m, pad_hd_page_index("dualsense_haptics")) < 0);
+    int type = hd_item(&m, haptics), vol = hd_item(&m, pad_hd_page_index("dualsense_volume"));
+    CHECK(type >= 0 && vol > type);
     CHECK(hd_item(&m, pad_hd_page_index("xbox_enabled")) >= 0 && hd_item(&m, pad_hd_page_index("gain")) < 0);
-    CHECK(ui_hd_texts(&m, UI_HD_RUMBLE_TYPE, label, sizeof label, value, sizeof value) && !strcmp(value, "HD Haptics+"));
+    CHECK(ui_hd_texts(&m, haptics, label, sizeof label, value, sizeof value) && !strcmp(value, ui_str("value.on")));
     ui_hd_texts(&m, pad_hd_page_index("future_row"), label, sizeof label, value, sizeof value);
     CHECK(!strcmp(label, "A row a newer core adds"));
-    // Rumble type one step on: Standard (both keys off), applied at the gamepads thread's round; Strength, which needs
-    // the haptics, is hidden then; X puts both keys back
+    // Disabling haptics hides its strength control. X restores haptics on the next gamepad round.
     m.level[m.depth - 1].focus = type;
     act(&m, UI_ACT_RIGHT, 0);
     pad_hd_page_pump(1);
     ui_menu_refresh(&m, 1);
     CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 0 && g_ui_hd[uh_index("dualsense_hd_haptics")] == 0);
-    CHECK(hd_item(&m, pad_hd_page_index("dualsense_volume")) < 0 && ui_hd_changed(UI_HD_RUMBLE_TYPE));
-    m.level[m.depth - 1].focus = hd_item(&m, UI_HD_RUMBLE_TYPE);
+    CHECK(hd_item(&m, pad_hd_page_index("dualsense_volume")) < 0 && ui_hd_changed(haptics));
+    m.level[m.depth - 1].focus = hd_item(&m, haptics);
     act(&m, UI_ACT_DEFAULT, 0);
     pad_hd_page_pump(2);
     ui_menu_refresh(&m, 1);
-    CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 1 && !ui_hd_changed(UI_HD_RUMBLE_TYPE));
+    CHECK(g_ui_hd[uh_index("dualsense_haptics")] == 1 && !ui_hd_changed(haptics));
     // the advanced rows (Intensity, for every controller) and the reset, which says Custom while one is changed
     m.level[m.depth - 1].focus = hd_item(&m, UI_HD_ADVANCED);
     act(&m, UI_ACT_ACCEPT, 0);
@@ -332,11 +333,11 @@ static void t_hd_page(Cpu *c) {
     act(&m, UI_ACT_ACCEPT, 0);
     pad_hd_page_pump(4);
     ui_hd_texts(&m, UI_HD_RESET, label, sizeof label, value, sizeof value);
-    CHECK(!strcmp(value, "Recommended") && g_ui_hd[uh_index("gain")] == 100);
+    CHECK(!strcmp(value, "Recommended") && g_ui_hd[uh_index("gain")] == 100 && !g_ui_hd[uh_index("dualsense_hd_haptics")]);
     // in Brazilian Portuguese
     ui_strings_language("pt-BR");
-    ui_hd_texts(&m, UI_HD_RUMBLE_TYPE, label, sizeof label, value, sizeof value);
-    CHECK(!strcmp(label, "Tipo de vibração"));
+    ui_hd_texts(&m, haptics, label, sizeof label, value, sizeof value);
+    CHECK(!strcmp(label, ui_str("ui.hd.opt.dualsense_haptics")));
     ui_hd_texts(&m, gain, label, sizeof label, value, sizeof value);
     CHECK(!strcmp(label, "Intensidade") && !strcmp(value, "100 %"));
     ui_strings_language("en");
@@ -452,6 +453,11 @@ static void t_appliers(Cpu *c) {
     char why[256];
     int mode, full, remake;
 #define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
+    CHECK(vk_fxaa_enabled());
+    SET("fxaa", "0");
+    CHECK(!vk_fxaa_enabled());
+    SET("fxaa", "1");
+    CHECK(vk_fxaa_enabled());
     SET("present-mode", "auto");
     vk_present_wanted(&mode, &full, &remake);
     CHECK_EQ(mode, VK_PM_AUTO);

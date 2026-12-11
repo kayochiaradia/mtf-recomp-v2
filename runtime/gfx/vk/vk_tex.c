@@ -15,6 +15,10 @@
 // ASTC on a GPU that cannot sample it (desktop NVIDIA, AMD, Intel): an RGBA8 image (sRGB for the sRGB formats), its
 // blocks decoded on the CPU at each upload (vk_astc.c). The game's tutorial court uses three (measured 2026-12-07).
 //
+// An image lives as long as the memory pool of its storage: when the game finalizes the pool, vk_tex_gc.c detaches
+// the images in it between two jobs (vk_tex_detach) and destroys them once the GPU is done (vk_tex_free); until
+// 2026-12-10 they stayed to the end of the run, about 1.1 GiB more for every court load.
+//
 // Not done (logged once each, with the texture): depth/stencil and multisampled contents from memory (the image starts
 // cleared: the game draws them before reading), buffer textures, copies between buffers and decoded ASTC textures,
 // and the contents of a GPU-written texture seen through a storage of another shape ("alias").
@@ -36,6 +40,15 @@ typedef struct BlitImage {
     struct BlitImage *next;
 } BlitImage;
 
+typedef struct IdEntry IdEntry;
+typedef struct { char type[24]; VkTexView v; int bad; } ViewSlot;
+typedef struct TexViews {
+    IdEntry *entry;
+    ViewSlot slots[MAX_VIEWS];
+    int count;
+    struct TexViews *next;
+} TexViews;
+
 struct VkTex {
     uint64_t gpu, size;
     NvnTexDesc d;                 // the texture's description, its packaged layout forced to the storage's tiles
@@ -55,12 +68,12 @@ struct VkTex {
     uint64_t pool_serial;         // the pool its storage was in when the image was made (0: none)
     uint64_t used_frame;          // the last job that looked one of its views up (the account's idle rows)
     uint32_t nchunks;
+    TexViews *views;              // allocated on use and owned by the image until the GPU is done
     VkTex *next;
 };
 
-typedef struct { char type[24]; VkTexView v; int bad; } ViewSlot;   // bad: this type cannot be made (logged once)
 // failed: the description has no storage (logged once); a view type that cannot be made fails alone (ViewSlot.bad)
-typedef struct { NvnTexView desc; int known; VkTex *tex; ViewSlot views[MAX_VIEWS]; int nviews; int failed; } IdEntry;
+struct IdEntry { NvnTexView desc; int known; VkTex *tex; TexViews *views; int failed; };
 
 // The view ids' entries, in pages of ID_PAGE that never move. The replay thread keeps pointers to views (an open
 // pass's attachments, VkRec color and depth) across later calls while a guest thread describes new ids; one array
@@ -73,6 +86,7 @@ static VkTex *g_texs;               // every storage (a list: tens to a few thou
 static PlatMutex g_lock;            // g_pages, g_texs: the guest thread notes views, the replay thread uses them
 static int g_x1;
 static uint64_t g_frame = 1;
+static uint64_t g_made;             // images made in the run (replay thread)
 static uint64_t g_images, g_bytes, g_uploads, g_upload_bytes, g_hashed_bytes, g_hash_ns, g_reuploads, g_aliases;
 static uint64_t g_astc_ns, g_astc_texels;   // ASTC decoded on the CPU
 static uint64_t g_recording, g_gpu_refreshes, g_gpu_late;   // the job being recorded; buffer-written textures
@@ -237,7 +251,8 @@ static VkTex *make_tex(const NvnTexView *v, const char *what) {
     t->usage = ci.usage;
     vk_name(VK_OBJECT_TYPE_IMAGE, (uint64_t)t->image, "tex %#llx %ux%u %s", (unsigned long long)v->gpu, t->w, t->h,
             vk_format_name(v->d.format));
-    g_images++, g_bytes += r.size;
+    __atomic_add_fetch(&g_images, 1, __ATOMIC_RELAXED), __atomic_add_fetch(&g_bytes, r.size, __ATOMIC_RELAXED);
+    g_made++;
     if (sub) rt_log("vk tex: %s stored as %d (packed 24-bit depth missing on this device)", vk_format_name(v->d.format),
                     (int)t->format);
     return t;
@@ -377,19 +392,29 @@ const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
     // whole texture, and the lighting read zeros for its environment table (docs/dev/symptoms.md, black metal).
     const char *key = type ? type : "";
     int i = 0;
-    while (i < e->nviews && strcmp(e->views[i].type, key)) i++;
+    TexViews *views = e->views;
+    while (views && i < views->count && strcmp(views->slots[i].type, key)) i++;
     if (e->tex) e->tex->used_frame = g_frame;
-    if (i < e->nviews) {
-        r = e->views[i].bad ? NULL : &e->views[i].v;
-    } else if (!e->failed) {
+    if (views && i < views->count) {
+        r = views->slots[i].bad ? NULL : &views->slots[i].v;
+    } else if (!e->failed && (e->tex || vk_tex_gc_storage_live(e->desc.gpu, id, what))) {
+        // doc: docs/dev/reference/vk-memory.md#textures-given-back
+        // (no image for a storage whose pool the game finalized: a stale handle reads the dummy, not a new image that
+        // nothing would ever give back)
         if (!e->tex) e->tex = storage_of(&e->desc, what);
         if (!e->tex) {
             e->failed = 1;   // logged once by storage_of; draws bind the dummy texture of their type
-        } else if (e->nviews == MAX_VIEWS) {
+        } else if (i == MAX_VIEWS) {
             rt_log("vk tex: %s: texture view %u is read through more than %d view types: the %s view is not made",
                    what, id, MAX_VIEWS, key);
         } else {
-            ViewSlot *v = &e->views[e->nviews++];
+            if (!views) {
+                views = calloc(1, sizeof *views);
+                if (!views) rt_fatal("vk tex: out of host memory for views of texture %u", id);
+                views->entry = e, views->next = e->tex->views;
+                e->views = e->tex->views = views;
+            }
+            ViewSlot *v = &views->slots[views->count++];
             snprintf(v->type, sizeof v->type, "%s", key);
             v->bad = !make_view(e, type, &v->v, what);   // make_view logs why
             r = v->bad ? NULL : &v->v;
@@ -401,7 +426,7 @@ const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what) {
 
 // ---- contents
 uint64_t vk_tex_upload_total(void) { return __atomic_load_n(&g_upload_bytes, __ATOMIC_RELAXED); }   // the frame table's
-void vk_tex_counts(uint64_t *images, uint64_t *bytes) {   // (images are made, never let go before the end)
+void vk_tex_counts(uint64_t *images, uint64_t *bytes) {   // held now: made, less those given back (vk_tex_gc.c)
     *images = __atomic_load_n(&g_images, __ATOMIC_RELAXED), *bytes = __atomic_load_n(&g_bytes, __ATOMIC_RELAXED);
 }
 
@@ -732,11 +757,12 @@ void vk_tex_write_texels(const GfxTexels *t) {
 }
 
 // The account's parts of the "texture" rows: what kind of image holds the bytes, measured at each report. A texture
-// is in one class: its storage's pool is gone (the game finalized it: nothing can use the image again unless a new
-// pool takes the same address), else decoded ASTC, else GPU-written (render targets, storage images, copy
+// is in one class: its storage's pool is gone (the game finalized it: with tex-release 1 the image is given back
+// within a few jobs; with 0 it stays to the end of the run), else decoded ASTC, else GPU-written (targets, storage, copy
 // destinations), else sampled from a CPU-visible or a CPU-invisible pool. And, across the classes, the bytes of images
 // no job looked up for IDLE_JOBS jobs. doc: docs/dev/reference/memory-budget.md#gpu-memory
 enum { IDLE_JOBS = 1800 };   // about 10 s at 3 jobs a frame
+static uint32_t g_reported_heaps;
 static void account_probe(void) {
     enum { DEAD, ASTC, WRITTEN, VISIBLE, INVISIBLE, IDLE, NCLASS };
     static const char *const NAME[NCLASS] = {
@@ -744,26 +770,27 @@ static void account_probe(void) {
         "sampled, from a CPU-visible pool", "sampled, from a CPU-invisible pool", "(any class) not used for 1800 jobs",
     };
     uint64_t sum[VK_MAX_MEMORY_HEAPS][NCLASS] = {{0}};
-    int has[VK_MAX_MEMORY_HEAPS] = {0};
     plat_mutex_lock(&g_lock);
     for (const VkTex *t = g_texs; t; t = t->next) {
         uint32_t h = g_vk.memp.memoryTypes[t->a.type].heapIndex;
         int c = t->pool_serial != vk_pool_serial(t->gpu) ? DEAD : t->astc ? ASTC : t->gpu_written || t->skip_upload ? WRITTEN
               : t->cpu_visible ? VISIBLE : INVISIBLE;
-        sum[h][c] += t->a.size, has[h] = 1;
+        sum[h][c] += t->a.size, g_reported_heaps |= 1u << h;
         if (g_frame - t->used_frame > IDLE_JOBS) sum[h][IDLE] += t->a.size;
     }
     plat_mutex_unlock(&g_lock);
     for (int h = 0; h < MA_HEAPS; h++)
-        for (int c = 0; has[h] && c < NCLASS; c++) ma_set(ma_row(h, NAME[c], "texture"), sum[h][c], 0);
+        if (g_reported_heaps & (1u << h))
+            for (int c = 0; c < NCLASS; c++) ma_set(ma_row(h, NAME[c], "texture"), sum[h][c], 0);
 }
 
-void vk_tex_account_start(void) { ma_probe(account_probe); }
+void vk_tex_account_start(void) { g_reported_heaps = 0; ma_probe(account_probe); }
 
 void vk_tex_stats_log(void) {
-    rt_log("vk tex: %llu images (%.1f MiB), %llu uploads (%.1f MiB), %llu re-uploads after CPU writes; hashed %.1f MiB "
-           "in %.1f ms for CPU-write checks; %llu aliases of GPU-written textures",
-           (unsigned long long)g_images, g_bytes / 1048576.0, (unsigned long long)g_uploads, g_upload_bytes / 1048576.0,
+    rt_log("vk tex: %llu images made, %llu held (%.1f MiB), %llu uploads (%.1f MiB), %llu re-uploads after CPU writes; "
+           "hashed %.1f MiB in %.1f ms for CPU-write checks; %llu aliases of GPU-written textures",
+           (unsigned long long)g_made, (unsigned long long)g_images, g_bytes / 1048576.0, (unsigned long long)g_uploads,
+           g_upload_bytes / 1048576.0,
            (unsigned long long)g_reuploads, g_hashed_bytes / 1048576.0, g_hash_ns / 1e6, (unsigned long long)g_aliases);
     if (g_gpu_refreshes || g_gpu_late)
         rt_log("vk tex: %llu textures read again after a GPU buffer write into their storage (%llu used in that job)",
@@ -773,26 +800,61 @@ void vk_tex_stats_log(void) {
                g_astc_texels / 1e6, g_astc_ns / 1e6);
 }
 
+// ---- giving images back (when: vk_tex_gc.c) doc: docs/dev/reference/vk-memory.md#textures-given-back
+static void free_tex(VkTex *t) {   // not reachable from the tables any more; the GPU no longer uses it
+    while (t->views) {
+        TexViews *v = t->views;
+        t->views = v->next;
+        for (int k = 0; k < v->count; k++)
+            if (!v->slots[k].bad) vkDestroyImageView(g_vk.dev, v->slots[k].v.view, NULL);
+        free(v);
+    }
+    while (t->blit_images) {
+        BlitImage *b = t->blit_images;
+        t->blit_images = b->next;
+        vkDestroyImage(g_vk.dev, b->image, NULL);
+        vk_mem_free(&b->allocation);
+        free(b);
+    }
+    __atomic_sub_fetch(&g_images, 1, __ATOMIC_RELAXED), __atomic_sub_fetch(&g_bytes, t->a.size, __ATOMIC_RELAXED);
+    vkDestroyImage(g_vk.dev, t->image, NULL);
+    vk_mem_free(&t->a);
+    free(t->chunk_hash);
+    free(t);
+}
+
+VkTex *vk_tex_detach(uint64_t gpu, uint64_t size, int overlaps, uint32_t *n, uint64_t *bytes) {
+    VkTex *out = NULL;
+    plat_mutex_lock(&g_lock);
+    for (VkTex **p = &g_texs; *p;) {
+        VkTex *t = *p;
+        if (t->gpu < gpu || t->gpu - gpu >= size || (overlaps && vk_tex_gc_storage_live(t->gpu, 0, NULL))) {
+            p = &t->next;
+            continue;
+        }
+        *p = t->next;
+        for (TexViews *v = t->views; v; v = v->next) v->entry->views = NULL, v->entry->tex = NULL;
+        t->next = out, out = t;
+        (*n)++, *bytes += t->a.size;
+    }
+    plat_mutex_unlock(&g_lock);
+    return out;
+}
+
+void vk_tex_free(VkTex *list) {
+    while (list) {
+        VkTex *t = list;
+        list = t->next;
+        free_tex(t);
+    }
+}
+
 void vk_tex_destroy(void) {
     vk_astc_workers_stop();
-    for (uint32_t p = 0; p < g_npages; p++)
-        for (uint32_t i = 0; g_pages[p] && i < ID_PAGE; i++)
-            for (int k = 0; k < g_pages[p][i].nviews; k++)
-                if (!g_pages[p][i].views[k].bad) vkDestroyImageView(g_vk.dev, g_pages[p][i].views[k].v.view, NULL);
     while (g_texs) {
         VkTex *t = g_texs;
         g_texs = t->next;
-        while (t->blit_images) {
-            BlitImage *b = t->blit_images;
-            t->blit_images = b->next;
-            vkDestroyImage(g_vk.dev, b->image, NULL);
-            vk_mem_free(&b->allocation);
-            free(b);
-        }
-        vkDestroyImage(g_vk.dev, t->image, NULL);
-        vk_mem_free(&t->a);
-        free(t->chunk_hash);
-        free(t);
+        free_tex(t);
     }
     for (uint32_t p = 0; p < g_npages; p++) free(g_pages[p]);
     free(g_pages);
@@ -801,4 +863,5 @@ void vk_tex_destroy(void) {
     if (g_dummy.t.image) vkDestroyImage(g_vk.dev, g_dummy.t.image, NULL), vk_mem_free(&g_dummy.t.a);
     if (g_dummy.img3d) vkDestroyImage(g_vk.dev, g_dummy.img3d, NULL), vk_mem_free(&g_dummy.a3d);
     memset(&g_dummy, 0, sizeof g_dummy);
+    g_made = 0;
 }
