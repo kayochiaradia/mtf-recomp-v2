@@ -25,7 +25,7 @@ ends. The tools' own output goes to the log file `<data>/logs/setup-<date>-<time
 | `plan` | after the state is read | `steps`: every step in order, each `{id, title, weight, run, why}` (`run` false: current; `why`: `not run yet`, `its inputs, options or code changed`, `asked for (--force or --from)`, `it reads the outputs of <step>, which runs again`, `its outputs are missing`, `<step> reads its outputs, which were removed`, `runs whenever another step runs`, `check after game preparation`, `not requested`, `current`); `weight`: the sum of the weights of the steps that run |
 | `space` | before the first step runs | `needed`, `free` (bytes), `folder` (the data folder) |
 | `step` | a step starts, is skipped or ends | `step`, `state` (`start`, `skip`, `done`); `why` (start, skip); `seconds` (done) |
-| `progress` | while a step runs, at most every 0.2 s, and a heartbeat | `step`, `fraction` (of the step, 0 to 1), `overall` (of the run, 0 to 1), `text`; `done`, `total`, `unit` where a real count exists (`files` compiled or read, `shaders` translated, `MiB` indexed); `heartbeat: true` when it repeats the last progress |
+| `progress` | while a step runs, at most every 0.2 s, and a heartbeat | `step`, `fraction` (of the step, 0 to 1), `overall` (of the run, 0 to 1), `text`; `done`, `total`, `unit` where a real count exists (`files` compiled or read, `shaders` translated, `MiB` indexed, `bytes` for the current vendor); `heartbeat: true` when it repeats the last progress |
 | `warning` | something the player may want to know; the run goes on | `code`, `step`, `text`, `action`, `fields` |
 | `error` | the run ends; at most one, just before `done` | `code`, `step`, `text`, `action` (what the player should do, from the table), `fields` (structured: paths, counts, the tools that are missing with where they were looked for), `log` |
 | `done` | last, always | `result` (`prepared`, `current`, `needed` (`--status`), `failed`, `refused`, `in-use`, `cancelled`), `exit` (the exit code), `seconds` |
@@ -96,7 +96,7 @@ somewhere) and to this page's table (the same codes, kinds and exit codes).
 | `vendor-destination` | warning | - | Setup could not write or safely access a vendor path | check install permissions and retry |
 | `vendor-foreign` | warning | - | Setup kept a file placed or changed by the player | move it aside to install the pinned version |
 | `vendor-unavailable` | warning | - | The vendor publishes no runtime for this platform at this pin | choose another upscaler |
-| `vendor-metadata` | warning | - | The vendor manifest or setup receipt is invalid | repair setup from the release package |
+| `vendor-metadata` | warning | - | The vendor manifest or setup receipt is invalid | repair setup, or back up and reset the damaged setup state |
 | `vendor-step` | warning | - | Optional setup stopped before it could finish | retry setup or report the failure with the log |
 | `vulkan-missing` | warning | - | no Vulkan 1.3 device was found; the preparation goes on, the game will not start | update the graphics driver |
 | `memory-low` | warning | - | free memory allows fewer shader translators than processors (`fields.workers`, `cpus`, `free`) | close other programs to make it faster |
@@ -221,14 +221,14 @@ arguments on); `recomplauncher.json` is not changed until then:
   only it. `keeps_copy` stays off: the game reads the copy's data in place (`fs.md#the-romfs-image`), so the copy
   must stay where it is; without `--game` the runner uses the recorded copy, and a copy that moved is `copy-moved`
   (exit 122, a `wrong-input game` line) so the launcher asks for it again.
-- `done` names the file the last step writes last (`setup-steps.md#the-steps`); a step that rewrites files the game
+- `done` names the ready file that `finish` writes before optional downloads (`setup-steps.md#the-steps`); a step that rewrites files the game
   reads removes it first (`setup-steps.md#what-an-interrupted-run-leaves`). So it is there only while the game in
   the installation is whole: after a whole preparation, or after one stopped before it changed anything the game
   reads.
 - The launcher's facts this relies on: it reads standard output as UTF-8 text; it stops a step that printed nothing
   for an hour (the heartbeat line every 25 s); only `{install}` and `{data}` = `{install}/recompdata`
-  (`RECOMPLAUNCHER_DATA`) may be written (the runner writes only under the data folder, and the programs under the
-  installation, `setup-steps.md#where-things-go`); `TMP`, `TEMP` and `TMPDIR` point inside the installation (the
+  (`RECOMPLAUNCHER_DATA`) may be written (the data folder holds game data and state, while the installation holds programs, vendor files
+  and vendor download parts, `setup-steps.md#where-things-go`); `TMP`, `TEMP` and `TMPDIR` point inside the installation (the
   runner and its tools, clang included, use them, so nothing is written elsewhere); cancelling ends everything the
   step started (the runner's job object or process group also ends its children when the runner is killed).
 
@@ -253,7 +253,8 @@ by default; the tests set it low). The rest are the runner's (`setup-steps.md#op
 needed): the code table against the sources and this page, the exit codes against the runtime's and the launcher's,
 each front end's lines, the emitter's promises, and whole runs of made-up steps (`tests/_setup_fake.py`) through the
 real runner: the stream's order, overall progress never going back, heartbeats, the `recomplauncher` lines on
-success, refusal and failure.
+success, refusal and failure. `uv run python -m unittest tests.test_setup_vendor tests.test_vendor_runtimes` checks
+the consent fields, frontend wording, documented options and vendor-only warning outcomes.
 
 ## Known problems
 
@@ -270,3 +271,4 @@ success, refusal and failure.
 | `tools/setup/frontends.py` | The three front ends |
 | `tests/test_setup_units.py` | The table's, the exit codes' and the front ends' tests |
 | `tests/test_setup_runner.py` | Whole runs of made-up steps |
+| `tests/test_setup_vendor.py` | Loopback transfers, consent, cancellation and recovery through the runner |

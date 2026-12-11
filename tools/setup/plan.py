@@ -78,7 +78,7 @@ def make(steps: list[Step], ctx: Context, records: dict, force: set[str] | None 
             why, run = "runs whenever another step runs", False
         elif s.id in force:
             why, run = "asked for (--force or --from)", True
-        elif rec is None:
+        elif rec is None or (s.optional and not isinstance(rec, dict)):
             why, run = "not run yet", True
         elif rec.get("key") != keys[s.id]:
             why, run = "its inputs, options or code changed", True

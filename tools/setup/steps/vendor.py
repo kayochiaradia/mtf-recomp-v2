@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 
 from tools.setup import host, state, vendor_manifest
 from tools.setup.step import Context, Step
@@ -33,7 +34,7 @@ def pin(row):
 
 
 def report_disk(ctx, exc):
-    if exc.errno == errno.ENOSPC:
+    if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
         ctx.warn("vendor-space", str(exc))
     else:
         ctx.warn("vendor-destination", str(exc))
@@ -51,13 +52,30 @@ def foreign(ctx, name):
     ctx.warn("vendor-foreign", f"keeping the existing {name} in vendor-libs", file=name)
 
 
+def validate_record(record):
+    """Read all ownership claims before acting on one, including during removal."""
+    if not isinstance(record, dict) or record.keys() - {"amd", "nvidia"}:
+        raise ValueError("invalid vendor record")
+    for entry in record.values():
+        for name, receipt in entry["files"].items():
+            safe_name(name)
+            if type(receipt["owned"]) is not bool or not re.fullmatch("[0-9a-f]{64}", receipt["sha256"]):
+                raise ValueError("invalid vendor ownership receipt")
+        if pending := entry.get("pending"):
+            safe_name(pending["name"])
+            sha = pending["sha256"]
+            if not re.fullmatch("[0-9a-f]{64}", sha) or pending["part"] not in (sha + ".part", sha + ".media.part"):
+                raise ValueError("invalid pending vendor rename")
+
+
 def recover(entry, dest, temp):
     """A consumed staging name and matching final bytes identify an interrupted rename."""
-    pending = entry.pop("pending", None)
+    pending = entry.get("pending")
     if pending:
         name = safe_name(pending["name"])
         if not (temp / safe_name(pending["part"])).exists() and contents(dest / name) == pending["sha256"]:
             entry["files"][name] = {"sha256": pending["sha256"], "owned": True}
+        del entry["pending"]
 
 
 def wanted(ctx, record):
@@ -79,10 +97,9 @@ def wanted(ctx, record):
     return hosts, selected
 
 
-def install(ctx, record, row, hosts, dest, temp):
+def install(ctx, record, row, hosts, dest, temp, progress):
     entry = record.setdefault(row["vendor"], {"files": {}})
     files = row["files"]
-    total = sum(f["bytes"] for f in files)
     if entry.get("accepted") != pin(row):
         entry["accepted"] = pin(row)
         checkpoint(ctx, record)
@@ -91,6 +108,8 @@ def install(ctx, record, row, hosts, dest, temp):
     for f in files:
         name = f["name"]
         before[name] = contents(dest / name)
+        if before[name] == f["sha256"] and (dest / name).stat().st_size != f["bytes"]:
+            raise VendorFailure("vendor-size", f"{name} matches the digest but differs from the pinned size")
         receipt = entry["files"].get(name, {})
         if before[name] not in (None, f["sha256"]) and not (
                 receipt.get("owned") and before[name] == receipt.get("sha256")):
@@ -102,11 +121,11 @@ def install(ctx, record, row, hosts, dest, temp):
     for f in files:
         name = f["name"]
         if before[name] != f["sha256"]:
-            def progress(count, base=done, label=name):
-                ctx.progress(done=base + count, total=total, unit="bytes", text=label)
-            staged[name] = download(f, urls(row, f), hosts, temp, progress)
+            def advance(count, base=done, label=name):
+                progress(base + count, label)
+            staged[name] = download(f, urls(row, f), hosts, temp, advance)
         done += f["bytes"]
-        ctx.progress(done=done, total=total, unit="bytes", text=name)
+        progress(done, name)
     for name, prior in before.items():
         if contents(dest / name) != prior:
             foreign(ctx, name)
@@ -168,15 +187,18 @@ class Vendor(Step):
                     return False
                 for f in row["files"]:
                     if (entry["files"].get(f["name"], {}).get("sha256") != f["sha256"]
-                            or contents(dest / f["name"]) != f["sha256"]):
+                            or contents(dest / f["name"]) != f["sha256"]
+                            or (dest / f["name"]).stat().st_size != f["bytes"]):
                         return False
             return True
         except (OSError, KeyError, ValueError, TypeError, AttributeError):
             return False
 
     def run(self, ctx: Context) -> dict:
-        record = ctx.records.get(self.id, {}).get("record", {})
+        record = {}
         try:
+            record = ctx.records.get(self.id, {}).get("record", {})
+            validate_record(record)
             removing = ctx.options["remove_vendor"]
             hosts, selected = (set(), []) if removing else wanted(ctx, record)
             if not (selected or removing and record):
@@ -190,17 +212,25 @@ class Vendor(Step):
                 if removing:
                     remove(ctx, record, dest, temp)
                 else:
+                    total = sum(f["bytes"] for row in selected for f in row["files"])
+                    base = 0
                     for row in selected:
+                        size = sum(f["bytes"] for f in row["files"])
+
+                        def progress(count, label, offset=base, engine_size=size):
+                            ctx.progress((offset + count) / total, count, engine_size, "bytes", label)
+
                         try:
-                            install(ctx, record, row, hosts, dest, temp)
+                            install(ctx, record, row, hosts, dest, temp, progress)
                         except VendorFailure as exc:
                             ctx.warn(exc.code, str(exc), engine=row["engine"])
                         except OSError as exc:
                             report_disk(ctx, exc)
+                        base += size
             finally:
                 lock.release()
         except OSError as exc:
             report_disk(ctx, exc)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             ctx.warn("vendor-metadata", f"invalid vendor manifest or receipt: {exc}")
-        return record
+        return record if isinstance(record, dict) else {}

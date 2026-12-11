@@ -24,7 +24,9 @@ runtime's own rule, `runtime/core/base/folders.c`).
 
 ```
 <install>/
-  mtf-recomp(.exe)              the game's program, put in place by the last step
+  vendor-libs/                  accepted vendor libraries and their licences
+  tmp/vendor/                   private staging files while optional downloads run
+  mtf-recomp(.exe)              the game's program, put in place by `finish`
   mtf-recomp-new(.exe)          (while preparing) the program with the NRO, renamed over the one above at the end
   mtf-recomp-capture(.exe)      (while preparing) the program without the NRO: the capture and probe boots
   mtf-recomp-install.txt        the marker (the release puts it there; the runner refuses a folder without it)
@@ -46,7 +48,7 @@ runtime's own rule, `runtime/core/base/folders.c`).
 ```
 
 The programs sit beside the marker and the libraries they load because the runtime finds its folders from its own
-place: a program in `<data>` would not be an installation. Everything else is under `<data>`. The programs hold the
+place: a program in `<data>` would not be an installation. The optional libraries and their staging folder also sit under the installation. Game data lives under `<data>`. The programs hold the
 game's code (its lifted C, compiled): removing them and `<data>/game` returns the installation to a state with
 nothing of the game in it.
 
@@ -72,7 +74,7 @@ checkout adds its own places, and explicit overrides come first:
 | sdl3 | Windows: `<install>/SDL3.dll` (the capture and probe boots load it); Linux: the system's |
 
 Only the tools of the steps that will run are required (`Step.tools`). Fonts, the pipeline list and the libraries
-beside the program are not made by any step: they ship prebuilt, and the last step requires them.
+beside the program are not made by any step: they ship prebuilt, and `finish` requires them.
 
 ### A step
 
@@ -109,10 +111,10 @@ step runs when:
    `needs`, so a whole chain comes back: the NVN tables gone bring back the program without the NRO, which brings
    back the generated C).
 
-A step's record is removed from the state when it starts and written again when it ends: a step stopped while
+A required step's record is removed from the state when it starts and written again when it ends: a step stopped while
 running has no record, so the next run runs it again (rule 2) with every step that reads it (rule 4).
 
-The environment step runs whenever any other step runs. Otherwise a step is skipped and says why (`step` event,
+The environment step runs whenever another required preparation step runs. Otherwise a step is skipped and says why (`step` event,
 `state: skip`); when no step runs the run is `current` (`progress 1 Already built`).
 
 The state is `<data>/game/setup-state.json`: the copy used (path, size, date) and per step its key, its record, its
@@ -146,11 +148,11 @@ only the shaders not translated yet (the record says how many were reused).
 
 ### What an interrupted run leaves
 
-A first preparation that stops leaves no game: `ready.json` is written only by the last step. A preparation of an
+A first preparation stopped before `finish` leaves no ready marker. A preparation of an
 installation that already played (an update, a changed copy) keeps the earlier game as far as the tools allow:
 
-- The program is linked as `mtf-recomp-new` and renamed over `mtf-recomp` by the last step in one rename; the
-  program without the NRO has its own name. A stop before the last step leaves the earlier program.
+- The program is linked as `mtf-recomp-new` and renamed over `mtf-recomp` by `finish` in one rename; the
+  program without the NRO has its own name. A stop before `finish` leaves the earlier program.
 - The generated C, the objects, the extracted shaders and the translations are in folders the game never reads.
 - Where the tools write in place, the earlier game is not kept: the ExeFS (`extract`), the RomFS index (`romfs`), the
   NVN tables (`nvn`), the NRO (`capture`) and the shader pack (`shader-pack`: the earlier loose files removed, the
@@ -194,17 +196,18 @@ boots without graphics (`--gpu null`).
 | `vendor` | optional graphics files, after readiness | manifest and vendor receipts | `vendor-libs/` | |
 
 The NVN probe runs before the capture because the capture boot needs the tables. The program without the NRO is a
-transient output: the last step removes it, and a later run that needs it (the tables or the NRO gone) links it again.
+transient output: `finish` removes it, and a later run that needs it (the tables or the NRO gone) links it again.
 
 ### Optional vendor downloads
 
-The packaged manifest supplies a GitHub repository, a full commit and relative source path. Setup requests
+The packaged manifest selects the host operating system and architecture and supplies a GitHub repository, a full commit and relative source path. Setup requests
 `https://raw.githubusercontent.com/{owner}/{repo}/{commit}/{source}`. If the response is a Git LFS v1 pointer
 whose OID and size match the pin, it reads `https://media.githubusercontent.com/media/{owner}/{repo}/{commit}/{source}`.
 It never follows a URL from a pointer. These exact forms and Range responses were exercised over a loopback
 transport. The live binary endpoints, redirects and LFS status of individual binaries were not verified in this
 environment. Pointer detection uses the response bytes on either kind of repository.
-[GitHub LFS pointer format](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage)
+[GitHub LFS pointer format](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage) ·
+[Raw and media URL examples](https://stackoverflow.com/questions/45117476/access-download-on-git-lfs-file-via-raw-githubusercontent-com)
 
 Only HTTPS on exact hosts listed in the manifest is accepted. urllib follows up to four redirects with a
 15-second socket timeout. Connection errors, 408, 429, 5xx and short bodies get up to three attempts with
@@ -237,7 +240,7 @@ Setup verifies matching hand-installed bytes and records them with `owned: false
 whole engine unless its current bytes match an owned receipt from an earlier pin. An explicit
 `--vendor none --remove-vendor` rehashes names from receipts, removes only matching owned files (including their
 licences) and clears consent. Changed files are reported and retained. Ordinary deselection removes nothing.
-Temporary downloads can survive interruption and be reused. No temporary file is a final runtime filename.
+Setup validates ownership flags and digests before removing any file. Temporary downloads can survive interruption and be reused. No temporary file is a final runtime filename.
 
 #### Security review
 
@@ -256,7 +259,8 @@ the install filesystem. Downloaded code is never executed, loaded or probed by s
 Someone with concurrent write access to the installation can still swap a path between checks, edit the manifest
 or receipts, or replace a library after setup exits. The runtime deliberately supports local libraries. Use an
 installation writable only by trusted accounts. Publication is atomic per file. A stop during several renames
-can leave a mix of whole old and new files until the next accepted run finishes. An existing usable library may
+can leave a mix of whole old and new files until the next accepted run finishes. State and context writes create exclusive temporary files before renaming, so a pre-existing temp link cannot redirect
+a write. An existing usable library may
 therefore remain available following a refusal or warning.
 
 ### The memory rule
@@ -372,18 +376,25 @@ same program (`build.md#the-runtime-kit`). Differences:
 | Option | Default | What |
 |---|---|---|
 | `--install` | (required) | the installation folder (with its marker) |
-| `--data` | `RECOMPLAUNCHER_DATA`, else the installation | where everything but the programs is written |
+| `--data` | `RECOMPLAUNCHER_DATA`, else the installation | game data, setup state and logs |
 | `--game` | the recorded copy | the player's copy: a `.nup` or a dump folder |
 | `--force STEP`, `--from STEP` | | run a step again, with the steps that read its outputs (with `--from`, every later one) |
 | `--status` | | plan only |
 | `--cancel-file PATH` | | stop as soon as this file exists |
 | `--jobs N` | the processors the runner may use | compile jobs and the most shader workers |
 | `--clang`, `--kit` | the installation's | a developer's tools (also `MTF_CLANG`, `MTF_SETUP_KIT`, `MTF_VULKAN_SDK`) |
+| `--vendor` | `none` | wanted engines (`fsr`, `dlss`, or both separated by a comma) |
+| `--accept-licenses` | empty | vendors explicitly accepted in the front end for this pin (`amd`, `nvidia`, or both) |
+| `--remove-vendor` | off | with no engines selected, remove matching owned files and forget vendor consent |
 | `--echo` | off | the log to standard error too |
 | `--steps FILE` | `tools/setup/registry.py` | another file's `STEPS` (the tests' made-up steps) |
 | `MTF_SETUP_HEARTBEAT` | 25 | seconds of silence before a heartbeat event |
 
 ## How to test it
+
+- `uv run python -m unittest tests.test_setup_vendor tests.test_vendor_runtimes` exercises the real runner with a
+  stand-in readiness step, a loopback server, invented pins and generated byte streams. It also checks the shipped
+  platform rows and licence ticks against the documented RecompLauncher fragment. No vendor or game files are needed.
 
 - Without the game (in the gate's unit tests, Windows and Linux): `tests/test_setup_units.py` (the code table, the
   exit codes, the plan and its keys, transient steps, the space a plan needs, the memory rule, the processor check's
@@ -430,5 +441,6 @@ same program (`build.md#the-runtime-kit`). Differences:
 | `tools/setup/cpu_level.py`, `vulkan.py` | The processor check, the Vulkan device check |
 | `tools/setup/workers.py` | The memory rule |
 | `tools/setup/codes.py`, `events.py`, `frontends.py` | `setup-events.md` |
+| `tools/setup/vendor_manifest.py`, `vendor_transfer.py` | Platform pins, HTTPS policy, resumable staging and verification |
 | `tools/setup/steps/*.py` | One file per step; `_tools.py` and `_link.py` what steps share |
 | `tools/setup/dev_install.py` | An installation folder from a checkout's build |

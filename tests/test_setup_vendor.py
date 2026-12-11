@@ -75,6 +75,21 @@ class TransferTest(unittest.TestCase):
             self.fetch((200, self.body))
         self.assertEqual(len(self.server.requests), 2)
 
+    def test_pointer_signature_inside_a_resumed_binary_is_payload(self):
+        prefix = b"binary prefix"
+        body = prefix + transfer.POINTER + b"payload"
+        self.file.update(bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+        (self.temp / (self.file["sha256"] + ".part")).write_bytes(prefix)
+        self.assertEqual(self.fetch(("range", body)).read_bytes(), body)
+
+    def test_redirect_limit_applies_even_on_an_allowed_host(self):
+        for index in range(5):
+            self.server.responses[f"/hop{index}"] = [(302, f"https://raw.test/hop{index + 1}".encode())]
+        with self.assertRaises(transfer.VendorFailure) as e:
+            self.fetch((302, b"https://raw.test/hop0"))
+        self.assertEqual(e.exception.code, "vendor-http")
+        self.assertNotIn(("/hop5", None), self.server.requests)
+
     def test_lfs_pointer_requests_pinned_media(self):
         pointer = "version https://git-lfs.github.com/spec/v1\n"
         pointer += f"oid sha256:{self.file['sha256']}\nsize {len(self.body)}\n"
@@ -276,3 +291,70 @@ class VendorSetupTest(unittest.TestCase):
         args = parse(["--install", ".", "--vendor", "dlss", "--vendor", "fsr", "--accept-licenses", "amd"])
         self.assertEqual(args.vendor, ["dlss", "fsr"])
         self.assertEqual(args.accept_licenses, ["amd"])
+
+
+    def test_staged_licence_and_loader_stay_private_when_last_file_fails(self):
+        self.server.responses[self.paths[1]] = [(200, b"x" * len(self.bodies[1]))]
+        events = self.invoke(*self.accept)
+        self.assertIn("vendor-hash", [e.get("code") for e in events])
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertEqual(self.state()["amd"]["files"], {})
+        self.server.responses[self.paths[1]] = [(200, self.bodies[1])]
+        self.server.requests.clear()
+        self.invoke()
+        self.assertEqual(self.server.requests, [(self.paths[1], None)])
+
+    def test_crash_after_rename_recovers_ownership_from_checkpoint(self):
+        registry = self.root / "steps.py"
+        with registry.open("a", encoding="utf-8") as f:
+            f.write("import os\n"
+                    "replace = os.replace\n"
+                    "def stop_after_publish(src, dst):\n"
+                    "    replace(src, dst)\n"
+                    f"    if Path(dst).name == {self.row['license_file']!r}:\n"
+                    "        os._exit(91)\n"
+                    "os.replace = stop_after_publish\n")
+        events = self.invoke(*self.accept)
+        self.assertEqual(events[-1]["exit"], 0)
+        self.assertIn("vendor-step", [e.get("code") for e in events])
+        self.assertEqual(self.state()["amd"]["pending"]["name"], self.row["license_file"])
+        self.invoke()
+        self.assertNotIn("pending", self.state()["amd"])
+        self.assertTrue(self.state()["amd"]["files"][self.row["license_file"]]["owned"])
+        self.invoke("--remove-vendor", wanted=False)
+        self.assertFalse(list(self.dest.iterdir()))
+
+    def test_existing_hard_link_is_never_used_as_a_writable_partial(self):
+        parts = self.install / "tmp/vendor"
+        parts.mkdir(parents=True)
+        victim = self.root / "another-file"
+        victim.write_bytes(b"keep me")
+        (parts / (self.row["files"][-1]["sha256"] + ".part")).hardlink_to(victim)
+        events = self.invoke(*self.accept)
+        self.assertIn("vendor-destination", [e.get("code") for e in events])
+        self.assertFalse(self.server.requests)
+        self.assertEqual(victim.read_bytes(), b"keep me")
+
+
+    def test_invalid_ownership_receipt_cannot_delete_manual_file(self):
+        self.invoke(*self.accept)
+        path = self.data / "game/setup-state.json"
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        name = self.row["files"][0]["name"]
+        saved["steps"]["vendor"]["record"]["amd"]["files"][name]["owned"] = "false"
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        events = self.invoke("--remove-vendor", wanted=False)
+        self.assertIn("vendor-metadata", [e.get("code") for e in events])
+        self.assertEqual(len(list(self.dest.iterdir())), 3)
+
+
+    def test_requesting_both_engines_only_fetches_for_accepted_vendor(self):
+        nvidia = json.loads(MANIFEST.read_text(encoding="utf-8"))["runtimes"][1]
+        nvidia["platform"] = self.row["platform"]
+        self.pins["runtimes"].append(nvidia)
+        self.pin()
+        events = self.invoke("--vendor", "dlss", *self.accept)
+        questions = [e["fields"]["vendor"] for e in events if e.get("code") == "vendor-license"]
+        self.assertEqual(questions, ["nvidia"])
+        self.assertEqual({p for p, _ in self.server.requests}, set(self.paths))
+        self.assertEqual(self.state().keys(), {"amd"})

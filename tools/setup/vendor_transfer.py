@@ -102,7 +102,7 @@ def receive(response, part, offset, file, progress, raw):
     else:
         raise VendorFailure("vendor-http", f"unexpected HTTP status {response.status}")
     first = read_chunk(response, len(POINTER))
-    if raw and first == POINTER:
+    if raw and offset == 0 and first == POINTER:
         pointer = first + read_chunk(response, 1024)
         match = re.fullmatch(rb"version https://git-lfs.github.com/spec/v1\r?\noid sha256:([0-9a-f]{64})"
                              rb"\r?\nsize (\d+)\r?\n?", pointer)

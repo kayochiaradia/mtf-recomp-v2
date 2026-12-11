@@ -108,7 +108,7 @@ TABLE: tuple[Code, ...] = (
     _w("vendor-unavailable", "The vendor publishes no runtime for this platform at this pin",
        "choose another upscaler"),
     _w("vendor-metadata", "The vendor manifest or setup receipt is invalid",
-       "repair setup from the release package"),
+       "repair setup, or back up and reset the damaged setup state"),
     _w("vendor-step", "Optional setup stopped before it could finish",
        "retry setup or report the failure with the log"),
     _w("vulkan-missing", "no Vulkan 1.3 graphics device was found; the preparation goes on but the game will not start",

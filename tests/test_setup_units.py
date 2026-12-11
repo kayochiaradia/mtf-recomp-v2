@@ -246,6 +246,16 @@ class StateAndLayoutTest(unittest.TestCase):
             self.assertEqual(state.load(p)[0]["steps"]["a"]["key"], "k")
             self.assertFalse(p.with_name(p.name + ".tmp").exists())
 
+    def test_state_write_keeps_a_preexisting_temp_link_untouched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original"
+            original.write_bytes(b"keep")
+            (root / "setup-state.json.tmp").hardlink_to(original)
+            state.save(root / "setup-state.json", state.empty())
+            self.assertEqual(original.read_bytes(), b"keep")
+            self.assertEqual(state.load(root / "setup-state.json"), (state.empty(), ""))
+
     def test_the_marker_is_the_runtimes(self):
         header = (ROOT / "runtime" / "core" / "base" / "folders.h").read_text(encoding="utf-8")
         self.assertIn(f'#define FOLDERS_MARKER "{layout.MARKER}"', header)
