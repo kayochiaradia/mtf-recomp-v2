@@ -1,4 +1,6 @@
-"""Validate installer pins without fetching binaries. Run python -m unittest discover -s tests -p test_vendor_runtimes.py.
+"""Validate installer pins without fetching binaries.
+
+Run python -m unittest discover -s tests -p test_vendor_runtimes.py.
 """
 
 import json

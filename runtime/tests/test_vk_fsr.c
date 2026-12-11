@@ -18,6 +18,7 @@ static struct {
 static const ViewInput *expected;
 static bool expect_reset;
 static ViewSession session;
+static unsigned barrier_calls;
 static const uint64_t ids[] = {0x971a, 0x6712, 0x354a};
 static const char *const names[] = {"3.1.6", "4.1.2", "4.1.2 INT8"};
 
@@ -91,14 +92,29 @@ static void image(FfxResource r, const ViewSurface *s, unsigned format, unsigned
     CHECK_EQ(r.type, FFX_TEXTURE2D);
     CHECK_EQ(r.format, format);
     CHECK_EQ(r.usage, usage);
-    CHECK_EQ(r.state, FFX_COMMON);
+    CHECK_EQ(r.state, usage == FFX_STORAGE ? FFX_UAV : FFX_COMPUTE_READ);
     CHECK(r.depth == 1 && r.mips == 1 && !r.flags);
     check_extent((VkExtent2D){r.width, r.height}, s->rect.extent);
     CHECK(!s->rect.offset.x && !s->rect.offset.y);
 }
+static VKAPI_ATTR void VKAPI_CALL barriers(VkCommandBuffer cb, const VkDependencyInfo *dep) {
+    bool entering = !(barrier_calls++ % 2);
+    CHECK_EQ((uintptr_t)cb, 17);
+    const ViewInput *v = expected;
+    CHECK_EQ(dep->imageMemoryBarrierCount, 4u + !!v->reactive.image + !!v->transparency.image + !!v->exposure.image);
+    for (unsigned i = 0; i < dep->imageMemoryBarrierCount; i++) {
+        const VkImageMemoryBarrier2 *b = &dep->pImageMemoryBarriers[i];
+        VkImageLayout layout = b->image == v->output.image ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        CHECK_EQ(b->oldLayout, entering ? VK_IMAGE_LAYOUT_GENERAL : layout);
+        CHECK_EQ(b->newLayout, entering ? layout : VK_IMAGE_LAYOUT_GENERAL);
+        CHECK_EQ(b->subresourceRange.aspectMask, b->image == v->depth.image ? VK_IMAGE_ASPECT_DEPTH_BIT :
+                                                                             VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+}
 static uint32_t dispatch(void **ctx, FfxHeader *header) {
     FfxDispatch *d = (FfxDispatch *)header;
     const ViewInput *v = expected;
+    CHECK(barrier_calls % 2 == 1);
     unsigned rgba = v->domain == VIEW_LINEAR ? FFX_RGBA16F : FFX_RGBA8;
     CHECK(header->type == FFX_DISPATCH && !header->next && d->cb == (VkCommandBuffer)(uintptr_t)17);
     image(d->color, &v->color, rgba, 0);
@@ -223,6 +239,9 @@ static void cameras(void) {
 }
 
 static void t_fake(Cpu *cpu) {
+    PFN_vkCmdPipelineBarrier2 saved = vkCmdPipelineBarrier2;
+    vkCmdPipelineBarrier2 = barriers;
+    barrier_calls = 0;
     char mode[64], sharp[20];
     snprintf(mode, sizeof mode, "%s", cfg_str("vk-fsr-mode"));
     snprintf(sharp, sizeof sharp, "%lld", cfg_int("vk-fsr-sharpness"));
@@ -271,6 +290,8 @@ static void t_fake(Cpu *cpu) {
         }
         end();
     }
+    CHECK_EQ(barrier_calls, 2 * fake.evaluations);
+    vkCmdPipelineBarrier2 = saved;
     cfg_set("vk-fsr-mode", mode, "FSR test");
     cfg_set("vk-fsr-sharpness", sharp, "FSR test");
 }

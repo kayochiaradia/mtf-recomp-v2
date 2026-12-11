@@ -2,14 +2,15 @@
 // doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
 #pragma once
 #include <stdbool.h>
-#include "vk_view.h"
+#include <stddef.h>
+#include "vk_load.h"
 
 enum {
     FFX_VERSIONS = 4, FFX_OVERRIDE = 5, FFX_PROVIDER = 6,
     FFX_UPSCALE = 0x10000, FFX_DISPATCH = 0x10001, FFX_SIZE = 0x10003,
     FFX_API_VERSION = 0x1000b, FFX_BACKEND = 0x1000003, FFX_SDK = (4 << 22) | (1 << 12) | 2,
     FFX_HDR = 1, FFX_INVERTED = 8, FFX_INFINITE = 16, FFX_AUTO_EXPOSURE = 32, FFX_NONLINEAR = 256,
-    FFX_SRGB = 2, FFX_COMMON = 1, FFX_TEXTURE2D = 2, FFX_STORAGE = 2, FFX_DEPTH = 4,
+    FFX_SRGB = 2, FFX_UAV = 2, FFX_COMPUTE_READ = 4, FFX_TEXTURE2D = 2, FFX_STORAGE = 2, FFX_DEPTH = 4,
     FFX_RGBA16F = 4, FFX_RG32F = 6, FFX_RGBA8 = 10, FFX_RG16F = 18, FFX_R8 = 25, FFX_R32F = 28
 };
 typedef struct FfxHeader { uint64_t type; struct FfxHeader *next; } FfxHeader;

@@ -1,6 +1,7 @@
 // One FidelityFX device session. The worker publishes the probe result to the replay thread.
 #pragma once
 #include "vk_ffx.h"
+#include "vk_view.h"
 
 void vk_fsr_start(void);
 void vk_fsr_probe(FfxLoader loader, int storage_supported);

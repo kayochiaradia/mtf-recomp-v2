@@ -1,5 +1,6 @@
 // Load the provider and loader from the same selected directory before binding the FidelityFX API.
 #include <string.h>
+#include "platform/platform.h"
 #include "vk_ffx.h"
 #include "vk_vendor_lib.h"
 

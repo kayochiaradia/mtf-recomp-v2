@@ -65,7 +65,37 @@ static int camera_init(const ViewInput *v, void **state) {
 static FfxResource resource(const ViewSurface *s, unsigned format, unsigned usage) {
     if (!s->image) return (FfxResource){0};
     return (FfxResource){(void *)s->image, FFX_TEXTURE2D, format, s->extent.width, s->extent.height,
-                         1, 1, 0, usage, FFX_COMMON};
+                         1, 1, 0, usage, usage == FFX_STORAGE ? FFX_UAV : FFX_COMPUTE_READ};
+}
+
+// Stage 4 lends GENERAL images. AMD specifies shader-read-only inputs and a GENERAL storage output.
+// Return them to the contract even if the SDK declines the dispatch.
+static void layouts(VkCommandBuffer cb, const ViewInput *v, bool entering) {
+    const ViewSurface *inputs[] = {&v->color, &v->depth, &v->motion,
+        v->exposure_mode == VIEW_EXPOSURE_IMAGE ? &v->exposure : NULL, &v->reactive, &v->transparency, &v->output};
+    VkImageMemoryBarrier2 barriers[7];
+    unsigned count = 0;
+    for (unsigned i = 0; i < sizeof inputs / sizeof *inputs; i++) {
+        const ViewSurface *s = inputs[i];
+        if (!s || !s->image) continue;
+        unsigned j = 0;
+        while (j < count && barriers[j].image != s->image) j++;
+        if (j < count) continue;   // the producer can supply a single image for both masks
+        bool output = s == &v->output;
+        VkImageLayout layout = output ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkAccessFlags2 access = output ? VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        VkAccessFlags2 any = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        barriers[count++] = (VkImageMemoryBarrier2){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = entering ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstStageMask = entering ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .srcAccessMask = entering ? any : access, .dstAccessMask = entering ? access : any,
+            .oldLayout = entering ? VK_IMAGE_LAYOUT_GENERAL : layout, .newLayout = entering ? layout : VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = s->image, .subresourceRange = {s->aspect, 0, 1, 0, 1}};
+    }
+    VkDependencyInfo dep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                            .imageMemoryBarrierCount = count, .pImageMemoryBarriers = barriers};
+    vkCmdPipelineBarrier2(cb, &dep);
 }
 
 // doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
@@ -87,7 +117,10 @@ static int evaluate(void *state, VkCommandBuffer cb, const ViewInput *v) {
     float far = v->planes == VIEW_INFINITE_FAR ? FLT_MAX : v->far_plane;
     d.near_plane = v->depth_direction == VIEW_NEAR_AT_ONE ? far : v->near_plane;
     d.far_plane = v->depth_direction == VIEW_NEAR_AT_ONE ? v->near_plane : far;
-    if (!vk_fsr_dispatch(&camera->context, &d)) return 0;
+    layouts(cb, v, true);
+    int ok = vk_fsr_dispatch(&camera->context, &d);
+    layouts(cb, v, false);
+    if (!ok) return 0;
     camera->reset = false;
     return 1;
 }

@@ -28,7 +28,8 @@ const char *vk_fsr_status(void) {
 }
 
 static int refuse(const char *why) {
-    snprintf(reason, sizeof reason, "%s", why);
+    if (vk_fsr_ready()) snprintf(reason, sizeof reason, "%s: %s", version, why);
+    else snprintf(reason, sizeof reason, "%s", why);
     rt_log("fsr: %s; keeping original rendering", reason);
     publish(REFUSED);
     return 0;
