@@ -64,8 +64,9 @@ NVIDIA 621.47, Windows 11, 2560x1440, Free Play on the Academy clay court, main 
 
 1. **Queued at the registration.** `nvnTexturePoolRegisterTexture` tells the back end every registration
    (`GfxBackend.texture_registered`, not `RegisterImage`: the GPU writes those). A compressed colour texture (ASTC or
-   BC) of one sample, without the flags of a texture the GPU writes (display, video decode, image, compressible,
-   sparse, linear render target), in a pool that is not virtual (its pages move), whose storage is new, is queued.
+   BC) of one sample, without the display, video decode or sparse flag (the image flag does not count: this game sets
+   it on every compressed texture it registers, 5,184 of 5,200 on the court route of 2026-12-11, and a compressed
+   format is neither a render target nor a storage image; a copy into one is seen as a GPU write), in a pool that is not virtual (its pages move), whose storage is new, is queued.
    Uncompressed formats never are: a render target, or memory the game also reads through another format, may be one,
    and making its image ahead would change which description makes it. The end line counts each reason.
 2. **Prepared by helpers.** Up to seven `vk-tex-prefetch` threads (`--vk-astc-threads` lanes less the replay

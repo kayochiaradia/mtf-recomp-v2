@@ -528,7 +528,11 @@ static void t_restart(Cpu *c) {
         be->pool(&p, 1);
         NvnTexView v[4];
         for (int i = 0; i < 4; i++) v[i] = tex_at(&p, i, NVN_FORMAT_RGBA_ASTC_6x5, 512, 300, 1, 4);
+        v[1].d.flags = NVN_TEXTURE_FLAGS_IMAGE;   // the game's compressed textures all carry it: still queued
+        NvnTexView sparse = tex_at(&p, 4, NVN_FORMAT_RGBA_ASTC_6x5, 512, 300, 1, 4);
+        sparse.d.flags = NVN_TEXTURE_FLAGS_SPARSE;
         if (round == 1) vk_tex_prefetch_test_hold(v[0].gpu);   // the end comes while a helper is held there
+        registered(be, 9, &sparse);
         for (int i = 0; i < 4; i++) registered(be, (uint32_t)(1 + i), &v[i]);
         if (round == 1) CHECK(vk_tex_prefetch_test_held(10 * SECOND));
         if (round == 2) CHECK(vk_tex_prefetch_idle(30 * SECOND));
@@ -538,6 +542,7 @@ static void t_restart(Cpu *c) {
         if (base >= 0) CHECK_EQ(helpers_alive(), 0);
         VkTexPrefetchCounts n = counts();   // the start that ended: what it did, read after its end
         CHECK_EQ(n.queued, 4);
+        CHECK_EQ(n.skip_flags, 1);
         CHECK_EQ(n.held, 0);
     }
     vk_tex_prefetch_test_hold(0);

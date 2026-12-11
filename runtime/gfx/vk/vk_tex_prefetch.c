@@ -358,15 +358,16 @@ static void start_helpers(void) {   // g_lock held; the first texture queued
 enum { OK_ASTC, OK_OTHER, NO_UNCOMPRESSED, NO_FLAGS, NO_KIND, NO_MEMORY };
 
 static int eligible(const NvnTexView *v, int *cpu_visible) {
-    const uint32_t written = NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE | NVN_TEXTURE_FLAGS_IMAGE |
-                             NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_SPARSE |
-                             NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET;
+    // This game sets IMAGE on every compressed texture it registers (5,184 of 5,200 on the court route, 2026-12-11):
+    // a compressed format is no render target and no storage image, so that flag says nothing here. A copy into one
+    // is seen by vk_pool_wrote.
+    const uint32_t written = NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE | NVN_TEXTURE_FLAGS_SPARSE;
     const VkFmt *f = vk_format(v->d.format);
-    if ((uint32_t)v->d.flags & written) return NO_FLAGS;
     if (v->d.target == NVN_TEXTURE_TARGET_BUFFER || v->d.samples > 1 || !f->vk || !f->bpb || !v->L.size ||
         (f->flags & (VKF_DEPTH | VKF_STENCIL)))
         return NO_KIND;
     if (!(f->flags & VKF_COMPRESSED)) return NO_UNCOMPRESSED;
+    if ((uint32_t)v->d.flags & written) return NO_FLAGS;
     if (!gfx_gpu_to_host(v->gpu, NULL)) return NO_MEMORY;
     int pf = vk_pool_flags(v->gpu);   // as make_tex reads it
     *cpu_visible = pf >= 0 && !(pf & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
@@ -589,7 +590,7 @@ void vk_tex_prefetch_start(void) {
 
 static void log_counts(const VkTexPrefetchCounts *c, uint64_t drawn, uint64_t changed, uint64_t never) {
     rt_log("vk tex prefetch: %llu registrations; %llu storages queued (%llu ASTC, %llu other compressed); not queued: "
-           "%llu uncompressed, %llu written by the GPU by their flags, %llu of another kind or pool, %llu in no pool",
+           "%llu uncompressed, %llu compressed with a display, video or sparse flag, %llu of another kind or pool, %llu in no pool",
            (unsigned long long)c->registered, (unsigned long long)c->queued, (unsigned long long)c->astc,
            (unsigned long long)c->other, (unsigned long long)c->skip_uncompressed, (unsigned long long)c->skip_flags,
            (unsigned long long)c->skip_kind, (unsigned long long)c->skip_memory);
