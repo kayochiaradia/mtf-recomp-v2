@@ -206,6 +206,24 @@ markings and other stationary features to compare the same area through several 
 patch at the service position could be verified in that interval. Loading a footprint texture or issuing the
 grass draw alone does not establish whether wear accumulates over a full match.
 
+## The grass and the footprints
+
+The grass program samples two 1024x1024 maps the game owns: a squeeze map (signed RGBA8; its x and y bend the blade
+tips) and a mask map (which blade type grows at a point, or none). On a tennis court the game clears each once, the
+squeeze map to (0, 0, 1, 1) and the mask to (3/255, 3/255, 0, 0), and draws into neither again: the pass that stamps
+the squeeze brush runs only when the stage has a level object, which a stage whose path holds `/court/` never has, and
+that pass erases the previous frame's stamps before drawing the current ones, so it bends blades under something and
+keeps no wear. Both maps staying uniform through a match is therefore the game's behaviour, not a lost draw.
+
+Footprint decals are another system: the step handler adds one only on two court ids (the Stadium's clay is one), so
+clay shows them and grass does not.
+
+Measured 2026-12-11 at ab0c871 (i9-11900K, RTX 5080, driver 621.47), Free Play on the Stadium, the player run left
+and right for 20 points: with `--fnprof 1`, on grass the squeeze job ran every frame (3,345 times), the step handler
+60 times, the footprint adder 0 times; on clay the adder ran 80 times and the footprint draw 1,969 times. A frame
+traced with `--vk-trace` on each: 9 decal draws on clay, none on grass, both grass maps at their clear colours.
+What the console shows on grass was not captured.
+
 ## How this was measured
 
 ```
