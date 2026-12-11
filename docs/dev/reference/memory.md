@@ -46,7 +46,8 @@ know which pages the CPU wrote since it last looked. `plat_mem_written(addr, n, 
 of a range written since the last reset (and resets them). On Windows every reservation and `plat_mem_alloc` block is
 made with `MEM_WRITE_WATCH` and the call is `GetWriteWatch`: the kernel marks pages as they are written, at no cost to
 the writes. Linux returns -1 (not tracked yet: soft-dirty bits or userfaultfd would do it); the back end then reads
-pools in place and has no copy mode.
+pools in place and has no copy mode. `plat_mem_reserve_any` (address space anywhere, no tracking, committed page by
+page with `plat_mem_commit`) is for what nothing asks about: the dispatch table (`loader.md#dispatch`).
 
 ### Heap
 

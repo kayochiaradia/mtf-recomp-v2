@@ -81,6 +81,15 @@ the guest's setjmp owners (`threads.md#leaving-guest-code`), then is a fatal err
 symbol (a symbol names an address only inside its own size). 49,496 lifted functions are in the tables for 1.1.1.
 Every indirect call also checks `cpu->preempt` (`threads.md#virtual-cores`).
 
+An empty slot is `0` (the anchor is not a guest function, so offset 0 is never a real entry; `fill` refuses it), and a
+table is reserved whole but committed only up to the last function start of the last module that has functions: each
+range keeps `ext`, the end of what is committed, and the lookup's range check tests against `ext`, so an address
+past it (the NRO's slot before `nn::ro` loads it, a module's data, the host window's unused tail) misses as before
+and never touches a page that is not there. `rt_dispatch_add` commits the new pages, fills them, and only then
+publishes the new `ext` (release store; the lookup's load is an acquire), so a thread that sees the extent finds
+every entry. The table is `plat_mem_reserve_any` memory (no write tracking: nothing asks which pages of it were
+written), committed with `plat_mem_commit`.
+
 ### The game glue
 
 The runtime is built either with a game's generated C (`runtime/core/boot/game_glue.c`, which includes
@@ -117,6 +126,21 @@ which relocates and links every module, resolves imports by name in load order (
 | Unresolved strong names | fail only when called | the trap names the symbol and the caller |
 | rtld | its callbacks and the lookup slot | played by host code |
 | Code pages | read-only | the host never executes them (the lifted C runs instead) |
+| Dispatch table (host only) | none on the console | 158 MiB of address space, of which about 49 MiB committed and 25 MiB in RAM (measured, below), not 158 resident |
+
+Measured (plano-19 M2): i9-11900K, 63.8 GiB, Windows 11 26200, NVIDIA driver as of 10/12/2026, main menu after 45 s,
+`--gpu vulkan --audio null`, own copy of a save, three runs of each build interleaved on 10/12/2026 21:2x-21:5x, base
+commit cc63e76 against the same plus this change. The end-of-run account's "unclaimed private allocation" row for
+the table went from 158.0 committed / 158.0 in RAM (all three runs) to 48.9 committed / 25.1 in RAM (the table is main
++ sdk, 30.4 MiB with their data, plus the NRO's code, 19 MiB). Private working set 952.0, 892.0, 953.1 MiB before
+(median 952.0), 766.9, 818.9, 818.0 after (median 818.0): -134 MiB. Private commit 2195.8, 2145.6, 2198.3 before
+(median 2195.8), 2035.2, 2088.2, 2088.7 after (median 2088.2): -108 MiB. The indirect call (`rt_dispatch`, avx2):
+disassembly 45 lines before, 44 after, the same 10-instruction loop over ranges, the same single indirect `jmp`;
+speed from a stand-alone micro-benchmark (`rt_dispatch` over a table of 50,000 functions scattered over 42 MiB plus
+an empty 128 MiB slot, 40 million random indirect calls per repetition, avx2, `-O2`, `dispatch.c` of each side linked
+to the same driver, four before/after pairs interleaved, 9 repetitions each): median 16.29, 16.13, 15.95, 15.94 ns
+per call before and 15.92, 16.13, 16.30, 16.04 after; repetition spread within a run 15.8-17.2 ns. No difference
+beyond the run-to-run spread (the cost is the cache miss on the table entry, which is the same entry on both sides).
 
 ## Options
 
@@ -131,6 +155,16 @@ which relocates and links every module, resolves imports by name in load order (
   in both variants.
 - The boot itself: `build/bin/avx2/mtf-recomp.exe --timeout 20` must log both modules linked with 1 unresolved name
   in `main` and reach the NRO capture (exit 0).
+- Self-tests `dispatch-lookup` and `dispatch-add` (`runtime/tests/test_dispatch.c`): every function start of the
+  synthetic module and every host function resolves to its function; every other 4-aligned address of the module,
+  the misaligned ones, the empty slot and the addresses outside every module give NULL (the lookup's miss, which
+  `rt_dispatch` turns into the fatal error naming the caller) without a fault; a module added at run time into the
+  empty slot, with functions on the first page, the next page and the very last word of the slot, is found, and
+  everything else around it still gives NULL. They run in both variants and on Linux (`docs/dev/setup.md`: 145 tests
+in WSL Ubuntu 24.04, clang 18.1.3, 10/12/2026, both variants, both pass; there `mem-account` fails
+(`test_account.c:43`, committed bytes 2 MiB against 8 MiB) on the base commit too, unrelated to this change).
+- `rt_dispatch`'s code has the same instruction count: `llvm-objdump -d --disassemble-symbols=rt_dispatch` on the
+  executable, compared with the one before the change.
 - Self-test `gfx-nvn-procs` (`runtime/tests/test_gfx.c`): the overrides' tables are registered and
   `nvnBootstrapLoader`'s entry answers through the registry.
 
@@ -142,5 +176,5 @@ which relocates and links every module, resolves imports by name in load order (
 
 ## Code files
 
-`runtime/core/loader/nso.c`, `link.c`, `npdm.c`, `module.h`, `npdm.h`, `override.c/.h`; `runtime/sdk/override/`; `runtime/core/boot/boot.c`, `boot.h`,
+`runtime/cpu/dispatch.c`, `runtime/tests/test_dispatch.c`; `runtime/core/loader/nso.c`, `link.c`, `npdm.c`, `module.h`, `npdm.h`, `override.c/.h`; `runtime/sdk/override/`; `runtime/core/boot/boot.c`, `boot.h`,
 `game.h`, `game_glue.c`, `game_none.c`; `runtime/cpu/dispatch.c`, `dispatch.h`, `hostfn.c`, `hostfn.h`.
