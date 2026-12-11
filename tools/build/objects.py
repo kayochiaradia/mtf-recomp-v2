@@ -9,7 +9,8 @@ dependencies.
 doc: docs/dev/reference/build.md#how-it-works
 
 Usage (from the two scripts): b = Builder(clang, target, obj_dir, jobs); b.run([(src, obj, flags), ...]);
-b.errors lists what failed. A Linux target from Windows runs clang (and the archiver) in WSL (`b.cmd`, `b.path`).
+b.errors lists what failed; b.progress = f makes each finished unit call f(units done, units) (the installer's link
+steps show it). A Linux target from Windows runs clang (and the archiver) in WSL (`b.cmd`, `b.path`).
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -44,6 +47,10 @@ class Builder:
         self.compiled = 0
         self.cached = 0
         self.errors: list[str] = []
+        self.progress: Callable[[int, int], None] | None = None
+        self._done = 0
+        self._total = 0
+        self._lock = threading.Lock()
 
     def cmd(self, args: list[str]) -> list[str]:
         return self.tool(["clang" if self.via_wsl else self.clang, *args])
@@ -78,6 +85,8 @@ class Builder:
             self.cached += 1
             return
         o.parent.mkdir(parents=True, exist_ok=True)
+        # the key goes first: an object left by a compile that did not end is never taken for a current one
+        o.with_suffix(".key").unlink(missing_ok=True)
         args = [*flags, "-MMD", "-MF", self.path(o.with_suffix(".d")), "-c", self.path(src), "-o", self.path(o)]
         r = subprocess.run(self.cmd(args), capture_output=True, text=True, encoding="utf-8", errors="replace",
                            check=False, cwd=ROOT)  # fmt: skip
@@ -89,11 +98,20 @@ class Builder:
         o.with_suffix(".key").write_text(key, encoding="utf-8")
         self.compiled += 1
 
+    def _unit(self, u: tuple[Path, Path, list[str]]) -> None:
+        self.compile(*u)
+        if self.progress:
+            with self._lock:
+                self._done += 1
+                done = self._done
+            self.progress(done, self._total)
+
     def run(self, units: list[tuple[Path, Path, list[str]]]) -> None:
         # the biggest sources first, so the longest compiles start early
         units = sorted(units, key=lambda u: -u[0].stat().st_size)
+        self._done, self._total = 0, len(units)
         with ThreadPoolExecutor(self.jobs) as pool:
-            list(pool.map(lambda u: self.compile(*u), units))
+            list(pool.map(self._unit, units))
 
 
 def dependencies(text: str, via_wsl: bool = False) -> list[str]:

@@ -20,9 +20,13 @@ docs/dev/reference/vk-shaders.md#the-static-pack) and, after a run over some key
 folder already has one, so that a translation made again does
 not leave it older than its files.
 
+Each translation's files are written under temporary names and renamed when whole, so a run that stops leaves
+whole translations only; translate_folder (the installer's shader step: tools/setup/steps/shader_translate.py)
+translates only the keys whose two files are not there yet, so such a run resumes.
+
 Usage: uv run python tools/shaders/translate_all.py [--shaders build/shaders] [--out DIR] [--jobs N]
        [--flow-seeds 16] [--cli N] [--only PREFIX...] [--glsl] [--check] [--pack auto|yes|no]
-The outputs are the game's: they stay under build/.
+The outputs are the game's: they stay under build/ (an installation's: under its data folder).
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ import statistics
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -48,6 +53,7 @@ from sm86.spirv.sdk import SdkMissing  # noqa: E402
 from sm86.spirv.shaderc import Shaderc  # noqa: E402
 from sm86.spirv.validate import Validator  # noqa: E402
 from tools.shaders import pack as shader_pack  # noqa: E402
+from tools.shaders.memory import peak_bytes  # noqa: E402
 
 # doc: docs/dev/reference/sm86-translator.md#failures
 # Failures the gate accepts: a cause (its normalised text, as the table's `cause` column) -> why and who takes it
@@ -74,7 +80,22 @@ def _init(choice: str, spec_path: str, job: dict) -> None:
     _JOB = job
 
 
+def _write(path: Path, data: bytes) -> None:
+    """data into path through a temporary file, renamed when whole."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def one(key: str) -> dict:
+    """A shader's row; its translation written when out is set (the .json first, the .spv last: a key whose two
+    files are there is whole). The row's `peak` is this worker's peak memory so far (not a table column)."""
+    row = _one(key)
+    row["peak"] = peak_bytes()
+    return row
+
+
+def _one(key: str) -> dict:
     assert _PIPE is not None
     store, out = ShaderStore(_JOB["shaders"]), Path(_JOB["out"]) if _JOB["out"] else None
     row = {c: "" for c in COLUMNS} | {"key": key}
@@ -89,7 +110,7 @@ def one(key: str) -> dict:
                       "detail": repr(e)}  # fmt: skip
     row |= {"stage": r.stage, "instructions": r.instructions, **{f"ms_{s}": r.ms.get(s, "") for s in STEPS}}
     if out and r.glsl and (_JOB["glsl"] or not r.ok):
-        (out / f"{key}.glsl").write_text(r.glsl, encoding="utf-8")
+        _write(out / f"{key}.glsl", r.glsl.encode("utf-8"))
     if not r.ok:
         return row | {"status": r.step, "cause": cause_of(r.step, r.detail), "detail": r.detail}
     row |= {"status": "ok", "flow": Pipeline.flow_check(r, _JOB["seeds"]) if _JOB["seeds"] else "",
@@ -99,8 +120,8 @@ def one(key: str) -> dict:
     text = json.dumps(r.interface, indent=1)
     row["json_bytes"] = len(text)  # counted with --check too, where nothing is written
     if out:
-        (out / f"{key}.spv").write_bytes(r.spv)
-        (out / f"{key}.json").write_text(text, encoding="utf-8")
+        _write(out / f"{key}.json", text.encode("utf-8"))
+        _write(out / f"{key}.spv", r.spv)
     return row
 
 
@@ -118,6 +139,56 @@ def write_pack(out: Path, forced: bool, partial: bool) -> None:
     print(f"translate_all: {n} translations, {size / 2**20:.1f} MiB in {out / shader_pack.NAME} ({took:.1f} s)")
     for line in left_out:
         print(f"translate_all: left out of the pack (the runtime reads its loose files): {line}")
+
+
+def run_pool(keys: list[str], init: tuple[str, str], job: dict, jobs: int,
+             progress: Callable[[int, int], None] | None = None) -> list[dict]:  # fmt: skip
+    """The rows of keys, translated by jobs workers; progress(shaders done, shaders)."""
+    rows = []
+    with ProcessPoolExecutor(jobs, initializer=_init, initargs=(*init, job)) as pool:
+        for n, row in enumerate(pool.map(one, keys, chunksize=4), 1):
+            rows.append(row)
+            if progress:
+                progress(n, len(keys))
+    return rows
+
+
+def write_table(rows: list[dict], table: Path) -> None:
+    table.parent.mkdir(parents=True, exist_ok=True)
+    with table.open("w", encoding="utf-8", newline="\n") as f:
+        cols = [*COLUMNS, "cli", "json_bytes"]
+        f.write("\t".join(cols) + "\n")
+        for r in rows:
+            f.write("\t".join(str(r.get(c, "")).replace("\t", " ").replace("\n", " ") for c in cols) + "\n")
+
+
+def whole(out: Path) -> set[str]:
+    """The keys of a folder whose translation is whole (both files there): one listing of the folder."""
+    names = set(os.listdir(out)) if out.is_dir() else set()
+    return {n[:-4] for n in names if n.endswith(".spv") and n[:-4] + ".json" in names}
+
+
+def translate_folder(shaders: Path, out: Path, jobs: int, table: Path,
+                     progress: Callable[[int, int], None] | None = None) -> dict:  # fmt: skip
+    """The installer's translation (tools/setup/steps/shader_translate.py): every shader of a folder with the
+    project's own encoding table and no flow check (a check of the translator, not part of its output), skipping
+    the keys already whole in out. Writes the table of this run's rows; returns the summary with `keys` (every key),
+    `skipped` (already whole), `whole` (whole at the end) and `peak` (the largest worker's peak memory). Raises
+    SdkMissing when libshaderc or SPIRV-Tools cannot be loaded."""
+    store = ShaderStore(shaders)
+    Shaderc(), Validator()
+    keys = store.keys()
+    out.mkdir(parents=True, exist_ok=True)
+    have = whole(out)
+    todo = [k for k in keys if k not in have]
+    job = {"shaders": str(shaders), "out": str(out), "seeds": 0, "glsl": False, "cli": 0, "cli_every": 1}
+    t0 = time.time()
+    rows = run_pool(todo, ("own", ""), job, jobs, progress) if todo else []
+    s = summarise(rows, time.time() - t0, jobs)
+    write_table(rows, table)
+    done = whole(out)
+    return s | {"keys": len(keys), "skipped": len(have & set(keys)), "whole": len(done & set(keys)),
+                "missing": sorted(set(keys) - done), "peak": max((r.get("peak", 0) for r in rows), default=0)}
 
 
 def summarise(rows: list[dict], seconds: float, jobs: int) -> dict:
@@ -207,17 +278,11 @@ def main(argv: list[str] | None = None) -> int:
     job = {"shaders": str(a.shaders), "out": str(out) if out else "", "seeds": a.flow_seeds, "glsl": a.glsl,
            "cli": a.cli, "cli_every": max(1, len(keys) // a.cli) if a.cli else 1}  # fmt: skip
     t0 = time.time()
-    with ProcessPoolExecutor(a.jobs, initializer=_init, initargs=(*init, job)) as pool:
-        rows = list(pool.map(one, keys, chunksize=4))
+    rows = run_pool(keys, init, job, a.jobs)
     s = summarise(rows, time.time() - t0, a.jobs)
     # a run over some keys (--only) keeps the whole folder's table and summary: it writes its own beside them
     table = ROOT / "build/sm86" / f"results-{name}{'-only' if a.only else ''}.tsv"
-    table.parent.mkdir(parents=True, exist_ok=True)
-    with table.open("w", encoding="utf-8", newline="\n") as f:
-        cols = [*COLUMNS, "cli", "json_bytes"]
-        f.write("\t".join(cols) + "\n")
-        for r in rows:
-            f.write("\t".join(str(r.get(c, "")).replace("\t", " ").replace("\n", " ") for c in cols) + "\n")
+    write_table(rows, table)
     summary = table.with_name(f"summary-{name}{'-only' if a.only else ''}.json")
     summary.write_text(json.dumps(s, indent=1), encoding="utf-8")
     print_summary(s)

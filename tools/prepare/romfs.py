@@ -193,14 +193,16 @@ def indexes_current(src: GameSource, out: Path, files: list[RomFile]) -> bool:
                for f in files if f.kind == "zidx")  # fmt: skip
 
 
-def make_indexes(src: GameSource, out: Path, files: list[RomFile]) -> list[str]:
-    """A block index for each large zstd entry whose index is missing or stale; returns a line per index made."""
+def make_indexes(src: GameSource, out: Path, files: list[RomFile], progress: zstd_index.Progress | None = None
+                 ) -> list[str]:  # fmt: skip
+    """A block index for each large zstd entry whose index is missing or stale; returns a line per index made.
+    progress(bytes read, bytes to read) follows the frame being read (the installer's RomFS step shows it)."""
     done = []
     for f in files:
         if f.kind != "zidx" or zstd_index.is_current(out / f.src, src.path, f.entry.offset, f.entry.stored, f.size):
             continue
         t0 = time.monotonic()
-        idx = zstd_index.build(src.path, f.entry.offset, f.entry.stored, out / f.src, f.size)
+        idx = zstd_index.build(src.path, f.entry.offset, f.entry.stored, out / f.src, f.size, progress)
         done.append(f"{f.path}: index of {len(idx.records)} records ({zstd_index.describe_blocks(idx)}), side file "
                     f"{idx.side_size} bytes, {time.monotonic() - t0:.1f} s")  # fmt: skip
     return done
@@ -213,7 +215,14 @@ def step_key(src_path: str, files: list[RomFile]) -> str:
     return h.hexdigest()
 
 
-def write(src: GameSource, out: Path, force: bool = False) -> dict:
+def _replace(path: Path, data: bytes) -> None:
+    """data into path through a temporary file: a game started meanwhile reads the old file or the new one."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+
+
+def write(src: GameSource, out: Path, force: bool = False, progress: zstd_index.Progress | None = None) -> dict:
     files = romfs_files(src)
     key = step_key(str(src.path), files)
     state_file = out / "state.json"
@@ -230,21 +239,21 @@ def write(src: GameSource, out: Path, force: bool = False) -> dict:
             data = src.nup.read(f.entry)  # decoded and size-checked by phase 1's reader
             if f.entry.hash != bytes(32) and hashlib.sha256(data).digest() != f.entry.hash:
                 raise GameSourceError(f"RomFS {f.path} fails its SHA-256 in the package (damaged copy)", "damaged")
-            (out / f.src).write_bytes(data)
+            _replace(out / f.src, data)
     try:
-        indexes = make_indexes(src, out, files)
+        indexes = make_indexes(src, out, files, progress)
     except zstd_index.ZstdIndexError as e:
         raise GameSourceError(f"RomFS: {e} (damaged copy?)", "damaged") from e
-    (out / "meta.bin").write_bytes(header + tables)
+    _replace(out / "meta.bin", header + tables)
     lines = [MAP_HEADER, f"image\t{image_size:#x}"]
     lines.append(f"0x0\t{len(header):#x}\tmeta\t0x0\tmeta.bin\t(header)")
     for f in sorted(files, key=lambda f: f.offset):
         lines.append(f"{DATA_OFFSET + f.offset:#x}\t{f.size:#x}\t{f.kind}\t{f.src_off:#x}\t{f.src}\t{f.path}")
     lines.append(f"{tables_off:#x}\t{len(tables):#x}\tmeta\t{len(header):#x}\tmeta.bin\t(tables)")
-    (out / "map.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _replace(out / "map.tsv", ("\n".join(lines) + "\n").encode("utf-8"))
     state = {"schema": SCHEMA, "key": key, "image_size": image_size, "files": len(files),
              "unread": [f.path for f in files if f.kind == "unread"]}  # fmt: skip
-    state_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    _replace(state_file, (json.dumps(state, indent=2) + "\n").encode("utf-8"))
     return {"skipped": False, "files": len(files), "key": key, "image_size": image_size, "list": files,
             "indexes": indexes}
 

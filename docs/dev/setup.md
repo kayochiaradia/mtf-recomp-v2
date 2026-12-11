@@ -62,6 +62,20 @@ and stops at about 1.6 s when its movie player starts the video decoder, with ex
 The log is in `build/logs/`. No window opens.
 `reference/build.md#running` lists the exit codes.
 
+### As a player's installation
+
+What a player's PC does instead of `build/` (installer I3, `reference/setup-steps.md`): an installation folder made
+from this build, prepared by the step runner from the copy, then the installed program.
+
+```
+uv run python tools/setup/dev_install.py "D:/test install"
+uv run python tools/setup/run.py --install "D:/test install" --game <your copy>
+"D:/test install/mtf-recomp.exe" --timeout 20
+```
+
+About 11.5 minutes and 1.2 GB (2.2 GB at the peak) on the machine of `reference/setup-steps.md#the-measured-table`.
+The folder holds files made from the game: delete it when done.
+
 ## 5. Check everything
 
 ```
