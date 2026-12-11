@@ -11,8 +11,15 @@ with the spirv-val program, to show the in-process validator is the same.
 --check (the gate's step): fails on any failure but the known gaps listed in KNOWN_GAPS (each names why and which
 phase takes it), on a flow difference and on a cli disagreement; writes nothing but the table.
 
+After writing translations it writes the folder's shaders.pack (tools/shaders/pack.py: the one file the runtime reads
+them from at the start, docs/dev/reference/vk-shaders.md#the-pack), so the translations a player's install makes come
+with their pack and no step is run by hand. --pack no leaves it; the default writes it when the folder holds at most
+PACK_MAX translations (a game's own set is hundreds; the extraction of every shader in the game's files is tens of
+thousands and not something to load at a start) and, after a run over some keys (--only), when the folder already has
+one, so that a translation made again does not leave it older than its files.
+
 Usage: uv run python tools/shaders/translate_all.py [--shaders build/shaders] [--out DIR] [--jobs N]
-       [--flow-seeds 16] [--cli N] [--only PREFIX...] [--glsl] [--check]
+       [--flow-seeds 16] [--cli N] [--only PREFIX...] [--glsl] [--check] [--pack auto|yes|no]
 The outputs are the game's: they stay under build/.
 """
 
@@ -38,6 +45,7 @@ from sm86.pipeline import STEPS, Pipeline  # noqa: E402
 from sm86.spirv.sdk import SdkMissing  # noqa: E402
 from sm86.spirv.shaderc import Shaderc  # noqa: E402
 from sm86.spirv.validate import Validator  # noqa: E402
+from tools.shaders import pack as shader_pack  # noqa: E402
 
 # doc: docs/dev/reference/sm86-translator.md#failures
 # Failures the gate accepts: a cause (its normalised text, as the table's `cause` column) -> why and who takes it
@@ -47,6 +55,7 @@ KNOWN_GAPS: dict[str, str] = {
         "(nxnative: 'Indexed texture handles in NVN2 compute c0'); where that array sits comes from the control "
         "section's compute c[0] layout, not read yet, and a texture array binding: phase 5c",
 }  # fmt: skip
+PACK_MAX = 4096  # translations in a folder up to which --pack auto writes its pack
 COLUMNS = ("key", "stage", "status", "cause", "detail", "instructions", "flow", "spirv_bytes", "needs",
            *(f"ms_{s}" for s in STEPS))  # fmt: skip
 _PIPE: Pipeline | None = None
@@ -92,6 +101,21 @@ def one(key: str) -> dict:
         (out / f"{key}.spv").write_bytes(r.spv)
         (out / f"{key}.json").write_text(text, encoding="utf-8")
     return row
+
+
+# doc: docs/dev/reference/vk-shaders.md#the-pack
+def write_pack(out: Path, forced: bool, partial: bool) -> None:
+    """The folder's pack, as the options in this file's doc say; says what it did, and why not."""
+    have = (out / shader_pack.NAME).is_file()
+    count = len(shader_pack.keys(out))
+    if not forced and (count > PACK_MAX or (partial and not have)):
+        why = f"{count:,} translations (more than {PACK_MAX:,})" if count > PACK_MAX else "a run over some keys"
+        print(f"translate_all: no {shader_pack.NAME} in {out}: {why}; tools/shaders/pack.py --dir {out} makes it")
+        return
+    n, size, left_out = shader_pack.pack(out)
+    print(f"translate_all: {n} translations, {size / 2**20:.1f} MiB in {out / shader_pack.NAME}")
+    for line in left_out:
+        print(f"translate_all: left out of the pack (the runtime reads its loose files): {line}")
 
 
 def summarise(rows: list[dict], seconds: float, jobs: int) -> dict:
@@ -156,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
                     "(decision 0010; MTF_SM86_ENCODING=spec finds one as sm86/decode/locate.py says); its outputs "
                     "are named -spec")
     ap.add_argument("--check", action="store_true", help="the gate's check: no outputs, fail on any new failure")
+    ap.add_argument("--pack", choices=("auto", "yes", "no"), default="auto",
+                    help=f"write <out>/shaders.pack after the run (auto: a folder of at most {PACK_MAX} translations)")
     a = ap.parse_args(argv)
     store = ShaderStore(a.shaders)
     if not store.exists():
@@ -194,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
     summary.write_text(json.dumps(s, indent=1), encoding="utf-8")
     print_summary(s)
     print(f"table: {table.relative_to(ROOT).as_posix()}" + (f"; outputs: {out}" if out else ""))
+    if out and a.pack != "no":
+        write_pack(out, a.pack == "yes", bool(a.only))
     if not a.check:
         return 0
     bad = [f for f in s["failed"] if f["cause"] not in KNOWN_GAPS]

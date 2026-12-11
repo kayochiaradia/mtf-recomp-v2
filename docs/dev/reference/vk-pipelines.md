@@ -99,13 +99,17 @@ saved cache and in 185.3 ms (longest 15.0 ms) with the second's empty folder; it
 
 The driver's cache makes a pipeline made before cheaper, but the replay thread still asks for each one at its first
 draw. To make them before their draws, a start needs to know which: the key list,
-`<vk-cache-dir>/vk-pipeline-keys-<vendor>-<device>.bin` (`vk_pipe_keys.c`), holds one record per graphics pipeline a
-run made for a draw.
+`<vk-cache-dir>/vk-pipeline-keys-<vendor>-<device>.bin` (`vk_pipe_keys.c`), holds one record per pipeline a run made
+for a draw or a dispatch (graphics and, since 2026-12-11, compute).
 
 - A record names its shaders by key (the SHA-256 of `sm86-shaders.md#the-key`, the same in every run), not by the
   run's ids, and holds the rest of the pipeline's key (`VkGfxKey`) with those ids zeroed, then the FNV-1a hash of its
-  384 bytes: 392 bytes. The file starts with a 24-byte header: `MTFPKEYS`, the version (1), the record size and the
-  record count.
+  416 bytes: 424 bytes. The file starts with a 24-byte header: `MTFPKEYS`, the version (2), the record size and the
+  record count. Six keys: vertex, fragment, geometry, tess control, tess evaluation and compute. A compute pipeline's
+  record has only its compute key and a zero state.
+- A version 1 file (before 2026-12-11: five keys, 392 bytes a record, graphics only) is read, each record converted,
+  and written again as version 2 at the end of the run (the log says `a version 1 list ... its N records are kept`);
+  nothing listed is lost. Any other magic, version or record size is refused as before.
 - Records are kept in the order their pipelines were first made, without repeats (a set of record hashes), at most
   32,768 (12.8 MB); past that new ones are not listed (logged once).
 - Validated where it enters, when the file is read: the header's magic, version and record size (another one: the
@@ -131,6 +135,10 @@ file was read, while the game boots: as many as half the logical processors less
 (`--vk-prewarm-threads N` sets the number). Each takes the next record of the list, in the order the pipelines were
 first made:
 
+- a compute record is made first (the list is taken compute first: a dispatch has no draw's slack): its translation
+  loaded by key, then its pipeline put in the compute table by translation (`vk_pipe.c` `compute_for`), which a dispatch
+  of any game shader with that translation finds, waiting for it when it is being made. Before 2026-12-11 compute
+  pipelines were not listed and the replay thread made 6 or 7 a run at their first dispatch;
 - its shaders are loaded by key (`vk-shaders.md#translations-and-front-end-shaders`): translations, no game shader
   yet. A record whose shader cannot be loaded is skipped;
 - what needs the device is checked before the pipeline is made: the targets' formats (with blending where it is on),
@@ -211,7 +219,9 @@ textured) under the validation layer. `gfx-vk-cache-autosave` (`runtime/tests/te
 time made 100 ms, the cache file is written once while the back end still runs and not again with nothing new;
 `gfx-vk-window-closed`: the file written when the window closes and taken by the driver at the next start; `rwlock`
 (`runtime/tests/test_base.c`): the shared/exclusive lock. `gfx-vk-pipe-keys` (no GPU, `test_vk_parts.c`): records
-name their shaders by key and keep no run's ids; a file of them reads back whole; a cut file, bytes past its count, a
+name their shaders by key and keep no run's ids; a compute record holds its one key and a zero state and is refused with
+a graphics stage or a state; a list of both kinds reads back whole; a version 1 list reads whole, converted, and asks to
+be written again, with a changed byte refusing that record only; a file of them reads back whole; a cut file, bytes past its count, a
 changed byte, a repeated record and each field out of range keep the valid records and ask for the file again;
 another magic, version or record size keeps none. `tests/test_gfx_tools.py` checks `tools/gfx/pipe_keys.py` on files
 written by Python, and the self-tests' own key files read with it agree. `gfx-vk-prewarm` (`test_vk.c`): a second
@@ -249,7 +259,7 @@ back reuses the original pipeline. A driver failure building the scene sampler f
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_fxaa.c` | identification of the game composite and the host fragment which samples its scene |
-| `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines, the cache file and its saver |
+| `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines (compute by translation, made ahead or at the first dispatch), the cache file and its saver |
 | `runtime/gfx/vk/vk_pipe_keys.c` | the key list: records, the file, its checks |
 | `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the threads, the device checks, the counts |
 | `tools/gfx/pipe_keys.py` | the key list read without the runtime |

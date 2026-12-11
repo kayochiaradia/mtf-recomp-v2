@@ -166,6 +166,8 @@
 
   "setting.vk-prewarm.label": "Prepare graphics ahead",
   "setting.vk-prewarm.help": "At the start, prepares in the background the graphics states earlier sessions used, so a scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
+  "setting.vk-shader-preload.label": "Load shaders at the start",
+  "setting.vk-shader-preload.help": "At the start, loads every shader of the game in the background, so a scene's first frames do not wait to read them; this is the default. Off loads each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
 
   "setting.vk-translate.label": "Missing shaders",
   "setting.vk-translate.help": "What happens when a shader was not translated for your graphics card. Setup translates every shader, so this matters only on a development PC with the project's tools.",

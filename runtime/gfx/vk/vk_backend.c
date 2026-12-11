@@ -147,6 +147,7 @@ static void be_finish(void) {
     vk_sync_stop();
     stats_log();
     vk_overlay_destroy();
+    vk_shader_preload_stop();   // before the pipelines and the shaders go: its threads load translations
     vk_pipe_destroy();
     vk_shader_destroy();
     vk_sampler_destroy();
@@ -195,6 +196,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index};
     if (!vk_ctx_init(&o, why, cap)) return NULL;
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
+    vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots
     vk_pipe_cache_load();
     vk_tex_gc_start();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a

@@ -321,6 +321,12 @@ comparing when a scene stutters or looks wrong.
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-prewarm`.
 
+**Load shaders at the start** At the start, loads every shader of the game in the background, so a scene's first frames
+do not wait to read them; this is the default. Off loads each one when it is first drawn: for comparing when a scene
+stutters or looks wrong.
+
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-shader-preload`.
+
 **Missing shaders** What happens when a shader was not translated for your graphics card. Setup translates every shader,
 so this matters only on a development PC with the project's tools.
 

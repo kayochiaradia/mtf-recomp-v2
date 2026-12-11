@@ -413,22 +413,61 @@ void vk_pipe_saver_quiet(uint64_t ns);   // self-tests: the saver's quiet time (
 uint64_t vk_pipe_saves(void);            // saves of the cache during the run, by the saver
 enum { VK_STAGE_BINDINGS = 64 };   // bindings a stage may have in the pipeline's set (its own, renumbered)
 
+// ---- the interface of a translation: what its description says, read once from the JSON (vk_shader.c) or from the
+// pack's binary record (vk_shader_pack.c), then checked and applied to the VkShader by one function.
+// doc: docs/dev/reference/vk-shaders.md#the-pack
+enum { VK_IFACE_NEEDS = 256, VK_IFACE_REFUSE = 96 };
+typedef struct VkIface {
+    uint32_t format, outputs_mask, inputs_mask, outputs_generic, shared_bytes, workgroup[3];
+    int stage;                       // the NVN stage the description names; -1 a name this back end does not know
+    int nbind;                       // bindings the description has; bind[] holds them when 64 or fewer and none is refused
+    int writes_depth, kills, layer_is_viewport, passthrough, gs_input;   // gs_input: 0 points, 1 lines, 4 else; -1 none
+    VkBinding bind[VK_STAGE_BINDINGS];
+    char needs[VK_IFACE_NEEDS];      // the needs' names, each ended by a NUL
+    char refuse[VK_IFACE_REFUSE];    // why a binding is refused ("" none)
+} VkIface;
+
+// ---- the pack of a shader folder (vk_shader_pack.c): <folder>/shaders.pack, written by tools/shaders/pack.py
+typedef struct { uint8_t key[32]; uint8_t stage; } VkPackKey;
+// Reads the pack of each folder of the ';'-separated list (a folder without one, or with one that cannot be used,
+// says why and is read loose). Returns the packs in use.
+int vk_pack_open_all(const char *dirs);
+// Translation key of folder number dir (its place in the list): 1 found (*spv a copy, *iface decoded), 0 not in that
+// folder's pack, -1 found with a record that cannot be read (why says why: the loose files are read).
+int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_bytes, VkIface *iface, char *why, size_t cap);
+size_t vk_pack_keys(VkPackKey **out);   // every key of every pack in use, in the list's order (malloc'd)
+int vk_iface_from_json(VkIface *f, const char *text, size_t n, char *why, size_t cap);   // vk_shader.c: 0 not JSON
+int vk_iface_decode(const uint8_t *rec, size_t n, VkIface *out, char *why, size_t cap);   // one record; 1 whole
+void vk_pack_close_all(void);           // the memory given back; later lookups find none (the loose files are read)
+
+// ---- every translation loaded at the start on background threads (vk_shader_preload.c; --vk-shader-preload)
+// doc: docs/dev/reference/vk-shaders.md#loaded-at-the-start
+void vk_shader_preload_start(void);     // the packs read, the threads started (after the device exists)
+void vk_shader_preload_stop(void);      // the end: the threads joined, the packs closed, the counts logged
+int vk_prewarm_thread_count(void);      // background threads for loading and making ahead: --vk-prewarm-threads, or by machine
+// The translation of key and stage loaded by the preload (logged in count, not one by one); 1 loaded, 0 refused or none.
+int vk_shader_preload_one(const char *key, int stage);
+
 // ---- the pipeline key list (vk_pipe_keys.c): the graphics pipelines a run made for draws, kept beside the cache for
 // the next start. doc: docs/dev/reference/vk-pipelines.md#the-key-list
 enum { VK_KEYS_MAX = 32768 };      // records the list keeps
 typedef struct {
-    uint8_t key[5][32];            // the stages' shader keys, VS FS GS TCS TES (SHA-256: the same in every run); zeros: none
+    // The stages' shader keys, VS FS GS TCS TES CS (SHA-256: the same in every run); zeros: none. A graphics pipeline has
+    // no CS key; a compute pipeline has only its CS key and a zero state (vk-pipelines.md#the-key-list).
+    uint8_t key[6][32];
     VkGfxKey state;                // the rest of the pipeline's key, its shader ids (per run) zeroed
     uint64_t hash;                 // FNV-1a of the bytes before it
 } VkKeyRec;
 int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap);   // 1: a record this build can use (no device needed)
-void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[5]);
+void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[6]);   // st[5] ignored: a graphics pipeline
+void vk_keys_rec_make_compute(VkKeyRec *r, const VkShader *cs);   // a compute pipeline's record
 // A key file's bytes: its whole, valid, distinct records in *out (malloc'd; *bad: those refused). 1 when the file was
 // whole and current; 0 when it must be written again (why says why: another format, cut, a bad or repeated record).
 int vk_keys_parse(const uint8_t *data, size_t size, VkKeyRec **out, size_t *n, uint64_t *bad, char *why, size_t cap);
 uint8_t *vk_keys_bytes(const VkKeyRec *r, size_t n, size_t *size);   // a key file of these records (malloc'd)
 void vk_keys_open(void);           // the start (the cache's load): reads the list
-void vk_keys_note(const VkGfxKey *k, VkShader *const st[5]);   // a pipeline made for a draw (any thread)
+void vk_keys_note(const VkGfxKey *k, VkShader *const st[6]);   // a graphics pipeline made for a draw (any thread)
+void vk_keys_note_compute(const VkShader *cs);                 // a compute pipeline made for a dispatch (any thread)
 int vk_keys_flush(void);           // writes the list when it has something new (the cache saver; the end of the run)
 VkKeyRec *vk_keys_list(size_t *n); // a copy of the records read at the start (malloc'd), in the order first made
 void vk_keys_close(void);
@@ -443,6 +482,9 @@ int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_devi
 // The pipeline of translation key tk (shader[]: VkShader.tid) made ahead by a prewarm thread into the made table:
 // 1 made (*ns its time), 0 made or being made already, -1 failed (its draw makes it).
 int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns);
+// The compute pipeline of translation cs made ahead by a prewarm thread, the same way (a dispatch of any game shader with
+// that translation finds it): 1 made (*ns its time), 0 made or being made already, -1 failed (its dispatch makes it).
+int vk_pipe_make_compute_ahead(VkShader *cs, uint64_t *ns);
 // Draws that waited for a pipeline being made ahead, the time and the longest wait; draws that took one made ahead.
 void vk_pipe_ahead_stats(uint64_t *waits, uint64_t *wait_ns, uint64_t *wait_max, uint64_t *used);
 

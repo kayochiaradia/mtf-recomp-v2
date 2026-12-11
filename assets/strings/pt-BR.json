@@ -166,6 +166,8 @@
 
   "setting.vk-prewarm.label": "Preparar gráficos antes",
   "setting.vk-prewarm.help": "No início, prepara em segundo plano os estados gráficos que as sessões anteriores usaram, para que os primeiros quadros de uma cena não esperem por eles; este é o padrão. Desligado prepara cada um quando é desenhado pela primeira vez: para comparar quando uma cena engasga ou aparece errada.",
+  "setting.vk-shader-preload.label": "Carregar shaders no início",
+  "setting.vk-shader-preload.help": "No início, carrega em segundo plano todos os shaders do jogo, para que os primeiros quadros de uma cena não esperem para lê-los; este é o padrão. Desligado carrega cada um quando é desenhado pela primeira vez: para comparar quando uma cena engasga ou aparece errada.",
 
   "setting.vk-translate.label": "Shaders que faltam",
   "setting.vk-translate.help": "O que acontece quando um shader não foi traduzido para a sua placa de vídeo. A instalação traduz todos os shaders, então isto só importa num PC de desenvolvimento com as ferramentas do projeto.",

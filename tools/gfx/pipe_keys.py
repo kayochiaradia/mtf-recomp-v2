@@ -7,10 +7,12 @@ Why: the list decides which pipelines a start makes ahead of their draws (runtim
 the file without the runtime, checks it the way the runtime does (header, record size, each record's hash) and says
 what is in it, so a list that makes too many or too few pipelines can be judged. It is the format's second reader.
 
-File: <vk-cache-dir>/vk-pipeline-keys-<vendor>-<device>.bin. A 24-byte header (magic MTFPKEYS, version 1, record size
-392, record count, 0), then records of 392 bytes: five shader keys of 32 bytes (vertex, fragment, geometry,
-tessellation control, tessellation evaluation; zeros: no such stage), the pipeline's key (VkGfxKey, 224 bytes, its
-shader ids zeroed), and the FNV-1a hash of those 384 bytes.
+File: <vk-cache-dir>/vk-pipeline-keys-<vendor>-<device>.bin. A 24-byte header (magic MTFPKEYS, version 2, record size
+424, record count, 0), then records of 424 bytes: six shader keys of 32 bytes (vertex, fragment, geometry,
+tessellation control, tessellation evaluation, compute; zeros: no such stage), the pipeline's key (VkGfxKey, 224
+bytes, its shader ids zeroed), and the FNV-1a hash of those 416 bytes. A compute pipeline's record has only its
+compute key and a zero state. Version 1 (before 2026-12-11: graphics pipelines only, five keys, records of 392 bytes,
+the hash over 384) is read too, as the runtime reads it (and writes it again as version 2).
 
 Run: uv run python tools/gfx/pipe_keys.py build/cache/vk-pipeline-keys-10de-2c02.bin [--list] [--json]
 Exit 1 when the file is not one this reads (another format, cut, a record whose hash does not match).
@@ -26,11 +28,14 @@ from collections import Counter
 from pathlib import Path
 
 MAGIC = b"MTFPKEYS"
-VERSION = 1
+VERSION = 2
+LEGACY_VERSION = 1
 HEADER = struct.Struct("<8sIIII")
 STATE = struct.Struct("<5Q16I2I8I2I2I48B9BB2Bf")  # VkGfxKey (runtime/gfx/vk/vk_int.h)
-RECORD = 160 + STATE.size + 8
-STAGES = ("vs", "fs", "gs", "tcs", "tes")
+STAGES = ("vs", "fs", "gs", "tcs", "tes", "cs")
+# (version, stages with a key in the record): the record is the keys, the state, the hash
+LAYOUTS = {VERSION: len(STAGES), LEGACY_VERSION: 5}
+RECORD = {v: 32 * n + STATE.size + 8 for v, n in LAYOUTS.items()}
 TOPOLOGY = {0: "points", 1: "lines", 3: "triangles", 10: "patches"}
 
 
@@ -47,24 +52,28 @@ def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
     if len(data) < HEADER.size:
         return [], [f"{len(data)} bytes: no header"]
     magic, version, rec_size, count, _ = HEADER.unpack_from(data)
-    if magic != MAGIC or version != VERSION or rec_size != RECORD:
+    if magic != MAGIC or RECORD.get(version) != rec_size:
         return [], [f"another format: magic {magic!r}, version {version}, records of {rec_size} bytes"]
+    if version == LEGACY_VERSION:
+        problems.append("a version 1 list (graphics pipelines only): the runtime writes it again as version 2")
+    size = RECORD[version]
+    keys_at = 32 * LAYOUTS[version]
     body = len(data) - HEADER.size
-    if body != count * RECORD:
+    if body != count * size:
         problems.append(f"{count} records said, {body} bytes after the header")
     records = []
-    for i in range(min(count, body // RECORD)):
-        raw = data[HEADER.size + i * RECORD : HEADER.size + (i + 1) * RECORD]
-        (stored,) = struct.unpack_from("<Q", raw, 384)
-        if stored != fnv1a(raw[:384]):
+    for i in range(min(count, body // size)):
+        raw = data[HEADER.size + i * size : HEADER.size + (i + 1) * size]
+        (stored,) = struct.unpack_from("<Q", raw, size - 8)
+        if stored != fnv1a(raw[: size - 8]):
             problems.append(f"record {i}: its hash does not match its bytes")
             continue
         # fields: shader ids 0-4, vertex attributes 5-20, per-instance streams 21, sample mask 22, colour formats
         # 23-30, depth 31, stencil 32, blend targets 33, channel masks 34, blend 35-82, colour integer 83, topology
         # 84, samples 85, polygon mode 86, patch points 87, depth clamp 88, alpha to coverage 89, depth mode 90,
         # logic op 91, viewport correction pushed 92, padding 93-94, point size 95
-        f = STATE.unpack_from(raw, 160)
-        slots = {name: raw[32 * s : 32 * s + 32] for s, name in enumerate(STAGES)}
+        f = STATE.unpack_from(raw, keys_at)
+        slots = {name: raw[32 * s : 32 * s + 32] for s, name in enumerate(STAGES[: LAYOUTS[version]])}
         keys = {name: k.hex() for name, k in slots.items() if any(k)}
         records.append(
             {
@@ -83,6 +92,11 @@ def parse(data: bytes) -> tuple[list[dict[str, object]], list[str]]:
     return records, problems
 
 
+def failed(problems: list[str]) -> bool:
+    """Whether the problems make the file one this does not read: a version 1 list is read, only noted."""
+    return any(not p.startswith("a version 1 list") for p in problems)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("file", type=Path)
@@ -93,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{a.file}: no such file", file=sys.stderr)
         return 2
     records, problems = parse(a.file.read_bytes())
-    pairs = Counter((r["shaders"].get("vs", ""), r["shaders"].get("fs", "")) for r in records)
+    graphics = [r for r in records if "cs" not in r["shaders"]]
+    pairs = Counter((r["shaders"].get("vs", ""), r["shaders"].get("fs", "")) for r in graphics)
     stages = Counter(name for r in records for name in r["shaders"])
     if a.json:
         out = {
@@ -102,8 +117,9 @@ def main(argv: list[str] | None = None) -> int:
             "pairs": [{"vs": vs, "fs": fs, "pipelines": n} for (vs, fs), n in pairs.most_common()],
         }
         print(json.dumps(out, indent=1))
-        return 1 if problems else 0
-    print(f"{a.file}: {len(records)} pipelines, {len(pairs)} vertex and fragment shader pairs")
+        return 1 if failed(problems) else 0
+    compute = sum("cs" in r["shaders"] for r in records)
+    print(f"{a.file}: {len(records)} pipelines ({compute} compute), {len(pairs)} vertex and fragment shader pairs")
     print("stages: " + ", ".join(f"{s} {stages[s]}" for s in STAGES))
     for p in problems:
         print(f"problem: {p}")
@@ -116,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     print("pipelines per pair (most first):")
     for (vs, fs), n in pairs.most_common(20):
         print(f"  {n:5d}  vs {vs[:12]} fs {fs[:12] or '-'}")
-    return 1 if problems else 0
+    return 1 if failed(problems) else 0
 
 
 if __name__ == "__main__":
