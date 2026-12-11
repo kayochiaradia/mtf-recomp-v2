@@ -164,3 +164,83 @@ Review first:
 - "Indicateur de performances" for the performance monitor ("moniteur" would read as the screen); "Mode de la console"
   with choices "Mode TV (station d'accueil)" / "Mode portable" repeats "mode" on purpose, to use Nintendo's names.
 - "Avec la technologie RenHDrum {version}" for "Powered by"; "MIT OR Apache-2.0" kept as the SPDX expression.
+
+## de: German
+
+Register: "du", lower case, imperatives in the du form ("Drücke", "Verbinde", "Schalte ... aus"), as Nintendo of Europe's
+German does (Switch system settings, manuals, support pages); Nintendo's controller terms (Knopf/Taste, Control-Stick,
+Steuerkreuz, TV-Modus, Station, HD-Vibration); PC terms from Windows' and Steam's German and German PC games' option
+menus. UI names quoted in sentences with „…“, as Nintendo DE does. Numbers: decimal comma (2,5 Sekunden), "130 %" with
+U+00A0, dates 11.12.2026.
+
+| English | de |
+|---|---|
+| Settings | Einstellungen |
+| Display (tab) | Anzeige |
+| Graphics (tab) | Grafik |
+| Sound (tab) | Ton |
+| Controls (tab) | Steuerung |
+| Game (tab) | Spiel |
+| Interface (tab) | Oberfläche |
+| Advanced (tab) | Erweitert |
+| tab | Tab (Restore tab: Tab zurücksetzen) |
+| Full screen | Vollbild |
+| window / window size | Fenster / Fenstergröße |
+| Resolution / render size | Auflösung / Renderauflösung |
+| V-Sync / tearing | V-Sync / Tearing (Bild reißt) |
+| Anti-aliasing | Kantenglättung |
+| graphics card / GPU | Grafikkarte / GPU (GPU-Speicher, GPU-Zeit) |
+| graphics memory | Grafikspeicher |
+| driver | Treiber / Grafiktreiber |
+| frame / picture | Bild (60 Bilder pro Sekunde) |
+| frame rate | Bildrate |
+| frame time | Frametime |
+| refresh (monitor) | Bildwiederholung |
+| controller | Controller |
+| gamepad | Gamepad |
+| keyboard | Tastatur |
+| key / keyboard keys page | Taste / Tastenbelegung |
+| button | Knopf (A-Knopf, +-Knopf, −-Knopf); L-Taste, R-Taste, ZL-Taste, ZR-Taste (Nintendo DE's shoulder buttons) |
+| button icons | Knopfsymbole |
+| face buttons | Aktionsknöpfe |
+| stick | Control-Stick (linker / rechter Control-Stick) |
+| D-pad | Steuerkreuz |
+| vibration / rumble | Vibration (normale Vibration; Vibrationsstärke) |
+| HD rumble | HD-Vibration |
+| TV mode / docked; dock | TV-Modus; Station |
+| Handheld mode | Handheld-Modus |
+| Console mode | Konsolenmodus |
+| Joy-Con strap | Joy-Con-Handgelenksschlaufe |
+| Pro Controller | (Switch) Pro Controller |
+| amiibo / reader | amiibo (das amiibo) / Lesegerät |
+| player | Spieler |
+| Automatic | Automatisch |
+| Default / "The default." | Standard / „Standardeinstellung.“ |
+| Restart | Neustart / neu starten |
+| Restore | Zurücksetzen |
+| On / Off | An / Aus |
+| shader / texture / pipeline | Shader / Textur / Pipeline |
+| draw (dev) | Draw-Call |
+| thread / lock / mutex | Thread / Sperre / Mutex |
+| log | Log |
+| setting / option | Einstellung / Option |
+| performance monitor | Leistungsanzeige |
+| About | Info |
+| build | Build |
+| court | Platz |
+| Quality / Balanced / Performance / Ultra performance | Qualität / Ausgewogen / Leistung / Ultra-Leistung (NVIDIA/AMD DE) |
+
+Review first:
+- Frametime: chose the anglicism German PC sites and overlays use (PCGH, ComputerBase, Afterburner) over the rare
+  "Bildzeit"; frame itself is "Bild" everywhere else ("Bildrate", "60 Bilder pro Sekunde").
+- Control-Stick: Nintendo DE's support pages write both "Control-Sticks" and (recently) "Control Sticks"; I kept the
+  hyphen. The stick-direction rows run to 33 characters ("Rechter Control-Stick nach rechts"), near the 34 limit;
+  "Rechter Stick nach rechts" is the fallback if ui-menu-fit cuts them.
+- Knopf vs Taste: Nintendo's split (Knopf for A/B/X/Y/+/−, Taste for L/R/ZL/ZR) also keeps controller buttons apart
+  from keyboard keys ("Welche Taste welchen Knopf drückt"); German PC games would say "Tastensymbole" where I wrote
+  "Knopfsymbole".
+- "Beim Warten aufs System abgeben" (ipc-yield): German has no settled short word for "yield"; the help says what it
+  does. "Rechenzeit abgeben" would be clearer but does not fit with "System".
+- Bildtakt / Takt / Konsolentakt for the 60 Hz presentation slots of Picture timing.
+- "Lesegerät" for the game's amiibo reader (Nintendo DE says "NFC-Touchpoint" for the Joy-Con's spot, which is not
+  what the English names); "Mitgelieferte Liste einbeziehen" and "... vorab bereitstellen" for the prepare rows.
