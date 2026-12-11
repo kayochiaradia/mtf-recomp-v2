@@ -1,5 +1,6 @@
 // Self-tests of the shader pack (vk_shader_pack.c), which need no GPU: the file's reader on a pack made by
 // tools/shaders/pack.py, the record's fields, and every way a pack can be wrong or older than its folder.
+//   gfx-vk-shader-pack-lazy  a pack read lazily: only its index held, an entry read at its first use, its loose files checked then
 //   gfx-vk-shader-pack-folder  the first shader folder's pack against its loose files, on a game's translations
 //   gfx-vk-shader-pack  a pack of two translations read back (the same bytes tests/test_shader_pack.py checks the writer
 //                       against), a loose file of another size, a cut pack, a changed header, an index out of order and
@@ -163,6 +164,59 @@ static void t_vk_shader_pack(Cpu *c) {
     free(f), free(golden);
 }
 
+// A pack read lazily (the static extraction's way: only the index in memory, an entry read at its first use, no listing
+// of the folder), made by a threshold below the golden pack's size: its entries equal the eager reading's, it is not
+// listed for the preload, and an entry whose loose file has another size is refused alone (read loose), the others not.
+static void t_vk_shader_pack_lazy(Cpu *c) {
+    (void)c;
+    char dir[1000], why[200];
+    size_t n = 0;
+    uint8_t *golden = unhex(&n), key[32], *spv = NULL;
+    CHECK(golden && n == PACK_BYTES);
+    if (!golden || n != PACK_BYTES) return free(golden);
+    CHECK(st_folder("vk-shader-pack-lazy", dir, sizeof dir));
+    VkIface *f = malloc(sizeof *f);
+    uint64_t bytes = 0;
+    vk_pack_lazy_over(100);
+    CHECK_EQ(opened(dir, golden, n, JSON_AB), 1);
+    VkPackKey *keys = NULL;
+    CHECK_EQ(vk_pack_keys(&keys), 0);   // not preloaded
+    key_of(0xab, key);
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
+    uint32_t w0 = 0;
+    if (spv) memcpy(&w0, spv, 4);
+    CHECK(bytes == SPV_BYTES && w0 == 0x07230203 && f->nbind == 3 && f->stage == 1 && f->shared_bytes == 512);
+    CHECK(!strcmp(f->bind[1].type, "sampler2DShadow") && !strcmp(f->needs, "shaderDemoteToHelperInvocation"));
+    free(spv);
+    key_of(0x11, key);
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
+    CHECK(!strcmp(f->refuse, "a bindless handle (bank 3) is not implemented"));
+    free(spv);
+    key_of(0x22, key);
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 0);   // not in the pack
+    CHECK_EQ(vk_pack_get(1, key, &spv, &bytes, f, why, sizeof why), 0);
+    vk_pack_close_all();   // a lazy pack stays for the run
+    key_of(0xab, key);
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
+    free(spv);
+    loose(dir, 0xab, JSON_AB + 1);   // its .json is another size now: the pack is older than that file
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 0);
+    key_of(0x11, key);   // the other entry's files are as recorded
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
+    free(spv);
+    vk_pack_shutdown();
+    CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 0);
+    uint8_t *cutf = malloc(n);   // a cut file and an entry past the end are refused as with the held kind
+    memcpy(cutf, golden, n);
+    CHECK_EQ(opened(dir, cutf, n - 10, JSON_AB), 0);
+    vk_pack_shutdown();
+    cutf[16 + 56 + 33] = 0xf0;
+    CHECK_EQ(opened(dir, cutf, n, JSON_AB), 0);
+    vk_pack_shutdown();
+    vk_pack_lazy_over(64ull << 20);
+    free(cutf), free(f), free(golden);
+}
+
 // The pack of the first folder of --vk-shaders against its loose files, on a game's translations (skipped without a pack
 // there): every translation's SPIR-V is the .spv's bytes and its interface read from the pack is the one read from its
 // JSON, field by field.
@@ -240,5 +294,6 @@ static void t_vk_shader_pack_folder(Cpu *c) {
 const SelfTest st_vk_pack[] = {
     {"gfx-vk-shader-pack", NULL, t_vk_shader_pack},
     {"gfx-vk-shader-pack-folder", NULL, t_vk_shader_pack_folder},
+    {"gfx-vk-shader-pack-lazy", NULL, t_vk_shader_pack_lazy},
     {NULL, NULL, NULL},
 };

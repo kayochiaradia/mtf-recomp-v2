@@ -61,6 +61,11 @@ void vk_shader_preload_start(void) {
     g_t0 = plat_now_ns();
     int packs = vk_pack_open_all(g_vkcfg.shader_dirs);
     g_n = vk_pack_keys(&g_keys);
+    if (!g_n && packs) {
+        rt_log("vk shader preload: the %d pack(s) in use are too big to hold: their translations are read from them at their "
+               "first use (vk-shaders.md#the-static-pack)", packs);
+        return;
+    }
     if (!g_n) {
         rt_log("vk shader preload: no shader pack in use (%d found: %s): translations are loaded at their first use, from "
                "their loose files; tools/shaders/pack.py makes a pack", packs, g_vkcfg.shader_dirs ? g_vkcfg.shader_dirs : "no folder");
@@ -89,6 +94,7 @@ void vk_shader_preload_stop(void) {
                g_next >= g_n ? "every key was taken" : "the run ended first");
     }
     vk_pack_close_all();
+    vk_pack_shutdown();
     free(g_keys);
     g_keys = NULL, g_n = 0, g_nthr = 0;
 }

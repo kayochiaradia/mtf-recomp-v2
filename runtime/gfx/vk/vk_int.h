@@ -442,6 +442,8 @@ int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_byt
 size_t vk_pack_keys(VkPackKey **out);   // every key of every pack in use, in the list's order (malloc'd)
 int vk_iface_from_json(VkIface *f, const char *text, size_t n, char *why, size_t cap);   // vk_shader.c: 0 not JSON
 int vk_iface_decode(const uint8_t *rec, size_t n, VkIface *out, char *why, size_t cap);   // one record; 1 whole
+void vk_pack_shutdown(void);            // everything given back, a lazy pack's handle too (the end of the run)
+void vk_pack_lazy_over(uint64_t bytes); // a pack of more bytes than this is read lazily, an entry at a time (self-tests)
 void vk_pack_close_all(void);           // the memory given back; later lookups find none (the loose files are read)
 
 // ---- every translation loaded at the start on background threads (vk_shader_preload.c; --vk-shader-preload)

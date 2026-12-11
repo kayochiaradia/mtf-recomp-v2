@@ -58,8 +58,8 @@ the replay thread made pipelines then).
 ### The pack
 
 `<folder>/shaders.pack` holds every translation of a folder in one file, written by `tools/shaders/pack.py`
-(`tools/shaders/translate_all.py` runs it after every run that writes translations, for a folder of up to 4,096
-of them: the game's own set, not the extraction of all its shaders, `--pack yes` forces it). The idea is mkw-recomp's
+(`tools/shaders/translate_all.py` runs it after every run that writes translations, for any folder; the static
+extraction of all the game's shaders has one too, read differently: `#the-static-pack`). The idea is mkw-recomp's
 (MIT, `docs/research/shader-pack.md`); the format is this project's, little endian:
 
 - header 16 bytes: `MTFSHPK\0`, version (1), count; then count entries of 56 bytes sorted by key: the key (32
@@ -91,6 +91,55 @@ leaves no older pack. The pack holds the game's translations: it stays under `bu
 
 The pack's memory (11 MB here) is given back when the preload is done (`vk_pack_close_all`): later lookups find none and
 the loose files serve any key a pack did not.
+
+### The static pack
+
+`build/sm86/out/shaders-static` holds every shader of the game translated ahead (35,045 translations, 70,088 loose files).
+A shader that no earlier run drew and that is not in the pipeline key list used to be read from there as two loose files
+and its JSON parsed on the thread that draws: in the run of 2026-12-11 (main at ab0c871, the key list left from an older
+build) 15 translations were loaded at first use, 8 to 18 ms each, 131.6 ms in all, 13 of them in one burst at 87.9 s
+(a hitch of about 115 ms). Listing that folder takes more than two minutes on the disk it was measured on, so nothing
+can scan it at a start. It has a `shaders.pack` of its own (the same format, `translate_all.py` and `pack.py` write it
+for any folder) and the runtime reads it differently from the 10 MiB one:
+
+- A pack over 64 MiB (`g_lazy_over`; the run's own is 10 MiB) is opened lazily: the header and the index (35,045 x 56
+  bytes, 1.9 MiB) are read and checked, the file handle stays open, and a lookup finds the entry by binary search and reads
+  its SPIR-V and record with one positioned read (`plat_file_pread`: an overlapped read at an offset on Windows, `pread`
+  on Linux, one handle for every thread; the platform layer already had it, so no mapping was added). The record is the
+  same binary record, so no JSON is parsed. It is not preloaded and its bytes are not kept: a translation costs memory
+  only once it is used.
+- Stale rule. The pack of a small folder is checked against a listing of its folder at the start (`#the-pack`), which
+  cannot be done here. A lazy pack is checked per entry at its first use instead: the entry's loose `.spv` and `.json`
+  are opened and their sizes compared with the sizes the pack recorded (two opens, no read). A loose file that is absent
+  is fine (the pack alone holds the translation), one of another size means the pack is older than that file, and then
+  that entry is read from its loose files, with a log line for the first (`is older than its folder`) and a count at the
+  end of the run. Why this is enough: the translator writes the pack again after every run that writes the folder
+  (`translate_all.py`), so a loose file that is not what the pack recorded can only come from a tool that wrote a
+  translation without the pack; a file of the same size and other content is not seen, as with the small pack's check.
+  A pack that is cut, has another magic or version, an entry past its end or an index out of order is refused at the
+  start as before (the index is read whole and checked in 0.8 ms).
+- `--vk-shader-preload 0` restores the loose-file path for both packs: no pack is opened.
+- The end of the run says what the lazy pack served: `vk shader pack: <folder>/shaders.pack: N first uses read from it
+  (X ms in all, longest Y ms), K refused as older than their loose files`.
+- Writing it: `pack.py` reads every `.json` into its record and only measures the `.spv` in a first pass (8 threads),
+  then writes the file under a temporary name in chunks of 256 translations and replaces the pack at the end, so memory
+  stays at the records plus one chunk. Measured on 2026-12-11 (warm file cache, 8 threads): 35,044 translations (the 35,045th
+  is the known failure with no files), 654.5 MiB (686,291,320 bytes; the index is 1.9 MiB of it), written in 42 s. That is the cost to a player's
+  install of making the static extraction's pack, on top of the extraction and its translations; the loose files stay
+  (`vk-translate` and the stale rule read them).
+
+Measured the same day on the practice court route (`run_court.py 1 2`, 127 s, main at ab0c871 merged, the version 1 key list of
+`build/cache`, 2,466 records), the file cache warm because the pack had just been written from those files, so these are
+not cold numbers and the 8 to 18 ms of the 2026-12-11 morning run could not be reproduced: with the pack file moved aside
+(the earlier behaviour) 3 runs loaded 26, 0 and 0 translations at first use on the draw thread (6.1 ms in all, longest 0.4 ms
+in the first run) and the prewarm's 1,123 loads from the static folder took 222 to 227 ms (0.2 ms each, warm); with the pack,
+4 runs loaded 0 at first use, and the 1,123 translations were read from it in 90.5, 94.3 and 97.8 ms (0.08 to 0.09 ms
+each, longest 0.21 ms; 0 refused). `loading took` lines after 15 s: 0 in all 7 runs. First frame (`present_ms` of frame
+1): 786.0 (first run, cold), 441.5, 437.3 ms without the pack; 396.2, 420.4, 427.7 ms with it. Pipelines made on the draw
+thread: 194, 160, 150 without; 150, 196, 154 with. Frames over 40 ms after the first 15 s: 24, 28, 15 without; 18, 20, 16
+with (the longest 680 to 895 ms in both, at the same places, none of them a translation load). A cold first use (a file
+the disk has not read since the start) was not measured: it needs a restart of the machine; the read is one positioned
+read of about 18 KB from one file instead of two reads in a 70,000-file folder.
 
 ### Loaded at the start
 
@@ -131,8 +180,7 @@ compiles nothing.
 `--vk-shaders`, `--vk-translate`, `--shader-dump` (`gfx-backend.md`); `--vk-shader-preload 0|1` (default 1: the packs
 read and every translation loaded at the start on background threads; 0: neither, each translation read from its loose
 files at its first use, as before 2026-12-11; menu: Advanced, Shaders). `tools/shaders/translate_all.py --pack
-auto|yes|no` (default auto: the pack of a folder of at most 4,096 translations, and again after a run over some keys
-when the folder has one).
+auto|yes|no` (default auto: the pack of any folder, and after a run over some keys only when the folder has one).
 
 ## How to test it
 
@@ -142,7 +190,10 @@ the test); the live route's end line counts loaded, translated and missing shade
 wrong stage, a key with no files, an upper-case digit, a `../` and a 63-digit key give none; eight threads asking for
 16 module variants of one translation at once get one module per change and the translation holds 16 (with the lock
 removed the test failed or crashed in 5 runs of 5); the replay's front-end shaders with the two keys then take the
-loaded translations (the same module and `tid`), the third is loaded as before. `gfx-vk-shader-pack` (no GPU,
+loaded translations (the same module and `tid`), the third is loaded as before. `gfx-vk-shader-pack-lazy` (no GPU): the same golden pack read lazily (the size threshold lowered): only the index held,
+not listed for the preload, an entry read at its first use equal to the eager reading's, an entry whose loose file is
+another size refused alone, a cut pack or an entry past the end refused at the start, the handle given back by
+`vk_pack_shutdown`. `gfx-vk-shader-pack` (no GPU,
 `runtime/tests/test_vk_pack.c`): a pack of two translations written by `tools/shaders/pack.py` (the same bytes
 `tests/test_shader_pack.py` checks the writer against) is read back, each record's fields and a record's refusal text
 as written, a key the pack lacks and a folder the list lacks give none, the memory given back gives none, and the
@@ -165,7 +216,7 @@ translation read from its pack against its loose files was run once by hand on 2
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_shader.c` | translations and front-end shaders, lookup by id and by key, the interface description from JSON, its checks, needs, renumbering, modules and their variants, run-time translation |
-| `runtime/gfx/vk/vk_shader_pack.c` | the pack of a folder: its reader, the checks against the loose files, the interface record's decoder |
+| `runtime/gfx/vk/vk_shader_pack.c` | the pack of a folder: its reader (held, or lazy for a big one), the checks against the loose files, the interface record's decoder |
 | `runtime/gfx/vk/vk_shader_preload.c` | every translation of the packs loaded at the start on background threads |
 | `tools/shaders/pack.py` | the writer of `shaders.pack` (the record is the JSON reading of `vk_shader.c`, in Python) |
 | `runtime/core/base/json.c/.h` | the JSON reader |

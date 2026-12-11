@@ -19,7 +19,8 @@ keeps) is left out of the pack and the runtime reads its loose files, as it does
 The runtime uses the pack only while no loose file of a key it holds has another size than the one recorded; the
 translator (tools/shaders/translate_all.py) writes the pack again at the end of every run that writes files.
 
-Usage: uv run python tools/shaders/pack.py [--dir build/sm86/out/shaders]   (about a second)
+Usage: uv run python tools/shaders/pack.py [--dir build/sm86/out/shaders]   (about a second for the game's own set;
+the static extraction takes the time of reading its files once, see docs/dev/reference/vk-shaders.md#the-static-pack)
 The pack holds the game's translations: it stays under build/.
 """
 
@@ -169,6 +170,10 @@ def iface_record(j: dict) -> tuple[int, bytes]:
     return stage, head + body + needs_bytes + refuse_bytes
 
 
+def pad8(n: int) -> int:
+    return n + -n % ALIGN
+
+
 def padded(b: bytes) -> bytes:
     return b + bytes(-len(b) % ALIGN)
 
@@ -179,34 +184,52 @@ def keys(folder: Path) -> list[str]:
     return sorted(n[:-4] for n in names if n.endswith(".spv") and HEX.fullmatch(n[:-4]) and n[:-4] + ".json" in names)
 
 
-def pack(folder: Path) -> tuple[int, int, list[str]]:
-    """Writes folder/shaders.pack; (translations in it, bytes, keys left out with why)."""
+CHUNK = 256  # translations whose SPIR-V is in memory at once while the data is written
+
+
+def pack(folder: Path, names: list[str] | None = None) -> tuple[int, int, list[str]]:
+    """Writes folder/shaders.pack; (translations in it, bytes, keys left out with why).
+
+    Two passes so that a folder of tens of thousands of translations (the static extraction: 35,045, about half a GiB)
+    is never held in memory: the first reads each .json into its record and only measures the .spv, the second
+    reads the .spv files again in chunks and writes them behind the index. The file is written under a temporary name
+    and replaced at the end, so a run that stops leaves the old pack (or none) and no half-written one."""
     left_out: list[str] = []
 
-    def read(key: str) -> tuple[str, bytes, int, int, bytes] | None:
-        spv = (folder / f"{key}.spv").read_bytes()
+    def measure(key: str) -> tuple[str, int, int, int, bytes] | None:
+        spv_size = (folder / f"{key}.spv").stat().st_size
         text = (folder / f"{key}.json").read_bytes()
         try:
             stage, rec = iface_record(json.loads(text))
         except (Unpackable, ValueError) as e:
             left_out.append(f"{key[:16]}: {e}")
             return None
-        if stage == UNKNOWN_STAGE or len(spv) % 4:
+        if stage == UNKNOWN_STAGE or spv_size % 4:
             left_out.append(f"{key[:16]}: stage or SPIR-V size")
             return None
-        return key, spv, stage, len(text), rec
+        return key, spv_size, stage, len(text), rec
 
     with ThreadPoolExecutor(8) as pool:
-        found = [r for r in pool.map(read, keys(folder)) if r]
+        found = [r for r in pool.map(measure, names if names is not None else keys(folder)) if r]
     offset = HEAD.size + ENTRY.size * len(found)
-    index, data = [], []
-    for key, spv, stage, json_size, rec in found:
-        index.append(ENTRY.pack(bytes.fromhex(key), offset, len(spv), len(rec), json_size, stage))
-        block = padded(spv) + padded(rec)
-        data.append(block)
-        offset += len(block)
+    index = []
+    for key, spv_size, stage, json_size, rec in found:
+        index.append(ENTRY.pack(bytes.fromhex(key), offset, spv_size, len(rec), json_size, stage))
+        offset += pad8(spv_size) + pad8(len(rec))
+
+    def read(r: tuple[str, int, int, int, bytes]) -> bytes:
+        spv = (folder / f"{r[0]}.spv").read_bytes()
+        if len(spv) != r[1]:  # the file changed between the two passes: the pack would be wrong
+            raise RuntimeError(f"{r[0]}.spv changed while the pack was written")
+        return padded(spv) + padded(r[4])
+
     tmp = folder / (NAME + ".tmp")
-    tmp.write_bytes(HEAD.pack(MAGIC, VERSION, len(found)) + b"".join(index) + b"".join(data))
+    with tmp.open("wb") as out, ThreadPoolExecutor(8) as pool:
+        out.write(HEAD.pack(MAGIC, VERSION, len(found)))
+        out.write(b"".join(index))
+        for at in range(0, len(found), CHUNK):
+            for block in pool.map(read, found[at : at + CHUNK]):
+                out.write(block)
     os.replace(tmp, folder / NAME)
     return len(found), offset, sorted(left_out)
 

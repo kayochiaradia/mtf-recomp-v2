@@ -12,6 +12,14 @@
 // zeros), then each entry's SPIR-V and record, each padded to 8. The whole file is read into memory when it is opened
 // and given back by vk_pack_close_all, once every translation was loaded (vk_shader_preload.c).
 //
+// A pack too big to hold (the static extraction: 35,045 translations, hundreds of MiB, vk-shaders.md#the-static-pack) is
+// opened lazily instead: only its header and index are read (about 2 MB), its handle stays open, and a lookup reads that
+// entry's SPIR-V and record with one positioned read (plat_file_pread), so a first use costs a read of its own bytes
+// and no search of a 70,000-file folder. It is not preloaded and not listed against its folder (listing that folder
+// takes more than two minutes on the disk it was measured on): each entry's loose files are compared with the sizes
+// the pack recorded when the entry is first used, two open-and-size calls, and an entry that differs is read loose.
+// doc: docs/dev/reference/vk-shaders.md#the-static-pack
+//
 // A pack is used only if it is whole (every offset inside the file, keys in order) and no loose file of a key it
 // holds has another size than the one recorded: the translator writes a pack again after every run, so a loose file
 // of another size means the pack is older than the folder, and then the folder's loose files are read, with the
@@ -26,33 +34,47 @@ enum { MAX_PACKS = 8, HEAD_BYTES = 16, ENTRY_BYTES = 56, VERSION = 1, REC_HEAD =
 static const char MAGIC[8] = {'M', 'T', 'F', 'S', 'H', 'P', 'K', 0};
 
 typedef struct {
-    uint8_t *buf;          // the whole file; NULL: this folder has no pack in use
+    uint8_t *buf;          // the whole file (a pack small enough to hold); NULL: not held
+    PlatFile *file;        // a lazy pack: open for positioned reads, only its index in memory (index_copy)
+    uint8_t *index_copy;
+    char dir[1024];
     uint64_t size;
     uint32_t n;
     const uint8_t *index;  // n entries of ENTRY_BYTES, sorted by key
+    uint64_t lazy_gets, lazy_ns, lazy_max_ns, refused;   // the lazy pack's lookups (under g_lock)
+    char first_refused[96];
 } Pack;
 
 static PlatMutex g_lock;   // the buffers: a lookup copies under it, the close frees under it
 static Pack g_pack[MAX_PACKS];
 static int g_np;           // folders of the list (a place in it is a folder's number, empty ones skipped)
+static uint64_t g_lazy_over = 64ull << 20;   // a pack of more bytes than this is opened lazily (the run's own is 10 MiB)
+
+void vk_pack_lazy_over(uint64_t bytes) { g_lazy_over = bytes; }
+static int in_use(const Pack *p) { return p->buf || p->file; }
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 static uint64_t pad8(uint64_t n) { return (n + 7) & ~7ull; }
 
-// The pack's structure: the header, the index in order, every entry's bytes inside the file. 1 whole.
-static int check(const Pack *p, char *why, size_t cap) {
-    if (p->size < HEAD_BYTES || memcmp(p->buf, MAGIC, 8)) return snprintf(why, cap, "not a pack of shaders"), 0;
-    uint32_t version = rd32(p->buf + 8), n = rd32(p->buf + 12);
+// The pack's header: the magic, the version, the count that fits the file. 1 whole; *n is the count.
+static int check_head(const uint8_t *head, uint64_t size, uint32_t *n, char *why, size_t cap) {
+    if (size < HEAD_BYTES || memcmp(head, MAGIC, 8)) return snprintf(why, cap, "not a pack of shaders"), 0;
+    uint32_t version = rd32(head + 8);
+    *n = rd32(head + 12);
     if (version != VERSION) return snprintf(why, cap, "pack version %u (this build reads %d)", version, VERSION), 0;
-    if (n > (1u << 20) || HEAD_BYTES + (uint64_t)n * ENTRY_BYTES > p->size)
-        return snprintf(why, cap, "%u entries do not fit in %llu bytes", n, (unsigned long long)p->size), 0;
-    const uint8_t *e = p->buf + HEAD_BYTES;
+    if (*n > (1u << 20) || HEAD_BYTES + (uint64_t)*n * ENTRY_BYTES > size)
+        return snprintf(why, cap, "%u entries do not fit in %llu bytes", *n, (unsigned long long)size), 0;
+    return 1;
+}
+
+// The index in order, every entry's bytes inside the file. 1 whole.
+static int check_index(const uint8_t *e, uint32_t n, uint64_t size, char *why, size_t cap) {
     uint64_t data = HEAD_BYTES + (uint64_t)n * ENTRY_BYTES;
     for (uint32_t i = 0; i < n; i++, e += ENTRY_BYTES) {
         uint64_t off = rd64(e + 32), spv = rd32(e + 40), rec = rd32(e + 44);
         if (i && memcmp(e - ENTRY_BYTES, e, 32) >= 0) return snprintf(why, cap, "entry %u is not after the one before", i), 0;
-        if (off < data || off & 7 || off + pad8(spv) + pad8(rec) > p->size || spv < 20 || spv % 4 || e[52] > 5)
+        if (off < data || off & 7 || off + pad8(spv) + pad8(rec) > size || spv < 20 || spv % 4 || e[52] > 5)
             return snprintf(why, cap, "entry %u is cut or malformed (cut file?)", i), 0;
     }
     return 1;
@@ -96,21 +118,57 @@ static int list_one(void *ctx, const char *name, int is_dir, uint64_t size) {
     return 1;
 }
 
+static void hex_of(const uint8_t key[32], char out[65]) {
+    for (int i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", key[i]);
+}
+
 static void open_one(Pack *p, const char *dir) {
     char path[1200], why[200] = "";
     snprintf(path, sizeof path, "%s/shaders.pack", dir);
+    snprintf(p->dir, sizeof p->dir, "%s", dir);
     uint64_t t0 = plat_now_ns();
-    p->buf = plat_file_read(path, &p->size);
-    if (!p->buf) {
-        if (plat_file_exists(path)) rt_log("vk shader pack: %s cannot be read: the loose files are read", path);
-        return;   // no pack there: the usual state of a folder nothing packed
-    }
-    if (!check(p, why, sizeof why)) {
-        rt_log("vk shader pack: %s cannot be used (%s): the loose files are read; tools/shaders/pack.py makes it again", path, why);
-        free(p->buf), p->buf = NULL;
+    PlatFile *f = plat_file_open(path);
+    if (!f) return;   // no pack there: the usual state of a folder nothing packed
+    int64_t size = plat_file_size(f);
+    uint8_t head[HEAD_BYTES];
+    uint32_t n = 0;
+    p->size = size > 0 ? (uint64_t)size : 0;
+    if (size < HEAD_BYTES || plat_file_pread(f, head, HEAD_BYTES, 0) != HEAD_BYTES) {
+        rt_log("vk shader pack: %s cannot be read: the loose files are read", path);
+        plat_file_close(f);
         return;
     }
-    p->n = rd32(p->buf + 12), p->index = p->buf + HEAD_BYTES;
+    int lazy = p->size > g_lazy_over;
+    uint8_t *buf = malloc(lazy ? (size_t)(HEAD_BYTES) : (size_t)p->size + 1);
+    int ok = buf && check_head(head, p->size, &n, why, sizeof why);
+    if (ok && lazy) {   // the index alone: n entries after the header
+        free(buf);
+        buf = malloc((size_t)n * ENTRY_BYTES + 1);
+        ok = buf && plat_file_pread(f, buf, (uint64_t)n * ENTRY_BYTES, HEAD_BYTES) == (int64_t)n * ENTRY_BYTES;
+        if (!ok) snprintf(why, sizeof why, "its index cannot be read");
+        ok = ok && check_index(buf, n, p->size, why, sizeof why);
+    } else if (ok) {
+        ok = plat_file_pread(f, buf, p->size, 0) == (int64_t)p->size;
+        if (!ok) snprintf(why, sizeof why, "it cannot be read");
+        ok = ok && check_index(buf + HEAD_BYTES, n, p->size, why, sizeof why);
+    } else if (!buf) {
+        snprintf(why, sizeof why, "out of host memory");
+    }
+    if (!ok) {
+        rt_log("vk shader pack: %s cannot be used (%s): the loose files are read; tools/shaders/pack.py makes it again", path, why);
+        free(buf), plat_file_close(f);
+        return;
+    }
+    p->n = n;
+    if (lazy) {
+        p->file = f, p->index_copy = buf, p->index = buf;
+        rt_log("vk shader pack: %u translations in %s (%.1f MiB; its %.1f MiB index read in %.1f ms; each translation is read "
+               "from it at its first use, its loose files' sizes checked then)", n, path, p->size / 1048576.0,
+               (double)n * ENTRY_BYTES / 1048576.0, (plat_now_ns() - t0) / 1e6);
+        return;
+    }
+    plat_file_close(f);
+    p->buf = buf, p->index = buf + HEAD_BYTES;
     Listing l = {p, 0, ""};
     int files = plat_dir_list(dir, list_one, &l);
     if (files < 0 || l.differ) {
@@ -124,17 +182,31 @@ static void open_one(Pack *p, const char *dir) {
            p->size / 1048576.0, (plat_now_ns() - t0) / 1e6, files);
 }
 
+// Everything given back (the lock is held); a lazy pack says what it served.
+static void release_all(void) {
+    for (int i = 0; i < MAX_PACKS; i++) {
+        Pack *p = &g_pack[i];
+        if (p->file)
+            rt_log("vk shader pack: %s/shaders.pack: %llu first uses read from it (%.1f ms in all, longest %.2f ms), %llu refused "
+                   "as older than their loose files", p->dir, (unsigned long long)p->lazy_gets, p->lazy_ns / 1e6,
+                   p->lazy_max_ns / 1e6, (unsigned long long)p->refused);
+        free(p->buf), free(p->index_copy);
+        if (p->file) plat_file_close(p->file);
+        memset(p, 0, sizeof *p);
+    }
+    g_np = 0;
+}
+
 int vk_pack_open_all(const char *dirs) {
     plat_mutex_lock(&g_lock);
-    g_np = 0;
-    memset(g_pack, 0, sizeof g_pack);
+    release_all();
     int used = 0;
     char list[1024];
     snprintf(list, sizeof list, "%s", dirs ? dirs : "");
     for (char *d = list; *d && g_np < MAX_PACKS;) {
         char *end = strchr(d, ';');
         if (end) *end = 0;
-        if (*d) open_one(&g_pack[g_np], d), used += g_pack[g_np++].buf != NULL;
+        if (*d) open_one(&g_pack[g_np], d), used += in_use(&g_pack[g_np++]);
         if (!end) break;
         d = end + 1;
     }
@@ -173,8 +245,67 @@ int vk_iface_decode(const uint8_t *r, size_t n, VkIface *f, char *why, size_t ca
     return 1;
 }
 
+// A lazy pack's entry against its loose files: each must be absent (the pack alone holds it) or the recorded size.
+static int loose_differs(const Pack *p, const char *hex, const char *ext, uint64_t want, char *why, size_t cap) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s.%s", p->dir, hex, ext);
+    PlatFile *f = plat_file_open(path);
+    if (!f) return 0;
+    int64_t got = plat_file_size(f);
+    plat_file_close(f);
+    if (got == (int64_t)want) return 0;
+    snprintf(why, cap, "%s.%s is %lld bytes, the pack's %llu", hex, ext, (long long)got, (unsigned long long)want);
+    return 1;
+}
+
+static int get_lazy(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_bytes, VkIface *iface, char *why, size_t cap) {
+    uint64_t t0 = plat_now_ns();
+    plat_mutex_lock(&g_lock);
+    Pack *p = &g_pack[dir];
+    const uint8_t *e = p->file ? find(p, key) : NULL;
+    uint64_t off = 0, n = 0, rec = 0, json = 0;
+    PlatFile *file = p->file;
+    if (e) off = rd64(e + 32), n = rd32(e + 40), rec = rd32(e + 44), json = rd32(e + 48);
+    plat_mutex_unlock(&g_lock);
+    if (!e) return 0;
+    char hex[65], differ[200] = "";
+    hex_of(key, hex);
+    if (loose_differs(p, hex, "spv", n, differ, sizeof differ) || loose_differs(p, hex, "json", json, differ, sizeof differ)) {
+        plat_mutex_lock(&g_lock);
+        if (!p->refused++) {
+            snprintf(p->first_refused, sizeof p->first_refused, "%s", differ);
+            rt_log("vk shader pack: %s/shaders.pack is older than its folder (%s): that translation is read from its loose "
+                   "files; tools/shaders/pack.py makes the pack again", p->dir, differ);
+        }
+        plat_mutex_unlock(&g_lock);
+        return 0;
+    }
+    uint64_t span = pad8(n) + pad8(rec);
+    uint8_t *buf = malloc((size_t)span + 4);
+    if (!buf) return snprintf(why, cap, "out of host memory"), -1;
+    if (plat_file_pread(file, buf, span, off) != (int64_t)span) {
+        free(buf);
+        return snprintf(why, cap, "its bytes cannot be read from the pack"), -1;
+    }
+    if (!vk_iface_decode(buf + pad8(n), (size_t)rec, iface, why, cap)) {
+        free(buf);
+        return -1;
+    }
+    *spv = buf, *spv_bytes = n;
+    uint64_t ns = plat_now_ns() - t0;
+    plat_mutex_lock(&g_lock);
+    p->lazy_gets++, p->lazy_ns += ns;
+    if (ns > p->lazy_max_ns) p->lazy_max_ns = ns;
+    plat_mutex_unlock(&g_lock);
+    return 1;
+}
+
 int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_bytes, VkIface *iface, char *why, size_t cap) {
-    int r = 0;
+    int r = 0, lazy = 0;
+    plat_mutex_lock(&g_lock);
+    lazy = dir >= 0 && dir < g_np && g_pack[dir].file;
+    plat_mutex_unlock(&g_lock);
+    if (lazy) return get_lazy(dir, key, spv, spv_bytes, iface, why, cap);
     plat_mutex_lock(&g_lock);
     const Pack *p = dir >= 0 && dir < g_np ? &g_pack[dir] : NULL;
     const uint8_t *e = p && p->buf ? find(p, key) : NULL;
@@ -194,7 +325,7 @@ int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_byt
     return r;
 }
 
-size_t vk_pack_keys(VkPackKey **out) {
+size_t vk_pack_keys(VkPackKey **out) {   // the packs held in memory: a lazy pack is not preloaded
     plat_mutex_lock(&g_lock);
     size_t total = 0, k = 0;
     for (int i = 0; i < g_np; i++) total += g_pack[i].buf ? g_pack[i].n : 0;
@@ -208,9 +339,14 @@ size_t vk_pack_keys(VkPackKey **out) {
     return *out ? k : 0;
 }
 
-void vk_pack_close_all(void) {
+void vk_pack_close_all(void) {   // the packs held in memory; a lazy pack stays for the run (vk_pack_shutdown)
     plat_mutex_lock(&g_lock);
     for (int i = 0; i < MAX_PACKS; i++) free(g_pack[i].buf), g_pack[i].buf = NULL;
-    g_np = 0;
+    plat_mutex_unlock(&g_lock);
+}
+
+void vk_pack_shutdown(void) {
+    plat_mutex_lock(&g_lock);
+    release_all();
     plat_mutex_unlock(&g_lock);
 }
