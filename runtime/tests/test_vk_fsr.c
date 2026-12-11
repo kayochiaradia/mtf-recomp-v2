@@ -58,6 +58,7 @@ static uint32_t query(void **ctx, FfxHeader *header) {
     return 0;
 }
 static uint32_t create(void **out, FfxHeader *header, const void *alloc) {
+    while (__atomic_load_n(&fake.hold, __ATOMIC_ACQUIRE) == 2) plat_sleep_ns(1000000);
     CHECK(!alloc && !*out && header->type == FFX_UPSCALE);
     FfxCreate *c = (FfxCreate *)header;
     FfxVersion *v = (FfxVersion *)c->h.next;
@@ -178,7 +179,11 @@ static ViewInput camera(unsigned id, VkExtent2D output) {
 static int submit(const ViewInput *v, bool reset) {
     expected = v;
     expect_reset = reset;
-    return vk_view_evaluate(&session, &vk_view_fsr, (VkCommandBuffer)(uintptr_t)17, v);
+    VkCommandBuffer cb = (VkCommandBuffer)(uintptr_t)17;
+    if (vk_view_evaluate(&session, &vk_view_fsr, cb, v)) return 1;
+    if (!vk_fsr_ready()) return 0;
+    vk_fsr_join();   // the test can wait; production polls on the next scene
+    return vk_view_evaluate(&session, &vk_view_fsr, cb, v);
 }
 
 static void cameras(void) {
@@ -238,6 +243,24 @@ static void cameras(void) {
     fake.deny_dispatch = 0;
 }
 
+// Retiring a camera under construction must never wait on the render thread or release the worker's storage.
+static void pending_retirement(void) {
+    ViewInput a = camera(1, (VkExtent2D){881, 509}), b = camera(2, (VkExtent2D){703, 411});
+    unsigned created = fake.creates, destroyed = fake.destroys, evaluations = fake.evaluations;
+    __atomic_store_n(&fake.hold, 2, __ATOMIC_RELEASE);
+    CHECK(!vk_view_evaluate(&session, &vk_view_fsr, NULL, &a));
+    CHECK(!vk_view_evaluate(&session, &vk_view_fsr, NULL, &b));
+    vk_view_end_frame(&session);
+    vk_view_end_frame(&session);
+    vk_fsr_collect(0);
+    CHECK_EQ(fake.creates, created);
+    CHECK_EQ(fake.evaluations, evaluations);
+    __atomic_store_n(&fake.hold, 0, __ATOMIC_RELEASE);
+    vk_fsr_join();
+    CHECK_EQ(fake.creates, created + 1);
+    CHECK_EQ(fake.destroys, destroyed + 1);
+}
+
 static void t_fake(Cpu *cpu) {
     PFN_vkCmdPipelineBarrier2 saved = vkCmdPipelineBarrier2;
     vkCmdPipelineBarrier2 = barriers;
@@ -282,6 +305,7 @@ static void t_fake(Cpu *cpu) {
         check_extent(render, (VkExtent2D){0});
         fake.invalid_size = 0;
         if (fake.mode == 1) cameras();
+        if (fake.mode == 3) pending_retirement();
         if (fake.mode == 2) {
             ViewInput a = camera(1, (VkExtent2D){700, 400});
             fake.deny_create = 1;

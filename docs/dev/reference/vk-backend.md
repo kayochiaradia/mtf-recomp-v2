@@ -141,6 +141,7 @@ The replay recogniser currently establishes none of the motion, jitter, exposure
 FSR SDK 2.4.0 supplies a Windows Vulkan loader and upscaler. An explicit absolute directory
 (`vk-fsr-path`) selects a pair. With `auto`, search `vendor-libs/` beneath the executable, then beside it.
 Both files must be in the same directory. The installer owns pin-specific licence acceptance and verification.
+The first eligible frame of a camera schedules its context creation on a worker. While it is pending, the session remembers the camera and presents the original. A cut during initialisation still resets the first evaluated frame. A camera that leaves during creation can retire without waiting for the worker.
 The provider transitions sampled inputs from GENERAL to shader-read-only for the dispatch, orders writes to the separate GENERAL storage output, and returns all borrowed images to GENERAL before returning to the caller.
 The API receives image handles and creates its own views. Stage 4 must attest identity interpretation, one mip,
 one layer and one sample, with each rectangle covering its dedicated image at origin zero. Packed split-screen

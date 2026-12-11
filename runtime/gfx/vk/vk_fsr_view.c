@@ -6,9 +6,16 @@
 typedef struct {
     ViewRetired retired;
     FsrContext context;
-    bool reset;
+    VkExtent2D render, output;
+    unsigned flags;
+    int finished;
+    bool reset, abandoned;
+    char error[FSR_ERROR_SIZE];
 } FsrCamera;
 static ViewRetired *retired;
+// The replay thread owns both pointers. Only the worker writes context, error and finished until joined.
+static FsrCamera *building;
+static PlatThread *builder;
 
 static bool equal(VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; }
 
@@ -59,7 +66,45 @@ static int camera_init(const ViewInput *v, void **state) {
     if (v->depth_direction == VIEW_NEAR_AT_ONE) flags |= FFX_INVERTED;
     if (v->planes == VIEW_INFINITE_FAR) flags |= FFX_INFINITE;
     if (v->exposure_mode == VIEW_AUTO_EXPOSURE) flags |= FFX_AUTO_EXPOSURE;
-    return vk_fsr_create(&camera->context, flags, render, v->output.rect.extent);
+    camera->flags = flags;
+    camera->render = render;
+    camera->output = v->output.rect.extent;
+    return 1;
+}
+
+static void build_camera(void *arg) {
+    FsrCamera *camera = arg;
+    vk_fsr_create(&camera->context, camera->flags, camera->render, camera->output, camera->error);
+    __atomic_store_n(&camera->finished, 1, __ATOMIC_RELEASE);
+}
+
+static void free_camera(FsrCamera *camera) {
+    vk_fsr_destroy(&camera->context);
+    free(camera);
+}
+
+void vk_fsr_join_camera(void) {
+    if (!builder) return;
+    plat_thread_join(builder);
+    if (building->abandoned) free_camera(building);
+    building = NULL;
+    builder = NULL;
+}
+
+// Serialise vendor creations without stalling replay. A pending camera borrows no images between frames.
+static int pending(void *state) {
+    FsrCamera *camera = state;
+    if (building && __atomic_load_n(&building->finished, __ATOMIC_ACQUIRE)) vk_fsr_join_camera();
+    if (building == camera) return 1;
+    if (camera->context.handle || camera->error[0]) return 0;
+    if (building) return 1;
+    builder = plat_thread_start(build_camera, camera, 1 << 20, "fsr-camera");
+    if (!builder) {
+        vk_fsr_refuse("could not start FidelityFX camera thread");
+        return 0;
+    }
+    building = camera;
+    return 1;
 }
 
 static FfxResource resource(const ViewSurface *s, unsigned format, unsigned usage) {
@@ -101,6 +146,8 @@ static void layouts(VkCommandBuffer cb, const ViewInput *v, bool entering) {
 // doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
 static int evaluate(void *state, VkCommandBuffer cb, const ViewInput *v) {
     FsrCamera *camera = state;
+    if (camera->error[0]) return vk_fsr_refuse(camera->error);
+    if (!camera->context.handle) return 0;
     unsigned rgba = v->color.format == VK_FORMAT_R8G8B8A8_UNORM ? FFX_RGBA8 : FFX_RGBA16F;
     FfxDispatch d = {.h = {FFX_DISPATCH}, .cb = cb,
         .color = resource(&v->color, rgba, 0), .depth = resource(&v->depth, FFX_R32F, FFX_DEPTH),
@@ -128,14 +175,17 @@ static void reset(void *state) { ((FsrCamera *)state)->reset = true; }
 static void retire(void *state, uint64_t fence) { vk_view_retire(&retired, &((FsrCamera *)state)->retired, fence); }
 static void dispose(ViewRetired *node) {
     FsrCamera *camera = (FsrCamera *)node;
-    vk_fsr_destroy(&camera->context);
-    free(camera);
+    if (camera == building) camera->abandoned = true;
+    else free_camera(camera);
 }
-void vk_fsr_collect(uint64_t completed) { vk_view_collect(&retired, completed, dispose); }
+void vk_fsr_collect(uint64_t completed) {
+    if (building && __atomic_load_n(&building->finished, __ATOMIC_ACQUIRE)) vk_fsr_join_camera();
+    vk_view_collect(&retired, completed, dispose);
+}
 
 const ViewProvider vk_view_fsr = {
     .domains = (1u << VIEW_LINEAR) | (1u << VIEW_AFTER_TONE_MAP), .needs_history = 1,
     .requirements = VIEW_TEMPORAL_INPUTS | VIEW_NEEDS_FRAME_TIME | VIEW_NEEDS_PROJECTION | VIEW_NEEDS_WHOLE_IMAGES,
     .render_size = vk_fsr_render_size, .accepts = accepts, .init = camera_init, .evaluate = evaluate,
-    .reset = reset, .destroy = retire,
+    .reset = reset, .destroy = retire, .pending = pending,
 };

@@ -66,6 +66,7 @@ typedef struct {
     void (*destroy)(void *state, uint64_t last_submission);   // retire GPU objects after this fence
     unsigned requirements;
     int (*render_size)(VkExtent2D output, VkExtent2D *render);
+    int (*pending)(void *state);  // retain the camera and render the original while initialisation runs
 } ViewProvider;
 
 typedef struct {
@@ -79,7 +80,7 @@ typedef struct {
     VkExtent2D sizes[6];  // allocation and active extent of colour, depth and output
     VkFormat formats[3];
     int exposure_mode, planes;
-    int seen;
+    int seen, evaluated;
 } ViewHistory;
 
 enum { VK_VIEW_LIMIT = 8 };

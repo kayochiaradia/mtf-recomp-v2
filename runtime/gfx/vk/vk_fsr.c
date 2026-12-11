@@ -27,7 +27,7 @@ const char *vk_fsr_status(void) {
     }
 }
 
-static int refuse(const char *why) {
+int vk_fsr_refuse(const char *why) {
     if (vk_fsr_ready()) snprintf(reason, sizeof reason, "%s: %s", version, why);
     else snprintf(reason, sizeof reason, "%s", why);
     rt_log("fsr: %s; keeping original rendering", reason);
@@ -37,7 +37,7 @@ static int refuse(const char *why) {
 static int failed(const char *operation, uint32_t code) {
     char message[250];
     snprintf(message, sizeof message, "%s refused (FidelityFX %u)", operation, code);
-    return refuse(message);
+    return vk_fsr_refuse(message);
 }
 
 // doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
@@ -46,23 +46,24 @@ static int choose(void) {
     FfxVersions q = {{FFX_VERSIONS}, FFX_UPSCALE, &device, &count};
     uint32_t result = api.query(NULL, &q.h);
     if (result) return failed("device version count", result);
-    if (!count) return refuse("AMD lists no upscaler for this device and driver");
+    if (!count) return vk_fsr_refuse("AMD lists no upscaler for this device and driver");
     uint64_t capacity = count;
-    if (capacity > SIZE_MAX / sizeof(uint64_t)) return refuse("invalid AMD provider count");
+    if (capacity > SIZE_MAX / sizeof(uint64_t)) return vk_fsr_refuse("invalid AMD provider count");
     uint64_t *ids = calloc(capacity, sizeof *ids);
     const char **names = calloc(capacity, sizeof *names);
     int ok = 0;
     if (!ids || !names) {
-        refuse("out of memory reading AMD provider list");
+        vk_fsr_refuse("out of memory reading AMD provider list");
     } else {
         q.ids = ids, q.names = names;
         result = api.query(NULL, &q.h);
         if (result) failed("device version list", result);
-        else if (count > capacity) refuse("AMD provider count changed during enumeration");
+        else if (count > capacity) vk_fsr_refuse("AMD provider count changed during enumeration");
         else {
             unsigned major = 0, minor = 0, patch = 0;
             for (uint64_t i = 0; i < count; i++) {
                 unsigned a, b, c;
+                rt_log("fsr: AMD offers %s on %s", names[i] ? names[i] : "(unnamed)", g_vk.props.deviceName);
                 if (!names[i] || !ids[i] || sscanf(names[i], "%u.%u.%u", &a, &b, &c) != 3) continue;
                 if (a != 4 && !(a == 3 && b == 1)) continue;
                 if (a < major || (a == major && (b < minor || (b == minor && c <= patch)))) continue;
@@ -71,7 +72,7 @@ static int choose(void) {
             if (selected) {
                 ok = 1;
                 if (major == 3) rt_log("fsr: AMD did not list FSR 4 for this device/driver; selecting FSR 3.1");
-            } else refuse("AMD listed neither FSR 4 nor FSR 3.1 for this device/driver");
+            } else vk_fsr_refuse("AMD listed neither FSR 4 nor FSR 3.1 for this device/driver");
         }
     }
     free(names);
@@ -80,17 +81,26 @@ static int choose(void) {
 }
 
 // doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
-int vk_fsr_create(FsrContext *ctx, unsigned flags, VkExtent2D render, VkExtent2D output) {
+int vk_fsr_create(FsrContext *ctx, unsigned flags, VkExtent2D render, VkExtent2D output, char error[FSR_ERROR_SIZE]) {
     ctx->backend = (FfxBackend){{FFX_BACKEND}, device};
     ctx->override = (FfxOverride){{FFX_OVERRIDE, &ctx->backend.h}, selected};
     ctx->version = (FfxVersion){{FFX_API_VERSION, &ctx->override.h}, FFX_SDK};
     ctx->create = (FfxCreate){{FFX_UPSCALE, &ctx->version.h}, flags, render, output};
     uint32_t result = api.create(&ctx->handle, &ctx->create.h, NULL);
-    if (result || !ctx->handle) return failed("upscaler context creation", result);
+    if (result || !ctx->handle) {
+        snprintf(error, FSR_ERROR_SIZE, "upscaler context creation refused (FidelityFX %u)", result);
+        return 0;
+    }
     FfxProvider active = {{FFX_PROVIDER}};
     result = api.query(&ctx->handle, &active.h);
-    if (result) return failed("active provider query", result);
-    if (active.id != selected || !active.name) return refuse("active provider differs from the selected AMD version");
+    if (result) {
+        snprintf(error, FSR_ERROR_SIZE, "active provider query refused (FidelityFX %u)", result);
+        return 0;
+    }
+    if (active.id != selected || !active.name) {
+        snprintf(error, FSR_ERROR_SIZE, "active provider differs from the selected AMD version");
+        return 0;
+    }
     if (ctx == &probe_context)
         snprintf(version, sizeof version, "FSR %s%s", active.name,
                  !strncmp(active.name, "3.1.", 4) ? " (AMD did not list FSR 4 for this device/driver)" : "");
@@ -107,17 +117,18 @@ void vk_fsr_destroy(FsrContext *ctx) {
 static void probe(void *unused) {
     (void)unused;
     const char *error = open_library(&api, directory);
-    if (error) { refuse(error); return; }
+    if (error) { vk_fsr_refuse(error); return; }
     if (!choose()) return;
     // This small device context proves creation and services size queries before any view exists.
     VkExtent2D size = {64, 64};
-    if (!vk_fsr_create(&probe_context, FFX_HDR | FFX_AUTO_EXPOSURE, size, size)) return;
+    char why[FSR_ERROR_SIZE];
+    if (!vk_fsr_create(&probe_context, FFX_HDR | FFX_AUTO_EXPOSURE, size, size, why)) { vk_fsr_refuse(why); return; }
     rt_log("fsr: ready, %s", version);
     publish(READY);
 }
 
 void vk_fsr_probe(FfxLoader loader, int storage_supported) {
-    if (!storage_supported) { refuse("device lacks RGBA16 UNORM storage-image support"); return; }
+    if (!storage_supported) { vk_fsr_refuse("device lacks RGBA16 UNORM storage-image support"); return; }
     device = (FfxDevice){g_vk.dev, g_vk.pd, vkGetDeviceProcAddr};
     open_library = loader;
     directory = cfg_str("vk-fsr-path");
@@ -128,13 +139,14 @@ void vk_fsr_probe(FfxLoader loader, int storage_supported) {
     sharpness = (float)cfg_int("vk-fsr-sharpness") / 100.f;
     publish(PROBING);
     worker = plat_thread_start(probe, NULL, 1 << 20, "fsr-init");
-    if (!worker) refuse("could not start FidelityFX initialisation thread");
+    if (!worker) vk_fsr_refuse("could not start FidelityFX initialisation thread");
 }
 void vk_fsr_start(void) { vk_fsr_probe(vk_ffx_open, g_vk.caps.fsr_storage); }
 float vk_fsr_sharpness(void) { return sharpness; }
 void vk_fsr_join(void) {
     if (worker) plat_thread_join(worker);
     worker = NULL;
+    vk_fsr_join_camera();
 }
 
 int vk_fsr_render_size(VkExtent2D output, VkExtent2D *render) {

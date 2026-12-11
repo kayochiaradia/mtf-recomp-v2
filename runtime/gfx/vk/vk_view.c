@@ -125,9 +125,10 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
         memcpy(h->formats, formats, sizeof formats);
     }
     if (v->cut == VIEW_FIRST_AFTER_CUT) p->reset(h->state);
+    if (p->pending && p->pending(h->state)) { h->seen = 1; return 0; }
     h->last_submission = v->submission;
     if (p->evaluate(h->state, cb, v)) {
-        h->seen = 1;
+        h->seen = h->evaluated = 1;
         return 1;
     }
     release(h);
@@ -146,7 +147,7 @@ int vk_view_evaluate(ViewSession *s, const ViewProvider *p, VkCommandBuffer cb, 
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
         ViewHistory *h = &s->views[i];
         if (h->provider && h->camera == v->camera && h->family == v->family)
-            return !h->seen && evaluate(h, p, cb, v);
+            return !h->evaluated && evaluate(h, p, cb, v);
         if (!h->provider && !empty) empty = h;
     }
     return empty && evaluate(empty, p, cb, v);
@@ -155,7 +156,7 @@ int vk_view_evaluate(ViewSession *s, const ViewProvider *p, VkCommandBuffer cb, 
 void vk_view_end_frame(ViewSession *s) {
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
         if (!s->views[i].seen) release(&s->views[i]);
-        s->views[i].seen = 0;
+        s->views[i].seen = s->views[i].evaluated = 0;
     }
 }
 
