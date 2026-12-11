@@ -235,6 +235,16 @@ static void t_fake(Cpu *cpu) {
     a.jitter_known = 1, a.jitter[0] = -.375f, a.jitter[1] = .25f;
     a.motion_convention = VIEW_CURRENT_TO_PREVIOUS, a.motion_scale[0] = 12, a.motion_scale[1] = -6;
     a.exposure_mode = VIEW_AUTO_EXPOSURE, a.pre_exposure = .5f;
+    ViewInput unknown = a;
+    unknown.domain = VIEW_DOMAIN_UNKNOWN;
+    unknown.storage_output = 0;
+    CHECK_EQ(vk_view_missing(&vk_view_dlss, &unknown), VIEW_NEEDS_DOMAIN | VIEW_NEEDS_STORAGE);
+    unknown.motion_scale[0] = 0;
+    unknown.depth.view = VK_NULL_HANDLE;
+    CHECK_EQ(vk_view_missing(&vk_view_dlss, &unknown),
+             VIEW_NEEDS_DOMAIN | VIEW_NEEDS_STORAGE | VIEW_NEEDS_MOTION_SCALE | VIEW_NEEDS_DEPTH);
+    CHECK(!submit(&unknown, 0));
+    CHECK_EQ(fake.allocated, was);
     ViewInput b = a;
     b.camera = 2;
     b.exposure_mode = VIEW_EXPOSURE_IMAGE;

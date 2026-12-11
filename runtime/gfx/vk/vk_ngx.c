@@ -12,7 +12,7 @@
 
 static const char *find_model(NgxLibrary *lib, const char *explicit_path) {
     char path[2048], exe[1800];
-    if (*explicit_path) {
+    if (*explicit_path && strcmp(explicit_path, "auto")) {
         if (!plat_ngx_absolute(explicit_path) || strlen(explicit_path) >= sizeof path)
             return "vk-dlss-path needs an absolute feature library path";
         strcpy(path, explicit_path);

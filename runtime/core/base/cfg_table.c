@@ -232,7 +232,7 @@ static const CfgOption OPTIONS[] = {
     {"vk-dlss-preset", "MTF_VK_DLSS_PRESET", CFG_STR, "default", 0, 0,
      "NGX model hint: default (SDK selection), e, f, j, k, l or m",
      -1, 0},
-    {"vk-dlss-path", "MTF_VK_DLSS_PATH", CFG_STR, "", 0, 0,
+    {"vk-dlss-path", "MTF_VK_DLSS_PATH", CFG_STR, "auto", 0, 0,
      "absolute path to the DLSS feature library (takes precedence over the executable directory and "
         "its libs folder)",
      -1, 0},

@@ -132,7 +132,7 @@ the session creates a history. The scene producer supplies a complete current-to
 object motion, its signed conversion factors to render pixels, the applied projection jitter in pixels, confirmed
 depth direction, camera identity and cut. Exposure is an explicitly selected automatic calculation or a 1×1 linear
 exposure image, with the pre-exposure multiplier used by the renderer. A zero jitter is valid when declared known.
-A temporal output needs a writable storage view. The producer orders accesses to the borrowed subresources and
+The producer must explicitly identify the colour domain. A temporal output needs a writable storage view. The producer orders accesses to the borrowed subresources and
 provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
 The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
 
@@ -147,7 +147,7 @@ separate output. HUD and video stay on the original path. Each split-screen or i
 When a camera leaves or changes size, release waits for its last submission to complete.
 
 **Feature discovery.** An explicit absolute `vk-dlss-path` selects one file. A bad explicit path gives a refusal.
-With the option empty, the loader searches beside the executable, then its `libs/` directory. The expected filename
+With the default `auto`, the loader searches beside the executable, then its `libs/` directory. The expected filename
 is `nvngx_dlss.dll` on Windows and `libnvidia-ngx-dlss.so` on Linux. NGX receives the chosen directory in its
 feature search list. Windows locates the driver core through the installed NGXCore registry entry. Linux opens
 `libnvidia-ngx.so.1`. The installer plan pins the optional Windows download to 310.9.16, 58,956,912 bytes, SHA-256
@@ -187,9 +187,10 @@ are deprecated in this SDK. Sharpening is off.
 
 **Testing and known problems.** Run either no-game executable with `--selftest=gfx-vk-dlss` for the fake driver or
 `--selftest=gfx-vk-dlss-real` for the installed driver. The real probe prints a skip reason when the DLL is absent.
-On Windows, i9-11900K, RTX 5080, driver 621.47, 2026-12-11, the no-game probe at 1920×1080 returned 1920×1080,
+`gfx-vk-view-replay` compares all seven original, copy and refused-DLSS frames byte for byte.
+On Windows, i9-11900K, RTX 5080, driver 621.47, 2026-12-11, the no-game probe from the integration in `dd269aa` at 1920×1080 returned 1920×1080,
 1280×720, 1114×626, 960×540 and 640×360 in the above order. The real shutdown call then waited in NVIDIA telemetry
-inside the sandbox. Real teardown and restart remain unverified. The driver double covers feature creation,
+inside the sandbox. A 55-second repeat timed out. Real teardown and restart remain unverified. The driver double covers feature creation,
 evaluation, cuts, resizing, fence retirement and restart. Linux, AMD, Intel and Steam Deck are not tested for this
 change. Not run in the game: waits for Stage 4. Image quality, cost and coverage of 3D screens are unmeasured.
 

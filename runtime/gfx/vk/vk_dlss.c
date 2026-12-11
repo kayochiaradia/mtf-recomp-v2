@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "base/cfg.h"
+#include "platform/plat_ngx.h"
 #include "vk_dlss_internal.h"
 
 static NgxLibrary library;
@@ -57,10 +58,18 @@ const DlssExtensions *vk_dlss_prepare(int eligible, NgxLoader loader, const char
     return &extensions;
 }
 
+// doc: docs/dev/reference/vk-backend.md#ngx-abi
 static void probe(void *unused) {
     const wchar_t *paths[] = {library.directory};
     NgxCommon info = {.paths = paths, .count = 1};
-    NgxResult r = library.api.init("d99b3737-1914-49e8-81f0-b4dc09010ef1", 0, "1", L".",
+    char dir[1024];
+    wchar_t data[1024];
+    snprintf(dir, sizeof dir, "%s", log_path());
+    char *file = strrchr(dir, '/');   // log_open joins directory and filename with '/'
+    if (file) file[1] = 0;
+    if (!plat_ngx_directory(file ? dir : ".", data, sizeof data / sizeof *data))
+        return vk_dlss_refuse("cannot encode the run log directory for NGX");
+    NgxResult r = library.api.init("d99b3737-1914-49e8-81f0-b4dc09010ef1", 0, "1", data,
                                    g_vk.inst, g_vk.pd, g_vk.dev, vkGetInstanceProcAddr, vkGetDeviceProcAddr, 0x15, &info);
     if (r != NGX_SUCCESS) return vk_dlss_error("initialisation", r);
     initialised = 1;
@@ -104,6 +113,7 @@ void vk_dlss_join(void) {
     worker = NULL;
 }
 
+// doc: docs/dev/reference/vk-backend.md#ngx-abi
 static int query_size(int quality, VkExtent2D output, VkExtent2D *render) {
     *render = (VkExtent2D){0};
     if (state() != READY || !output.width || !output.height) return 0;

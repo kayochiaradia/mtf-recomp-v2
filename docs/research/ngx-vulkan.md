@@ -1,6 +1,6 @@
 # Vulkan NGX sources
 
-The owner's `MarioTennisFeverRecomp` checkout at `cf470a7` and the supplied `vk_dlaa.c/.h` provided the two-library
+The owner's `MarioTennisFeverRecomp` checkout at `cf470a7` (MIT) and the supplied `vk_dlaa.c/.h` provided the two-library
 layout, platform parameter-method order and the observation that NGX initialisation can take seconds. Its
 `libs_fetch.c/.h` provided the Windows model filename, byte count, hash and release pin. The new provider has a
 device-scoped worker, explicit availability requirements, one history per camera and a driver size query.

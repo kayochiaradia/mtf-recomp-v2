@@ -338,6 +338,7 @@ static int make_device(const DlssExtensions *ngx, char *why, unsigned cap) {
             ci.enabledExtensionCount = count;
             r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
             if (r != VK_SUCCESS) {
+                g_vk.dev = VK_NULL_HANDLE;
                 char msg[150];
                 snprintf(msg, sizeof msg, "NGX device extension request refused (%s)", vk_result_name(r));
                 vk_dlss_refuse(msg);

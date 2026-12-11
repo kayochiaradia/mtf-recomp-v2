@@ -594,7 +594,7 @@ help = "NGX model hint: default (SDK selection), e, f, j, k, l or m"
 key = "vk-dlss-path"
 env = "MTF_VK_DLSS_PATH"
 type = "str"
-default = ""
+default = "auto"
 help = "absolute path to the DLSS feature library (takes precedence over the executable directory and its libs folder)"
 
 [[option]]
