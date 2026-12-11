@@ -15,5 +15,5 @@ int plat_ngx_directory(const char *s, wchar_t *out, size_t cap) {
     freelocale(loc);
     return n < cap;
 }
-int plat_ngx_absolute(const char *s) { return *s == '/'; }
+int plat_path_absolute(const char *s) { return *s == '/'; }
 

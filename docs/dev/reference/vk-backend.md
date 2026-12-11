@@ -136,6 +136,13 @@ The producer must explicitly identify the colour domain. A temporal output needs
 provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
 The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
 
+### FidelityFX Vulkan
+
+FSR SDK 2.4.0 supplies a Windows Vulkan loader and upscaler. An explicit absolute directory
+(`vk-fsr-path`) selects a pair. With `auto`, search `vendor-libs/` beneath the executable, then beside it.
+Both files must be in the same directory. The installer owns pin-specific licence acceptance and verification.
+AMD publishes no Linux runtime at this pin. [Library pins](../../../assets/vendor-runtimes.json)
+
 ### NGX ABI
 
 The console game has no DLSS. On PC, selecting `dlss` starts a helper which initialises the installed NGX core and
@@ -147,7 +154,7 @@ separate output. HUD and video stay on the original path. Each split-screen or i
 When a camera leaves or changes size, release waits for its last submission to complete.
 
 **Feature discovery.** An explicit absolute `vk-dlss-path` selects one file. A bad explicit path gives a refusal.
-With the default `auto`, the loader searches beside the executable, then its `libs/` directory. The expected filename
+With the default `auto`, the loader searches `vendor-libs/`, beside the executable, then the legacy `libs/` directory. The expected filename
 is `nvngx_dlss.dll` on Windows and `libnvidia-ngx-dlss.so` on Linux. NGX receives the chosen directory in its
 feature search list. Windows locates the driver core through the installed NGXCore registry entry. Linux opens
 `libnvidia-ngx.so.1`. The installer plan pins the optional Windows download to 310.9.16, 58,956,912 bytes, SHA-256

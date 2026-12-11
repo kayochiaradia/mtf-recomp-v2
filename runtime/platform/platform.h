@@ -210,6 +210,10 @@ int plat_audio_period(PlatAudio *a);         // frames the device takes off its 
 void plat_audio_close(PlatAudio *a);
 
 // ---- shared libraries (the Vulkan loader, the X11 client library): NULL when the system has none
+int plat_path_absolute(const char *path);
+#ifdef _WIN32
+void *plat_lib_open_local(const char *path);   // absolute UTF-8 path, resolves siblings in the DLL directory
+#endif
 void *plat_lib_open(const char *name);      // "vulkan-1.dll", "libvulkan.so.1"
 void *plat_lib_sym(void *lib, const char *name);
 void plat_lib_close(void *lib);
