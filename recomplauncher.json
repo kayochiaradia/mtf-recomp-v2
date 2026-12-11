@@ -692,7 +692,7 @@
       "id": "vk-view-provider",
       "label": "Scene view provider",
       "group": "Advanced",
-      "help": "Compare the original picture with a pixel-for-pixel copy of recognised scene views.",
+      "help": "Scene processing for recognised 3D views.",
       "advanced": true,
       "choices": [
         {
@@ -706,10 +706,58 @@
           "set": {
             "vk-view-provider": "\"copy\""
           }
+        },
+        {
+          "label": "DLSS",
+          "set": {
+            "vk-view-provider": "\"dlss\""
+          }
         }
       ],
       "defaults": {
         "vk-view-provider": "\"off\""
+      }
+    },
+    {
+      "id": "vk-dlss-mode",
+      "label": "DLSS mode",
+      "group": "Advanced",
+      "help": "Select the reconstruction mode for each 3D view.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "DLAA",
+          "set": {
+            "vk-dlss-mode": "\"dlaa\""
+          }
+        },
+        {
+          "label": "Quality",
+          "set": {
+            "vk-dlss-mode": "\"quality\""
+          }
+        },
+        {
+          "label": "Balanced",
+          "set": {
+            "vk-dlss-mode": "\"balanced\""
+          }
+        },
+        {
+          "label": "Performance",
+          "set": {
+            "vk-dlss-mode": "\"performance\""
+          }
+        },
+        {
+          "label": "Ultra performance",
+          "set": {
+            "vk-dlss-mode": "\"ultra-performance\""
+          }
+        }
+      ],
+      "defaults": {
+        "vk-dlss-mode": "\"dlaa\""
       }
     },
     {
