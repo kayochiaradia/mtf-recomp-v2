@@ -249,6 +249,8 @@ for 20 boots of the earlier path, none of which crashed.
 (default 1000 ms: StartThread's bound; 0 returns at once, the earlier behaviour), `thread-start-delay` (development:
 every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, `trace-svc` (`build.md#options`).
 `wait-stats` (default off) enables the [wait counters](#wait-counters) at kernel startup.
+`mutex-spin` (default 0 µs) sets the [polling budget](#mutex-spin) at the same point. It works independently of
+`wait-stats`.
 
 ## How to test it
 
@@ -266,6 +268,10 @@ every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, 
 | `arbiter` | the four wait types and three signal types, `value - 2`, alignment and timeout errors |
 | `handles-events`, `events-cancel-debug` | waits on events, a zero timeout, CancelSynchronization's order |
 | `synthetic-guest` | a tiny generated guest program (`tools/build/synth_guest.py`) that creates a thread, waits on an event and calls through `rt_dispatch` |
+
+For the single-core fallback, start `--selftest=mutex-spin --mutex-spin 200` with the process restricted to one
+logical CPU before startup. The same 24 hand-overs must complete with zero polling time, spin grants and spin
+timeouts. The frame reader tests in `tests/test_gfx_tools.py` exercise enabled and disabled counters and older logs.
 
 ## What a thread costs
 

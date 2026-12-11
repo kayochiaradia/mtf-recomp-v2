@@ -3,6 +3,10 @@
 (Phase 3) The operating system, behind one header. Nothing above this folder includes an OS header.
 Reference: `docs/dev/reference/kernel.md#platform`, `memory.md#host-memory`.
 
+Mutex arbitration asks `plat_has_multiple_cores` whether the caller can use two physical cores. The Windows
+implementation intersects core masks with process affinity. Linux checks sibling lists for the CPUs allowed by
+scheduler affinity. See [Mutex spin](../../docs/dev/reference/threads.md#mutex-spin).
+
 | File | What it does |
 |---|---|
 | `platform.h` | Threads (and a background priority for a thread's own work), locks (exclusive, and shared/exclusive) and condition variables, the monotonic clock and sleeps, fixed-address reservations and commits (and an untracked reservation anywhere, for the dispatch table), the fault hook, UTF-8 files (positioned reads and writes from any thread, resize, flush, atomic replace), folders (create, delete, rename without replacing, kind, list), the user's language, random bytes, the process. |

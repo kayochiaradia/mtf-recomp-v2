@@ -301,6 +301,27 @@ class FrameStatsTest(unittest.TestCase):
                 self.assertEqual(frame_stats.main([str(log), "--hitches", "1"]), 0)
             self.assertIn("8 mutex sleeps, hand-over 5.2 ms total (2.1 ms max)", out.getvalue())
             self.assertIn("kern_lock waited 0.4 ms across 3 acquisitions", out.getvalue())
+            self.assertNotIn("mutex spin", out.getvalue())
+
+    def test_hitch_spin_columns(self) -> None:
+        spin_columns = ["mutex_spin_handovers", "mutex_spin_timeouts", "mutex_spin_ms"]
+        header = tsv_line(GUEST_COLUMNS + WAIT_COLUMNS + spin_columns)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.tables(Path(tmp))
+            recorded = [0] * len(WAIT_COLUMNS) + [7, 3, 0.125]
+            for enabled, waits in [(True, recorded), (False, [""] * len(recorded))]:
+                with self.subTest(enabled=enabled):
+                    row = tsv_line([130, 0, 0, 2, 0, 0, *waits])
+                    (log.parent / "run-frames.tsv").write_text(header + row, encoding="utf-8")
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(frame_stats.main([str(log), "--hitches", "1"]), 0)
+                    self.assertIn("hitch: frame 130", out.getvalue())
+                    if enabled:
+                        self.assertIn("mutex spin 7 hand-overs without sleep, 3 timeouts into sleep, 0.125 ms polling",
+                                      out.getvalue())
+                    else:
+                        self.assertNotIn("mutex spin", out.getvalue())
 
     def test_missing_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
