@@ -28,6 +28,7 @@
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
 #include "backend/gfx_perf.h"
+#include "backend/gfx_upscale.h"
 #include "replay/replay.h"
 #include "vk/vk_backend.h"
 #include "hostfn.h"
@@ -190,7 +191,7 @@ static const GfxBackend *make_vulkan(const char *run) {
                   vk_present_mode_parse(cfg_str("present-mode")), dirs,
                   dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
                   run, g_folders.root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
-                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen")};
+                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen"), 1};
     char why[512];
     const GfxBackend *b = vk_backend_make(&c, why, sizeof why);
     if (!b) rt_say("--gpu vulkan: %s", why);
@@ -214,7 +215,10 @@ static int choose_gpu(const char *run) {
         b = gfx_capture_wrap(b, path, frames);
     }
     gfx_backend_set(b);
-    if (!strcmp(cfg_str("gpu"), "vulkan")) gfx_perf_set(vk_perf());   // the performance monitor's GPU numbers
+    if (!strcmp(cfg_str("gpu"), "vulkan")) {
+        gfx_perf_set(vk_perf());         // the performance monitor's GPU numbers
+        gfx_upscale_set(vk_upscale());   // the settings menu's upscaling engines
+    }
     if (!strcmp(cfg_str("gpu"), "vulkan") && cfg_bool("window")) {
         gfx_overlay_set(vk_overlay());   // the settings menu's
         desktop_start();                 // the pointer and the display while the window is open (window.md)

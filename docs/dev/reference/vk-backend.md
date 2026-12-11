@@ -108,9 +108,10 @@ and viewed one slice at a time.
 
 ### The per-view contract
 
-`--vk-view-provider off|copy|fsr|dlss` takes effect at back-end start. The default is `off`. Advanced → Rendering exposes the
-same choice in the menu and launcher. Copy is a diagnostic at 1:1. It leaves the game's scene scale and FXAA selection
-under their existing settings.
+`--upscaler game|copy|fsr|dlss` takes effect at back-end start. The default is `game`. Graphics → Upscaling offers
+game, DLSS and FSR in the menu and the launcher (`#the-upscaler-row`); an unknown value logs and uses `game`. Copy is
+a diagnostic at 1:1, on the command line only. It leaves the game's scene scale and FXAA selection under their
+existing settings.
 
 | Input at evaluation | Meaning |
 |---|---|
@@ -138,8 +139,8 @@ The replay recogniser currently establishes none of the motion, jitter, exposure
 
 ### FidelityFX Vulkan
 
-The console game has no FSR. On PC, **Original** is the default. Selecting **FSR** in Advanced → Rendering starts
-a device probe on a worker. The Windows runtime loads the signed FidelityFX API from AMD's FSR SDK 2.4.0. It asks
+The console game has no FSR. On PC, **Game original** is the default. The game's back end starts FSR's device probe
+on a worker at every start, whatever Graphics → Upscaling chose (`#the-upscaler-row`). The Windows runtime loads the signed FidelityFX API from AMD's FSR SDK 2.4.0. It asks
 for the device's upscaler count, then reads the names and opaque IDs together. It prefers the highest listed 4.x
 version and otherwise takes the highest listed 3.1.x. Equal versions preserve AMD's order. A 64×64 device probe
 context verifies creation and the active provider ID before replay can ask for a render size. It never dispatches.
@@ -153,8 +154,8 @@ for the pin before fetching anything, checks sizes and hashes, and preserves any
 `LICENSE-AMD-FSR-SDK.md` belongs beside the DLLs. The runtime opens local files. AMD publishes no Linux runtime at
 this pin. [Installer manifest](../../../assets/vendor-runtimes.json)
 
-`vk-fsr-mode` takes `native` (1:1 AA, default), `quality`, `balanced`, `performance` or `ultra-performance`.
-The selected provider computes the render size for the actual output size. `vk-fsr-sharpness` runs from 0 to 100
+`upscale-quality` takes `native` (1:1 AA, default), `quality`, `balanced`, `performance` or `ultra-performance`.
+The selected provider computes the render size for the actual output size. `upscale-sharpness` runs from 0 to 100
 percent, with zero disabling sharpening. Both menu settings apply on restart.
 
 **Stage 4 producer contract.** Submit one scene before its next reader. Route the consumer to the new output only
@@ -196,8 +197,8 @@ exists for this game. [Settings evidence](../../tested/settings.md)
 
 ### NGX ABI
 
-The console game has no DLSS. On PC, selecting `dlss` starts a helper which initialises the installed NGX core and
-probes super sampling. The renderer continues on the original path during initialisation and whenever a view is
+The console game has no DLSS. On PC, every start of the game's back end starts a helper which initialises the
+installed NGX core and probes super sampling (`#the-upscaler-row`). The renderer continues on the original path during initialisation and whenever a view is
 ineligible. The Stage 3 copy diagnostic observes the final composite. DLSS accepts linear scene light before
 post-processing. Stage 4 must call `vk_view_scene_size` for the output rectangle, produce a full scene at the
 accepted size and call `vk_view_scene` before its first consumer. Only success permits the consumer to use the
@@ -238,10 +239,10 @@ The real probe checked exports, feature search, initialisation and the parameter
 | Size unavailable or mismatched | Mode and output size refused, or actual scene and required render size |
 | Temporal data unconfirmed | Ready, waiting for Stage 4, followed by each missing input |
 
-**Modes.** Advanced → Rendering selects `vk-dlss-mode` on restart. DLAA requires the queried size to equal output.
-Quality, Balanced, Performance and Ultra Performance use the driver's optimal settings callback on the output
-rectangle. `vk-dlss-preset` accepts `default` (omit the model hint), `e`, `f`, `j`, `k`, `l` or `m`. E and F
-are deprecated in this SDK. Sharpening is off.
+**Modes.** Graphics → Upscaling's `upscale-quality` applies on restart; its `native` is DLAA, which requires the
+queried size to equal output. Quality, Balanced, Performance and Ultra Performance use the driver's optimal settings
+callback on the output rectangle. `dlss-model` accepts `default` (omit the model hint), `e`, `f`, `j`, `k`, `l` or
+`m`. E and F are deprecated in this SDK. Sharpening is off: this SDK has none (`#the-upscaler-row`).
 
 **Testing and known problems.** Run either no-game executable with `--selftest=gfx-vk-dlss` for the fake driver or
 `--selftest=gfx-vk-dlss-real` for the installed driver. The real probe prints a skip reason when the DLL is absent.
@@ -254,6 +255,85 @@ change. Not run in the game: waits for Stage 4. Image quality, cost and coverage
 
 **Code.** `vk_ngx.c/.h` binds the driver ABI. `vk_dlss.c/.h` owns the worker and capability parameters.
 `vk_dlss_view.c` owns camera features and retirement. `vk_view_pass.c/.h` exposes the scene producer seam.
+
+### The upscaler row
+
+The menu's Graphics tab has an Upscaling section between Resolution and Anti-aliasing. All four rows are
+command-line options too and wait for a restart:
+
+| Row | Option | Values | Shown |
+|---|---|---|---|
+| Upscaler | `upscaler` | `game` (default: the game's own picture), `dlss`, `fsr`; `copy` (the 1:1 diagnostic of `#the-per-view-contract`) on the command line only | always; `dlss` and `fsr` only where they can run |
+| Upscaler quality | `upscale-quality` | `native` (default: DLAA with DLSS, Native AA with FSR), `quality`, `balanced`, `performance`, `ultra-performance` | with DLSS or FSR |
+| DLSS model | `dlss-model` | `default` (the driver's model), `e`, `f`, `j`, `k`, `l`, `m` | with DLSS, where it can run |
+| Sharpness | `upscale-sharpness` | 0 to 100 %, default 0 (none) | with FSR |
+
+**Both engines are looked for at every start.** The game's back end (`VkConfig.upscalers`, set by `main.c`) asks for
+NGX's instance and device extensions and FSR's device features, then starts both probes on their own threads
+(`vk_dlss_start`, `vk_fsr_start`), whatever `upscaler` says. Nothing waits for them. The capabilities `dlss` and `fsr`
+(`vk_upscale.c`) answer `vk_dlss_ready()` and `vk_fsr_ready()`, so the menu offers an engine only once its own probe
+says it runs here. No vendor is tested anywhere: NGX refuses a GPU that is not NVIDIA's, AMD lists the upscalers it
+offers this device and driver. Without this, an engine never chosen could never be offered. The self-tests' back
+ends look only for the engine `upscaler` names. The cost: on a PC with NVIDIA's driver and `nvngx_dlss.dll`
+installed, every start initialises NGX and every end shuts it down, even with Original chosen; the real shutdown
+waited in NVIDIA telemetry inside the sandbox (`#ngx-abi`) and is still unverified in a game run. A refused extension
+or feature never stops the start: the device is made without it, as before.
+
+**A saved engine that cannot run** (another graphics card, a removed file, a driver update) gives the game's own
+picture for that run: its provider is selected but never ready, so nothing is evaluated. The settings file keeps the
+value, the row still names it (`settings.md#values-a-pc-may-lack`), and the status line says so.
+
+**Status.** `gfx_upscale()` (`runtime/gfx/backend/gfx_upscale.h`; `vk_upscale()` fills it, the null one answers
+"not checked") gives each engine's state for the menu, any thread: unchecked, checking, ready (with whether a view
+was evaluated in this run) or refused with one class; the log keeps the technical reason.
+
+| Class | DLSS refusals | FSR refusals |
+|---|---|---|
+| Not installed | the feature DLL missing under `auto` | the AMD pair missing under `auto` |
+| Files | an explicit path wrong, a load or export failure | an explicit directory wrong, a DLL or export failure |
+| GPU | a device that is not NVIDIA's, super sampling unsupported, NGX 0xbad00001 | no RGBA16 UNORM storage, no upscaler or neither FSR 4 nor 3.1 listed |
+| Driver | NGX core missing or incomplete, an NGX extension unavailable, update required, NGX 0xbad0000c, no size callback | Vulkan rejecting FSR's device features |
+| System | | no AMD runtime for the system (Linux at this pin) |
+| Other | any other NGX result | a context or query refused, the active version not the one chosen |
+
+The menu's words for each state are `ui.md#the-upscaling-rows`.
+
+**Sizes.** `vk_dlss_mode_size` and `vk_fsr_mode_size` answer a quality's render size for any output from the
+engine's own query (NGX's optimal settings callback on the capability parameters, AMD's size query on the probe
+context), under a lock shared with the engine's stop. `vk_upscale.c` keeps up to eight answers per engine until its
+stop, so the menu, which draws every frame, asks each quality and output once. Before an engine is ready the menu
+uses the makers' documented shares (`ui.md#the-upscaling-rows`). On 2026-12-11 NGX gave 1920 × 1080, 1280 × 720,
+1114 × 626, 960 × 540 and 640 × 360 for a 1920 × 1080 output (`#ngx-abi`): the DLSS shares round to the same sizes.
+
+**Restart, not live.** The engine decides the Vulkan instance's and device's extensions and features, which exist
+only from the start; quality, model and sharpness are read when the engine starts (`vk_dlss_start`, `vk_fsr_probe`)
+and fixed into each camera's feature or context when it is made, and no path makes those again for a setting. A live
+change would be large and nothing draws yet (`#temporal-inputs`).
+
+**No DLSS sharpness.** DLSS 310.9.16's `nvsdk_ngx_defs.h` marks its sharpening flag deprecated, "Sharpness is not
+supported" (`ngx-vulkan.md`), so Sharpness is FSR's row only.
+
+**FXAA.** No engine draws in this version, so the game's FXAA (Anti-aliasing) works on the game's own picture with
+or without an upscaler chosen; the Upscaler row's status line says when one starts drawing.
+
+**Old names.** `vk-view-provider` (the Advanced tab's provider row of 2026-12-11) is an old name of `upscaler`
+(`settings.md#old-names`): `off` is `game`, `dlss` and `fsr` are themselves; its `copy` is none of the row's values, so
+a file's `copy` is not used and leaves the file at the next save (`--upscaler copy` gives it). `vk-dlss-mode`,
+`vk-fsr-mode`, `vk-fsr-sharpness` and `vk-dlss-preset` have no old name: a file's line of one is "not a setting of this
+version", kept and not used. Two old mode keys cannot become one setting (a later alias line would override an earlier
+one), a percentage alias would list 101 values, none of them changed the picture (nothing draws yet), and they
+existed one day without a release.
+
+**The launcher.** It cannot run the probes, so its Upscaler lists all three; a choice that cannot run gives the
+game's picture as above. Quality is not in the launcher (its `when` takes one value of one setting, and the row is
+either engine's); DLSS model is, when `upscaler` is `dlss`; Sharpness is a slider, which the launcher has no kind for.
+
+**Tests and what is not proven.** `gfx-vk-dlss` and `gfx-vk-fsr` read the menu's status through `vk_upscale()` for
+each refusal's class, for checking while the probe is held, for ready (DLSS's model, FSR's short version), for DLSS's
+drawing after an evaluation, and check that a size is asked of the engine once. `gfx-vk-view-replay` makes its back
+ends look for both engines, as the game does. `settings-values-a-pc-may-lack`, `ui-upscale` and `ui-menu-fit` cover
+the rows (`settings.md#how-to-test-it`, `ui.md#how-to-test-it`). Not run: a game start that probes both engines on a
+real driver (the NGX shutdown above), any AMD or Intel GPU, Linux.
 
 ### Recognising a view
 
@@ -481,7 +561,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-prewarm-threads N` | threads that make pipelines ahead (default 0: half the logical processors less one, 1 to 6) |
 | `--vk-prewarm-shipped 0` | only this PC's key list made ahead, as before 2026-12-11 (default 1: the shipped list's pipelines too, `vk-pipelines.md#the-shipped-list`) |
 | `--vk-pipeline-states FILE` | the shipped pipeline list (default `@assets/pipeline-states/pipeline-states.txt`; `pipeline-states.txt` beside the program when that is not there) |
-| `--vk-view-provider off\|copy\|dlss` | original path (default), 1:1 diagnostic, or NGX temporal provider for verified scene inputs, after restart |
+| `--upscaler game\|dlss\|fsr\|copy` (old name `--vk-view-provider`, whose `off` is `game`) | the game's own picture (default), DLSS or FSR for verified scene inputs, or the 1:1 diagnostic, after restart; with `--upscale-quality`, `--dlss-model`, `--upscale-sharpness` (`#the-upscaler-row`) |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
@@ -534,6 +614,7 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_backend.c/.h` | the `GfxBackend`, the end of a run |
 | `runtime/gfx/vk/vk_ctx.c`, `vk_load.c/.h`, `vk_fns.inc` | instance, device, validation, a lost GPU; loading Vulkan |
 | `runtime/gfx/vk/vk_fsr.c`, `vk_fsr_view.c`, `vk_ffx.c/.h`, `vk_vendor_lib.c/.h` | FSR device negotiation, per-camera dispatch and local library discovery |
+| `runtime/gfx/vk/vk_upscale.c`, `runtime/gfx/backend/gfx_upscale.c/.h` | the engines' status, sizes and capabilities for the menu (`#the-upscaler-row`) |
 | `runtime/gfx/vk/vk_caps.c` | the capability table (`vk-caps.md`) |
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |

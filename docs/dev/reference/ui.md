@@ -143,6 +143,49 @@ RenHDrum's key (`ui.hd.opt.<key>`, English and Brazilian Portuguese); a row a ne
 text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
 `renhdrum.ini`; X puts a row back to RenHDrum's recommended value.
 
+### The upscaling rows
+
+`ui_upscale.c/.h`: what the Graphics tab's Upscaling section shows beyond the table's texts. What the rows do, and why
+all four wait for a restart, is `vk-backend.md#the-upscaler-row`. The menu reads the engines through `gfx_upscale()`
+(`runtime/gfx/backend/gfx_upscale.h`, filled by the Vulkan back end), never through Vulkan, and never waits for them.
+
+**Upscaler.** Below the chosen value's help, one line per engine, about this run (the value the run started with,
+not a change waiting for a restart). The English lines (Brazilian Portuguese in `assets/strings/pt-BR.json`, same
+keys):
+
+| State | Line |
+|---|---|
+| Its probe is still running | DLSS: checking whether it can run here… |
+| It can run, another value is chosen | DLSS: can run here (model K). / FSR: can run here (FSR 4.0.2). |
+| Chosen and ready; nothing draws yet | DLSS: chosen and ready (model K), but it does not draw yet in this version: the picture is the game's own. |
+| Chosen and drawing | DLSS: drawing the 3D scene (model K). |
+| Files not installed | FSR: files not installed. The setup program downloads them into the vendor-libs folder beside the game once you accept AMD's licence. |
+| Refused | DLSS: cannot run here: the graphics driver is too old or lacks a part it needs: update the driver. |
+| Not looked for (no Vulkan back end) | DLSS: not checked in this run (the game is not drawing with Vulkan). |
+
+DLSS's version is the model asked for (`dlss-model`), or "the driver's choice of model"; FSR's is AMD's own version
+of the upscaler it verified. A refusal's reason is one of five sentences (its files, the graphics card, the driver,
+the system, "it refused to start (the log says why)"); the technical text stays in the log. When the chosen engine
+cannot run, its line ends with "This run shows the game's own picture; your choice stays saved." The row still names
+that choice (`settings.md#values-a-pc-may-lack`).
+
+**Upscaler quality.** Each value shows the size the 3D scene is drawn at, "Balanced · 1114 × 626", for the engine the
+Upscaler row shows. Once that engine is ready in this run, the size is its own answer for this output (NGX's optimal
+settings callback, AMD's size query), asked once per quality and output. Until then (its probe running, the engine
+refused, not looked for, or another engine running), the size comes from the shares each maker documents:
+
+| Quality | DLSS | FSR |
+|---|---|---|
+| Native | 1 | 1 |
+| Quality | 1 / 1.5 | 1 / 1.5 |
+| Balanced | 0.58 | 1 / 1.7 |
+| Performance | 1 / 2 | 1 / 2 |
+| Ultra performance | 1 / 3 | 1 / 3 |
+
+The output is the game's last picture (the `gfx_perf` counters' `in_w` × `in_h`), and before its first picture the
+run's Resolution (`output-lines`: Game original is 2560 × 1440, N lines is N × 16 / 9 by N). Native's help names the
+engine's own mode: DLAA with DLSS, Native AA with FSR.
+
 ### The view
 
 `ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
@@ -295,6 +338,10 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   visibility rules met first. No line or icon may be cut by its clip or run past the page's padding: the seven tabs
   fit their bar, each label (with its tag) fits before the value column, each value between its arrows, each detail
   title and fact in the pane. Lists the PC fills (graphics cards, controllers) are not drawn there.
+- `ui-upscale`: the upscaling rows over a fake back end (`gfx_upscale_set`): the Upscaler's status lines in each state
+  and each refusal's reason, the chosen engine's fallback sentence, a shown value that is not the run's (not called
+  chosen), both languages; Native's help per engine; each Quality's size from the documented shares (1920 x 1080 from
+  `output-lines`, 2560 x 1440 without), then from the engine's answer.
 - `ui-text-breaks`: a line break in a wrapped text starts a line after a word as after a space, two leave an empty
   line, one at the start gives an empty first line.
 - `ui-menu-preset`: a preset row on a made-up table (`settings.md#presets`): right and left step through its levels and
@@ -337,6 +384,9 @@ details and the other rows: `docs/tested/settings.md`):
 
 ## Known problems
 
+- The Upscaler quality's size is of the whole picture: with 3D scene resolution at Game original in handheld mode the
+  game draws its scene at three quarters of it, and the size shown does not say so.
+
 - The game's reaction to message 15 is what the runs measured (`#how-to-test-it`), not what the console does for this
   game (`#what-the-console-does`).
 - While the menu is open the game draws black (its own answer to focus 3, measured): the menu is over black, not over
@@ -353,8 +403,9 @@ details and the other rows: `docs/tested/settings.md`):
 ## Code files
 
 `runtime/ui/`: `ui_draw.c/.h`, `ui_font.c/.h`, `ui_text.c/.h`, `ui_theme.h`, `ui_image.c/.h`, `ui_raster.c/.h`,
-`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_hd.c/.h`, `ui_view.c/.h`, `ui_applet.c/.h`, `ui_input.c/.h`,
+`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_hd.c/.h`, `ui_upscale.c/.h`,
+`ui_view.c/.h`, `ui_applet.c/.h`, `ui_input.c/.h`,
 `ui_main.c/.h`,
-`ui_render.c/.h`, `ui_stb.c` (`runtime/ui/README.md`); `runtime/gfx/backend/gfx_overlay.c/.h`;
+`ui_render.c/.h`, `ui_stb.c` (`runtime/ui/README.md`); `runtime/gfx/backend/gfx_overlay.c/.h`, `gfx_upscale.c/.h`;
 `runtime/gfx/vk/vk_overlay.c`, `vk_live.c`; `runtime/tests/test_ui.c`; `tools/brand/make_icon.py`,
 `tools/ui/render_pages.py`, `tools/settings/strings_c.py`; `assets/strings/`.

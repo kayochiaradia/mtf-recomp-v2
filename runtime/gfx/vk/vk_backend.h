@@ -3,6 +3,7 @@
 #pragma once
 #include "backend/gfx_overlay.h"
 #include "backend/gfx_perf.h"
+#include "backend/gfx_upscale.h"
 #include "nvn/gfx_backend.h"
 
 // The present-mode setting's values (docs/dev/reference/vk-present.md#present-mode).
@@ -28,6 +29,9 @@ typedef struct {
     const char *trace_pixel;   // --vk-trace-pixel "x,y" (fractions of each target): its value after each traced draw
     const char *pools;         // --vk-pools: auto, import or mirror (vk-memory.md#mirrors)
     int fullscreen;            // the window starts full screen (the fullscreen setting; vk-present.md#full-screen)
+    // Look for both upscaling engines, whatever the upscaler setting chose (the game: the menu offers an engine once
+    // its own probe answers, vk-backend.md#the-upscaler-row); 0: only the chosen one (the self-tests' back ends).
+    int upscalers;
 } VkConfig;
 
 // Opens Vulkan, picks the device, starts the back end's threads. NULL with why filled (what the PC or GPU lacks, or
@@ -42,6 +46,9 @@ uint64_t vk_backend_validation_count(void);
 const GfxOverlay *vk_overlay(void);
 // What the performance monitor reads of this back end (gfx_perf.h): vk_gputime.c's GPU time per frame, the pipelines.
 const GfxPerf *vk_perf(void);
+// What the settings menu reads of the upscaling engines (gfx_upscale.h): vk_upscale.c's, from each engine's own probe.
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+const GfxUpscale *vk_upscale(void);
 // The device in use and its driver, as text (the settings menu's About page); "" before the device is made.
 void vk_ctx_device_text(char *name, size_t ncap, char *driver, size_t dcap);
 // The settings the present thread applies at once (present-mode, fullscreen): their appliers registered. Before the

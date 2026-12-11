@@ -87,12 +87,16 @@ typedef struct {
     int window;                       // a window will be opened (surface extensions on the instance)
     int validation;                   // Khronos validation layer (vk-validation)
     int device_index;                 // -1: automatic; else the index in vkEnumeratePhysicalDevices
-    int probe_dlss;                   // only for a backend started with the dlss view provider
-    int probe_fsr;                    // request advertised FidelityFX compute features on the optional path
+    int probe_dlss;                   // look for DLSS (NGX's extensions): the game's back end, whatever upscaler chose
+    int probe_fsr;                    // request advertised FidelityFX compute features on the optional path, likewise
 } VkCtxOptions;
 // Creates the instance and the device. 0 with why filled (naming what the GPU or the PC lacks) when it cannot.
 int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap);
 void vk_ctx_destroy(void);
+// The capabilities dlss and fsr answered from the engines' probes (vk_upscale.c).
+void vk_upscale_settings(void);
+// The menu's kept size answers of an engine (GfxUpscaler) forgotten: its session stopped, the next one asks afresh.
+void vk_upscale_forget(int engine);
 // Logs the devices of this PC (name, type, API, driver), with the index vk-device takes. Returns their number.
 int vk_ctx_list_devices(void);
 // A failed call that leaves no way on: logs what and where, then ends the run (device lost writes the breadcrumbs).

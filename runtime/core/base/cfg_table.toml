@@ -35,6 +35,16 @@ owner = "runtime/app"
 name = "desktop-window"
 owner = "runtime/app"
 
+# The upscaling engines: each is present once its own probe in the Vulkan back end says it can run here (the files are
+# installed, the GPU and driver accept it); absent while it checks, and when it cannot (vk-backend.md#the-upscaler-row).
+[[capability]]
+name = "dlss"
+owner = "runtime/gfx/vk"
+
+[[capability]]
+name = "fsr"
+owner = "runtime/gfx/vk"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -61,7 +71,7 @@ sections = ["window", "sync", "play", "gpu"]
 [[page]]
 id = "graphics"
 tab = true
-sections = ["quality", "resolution", "aa"]
+sections = ["quality", "resolution", "upscaling", "aa"]
 
 [[page]]
 id = "sound"
@@ -579,27 +589,34 @@ default = ""
 help = "debugging: ','-separated shader key prefixes; draws and dispatches using such a shader are not drawn (logged)"
 
 [[option]]
-key = "vk-view-provider"
-env = "MTF_VK_VIEW_PROVIDER"
+key = "upscaler"
+env = "MTF_UPSCALER"
 type = "str"
-default = "off"
-help = "per-view Vulkan provider: off (original), copy (1:1 diagnostic), fsr or dlss (require temporal inputs)"
+default = "game"
+help = "the engine that rebuilds the 3D scene: game (the game's own picture), dlss or fsr (each needs its files, and a GPU and driver that run it), or copy (command line only: a 1:1 diagnostic copy of each view)"
 
 [[option]]
-key = "vk-fsr-mode"
-env = "MTF_VK_FSR_MODE"
+key = "upscale-quality"
+env = "MTF_UPSCALE_QUALITY"
 type = "str"
 default = "native"
-help = "FSR render size: native AA, quality, balanced, performance or ultra-performance"
+help = "the size the upscaler draws the 3D scene at: native (DLAA, FSR Native AA), quality, balanced, performance or ultra-performance"
 
 [[option]]
-key = "vk-fsr-sharpness"
-env = "MTF_VK_FSR_SHARPNESS"
+key = "upscale-sharpness"
+env = "MTF_UPSCALE_SHARPNESS"
 type = "int"
 default = "0"
 min = 0
 max = 100
-help = "FSR sharpening strength in percent (0 disables sharpening)"
+help = "FSR's sharpening in percent (0: none); DLSS takes no sharpening in its SDK"
+
+[[option]]
+key = "dlss-model"
+env = "MTF_DLSS_MODEL"
+type = "str"
+default = "default"
+help = "the DLSS model: default (the driver's choice for each quality), e, f, j, k, l or m"
 
 [[option]]
 key = "vk-fsr-path"
@@ -607,20 +624,6 @@ env = "MTF_VK_FSR_PATH"
 type = "str"
 default = "auto"
 help = "absolute directory containing both AMD Vulkan runtime libraries"
-
-[[option]]
-key = "vk-dlss-mode"
-env = "MTF_VK_DLSS_MODE"
-type = "str"
-default = "dlaa"
-help = "DLAA at native resolution, or an NGX render size for quality, balanced, performance or ultra-performance"
-
-[[option]]
-key = "vk-dlss-preset"
-env = "MTF_VK_DLSS_PRESET"
-type = "str"
-default = "default"
-help = "NGX model hint: default (SDK selection), e, f, j, k, l or m"
 
 [[option]]
 key = "vk-dlss-path"
@@ -1006,6 +1009,18 @@ to = "present-mode"
 values = [{ old = "1", new = "fifo" }, { old = "0", new = "mailbox" }]
 help = "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo; 0 (off, which gave mailbox where the driver had it) is mailbox"
 
+# The Advanced tab's provider row upscaler replaced (2026-12-11). Its copy is no value of upscaler's row (the command
+# line's only), so an old copy is not used. The other old rows of that day (vk-dlss-mode, vk-fsr-mode,
+# vk-fsr-sharpness) and the vk-dlss-preset option have no old name: a line of one in a settings file is "not a setting
+# of this version" (kept, not used); vk-backend.md#the-upscaler-row says why.
+[[alias]]
+key = "vk-view-provider"
+env = "MTF_VK_VIEW_PROVIDER"
+type = "str"
+to = "upscaler"
+values = [{ old = "off", new = "game" }, { old = "dlss", new = "dlss" }, { old = "fsr", new = "fsr" }]
+help = "the provider row upscaler replaced: off is game, dlss and fsr are themselves (copy: give --upscaler copy)"
+
 # ---- the menu's rows, in menu order. `applies` says what is true of the code today: "restart" when the module reads
 # the value once (at the start, or cached at first use), "live" when it reads it at every use or registers an applier.
 
@@ -1083,6 +1098,50 @@ section = "resolution"
 kind = "choice"
 applies = "restart"
 choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
+
+# The upscaling engines (vk-backend.md#the-upscaler-row). Each engine is offered only where its own probe says it can
+# run (the choice's capability); a saved engine that cannot run gives the game's own picture for that run, and the
+# file keeps it. Restart: the engine is chosen when Vulkan's instance and device are made, and quality, model and
+# sharpness are read when the engine starts. The launcher cannot know the PC's capabilities: it offers all three.
+[[row]]
+setting = "upscaler"
+page = "graphics"
+section = "upscaling"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "dlss", capability = "dlss" }, { value = "fsr", capability = "fsr" }]
+
+[[row]]
+setting = "upscale-quality"
+page = "graphics"
+section = "upscaling"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "native" }, { value = "quality" }, { value = "balanced" }, { value = "performance" }, { value = "ultra-performance" }]
+visible = [{ setting = "upscaler", is = ["dlss", "fsr"] }]
+launcher = false   # the launcher's rule takes one value of upscaler, and this row is either engine's
+
+[[row]]
+setting = "dlss-model"
+page = "graphics"
+section = "upscaling"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "default" }, { value = "e" }, { value = "f" }, { value = "j" }, { value = "k" }, { value = "l" }, { value = "m" }]
+visible = [{ setting = "upscaler", is = ["dlss"] }, { capability = "dlss" }]
+
+# DLSS takes no sharpening (DLSS 310.9.16's nvsdk_ngx_defs.h: "Sharpness is not supported"): FSR's row only.
+[[row]]
+setting = "upscale-sharpness"
+page = "graphics"
+section = "upscaling"
+kind = "slider"
+applies = "restart"
+lo = 0
+hi = 100
+step = 1
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["fsr"] }]
 
 [[row]]
 setting = "fxaa"
@@ -1355,41 +1414,6 @@ page = "advanced"
 section = "rendering"
 kind = "toggle"
 applies = "restart"
-
-[[row]]
-setting = "vk-view-provider"
-page = "advanced"
-section = "rendering"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "off" }, { value = "copy" }, { value = "fsr" }, { value = "dlss" }]
-
-[[row]]
-setting = "vk-fsr-mode"
-page = "advanced"
-section = "rendering"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "native" }, { value = "quality" }, { value = "balanced" }, { value = "performance" }, { value = "ultra-performance" }]
-
-[[row]]
-setting = "vk-fsr-sharpness"
-page = "advanced"
-section = "rendering"
-kind = "slider"
-applies = "restart"
-lo = 0
-hi = 100
-step = 1
-unit = "unit.percent"
-
-[[row]]
-setting = "vk-dlss-mode"
-page = "advanced"
-section = "rendering"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "dlaa" }, { value = "quality" }, { value = "balanced" }, { value = "performance" }, { value = "ultra-performance" }]
 
 [[row]]
 setting = "vk-viewport-fix"

@@ -10,13 +10,15 @@
 #endif
 
 // doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
-const char *vk_ffx_open(FfxLibrary *lib, const char *directory) {
+const char *vk_ffx_open(FfxLibrary *lib, const char *directory, GfxUpscaleWhy *why) {
 #ifdef _WIN32
     char loader[2300], upscaler[2300];
+    *why = GFX_UPSCALE_WHY_FILES;
     if (strcmp(directory, "auto")) {
         if (!plat_path_absolute(directory) || !vk_vendor_path(loader, sizeof loader, directory, LOADER))
             return "vk-fsr-path needs an absolute directory containing the AMD pair";
     } else if (!vk_vendor_find(loader, sizeof loader, LOADER, UPSCALER)) {
+        *why = GFX_UPSCALE_WHY_NOT_INSTALLED;
         return "AMD runtime pair missing (install FSR or set vk-fsr-path)";
     }
     strcpy(upscaler, loader);
@@ -39,6 +41,7 @@ const char *vk_ffx_open(FfxLibrary *lib, const char *directory) {
 #else
     (void)lib;
     (void)directory;
+    *why = GFX_UPSCALE_WHY_SYSTEM;
     return "AMD publishes no Linux Vulkan runtime for FSR SDK 2.4.0";
 #endif
 }

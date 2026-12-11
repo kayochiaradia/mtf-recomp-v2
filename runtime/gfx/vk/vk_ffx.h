@@ -3,6 +3,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include "backend/gfx_upscale.h"
 #include "vk_load.h"
 
 enum {
@@ -53,5 +54,6 @@ typedef struct {
     uint32_t (*dispatch)(void **, FfxHeader *);
     void *loader, *upscaler;
 } FfxLibrary;
-typedef const char *(*FfxLoader)(FfxLibrary *, const char *directory);
-const char *vk_ffx_open(FfxLibrary *library, const char *directory);
+// A refusal's reason is returned and its class (not installed, the files, the system) written to *why (gfx_upscale.h).
+typedef const char *(*FfxLoader)(FfxLibrary *, const char *directory, GfxUpscaleWhy *why);
+const char *vk_ffx_open(FfxLibrary *library, const char *directory, GfxUpscaleWhy *why);

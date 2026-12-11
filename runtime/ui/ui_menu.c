@@ -9,6 +9,7 @@
 #include "ui_hd.h"
 #include "ui_pages.h"
 #include "ui_strings.h"
+#include "ui_upscale.h"
 
 static const CfgTable *table(const UiMenu *m) { return cfg_store_table(m->store); }
 static UiLevel *top(UiMenu *m) { return &m->level[m->depth - 1]; }
@@ -126,15 +127,20 @@ void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap) {
         int cur, n = choices(m, row, c, 40, &cur);
         snprintf(out, cap, "%s", cur >= 0 && cur < n ? (c[cur].label ? ui_str(c[cur].label) : c[cur].name) : st.value);
     }
+    char label[160];
+    snprintf(label, sizeof label, "%s", out);
+    ui_upscale_value_text(m, row, label, out, cap);
 }
 
-const char *ui_menu_value_help(UiMenu *m, int row) {
+void ui_menu_value_help(UiMenu *m, int row, char *out, size_t cap) {
     const CfgRow *r = &table(m)->rows[row];
-    if (r->kind != CFG_KIND_CHOICE && r->kind != CFG_KIND_PRESET) return "";
-    CfgChoiceItem c[40];
-    int cur, n = choices(m, row, c, 40, &cur);
-    if (cur < 0 || cur >= n) return "";
-    return c[cur].help ? ui_str(c[cur].help) : "";
+    out[0] = 0;
+    if (r->kind == CFG_KIND_CHOICE || r->kind == CFG_KIND_PRESET) {
+        CfgChoiceItem c[40];
+        int cur, n = choices(m, row, c, 40, &cur);
+        if (cur >= 0 && cur < n && c[cur].help) snprintf(out, cap, "%s", ui_str(c[cur].help));
+    }
+    ui_upscale_value_help(m, row, out, cap);
 }
 
 void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap) {

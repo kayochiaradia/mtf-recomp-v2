@@ -29,8 +29,15 @@ typedef enum {
 } CfgKind;
 typedef enum { CFG_APPLIES_LIVE, CFG_APPLIES_RESTART } CfgApplies;
 
-// A value a row offers. label and help are text keys (assets/strings/<language>.json).
-typedef struct { const char *value, *label, *help; } CfgChoice;
+// A value a row offers. label and help are text keys (assets/strings/<language>.json). needs: CFG_NEEDS(a
+// CfgCapability, cfg_hooks.h) when the menu offers the value only while this PC has that capability; 0 (what a choice
+// written without it gets) when it is always offered. The settings file and the command line take the value either way:
+// the module that reads it falls back where it cannot run. doc: docs/dev/reference/settings.md#values-a-pc-may-lack
+typedef struct {
+    const char *value, *label, *help;
+    int needs;
+} CfgChoice;
+#define CFG_NEEDS(cap) ((cap) + 1)
 
 typedef enum { CFG_RULE_SETTING, CFG_RULE_CAPABILITY } CfgRuleKind;
 // A row is shown while every one of its rules holds. CFG_RULE_SETTING: option's value (the one its row shows) is one

@@ -52,12 +52,12 @@ static ViewRefusal suffix;   // keep observing the window after a HUD draw or a 
 int vk_view_observing(void) { return enabled; }
 
 void vk_view_start(const char *setting) {
-    entry = NULL;
+    __atomic_store_n(&entry, NULL, __ATOMIC_RELEASE);
     selected = NULL;
     at_scene = 0;
     for (unsigned i = 0; i < sizeof providers / sizeof *providers; i++) {
         if (strcmp(setting, providers[i].name)) continue;
-        entry = &providers[i];
+        __atomic_store_n(&entry, &providers[i], __ATOMIC_RELEASE);
         selected = entry->provider;
         at_scene = providers[i].at_scene;
         if (providers[i].start) providers[i].start();
@@ -65,9 +65,9 @@ void vk_view_start(const char *setting) {
     }
     enabled = selected != NULL;
     missing = observed_missing = 0;
-    evaluations = 0;
+    __atomic_store_n(&evaluations, 0, __ATOMIC_RELEASE);
     supplied = 0;
-    if (!enabled && strcmp(setting, "off")) rt_log("vk: unknown vk-view-provider '%s', using off", setting);
+    if (!enabled && strcmp(setting, "game")) rt_log("vk: unknown upscaler '%s', using game", setting);
     counts = (ViewCounts){0};
     phase = EMPTY, refusal = suffix = VIEW_OK, nviews = ninsets = 0;
 }
@@ -238,8 +238,13 @@ int vk_view_scene(VkCommandBuffer cb, const ViewInput *v) {
     supplied = 1;
     missing |= vk_view_missing(selected, v);
     if (!vk_view_evaluate(&session, selected, cb, v)) return 0;
-    evaluations++;
+    __atomic_add_fetch(&evaluations, 1, __ATOMIC_RELEASE);
     return 1;
+}
+
+int vk_view_drawn(const char *name) {
+    const ProviderEntry *e = __atomic_load_n(&entry, __ATOMIC_ACQUIRE);
+    return e && !strcmp(e->name, name) && __atomic_load_n(&evaluations, __ATOMIC_ACQUIRE) > 0;
 }
 
 int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window, ViewSurface dst) {

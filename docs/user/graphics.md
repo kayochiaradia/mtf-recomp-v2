@@ -7,9 +7,9 @@ alike, but only an NVIDIA RTX 5080 has been tried so far (`docs/tested/README.md
 ## The picture
 
 The game draws its own picture at its own size (2560x1440), as on the console, unless the menu's Graphics tab,
-Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling, no
-HDR, no frame generation. The 3D scene uses the whole of that size; Graphics, 3D scene resolution, Game original instead
-lets the game pick a smaller scene the way the console does (in handheld mode, three quarters). It is shown in a window
+Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling
+yet (below), no HDR, no frame generation. The 3D scene uses the whole of that size; Graphics, 3D scene resolution, Game
+original instead lets the game pick a smaller scene the way the console does (in handheld mode, three quarters). It is shown in a window
 you can resize; the picture keeps its shape (black bars around it). The window opens as large as the picture, or as
 large as fits your screen; the menu's Display tab, Window size, gives it a size in pixels instead (at once), and a size
 you drag it to is kept for the next time. It opens in front of your other windows, so a controller works at once without
@@ -18,6 +18,28 @@ captures your mouse or keyboard. While you play, the mouse pointer hides over th
 controller or leave the mouse still for 2.5 s (moving it brings it back), and on Windows the screen does not dim or go
 to sleep while the game's window is in front: the menu's Display tab, While you play, turns either off. Closing the
 window ends the game.
+
+## Upscaling
+
+The menu's Graphics tab has an Upscaling section, as PC games do:
+
+- **Upscaler**: Game original (the default: the game's own picture), NVIDIA DLSS or AMD FSR. The menu offers DLSS or
+  FSR only once the game has checked, as it starts, that it runs on your PC; the launcher cannot check and lists all
+  three. Below its help, one line per engine says what it does in this run: checking, can run here (with its model
+  or version), chosen and ready, drawing, its files not installed (the setup program downloads them into the
+  `vendor-libs` folder beside the game once you accept NVIDIA's or AMD's licence), or why it cannot run here (the
+  graphics card, the driver, the system; the log has the details). An engine you chose that cannot run (after you
+  change graphics card, say) gives the game's own picture; your choice stays saved, and its line says so.
+- **Upscaler quality** (with DLSS or FSR): the size the 3D scene is drawn at before the upscaler rebuilds it at the
+  full size, shown with each choice ("Balanced · 1114 × 626"). Native is the full size: DLAA with DLSS, Native AA
+  with FSR. The size is the engine's own answer once it runs here, and the makers' published shares before that.
+- **DLSS model** (with DLSS, where it runs): which of NVIDIA's models it uses; the driver's choice by default.
+- **Sharpness** (with FSR): 0 to 100 %, 0 by default. DLSS has no sharpening setting: NVIDIA's DLSS 310 does not
+  support one.
+
+All four take effect the next time the game starts. **In this version no engine draws yet**: the game's scene does
+not hand the upscalers the motion and depth they need, so the picture stays the game's own whatever you choose, and
+Anti-aliasing (FXAA) works the same with or without one. Only an NVIDIA RTX 5080 has run the checks so far.
 
 ## Options
 
@@ -32,6 +54,7 @@ window ends the game.
 | `--precise-wait 1` (default) | the game's waits between frames end on time (a timer kept for the purpose, then a short busy wait), at the cost of a little processor time; it made frames more evenly spaced when measured with mailbox, and that was not shown with FIFO |
 | `--precise-wait 0` | the waits the console build used: they end up to a millisecond late |
 | `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
+| `--upscaler game` (default), `dlss`, `fsr` | the menu's Upscaler; `--upscale-quality`, `--dlss-model` and `--upscale-sharpness` its other rows. `--upscaler copy` is a diagnostic (a 1:1 copy of each view). The old name `--vk-view-provider` still works (`off` is `game`) |
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
 | `--vk-device N` | draws with GPU number N of that list (default: a dedicated GPU first) |
 | `--window-size 1920x1080` | the window's picture area in pixels, `640x360` to `7680x4320` (default `auto`: the picture's size, made smaller to fit the screen); the menu's Window size. Made smaller, keeping its shape, where the screen is smaller |

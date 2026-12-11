@@ -257,10 +257,95 @@
       }
     },
     {
+      "id": "upscaler",
+      "label": "Upscaler",
+      "group": "Graphics",
+      "help": "Which engine rebuilds the 3D scene from a smaller drawing and smooths its edges. One that cannot run on this PC gives the game's own picture, and the menu offers only those that can.",
+      "choices": [
+        {
+          "label": "Game original",
+          "set": {
+            "upscaler": "\"game\""
+          }
+        },
+        {
+          "label": "NVIDIA DLSS",
+          "set": {
+            "upscaler": "\"dlss\""
+          }
+        },
+        {
+          "label": "AMD FSR",
+          "set": {
+            "upscaler": "\"fsr\""
+          }
+        }
+      ],
+      "defaults": {
+        "upscaler": "\"game\""
+      }
+    },
+    {
+      "id": "dlss-model",
+      "label": "DLSS model",
+      "group": "Graphics",
+      "help": "Which of NVIDIA's models DLSS rebuilds the picture with.",
+      "when": {
+        "upscaler": "\"dlss\""
+      },
+      "choices": [
+        {
+          "label": "Driver's choice",
+          "set": {
+            "dlss-model": "\"default\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "dlss-model": "\"e\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "dlss-model": "\"f\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "dlss-model": "\"j\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "dlss-model": "\"k\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "dlss-model": "\"l\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "dlss-model": "\"m\""
+          }
+        }
+      ],
+      "defaults": {
+        "dlss-model": "\"default\""
+      }
+    },
+    {
       "id": "fxaa",
       "label": "Anti-aliasing (FXAA)",
       "group": "Graphics",
-      "help": "Smooth edges with the game's original filter. Turn it off to see the unfiltered picture.",
+      "help": "Smooth edges with the game's original filter. Turn it off to see the unfiltered picture. An upscaler chosen above does not draw in this version yet, so this filter works the same with one chosen or not.",
       "choices": [
         {
           "label": "On",
@@ -686,126 +771,6 @@
       ],
       "defaults": {
         "vk-unwritten-inputs": "true"
-      }
-    },
-    {
-      "id": "vk-view-provider",
-      "label": "Scene view provider",
-      "group": "Advanced",
-      "help": "Scene processing for recognised 3D views.",
-      "advanced": true,
-      "choices": [
-        {
-          "label": "Original",
-          "set": {
-            "vk-view-provider": "\"off\""
-          }
-        },
-        {
-          "label": "Copy (1:1)",
-          "set": {
-            "vk-view-provider": "\"copy\""
-          }
-        },
-        {
-          "label": "FSR",
-          "set": {
-            "vk-view-provider": "\"fsr\""
-          }
-        },
-        {
-          "label": "DLSS",
-          "set": {
-            "vk-view-provider": "\"dlss\""
-          }
-        }
-      ],
-      "defaults": {
-        "vk-view-provider": "\"off\""
-      }
-    },
-    {
-      "id": "vk-fsr-mode",
-      "label": "FSR mode",
-      "group": "Advanced",
-      "help": "Select the reconstruction mode for each 3D view.",
-      "advanced": true,
-      "choices": [
-        {
-          "label": "Native AA",
-          "set": {
-            "vk-fsr-mode": "\"native\""
-          }
-        },
-        {
-          "label": "Quality",
-          "set": {
-            "vk-fsr-mode": "\"quality\""
-          }
-        },
-        {
-          "label": "Balanced",
-          "set": {
-            "vk-fsr-mode": "\"balanced\""
-          }
-        },
-        {
-          "label": "Performance",
-          "set": {
-            "vk-fsr-mode": "\"performance\""
-          }
-        },
-        {
-          "label": "Ultra performance",
-          "set": {
-            "vk-fsr-mode": "\"ultra-performance\""
-          }
-        }
-      ],
-      "defaults": {
-        "vk-fsr-mode": "\"native\""
-      }
-    },
-    {
-      "id": "vk-dlss-mode",
-      "label": "DLSS mode",
-      "group": "Advanced",
-      "help": "Select the reconstruction mode for each 3D view.",
-      "advanced": true,
-      "choices": [
-        {
-          "label": "DLAA",
-          "set": {
-            "vk-dlss-mode": "\"dlaa\""
-          }
-        },
-        {
-          "label": "Quality",
-          "set": {
-            "vk-dlss-mode": "\"quality\""
-          }
-        },
-        {
-          "label": "Balanced",
-          "set": {
-            "vk-dlss-mode": "\"balanced\""
-          }
-        },
-        {
-          "label": "Performance",
-          "set": {
-            "vk-dlss-mode": "\"performance\""
-          }
-        },
-        {
-          "label": "Ultra performance",
-          "set": {
-            "vk-dlss-mode": "\"ultra-performance\""
-          }
-        }
-      ],
-      "defaults": {
-        "vk-dlss-mode": "\"dlaa\""
       }
     },
     {

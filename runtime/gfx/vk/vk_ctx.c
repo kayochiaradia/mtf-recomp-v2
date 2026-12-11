@@ -138,7 +138,7 @@ static int add_extensions(const char **ext, uint32_t *count, const char **extra,
         if (*count == EXT_LIMIT || !has_extension(pd, extra[i])) {
             char why[400];
             snprintf(why, sizeof why, "cannot enable NGX %s extension %s", pd ? "device" : "instance", extra[i]);
-            vk_dlss_refuse(why);
+            vk_dlss_refuse_as(GFX_UPSCALE_WHY_DRIVER, why);
             *count = base;
             return 0;
         }
@@ -342,7 +342,7 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
                 g_vk.dev = VK_NULL_HANDLE;
                 char msg[150];
                 snprintf(msg, sizeof msg, "NGX device extension request refused (%s)", vk_result_name(r));
-                vk_dlss_refuse(msg);
+                vk_dlss_refuse_as(GFX_UPSCALE_WHY_DRIVER, msg);
             }
         }
     }
@@ -387,7 +387,7 @@ int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
         if (!make_instance(o, ngx, why, cap) || !pick(o, why, cap) || !g_vk.caps.ngx_candidate) {
             close_instance();
             if (!strcmp(vk_dlss_status(), "waiting for Vulkan device"))
-                vk_dlss_refuse("NGX instance extension request refused");
+                vk_dlss_refuse_as(GFX_UPSCALE_WHY_DRIVER, "NGX instance extension request refused");
             ngx = NULL;
             if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap)) { vk_dlss_stop(); return 0; }
         }

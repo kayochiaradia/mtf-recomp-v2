@@ -16,3 +16,15 @@ info pointer. The core's device shutdown also takes writable reference-count sto
 driver exports and loaded the specified external feature. A host fault in the first shutdown test and inspection
 of the driver call identified the extra shutdown argument. With that argument, a thread trace on driver 621.47
 showed teardown waiting inside NVIDIA's telemetry module. Fake-driver teardown verifies ownership independently.
+
+## Sharpening
+
+DLSS 310.9.16 has no sharpening input. Its `include/nvsdk_ngx_defs.h` (commit
+`9981c6350dc58c0ce21f024fd65e31e851c31689`) declares the super-sampling flag
+`NVSDK_NGX_DLSS_Feature_Flags_DoSharpening SR_DEPRECATED_SHARPENING = 1 << 5`, commented "Sharpness is not
+supported", with `#define SR_DEPRECATED_SHARPENING [[deprecated("Sharpness is not supported")]]`. The provider never
+sets the flag, and the menu's Sharpness row is FSR's only (`vk-backend.md#the-upscaler-row`). The same header's
+render-preset comments give the model choices of the DLSS model row: E and F deprecated; J like K with slightly less
+ghosting and more flicker, K recommended over it; K the default for DLAA, Quality and Balanced (transformer, best
+quality, higher cost); L the default for Ultra Performance; M the default for Performance; Default "may or may not
+change after OTA". [Header](https://github.com/NVIDIA/DLSS/blob/v310.9.16/include/nvsdk_ngx_defs.h)
