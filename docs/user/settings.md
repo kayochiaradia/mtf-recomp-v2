@@ -257,6 +257,7 @@ Default: Automatic. Takes effect at once. In `settings.toml`: `menu-language`.
 | Português (Brasil) | This menu in this language. |
 | Español (Latinoamérica) | This menu in this language. |
 | Español (España) | This menu in this language. |
+| Français | This menu in this language. |
 
 **Menu size** How large this menu's text and rows are on the screen.
 

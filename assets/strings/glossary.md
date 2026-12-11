@@ -81,3 +81,86 @@ Register: "tú", present perfect for recent events ("Has retirado el amiibo"), a
 Review first: "Cruceta" for the D-pad (Nintendo España's manuals say "botones de dirección" on a Joy-Con);
 "Sombreadores" (Microsoft's term; many players say "shaders"); "Activada, más reciente (Mailbox)"; "Viewports
 grandes".
+
+## fr: French
+
+Register: vous, with imperatives in the vous form (Appuyez, Connectez, Désactivez-le), as Nintendo France and Windows in
+French do; row names as infinitives or noun phrases, help as full sentences. Console terms follow Nintendo France
+(mode TV, mode portable, Vibration HD, manette Pro, stick, dragonne Joy-Con, station d'accueil); PC terms follow Windows
+in French and French PC games' option menus (Paramètres, Plein écran, Pilote, Anticrénelage). Typography: a no-break
+space (U+00A0) before : ; ? ! % and inside « », the typographic apostrophe (’), the decimal comma (2,5 secondes).
+
+| English | fr |
+|---|---|
+| Settings | Paramètres |
+| Display (tab) | Affichage |
+| Graphics (tab) | Graphismes |
+| Sound (tab) | Son |
+| Controls (tab) | Commandes |
+| Game (tab) | Jeu |
+| Interface (tab) | Interface |
+| Advanced (tab) | Avancé |
+| Full screen | Plein écran |
+| window | fenêtre |
+| Resolution | Résolution |
+| V-Sync | Synchronisation verticale |
+| Anti-aliasing | Anticrénelage |
+| graphics card / GPU | carte graphique / GPU (le GPU, as a short label and in developer rows) |
+| graphics memory, video memory / GPU memory | mémoire vidéo / mémoire GPU |
+| driver | pilote (pilote graphique) |
+| frame rate | fréquence d'images; 60 frames a second: 60 images par seconde |
+| frame time | temps d'image |
+| frame / picture | image |
+| refresh | rafraîchissement |
+| tearing / delay | déchirement / latence |
+| controller, gamepad | manette |
+| keyboard | clavier |
+| key | touche |
+| button | bouton (Bouton A, Bouton +, Bouton −) |
+| stick | stick (stick gauche, stick droit; Left stick press: Appui sur le stick gauche) |
+| D-pad | croix directionnelle |
+| face buttons | boutons d'action |
+| vibration / rumble | vibrations (ordinary rumble: vibrations classiques) |
+| HD rumble | Vibration HD |
+| Pro Controller | manette Pro (Switch Pro Controller: manette Switch Pro) |
+| TV mode / docked | mode TV / station d'accueil (TV (docked): Mode TV (station d'accueil)) |
+| Handheld mode | mode portable |
+| Joy-Con strap | dragonne Joy-Con |
+| amiibo | amiibo (un amiibo, des amiibo); Hold to the reader: Placer sur le lecteur |
+| Automatic | Automatique |
+| Default / The default. | Par défaut / Valeur par défaut. (; this is the default: ; c'est la valeur par défaut) |
+| Restart | Redémarrer (tag: Redémarrage) |
+| Restore (tab) | Réinitialiser (l'onglet) |
+| Reset to recommended | Revenir aux valeurs recommandées |
+| On / Off | Activé / Désactivé (in running help: « Activé : ... ») |
+| shader | shader (les shaders) |
+| texture | texture |
+| thread | thread (le thread) |
+| mutex / spin | mutex / attente active |
+| pipeline | pipeline (le pipeline) |
+| draw (developer rows) | dessin (Indirect draws: Dessins indirects) |
+| log | journal |
+| setting / option | paramètre / option |
+| bug report | rapport de bug |
+| Performance monitor | Indicateur de performances |
+| Game original | D'origine |
+| for comparing (only) | à des fins de comparaison / pour comparer quand ... |
+| by cable / by Bluetooth | par câble / en Bluetooth |
+| court (tennis) | court |
+
+Review first:
+- Units and keys as French Windows writes them: Échap (ui.dialog.key.body), Go and Mio (ui.perf.dev.*,
+  setting.vk-tex-prefetch.help); "cœurs logiques" for logical CPUs, as French Task Manager says "processeurs logiques"
+  but that did not fit the overlay's value column.
+- "Temps d'image" for frame time: chosen over "temps de rendu" (reads as GPU render time) and "frametime"; check it
+  against the French Steam overlay's wording. "1 % low" kept as the benchmark jargon.
+- Developer rows: draws as "dessins" (as Microsoft's French docs write indirect drawing), "Dispatchs", "Fence GPU"
+  (French developers keep "fence"; Microsoft writes "clôture"), "Recopies" for write-backs, "Attentes de créneau" for
+  slot waits.
+- Lengths at the limit: "Activé, dernière image (Mailbox)" (32) and "Désactivé, déchirement possible" (31) as choices;
+  "Croix directionnelle vers la gauche/droite" and "Envoi entre les lectures de boutons" (35) as rows, the length
+  pt-BR already has. Three rows were shortened because their "Redémarrage" tag ran out of the 1280x720 menu
+  (ui-menu-fit): "Préparer les graphismes", "Précharger les shaders", "Lecture groupée des manettes".
+- "Indicateur de performances" for the performance monitor ("moniteur" would read as the screen); "Mode de la console"
+  with choices "Mode TV (station d'accueil)" / "Mode portable" repeats "mode" on purpose, to use Nintendo's names.
+- "Avec la technologie RenHDrum {version}" for "Powered by"; "MIT OR Apache-2.0" kept as the SPDX expression.
