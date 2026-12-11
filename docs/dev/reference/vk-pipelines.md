@@ -212,7 +212,7 @@ What in a record depends on the PC that listed it, and what the list does about 
   D24 would hold the substitutes, which a device with D24 makes for nothing: lists are merged from NVIDIA GPUs (D24 on
   every one; the log's line `vk caps: d24s8: yes`).
 - `vpfix` (a viewport past the device's limits, `vk-caps.md#viewport-limits`): kept as listed. A device with larger
-  limits makes those few pipelines without using them (13 of 2,646 in a listed run); one with smaller limits makes its
+  limits makes those few pipelines without using them (14 of the 2,134 shipped); one with smaller limits makes its
   own at the draw and lists them in its own list.
 - The FXAA switch's sampler pipelines are never listed (`#game-anti-aliasing`); everything else is the game's own
   state: the same game and version draw the same states on every PC. Settings that change the game's targets (console
@@ -236,6 +236,48 @@ or text lists) to the shipped one: the union, sorted, each once, each record che
 the records whose shader keys the static extraction's translations do not have at their stage (read from
 `build/sm86/out/shaders-static/shaders.pack`'s index; `--shaders DIR` names others). `check` reads the file as the
 runtime does and says whether it is sorted, unique and written as the tool writes it.
+
+What the list of 2026-12-11 holds (2,134 pipelines, 18 compute, 1,476 shader keys, 518,172 bytes): the union of 18
+runs on the machine of `build.md` (an RTX 5080), each from an empty key list with the owner's settings, driven through
+the menus by a pad script (`docs/dev/game/routes/`, and Free Play routes like `run_court.py`'s) with a screenshot at
+each step checked:
+
+| Runs | What they played | Pipelines (new to the union) |
+|---|---|---|
+| Free Play, singles, Luigi against a random CPU, 150 s | Stadium grass, hard, clay; Academy grass, hard, clay, wood, carpet; Galaxy court (twice, the second with Mario) | 473 to 886 a run (1,748 together) |
+| Free Play, Daisy against Donkey Kong | Stadium clay | 593 (114) |
+| Free Play, doubles: Peach and Toad against two CPUs | Academy hard | 737 (117) |
+| Free Play with `console-mode handheld`, with `game-scene-scale 1`, with `output-lines 2160` | Academy clay | 566 (3), 631 (37), 626 (0) |
+| The practice court of a new save (the tutorial's first screens) | | 287 (0) |
+| Tournament, the first match (Mushroom Cup) | Stadium grass | 593 (55) |
+| Adventure: a new game's opening movie and its captions | | 129 (60) |
+
+Not covered: Academy concrete (third row, middle column of the court list, reserved for the comparison), the courts
+still locked on this save (rows 4 and 5, and two of row 6), special matches, the other modes of the
+main menu, Adventure past its opening, two players on one PC, online, and 14 of the 18 characters as the player's.
+Their pipelines are made at their first draws, as before, and go to the PC's own list; a later merge adds them.
+
+### First visit with the shipped list
+
+On 2026-12-11, revision `bb286ac`, the Windows 11 PC with an i9-11900K and an RTX 5080 (NVIDIA 621.47) ran the
+150-second scripted Free Play route at 2560×1440. Each run started with an empty per-PC key list. Each combination
+below ran twice, switching `--vk-prewarm-shipped` off and then on in each repetition. “Empty” means the runtime
+started without its saved Vulkan pipeline cache file. NVIDIA's own disk cache stayed in place.
+
+| Academy court | Runtime cache file | Pipelines made on the replay thread, off → on | Total replay pipeline time, off → on (ms) |
+|---|---|---:|---:|
+| Clay (in the tour) | Kept | 626–630 → 3–11 | 54.7–82.8 → 0.1–0.9 |
+| Clay | Empty | 651–652 → 0–11 | 470.2–572.9 → 0.0–0.1 |
+| Concrete (outside the tour) | Kept | 613–617 → 0–64 | 59.7–69.4 → 0.0–33.9 |
+| Concrete | Empty | 611–641 → 3–4 | 456.7–480.6 → 0.1–8.0 |
+
+Each range covers the two runs from boot through play, summing `pipelines` and `pipeline_ms` in the Vulkan frame
+table. With an empty runtime cache the first present moved from 0.39–0.40 s to 0.54–0.76 s. From 92 to 145 s on
+the game's display clock, the replay thread made 76–100 pipelines with the list off and 0–4 with it on. In that
+window the 99th percentile of consecutive host presentation intervals (`shown_ms`) on concrete was 17.07–18.18 ms
+with the list off and 17.06–17.56 ms with it on. Clay ranged from 20.23–26.19 ms off and 18.51–22.06 ms on.
+The route uses a random CPU opponent. The pipeline counts show a consistent reduction in replay work across both
+courts. The presentation intervals overlap, and a first install with a cold vendor cache remains unmeasured.
 
 ## What the console does
 

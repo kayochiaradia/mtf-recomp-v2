@@ -12,7 +12,8 @@ rules; each folder's README names its files.
 3. **Changeable.** A new upscaler, GPU quirk, game version or SDK service is a new file and a table row.
 4. **Checkable without the game.** Most changes are proven in seconds by tests, captures and probes.
 5. **Nothing of the game in the repository.** Everything derived from the player's copy lives in `build/` or in the
-   installation folder.
+   installation folder. One exception, the owner's: the shipped pipeline list, shader hashes and draw-state numbers
+   only (`docs/decisions/0015-shipped-pipeline-states.md`).
 
 Not goals: emulating the CPU or the GPU below NVN2, reading encrypted formats, talking to Nintendo's online services.
 

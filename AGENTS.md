@@ -16,6 +16,13 @@ built by `tools/build/build.py`); the rest is skeleton.
 - **No emulation.** No CPU interpreter or JIT, no GPU emulation below NVN2.
 - **Nothing of the game in git.** No game code, assets, keys, dumps, or anything generated from them (C, SPIR-V,
   screenshots of the game). Generated output lives in `build/`. Install the hook: `git config core.hooksPath tools/git`.
+  One exception, the owner's decision of 2026-12-11 (`docs/decisions/0015-shipped-pipeline-states.md`):
+  `assets/pipeline-states/pipeline-states.txt`, the shipped pipeline list. It holds, one line per pipeline the runtime
+  made for the game's draws, the SHA-256 keys of its shaders, its formats and its state bits, written by
+  `tools/gfx/pipe_states.py` from the runtime's key lists; no shader code, translation, driver cache or other byte of
+  the game. It is allowed because a hash gives back nothing of a shader and the rest are numbers of draw state:
+  nothing in it is the game's code or assets, and nothing a player without the game could use. The exception is that
+  file only; nothing else generated from the game goes in git.
 - **Input: only an already decrypted dump** (a `.nup` or a folder with `exefs`/`romfs`). No keys, no firmware, no
   code that asks for them or runs a tool that decrypts with them.
 - **Fidelity.** Every function the game uses behaves as on the console. Each of the imported names has a row in

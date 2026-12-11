@@ -214,8 +214,7 @@ class MergeTest(unittest.TestCase):
 class CommittedListTest(unittest.TestCase):
     def test_the_shipped_list_reads_whole(self) -> None:
         """The repository's list: every line read as the runtime reads it, sorted, once, in the writer's form."""
-        if not ps.DEFAULT_LIST.is_file():
-            self.skipTest("no shipped list in this checkout")
+        self.assertTrue(ps.DEFAULT_LIST.is_file(), f"missing shipped pipeline list: {ps.DEFAULT_LIST}")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(ps.check(ps.DEFAULT_LIST, None), 0, out.getvalue())
         self.assertLess(ps.DEFAULT_LIST.stat().st_size, 2 * 1024 * 1024)   # tools/git/check_content.py's limit

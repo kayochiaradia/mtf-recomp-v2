@@ -20,7 +20,8 @@ setup and lifted, the archive `42` and saves. No renderer yet (phase 5c). Docume
 - Only an **already decrypted dump**: a `.nup` or a folder with `exefs`/`romfs`. No keys, no firmware, no tool that
   decrypts. The console's system fonts are not used: the project ships its own, made from free fonts (decision 0011).
 - **Nothing of the game is ever in git.** Everything generated from the player's copy lives in `build/` (ignored).
-  `tools/git/check_content.py` enforces it (hook and gate).
+  `tools/git/check_content.py` enforces it (hook and gate). One exception, by the owner's decision: the shipped
+  pipeline list, which holds shader hashes and draw-state numbers only (decision 0015).
 
 ## Targets
 
