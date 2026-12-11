@@ -11,7 +11,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | `test_account.c` | `mem-account` (rows and parts, a range measured by the report, the system's figures), `cpu-account` (an ended thread's CPU time kept, a wait site's counts) |
 | `test_prof.c` | `prof-sample` (the platform's rounds: a busy thread's chain names its function and both callers, a waiting thread is not stopped), `prof-file` (the profiler end to end: the file read back, threads, frames, modules; a slow-frame window keeps only its samples; what sampling every 1 ms costs a busy thread) |
 | `test_base.c` | `sha256` (FIPS 180-4 vectors), `ticks` (31.25 MHz), `sleep`, `rwlock` (the shared/exclusive lock across two threads, one of them at background priority) |
-| `test_memory.c` | `memory-physical`, `memory-heap-query`, `memory-permission`, `memory-map-stack`, `memory-map-from-data`, `memory-shared` |
+| `test_memory.c` | `memory-physical`, `memory-heap-query`, `memory-permission`, `memory-map-stack`, `memory-map-from-data`, `memory-shared`, `memory-fast-check` |
 | `test_sync.c` | `handles-events`, `events-cancel-debug`, `mutex`, `condvar`, `arbiter` |
 | `test_threads.c` | `threads` (create, start, exit, priorities, core masks and a move off an excluded core, TLS) |
 | `test_guest.c` | `synthetic-guest`: the lifted program of `tools/build/synth_guest.py` |

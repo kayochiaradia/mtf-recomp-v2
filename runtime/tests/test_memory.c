@@ -1,7 +1,9 @@
 // Self-tests of the memory SVCs: heap, permissions, map / unmap (a stack move), QueryMemory, GetInfo's memory ids.
 // doc: docs/dev/reference/memory.md#how-to-test-it
+#include <stdio.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/result.h"
 #include "kernel/kernel.h"
 #include "memory/mem.h"
@@ -181,6 +183,75 @@ static void t_physical(Cpu *c) {
     CHECK_EQ(st_svc(c, 0x2D, 2, a, (uint64_t)0x1000), 0);
 }
 
+// mem_guest_ok answers the same with --mem-check books and fast: the heap and past its end, a chunk the heap grows
+// by and gives back, alias pages mapped, unmapped one by one and mapped again (the fast check must not answer from
+// what it saw before), a moved stack's source, transfer memory, a module's text, data and data lent as a stack.
+// doc: docs/dev/reference/memory.md#the-fast-check
+static void guest_ok_cases(Cpu *c) {
+    MemRange heap = mem_region("heap"), al = mem_region("alias");
+    uint64_t hs = query(c, heap.base).size;
+    CHECK(mem_guest_ok(heap.base, 4, 1));
+    CHECK(mem_guest_ok(heap.base + hs - 4, 4, 1));
+    CHECK(!mem_guest_ok(heap.base + hs - 4, 8, 0));   // runs past the heap's end
+    CHECK(!mem_guest_ok(heap.base + hs, 4, 0));
+    CHECK_EQ(st_svc(c, 0x01, 2, (uint64_t)0, hs + (2ull << 20)), 0);   // a chunk more: checked, committed, written
+    CHECK(mem_guest_ok(heap.base + hs, 0x1000, 1));
+    *(volatile uint32_t *)(uintptr_t)(heap.base + hs + 0x10) = 7;
+    CHECK_EQ(st_svc(c, 0x01, 2, (uint64_t)0, hs), 0);   // given back: no longer guest memory
+    CHECK(!mem_guest_ok(heap.base + hs + 0x10, 4, 0));
+    uint64_t a = al.base + 0x20000000, n = 0x200000;
+    CHECK(!mem_guest_ok(a, 4, 0));
+    CHECK_EQ(st_svc(c, 0x2C, 2, a, n), 0);
+    CHECK(mem_guest_ok(a + 0x1000, 8, 1));
+    CHECK(mem_guest_ok(a, n, 1));
+    CHECK(!mem_guest_ok(a + n - 4, 8, 0));   // runs past the mapping
+    *(volatile uint32_t *)(uintptr_t)(a + 0x1000) = 0x55;
+    CHECK_EQ(st_svc(c, 0x2D, 2, a + 0x1000, (uint64_t)0x1000), 0);   // one page of the checked chunk unmapped
+    CHECK(!mem_guest_ok(a + 0x1000, 4, 0));
+    CHECK(!mem_guest_ok(a, 0x2000, 0));
+    CHECK(mem_guest_ok(a, 4, 1));
+    CHECK(mem_guest_ok(a + 0x2000, 4, 1));
+    CHECK_EQ(st_svc(c, 0x2C, 2, a + 0x1000, (uint64_t)0x1000), 0);   // mapped again: fresh, zeroed pages
+    CHECK(mem_guest_ok(a + 0x1000, 4, 1));
+    CHECK_EQ(*(volatile uint32_t *)(uintptr_t)(a + 0x1000), 0);
+    CHECK_EQ(st_svc(c, 0x2D, 2, a, n), 0);
+    CHECK(!mem_guest_ok(a, 4, 0));
+    CHECK(!mem_guest_ok(a + n - 0x1000, 4, 0));
+    uint64_t src = st_alloc(0x4000), dst = mem_region("stack").base + 0x300000;
+    CHECK_EQ(st_svc(c, 0x04, 3, dst, src, (uint64_t)0x4000), 0);   // a moved stack's source: Locked, no permission
+    CHECK(!mem_guest_ok(src + 0x2000, 4, 0));
+    CHECK(!mem_guest_ok(src - 4, 8, 0));
+    CHECK(mem_guest_ok(src - 4, 4, 1));   // the page before it is not lent
+    CHECK(mem_guest_ok(dst, 4, 1));
+    CHECK_EQ(st_svc(c, 0x05, 3, dst, src, (uint64_t)0x4000), 0);
+    CHECK(mem_guest_ok(src + 0x2000, 4, 1));
+    uint64_t tm = st_alloc(0x2000);
+    CHECK_EQ(mem_transfer_lock(tm, 0x2000, MEM_PERM_NONE), 0);   // transfer memory: the owner's pages locked
+    CHECK(!mem_guest_ok(tm + 0x1000, 4, 0));
+    mem_transfer_unlock(tm, 0x2000);
+    CHECK(mem_guest_ok(tm + 0x1000, 4, 1));
+    uint64_t mod = 0x6F00000000ull;   // the synthetic module: text (read-execute), then data
+    CHECK(mem_guest_ok(mod, 4, 0));
+    CHECK(!mem_guest_ok(mod, 4, 1));
+    CHECK(mem_guest_ok(mod + 0x8000, 4, 1));
+    CHECK_EQ(st_svc(c, 0x04, 3, dst, mod + 0x8000, (uint64_t)0x2000), 0);   // data lent as a stack
+    CHECK(!mem_guest_ok(mod + 0x9000, 4, 0));
+    CHECK(mem_guest_ok(mod + 0xA000, 4, 1));
+    CHECK_EQ(st_svc(c, 0x05, 3, dst, mod + 0x8000, (uint64_t)0x2000), 0);
+    CHECK(mem_guest_ok(mod + 0x9000, 4, 1));
+    CHECK(!mem_guest_ok(0x1000, 4, 0));   // below the address space
+}
+
+static void t_fast_check(Cpu *c) {
+    char was[16];
+    snprintf(was, sizeof was, "%s", cfg_str("mem-check"));
+    cfg_set("mem-check", "books", "self-test");
+    guest_ok_cases(c);
+    cfg_set("mem-check", "fast", "self-test");
+    guest_ok_cases(c);
+    cfg_set("mem-check", was, "self-test");
+}
+
 const SelfTest st_memory[] = {
     {"memory-physical", NULL, t_physical},
     {"memory-heap-query", NULL, t_heap_query},
@@ -188,5 +259,6 @@ const SelfTest st_memory[] = {
     {"memory-map-stack", NULL, t_map_stack},
     {"memory-map-from-data", NULL, t_map_from_data},
     {"memory-shared", NULL, t_shared_memory},
+    {"memory-fast-check", NULL, t_fast_check},
     {NULL, NULL, NULL},
 };

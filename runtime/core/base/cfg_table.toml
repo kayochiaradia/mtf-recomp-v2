@@ -280,6 +280,13 @@ max = 86400
 help = "write the memory account to the log every this many seconds, besides the one at the end of a run; 0: only at the end (memory-budget.md)"
 
 [[option]]
+key = "mem-check"
+env = "MTF_MEM_CHECK"
+type = "str"
+default = "fast"
+help = "how host code checks the guest memory it is handed (svcWaitForAddress words, IPC buffers): fast (the heap, the alias region and the modules answered from bitmaps, the rest from the books) or books (the books under their lock every time, as before 2026-12-11; memory.md#the-fast-check)"
+
+[[option]]
 key = "mem-scan-pools"
 env = "MTF_MEM_SCAN_POOLS"
 type = "bool"

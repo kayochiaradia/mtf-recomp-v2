@@ -123,6 +123,34 @@ SetMemoryPermission set). Inside the address space, what no region of ours cover
 as taken (Code, RX), as mkw-recomp does, so the SDK never picks it for a mapping of its own; below `0x8000000` and
 from `2^39` on is Inaccessible.
 
+### The fast check
+
+Host code handed guest memory asks `mem_guest_ok(addr, size, write)` first: the IPC buffers, and above all the words
+of `svcWaitForAddress` and `svcSignalToAddress` (the game's light events: tens of thousands of calls a second in a
+match). The answer is the books' (QueryMemory's) and the pages are committed before the host touches them. With
+`--mem-check fast` (the default since 2026-12-11) the common cases are answered without the books' lock and without a
+system call:
+
+- the heap up to its size, and the alias region's mapped pages (one byte a page, as before), are Normal and
+  read-write unless lent: a bit a 4 KiB page marks the source of a moved stack, of code memory or of transfer memory,
+  set before the pages lose their permission and cleared once no source covers the page;
+- a 2 MiB chunk whose mapped pages are all committed has a bit of its own, set by the commit and cleared, after a
+  generation count is raised, before pages of the chunk are decommitted or mapped again (a heap that shrinks or grows,
+  `svcUnmapPhysicalMemory`, `svcMapPhysicalMemory`). A check of a chunk without the bit commits it as before, so a
+  check that saw a chunk committed never answers for pages unmapped since;
+- a module's pages answer from its permission table, unless a range of its data is lent (a short list read under a
+  sequence count);
+- everything else (a lent page, an unmapped page, past the heap, the stack and map regions, shared and transfer
+  views) asks the books under their lock, as `--mem-check books` does for every check.
+
+Measured before the change (2026-12-11, i9-11900K, Academy clay court, 127 s profile of 6328e01): `mem_guest_ok` held
+10,333 of the process's 63,461 busy samples (16 %): 7,511 in `mem_query` (4,806 acquiring its lock) and 2,794 in
+`VirtualAlloc(MEM_COMMIT)` of chunks already committed, nearly all from the light events of the main thread and the
+six workers. After it (the same court, 3 runs each way alternated against 6328e01): the process's CPU over the 127 s
+run 120.2 s instead of 167.9 (medians), the main thread's kernel time 12.8 s instead of 20.8, the six workers' 8.6 s
+instead of 17.7, 60 fps both ways. The replay thread's mirror refresh got cheaper too (0.49 ms a job instead of 0.82,
+the same scans): its `GetWriteWatch` calls had waited on the same address space as those system calls.
+
 ### GetInfo
 
 The memory ids of `svcGetInfo`: alias region 2/3, heap region 4/5, total memory 6 and 21 (the pool), used memory 7
@@ -159,7 +187,9 @@ Measured on the boot to the NRO capture: 21 MapPhysicalMemory, 7 MapMemory and 6
 
 ## Options
 
-None of its own. `trace-svc` logs every memory SVC (`build.md#options`).
+`--mem-check fast|books` (`MTF_MEM_CHECK`, default fast): how host code checks the guest memory it is handed
+(`#the-fast-check`); books asks the books under their lock every time, as before 2026-12-11. `trace-svc` logs every
+memory SVC (`build.md#options`).
 
 ## How to test it
 
@@ -174,6 +204,7 @@ test_memory.c`:
 | `memory-map-stack` | MapMemory from the heap into the stack region, the source locked, UnmapMemory |
 | `memory-map-from-data` | MapMemory from a module's data (`+0x8000` to stack + 0x200000), the source locked while moved (its permission cannot change); read-only data and code are no source |
 | `memory-shared` | a 0x2000-byte read-only shared memory, two views, host writes seen in both, UnmapSharedMemory's InvalidSize and InvalidCurrentMemory |
+| `memory-fast-check` | `mem_guest_ok` with `--mem-check books` and then `fast`, the same answers: the heap and past its end, a chunk the heap grows by and gives back, alias pages mapped, one unmapped after a check (refused), mapped again (zeroed), a moved stack's source and its neighbour page, transfer memory, a module's text, data and data lent as a stack |
 | `ro-map-code` (`test_ro.c`) | `mem_map_code` from the heap into a free slot: an unaligned address and size refused, a destination where a module is refused, the bytes moved, the source Locked with no permission, the same source again refused |
 
 ## Known problems

@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
+#include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "base/mem_account.h"
 #include "base/result.h"
@@ -66,10 +68,65 @@ typedef struct { uint64_t addr, size; uint32_t perm; int open; } ShmMap;   // op
 static ShmMap shm_maps[MAX_SHM_MAPS];   // shared memory mapped by the guest (state Shared)
 static unsigned nshm_maps;
 
+// ---- the fast check (--mem-check fast). doc: docs/dev/reference/memory.md#the-fast-check
+// mem_guest_ok answers for the heap, the alias region's mapped pages and the modules' pages from atomics and two
+// bitmaps over the heap and alias regions, without the books' lock and without a system call:
+// - g_lent, a bit per 4 KiB page: the page is the source of a moved stack, of code memory or of transfer memory
+//   (Locked, no permission). Set before the pages lose their permission; cleared after the source left the books,
+//   unless another source still covers the page. A module's lent pages (a static stack in .bss) are listed in
+//   g_lent_mod instead, read under a sequence count.
+// - g_ready, a bit per 2 MiB chunk: every mapped page of the chunk is committed (mem_fault_retry committed it since its
+//   pages last changed), so the check commits nothing. ready_clear raises g_unmap_gen, then clears the bit, before
+//   pages of the chunk are decommitted or mapped anew; mem_fault_retry sets it and takes it back if the generation
+//   moved meanwhile.
+// What is in doubt (a lent page, an unmapped page, past the heap, another region) is answered by the books
+// (mem_query), as before. --mem-check books: the books for every check, as before 2026-12-11. Measured (2026-12-11,
+// Academy clay court, 127 s profile of 6328e01): mem_guest_ok held 10333 of the process's 63461 busy samples (16 %):
+// 7511 in mem_query (4806 of them acquiring its lock) and 2794 in VirtualAlloc(MEM_COMMIT) of chunks already
+// committed, nearly all from svcWaitForAddress and svcSignalToAddress on the game's light events.
+enum { HEAP_PAGES = (8 * GiB) / PAGE, NPAGES = HEAP_PAGES + (64 * GiB) / PAGE, CHUNK_PAGES = CHUNK / PAGE };
+static uint64_t g_lent[NPAGES / 64];                  // 2.25 MiB of zero pages, touched where pages are lent
+static uint64_t g_ready[NPAGES / CHUNK_PAGES / 64];
+static uint64_t g_unmap_gen;
+enum { MAX_LENT_MOD = 16 };
+static struct { uint64_t src, size; } g_lent_mod[MAX_LENT_MOD];
+static unsigned g_nlent_mod;
+static uint64_t g_lent_mod_seq;   // odd while g_lent_mod changes (under lock); ~0: more than it holds, books only
+static int g_fast = 1;
+static void check_mode(void *ctx, const char *key, const char *value);   // --mem-check, read at mem_init
+
+static int bit_get(const uint64_t *m, uint64_t i) { return (__atomic_load_n(&m[i / 64], __ATOMIC_ACQUIRE) >> (i % 64)) & 1; }
+static void bit_set(uint64_t *m, uint64_t i) { __atomic_fetch_or(&m[i / 64], 1ull << (i % 64), __ATOMIC_SEQ_CST); }
+static void bit_clear(uint64_t *m, uint64_t i) { __atomic_fetch_and(&m[i / 64], ~(1ull << (i % 64)), __ATOMIC_SEQ_CST); }
+
 static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 static int overlaps(uint64_t a, uint64_t n, uint64_t b, uint64_t m) { return a < b + m && b < a + n; }
 static int inside(uint64_t a, uint64_t n, uint64_t b, uint64_t m) { return a >= b && n <= m && a - b <= m - n; }
 static int in_reg(uint64_t a, uint64_t n, int r) { return inside(a, n, REGIONS[r].base, REGIONS[r].size); }
+
+// The pages of [a, a+n) in the bitmaps' numbering (the heap's pages, then the alias region's; a chunk is CHUNK_PAGES
+// of them); 0 outside both regions.
+static int pages_of(uint64_t a, uint64_t n, uint64_t *p0, uint64_t *p1) {
+    if (!n) return 0;
+    uint64_t first;
+    if (in_reg(a, n, R_HEAP)) first = (a - REGIONS[R_HEAP].base) / PAGE;
+    else if (in_reg(a, n, R_ALIAS)) first = HEAP_PAGES + (a - REGIONS[R_ALIAS].base) / PAGE;
+    else return 0;
+    *p0 = first, *p1 = first + ((a & (PAGE - 1)) + n - 1) / PAGE;
+    return 1;
+}
+
+static uint64_t page_addr(uint64_t q) {   // pages_of's inverse
+    return q < HEAP_PAGES ? REGIONS[R_HEAP].base + q * PAGE : REGIONS[R_ALIAS].base + (q - HEAP_PAGES) * PAGE;
+}
+
+// Pages of [a, a+n) are about to be decommitted or newly mapped: their chunks are no longer known committed.
+static void ready_clear(uint64_t a, uint64_t n) {   // under lock
+    uint64_t p0, p1;
+    if (!pages_of(a, n, &p0, &p1)) return;
+    __atomic_add_fetch(&g_unmap_gen, 1, __ATOMIC_SEQ_CST);
+    for (uint64_t c = p0 / CHUNK_PAGES; c <= p1 / CHUNK_PAGES; c++) bit_clear(g_ready, c);
+}
 
 MemRange mem_region(const char *name) {
     if (!strcmp(name, "aslr")) return (MemRange){AS_BASE, AS_END - AS_BASE};
@@ -120,6 +177,8 @@ int mem_init(uint64_t lo, uint64_t hi) {
     }
     rt_log("memory: pool %llu MiB, system resource %llu MiB", (unsigned long long)(POOL >> 20),
            (unsigned long long)(SYSTEM_RESOURCE >> 20));
+    check_mode(NULL, "mem-check", cfg_str("mem-check"));
+    cfg_watch("mem-check", check_mode, NULL);   // the self-tests compare both ways
     return 1;
 }
 
@@ -140,13 +199,14 @@ int mem_module_commit(uint64_t base, uint64_t size) {
 void mem_module_seal(const char *name, uint64_t base, uint64_t text_end, uint64_t data_off, uint64_t size,
                      int alias) {
     plat_mutex_lock(&g_lock);
-    Module *m = &mods[nmods++];
+    Module *m = &mods[nmods];
     *m = (Module){name, base, size, align_up(text_end, PAGE), data_off, NULL, alias};
     m->perm = calloc((size - data_off) / PAGE + 1, 1);
     if (!m->perm) must(0, "module permission table", base, size);
     memset(m->perm, MEM_PERM_RW, (size - data_off) / PAGE);
     // guest code never runs natively: text and rodata are read-only data to the host
     must(plat_mem_protect(base, data_off, PLAT_PROT_READ), "sealing text and rodata", base, data_off);
+    __atomic_store_n(&nmods, nmods + 1, __ATOMIC_RELEASE);   // complete before the fast check sees it
     plat_mutex_unlock(&g_lock);
 }
 
@@ -176,6 +236,8 @@ uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
             plat_mutex_unlock(&g_lock);
             return R_INVALID_CURRENT_MEMORY;
         }
+    // the chunks that leave or join the heap (a commit racing a shrink may have left one marked)
+    if (size != old) ready_clear(REGIONS[R_HEAP].base + (size < old ? size : old), size < old ? old - size : size - old);
     if (size < old) must(plat_mem_decommit(REGIONS[R_HEAP].base + size, old - size), "heap shrink", 0, old - size);
     __atomic_store_n(&heap_size, size, __ATOMIC_RELEASE);   // new pages are committed on first touch
     plat_mutex_unlock(&g_lock);
@@ -254,6 +316,56 @@ static int alias_mapped(uint64_t a, uint64_t n) {   // under lock
     return 1;
 }
 
+// The fast check's view of lent pages (above): before [src, src+n) loses its permission, and after a source left the
+// books (its chunks keep the bit while another source lies in them).
+static void lent_mod_change(uint64_t src, uint64_t n, int add) {   // under lock: a module's lent range
+    uint64_t seq = __atomic_load_n(&g_lent_mod_seq, __ATOMIC_RELAXED);
+    if (seq == ~0ull) return;
+    if (add && g_nlent_mod == MAX_LENT_MOD) {
+        __atomic_store_n(&g_lent_mod_seq, ~0ull, __ATOMIC_SEQ_CST);
+        rt_log("memory: more than %d ranges of module pages lent at once: their checks read the books", MAX_LENT_MOD);
+        return;
+    }
+    __atomic_store_n(&g_lent_mod_seq, seq + 1, __ATOMIC_SEQ_CST);
+    if (add) {
+        __atomic_store_n(&g_lent_mod[g_nlent_mod].src, src, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_lent_mod[g_nlent_mod].size, n, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_nlent_mod, g_nlent_mod + 1, __ATOMIC_RELAXED);
+    } else {
+        for (unsigned i = 0; i < g_nlent_mod; i++)
+            if (g_lent_mod[i].src == src && g_lent_mod[i].size == n) {
+                unsigned last = g_nlent_mod - 1;
+                __atomic_store_n(&g_lent_mod[i].src, g_lent_mod[last].src, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_lent_mod[i].size, g_lent_mod[last].size, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_nlent_mod, last, __ATOMIC_RELAXED);
+                break;
+            }
+    }
+    __atomic_store_n(&g_lent_mod_seq, seq + 2, __ATOMIC_SEQ_CST);
+}
+
+static void lent_set(uint64_t src, uint64_t n) {   // under lock
+    uint64_t p0, p1;
+    if (pages_of(src, n, &p0, &p1))
+        for (uint64_t q = p0; q <= p1; q++) bit_set(g_lent, q);
+    else if (module_at(src) >= 0)
+        lent_mod_change(src, n, 1);
+}
+
+static void lent_clear(uint64_t src, uint64_t n) {   // under lock, the source already out of stack_maps
+    uint64_t p0, p1;
+    if (!pages_of(src, n, &p0, &p1)) {
+        if (module_at(src) >= 0) lent_mod_change(src, n, 0);
+        return;
+    }
+    for (uint64_t q = p0; q <= p1; q++) {
+        int still = 0;
+        for (unsigned i = 0; i < nstack_maps && !still; i++)
+            still = stack_maps[i].src && overlaps(page_addr(q), PAGE, stack_maps[i].src, stack_maps[i].size);
+        if (!still) bit_clear(g_lent, q);
+    }
+}
+
 static int page_move_src(int code, uint64_t src, uint64_t n, uint32_t *state) {   // under lock
     *state = MEM_NORMAL;
     int normal = inside(src, n, REGIONS[R_HEAP].base, heap_size) || (in_reg(src, n, R_ALIAS) && alias_mapped(src, n));
@@ -299,6 +411,7 @@ static uint32_t page_move(int unmap, int code, uint64_t dst, uint64_t src, uint6
         memcpy((void *)(uintptr_t)src, (const void *)(uintptr_t)dst, n);
         must(plat_mem_decommit(dst, n), "moved pages", dst, n);
         stack_maps[found] = stack_maps[--nstack_maps];
+        lent_clear(src, n);
     } else {
         if (nstack_maps == MAX_STACK_MAPS) {
             r = R_OUT_OF_RESOURCE;
@@ -319,6 +432,7 @@ static uint32_t page_move(int unmap, int code, uint64_t dst, uint64_t src, uint6
         must(plat_mem_commit(src, n), "moved pages' source", src, n);
         must(plat_mem_commit(dst, n), "moved pages", dst, n);
         memcpy((void *)(uintptr_t)dst, (const void *)(uintptr_t)src, n);
+        lent_set(src, n);
         must(plat_mem_protect(src, n, PLAT_PROT_NONE), "moved pages' source", src, n);
         stack_maps[nstack_maps++] = (StackMap){dst, src, n, src_state, code ? SM_CODE : SM_STACK, 0};
     }
@@ -459,6 +573,7 @@ uint32_t mem_transfer_lock(uint64_t a, uint64_t n, uint32_t owner_perm) {
     if (!r && nstack_maps == MAX_STACK_MAPS) r = R_OUT_OF_RESOURCE;
     if (!r) {
         must(plat_mem_commit(a, n), "transfer memory", a, n);   // lazily committed heap pages
+        lent_set(a, n);   // its mapping (SM_TM_MAP) has the same source: covered by this one
         must(plat_mem_protect(a, n, PLAT_PROT_NONE), "transfer memory", a, n);
         stack_maps[nstack_maps++] = (StackMap){0, a, n, MEM_NORMAL, SM_TM_LOCK, 0};
     }
@@ -468,8 +583,10 @@ uint32_t mem_transfer_lock(uint64_t a, uint64_t n, uint32_t owner_perm) {
 
 static void tm_unlock_locked(int li) {
     StackMap *l = &stack_maps[li];
-    must(plat_mem_protect(l->src, l->size, PLAT_PROT_RW), "transfer memory", l->src, l->size);
+    uint64_t src = l->src, n = l->size;
+    must(plat_mem_protect(src, n, PLAT_PROT_RW), "transfer memory", src, n);
     stack_maps[li] = stack_maps[--nstack_maps];
+    lent_clear(src, n);
 }
 
 void mem_transfer_unlock(uint64_t a, uint64_t n) {
@@ -539,6 +656,7 @@ static uint32_t alias_map(int unmap, uint64_t a, uint64_t n) {
         for (unsigned i = 0; i < nstack_maps; i++)
             if (overlaps(a, n, stack_maps[i].src, stack_maps[i].size)) r = R_INVALID_CURRENT_MEMORY;
         if (!r) {
+            ready_clear(a, n);
             must(plat_mem_decommit(a, n), "physical memory unmap", a, n);
             memset(alias_pages + first, 0, count);
             alias_bytes -= k * PAGE;
@@ -546,6 +664,7 @@ static uint32_t alias_map(int unmap, uint64_t a, uint64_t n) {
     } else if (k * PAGE + mem_pool_used() > POOL) {
         r = R_LIMIT_REACHED;   // the SDK turns LimitReached into its recoverable out-of-memory result
     } else {
+        if (k) ready_clear(a, n);   // pages mapped now are committed on first touch: their chunks are not ready
         for (uint64_t i = 0; i < count; i++) __atomic_store_n(&alias_pages[first + i], 1, __ATOMIC_RELEASE);
         alias_bytes += k * PAGE;   // committed on first touch (mem_fault_retry)
     }
@@ -559,11 +678,20 @@ uint32_t mem_map_physical(uint64_t a, uint64_t n) { return alias_map(0, a, n); }
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n) { return alias_map(1, a, n); }
 
 // ---- lazy commit
+// The chunk is known committed (the fast check), unless pages of it changed since gen was read (ready_clear).
+static void ready_set(uint64_t c, uint64_t gen) {
+    bit_set(g_ready, c);
+    if (__atomic_load_n(&g_unmap_gen, __ATOMIC_SEQ_CST) != gen) bit_clear(g_ready, c);
+}
+
 int mem_fault_retry(uint64_t addr) {
+    uint64_t gen = __atomic_load_n(&g_unmap_gen, __ATOMIC_SEQ_CST);
     uint64_t hb = REGIONS[R_HEAP].base, hs = __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE);
     if (addr - hb < hs) {
         uint64_t lo = (addr - hb) & ~(CHUNK - 1), hi = lo + CHUNK < hs ? lo + CHUNK : hs;
-        return plat_mem_commit(hb + lo, hi - lo);
+        int ok = plat_mem_commit(hb + lo, hi - lo);
+        if (ok && hi - lo == CHUNK) ready_set(lo / CHUNK, gen);   // the heap's chunks come first
+        return ok;
     }
     uint64_t ab = REGIONS[R_ALIAS].base;
     if (addr - ab < REGIONS[R_ALIAS].size) {
@@ -572,14 +700,70 @@ int mem_fault_retry(uint64_t addr) {
         uint64_t c0 = p & ~(CHUNK / PAGE - 1), lo = p, hi = p + 1;
         while (lo > c0 && __atomic_load_n(&alias_pages[lo - 1], __ATOMIC_ACQUIRE)) lo--;
         while (hi < c0 + CHUNK / PAGE && __atomic_load_n(&alias_pages[hi], __ATOMIC_ACQUIRE)) hi++;
-        return plat_mem_commit(ab + lo * PAGE, (hi - lo) * PAGE);
+        int ok = plat_mem_commit(ab + lo * PAGE, (hi - lo) * PAGE);
+        // ready only when this run holds every mapped page of the chunk (another run would still be uncommitted)
+        int all = ok;
+        for (uint64_t q = c0; all && q < c0 + CHUNK / PAGE; q++)
+            all = (q >= lo && q < hi) || !__atomic_load_n(&alias_pages[q], __ATOMIC_ACQUIRE);
+        if (all) ready_set((HEAP_PAGES + c0) / CHUNK_PAGES, gen);
+        return ok;
     }
     return 0;
+}
+
+// 1: [a, a+n) is heap, mapped alias or module memory the guest may use that way, committed; -1: the books decide.
+static int fast_ok(uint64_t a, uint64_t n, int write) {
+    uint64_t p0, p1;
+    if (!pages_of(a, n, &p0, &p1)) {   // a module's pages: committed when loaded, never lazily
+        uint64_t seq = __atomic_load_n(&g_lent_mod_seq, __ATOMIC_ACQUIRE);
+        if (seq & 1) return -1;   // changing, or more lent ranges than listed (~0)
+        int count = __atomic_load_n(&nmods, __ATOMIC_ACQUIRE), i = 0;
+        while (i < count && a - mods[i].base >= mods[i].size) i++;
+        if (i == count || n > mods[i].size - (a - mods[i].base)) return -1;
+        const Module *m = &mods[i];
+        for (uint64_t off = (a - m->base) & ~(PAGE - 1); off < a + n - m->base; off += PAGE) {
+            unsigned perm = off < m->data_off ? page_perm(m, off)
+                                              : __atomic_load_n(&m->perm[(off - m->data_off) / PAGE], __ATOMIC_RELAXED);
+            if (!(perm & (write ? 2 : 1))) return -1;
+        }
+        unsigned nl = __atomic_load_n(&g_nlent_mod, __ATOMIC_RELAXED);
+        for (unsigned k = 0; k < nl && k < MAX_LENT_MOD; k++)
+            if (overlaps(a, n, __atomic_load_n(&g_lent_mod[k].src, __ATOMIC_RELAXED),
+                         __atomic_load_n(&g_lent_mod[k].size, __ATOMIC_RELAXED)))
+                return -1;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        return __atomic_load_n(&g_lent_mod_seq, __ATOMIC_RELAXED) == seq ? 1 : -1;
+    }
+    if (p0 < HEAP_PAGES) {   // the heap: Normal, read-write up to its size
+        if (p1 >= __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE) / PAGE) return -1;
+    } else {                 // the alias region: Normal, read-write where mapped
+        for (uint64_t q = p0; q <= p1; q++)
+            if (!__atomic_load_n(&alias_pages[q - HEAP_PAGES], __ATOMIC_ACQUIRE)) return -1;
+    }
+    for (uint64_t q = p0; q <= p1; q++)
+        if (bit_get(g_lent, q)) return -1;
+    for (uint64_t c = p0 / CHUNK_PAGES; c <= p1 / CHUNK_PAGES; c++)   // commit now rather than fault in a host copy
+        if (!bit_get(g_ready, c)) {
+            uint64_t lo = page_addr(c * CHUNK_PAGES);
+            mem_fault_retry(lo > a ? lo : a);
+        }
+    return 1;
+}
+
+static void check_mode(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    int fast = !value || strcmp(value, "books");
+    if (value && *value && strcmp(value, "fast") && strcmp(value, "books"))
+        rt_say("memory: --mem-check %s is not fast or books: fast", value);
+    __atomic_store_n(&g_fast, fast, __ATOMIC_RELEASE);
+    rt_log("memory: guest memory checks %s (mem-check, memory.md#the-fast-check)",
+           fast ? "answer from the bitmaps where they can" : "always read the books");
 }
 
 int mem_guest_ok(uint64_t a, uint64_t n, int write) {
     if (!n) return 1;
     if (a + n < a) return 0;
+    if (__atomic_load_n(&g_fast, __ATOMIC_ACQUIRE) && fast_ok(a, n, write) > 0) return 1;
     MemInfo mi;
     for (uint64_t p = a & ~(PAGE - 1); p < a + n;) {
         mem_query(p, &mi);
