@@ -102,22 +102,20 @@ int ui_fonts_open(char *why, size_t cap) {
         memset(g.map, 0, sizeof *g.map);
     }
     free(text);
-    ui_fonts_language("");
+    ui_fonts_prefer(UI_FACE_STANDARD);
     g.open = 1;
     return 1;
 }
 
 int ui_fonts_ready(void) { return g.open; }
 
-void ui_fonts_language(const char *code) {
+// doc: docs/dev/reference/settings.md#languages
+void ui_fonts_prefer(UiFace face) {
     static const uint8_t HANS[] = {UI_FACE_SC, UI_FACE_SC_EXT, UI_FACE_STANDARD, UI_FACE_TC, UI_FACE_KO};
     static const uint8_t HANT[] = {UI_FACE_TC, UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_SC_EXT, UI_FACE_KO};
     static const uint8_t KO[] = {UI_FACE_KO, UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_TC, UI_FACE_SC_EXT};
     static const uint8_t OTHER[] = {UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_SC_EXT, UI_FACE_TC, UI_FACE_KO};
-    const uint8_t *c = OTHER;
-    if (code && (!strncmp(code, "zh-Hans", 7) || !strcmp(code, "zh-CN"))) c = HANS;
-    else if (code && (!strncmp(code, "zh", 2))) c = HANT;
-    else if (code && !strncmp(code, "ko", 2)) c = KO;
+    const uint8_t *c = face == UI_FACE_SC ? HANS : face == UI_FACE_TC ? HANT : face == UI_FACE_KO ? KO : OTHER;
     if (memcmp(g.chain, c, sizeof g.chain)) {
         memcpy(g.chain, c, sizeof g.chain);
         if (g.pixels) atlas_reset();   // a Han character may now come from another font
@@ -298,6 +296,11 @@ static int find_text(uint64_t key, const void *arg, int *face, int *gid) {
 static float bold_px(float px, UiWeight w) {
     static const float K[4] = {0.0f, 0.026f, 0.040f, 0.052f};
     return px * K[w & 3];
+}
+
+int ui_font_face_of(uint32_t cp) {
+    int face, gid;
+    return g.open && find_text(cp, NULL, &face, &gid) ? face : -1;
 }
 
 const UiGlyph *ui_glyph(uint32_t cp, float px, UiWeight weight) {

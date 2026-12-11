@@ -4,8 +4,9 @@ Why: one data file is the source of every option (command line, environment, def
 player setting's menu row; the C table, the player's settings page, the launcher's settings and the strings check are
 all made from what this module reads, so each rule of the table is checked once, here (decision 0013).
 
-How: `load(text)` returns a `Table` or raises `TableError` with every problem found, one per line. `text_keys(table)`
-lists the text keys the table names (docs/dev/reference/settings.md#text-keys), each with where it is used.
+How: `load(text, languages)` returns a `Table` or raises `TableError` with every problem found, one per line
+(`languages`: the menu's language codes, the choices of a row with `languages = true`). `text_keys(table)` lists the
+text keys the table names (docs/dev/reference/settings.md#text-keys), each with where it is used.
 
 doc: docs/dev/reference/settings.md#the-table
 """
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 TYPES = ("int", "bool", "str")
@@ -323,14 +325,24 @@ def _rule(d: dict, what: str, opts: dict[str, Option], caps: list[str], errors: 
     return Rule(setting=o.key, values=values, negate=negate)
 
 
-def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str]) -> list[Choice]:
+def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str],
+             languages: Sequence[str] | None) -> list[Choice]:
     if row.kind == "toggle":
         if "choices" in d:
             errors.append(f"{what}: a toggle has no choices (its texts are value.on and value.off)")
         return [Choice("1", "on", "value.on", ""), Choice("0", "off", "value.off", "")]
     out: list[Choice] = []
     shared = d.get("choice_help", "")
-    for c in d.get("choices", []):
+    choices = list(d.get("choices", []))
+    if "languages" in d:   # then one choice per menu language, its label the language's own name
+        if d["languages"] is not True or row.kind != "choice" or not shared:
+            errors.append(f"{what}: languages = true (a choice per menu language, after the row's own) is for a choice "
+                          "row with a choice_help")
+        elif languages is None:
+            errors.append(f"{what}: its choices end with the menu languages, and no list of them was given")
+        else:
+            choices += [{"value": code, "label": f"language.{code}"} for code in languages]
+    for c in choices:
         extra = set(c) - {"value", "name", "label", "help"}
         if extra or "value" not in c:
             errors.append(f"{what}: a choice is {{value, name?, label?, help?}}, not {c!r}")
@@ -349,10 +361,11 @@ def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str]) 
     return out
 
 
-def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], errors: list[str]) -> Row | None:
+def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], errors: list[str],
+         languages: Sequence[str] | None) -> Row | None:
     what = f"row {n} ({d.get('setting') or d.get('id', '?')})"
     known = {"setting", "id", "page", "section", "kind", "applies", "choices", "choice_help", "list", "lo", "hi",
-             "step", "unit", "opens", "visible", "launcher", "restore", "advanced", "levels", "under"}
+             "step", "unit", "opens", "visible", "launcher", "restore", "advanced", "levels", "under", "languages"}
     if extra := set(d) - known:
         errors.append(f"{what}: unknown fields {sorted(extra)}")
     if ("setting" in d) == ("id" in d):
@@ -385,7 +398,7 @@ def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], error
         errors.append(f"{what}: a {row.kind} cannot show a {o.type} setting")
     if row.kind in ("toggle", "choice", "slider") and not setting:
         errors.append(f"{what}: a {row.kind} needs a setting")
-    row.choices = _choices(d, row, o, what, errors)
+    row.choices = _choices(d, row, o, what, errors, languages)
     row.list_name = d.get("list", "")
     if row.kind == "choice" and not row.choices and not row.list_name:
         errors.append(f"{what}: a choice row needs choices or a list")
@@ -431,8 +444,9 @@ def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], error
     return row
 
 
-def load(text: str) -> Table:
-    """The table in text (cfg_table.toml's), checked: raises TableError naming every problem."""
+def load(text: str, languages: Sequence[str] | None = None) -> Table:
+    """The table in text (cfg_table.toml's), checked: raises TableError naming every problem. languages: the menu's
+    language codes (menu_languages.py), for a row with `languages = true`."""
     errors: list[str] = []
     try:
         data = tomllib.loads(text)
@@ -469,7 +483,7 @@ def load(text: str) -> Table:
             opts[d["setting"]].row = 0
     rows: list[Row] = []
     for n, d in enumerate(raw_rows, 1):
-        row = _row(d, n, pages, opts, errors)
+        row = _row(d, n, pages, opts, errors, languages)
         if row is None:
             continue
         what = f"row {n} ({row.id})"

@@ -239,8 +239,8 @@ static void t_menu(Cpu *c) {
     cfg_store_free(s);
 }
 
-// ---- ui-menu-fit: no text of a tab is cut or runs past the page's padding, in either language, at each menu size, in
-// small to 4K windows (the view clips a label or a value silently; pt-BR's are the longest). Each row is focused (so
+// ---- ui-menu-fit: no text of a tab is cut or runs past the page's padding, in every language of the list, at each
+// menu size, in small to 4K windows (the view clips a label or a value silently). Each row is focused (so
 // it is in view) with each of its values in turn, a changed restart row with its dot and Restart tag; every capability
 // is answered yes, and a row's visibility rules are met first. doc: docs/dev/reference/ui.md#how-to-test-it
 static int has_all(void *ctx) {
@@ -315,15 +315,16 @@ static void t_menu_fit(Cpu *c) {
     CHECK(fonts);
     if (!fonts) return;
     snprintf(was, sizeof was, "%s", ui_strings_code());
-    static const char *const LANG[2] = {"en", "pt-BR"};
+    const char *const *languages;
+    int nlangs = ui_strings_languages(&languages);
     static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
     static const uint32_t WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
     static UiTextSeen seen[400];
     UiViewOptions vo = {0, "keyboard", 0};
     UiList l = {0};
     int draws = 0;
-    for (int g = 0; g < 2; g++) {
-        ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
+    for (int g = 0; g < nlangs; g++) {
+        ui_strings_language(languages[g]), ui_fonts_prefer(ui_strings_face());
         CfgStore *s = fresh_store();
         for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
         UiMenu m = {0};
@@ -351,7 +352,7 @@ static void t_menu_fit(Cpu *c) {
                         ui_text_record(seen, 400, &n);
                         ui_view_draw(&l, &m, &vo);
                         ui_text_record(NULL, 0, NULL);
-                        snprintf(what, sizeof what, "%s, %ux%u, size %d, row %s = %s", LANG[g], WIN[w][0], WIN[w][1],
+                        snprintf(what, sizeof what, "%s, %ux%u, size %d, row %s = %s", languages[g], WIN[w][0], WIN[w][1],
                                  z, row->id, v[k] ? v[k] : "(link)");
                         CHECK(n > 0 && n < 400);
                         CHECK(all_fit(&l, seen, n, what));
@@ -366,7 +367,104 @@ static void t_menu_fit(Cpu *c) {
     }
     rt_log("selftest: ui-menu-fit: %d drawings checked", draws);
     ui_list_free(&l);
-    ui_strings_language(was), ui_fonts_language(was);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
+}
+
+// ---- ui-glyphs: every character of every text of every language, and its capital (the menu draws section titles,
+// tabs and prompts in capitals), is drawn by a font of the shipped set with the menu set to that language; a CJK
+// character (from U+2E80) by the language's own first font, so a Japanese text never shows a Chinese form of a kanji
+// nor a Traditional Chinese one a Japanese form. The other languages' own names (language.*, shown in the language
+// row of every menu) need only some font. A language whose characters no shipped font has is not offered until its
+// font is in the set. doc: docs/dev/reference/settings.md#languages
+static void t_glyphs(Cpu *c) {
+    (void)c;
+    char why[256], was[16];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    if (!fonts) rt_say("selftest: ui-glyphs: %s", why);
+    CHECK(fonts);
+    if (!fonts) return;
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    // the check sees what it is for: a code point no font has, Hangul outside the standard font, and 们 (simplified
+    // only) outside the traditional one, so it comes from another font with Traditional Chinese first
+    CHECK(ui_font_face_of(0x10fffd) < 0);
+    CHECK(ui_font_face_of(0xd55c) != UI_FACE_STANDARD);
+    ui_fonts_prefer(UI_FACE_TC);
+    CHECK(ui_font_face_of(0x4eec) >= 0 && ui_font_face_of(0x4eec) != UI_FACE_TC);
+    CHECK_EQ(ui_font_face_of(0x9ad4), UI_FACE_TC);   // 體
+    const char *const *langs, *const *keys;
+    int nlangs = ui_strings_languages(&langs), nkeys = ui_strings_keys(&keys), told = 0, chars = 0;
+    for (int g = 0; g < nlangs; g++) {
+        ui_strings_language(langs[g]);
+        UiFace own = ui_strings_face();
+        ui_fonts_prefer(own);
+        int before = told;
+        for (int k = 0; k < nkeys; k++) {
+            const char *s = ui_strings_text(g, k);
+            int name = !strncmp(keys[k], "language.", 9);
+            for (uint32_t cp; (cp = ui_utf8_next(&s));) {
+                for (int up = 0; up < 2; up++) {
+                    uint32_t x = up ? ui_upper(cp) : cp;
+                    int face = ui_font_face_of(x), bad = face < 0 || (x >= 0x2e80 && !name && face != (int)own);
+                    chars++;
+                    if (bad && told++ < 24)
+                        rt_say("selftest: ui-glyphs: %s: %s: U+%04X %s", langs[g], keys[k], (unsigned)x,
+                               face < 0 ? "is in no font of the set" : "comes from another language's font");
+                }
+            }
+        }
+        CHECK_EQ(told, before);   // every character of the language found
+    }
+    rt_log("selftest: ui-glyphs: %d characters of %d languages found", chars, nlangs);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
+}
+
+// ---- ui-wrap: where a paragraph breaks (ui.md#text). Latin at spaces; Japanese and Chinese between characters, but
+// never before 。、」ー or a small kana nor after 「; a word of Latin letters inside them kept whole with the mark
+// after it; Korean at the spaces between its words. Each width is measured from the text itself, so the breaks do not
+// depend on the fonts' advances.
+static void wrap_case(const UiList *l, const UiStyle *st, const char *text, float width, const char *const *want,
+                      int nwant) {
+    UiTextLine got[8];
+    int n = ui_text_lines(l, width, text, st, got, 8), same = n == nwant;
+    for (int i = 0; same && i < n; i++)
+        same = got[i].len == strlen(want[i]) && !memcmp(text + got[i].start, want[i], got[i].len);
+    CHECK(same);
+    if (same) return;
+    rt_say("selftest: ui-wrap: \"%s\" at %.1f made %d lines:", text, width, n);
+    for (int i = 0; i < n && i < 8; i++) rt_say("selftest: ui-wrap:   \"%.*s\"", (int)got[i].len, text + got[i].start);
+}
+
+static void t_wrap(Cpu *c) {
+    (void)c;
+    char why[256], was[16];
+    st_golden_fonts();
+    int fonts = ui_fonts_open(why, sizeof why);
+    if (!fonts) rt_say("selftest: ui-wrap: %s", why);
+    CHECK(fonts);
+    if (!fonts) return;
+    snprintf(was, sizeof was, "%s", ui_strings_code());
+    UiList l = {0};
+    ui_list_begin(&l, 1920, 1080, 1.0f);
+    UiStyle st = {20, UI_REGULAR, 0, 0, 0xffffffffu};
+    ui_fonts_prefer(UI_FACE_STANDARD);
+    float a = ui_text_width(&l, "あ", &st);   // a CJK character's advance: a full em
+    wrap_case(&l, &st, "one two three", ui_text_width(&l, "one two", &st) + 1, (const char *[]){"one two", "three"}, 2);
+    // the stop would start line 2 after five characters: お goes down with it
+    wrap_case(&l, &st, "あいうえお。かきくけこ", a * 5.5f, (const char *[]){"あいうえ", "お。かきく", "けこ"}, 3);
+    // 「 would end line 1: it goes down with か; 」 stays with け
+    wrap_case(&l, &st, "あいうえ「かきくけ」", a * 5.5f, (const char *[]){"あいうえ", "「かきく", "け」"}, 3);
+    // ャ, ッ and ー never start a line
+    wrap_case(&l, &st, "あいうえおシャッター", a * 5.5f, (const char *[]){"あいうえお", "シャッター"}, 2);
+    wrap_case(&l, &st, "あいうえおシャッター", a * 8.5f, (const char *[]){"あいうえおシャッ", "ター"}, 2);
+    // a Latin word between CJK characters stays whole, with the stop after it
+    float w = ui_text_width(&l, "使用DLSS。", &st) + 1;
+    wrap_case(&l, &st, "画面使用DLSS。下一", w, (const char *[]){"画面使用", "DLSS。下一"}, 2);
+    ui_fonts_prefer(UI_FACE_KO);
+    w = ui_text_width(&l, "가나다 라마", &st) + 1;
+    wrap_case(&l, &st, "가나다 라마바사 아자", w, (const char *[]){"가나다", "라마바사", "아자"}, 3);
+    ui_list_free(&l);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
 }
 
 // ---- a preset row in the menu (plano-23 stage 5), on a made-up table: left and right step through its levels, a row
@@ -778,6 +876,8 @@ const SelfTest st_ui[] = {
     {"ui-golden", NULL, t_golden},
     {"ui-menu", NULL, t_menu},
     {"ui-menu-fit", NULL, t_menu_fit},
+    {"ui-glyphs", NULL, t_glyphs},
+    {"ui-wrap", NULL, t_wrap},
     {"ui-menu-preset", NULL, t_menu_preset},
     {"ui-hd-page", NULL, t_hd_page},
     {"ui-applet-screen", NULL, t_applet_screen},

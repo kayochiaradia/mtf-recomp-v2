@@ -319,15 +319,16 @@ static void t_place(Cpu *c) {
     if (!fonts) return;
     snprintf(was, sizeof was, "%s", ui_strings_code());
     static UiPerfStats S[UI_PERF_MODES];   // the docs pictures' numbers (large: not on the stack), in each language
-    static const char *const LANG[2] = {"en", "pt-BR"};   // pt-BR: the longer names
+    const char *const *languages;
+    int nlangs = ui_strings_languages(&languages);
     static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
     static const float UNIT[3] = {0.78f, 0.9f, 1.2f}, EDGE[3] = {0.025f, 0.025f, 0.05f};   // Longshot's Auto size
     // 720p and 1440p (the owner's two checks), 1080p, 4K, and a 21:9 window
     static const uint32_t WIN[5][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {2560, 1080}};
     UiList l = {0};
-    for (int gz = 0; gz < 2 * 3; gz++) {   // each language at each menu size
+    for (int gz = 0; gz < nlangs * 3; gz++) {   // each language at each menu size
         const int g = gz / 3, z = gz % 3;
-        ui_strings_language(LANG[g]), ui_fonts_language(LANG[g]);
+        ui_strings_language(languages[g]), ui_fonts_prefer(ui_strings_face());
         for (int mode = UI_PERF_FPS; mode < UI_PERF_MODES; mode++) ui_perf_fixed_stats(&S[mode], (UiPerfMode)mode);
         for (int w = 0; w < 5; w++) {
             ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
@@ -354,7 +355,7 @@ static void t_place(Cpu *c) {
                     static UiPerfText texts[160];
                     int n = 0;
                     char what[96];
-                    snprintf(what, sizeof what, "%s, %ux%u, size %d, level %d, %s values", LANG[g], WIN[w][0],
+                    snprintf(what, sizeof what, "%s, %ux%u, size %d, level %d, %s values", languages[g], WIN[w][0],
                              WIN[w][1], z, mode, v ? "widest" : "docs'");
                     r = ui_perf_rect(&l, v ? &wide : &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
                     ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
@@ -384,7 +385,7 @@ static void t_place(Cpu *c) {
     CHECK(ui_perf_rect(&l, &none, UI_PERF_DEV, UI_PERF_TOP_RIGHT, 0).w == 0);
     ui_list_free(&l);
     ui_perf_layout_forget();
-    ui_strings_language(was), ui_fonts_language(was);
+    ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
 }
 
 // ---- the golden picture: six screens, each with one level over a drawn court, on fixed numbers

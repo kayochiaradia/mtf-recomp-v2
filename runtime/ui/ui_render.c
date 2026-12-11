@@ -78,7 +78,7 @@ static void golden_scene(UiList *l) {
 
 int ui_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap) {
     if (!ui_fonts_open(why, cap)) return 0;
-    ui_fonts_language("en");
+    ui_fonts_prefer(UI_FACE_STANDARD);
     backdrop(rgb, w, h);
     UiList l = {0};
     ui_list_begin(&l, w, h, 1.0f);
@@ -93,7 +93,7 @@ int ui_render_golden(uint8_t *rgb, uint32_t w, uint32_t h, char *why, size_t cap
 // ---- the controller applet's screens: a request as a game sends one (2 to 4 players, its colours and texts)
 int ui_render_applet(uint8_t *rgb, uint32_t w, uint32_t h, UiAppletSample sample, char *why, size_t cap) {
     if (!ui_fonts_open(why, cap)) return 0;
-    ui_fonts_language("en");
+    ui_fonts_prefer(ui_strings_face());
     ControllerAppletView v = {.active = 1, .screen = sample == UI_SAMPLE_STRAP ? CONTROLLER_APPLET_STRAP_GUIDE : CONTROLLER_APPLET_SUPPORT,
                               .min = 2, .max = 4, .take_over = 1, .count = 2, .can_confirm = 1, .present = 0x3,
                               .family = {"Switch Pro Controller", "DualSense"}, .has_colors = 1,
@@ -170,7 +170,11 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
         free(o.rgb);
         return -1;
     }
-    ui_strings_language("en");   // the docs are in English
+    // the docs are in English; another language when menu-language names one (--menu-language=ja: its translation
+    // seen without the game)
+    const char *lang = cfg_str("menu-language");
+    ui_strings_language(strcmp(lang, "auto") ? lang : "en");
+    ui_fonts_prefer(ui_strings_face());
     UiMenu m = {0};
     ui_menu_init(&m, cfg_main());
     snprintf(m.about.version, sizeof m.about.version, "mtf-recomp v2, %s build", MTF_BUILD);

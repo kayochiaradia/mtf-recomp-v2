@@ -30,7 +30,8 @@ static const CfgOption OPTIONS[] = {
         "RECOMPLAUNCHER_DATA set: <RECOMPLAUNCHER_DATA>/config",
      -1, 0, "{data}/config"},
     {"menu-language", "MTF_MENU_LANGUAGE", CFG_STR, "auto", 0, 0,
-     "the settings menu's language: auto (the console language's, else English), en or pt-BR",
+     "the settings menu's language: auto (the console language's, else English) or a language code "
+        "the menu lists (en, pt-BR, ja, zh-Hant...)",
      22, 0, NULL},
     {"menu-size", "MTF_MENU_SIZE", CFG_STR, "medium", 0, 0,
      "the settings menu's size on the screen: small, medium or large",

@@ -65,12 +65,21 @@ growths).
 ### Text
 
 `ui_font.c/.h`, `ui_text.c/.h`. The project's font set (`build/fonts`, made by `tools/fonts/build_fonts.py` in every
-build, `fonts.md`): the standard font (Latin, Greek, Cyrillic, Japanese) first, then the Chinese and Korean fonts in
-the order the menu's language prefers; the button font for controller icons and key caps. stb_truetype rasterises a
+build, `fonts.md`): below U+2E80 the standard font (Latin, Greek, Cyrillic) first; for a CJK character the font the
+menu's language prefers first (`ui_fonts_prefer` with the language's `face`, `settings.md#languages`: the standard
+font's Japanese, Chinese simplified, Chinese traditional or Korean), then the others; a font is read when first
+needed, so a Korean or Chinese font is loaded only when a text has its characters. The button font for controller
+icons and key caps. stb_truetype rasterises a
 glyph the first time it is drawn at a size (in window pixels, so text is sharp at any window size) into a 2048 x 2048
 coverage atlas; bold is the regular outline drawn thicker. A full atlas starts again (counted: "atlas restarts").
 `ui_text.c` lays UTF-8 on a baseline with the mock's styles (size, weight, letter spacing, upper case), measures it
-and wraps paragraphs at spaces, or anywhere between CJK characters.
+and wraps paragraphs. A line breaks at a space, or between two CJK characters (Han, kana, CJK symbols and full-width
+forms), with the line-start and line-end rules of Japanese typesetting (kinsoku shori, JIS X 4051) and Unicode's line
+breaking (UAX #14) that the texts need: never before a closing bracket or quote, a stop, comma, colon, question or
+exclamation mark, the middle dot, an iteration mark, a small kana, the prolonged sound mark `ー` or the wave dash, and
+never after an opening bracket or quote, so `お。` moves down together and `「` goes down with what follows it. A
+Latin word inside CJK text stays whole, with the mark after it. Hangul is a letter: Korean is written with spaces
+between words and wraps at them, as Korean games and the system do. A no-break space (French `130 %`) never breaks.
 
 ### Theme
 
@@ -91,9 +100,10 @@ logo.
 
 `ui_strings.c/.h`. Every word the menu shows is a text key: the table's (`setting.<key>.label`, `.help`, choices)
 and the menu's own (`ui.*`), in `assets/strings/<language>.json`, compiled into the program by
-`tools/settings/strings_c.py`. English and Brazilian Portuguese are written; a key missing in the menu's language is
-shown in English. The menu's language is the `menu-language` setting: `auto` follows the console's language
-(`language`, `services.md`) when the strings have it (both Portuguese: pt-BR), else English. A module's refusal comes
+`tools/settings/strings_c.py`. The languages are those of `assets/strings/languages.tsv` (`settings.md#languages`).
+A key missing in the menu's language is shown in English. The
+menu's language is the `menu-language` setting: `auto` follows the console's language (`language`, `services.md`) to
+the language the list gives it, else English; the setting's applier also sets the font the language prefers. A module's refusal comes
 with a code in brackets (`[controller-taken] ...`); the menu shows its own text for the code (`ui.refused.<code>`).
 
 ### The menu
@@ -270,10 +280,10 @@ change restarts the game.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `menu-language` | `auto` | the menu's language: `auto` (the console's when the strings have it, else English), `en`, `pt-BR`; live |
+| `menu-language` | `auto` | the menu's language: `auto` (the language `settings.md#languages` gives the console's, else English) or a code of that list (`en`, `pt-BR`); live |
 | `menu-size` | `medium` | `small`, `medium`, `large`: the menu's scale over the window; live |
 | `fullscreen` | `0` | borderless over the window's monitor (F11); live (`vk-present.md#full-screen`) |
-| `--ui-render=DIR` | | draws every page into DIR as PNG and exits (no game files needed) |
+| `--ui-render=DIR` | | draws every page into DIR as PNG and exits (no game files needed): in English, or in the language `menu-language` names when it is not `auto` (`--ui-render=DIR --menu-language=ja`, to look at a translation without the game; the performance monitor's pictures stay English) |
 
 The settings the menu shows, and which are live, are `docs/user/settings.md`.
 
@@ -289,12 +299,20 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   restart row on another tab, Close asking Restart now / Later, tabs wrapping to Advanced (its first row Picture
   timing), a link opening its page, a module's refusal shown with the menu's own text, Restart now.
 - `ui-menu-fit`: every tab drawn (the view's draw list, `ui_text_record`: each line and icon with the clip it was drawn
-  under) in English and Brazilian Portuguese, at the three menu sizes, in windows of 1280 x 720, 1280 x 800,
+  under) in every language of `assets/strings/languages.tsv`, at the three menu sizes, in windows of 1280 x 720, 1280 x 800,
   1920 x 1080, 2560 x 1440 and 3840 x 2160; each row focused with each of its values (a toggle's two, a choice's own,
   a slider's ends, a preset's levels), so a changed restart row shows its dot and Restart tag; every capability answered yes and a row's
   visibility rules met first. No line or icon may be cut by its clip or run past the page's padding: the seven tabs
   fit their bar, each label (with its tag) fits before the value column, each value between its arrows, each detail
   title and fact in the pane. Lists the PC fills (graphics cards, controllers) are not drawn there.
+- `ui-glyphs`: every character of every language's texts, and its capital, found in a font of the set with the menu
+  in that language, a CJK one in the language's own first font (`settings.md#languages`); first that the check itself
+  tells a missing code point, Hangul outside the standard font and a simplified-only character outside the
+  traditional font.
+- `ui-wrap`: where `ui_text_lines` breaks (the breaks `ui_text_wrap` draws): Latin at spaces; Japanese with `。`, `」`,
+  small kana and `ー` never starting a line and `「` never ending one; a Latin word with its stop kept whole inside
+  Chinese; Korean at the spaces between words. Each width is measured from the text, so the fonts' advances do not
+  decide the result.
 - `ui-menu-preset`: a preset row on a made-up table (`settings.md#presets`): right and left step through its levels and
   wrap, a row under it changed alone makes it Custom (its text and help), right from Custom goes to the first level, X
   restores its rows, its default text is the level of every default; drawn at 1920x1080, the rows under it start

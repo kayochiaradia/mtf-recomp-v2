@@ -1,5 +1,5 @@
 """Makes everything the settings table gives, or checks it is up to date: the runtime's C table, the player's settings
-page, the launcher's settings, and the strings of every row in English and Brazilian Portuguese.
+page, the launcher's settings and its table of languages, and the strings of every row in every menu language.
 
 Why: runtime/core/base/cfg_table.toml is the one source of the runtime's options and of the menu's rows (AGENTS.md:
 one declarative table). What is made from it is committed, and the gate runs this script with --check, so an edit of
@@ -7,14 +7,16 @@ the table that was not generated, a row without its texts, or a capability the r
 gate (decision 0013).
 
 How:
-  uv run python tools/settings/gen.py           writes runtime/core/base/cfg_table.c, docs/user/settings.md and
+  uv run python tools/settings/gen.py           writes runtime/core/base/cfg_table.c, docs/user/settings.md,
                                                 recomplauncher.json (its config, groups and settings; other keys kept)
+                                                and launcher/core/src/languages.rs
   uv run python tools/settings/gen.py --check   writes nothing: fails when any of them differs from what the table
                                                 gives, or the strings check fails
-The strings check: every text key the table names is in each assets/strings/<language>.json with a text that is not
-empty; the files have the same keys; a key no row names starts with "ui." (the menu's own texts) or "launcher." (the
-launcher's, launcher/); the language names (language.*) are the same in every file; {placeholders} match. The
-capability and list names must be cfg_hooks.h's enums, in order.
+The languages are the rows of assets/strings/languages.tsv (menu_languages.py checks the list). The strings check:
+every text key the table names is in each assets/strings/<language>.json with a text that is not empty; the files
+have the same keys (tools/settings/strings_todo.py lists what a file lacks); a key no row names starts with "ui."
+(the menu's own texts) or "launcher." (the launcher's, launcher/); the language names (language.*) are the same in
+every file and the list's; {placeholders} match. The capability and list names must be cfg_hooks.h's enums, in order.
 
 doc: docs/dev/reference/settings.md#the-generator
 """
@@ -33,13 +35,13 @@ from pathlib import Path
 _HERE = str(Path(__file__).resolve().parent)
 sys.path.insert(0, _HERE)
 try:
+    import menu_languages as languages  # noqa: E402
     import settings_emit as emit  # noqa: E402
     import settings_table as table  # noqa: E402
 finally:
     sys.path.remove(_HERE)
 
 ROOT = Path(__file__).resolve().parents[2]
-LANGUAGES = ("en", "pt-BR")
 SOURCE = "runtime/core/base/cfg_table.toml"
 HOOKS = "runtime/core/base/cfg_hooks.h"
 C_OUT = "runtime/core/base/cfg_table.c"
@@ -50,7 +52,9 @@ PLACEHOLDER = re.compile(r"\{[a-z0-9_]+\}")
 OWN_TEXTS = ("ui.", "launcher.")
 
 
-def check_strings(t: table.Table, strings: dict[str, dict[str, str]]) -> list[str]:
+def check_strings(t: table.Table, strings: dict[str, dict[str, str]],
+                  listed: frozenset[str] = frozenset()) -> list[str]:
+    """listed: the own names the language list adds (language.<code>), named whether or not a row shows them."""
     errors: list[str] = []
     keys = table.text_keys(t)
     for lang, texts in strings.items():
@@ -58,7 +62,7 @@ def check_strings(t: table.Table, strings: dict[str, dict[str, str]]) -> list[st
             if not isinstance(texts.get(k), str) or not texts[k].strip():
                 errors.append(f"{lang}.json: no text for {k} ({where})")
         for k in texts:
-            if k not in keys and not k.startswith(OWN_TEXTS):
+            if k not in keys and k not in listed and not k.startswith(OWN_TEXTS):
                 errors.append(f"{lang}.json: {k} is named by no row (a text of the menu's own starts with 'ui.', "
                               "of the launcher's with 'launcher.')")
             elif k.startswith(OWN_TEXTS) and (not isinstance(texts[k], str) or not texts[k].strip()):
@@ -89,24 +93,16 @@ def check_hooks(t: table.Table, header: str) -> list[str]:
     return errors
 
 
-def load_strings(root: Path) -> dict[str, dict[str, str]]:
-    out = {}
-    for lang in LANGUAGES:
-        data = json.loads((root / "assets" / "strings" / f"{lang}.json").read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise table.TableError(f"assets/strings/{lang}.json is not one object of key and text")
-        out[lang] = data
-    return out
-
-
 def outputs(root: Path) -> tuple[dict[str, str], list[str]]:
     """What the table gives, by path, and every problem found (an empty dict when the table cannot be read)."""
     try:
-        t = table.load((root / SOURCE).read_text(encoding="utf-8"))
-        strings = load_strings(root)
-    except (table.TableError, json.JSONDecodeError, OSError) as e:
+        langs = languages.load(root)
+        t = table.load((root / SOURCE).read_text(encoding="utf-8"), [x.code for x in langs])
+        strings = languages.with_names(languages.catalogues(root, langs), langs)
+    except (table.TableError, languages.LanguageError, OSError) as e:
         return {}, [str(e)]
-    errors = check_strings(t, strings) + check_hooks(t, (root / HOOKS).read_text(encoding="utf-8"))
+    listed = frozenset(x.key for x in langs)
+    errors = check_strings(t, strings, listed) + check_hooks(t, (root / HOOKS).read_text(encoding="utf-8"))
     if errors:
         return {}, errors
     en = strings["en"]
@@ -116,6 +112,7 @@ def outputs(root: Path) -> tuple[dict[str, str], list[str]]:
         C_OUT: emit.c_source(t),
         USER_OUT: emit.user_page(t, en),
         LAUNCHER_OUT: emit.launcher_text(emit.launcher(t, en, existing)),
+        languages.RUST_OUT: languages.rust_source(langs),
     }, []
 
 

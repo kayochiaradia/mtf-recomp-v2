@@ -1,0 +1,15 @@
+//! The launcher's languages, English first: written by `tools/settings/gen.py` from
+//! `assets/strings/languages.tsv` (do not edit; `gen.py --check` fails when it differs).
+//! doc: docs/dev/reference/launcher.md#messages
+
+/// One language: its code, the system language tags that pick it ([`crate::texts::choose`]), its file.
+pub struct Language {
+    pub code: &'static str,
+    pub desktop: &'static [&'static str],
+    pub json: &'static str,
+}
+
+pub const LANGUAGES: &[Language] = &[
+    Language { code: "en", desktop: &[], json: include_str!("../../../assets/strings/en.json") },
+    Language { code: "pt-BR", desktop: &["pt"], json: include_str!("../../../assets/strings/pt-BR.json") },
+];

@@ -65,14 +65,57 @@ by keys that follow from the ids.
 | `section.<page>.<id>` | a section's title (none for the section `""`) |
 | `setting.<row>.label`, `setting.<row>.help` | a row's name and its explanation: what it does, what the default is (what the console does), when someone would change it |
 | `setting.<row>.choice.<name>`, `...<name>.help` | a choice's name and explanation; `<name>` is the choice's `name` or its value |
-| a choice's own `label` | shared texts: `value.on` / `value.off` for toggles, `player.choice.*` for the four players, `language.<code>` (each language's own name, the same in every file) with the row's `choice_help` |
+| a choice's own `label` | shared texts: `value.on` / `value.off` for toggles, `player.choice.*` for the four players, `language.<code>` (each language's own name, the same in every file; a menu language's comes from [the list](#languages)) with the row's `choice_help` |
 | `setting.<row>.value.default`, `...value.changed` | a link's value: unchanged, or changed (the keyboard's keys) |
 | `capability.<name>` | the capability as a condition, in lower case, for "Shown when" |
 | `ui.*` | the menu's own texts (M3): allowed in the files, required in both |
 
 The generator refuses a key named by the table that a language file lacks, a key no row names (other than `ui.*`), a
-`ui.*` key only one file has, placeholders (`{n}`) that differ between the files, and a language's own name that
-differs between them. English (`en`) and Brazilian Portuguese (`pt-BR`) are the two files.
+key only some files have, placeholders (`{n}`) that differ between the files, and a language's own name that differs
+between them. The files are the languages of [the list](#languages), English first.
+
+### Languages
+
+`assets/strings/languages.tsv` is the one list of the menu's languages: the generator, the runtime, the menu-language
+row and the launcher take them from it, in its order, so adding a language is its file and its row. Its columns
+(tab-separated, a header line):
+
+| Column | Meaning | Read by |
+|---|---|---|
+| `code` | the file, `assets/strings/<code>.json`, and the `menu-language` value: a BCP 47 tag (`fr`, `pt-BR`, `es-419`, `zh-Hant`) | everything |
+| `name` | the language's own name ("Deutsch", "日本語"), its choice in the menu-language row (`language.<code>`, added to every file's texts; a file that has the key, as the console-language row names some, must have this name) | the generator, `strings_c.py` |
+| `face` | the menu's text font it looks in first for a CJK character: `standard` (Latin, Greek, Cyrillic, Japanese), `sc`, `tc` or `ko` (`ui.md#text`) | `strings_c.py`, `ui_fonts_prefer` |
+| `console` | the console's language codes (`services.md#system-settings`) for which `menu-language = auto` picks it; each code at most once, a code no row names is English | `strings_c.py`, `ui_strings_language` |
+| `desktop` | other system language tags than the code for which the launcher picks it (below) | the launcher (`launcher/core/src/languages.rs`, written by the generator) |
+
+`menu_languages.py` refuses the list (every problem at once) when a code is not a language tag or is listed twice,
+a name is empty, a face is not one of the four, a console code is not the console's (`system_settings.c`'s `CODES`)
+or picks two languages, a desktop tag picks two, a row has no file or a file no row, or English is not first. The
+menu-language row says `languages = true` in the table: its choices are `auto` and then one per language, labelled
+by its own name and explained by the row's `choice_help`.
+
+Choices that follow from the list:
+
+- `auto` follows the console's language, as the game does: the row whose `console` names it (`pt` and `pt-BR` pick
+  Brazilian Portuguese); a console language no row names is English.
+- The launcher follows the system's language (`launcher.md#messages`): the first tag of the user's list some row
+  answers for, trying the whole tag (`zh-Hant-TW`), then without its last subtags down to language and one subtag
+  (`zh-Hant`), then the language's `xx-*` row (`es-*`: `es-MX`), then the language alone (`pt-PT` is `pt-BR`);
+  none: English.
+- The font: a language whose `face` is `standard` draws a CJK character with the standard font's (Noto Sans CJK
+  JP's, so Japanese), `sc`, `tc` and `ko` with their own font first, so a character is drawn in its language's
+  form.
+
+The self-test `ui-glyphs` proves the fonts: every character of every language's texts, and its capital, is drawn by a
+font of the shipped set with the menu in that language, and a CJK character by the language's own first font (so a
+Japanese kanji outside the standard font's repertoire, or a Traditional character outside Big5, fails). A language
+whose characters the set does not cover is not added to the list until its font is in the set (`fonts.md`).
+
+Each language file holds `en.json`'s keys in its order. A pass after `en.json` changes:
+`uv run python tools/settings/strings_todo.py [code ...]` lists, per language, the keys it lacks with their English
+text (lines to paste and translate in place) and the keys it has that `en.json` does not; it exits 1 while any differ.
+A text whose English changed under the same key is not listed: `git log -p assets/strings/en.json` shows those. The
+terms each language uses are in `assets/strings/glossary.md`, so a later pass stays consistent.
 
 ### Appliers and capabilities
 
@@ -292,9 +335,9 @@ equal to every row's default: since `scene-scale`'s default is `100` (stage 3a),
 
 ### The generator
 
-`uv run python tools/settings/gen.py` writes `runtime/core/base/cfg_table.c`, `docs/user/settings.md` (English) and
+`uv run python tools/settings/gen.py` writes `runtime/core/base/cfg_table.c`, `docs/user/settings.md` (English),
 `recomplauncher.json`'s `config`, `groups` and `settings` (other keys of that file are kept; a new file gets `$schema`,
-`format` and `name`). `--check` writes nothing and fails when an output differs from what the table gives, a string
+`format` and `name`) and the launcher's table of languages, `launcher/core/src/languages.rs` ([Languages](#languages)). `--check` writes nothing and fails when an output differs from what the table gives, a string
 is missing (above), or the capabilities and lists differ from `cfg_hooks.h`; the gate runs it (step 14).
 
 The launcher's block: `config` names `{data}/config/settings.toml` in TOML; each setting has its tab's English name as
@@ -358,7 +401,10 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     row of its own.
 - `tests/test_settings.py`: the generator on a made-up table and repository (its refusals, the keys, the strings and
   hooks checks, the three outputs, check mode, `was_bool` and its refusals; a preset's refusals and outputs,
-  `PresetTests`) and the real table's outputs against the committed files.
+  `PresetTests`; the language list's refusals, own names, the launcher's table, the `languages = true` row and
+  `strings_todo.py`, `LanguageListTests`) and the real table's outputs against the committed files.
+- Self-tests `ui-glyphs` (above), `ui-wrap` and `ui-menu-fit` (every language: `ui.md#how-to-test-it`); the
+  launcher's `texts::tests` (the language a system's tags pick, on a made-up list).
 - `uv run python tools/settings/gen.py --check` (gate step 14).
 
 What each setting's proof is, and what is not proven yet: `docs/tested/settings.md`.
@@ -379,4 +425,6 @@ What each setting's proof is, and what is not proven yet: `docs/tested/settings.
 `cfg_file.c/.h` (the TOML subset), `cfg_store.c/.h` (layers, the file, hooks), `cfg_menu.c/.h` (the menu's
 interface), `cfg.c/.h` (the run's store and the reads every module makes); `runtime/input/npad.c`, `input.c` and
 `runtime/core/kernel/kern_ipc.c` (appliers and checks); `tools/settings/` (the generator); `assets/strings/`;
-`runtime/tests/test_settings.c`, `tests/test_settings.py`.
+`runtime/tests/test_settings.c`, `tests/test_settings.py`; the languages: `assets/strings/languages.tsv`,
+`tools/settings/menu_languages.py`, `strings_todo.py`, `runtime/ui/ui_strings.c`, `launcher/core/src/languages.rs`
+(generated) and `texts.rs`.

@@ -148,11 +148,14 @@ its own log, which the launcher does not read: the message then names the folder
 ## Messages
 
 The message box is the system's (`MessageBoxW`, error icon, in front), in the system's UI language: the first language
-of the user's list that the launcher has (`en`, `pt-BR`; every Portuguese tag, `pt-PT` too, takes `pt-BR`), else English.
-A text missing in a language is the English one. The texts are the `launcher.*` keys of `assets/strings/en.json` and
-`pt-BR.json`, the files the menu and the player's pages come from, embedded in the program when it is built (an
-installation has no strings folder to lose). A test keeps every key in every language, every placeholder, and one
-text per exit code of the runtime's table.
+of the user's list that the launcher has, as `assets/strings/languages.tsv` says (`settings.md#languages`: every
+Portuguese tag, `pt-PT` too, takes `pt-BR`), else English. A text missing in a language is the English one. The texts are the `launcher.*` keys of every
+`assets/strings/<code>.json`, the files the menu and the player's pages come from, embedded in the program when it is
+built (an installation has no strings folder to lose): `launcher/core/src/languages.rs`, written by
+`tools/settings/gen.py` from the list, names them. A test keeps every key in every language, every placeholder, and
+one text per exit code of the runtime's table; another the tags a system gives against a made-up list. The message
+box draws with the system's font, which Windows links to its Japanese, Chinese and Korean fonts; on Linux the text
+goes to the terminal, whose font decides (not tested there with CJK).
 
 A message is, in order: what happened (its own text for the cause), what the game reported, `Exit code: N` (a Windows
 crash code also in hexadecimal), and where the log is. The causes:
