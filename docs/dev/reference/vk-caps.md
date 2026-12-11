@@ -24,7 +24,6 @@ no translated shader asks for stay off).
 | timeline-semaphore | the fences of the GPU's progress |
 | graphics-queue | a queue family with graphics and compute |
 | core-features | `independentBlend`, fragment and vertex stores and atomics, `imageCubeArray`, `shaderClipDistance`, `fullDrawIndexUint32` |
-| storage-image-without-format | `shaderStorageImageRead/WriteWithoutFormat` (the translation declares images without a format) |
 | demote | `shaderDemoteToHelperInvocation` (discard keeps derivatives, as on the console) |
 | bc-textures | `textureCompressionBC` (the game's BC1-BC7 textures; no CPU decode written) |
 
@@ -48,6 +47,7 @@ no translated shader asks for stay off).
 | geometry-shader, tessellation | draws whose program has those stages are skipped (logged) |
 | float64, int64, int16 | shaders that need them are refused (logged by key) |
 | anisotropy, depth-bounds, logic-op, dual-source-blend, wide-lines | off, COPY, SRC instead of SRC1, 1-pixel lines (logged) |
+| storage-image-read-without-format, storage-image-write-without-format | `shaderStorageImageRead/WriteWithoutFormat` (the translation declares storage images without a format; asked apart): the compute programs that need the missing one are refused (logged by key), the rest of the game runs. 4 programs write and 3 read (`game/rendering.md`); before 2026-12-10 the device was refused as a whole without both |
 | subgroup-size-control | programs that need 32 lanes run only where the default subgroup size is 32; elsewhere refused |
 
 ### Shader needs
@@ -55,15 +55,50 @@ no translated shader asks for stay off).
 Each translated shader's description lists its needs (`sm86-interface.md#needs`): Vulkan feature names, subgroup
 operation classes (`subgroup:ballot`, ...), `quad_lanes`, `warp32` (the program assumes 32 lanes) and per-stage limits
 (`maxPerStageDescriptorSampledImages>=30`). `vk_caps_need` answers each against the table; a shader whose need is
-missing is refused with the reason, its draws skipped and logged once. A need the table does not name is logged and
-left to the driver. A `warp32` program gets `requiredSubgroupSize` 32 (and full subgroups for compute) where the
+missing is refused with the reason, its draws skipped and logged once. A need the table does not name is logged once
+per name (with the first shader that had it) and left to the driver; every name the translator writes is in the table
+(`tests/test_sm86_needs.py` reads both sources), so that line means a translator newer than the table. A compute
+program's `LocalSize` and shared bytes are checked too, though no program lists them as a need
+(`vk_caps_compute_fits`): its invocations against `maxComputeWorkGroupInvocations`, each side against
+`maxComputeWorkGroupSize` and `shared_bytes` against `maxComputeSharedMemorySize`; refused with the reason. The game's
+programs are 72 of 32 x 1 x 1, 4 of 16 x 16 x 1 and 1 of 32 x 32 x 1 (1,024), so a device at Vulkan's guaranteed 128
+invocations refuses the last five (not tested on such a device). A `warp32` program gets `requiredSubgroupSize` 32 (and full subgroups for compute) where the
 default size differs and size control allows 32.
+
+### Uniform range
+
+A constant bank is declared as 64 KiB of `uvec4` (`sm86-interface.md#needs`), but Vulkan guarantees only 16 KiB for
+`maxUniformBufferRange` (NVIDIA: 65,536, measured; AMD and Intel: not tested). A guest range over the device's range is
+bound cut to it (the shader sees no byte past it) and a back-end bank (driver or inline constants) is cut to it too;
+each case is logged once (`vk exec: ... cut to this GPU's range`, `vk exec: a driver or inline bank ...`), where it was
+silent before 2026-12-10. A bank read as words is a storage buffer and is cut to `maxStorageBufferRange`, not to the
+uniform range as it was. Not done: binding such a range as a storage buffer, which would give the shader every byte
+(`sm86-interface.md` fixes the binding's type).
+
+### Vertex bindings
+
+An attribute without a format reads (0, 0, 0, 1) from a buffer of its own, bound at one vertex binding with a
+per-instance rate. NVN's streams are 0 to 15, so that binding was 16, which a device with Vulkan's guaranteed
+`maxVertexInputBindings` of 16 does not have. Now it is 16 where the device has more than 16 (as before: no change for
+today's desktop drivers), else the lowest binding no stream of the draw uses (`vk_state_default_binding`; the pipeline
+and the draw ask the same function with the same key). A draw that uses all 16 streams on a 16-binding device has none
+free: logged, and that attribute is left undescribed (the shader reads what the driver gives an attribute nothing feeds). Not done: the attribute offset (NVN up to 16,383, Vulkan
+guarantees 2,047) and the binding stride (NVN 4,095, guaranteed 2,048) are not checked against
+`maxVertexInputAttributeOffset` and `maxVertexInputBindingStride` (batch 1 of `plano-20`).
+
+### State limits
+
+State the game sets that Vulkan bounds by the device: a sampler's LOD bias is held inside
+`+-maxSamplerLodBias` (Vulkan guarantees 2; NaN reads 0), and the depth bounds inside 0..1 (outside it is invalid
+without `VK_EXT_depth_range_unrestricted`, which is not enabled), the upper never below the lower
+(`vk_state_lod_bias`, `vk_state_depth_bounds`, tested by `gfx-vk-caps`). The test itself stays off unless the game and
+the device have it (`depth-bounds` row).
 
 ### Host import
 
 `VK_EXT_external_memory_host` with an import alignment of 64 KiB or less: the game's pools are imported in place
 (and mirrored on a discrete GPU). Measured: NVIDIA 621.47 (alignment 4 KiB) and llvmpipe have it; AMD's, Intel's
-and Mesa's hardware drivers list it in their published extension lists (not measured here). Without it pools are
+and Mesa's hardware drivers: not tested. Without it pools are
 copies (`vk-memory.md#copy-mode`), which needs the host's write tracking (Windows). The fallback
 was run on the game with `--vk-pools copy` on a driver that has the extension; no driver without it was available.
 
@@ -145,6 +180,11 @@ clamp instead of the correction (above).
 
 - `--vk-devices` on each PC.
 - The self-tests on each device (`vk-backend.md#how-to-test-it`); the copy fallback with `--vk-pools copy`.
+- Without a GPU: `gfx-vk-caps` (`runtime/tests/test_vk_parts.c`): the two storage-image needs answered apart, an unknown
+  need (-1), a compute workgroup against Vulkan's least limits (and 1,024), the default binding of a 16-binding
+  device, the LOD bias and depth bounds clamps; `tests/test_sm86_needs.py`: every need the translator writes is in the
+  table. Not checkable without the hardware: the uniform-range log (it needs a draw bound past the device's range),
+  and a real driver's answer to any row.
 - Verdicts measured (2026-12-07): RTX 5080 (NVIDIA 621.47, Vulkan 1.4.357): every row yes; 32 lanes; per-stage sampled
   images and storage buffers 1,048,576; uniform range 65,536. llvmpipe (Mesa 25.2.8, LLVM 20.1.2, WSL Ubuntu-24.04,
   Vulkan 1.4.318): every required row; device-fault, nv-diagnostics and depth-bounds no; 8 lanes (size control 8-8):
@@ -165,7 +205,9 @@ clamp instead of the correction (above).
 
 | File | Contents |
 |---|---|
-| `runtime/gfx/vk/vk_caps.c` | the table, the probe, the device features, shader needs |
+| `runtime/gfx/vk/vk_caps.c` | the table, the probe, the device features, shader needs, the compute workgroup check |
+| `runtime/gfx/vk/vk_state.c` | NVN state as Vulkan's, with the default vertex binding, the sampler's LOD bias and the depth bounds held inside the device's limits |
+| `runtime/gfx/vk/vk_exec_bind.c` | the uniform range cut and its log |
 | `runtime/gfx/vk/vk_ctx.c` | device choice, `--vk-devices` |
 | `runtime/gfx/vk/vk_viewport.c` | a viewport past the limits: the target's extent and the correction (`vk_exec.c` `viewports` applies it) |
 | `runtime/gfx/vk/vk_spirv_position.c` | the position variant: the pushed correction in the last stage before the rasteriser (`vk_exec.c` `pushed_fix` asks for it) |

@@ -527,7 +527,9 @@ static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
     vkCmdSetDepthWriteEnable(cb, vk_state_field(VKS_DS_DEPTH_WRITE, ds));
     vkCmdSetDepthCompareOp(cb, vk_state_compare((int)vk_state_field(VKS_DS_DEPTH_FUNC, ds)));
     vkCmdSetDepthBoundsTestEnable(cb, g_st.depth_bounds && g_vk.caps.depth_bounds);
-    vkCmdSetDepthBounds(cb, g_st.bounds[0], g_st.bounds[1] < g_st.bounds[0] ? g_st.bounds[0] : g_st.bounds[1]);
+    float bounds[2];
+    vk_state_depth_bounds(g_st.bounds, bounds);   // outside 0..1 is invalid without VK_EXT_depth_range_unrestricted
+    vkCmdSetDepthBounds(cb, bounds[0], bounds[1]);
     vkCmdSetStencilTestEnable(cb, vk_state_field(VKS_DS_STENCIL_TEST, ds));
     vkCmdSetStencilOp(cb, VK_STENCIL_FACE_FRONT_BIT, vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_FAIL, ds)),
                       vk_state_stencil_op((int)vk_state_field(VKS_DS_FRONT_PASS, ds)),
@@ -561,10 +563,7 @@ static void dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
 static void bind_vertex_buffers(VkRec *r, const VkGfxKey *k) {
     VkBuffer b[17];
     VkDeviceSize off[17], size[17], stride[17];
-    uint32_t used = 0;
-    for (int loc = 0; loc < 16; loc++)
-        if (k->vattr[loc] && vk_state_field(VKS_VATTR_FORMAT, (const uint8_t *)&k->vattr[loc]))
-            used |= 1u << vk_state_field(VKS_VATTR_STREAM, (const uint8_t *)&k->vattr[loc]);
+    uint32_t used = vk_state_used_streams(k);
     for (uint32_t s = 0; s < 16; s++) {
         if (!(used >> s & 1)) continue;
         VkSpan sp;
@@ -579,7 +578,9 @@ static void bind_vertex_buffers(VkRec *r, const VkGfxKey *k) {
         vkCmdBindVertexBuffers2(r->cb, s, 1, &b[s], &off[s], &size[s], &stride[s]);
     }
     VkDeviceSize zoff = 0, zsize = 16, zstride = 0;
-    vkCmdBindVertexBuffers2(r->cb, 16, 1, &g_default_attr.buf, &zoff, &zsize, &zstride);
+    uint32_t def = vk_state_default_binding(used, g_vk.caps.limits.maxVertexInputBindings);
+    if (def < g_vk.caps.limits.maxVertexInputBindings)
+        vkCmdBindVertexBuffers2(r->cb, def, 1, &g_default_attr.buf, &zoff, &zsize, &zstride);
 }
 
 // Indices the draw needs in another form: quads as triangle pairs, 8-bit indices where the device lacks them.

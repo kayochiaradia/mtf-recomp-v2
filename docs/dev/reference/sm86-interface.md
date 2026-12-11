@@ -92,7 +92,7 @@ GLSL assumes (`Builder.needs`). The names are Vulkan 1.3's feature or property n
 
 Refused outright (the shader fails at the `needs` step): a capability the table does not know, any vendor extension,
 float64, int64. Every program also assumes, without a per-shader need: a constant bank bound with the bank's real size,
-at most `maxUniformBufferRange` (Vulkan guarantees 16 KiB; NVN's banks are up to 64 KiB).
+at most `maxUniformBufferRange` (Vulkan guarantees 16 KiB; NVN's banks are up to 64 KiB; the back end logs a bank it cuts, `vk-caps.md#uniform-range`). A compute program's workgroup is checked too, though it is no need (`vk-caps.md#shader-needs`).
 
 ## What the console does
 

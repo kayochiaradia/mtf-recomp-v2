@@ -51,7 +51,7 @@ typedef struct VkCaps {
     int d24s8, x8d24;                 // packed 24-bit depth formats usable as attachments and sampled
     int geometry, tess, float64, int64, int16, aniso, depth_bounds, wide_lines, logic_op, dual_src;
     int bc;                           // textureCompressionBC
-    int storage_without_format;       // shaderStorageImageRead/WriteWithoutFormat
+    int storage_read_wo_format, storage_write_wo_format;   // shaderStorageImageRead/WriteWithoutFormat (one each)
     int subgroup_ctl;                 // subgroupSizeControl + computeFullSubgroups
     uint32_t subgroup_size, subgroup_min, subgroup_max, subgroup_req_stages, subgroup_ops, subgroup_stages;
     int demote, debug_utils, validation;
@@ -103,6 +103,9 @@ void vk_caps_log(const VkCaps *caps);
 void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, const char ***ext, uint32_t *n_ext, void **features);
 // 1 when a shader's "needs" entry (sm86-interface.md#needs) holds on this device for a stage (VkShaderStageFlagBits).
 int vk_caps_need(const VkCaps *caps, const char *need, uint32_t stage);
+// A compute program's workgroup (its local size and shared bytes) against the device's compute limits: 1 fits, else 0
+// with the reason in why (vk-caps.md#shader-needs).
+int vk_caps_compute_fits(const VkCaps *caps, const uint32_t workgroup[3], uint32_t shared_bytes, char *why, size_t cap);
 
 // ---- memory (vk_mem.c)
 typedef struct {
@@ -362,6 +365,15 @@ typedef struct VkPipe {
     uint32_t nwrites;              // descriptors per set
     VkShaderStageFlags push;       // a vp_fix pipeline: the stage its viewport correction is pushed to (0: none)
 } VkPipe;
+// The vertex bindings of a draw that carry buffers (bit s: NVN stream s), and the one binding where an attribute
+// without a format reads (0, 0, 0, 1): 16 where the device has more than 16, else the lowest free one; max_bindings
+// itself when none is free (the caller says so: vk-caps.md#vertex-bindings).
+uint32_t vk_state_used_streams(const VkGfxKey *k);
+uint32_t vk_state_default_binding(uint32_t used_streams, uint32_t max_bindings);
+// Sampler and depth state the device bounds (vk-caps.md#state-limits): a bias inside +-limit (NaN reads 0); depth
+// bounds inside 0..1 (without VK_EXT_depth_range_unrestricted), the upper never below the lower.
+float vk_state_lod_bias(float bias, float limit);
+void vk_state_depth_bounds(const float in[2], float out[2]);
 // The pipeline of a draw state: NULL while one of its shaders is being translated; pipe NULL when it cannot be made.
 VkPipe *vk_pipe_graphics(const VkGfxKey *k);
 VkPipe *vk_pipe_compute(VkShader *cs);

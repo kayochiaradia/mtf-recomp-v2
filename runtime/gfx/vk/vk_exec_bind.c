@@ -101,7 +101,13 @@ static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data,
     VkDescriptorType t = b->kind == VKB_BANK_WORDS ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     uint32_t n = size > b->bank_need ? size : b->bank_need;
     n = (n + 15) & ~15u;
-    if (n > g_vk.caps.limits.maxUniformBufferRange) n = g_vk.caps.limits.maxUniformBufferRange;
+    uint32_t lim = t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? g_vk.caps.limits.maxUniformBufferRange
+                                                          : g_vk.caps.limits.maxStorageBufferRange;
+    if (n > lim) {
+        vk_exec_once("bank range", "vk exec: a driver or inline bank of %u bytes is bound as %u: this GPU's %s range "
+                     "(the shader sees no byte past it)", n, lim, t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? "uniform" : "storage");
+        n = lim;
+    }
     VkBuffer buf;
     VkDeviceSize off;
     uint8_t *p = vk_arena_get(r->job->banks, n, 256, &buf, &off);
@@ -111,6 +117,7 @@ static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data,
 }
 
 // Guest memory [addr, addr + size) as a uniform or storage buffer.
+// doc: docs/dev/reference/vk-caps.md#uniform-range
 static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType t, VkRange g, const char *what) {
     if (!g.addr || !g.size) {
         if (b->kind == VKB_STORAGE) vk_exec_once(what, "vk exec: %s: storage buffer address 0: a buffer of zeros instead", what);
@@ -126,8 +133,12 @@ static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType
     VkDeviceSize range = g.size < s.avail ? g.size : s.avail;
     VkDeviceSize align = t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? g_vk.caps.limits.minUniformBufferOffsetAlignment
                                                                 : g_vk.caps.limits.minStorageBufferOffsetAlignment;
-    if (t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && range > g_vk.caps.limits.maxUniformBufferRange)
+    if (t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER && range > g_vk.caps.limits.maxUniformBufferRange) {
+        vk_exec_once("uniform range", "vk exec: %s at GPU %#llx binds %llu bytes as a uniform buffer: cut to this GPU's "
+                     "range of %u (the shader sees no byte past it; said once)", what, (unsigned long long)g.addr,
+                     (unsigned long long)range, g_vk.caps.limits.maxUniformBufferRange);
         range = g_vk.caps.limits.maxUniformBufferRange;
+    }
     if (s.off % align) {
         if (b->written) {
             vk_exec_once(what, "vk exec: %s at GPU %#llx is not %llu-aligned for this GPU and is written: draw skipped",

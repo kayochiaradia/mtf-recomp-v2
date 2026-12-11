@@ -152,14 +152,28 @@ static int parse_binding(const Json *b, VkBinding *o, char *why, size_t cap) {
     return 1;
 }
 
+// A need the capability table does not name runs on the driver's word. The translator's names are all in the table
+// (tests/test_sm86_needs.py), so this is a new capability: said once per name, with the first shader that had it.
+static void unknown_need(const VkShader *s, const char *need) {
+    static char seen[16][64];
+    static int n;
+    plat_mutex_lock(&g_lock);   // translations are parsed on several threads, none holding it here
+    for (int i = 0; i < n; i++)
+        if (!strncmp(seen[i], need, 63)) return (void)plat_mutex_unlock(&g_lock);
+    if (n < 16) snprintf(seen[n++], 64, "%s", need);
+    plat_mutex_unlock(&g_lock);
+    rt_log("vk shader %.12s: need %s is not in the capability table: left to the driver (said once per need)", s->key, need);
+}
+
 static int check_needs(VkShader *s, const Json *needs, char *why, size_t cap) {
     for (const Json *n = needs ? needs->child : NULL; n; n = n->next) {
         if (n->kind != JSON_STRING) continue;
         int ok = vk_caps_need(&g_vk.caps, n->str, VKSTAGE[s->stage]);
         if (!strcmp(n->str, "warp32")) s->warp32 = 1;
         if (ok == 0) return snprintf(why, cap, "the GPU lacks %s for this %s shader", n->str, STAGE[s->stage]), 0;
-        if (ok < 0) rt_log("vk shader %.12s: need %s is not in the capability table: left to the driver", s->key, n->str);
+        if (ok < 0) unknown_need(s, n->str);
     }
+    if (s->stage == 5 && !vk_caps_compute_fits(&g_vk.caps, s->workgroup, s->shared_bytes, why, cap)) return 0;
     return 1;
 }
 

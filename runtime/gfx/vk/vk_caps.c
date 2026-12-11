@@ -105,11 +105,8 @@ T(t_core_features) {
     return f->independentBlend && f->fragmentStoresAndAtomics && f->vertexPipelineStoresAndAtomics && f->imageCubeArray &&
            f->shaderClipDistance && f->fullDrawIndexUint32;
 }
-T(t_storage_fmt) {
-    (void)pd;
-    return c->storage_without_format = p->f.features.shaderStorageImageReadWithoutFormat &&
-                                       p->f.features.shaderStorageImageWriteWithoutFormat;
-}
+T(t_storage_read_fmt) { (void)pd; return c->storage_read_wo_format = p->f.features.shaderStorageImageReadWithoutFormat; }
+T(t_storage_write_fmt) { (void)pd; return c->storage_write_wo_format = p->f.features.shaderStorageImageWriteWithoutFormat; }
 T(t_demote) { (void)pd; return c->demote = p->f13.shaderDemoteToHelperInvocation; }
 T(t_bc) { (void)pd; return c->bc = p->f.features.textureCompressionBC; }
 T(t_host_import) {
@@ -171,13 +168,11 @@ static const Row ROWS[] = {
     {"graphics-queue", "a queue family with graphics and compute", NULL, 'R', t_queue},
     {"core-features", "independentBlend, fragment/vertex stores and atomics, imageCubeArray, shaderClipDistance, "
                       "fullDrawIndexUint32", NULL, 'R', t_core_features},
-    {"storage-image-without-format", "shaderStorageImageRead/WriteWithoutFormat (the translation declares images "
-                                     "without a format)", NULL, 'R', t_storage_fmt},
     {"demote", "shaderDemoteToHelperInvocation (discard keeps derivatives, as on the console)", NULL, 'R', t_demote},
     {"bc-textures", "textureCompressionBC (the game's BC1-BC7 textures)",
      "none yet: BC textures would need a decode (not written; refused)", 'R', t_bc},
-    // NVIDIA, AMD, Intel (Windows and Mesa) and lavapipe have it; without it pools are copies (needs the host's write
-    // tracking: Windows; docs/dev/reference/vk-caps.md#host-import)
+    // Measured: NVIDIA and lavapipe have it. AMD, Intel and Mesa's hardware drivers: not tested. Without it pools are
+    // copies (needs the host's write tracking: Windows; docs/dev/reference/vk-caps.md#host-import)
     {"host-import", "VK_EXT_external_memory_host with an alignment of 64 KiB or less (the game's pools read in place)",
      "pools are device copies: the CPU's writes uploaded at each job, the GPU's written back at its end "
      "(vk-memory.md#copy-mode)", 'O', t_host_import},
@@ -219,6 +214,13 @@ static const Row ROWS[] = {
     {"logic-op", "logicOp", "logic operations are drawn as COPY (logged)", 'O', t_logic_op},
     {"dual-source-blend", "dualSrcBlend", "SRC1 blend factors become SRC (logged)", 'O', t_dual_src},
     {"wide-lines", "wideLines", "lines are 1 pixel wide", 'O', t_wide_lines},
+    // Only the 4 compute programs that use storage images need these (3 read, 4 write: rendering.md); a device
+    // without one refuses just those programs (vk_caps_need), not the whole device
+    {"storage-image-read-without-format", "shaderStorageImageReadWithoutFormat (storage images read without a format)",
+     "the compute programs that read one are refused (logged by key)", 'O', t_storage_read_fmt},
+    {"storage-image-write-without-format", "shaderStorageImageWriteWithoutFormat (storage images written without a "
+                                           "format)", "the compute programs that write one are refused (logged by key)",
+     'O', t_storage_write_fmt},
     {"subgroup-size-control", "subgroupSizeControl and computeFullSubgroups (32-lane programs)",
      "programs that need 32 lanes run only where the default subgroup size is 32; elsewhere refused (logged)", 'O',
      t_subgroup},
@@ -262,7 +264,10 @@ void vk_caps_log(const VkCaps *c) {
         {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
         {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
-        {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines}, {"subgroup-size-control", c->subgroup_ctl},
+        {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines},
+        {"storage-image-read-without-format", c->storage_read_wo_format},
+        {"storage-image-write-without-format", c->storage_write_wo_format},
+        {"subgroup-size-control", c->subgroup_ctl},
     };
     for (size_t i = 0; i < sizeof r / sizeof *r; i++) {
         const char *fb = "";
@@ -417,8 +422,8 @@ int vk_caps_need(const VkCaps *c, const char *need, uint32_t stage) {
     struct { const char *name; int on; } F[] = {
         {"shaderFloat64", c->float64}, {"shaderInt64", c->int64}, {"shaderInt16", c->int16},
         {"geometryShader", c->geometry}, {"tessellationShader", c->tess},
-        {"shaderStorageImageReadWithoutFormat", c->storage_without_format},
-        {"shaderStorageImageWriteWithoutFormat", c->storage_without_format},
+        {"shaderStorageImageReadWithoutFormat", c->storage_read_wo_format},
+        {"shaderStorageImageWriteWithoutFormat", c->storage_write_wo_format},
         {"shaderDemoteToHelperInvocation", c->demote},
         {"shaderDrawParameters", c->draw_params}, {"shaderOutputLayer", c->output_layer},
         {"shaderOutputViewportIndex", c->output_viewport},
@@ -434,5 +439,25 @@ int vk_caps_need(const VkCaps *c, const char *need, uint32_t stage) {
     };
     for (size_t i = 0; i < sizeof F / sizeof *F; i++)
         if (!strcmp(need, F[i].name)) return F[i].on;
-    return -1;   // a need this table does not know: the caller logs it and lets the driver decide
+    return -1;   // a need this table does not know: the caller logs it (once per name) and lets the driver decide
+}
+
+// The workgroup a compute program declares is a need no program lists (the translator writes it as a LocalSize): the
+// device must allow its size, each side and its shared memory. Vulkan guarantees 128 invocations, 128 x 128 x 64 and
+// 16 KiB; the game's programs use up to 32 x 32 (1,024) and 1,024 bytes (game/rendering.md).
+// doc: docs/dev/reference/vk-caps.md#shader-needs
+int vk_caps_compute_fits(const VkCaps *c, const uint32_t wg[3], uint32_t shared_bytes, char *why, size_t cap) {
+    const VkPhysicalDeviceLimits *l = &c->limits;
+    uint64_t inv = (uint64_t)wg[0] * wg[1] * wg[2];
+    for (int k = 0; k < 3; k++)
+        if (wg[k] > l->maxComputeWorkGroupSize[k])
+            return snprintf(why, cap, "the GPU's compute workgroup is at most %u wide on axis %d (this shader's local size "
+                            "is %u x %u x %u)", l->maxComputeWorkGroupSize[k], k, wg[0], wg[1], wg[2]), 0;
+    if (inv > l->maxComputeWorkGroupInvocations)
+        return snprintf(why, cap, "the GPU runs at most %u invocations in a compute workgroup (this shader's local size "
+                        "is %u x %u x %u)", l->maxComputeWorkGroupInvocations, wg[0], wg[1], wg[2]), 0;
+    if (shared_bytes > l->maxComputeSharedMemorySize)
+        return snprintf(why, cap, "the GPU's compute shared memory is %u bytes (this shader uses %u)",
+                        l->maxComputeSharedMemorySize, shared_bytes), 0;
+    return 1;
 }
