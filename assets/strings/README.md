@@ -15,6 +15,7 @@ in `en.json`'s order; the languages are the rows of `languages.tsv` (`settings.m
 | `fr.json` | French |
 | `de.json` | German |
 | `it.json` | Italian |
+| `nl.json` | Dutch |
 
 A setting's help says what it does, what the default is (what the console does) and when someone would change it,
 in plain words. A translation says the same in the words a player of that language expects in a PC game's settings:

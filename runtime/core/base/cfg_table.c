@@ -591,6 +591,7 @@ static const CfgChoice CHOICES_menu_language[] = {
     {"fr", "language.fr", "setting.menu-language.choice.help"},
     {"de", "language.de", "setting.menu-language.choice.help"},
     {"it", "language.it", "setting.menu-language.choice.help"},
+    {"nl", "language.nl", "setting.menu-language.choice.help"},
 };
 
 static const CfgChoice CHOICES_menu_size[] = {
@@ -848,7 +849,7 @@ static const CfgRow ROWS[] = {
      .unit = NULL, .opens = 9 /* amiibo */, .rules = NULL, .nrules = 0, .label = "setting.amiibo.label",
      .help = "setting.amiibo.help", .value_default = NULL, .value_changed = NULL, .flags = 0},
     {.id = "menu-language", .option = 6 /* menu-language */, .page = 5, .section = 15, .order = 0,
-     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_menu_language, .nchoices = 8,
+     .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_menu_language, .nchoices = 9,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.menu-language.label", .help = "setting.menu-language.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT},

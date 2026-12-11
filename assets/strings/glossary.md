@@ -322,3 +322,87 @@ Review first:
 - "Clock della console" for "Console clock" (Picture timing): "Orologio della console" read like the time of day.
 - "Cedi la CPU in attesa del sistema" for "Yield while waiting for the system" (33 characters): Italian for a thread
   yielding the processor; a developer may prefer "Yield".
+
+## nl: Dutch
+
+Register: je (informal), as Nintendo Benelux and Windows (nl-NL) address the player; imperatives in the je-form ("Zet
+het uit", "Verbind een controller"). Console terms follow Nintendo Benelux (tv-stand, handheldstand, station,
+HD-trilfunctie, Pro Controller, control stick, +knop/−knop, A-knop, Joy-Con-polsbandje); PC terms follow Windows
+nl-NL and Dutch PC-game option menus (Volledig scherm, Resolutie, Videokaart, driver, Instellingen). Spelling per the
+Groene Boekje: tv and pc in lower case (Tv- at the start of a label), pc's / CPU's, Xbox-controller,
+DualShock 4-controllers, decimal comma (2,5 seconden), no space before % (130%, 100%).
+
+| English | nl |
+|---|---|
+| Settings | Instellingen |
+| Display (tab) | Scherm |
+| Graphics (tab) | Graphics |
+| Sound | Geluid |
+| Controls | Besturing |
+| Game | Spel |
+| Interface | Interface |
+| Advanced | Geavanceerd |
+| About | Info |
+| Full screen | Volledig scherm |
+| window | venster |
+| Resolution | Resolutie |
+| V-Sync | V-sync |
+| Anti-aliasing | Anti-aliasing |
+| graphics card / GPU | videokaart / GPU (GPU in developer rows and the overlay) |
+| graphics memory / VRAM | videogeheugen / VRAM |
+| driver | driver (not "stuurprogramma"; "de driver van je videokaart") |
+| frame rate | framerate |
+| frame time | frametijd |
+| frames a second | frames per seconde |
+| picture (a finished frame) | beeld (voltooid beeld) |
+| refresh (monitor) | beeldverversing |
+| tearing | beeldscheuring / het beeld kan scheuren |
+| controller | controller |
+| gamepad | gamepad (de) |
+| keyboard | toetsenbord |
+| key | toets |
+| button | knop (A-knop, +knop, −knop) |
+| stick | control stick (linker / rechter control stick) |
+| D-pad | richtingsknoppen (Richtingsknop links/omhoog/rechts/omlaag) |
+| vibration / rumble | trilfunctie (the setting) / trilling, trillen (the effect) |
+| HD rumble | HD-trilfunctie (the feature) / HD-trillingen (what is played) |
+| TV mode / docked | tv-stand (in station) |
+| Handheld mode | handheldstand |
+| Console mode | consolestand |
+| dock | station |
+| Joy-Con strap | Joy-Con-polsbandje |
+| amiibo | amiibo (amiibo-dumps) |
+| amiibo reader | lezer |
+| Automatic | Automatisch |
+| Default / The default. | Standaard / Standaard. or "dit is de standaardinstelling" |
+| Restart | Herstart (noun, tag) / opnieuw starten (verb, dialog) |
+| Restore (tab) | (Tabblad) herstellen |
+| Off / On | Uit / Aan |
+| shader | shader |
+| texture | textuur, texturen |
+| thread | thread |
+| log | log / logbestand (when a file is named) |
+| setting / option | instelling / optie |
+| draw(s) | draw(s) (developer term, kept) |
+| court | baan |
+| stutter / stall | haperen / hapering |
+| prepare ahead (prewarm, prefetch) | vooraf klaarzetten |
+| render, draw (a picture) | renderen |
+| Game original | Origineel |
+| Pacing | Framepacing |
+| What the game reported | Melding van het spel |
+
+Review first:
+- "Graphics" as the tab name (and "Graphics vooraf klaarzetten"): common in Dutch PC games, but an anglicism; the
+  alternative "Beeld" would clash with "Scherm" for Display. All seven tabs total 53 letters against English 49,
+  "Geavanceerd" (11) being the longest: check the tab bar fits.
+- Nintendo Benelux terms I could not verify against a current source: "Joy-Con-polsbandje", "station" for the dock,
+  "control stick" (linker/rechter control stick) and "richtingsknoppen" for the D-pad.
+- "Trilfunctie" for the Vibration row and section, with "trilling(en)" for the effect: chosen to match
+  "HD-trilfunctie"; Xbox/Windows say "Trillen"/"Vibratie".
+- "Vrijgeven bij wachten op systeem" (ipc-yield): the shortest fit within 34 letters; a developer may prefer
+  "Core vrijgeven" wording.
+- "Opgeslagen data" for "Saves and data" (about label) and "Meegeleverde lijst klaarzetten" for "Prepare the game's
+  list too" (the "too" is carried by the help).
+- Developer overlay labels kept in English as Dutch developers write them: Draws, Dispatches, Passes, Uploads,
+  Pipelines, Submits, Renderer, Upscaling, 1% low; "Write-backs" became "Terugschrijvingen".
