@@ -190,7 +190,7 @@ shader-read-only, orders writes to the GENERAL storage output, and restores the 
 executable with `--selftest=gfx-vk-fsr` for the driver double or `--selftest=gfx-vk-fsr-real` for a local
 device and library. The latter prints a skip reason when the pair is absent. `gfx-vk-view-replay` compares all
 seven synthetic presented frames against Original when FSR is refused. On Windows, RTX 5080 driver 621.47,
-the real device passed the storage requirement; the AMD pair was absent. AMD, Intel, integrated GPUs and Linux
+the real device passed the storage requirement and enabled cooperative matrix, FP8 matrix and compute derivatives. The AMD pair was absent. AMD, Intel, integrated GPUs and Linux
 have not been tested here. **Not run in the game: waits for stage 4.** No FSR image-quality or timing measurement
 exists for this game. [Settings evidence](../../tested/settings.md)
 

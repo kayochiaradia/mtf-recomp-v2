@@ -45,9 +45,8 @@ from the API can use 3.1. Linux has no AMD Vulkan runtime at this pin.
 
 ## Evidence
 
-On 2026-12-11, Windows x86-64-v3, RTX 5080, NVIDIA 621.47, synthetic views on `fsr-provider` at `d5f0eb5`:
+On 2026-12-11, Windows x86-64-v3, Core i9-11900K, RTX 5080, NVIDIA 621.47, synthetic views on `fsr-provider` at `b046de0`:
 the fake runtime checked both provider families, context parameters, the frame dispatch and its layout transitions,
 separate camera histories, cuts, resize, retirement during a pending creation, and device restart. All seven
-synthetic replay frames matched Original with FSR refused. The C ABI comparison passed 101 checks. The real probe
-reached Vulkan; the installed search locations lacked the DLL pair. Real-library negotiation and output remain
+synthetic replay frames matched Original with FSR refused. The C ABI comparison passed 101 checks. The final no-game suite reported 189 tests, 19,259 checks and zero failures. The FSR fake accounted for 868 checks. The real probe enabled cooperative matrix, FP8 matrix and compute derivatives on the RTX and confirmed RGBA16 UNORM storage. The installed search locations lacked the DLL pair. Real-library negotiation and output remain
 unverified on this machine. AMD, Intel, integrated GPUs and Linux were not tested. No game was run.
