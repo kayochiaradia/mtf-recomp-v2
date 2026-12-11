@@ -27,6 +27,7 @@
 #include "base/png.h"
 #include "nvn/nvn_pace.h"
 #include "vk_int.h"
+#include "vk_tex_prefetch.h"
 
 enum { SLOTS = 4, MAX_IMAGES = 8, MAX_TIMES = 1 << 20 };
 
@@ -122,6 +123,7 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, V
 }
 
 void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
+    vk_tex_prefetch_present();   // the budget of textures made ahead until the next present
     const VkTexView *v = vk_tex_view(p->texview, NULL, "present");
     if (!v || v->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
         rt_log("vk present: frame %llu: presented texture view %u cannot be shown", (unsigned long long)p->frame, p->texview);

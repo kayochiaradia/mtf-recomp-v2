@@ -61,6 +61,10 @@ typedef struct GfxBackend {
     void (*pool)(const GfxPool *p, int alive);       // made (alive 1) or finalized (0)
     void (*map)(const GfxMap *m);                    // nvnMemoryPoolMapVirtual, one request
     void (*texview)(uint32_t id, const NvnTexView *v);
+    // nvnTexturePoolRegisterTexture, at every call (texview said the id first; an id the game registers again after its
+    // pool was made again comes again). Any guest thread; NULL: a back end that does not use it. Not in a capture.
+    // doc: docs/dev/reference/vk-formats.md#prepared-ahead
+    void (*texture_registered)(uint32_t id, const NvnTexView *v);
     void (*sampler)(uint32_t id, const uint8_t *state);   // NVN_SAMPLER_STATE_BYTES (nvn_obj.h)
     void (*shader)(const GfxShader *s);
     void (*program)(const GfxProgram *p, int alive);

@@ -222,6 +222,7 @@ its first commit (both variants).
 | `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
 | `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |
 | `vk-pools-lazy` (0, 1, 2 since 2026-12-11; on and off before) | `vk_pool.c` `vk_pool_made` (a copy at each back-end start's first pool) | `settings-next-start`; `settings-old-types` (an earlier file's `true` and `false` read as 1 and 0) | partly, 2026-12-11 on branch `pool-import` (RTX 5080): `gfx-vk-pools-*` (2: the helper, a pool used or finalized before and during its import, many threads, restarts), `gfx-vk-replay-pools-lazy` and `gfx-vk-pools-same-bytes` (0, 1 and 2 give the same bytes). 2 (the default since 2026-12-11) in the game: 3+3 runs of the court route, RTX 5080 only (`../dev/reference/vk-memory.md#lazy-import`) |
+| `vk-tex-prefetch` (since 2026-12-11) | `vk_tex_prefetch.c` `vk_tex_prefetch_start`, at each back-end start | `settings-next-start` | partly, 2026-12-11 on branch `tex-prefetch` (RTX 5080, NVIDIA 621.47): `gfx-vk-prefetch-*` (1: the same pictures as the first-use path for ASTC and BC with levels and layers, bytes changed by the CPU or the GPU before the first use, a pool finalized before and during a helper's work, contents never used given back, the budgets, restarts; 0: nothing queued, no helper). Not proven in the game: the court route with 0 and 1 is not measured yet (`../dev/reference/vk-formats.md#prepared-ahead`) |
 | `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |
 | `perf-monitor`, `perf-position` | `ui_main.c`: the monitor's level and corner, set by their appliers; the frame ring turned on with the level (`perf_frames_enable`) | `settings-next-start` | `ui-appliers`; `perf-place` (the corners) |
 | `ipc-yield` | `kern_ipc.c`: the kernel's copy, read once per IPC request | `settings-next-start` | `settings-live-rows` |
@@ -235,7 +236,8 @@ development PC, `../dev/reference/settings.md#the-advanced-tab`): `ui-appliers` 
 ## Could become live
 
 The rows that still apply after a restart, and why: `vk-device` (the device),
-`vk-unwritten-inputs` (programs already compiled), `vk-pools-lazy` (pools already imported), `hid-batch` (a change
+`vk-unwritten-inputs` (programs already compiled), `vk-pools-lazy` (pools already imported), `vk-tex-prefetch` (its
+helpers and queue start with the back end), `hid-batch` (a change
 between a batch's start and its end would leave the shared memory's batch open), `audio-output` (the sink is opened
 for its layout), `language` (the game reads it once), the players, the keyboard and its keys, `face-buttons`,
 `button-glyphs` (made into devices and fonts at the start). What the live rows

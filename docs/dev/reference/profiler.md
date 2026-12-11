@@ -65,7 +65,8 @@ sampler writes the presents to the file and uses them two ways:
 
 `<log>-prof.bin`: the 8 bytes `MTFPROF1`, then records of a kind byte, a 32-bit payload length and the payload,
 little endian. `tools/perf/prof_report.py`'s docstring lists the kinds: info, module (base, size, path), thread (id,
-the system's name, the runtime's label: for a guest thread the game's name and priority), node, sample, waiting run,
+the system's name, the runtime's label: for a guest thread the game's name and priority; the OS reuses an ended
+thread's id, so a live thread's name is taken before an ended one's with the same id), node, sample, waiting run,
 frame (present), kept window, end (rounds, samples, the sampler's own CPU time and round times). A run that dies
 leaves a file cut at its last whole record, which the reader accepts and says so. The file holds addresses and the
 modules' load addresses only; nothing of the game.

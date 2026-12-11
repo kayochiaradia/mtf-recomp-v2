@@ -11,6 +11,7 @@
 #include "base/mem_account.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
+#include "vk_tex_prefetch.h"
 
 enum { FINISH_WAIT_S = 10 };
 #define FINISH_WAIT_NS (FINISH_WAIT_S * 1000000000ull)   // the longest the end of a run waits for the GPU
@@ -49,14 +50,19 @@ static void be_device(const GfxDevice *d) {
 
 static void be_pool(const GfxPool *p, int alive) {
     if (!enter()) return;
+    if (!alive) vk_tex_prefetch_pool(p, 0);   // first: its textures read ahead leave (a reader is waited for)
     if (alive) vk_pool_made(p);
     else vk_pool_gone(p);
     vk_tex_gc_pool(p, alive);
+    if (alive) vk_tex_prefetch_pool(p, 1);
     leave();
 }
 static void be_map(const GfxMap *m) { vk_pool_mapped(m); }
 static void be_texview(uint32_t id, const NvnTexView *v) {
     if (enter()) vk_tex_note_view(id, v), leave();
+}
+static void be_texture_registered(uint32_t id, const NvnTexView *v) {
+    if (enter()) vk_tex_prefetch_registered(id, v), leave();
 }
 static void be_sampler(uint32_t id, const uint8_t *s) { (void)id, (void)s; }   // read through gfx_sampler when used
 static void be_shader(const GfxShader *s) {
@@ -100,7 +106,7 @@ static void be_write_texels(const GfxTexels *t) {
     if (enter()) vk_tex_write_texels(t), leave();
 }
 static void be_host_write(const GfxHostWrite *w) {
-    if (enter()) vk_tex_host_write(w->gpu, w->size), leave();
+    if (enter()) vk_tex_prefetch_host_wrote(w->gpu, w->size), vk_tex_host_write(w->gpu, w->size), leave();
 }
 
 static void stats_log(void) {
@@ -145,6 +151,7 @@ static void be_finish(void) {
     }
     vk_present_stop();
     vk_sync_stop();
+    vk_tex_prefetch_stop();   // after the replay thread: it makes images from the prepared contents
     stats_log();
     vk_overlay_destroy();
     vk_shader_preload_stop();   // before the pipelines and the shaders go: its threads load translations
@@ -183,7 +190,8 @@ void vk_backend_window_closed(void) {
 
 static const GfxBackend g_be = {
     .name = "vulkan",
-    .device = be_device, .pool = be_pool, .map = be_map, .texview = be_texview, .sampler = be_sampler,
+    .device = be_device, .pool = be_pool, .map = be_map, .texview = be_texview,
+    .texture_registered = be_texture_registered, .sampler = be_sampler,
     .shader = be_shader, .program = be_program, .submit = be_submit, .fence = be_fence, .completed = be_completed,
     .wait = be_wait, .present = be_present, .read_texels = be_read_texels, .write_texels = be_write_texels,
     .host_write = be_host_write, .finish = be_finish, .present_cost = vk_present_cost,
@@ -199,6 +207,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots
     vk_pipe_cache_load();
     vk_tex_gc_start();
+    vk_tex_prefetch_start();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a
     // capture's DEVICE record, says what the game set; a version-1 capture has none.
     be_device(&(GfxDevice){0, NVN_DEPTH_MODE_NEAR_IS_MINUS_W, NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT});

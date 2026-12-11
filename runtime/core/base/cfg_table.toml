@@ -698,6 +698,15 @@ max = 8
 help = "CPU threads for large ASTC texture uploads (0: automatic, 1: serial, up to 8 including the replay thread)"
 
 [[option]]
+key = "vk-tex-prefetch"
+env = "MTF_VK_TEX_PREFETCH"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "prepare compressed textures when the game registers them: helper threads decode the ASTC ones, the replay thread makes their images a little at each submission, before their first draw (0: at their first draw, as before 2026-12-11; vk-formats.md#prepared-ahead)"
+
+[[option]]
 key = "replay"
 env = "MTF_REPLAY"
 type = "str"
@@ -1293,6 +1302,13 @@ page = "advanced"
 section = "memory"
 kind = "toggle"
 applies = "live"
+
+[[row]]
+setting = "vk-tex-prefetch"
+page = "advanced"
+section = "memory"
+kind = "toggle"
+applies = "restart"
 
 [[row]]
 setting = "vk-prewarm"

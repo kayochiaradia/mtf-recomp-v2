@@ -229,6 +229,8 @@
 
   "setting.vk-mem-trim.label": "Devolver memória da GPU",
   "setting.vk-mem-trim.help": "A memória de vídeo que o jogo não usa mais volta para o seu PC enquanto você joga; este é o padrão. Desligado a guarda até o jogo fechar: para comparar.",
+  "setting.vk-tex-prefetch.label": "Preparar texturas antes",
+  "setting.vk-tex-prefetch.help": "As texturas são preparadas para a placa de vídeo em segundo plano assim que o jogo as carrega, um pouco a cada quadro, em vez de todas de uma vez no primeiro quadro que as mostra (uma travada quando uma quadra aparece). Desligado é o padrão. Ainda não comprovado no jogo.",
 
   "setting.vk-prewarm.label": "Preparar gráficos antes",
   "setting.vk-prewarm.help": "No início, prepara em segundo plano os estados gráficos que as sessões anteriores usaram, para que os primeiros quadros de uma cena não esperem por eles; este é o padrão. Desligado prepara cada um quando é desenhado pela primeira vez: para comparar quando uma cena engasga ou aparece errada.",

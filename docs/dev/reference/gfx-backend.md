@@ -18,9 +18,12 @@ once per distinct shader, `program` with its stage mask and shader ids), resolve
 (`fence` returns the value of everything submitted so far, `completed`, `wait`), presents (`present`: the window, the
 frame, the texture view, the crop, the interval, the display slot), CPU texel access (`read_texels`, `write_texels`),
 host writes (`host_write`, phase 5a3: the host itself wrote a range of an NVN memory pool, outside NVN; the back end
-refreshes whatever copy of those bytes it keeps) and `finish` at exit. The Vulkan back end adds no call: what it needs
-beyond these (which pages the CPU wrote, for its device copies of pools) comes from the host's write tracking
-(`memory.md#write-tracking`).
+refreshes whatever copy of those bytes it keeps) and `finish` at exit. One call is optional (NULL in a back end that
+does not use it): `texture_registered`, at every `nvnTexturePoolRegisterTexture` with the interned view (any guest
+thread; `texview` said the id first), which the Vulkan back end uses to prepare textures before their first draw
+(`vk-formats.md#prepared-ahead`); the capture back end forwards it and records nothing (a capture's replay has no
+registrations). The Vulkan back end adds no other call: what it needs beyond these (which pages the CPU wrote, for its
+device copies of pools) comes from the host's write tracking (`memory.md#write-tracking`).
 
 Host writes come from the movie decoders (`movies.md#image-pools`): each picture the game reads with
 `ReadDecoderOutputImageNv12` lands in its own texture memory inside an NVN pool, written by the host, not by the game's

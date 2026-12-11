@@ -8,6 +8,7 @@
 //   vk_pool_import.c the helper thread that imports pools in the background (vk-pools-lazy 2; vk_pool_import.h)
 //   vk_format.c  NVN formats as Vulkan formats
 //   vk_tex.c     images and views for interned texture views; uploads from and reads back to guest memory
+//   vk_tex_prefetch.c textures prepared ahead of their first draw (vk-tex-prefetch 1; vk_tex_prefetch.h)
 //   vk_swz.c     the block-linear order of the Switch 2's textures (CPU side)
 //   vk_sampler.c sampler states as VkSamplers
 //   vk_shader.c  translated shaders by key (SPIR-V + interface description), and translation of missing ones
@@ -248,6 +249,20 @@ void vk_tex_set_gob_order(int x1);
 // added to *n and *bytes; the GPU may still be using them.
 VkTex *vk_tex_detach(uint64_t gpu, uint64_t size, int overlaps, uint32_t *n, uint64_t *bytes);
 void vk_tex_free(VkTex *list);      // detached images the GPU no longer uses: destroyed, their memory given back
+// Contents made ahead (vk_tex_prefetch.c). doc: docs/dev/reference/vk-formats.md#prepared-ahead
+enum { VK_TEX_HASH_CHUNK = 65536 };   // the CPU-write check hashes storage in chunks of this many bytes
+uint32_t vk_tex_hash_chunks(const uint8_t *mem, uint64_t n, uint64_t *out);   // n bytes' chunk hashes; their count
+uint64_t vk_tex_contents_size(const NvnTexView *v);   // the bytes vk_tex_contents writes for v (any thread)
+// v's contents as its image takes them, from avail bytes of its memory at mem (any thread): what vk_tex_prepare
+// uploads. stop(ctx), asked between pieces, ends it early (returns 0); 1 when out holds them all.
+int vk_tex_contents(const NvnTexView *v, const uint8_t *mem, uint64_t avail, uint8_t *out, int (*stop)(void *), void *ctx);
+// Replay thread: v's image made before its first use and filled from contents (hash: the chunk hashes of the memory
+// they came from). 1 made, 0 already made, -1 cannot be; *bytes uploaded.
+int vk_tex_adopt(VkCommandBuffer cb, VkArena *ar, const NvnTexView *v, const uint8_t *contents, const uint64_t *hash,
+                 uint32_t nchunks, uint64_t *bytes);
+void vk_tex_mark_undrawn(uint64_t gpu, uint64_t size, uint64_t seq);   // a GPU write into images made ahead, unused yet
+// Images made ahead: used since, memory changed before their first use, never used (freed or still held).
+void vk_tex_prefetched_counts(uint64_t *drawn, uint64_t *changed, uint64_t *never_drawn);
 
 // ---- textures given back with their pool (vk_tex_gc.c) doc: docs/dev/reference/vk-memory.md#textures-given-back
 void vk_tex_gc_start(void);         // a back end starts: reads tex-release, forgets the last one's pools

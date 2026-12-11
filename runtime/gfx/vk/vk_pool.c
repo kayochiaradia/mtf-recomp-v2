@@ -36,6 +36,7 @@
 #include "nvn/nvn.h"
 #include "vk_int.h"
 #include "vk_pool_import.h"
+#include "vk_tex_prefetch.h"
 
 typedef struct {
     uint8_t *lo, *hi;          // the imported host range (aligned outwards to the import alignment)
@@ -510,6 +511,7 @@ static void wb_add(uint8_t *host, uint64_t n) {   // copy mode: a range the job 
 }
 
 void vk_pool_wrote(uint64_t gpu, uint64_t size) {
+    vk_tex_prefetch_gpu_wrote(gpu, size);   // a texture queued there is read again after this write
     if (g_mode == POOLS_COPY) {
         while (size) {
             uint64_t avail;

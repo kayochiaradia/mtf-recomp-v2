@@ -9,6 +9,7 @@
 // NVNsampler is the driver's own object (kind D): its state is its bytes from +0x10 (the builder's from +8).
 #include <string.h>
 
+#include "gfx_backend.h"
 #include "nvn_obj.h"
 
 #define DESC_BYTES 32
@@ -54,10 +55,15 @@ static void write_desc(NvnDescPool *d, int32_t id, uint32_t magic, uint32_t desc
 
 // void nvnTexturePoolRegister{Texture,Image}(const NVNtexturePool *pool, int id, const NVNtexture *t,
 // const NVNtextureView *view)
+// A texture (not an image: the GPU writes those) is told to the back end at each registration, so it can prepare the
+// contents before the first draw (doc: docs/dev/reference/vk-formats.md#prepared-ahead).
 static void register_texture(Cpu *c, uint32_t magic, const char *proc) {
     TP(proc);
     NvnTexture *t = nvn_texture_of(arg_p(c, 2), proc);
-    write_desc(d, nvn_arg_i32(c, 1), magic, nvn_texdesc_intern(t, arg_p(c, 3)), proc);
+    uint32_t id = nvn_texdesc_intern(t, arg_p(c, 3));
+    write_desc(d, nvn_arg_i32(c, 1), magic, id, proc);
+    const GfxBackend *be = gfx_backend();
+    if (magic == NVN_DESC_TEXTURE && be->texture_registered) be->texture_registered(id, nvn_texdesc(id));
 }
 NVN_HOST(nvnTexturePoolRegisterTexture) { register_texture(c, NVN_DESC_TEXTURE, "nvnTexturePoolRegisterTexture"); }
 NVN_HOST(nvnTexturePoolRegisterImage) { register_texture(c, NVN_DESC_IMAGE, "nvnTexturePoolRegisterImage"); }
