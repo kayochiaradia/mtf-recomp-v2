@@ -302,9 +302,14 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   under) in every language of `assets/strings/languages.tsv`, at the three menu sizes, in windows of 1280 x 720, 1280 x 800,
   1920 x 1080, 2560 x 1440 and 3840 x 2160; each row focused with each of its values (a toggle's two, a choice's own,
   a slider's ends, a preset's levels), so a changed restart row shows its dot and Restart tag; every capability answered yes and a row's
-  visibility rules met first. No line or icon may be cut by its clip or run past the page's padding: the seven tabs
-  fit their bar, each label (with its tag) fits before the value column, each value between its arrows, each detail
-  title and fact in the pane. Lists the PC fills (graphics cards, controllers) are not drawn there.
+  visibility rules met first. The pages a link opens too: the players' rows the same way, the keys, the amiibo list
+  and About item by item, and HD rumble's page over a fake table of every option our strings name (each value, the
+  other controllers' and the advanced settings shown). No line or icon may be cut by its clip or run past the page's
+  padding: the seven tabs fit their bar, each label (with its tag) fits before the value column, each value between
+  its arrows, each detail title and fact in the pane, a fact's label before its value (the column starts past the
+  language's widest label), the crumbs right of the title, the footer's note right of its prompts; and the detail
+  pane's title and help end above its facts (`ui_view_detail_room`). Lists the PC fills (graphics cards, controllers)
+  are not drawn there.
 - `ui-glyphs`: every character of every language's texts, and its capital, found in a font of the set with the menu
   in that language, a CJK one in the language's own first font (`settings.md#languages`); first that the check itself
   tells a missing code point, Hangul outside the standard font and a simplified-only character outside the

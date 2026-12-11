@@ -239,10 +239,12 @@ static void t_menu(Cpu *c) {
     cfg_store_free(s);
 }
 
-// ---- ui-menu-fit: no text of a tab is cut or runs past the page's padding, in every language of the list, at each
-// menu size, in small to 4K windows (the view clips a label or a value silently). Each row is focused (so
-// it is in view) with each of its values in turn, a changed restart row with its dot and Restart tag; every capability
-// is answered yes, and a row's visibility rules are met first. doc: docs/dev/reference/ui.md#how-to-test-it
+// ---- ui-menu-fit: no text of any page is cut or runs past the page's padding, and no help runs into the facts under
+// it, in every language of the list, at each menu size, in small to 4K windows (the view clips a label or a value
+// silently). Each row is focused (so it is in view) with each of its values in turn, a changed restart row with its
+// dot and Restart tag; every capability is answered yes, and a row's visibility rules are met first. The pages a link
+// opens too: the players' rows, the keys, the amiibo list, About and HD rumble's page (over a fake table of every
+// option our strings name). doc: docs/dev/reference/ui.md#how-to-test-it
 static int has_all(void *ctx) {
     (void)ctx;
     return 1;
@@ -306,9 +308,134 @@ static int row_values(const CfgRow *row, const char **v, int cap) {
     return n;
 }
 
+static int hd_item(UiMenu *m, int index);
+
+// The window sizes and menu sizes every page is drawn at, and what they found.
+static const float FIT_ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
+static const uint32_t FIT_WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+typedef struct {
+    UiList l;
+    const char *lang;
+    int draws, tall;
+} Fit;
+
+// The page as it is now, focused on item, drawn at every size: no line cut or past the padding, the detail pane's
+// help above its facts.
+static void fit_draw(Fit *f, UiMenu *m, int item, const char *what) {
+    static UiTextSeen seen[400];
+    char where[200];
+    m->level[m->depth - 1].focus = item, m->follow = 1;
+    UiViewOptions vo = {0, "keyboard", 0};
+    for (int zw = 0; zw < 3 * 5; zw++) {
+        int z = zw / 5, w = zw % 5, n = 0;
+        ui_list_begin(&f->l, FIT_WIN[w][0], FIT_WIN[w][1], FIT_ZOOM[z]);
+        ui_text_record(seen, 400, &n);
+        ui_view_draw(&f->l, m, &vo);
+        ui_text_record(NULL, 0, NULL);
+        snprintf(where, sizeof where, "%s, %ux%u, size %d, %s", f->lang, FIT_WIN[w][0], FIT_WIN[w][1], z, what);
+        CHECK(n > 0 && n < 400);
+        CHECK(all_fit(&f->l, seen, n, where));
+        float room = ui_view_detail_room();   // the help above the facts, within the pane
+        CHECK(room >= -0.5f);
+        if (room < -0.5f && f->tall++ < 24)
+            rt_say("selftest: ui-menu-fit: %s: the help runs %.0f units into the facts", where, -room);
+        f->draws++;
+    }
+}
+
+// A table page's rows, each focused with each of its values.
+static void fit_rows(Fit *f, UiMenu *m, CfgStore *s, int page) {
+    char why[256], what[160];
+    for (int r = 0; r < CFG_TABLE.nrows; r++) {
+        const CfgRow *row = &CFG_TABLE.rows[r];
+        if (row->page != page) continue;
+        show_row(s, row);
+        const char *v[24];
+        int nv = row_values(row, v, 24);
+        for (int k = 0; k < nv; k++) {
+            if (v[k]) cfg_menu_set(s, r, v[k], why, sizeof why);
+            ui_menu_refresh(m, 1);
+            int item = -1;
+            for (int i = 0; i < m->nitems; i++)
+                if (m->items[i].kind == UI_IT_ROW && m->items[i].index == r) item = i;
+            CHECK(item >= 0);   // shown: its rules hold
+            snprintf(what, sizeof what, "row %s = %s", row->id, v[k] ? v[k] : "(link)");
+            fit_draw(f, m, item, what);
+        }
+        cfg_menu_restore(s, CFG_RESTORE_ALL, 0);
+    }
+}
+
+// HD rumble's page over a fake table of every option our strings name (ui.hd.opt.*), each family's card, the other
+// controllers' and the advanced settings shown.
+static const HdOption FIT_HD_OPTS[] = {
+    {"switch_bt_mode", "Bluetooth mode", "", "Detailed (5 ms)|Compatible", HD_OPT_CHOICE, 0, 1, 1, 0, 1, 0, 2, -1, 0},
+    {"dualsense_haptics", "Haptics", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 2, 0, 0, -1, 0},
+    {"dualsense_volume", "Strength", "", "", HD_OPT_INT, 10, 100, 5, 100, 2, 0, 0, -1, 0},
+    {"xbox_enabled", "HD Rumble on Xbox", "", "", HD_OPT_BOOL, 0, 1, 1, 1, 4, 0, 0, -1, 0},
+    {"gain", "Intensity", "", "", HD_OPT_INT, 25, 1000, 5, 100, 15, 1, 0, -1, 0},
+    {"low_boost", "Low boost", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 15, 1, 0, -1, 0},
+    {"usb_no_queue", "No queue", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"envelope_5ms", "5 ms", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"frequency_in_packet", "Pitch", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"frequency_both_bands", "Pitch both", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"crisp_notes", "Crisp", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"usb_interval_ms", "Interval", "", "10 ms|15 ms|20 ms|30 ms", HD_OPT_CHOICE, 0, 3, 1, 0, 1, 1, 1, -1, 0},
+    {"usb_auto_slow", "Slow", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 1, -1, 0},
+    {"bt_after_input", "After input", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 2, -1, 0},
+    {"bt_crisp_notes", "Crisp BT", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 1, 1, 2, -1, 0},
+    {"dualsense_crisp_notes", "Crisp DS", "", "", HD_OPT_BOOL, 0, 1, 1, 0, 2, 1, 0, -1, 0},
+    {"xbox_mode", "Mode", "", "RenHDrum|Direct", HD_OPT_CHOICE, 0, 1, 1, 0, 4, 1, 0, -1, 0},
+    {"xbox_strength", "Motor strength", "", "", HD_OPT_INT, 0, 200, 5, 100, 4, 1, 0, -1, 0},
+    {"xbox_detail", "Detail", "", "", HD_OPT_INT, 0, 100, 5, 50, 4, 1, 0, -1, 0},
+    {"xbox_accents", "Accents", "", "", HD_OPT_INT, 0, 100, 5, 50, 4, 1, 0, -1, 0},
+    {"xbox_trigger_mix", "Trigger mix", "", "", HD_OPT_INT, 0, 100, 5, 50, 4, 1, 0, -1, 0},
+};
+#define FIT_HD_N ((int)(sizeof FIT_HD_OPTS / sizeof *FIT_HD_OPTS))
+static int g_fit_hd[FIT_HD_N];
+static int fh_index(const char *key) {
+    for (int i = 0; i < FIT_HD_N; i++)
+        if (!strcmp(FIT_HD_OPTS[i].key, key)) return i;
+    return -1;
+}
+static int fh_count(void *ctx) { (void)ctx; return FIT_HD_N; }
+static int fh_at(void *ctx, int i, HdOption *o) { (void)ctx; return i >= 0 && i < FIT_HD_N ? (*o = FIT_HD_OPTS[i], 1) : 0; }
+static int fh_get(void *ctx, const char *k, int *v) { (void)ctx; int i = fh_index(k); return i >= 0 ? (*v = g_fit_hd[i], 1) : 0; }
+static int fh_set(void *ctx, const char *k, int v) { (void)ctx; int i = fh_index(k); return i >= 0 ? (g_fit_hd[i] = v, 1) : 0; }
+static void fh_reset(void *ctx) { (void)ctx; for (int i = 0; i < FIT_HD_N; i++) g_fit_hd[i] = FIT_HD_OPTS[i].def; }
+static void fh_status(void *ctx, char *out, size_t cap) { (void)ctx, snprintf(out, cap, "-"); }
+
+// A page a link opens, item by item: HD rumble's options with each value (a toggle's two, a choice's own, a number's
+// ends), with the other controllers and the advanced settings shown.
+static void fit_items(Fit *f, UiMenu *m, const char *page) {
+    char what[160];
+    int drawn[FIT_HD_N] = {0}, options = 0;
+    if (ui_menu_page_kind(m) == UI_PAGE_HD)
+        for (int show = UI_HD_OTHERS; show >= UI_HD_ADVANCED; show--) {
+            m->level[m->depth - 1].focus = hd_item(m, show);
+            if (m->level[m->depth - 1].focus >= 0) ui_menu_act(m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 0);
+            ui_menu_refresh(m, 1);
+        }
+    for (int i = 0; i < m->nitems; i++) {
+        if (!ui_menu_focusable(m, i) && i) continue;   // the first is drawn anyway: a page of facts only
+        HdOption o;
+        int k = m->items[i].index, opt = m->items[i].kind == UI_IT_HD && k >= 0 && pad_hd_page_option(k, &o);
+        int lo = opt ? o.min : 0, hi = opt ? (o.kind == HD_OPT_INT ? o.min + 1 : o.max) : 0, at = opt ? fh_index(o.key) : -1;
+        for (int v = lo; v <= hi; v++) {
+            if (at >= 0) g_fit_hd[at] = o.kind == HD_OPT_INT && v > lo ? o.max : v;
+            ui_menu_refresh(m, 1);
+            snprintf(what, sizeof what, "page %s, item %d%s", page, i, opt ? " (a value of it)" : "");
+            fit_draw(f, m, ui_menu_focusable(m, i) ? i : -1, what);
+        }
+        if (at >= 0) g_fit_hd[at] = o.def;
+        if (at >= 0) options += !drawn[at]++;
+    }
+    if (ui_menu_page_kind(m) == UI_PAGE_HD) CHECK_EQ(options, FIT_HD_N);   // every option drawn
+}
+
 static void t_menu_fit(Cpu *c) {
     (void)c;
-    char why[256], was[16], what[160];
+    char why[256], was[16];
     st_golden_fonts();
     int fonts = ui_fonts_open(why, sizeof why);
     if (!fonts) rt_say("selftest: ui-menu-fit: %s", why);
@@ -317,13 +444,12 @@ static void t_menu_fit(Cpu *c) {
     snprintf(was, sizeof was, "%s", ui_strings_code());
     const char *const *languages;
     int nlangs = ui_strings_languages(&languages);
-    static const float ZOOM[3] = {0.85f, 1.0f, 1.25f};   // menu-size small, medium, large
-    static const uint32_t WIN[5][2] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
-    static UiTextSeen seen[400];
-    UiViewOptions vo = {0, "keyboard", 0};
-    UiList l = {0};
-    int draws = 0;
+    fh_reset(NULL);
+    pad_hd_page_start(&(HdOptionsSource){.count = fh_count, .at = fh_at, .get = fh_get, .set = fh_set,
+                                         .reset = fh_reset, .status = fh_status, .version = 0x000702});
+    Fit f = {0};
     for (int g = 0; g < nlangs; g++) {
+        f.lang = languages[g];
         ui_strings_language(languages[g]), ui_fonts_prefer(ui_strings_face());
         CfgStore *s = fresh_store();
         for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
@@ -332,41 +458,27 @@ static void t_menu_fit(Cpu *c) {
         CHECK_EQ(m.ntabs, 7);   // Display, Graphics, Sound, Controls, Game, Interface, Advanced
         for (int t = 0; t < m.ntabs; t++) {
             ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
-            for (int r = 0; r < CFG_TABLE.nrows; r++) {
-                const CfgRow *row = &CFG_TABLE.rows[r];
-                if (row->page != m.tabs[t]) continue;
-                show_row(s, row);
-                const char *v[24];
-                int nv = row_values(row, v, 24);
-                for (int k = 0; k < nv; k++) {
-                    if (v[k]) cfg_menu_set(s, r, v[k], why, sizeof why);
-                    ui_menu_refresh(&m, 1);
-                    int item = -1;
-                    for (int i = 0; i < m.nitems; i++)
-                        if (m.items[i].kind == UI_IT_ROW && m.items[i].index == r) item = i;
-                    CHECK(item >= 0);   // shown: its rules hold
-                    m.level[m.depth - 1].focus = item, m.follow = 1;
-                    for (int zw = 0; zw < 3 * 5; zw++) {
-                        int z = zw / 5, w = zw % 5, n = 0;
-                        ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
-                        ui_text_record(seen, 400, &n);
-                        ui_view_draw(&l, &m, &vo);
-                        ui_text_record(NULL, 0, NULL);
-                        snprintf(what, sizeof what, "%s, %ux%u, size %d, row %s = %s", languages[g], WIN[w][0], WIN[w][1],
-                                 z, row->id, v[k] ? v[k] : "(link)");
-                        CHECK(n > 0 && n < 400);
-                        CHECK(all_fit(&l, seen, n, what));
-                        draws++;
-                    }
-                }
-                cfg_menu_restore(s, CFG_RESTORE_ALL, 0);
-            }
+            fit_rows(&f, &m, s, m.tabs[t]);
+        }
+        // the pages a link opens (as the link would: its own level over the first tab)
+        for (int p = 0; p < CFG_TABLE.npages; p++) {
+            int tab = 0;
+            for (int t = 0; t < m.ntabs; t++) tab |= m.tabs[t] == p;
+            if (tab) continue;
+            ui_menu_act(&m, (UiAct){UI_ACT_TAB, 0, 0}, 0);
+            m.level[m.depth++] = (UiLevel){p, -1, 0};
+            ui_menu_refresh(&m, 1);
+            if (ui_menu_page_kind(&m) == UI_PAGE_TABLE) fit_rows(&f, &m, s, p);
+            else fit_items(&f, &m, CFG_TABLE.pages[p].id);
+            m.depth--;
+            ui_menu_refresh(&m, 1);
         }
         ui_menu_free(&m);
         cfg_store_free(s);
     }
-    rt_log("selftest: ui-menu-fit: %d drawings checked", draws);
-    ui_list_free(&l);
+    pad_hd_page_stop();
+    rt_log("selftest: ui-menu-fit: %d drawings checked", f.draws);
+    ui_list_free(&f.l);
     ui_strings_language(was), ui_fonts_prefer(ui_strings_face());
 }
 
