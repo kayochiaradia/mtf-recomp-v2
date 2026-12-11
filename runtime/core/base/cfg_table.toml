@@ -253,6 +253,24 @@ max = 1
 help = "a guest thread waiting for a system service gives its core up, as on the console (threads.md)"
 
 [[option]]
+key = "thread-start-wait"
+env = "MTF_THREAD_START_WAIT"
+type = "int"
+default = "1000"
+min = 0
+max = 60000
+help = "ms svcStartThread waits at most for the new thread's host thread to reach the scheduler (to hold a core or wait for one), as the console's StartThread returns with the thread on it; past it StartThread returns and the log says so; 0: return at once, the earlier behaviour (threads.md#creating-and-starting)"
+
+[[option]]
+key = "thread-start-delay"
+env = "MTF_THREAD_START_DELAY"
+type = "int"
+default = "0"
+min = 0
+max = 10000
+help = "development: ms each new guest thread's host thread sleeps before it reaches the scheduler, which makes start-up races show at every run (threads.md#what-we-do-the-same-and-where-we-differ); 0: off"
+
+[[option]]
 key = "frames"
 env = "MTF_FRAMES"
 type = "int"

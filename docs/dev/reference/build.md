@@ -285,6 +285,8 @@ lists every value and where it came from; `mtf-recomp --help` lists every option
 | `trace-ipc` | `MTF_TRACE_IPC` | 0 | log every IPC request (the first of each service and command is always logged) and each RomFS read with its offset and size; `tools/survey/cra.py reads <log>` names the files of `42` read, with the time of their first read |
 | `fnprof` | `MTF_FNPROF` | 0 | record every guest function entered, in first-entry order with counts (`<log>-calls.tsv`) |
 | `ipc-yield` | `MTF_IPC_YIELD` | 1 | a thread waiting for a service gives its virtual core up, as on the console (`threads.md#virtual-cores`) |
+| `thread-start-wait` | `MTF_THREAD_START_WAIT` | 1000 | ms StartThread waits at most for the new thread to reach the scheduler, as on the console; 0: return at once, the earlier behaviour (`threads.md#creating-and-starting`) |
+| `thread-start-delay` | `MTF_THREAD_START_DELAY` | 0 | development: ms each new guest thread's host thread sleeps before it reaches the scheduler, to make start-up races show at every run (`threads.md#what-we-do-the-same-and-where-we-differ`) |
 | `frames` | `MTF_FRAMES` | 0 | end the run (exit 0) after this many presented frames; 0: no limit (`frame-pipeline.md#measuring-a-run`) |
 | `seconds` | `MTF_SECONDS` | 0 | end the run (exit 0) at the first present this many seconds after the start; 0: no limit |
 | `gpu` | `MTF_GPU` | `null` | the graphics back end: `null` only in this build (`gfx-backend.md`) |

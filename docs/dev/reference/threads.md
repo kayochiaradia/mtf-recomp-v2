@@ -20,6 +20,19 @@ then enters the guest entry with `x0 = arg` and `sp = stack_top`. Thread ids sta
 guest thread that returns from its entry function ends the process (exit 71): on the console it would run into the
 SDK's own exit path, which never returns.
 
+`svcStartThread` returns once the new thread has reached the scheduler: it holds a virtual core or waits in the queue
+for one. Horizon's StartThread puts the thread on its scheduler before it returns, so a thread with a free core runs
+at once and one without is queued before its creator's next instruction; here the system starts the host thread some
+time later (a fraction of a millisecond, more on a busy PC), and a creator that went on at once could reuse what it
+passed the thread before the thread existed (the boot does: [below](#what-we-do-the-same-and-where-we-differ)). The
+creator waits with the kernel lock released (on a condition variable, no spinning) and keeps its own core, as a
+thread in an SVC does; the new host thread sets the flag under the lock just before it takes or queues for its core.
+The wait is bounded by `thread-start-wait` (1000 ms): past it StartThread returns, the log says `kernel: thread ...
+did not reach the scheduler within N ms`, and the thread runs when its host thread gets there. `thread-start-wait 0`
+returns at once, the earlier behaviour. The callers of `thread_start_locked` (`svcStartThread`, the main thread's
+start, the system process's threads) hold nothing the lock's release would invalidate; the flag the creator waits on is
+on its own stack, because a thread that started may also have run and ended before the creator looks again.
+
 The thread object is signalled when the thread exits (WaitSynchronization on a thread handle waits for its end). The
 host thread's resources are freed when the last reference goes; the start block a new host thread reads is owned by
 that thread (it frees it), so a thread that exits at once never leaves its creator reading freed memory.
@@ -126,19 +139,34 @@ migrates threads between the cores of their masks. A thread in an SVC wait is of
 | Cores | six, held only while running guest code | no timer preemption: a better thread takes a core at the holder's next checkpoint, not at once; equals do not round-robin |
 | Thread limit | 96 | nxnative's figure (FreeThreadCount), not measured on a console |
 | IPC | the client blocks | the service runs on the client's host thread; the yield gives the core up meanwhile |
+| Start | StartThread returns with the thread on the scheduler: on a core or queued for one | the creator waits for the new host thread (at most `thread-start-wait`); the console's StartThread has no such wait, its scheduler is in the kernel |
 
-**Measured: the boot's thread-argument race.** `main`'s boot stub starts a thread and then reuses the stack slots that
-thread reads its arguments from, after `nn::ro::Initialize`'s IPC round trips. On the console those round trips block
-the starting thread, so the new thread has long read its arguments. An earlier state of this phase's code crashed in 3
-of 10 boots with `ipc-yield=0` (no log of that run is kept), which is why the yield was written. At the final state
-(2026-12-06, machine of `build.md`): `ipc-yield=0` 0 of 50 boots crashed (40 `avx2`, 10 `noavx2`; logs
-`build/logs/race-ipc-yield*.txt`), the default 0 of 10. The race is not reproduced now; the yield stays the default
-because it is what the console does, not because a measurement still needs it.
+**Measured: the boot's thread-argument race.** `nnMain`'s helper at `main+0x660` builds one 24-byte argument record
+on its own stack and starts six unpacker threads (`0x53` to `0x58`, one per core 0..5, priority 47) with that one
+record; after the sixth start and a few file system and loader requests it clears the record (`main+0xa04`,
+`main+0xa10`) and builds a `rom:/...` string in it. Each unpacker reads the record's second word and dereferences it
+before its first call (`main+0xdfc`, `+0x16e8`, `+0x1a3c`, `+0x1dc0`, ...): one that reads it after the clear faults at
+address 0 or at the string's bytes (`0x6d6f7208`: `08 'r' 'o' 'm'`), `lr sdk+0x149c70` (the SDK's call of the thread
+function), exit 78. On the console StartThread returns with each unpacker on the scheduler and five of them on free
+cores, so they read the record long before `main` reaches the clear. Here StartThread returned as soon as the host
+thread was requested (`thread_start_locked`), and a host thread the system started late missed the record: about 1
+boot in 50 with `ipc-yield=0` (the investigation, 2026-12-11: `build/codex/bootcrash/last.md`; 8 crashed runs, all
+with `ipc-yield=0`). Earlier states: 3 of 10 boots with `ipc-yield=0` in this phase's first code (no log kept), which
+is why the yield was written; 0 of 50 (2026-12-06, logs `build/logs/race-ipc-yield*.txt`).
+
+StartThread now waits for the scheduler ([Creating and starting](#creating-and-starting)). Measured 2026-12-11
+(machine of `build.md`, a 6 s boot each, `build/scratch/thread-start/`): with every new host thread held back 50 ms
+(`thread-start-delay 50`), the earlier path (`thread-start-wait 0`) crashed 3 of 3 boots with `ipc-yield=0` (thread
+`0x56` on core 3, `lr sdk+0x149c70`) and 2 of 2 with `ipc-yield=1`: the yield does not cover a late host thread. The
+new path booted 3 of 3 and 2 of 2. Without the delay, the new path booted 60 of 60 with `ipc-yield=0` (48 `avx2`, 12
+`noavx2`), no start past its bound; the first frame came at 0.39 s (median; 0.39 to 0.49) against 0.40 s (0.38 to 0.65)
+for 20 boots of the earlier path, none of which crashed.
 
 ## Options
 
-`ipc-yield` (default 1, as the console blocks a client in IPC; 0 keeps the core through requests), `timeout`, `hang`,
-`trace-svc` (`build.md#options`).
+`ipc-yield` (default 1, as the console blocks a client in IPC; 0 keeps the core through requests), `thread-start-wait`
+(default 1000 ms: StartThread's bound; 0 returns at once, the earlier behaviour), `thread-start-delay` (development:
+every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, `trace-svc` (`build.md#options`).
 
 ## How to test it
 
@@ -147,6 +175,7 @@ because it is what the console does, not because a measurement still needs it.
 | Test | Checks |
 |---|---|
 | `threads` | create, start, exit, priorities and their limits, core masks and their errors, thread ids, TLS (`TPIDRRO`, the TLR), waiting on a thread's end |
+| `thread-start` | with every new host thread held back 60 ms (`thread-start-delay`): StartThread returns with the thread on the scheduler and after the delay; with `thread-start-wait 0` before it; with a 10 ms bound at the bound, the thread still running later |
 | `mutex` | contended ArbitrateLock/Unlock across threads, hand-over order by priority, the tag and waiters bit |
 | `condvar` | WaitProcessWideKeyAtomic with signal one and all, timeouts, the key's word after a timeout and after the signal |
 | `arbiter` | the four wait types and three signal types, `value - 2`, alignment and timeout errors |
@@ -163,8 +192,9 @@ threads"): 256 MiB are reserved per thread and only what the thread's deepest ca
 ## Known problems
 
 - No timer preemption or round-robin among equal priorities; a later phase adds them if a game depends on them.
-- The boot stub's argument race depends on timing (above); it is not reproduced at the final state, with or without
-  the yield, but nothing in the runtime forbids it.
+- The boot stub's unpackers still race `main` as they do on the console: StartThread's wait removes the late host
+  thread, not the race. With `ipc-yield=0` the unpacker on core 0 (`main`'s core) runs only when `main` gives the core
+  up, which the console does at every IPC request (`ipc-yield=1`); no crash was seen this way (60 of 60 boots above).
 - `SetThreadActivity` and `GetThreadContext3` have no handler (not reached).
 
 ## Code files

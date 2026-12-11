@@ -1,7 +1,9 @@
 // Self-tests of threads: create / start / exit, priority and core-mask checks, TLS, the thread handle signalled when
-// it ends. doc: docs/dev/reference/threads.md#how-to-test-it
+// it ends, StartThread returning with the thread on the scheduler. doc: docs/dev/reference/threads.md#how-to-test-it
+#include "base/cfg.h"
 #include "base/result.h"
 #include "hostfn.h"
+#include "kernel/kernel.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
 #include "selftest.h"
@@ -98,9 +100,58 @@ static void t_create(Cpu *c) {
     CHECK_EQ(st_svc(c, 0x10, 0), 0);
 }
 
+// StartThread returns with the new thread on the scheduler (holding a core or queued for one), however late its host
+// thread starts: thread-start-delay holds every new host thread back 60 ms. thread-start-wait 0 returns before it, the
+// earlier behaviour; a wait shorter than the delay returns at its bound and the thread still runs.
+static uint32_t start_late(Cpu *c, uint64_t entry, uint64_t stack, const char *wait_ms, uint64_t *took_ms) {
+    cfg_set("thread-start-wait", wait_ms, "self-test");
+    uint64_t arg = st_alloc(0x1000);
+    if (st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)40, (uint64_t)5)) return 0;
+    uint32_t h = (uint32_t)c->x[1];
+    uint64_t t0 = plat_now_ns();
+    if (st_svc(c, 0x09, 1, (uint64_t)h)) return 0;
+    *took_ms = (plat_now_ns() - t0) / 1000000ull;
+    return h;
+}
+
+static int ran_and_closed(Cpu *c, uint32_t h) {
+    uint64_t hs = st_alloc(0x1000);
+    *(uint32_t *)(uintptr_t)hs = h;
+    int ok = st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)2000000000) == 0;
+    return st_svc(c, 0x16, 1, (uint64_t)h) == 0 && ok;
+}
+
+static void t_start_waits(Cpu *c) {
+    uint64_t entry = 0;
+    RtModule m = rt_hostfn_module();
+    for (uint64_t i = 0; i < m.count; i++)
+        if (m.fns[i] == worker) entry = m.addrs[i];
+    uint64_t stack = st_alloc(0x10000) + 0x10000, took = 0;
+    cfg_set("thread-start-delay", "60", "self-test");
+    uint32_t h = start_late(c, entry, stack, "1000", &took);
+    CHECK(h != 0);
+    CHECK_EQ(kern_thread_scheduled(h), 1);   // on the scheduler when StartThread returned
+    CHECK(took >= 60);
+    CHECK(ran_and_closed(c, h));
+    h = start_late(c, entry, stack, "0", &took);   // the switch: back to returning at once
+    CHECK(h != 0);
+    CHECK_EQ(kern_thread_scheduled(h), 0);
+    CHECK(took < 60);
+    CHECK(ran_and_closed(c, h));
+    h = start_late(c, entry, stack, "10", &took);   // the bound passes: StartThread returns, logged, the thread runs
+    CHECK(h != 0);
+    CHECK_EQ(kern_thread_scheduled(h), 0);
+    CHECK(took >= 10 && took < 60);
+    CHECK(ran_and_closed(c, h));
+    CHECK_EQ(kern_thread_scheduled(0x1234), -1);
+    cfg_set("thread-start-delay", "0", "self-test");
+    cfg_set("thread-start-wait", "1000", "self-test");
+}
+
 static void setup(void) { st_guest_fn("<selftest thread worker>", worker); }
 
 const SelfTest st_threads[] = {
     {"threads", setup, t_create},
+    {"thread-start", NULL, t_start_waits},   // the worker is registered by the setup above
     {NULL, NULL, NULL},
 };

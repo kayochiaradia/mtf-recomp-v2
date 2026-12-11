@@ -39,6 +39,8 @@ struct RtThread {
     int sys;                           // 1: a thread of the system process (threads.md#the-system-process)
     uint64_t mask;
     uint32_t self_handle;              // the handle CreateThread returned (0 for none), for reports
+    int scheduled;                     // its host thread has reached the scheduler: holds a core or waits for one
+    int *start_done;                   // set while StartThread waits for that (threads.md#creating-and-starting)
     PlatCond cv;
     PlatThread *host;
     // waiting

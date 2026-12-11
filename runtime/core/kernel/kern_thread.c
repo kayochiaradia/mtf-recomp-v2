@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "base/log.h"
 #include "base/mem_account.h"
 #include "platform/plat_jmp.h"
@@ -23,6 +24,7 @@
 #define FIRST_THREAD_ID 0x51
 
 static PlatMutex G = PLAT_MUTEX_INIT;
+static PlatCond g_start_cv = PLAT_COND_INIT;   // a started thread reached the scheduler (thread_start_locked)
 static KProcessInfo g_proc;
 // The system process: the console's system modules run their own threads on cores the application does not have. Here
 // it holds the threads that run console server code the SDK carries (the audio renderer's server, audio_server.c). Its
@@ -325,8 +327,16 @@ static void host_main(void *p) {
     t->host_stack_lo = stack_lo, t->host_stack_hi = stack_hi;
     Cpu *c = t->cpu;
     rt_fpcr_sync(c);
+    long long delay = cfg_int("thread-start-delay");   // development: a host thread that starts late
+    if (delay > 0) plat_sleep_ns((uint64_t)delay * 1000000ull);
     if (!plat_setjmp(tls_exit)) {
         kern_lock();
+        t->scheduled = 1;   // from here it holds a core or waits in the queue for one: StartThread may return
+        if (t->start_done) {
+            *t->start_done = 1;
+            t->start_done = NULL;
+            plat_cond_broadcast(&g_start_cv);
+        }
         core_take_locked(t);
         kern_unlock();
         c->pc = t->entry;
@@ -340,21 +350,53 @@ static void host_main(void *p) {
     // ExitThread resumes here after bookkeeping. The jump restores only the frame and stack.
 }
 
+// Horizon's StartThread puts the thread on the scheduler before it returns: a thread with a free core runs at once,
+// one without waits in the queue, and either way it is there before its creator's next instruction. Here the thread
+// runs on a host thread the system starts later; StartThread waits (G released) until that host thread has reached
+// the scheduler, at most thread-start-wait ms. Without the wait the creator may go on long before the thread exists
+// and reuse what it passed it: the boot's six unpackers read one record on main's stack
+// (doc: docs/dev/reference/threads.md#creating-and-starting).
+//
+// Callers hold G and must hold nothing G's release would invalidate (svc_start_thread, kern_run_main,
+// kern_sys_thread_start: each holds only the thread, whose own reference keeps it until it exits). The flag the wait
+// reads is on the caller's stack: the thread may have run and ended by the time the caller looks again.
 uint32_t thread_start_locked(RtThread *t) {
     if (t->state != TS_CREATED) return R_INVALID_STATE;
     t->state = TS_RUNNABLE;
     char name[32];
     snprintf(name, sizeof name, "guest-%llx", (unsigned long long)t->id);
+    long long wait_ms = cfg_int("thread-start-wait");
+    int done = 0;
+    t->start_done = wait_ms > 0 ? &done : NULL;
     t->obj.refs++;   // the running thread holds itself until it exits
     t->host = plat_thread_start(host_main, t, HOST_STACK, name);
     if (!t->host) {
         t->state = TS_CREATED;
+        t->start_done = NULL;
         t->obj.refs--;
         return R_OUT_OF_RESOURCE;
     }
     plat_thread_detach(t->host);
     t->host = NULL;
+    if (wait_ms <= 0) return R_OK;
+    uint64_t start = plat_now_ns(), end = start + (uint64_t)wait_ms * 1000000ull;
+    for (uint64_t now = start; !done && now < end; now = plat_now_ns()) plat_cond_wait_ns(&g_start_cv, &G, end - now);
+    if (!done) {
+        // Not there yet, so it has not run: its own reference keeps t. It will reach the scheduler later.
+        t->start_done = NULL;
+        rt_say("kernel: thread %#llx did not reach the scheduler within %lld ms of StartThread; StartThread returns "
+               "without it (thread-start-wait, threads.md#creating-and-starting)",
+               (unsigned long long)t->id, wait_ms);
+    }
     return R_OK;
+}
+
+int kern_thread_scheduled(uint32_t handle) {
+    kern_lock();
+    RtThread *t = (RtThread *)handle_get_locked(handle, KO_THREAD);
+    int r = t ? t->scheduled : -1;
+    kern_unlock();
+    return r;
 }
 
 void thread_exit_self(void) {

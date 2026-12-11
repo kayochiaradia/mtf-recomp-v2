@@ -43,6 +43,10 @@ void kern_core_enter(void);
 // Its handle goes to *handle when not NULL. doc: docs/dev/reference/threads.md#the-system-process
 uint32_t kern_sys_thread_start(uint64_t entry, uint64_t arg, uint64_t stack_top, int prio, uint32_t *handle);
 int kern_self_is_system(void);                   // 1 on a thread of the system process
+// 1 once the thread of a handle has reached the scheduler (holds a core or waits for one), 0 before (created, or
+// started with thread-start-wait 0 or past its bound), -1 when the handle is no thread's. For the self-tests.
+// doc: docs/dev/reference/threads.md#creating-and-starting
+int kern_thread_scheduled(uint32_t handle);
 
 // ---- objects and handles, for system services (sdk/ipc). A KObject is reference counted; a handle holds one
 // reference. doc: docs/dev/reference/kernel.md#handles

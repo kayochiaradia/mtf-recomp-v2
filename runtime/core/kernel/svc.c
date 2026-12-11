@@ -101,9 +101,10 @@ static void svc_start_thread(Cpu *c, RtThread *t) {
     (void)t;
     kern_lock();
     RtThread *n = thread_handle((uint32_t)c->x[0]);
+    uint64_t id = n ? n->id : 0;   // read now: the start waits with the lock released, and n may end by its return
     uint32_t r = n ? thread_start_locked(n) : R_INVALID_HANDLE;
     kern_unlock();
-    if (n && !r) rt_log("kernel: StartThread %#llx (handle %#x)", (unsigned long long)n->id, (uint32_t)c->x[0]);
+    if (n && !r) rt_log("kernel: StartThread %#llx (handle %#x)", (unsigned long long)id, (uint32_t)c->x[0]);
     ret(c, r);
 }
 
