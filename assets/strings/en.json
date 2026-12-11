@@ -40,6 +40,12 @@
   "setting.present-mode.choice.mailbox.help": "The newest picture is shown at each refresh, without a queue: no tearing and no added delay.",
   "setting.present-mode.choice.immediate": "Immediate",
   "setting.present-mode.choice.immediate.help": "Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear.",
+  "setting.slot-phase.label": "Picture timing",
+  "setting.slot-phase.help": "When each finished picture goes to the screen. The game keeps its own 60 frames a second either way; this decides how long a picture that is ready waits for its turn, which is part of how soon the game answers a button.",
+  "setting.slot-phase.choice.follow": "Follow the game",
+  "setting.slot-phase.choice.follow.help": "The 60 Hz turns move, a fraction of a millisecond a frame, to just after the game sends each picture: a ready picture waits about 2 to 8 ms instead of anything up to a whole frame. A picture the game sends late is shown that soon after it, instead of a frame later.",
+  "setting.slot-phase.choice.fixed": "Console clock",
+  "setting.slot-phase.choice.fixed.help": "The turns stay on one fixed 60 Hz clock, as the console's display does: a ready picture waits for the next turn, 0 to 17 ms by chance, and a picture the game sends late waits one whole frame more.",
 
   "setting.vk-device.label": "Graphics card",
   "setting.vk-device.help": "The graphics card that draws the game, when this PC has more than one that can.",

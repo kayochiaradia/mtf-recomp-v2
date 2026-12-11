@@ -14,6 +14,8 @@
 #include "base/perf_frames.h"
 #include "input/pad.h"
 #include "input/pad_hd_page.h"
+#include "nvn/nvn_front.h"
+#include "nvn/nvn_pace.h"
 #include "platform/platform.h"
 #include "selftest.h"
 #include "stb_image.h"
@@ -443,6 +445,7 @@ static void t_mailbox(Cpu *c) {
 static void t_appliers(Cpu *c) {
     (void)c;
     CfgStore *s = fresh_store(), *was = cfg_main_swap(s);
+    nvn_pace_settings();
     vk_present_settings();
     vk_live_settings();
     ui_settings();
@@ -456,6 +459,11 @@ static void t_appliers(Cpu *c) {
     vk_present_wanted(&mode, &full, &remake);
     CHECK(mode == VK_PM_IMMEDIATE && remake == 1);             // the swapchain is made again with the other mode
     SET("present-mode", "mailbox");
+    SET("slot-phase", "follow");   // the window's next present places its slot by follow's rule
+    CHECK_EQ(nvn_pace_mode(), NVN_SLOT_FOLLOW);
+    SET("slot-phase", "fixed");
+    CHECK_EQ(nvn_pace_mode(), NVN_SLOT_FIXED);
+    SET("slot-phase", "follow");
     SET("fullscreen", "1");
     vk_present_wanted(&mode, &full, &remake);
     CHECK(full == 1 && mode == VK_PM_MAILBOX);
@@ -479,6 +487,7 @@ static void t_appliers(Cpu *c) {
     CHECK(cfg_menu_restore(s, CFG_RESTORE_ALL, 0) > 0);
     vk_present_wanted(&mode, &full, &remake);
     CHECK(mode == VK_PM_FIFO && full == 0);
+    CHECK(!strcmp(nvn_pace_mode_name(nvn_pace_mode()), cfg_str("slot-phase")));   // the table's default
     CHECK(vk_mem_trim_set(-1) == 1 && vk_indirect_set(-1) == 1 && vk_viewport_fix_set(-1) == 1);
     CHECK(g_vkcfg.translate == 1 && g_vkcfg.serial == 0 && ui_size_percent() == 100);
     CHECK(ui_perf_mode() == UI_PERF_OFF && ui_perf_corner() == UI_PERF_TOP_RIGHT && perf_frames_on() == 0);

@@ -7,10 +7,13 @@
 // the HDR metadata (+0x38) and the textures (+0x68); its getters, SetCrop and SetNumActiveTextures are its own code.
 // What we do: Initialize writes those fields as the driver does (and its tag at +0x210, a word none of them reaches),
 // so the driver's own procedures run on them (kind D). The display is a host clock: present slots one period
-// (1/60 s) times the interval apart; a present late by less than a period takes the next slot (the console's rule);
-// later than that starts a new phase; interval 0 shows at once (nvn_pace.c). A texture comes back when the next
-// present replaces it on screen (that present's slot): AcquireTexture waits until then; its sync is signaled when it
-// returns (the console's sync can signal after the call returns, letting the CPU run ahead a little further).
+// (1/60 s) times the interval apart, placed by the slot-phase setting (nvn_pace.c): fixed keeps the first present's
+// phase and a present late by less than a period takes the next slot (the console's rule), later than that starts a
+// new phase; follow slides the slots toward the game's present plus what a picture needs (the back end's recent
+// present-to-GPU-done cost) and shows a late present that much after it. Interval 0 shows at once. A texture comes
+// back when the next present replaces it on screen (that present's slot): AcquireTexture waits until then; its sync
+// is signaled when it returns (the console's sync can signal after the call returns, letting the CPU run ahead a
+// little further).
 // Idea from mkw-recomp 6de36c19 runtime/gfx/nvn (window pacing), MIT; the code is new.
 #include <stdint.h>
 #include <string.h>
@@ -29,6 +32,7 @@ struct NvnWindow {
     int next;                          // the texture AcquireTexture gives next
     int shown;                         // the texture on screen, -1 none
     uint64_t back_at[MAX_TEXTURES];    // when each texture comes back from the display (nvn_now_ns); ON_SCREEN
+    uint8_t waited[MAX_TEXTURES];      // its last acquire waited for the display: its present is paced by the slots
     NvnPace pace;                      // the slots: the phase, late presents, new phases
     uint64_t frames;
 };
@@ -124,6 +128,7 @@ NVN_HOST(nvnWindowAcquireTexture) {
     if (w->back_at[i] == ON_SCREEN)   // the console's acquire would wait for a present that cannot come
         nvn_fail("nvnWindowAcquireTexture", "texture %d is on screen and no other texture can replace it", i);
     uint64_t at = w->back_at[i];
+    w->waited[i] = at > now;
     if (at > now) {
         NVN_WAIT_BEGIN();
         plat_sleep_until(plat_now_ns() + (at - now));   // precise-wait: kernel.md#sleeping-until-a-deadline
@@ -143,7 +148,14 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     NvnWindow *w = nvn_obj_get(&nvn_fam_window, window, "nvnQueuePresentTexture");
     if (index < 0 || index >= field32(window, 0x20)) nvn_fail("nvnQueuePresentTexture", "texture %d of %d", index, field32(window, 0x20));
     int interval = field32(window, 0x28);
-    uint64_t now = nvn_now_ns(), slot = nvn_pace_slot(&w->pace, now, interval);
+    uint64_t now = nvn_now_ns(), slot;
+    if (nvn_pace_mode() == NVN_SLOT_FOLLOW) {   // frame-pipeline.md#pacing
+        const GfxBackend *be = gfx_backend();
+        uint64_t target = nvn_pace_target(be->present_cost ? be->present_cost() : 0);
+        slot = nvn_pace_follow(&w->pace, now, interval, target, index < MAX_TEXTURES && w->waited[index]);
+    } else {
+        slot = nvn_pace_slot(&w->pace, now, interval);
+    }
     if (w->shown >= 0 && w->shown != index) w->back_at[w->shown] = slot;
     w->back_at[index] = ON_SCREEN, w->shown = index;
     GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval};
@@ -157,9 +169,16 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
 static void report_one(void *rec, void *ctx) {
     (void)ctx;
     const NvnWindow *w = rec;
-    rt_log("nvn: window %llu: %llu presents, %llu a little late (next slot), %llu a period late or more (new phase)",
-           (unsigned long long)w->h.serial, (unsigned long long)w->frames, (unsigned long long)w->pace.late,
-           (unsigned long long)w->pace.phase_restarts);
+    const NvnPace *p = &w->pace;
+    rt_log("nvn: window %llu: %llu presents, %llu a little late (%s), %llu a period late or more (new phase)",
+           (unsigned long long)w->h.serial, (unsigned long long)w->frames, (unsigned long long)p->late,
+           nvn_pace_mode() == NVN_SLOT_FOLLOW ? "shown a target after the present" : "next slot",
+           (unsigned long long)p->phase_restarts);
+    if (p->moved_earlier || p->moved_later || p->held)
+        rt_log("nvn: window %llu: slot-phase follow moved %llu slots earlier and %llu later (%+.2f ms in all), kept %llu on "
+               "the grid (the game waited for their texture)", (unsigned long long)w->h.serial,
+               (unsigned long long)p->moved_earlier, (unsigned long long)p->moved_later, p->moved_ns / 1e6,
+               (unsigned long long)p->held);
 }
 void nvn_window_report(void) {
     nvn_obj_each(&nvn_fam_window, report_one, NULL);

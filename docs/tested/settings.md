@@ -195,6 +195,7 @@ its first commit (both variants).
 | Setting | Read where | Saved, read at the next start | Its effect in the module (self-tests) |
 |---|---|---|---|
 | `present-mode` | `vk_present.c`: `g_o.present_mode`, set at the start and by its applier | `settings-next-start` | `ui-appliers` (the applier asks for the swapchain to be made again); `present-mode` (the mode picked from what a surface offers) |
+| `slot-phase` | `nvn_pace.c`: its mode, set at the start and by its applier (`nvn_pace_settings`), read at each present of the window | `settings-next-start` | `ui-appliers` (the row's change reaches the window's next present); `present-slot-follow` (`follow`'s rule on a made-up clock; `fixed` the same slots as the rule before the row on 20,000 made-up presents) |
 | `precise-wait` | `platform` `plat_sleep_until`, at each frame-pacing wait (command line and environment only: no menu row) | not a menu row | `present-precise-wait` (never early; median lateness 0.001 ms against 0.321 ms) |
 | `fullscreen` | `vk_present.c`: `g_fullscreen`, the window's mode changed on the present thread | (default) | `ui-appliers` |
 | `cursor-hide` | `desktop.c`: its copy, set at the start and by its applier, read four times a second | `settings-next-start` (the desktop's copy at the next start) | `window-appliers` (the menu's change and Restore reach the copy); `window-cursor-rule` (2.5 s at rest, a controller, the menu, the focus) |
@@ -247,3 +248,12 @@ pictures over 17 ms against 196 to 260 with `precise-wait=0` and 211 to 699 on f
 `precise-wait` was not shown with FIFO (precf 612 / 544 / 503 against fifo0 591 / 628). `late-frame=now` showed frames off the 60 Hz grid far more often than the console's rule in every
 comparison and `low-latency=on` measured a 31.7 ms budget, over one period: both removed (`vk-present.md#measured`,
 `../research/present-modes.md#what-v2-measured`).
+
+`slot-phase` (2026-12-10, branch `slot-phase`, `avx2`, main menu route of plano-17, 80 s runs): the row changes where
+the slots sit. Its effect, from the runs' logs and frame tables (frames from 2700): with `follow` the log counts 3,183
+to 3,254 slots moved earlier, 792 to 799 later and 261 to 336 kept on the grid, and 313 to 316 presents shown a target
+after themselves (`fixed`: 13 to 81 a little late, no such line); the wait from GPU done to shown, p50 7.58 and
+7.92 ms against 9.61 to 15.45 with `fixed`. Those runs had the monitor off, so whether it is better was not judged:
+plano-17's acceptance (pre-registered: press to picture, the slot's wait, spacing, the serve route) needs the
+observer of a monitor that is on, and the default stays `fixed` (`../dev/reference/frame-pipeline.md#measured-slot-phase`).
+Through the menu in the game: not proven (the live change is proven by `ui-appliers`).

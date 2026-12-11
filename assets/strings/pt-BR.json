@@ -40,6 +40,12 @@
   "setting.present-mode.choice.mailbox.help": "A imagem mais nova é mostrada a cada atualização, sem fila: sem cortes e sem atraso a mais.",
   "setting.present-mode.choice.immediate": "Imediato",
   "setting.present-mode.choice.immediate.help": "Cada imagem é mostrada na hora, mesmo no meio de uma atualização: o menor atraso, mas a imagem pode cortar.",
+  "setting.slot-phase.label": "Tempo das imagens",
+  "setting.slot-phase.help": "Quando cada imagem pronta vai para a tela. O jogo mantém os seus 60 quadros por segundo nos dois casos; isto decide quanto uma imagem pronta espera pela sua vez, o que faz parte de quão cedo o jogo responde a um botão.",
+  "setting.slot-phase.choice.follow": "Seguir o jogo",
+  "setting.slot-phase.choice.follow.help": "As vagas de 60 Hz andam, uma fração de milissegundo por quadro, para logo depois de o jogo mandar cada imagem: a imagem pronta espera cerca de 2 a 8 ms em vez de até um quadro inteiro. Uma imagem que o jogo manda atrasada aparece esse tanto depois dela, em vez de um quadro depois.",
+  "setting.slot-phase.choice.fixed": "Relógio do console",
+  "setting.slot-phase.choice.fixed.help": "As vagas ficam num relógio fixo de 60 Hz, como na tela do console: a imagem pronta espera a próxima vaga, de 0 a 17 ms ao acaso, e uma imagem que o jogo manda atrasada espera um quadro inteiro a mais.",
 
   "setting.vk-device.label": "Placa de vídeo",
   "setting.vk-device.help": "A placa de vídeo que desenha o jogo, quando este PC tem mais de uma que consegue.",

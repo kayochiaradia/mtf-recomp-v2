@@ -182,7 +182,7 @@ static const GfxBackend g_be = {
     .device = be_device, .pool = be_pool, .map = be_map, .texview = be_texview, .sampler = be_sampler,
     .shader = be_shader, .program = be_program, .submit = be_submit, .fence = be_fence, .completed = be_completed,
     .wait = be_wait, .present = be_present, .read_texels = be_read_texels, .write_texels = be_write_texels,
-    .host_write = be_host_write, .finish = be_finish,
+    .host_write = be_host_write, .finish = be_finish, .present_cost = vk_present_cost,
 };
 
 const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) {

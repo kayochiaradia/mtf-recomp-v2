@@ -21,6 +21,14 @@ The present thread waits for each frame's job to complete; then, in every presen
 time the front end gave the frame (`frame-pipeline.md#pacing`: the window's 60 Hz slots), saves it when its number is
 in `--shots`, and shows it.
 
+What a picture needs, for `slot-phase = follow`'s target: for each paced frame (a display time other than 0) the time
+from the game's present call (its job's enqueue, on the game's thread inside `nvnQueuePresentTexture`) to the moment
+the completion thread published that job as done (`vk_sync_done_ns`, a ring of the last 1,024 values: the present
+thread may come to a frame late, after the slot of the one before). The last 64 are kept; their 95th percentile, once
+16 are known, is `GfxBackend.present_cost` (`vk_present_cost`), read by the front end at each present. In the frame
+table it is `present_to_done_ms`. Measured in the main menu (2026-12-10, `fixed`, from the analyst's run V-1's
+tables): p50 1.53, p90 4.57, p95 6.39 ms.
+
 While the overlay shows something (the settings menu or the performance monitor) and the game's next frame is
 overdue, half a period past when it was due (the last picture shown plus its interval's periods), the present thread
 shows the last picture again with the newest list over it, then again every period while none comes (`reshow`), so
@@ -29,7 +37,8 @@ new frame: with the performance monitor on, a picture went to the screen again b
 pace (2,617 times in 9,599 frames in the owner's session of that day), one more present queued ahead of the next frame
 under FIFO (`docs/dev/symptoms.md`). Measured with the owner's settings (performance monitor at Dev, full screen,
 pt-BR; main menu, 80 s, the monitor off; 2026-12-10): 342 pictures shown again in 4,525 frames with the build before
-the change, present thread CPU 0.80 ms a frame; after it 9 in 4,676, 0.15 ms a frame.
+the change, present thread CPU 0.80 ms a frame; after it 9 in 4,676 (`fixed`) and 8 in 4,628 (`follow`), 0.15 and
+0.51 ms a frame.
 
 ### The window
 
@@ -73,9 +82,10 @@ Measured: `#measured` and `docs/tested/settings.md`.
 ### Frame pacing
 
 Two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
-is off screen (its replacement's slot), and the present thread waits for each picture's slot (`#the-frame`). A present
-late by less than a period takes the next slot, as on the console (`frame-pipeline.md#pacing`); there is no option for
-it. Both waits sleep with `plat_sleep_until`, which `precise-wait` (default 1) makes a high-resolution timer kept per
+is off screen (its replacement's slot), and the present thread waits for each picture's slot (`#the-frame`). Where the
+slots sit is `slot-phase` (`frame-pipeline.md#pacing`): `fixed`, the console's clock, where a present late by less than
+a period takes the next slot; or `follow`, where the slots move toward a target after the game's present, 0.25 ms a
+frame at most, and a late present is shown a target after it. Both waits sleep with `plat_sleep_until`, which `precise-wait` (default 1) makes a high-resolution timer kept per
 thread plus a short spin instead of a timer made for each wait (`kernel.md#sleeping-until-a-deadline`); `precise-wait =
 0` is the console build's old waits. How even
 the pictures come out is measured on the serve route: `tools/gfx/hw_measure.py --route serve` (a match's serves, the
@@ -111,8 +121,9 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
 - `<log>-vk-frames.tsv`, one line per frame shown: frame, display time, queued-to-done and done-to-shown times, the
   time shown, the frame's GPU work, and what the back end did since the previous line: pipelines made and their
   time, MiB of texture uploads, recording time, the game's waits for the GPU, pipelines made ahead (`prewarm`) and
-  the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`: `vk-pipelines.md#made-ahead`). That
-  names a slow frame's cause.
+  the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`: `vk-pipelines.md#made-ahead`); last,
+  the game's present call to the frame's GPU work done (`present_to_done_ms`, `#the-frame`). That names a slow
+  frame's cause.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
   `<log>-frames.tsv`, and the longest gaps with those columns.
@@ -129,6 +140,9 @@ The display scans out the presented texture at the next 60 Hz vertical blank aft
 - The window scales the picture to its own size (linear) when the two differ; screenshots are the picture itself.
 - The waits for the display slots wake on the deadline (`precise-wait`, default on, within microseconds) where the
   old waits woke 0.05 to 1 ms late; `--precise-wait 0` is the old way. Measured: `#measured`.
+- Where the 60 Hz slots sit (`slot-phase`): `fixed`, the default, keeps the first present's phase as the console's
+  clock does; `follow` moves them toward the game's present. `follow` is not judged yet
+  (`frame-pipeline.md#measured-slot-phase`).
 - The console's display is FIFO on a 60 Hz TV, and so is the default here (`#present-mode`). `auto` (mailbox where the
   driver offers it) is the choice for a monitor whose refresh is not the console's, where a picture waiting in a queue
   adds latency; the game paces itself at 60 Hz in every mode (its window's slots), so the frame rate does not rise. In
@@ -211,6 +225,7 @@ uploaded).
 |---|---|
 | `--window 0\|1` | a window (default) or off-screen |
 | `--present-mode auto\|fifo\|mailbox\|immediate` | how a picture reaches the monitor (`#present-mode`; default `fifo`; `auto` is mailbox where offered); live from the menu. `--vsync 0\|1` is its old name |
+| `--slot-phase follow\|fixed` | where the 60 Hz display slots sit: a target after the game's present, or the console's clock (`frame-pipeline.md#pacing`); live from the menu |
 | `--precise-wait 0\|1` | the frame-pacing waits on one high-resolution timer per thread plus a short spin (default 1), or the old waits (0) (`#frame-pacing`) |
 | `--fullscreen 0\|1` | borderless over the window's monitor; F11 and the menu change it while the game runs |
 | `--shots`, `--shot-dir` | frames saved as PNG and where |
@@ -230,6 +245,8 @@ Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftes
   lateness 0.001 ms precise, 0.321 ms the old way).
 - `present-slots`: the window's 60 Hz slots on a made-up clock: on time, early, late by less than a period (the next
   slot, the picture before held two periods), late by a period or more (a new phase), interval 2 and 0.
+- `present-slot-follow`: `slot-phase = follow` on a made-up clock, and `fixed` bit for bit against the rule before it
+  (`frame-pipeline.md#how-to-test-it`).
 
 The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 runs each).
 
@@ -244,7 +261,7 @@ The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 r
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, screenshots, the frame table |
-| `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (the console's late rule) and the texture's wait (`frame-pipeline.md#pacing`) |
+| `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (`slot-phase`: the console's clock or following the game's present) and the texture's wait (`frame-pipeline.md#pacing`) |
 | `runtime/platform/platform.h` and the `plat_*` files | `plat_sleep_until`, the precise wait (`kernel.md#sleeping-until-a-deadline`) |
 | `runtime/gfx/vk/vk_present_mode.c` | the `present-mode` setting: its values, the mode picked from what a surface offers, and why |
 | `runtime/tests/test_present.c` | the present self-tests (`#how-to-test-it`) |

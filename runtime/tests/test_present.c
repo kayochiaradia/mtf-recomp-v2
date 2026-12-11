@@ -3,6 +3,8 @@
 //   present-precise-wait   plat_sleep_until: never early; precise, within 0.2 ms of the deadline
 //                          (kernel.md#sleeping-until-a-deadline)
 //   present-slots          the window's 60 Hz slots on a made-up clock, the console's late rule (nvn_pace.c)
+//   present-slot-follow    slot-phase = follow on a made-up clock: the bounded slide, the late present re-phased, the
+//                          30 fps interval, the slot kept on the grid when the game waited; fixed unchanged bit for bit
 // doc: docs/dev/reference/vk-present.md#how-to-test-it
 #include <stdlib.h>
 #include <string.h>
@@ -120,9 +122,118 @@ static void t_slots(Cpu *c) {
     CHECK(steps[1] == 2 * P && steps[2] == P && steps[3] == P);
 }
 
+// ---- present-slot-follow: slot-phase = follow on a made-up clock (frame-pipeline.md#pacing)
+
+// The console's rule as it was written before slot-phase existed (tree 3146598): fixed must give the same slot for
+// every present, whatever follow's code does beside it.
+static uint64_t slot_before(NvnPace *p, uint64_t now, int interval) {
+    if (!interval) return p->phase = now;
+    uint64_t want = p->phase + (uint64_t)interval * P;
+    if (!p->phase || now >= want + P) {
+        if (p->phase) p->phase_restarts++;
+        return p->phase = now;
+    }
+    if (now <= want) return p->phase = want;
+    p->late++;
+    return p->phase = want + P;
+}
+
+static void t_follow(Cpu *c) {
+    (void)c;
+    const uint64_t target = 5 * MS;
+    // the target: the recent cost's p95 plus 2 ms, 2 to 8 ms; unknown (0): 8 ms
+    CHECK_EQ(nvn_pace_target(0), 8 * MS);
+    CHECK_EQ(nvn_pace_target(1), 2 * MS + 1);
+    CHECK_EQ(nvn_pace_target(3 * MS), 5 * MS);
+    CHECK_EQ(nvn_pace_target(6 * MS + 1), 8 * MS);
+    CHECK_EQ(nvn_pace_target(40 * MS), 8 * MS);
+    // the first present: a target after it; interval 0: at once
+    NvnPace p = {0};
+    uint64_t t0 = 1000 * MS;
+    CHECK_EQ(nvn_pace_follow(&p, t0, 1, target, 0), t0 + target);
+    // the game presents on its own 60 Hz clock 20 ms before the slot (the phase a fixed clock can leave): each
+    // present moves its slot 0.25 ms earlier, then 1/8 of what is left, until the slot is a target after the present;
+    // no step between two slots is more than 0.25 ms off the period
+    p.phase = t0 + 20 * MS;
+    uint64_t prev = p.phase, game = t0;
+    int k, steps_off = 0;
+    for (k = 1; k <= 200; k++) {
+        game += P;
+        uint64_t s = nvn_pace_follow(&p, game, 1, target, 0);
+        int64_t step = (int64_t)(s - prev) - (int64_t)P;
+        if (step < -NVN_FOLLOW_STEP_NS || step > NVN_FOLLOW_STEP_NS) steps_off++;
+        if (k <= 50) CHECK_EQ(step, -NVN_FOLLOW_STEP_NS);   // 15 ms too early: the clamp, 50 presents in a row
+        prev = s;
+    }
+    CHECK_EQ(steps_off, 0);
+    CHECK(prev - game >= target && prev - game < target + 20000);   // there, within 20 us after 200 presents
+    CHECK_EQ(p.late + p.phase_restarts + p.held, 0);
+    CHECK(p.moved_earlier >= 50 && p.moved_ns < -14 * (int64_t)MS);
+    // the game's present 3 ms later than its clock for good (the slot still ahead): the slot moves later, 3/8 then
+    // 0.25 ms clamped, again within 0.25 ms a step
+    game += 3 * MS;
+    for (k = 0; k < 120; k++) {
+        game += P;
+        uint64_t s = nvn_pace_follow(&p, game, 1, target, 0);
+        int64_t step = (int64_t)(s - prev) - (int64_t)P;
+        CHECK(step >= 0 && step <= NVN_FOLLOW_STEP_NS);
+        prev = s;
+    }
+    CHECK(prev - game >= target - 20000 && prev - game <= target + 20000);
+    CHECK(p.moved_later > 0);
+    // a present late for its slot (the game's slow frame, 9 ms after it): shown a target after the present, which
+    // becomes the phase: the picture before stays 9 ms + target longer, not a whole period more
+    uint64_t want = prev + P, late_at = want + 9 * MS;
+    uint64_t s = nvn_pace_follow(&p, late_at, 1, target, 0);
+    CHECK_EQ(s, late_at + target);
+    CHECK_EQ(p.late, 1);
+    CHECK(s - prev < 2 * P);
+    // the next present on the game's clock again: one period after it, on time, already at the target
+    CHECK_EQ(nvn_pace_follow(&p, late_at + P, 1, target, 0), s + P);
+    // a period late or more: the same, counted as a new phase
+    uint64_t far = p.phase + P + P + 4 * MS;
+    CHECK_EQ(nvn_pace_follow(&p, far, 1, target, 0), far + target);
+    CHECK_EQ(p.phase_restarts, 1);
+    // the game had to wait for its texture (the slots pace it): the slot stays on the grid, even far ahead
+    prev = p.phase;
+    CHECK_EQ(nvn_pace_follow(&p, prev + MS, 1, target, 1), prev + P);
+    CHECK_EQ(p.held, 1);
+    // interval 2 (30 fps): slots two periods apart, moved 0.25 ms at most a present
+    prev = p.phase;
+    game = prev - target;   // the present that slot was for
+    for (k = 0; k < 10; k++) {
+        game += 2 * P - 3 * MS * (k == 0);   // the game's clock 3 ms earlier from here on
+        uint64_t s2 = nvn_pace_follow(&p, game, 2, target, 0);
+        int64_t step = (int64_t)(s2 - prev) - (int64_t)(2 * P);
+        CHECK(step >= -NVN_FOLLOW_STEP_NS && step <= NVN_FOLLOW_STEP_NS);
+        CHECK(s2 > game);
+        prev = s2;
+    }
+    CHECK(prev - game < target + 3 * MS);
+    CHECK_EQ(nvn_pace_follow(&p, game + 7 * MS, 0, target, 0), game + 7 * MS);   // interval 0: at once
+    // fixed is the console's rule bit for bit: a made-up stream of on-time, early, late, very late presents and
+    // interval changes gives the same slots and counts as the rule before slot-phase
+    NvnPace a = {0}, b = {0};
+    uint64_t now = 500 * MS, seed = 12345;
+    int same = 1;
+    for (k = 0; k < 20000; k++) {
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        uint64_t r = seed >> 20;   // 44 bits
+        int interval = r % 97 == 0 ? 0 : r % 13 == 0 ? 2 : 1;
+        uint64_t extra = r % 7 == 0 ? (r >> 4) % (40 * MS) : (r >> 4) % (2 * MS);   // 1 in 7 up to 40 ms late
+        now += (uint64_t)interval * P + extra + (interval ? 0 : MS) - MS;
+        same &= slot_before(&a, now, interval) == nvn_pace_slot(&b, now, interval);
+    }
+    CHECK(same);
+    CHECK(a.phase == b.phase && a.late == b.late && a.phase_restarts == b.phase_restarts);
+    CHECK(a.late > 100 && a.phase_restarts > 100);   // the stream reached every branch
+    CHECK_EQ(b.moved_earlier + b.moved_later + b.held, 0);
+}
+
 const SelfTest st_present[] = {
     {"present-mode", NULL, t_present_mode},
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},
+    {"present-slot-follow", NULL, t_follow},
     {NULL, NULL, NULL},
 };

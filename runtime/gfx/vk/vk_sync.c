@@ -67,6 +67,16 @@ void vk_job_post(VkJob *j, uint32_t kind, uint64_t gpu, uint32_t size, uint64_t 
     j->post[j->npost++] = (VkPost){gpu, kind, size, value};
 }
 
+enum { DONE_RING = 1024 };
+static uint64_t g_done_ns[DONE_RING];   // under g_lock: when each of the last values was published as done
+
+uint64_t vk_sync_done_ns(uint64_t value) {
+    plat_mutex_lock(&g_lock);
+    uint64_t t = value && value <= g_completed && g_completed - value < DONE_RING ? g_done_ns[value % DONE_RING] : 0;
+    plat_mutex_unlock(&g_lock);
+    return t;
+}
+
 uint64_t vk_sync_fence(void) { return __atomic_load_n(&g_seq, __ATOMIC_ACQUIRE); }
 uint64_t vk_sync_completed(void) { return __atomic_load_n(&g_completed, __ATOMIC_ACQUIRE); }
 
@@ -343,6 +353,7 @@ static void completion_main(void *arg) {
         if (!g_chead) g_ctail = NULL;
         j->slot->next = g_free, g_free = j->slot;
         g_completed = j->seq;
+        g_done_ns[j->seq % DONE_RING] = plat_now_ns();
         plat_cond_broadcast(&g_cond);
         plat_mutex_unlock(&g_lock);
         if (j->kind == VKJ_SUBMIT) ma_add(vk_job_records_row(), -(int64_t)j->bytes);
