@@ -16,4 +16,5 @@ pub const LANGUAGES: &[Language] = &[
     Language { code: "es-ES", desktop: &["es"], json: include_str!("../../../assets/strings/es-ES.json") },
     Language { code: "fr", desktop: &[], json: include_str!("../../../assets/strings/fr.json") },
     Language { code: "de", desktop: &[], json: include_str!("../../../assets/strings/de.json") },
+    Language { code: "it", desktop: &[], json: include_str!("../../../assets/strings/it.json") },
 ];

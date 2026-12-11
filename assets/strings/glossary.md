@@ -244,3 +244,81 @@ Review first:
 - Bildtakt / Takt / Konsolentakt for the 60 Hz presentation slots of Picture timing.
 - "Lesegerät" for the game's amiibo reader (Nintendo DE says "NFC-Touchpoint" for the Joy-Con's spot, which is not
   what the English names); "Mitgelieferte Liste einbeziehen" and "... vorab bereitstellen" for the prepare rows.
+
+## it: Italian
+
+Register: "tu" with the imperative (Premi, Collega, Abbassala), as Nintendo Italia's Switch menus and Italian game menus
+do; console terms from Nintendo Italia (modalità TV / portatile, base, vibrazione HD, Controller Pro, levetta, pulsanti
+direzionali, laccetto per Joy-Con), PC terms from Windows 11 in Italian (Schermo, Scheda video, Schermo intero,
+Attivato/Disattivato, scheda for a tab) and Italian PC games' option menus (V-Sync, Anti-aliasing, Qualità / Bilanciato /
+Prestazioni / Ultra prestazioni for DLSS and FSR). On/Off in help texts follow the English "Off: ..." form
+("Disattivato: ..."), which keeps the value's name and avoids gender agreement with each row; "The default." is
+"Impostazione predefinita." and "; this is the default" is "; è l'impostazione predefinita". Decimal comma (2,5 secondi),
+"130%" with no space.
+
+| English | it |
+|---|---|
+| Settings | Impostazioni |
+| Display (tab) | Schermo |
+| Graphics (tab) | Grafica |
+| Sound (tab) | Audio |
+| Controls (tab) | Comandi |
+| Game (tab) | Gioco |
+| Interface (tab) | Interfaccia |
+| Advanced (tab) | Avanzate |
+| tab | scheda (Ripristina scheda) |
+| Full screen | Schermo intero |
+| window | finestra |
+| Resolution | Risoluzione |
+| V-Sync | V-Sync |
+| Anti-aliasing | Anti-aliasing |
+| graphics card / GPU | scheda video / GPU (graphics memory: memoria video; graphics driver: driver video) |
+| driver | driver |
+| frame / picture | fotogramma / immagine |
+| frame rate | frequenza dei fotogrammi (FPS; "60 fotogrammi al secondo") |
+| frame time | tempo per fotogramma |
+| controller | controller (invariable) |
+| gamepad | gamepad |
+| keyboard | tastiera |
+| key | tasto |
+| button | pulsante |
+| stick | levetta (Left stick press: Pressione levetta sinistra) |
+| D-pad | pulsanti direzionali ("Pulsanti direzionali: su") |
+| vibration / rumble | vibrazione (ordinary rumble: vibrazione normale) |
+| HD rumble | vibrazione HD |
+| strength / intensity | forza / intensità |
+| TV mode / docked | modalità TV / nella base ("TV (nella base)") |
+| Handheld mode | modalità portatile ("Portatile") |
+| dock | base |
+| Pro Controller | Controller Pro (di Switch) |
+| Joy-Con strap | laccetto per Joy-Con |
+| amiibo | amiibo |
+| Automatic | Automatico (invariable, as the mode's name) |
+| Default | Predefinito / impostazione predefinita |
+| Restart | Riavvio (tag) / Riavvia (action) / riavvio (noun) |
+| Restore | Ripristina |
+| Off / On | Disattivato / Attivato |
+| shader | shader (m., invariable) |
+| texture | texture (f., invariable) |
+| thread | thread (m., invariable) |
+| draw (developer rows) | draw call (f., invariable) |
+| log | log / file di log |
+| setting / option | impostazione / opzione |
+| tearing | tearing |
+| court | campo |
+| build | build |
+| in the background | in background |
+
+Review first:
+- "Cadenza" for Pacing (Advanced section and the overlay's row): Italian PC press mostly leaves "frame pacing" in
+  English; "Cadenza" is short and correct but less established.
+- D-pad as "Pulsanti direzionali: su / giù / sinistra / destra" in the key list: Nintendo Italia's Switch word for the
+  Joy-Con's buttons; older Nintendo IT manuals call a Pro Controller's pad "pulsantiera di comando", and Steam IT says
+  "croce direzionale". The colon form keeps all four rows parallel.
+- "Draw call" for the English "draws" in developer rows and the overlay ("Draw call indirette", "Draw call omesse"):
+  what an Italian graphics programmer says, but it is English inside an Italian menu.
+- "Attivato, più recente (Mailbox)" (31 characters, just over the ~30 limit) drops "immagine" to fit;
+  "Disattivato, possibile tearing" is exactly 30.
+- "Clock della console" for "Console clock" (Picture timing): "Orologio della console" read like the time of day.
+- "Cedi la CPU in attesa del sistema" for "Yield while waiting for the system" (33 characters): Italian for a thread
+  yielding the processor; a developer may prefer "Yield".
