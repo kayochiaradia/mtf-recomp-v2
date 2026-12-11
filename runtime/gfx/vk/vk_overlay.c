@@ -316,7 +316,7 @@ static void upload(VkCommandBuffer cb) {
     if (rebind) bind_textures();
 }
 
-// The placeholders' first use: cleared once to nothing so they are defined.
+// The placeholders upload() did not replace or fill: cleared once to nothing so they are defined.
 static void placeholders(VkCommandBuffer cb) {
     for (int t = 0; t < OV_TEXTURES; t++) {
         OvGpuTex *x = &g.tex[t];
@@ -397,8 +397,12 @@ VkImageLayout vk_overlay_record(VkCommandBuffer cb, VkImage img, VkFormat fmt, u
     if (!g.cur || g.cur->hidden || !g.cur->list.ncmd || g.failed) return layout;
     if (!g.made) make();
     pipeline(fmt);
-    placeholders(cb);
+    // The rows first, then the placeholders: upload() frees a placeholder the first atlas or image sheet replaces, so
+    // the placeholder must not be in this command buffer yet. Cleared before it (until 2026-12-11), its destruction
+    // made the rest of the buffer invalid: 23 validation errors in every boot with the performance monitor on.
+    // doc: docs/dev/reference/ui.md#the-vulkan-overlay
     upload(cb);
+    placeholders(cb);
     barrier(cb, img, layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     ca.imageView = target_view(img, fmt), ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

@@ -37,8 +37,10 @@ blitted into the swapchain image and before the image goes to the display: dynam
 not cleared), one pipeline with alpha blending, two textures (the atlas as R8, the sheet as RGBA8, sampled
 bilinearly), a host-visible vertex and index buffer. The shaders are 345 and some words of SPIR-V embedded in the file
 (their GLSL is beside them). Everything is made on first use; the present thread waits for its own submission before
-the next picture, so nothing the overlay owns is in use when it changes it. Plain Vulkan 1.3: no extension, no vendor
-path.
+the next picture, so nothing the overlay owns is in use when it changes it. Within one picture the texture rows are
+uploaded before the placeholders are cleared: an upload that brings a texture's real size destroys its placeholder, and
+a command buffer must not name an image destroyed before it is submitted (`symptoms.md`). Plain Vulkan 1.3: no
+extension, no vendor path.
 
 The cost of a closed menu: one atomic load per picture shown (`vk_overlay_visible`), counted as "present-path
 checks". While the menu is open (or the performance monitor shows) and the game's next picture is overdue, half a
