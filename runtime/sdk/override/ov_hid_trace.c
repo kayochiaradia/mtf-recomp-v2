@@ -6,13 +6,20 @@
 #include "dispatch.h"
 #include "platform/platform.h"
 
-static uint64_t original[5];
+static uint64_t original[5];   // resolved at first use: the modules' symbol tables exist only after the link step
+static const char *reader_symbol(int style);
 
 // GetNpadState(out, const NpadIdType&): preserve the guest registers the original returns, including LR.
 static void read_state(Cpu *c, int style) {
     uint64_t out = c->x[0];
     uint32_t pad = LD32(c->x[1]);
-    c->pc = original[style];
+    uint64_t fn = __atomic_load_n(&original[style], __ATOMIC_RELAXED);
+    if (!fn) {
+        fn = boot_symbol(reader_symbol(style));
+        if (!fn) rt_fatal("frame-link: lifted reader %s missing; check the SDK version", reader_symbol(style));
+        __atomic_store_n(&original[style], fn, __ATOMIC_RELAXED);
+    }
+    c->pc = fn;
     GuestFn lifted = rt_dispatch_lookup(c->pc);
     if (!lifted) rt_fatal("frame-link: controller reader missing from dispatch table");
     lifted(c);
@@ -33,14 +40,8 @@ static const OvrEntry readers[] = {
     ENTRY("16NpadJoyLeftState", left), ENTRY("17NpadJoyRightState", right),
 };
 
-static void bind_readers(void) {
-    for (int i = 0; i < 5; i++) {
-        original[i] = boot_symbol(readers[i].symbol);
-        if (!original[i]) rt_fatal("frame-link: lifted reader %s missing; check the SDK version", readers[i].symbol);
-    }
-}
+static const char *reader_symbol(int style) { return readers[style].symbol; }
 
 void ov_hid_trace_register(void) {
     ovr_add(readers, 5);
-    ovr_add_registrar(bind_readers);
 }
