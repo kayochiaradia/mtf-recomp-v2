@@ -217,18 +217,29 @@ and write-tracking model.
 The end of the run says (with the option on): `vk pool: mirrors made ahead (vk-mirror-ahead): N at N presents, X MiB
 copied then; N read through the mirror, X MiB of the rest copied whole at a first read, X MiB never read at the end`.
 
-Measurement: **to be measured by the coordinator** (not run by the developer: the game was not started). The route is
-the one of `#mirror-early`: the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s,
-2560x1440 full screen, FIFO, the performance monitor off, an idle machine, alternated runs of `--vk-mirror-ahead 0`
-(the default) and `--vk-mirror-ahead 1` (`MTF_VK_MIRROR_AHEAD=1`), three each, every run shown, both with
-`--vk-mirror-early 1`. Columns of that table plus: the court's first frame's copy MiB (the per-job timeline) and the
-end line's three numbers. Predicted: the court's first frame 65-90 ms against 88-128 ms (its 63-76 ms of recording
-stays), its GPU 15-30 ms against 28-59 ms, its copies below 25 MiB against 122.6 MiB, +0.7 ms of GPU work in each
-loading-screen present (no frame over 25 ms because of it), the VRAM peak up by at most the unread mirrors (0-300 MiB;
-the cap is 512 MiB). It would count as a regression: the court's first frame not shorter than the early-only runs'
-range; more frames over 25 ms on the Controls screen than the 1-8 of the spread; a VRAM peak more than 512 MiB higher;
-the end line reporting more than 100 MiB never read (the choice of pools wastes memory); or more MiB copied whole at a
-first read than made ahead (the loading screen is too short for the budget: raise it).
+Measured 2026-12-12 (RTX 5080, driver 621.47, 2560x1440 full screen, FIFO, commit 78a4f62, both arms with
+`--vk-mirror-early 1`, the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s, the
+performance monitor off, three alternated pairs, every run shown; the machine was not sampled for idleness before the
+pass and another worker's diagnostic runs may have overlapped, so the Controls-screen column is weak):
+
+| run | Controls frames >25 ms | court first frame ms | its GPU ms | entrance frames >100 ms | match 1 % low | private peak MiB |
+|---|---|---|---|---|---|---|
+| off 1 | 63 | 125 | 33.0 | 7 | 54.3 | 8537 |
+| on 1 | 56 | 63 | 15.3 | 7 | 55.7 | 8354 |
+| off 2 | 4 | 133 | 59.3 | 7 | 54.3 | 8126 |
+| on 2 | 13 | 86 | 35.3 | 6 | 53.8 | 8181 |
+| off 3 | 6 | 144 | 60.0 | 3 | 60.0 | 8268 |
+| on 3 | 22 | 104 | 34.5 | 6 | 60.0 | 8211 |
+
+Every run with the option has a shorter court frame than every run without (63-104 ms against 125-144 ms). The end
+lines: 240-252 MiB made ahead in 380-387 mirrors, 145-151 of them read, 1.9-4.8 MiB copied whole at a first read
+(the loading screens are long enough for the 2 MiB budget), 68-77 MiB never read. On a second route (grass, windowed,
+three pairs) the court frame was 94-103 ms off and 85-94 ms on, its GPU time 25-26 ms against 18-19 ms, 47-51 MiB
+never read. **Not yet the default:** the Controls screen had more frames over 25 ms with the option in two of the
+three pairs (4 and 6 against 13 and 22; the first pair, 63 and 56, was disturbed both ways), which is the regression
+this section named, and the pass was not on a sampled idle machine. Open: repeat on an idle machine; if the
+Controls-screen cost is real, hold the ahead fills while the import helper has work queued (`#lazy-import`), since both
+load the same driver path there.
 
 ### Copy mode
 
