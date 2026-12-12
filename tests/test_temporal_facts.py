@@ -13,6 +13,7 @@ from tools.gfx.temporal_facts import (
     LEGACY_COLUMNS,
     clear_value,
     frames,
+    identity_report,
     perspective_candidate,
     position_report,
     summary,
@@ -113,6 +114,28 @@ class CensusTest(unittest.TestCase):
         draw(12, 4, **color, colors="5:window/0/0", sampled="post/0/0", composite=1)
         draw(13, 5, colors="6:window/0/0", test=0, write=0)
         emit("present", 13, colors=6)
+
+    def test_identity_collisions_changed_count_and_missing_address(self):
+        with self.path.open(newline="") as f:
+            rows = list(csv.DictReader(f, delimiter="\t"))
+        for r in rows:
+            if r["event"] == "bank" and r["bank"] == "vs.c6":
+                r["address"] = "1"
+            if r["vs"] == "programe0":
+                r.update(position_banks="60", position_ranges="c5=*,c6=*")
+            if r["frame"] == "13" and r["vs"] == "program60":
+                r["geometry"] = "4,7,1,direct"
+        with self.path.open("w", newline="") as f:
+            writer = csv.DictWriter(f, COLUMNS, delimiter="\t")
+            writer.writeheader()
+            writer.writerows(rows)
+        report = {r["candidate"]: r for r in identity_report(self.path)}
+        addr = report["bank-address"]
+        self.assertEqual((addr["draws"], addr["matched"], addr["unique"], addr["unambiguous"]), (3, 2, 0, 0))
+        buffers = report["buffers-program-ordinal"]
+        self.assertEqual((buffers["matched"], buffers["same_count"], buffers["plausible"]), (3, 2, 2))
+        self.assertEqual(report["buffers-family-geometry"]["matched"], 2)
+        self.assertEqual(buffers["p95_frame_bytes"], "unrecorded")  # whole c13 with no bound size
 
     def test_two_views_and_late_hud_with_scene_depth(self):
         rows = list(summary(self.path, "synthetic"))

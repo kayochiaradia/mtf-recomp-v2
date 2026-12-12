@@ -472,6 +472,88 @@ synthetic table, 0 refused, 6,915 re-analyses equal to the expected set (previou
 6,915 `spirv-val --target-env vulkan1.3` passes, original bodies and declarations verbatim in all, no write outside
 the clone's own variables in any; size +57.3 % in total (+61.3 MB over 106.9 MB), median +5.5 KB (+51.6 %); the
 rewrite itself 0.95 s summed over all modules (about 0.14 ms each). Only tests call the rewrite.
+### Object history
+
+**What it is.** Per-object motion vectors need, for each solid scene draw, the previous frame's bytes of the constant
+banks its vertex Position depends on (c6 and c7 for the object matrix and the bones, c13 for the crowd). The camera
+bank (c5) is per view; the object banks are per object. `runtime/gfx/temporal/object_history.c/.h` keeps those bytes
+for one frame, per object, per view. It knows neither Vulkan nor NVN and nothing integrates it yet.
+
+**Which key is "the same object".** Measured with `tools/gfx/temporal_facts.py <census> --identity` on one
+120-frame match census (119 consecutive pairs, 61,181 solid scene draws whose Position reads c6, c7 or c13; recorded
+2026-12-12 on the owner's machine, base commit 9c9588c). Matched: the key exists in the previous frame of the same
+view. Unique: no other draw in the frame has it. Plausible: the previous draw has the same program, vertex count and
+pass family (counted only where the key is unique in both frames).
+
+| Candidate key | Matched | Unique | Plausible |
+|---|---|---|---|
+| address of the bound object bank | 94.66 % | 40.51 % | 21,555 of 21,557 unambiguous |
+| vertex buffers, index buffer, program, ordinal among equal triples in the pass | 99.77 % | 100 % | 61,020 of 61,038 |
+| program, draw ordinal in the pass | 95.47 % | 100 % | 57,641 of 58,407 |
+| the buffer key plus pass family and the whole geometry tuple | 99.51 % | 100 % | 60,880 of 60,880 |
+
+The bank address is the weakest: the guest reuses one allocation for many objects. The buffer key is the best
+evidence of an object. Its 99.97 % same-count rate is independent evidence, because the count is not in the key. The
+last row, the one the store takes (`ObjectKey`), adds the pass family and geometry as guards; its "plausible" column
+is true by construction (program, count and family are in the key), so read it as "a guarded key never pairs
+different programs", not as extra proof. It trades 0.26 points of matches for refusing the 61,038 - 60,880 = 158
+pairs whose geometry or family changed.
+
+**The 0.5 % unmatched** (301 draws): 210 of them are the camera cuts of the census (63 on the first frame of one cut,
+132 and 15 on the two frames of the next), where new objects are expected and the store's cut flag pairs nothing; 80
+of the 119 frame pairs have none; the other 91 are a handful of draws per frame (at most 5), of 36 different
+programs, almost all the first of their key: objects that appear (effects, spawned things).
+
+**The ordering risk.** The ordinal pairs the n-th draw of equal buffers in one pass. If the game sorted equal-mesh
+draws differently from one frame to the next, the ordinal would silently pair different instances (the 250 crowd
+members share a mesh). The census holds the bytes of the first 64 bytes of c6, c7 or c13 of each draw. Among 9,066
+draws with two or more instances of the same key in both frames, the previous frame's draw of the same ordinal is the
+strict nearest one (smallest summed float difference) in 7,714 (85 %); in 1,178 (13 %) several instances have
+identical bytes, so the census cannot tell; in 174 (1.9 %) another instance is nearer, which is either a wrong
+pairing or an object that moved more than its neighbour. 6,846 draws have byte-identical banks. So the draw order is
+stable in this census, with at most 2 % doubtful. **What the census cannot show:** which instance really is the same
+in the 13 % ties and the 2 %, other scenes (replays, crowds in other courts), and whether a pairing the metric calls
+nearest is the same object. That needs a GPU check mode later: draw the previous-frame position into a debug image
+and look for motion on an object that did not move.
+
+**The store.** Two generations of a fixed arena per view, allocated at creation; `put` copies into the current one,
+`end_frame` swaps. Nothing is allocated or freed after creation, a draw only copies bytes.
+
+- Key: `ObjectKey`, compared exactly (the hash only picks the probe sequence). Streams outside the mask are zeroed
+  on entry; a mask above 16 bits is invalid.
+- `begin_frame(frame, cut)`: `previous` pairs only when the last ended frame is exactly `frame - 1` and `cut` is
+  false. A cut in one view drops only that view (each view has its own store). A skipped frame number, a frame never
+  ended or no frame before answers "none" with the reason counted.
+- `put(key, bank, first, bytes, size)`: copies the object's range of one bank. The current put fixes the range: a
+  previous slice of another size or start returns "none" (`range`).
+- `previous(key, bank)`: the previous frame's bytes or NULL. The pointer is valid until the next `begin_frame` of
+  this view; copy it, do not keep it. Never older than one frame, never of another size.
+- Duplicates: the same key and bank twice in one frame marks the object as duplicate, in this frame and when it is
+  the previous one: it answers "none" (`duplicate`). The ordinal in the key should make this rare; it is counted.
+- Budget: 1 MiB of payload per generation (two per view), at most 768 objects and 3 banks each. The census's draws
+  per frame are 574 (median) and 586 (p95 and maximum); the object payload is 728,720 (median) and 733,808 (p95 and
+  maximum): the budget has 43 % over the payload and 31 % over the draws. Over a limit, that put and the rest of the
+  frame's puts and lookups are "none" (`budget`, counted), and the next frame starts clean.
+- Counters per frame: objects, bytes, refused puts, lookups by result (match, absent, cut, frame gap, range,
+  duplicate, budget, invalid) and the lifetime high-water mark.
+
+**Threads.** Not thread-safe by design: one owner calls `begin_frame`, `put`, `previous` and `end_frame` for a view,
+the thread that records that view's draws, the Vulkan replay thread, where the census snapshots the banks
+(`#temporal-census`); no lock. The integration must call `begin_frame` and `end_frame` at the present boundary of
+that thread's frames, per view, pass the camera cut of that view, and put the banks of a draw before it queries the
+draw (the current put fixes the range). The banks' bytes it hands over must be the record-time snapshot the census
+takes: a GPU write ordered ahead of a draw may change what the shader reads (`#temporal-census`).
+
+**Not verified.** The pairing on other scenes, on other camera moves and on a console-faithful run; the 13 % tie
+and the 2 % of the ordering analysis; the budget in a split-screen match (two views, each its own store); the real
+cost of the per-frame table clear (about 190 KiB per view) on the replay thread, a memset by arithmetic, not
+measured.
+
+**How to test.** `--selftest=gfx-object-history` (presence in consecutive frames, new object, skipped frame,
+size change, two views, cut in one view, duplicates, exact keys, abandoned frame, every cap and 600 frames of 250
+objects with a flat high-water mark); `uv run python -m unittest tests.test_temporal_facts` for `--identity`.
+
+**Code.** `runtime/gfx/temporal/object_history.c/.h`; the measurement is `tools/gfx/temporal_facts.py --identity`.
 
 ### FidelityFX Vulkan
 

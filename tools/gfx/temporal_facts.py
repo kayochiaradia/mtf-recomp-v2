@@ -3,6 +3,7 @@
 Use the picture or route annotation to name a screen. The same compositor serves several cameras.
 Run: uv run python tools/gfx/temporal_facts.py RUN-temporal-facts.tsv --family singles-serve --frames 5500:5531
 Use --positions for each program's possible and exact inputs, bank byte intervals and resource bindings.
+Use --identity for consecutive-frame object matches and the p95 object bank payload.
 Use --unknown to rank unresolved vertex positions, or --details for camera and history candidates.
 Stdout is TSV. Counts refer to recorded NVN draw commands. Keep the input and any saved report in the log folder.
 """
@@ -490,12 +491,105 @@ def position_report(path, family=UNKNOWN, first=1, last=None):
         yield dict(family=family, draws=count, **row, extra_banks=extra)
 
 
+def object_bytes(r):
+    """Bytes to copy per draw, including fixed supplemental ranges with no bank metadata row."""
+    if "position_ranges" not in r:
+        return None
+    total = 0
+    for interval in r["position_ranges"].split(","):
+        bank, span = interval.split("=")
+        if bank in ("c0", "c1", "c5"):
+            continue
+        block = r["blocks"].get("vs." + bank)
+        if span == "*":
+            if not block:
+                return None
+            total += block[1]
+        else:
+            start, end = map(int, span.split(".."))
+            if not 0 <= start < end or (block and end > block[1]):
+                return None
+            total += end - start
+    return total
+
+
+def object_draws(rows, window):
+    pass_order, triple_order = Counter(), Counter()
+    for kind, r in passes(rows, window):
+        p = r["pass"]
+        triple = r["vb"], r["ib"], r["program"]
+        pass_order[p] += 1
+        triple_order[p, triple] += 1
+        if kind != "main-scene" or r["test"] != "1" or r["write"] != "1" or r["last_stage"] != "vertex":
+            continue
+        mask = r["position_banks"]
+        banks = [f"vs.c{b}" for b in (6, 7, 13) if mask != UNKNOWN and int(mask, 16) & (1 << b)]
+        if not banks:
+            continue
+        address = tuple((b, r["blocks"][b][0]) for b in banks) if all(b in r["blocks"] for b in banks) else None
+        buffer_key = triple, triple_order[p, triple]
+        family = family_key(kind, r)
+        geometry = r["geometry"]
+        keys = {
+            "bank-address": address,
+            "buffers-program-ordinal": buffer_key,
+            "program-pass-ordinal": (r["program"], pass_order[p]),
+            "buffers-family-geometry": (buffer_key, family, geometry),
+        }
+        yield r["rect"].split("|")[0], keys, (r["program"], geometry.split(",")[1], family), object_bytes(r)
+
+
+# doc: docs/dev/reference/vk-backend.md#object-history
+def identity_report(path, family=UNKNOWN, first=1, last=None):
+    stats = defaultdict(Counter)
+    previous, last_frame = {}, None
+    payloads, complete, pairs = [], True, 0
+    for frame, rows, window in frames(path):
+        if frame < first or (last is not None and frame > last):
+            continue
+        current = defaultdict(lambda: defaultdict(list))
+        payload = 0
+        for view, keys, signature, size in object_draws(rows, window):
+            complete &= size is not None
+            payload += size or 0
+            for label, key in keys.items():
+                current[label][view, key].append(signature)
+        payloads.append(payload)
+        if last_frame == frame - 1:
+            pairs += 1
+            for label, groups in current.items():
+                s = stats[label]
+                for scoped, owners in groups.items():
+                    n = len(owners)
+                    s["draws"] += n
+                    if scoped[1] is None:
+                        continue
+                    old = previous.get(label, {}).get(scoped, ())
+                    s["unique"] += n == 1
+                    s["matched"] += n if old else 0
+                    if n == len(old) == 1:
+                        s["unambiguous"] += 1
+                        for i, field_name in enumerate(("program", "count", "pass")):
+                            s[field_name] += old[0][i] == owners[0][i]
+                        s["plausible"] += old[0] == owners[0]
+        previous, last_frame = current, frame
+    for label, s in stats.items():
+        yield dict(
+            family=family, candidate=label, pairs=pairs, draws=s["draws"], matched=s["matched"],
+            matched_percent=f"{100 * s['matched'] / s['draws']:.2f}", unique=s["unique"],
+            unique_percent=f"{100 * s['unique'] / s['draws']:.2f}", unambiguous=s["unambiguous"],
+            same_program=s["program"], same_count=s["count"], same_pass_family=s["pass"], plausible=s["plausible"],
+            p95_frame_bytes=sorted(payloads)[math.ceil(0.95 * len(payloads)) - 1] if complete else "unrecorded",
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trace", type=Path)
     parser.add_argument("--family", default=UNKNOWN, help="screen identified in this frame interval")
     parser.add_argument("--frames", default="1:", help="inclusive FIRST:LAST (empty LAST means through shutdown)")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--identity", action="store_true", help="compare object keys on consecutive solid scene draws")
     mode.add_argument("--unknown", action="store_true", help="rank draws with unresolved VS position sources")
     mode.add_argument("--positions", action="store_true", help="compare possible and exact vertex inputs per program")
     mode.add_argument("--details", action="store_true", help="include motion, camera and history candidates")
@@ -506,7 +600,9 @@ def main():
         if first < 1 or (last is not None and last < first):
             raise ValueError("invalid frame interval")
         interval = args.trace, args.family, first, last
-        if args.positions:
+        if args.identity:
+            rows = list(identity_report(*interval))
+        elif args.positions:
             rows = list(position_report(*interval))
         elif args.unknown:
             rows = list(unknown_report(*interval))
