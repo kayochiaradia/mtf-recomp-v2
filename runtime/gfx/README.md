@@ -86,7 +86,7 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
 | `vk_pool_import.c/.h` | `--vk-pools-lazy 2`: the helper thread that imports the CPU-accessible pools in the order made, and its queue (`vk-memory.md#lazy-import`) |
 | `vk_latency.c/.h`, `vk_reflex.c`, `vk_anti_lag.c` | Driver latency: Reflex and Anti-Lag 2 providers, submit and present ids (`latency.md`) |
-| `vk_present.c`, `vk_present_mode.c`, `vk_window_size.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, the window's size (`window.md#the-size`), screenshots, frame statistics, GPU time (`vk-present.md`) |
+| `vk_present.c`, `vk_present_slot.c/.h`, `vk_present_mode.c`, `vk_window_size.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, the window's size (`window.md#the-size`), screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
 | `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
 | `vk_temporal.c/.h` | Record the temporal census on the replay thread and own its run-local TSV |
@@ -124,7 +124,7 @@ start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy 2`, up to se
 | a texture filled by a buffer copy | `vk_tex.c` `vk_tex_stale` (replay thread) | the copy's job must complete before memory is read for the image |
 | a large CPU-decoded ASTC level | `vk_astc_workers.c`: one mutex for assignments and completion | the replay thread waits for the last strip before submitting the image. Helpers release the mutex while decoding and never acquire another module's lock. |
 | a free frame image | `vk_present.c` `free_slot` (replay thread) | all four frame images still waiting to be shown |
-| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console's 60 Hz slot, in every present mode (`vk-present.md#present-mode`) |
+| a frame's work and its display slot | `vk_present.c` present thread | a frame is shown after its job completes, at the console slot or the provider display deadline, in every present mode (`vk-present.md#present-mode`) |
 | a shader translation | `vk_shader.c` (`--vk-translate 1`: the `vk-translate` worker; 2: the replay thread itself) | the worker sleeps until a key is queued and waits for the translator process; with 2 the replay thread runs the translator and waits for it (replays) |
 | the end of a run | `vk_backend.c` `be_finish` | a bounded wait for the queued jobs, then the threads stop (never from the back end's own threads) |
 | a pipeline being made, and the cache's copy | `vk_pipe.c`: pipelines are made holding `g_cache_use` shared; the saver (`vk-cache-save`) copies the cache's data holding it exclusive, trying for it in 2 ms steps for about 2 s (put off otherwise); the end of the run queues for it | no pipeline is made into the cache while the driver reads it (Intel's Windows driver crashed on that); a queued exclusive request would hold back the replay thread's next pipeline, so the saver never queues; the copy holds it 0.4 to 0.8 ms (`vk-pipelines.md#saved-during-the-run`) |

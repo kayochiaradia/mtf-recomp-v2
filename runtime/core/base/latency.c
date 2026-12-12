@@ -13,6 +13,10 @@ static const LatencyProvider *provider = &latency_own;
 static unsigned inside;
 static uint64_t generation, session;
 static int requested, boosted;
+static int timed_display = 1;   // NVN's display interval, sampled once at the start of each step
+
+void latency_display_interval(int interval) { __atomic_store_n(&timed_display, interval > 0, __ATOMIC_RELEASE); }
+int latency_timed_display(void) { return __atomic_load_n(&timed_display, __ATOMIC_ACQUIRE); }
 
 const LatencyProvider *latency_provider(void) { return __atomic_load_n(&provider, __ATOMIC_ACQUIRE); }
 uint64_t latency_session(void) { return __atomic_load_n(&session, __ATOMIC_ACQUIRE); }

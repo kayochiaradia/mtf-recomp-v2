@@ -318,6 +318,9 @@ class Emitter:
         self.reg_locals = reg_locals   # recomp/regs.py: registers per function in C locals
         self.kept = regs.CALLEE_SAVED if callee_saved else frozenset()   # not reloaded after a call
         self.sj_owners = setjmp_owners(mod, np.fromiter(sorted(starts), dtype=np.int64))
+        # Import wrappers are fixed at boot. Mark the lifted reader itself for a session enabled live.
+        self.pad_readers = {mod.base + value for name, info, shndx, value, _ in mod.exe.syms
+                            if shndx and (info & 15) == 2 and name.startswith('_ZN2nn3hid12GetNpadStateE')}
         self.uses_patches = False
         self.stats = Counter()
         self.unsupported = Counter()
@@ -535,6 +538,9 @@ class Emitter:
             if a in labels:
                 emit(None, f'L_{a:x}:;')
             k = ins.kind
+            if i == 0 and entry in self.pad_readers:
+                emit(i, '    if (__builtin_expect(__atomic_load_n(&frame_link_latency, __ATOMIC_ACQUIRE), 0)) '
+                        'frame_link_input();')
             if trace and i == trace[0]:
                 emit(i, '    if (RT_FRAME_LINK_ON()) frame_link_step();')
             if a in self.patched:
