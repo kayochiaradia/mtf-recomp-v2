@@ -137,6 +137,93 @@ The producer must explicitly identify the colour domain. A temporal output needs
 provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
 The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
 
+### Temporal census
+
+**What it records.** Advanced → Diagnostics → **Trace from frame** (`--vk-temporal-facts N`, restart) starts on
+present-numbered frame N and records `--vk-temporal-frames` frames (default 600, about ten seconds at 60 fps),
+then writes the footer, closes the file and stops all work; at the end of a shorter run the footer comes at
+shutdown. Zero is the default and means off. To see two intervals of one route, run twice. The Vulkan replay
+thread writes `<run>-temporal-facts.tsv` beside its log. A console draw consumes the current bindings, viewport
+and depth state. The PC records those inputs while building the existing command buffer. It issues no GPU
+commands for the census. Each replay hook tests one flag before doing any diagnostic work: off, nothing is
+locked, allocated or called.
+
+**Cost when on.** Replay thread only, synchronous, in the recorder's own time and with no lock: a draw row of
+about 250 bytes, then for each depth-attached draw up to four `bank` rows (c5, c6, c7 and c13). A bank is copied
+only when its bound range is at most 8 KiB (`MAX_BANK_BYTES`); a larger one reads `unknown`. A repeat of the
+previous literal in the frame is a short `@D` reference, so the c5 camera block (0x400 bytes, 2 KiB of hex)
+is written about once per frame; c6 and c7 are written in hex only in the first 32 frames. Writes go through a
+1 MiB stdio buffer and each `present` flushes: one write of the frame's rows. Expect on the order of 0.3 to
+0.6 MB per frame with about 1,000 draws, so 600 frames are below 400 MB; a 115 s run (about 6,900 frames) would
+be several GB, which is why the count is capped (estimate, not yet measured on the game).
+
+**File format.** The UTF-8 tab-separated header is fixed. Empty cells are inapplicable. A frame has one `draw` row
+per successfully recorded NVN draw command, including each indirect command once. A `bank` row belongs to the
+preceding draw. A `clear` row records an effective depth clear. Each `present` seals and flushes a frame, including
+an empty one. Normal shutdown writes `end`. Keep the TSV private in the run log folder. It contains guest bytes.
+
+| Columns | Meaning |
+|---|---|
+| `event frame pass draw` | Event, one-based frame, Vulkan rendering-pass serial, one-based NVN draw ordinal in the frame. Present records the draw count. |
+| `rect scissor colors color_fmt depth depth_fmt extent` | Signed Vulkan viewport(s) and scissor(s), in device pixels. Multiple rectangles are separated by a vertical bar. Each colour slot gives its NVN view ID and run-local texture/mip/layer identity. Formats are Vulkan numbers. Depth is the bound NVN view ID. Extent gives common width, height and layers. A present puts the window view ID in `colors` and its requested crop in `rect`. |
+| `test write compare clear range clip blend` | Depth test and write enables, Vulkan compare operation, clear value, viewport depth endpoints, clip convention and blend-enable mask for colour outputs with writable channels. Clear rows give the affected rectangle and layer interval. The report associates a clear with a draw only where the latest overlapping clear on its depth view covers the active region. |
+| `program vs fs last_stage composite` | Run-local program ID, vertex and fragment shader keys, last pre-raster stage and the existing FXAA compositor identification. |
+| `vs_banks` | Hex mask of uniform/word banks declared in the vertex interface, including banks used by other outputs. |
+| `position_banks attributes builtins` | Hex masks of constant banks, generic input locations and built-ins reaching the vertex Position stores. Built-in bits 0–4 denote VertexIndex, InstanceIndex, BaseVertex, BaseInstance and DrawIndex. Zero is a resolved empty set. An unresolved slice reads `unknown`. A later geometry or tessellation stage leaves the final motion class unknown. |
+| `geometry vb ib sampled` | NVN mode, vertex/index count, instance count and direct/indirect form. For a clear, geometry holds first layer and layer count. Used vertex streams with GPU addresses, index address, and resolved sampled texture/mip/base-layer identities follow. These IDs compare within this run. |
+| `bank address size bytes` | Stage and bank, hexadecimal guest GPU address, decimal bound byte size and a record-time host snapshot in memory byte order. `@D` reuses this bank's literal from draw D of the same frame. An unavailable snapshot is `unknown`. A dash denotes metadata-only capture. |
+
+On depth-attached draws the writer takes the bound VS c5 camera candidate. It also takes bound c6 and c7, and c13 when the
+position slice reads it or is unresolved. C5 and c13 keep bytes throughout the capture. C6 and c7 keep bytes in
+the first 32 frames and addresses and sizes thereafter. A fragment program binding c5 contributes its first word,
+including on the last writer sampled by the compositor. Snapshots follow the complete declared range across mapped guest pages.
+Use the CPU snapshot to test what was in a block at record time. A GPU write ordered ahead of a draw may change
+what the shader ultimately reads.
+
+**Reading a route.** Select an interval whose screen was identified in the route or a matched local screenshot.
+
+```
+uv run python tools/gfx/temporal_facts.py <run>-temporal-facts.tsv --family tournament-serve --frames 5500:5531
+```
+
+The output groups draws by family, pass number relative to the frame's first drawn pass, viewport and scissor.
+It follows the compositor's sampled surface to its last colour-only source writer, then lists depth-attached
+draws to inputs of that writer. Depth-only passes, later window writes and overlays have their own rows, even
+when an overlay binds scene depth. Other passes keep their colour/depth classification. Viewport, program key
+and shared storage alone cannot establish a screen family. Supply `--family` after identifying the interval.
+Use a simultaneous one-frame `--vk-trace` and `frame_passes.py` when transfers, aliases or several writers
+could change the source. Compare bloom, tone-map and window rectangles before selecting an integration point.
+
+The position analysis follows scalar/vector SSA values, loads, access-chain indices and component stores to Position.
+A colour-only bank therefore stays out of the position mask. Calls, branching, unresolved memory or unsupported
+operations on the slice leave the source unknown. The report counts distinct vertex keys for each input signature.
+C7, c6 and c13 are **candidates** for skinning, placement and a separate camera. The corresponding fractions use
+all draws in the row as denominator. Compare the candidate counts with program keys and scene evidence before
+assigning an object role. Single-instance triangle commands with a bank-free vertex interface and position of 3, 4 or 6 vertices are full-screen
+candidates. Blend-enabled draws without effective depth writes are transparency candidates. Coverage and CPU vertex
+animation need an independent check. The raw draw row provides the geometry and render state for that check.
+
+A VP candidate needs a position read from the bank and a finite, nonsingular row-major matrix with a spatial W row
+at offset zero. Separate view and projection matrices remain unknown. Confirm the combined matrix by reprojection
+during a pan. For previous-frame candidates the report compares changed 64-byte slots at aligned offsets in
+consecutive frames. The first solid draw in the view and pass family supplies c5. The buffer/program/ordinal match supplies
+object banks. A match is evidence to check across a moving sequence, and a stationary or missing comparison stays
+unknown. For object identity, compare the repeat counts for the tuple of used vertex streams, index address,
+program and ordinal with unique c6/c7 address tuples in the same view and pass family on the previous frame. The report counts
+address collisions separately. Repeated addresses alone cannot prove that a reused allocation holds the same object.
+
+**Verification and limits.** `--selftest=gfx-vk-temporal-facts` exercises the writer and position analysis.
+`uv run python -m unittest tests.test_temporal_facts` checks a synthetic frame pair and the offline report.
+Use the seven-frame `gfx-vk-view-replay` fixture with the flag at 0 and 1 to compare presented pixels. Game route
+predictions and family coverage are in [Rendering](../game/rendering.md#temporal-census-by-screen-family).
+Multi-viewport commands keep every rectangle in one row because replay cannot attribute individual primitives to
+one viewport. Missing host bytes, an unresolved pass chain and unknown input slices require further investigation.
+The reader rejects a missing footer and reports any partial final frame omitted at normal shutdown.
+
+**Code.** `runtime/gfx/vk/vk_temporal.c/.h` owns the file, copied banks, frame boundaries and shader cache.
+`vk_position_inputs.c` reads the vertex module and its interface. Hooks are in `vk_backend.c`, `vk_exec.c`,
+`vk_exec_bind.c`, `vk_exec_xfer.c` and `vk_trace.c`. The report is `tools/gfx/temporal_facts.py`.
+
 ### FidelityFX Vulkan
 
 The console game has no FSR. On PC, **Game original** is the default. The game's back end starts FSR's device probe

@@ -328,6 +328,27 @@ belongs to the first reader at this serve. Its viewport alone cannot establish t
 frame. The shared court composite also cannot distinguish the replay camera from the serve camera.
 [Per-view contract and recognition](../reference/vk-backend.md#the-per-view-contract).
 
+## Temporal census by screen family
+
+Each row below is a route check for `--vk-temporal-facts N` (it records `--vk-temporal-frames` frames, 600 by default,
+from frame N). The temporal columns await a game census.
+The frame numbers identify earlier route observations. Confirm the picture before labelling an interval.
+Use a copy of a save past the tutorial. Record the build commit, machine, GPU, driver, date, route, frame range,
+console mode and output/scene settings with the resulting local table.
+
+| Family or pass | Where to capture | Prediction or question for the first census |
+|---|---|---|
+| Tournament singles, waiting serve and rally | `routes/tournament-serve-vk.txt`, around frame 5,500 | VS c5 bound at 0x400 bytes, combined VP in the first four rows. Test/compare/clear and actual depth format must agree across scene writers. The clay trace predicts format 129 (D24S8), LESS and clear 1. Check the grass route independently. Expect c6/c7 on player draws and about 34 c13 draws for one crowd program per comparable frame. The older estimate of about 221 object-motion draws/frame is a comparison point. |
+| Court pan, point replay and camera transition | Same route through the point replay, around frame 6,450 | Start the census at the pan. Check 32 consecutive moving frames for the previous VP or bone in each 64-byte slot of c5/c6/c7. A repeatable match changes the source of history. With enough distinct motion and no match, keep the prior transforms on the PC in a later stage. A static camera leaves the experiment open. Compare object-address and buffer/program/ordinal stability across 600 consecutive frames. |
+| Doubles and special shot | `routes/doubles-serve-vk.txt`, handheld and docked, serve around 8,900 and a rally | Check two court profiles, bloom and tone-map dimensions, exposure candidate FS c5 word 0, the post-FXAA inset and the first half-size window reader. Re-identify the Fever close-up in motion. A shared compositor and equal dimensions can span a camera cut. |
+| Late inset and character selection | Tournament route, selection around 3,100, then the scoreboard at the serve | Keep the 2048² depth-only pass and subsequent window character preview distinct. Check the late depth-tested inset separately from the main HUD, including a HUD draw that merely binds scene depth. |
+| Opening movie and menus | Tournament route, movie around frame 300 and the main menu | Identify the window compositor and its later video and overlay draws. A background composite alone gives no evidence of a 3D camera in the visible movie. |
+| Split screen, Adventure, intros and other special shots | Fresh annotated captures, two to four local players for split screen | Temporal coverage unknown. Verify independent rectangles and actual camera blocks before counting a family as covered. |
+
+Compare matching pictures and draw counts with the census off/on. Investigate discrepancies before using the
+table for jitter or motion vectors. Include unknown draws and stationary intervals in the results. Full command,
+column definitions and synthetic checks are in [Temporal census](../reference/vk-backend.md#temporal-census).
+
 ## How this was measured
 
 ```

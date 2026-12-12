@@ -225,6 +225,7 @@ its first commit (both variants).
 | `vk-viewport-fix` | `vk_exec.c`: `vk_viewport_fix_set`, at each draw's viewports | `settings-next-start` | `ui-appliers` |
 | `vk-mem-trim` | `vk_mem.c`: `vk_mem_trim_set`, at each sweep | `settings-next-start` | `ui-appliers` |
 | `vk-prewarm` | `vk_pipe.c` `vk_pipe_cache_load`, at the back end's start (the key list read, the prewarm's threads started) | `settings-next-start` | `gfx-vk-prewarm` (2026-12-08): with 1 the listed pipelines are made before the draws and the draws take them; game runs on three routes with 0 and 1 (`../dev/reference/vk-pipelines.md#made-ahead`) |
+| `vk-temporal-facts` | `vk_backend_make` reads the first frame at startup (0 disables the census), `vk-temporal-frames` the count (default 600) | `gfx-vk-temporal-facts`; `gfx-vk-view-replay` (census on: same seven pictures as off) | See [Temporal census](#temporal-census). |
 | `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
 | `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |
 | `vk-pools-lazy` (0, 1, 2 since 2026-12-11; on and off before) | `vk_pool.c` `vk_pool_made` (a copy at each back-end start's first pool) | `settings-next-start`; `settings-old-types` (an earlier file's `true` and `false` read as 1 and 0) | partly, 2026-12-11 on branch `pool-import` (RTX 5080): `gfx-vk-pools-*` (2: the helper, a pool used or finalized before and during its import, many threads, restarts), `gfx-vk-replay-pools-lazy` and `gfx-vk-pools-same-bytes` (0, 1 and 2 give the same bytes). 2 (the default since 2026-12-11) in the game: 3+3 runs of the court route, RTX 5080 only (`../dev/reference/vk-memory.md#lazy-import`) |
@@ -287,3 +288,15 @@ measurement on both sides. Inspect whether the first HID consumption precedes th
 scene. Report uncertain or incomplete associations separately. If ordering varies, the match needs a more specific
 boundary before using these IDs for latency markers. Slot counts or present frequency alone cannot establish
 simulation speed.
+
+## Temporal census
+
+Advanced → Diagnostics → Trace from frame, default 0, restart. Windows no-game checks on 2026-12-12,
+worktree based on `d2bd3c4`. The writer fixture covers a delayed start, vertex Position inputs, depth clears,
+two rectangles and a late HUD sharing depth. The offline fixture covers per-pass fractions, consecutive frames,
+a planted previous matrix and incomplete files. The 14-language row passed `ui-menu-fit`.
+On the Windows i9-11900K / RTX 5080, NVIDIA 621.47, all seven synthetic `gfx-vk-view-replay` pictures had equal
+SHA-256 hashes with the census at 0 and 1 (since the review of the same day, `gfx-vk-view-replay` itself runs the
+game capture again with the census on and compares its seven PNGs byte for byte with the run with it off, and the
+census file must exist). Game acceptance, disabled-path timings, Linux and other GPUs await
+measurement. Routes and expected counts are in [Rendering](../dev/game/rendering.md#temporal-census-by-screen-family).
