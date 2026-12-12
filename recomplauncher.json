@@ -828,6 +828,30 @@
       }
     },
     {
+      "id": "vk-mirror-early",
+      "label": "Copy game memory before its first use",
+      "group": "Advanced",
+      "help": "Game memory the graphics card reads is copied into graphics memory just before the first frame that reads it, so that frame reads it from the card instead of over the bus: the first frame of a court takes less time on the graphics card. Off, the default for now, copies it after that frame, as before: for comparing.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-mirror-early": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-mirror-early": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-mirror-early": "false"
+      }
+    },
+    {
       "id": "vk-mem-trim",
       "label": "Give GPU memory back",
       "group": "Advanced",

@@ -10,6 +10,8 @@
 // - before a job's commands run, the pages the CPU wrote since the mirror's last refresh (the host's write tracking)
 //   are copied from the import into the mirror by the GPU, for each pool the job reads through its mirror, so a job
 //   sees the bytes as of its start (vk_pool_sync_used; --vk-mirror-sync job: at its start, vk_pool_sync);
+// - a pool's mirror is made, and filled whole, after the first job that reads it (that job reads the import); with
+//   --vk-mirror-early it is made while that job is recorded and filled just before it runs, so the job reads it too;
 // - what the GPU writes (storage stores, copies, fills, uniform updates) goes to the import as before, and the 64 KiB
 //   granules it wrote are read from the import from then on (vk_pool_wrote), so no write-back is needed.
 // Without write tracking, on an integrated GPU (its memory is the host's) or with --vk-pools import, pools are read
@@ -59,6 +61,8 @@ typedef struct {
     uint64_t id;               // the creation number: with lo, finds the entry again after the lock was let go
     uint64_t *rg;              // --vk-mirror-sync use: a bit per 64 KiB granule the job being recorded reads through
                                // the mirror (asked for its written pages after the recording, then cleared)
+    int fill;                  // --vk-mirror-early: made while a job that reads it was recorded; copied whole before
+                               // the first job that reads it through the mirror runs (refresh_read)
 } Import;
 
 enum { M_NONE, M_WANTED, M_ON, M_REFUSED };
@@ -92,6 +96,10 @@ static uint64_t g_scan_bytes;  // bytes whose written pages were asked for (the 
 enum { RG_JOIN = 8 };          // use: read runs this many granules apart (512 KiB) or closer are asked in one call
 static uint64_t *g_pages;      // plat_mem_written's output (replay thread, under g_lock)
 static uint64_t g_pages_cap;
+// --vk-mirror-early (use only): a pool's mirror is made when a job's recording first reads the pool, so that job reads
+// device-local memory, not the import over the bus. doc: docs/dev/reference/vk-memory.md#mirror-early
+static int g_early;
+static uint64_t g_early_made;  // the mirrors made so (the end line; the self-test)
 static VkBufferCopy *g_cp;
 static uint32_t g_cp_cap;
 
@@ -195,6 +203,7 @@ static void decide(const uint8_t *lo, uint64_t n) {   // g_lock held
     g_last_mode = g_mode;
     const char *sync = cfg_str("vk-mirror-sync");
     g_sync = sync && !strcmp(sync, "job") ? SYNC_JOB : SYNC_USE;
+    g_early = cfg_bool("vk-mirror-early"), g_early_made = 0;
     if (sync && *sync && strcmp(sync, "job") && strcmp(sync, "use"))
         rt_say("vk: --vk-mirror-sync %s is not use or job: use", sync);
     g_reads = 0;
@@ -453,6 +462,14 @@ static void mark_read(Import *m, uint64_t off, uint64_t n) {
     }
 }
 
+static int mirror_make(Import *m);
+static void pages_room(uint64_t n) {   // g_pages holds the page list of n bytes (g_lock held)
+    if (n / 4096 + 1 <= g_pages_cap) return;
+    g_pages_cap = n / 4096 + 1;
+    g_pages = realloc(g_pages, g_pages_cap * sizeof *g_pages);
+    if (!g_pages) rt_fatal("vk: out of host memory for the pool mirrors' page lists");
+}
+
 // read: the binding only reads (a mirror may serve it). g_lock is taken here.
 static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
     uint64_t avail;
@@ -480,6 +497,10 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
         if (read && g_mode == POOLS_MIRROR) {
             uint64_t n = size && size < out->avail ? size : out->avail;
             if (g_job_use) {   // the mirror is brought up to date for this job after its recording, before it runs
+                if (m->mstate == M_NONE && g_early) {   // made now, filled whole just before the job (vk_pool_sync_used)
+                    pages_room((uint64_t)(m->hi - m->lo));
+                    if (mirror_make(m)) m->fill = 1, g_early_made++;
+                }
                 if (m->mstate == M_ON && !granules_written(m, out->off, n)) {
                     out->buf = m->mirror.buf;
                     if (m->read_job != g_job) m->read_job = g_job, g_reads++;
@@ -644,6 +665,8 @@ static int mirror_make(Import *m) {
     return 1;
 }
 
+uint64_t vk_pool_mirrors_early(void) { return g_early_made; }
+
 void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, uint64_t *bytes_back) {
     *mode = g_last_mode == POOLS_MIRROR ? 1 : g_last_mode == POOLS_COPY ? 2 : 0;
     *mirrors_made = g_made_mirrors, *bytes_copied = g_last_mode == POOLS_COPY ? g_up_bytes : g_copied;
@@ -805,12 +828,14 @@ static void refresh_range(Import *m, uint64_t a, uint64_t b, uint32_t *k) {
 // the job that reads it.
 static void refresh_read(VkCommandBuffer cb, Import *m, int *copied) {
     uint64_t n = (uint64_t)(m->hi - m->lo), ngran = (n + (1u << GRAN_SHIFT) - 1) >> GRAN_SHIFT;
-    if (n / 4096 + 1 > g_pages_cap) {
-        g_pages_cap = n / 4096 + 1;
-        g_pages = realloc(g_pages, g_pages_cap * sizeof *g_pages);
-        if (!g_pages) rt_fatal("vk: out of host memory for the pool mirrors' page lists");
-    }
+    pages_room(n);
     uint32_t k = 0;
+    if (m->fill) {   // --vk-mirror-early: whole (mirror_make reset the host's bits: pages written since are copied
+                     // again for the next job that reads them)
+        m->fill = 0;
+        if (m->rg) memset(m->rg, 0, (size_t)(ngran + 63) / 64 * 8);
+        add_copy(0, n, &k);
+    }
     uint64_t run0 = ~0ull, run1 = 0;   // the run being joined: granules [run0, run1)
     for (uint64_t w = 0; m->rg && w < (ngran + 63) / 64; w++) {
         uint64_t bits = m->rg[w];
@@ -839,11 +864,7 @@ static void refresh_read(VkCommandBuffer cb, Import *m, int *copied) {
 // g_lock held; *copied: the barrier before the copies is recorded.
 static int refresh(VkCommandBuffer cb, Import *m, int *copied) {
     uint64_t lo = (uint64_t)(uintptr_t)m->lo, n = (uint64_t)(m->hi - m->lo);
-    if (n / 4096 + 1 > g_pages_cap) {
-        g_pages_cap = n / 4096 + 1;
-        g_pages = realloc(g_pages, g_pages_cap * sizeof *g_pages);
-        if (!g_pages) rt_fatal("vk: out of host memory for the pool mirrors' page lists");
-    }
+    pages_room(n);
     uint32_t k = 0;
     if (m->mstate == M_WANTED) {
         if (!mirror_make(m)) return 0;
@@ -896,7 +917,8 @@ int vk_pool_job_begin(void) {
 // doc: docs/dev/reference/vk-memory.md#mirror-refresh
 // After the job is recorded: the mirrors its commands read (span_of marked them) brought up to date in pre, the
 // command buffer submitted just before the job's, so the copies run before any of its commands; the mirrors asked for
-// during the recording are made and filled whole there, for the next jobs (this one read those pools in place). The
+// during the recording are made and filled whole there, for the next jobs (this one read those pools in place; with
+// --vk-mirror-early they were made during the recording, this job reads them, and they are filled whole here). The
 // written pages are asked for here, after the recording: later than the job's start, so the job still sees every
 // write made before it was queued. The barriers are those of the job-start refresh (vk_pool_sync).
 void vk_pool_sync_used(VkCommandBuffer pre) {
@@ -978,13 +1000,14 @@ void vk_pool_destroy(void) {
         rt_log("vk pool: mirrors at the end: %u pools, %.1f MiB (%llu pools refused); %llu jobs brought them up to date "
                "in %.1f ms (%.3f ms a job; %llu scans of written pages), copying %.1f MiB in %llu ranges; %llu "
                "granules of 64 KiB the GPU wrote are read in place; refreshed %s (vk-mirror-sync), %.1f mirrors read "
-               "a job, %.1f MiB asked a job", mirrored, g_mirror_bytes / 1048576.0,
+               "a job, %.1f MiB asked a job; %llu made as their first job was recorded (vk-mirror-early)", mirrored,
+               g_mirror_bytes / 1048576.0,
                (unsigned long long)g_refused, (unsigned long long)g_sync_jobs, g_scan_ns / 1e6,
                g_sync_jobs ? g_scan_ns / 1e6 / (double)g_sync_jobs : 0.0, (unsigned long long)g_scans,
                g_copied / 1048576.0, (unsigned long long)g_regions, (unsigned long long)g_gpu_granules,
                g_sync == SYNC_USE ? "for the pools each job reads" : "at each job's start",
                g_sync == SYNC_USE && g_sync_jobs ? (double)g_reads / (double)g_sync_jobs : 0.0,
-               g_sync_jobs ? g_scan_bytes / 1048576.0 / (double)g_sync_jobs : 0.0);
+               g_sync_jobs ? g_scan_bytes / 1048576.0 / (double)g_sync_jobs : 0.0, (unsigned long long)g_early_made);
     g_job = 0, g_job_use = 0, g_reads = 0, g_scan_bytes = 0;
     free(g_imp);
     free(g_pages), free(g_cp), free(g_wbr);

@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "En segundo plano",
   "setting.vk-pools-lazy.choice.background.help": "La memoria que solo lee la GPU se prepara en su primer uso. Un hilo auxiliar prepara el resto en orden de reserva, sin que los hilos de carga esperen al controlador. Es la opción predeterminada.",
 
+  "setting.vk-mirror-early.label": "Copiar la memoria antes",
+  "setting.vk-mirror-early.help": "La memoria del juego que lee la tarjeta de video se copia a la memoria gráfica justo antes del primer cuadro que la lee, así ese cuadro la lee desde la tarjeta y no a través del bus: el primer cuadro de una cancha tarda menos en la tarjeta de video. Desactivado, por ahora la opción predeterminada, la copia después de ese cuadro, como antes: para comparar.",
   "setting.vk-mem-trim.label": "Liberar memoria gráfica",
   "setting.vk-mem-trim.help": "Devuelve al equipo la memoria gráfica que el juego deja de usar. Es la opción predeterminada. Desactiva esta opción para comparar conservando la memoria hasta que cierres el juego.",
   "setting.vk-tex-prefetch.label": "Preparar texturas antes",

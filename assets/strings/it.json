@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "In background",
   "setting.vk-pools-lazy.choice.background.help": "La memoria letta solo dalla GPU, quando una draw call la usa per la prima volta; il resto in un thread di supporto, nell'ordine in cui il gioco l'ha creata, così i thread di caricamento del gioco non attendono il driver. Impostazione predefinita.",
 
+  "setting.vk-mirror-early.label": "Copia la memoria prima",
+  "setting.vk-mirror-early.help": "La memoria del gioco letta dalla scheda video viene copiata nella memoria video subito prima del primo fotogramma che la legge, così quel fotogramma la legge dalla scheda invece che attraverso il bus: il primo fotogramma di un campo richiede meno tempo alla scheda video. Disattivato, per ora l'impostazione predefinita, la copia dopo quel fotogramma, come prima: per fare confronti.",
   "setting.vk-mem-trim.label": "Restituisci memoria GPU",
   "setting.vk-mem-trim.help": "La memoria video che il gioco non usa più torna al tuo PC mentre giochi; è l'impostazione predefinita. Disattivato: resta occupata fino alla chiusura del gioco, per fare confronti.",
   "setting.vk-tex-prefetch.label": "Prepara le texture in anticipo",

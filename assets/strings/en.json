@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "In the background",
   "setting.vk-pools-lazy.choice.background.help": "Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default.",
 
+  "setting.vk-mirror-early.label": "Copy game memory before its first use",
+  "setting.vk-mirror-early.help": "Game memory the graphics card reads is copied into graphics memory just before the first frame that reads it, so that frame reads it from the card instead of over the bus: the first frame of a court takes less time on the graphics card. Off, the default for now, copies it after that frame, as before: for comparing.",
   "setting.vk-mem-trim.label": "Give GPU memory back",
   "setting.vk-mem-trim.help": "Graphics memory the game no longer uses goes back to your PC while you play; this is the default. Off keeps it until the game closes: for comparing.",
   "setting.vk-tex-prefetch.label": "Prepare textures ahead",

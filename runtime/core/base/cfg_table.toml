@@ -647,6 +647,15 @@ default = "use"
 help = "when the pools' device-local mirrors are brought up to date: use (the pools each job reads, after its recording, in a command buffer run before it) or job (every pool read in the last three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)"
 
 [[option]]
+key = "vk-mirror-early"
+env = "MTF_VK_MIRROR_EARLY"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "a pool's device-local mirror is made while the first job that reads it is recorded and filled just before that job runs, so its draws read GPU memory instead of the game's memory over the bus (vk-mirror-sync use only; 0: made after that job, which reads the pool in place, as before; vk-memory.md#mirror-early)"
+
+[[option]]
 key = "vk-pools-lazy"
 env = "MTF_VK_POOLS_LAZY"
 type = "int"
@@ -1430,6 +1439,13 @@ section = "memory"
 kind = "choice"
 applies = "restart"
 choices = [{ value = "0", name = "made" }, { value = "1", name = "used" }, { value = "2", name = "background" }]
+
+[[row]]
+setting = "vk-mirror-early"
+page = "advanced"
+section = "memory"
+kind = "toggle"
+applies = "restart"
 
 [[row]]
 setting = "vk-mem-trim"

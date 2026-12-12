@@ -176,6 +176,7 @@ void vk_pool_job_end(VkCommandBuffer cb, struct VkJob *j);   // copy mode: the j
 // The last run's (self-tests): mode 0 in place, 1 mirrors, 2 copies; bytes copied into mirrors or uploaded to copies;
 // bytes written back (copies).
 void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, uint64_t *bytes_back);
+uint64_t vk_pool_mirrors_early(void);   // the last run's mirrors made as their first job was recorded (vk-mirror-early)
 void vk_pool_gc(uint64_t completed);   // frees the buffers of finalized pools the GPU no longer uses
 VkBuffer vk_pool_zero(VkDeviceSize *size);   // a buffer of zeros for absent bindings
 uint64_t vk_pool_serial(uint64_t gpu);   // the serial of the live pool whose memory backs gpu; 0 none

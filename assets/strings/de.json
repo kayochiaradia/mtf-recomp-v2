@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "Im Hintergrund",
   "setting.vk-pools-lazy.choice.background.help": "Speicher, den nur die GPU liest, wenn ein Draw-Call ihn zum ersten Mal nutzt; der Rest in einem Hilfsthread, in der Reihenfolge, in der das Spiel ihn angelegt hat, damit die Lade-Threads des Spiels nicht auf den Treiber warten. Standardeinstellung.",
 
+  "setting.vk-mirror-early.label": "Spielspeicher vorab kopieren",
+  "setting.vk-mirror-early.help": "Spielspeicher, den die Grafikkarte liest, wird kurz vor dem ersten Bild, das ihn liest, in den Grafikspeicher kopiert, sodass dieses Bild ihn von der Karte liest statt über den Bus: Das erste Bild eines Platzes braucht auf der Grafikkarte weniger Zeit. „Aus“, vorerst die Standardeinstellung, kopiert ihn wie bisher nach diesem Bild: zum Vergleichen.",
   "setting.vk-mem-trim.label": "GPU-Speicher freigeben",
   "setting.vk-mem-trim.help": "Grafikspeicher, den das Spiel nicht mehr nutzt, geht während des Spielens an deinen PC zurück; das ist die Standardeinstellung. „Aus“ behält ihn, bis das Spiel beendet wird: zum Vergleichen.",
   "setting.vk-tex-prefetch.label": "Texturen vorab bereitstellen",

@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "Em segundo plano",
   "setting.vk-pools-lazy.choice.background.help": "A memória que só a GPU lê quando um desenho a usa pela primeira vez; o resto numa thread auxiliar, na ordem em que o jogo a criou, para que as threads de carga do jogo não esperem pelo driver. O padrão.",
 
+  "setting.vk-mirror-early.label": "Copiar a memória antes",
+  "setting.vk-mirror-early.help": "A memória do jogo que a placa de vídeo lê é copiada para a memória de vídeo logo antes do primeiro quadro que a lê, assim esse quadro a lê da placa em vez de pelo barramento: o primeiro quadro de uma quadra leva menos tempo na placa de vídeo. Desligado, o padrão por enquanto, copia depois desse quadro, como antes: para comparar.",
   "setting.vk-mem-trim.label": "Devolver memória da GPU",
   "setting.vk-mem-trim.help": "A memória de vídeo que o jogo não usa mais volta para o seu PC enquanto você joga; este é o padrão. Desligado a guarda até o jogo fechar: para comparar.",
   "setting.vk-tex-prefetch.label": "Preparar texturas antes",
