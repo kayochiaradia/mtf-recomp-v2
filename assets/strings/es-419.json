@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "Esperar a cada tarea de GPU",
   "setting.vk-serial.help": "Espera a que termine cada tarea gráfica para identificar en el registro cuál falla. Es mucho más lento. Por defecto, las tareas pueden solaparse.",
 
+  "setting.vk-temporal-facts.label": "Grabar desde el cuadro",
+  "setting.vk-temporal-facts.help": "Al reiniciar, se graban los datos de cámara y profundidad durante 600 cuadros desde este cuadro. Usa 0 para desactivar la grabación.",
   "setting.frame-link.label": "Seguir la entrada hasta la imagen",
   "setting.frame-link.help": "Después de reiniciar, registra cuándo lee el juego un cambio en el control y cuándo se presenta la imagen.",
   "setting.wait-stats.label": "Medir esperas de hilos",

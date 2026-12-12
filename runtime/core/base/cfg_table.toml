@@ -557,6 +557,24 @@ help = "a shader not translated yet: 0 its draws are skipped (logged), 1 transla
 installed = "0"
 
 [[option]]
+key = "vk-temporal-facts"
+env = "MTF_VK_TEMPORAL_FACTS"
+type = "int"
+default = "0"
+min = 0
+max = 1000000
+help = "first frame of the Vulkan temporal census in the run log folder (0: off, vk-backend.md#temporal-census)"
+
+[[option]]
+key = "vk-temporal-frames"
+env = "MTF_VK_TEMPORAL_FRAMES"
+type = "int"
+default = "600"
+min = 1
+max = 100000
+help = "with --vk-temporal-facts: how many frames the census records from the first one before it closes its file (vk-backend.md#temporal-census)"
+
+[[option]]
 key = "vk-trace"
 env = "MTF_VK_TRACE"
 type = "int"
@@ -1501,6 +1519,16 @@ page = "advanced"
 section = "diagnostics"
 kind = "toggle"
 applies = "live"
+
+[[row]]
+setting = "vk-temporal-facts"
+page = "advanced"
+section = "diagnostics"
+kind = "slider"
+applies = "restart"
+lo = 0
+hi = 1000000
+step = 1
 
 [[row]]
 setting = "frame-link"

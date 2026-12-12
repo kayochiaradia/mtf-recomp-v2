@@ -15,6 +15,7 @@
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_temporal.h"
 #include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
@@ -813,6 +814,7 @@ static void draw(VkRec *r, Draw *d) {
     } else {
         vkCmdDraw(r->cb, d->count, inst, d->first, d->base_instance);
     }
+    if (vk_temporal_active) vk_temporal_draw(r, p, &k, d, g_passes);
     if (r->observe_views) vk_view_record_draw(r, &k, p);
     g_draws++;
     note_recent(g_st.program, p->stage[0] ? p->stage[0]->key : NULL, p->stage[1] ? p->stage[1]->key : NULL, &k);

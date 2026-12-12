@@ -13,6 +13,7 @@
 #include "vk_dlss.h"
 #include "vk_fsr.h"
 #include "vk_view_pass.h"
+#include "vk_temporal.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
 #include "vk_tex_prefetch.h"
@@ -155,6 +156,7 @@ static void be_finish(void) {
     }
     vk_present_stop();
     vk_sync_stop();
+    if (vk_temporal_first) vk_temporal_stop();
     vk_view_stop();
     vk_tex_prefetch_stop();   // after the replay thread: it makes images from the prepared contents
     stats_log();
@@ -236,6 +238,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     }
     if (o.probe_dlss) vk_dlss_start();   // the probes, on their own threads
     if (o.probe_fsr) vk_fsr_start();
+    vk_temporal_start(log_path(), (uint64_t)cfg_int("vk-temporal-facts"), (uint64_t)cfg_int("vk-temporal-frames"));
     vk_view_start(up);
     rt_log("vk: back end ready on %s (%s), %s, present-mode %s", g_vk.props.deviceName, g_vk.driver.driverInfo,
            po.window ? "windowed" : "off-screen", vk_present_want_name(cfg->present_mode));

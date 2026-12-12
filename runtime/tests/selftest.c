@@ -27,12 +27,12 @@ extern const uint64_t synth_fn_count;
 
 extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_blob[],
     st_network[], st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_audio[],
-    st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_fsr[], st_vk_parts[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
+    st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_fsr[], st_vk_parts[], st_vk_temporal[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
     st_ui[], st_perf[], st_prof[], st_app[], st_present[], st_applet[], st_dispatch[], st_folders[], st_nvn_probe[];
 static const SelfTest *const GROUPS[] = {st_network, st_base,  st_memory,   st_sync,     st_threads,  st_guest,       st_ipc,
                                          st_fs,    st_blob,     st_saves,    st_services, st_system,      st_nfp,
                                          st_amiibo, st_ro,      st_gfx,      st_input,    st_audio,       st_video,
-                                         st_vk,    st_vk_view, st_vk_dlss, st_vk_fsr, st_vk_parts, st_vk_pack,  st_vk_pools, st_vk_prefetch, st_account,
+                                         st_vk,    st_vk_view, st_vk_dlss, st_vk_fsr, st_vk_parts, st_vk_temporal, st_vk_pack,  st_vk_pools, st_vk_prefetch, st_account,
                                          st_settings, st_ui,    st_perf,     st_prof,     st_app,         st_present,
                                          st_applet, st_dispatch, st_folders, st_nvn_probe};
 

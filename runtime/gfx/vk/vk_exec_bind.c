@@ -19,6 +19,7 @@
 
 #include "nvn/nvn_obj.h"
 #include "vk_exec.h"
+#include "vk_temporal.h"
 #include "vk_view_pass.h"
 
 enum { BANK_BYTES = 0x1000 };
@@ -223,6 +224,7 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
             vk_view_refuse(VIEW_ATTACHMENT);
         r->view_sample = v;
     }
+    if (vk_temporal_active && !image) vk_temporal_sample(v);
     if (s->game_composite && v && r->color[0]) vk_fxaa_sizes(v->width, v->height, r->color[0]->width, r->color[0]->height);
     vk_trace_note(v ? view : 0, image ? "image" : "sampled");
     vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
@@ -280,6 +282,7 @@ static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
 
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance) {
     static Binds B;
+    if (vk_temporal_active) vk_temporal_bind();
     B.n = B.nprep = B.nwritten = 0;
     B.base_instance = base_instance;
     B.c0_made = bp == VK_PIPELINE_BIND_POINT_COMPUTE;

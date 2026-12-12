@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "逐一等待GPU工作",
   "setting.vk-serial.help": "每項圖形工作都等前一項完成後才執行，讓記錄檔能指出GPU在哪一項工作失敗。速度會慢很多。關閉（預設值）時，各項工作可以重疊執行。",
 
+  "setting.vk-temporal-facts.label": "記錄起始影格",
+  "setting.vk-temporal-facts.help": "重新啟動後，從此影格開始的 600 個影格內記錄攝影機與深度資料。設為 0 可關閉記錄。",
   "setting.frame-link.label": "追蹤輸入至畫面輸出",
   "setting.frame-link.help": "重新啟動後，記錄遊戲讀取控制器狀態變化的時間，以及畫面輸出的時間。",
   "setting.wait-stats.label": "測量執行緒等待",

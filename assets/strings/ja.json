@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "GPUジョブを1つずつ待つ",
   "setting.vk-serial.help": "グラフィックのジョブが終わるのを毎回待ってから、次のジョブに進みます。GPUが失敗したジョブがログに記録されます。動作はかなり遅くなります。初期設定のOFFでは、ジョブが並行して実行されます。",
 
+  "setting.vk-temporal-facts.label": "記録開始フレーム",
+  "setting.vk-temporal-facts.help": "再起動後、このフレームから 600 フレームの間、カメラと深度のデータを記録します。0 にすると記録を無効にします。",
   "setting.frame-link.label": "入力から画面表示までを記録",
   "setting.frame-link.help": "再起動後、ゲームがコントローラーの入力の変化を読み取った時刻と、画面にフレームを出力した時刻を記録します。",
   "setting.wait-stats.label": "スレッドの待機時間を計測",

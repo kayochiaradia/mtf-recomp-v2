@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "Czekanie na każde zadanie GPU",
   "setting.vk-serial.help": "Czeka na zakończenie każdego zadania graficznego przed następnym, aby dziennik wskazał to, przy którym GPU zawodzi. Znacznie wolniejsze. Wyłączone (ustawienie domyślne): zadania mogą się nakładać.",
 
+  "setting.vk-temporal-facts.label": "Zapis od klatki",
+  "setting.vk-temporal-facts.help": "Po ponownym uruchomieniu zapisuje przez 600 klatek, od tej klatki, dane kamery i głębi. Ustaw 0, aby wyłączyć zapis.",
   "setting.frame-link.label": "Śledź wejście do obrazu",
   "setting.frame-link.help": "Po ponownym uruchomieniu zapisuje, kiedy gra odczytuje zmianę stanu kontrolera i kiedy obraz trafia do wyświetlenia.",
   "setting.wait-stats.label": "Pomiar oczekiwania wątków",
