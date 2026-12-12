@@ -22,3 +22,5 @@ typedef struct {
 } VkPositionFacts;
 const char *vk_position_reason(VkPositionReason reason);
 VkPositionFacts vk_position_inputs(const VkShader *vs);
+// Possible inputs only, with a standalone output Location as the sink (for checking a rewritten module).
+VkPositionFacts vk_position_output_inputs(const VkShader *vs, uint32_t location);

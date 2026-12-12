@@ -196,6 +196,10 @@ static int define(PositionModule *m, const uint32_t *i, uint32_t id, uint32_t ty
         p->offset = i[3] == ScUniform || i[3] == ScStorage ? 0 : UINT32_MAX;
         p->member_pending = i[3] == ScOutput && m->id[m->id[type].def[3]].position_member != UINT32_MAX;
         p->lanes = i[3] == ScOutput && (!p->builtin || p->member_pending) ? 15 : 0;
+        if (m->target_varying) {
+            p->member_pending = 0;
+            p->lanes = i[3] == ScOutput && p->location != UINT32_MAX && p->location == m->target_location ? 15 : 0;
+        }
     } else if (op == SpChain || op == SpInBounds) {
         if (n < 4 || !sp_id(m, i[3]) || !chain(m, i)) return 0;
     } else if (op == SpCopy && sp_storage(m, id) != UINT32_MAX) {
