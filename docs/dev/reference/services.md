@@ -333,7 +333,7 @@ shared memory is all zero, so its source id is not the steady clock's and the SD
 `GetSystemClockContext` is the zero context, and `IStaticService` 200
 `IsStandardNetworkSystemClockAccuracySufficient` is false. The user clock (`GetStandardUserSystemClock`) is the
 computer's wall clock: 0 gives its POSIX time, 2 its context. A game that needs network time asks the time server
-through `ntc`, which this host does not serve yet (batch E of the plan). Unconfirmed against a console: that 116-103 is
+through `ntc`, which answers that no network time is available (`network.md#network-clock`). Unconfirmed against a console: that 116-103 is
 the very result of an unset network clock (switchbrew names the code, not the situation), and the order of the two
 checks in the SDK's own reader.
 
@@ -443,6 +443,10 @@ them; `auddmg:u` answers the server's device question. `audio.md#audu`, `audio.m
 ### pl:u
 
 (Phase 5a2.) The built-in fonts: 2000 the shared memory, 2010 `GetBuiltInFontData`, served with the project's own font set (decision 0011). `fonts.md`.
+
+### nifm:u, ntc, bsd:u, sfdnsres, ssl
+
+(Batch E, stage 1.) The network: a console with no internet, and real sockets for the game's own loopback and LAN traffic. `network.md`.
 
 ### Services not implemented yet
 
@@ -567,6 +571,6 @@ test_ipc.c`:
 
 `runtime/sdk/ipc/ipc.c`, `ipc.h`; `runtime/sdk/services/` (`services.c` the registry, `sm.c`, `lm.c`, `applet.c`,
 `applet_storage.c`, `applet_library.c/.h`, `applet_controller.c/.h`, `account.c`, `account_store.c`, `aoc.c`, `system_settings.c`, `pctl.c`, `prepo.c`, `csrng.c`, `ectx.c`, `set.c`, `nsd.c`, `time.c`, `fsp_srv.c`,
-`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `services.h`), `runtime/nfc/`; `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
+`fsp_fs.c`, `ldr_ro.c`, `ro_checks.c/.h`, `hid.c`, `friends.c`, `nfp.c`, `nifm.c`, `ntc.c`, `bsd*.c`, `sfdnsres.c`, `ssl*.c`, `services.h`), `runtime/nfc/`; `runtime/core/base/result.h`; `runtime/core/kernel/kern_ipc.c`;
 `runtime/tests/test_ipc.c`, `test_services.c`, `test_applet.c`, `test_saves.c`, `test_ro.c`, `test_input.c`, `test_nfp.c`,
-`test_system.c`.
+`test_system.c`, `test_network.c`.

@@ -1470,106 +1470,106 @@ ngc:u	nn::ngc::detail::IService	0		type 6, in 0x0	yes	missing: no service
 ngc:u	nn::ngc::detail::IService	1		type 6, in 0x18, A1	yes	missing: no service
 ngc:u	nn::ngc::detail::IService	2		type 6, in 0x18, A1, B1	yes	missing: no service
 ngc:u	nn::ngc::detail::IService	3		type 6, in 0x0	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	1		type 6, in 0x0, C3, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	2		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	4		type 6, in 0x4, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	5		type 6, in 0x0, C3, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	6		type 6, in 0x4, C3, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	7		type 6, in 0x1, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	8		type 6, in 0x10, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	9		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	10		type 6, in 0x10, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	11		type 6, in 0x0, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	12		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	13		type 6, in 0x0, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	14		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	15		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	16		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	17		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	18		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	19		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	20		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	21		type 6, in 0x0, X1, domain	indirect	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	22		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	23		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	24		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	25		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	26		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	27		type 6, in 0x0, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	28		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	29		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	30		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	31		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	32		type 6, in 0x0, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	33		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	34		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	35		type 6, in 0x0, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	36		type 6, in 0x0, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	37		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	38		type 6, in 0x0, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	39		type 6, in 0x8, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	40		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	41		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	42		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	43		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	44		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	45		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	46		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	47		type 6, in 0x4, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	48		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	49		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	50		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	51		type 6, in 0x1, A1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	52		type 6, in 0x8, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	53		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	54		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	55		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	56		type 6, in 0x4, B1, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	57		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	100		type 6, in 0x0, C4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	101		type 6, in 0x0, C3, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	102		type 6, in 0x10, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	103		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	104		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	127		type 6, in 0x0, C3, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	128		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IGeneralService	132		type 6, in 0x0, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::INetworkProfile	0		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::INetworkProfile	1		type 6, in 0x10, domain	open	missing: no service
-nifm:u	nn::nifm::detail::INetworkProfile	2		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::INetworkProfile	100		type 6, in 0x0, X1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	0		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	1		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	2		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	3		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	4		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	5		type 6, in 0x24, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	6		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	8		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	9		type 6, in 0x10, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	10		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	11		type 6, in 0x1, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	12		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	13		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	14		type 6, in 0x2, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	15		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	16		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	17		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	18		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	19		type 6, in 0x0, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	20		type 6, in 0x0, domain	indirect	missing: no service
-nifm:u	nn::nifm::detail::IRequest	21		type 6, in 0x4, B1, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IRequest	22		type 6, in 0x0, B1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	23		type 6, in 0x1, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	24		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IRequest	25		type 6, in 0x4, domain	open	missing: no service
-nifm:u	nn::nifm::detail::IScanRequest	0		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IScanRequest	1		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IScanRequest	2		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IScanRequest	3		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IScanRequest	4		type 6, in 0x0, X1, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IStaticService	4		type 6, in 0x0, domain	yes	missing: no service
-nifm:u	nn::nifm::detail::IStaticService	5		type 6, in 0x8, pid, domain	yes	missing: no service
+nifm:u	nn::nifm::detail::IGeneralService	1	GetClientId	type 6, in 0x0, C3, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	2	CreateScanRequest	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	4	CreateRequest	type 6, in 0x4, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	5	GetCurrentNetworkProfile	type 6, in 0x0, C3, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	6	EnumerateNetworkInterfaces	type 6, in 0x4, C3, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	7		type 6, in 0x1, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	8		type 6, in 0x10, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	9		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	10	RemoveNetworkProfile	type 6, in 0x10, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	11		type 6, in 0x0, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	12	GetCurrentIpAddress	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	13		type 6, in 0x0, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	14		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	15	GetCurrentIpConfigInfo	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	16		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	17		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	18		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	19		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	20		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	21	IsAnyInternetRequestAccepted	type 6, in 0x0, X1, domain	indirect	tested
+nifm:u	nn::nifm::detail::IGeneralService	22	IsAnyForegroundRequestAccepted	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	23		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	24		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	25		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	26		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	27		type 6, in 0x0, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	28		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	29		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	30		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	31		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	32		type 6, in 0x0, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	33		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	34		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	35		type 6, in 0x0, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	36		type 6, in 0x0, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	37		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	38		type 6, in 0x0, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	39		type 6, in 0x8, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	40		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	41		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	42		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	43		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	44		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	45		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	46		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	47		type 6, in 0x4, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	48		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	49		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	50		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	51		type 6, in 0x1, A1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	52		type 6, in 0x8, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	53		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	54		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	55		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	56		type 6, in 0x4, B1, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	57		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	100		type 6, in 0x0, C4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	101	GetCurrentNetworkProfileForPlatform	type 6, in 0x0, C3, domain	yes	tested
+nifm:u	nn::nifm::detail::IGeneralService	102		type 6, in 0x10, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	103		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	104		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	127		type 6, in 0x0, C3, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	128		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IGeneralService	132		type 6, in 0x0, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::INetworkProfile	0		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::INetworkProfile	1		type 6, in 0x10, domain	open	missing: no command
+nifm:u	nn::nifm::detail::INetworkProfile	2		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::INetworkProfile	100		type 6, in 0x0, X1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	0	GetRequestState	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	1	GetResult	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	2	GetSystemEventReadableHandles	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	3	Cancel	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	4	Submit	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	5		type 6, in 0x24, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	6		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	8		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	9	SetNetworkProfileId	type 6, in 0x10, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	10		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	11	SetConnectionConfirmationOption	type 6, in 0x1, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	12		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	13		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	14	SetSustainable	type 6, in 0x2, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	15		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	16		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	17		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	18		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	19		type 6, in 0x0, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	20	GetRevision	type 6, in 0x0, domain	indirect	tested
+nifm:u	nn::nifm::detail::IRequest	21	GetAppletInfo	type 6, in 0x4, B1, domain	yes	tested
+nifm:u	nn::nifm::detail::IRequest	22		type 6, in 0x0, B1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	23		type 6, in 0x1, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	24		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IRequest	25		type 6, in 0x4, domain	open	missing: no command
+nifm:u	nn::nifm::detail::IScanRequest	0	Submit	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IScanRequest	1	IsProcessing	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IScanRequest	2	GetResult	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IScanRequest	3	GetSystemEventReadableHandle	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IScanRequest	4	SetChannels	type 6, in 0x0, X1, domain	yes	tested
+nifm:u	nn::nifm::detail::IStaticService	4	CreateGeneralServiceOld	type 6, in 0x0, domain	yes	tested
+nifm:u	nn::nifm::detail::IStaticService	5	CreateGeneralService	type 6, in 0x8, pid, domain	yes	tested
 nim:eca	nn::nim::detail::IShopServiceAccessServer	0		type 6, in 0x4	no	missing: no service
 nim:eca	nn::nim::detail::IShopServiceAccessServerInterface	0		type 6, in 0x10, 1 copy, pid	no	missing: no service
 nim:eca	nn::nim::detail::IShopServiceAccessServerInterface	1		type 6, in 0x0	no	missing: no service
@@ -1616,15 +1616,15 @@ nsd:u	nn::nsd::detail::IManager	64		type 6, in 0x0, A1	open	missing: no command
 nsd:u	nn::nsd::detail::IManager	100		type 6, in 0x0	open	missing: no command
 nsd:u	nn::nsd::detail::IManager	101		type 6, in 0x4	open	missing: no command
 nsd:u	nn::nsd::detail::IManager	102		type 6, in 0x0	open	missing: no command
-ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	0		type 6, in 0x0	yes	missing: no service
-ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	1		type 6, in 0x0	indirect	missing: no service
-ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	2		type 6, in 0x0	indirect	missing: no service
-ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	3		type 6, in 0x0	yes	missing: no service
-ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	4		type 6, in 0x0	open	missing: no service
-ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	5		type 6, in 0x0	open	missing: no service
-ntc	nn::ntc::detail::service::IStaticService	0		type 6, in 0x8	yes	missing: no service
-ntc	nn::ntc::detail::service::IStaticService	100		type 6, in 0x0	indirect	missing: no service
-ntc	nn::ntc::detail::service::IStaticService	101		type 6, in 0x0	indirect	missing: no service
+ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	0	StartTask	type 6, in 0x0	yes	tested
+ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	1	GetFinishNotificationEvent	type 6, in 0x0	indirect	tested
+ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	2	GetResult	type 6, in 0x0	indirect	tested
+ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	3	Cancel	type 6, in 0x0	yes	tested
+ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	4		type 6, in 0x0	open	missing: no command
+ntc	nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService	5		type 6, in 0x0	open	missing: no command
+ntc	nn::ntc::detail::service::IStaticService	0	OpenEnsureNetworkClockAvailabilityService	type 6, in 0x8	yes	tested
+ntc	nn::ntc::detail::service::IStaticService	100	SuspendAutonomicTimeCorrection	type 6, in 0x0	indirect	tested
+ntc	nn::ntc::detail::service::IStaticService	101	ResumeAutonomicTimeCorrection	type 6, in 0x0	indirect	tested
 pctl	nn::pctl::detail::ipc::IParentalControlService	1	Initialize	type 6, in 0x0, domain	indirect	tested
 pctl	nn::pctl::detail::ipc::IParentalControlService	1001		type 6, in 0x0, domain	indirect	missing: no command
 pctl	nn::pctl::detail::ipc::IParentalControlService	1002		type 6, in 0x10, X1, domain	open	missing: no command
@@ -1827,157 +1827,157 @@ set	nn::settings::ISettingsServer	9		type 6, in 0x0, B1	open	missing: no command
 set	nn::settings::ISettingsServer	10		type 6, in 0x0, B1	open	missing: no command
 set	nn::settings::ISettingsServer	11		type 6, in 0x0, B1	open	missing: no command
 set	nn::settings::ISettingsServer	12		type 6, in 0x4, B1	open	missing: no command
-sfdnsres	nn::socket::resolver::IResolver	0		type 6, in 0x4, A1	open	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	1		type 6, in 0x4, B1	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	2		type 6, in 0x10, A1, B1, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	3		type 6, in 0x18, A1, B1, pid	open	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	4		type 6, in 0x4, B1	open	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	5		type 6, in 0x4, B1	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	6		type 6, in 0x10, A3, B1, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	7		type 6, in 0x10, A1, B2, pid	open	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	8		type 6, in 0x8, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	9		type 6, in 0x10, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	10		type 6, in 0x10, X2, A2, B1, C3, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	11		type 6, in 0x18, X2, A2, B1, C3, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	12		type 6, in 0x10, X1, A4, B1, C3, pid	indirect	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	13		type 6, in 0x18, X1, A2, B2, pid	yes	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	14		type 6, in 0x10, A1, pid	indirect	missing: no service
-sfdnsres	nn::socket::resolver::IResolver	15		type 6, in 0x10, A1, B1, pid	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	0		type 6, in 0x30, 1 copy, pid	open	missing: no service
-bsd:u	nn::socket::sf::IClient	1		type 6, in 0x8, pid	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	2		type 6, in 0xc	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	3		type 6, in 0xc	open	missing: no service
-bsd:u	nn::socket::sf::IClient	4		type 6, in 0x4, X1, A1	open	missing: no service
-bsd:u	nn::socket::sf::IClient	5		type 6, in 0x20, X3, A3, B3, C5	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	6		type 6, in 0x8, X1, A1, B1, C3	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	7		type 6, in 0x0, X2, A2, B1, C3	open	missing: no service
-bsd:u	nn::socket::sf::IClient	8		type 6, in 0x8, B1, C3	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	9		type 6, in 0x8, B2, C4	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	10		type 6, in 0x8, X1, A1	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	11		type 6, in 0x8, X2, A2	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	12		type 6, in 0x4, B1, C3	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	13		type 6, in 0x4, X1, A1	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	14		type 6, in 0x4, X1, A1	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	15		type 6, in 0x4, B1, C3	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	16		type 6, in 0x4, B1, C3	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	17		type 6, in 0xc, B1, C3	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	18		type 6, in 0x8	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	19		type 6, in 0xc, X4, A4, B4, C6	open	missing: no service
-bsd:u	nn::socket::sf::IClient	20		type 6, in 0xc	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	21		type 6, in 0xc, X1, A1	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	22		type 6, in 0x8	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	23		type 6, in 0x4	open	missing: no service
-bsd:u	nn::socket::sf::IClient	24		type 6, in 0x4, X1, A1	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	25		type 6, in 0x4, B1, C3	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	26		type 6, in 0x4	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	27		type 6, in 0x10	open	missing: no service
-bsd:u	nn::socket::sf::IClient	28		type 6, in 0x10, X1, A1, B1, C3, pid	open	missing: no service
-bsd:u	nn::socket::sf::IClient	29		type 6, in 0x20, B1	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	30		type 6, in 0xc, B1	indirect	missing: no service
-bsd:u	nn::socket::sf::IClient	31		type 6, in 0x10	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	32		type 6, in 0x10, X1, A1, pid	open	missing: no service
-bsd:u	nn::socket::sf::IClient	33		type 6, in 0x30, pid	open	missing: no service
-bsd:u	nn::socket::sf::IClient	34		type 6, in 0x10, B1, C3, pid	open	missing: no service
-bsd:u	nn::socket::sf::IClient	35		type 6, in 0x8, X1, A1, B1, C3	open	missing: no service
-bsd:u	nn::socket::sf::IClient	36		type 6, in 0x10, pid	yes	missing: no service
-bsd:u	nn::socket::sf::IClient	37		type 6, in 0x8	open	missing: no service
-bsd:u	nn::socket::sf::IClient	38		type 6, in 0x4, X1, A1	open	missing: no service
-bsd:u	nn::socket::sf::IClient	39		type 6, in 0x10	open	missing: no service
-bsd:u	nn::socket::sf::IClient	40		type 6, in 0x4, X1, A1	open	missing: no service
-bsd:u	nn::socket::sf::IClient	200		type 6, in 0x8	open	missing: no service
-bsd:u	nn::socket::sf::IClient	201		type 6, in 0x0	open	missing: no service
+sfdnsres	nn::socket::resolver::IResolver	0		type 6, in 0x4, A1	open	missing: no command
+sfdnsres	nn::socket::resolver::IResolver	1		type 6, in 0x4, B1	yes	missing: no command
+sfdnsres	nn::socket::resolver::IResolver	2	GetHostByNameRequest	type 6, in 0x10, A1, B1, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	3	GetHostByAddrRequest	type 6, in 0x18, A1, B1, pid	open	tested
+sfdnsres	nn::socket::resolver::IResolver	4	GetHostStringErrorRequest	type 6, in 0x4, B1	open	tested
+sfdnsres	nn::socket::resolver::IResolver	5	GetGaiStringErrorRequest	type 6, in 0x4, B1	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	6	GetAddrInfoRequest	type 6, in 0x10, A3, B1, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	7	GetNameInfoRequest	type 6, in 0x10, A1, B2, pid	open	tested
+sfdnsres	nn::socket::resolver::IResolver	8	GetCancelHandleRequest	type 6, in 0x8, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	9	CancelRequest	type 6, in 0x10, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	10	GetHostByNameRequestWithOptions	type 6, in 0x10, X2, A2, B1, C3, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	11	GetHostByAddrRequestWithOptions	type 6, in 0x18, X2, A2, B1, C3, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	12	GetAddrInfoRequestWithOptions	type 6, in 0x10, X1, A4, B1, C3, pid	indirect	tested
+sfdnsres	nn::socket::resolver::IResolver	13	GetNameInfoRequestWithOptions	type 6, in 0x18, X1, A2, B2, pid	yes	tested
+sfdnsres	nn::socket::resolver::IResolver	14		type 6, in 0x10, A1, pid	indirect	missing: no command
+sfdnsres	nn::socket::resolver::IResolver	15		type 6, in 0x10, A1, B1, pid	indirect	missing: no command
+bsd:u	nn::socket::sf::IClient	0		type 6, in 0x30, 1 copy, pid	open	missing: no command
+bsd:u	nn::socket::sf::IClient	1	StartMonitoring	type 6, in 0x8, pid	yes	tested
+bsd:u	nn::socket::sf::IClient	2	Socket	type 6, in 0xc	yes	tested
+bsd:u	nn::socket::sf::IClient	3		type 6, in 0xc	open	missing: no command
+bsd:u	nn::socket::sf::IClient	4		type 6, in 0x4, X1, A1	open	missing: no command
+bsd:u	nn::socket::sf::IClient	5	Select	type 6, in 0x20, X3, A3, B3, C5	yes	tested
+bsd:u	nn::socket::sf::IClient	6	Poll	type 6, in 0x8, X1, A1, B1, C3	yes	tested
+bsd:u	nn::socket::sf::IClient	7		type 6, in 0x0, X2, A2, B1, C3	open	missing: no command
+bsd:u	nn::socket::sf::IClient	8	Recv	type 6, in 0x8, B1, C3	yes	tested
+bsd:u	nn::socket::sf::IClient	9	RecvFrom	type 6, in 0x8, B2, C4	yes	tested
+bsd:u	nn::socket::sf::IClient	10	Send	type 6, in 0x8, X1, A1	yes	tested
+bsd:u	nn::socket::sf::IClient	11	SendTo	type 6, in 0x8, X2, A2	yes	tested
+bsd:u	nn::socket::sf::IClient	12	Accept	type 6, in 0x4, B1, C3	indirect	tested
+bsd:u	nn::socket::sf::IClient	13	Bind	type 6, in 0x4, X1, A1	yes	tested
+bsd:u	nn::socket::sf::IClient	14	Connect	type 6, in 0x4, X1, A1	indirect	tested
+bsd:u	nn::socket::sf::IClient	15	GetPeerName	type 6, in 0x4, B1, C3	indirect	tested
+bsd:u	nn::socket::sf::IClient	16	GetSockName	type 6, in 0x4, B1, C3	indirect	tested
+bsd:u	nn::socket::sf::IClient	17	GetSockOpt	type 6, in 0xc, B1, C3	indirect	tested
+bsd:u	nn::socket::sf::IClient	18	Listen	type 6, in 0x8	indirect	tested
+bsd:u	nn::socket::sf::IClient	19		type 6, in 0xc, X4, A4, B4, C6	open	missing: no command
+bsd:u	nn::socket::sf::IClient	20	Fcntl	type 6, in 0xc	indirect	tested
+bsd:u	nn::socket::sf::IClient	21	SetSockOpt	type 6, in 0xc, X1, A1	yes	tested
+bsd:u	nn::socket::sf::IClient	22	Shutdown	type 6, in 0x8	yes	tested
+bsd:u	nn::socket::sf::IClient	23		type 6, in 0x4	open	missing: no command
+bsd:u	nn::socket::sf::IClient	24	Write	type 6, in 0x4, X1, A1	yes	tested
+bsd:u	nn::socket::sf::IClient	25	Read	type 6, in 0x4, B1, C3	yes	tested
+bsd:u	nn::socket::sf::IClient	26	Close	type 6, in 0x4	yes	tested
+bsd:u	nn::socket::sf::IClient	27		type 6, in 0x10	open	missing: no command
+bsd:u	nn::socket::sf::IClient	28		type 6, in 0x10, X1, A1, B1, C3, pid	open	missing: no command
+bsd:u	nn::socket::sf::IClient	29	RecvMMsg	type 6, in 0x20, B1	indirect	tested
+bsd:u	nn::socket::sf::IClient	30	SendMMsg	type 6, in 0xc, B1	indirect	tested
+bsd:u	nn::socket::sf::IClient	31	EventFd	type 6, in 0x10	yes	tested
+bsd:u	nn::socket::sf::IClient	32		type 6, in 0x10, X1, A1, pid	open	missing: no command
+bsd:u	nn::socket::sf::IClient	33		type 6, in 0x30, pid	open	missing: no command
+bsd:u	nn::socket::sf::IClient	34		type 6, in 0x10, B1, C3, pid	open	missing: no command
+bsd:u	nn::socket::sf::IClient	35		type 6, in 0x8, X1, A1, B1, C3	open	missing: no command
+bsd:u	nn::socket::sf::IClient	36	RegisterClient	type 6, in 0x10, pid	yes	tested
+bsd:u	nn::socket::sf::IClient	37		type 6, in 0x8	open	missing: no command
+bsd:u	nn::socket::sf::IClient	38		type 6, in 0x4, X1, A1	open	missing: no command
+bsd:u	nn::socket::sf::IClient	39		type 6, in 0x10	open	missing: no command
+bsd:u	nn::socket::sf::IClient	40		type 6, in 0x4, X1, A1	open	missing: no command
+bsd:u	nn::socket::sf::IClient	200		type 6, in 0x8	open	missing: no command
+bsd:u	nn::socket::sf::IClient	201		type 6, in 0x0	open	missing: no command
 csrng	nn::spl::detail::IRandomInterface	0	GenerateRandomBytes	type 6, in 0x0, B1	yes	tested
-ssl	nn::ssl::sf::ISslConnection	0		type 6, in 0x4, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslConnection	1		type 6, in 0x0, A1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	2		type 6, in 0x4, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslConnection	3		type 6, in 0x4, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslConnection	4		type 6, in 0x0, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslConnection	5		type 6, in 0x0, B1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslConnection	6		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	7		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	8		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	9		type 6, in 0x0, B1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	10		type 6, in 0x0, B1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslConnection	11		type 6, in 0x0, A1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	12		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	13		type 6, in 0x0, B1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	14		type 6, in 0x8, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	15		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	16		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	17		type 6, in 0x4, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	18		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	19		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	20		type 6, in 0x4, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	21		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	22		type 6, in 0x8, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	23		type 6, in 0x4, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	24		type 6, in 0x0, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	25		type 6, in 0x4, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	26		type 6, in 0x0, A1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	27		type 6, in 0x0, B1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslConnection	28		type 6, in 0x4, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	29		type 6, in 0x0, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	30		type 6, in 0x8, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	31		type 6, in 0x0, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	32		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	33		type 6, in 0x0, A2, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	34		type 6, in 0x4, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	35		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	36		type 6, in 0x0, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslConnection	37		type 6, in 0x0, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContext	0		type 6, in 0x8, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContext	1		type 6, in 0x4, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContext	2		type 6, in 0x0, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContext	3		type 6, in 0x0, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContext	4		type 6, in 0x4, A1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContext	5		type 6, in 0x0, A2, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContext	6		type 6, in 0x8, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContext	7		type 6, in 0x8, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContext	8		type 6, in 0x4, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContext	9		type 6, in 0x0, A1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContext	10		type 6, in 0x0, A1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContext	11		type 6, in 0x8, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContext	12		type 6, in 0x4, A2, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContext	13		type 6, in 0x4, A1, B2, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	0		type 6, in 0x8, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	1		type 6, in 0x4, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	2		type 6, in 0x0, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	3		type 6, in 0x0, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	4		type 6, in 0x4, A1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	5		type 6, in 0x0, A2, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	6		type 6, in 0x8, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	7		type 6, in 0x8, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	8		type 6, in 0x4, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	9		type 6, in 0x0, A1, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	10		type 6, in 0x0, A1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	11		type 6, in 0x8, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	12		type 6, in 0x4, A2, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	13		type 6, in 0x4, A1, B2, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslContextForSystem	100		type 6, in 0x0, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslService	0		type 6, in 0x10, pid, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslService	1		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslService	2		type 6, in 0x0, A1, B1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslService	3		type 6, in 0x0, A1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslService	4		type 6, in 0x8, A1, B1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslService	5		type 6, in 0x4, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslService	6		type 6, in 0x4, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslService	7		type 6, in 0x4, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslService	8		type 6, in 0x4, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslService	9		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	0		type 6, in 0x10, pid, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	1		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	2		type 6, in 0x0, A1, B1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	3		type 6, in 0x0, A1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	4		type 6, in 0x8, A1, B1, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	5		type 6, in 0x4, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	6		type 6, in 0x4, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	7		type 6, in 0x4, A1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	8		type 6, in 0x4, B1, domain	open	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	9		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	100		type 6, in 0x10, pid, domain	yes	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	101		type 6, in 0x8, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	102		type 6, in 0x0, domain	indirect	missing: no service
-ssl	nn::ssl::sf::ISslServiceForSystem	103		type 6, in 0x4, A3, domain	indirect	missing: no service
+ssl	nn::ssl::sf::ISslConnection	0	SetSocketDescriptor	type 6, in 0x4, domain	yes	tested
+ssl	nn::ssl::sf::ISslConnection	1	SetHostName	type 6, in 0x0, A1, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	2	SetVerifyOption	type 6, in 0x4, domain	yes	tested
+ssl	nn::ssl::sf::ISslConnection	3	SetIoMode	type 6, in 0x4, domain	yes	tested
+ssl	nn::ssl::sf::ISslConnection	4	GetSocketDescriptor	type 6, in 0x0, domain	yes	tested
+ssl	nn::ssl::sf::ISslConnection	5	GetHostName	type 6, in 0x0, B1, domain	yes	tested
+ssl	nn::ssl::sf::ISslConnection	6	GetVerifyOption	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	7	GetIoMode	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	8	DoHandshake	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	9	DoHandshakeGetServerCert	type 6, in 0x0, B1, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	10	Read	type 6, in 0x0, B1, domain	yes	tested
+ssl	nn::ssl::sf::ISslConnection	11	Write	type 6, in 0x0, A1, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	12	Pending	type 6, in 0x0, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	13	Peek	type 6, in 0x0, B1, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	14	Poll	type 6, in 0x8, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	15	GetVerifyCertError	type 6, in 0x0, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	16	GetNeededServerCertBufferSize	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	17	SetSessionCacheMode	type 6, in 0x4, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	18	GetSessionCacheMode	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	19	FlushSessionCache	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	20	SetRenegotiationMode	type 6, in 0x4, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	21	GetRenegotiationMode	type 6, in 0x0, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	22	SetOption	type 6, in 0x8, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	23	GetOption	type 6, in 0x4, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	24	GetVerifyCertErrors	type 6, in 0x0, B1, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	25	GetCipherInfo	type 6, in 0x4, B1, domain	open	tested
+ssl	nn::ssl::sf::ISslConnection	26	SetNextAlpnProto	type 6, in 0x0, A1, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	27	GetNextAlpnProto	type 6, in 0x0, B1, domain	indirect	tested
+ssl	nn::ssl::sf::ISslConnection	28		type 6, in 0x4, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	29		type 6, in 0x0, B1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	30		type 6, in 0x8, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	31		type 6, in 0x0, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	32		type 6, in 0x0, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	33		type 6, in 0x0, A2, B1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	34		type 6, in 0x4, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	35		type 6, in 0x0, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	36		type 6, in 0x0, B1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslConnection	37		type 6, in 0x0, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslContext	0	SetOption	type 6, in 0x8, domain	yes	tested
+ssl	nn::ssl::sf::ISslContext	1	GetOption	type 6, in 0x4, domain	indirect	tested
+ssl	nn::ssl::sf::ISslContext	2	CreateConnection	type 6, in 0x0, domain	yes	tested
+ssl	nn::ssl::sf::ISslContext	3	GetConnectionCount	type 6, in 0x0, domain	yes	tested
+ssl	nn::ssl::sf::ISslContext	4	ImportServerPki	type 6, in 0x4, A1, domain	yes	tested
+ssl	nn::ssl::sf::ISslContext	5	ImportClientPki	type 6, in 0x0, A2, domain	yes	tested
+ssl	nn::ssl::sf::ISslContext	6	RemoveServerPki	type 6, in 0x8, domain	open	tested
+ssl	nn::ssl::sf::ISslContext	7	RemoveClientPki	type 6, in 0x8, domain	open	tested
+ssl	nn::ssl::sf::ISslContext	8		type 6, in 0x4, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslContext	9		type 6, in 0x0, A1, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContext	10	ImportCrl	type 6, in 0x0, A1, domain	yes	tested
+ssl	nn::ssl::sf::ISslContext	11	RemoveCrl	type 6, in 0x8, domain	indirect	tested
+ssl	nn::ssl::sf::ISslContext	12		type 6, in 0x4, A2, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContext	13		type 6, in 0x4, A1, B2, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	0		type 6, in 0x8, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	1		type 6, in 0x4, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	2		type 6, in 0x0, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	3		type 6, in 0x0, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	4		type 6, in 0x4, A1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	5		type 6, in 0x0, A2, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	6		type 6, in 0x8, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	7		type 6, in 0x8, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	8		type 6, in 0x4, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	9		type 6, in 0x0, A1, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	10		type 6, in 0x0, A1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	11		type 6, in 0x8, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	12		type 6, in 0x4, A2, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	13		type 6, in 0x4, A1, B2, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslContextForSystem	100		type 6, in 0x0, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslService	0	CreateContext	type 6, in 0x10, pid, domain	yes	tested
+ssl	nn::ssl::sf::ISslService	1	GetContextCount	type 6, in 0x0, domain	indirect	tested
+ssl	nn::ssl::sf::ISslService	2		type 6, in 0x0, A1, B1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslService	3		type 6, in 0x0, A1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslService	4	DebugIoctl	type 6, in 0x8, A1, B1, domain	yes	tested
+ssl	nn::ssl::sf::ISslService	5	SetInterfaceVersion	type 6, in 0x4, domain	yes	tested
+ssl	nn::ssl::sf::ISslService	6		type 6, in 0x4, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslService	7		type 6, in 0x4, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslService	8		type 6, in 0x4, B1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslService	9		type 6, in 0x0, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	0		type 6, in 0x10, pid, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	1		type 6, in 0x0, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	2		type 6, in 0x0, A1, B1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	3		type 6, in 0x0, A1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	4		type 6, in 0x8, A1, B1, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	5		type 6, in 0x4, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	6		type 6, in 0x4, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	7		type 6, in 0x4, A1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	8		type 6, in 0x4, B1, domain	open	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	9		type 6, in 0x0, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	100		type 6, in 0x10, pid, domain	yes	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	101		type 6, in 0x8, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	102		type 6, in 0x0, domain	indirect	missing: no command
+ssl	nn::ssl::sf::ISslServiceForSystem	103		type 6, in 0x4, A3, domain	indirect	missing: no command
 stpl:u	nn::streamplay::IUserService	0		type 6, in 0x4	yes	missing: no service
 stpl:u	nn::streamplay::IUserShimScopedObject	1		type 6, in 0x8	yes	missing: no service
 stpl:u	nn::streamplay::IUserShimScopedObject	2		type 6, in 0x10, pid	yes	missing: no service

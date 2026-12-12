@@ -1017,15 +1017,15 @@ _ZN2nn3nfp8GetStateEv	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/li
 _ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE	import	nn::nfp	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nfp.c	runtime/tests/test_nfp.c	sdk's own code, lifted; not entered on the route into Free Play's rules; sends nfp:user IUser command 21 GetNpadId (docs/dev/reference/services.md#nfpuser)
 _ZN2nn3ngc15ProfanityFilter10InitializeEPvm	import	nn::ngc	todo			
 _ZN2nn3ngc15ProfanityFilterC1Ev	import	nn::ngc	todo			
-_ZN2nn4nifm10InitializeEv	import	nn::nifm	todo			
-_ZN2nn4nifm18IsNetworkAvailableEv	import	nn::nifm	todo			
-_ZN2nn4nifm19SetLocalNetworkModeEb	import	nn::nifm	todo			
-_ZN2nn4nifm20CancelNetworkRequestEv	import	nn::nifm	todo			
-_ZN2nn4nifm20SubmitNetworkRequestEv	import	nn::nifm	todo			
-_ZN2nn4nifm22GetCurrentIpConfigInfoEPNS_6socket6InAddrES3_S3_S3_S3_	import	nn::nifm	todo			
-_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE	import	nn::nifm	todo			
-_ZN2nn4nifm22IsNetworkRequestOnHoldEv	import	nn::nifm	todo			
-_ZN2nn4nifm31HandleNetworkRequestErrorResultEv	import	nn::nifm	todo			
+_ZN2nn4nifm10InitializeEv	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm18IsNetworkAvailableEv	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm19SetLocalNetworkModeEb	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm20CancelNetworkRequestEv	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm20SubmitNetworkRequestEv	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm22GetCurrentIpConfigInfoEPNS_6socket6InAddrES3_S3_S3_S3_	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm22IsNetworkRequestOnHoldEv	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn4nifm31HandleNetworkRequestErrorResultEv	import	nn::nifm	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/nifm.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of nifm:u (docs/dev/reference/network.md); the host answers a console with no internet
 _ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE	import	nn::nsd	todo			
 _ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_	import	nn::nsd	todo			
 _ZN2nn2oe10InitializeEv	import	nn::oe	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
@@ -1183,45 +1183,45 @@ _ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi	import	nn::ro	lifted	recomp/gen.py;ru
 _ZN2nn2ro12ProtectRelroEPKvS2_S2_S2_S2_	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 2x on the boot to the NRO capture
 _ZN2nn2ro13GetBufferSizeEPmPKv	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
 _ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv	import	nn::ro	lifted	recomp/gen.py;runtime/core/loader/link.c	tests/test_lift_diff.py	sdk's own code, lifted; bound by name at load; entered 1x on the boot to the NRO capture
-_ZN2nn6socket10InitializeERKNS0_6ConfigE	import	nn::socket	todo			
-_ZN2nn6socket10SetSockOptEiNS0_5LevelENS0_6OptionEPKvj	import	nn::socket	todo			
-_ZN2nn6socket11EventFdReadEiPm	import	nn::socket	todo			
-_ZN2nn6socket11GAIStrErrorENS0_7AiErrnoE	import	nn::socket	todo			
-_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_	import	nn::socket	todo			
-_ZN2nn6socket11GetAddrInfoEPKcS2_PKNS0_8AddrInfoEPPS3_	import	nn::socket	todo			
-_ZN2nn6socket12EventFdWriteEim	import	nn::socket	todo			
-_ZN2nn6socket12FreeAddrInfoEP8addrinfo	import	nn::socket	todo			
-_ZN2nn6socket12FreeAddrInfoEPNS0_8AddrInfoE	import	nn::socket	todo			
-_ZN2nn6socket12GetLastErrnoEv	import	nn::socket	todo			
-_ZN2nn6socket12GetLastErrorEv	import	nn::socket	todo			
-_ZN2nn6socket13IsInitializedEv	import	nn::socket	todo			
-_ZN2nn6socket4BindEiPK8sockaddrj	import	nn::socket	todo			
-_ZN2nn6socket4BindEiPKNS0_8SockAddrEj	import	nn::socket	todo			
-_ZN2nn6socket4PollEP6pollfdmi	import	nn::socket	todo			
-_ZN2nn6socket5CloseEi	import	nn::socket	todo			
-_ZN2nn6socket6SendToEiPKvmNS0_7MsgFlagEPKNS0_8SockAddrEj	import	nn::socket	todo			
-_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj	import	nn::socket	todo			
-_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE	import	nn::socket	todo			
-_ZN2nn6socket6SocketEiii	import	nn::socket	todo			
-_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE	import	nn::socket	todo			
-_ZN2nn6socket8FinalizeEv	import	nn::socket	todo			
-_ZN2nn6socket8InetNtopEiPKvPcj	import	nn::socket	todo			
-_ZN2nn6socket8InetPtonEiPKcPv	import	nn::socket	todo			
-_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj	import	nn::socket	todo			
-_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj	import	nn::socket	todo			
-_ZN2nn6socket8ShutdownEii	import	nn::socket	todo			
-_ZN2nn6socket9InetHtonlEj	import	nn::socket	todo			
-_ZN2nn6socket9InetHtonsEt	import	nn::socket	todo			
-_ZN2nn6socket9InetNtohlEj	import	nn::socket	todo			
-_ZN2nn6socket9InetNtohsEt	import	nn::socket	todo			
-_ZN2nn3ssl10InitializeEv	import	nn::ssl	todo			
-_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj	import	nn::ssl	todo			
-_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj	import	nn::ssl	todo			
-_ZN2nn3ssl7Context15ImportClientPkiEPmPKcS4_jj	import	nn::ssl	todo			
-_ZN2nn3ssl7Context15ImportServerPkiEPmPKcjNS0_17CertificateFormatE	import	nn::ssl	todo			
-_ZN2nn3ssl7Context6CreateENS1_10SslVersionE	import	nn::ssl	todo			
-_ZN2nn3ssl7Context9ImportCrlEPmPKcj	import	nn::ssl	todo			
-_ZN2nn3ssl8FinalizeEv	import	nn::ssl	todo			
+_ZN2nn6socket10InitializeERKNS0_6ConfigE	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket10SetSockOptEiNS0_5LevelENS0_6OptionEPKvj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket11EventFdReadEiPm	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket11GAIStrErrorENS0_7AiErrnoE	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket11GetAddrInfoEPKcS2_PKNS0_8AddrInfoEPPS3_	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket12EventFdWriteEim	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket12FreeAddrInfoEP8addrinfo	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket12FreeAddrInfoEPNS0_8AddrInfoE	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket12GetLastErrnoEv	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket12GetLastErrorEv	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket13IsInitializedEv	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket4BindEiPK8sockaddrj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket4BindEiPKNS0_8SockAddrEj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket4PollEP6pollfdmi	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket5CloseEi	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket6SendToEiPKvmNS0_7MsgFlagEPKNS0_8SockAddrEj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket6SocketEiii	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket8FinalizeEv	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket8InetNtopEiPKvPcj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket8InetPtonEiPKcPv	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket8ShutdownEii	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of bsd:u or sfdnsres (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn6socket9InetHtonlEj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c		sdk's own code, lifted: a byte-order helper, sends nothing
+_ZN2nn6socket9InetHtonsEt	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c		sdk's own code, lifted: a byte-order helper, sends nothing
+_ZN2nn6socket9InetNtohlEj	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c		sdk's own code, lifted: a byte-order helper, sends nothing
+_ZN2nn6socket9InetNtohsEt	import	nn::socket	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/bsd.c;runtime/sdk/services/sfdnsres.c		sdk's own code, lifted: a byte-order helper, sends nothing
+_ZN2nn3ssl10InitializeEv	import	nn::ssl	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of ssl (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj	import	nn::ssl	todo			needs the console built-in CA store (firmware data this project does not read): ISslService 2 and 3 are not implemented (docs/dev/reference/network.md#ssl)
+_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj	import	nn::ssl	todo			needs the console built-in CA store (firmware data this project does not read): ISslService 2 and 3 are not implemented (docs/dev/reference/network.md#ssl)
+_ZN2nn3ssl7Context15ImportClientPkiEPmPKcS4_jj	import	nn::ssl	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of ssl (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn3ssl7Context15ImportServerPkiEPmPKcjNS0_17CertificateFormatE	import	nn::ssl	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of ssl (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn3ssl7Context6CreateENS1_10SslVersionE	import	nn::ssl	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of ssl (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn3ssl7Context9ImportCrlEPmPKcj	import	nn::ssl	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of ssl (docs/dev/reference/network.md); the host answers a console with no internet
+_ZN2nn3ssl8FinalizeEv	import	nn::ssl	lifted	recomp/gen.py;runtime/core/loader/link.c;runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	sdk's own code, lifted; the survey's static walk says it sends commands of ssl (docs/dev/reference/network.md); the host answers a console with no internet
 _ZN2nn10streamplay10InitializeENS0_14StreamPlayTypeENS0_13StreamingModeEPvm	import	nn::streamplay	todo			
 _ZN2nn10streamplay12CloseSessionEv	import	nn::streamplay	todo			
 _ZN2nn10streamplay14StartStreamingEv	import	nn::streamplay	todo			
@@ -2351,3 +2351,117 @@ nn::timesrv::detail::service::IStaticService#1	ipc	time:u	service	runtime/sdk/se
 nn::timesrv::detail::service::IStaticService#200	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	IsStandardNetworkSystemClockAccuracySufficient: false (never set)
 nn::timesrv::detail::service::ISystemClock#0	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetCurrentTime: the user clock the wall clock; the network clock 116-103 UninitializedClock
 nn::timesrv::detail::service::ISystemClock#2	ipc	time:u	service	runtime/sdk/services/time.c	runtime/tests/test_system.c	GetSystemClockContext: the user clock's; the network clock's is all zero
+nn::nifm::detail::IGeneralService#1	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetClientId
+nn::nifm::detail::IGeneralService#2	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	CreateScanRequest
+nn::nifm::detail::IGeneralService#4	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	CreateRequest
+nn::nifm::detail::IGeneralService#5	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetCurrentNetworkProfile: 110-300, no connection
+nn::nifm::detail::IGeneralService#6	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	EnumerateNetworkInterfaces: 0 interfaces (unverified against a console)
+nn::nifm::detail::IGeneralService#10	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	RemoveNetworkProfile: 110-300
+nn::nifm::detail::IGeneralService#12	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetCurrentIpAddress: 110-300, no connection
+nn::nifm::detail::IGeneralService#15	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetCurrentIpConfigInfo: 110-300, no connection
+nn::nifm::detail::IGeneralService#21	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	IsAnyInternetRequestAccepted: false
+nn::nifm::detail::IGeneralService#22	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	IsAnyForegroundRequestAccepted: false
+nn::nifm::detail::IGeneralService#101	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetCurrentNetworkProfileForPlatform: 110-300, no connection
+nn::nifm::detail::IRequest#0	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetRequestState: 1, free
+nn::nifm::detail::IRequest#1	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetResult: 110-300 after a Submit, 0 otherwise
+nn::nifm::detail::IRequest#2	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetSystemEventReadableHandles
+nn::nifm::detail::IRequest#3	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	Cancel
+nn::nifm::detail::IRequest#4	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	Submit: ends refused with 110-300 and signals both events (no internet)
+nn::nifm::detail::IRequest#9	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	SetNetworkProfileId
+nn::nifm::detail::IRequest#11	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	SetConnectionConfirmationOption
+nn::nifm::detail::IRequest#14	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	SetSustainable
+nn::nifm::detail::IRequest#20	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetRevision
+nn::nifm::detail::IRequest#21	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetAppletInfo: the error applet (0xe) with the request result
+nn::nifm::detail::IScanRequest#0	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	Submit
+nn::nifm::detail::IScanRequest#1	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	IsProcessing
+nn::nifm::detail::IScanRequest#2	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetResult
+nn::nifm::detail::IScanRequest#3	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	GetSystemEventReadableHandle
+nn::nifm::detail::IScanRequest#4	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	SetChannels
+nn::nifm::detail::IStaticService#4	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	CreateGeneralServiceOld
+nn::nifm::detail::IStaticService#5	ipc	nifm:u	service	runtime/sdk/services/nifm.c	runtime/tests/test_network.c	CreateGeneralService
+nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService#0	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	StartTask: ends at once with 116-1000, signals the finish event
+nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService#1	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	GetFinishNotificationEvent
+nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService#2	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	GetResult
+nn::ntc::detail::service::IEnsureNetworkClockAvailabilityService#3	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	Cancel: ends the task with 116-1003
+nn::ntc::detail::service::IStaticService#0	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	OpenEnsureNetworkClockAvailabilityService
+nn::ntc::detail::service::IStaticService#100	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	SuspendAutonomicTimeCorrection
+nn::ntc::detail::service::IStaticService#101	ipc	ntc	service	runtime/sdk/services/ntc.c	runtime/tests/test_network.c	ResumeAutonomicTimeCorrection
+nn::socket::resolver::IResolver#2	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetHostByNameRequest
+nn::socket::resolver::IResolver#3	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetHostByAddrRequest
+nn::socket::resolver::IResolver#4	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetHostStringErrorRequest
+nn::socket::resolver::IResolver#5	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetGaiStringErrorRequest
+nn::socket::resolver::IResolver#6	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetAddrInfoRequest
+nn::socket::resolver::IResolver#7	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetNameInfoRequest
+nn::socket::resolver::IResolver#8	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetCancelHandleRequest
+nn::socket::resolver::IResolver#9	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	CancelRequest
+nn::socket::resolver::IResolver#10	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetHostByNameRequestWithOptions
+nn::socket::resolver::IResolver#11	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetHostByAddrRequestWithOptions
+nn::socket::resolver::IResolver#12	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetAddrInfoRequestWithOptions
+nn::socket::resolver::IResolver#13	ipc	sfdnsres	service	runtime/sdk/services/sfdnsres.c	runtime/tests/test_network.c	GetNameInfoRequestWithOptions
+nn::socket::sf::IClient#1	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	StartMonitoring
+nn::socket::sf::IClient#2	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Socket
+nn::socket::sf::IClient#5	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Select
+nn::socket::sf::IClient#6	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Poll
+nn::socket::sf::IClient#8	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Recv
+nn::socket::sf::IClient#9	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	RecvFrom
+nn::socket::sf::IClient#10	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Send
+nn::socket::sf::IClient#11	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	SendTo
+nn::socket::sf::IClient#12	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Accept
+nn::socket::sf::IClient#13	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Bind
+nn::socket::sf::IClient#14	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Connect
+nn::socket::sf::IClient#15	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	GetPeerName
+nn::socket::sf::IClient#16	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	GetSockName
+nn::socket::sf::IClient#17	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	GetSockOpt
+nn::socket::sf::IClient#18	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Listen
+nn::socket::sf::IClient#20	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Fcntl
+nn::socket::sf::IClient#21	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	SetSockOpt
+nn::socket::sf::IClient#22	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Shutdown
+nn::socket::sf::IClient#24	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Write
+nn::socket::sf::IClient#25	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Read
+nn::socket::sf::IClient#26	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	Close
+nn::socket::sf::IClient#29	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	RecvMMsg
+nn::socket::sf::IClient#30	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	SendMMsg
+nn::socket::sf::IClient#31	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	EventFd
+nn::socket::sf::IClient#36	ipc	bsd:u	service	runtime/sdk/services/bsd.c;runtime/sdk/services/bsd_fd.c;runtime/sdk/services/bsd_poll.c;runtime/sdk/services/bsd_mmsg.c;runtime/platform/win32/plat_win32_socket.c;runtime/platform/linux/plat_linux_socket.c	runtime/tests/test_network.c	RegisterClient
+nn::ssl::sf::ISslConnection#0	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetSocketDescriptor
+nn::ssl::sf::ISslConnection#1	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetHostName
+nn::ssl::sf::ISslConnection#2	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetVerifyOption
+nn::ssl::sf::ISslConnection#3	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetIoMode
+nn::ssl::sf::ISslConnection#4	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetSocketDescriptor
+nn::ssl::sf::ISslConnection#5	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetHostName
+nn::ssl::sf::ISslConnection#6	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetVerifyOption
+nn::ssl::sf::ISslConnection#7	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetIoMode
+nn::ssl::sf::ISslConnection#8	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	DoHandshake
+nn::ssl::sf::ISslConnection#9	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	DoHandshakeGetServerCert
+nn::ssl::sf::ISslConnection#10	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	Read
+nn::ssl::sf::ISslConnection#11	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	Write
+nn::ssl::sf::ISslConnection#12	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	Pending
+nn::ssl::sf::ISslConnection#13	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	Peek
+nn::ssl::sf::ISslConnection#14	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	Poll
+nn::ssl::sf::ISslConnection#15	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetVerifyCertError
+nn::ssl::sf::ISslConnection#16	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetNeededServerCertBufferSize
+nn::ssl::sf::ISslConnection#17	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetSessionCacheMode
+nn::ssl::sf::ISslConnection#18	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetSessionCacheMode
+nn::ssl::sf::ISslConnection#19	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	FlushSessionCache
+nn::ssl::sf::ISslConnection#20	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetRenegotiationMode
+nn::ssl::sf::ISslConnection#21	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetRenegotiationMode
+nn::ssl::sf::ISslConnection#22	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetOption
+nn::ssl::sf::ISslConnection#23	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetOption
+nn::ssl::sf::ISslConnection#24	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetVerifyCertErrors
+nn::ssl::sf::ISslConnection#25	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetCipherInfo
+nn::ssl::sf::ISslConnection#26	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetNextAlpnProto
+nn::ssl::sf::ISslConnection#27	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetNextAlpnProto
+nn::ssl::sf::ISslContext#0	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetOption
+nn::ssl::sf::ISslContext#1	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetOption
+nn::ssl::sf::ISslContext#2	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	CreateConnection
+nn::ssl::sf::ISslContext#3	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetConnectionCount
+nn::ssl::sf::ISslContext#4	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	ImportServerPki
+nn::ssl::sf::ISslContext#5	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	ImportClientPki
+nn::ssl::sf::ISslContext#6	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	RemoveServerPki
+nn::ssl::sf::ISslContext#7	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	RemoveClientPki
+nn::ssl::sf::ISslContext#10	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	ImportCrl
+nn::ssl::sf::ISslContext#11	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	RemoveCrl
+nn::ssl::sf::ISslService#0	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	CreateContext
+nn::ssl::sf::ISslService#1	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	GetContextCount
+nn::ssl::sf::ISslService#4	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	DebugIoctl
+nn::ssl::sf::ISslService#5	ipc	ssl	service	runtime/sdk/services/ssl.c;runtime/sdk/services/ssl_connection.c	runtime/tests/test_network.c	SetInterfaceVersion
