@@ -157,7 +157,7 @@ is written about once per frame; c6 and c7 are written in hex only in the first 
 0.6 MB per frame with about 1,000 draws, so 600 frames are below 400 MB; a 115 s run (about 6,900 frames) would
 be several GB, which is why the count is capped (estimate, not yet measured on the game).
 
-**File format.** The UTF-8 tab-separated header is fixed. Empty cells are inapplicable. A frame has one `draw` row
+**File format.** The reader accepts the original UTF-8 TSV header and the version with `position_reason`. Empty cells are inapplicable. A frame has one `draw` row
 per successfully recorded NVN draw command, including each indirect command once. A `bank` row belongs to the
 preceding draw. A `clear` row records an effective depth clear. Each `present` seals and flushes a frame, including
 an empty one. Normal shutdown writes `end`. Keep the TSV private in the run log folder. It contains guest bytes.
@@ -170,6 +170,7 @@ an empty one. Normal shutdown writes `end`. Keep the TSV private in the run log 
 | `program vs fs last_stage composite` | Run-local program ID, vertex and fragment shader keys, last pre-raster stage and the existing FXAA compositor identification. |
 | `vs_banks` | Hex mask of uniform/word banks declared in the vertex interface, including banks used by other outputs. |
 | `position_banks attributes builtins` | Hex masks of constant banks, generic input locations and built-ins reaching the vertex Position stores. Built-in bits 0–4 denote VertexIndex, InstanceIndex, BaseVertex, BaseInstance and DrawIndex. Zero is a resolved empty set. An unresolved slice reads `unknown`. A later geometry or tessellation stage leaves the final motion class unknown. |
+| `position_reason` | On draw rows, `ok` for a resolved vertex Position or the blocker described below. The report identifies a reason missing from the original header as `unrecorded`. |
 | `geometry vb ib sampled` | NVN mode, vertex/index count, instance count and direct/indirect form. For a clear, geometry holds first layer and layer count. Used vertex streams with GPU addresses, index address, and resolved sampled texture/mip/base-layer identities follow. These IDs compare within this run. |
 | `bank address size bytes` | Stage and bank, hexadecimal guest GPU address, decimal bound byte size and a record-time host snapshot in memory byte order. `@D` reuses this bank's literal from draw D of the same frame. An unavailable snapshot is `unknown`. A dash denotes metadata-only capture. |
 
@@ -186,17 +187,50 @@ what the shader ultimately reads.
 uv run python tools/gfx/temporal_facts.py <run>-temporal-facts.tsv --family tournament-serve --frames 5500:5531
 ```
 
-The output groups draws by family, pass number relative to the frame's first drawn pass, viewport and scissor.
-It follows the compositor's sampled surface to its last colour-only source writer, then lists depth-attached
-draws to inputs of that writer. Depth-only passes, later window writes and overlays have their own rows, even
-when an overlay binds scene depth. Other passes keep their colour/depth classification. Viewport, program key
-and shared storage alone cannot establish a screen family. Supply `--family` after identifying the interval.
+The summary groups by pass kind, ordered colour formats, depth format and extent (including layers).
+Draws/frame divides by all selected presents, including frames without that family. The position distribution
+counts the actual VS masks. The unknown percentage uses the family's draws. Use `--details` for camera,
+motion and history candidates. History still compares individual viewports and scissors.
+The marked FXAA draw and the last colour-only writer it samples form the composite. Earlier colour draws that
+share depth with a writer feeding that source form the main scene. Later writes to the composite surface or
+present view form the UI family, including depth-tested insets. Surface identities allow the present view to
+have a different format from the FXAA target. The court's 1024-square D24 depth-only maps (one or four layers)
+form the shadow-cascade family. Other depth-only, auxiliary depth and auxiliary colour passes stay separate.
+These labels describe observed topology. Supply `--family` to name the screen after identifying the interval.
+Use `--unknown` to rank unresolved VS draws by family, NVN program, program/vertex key, vertex key,
+declared VS banks, position attributes, last pre-raster stage and analysis reason. Each program/vertex row includes its banks,
+attributes and reason so the next capture can identify which shader to inspect. The 90% row gives the minimum
+number of NVN programs and the draws they cover. The recorded-range count tests for coincident oversize VS snapshots.
 Use a simultaneous one-frame `--vk-trace` and `frame_passes.py` when transfers, aliases or several writers
 could change the source. Compare bloom, tone-map and window rectangles before selecting an integration point.
 
-The position analysis follows scalar/vector SSA values, loads, access-chain indices and component stores to Position.
-A colour-only bank therefore stays out of the position mask. Calls, branching, unresolved memory or unsupported
-operations on the slice leave the source unknown. The report counts distinct vertex keys for each input signature.
+The position analysis traces the translated vertex module before the viewport correction. It follows scalar/vector
+SSA values per lane, whole and component Position stores, access chains and exact pointer copies. For example,
+a c7 array indexed by a vertex attribute depends on both c7 and that attribute. The element address can vary
+while the bank is statically known. The pass follows unconditional branches to the next block, single-input
+phi nodes from the visited predecessor and read-only single-block leaf calls with scalar/vector parameters and
+results. It evaluates each call with that call's arguments. Uncalled helpers do not affect the result.
+
+The reason is the first obstruction to tracing execution, or, if execution reaches the end, the first unresolved
+source in the four final lanes (in operand order within a lane). A branch can therefore be reported before a
+phi node or loop behind it. Later pre-raster stages affect motion classification separately. The snapshot size,
+mapping and contents cannot change a position reason.
+
+| Position reason | Condition |
+|---|---|
+| `ok` | All four stored lanes have known vertex-interface sources, including a possible empty set. |
+| `no-module`, `invalid-module`, `allocation` | No retained vertex module, a failed module/header/instruction/ID check (including the one-million-ID bound), or insufficient memory for the analysis. |
+| `entry-point` | Missing or multiple entry points, a non-vertex entry, or no matching function definition. |
+| `function-call` | The callee, argument or result cannot be followed as a scalar/vector leaf. Includes pointer arguments, nested calls, stores and unsupported instructions in the helper. |
+| `loop`, `branch`, `phi` | Encountered a loop merge, a non-adjacent or conditional branch/switch/kill, or a phi without one proven incoming value. Control flow may change which Position is stored. |
+| `pointer` | Unresolved load/store pointer, whole output-block store or unsupported Position access path. |
+| `dynamic-index` | Unresolved source for a bank subscript, or a nonconstant selector for the Position output member/component. |
+| `memory` | Local/private variable contents on the slice or a memory-copy instruction whose effects are untracked. |
+| `resource` | Input location/built-in, binding, storage class or bank number outside the recognised vertex interface. |
+| `unsupported-value` | Undecoded operation, type, vector width, component or Position store shape on the slice. |
+| `incomplete-position` | At least one Position lane has no final store, or a read depends on an unwritten lane. |
+
+The detailed report counts distinct vertex keys for each position input signature.
 C7, c6 and c13 are **candidates** for skinning, placement and a separate camera. The corresponding fractions use
 all draws in the row as denominator. Compare the candidate counts with program keys and scene evidence before
 assigning an object role. Single-instance triangle commands with a bank-free vertex interface and position of 3, 4 or 6 vertices are full-screen
