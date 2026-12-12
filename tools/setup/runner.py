@@ -85,6 +85,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--output", choices=("text", "json", "recomplauncher"), default="text")
     ap.add_argument("--force", action="append", default=[], metavar="STEP")
     ap.add_argument("--from", dest="start", metavar="STEP")
+    ap.add_argument("--preview", choices=("welcome", "copy", "location"))
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--cancel-file")
     ap.add_argument("--jobs", type=_positive)
@@ -203,6 +204,8 @@ class Runner:
 
     def run(self) -> int:
         t0 = time.monotonic()
+        if self.args.preview:
+            return self.preview(t0)
         lay = self.layout()
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log_path = lay.logs / f"setup-{stamp}.log"
@@ -224,6 +227,31 @@ class Runner:
             return self.run_locked(lay, t0)
         finally:
             lock.release()
+
+    # doc: docs/dev/reference/setup-events.md#window-previews
+    def preview(self, t0: float) -> int:
+        from tools.setup import vendor_manifest
+        from tools.setup.steps import check, environment, vendor
+
+        a = self.args
+        install = absolute(a.install)
+        lay = Layout(install, absolute(a.data or default_data(install)), this_target())
+        if a.preview == "location":
+            environment.check_folders(lay)
+            return self.run_locked(lay, t0)
+        if a.preview == "copy":
+            saved, _ = state.load(lay.state)
+            check.check_path(self.copy(lay, saved.get("copy", {}))["path"])
+        else:
+            fresh = [plan.Planned(s, "", True, "") for s in registry.load(a.steps) if not s.optional]
+            rows = [{"id": p.step.id, "title": p.step.title, "weight": p.step.weight, "run": True} for p in fresh]
+            self.em.emit("plan", steps=rows, weight=sum(p.step.weight for p in fresh))
+            self.em.emit("space", needed=plan.needed_space(fresh), free=free_space(lay.data), folder=str(lay.data))
+            _, engines = vendor_manifest.read(lay.target)
+            for row in engines.values():
+                self.em.warning("vendor-license", "vendor", row["license"], vendor.question(row))
+        self.em.emit("done", result="preview", exit=0, seconds=round(time.monotonic() - t0, 1))
+        return 0
 
     def run_locked(self, lay: Layout, t0: float) -> int:
         a = self.args
@@ -256,6 +284,13 @@ class Runner:
         self.total_weight = sum(p.step.weight for p in planned if p.run) or 1.0
         self.em.emit("plan", steps=[{"id": p.step.id, "title": p.step.title, "weight": p.step.weight, "run": p.run,
                                      "why": p.why} for p in planned], weight=round(self.total_weight, 1))  # fmt: skip
+        if a.preview == "location":
+            required, free = plan.needed_space(planned), free_space(lay.data)
+            self.em.emit("space", needed=required, free=free, folder=str(lay.data))
+            if free < required:
+                raise SetupError("disk-space", "insufficient space", needed=required, free=free, folder=str(lay.data))
+            self.em.emit("done", result="preview", exit=0, seconds=round(time.monotonic() - t0, 1))
+            return 0
         if a.status:
             needed = bool(ctx.plan)
             self.em.emit("done", result="needed" if needed else "current", exit=EXIT_NEEDED if needed else EXIT_OK,

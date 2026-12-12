@@ -16,17 +16,20 @@ from tools.setup.steps._tools import tool
 SOURCES = ("tools/prepare/gamesource.py", "tools/prepare/nup.py", "recomp/versions.py", "recomp/nso.py")
 
 
-def checked(ctx: Context):
+def check_path(path: str):
     """gamesource.check of the context's copy, its refusals as the runner's codes."""
     gs = tool("tools/prepare", "gamesource")
     nup = tool("tools/prepare", "nup")
-    path = ctx.copy["path"]
     try:
         return gs.check(path)
     except gs.GameSourceError as e:
         raise SetupError(COPY_CODES[e.code], str(e), path=path, reason=e.code) from None
     except nup.NupError as e:
         raise SetupError("copy-damaged", f"{path}: {e}", path=path, reason="damaged") from None
+
+
+def checked(ctx: Context):
+    return check_path(ctx.copy["path"])
 
 
 class Check(Step):

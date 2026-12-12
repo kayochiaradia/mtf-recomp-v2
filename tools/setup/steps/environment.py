@@ -10,9 +10,9 @@ doc: docs/dev/reference/setup-steps.md#the-steps
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
+import tempfile
 
 from tools.setup import cpu_level
 from tools.setup.codes import SetupError
@@ -23,14 +23,27 @@ from tools.setup.toolbox import CODE_ROOT
 
 def writable(folder) -> str:
     """"" when a file can be made and removed in folder (made first if missing), else why not."""
-    probe = folder / f".setup-probe-{os.getpid()}"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        probe.write_bytes(b"probe")
-        probe.unlink()
+        with tempfile.TemporaryFile(dir=folder):
+            pass
         return ""
     except OSError as e:
         return str(e)
+
+
+def check_folders(lay) -> None:
+    for which, folder in (("installation", lay.install), ("data", lay.data)):
+        why = writable(folder)
+        if why:
+            raise SetupError("folder-not-writable", f"the {which} folder {folder} cannot be written: {why}",
+                             folder=str(folder), which=which)  # fmt: skip
+    if lay.target == "windows":
+        longest = len(str(lay.data)) + 1 + len(LONGEST)
+        if longest > WINDOWS_PATH_LIMIT:
+            raise SetupError("path-too-long", f"the data folder {lay.data} is too long: the preparation writes "
+                             f"paths of {longest} characters there, Windows' limit is {WINDOWS_PATH_LIMIT}",
+                             folder=str(lay.data), length=longest, limit=WINDOWS_PATH_LIMIT)  # fmt: skip
 
 
 class Environment(Step):
@@ -41,17 +54,7 @@ class Environment(Step):
 
     def run(self, ctx: Context) -> dict:
         lay = ctx.layout
-        for which, folder in (("installation", lay.install), ("data", lay.data)):
-            why = writable(folder)
-            if why:
-                raise SetupError("folder-not-writable", f"the {which} folder {folder} cannot be written: {why}",
-                                 folder=str(folder), which=which)  # fmt: skip
-        if lay.target == "windows":
-            longest = len(str(lay.data)) + 1 + len(LONGEST)
-            if longest > WINDOWS_PATH_LIMIT:
-                raise SetupError("path-too-long", f"the data folder {lay.data} is too long: the preparation writes "
-                                 f"paths of {longest} characters there, Windows' limit is {WINDOWS_PATH_LIMIT}",
-                                 folder=str(lay.data), length=longest, limit=WINDOWS_PATH_LIMIT)  # fmt: skip
+        check_folders(lay)
         needed = ctx.options.get("tools_needed", {})
         missing = [ctx.options["missing"][t] | {"steps": steps} for t, steps in needed.items() if not ctx.tools.get(t)]
         if missing:

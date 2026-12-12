@@ -83,6 +83,12 @@ def recover(entry, dest, temp):
 
 
 # doc: docs/dev/reference/setup-steps.md#optional-vendor-downloads
+def question(row):
+    files = [{"name": f["name"], "bytes": f["bytes"]} for f in row["files"]]
+    return dict(vendor=row["vendor"], engine=row["engine"], license=row["license"], license_url=row["license_url"],
+                **pin(row), files=files, total_bytes=sum(f["bytes"] for f in files))
+
+
 def wanted(ctx, record):
     hosts, rows = vendor_manifest.read(ctx.layout.target)
     selected = []
@@ -95,10 +101,7 @@ def wanted(ctx, record):
         if record.get(vendor, {}).get("accepted") == pin(row) or vendor in ctx.options["accept_licenses"]:
             selected.append(row)
             continue
-        files = [{"name": f["name"], "bytes": f["bytes"]} for f in row["files"]]
-        ctx.warn("vendor-license", f"{engine.upper()} needs your acceptance of {row['license']}",
-                 vendor=vendor, engine=engine, license=row["license"], license_url=row["license_url"],
-                 **pin(row), files=files, total_bytes=sum(f["bytes"] for f in files))
+        ctx.warn("vendor-license", row["license"], **question(row))
     return hosts, selected
 
 
