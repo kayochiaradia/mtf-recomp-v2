@@ -3,7 +3,7 @@
 ## What it is
 
 (Phase 5c.) How the Vulkan back end shows the game's frames: the presented texture taken in stream order, shown in
-a window at the console's 60 Hz display times, saved as PNG screenshots on request, and measured frame by frame
+a window using its presentation policy, saved as PNG screenshots on request, and measured frame by frame
 (`runtime/gfx/vk/vk_present.c`, `vk_gputime.c`, `tools/gfx/frame_stats.py`).
 
 ## How it works
@@ -17,7 +17,7 @@ bytes are copied (an sRGB texture's stored values are what the console's display
 8-bit RGBA/BGRA are converted by a blit. With all four frame images waiting to be shown the replay thread waits for
 one (counted at the end: "waited for a free frame image N times").
 
-The present thread waits for each frame's job to complete. Off and own pacing wait until the front end's
+The present thread waits for each frame's job to complete. On fixed or unknown displays, off and own pacing wait until the front end's
 `display_ns` before screenshots and window presentation. During a timed driver session the presenter prepares
 the blit first and waits for the measured host slot immediately before WSI, outside the queue lock.
 [Wait ownership and phase](latency.md#which-wait-paces-a-frame).
@@ -61,7 +61,7 @@ the blit (`ui.md#the-vulkan-overlay`): the swapchain's images are also colour at
 
 | Setting | Vulkan mode | Falls back to |
 |---|---|---|
-| `auto` | MAILBOX: the newest picture at each refresh, no tearing, no queue | FIFO_RELAXED (a picture that missed its refresh shown at once), else FIFO |
+| `auto` (fixed or unknown display) | MAILBOX: the newest picture at each refresh, no tearing, no queue | FIFO_RELAXED (a picture that missed its refresh shown at once), else FIFO |
 | `fifo` (default) | FIFO (V-Sync): each picture waits for the monitor's next refresh in a queue | (every surface has it) |
 | `mailbox` | MAILBOX | as `auto` |
 | `immediate` | IMMEDIATE: at once, may tear | as `auto` |
@@ -71,10 +71,9 @@ surface does not offer IMMEDIATE (it offers FIFO, MAILBOX): MAILBOX instead`). E
 the setting and why: `vk present: swapchain 2405x1353, 3 images, MAILBOX, BGRA8 (present-mode auto: auto: the newest
 picture at each refresh, no tearing, no queue; the surface offers FIFO, FIFO_RELAXED, MAILBOX, IMMEDIATE)`.
 
-All four present modes use the selected display clock (`#the-frame`): the game's own clock
+On fixed or unknown displays all four present modes use the selected display clock (`#the-frame`): the game's own clock
 paces the pictures, so mailbox and immediate show them no more often than FIFO, and mailbox renders nothing it throws
-away (why the other projects default to mailbox, and why this one does not: `docs/research/present-modes.md`). In a replay
-(`replay.md`) the slots are 0 and only `immediate` plays unpaced. The setting is live: its applier
+away (why the other projects default to mailbox, and why this one does not: `docs/research/present-modes.md`). A capture replay keeps its recorded deadlines. Only an explicit `immediate` request clears them. The setting is live: its applier
 (`on_present_mode`) sets the present thread's copy and asks for the swapchain to be made again, which the present
 thread does before the next picture (`vk-backend.md#settings-applied-at-once`). The old setting `vsync` is read as
 `present-mode` (`1` as `fifo`, `0` as `mailbox`: what it gave), from the command line, the environment and
@@ -82,9 +81,87 @@ thread does before the next picture (`vk-backend.md#settings-applied-at-once`). 
 gamescope choose `fifo`: v2 does not detect the Deck (`docs/research/present-modes.md#the-steam-deck-under-gamescope`).
 Measured: `#measured` and `docs/tested/settings.md`.
 
+### Variable refresh
+
+**Display → Sync → Display with VRR** declares whether the window's output is running with variable
+refresh. The saved choice applies to the window even after a move. Automatic resolves again for the new output.
+A manual choice tells the presenter how to schedule pictures. The driver and compositor control scanout.
+
+| VRR setting | Detected | Effective | Automatic mode or unavailable explicit mode |
+|---|---|---|---|
+| Auto (default) | Unknown or fixed | Unknown or fixed, respectively | MAILBOX → FIFO_RELAXED → FIFO |
+| Auto | Active | On | FIFO |
+| Yes (`on`) | Any | On | FIFO |
+| No (`off`) | Any | Off | MAILBOX → FIFO_RELAXED → FIFO |
+
+An offered explicit FIFO, MAILBOX or IMMEDIATE always wins. A FIFO-only surface always uses FIFO.
+
+| Picture | Fixed / unknown | VRR on |
+|---|---|---|
+| Live game, off / own pacing, FIFO | Console slot | Hand off when ready |
+| Live game, off / own pacing, explicit MAILBOX or IMMEDIATE | Console slot | Console slot |
+| Current, timed provider display slot | Provider grid, newest completed picture at its slot | Hand off when ready in the selected mode |
+| Provider already paced the step at input | Hand off when ready | Hand off when ready |
+| Stale session | Off / own pacing rule | Off / own pacing rule |
+| Capture replay | Recorded deadline (zero for unpaced replay) | Same recorded deadline |
+
+The game targets 60 distinct pictures/s and paces itself. The NVN texture-release schedule and present intervals
+still pace a producer that runs ahead. Only the host copy handed to Vulkan uses the table above. Within the
+panel's range, a variable scanout can follow the handoff. Below the floor, repetition depends on the output's
+low-framerate compensation. Above the ceiling, the selected mode can queue, replace or tear. No frame generation
+or above-60 output path exists for this game today, so there is no below-maximum frame limiter.
+
+**Windows.** The window thread uses `MonitorFromWindow` and the GDI source name to match the active display
+path. It reads the target signal's rational vertical frequency, then the path refresh if the signal is missing.
+If the path cannot be identified uniquely, `EnumDisplaySettingsW` supplies the integer desktop mode when available.
+A move to another monitor or `WM_DISPLAYCHANGE` refreshes the cached answer. A five-second recheck catches
+refresh-only changes without a window event. These are configured rates. The DXGI tearing feature describes system
+presentation support, the Output6 descriptor identifies the output and its colour characteristics, and CCD's boost
+flag describes desktop dynamic refresh. None of these queries confirms active G-SYNC/FreeSync for this window or
+its active range. Automatic therefore resolves to **unknown**. [Variable refresh rate displays](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays),
+[DXGI_OUTPUT_DESC1](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_6/ns-dxgi1_6-dxgi_output_desc1),
+[QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig),
+[DISPLAYCONFIG_PATH_INFO](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_info),
+[DISPLAYCONFIG_PATH_TARGET_INFO](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_path_target_info).
+
+**Linux.** The Xlib window can run on X11, XWayland or inside gamescope. This backend has no per-output query
+for the physical connector, rate, range or active VRR. All four remain unknown. Sway controls adaptive sync per output.
+Gamescope distinguishes output capability and compositor policy, and nested sessions also depend on their host.
+[Sway output manual](https://github.com/swaywm/sway/blob/master/sway/sway-output.5.scd),
+[gamescope control protocol](https://github.com/ValveSoftware/gamescope/blob/master/protocol/gamescope-control.xml).
+
+What `on` changes with the default settings (`present-mode fifo`, `low-latency off`): the present mode stays FIFO,
+and the one difference is that the console slot wait (`wait_console`) is skipped, so a finished picture goes to
+FIFO at once. Nothing else differs. With an explicit `mailbox` or `immediate` and low latency off, `on` changes
+nothing. With `low-latency auto` with a timed Reflex picture the provider grid is skipped in every mode. Skipping the slot wait passes the
+GPU completion jitter of each picture on to the display, which a variable display shows as it arrives; the slot wait
+evened that out on a fixed grid. Whether that is better on a real panel is the open measurement in
+[tested settings](../../tested/settings.md#variable-refresh).
+
+| `present-mode` | `low-latency` | `vrr` off or unknown | `vrr` on |
+|---|---|---|---|
+| `fifo` (default) | off / own pacing | FIFO, console slot wait | FIFO, no slot wait |
+| `fifo` | auto (timed Reflex picture) | FIFO, provider grid | FIFO, no grid |
+| `auto` | off | MAILBOX, FIFO_RELAXED or FIFO; console slot wait | FIFO, no slot wait |
+| `auto` | auto (timed Reflex picture) | as above, provider grid | FIFO, no grid |
+| `mailbox` / `immediate` | off | that mode, console slot wait | that mode, console slot wait (no change) |
+| `mailbox` / `immediate` | auto (timed Reflex picture) | that mode, provider grid | that mode, no grid |
+
+What the player needs, as far as the sources say: the display's variable refresh switched on in the driver and the
+monitor, and the game shown by the compositor without composing it (a full screen window; this tree's full screen is
+borderless, `window.md`). The Microsoft page on variable refresh displays speaks of flip-model swap chains only; it
+says nothing about Vulkan, borderless windows or the compositor's refresh, and whether this window then runs at the
+display's variable rate has not been measured here.
+
+The row is live. The presenter re-enumerates the surface modes and rebuilds only the swapchain, clearing the old
+provider grid before scheduling the next picture. The Dev performance footer and the log show the output, mode Hz,
+declaration → effective VRR, range and chosen Vulkan mode. A question mark marks a missing value.
+The log writes the status on first use and when it changes. The hardware acceptance pass is in
+[tested settings](../../tested/settings.md#variable-refresh).
+
 ### Frame pacing
 
-With low latency off, two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
+On a fixed or unknown display with low latency off, two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
 is off screen (its replacement's slot), and the present thread waits for each picture's slot (`#the-frame`). Where the
 slots sit is `slot-phase` (`frame-pipeline.md#pacing`): `fixed`, the console's clock, where a present late by less than
 a period takes the next slot; or `follow`, where the slots move toward a target after the game's present, 0.25 ms a
@@ -156,7 +233,8 @@ The display scans out the presented texture at the next 60 Hz vertical blank aft
 - Where the 60 Hz slots sit (`slot-phase`): `fixed`, the default, keeps the first present's phase as the console's
   clock does; `follow` moves them toward the game's present. `follow` is not judged yet
   (`frame-pipeline.md#measured-slot-phase`).
-- The console's display is FIFO on a 60 Hz TV, and so is the default here (`#present-mode`). `auto` (mailbox where the
+- The console's display is FIFO on a 60 Hz TV, and so is the default here (`#present-mode`). For fixed displays,
+  `auto` (mailbox where the
   driver offers it) is the choice for a monitor whose refresh is not the console's, where a picture waiting in a queue
   adds latency; the game paces itself at 60 Hz in every mode (its window's slots), so the frame rate does not rise. In
   the same-day pass of 2026-12-10 `auto` did not have fewer pictures over 17 ms than FIFO in every run (below), so it
@@ -237,7 +315,8 @@ uploaded).
 | Option | What it does |
 |---|---|
 | `--window 0\|1` | a window (default) or off-screen |
-| `--present-mode auto\|fifo\|mailbox\|immediate` | how a picture reaches the monitor (`#present-mode`; default `fifo`; `auto` is mailbox where offered); live from the menu. `--vsync 0\|1` is its old name |
+| `--vrr auto\|on\|off` | active variable refresh for the window, live, default `auto` ([decision table](#variable-refresh)) |
+| `--present-mode auto\|fifo\|mailbox\|immediate` | how a picture reaches the monitor (`#present-mode`; default `fifo`; `auto` prefers FIFO with VRR and mailbox otherwise); live from the menu. `--vsync 0\|1` is its old name |
 | `--slot-phase follow\|fixed` | where the 60 Hz display slots sit: a target after the game's present, or the console's clock (`frame-pipeline.md#pacing`); live from the menu |
 | `--precise-wait 0\|1` | the frame-pacing waits on one high-resolution timer per thread plus a short spin (default 1), or the old waits (0) (`#frame-pacing`) |
 | `--fullscreen 0\|1` | borderless over the window's monitor; F11 and the menu change it while the game runs |
@@ -252,6 +331,7 @@ uploaded).
 
 Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftest=present-mode` and so on):
 
+- `present-vrr` checks declarations, monitor changes, offers, waits and simulated press-to-flip and misses.
 - `present-mode`: the mode picked for each setting from the modes a made-up surface offers (mailbox, else
   FIFO_RELAXED, else FIFO; `fifo` always FIFO; a mode not offered falls back as `auto`), the reason given, the names.
 

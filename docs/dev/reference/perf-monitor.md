@@ -77,7 +77,7 @@ view (the console's memory, its cores, its GPU).
 | Textures, Uploads | `vk_tex_counts`, `vk_tex_upload_total` | the images the back end holds and their bytes; the bytes copied into textures |
 | Write-backs | `vk_pool_counts` | the bytes of GPU-written guest memory copied back (0 with the pools mirrored) |
 | Resolution, Upscaling | `vk_present_sizes` | the game's last picture and the size it was shown at in the window. The FXAA indicator reads the live setting |
-| the target (dashed line, colours) | `vk_present_pace`, `plat_window_refresh_hz` | the game's own 60 frames a second; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (`MonitorFromWindow`, `EnumDisplaySettingsW` `dmDisplayFrequency`; Linux: not read, so the game's 60) |
+| the target (dashed line, colours) | `vk_present_pace`, `plat_window_display` | the game's own 60 frames a second; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (the current Windows mode rounded to Hz; on Linux the target stays at the game's 60) |
 | VRAM | `core/base/mem_account.c` `ma_gpu_memory`, `vk_mem.c` `vk_mem_budget` | `VK_EXT_memory_budget` of the device in use: what this process uses of its device-local heaps (`heapUsage`) and the budget the driver gives it now (`heapBudget`); "-" without the extension. The budget, not the card's total (Longshot's choice): on the test PC 14.9 GiB of the RTX 5080's 16 |
 | RAM | `plat_process_memory_ex` | this process's private working set (`K32GetProcessMemoryInfo` `PrivateWorkingSetSize`, Task Manager's "Memory"; Linux `/proc/self/status` `RssAnon`); the PC's physical memory in use (total less available) and its total (`GlobalMemoryStatusEx` `ullTotalPhys`, `ullAvailPhys`; Linux `/proc/meminfo` `MemTotal`, `MemAvailable`) |
 | CPU | `plat_process_cpu_ns`, `plat_cpu_count` | this process's CPU time, all its threads (`GetProcessTimes`; Linux `CLOCK_PROCESS_CPUTIME_ID`) over the half second, as a share of all the PC's logical processors (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`; Linux `sysconf(_SC_NPROCESSORS_ONLN)`): 100 % is every logical processor busy, as Task Manager's CPU column |
@@ -272,8 +272,8 @@ at Dev with the RAM, CPU and VRAM lines), and the end of the run gives its cost.
 - The GPU time ring of `vk_gputime.c` is written by the completion thread with plain stores and read by the monitor's
   thread (as `vk_present.c`'s frame table reads it): a value read during its write may be a frame's old or new time.
   It is a display value; the ring was not changed in this work.
-- The display's refresh is read when the swapchain is made: a window moved to a display of another refresh rate keeps
-  the old one until its next resize. On Linux it is not read (the target stays the game's 60).
+- The Dev footer reports the current output, configured Hz, chosen and effective VRR, range and Vulkan mode.
+  Windows re-evaluates the output on moves and mode changes. Linux reports unknown. [Display query](vk-present.md#variable-refresh).
 - In Portuguese "Shaders compilados" leaves about 3 points before its value in Longshot's geometry with v2's font; a
   value of two digits touches it.
 
@@ -286,6 +286,6 @@ at Dev with the RAM, CPU and VRAM lines), and the end of the run gives its cost.
 `runtime/core/base/perf_frames.c/.h`; `runtime/gfx/backend/gfx_perf.c/.h`; `runtime/gfx/vk/vk_gputime.c`
 (`vk_perf`), `vk_exec.c` (`vk_exec_counts`), `vk_tex.c` (`vk_tex_counts`), `vk_present.c` (`vk_present_sizes`,
 `vk_present_pace`); `runtime/core/base/mem_account.c` (`ma_gpu_memory`); `runtime/platform/platform.h`
-(`plat_cpu_name`, `plat_window_refresh_hz`, `plat_process_memory_ex`, `plat_process_cpu_ns`, `plat_cpu_count`) and
+(`plat_cpu_name`, `plat_window_display`, `plat_process_memory_ex`, `plat_process_cpu_ns`, `plat_cpu_count`) and
 their Windows and Linux files; `runtime/app/frames.c` (the push), `app/main.c` (`gfx_perf_set`, the About texts);
 `runtime/tests/test_perf.c`; `tools/ui/render_pages.py`; `docs/dev/game/routes/perf-monitor-vk.txt`.

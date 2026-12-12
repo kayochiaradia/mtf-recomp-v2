@@ -2,7 +2,7 @@
 
 ## What it is
 
-With a driver latency session, the runtime marks each game step, pad read, submit and presentation. A timed picture
+With a driver latency session, the runtime marks each game step, pad read, submit and presentation. On a fixed or unknown display, a timed Reflex picture
 gets a host display slot near the end of its predicted work. The providers are **Reflex** (NVIDIA
 `VK_NV_low_latency2` with `VK_KHR_present_id`), **Anti-Lag 2** (AMD `VK_AMD_anti_lag`) and **own pacing**
 (the console schedule, including Intel).
@@ -41,7 +41,7 @@ to keep ids from decreasing on one queue. There is no second queue.
 
 ### Which wait paces a frame
 
-Off and own pacing use the console slot. `AcquireTexture` waits for its previous texture to leave the console
+On a fixed or unknown display, off and own pacing use the console slot. `AcquireTexture` waits for its previous texture to leave the console
 display, even with a driver session. The Vulkan presenter owns a copy of that texture, so it can choose its own
 display time independently.
 
@@ -52,7 +52,14 @@ interval during a step respects the wait already taken. **Anti-Lag 2 keeps its o
 the driver's wait, so the picture is marked `LAT_DRIVER_WAIT` and the display slot yields (one pacer per picture; the
 slot rule has no AMD measurement). The presenter uses an absolute host deadline. A stale session returns to the console schedule.
 
-The presenter decides a picture's slot as soon as its GPU work is done (`vk_present.c` `frame`), acquires a
+With effective VRR, the self-paced game can hand a FIFO picture over as soon as its GPU work finishes.
+A current provider picture also bypasses the host grid, including its replacement and expiry rules.
+Its `provider_slot_ns`, `slot_slack_ns` and `slot_misses` are zero. This changes the presenter only.
+Reflex's timed-step marker ownership and Anti-Lag's input wait use their usual paths. A zero miss count
+describes the absence of a host reservation. Scanout timing still needs an output measurement.
+[Mode and wait decisions](vk-present.md#variable-refresh).
+
+On the fixed-display path, the presenter decides a picture's slot as soon as its GPU work is done (`vk_present.c` `frame`), acquires a
 swapchain image, then waits for the slot with nothing bound to that image (`wait_picture`). The rule
 (`vk_present_slot.c`, three lines):
 
