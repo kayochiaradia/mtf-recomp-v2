@@ -304,6 +304,13 @@ The next launch read all three from the isolated settings file and the composite
 - Both Linux x86-64 builds passed the menu applier, haptics page, monitor model and golden display, VI and
   handheld AM self-tests in WSL. The live graphics measurements used Windows.
 
+## Network base services (batch E stage 1)
+
+| Date | Machine | System | What ran | Result |
+|---|---|---|---|---|
+| 2026-12-12 | i9-11900K, 64 GB | Windows 11 Pro 10.0.26200, llvm-mingw clang | self-tests `network-nifm` (46 checks), `network-ntc` (12), `network-sockets` (58), `network-descriptors` (127, TCP and UDP over real loopback sockets), `network-resolver` (16), `network-ssl` (26); the whole gate (203 tests, 209,918 checks, 0 failed), tree dbe3508 plus the docs | pass |
+| 2026-12-12 | same, WSL 2 | Ubuntu 24.04, clang 18.1.3 | `plat_linux_socket.c` compiled with `-Wall -Wextra` (no warning); the services and `test_network.c` syntax-checked for Linux; a scratch program (not kept) over `plat_socket.h`: UDP datagram on loopback, EAGAIN, off-link send and connect refused with 101, EADDRINUSE, ENOPROTOOPT | pass. The Linux self-test build (`network-*` inside the whole runtime) was **not run**: that WSL has no numpy and no skia-pathops (`build.md#known-problems`). The game's online menu was not opened on either system |
+
 ## Not tested
 
 - Every gamepad family on a real device (the controller table above), and the button icons `auto` chooses for each

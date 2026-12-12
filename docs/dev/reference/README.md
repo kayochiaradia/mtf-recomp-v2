@@ -9,6 +9,7 @@ checks those anchors exist.
 |---|---|
 | `launcher.md` | (launcher stage 1) `MTF Recomp.exe` in Rust: finding the game in a checkout or an installation, the processor, what it passes, the one instance and the job object, what the game reports, the messages, building and testing it. |
 | `lifter.md` | The AArch64-to-C lifter and its checks (coverage, differential test, compile check, spin waits). |
+| `network.md` | (batch E stage 1) `nifm:u`, `ntc`, `bsd:u`, `sfdnsres` and `ssl`: a console with no internet, real sockets for loopback and the LAN only, name resolution of `localhost`, ssl contexts without a session; the result codes and which are unverified. |
 | `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
 | `build.md` | Building the runtime: the one CPU level (x86-64-v3) and the start-up check, 64-bit only, the runtime kit (the runtime as a static library) and the link-only mode, running, exit codes, options. |
 | `install-folders.md` | (installer I1) Where a run reads and writes: a checkout, an installation (its marker `mtf-recomp-install.txt`) or the RecompLauncher's data folder; the installation's defaults (Vulkan, no shader translator); `--folders`; exit code 5. |

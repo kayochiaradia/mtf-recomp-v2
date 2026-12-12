@@ -9,6 +9,11 @@
 void sm_set_access(const char (*names)[9], int n);
 IpcObject *sm_root(void);
 
+IpcObject *bsd_u_new(void);
+IpcObject *nifm_u_new(void);
+IpcObject *ntc_new(void);
+IpcObject *sfdnsres_new(void);
+IpcObject *ssl_new(void);
 IpcObject *acc_u0_new(void);    // account.c
 IpcObject *aoc_u_new(void);     // aoc.c
 IpcObject *aud_u_new(void);     // aud.c

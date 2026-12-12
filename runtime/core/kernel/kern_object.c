@@ -182,19 +182,24 @@ void kern_event_clear(KObject *ev) {
     kern_unlock();
 }
 
-uint32_t event_create(uint32_t *w, uint32_t *r) {
-    KObject *ev = kern_event_new(0);
-    KObject *rd = kern_event_readable(ev);
+uint32_t kern_handle_pair(KObject *first, KObject *second, uint32_t *a, uint32_t *b) {
     kern_lock();
-    uint32_t res = handle_add_locked(ev, w);
+    uint32_t res = handle_add_locked(first, a);
     if (!res) {
-        res = handle_add_locked(rd, r);
+        res = handle_add_locked(second, b);
         if (res) {
             KObject *dead;
-            handle_close_locked(*w, &dead);
+            handle_close_locked(*a, &dead);
         }
     }
     kern_unlock();
+    return res;
+}
+
+uint32_t event_create(uint32_t *w, uint32_t *r) {
+    KObject *ev = kern_event_new(0);
+    KObject *rd = kern_event_readable(ev);
+    uint32_t res = kern_handle_pair(ev, rd, w, r);
     kern_obj_unref(rd);   // the handles hold their own references
     kern_obj_unref(ev);
     return res;
