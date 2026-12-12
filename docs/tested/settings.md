@@ -301,7 +301,13 @@ The follow-up no-game Windows fixture checks the draw reason column, resolved ba
 masks, read-only helper calls, phi nodes and loop refusals. An oversize bank snapshot still has a resolved
 position in the same draw. The Python fixture reads both TSV headers, merges changing cascade rectangles
 and ranks unknowns by program. The original 120-frame Free Play measurement is in
-[Rendering](../dev/game/rendering.md#free-play-grass-match). Game coverage with reason codes awaits a new capture.
+[Rendering](../dev/game/rendering.md#free-play-grass-match). The same section gives the follow-up capture's reason counts.
+The possible-input writer adds bank byte intervals, resource bindings and the three exact masks with an
+independent reason. Its Windows no-game fixtures exercise condition-selected bank reads, a loop-carried
+palette row, Function and Private storage, shared pointer formals, a branching helper, and a texture fetch, plus review attacks: a component stored through an access chain, OpSelect, OpCopyMemory, a pointer chosen by a condition, shuffles and inserts, a variable written in a loop, an early return, an out parameter, a Private variable written under a branch in a helper, Position written only by a helper called under a branch, per-lane Position stores, and an unknown opcode. Each keeps its bank or gives up with a reason.
+The Python reader compares both sets per program and accepts the two earlier headers. On the 120-frame
+grass route starting at frame 6,300, acceptance requires fewer than 5% unresolved draws, a reason for each,
+and identical pictures with recording on and off.
 On the Windows i9-11900K / RTX 5080, NVIDIA 621.47, all seven synthetic `gfx-vk-view-replay` pictures had equal
 SHA-256 hashes with the census at 0 and 1 (since the review of the same day, `gfx-vk-view-replay` itself runs the
 game capture again with the census on and compares its seven PNGs byte for byte with the run with it off, and the
