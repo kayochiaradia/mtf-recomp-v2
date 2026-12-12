@@ -31,7 +31,9 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = ROOT / "launcher"
 TARGET_DIR = ROOT / "build" / "launcher"      # launcher/.cargo/config.toml's target-dir
 PROGRAM = "mtf-launcher"                      # the binary of launcher/app/Cargo.toml
-OUT_NAME = "MTF Recomp.exe"                   # what the player double-clicks, beside build/bin in a checkout
+SETUP_PROGRAM = "mtf-setup"
+SETUP_NAME = "MTF-Setup.exe" if os.name == "nt" else SETUP_PROGRAM
+OUT_NAME = "MTF Recomp.exe" if os.name == "nt" else PROGRAM                   # what the player double-clicks, beside build/bin in a checkout
 CARGO_ENV = "MTF_CARGO"
 HOST = {"nt": "x86_64-pc-windows-gnu", "posix": "x86_64-unknown-linux-gnu"}
 WINDRES_NAMES = ("llvm-windres.exe", "llvm-windres", "x86_64-w64-mingw32-windres")
@@ -100,11 +102,11 @@ def windres_beside(clang: str | None) -> Path | None:
 
 
 def build_command() -> list[str]:
-    return ["build", "--release", "--locked", "--offline", "-p", PROGRAM, "--bin", PROGRAM]
+    return ["build", "--release", "--locked", "--offline", "--bin", PROGRAM, "--bin", SETUP_PROGRAM]
 
 
-def built_program() -> Path:
-    return TARGET_DIR / "release" / (PROGRAM + (".exe" if os.name == "nt" else ""))
+def built_program(name: str = PROGRAM) -> Path:
+    return TARGET_DIR / "release" / (name + (".exe" if os.name == "nt" else ""))
 
 
 def install(built: Path, to: Path) -> bool:
@@ -141,12 +143,15 @@ def build(clang: str | None, brand_dir: Path | None, out: Path | None = None) ->
     to = out or ROOT / "build" / OUT_NAME
     try:
         install(built_program(), to)
+        setup = to.with_name(SETUP_NAME)
+        install(built_program(SETUP_PROGRAM), setup)
     except OSError as e:
         raise LauncherError(
-            f"could not install {to}: {e}. Check disk space, permissions and whether it is running."
+            f"could not install the desktop programs in {to.parent}: {e}. Check disk space, permissions and whether it is running."
         ) from e
     print(f"build: launcher: {to.relative_to(ROOT).as_posix() if to.is_relative_to(ROOT) else to} "
           f"({to.stat().st_size // 1024} KiB)", flush=True)  # fmt: skip
+    print(f"build: setup: {setup.name} ({setup.stat().st_size // 1024} KiB)", flush=True)
     return to
 
 

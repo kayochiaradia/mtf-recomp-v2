@@ -175,7 +175,7 @@ crash code also in hexadecimal), and where the log is. The causes:
 
 ## Building
 
-`uv run python tools/build/build.py` ends a game build with the launcher (`--launcher-only` builds just it);
+`uv run python tools/build/build.py` builds both desktop executables (`--launcher-only` builds them without the game);
 `tools/build/launcher_exe.py` is the one place that finds the toolchain and calls cargo.
 
 - Toolchain: `launcher/rust-toolchain.toml` pins Rust 1.97.1 (`x86_64-pc-windows-gnu` on Windows: the llvm-mingw world

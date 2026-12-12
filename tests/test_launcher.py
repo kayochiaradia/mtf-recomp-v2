@@ -70,10 +70,11 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--check", checks["fmt"])
         self.assertEqual(checks["clippy"][-2:], ["-D", "warnings"])
 
-    def test_the_release_build_makes_only_the_program(self):
+    def test_the_release_build_selects_both_public_binaries(self):
         args = launcher_exe.build_command()
         self.assertIn("--release", args)
-        self.assertEqual(args[args.index("--bin") + 1], launcher_exe.PROGRAM)
+        self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--bin"],
+                         [launcher_exe.PROGRAM, launcher_exe.SETUP_PROGRAM])
 
     def test_windres_is_looked_for_beside_clang(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -66,3 +66,32 @@ from the failed step when the runner names one. A completed run wins a race with
 The elapsed clock starts on each install attempt. Three consecutive samples at least three seconds apart
 with positive rates within 25 percent of each other enable the remaining-time estimate. A stall hides it.
 The bar retains the highest reported overall fraction and the current step shows counts only when supplied.
+
+## Console behaviour and PC differences
+
+The console runs its installed title directly. On PC the setup steps build the runtime's game
+program and shaders before the launcher can start it. The plan weights are the runner's
+[measured step durations](setup-steps.md#the-measured-table). The window shares the menu's
+colour tokens and the Noto-derived MTFR fonts in the package.
+
+## How to test it
+
+From `launcher/` with the pinned toolchain, run `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, and
+`cargo test --workspace --locked --offline`. Run `cargo test --no-default-features -p mtf-setup --locked --offline`
+to check the headless build. Process tests use a stand-in runner. Point `MTF_SETUP_TEST_PYTHON`
+at a Python interpreter if it is outside PATH. The catalogue sync test reads `tools/setup/codes.py`
+at test time and compares all error and warning identifiers against the Rust message mapping.
+The repository's catalogue check requires identical keys in all fourteen files.
+
+## Known problems
+
+Tk 8.6 on Wayland needs XWayland. Check device scaling, screen reader output, CJK fallback,
+file drops with the packaged TkDND extension, and a full release installation on hardware.
+The desktop release must include Tk with its interpreter. A developer Python without TkDND
+uses the file and folder pickers. The launcher has no custom widgets to share.
+
+## Code files
+
+[Setup sources](../../../launcher/setup/src/README.md), [process tests](../../../launcher/setup/tests/README.md),
+[runner](../../../tools/setup/README.md), and [launcher build helper](../../../tools/build/launcher_exe.py).

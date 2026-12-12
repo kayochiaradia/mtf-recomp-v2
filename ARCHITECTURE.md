@@ -19,6 +19,10 @@ Not goals: emulating the CPU or the GPU below NVN2, reading encrypted formats, t
 
 ## 2. The three stages
 
+The separate Rust setup executable owns the wizard and headless preparation. Its embedded Python
+runs the preparation steps. Both entry points produce the same marked installation. The launcher
+starts the prepared game. See [the setup program](docs/dev/reference/setup-program.md).
+
 ```mermaid
 flowchart LR
   subgraph SETUP["Setup: once per installation"]
