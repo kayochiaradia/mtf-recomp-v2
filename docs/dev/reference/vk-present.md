@@ -126,11 +126,14 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   time, MiB of texture uploads, recording time, the game's waits for the GPU, pipelines made ahead (`prewarm`) and
   the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`, see `vk-pipelines.md#made-ahead`).
   The game's present call to GPU completion is `present_to_done_ms` (see `#the-frame`).
-  Four additional columns describe the timed provider decision.
+  Six additional columns describe the timed provider decision.
   `provider_slot_ns` is the chosen absolute host deadline, `slot_phase_ns` is that deadline modulo 16,666,667,
   `slot_slack_ns` is signed time from blit submission readiness to the nominal slot, and `slot_misses` counts
   missed pictures since the grid reset. A materially late WSI call records its negative slack instead. All four
-  are zero without a provider decision. `display_ns` remains in the console clock domain. Match the row's
+  are zero without a provider decision. `slot_replaced` is the number of older pictures this row's picture took the
+  slot from (a newer picture was done at the slot); `slot_expired` the pictures that had no slot inside their bound
+  since the previous row (they have no row of their own; `--frame-link` has a `slot-replaced` or `slot-expired` row
+  for each). Both are zero with the mode off and in a steady stream. `display_ns` remains in the console clock domain. Match the row's
   `frame` to a successful `flip.window_frame` in the frame-link trace to measure actual WSI intervals.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
@@ -258,8 +261,9 @@ Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftes
   slot, the picture before held two periods), late by a period or more (a new phase), interval 2 and 0.
 - `present-slot-follow`: `slot-phase = follow` on a made-up clock, and `fixed` bit for bit against the rule before it
   (`frame-pipeline.md#how-to-test-it`).
-- `present-provider-slots`, `present-slot-latency`: simulated cost changes, hold-off, jitter, session reset,
-  off-mode equality and the press-phase sweep ([latency](latency.md#how-to-test-it)).
+- `present-provider-slots`, `present-slot-latency`, `present-slot-recovery`: simulated cost changes, hold-off, jitter,
+  session reset, off-mode equality, the whole presenter on menu-like and match-like streams, and a hitch and a burst
+  of heavy frames ([latency](latency.md#how-to-test-it)).
 - `present-window-size`: the `window-size` values and the drawable area each asks for (`window.md#how-to-test-it`).
 
 The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 runs each).

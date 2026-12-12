@@ -287,7 +287,9 @@ Confirm Reflex and the actual FIFO swapchain in the log.
 Count successive successful distinct `flip.ns` intervals over 25 ms in the final 20 s, including the p1/p99.
 For all linked presses compare the median from `tools/gfx/frame_link.py` and check the number of presses and lost rows.
 Join `window_frame` to the Vulkan table's `frame`; inspect `provider_slot_ns`, `slot_phase_ns`,
-`slot_slack_ns`, `slot_misses` and `present_to_done_ms`. Off should have zero provider deadlines.
+`slot_slack_ns`, `slot_misses`, `slot_replaced`, `slot_expired` and `present_to_done_ms`. Off should have zero provider
+deadlines, replaced and expired pictures. After a hitch the `draw -> flip` of the next presses should be back at the
+steady 10-12 ms (match) at once, with a few repeated pictures at most.
 
 Success requires counts back at the paired off level (historically 3/3/3, versus 3/205/199 for old Auto), and a
 clearly lower Auto press median in every pair (target at least 4 ms under off, historically 24.0 to 28.2 ms).

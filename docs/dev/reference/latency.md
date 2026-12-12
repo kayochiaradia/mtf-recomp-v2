@@ -52,21 +52,56 @@ interval during a step respects the wait already taken. **Anti-Lag 2 keeps its o
 the driver's wait, so the picture is marked `LAT_DRIVER_WAIT` and the display slot yields (one pacer per picture; the
 slot rule has no AMD measurement). The presenter uses an absolute host deadline. A stale session returns to the console schedule.
 
-After submitting the display blit, the presenter reads the host clock, outside the queue lock. It starts the grid
-at guest present plus the recent present-to-GPU-done p95 plus 2 ms. During warm-up the actual ready time supplies
-the estimate. The 2 ms allowance comes from measured present jitter (p5 to p95, -1.5 to +1.1 ms) and timer wake
-time used by `slot-phase=follow`. The grid advances 16,666,667 ns per interval tick.
+The presenter decides a picture's slot as soon as its GPU work is done (`vk_present.c` `frame`), acquires a
+swapchain image, then waits for the slot with nothing bound to that image (`wait_picture`). The rule
+(`vk_present_slot.c`, three lines):
 
-- If the estimate plus margin exceeds the next deadline, the phase moves later. If the picture is already late,
-  the previous image stays up for at least one extra tick. Readiness plus margin sets the later phase. The new
-  picture takes its first point that also covers the full repeated tick. The next deadline advances from the slot actually taken.
-- Advancing the phase needs 16 consecutive pictures with more than 0.25 ms spare beyond the margin for both the
-  estimate and the actual work. Each subsequent qualifying picture moves at most 0.25 ms earlier. The hold matches
-  the minimum p95 sample count. The advance limit is 1.5% of a 60 Hz tick, as in the existing follow rule.
-- A wake or queue-lock delay beyond the 2 ms allowance carries the actual WSI call time into the next deadline.
-  Minor wake jitter leaves the grid alone. Recreating the swapchain, changing the provider session, an NVN phase
-  restart or a present-call gap of the interval plus one tick clears the grid and its miss count. Overlay repeats
-  never advance it. The front end's cost history and console texture schedule keep their existing semantics.
+1. The steady slot is the guest's present call plus the cost estimate plus 2 ms, held a tick after the previous
+   picture's while the new target is no more than 4 ms earlier (jitter), so the grid does not chase the call jitter.
+2. A picture is the first point of that same grid at or after its readiness and after the previous slot plus one
+   tick (less 0.25 ms). A late picture waits for the next grid point (one repeated picture); nothing accumulates,
+   because the grid is not moved by a miss and the next picture is back on it at once. A picture the spacing would
+   push a whole tick off the grid is not shown (expired) instead of leaving the whole stream one tick late.
+3. At the slot only one picture waits: the presenter takes the newest picture whose GPU work is done, at the first
+   look and again at each wake, and the older ones are replaced.
+
+Constants and their basis (all simulated, `present-slot-latency` and `present-slot-recovery`):
+
+| Constant | Value | Basis |
+|---|---|---|
+| margin | 2 ms | the game's present jitter (p5 to p95 -1.5 to +1.1 ms) and the timer wake; as `slot-phase=follow` |
+| jitter band | 4 ms (twice the margin) | two calls can come 2.6 ms closer than a tick; with the margin as band a steady stream lost 1 picture in 100 to rounding, with 4 ms none |
+| trim | 0.25 ms after 16 pictures with more than 0.25 ms spare, only for the jitter reserve | 1.5% of a tick, the follow rule; never used to recover from a miss |
+| cost estimate | p80 of the last 64 present-to-done costs (16 minimum) for the provider; the console's follow rule keeps p95 | a miss now costs one repeated picture and is not carried, so the estimate need not cover rare slow frames: p80 gave 10-11 ms draw to flip in a match-like stream (8 ms cost) against 17 ms with p95 (one slow frame in 16 in the window keeps p95 at the slow cost for 64 pictures); the miss rule is the safety net |
+| bound | a picture waits at most one interval beyond its steady slot (plus the band) after a miss; none beyond the band when on time | the 75/67/55/43 ms of consecutive presses after a hitch were the grid carrying its late tick and recovering at 0.25 ms a picture |
+
+The p80 estimate costs misses only when slow frames are frequent. Simulated with the real functions (60 Hz,
+call jitter +-1 ms, one picture per tick, 8 ms cost +-0.5 ms): no miss and no drop without slow frames; with one
+14 ms frame in 64, 0.95 misses a second with p80 and with p95 alike (a frame rarer than the window is never in the estimate);
+with one in 16, 3.75 a second with p80 and none with p95 at a median 17 ms instead of 11. A miss is one repeated
+picture, visible as a single held frame; so the estimate stays p80 and the ratio of slow frames is the thing to read in
+the measurement (`slot_misses`). A cost spread of +-2.5 ms alone gives no miss with either.
+
+Where the match wait goes (simulation, 8 ms cost, medians): a press arrives on average half a tick (8.3 ms) before
+the guest reads it, 2 ms to the guest's present, 8 ms of GPU work from the present to done, 2 ms margin and
+about 1.3 ms of held jitter: 21.6 ms press to flip, against 26.3 ms with the mode off. Only the 2 ms margin and the
+held jitter are the presenter's; the other 18.3 ms are the game's input phase and its GPU cost, which the slot cannot
+shorten. The menu is the same with a 2 ms cost: 15.4 ms. The 10-12 ms draw to flip in the match against 5 ms in the
+menus is the cost itself (8-10 ms against 2 ms) plus the margin: it is not the estimate (p80 and p95 differ by
+0.5 to 0.7 ms on a steady cost) and not the margin.
+
+A picture is dropped, never silently: **replaced** when a newer picture's GPU work is done at the slot (the older
+one is never blitted; its image is freed, its screenshot is still taken, `--frame-link` writes a `slot-replaced`
+row with its job and frame) and **expired** when its first point inside the bound is more than a jitter band after its
+steady slot (`slot-expired` row). Both only with a provider session: with the mode off nothing is replaced or
+expired, `g_dropped` stays 0. At a steady 60 Hz on the 60 Hz grid there are none (simulated 0). The frame table
+counts them per row (`slot_replaced`: pictures this row's picture replaced; `slot_expired`: pictures expired since
+the previous row) and the end-of-run line gives the totals.
+
+- A wake or queue-lock delay beyond the 2 ms allowance is counted once as a miss and does not shift the grid.
+  Recreating the swapchain, changing the provider session, an NVN phase restart or a present-call gap of the
+  interval plus one tick clears the grid and its miss count. Overlay repeats never advance it. The front end's
+  cost history and console texture schedule keep their existing semantics.
 
 ### Device selection
 
@@ -130,10 +165,20 @@ mtf-recomp --frame-link 1 --low-latency off      # then --low-latency auto, same
 Use `tools/gfx/frame_link.py` for linked press-to-flip percentiles. Join the trace's `window_frame` to
 `frame` in the Vulkan frames table. The new fields and A/B protocol are in
 [Present statistics](vk-present.md#frame-statistics) and [Tested settings](../../tested/settings.md#provider-display-slots).
-The synthetic cost-step, hold-off, jitter, pause, session reset and off-mode comparisons run in
-`present-provider-slots`. `present-slot-latency` sweeps press phase across a logic tick.
+The unit cases (cost step, hold-off, jitter, pause, session reset, newest-completed selection) and the off-mode
+comparison of 20,000 steps run in `present-provider-slots`. `present-slot-latency` runs the whole presenter on a made-up
+clock for menu-like and match-like streams (draw to flip, press to flip, misses, replaced, expired) and
+`present-slot-recovery` a 60 ms hitch and a burst of five heavy frames: every picture within the bound, the pictures
+after at the steady value at once.
 
 ## Known problems
+
+- **After a hitch with `low-latency auto`, the press-to-flip stayed long for seconds (2026-12-12, commit ec6c6ad):**
+  on four presses 0.8 s apart, 75, 67, 55 and 43 ms from draw to flip against 18 ms with the mode off. The grid kept
+  the tick a late picture took and recovered 0.25 ms a picture. Fixed by the rule above (branch `slot-cap`); simulated
+  only so far, the paired game measurement is pending: read `slot_misses`, `slot_replaced`, `slot_expired` and the
+  per-press `draw -> flip` after the first heavy frames of a match. Expect one or a few repeated pictures at a hitch
+  and the next presses back at 10-12 ms.
 
 - **Measured 2026-12-12 with the provider slot (commit 87ba6a0): even pictures again, a smaller and uneven gain; the
   default stays off.** Same machine, route and method as the measurement below, three alternated pairs. Flip
@@ -169,7 +214,7 @@ The synthetic cost-step, hold-off, jitter, pause, session reset and off-mode com
 | `runtime/gfx/vk/vk_reflex.c` | Reflex: sleep mode, sleep, markers, timings, swapchain surface check |
 | `runtime/gfx/vk/vk_anti_lag.c` | Anti-Lag 2: mode and the INPUT and PRESENT stages |
 | `runtime/gfx/vk/vk_caps.c`, `vk_ctx.c` | `vk_latency_pick`, the device extensions and features |
-| `runtime/gfx/vk/vk_present_slot.c`, `vk_present.c` | Host deadline arithmetic and the wait before WSI |
+| `runtime/gfx/vk/vk_present_slot.c`, `vk_present.c` | Host deadline arithmetic, the cost estimate, the newest-completed choice, and the wait between acquire and the blit (`wait_picture`) |
 | `recomp/gen.py`, `runtime/cpu/cpu.h` | Session-aware lifted loop and pad-reader hooks |
 | `runtime/tests/test_latency.c` | the self-tests |
 | `docs/research/vulkan-latency.md` | what was read, URLs and licences |

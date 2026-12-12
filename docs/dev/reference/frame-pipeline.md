@@ -253,7 +253,9 @@ Off is the default. The file, writer, rings and HID wrappers are created only wh
 | `window_frame` | Existing per-window frame counter on present-job and display rows, for comparison with `-vk-frames.tsv`. |
 
 Display events include `blit-submit`, `flip`, `repeat`, `flip-failed` and `flip-end`. Surface and picture failures
-are visible as `no-view`, `empty-crop`, `no-window`, `no-swapchain`, `acquire-missed` or `acquire-remake`.
+are visible as `no-view`, `empty-crop`, `no-window`, `no-swapchain`, `acquire-missed` or `acquire-remake`. A picture the provider slot did not show is `slot-replaced` (a newer
+picture took the slot, written when the older is released) or `slot-expired` (no slot inside its bound); the row
+keeps the job and `window_frame`, so the frame table's `slot_replaced` and `slot_expired` can be matched to it.
 Numeric fields outside their event's meaning are zero. A trace can buffer 2,048 rows per producer for up to 128
 producer threads. The join rejects a missing footer or any lost rows. Reduce competing disk traffic and repeat
 the measurement if the writer fell behind.
