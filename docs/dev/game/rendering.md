@@ -331,7 +331,7 @@ frame. The shared court composite also cannot distinguish the replay camera from
 ## Temporal census by screen family
 
 Each row below is a route check for `--vk-temporal-facts N` (it records `--vk-temporal-frames` frames, 600 by default,
-from frame N). The temporal columns await a game census.
+from frame N). The Free Play grass match has the first measured interval below.
 The frame numbers identify earlier route observations. Confirm the picture before labelling an interval.
 Use a copy of a save past the tutorial. Record the build commit, machine, GPU, driver, date, route, frame range,
 console mode and output/scene settings with the resulting local table.
@@ -348,6 +348,49 @@ console mode and output/scene settings with the resulting local table.
 Compare matching pictures and draw counts with the census off/on. Investigate discrepancies before using the
 table for jitter or motion vectors. Include unknown draws and stationary intervals in the results. Full command,
 column definitions and synthetic checks are in [Temporal census](../reference/vk-backend.md#temporal-census).
+
+### Free Play grass match
+
+On 2026-12-12 at `03f0400`, frames 6,300 through 6,419, 2560x1440, RTX 5080 (CPU and driver
+unrecorded for this capture), the 120 presents contain 173,293 draw commands. The report produces 39
+families by attachment format and extent. Summed by pass kind, their vertex Position counts are
+
+| Pass kind | Draws | Draws/frame | Unknown |
+|---|---:|---:|---:|
+| Shadow cascade | 84,767 | 706.39 | 21,902 |
+| Other depth-only | 600 | 5.00 | 240 |
+| Main scene | 47,190 | 393.25 | 27,174 |
+| Composite and its source writer | 240 | 2.00 | 0 |
+| Late UI including inset | 13,196 | 109.97 | 10,110 |
+| Auxiliary colour with depth | 21,841 | 182.01 | 17,517 |
+| Auxiliary colour without depth | 5,459 | 45.49 | 361 |
+
+Of 77,304 unknowns, 76,943 have depth attached. The four-layer shadow map accounts for 21,754 and the
+single-layer map for 148. The main scene's four-target pass accounts for 23,272. Across the capture,
+82,179 draws have the resolved c5+c6 position mask. There are 216 unknown NVN programs and 132 distinct
+vertex keys. The largest program contributes 11,477 draws. The largest 105 reach 69,646 (90.09%).
+
+| Declared VS banks on unknown draws | Count |
+|---|---:|
+| c5+c7+c12 | 26,752 |
+| c5+c7 | 21,994 |
+| c5+c7+c8+c12 | 13,225 |
+| c1+c3 | 4,773 |
+| c3 | 4,303 |
+| c8+c9+c10 | 2,273 |
+| c0+c13 | 2,133 |
+| c0+c3+c4 | 1,035 |
+| c5+c10 | 622 |
+| c8+c9+c10+c15 | 185 |
+| c8+c9+c10+c12 | 9 |
+
+All 77,304 lack resolved attributes. Vertex is the last pre-raster stage on 55,550 of them and
+geometry on 21,754. Of the unknown draws, 61,971 declare c7. All 76,943 depth-attached unknowns
+have c7 bound (288 to 5,568 bytes). The largest recorded c5, c6 and c13 ranges among these draws
+are 1,024, 256 and 256 bytes respectively. Across all draws, zero recorded VS ranges exceed 8 KiB.
+The writer computed the masks before attempting the snapshots. This proves zero position failures from the copy limit. The old rows record no analysis reason, so they cannot distinguish
+skinning, calls, branches or other causes. Repeat the same interval with the reason column and compare
+the per-family draw totals and matched pictures before interpreting changes in coverage.
 
 ## How this was measured
 
