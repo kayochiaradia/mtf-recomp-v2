@@ -38,6 +38,7 @@ typedef struct {
     uint64_t display_ns;         // when the console's display shows it (nvn_now_ns clock)
     int interval;
     FrameLink link;              // observer only, excluded from the capture format
+    int replay;                  // recorded pictures have no live game pacing their production
 } GfxPresent;
 typedef struct {
     uint32_t texview;

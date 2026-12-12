@@ -5,10 +5,8 @@
 // frame images the back end owns: the game may draw into its window texture again as soon as the next present
 // replaced it, so the picture must be taken in stream order. Raw bytes are copied (an sRGB texture's stored values are
 // what the console's display scans out); formats other than 8-bit RGBA/BGRA are converted by a blit.
-// The present thread waits for GPU completion, saves selected screenshots, and shows each timed picture on its
-// console or provider display slot (latency.md#which-wait-paces-a-frame):
-// a window that keeps the picture's aspect ratio (black bars), in the present mode the present-mode setting picks
-// (vk_present_mode.c: MAILBOX where the surface offers it by default).
+// After GPU completion the present thread saves selected screenshots and shows the host copy at its console slot,
+// provider slot or on readiness. The window keeps the picture's aspect ratio (vk-present.md#variable-refresh).
 // The window is opened by the present thread, which pumps its events; it never takes the mouse or keyboard.
 // After the picture is scaled into the swapchain image the overlay (vk_overlay.c: the settings menu) is drawn over it;
 // while the overlay shows something and the game's next frame is overdue (half a period past when it was due), the
@@ -45,6 +43,7 @@ typedef struct {
     uint64_t t_presented;      // the game's present call (the job's enqueue on the guest thread, plat_now_ns)
     uint64_t provider_slot, slot_misses;   // this real picture's decision; zero when the console owns the wait
     int64_t slot_slack;
+    int replay;
     int interval;              // the window's present interval (when the next frame is due)
 } Slot;
 
@@ -84,6 +83,12 @@ static uint64_t g_wsize;        // atomic: the window size wanted, width << 32 |
 static int g_wsize_pending;     // atomic: the present thread has yet to give the window that size
 static uint64_t g_sizes;        // atomic: the last picture's width, height, and the size shown (16 bits each)
 static uint32_t g_pace;         // atomic: the display's refresh in Hz under the window, bit 31 V-Sync (FIFO)
+static PlatVrr g_vrr_want;      // atomic, written by the settings applier
+static PlatDisplay g_display;    // present thread, updated before mode selection
+static PlatVrr g_vrr;            // effective for the current swapchain
+static VkPresentModeKHR g_mode;
+static PlatMutex g_status_lock;  // only the display status text, never nested
+static char g_status[128];
 static VkPresentCosts g_costs;   // present thread only
 static uint64_t g_cost_p95;      // published to the console's follow rule
 
@@ -178,6 +183,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     vk_exec_barrier(cb);
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
     s->link = j->link;
+    s->replay = p->replay;
     s->t_presented = j->t_queued, s->interval = p->interval;
 }
 
@@ -274,6 +280,23 @@ static void swapchain_destroy(void) {
     g_swap = VK_NULL_HANDLE, g_nimages = 0;
 }
 
+// Publish one snapshot to the Dev footer and log only changes to it.
+static void display_status(PlatVrr declared) {
+    char rate[24] = "?", range[32] = "?", line[sizeof g_status];
+    if (g_display.min_mhz && g_display.max_mhz)
+        snprintf(range, sizeof range, "%.2f-%.2f", g_display.min_mhz / 1000.0, g_display.max_mhz / 1000.0);
+    if (g_display.refresh_mhz) snprintf(rate, sizeof rate, "%.2f", g_display.refresh_mhz / 1000.0);
+    const char *setting = declared == PLAT_VRR_UNKNOWN ? "auto" : declared == PLAT_VRR_ON ? "on" : "off";
+    const char *result = g_vrr == PLAT_VRR_UNKNOWN ? "unknown" : g_vrr == PLAT_VRR_ON ? "on" : "off";
+    snprintf(line, sizeof line, "%s  %s Hz  VRR %s -> %s (%s Hz)  %s", *g_display.name ? g_display.name : "?",
+             rate, setting, result, range, vk_present_mode_name(g_mode));
+    plat_mutex_lock(&g_status_lock);
+    int changed = strcmp(line, g_status) != 0;
+    if (changed) snprintf(g_status, sizeof g_status, "%s", line);
+    plat_mutex_unlock(&g_status_lock);
+    if (changed) rt_log("vk present: display %s", line);
+}
+
 static int swapchain_make(void) {
     VkSurfaceCapabilitiesKHR sc;
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.pd, g_surface, &sc));
@@ -281,6 +304,7 @@ static int swapchain_make(void) {
     plat_window_size(g_win, &ww, &wh);
     VkExtent2D ex = sc.currentExtent.width != UINT32_MAX ? sc.currentExtent : (VkExtent2D){(uint32_t)ww, (uint32_t)wh};
     if (!ex.width || !ex.height) return 0;   // minimized
+    if (g_swap) device_idle();
     VkSurfaceFormatKHR fm[64];
     uint32_t nf = 64;
     VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.pd, g_surface, &nf, fm));
@@ -296,7 +320,10 @@ static int swapchain_make(void) {
     VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.pd, g_surface, &np, pm));
     int want = __atomic_load_n(&g_o.present_mode, __ATOMIC_RELAXED);
     const char *why;
-    VkPresentModeKHR mode = vk_present_mode_pick(want, pm, np, &why);   // doc: vk-present.md#present-mode
+    g_display = plat_window_display(g_win);
+    PlatVrr declared = __atomic_load_n(&g_vrr_want, __ATOMIC_ACQUIRE);
+    PlatVrr resolved = vk_vrr_resolve(declared, g_display.vrr);
+    VkPresentModeKHR mode = vk_present_mode_pick(want, resolved, pm, np, &why);   // doc: vk-present.md#present-mode
     char offered[96] = "";
     for (uint32_t i = 0; i < np; i++)
         snprintf(offered + strlen(offered), sizeof offered - strlen(offered), "%s%s", i ? ", " : "",
@@ -349,14 +376,15 @@ static int swapchain_make(void) {
     VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (uint32_t i = 0; i < g_nimages; i++) VK_CHECK(vkCreateSemaphore(g_vk.dev, &si, NULL, &g_done[i]));
     g_sw = ex.width, g_sh = ex.height, g_swap_fmt = f.format;
-    uint32_t hz = plat_window_refresh_hz(g_win);
+    g_mode = mode, g_vrr = resolved;
+    uint32_t hz = (g_display.refresh_mhz + 500) / 1000;
     __atomic_store_n(&g_pace, (hz & 0x7fffffffu) | (mode == VK_PRESENT_MODE_FIFO_KHR ? 0x80000000u : 0), __ATOMIC_RELAXED);
     vk_overlay_target_size(g_sw, g_sh);
     rt_log("vk present: swapchain %ux%u, %u images, %s, %s (present-mode %s: %s; the surface offers %s)", g_sw, g_sh,
            g_nimages, vk_present_mode_name(mode),
            f.format == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : f.format == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "another format",
            vk_present_want_name(want), why, offered);
-    if (hz) rt_log("vk present: the window's display refreshes at %u Hz", hz);
+    display_status(declared);
     return 1;
 }
 
@@ -420,11 +448,12 @@ static void wait_console(Slot *s) {
 static uint64_t pace_frame(Slot *s) {
     s->provider_slot = s->slot_misses = 0;
     s->slot_slack = 0;
-    if (latency_paced(s->link.latency, s->link.paced)) {
-        if (s->link.paced == LAT_DISPLAY_SLOT && s->interval > 0 && s->display_ns && g_win)
-            return s->link.latency;
-        g_grid = (VkPresentSlot){0};
-    } else wait_console(s);
+    int paced = latency_paced(s->link.latency, s->link.paced) ? s->link.paced : LAT_CONSOLE;
+    VkPictureWait wait = vk_present_wait(g_swap && g_win ? g_vrr : PLAT_VRR_UNKNOWN, g_mode, paced,
+                                         s->interval > 0 && s->display_ns && g_win, s->replay);
+    if (wait == VK_WAIT_PROVIDER) return s->link.latency;
+    if (wait == VK_WAIT_CONSOLE) wait_console(s);
+    else g_grid = (VkPresentSlot){0};
     return 0;
 }
 
@@ -508,7 +537,6 @@ static Slot *wait_picture(Slot *s, uint64_t session) {
 }
 
 static Slot *show(Slot *s, int repeat, uint64_t session) {
-    if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) device_idle(), swapchain_make();
     if (!g_swap && !swapchain_make()) {
         if (FRAME_LINK_ON()) display_event(s, "no-swapchain", plat_now_ns(), 0);
         return s;
@@ -523,7 +551,6 @@ static Slot *show(Slot *s, int repeat, uint64_t session) {
             VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));
         }
         if (FRAME_LINK_ON()) display_event(s, "acquire-remake", plat_now_ns(), 0);
-        device_idle();
         swapchain_make();
         return s;
     }
@@ -569,7 +596,7 @@ static Slot *show(Slot *s, int repeat, uint64_t session) {
         frame_link_flip(s->link, s->seq, s->display_ns, i, s->frame, success, flip_ns, end_ns);
     }
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));   // the frame image may be reused
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) device_idle(), swapchain_make();
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_make();
     else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
     return s;
 }
@@ -730,7 +757,14 @@ static void present_main(void *arg) {
         }
         int dw, dh;
         if (g_win && plat_window_resized_by_hand(g_win, &dw, &dh)) vk_present_window_dragged(dw, dh);
-        if (g_win) window_mode();
+        if (g_win) {
+            window_mode();
+            PlatDisplay current = plat_window_display(g_win);
+            int remake = __atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL);
+            if (g_swap && (remake || vk_present_display_changed(&g_display, &current))) {
+                if (!swapchain_make()) __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
+            }
+        }
         Slot *s = next_frame();
         if (!s) {
             if (g_win && vk_overlay_visible() && plat_now_ns() >= g_reshow_at) reshow();
@@ -753,7 +787,7 @@ static void present_main(void *arg) {
     vk_reflex_stop();
     if (g_acquired) vkDestroySemaphore(g_vk.dev, g_acquired, NULL);
     if (g_surface) vkDestroySurfaceKHR(g_vk.inst, g_surface, NULL);
-    if (g_win) plat_window_close(g_win);
+    if (g_win) plat_window_close(g_win), g_win = NULL;
     vkDestroyFence(g_vk.dev, g_fence, NULL);
     vkDestroyCommandPool(g_vk.dev, g_pool, NULL);
 }
@@ -761,6 +795,11 @@ static void present_main(void *arg) {
 int vk_present_init(const VkPresentOptions *o) {
     vk_latency_reset();
     g_o = *o;
+    __atomic_store_n(&g_vrr_want, vk_vrr_parse(cfg_str("vrr")), __ATOMIC_RELEASE);
+    g_vrr = PLAT_VRR_UNKNOWN;
+    plat_mutex_lock(&g_status_lock);
+    g_status[0] = 0;
+    plat_mutex_unlock(&g_status_lock);
     g_costs = (VkPresentCosts){0};
     g_dropped = g_expired = g_row_dropped = g_row_expired = 0;
     g_last = NULL, g_reshown = 0, g_reshow_at = 0, g_window_fullscreen = 0;
@@ -788,9 +827,13 @@ int vk_present_init(const VkPresentOptions *o) {
 int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
 void vk_present_close(void) { __atomic_store_n(&g_close, 1, __ATOMIC_RELEASE); }
 
-void vk_present_pace(uint32_t *refresh_hz, uint32_t *vsync) {
+void vk_present_pace(GfxPerfCounters *c) {
+    if (plat_mutex_trylock(&g_status_lock)) {
+        snprintf(c->display, sizeof c->display, "%s", g_status);
+        plat_mutex_unlock(&g_status_lock);
+    } else c->display[0] = 0;
     uint32_t v = __atomic_load_n(&g_pace, __ATOMIC_RELAXED);
-    *refresh_hz = v & 0x7fffffffu, *vsync = v >> 31;
+    c->refresh_hz = v & 0x7fffffffu, c->vsync = v >> 31;
 }
 
 void vk_present_sizes(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h) {
@@ -805,6 +848,13 @@ static void on_present_mode(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
     int want = vk_present_mode_parse(value);
     if (__atomic_exchange_n(&g_o.present_mode, want, __ATOMIC_ACQ_REL) != want)
+        __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
+}
+
+static void on_vrr(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    PlatVrr want = vk_vrr_parse(value);
+    if (__atomic_exchange_n(&g_vrr_want, want, __ATOMIC_ACQ_REL) != want)
         __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
 }
 
@@ -832,6 +882,7 @@ static void on_window_size(void *ctx, const char *key, const char *value) {
 
 void vk_present_settings(void) {
     latency_settings();
+    cfg_watch("vrr", on_vrr, NULL);
     cfg_watch("present-mode", on_present_mode, NULL);
     cfg_watch("low-latency", on_low_latency, NULL);   // after latency_settings(): the mode is already stored
     cfg_watch("fullscreen", on_fullscreen, NULL);

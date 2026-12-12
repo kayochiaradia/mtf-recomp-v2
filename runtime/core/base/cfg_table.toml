@@ -509,7 +509,14 @@ key = "present-mode"
 env = "MTF_PRESENT_MODE"
 type = "str"
 default = "fifo"
-help = "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto (mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes (vk-present.md#present-mode)"
+help = "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto (fifo for VRR, otherwise mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes (vk-present.md#present-mode)"
+
+[[option]]
+key = "vrr"
+env = "MTF_VRR"
+type = "str"
+default = "auto"
+help = "whether the display uses variable refresh: auto (unknown keeps fixed-display pacing), on or off"
 
 [[option]]
 key = "low-latency"
@@ -1119,6 +1126,14 @@ section = "sync"
 kind = "choice"
 applies = "live"
 choices = [{ value = "fifo" }, { value = "mailbox" }, { value = "immediate" }, { value = "auto" }]
+
+[[row]]
+setting = "vrr"
+page = "display"
+section = "sync"
+kind = "choice"
+applies = "live"
+choices = [{ value = "auto", help = "setting.vrr.help" }, { value = "on" }, { value = "off" }]
 
 [[row]]
 setting = "low-latency"

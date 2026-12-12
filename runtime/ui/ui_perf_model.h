@@ -76,6 +76,7 @@ typedef struct UiPerfStats {
     // Dev (every half second): the lines' values as Longshot formats them ("-": not measured, or no frame yet)
     char dev[UI_PERF_DEV_LINES][40];
     int vram_over;                 // the game uses more video memory than the driver allows it: VRAM in red
+    char display[128];
     char render[2][96];            // the footer's render lines ("" before the first picture)
     // the log's (perf-monitor.md#what-it-costs): the presenting thread's CPU a frame, the process's in processors
     float thread_ms, cores;

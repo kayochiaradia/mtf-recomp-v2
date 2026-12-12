@@ -139,3 +139,12 @@ each was written before its runs, and an option whose gain stayed inside the run
 | `late-frame` (`now` or `slot`) | the old project's `pace()` (`runtime/nvn_api_obj.c:745` at cf470a7a) and mkw-recomp's pacer: a frame late by less than a period shown at once, the phase kept | `now` showed frames off the 60 Hz grid far more often than the console's rule (`slot`) in every comparison, with and without load | removed, with `now`; the console's rule is the behaviour |
 | `slot-phase` (`fixed` or `follow`) | plano-17 M1: the slots move toward the game's present plus its recent present-to-GPU-done p95 and 2 ms, 0.25 ms a frame at most; a late present re-phases (the plan's own rule; the acquire guard is new) | not judged: the pass needs the monitor on, and it was off on 2026-12-10 (`../dev/reference/frame-pipeline.md#measured-slot-phase`) | kept as an option, default `fixed` |
 | `low-latency` (`off` or `on`) | mkw-recomp's `frame_jit.c` at 97364a25 (MIT): the acquire waits until the slot minus the 90th percentile of the last 32 frames' work plus 4 ms | the budget measured 31.7 ms on this route, over one 16.7 ms period, so it could not act; wait before present p50 0.38 / 0.38 / 0.48 ms against 0.38 for the defaults' lowest | removed, with its code, its tests and its use of mkw-recomp's file (no notice row remains) |
+
+## Variable refresh references (plano-29)
+
+The plan records Longshot at `8fd3b3be` (GPL-3, observations only). Its `gpu/vk/vk_main.cpp` and
+`gpu/vk/vk_framegen.cpp` describe FIFO for paced generated pictures. Its `gpu/vk/vk_dlssg.cpp` leaves headroom
+below the output maximum with frame generation, e.g. 116 pictures/s at 120 Hz. The tennis runtime produces
+60 base pictures/s without generation. mkw-recomp at `8bd338a4` (MIT), `runtime/gfx/vk/device/vk_framegen.c`,
+uses the player's VRR declaration for the generated-picture multiplier. Neither observation establishes VRR
+activation for a window in this runtime. [Tennis presentation policy](../dev/reference/vk-present.md#variable-refresh).

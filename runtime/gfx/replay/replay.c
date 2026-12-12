@@ -285,7 +285,7 @@ static void texels(R *r, uint8_t *b, uint32_t n) {
 }
 
 static void present(R *r, const uint8_t *b) {
-    GfxPresent p;
+    GfxPresent p = {.replay = 1};
     int32_t i[6];
     memcpy(&p.window, b, 8), memcpy(&p.frame, b + 8, 8), memcpy(i, b + 16, 24), memcpy(&p.display_ns, b + 40, 8);
     p.texview = (uint32_t)i[0], p.interval = i[5];

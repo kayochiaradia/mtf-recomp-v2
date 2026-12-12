@@ -120,7 +120,7 @@ static uint64_t ff_pipes(void) { return g_fpipes; }
 static int ff_counters(GfxPerfCounters *c) {
     uint64_t k = (uint64_t)ff_count();
     *c = (GfxPerfCounters){100 * k, 3 * k, 20 * k, k / 400, 50, 3ull << 30, k << 20, 0, 1920, 1080, 2560, 1440,
-                           g_fhz, 1, k, 1};
+                           g_fhz, 1, k, 1, "Display 2  164.55 Hz  VRR on -> on  FIFO"};
     return 1;
 }
 static int ff_vram(uint64_t *used, uint64_t *budget) {
@@ -163,6 +163,7 @@ static void t_model(Cpu *c) {
     CHECK(!strcmp(s->dev[7], "10") && !strcmp(s->dev[8], "-") && !strcmp(s->dev[9], "-"));   // slot waits, submits
     CHECK(!strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 of 64.0 GB") && !strcmp(s->dev[UI_PERF_DEV_CPU], "-"));
     CHECK(near(s->target_ms, UI_PERF_TARGET_MS));   // a 144 Hz display: the game's own 60
+    CHECK(!strcmp(s->display, "Display 2  164.55 Hz  VRR on -> on  FIFO"));
     CHECK(!strcmp(s->render[0], "Resolution 1920x1080 to 2560x1440 (75%)"));
     CHECK(!strcmp(s->render[1], "Upscaling: off (stretched), FXAA: on"));
     // B: half a second later, 25 frames came: 50 a second; three pipelines were built
@@ -427,7 +428,8 @@ static void t_host(Cpu *c) {
     CHECK(c1 > c0 && c1 - c0 >= 20000000ull && c1 - c0 <= (t1 - t0) * n + 20000000ull);
     uint64_t vu = 0, vb = 0;   // the GPU's memory: told only with a Vulkan device; then a GPU's sizes
     if (src->gpu_memory(&vu, &vb)) CHECK(vb >= (256ull << 20) && vb <= (1ull << 40) && vu <= vb * 2);
-    CHECK(plat_window_refresh_hz(NULL) == 0);
+    PlatDisplay display = plat_window_display(NULL);
+    CHECK(!display.refresh_mhz && !display.min_mhz && !display.max_mhz && display.vrr == PLAT_VRR_UNKNOWN);
     rt_log("self-test: the monitor's host figures: CPU \"%s\", %u logical processors; RAM %.2f GiB of the process, "
            "%.2f of %.2f GiB in use; %.1f ms of CPU in %.1f ms", name, n, proc / 1073741824.0, used / 1073741824.0,
            total / 1073741824.0, (c1 - c0) / 1e6, (t1 - t0) / 1e6);

@@ -204,6 +204,9 @@ static void mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 // ---- the window
 struct PlatWindow {
     HWND hwnd;
+    HMONITOR display_monitor;
+    PlatDisplay display;
+    uint64_t display_checked;
     volatile LONG closed, focused;
     int fullscreen;
     int cursor_hidden;           // what the window's thread last applied (plat_cursor_hide asks; the pump applies)
@@ -317,6 +320,9 @@ int plat_window_sizable(void) { return 1; }
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     PlatWindow *w = (PlatWindow *)GetWindowLongPtrW(h, GWLP_USERDATA);
     switch (m) {
+    case WM_DISPLAYCHANGE:
+        if (w) w->display_checked = 0;
+        break;
     case WM_CLOSE:   // the user asked: reported by plat_window_pump, the owner closes it
         if (w) InterlockedExchange(&w->closed, 1);
         return 0;
@@ -450,13 +456,56 @@ void plat_window_size(PlatWindow *w, int *width, int *height) {
 
 int plat_window_focused(PlatWindow *w) { return InterlockedCompareExchange(&w->focused, 0, 0) != 0; }
 
-uint32_t plat_window_refresh_hz(PlatWindow *w) {
+// Match the window's GDI source to an active path. A cloned source can feed several
+// physical targets, so no individual target's rate describes the entire source there.
+static uint32_t path_refresh(const WCHAR *device) {
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS || !np || !nm) return 0;
+    DISPLAYCONFIG_PATH_INFO *paths = calloc(np, sizeof *paths);
+    DISPLAYCONFIG_MODE_INFO *modes = calloc(nm, sizeof *modes);
+    uint32_t mhz = 0;
+    if (paths && modes && QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths, &nm, modes, NULL) == ERROR_SUCCESS) {
+        int matched = 0;
+        for (UINT32 i = 0; i < np; i++) {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {0};
+            source.header = (DISPLAYCONFIG_DEVICE_INFO_HEADER){DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                sizeof source, paths[i].sourceInfo.adapterId, paths[i].sourceInfo.id};
+            if (DisplayConfigGetDeviceInfo(&source.header) || wcscmp(source.viewGdiDeviceName, device)) continue;
+            if (matched++) { mhz = 0; break; }
+            DISPLAYCONFIG_RATIONAL hz = paths[i].targetInfo.refreshRate;
+            UINT32 idx = paths[i].targetInfo.modeInfoIdx;
+            if (idx < nm && modes[idx].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+                DISPLAYCONFIG_RATIONAL signal = modes[idx].targetMode.targetVideoSignalInfo.vSyncFreq;
+                if (signal.Numerator && signal.Denominator) hz = signal;
+            }
+            if (hz.Denominator) mhz = (uint32_t)(((uint64_t)hz.Numerator * 1000 + hz.Denominator / 2) / hz.Denominator);
+        }
+    }
+    free(modes);
+    free(paths);
+    return mhz;
+}
+
+// doc: docs/dev/reference/vk-present.md#variable-refresh
+PlatDisplay plat_window_display(PlatWindow *w) {
+    if (!w) return (PlatDisplay){0};
+    HMONITOR mon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST);
+    uint64_t now = plat_now_ns();
+    // Refresh-only changes need not resize the window or invalidate a Vulkan swapchain.
+    if (mon == w->display_monitor && w->display_checked && now - w->display_checked < 5000000000ull)
+        return w->display;
+    w->display_monitor = mon;
+    w->display_checked = now;
+    w->display = (PlatDisplay){0};
     MONITORINFOEXW mi = {.cbSize = sizeof mi};
-    DEVMODEW dm = {.dmSize = sizeof dm};
-    if (!w || !GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi) ||
-        !EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm))
-        return 0;
-    return dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 0;   // 0 and 1: "the hardware's default", not a rate
+    if (GetMonitorInfoW(mon, (MONITORINFO *)&mi)) {
+        WideCharToMultiByte(CP_UTF8, 0, mi.szDevice, -1, w->display.name, sizeof w->display.name, NULL, NULL);
+        w->display.refresh_mhz = path_refresh(mi.szDevice);
+        DEVMODEW dm = {.dmSize = sizeof dm};
+        if (!w->display.refresh_mhz && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) &&
+            dm.dmDisplayFrequency > 1) w->display.refresh_mhz = dm.dmDisplayFrequency * 1000;
+    }
+    return w->display;
 }
 
 const char *plat_window_vk_extension(void) { return VK_KHR_WIN32_SURFACE_EXTENSION_NAME; }

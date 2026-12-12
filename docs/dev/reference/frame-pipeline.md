@@ -141,6 +141,10 @@ and later, the sum of the moves, and slots kept on the grid.
 The two waits, the acquire's and the present thread's for each picture's slot (`vk-present.md#the-frame`), sleep with
 `plat_sleep_until` (`precise-wait`, `kernel.md#sleeping-until-a-deadline`).
 
+The host has its own copy of the guest picture. With effective VRR and FIFO it may hand off that copy at GPU
+readiness. The front end still computes every NVN display slot, including when it can give a texture back.
+Capture replay retains its recorded clock. [Host wait decisions](vk-present.md#variable-refresh).
+
 ### Measured slot-phase
 
 **Not judged.** plano-17's acceptance for `follow` (written before the code; press to first picture, the wait for the
@@ -291,9 +295,8 @@ compositor.
   when the call returns (the console's may signal later, letting the CPU run a little further ahead); the display is a
   clock, not a screen.
 - Vulkan (phase 5c): a submission's value completes when the GPU has executed it (one timeline semaphore, the
-  completion thread publishing values in order, `vk-backend.md#threads`); the present thread shows each frame at the
-  display slot this page's clock gave it (in every present mode, `vk-present.md#present-mode`), so the game's pacing
-  and the window's are the same clock.
+  completion thread publishing values in order, `vk-backend.md#threads`); the present thread uses the console deadline, a provider slot or GPU readiness according to the
+  [host presentation policy](vk-present.md#variable-refresh).
   Measured on the route to the main menu: 60.0 fps in the movie, title and main menu, 59.9 on the practice court
   (`vk-present.md#measured`).
 

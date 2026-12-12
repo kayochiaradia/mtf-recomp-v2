@@ -97,7 +97,7 @@ static int perf_counters(GfxPerfCounters *c) {
     uint64_t mirrors, copied;
     vk_pool_counts(&mode, &mirrors, &copied, &c->write_back_bytes);
     vk_present_sizes(&c->in_w, &c->in_h, &c->out_w, &c->out_h);
-    vk_present_pace(&c->refresh_hz, &c->vsync);
+    vk_present_pace(c);
     return 1;
 }
 

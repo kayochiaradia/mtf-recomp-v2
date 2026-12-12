@@ -44,7 +44,18 @@ Default: On. Takes effect at once. In `settings.toml`: `present-mode`.
 | On | Each picture waits in a queue for the monitor's next refresh: no tearing, but a little more delay, and on a 60 Hz monitor an occasional repeated picture. The default. |
 | On, newest picture (Mailbox) | The newest picture is shown at each refresh, without a queue: no tearing and no added delay. Where your graphics driver does not offer it, Automatic's choice is used. |
 | Off, can tear | Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear. |
-| Automatic | On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
+| Automatic | With VRR, Automatic uses FIFO. At fixed refresh: On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
+
+**Display with VRR** Automatic keeps fixed-display timing when the system cannot confirm VRR. Choose Yes if VRR is
+active on this display.
+
+Default: Automatic. Takes effect at once. In `settings.toml`: `vrr`.
+
+| Choice | What it does |
+|---|---|
+| Automatic | Automatic keeps fixed-display timing when the system cannot confirm VRR. Choose Yes if VRR is active on this display. |
+| Yes | Prefer FIFO in Automatic and let the display follow finished pictures. |
+| No | Use fixed-display timing. |
 
 ### Latency
 

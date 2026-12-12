@@ -338,3 +338,31 @@ SHA-256 hashes with the census at 0 and 1 (since the review of the same day, `gf
 game capture again with the census on and compares its seven PNGs byte for byte with the run with it off, and the
 census file must exist). Game acceptance, disabled-path timings, Linux and other GPUs await
 measurement. Routes and expected counts are in [Rendering](../dev/game/rendering.md#temporal-census-by-screen-family).
+
+### Variable refresh
+
+**Simulated only, 2026-12-12**, Windows no-game build based on `6ab7ece` with stage 2 applied.
+`present-vrr` uses the same guest calls and ordered GPU completions in both runs, one 14 ms frame in 16
+amid 8 ± 0.5 ms frames at 60 Hz. After 64 warm-up frames, the fixed provider grid showed 1,065 pictures,
+replaced 71 and missed 71 slots. Declared VRR showed all 1,136 with zero grid misses or replacements.
+Median simulated press-to-flip was 21.49 ms fixed and 18.70 ms declared. The endpoint is WSI handoff.
+The 40, 48, 60 and 166 pictures/s cases exercise host delivery around a model 48–165 Hz output.
+Panel activation, physical spacing, low-framerate compensation and tearing are unmeasured.
+
+**Coordinator pass, 164.55 Hz monitor.** Record commit, date, CPU/GPU/driver, OS/compositor, connector, panel range,
+mode Hz, resolution, colour format, focus and effective presentation policy. Use the same warmed executable, quality
+and `slot-phase=fixed` throughout, with generation off. Start with low latency off. Confirm active variable scanout
+on the focused panel with its OSD/driver indicator and a known sequence. Compare `vrr=off` and `on` under FIFO on
+that output, then compare FIFO and MAILBOX with VRR on. Include fixed 60 Hz as a control. Run at least three
+alternating pairs, then the owner's normal settings. Repeat the FIFO pair with `low-latency=auto` to isolate the grid.
+
+- Menu: 30 alternating left/right presses at 0.8–1.15 s intervals per run. Record p10/p50/p90 to the first
+  visible change using the same observer and region. Compare p50 per pair. Report frame-link press-to-flip and
+  grid misses separately. Mark any covered or sleeping-window run invalid.
+- Court: use the tournament serve route; record distinct-picture intervals in matched stable 30 s windows,
+  p99 and counts over 17, 25 and 33 ms. Success at 60 pictures/s requires **at least 95% within 16.67 ± 1.0 ms**,
+  **no increase above 25 ms in any pair**, and **press p50 within +1 ms of control**. Confirm zero provider-grid
+  misses for declared VRR. Check focus/windowed versus borderless and SDR/HDR separately. Record floor/ceiling
+  crossings separately. Desktop capture and WSI timestamps alone cannot certify physical scanout.
+
+No display measurements for this row on Windows, X11, Wayland/XWayland, gamescope or Steam Deck.
