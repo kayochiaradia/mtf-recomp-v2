@@ -135,6 +135,15 @@ The synthetic cost-step, hold-off, jitter, pause, session reset and off-mode com
 
 ## Known problems
 
+- **Measured 2026-12-12 with the provider slot (commit 87ba6a0): even pictures again, a smaller and uneven gain; the
+  default stays off.** Same machine, route and method as the measurement below, three alternated pairs. Flip
+  intervals over 25 ms in the last 20 s: 3 / 3 / 3 off, 5 / 5 / 5 with `low-latency auto` (99th percentile 16.9-17.0
+  against 17.3-17.5 ms); `slot_misses` 10 in each run. Press to flip over 34 presses: median 26.3 / 26.5 / 26.8 ms
+  off and 19.2 / 21.9 / 24.0 ms on; 10th percentile 19.1-24.9 against 10.1-11.9 ms; 90th percentile 27.0-29.0
+  against 37.8 / 64.1 / 49.0 ms. So the cadence is fixed and the typical press is 3-7 ms faster, but about one press
+  in ten is slower than with the mode off. Not yet explained (the presses in the tail were not located: menus,
+  loading or the slot misses), which is why the mode is not recommended yet.
+
 - **Measured 2026-12-12, Reflex on: lower latency, uneven pictures; the default stays off.** RTX 5080, driver 621.47,
   2560x1440 borderless, `present-mode fifo`, the piloted grass-court route (115 s, Free Play), commit d8322c1, three
   alternated pairs with `--frame-link 1`, read with `tools/gfx/frame_link.py`. Press to flip, median of 34 presses:
