@@ -7,7 +7,8 @@ typedef struct {
     uint64_t step, frame;
     int uncertain;
     uint64_t latency;   // provider session at the start of this picture
-    int paced;
+    int paced;           // LAT_CONSOLE, LAT_DISPLAY_SLOT or LAT_DRIVER_WAIT
+    int new_phase;       // the NVN display clock restarted at this present
 } FrameLink;
 
 typedef struct {
@@ -30,7 +31,6 @@ extern int frame_link_enabled;
 extern int frame_link_latency;
 #define FRAME_CONTEXT_ON() (FRAME_LINK_ON() || __builtin_expect(__atomic_load_n(&frame_link_latency, __ATOMIC_ACQUIRE), 0))
 void frame_link_input(void);          // the game's first pad read of a step (the driver's input marker)
-void frame_link_input_hooked(void);   // the pad-read override is installed: the step no longer marks input itself
 void frame_link_event(FrameLinkEvent e);
 void frame_link_leave(void);
 void frame_link_step(void);

@@ -3,7 +3,6 @@
 
 static VkSwapchainKHR swap;
 static VkSemaphore timeline;
-static unsigned sleep_due;
 static uint64_t reported;
 
 int vk_reflex_surface(VkSurfaceKHR surface, VkPresentModeKHR mode) {
@@ -35,12 +34,10 @@ void vk_reflex_stop(void) {
 
 static int mode(int on, int boost) {
     VkLatencySleepModeInfoNV info = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV, NULL, on, boost, 0};
-    __atomic_store_n(&sleep_due, 1, __ATOMIC_RELEASE);
     return vkSetLatencySleepModeNV(g_vk.dev, swap, &info) == VK_SUCCESS;
 }
 
 static int sleep_until_ready(uint64_t frame) {
-    if (!__atomic_exchange_n(&sleep_due, 0, __ATOMIC_ACQ_REL)) return 0;
     VkLatencySleepInfoNV sleep = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV, NULL, timeline, frame};
     VkResult r = vkLatencySleepNV(g_vk.dev, swap, &sleep);
     VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &timeline, &frame};
@@ -73,10 +70,7 @@ static void mark(LatencyMarker event, uint64_t frame) {
         VK_LATENCY_MARKER_RENDERSUBMIT_END_NV, VK_LATENCY_MARKER_PRESENT_START_NV, VK_LATENCY_MARKER_PRESENT_END_NV};
     VkSetLatencyMarkerInfoNV info = {VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV, NULL, frame, markers[event]};
     vkSetLatencyMarkerNV(g_vk.dev, swap, &info);
-    if (event == LAT_PRESENT_END) {
-        __atomic_store_n(&sleep_due, 1, __ATOMIC_RELEASE);
-        if (!(frame % 32)) timings();
-    }
+    if (event == LAT_PRESENT_END && !(frame % 32)) timings();
 }
 
 const LatencyProvider vk_reflex = {"Reflex", 1, mode, sleep_until_ready, mark};

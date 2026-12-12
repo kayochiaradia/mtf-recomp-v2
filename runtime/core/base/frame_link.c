@@ -28,7 +28,6 @@ static _Thread_local uint32_t channel;
 static _Thread_local FrameLink local;
 static _Thread_local uint64_t reserved;
 static _Thread_local int sampled;
-static int input_hooked;   // the pad-read override is registered (ov_hid_trace.c)
 static uint64_t background_jobs;
 static uint64_t generation, flipped_frame;   // only the present thread
 int frame_link_enabled;
@@ -153,13 +152,16 @@ void frame_link_step(void) {
         // Only while a driver session runs does a step own its picture id before the draw; off, ids are taken at the
         // draw exactly as the diagnostic always did.
         reserved = __atomic_add_fetch(&frames, 1, __ATOMIC_RELAXED);
-        if (latency_provider()->sleep) {
+        // One pacer per picture (latency.md#which-wait-paces-a-frame). A provider that sleeps (Reflex) yields to the
+        // display slot for a timed picture, claimed before input or a skipped draw; it sleeps only for an untimed
+        // step. A provider without a sleep (Anti-Lag) paces at its input update and the slot yields, as before.
+        if (latency_provider()->sleep && latency_timed_display()) local.paced = LAT_DISPLAY_SLOT;
+        else if (latency_provider()->sleep) {
             kern_core_leave();
-            local.paced = latency_sleep(local.latency, reserved);
+            if (latency_sleep(local.latency, reserved)) local.paced = LAT_DRIVER_WAIT;
             kern_core_enter();
         }
         latency_mark(local.latency, LAT_SIM_START, reserved);
-        if (!input_hooked) frame_link_input();   // no pad-read override (started with the mode off): mark at the step
     }
     if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "step", .link = local, .ns = ns});
 }
@@ -178,7 +180,7 @@ FrameLink frame_link_context(void) {
     uint64_t current = __atomic_load_n(&active_frame, __ATOMIC_ACQUIRE);
     if (local.step) {
         uint64_t frame = current == local.frame ? local.frame : 0;
-        return (FrameLink){local.step, frame, !frame, local.latency, local.paced};
+        return (FrameLink){local.step, frame, !frame, local.latency, local.paced, 0};
     }
     // Concurrent producers have no ownership proof. Only expose the frame candidate, never claim the step.
     return (FrameLink){.frame = current, .uncertain = 1};
@@ -223,14 +225,12 @@ FrameLink frame_link_picture(FrameLink acquired, uint64_t slot_ns) {
     return p;
 }
 
-void frame_link_input_hooked(void) { __atomic_store_n(&input_hooked, 1, __ATOMIC_RELEASE); }
-
 void frame_link_input(void) {
     if (!local.latency || sampled) return;
     sampled = 1;
     int may_pace = !latency_provider()->sleep;
     if (may_pace) kern_core_leave();
-    if (latency_mark(local.latency, LAT_INPUT, reserved) && may_pace) local.paced = 1;
+    if (latency_mark(local.latency, LAT_INPUT, reserved) && may_pace && !local.paced) local.paced = LAT_DRIVER_WAIT;
     if (may_pace) kern_core_enter();
 }
 

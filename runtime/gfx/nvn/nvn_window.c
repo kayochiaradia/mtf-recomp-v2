@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "base/latency.h"
 #include "gfx_backend.h"
 #include "nvn_pace.h"
 #include "nvn_work.h"
@@ -79,6 +80,7 @@ NVN_HOST(nvnWindowInitialize) {
     if (!active) active = n;
     memcpy(g + 0x24, &active, 4);
     memcpy(g + 0x28, &interval, 4);
+    latency_display_interval(interval);
     NvnWindow *w = nvn_obj_new(&nvn_fam_window, g);
     w->shown = -1;
     rt_log("nvn: window: %d textures (%d active) of %dx%d format %#x, interval %d", n, active, crop[2], crop[3],
@@ -96,7 +98,10 @@ NVN_HOST(nvnWindowSetPresentInterval) {
     nvn_obj_get(&nvn_fam_window, g, "nvnWindowSetPresentInterval");
     int32_t v = nvn_arg_i32(c, 1);
     if (v < 0 || v > 4) nvn_note("nvnWindowSetPresentInterval", "interval %d refused", v);
-    else memcpy(g + 0x28, &v, 4);
+    else {
+        memcpy(g + 0x28, &v, 4);
+        latency_display_interval(v);
+    }
 }
 
 // void nvnWindowSet{HdrDisplay,HdrContent}Metadata(...): floats, kept where the driver's getters read them.
@@ -150,6 +155,7 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     NvnWindow *w = nvn_obj_get(&nvn_fam_window, window, "nvnQueuePresentTexture");
     if (index < 0 || index >= field32(window, 0x20)) nvn_fail("nvnQueuePresentTexture", "texture %d of %d", index, field32(window, 0x20));
     int interval = field32(window, 0x28);
+    uint64_t restarts = w->pace.phase_restarts;
     uint64_t now = nvn_now_ns(), slot;
     if (nvn_pace_mode() == NVN_SLOT_FOLLOW) {   // frame-pipeline.md#pacing
         const GfxBackend *be = gfx_backend();
@@ -163,6 +169,7 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval, {0}};
     if (FRAME_CONTEXT_ON()) {
         p.link = frame_link_picture(w->acquired[index], slot);
+        p.link.new_phase = w->pace.phase_restarts != restarts;
         w->acquired[index] = (FrameLink){0};
     }
     p.texview = nvn_texdesc_intern(nvn_texture_of(texture_at(window, index), "nvnQueuePresentTexture"), NULL);

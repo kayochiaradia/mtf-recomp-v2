@@ -22,7 +22,6 @@ static void read_state(Cpu *c, int style) {
     c->pc = fn;
     GuestFn lifted = rt_dispatch_lookup(c->pc);
     if (!lifted) rt_fatal("frame-link: controller reader missing from dispatch table");
-    frame_link_input();
     lifted(c);
     if (FRAME_LINK_ON()) frame_link_read(pad, 1u << style, LD64(out), LD64(out + 8), plat_now_ns());
 }

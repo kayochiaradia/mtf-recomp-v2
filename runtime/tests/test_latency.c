@@ -32,6 +32,7 @@ static void reset(void) {
 }
 
 static void shut(void) {
+    latency_display_interval(1);
     latency_mode(0, 0);
     latency_bind(&latency_own);
     frame_link_leave();
@@ -70,6 +71,7 @@ static void t_off(Cpu *c) {
     CHECK_EQ(l.latency, 0);
     CHECK(!l.paced);
     CHECK(!FRAME_CONTEXT_ON());
+    CHECK(!RT_FRAME_LINK_ON());
     CHECK(!FRAME_LINK_ON());
     // the ids are taken at the draw exactly as before: the skipped step costs none
     frame_link_step(); frame_link_draw();
@@ -94,22 +96,25 @@ static void t_normal(Cpu *c) {
     FrameLink l = frame_link_context();
     uint64_t f = l.frame;
     CHECK(f != 0);
-    CHECK(l.paced);   // the provider slept in the step: the display slot's wait yields
+    CHECK_EQ(l.paced, LAT_DISPLAY_SLOT);
     CHECK(latency_paced(l.latency, l.paced));
-    CHECK(is(0, 's', 0, f));
-    CHECK(is(1, 'k', LAT_SIM_START, f));
-    CHECK(is(2, 'k', LAT_INPUT, f));
-    CHECK(is(3, 'k', LAT_SUBMIT_START, f));
-    CHECK(is(4, 'k', LAT_SUBMIT_END, f));
-    CHECK(is(5, 'k', LAT_PRESENT_START, f));
-    CHECK(is(6, 'k', LAT_PRESENT_END, f));
-    CHECK_EQ(ncalls, 7);
+    CHECK(RT_FRAME_LINK_ON());   // emitted guest hooks run with the TSV writer off
+    CHECK(is(0, 'k', LAT_SIM_START, f));
+    CHECK(is(1, 'k', LAT_INPUT, f));
+    CHECK(is(2, 'k', LAT_SUBMIT_START, f));
+    CHECK(is(3, 'k', LAT_SUBMIT_END, f));
+    CHECK(is(4, 'k', LAT_PRESENT_START, f));
+    CHECK(is(5, 'k', LAT_PRESENT_END, f));
+    CHECK_EQ(ncalls, 6);
     ncalls = 0;
-    frame_link_step();   // the next step closes the simulation of this picture, then sleeps for the next id
+    frame_link_step();
     CHECK(is(0, 'k', LAT_SIM_END, f));
-    CHECK(is(1, 's', 0, f + 1));
-    CHECK(is(2, 'k', LAT_SIM_START, f + 1));
-    CHECK(is(3, 'k', LAT_INPUT, f + 1));   // no pad-read override in this test: the step marks input itself
+    CHECK(is(1, 'k', LAT_SIM_START, f + 1));
+    CHECK_EQ(ncalls, 2);
+    frame_link_input();
+    frame_link_input();
+    CHECK(is(2, 'k', LAT_INPUT, f + 1));
+    CHECK_EQ(ncalls, 3);
     shut();
 }
 
@@ -170,7 +175,8 @@ static void t_swapchain_and_pause(Cpu *c) {
     CHECK(!latency_mark(old.latency, LAT_PRESENT_START, old.frame));
     CHECK(!latency_paced(old.latency, old.paced));
     ncalls = 0;
-    // pause: no step runs for a long time, then it resumes with the next id and one sleep
+    // Pause and resume in interval zero: the next step owns the driver sleep.
+    latency_display_interval(0);
     play(1, 1);
     CHECK(is(0, 's', 0, old.frame + 1));   // the stale session's SIM_END is dropped
     // a sleep the driver cannot do falls back to the runtime's own pacing, once, with nothing paced
@@ -209,6 +215,12 @@ static void t_live_mode(Cpu *c) {
     latency_bind(&fake_no_sleep);   // a provider without Boost never gets it
     latency_mode(1, 1);
     CHECK(is(0, 'm', 1, 0));
+    ncalls = 0;
+    frame_link_step();
+    CHECK_EQ(ncalls, 1);   // live enable: SIM_START only
+    frame_link_input();
+    CHECK_EQ(ncalls, 2);
+    CHECK(is(1, 'k', LAT_INPUT, calls[0].frame));
     // a driver that refuses the mode: own pacing, nothing in flight
     latency_mode(0, 0);
     mode_result = 0;
@@ -221,16 +233,27 @@ static void t_live_mode(Cpu *c) {
 
 static void t_one_pacer(Cpu *c) {
     (void)c;
-    // exactly one of the provider's wait and the console's display slot paces a picture
+    // Each timed picture owns the display wait before the first read. Untimed steps may sleep at the driver.
     reset();
     latency_mode(1, 0);
-    latency_bind(&fake);   // sleeps at the step
+    latency_bind(&fake);
     play(1, 1);
     FrameLink l = frame_link_context();
-    CHECK(latency_paced(l.latency, l.paced));   // the provider paced it: the slot wait yields
+    CHECK_EQ(l.paced, LAT_DISPLAY_SLOT);
+    for (unsigned i = 0; i < ncalls; i++) CHECK(calls[i].kind != 's');
+    latency_display_interval(0);
+    ncalls = 0;
+    play(0, 0);   // two logic steps, one picture
+    play(1, 1);
+    CHECK_EQ(frame_link_context().paced, LAT_DRIVER_WAIT);
+    unsigned sleeps = 0;
+    for (unsigned i = 0; i < ncalls; i++) sleeps += calls[i].kind == 's';
+    CHECK_EQ(sleeps, 2);
+    latency_display_interval(1);
     latency_bind(&fake_no_sleep);   // Anti-Lag shaped: its input update is the wait
     play(1, 1);
     l = frame_link_context();
+    CHECK_EQ(l.paced, LAT_DRIVER_WAIT);   // its input update paces and the display slot yields: still one pacer
     CHECK(latency_paced(l.latency, l.paced));
     latency_bind(&latency_own);
     play(1, 1);

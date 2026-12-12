@@ -79,6 +79,16 @@ class JumpTableTests(unittest.TestCase):
 
 
 class FrameLinkSitesTests(unittest.TestCase):
+    def test_reader_mark_survives_live_enable_without_an_import_wrapper(self):
+        exe = lift_diff.SyntheticExecutable([0xD65F03C0, 0xD65F03C0])
+        exe.syms = [('_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj', 2, 1, 0, 4)]
+        mod = Module("reader", exe, 0x10000)
+        emitter = gen.Emitter(mod, {mod.lo, mod.lo + 4})
+        marked, _ = emitter.function(mod.lo, mod.lo + 4)
+        other, _ = emitter.function(mod.lo + 4, mod.lo + 8)
+        self.assertIn('frame_link_input();', '\n'.join(marked))
+        self.assertNotIn('frame_link_input();', '\n'.join(other))
+
     def test_counted_loop_and_draw_edge(self):
         # A made-up function with a prologue, poll at its loop head, a guard, a picture and a back-edge.
         from types import SimpleNamespace

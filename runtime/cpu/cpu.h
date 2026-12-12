@@ -96,10 +96,11 @@ typedef uint32_t __attribute__((aligned(1), may_alias)) u32u;
 typedef uint64_t __attribute__((aligned(1), may_alias)) u64u;
 typedef uint8_t __attribute__((may_alias)) u8a;
 
-// The frame-link markers of recomp/gen.py (one marked loop of the game; core/base/frame_link.h owns them): off, each
-// costs one predictable branch on this flag, a plain load (relaxed: the flag is set once before the guest threads start).
-extern int frame_link_enabled;
-#define RT_FRAME_LINK_ON() __builtin_expect(__atomic_load_n(&frame_link_enabled, __ATOMIC_RELAXED), 0)
+// The marked guest loop also carries a driver session when the TSV writer is off.
+extern int frame_link_enabled, frame_link_latency;
+#define RT_FRAME_LINK_ON() __builtin_expect(__atomic_load_n(&frame_link_enabled, __ATOMIC_ACQUIRE) || \
+                                            __atomic_load_n(&frame_link_latency, __ATOMIC_ACQUIRE), 0)
+void frame_link_input(void);
 void frame_link_step(void);
 void frame_link_draw(void);
 void frame_link_skip(void);

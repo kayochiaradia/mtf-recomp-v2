@@ -5,8 +5,8 @@
 // frame images the back end owns: the game may draw into its window texture again as soon as the next present
 // replaced it, so the picture must be taken in stream order. Raw bytes are copied (an sRGB texture's stored values are
 // what the console's display scans out); formats other than 8-bit RGBA/BGRA are converted by a blit.
-// The present thread waits for each frame's work to complete, waits until the console would show it (display_ns,
-// the front end's 60 Hz slots, in every present mode), saves it as a PNG when its number is in --shots, and shows it:
+// The present thread waits for GPU completion, saves selected screenshots, and shows each timed picture on its
+// console or provider display slot (latency.md#which-wait-paces-a-frame):
 // a window that keeps the picture's aspect ratio (black bars), in the present mode the present-mode setting picks
 // (vk_present_mode.c: MAILBOX where the surface offers it by default).
 // The window is opened by the present thread, which pumps its events; it never takes the mouse or keyboard.
@@ -27,6 +27,7 @@
 #include "base/png.h"
 #include "nvn/nvn_pace.h"
 #include "vk_latency.h"
+#include "vk_present_slot.h"
 #include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
@@ -41,6 +42,8 @@ typedef struct {
     FrameLink link;
     uint64_t seq, frame, display_ns, t_queued;
     uint64_t t_presented;      // the game's present call (the job's enqueue on the guest thread, plat_now_ns)
+    uint64_t provider_slot, slot_misses;   // this real picture's decision; zero when the console owns the wait
+    int64_t slot_slack;
     int interval;              // the window's present interval (when the next frame is due)
 } Slot;
 
@@ -66,6 +69,7 @@ static VkSemaphore g_acquired;
 static VkFence g_fence;
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;
+static VkPresentSlot g_grid;    // present thread only, invalidated by the session token
 static Slot *g_last;            // the slot shown last (shown again while the overlay is up and no frame comes)
 static uint64_t g_last_seq, g_reshown;
 static uint64_t g_reshow_at;    // present thread: the last picture may be shown again from this time (plat_now_ns)
@@ -78,7 +82,7 @@ static int g_wsize_pending;     // atomic: the present thread has yet to give th
 static uint64_t g_sizes;        // atomic: the last picture's width, height, and the size shown (16 bits each)
 static uint32_t g_pace;         // atomic: the display's refresh in Hz under the window, bit 31 V-Sync (FIFO)
 // what a picture needs from the game's present call to its GPU work done, over the last COSTS paced frames (present
-// thread); its 95th percentile published for the front end's slot-phase = follow (vk_present_cost)
+// thread); its 95th percentile serves both the front end's follow mode and the provider display grid
 enum { COSTS = 64, COSTS_MIN = 16 };
 static uint64_t g_cost[COSTS], g_cost_p95;   // g_cost_p95 atomic
 static uint32_t g_ncost;
@@ -334,6 +338,7 @@ static int swapchain_make(void) {
     else if (g_vk.caps.latency == VK_LAT_ANTI && vkAntiLagUpdateAMD) latency_bind(&vk_anti_lag);
     else if (g_vk.caps.latency && latency_requested())
         rt_log("latency: driver command, surface mode or timeline unavailable; own pacing");
+    g_grid = (VkPresentSlot){0};
     if (FRAME_LINK_ON()) frame_link_swapchain();
     if (old) {
         for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
@@ -402,7 +407,41 @@ static void display_event(const Slot *s, const char *event, uint64_t ns, uint32_
         .slot_ns = s->display_ns, .generation = frame_link_generation(), .image = image, .window_frame = s->frame});
 }
 
-static void show(const Slot *s, int repeat) {
+// doc: docs/dev/reference/latency.md#which-wait-paces-a-frame
+static void wait_picture(Slot *s, uint64_t session) {
+    // A swapchain can be replaced while preparing the blit. Its old picture takes the console deadline.
+    if (session != latency_session()) session = 0;
+    uint64_t now = session ? plat_now_ns() : gfx_now_ns();
+    uint64_t host = session ? now : plat_now_ns();
+    if (s->link.new_phase) g_grid = (VkPresentSlot){0};
+    uint64_t slot = vk_present_slot(&g_grid, session, s->display_ns, s->interval, s->t_presented, now,
+                                    session ? vk_present_cost() : 0);
+    if (session) {
+        s->provider_slot = slot;
+        s->slot_slack = g_grid.slack_ns;
+        s->slot_misses = g_grid.misses;
+    }
+    if (slot > now) {
+        uint64_t wait = slot - now;
+        if (!session && wait > 100000000ull) wait = 100000000ull;   // original console/replay wait cap
+        plat_sleep_until(host + wait);
+    }
+}
+
+// Keep the original console wait before screenshots and window creation. A timed provider picture waits
+// after the display blit submission, immediately before WSI and outside the queue lock.
+static uint64_t pace_frame(Slot *s) {
+    s->provider_slot = s->slot_misses = 0;
+    s->slot_slack = 0;
+    if (latency_paced(s->link.latency, s->link.paced)) {
+        if (s->link.paced == LAT_DISPLAY_SLOT && s->interval > 0 && s->display_ns && g_win)
+            return s->link.latency;
+        g_grid = (VkPresentSlot){0};
+    } else wait_picture(s, 0);
+    return 0;
+}
+
+static void show(Slot *s, int repeat, uint64_t session) {
     FrameLink link = repeat ? (FrameLink){0} : s->link;
     if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) device_idle(), swapchain_make();
     if (!g_swap && !swapchain_make()) {
@@ -449,12 +488,18 @@ static void show(const Slot *s, int repeat) {
     if (FRAME_LINK_ON()) display_event(s, "blit-submit", plat_now_ns(), i);
     submit_wait(g_acquired, g_done[i]);
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done[i], 1, &g_swap, &i};
+    if (session) wait_picture(s, session);
     plat_mutex_lock(&g_qlock);
-    uint64_t flip_ns = FRAME_LINK_ON() ? plat_now_ns() : 0;
+    uint64_t flip_ns = FRAME_LINK_ON() || (!repeat && s->provider_slot) ? plat_now_ns() : 0;
+    if (!repeat && s->provider_slot) {
+        vk_present_slot_issued(&g_grid, flip_ns);
+        s->slot_slack = g_grid.slack_ns;
+        s->slot_misses = g_grid.misses;
+    }
     r = vk_latency_present(link, &pi);
-    uint64_t end_ns = flip_ns ? plat_now_ns() : 0;
+    uint64_t end_ns = FRAME_LINK_ON() ? plat_now_ns() : 0;
     plat_mutex_unlock(&g_qlock);
-    if (flip_ns) {
+    if (end_ns) {
         int success = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
         frame_link_flip(s->link, s->seq, s->display_ns, i, s->frame, success, flip_ns, end_ns);
     }
@@ -474,7 +519,7 @@ static void reshow(void) {
     if (s) s->state = 3;
     plat_mutex_unlock(&g_lock);
     if (!s) return;
-    show(s, 1);
+    show(s, 1, 0);
     g_reshown++;
     g_reshow_at = plat_now_ns() + NVN_PERIOD_NS;
     plat_mutex_lock(&g_lock);
@@ -544,11 +589,13 @@ static void table_line(const Slot *s, uint64_t done, uint64_t t, uint64_t cost) 
     vk_sync_counters(&now[3], &now[4]);
     now[5] = vk_prewarm_made();   // pipelines made ahead, and the replay thread's waits for them (in pipeline_ms too)
     vk_pipe_ahead_stats(&waits, &now[6], &wait_max, &used);
-    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\t%llu\t%.2f\t%.3f\n",
+    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\t%llu\t%.2f\t%.3f\t%llu\t%llu\t%lld\t%llu\n",
             (unsigned long long)s->frame, (unsigned long long)s->display_ns, (done - s->t_queued) / 1e6,
             (t - done) / 1e6, t / 1e6, vk_gputime_frame(s->frame), (unsigned long long)(now[0] - last[0]),
             (now[1] - last[1]) / 1e6, (now[2] - last[2]) / 1048576.0, (now[3] - last[3]) / 1e6,
-            (now[4] - last[4]) / 1e6, (unsigned long long)(now[5] - last[5]), (now[6] - last[6]) / 1e6, cost / 1e6);
+            (now[4] - last[4]) / 1e6, (unsigned long long)(now[5] - last[5]), (now[6] - last[6]) / 1e6, cost / 1e6,
+            (unsigned long long)s->provider_slot, (unsigned long long)(s->provider_slot % NVN_PERIOD_NS),
+            (long long)s->slot_slack, (unsigned long long)s->slot_misses);
     memcpy(last, now, sizeof last);
 }
 
@@ -578,14 +625,10 @@ uint64_t vk_present_cost(void) { return __atomic_load_n(&g_cost_p95, __ATOMIC_RE
 static void frame(Slot *s) {
     vk_sync_wait(s->seq, ~0ull);
     uint64_t done = plat_now_ns(), cost = note_cost(s, done);
-    if (!latency_paced(s->link.latency, s->link.paced)) {   // the console's display slot, in every present mode: when it would show this picture (replays unpaced: 0)
-        uint64_t now = gfx_now_ns(), host = plat_now_ns();
-        if (s->display_ns > now)   // precise-wait: kernel.md#sleeping-until-a-deadline
-            plat_sleep_until(host + (s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull));
-    }
+    uint64_t session = pace_frame(s);
     if (vk_shot_selected(g_o.shots, s->frame)) screenshot(s);
     if (g_o.window && !g_win && g_window_open) window_open(s);
-    if (g_win) show(s, 0), g_last = s, g_last_seq = s->seq;
+    if (g_win) show(s, 0, session), g_last = s, g_last_seq = s->seq;
     else if (FRAME_LINK_ON()) display_event(s, "no-window", plat_now_ns(), 0);
     uint64_t t = plat_now_ns();
     g_reshow_at = t + (uint64_t)(s->interval > 0 ? s->interval : 1) * NVN_PERIOD_NS + NVN_PERIOD_NS / 2;
@@ -662,7 +705,8 @@ int vk_present_init(const VkPresentOptions *o) {
     strcat(path, "-vk-frames.tsv");   // app/frames.c writes <log>-frames.tsv (the front end's presents)
     if ((g_tsv = fopen(path, "w")))
         fprintf(g_tsv, "frame\tdisplay_ns\tqueued_to_done_ms\tdone_to_shown_ms\tshown_ms\tgpu_ms\tpipelines\tpipeline_ms"
-                       "\tupload_mib\trecord_ms\tgame_wait_ms\tprewarm\tprewarm_wait_ms\tpresent_to_done_ms\n");
+                       "\tupload_mib\trecord_ms\tgame_wait_ms\tprewarm\tprewarm_wait_ms\tpresent_to_done_ms"
+                       "\tprovider_slot_ns\tslot_phase_ns\tslot_slack_ns\tslot_misses\n");
     g_thread = plat_thread_start(present_main, NULL, 1 << 20, "vk-present");
     return g_thread != NULL;
 }

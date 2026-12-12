@@ -272,6 +272,29 @@ plano-17's acceptance (pre-registered: press to picture, the slot's wait, spacin
 observer of a monitor that is on, and the default stays `fixed` (`../dev/reference/frame-pipeline.md#measured-slot-phase`).
 Through the menu in the game: not proven (the live change is proven by `ui-appliers`).
 
+### Provider display slots
+
+Windows no-game self-tests, 2026-12-12, worktree based on `2294225`. The simulated clock sweeps 101 press phases over one 60 Hz logic tick, with 2 ms
+from read to guest present, 4 ms to GPU completion and a fixed console blank 16 ms after present. Predicted
+median press to WSI is 26.333 ms off, 14.333 ms for the former work-done path and 16.333 ms with the host grid.
+Those values depend on the assumed input and console phases. The model omits driver blocking and physical scanout.
+
+**Coordinator A/B.** On the i9-11900K / RTX 5080, driver 621.47, use the same focused 2560x1440 borderless
+115 s grass-court Free Play route and save as the d8322c1 measurement. Alternate three pairs with
+`--frame-link 1 --present-mode fifo --slot-phase fixed --precise-wait 1 --low-latency-boost 0` and
+`--low-latency off` / `--low-latency auto`. Rebuild the generated SDK with this lifter for the first-read marker.
+Confirm Reflex and the actual FIFO swapchain in the log.
+Count successive successful distinct `flip.ns` intervals over 25 ms in the final 20 s, including the p1/p99.
+For all linked presses compare the median from `tools/gfx/frame_link.py` and check the number of presses and lost rows.
+Join `window_frame` to the Vulkan table's `frame`; inspect `provider_slot_ns`, `slot_phase_ns`,
+`slot_slack_ns`, `slot_misses` and `present_to_done_ms`. Off should have zero provider deadlines.
+
+Success requires counts back at the paired off level (historically 3/3/3, versus 3/205/199 for old Auto), and a
+clearly lower Auto press median in every pair (target at least 4 ms under off, historically 24.0 to 28.2 ms).
+A regular schedule with uneven WSI calls points to downstream contention. Regular WSI with visible judder calls
+for a display measurement. Record VRR state at the panel. Measure mailbox/immediate separately, and count excess
+holds above the intended 33.33 ms cadence in 30 fps scenes. Real hardware acceptance is pending.
+
 ## Frame link
 
 Advanced → Diagnostics → Trace input to picture (`frame-link`, default off, restart). Windows no-game verification

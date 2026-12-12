@@ -18,6 +18,7 @@
 #include "selftest.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
+#include "vk/vk_present_slot.h"
 
 #define N(a) ((uint32_t)(sizeof(a) / sizeof(a)[0]))
 
@@ -271,6 +272,103 @@ static void t_follow(Cpu *c) {
     CHECK_EQ(b.moved_earlier + b.moved_later + b.held, 0);
 }
 
+// A 60 Hz producer, GPU/blit readiness on a host clock, console deadlines on an independent clock.
+static void t_provider_slots(Cpu *c) {
+    (void)c;
+    VkPresentSlot g = {0};
+    uint64_t call = 1000 * MS, cost = 4 * MS, console = 17, slot = 0;
+    const uint64_t margin = NVN_FOLLOW_MARGIN_NS;
+    for (int i = 0; i < 120; i++, call += P) {
+        uint64_t prev = slot;
+        slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
+        CHECK_EQ(slot, call + cost + margin);
+        if (i) CHECK_EQ(slot - prev, P);
+    }
+    // A surprise above p95 misses a tick. Another ready picture never produces a catch-up flip.
+    uint64_t prev = slot;
+    cost = 8 * MS;
+    slot = vk_present_slot(&g, 1, console, 1, call, call + cost, 4 * MS);
+    CHECK_EQ(slot - prev, 2 * P + 4 * MS);   // one held tick and the 4 ms later phase
+    CHECK_EQ((slot - call) % P, cost + margin);
+    CHECK(g.slack_ns < 0 && g.misses == 1);
+    for (int i = 0; i < 150; i++) {
+        call += P;
+        prev = slot;
+        slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
+        CHECK(slot - prev <= P && slot - prev >= P - NVN_FOLLOW_STEP_NS);
+        if (i < 15 || i >= 100) CHECK_EQ(slot - prev, P);
+    }
+    CHECK_EQ(g.misses, 1);
+    CHECK(slot - call >= cost + margin && slot - call <= cost + margin + NVN_FOLLOW_STEP_NS);
+    for (int i = 1; i <= 16; i++) {
+        prev = slot;
+        call += P;
+        slot = vk_present_slot(&g, 1, console, 1, call, call + MS, MS);
+        CHECK_EQ(slot - prev, i < 16 ? P : P - NVN_FOLLOW_STEP_NS);
+    }
+    // Alternate estimates across the old deadline by more than the advance threshold. Every other
+    // frame breaks the hold-off; only the initial later estimate may move the phase.
+    call += 100 * P;
+    slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
+    CHECK_EQ(g.misses, 0);
+    unsigned changes = 0;
+    for (int i = 0; i < 128; i++) {
+        call += P;
+        prev = slot;
+        uint64_t jitter = cost + MS / 2 - (i % 2) * MS;
+        slot = vk_present_slot(&g, 1, console, 1, call, call + jitter, jitter);
+        changes += slot - prev != P;
+    }
+    CHECK_EQ(changes, 1);
+    // A fresh swapchain/session and a changed mode cannot inherit slack, misses or the old deadline.
+    call += P;
+    slot = vk_present_slot(&g, 2, console, 2, call, call + MS, MS);
+    CHECK_EQ(slot, call + MS + margin);
+    CHECK_EQ(g.misses + g.early, 0);
+    call += 2 * P;
+    CHECK_EQ(vk_present_slot(&g, 2, console, 2, call, call + MS, MS), slot + 2 * P);
+    // An already submitted blit can still miss at the queue lock. The following call cannot catch up.
+    uint64_t issued = g.deadline_ns + 9 * MS;
+    vk_present_slot_issued(&g, issued);
+    CHECK_EQ(g.misses, 1);
+    CHECK_EQ(g.slack_ns, -(int64_t)(9 * MS));
+    call += 2 * P;
+    CHECK_EQ(vk_present_slot(&g, 2, console, 2, call, call + MS, MS), issued + 2 * P);
+    NvnPace fixed = {0}, before = {0};
+    for (int i = 0; i < 20000; i++) {
+        int interval = i % 11 == 0 ? 0 : i % 3 == 0 ? 2 : 1;
+        call += P + (i % 17 == 0 ? 2 * P : 0);
+        console = nvn_pace_slot(&fixed, call, interval);
+        CHECK_EQ(vk_present_slot(&g, 0, console, interval, call, call + cost, cost), slot_before(&before, call, interval));
+    }
+    CHECK_EQ(vk_present_slot(&g, 3, 0, 1, call, call + cost, cost), 0);
+    CHECK_EQ(g.session, 0);
+}
+
+// Sweep the press uniformly through a logic tick. Model 2 ms from the read to the guest present and 4 ms
+// to GPU completion. The off grid is seeded 16 ms ahead of the present (a possible console phase).
+static void t_slot_latency(Cpu *c) {
+    (void)c;
+    enum { SAMPLES = 101 };
+    VkPresentSlot g = {0};
+    uint64_t call = 1000 * MS;
+    NvnPace console = {.phase = call + 16 * MS - P};
+    uint64_t off[SAMPLES], immediate[SAMPLES], paced[SAMPLES];
+    for (unsigned i = 0; i < SAMPLES; i++, call += P) {
+        uint64_t press = call - 2 * MS - i * P / (SAMPLES - 1);
+        uint64_t ready = call + 4 * MS;
+        uint64_t blank = nvn_pace_slot(&console, call, 1);
+        off[i] = blank - press;
+        immediate[i] = ready - press;
+        paced[i] = vk_present_slot(&g, 7, blank, 1, call, ready, 4 * MS) - press;
+    }
+    unsigned mid = SAMPLES / 2;   // increasing press-to-read delay, hence sorted latency samples
+    CHECK_EQ(paced[mid] - immediate[mid], NVN_FOLLOW_MARGIN_NS);
+    CHECK_EQ(off[mid] - paced[mid], 10 * MS);
+    rt_log("selftest: model median press-to-flip: off %.3f ms, work-done %.3f ms, slot %.3f ms",
+           off[mid] / 1e6, immediate[mid] / 1e6, paced[mid] / 1e6);
+}
+
 enum { LINK_STEPS = 20000 };
 static uint64_t link_now;
 static uint64_t link_clock(void) { return link_now; }
@@ -431,6 +529,8 @@ const SelfTest st_present[] = {
     {"present-mode", NULL, t_present_mode},
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},
+    {"present-slot-latency", NULL, t_slot_latency},
+    {"present-provider-slots", NULL, t_provider_slots},
     {"present-slot-follow", NULL, t_follow},
     {"present-window-size", NULL, t_window_size},
     {NULL, NULL, NULL},

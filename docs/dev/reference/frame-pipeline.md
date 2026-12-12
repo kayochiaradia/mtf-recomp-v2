@@ -216,7 +216,8 @@ The console supplies HID through shared memory. The sampler compares the buttons
 publishes after controller mapping and menu filtering. The host timestamp is taken when the pad sample returns. For
 merged devices it is the last contributing sample in the round. A disconnect without a remaining device uses the
 publication time.
-Five optional import wrappers run the original lifted `GetNpadState` and record its output sampling number and
+A live latency session marks input at entry to the lifted `GetNpadState` reader.
+Five optional diagnostic import wrappers run the original lifted `GetNpadState` and record its output sampling number and
 button mask at return. The join assigns each returned sample to the most recent change on that pad at or before
 that sampling number, checking the style and mask. A change superseded between reads can stay unread.
 
@@ -224,7 +225,9 @@ that sampling number, checking the style and mask. A change superseded between r
 step can report the frame active at publication only as a candidate. A deferred background job carries frame zero.
 Replay timestamps bracket CPU recording through the return of the Vulkan submit. Prep and main command buffers and
 one-shot submits retain their job identity. A completed timestamp query supplies an independent GPU duration.
-The window's scheduled slot follows the picture into the present thread. Each accepted WSI call has a start and end
+The window's console slot follows the picture into the present thread. For a driver-paced picture the Vulkan
+frames table also records its host deadline, phase, slack and misses. Join `window_frame` to its `frame`.
+[Frame statistics](vk-present.md#frame-statistics). Each accepted WSI call has a start and end
 row. The same picture presented again keeps its ID across a swapchain recreation. The diagnostic adds no waits,
 signals, deadlines or file writes to HID, guest, replay or present hooks. Only the writer thread drains the rings.
 Off is the default. The file, writer, rings and HID wrappers are created only when enabled.

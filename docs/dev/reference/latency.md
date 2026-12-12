@@ -1,12 +1,12 @@
-# Low latency: driver pacing before the game reads input
+# Low latency and the display slot
 
 ## What it is
 
-An optional mode that lets the graphics driver decide when the game's next step may start, so the step reads the pad as
-late as the GPU allows and less time passes between a button press and the picture it changes. Three providers sit
-behind one small interface (`runtime/core/base/latency.h`): **Reflex** (`VK_NV_low_latency2` with `VK_KHR_present_id`,
-NVIDIA), **Anti-Lag 2** (`VK_AMD_anti_lag`, AMD) and **own pacing** (every other GPU, Intel included: today's
-behaviour, reported by name so the menu can show it). Intel's XeLL is a DirectX 12 library and is not part of this.
+With a driver latency session, the runtime marks each game step, pad read, submit and presentation. A timed picture
+gets a host display slot near the end of its predicted work. The providers are **Reflex** (NVIDIA
+`VK_NV_low_latency2` with `VK_KHR_present_id`), **Anti-Lag 2** (AMD `VK_AMD_anti_lag`) and **own pacing**
+(the console schedule, including Intel).
+
 The setting is `low-latency` = `off` (default) or `auto`, and `low-latency-boost` = `off` or `on` (Reflex only); both
 apply while the game runs. It stays off by default until the measurement in `docs/tested/settings.md` says otherwise
 (the owner's old project measured 39.6 ms without and 38.1 ms with Reflex, under its 4 ms threshold:
@@ -26,9 +26,9 @@ and waits until the calls already admitted return, so no call touches a swapchai
 
 | Marker | Where | Thread |
 |---|---|---|
-| sleep (Reflex) | `frame_link_step` (`runtime/core/base/frame_link.c`): once per presented picture, before the step's simulation | the game's loop thread, outside the kernel's core slot (`kern_core_leave`) |
-| SIMULATION_START | `frame_link_step`, after the sleep | same |
-| INPUT_SAMPLE / Anti-Lag INPUT | `frame_link_input`, from the first pad read of the step (`runtime/sdk/override/ov_hid_trace.c`), or from the step itself when the override was not installed (mode off at start) | same |
+| sleep (Reflex) | `frame_link_step` (`runtime/core/base/frame_link.c`): once per untimed logic step; a timed step reserves a display slot instead | the game's loop thread, outside the kernel's core slot (`kern_core_leave`) |
+| SIMULATION_START | `frame_link_step`, after the wait decision | same |
+| INPUT_SAMPLE / Anti-Lag INPUT | Entry to the lifted `GetNpadState`, once per step, including live enable. The trace wrapper still reads the returned sample number. | game thread |
 | SIMULATION_END | the next `frame_link_step` or `frame_link_leave`, for the id that step owned | same |
 | RENDERSUBMIT_START | `replay_main` (`runtime/gfx/vk/vk_sync.c`), the first job of a picture | the replay thread |
 | RENDERSUBMIT_END | `run_job` (`vk_sync.c`), after the recorder's submit of the picture's present job | the replay thread |
@@ -41,15 +41,32 @@ to keep ids from decreasing on one queue. There is no second queue.
 
 ### Which wait paces a frame
 
-Without the mode, two waits pace a picture: the game's `AcquireTexture` (until its texture is off screen) and the
-present thread's wait for the picture's console display slot (`vk-present.md#frame-pacing`). With the mode on and a
-provider that waits (Reflex's `vkLatencySleepNV` at the step; Anti-Lag's input update, which may block), the picture is
-marked `paced`; the present thread then skips its display-slot sleep for that picture (`latency_paced`, used in
-`vk_present.c` `frame`) and shows it once its GPU work is done. The acquire wait stays: it is computed from the slot
-times and keeps the game from running ahead of them. Exactly one of the provider and the display slot holds a picture
-back; a picture of a stale session, or any picture under own pacing, keeps the console's slot. If the provider's wait
-fails (a 100 ms timeout, a driver error) the runtime logs it and returns to own pacing until the mode is switched
-again.
+Off and own pacing use the console slot. `AcquireTexture` waits for its previous texture to leave the console
+display, even with a driver session. The Vulkan presenter owns a copy of that texture, so it can choose its own
+display time independently.
+
+**For a timed picture, the Reflex game-thread sleep yields to the display slot.** The logic step takes that decision
+before reading input. Reflex mode, Boost when requested, simulation/input markers and submit/present IDs remain
+active. Interval zero lets Reflex sleep before each logic step, including a step that skips drawing. A change of
+interval during a step respects the wait already taken. **Anti-Lag 2 keeps its old rule**: its INPUT update is
+the driver's wait, so the picture is marked `LAT_DRIVER_WAIT` and the display slot yields (one pacer per picture; the
+slot rule has no AMD measurement). The presenter uses an absolute host deadline. A stale session returns to the console schedule.
+
+After submitting the display blit, the presenter reads the host clock, outside the queue lock. It starts the grid
+at guest present plus the recent present-to-GPU-done p95 plus 2 ms. During warm-up the actual ready time supplies
+the estimate. The 2 ms allowance comes from measured present jitter (p5 to p95, -1.5 to +1.1 ms) and timer wake
+time used by `slot-phase=follow`. The grid advances 16,666,667 ns per interval tick.
+
+- If the estimate plus margin exceeds the next deadline, the phase moves later. If the picture is already late,
+  the previous image stays up for at least one extra tick. Readiness plus margin sets the later phase. The new
+  picture takes its first point that also covers the full repeated tick. The next deadline advances from the slot actually taken.
+- Advancing the phase needs 16 consecutive pictures with more than 0.25 ms spare beyond the margin for both the
+  estimate and the actual work. Each subsequent qualifying picture moves at most 0.25 ms earlier. The hold matches
+  the minimum p95 sample count. The advance limit is 1.5% of a 60 Hz tick, as in the existing follow rule.
+- A wake or queue-lock delay beyond the 2 ms allowance carries the actual WSI call time into the next deadline.
+  Minor wake jitter leaves the grid alone. Recreating the swapchain, changing the provider session, an NVN phase
+  restart or a present-call gap of the interval plus one tick clears the grid and its miss count. Overlay repeats
+  never advance it. The front end's cost history and console texture schedule keep their existing semantics.
 
 ### Device selection
 
@@ -63,7 +80,7 @@ off.
 
 With `low-latency = off` (the default) the frame path is today's: no latency extension function is called, no
 `pNext` is added to a submit or a present, the swapchain is created without `VkSwapchainLatencyCreateInfoNV`, no queue
-is added, the display slot sleep runs, the pad reader override is not installed (unless `--frame-link` asks for it) and
+is added, the display slot sleep runs, the pad reader override is installed only for `--frame-link`, and
 a step does not take its id early. What remains is a few loads of the session number (zero) in the hooks. Switching the
 mode on makes the swapchain again once (Reflex needs its create info); switching it off makes it again without.
 
@@ -86,11 +103,9 @@ Nothing of this exists on the console: the game paces itself on the display's 60
 
 ## What we do the same and where we differ
 
-Same: the game's own step order and its display slots when the mode is off or the provider is own pacing. Differ, only
-with the mode on: the step waits for the driver where the game's own loop would have run on, and a picture the provider
-paced is shown without the extra slot sleep. The reason is the owner's rule that the PC may leave the console's way where
-the PC result is better; the console's way stays the default and is one row away. Not measured yet
-(`docs/tested/settings.md`); no number here is a claim.
+The console clock remains the default. The optional driver path aims to retain the earlier press-to-flip
+times measured with Reflex while restoring a regular cadence. The runtime measures WSI call time. Physical
+scanout requires a display measurement.
 
 ## Options
 
@@ -112,8 +127,11 @@ The settings rows: `tests/test_settings.py`. In the game, with the diagnostic:
 mtf-recomp --frame-link 1 --low-latency off      # then --low-latency auto, same route, alternating, 3 runs each
 ```
 
-`tools/` frame-link reports give press-to-flip percentiles; with Reflex the log also prints one `Reflex: frame N GPU
-start/end ... driver start/end ...` line every 32 frames from `vkGetLatencyTimingsNV`.
+Use `tools/gfx/frame_link.py` for linked press-to-flip percentiles. Join the trace's `window_frame` to
+`frame` in the Vulkan frames table. The new fields and A/B protocol are in
+[Present statistics](vk-present.md#frame-statistics) and [Tested settings](../../tested/settings.md#provider-display-slots).
+The synthetic cost-step, hold-off, jitter, pause, session reset and off-mode comparisons run in
+`present-provider-slots`. `present-slot-latency` sweeps press phase across a logic tick.
 
 ## Known problems
 
@@ -122,15 +140,14 @@ start/end ... driver start/end ...` line every 32 frames from `vkGetLatencyTimin
   alternated pairs with `--frame-link 1`, read with `tools/gfx/frame_link.py`. Press to flip, median of 34 presses:
   24.0 / 24.6 / 28.2 ms off, 14.9 / 12.1 / 15.9 ms with `low-latency auto`. Flip intervals over 25 ms in the last
   20 s of the match: 3 / 3 / 3 off, 3 / 205 / 199 on (1st percentile 0.4 ms, 99th 33 ms on; 16.3 and 17.0 off). The
-  game's steps stay at 16.67 ms both ways. The gain is mostly the display-slot wait a provider-paced picture skips
-  (`#which-wait-paces-a-frame`), and nothing takes its place: the picture is shown when its GPU work ends. A
+  game's steps stay at 16.67 ms both ways. That build skipped the console display-slot wait for a provider-paced picture
+  (`#which-wait-paces-a-frame`), and showed it when its GPU work ended. A
   `minimumIntervalUs` of 16,666 in the sleep mode changed nothing (two runs: 236 and 201 intervals over 25 ms,
-  medians 10.8 and 13.8 ms) and was not kept. Open: a provider-paced picture needs an even slot of its own (a later
-  phase of the same 60 Hz grid, plano-29 stages 2 and 3) before the mode can be recommended.
+  medians 10.8 and 13.8 ms) and was not kept. The new host slot awaits the same paired game measurement.
 
-- Not run in a game: NVIDIA is for the coordinator to measure; AMD, Intel and Linux are not tested.
-- The sleep is called once per presented picture; a game that steps twice per picture does not wait the second time.
-- A mode switched on live with a pad-read override absent marks input at the step, not at the read.
+- With the monitor in fixed refresh, outside its VRR range, or with mailbox/immediate, the driver may scan out,
+  replace or tear a submitted picture on a different cadence. At 30 fps distinguish intentional two-tick holds from
+  extra misses. AMD, Intel, Linux and Steam Deck have no hardware result for this change.
 
 ## Code files
 
@@ -138,10 +155,12 @@ start/end ... driver start/end ...` line every 32 frames from `vkGetLatencyTimin
 |---|---|
 | `runtime/core/base/latency.c`, `latency.h` | the provider interface, the session, the live mode, the admission of calls |
 | `runtime/core/base/latency_own.c` | the own-pacing provider (no driver call) |
-| `runtime/core/base/frame_link.c` | the step: id, sleep and simulation markers; the input marker |
+| `runtime/core/base/frame_link.c` | step ownership, wait selection and first-read deduplication |
 | `runtime/gfx/vk/vk_latency.c`, `vk_latency.h` | submit and present attribution (ids), once-per-picture rule |
 | `runtime/gfx/vk/vk_reflex.c` | Reflex: sleep mode, sleep, markers, timings, swapchain surface check |
 | `runtime/gfx/vk/vk_anti_lag.c` | Anti-Lag 2: mode and the INPUT and PRESENT stages |
 | `runtime/gfx/vk/vk_caps.c`, `vk_ctx.c` | `vk_latency_pick`, the device extensions and features |
+| `runtime/gfx/vk/vk_present_slot.c`, `vk_present.c` | Host deadline arithmetic and the wait before WSI |
+| `recomp/gen.py`, `runtime/cpu/cpu.h` | Session-aware lifted loop and pad-reader hooks |
 | `runtime/tests/test_latency.c` | the self-tests |
 | `docs/research/vulkan-latency.md` | what was read, URLs and licences |
