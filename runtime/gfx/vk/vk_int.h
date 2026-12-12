@@ -653,7 +653,7 @@ int vk_present_window_open(void);   // 0 once the user closed the window
 void vk_present_sizes(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h);
 // The host display's refresh rate under the window when the swapchain was last made (0: not told) and whether it
 // presents with FIFO (V-Sync); 0, 0 before the first (any thread).
-void vk_present_pace(uint32_t *refresh_hz, uint32_t *vsync);
+void vk_present_pace(GfxPerfCounters *c);
 // What the present-mode and full-screen appliers asked of the present thread (the self-tests): the VkPmWant now, the
 // full screen the window should be in (-1: as opened), whether the swapchain is still to be made again.
 void vk_present_wanted(int *present_mode, int *fullscreen, int *remake);
@@ -679,8 +679,13 @@ int vk_present_window_dragged(int width, int height);
 
 // ---- the present mode (vk_present_mode.c). doc: docs/dev/reference/vk-present.md#present-mode
 // The mode for want (VkPmWant) from the n modes the surface offers, and why, for the log: a mode asked for that the
-// surface lacks falls back to auto's choice (MAILBOX, else FIFO_RELAXED, else FIFO).
-VkPresentModeKHR vk_present_mode_pick(int want, const VkPresentModeKHR *offered, uint32_t n, const char **why);
+// surface lacks falls back to auto's choice for the resolved display.
+VkPresentModeKHR vk_present_mode_pick(int want, PlatVrr vrr, const VkPresentModeKHR *offered, uint32_t n, const char **why);
+int vk_present_display_changed(const PlatDisplay *a, const PlatDisplay *b);
+PlatVrr vk_vrr_parse(const char *value);
+PlatVrr vk_vrr_resolve(PlatVrr declaration, PlatVrr detected);
+typedef enum { VK_WAIT_CONSOLE, VK_WAIT_PROVIDER, VK_WAIT_READY } VkPictureWait;
+VkPictureWait vk_present_wait(PlatVrr vrr, VkPresentModeKHR mode, int paced, int timed, int replay);
 VkPresentModeKHR vk_present_mode_asked(int want);       // the one mode want names; VK_PRESENT_MODE_MAX_ENUM_KHR: auto
 const char *vk_present_mode_name(VkPresentModeKHR m);   // "FIFO", "MAILBOX"...
 const char *vk_present_want_name(int want);              // "auto", "fifo"...

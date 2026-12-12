@@ -334,6 +334,7 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     m->dev_cpu_ns = cpu_ns;
     s->render[0][0] = s->render[1][0] = 0;
     if (known && c.in_w && c.in_h && c.out_w && c.out_h) render_lines(s, &c);
+    snprintf(s->display, sizeof s->display, "%s", c.display);
     *l = c;
     m->dev_at = now, m->have_dev = 1;
 }

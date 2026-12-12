@@ -1014,6 +1014,9 @@ static void t_appliers(Cpu *c) {
     CHECK(!vk_fxaa_enabled());
     SET("fxaa", "1");
     CHECK(vk_fxaa_enabled());
+    SET("vrr", "on");
+    SET("vrr", "off");
+    SET("vrr", "auto");
     SET("present-mode", "auto");
     vk_present_wanted(&mode, &full, &remake);
     CHECK_EQ(mode, VK_PM_AUTO);

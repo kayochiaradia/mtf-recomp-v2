@@ -21,7 +21,7 @@
 #define GH 50.0f
 #define GRAPH_W 208.0f
 #define GRAPH_W_WIDE 280.0f
-#define FOOTER_MAX 6
+#define FOOTER_MAX 7
 
 static const float UNIT[3] = {0.78f, 0.9f, 1.2f};   // a 720-line window's pixels a point at each menu size
 static const uint32_t GRADE[3] = {UI_C_PERF_GREEN, UI_C_PERF_AMBER, UI_C_PERF_RED};
@@ -225,7 +225,7 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     if (p.level >= UI_PERF_DEV) {
         dev_rows(l, &p, s);
         body += 6 * p.s + (float)p.ndev * p.lh;
-        const char *foot[FOOTER_MAX] = {s->version, s->cpu, s->gpu, s->driver, s->render[0], s->render[1]};
+        const char *foot[FOOTER_MAX] = {s->version, s->cpu, s->gpu, s->driver, s->render[0], s->render[1], s->display};
         for (int i = 0; i < FOOTER_MAX; i++) {
             if (i >= 4 && !foot[i][0]) continue;   // no picture yet: no render lines
             p.foot[p.nfoot++] = foot[i] && foot[i][0] ? foot[i] : "-";

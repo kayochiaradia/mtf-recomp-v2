@@ -1,17 +1,38 @@
-// The present-mode setting: which VkPresentModeKHR the swapchain is made with, and why (vk_present.c logs it).
-// doc: docs/dev/reference/vk-present.md#present-mode
-//
-// The game paces itself to its 60 Hz slots (nvn_window.c); the present mode only decides how a picture handed over at
-// its slot meets the monitor's refresh. The default is fifo (V-Sync, the console's display; docs/research/
-// present-modes.md#what-v2-measured). auto: MAILBOX where the surface offers it (the newest picture at each refresh:
-// no tearing, no queue, no second wait on the monitor's clock), else FIFO_RELAXED (a picture late for a refresh is
-// shown at once instead of a refresh later), else FIFO (every surface has it). A mode asked for that the surface lacks
-// falls back to auto's choice; vk_present.c warns. docs/research/present-modes.md says why the references choose
-// MAILBOX.
+// Select the swapchain mode and the host wait for the window's display.
+// FIFO is the default. Automatic and unavailable modes prefer FIFO on a variable display,
+// or MAILBOX, FIFO_RELAXED, FIFO in that order on a fixed or unknown display.
+// doc: docs/dev/reference/vk-present.md#variable-refresh
 #include <string.h>
 
+#include "base/latency.h"
 #include "base/log.h"
 #include "vk_int.h"
+
+PlatVrr vk_vrr_parse(const char *value) {
+    if (value && !strcmp(value, "on")) return PLAT_VRR_ON;
+    if (value && !strcmp(value, "off")) return PLAT_VRR_OFF;
+    if (value && strcmp(value, "auto")) rt_say("vk present: invalid vrr '%s', using auto", value);
+    return PLAT_VRR_UNKNOWN;
+}
+
+// A move can keep exactly the same refresh rate, and a mode change can keep the same output.
+int vk_present_display_changed(const PlatDisplay *a, const PlatDisplay *b) {
+    return a->vrr != b->vrr || a->refresh_mhz != b->refresh_mhz || a->min_mhz != b->min_mhz ||
+           a->max_mhz != b->max_mhz || strcmp(a->name, b->name);
+}
+
+// doc: docs/dev/reference/vk-present.md#variable-refresh
+PlatVrr vk_vrr_resolve(PlatVrr declaration, PlatVrr detected) {
+    return declaration == PLAT_VRR_UNKNOWN ? detected : declaration;
+}
+
+// doc: docs/dev/reference/vk-present.md#variable-refresh
+VkPictureWait vk_present_wait(PlatVrr vrr, VkPresentModeKHR mode, int paced, int timed, int replay) {
+    if (replay) return VK_WAIT_CONSOLE;
+    if (paced == LAT_DISPLAY_SLOT && timed && vrr != PLAT_VRR_ON) return VK_WAIT_PROVIDER;
+    if (paced || (vrr == PLAT_VRR_ON && mode == VK_PRESENT_MODE_FIFO_KHR)) return VK_WAIT_READY;
+    return VK_WAIT_CONSOLE;
+}
 
 static const char *const WANT[] = {"auto", "fifo", "mailbox", "immediate"};
 
@@ -51,7 +72,7 @@ VkPresentModeKHR vk_present_mode_asked(int want) {
     }
 }
 
-VkPresentModeKHR vk_present_mode_pick(int want, const VkPresentModeKHR *offered, uint32_t n, const char **why) {
+VkPresentModeKHR vk_present_mode_pick(int want, PlatVrr vrr, const VkPresentModeKHR *offered, uint32_t n, const char **why) {
     VkPresentModeKHR asked = vk_present_mode_asked(want);
     if (asked == VK_PRESENT_MODE_FIFO_KHR) {   // every surface has FIFO (the Vulkan specification)
         *why = "asked for: each picture waits in a queue for a refresh (V-Sync)";
@@ -63,6 +84,10 @@ VkPresentModeKHR vk_present_mode_pick(int want, const VkPresentModeKHR *offered,
         return asked;
     }
     int fell = asked != VK_PRESENT_MODE_MAX_ENUM_KHR;   // a mode this surface lacks: auto's choice instead
+    if (vrr == PLAT_VRR_ON) {
+        *why = fell ? "not offered here; FIFO for variable refresh" : "auto: FIFO for variable refresh";
+        return VK_PRESENT_MODE_FIFO_KHR;
+    }
     if (offers(offered, n, VK_PRESENT_MODE_MAILBOX_KHR)) {
         *why = fell ? "not offered here; auto's choice: the newest picture at each refresh"
                     : "auto: the newest picture at each refresh, no tearing, no queue";

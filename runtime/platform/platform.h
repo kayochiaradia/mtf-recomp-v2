@@ -240,9 +240,14 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
 int plat_window_pump(PlatWindow *w);        // handles pending events; 0 once the user closed it
 void plat_window_size(PlatWindow *w, int *width, int *height);   // the drawable area now
 int plat_window_focused(PlatWindow *w);     // 1 while it has the keyboard focus (input reads only then)
-// The refresh rate of the display the window is on now, in Hz (Windows: the monitor's current display mode); 0 when
-// the system does not say (Linux: not read). doc: docs/dev/reference/perf-monitor.md#the-sources
-uint32_t plat_window_refresh_hz(PlatWindow *w);
+// Window thread only. Rates are millihertz, zero when the platform cannot identify them.
+typedef enum { PLAT_VRR_UNKNOWN, PLAT_VRR_ON, PLAT_VRR_OFF } PlatVrr;
+typedef struct {
+    char name[40];
+    uint32_t refresh_mhz, min_mhz, max_mhz;
+    PlatVrr vrr;
+} PlatDisplay;
+PlatDisplay plat_window_display(PlatWindow *w);
 // The Vulkan surface of the window: the instance extension it needs ("VK_KHR_win32_surface"), and the surface made
 // with it (instance: a VkInstance, get_proc: its vkGetInstanceProcAddr; *surface: a VkSurfaceKHR). 1 on success.
 const char *plat_window_vk_extension(void);

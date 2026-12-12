@@ -166,7 +166,7 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     }
     if (w->shown >= 0 && w->shown != index) w->back_at[w->shown] = slot;
     w->back_at[index] = ON_SCREEN, w->shown = index;
-    GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval, {0}};
+    GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval, {0}, 0};
     if (FRAME_CONTEXT_ON()) {
         p.link = frame_link_picture(w->acquired[index], slot);
         p.link.new_phase = w->pace.phase_restarts != restarts;

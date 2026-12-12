@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/latency.h"
 #include "base/log.h"
 #include "nvn/nvn_pace.h"
 #include "nvn/nvn_work.h"
@@ -31,21 +32,21 @@ static void t_present_mode(Cpu *c) {
                                                   VK_PRESENT_MODE_FIFO_RELAXED_KHR};
     static const VkPresentModeKHR fifo[] = {VK_PRESENT_MODE_FIFO_KHR};
     const char *why = NULL;
-    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, all, N(all), &why), VK_PRESENT_MODE_MAILBOX_KHR);
+    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, PLAT_VRR_UNKNOWN, all, N(all), &why), VK_PRESENT_MODE_MAILBOX_KHR);
     CHECK(why && strstr(why, "auto"));
-    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, no_mailbox, N(no_mailbox), &why), VK_PRESENT_MODE_FIFO_RELAXED_KHR);
-    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, fifo, N(fifo), &why), VK_PRESENT_MODE_FIFO_KHR);
-    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, NULL, 0, &why), VK_PRESENT_MODE_FIFO_KHR);   // none listed: FIFO
+    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, PLAT_VRR_UNKNOWN, no_mailbox, N(no_mailbox), &why), VK_PRESENT_MODE_FIFO_RELAXED_KHR);
+    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, PLAT_VRR_UNKNOWN, fifo, N(fifo), &why), VK_PRESENT_MODE_FIFO_KHR);
+    CHECK_EQ(vk_present_mode_pick(VK_PM_AUTO, PLAT_VRR_UNKNOWN, NULL, 0, &why), VK_PRESENT_MODE_FIFO_KHR);   // none listed: FIFO
     for (int w = VK_PM_AUTO; w <= VK_PM_IMMEDIATE; w++)
-        CHECK_EQ(vk_present_mode_pick(w, all, N(all), &why), w == VK_PM_AUTO ? VK_PRESENT_MODE_MAILBOX_KHR
+        CHECK_EQ(vk_present_mode_pick(w, PLAT_VRR_UNKNOWN, all, N(all), &why), w == VK_PM_AUTO ? VK_PRESENT_MODE_MAILBOX_KHR
                                                                                : vk_present_mode_asked(w));
-    CHECK_EQ(vk_present_mode_pick(VK_PM_FIFO, fifo, N(fifo), &why), VK_PRESENT_MODE_FIFO_KHR);
+    CHECK_EQ(vk_present_mode_pick(VK_PM_FIFO, PLAT_VRR_UNKNOWN, fifo, N(fifo), &why), VK_PRESENT_MODE_FIFO_KHR);
     // a mode asked for that the surface lacks: auto's choice, and the why says so
-    CHECK_EQ(vk_present_mode_pick(VK_PM_MAILBOX, no_mailbox, N(no_mailbox), &why), VK_PRESENT_MODE_FIFO_RELAXED_KHR);
+    CHECK_EQ(vk_present_mode_pick(VK_PM_MAILBOX, PLAT_VRR_UNKNOWN, no_mailbox, N(no_mailbox), &why), VK_PRESENT_MODE_FIFO_RELAXED_KHR);
     CHECK(strstr(why, "not offered"));
-    CHECK_EQ(vk_present_mode_pick(VK_PM_IMMEDIATE, fifo, N(fifo), &why), VK_PRESENT_MODE_FIFO_KHR);
-    CHECK_EQ(vk_present_mode_pick(VK_PM_IMMEDIATE, no_mailbox, N(no_mailbox), &why), VK_PRESENT_MODE_IMMEDIATE_KHR);
-    CHECK_EQ(vk_present_mode_pick(99, all, N(all), &why), VK_PRESENT_MODE_MAILBOX_KHR);     // out of range: auto
+    CHECK_EQ(vk_present_mode_pick(VK_PM_IMMEDIATE, PLAT_VRR_UNKNOWN, fifo, N(fifo), &why), VK_PRESENT_MODE_FIFO_KHR);
+    CHECK_EQ(vk_present_mode_pick(VK_PM_IMMEDIATE, PLAT_VRR_UNKNOWN, no_mailbox, N(no_mailbox), &why), VK_PRESENT_MODE_IMMEDIATE_KHR);
+    CHECK_EQ(vk_present_mode_pick(99, PLAT_VRR_UNKNOWN, all, N(all), &why), VK_PRESENT_MODE_MAILBOX_KHR);     // out of range: auto
     // the setting's words
     CHECK_EQ(vk_present_mode_parse("auto"), VK_PM_AUTO);
     CHECK_EQ(vk_present_mode_parse("fifo"), VK_PM_FIFO);
@@ -386,7 +387,7 @@ static void sim_stream(SimStream *s, unsigned n, uint64_t base, uint64_t spread,
     }
 }
 
-static void sim_run(const SimStream *s, int estimate_p95, SimRun *o) {
+static void sim_run(const SimStream *s, int estimate_p95, PlatVrr vrr, SimRun *o) {
     VkPresentSlot grid = {0};
     VkPresentCosts costs = {0};
     uint64_t free_at = 0, base_misses = 0;
@@ -397,13 +398,14 @@ static void sim_run(const SimStream *s, int estimate_p95, SimRun *o) {
         if (now < s->done[i]) now = s->done[i];
         vk_present_cost_sample(&costs, s->done[i] - s->call[i]);
         uint64_t est = estimate_p95 ? costs.p95 : costs.p80;
-        uint64_t slot = vk_present_slot(&grid, 1, 0 + 17, 1, s->call[i], now, est);
+        int use_grid = vk_present_wait(vrr, VK_PRESENT_MODE_FIFO_KHR, LAT_DISPLAY_SLOT, 1, 0) == VK_WAIT_PROVIDER;
+        uint64_t slot = use_grid ? vk_present_slot(&grid, 1, 17, 1, s->call[i], now, est) : now;
         if (!slot) {
             if (i >= SIM_WARMUP) o->expired++;
             free_at = now, i++;
             continue;
         }
-        for (;;) {   // wait_picture
+        while (use_grid) {   // wait_picture
             uint64_t before = now;
             unsigned j = i;
             while (j + 1 < s->n && s->call[j + 1] <= before && s->done[j + 1] <= before) j++;
@@ -415,8 +417,10 @@ static void sim_run(const SimStream *s, int estimate_p95, SimRun *o) {
             } else if (before >= slot) break;
             if (now < slot) now = slot;
         }
-        CHECK(now >= last_issue + P - MS);    // never two flips closer than a tick (less the wake allowance)
-        vk_present_slot_issued(&grid, now);
+        if (use_grid) {
+            CHECK(now >= last_issue + P - MS);
+            vk_present_slot_issued(&grid, now);
+        }
         last_issue = now;
         free_at = now + 300000ull;
         if (i >= SIM_WARMUP) {
@@ -489,7 +493,7 @@ static void t_slot_recovery(Cpu *c) {
     static SimStream s;
     static SimRun o;
     sim_stream(&s, 300, 6 * MS, 200000ull, 0, 0, 120, 60 * MS, 9);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     uint64_t steady = sim_max_delay(&o, SIM_WARMUP, 120);
     sim_print("hitch 60 ms in 6 ms", "p80", &s, &o);
@@ -500,7 +504,7 @@ static void t_slot_recovery(Cpu *c) {
     CHECK(sim_max_delay(&o, 124, s.n) <= steady + MS);       // the first picture after the hitch is at the steady value
     sim_stream(&s, 300, 6 * MS, 200000ull, 0, 0, 0, 0, 10);
     sim_heavy(&s, 120, 125, 14 * MS);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     steady = sim_max_delay(&o, SIM_WARMUP, 120);
     sim_print("five 14 ms frames in 6 ms", "p80", &s, &o);
@@ -514,40 +518,106 @@ static void t_slot_latency(Cpu *c) {
     static SimStream s;
     static SimRun o;
     sim_stream(&s, 600, 2 * MS, 200000ull, 0, 0, 0, 0, 1);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     sim_print("menu 2 ms", "p80", &s, &o);
     CHECK_EQ(o.replaced + o.expired + o.misses, 0);
     CHECK(o.max_delay <= 2 * MS + 200000ull + 2 * NVN_FOLLOW_MARGIN_NS);
     sim_stream(&s, 600, 8 * MS, 500000ull, 0, 0, 0, 0, 2);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     sim_print("match 8 ms", "p80", &s, &o);
     CHECK_EQ(o.replaced + o.expired + o.misses, 0);
     CHECK(sim_percentile(o.delay, o.shown, 50) <= 8 * MS + 3 * NVN_FOLLOW_MARGIN_NS);
     sim_stream(&s, 1200, 8 * MS, 2500000ull, 0, 0, 0, 0, 5);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     sim_print("match 8 +- 2.5 ms", "p80", &s, &o);
     CHECK_EQ(o.replaced + o.expired + o.misses, 0);
-    sim_run(&s, 1, &o);
+    sim_run(&s, 1, PLAT_VRR_OFF, &o);
     sim_print("match 8 +- 2.5 ms", "p95", &s, &o);
     // A 14 ms frame in 64: each is one miss and one repeated picture whatever the estimate (it is rarer than the
     // window), and p80 keeps the 10 ms median. One in 16 is the case for the p95 the console keeps.
     sim_stream(&s, 1200, 8 * MS, 500000ull, 14 * MS, 64, 0, 0, 3);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     sim_print("match 8 ms, 14 ms 1 in 64", "p80", &s, &o);
     CHECK(o.misses <= (s.n - SIM_WARMUP) / 64 + 1);
     CHECK_EQ(o.expired, 0);
-    sim_run(&s, 1, &o);
+    sim_run(&s, 1, PLAT_VRR_OFF, &o);
     sim_print("match 8 ms, 14 ms 1 in 64", "p95", &s, &o);
     sim_stream(&s, 1200, 8 * MS, 500000ull, 14 * MS, 16, 0, 0, 4);
-    sim_run(&s, 0, &o);
+    sim_run(&s, 0, PLAT_VRR_OFF, &o);
     sim_check(&s, &o);
     sim_print("match 8 ms, 14 ms 1 in 16", "p80", &s, &o);
-    sim_run(&s, 1, &o);
+    sim_run(&s, 1, PLAT_VRR_OFF, &o);
     sim_print("match 8 ms, 14 ms 1 in 16", "p95", &s, &o);
+}
+
+// Simulated outputs in the order a running window visits them, including a same-Hz monitor change.
+static void t_present_vrr(Cpu *c) {
+    (void)c;
+    const PlatDisplay displays[] = {
+        {"fixed", 165000, 0, 0, PLAT_VRR_OFF}, {"variable", 165000, 48000, 165000, PLAT_VRR_ON},
+        {"unknown", 164550, 0, 0, PLAT_VRR_UNKNOWN}, {"fixed", 165000, 0, 0, PLAT_VRR_OFF}};
+    const PlatVrr declarations[] = {vk_vrr_parse("auto"), vk_vrr_parse("on"), vk_vrr_parse("off")};
+    const VkPresentModeKHR full[] = {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+                                     VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR};
+    const char *why;
+    PlatDisplay previous = {0};
+    for (unsigned d = 0; d < N(displays); d++) {
+        CHECK(vk_present_display_changed(&previous, &displays[d]));
+        previous = displays[d];
+        CHECK(!vk_present_display_changed(&previous, &displays[d]));
+        for (unsigned j = 0; j < N(declarations); j++) {
+            PlatVrr resolved = vk_vrr_resolve(declarations[j], displays[d].vrr);
+            CHECK_EQ(resolved, j == 0 ? displays[d].vrr : j == 1 ? PLAT_VRR_ON : PLAT_VRR_OFF);
+            for (unsigned n = 1; n <= N(full); n += N(full) - 1) {
+                for (int w = VK_PM_AUTO; w <= VK_PM_IMMEDIATE; w++) {
+                    VkPresentModeKHR mode = vk_present_mode_pick(w, resolved, full, n, &why);
+                    VkPresentModeKHR automatic = resolved == PLAT_VRR_ON ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+                    CHECK_EQ(mode, n == 1 ? VK_PRESENT_MODE_FIFO_KHR : w == VK_PM_AUTO ? automatic : vk_present_mode_asked(w));
+                    CHECK_EQ(vk_present_wait(resolved, mode, LAT_CONSOLE, 1, 0),
+                             resolved == PLAT_VRR_ON && mode == VK_PRESENT_MODE_FIFO_KHR ? VK_WAIT_READY : VK_WAIT_CONSOLE);
+                    CHECK_EQ(vk_present_wait(resolved, mode, LAT_DISPLAY_SLOT, 1, 0),
+                             resolved == PLAT_VRR_ON ? VK_WAIT_READY : VK_WAIT_PROVIDER);
+                    CHECK_EQ(vk_present_wait(resolved, mode, LAT_DRIVER_WAIT, 1, 0), VK_WAIT_READY);
+                    CHECK_EQ(vk_present_wait(resolved, mode, LAT_DISPLAY_SLOT, 0, 0), VK_WAIT_READY);
+                }
+            }
+        }
+    }
+    CHECK_EQ(vk_present_wait(PLAT_VRR_ON, VK_PRESENT_MODE_FIFO_KHR, LAT_CONSOLE, 1, 1), VK_WAIT_CONSOLE);
+    PlatDisplay changed = previous;
+    changed.refresh_mhz = 60000;
+    CHECK(vk_present_display_changed(&previous, &changed));
+    // Explicit IMMEDIATE unavailable, even though MAILBOX is offered.
+    CHECK_EQ(vk_present_mode_pick(VK_PM_IMMEDIATE, PLAT_VRR_ON, full, 2, &why), VK_PRESENT_MODE_FIFO_KHR);
+    static SimStream stream;
+    static SimRun fixed, variable;
+    sim_stream(&stream, 1200, 8 * MS, MS / 2, 14 * MS, 16, 0, 0, 4);
+    sim_run(&stream, 0, PLAT_VRR_OFF, &fixed);
+    sim_run(&stream, 0, PLAT_VRR_ON, &variable);
+    sim_print("VRR A/B fixed", "p80", &stream, &fixed);
+    sim_print("VRR A/B declared", "ready", &stream, &variable);
+    CHECK_EQ(variable.shown, stream.n - SIM_WARMUP);
+    CHECK_EQ(variable.expired + variable.replaced + variable.misses, 0);
+    CHECK(fixed.misses > 0 && sim_press_median(&variable) < sim_press_median(&fixed));
+    sim_run(&stream, 0, PLAT_VRR_UNKNOWN, &variable);
+    CHECK(!memcmp(&fixed, &variable, sizeof fixed));
+    // Vary only picture production around the panel range. Measure handoff to WSI;
+    // LFC and the physical ceiling belong to the output and cannot be observed here.
+    const unsigned rates[] = {40, 48, 60, 166};
+    for (unsigned j = 0; j < N(rates); j++) {
+        for (unsigned i = 0; i < stream.n; i++) {
+            stream.call[i] = 1000 * MS + i * 1000000000ull / rates[j];
+            stream.done[i] = stream.call[i] + 2 * MS;
+        }
+        sim_run(&stream, 0, PLAT_VRR_ON, &variable);
+        CHECK_EQ(variable.shown, stream.n - SIM_WARMUP);
+        CHECK_EQ(variable.max_delay, 2 * MS);
+        CHECK_EQ(variable.misses, 0);
+    }
 }
 
 enum { LINK_STEPS = 20000 };
@@ -707,6 +777,7 @@ static void t_frame_link(Cpu *c) {
 
 const SelfTest st_present[] = {
     {"present-frame-link", NULL, t_frame_link},
+    {"present-vrr", NULL, t_present_vrr},
     {"present-mode", NULL, t_present_mode},
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},

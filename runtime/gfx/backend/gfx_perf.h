@@ -17,6 +17,7 @@ typedef struct {
     uint32_t vsync;                                // 1 while presents wait for the display (V-Sync on, FIFO)
     uint64_t compute_skipped;                      // compute dispatches omitted
     int fxaa;                                      // game FXAA enabled in settings
+    char display[128];                             // current output, mode refresh, VRR decision and present mode
 } GfxPerfCounters;
 
 typedef struct GfxPerf {
