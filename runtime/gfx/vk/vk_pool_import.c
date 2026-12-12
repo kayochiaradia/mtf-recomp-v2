@@ -94,3 +94,10 @@ int vk_pool_bg_idle(uint64_t timeout_ns) {
     plat_mutex_unlock(&g_tlock);
     return idle;
 }
+
+int vk_pool_bg_pending(void) {
+    plat_mutex_lock(&g_tlock);
+    int pending = g_thr && (g_busy || g_head != g_tail);
+    plat_mutex_unlock(&g_tlock);
+    return pending;
+}

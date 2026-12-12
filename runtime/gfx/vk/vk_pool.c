@@ -116,6 +116,7 @@ enum { AHEAD_BYTES = 2 << 20, AHEAD_SCANS = 8, AHEAD_RETRY = 30 };
 static int g_ahead;                      // on: use sync, mirror mode (atomic: the replay thread reads, the start writes)
 static uint64_t g_ahead_budget = AHEAD_BYTES;   // a present's bytes (a self-test lowers it)
 static uint64_t g_ahead_presents, g_ahead_made, g_ahead_used, g_ahead_copied, g_ahead_tail;
+static uint64_t g_ahead_held;   // presents that did nothing: the import helper had a pool to import (vk_pool_present)
 static uint64_t g_unused_bytes, g_unused_limit;   // mirrors made ahead and not read yet; the most they may hold
 static VkBufferCopy *g_cp;
 static uint32_t g_cp_cap;
@@ -224,7 +225,7 @@ static void decide(const uint8_t *lo, uint64_t n) {   // g_lock held
     if (sync && *sync && strcmp(sync, "job") && strcmp(sync, "use"))
         rt_say("vk: --vk-mirror-sync %s is not use or job: use", sync);
     g_unused_limit = g_mirror_budget / 4 < (512ull << 20) ? g_mirror_budget / 4 : (512ull << 20);
-    g_ahead_presents = g_ahead_made = g_ahead_used = g_ahead_copied = g_ahead_tail = g_unused_bytes = 0;
+    g_ahead_presents = g_ahead_made = g_ahead_used = g_ahead_copied = g_ahead_tail = g_unused_bytes = g_ahead_held = 0;
     __atomic_store_n(&g_ahead, g_mode == POOLS_MIRROR && g_sync == SYNC_USE && cfg_bool("vk-mirror-ahead"),
                      __ATOMIC_RELEASE);
     g_reads = 0;
@@ -761,11 +762,22 @@ static int pool_holds_data(const Import *m) {
 // so every CPU write after a slice's reset is found by the first job that reads the pool (refresh_read), whatever the
 // GPU's copy read. A job that reads a pool before its last slice copies the rest whole (refresh_read). A pool that holds
 // nothing yet is looked at again 30 presents later (AHEAD_RETRY), at most AHEAD_SCANS looks a present.
+// Nothing is done while the import helper has a pool to import (vk_pool_bg_pending): each write-bit reset waits for the
+// driver's import in progress (GetWriteWatch 1.4-1.6 ms a call while the helper imports, 0.00-0.02 ms while it is idle;
+// Controls screen, RTX 5080, NVIDIA 621.47, 2026-12-12), with g_lock held, so the completion thread's vk_pool_gc waits
+// too. Without the hold the Controls screen had 19 frames over 25 ms (off 14), with it 10; the court's first frame and
+// the 250 MiB made ahead stayed (106 and 104 ms, off 146; one instrumented run each, the timed pairs in the doc).
 // doc: docs/dev/reference/vk-memory.md#mirror-ahead
 void vk_pool_present(VkCommandBuffer cb) {
     if (!__atomic_load_n(&g_ahead, __ATOMIC_ACQUIRE)) return;
+    int held = vk_pool_bg_pending();   // before g_lock: the helper's lock is taken alone
     plat_mutex_lock(&g_lock);
     g_ahead_presents++;
+    if (held) {
+        g_ahead_held++;
+        plat_mutex_unlock(&g_lock);
+        return;
+    }
     uint64_t left = g_ahead_budget;
     int scans = AHEAD_SCANS, barrier = 0;
     while (left >= 4096 && scans) {
@@ -797,7 +809,8 @@ void vk_pool_present(VkCommandBuffer cb) {
 
 void vk_pool_ahead_counts(VkPoolAhead *out) {
     plat_mutex_lock(&g_lock);
-    *out = (VkPoolAhead){g_ahead_presents, g_ahead_made, g_ahead_used, g_ahead_copied, g_ahead_tail, g_unused_bytes};
+    *out = (VkPoolAhead){g_ahead_presents, g_ahead_made, g_ahead_used, g_ahead_copied,
+                         g_ahead_tail,     g_unused_bytes, g_ahead_held};
     plat_mutex_unlock(&g_lock);
 }
 
@@ -1125,10 +1138,12 @@ void vk_pool_destroy(void) {
                g_sync == SYNC_USE && g_sync_jobs ? (double)g_reads / (double)g_sync_jobs : 0.0,
                g_sync_jobs ? g_scan_bytes / 1048576.0 / (double)g_sync_jobs : 0.0, (unsigned long long)g_early_made);
     if (g_ahead)
-        rt_log("vk pool: mirrors made ahead (vk-mirror-ahead): %llu at %llu presents, %.1f MiB copied then; %llu read "
-               "through the mirror, %.1f MiB of the rest copied whole at a first read, %.1f MiB never read at the end",
-               (unsigned long long)g_ahead_made, (unsigned long long)g_ahead_presents, g_ahead_copied / 1048576.0,
-               (unsigned long long)g_ahead_used, g_ahead_tail / 1048576.0, g_unused_bytes / 1048576.0);
+        rt_log("vk pool: mirrors made ahead (vk-mirror-ahead): %llu at %llu presents (%llu held: the import helper "
+               "had work), %.1f MiB copied then; %llu read through the mirror, %.1f MiB of the rest copied whole at a "
+               "first read, %.1f MiB never read at the end",
+               (unsigned long long)g_ahead_made, (unsigned long long)g_ahead_presents, (unsigned long long)g_ahead_held,
+               g_ahead_copied / 1048576.0, (unsigned long long)g_ahead_used, g_ahead_tail / 1048576.0,
+               g_unused_bytes / 1048576.0);
     __atomic_store_n(&g_ahead, 0, __ATOMIC_RELEASE);
     g_ahead_budget = AHEAD_BYTES, g_unused_bytes = 0;
     g_job = 0, g_job_use = 0, g_reads = 0, g_scan_bytes = 0;

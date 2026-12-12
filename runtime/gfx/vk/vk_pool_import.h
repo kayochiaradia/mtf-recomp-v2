@@ -12,6 +12,9 @@ void vk_pool_bg_add(const uint8_t *lo, uint64_t id);
 void vk_pool_bg_stop(void);
 // Self-tests: 1 once the queue is empty and the helper is not importing; 0 after timeout_ns.
 int vk_pool_bg_idle(uint64_t timeout_ns);
+// 1 while a ticket waits or the helper is importing one (--vk-mirror-ahead holds its fills meanwhile,
+// vk-memory.md#mirror-ahead). Called without vk_pool.c's lock; does not wait.
+int vk_pool_bg_pending(void);
 
 // ---- vk_pool.c
 // The helper's work for one ticket: the pool imported if it still waits for the helper (not finalized, not imported
