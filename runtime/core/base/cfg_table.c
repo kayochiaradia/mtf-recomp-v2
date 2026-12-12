@@ -255,7 +255,7 @@ static const CfgOption OPTIONS[] = {
         "after its recording, in a command buffer run before it) or job (every pool read in the last "
         "three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)",
      -1, 0, NULL},
-    {"vk-mirror-early", "MTF_VK_MIRROR_EARLY", CFG_BOOL, "0", 0, 1,
+    {"vk-mirror-early", "MTF_VK_MIRROR_EARLY", CFG_BOOL, "1", 0, 1,
      "a pool's device-local mirror is made while the first job that reads it is recorded and filled "
         "just before that job runs, so its draws read GPU memory instead of the game's memory over the "
         "bus (vk-mirror-sync use only; 0: made after that job, which reads the pool in place, as before; "

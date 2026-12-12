@@ -848,7 +848,7 @@
         }
       ],
       "defaults": {
-        "vk-mirror-early": "false"
+        "vk-mirror-early": "true"
       }
     },
     {

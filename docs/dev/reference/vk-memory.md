@@ -153,7 +153,8 @@ two pools imported at their first use 6 %: the cost of recording some 10,000 dra
 job in parts, so the GPU starts on the first while the rest is recorded, would bring the frame toward the larger of
 the two instead of their sum (not done; `vk-backend.md` owns the job's recording).
 
-The default stays 0 until the owner's own session (plano-27's rule for a default); 1 is the proposal.
+The default is 1 since 2026-12-12 (the owner left the choice to the project that day): every quiet early run's court
+frame is shorter than every default run's and nothing else moved beyond the run-to-run spread; 0 keeps the earlier way.
 
 ### Copy mode
 
@@ -391,7 +392,7 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 `--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
 and when (`#mirror-refresh`); job is the way before 2026-12-11.
 
-`--vk-mirror-early 0|1` (`MTF_VK_MIRROR_EARLY`, default 0; a switch under Advanced, GPU memory): with `use`, a pool's
+`--vk-mirror-early 0|1` (`MTF_VK_MIRROR_EARLY`, default 1; a switch under Advanced, GPU memory): with `use`, a pool's
 mirror is made while the first job that reads it is recorded and that job reads it (`#mirror-early`); 0 makes it
 after that job, which reads the pool in place, as before.
 
@@ -468,7 +469,6 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   frame, 258 MiB in 48 ms in the intro after it): they stay with `--vk-mirror-early` (43.6 of the court frame's 95 ms of
   GPU work in the instrumented run of `#mirror-early`). Not done: making mirrors ahead, a few pools at each present of the loading screen,
   as the old project does (`docs/research/pool-mirrors-old-and-totk.md`), which would take them off that frame.
-- `--vk-mirror-early` is off by default until the owner's session (`#mirror-early`).
 
 ## Code files
 

@@ -412,7 +412,7 @@ version's `true` (on) reads as GPU-only when used, its `false` (off) as When mad
 the first frame that reads it, so that frame reads it from the card instead of over the bus: the first frame of a court
 takes less time on the graphics card. Off, the default for now, copies it after that frame, as before: for comparing.
 
-Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-early`.
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-early`.
 
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.
