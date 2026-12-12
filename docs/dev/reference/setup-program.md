@@ -13,7 +13,7 @@ The setup executable finds `tools/setup/run.py` and `tools/python/python.exe` (L
 ## Runner lifetime
 
 Windows starts the interpreter suspended and assigns it to a kill-on-close job before it runs.
-Linux starts a session with util-linux setsid. Each runner step has its own process group in that session.
+Linux uses util-linux setpriv to request SIGTERM on parent death and setsid to start a session. Each runner step has its own process group in that session.
 After requesting cancellation through a unique file, the supervisor can end the job or session.
 
 ## Options
@@ -40,10 +40,11 @@ checkpoint, then terminates its tree.
 | 112 | Incompatible, malformed or incomplete runner protocol |
 | 113 | Status found no ready marker (`not-prepared`) |
 | 114 | Status found stale preparation (`needs-update`) |
+| 115 | No prepare output for one hour. The supervisor stopped the tree. |
 | 120–125 | Runner outcome, forwarded by prepare (see setup-events) |
 
 `--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner.
-`--prepare` gives the runner the inherited stdout handle. Protocol lines appear as soon as the runner emits them.
+`--prepare` relays bytes directly to stdout and flushes each read, including partial lines. Scratch files go under the data folder.
 An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
 
 `--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup.
@@ -52,7 +53,16 @@ An explicit engine selection needs its matching licence tick even if an earlier 
 
 `--demo <state> --language en|pt-BR` opens a synthetic snapshot without starting preparation.
 The demo uses the embedded interpreter or `MTF_SETUP_PYTHON`. On Windows a developer with Pillow
-can set `MTF_SETUP_CAPTURE` to a PNG path to paint a 1280 by 800 client off screen and exit.
+can set `MTF_SETUP_CAPTURE` to a PNG path to paint a fully transparent 1280 by 800 client and exit.
+The committed pictures use Windows, Tk 8.6.15, fixed Tk scaling (4/3), Pillow 13, and the project's
+`fonts/standard.ttf` and `brand/logo-48.png` beside the developer binary. Capture reads just the
+window's client image. The [gallery](../../user/installing.md#screens) lists every state. For example:
+
+```powershell
+$env:MTF_SETUP_PYTHON = (Get-Command python).Source
+$env:MTF_SETUP_CAPTURE = 'build/progress-pt-BR.png'
+& './build/MTF-Setup.exe' --demo progress --language pt-BR
+```
 
 ## State machine
 

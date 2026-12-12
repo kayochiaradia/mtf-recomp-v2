@@ -15,3 +15,4 @@
 - `view.rs` turns the model into localized controls and text.
 - `widgets.py` draws those controls with Tk and sends input back over private pipes.
 - `demo.rs` supplies deterministic approval states without reading a game copy.
+- `relay.rs` forwards prepare output byte-for-byte and stops a silent runner after one hour.

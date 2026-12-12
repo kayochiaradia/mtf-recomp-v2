@@ -7,17 +7,21 @@ use crate::{
     package::Package,
     payload,
     protocol::Event,
-    tree,
+    relay,
 };
-use std::{process::Stdio, sync::atomic::AtomicBool};
+use std::{fs, io, sync::atomic::AtomicBool, time::Duration};
 
 pub fn prepare(pkg: &Package, o: &Options) -> Result<i32, Failure> {
     let _lock = payload::claim(&o.install)?;
     payload::install(&pkg.root, &o.install)?;
     let mut cmd = pkg.command();
-    cmd.args(o.args()).args(["--output", "recomplauncher"]).stdout(Stdio::inherit()).stderr(Stdio::inherit());
-    let (mut child, _tree) = tree::spawn(&mut cmd)?;
-    child.wait()?.code().ok_or_else(|| Failure::new("protocol", "--prepare", 112))
+    let temp = o.data().join("tmp");
+    fs::create_dir_all(&temp)?;
+    for name in ["TMPDIR", "TEMP", "TMP"] {
+        cmd.env(name, &temp);
+    }
+    cmd.args(o.args()).args(["--output", "recomplauncher"]);
+    relay::forward(cmd, io::stdout().lock(), Duration::from_secs(3600))
 }
 
 pub fn status(pkg: &Package, o: &Options) -> Result<i32, Failure> {

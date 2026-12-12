@@ -39,8 +39,8 @@ impl Package {
     pub fn command(&self) -> Command {
         #[cfg(unix)]
         let mut cmd = {
-            let mut cmd = Command::new("setsid");
-            cmd.arg(&self.python);
+            let mut cmd = Command::new("setpriv");
+            cmd.args(["--pdeathsig", "TERM", "--", "setsid"]).arg(&self.python);
             cmd
         };
         #[cfg(windows)]

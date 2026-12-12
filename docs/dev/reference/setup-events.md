@@ -281,7 +281,6 @@ the check step's input check immediately. Location checks writable folders, the 
 against the pending plan. These calls accept an unmarked destination before installation. Success ends with
 `done.result = "preview"`, exit 0. Previews never execute preparation steps or record consent.
 
-The Rust consumer decodes the version before the event type, preserves unknown fields and types
-for forward compatibility by ignoring them, and checks that the final process status matches
+The Rust consumer decodes the version before the event type, ignores additional fields and unknown event types, and checks that the final process status matches
 `done.exit`. Runner diagnostics and the supervisor's noise log are available in Details.
 See [the setup program](setup-program.md#runner-contract).

@@ -164,7 +164,7 @@ pub fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => (),
         }
     })();
-    if child.try_wait()?.is_none() {
+    if result.is_err() || deadline.is_some() || child.try_wait()?.is_none() {
         tree.kill()?;
         child.wait()?;
     }
