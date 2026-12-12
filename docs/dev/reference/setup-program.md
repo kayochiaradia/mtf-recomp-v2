@@ -43,7 +43,7 @@ checkpoint, then terminates its tree.
 | 115 | No prepare output for one hour. The supervisor stopped the tree. |
 | 120–125 | Runner outcome, forwarded by prepare. Operational errors such as in-use also propagate from status. See setup-events. |
 
-`--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner.
+`--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner. With no explicit data path or managed environment, status looks for the install's ready marker first and then the marker under recompdata.
 `--prepare` relays bytes directly to stdout and flushes each read, including partial lines. Scratch files go under the data folder.
 An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
 

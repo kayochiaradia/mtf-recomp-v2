@@ -109,6 +109,9 @@ fn status_checks_the_marker_then_the_plan() {
     assert_eq!(invoke(), (0, "prepared".into()));
     fs::write(p.0.join("stale"), "").unwrap();
     assert_eq!(invoke(), (114, "needs-update".into()));
+    fs::create_dir(p.0.join("recompdata")).unwrap();
+    fs::rename(p.0.join("game"), p.0.join("recompdata/game")).unwrap();
+    assert_eq!(invoke(), (0, "prepared".into()));
 }
 #[test]
 fn missing_tools_and_invalid_paths_have_actions() {

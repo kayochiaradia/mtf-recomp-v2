@@ -88,7 +88,13 @@ impl Options {
         let game = game.map(std::path::absolute).transpose()?;
         let data = data
             .or_else(|| env_data.filter(|v| !v.is_empty()).map(PathBuf::from))
-            .or_else(|| (mode == Mode::Prepare).then(|| install.join("recompdata")))
+            .or_else(|| {
+                let managed = install.join("recompdata");
+                let managed_status = mode == Mode::Status
+                    && !install.join("game/ready.json").is_file()
+                    && managed.join("game/ready.json").is_file();
+                (mode == Mode::Prepare || managed_status).then_some(managed)
+            })
             .map(std::path::absolute)
             .transpose()?;
         if mode == Mode::Prepare && data.as_ref().is_some_and(|p| p != &install && p != &install.join("recompdata")) {
