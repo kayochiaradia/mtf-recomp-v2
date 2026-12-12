@@ -110,12 +110,26 @@ wake flag and executes the x86 PAUSE instruction. Every 16 pauses it checks the 
 can extend the elapsed time beyond the budget. The waiter always checks for a grant under the kernel lock before
 entering the condition wait. [Kernel lock order](../../../runtime/core/kernel/README.md#lock-order)
 
-**The spin option is not measured in the game yet.** The baseline was measured on 2026-12-11, Windows 11,
-i9-11900K (8 cores, 16 threads), Free Play court route, `--wait-stats 1`. At the players' entrance, about seven
-116–134 ms frames each contained 14,300–15,100 mutex sleeps and 57–64 ms of summed hand-over time. In a match the
-mean was 0.18 mutex sleeps per frame. The supplied baseline did not identify the GPU, driver or commit. Compare the same
-route at zero and a positive budget. Fewer sleeps together with shorter entrance frames would support the change.
-More polling time with similar frame times would show extra CPU work without a demonstrated pacing benefit.
+Measured in the game on 2026-12-12: Windows 11 Pro 10.0.26200, i9-11900K (8 cores, 16 threads), RTX 5080, NVIDIA
+621.47, `avx2`, branch `sched-convoy` at `3dba816`, the court route of [Measurements](#measurements) with its options
+and `--wait-stats 1`, 127 s a run. The machine averaged 3.9 % CPU (at most 13.3 %) over the two minutes before the
+first pair and 1.4 % (2.4 %) before the last, and was held for these runs alone. The runs alternated.
+
+| Run | `--mutex-spin` | Entrance frames over 100 ms (ms) | Mean | Worst | Mutex sleeps / long frame | Spin hand-overs / long frame | Match frames over 25 ms |
+|---|---|---|---|---|---|---|---|
+| s0a | 0 | 117 126 114 115 119 124 130 | 120.7 | 130.2 | 14,393 | | 2 |
+| s50a | 50 | 119 121 111 104 111 107 123 | 113.7 | 123.3 | 8,987 | 4,855 | 2 |
+| s0b | 0 | 121 126 124 126 122 124 132 | 125.0 | 132.1 | 14,898 | | 0 |
+| s50b | 50 | 107 118 105 100 100 104 114 | 106.9 | 117.7 | 9,122 | 4,716 | 4 |
+| s0c | 0 | 123 131 122 119 126 124 136 | 125.9 | 136.1 | 14,894 | | 0 |
+| s50d | 50 | 110 122 106 105 102 107 109 | 108.7 | 121.8 | 9,100 | 4,880 | 1 |
+| s0d | 0 | 116 126 120 117 120 124 134 | 122.4 | 134.4 | 14,747 | | 5 |
+
+A fourth 50 µs run (s50c: mean 114.7, worst 127.2) is left out: another measurement started a game during it.
+At 50 µs a third of the sleeps become polled hand-overs, at about 10 ms of polling a long frame; each long frame is
+12 to 17 ms shorter, and the two sides' ranges do not overlap. Every run still has the same seven frames over
+100 ms. The match is the same (mean 16.7 ms, 0 to 5 frames over 25 ms either way), and so is the process CPU (105.6
+to 114.1 s a run). The option stays as it is, default 0: it shortens these frames without making them good.
 
 ### Address arbiter
 
@@ -285,8 +299,142 @@ counts of SVCs, sleeps, yields and waits (and waits that timed out), and its hos
 (`memory-budget.md#cpu-time`). The host stacks are a row of the memory account ("host stacks of the guest
 threads"): 256 MiB are reserved per thread and only what the thread's deepest call chain touched is committed.
 
+## Measurements
+
+The three scheduling options of this table (`priority-inherit`, `preempt-disable`, `async-preempt`) were measured
+on branch `sched-preempt` and are **not in this tree**: none changed the numbers, so they were not merged (the
+project's rule for an option without effect). Mentions of them below describe that branch.
+
+The three scheduling options on the court's entrance, 2026-12-11. Windows 11 Pro 10.0.26200, i9-11900K (8 cores, 16
+threads), RTX 5080, NVIDIA 621.47, `avx2`. The runtime was the commit that added this section, on branch
+`sched-preempt`, built before its log line for slow refused stops was added. The route is a scratch script (not in git, it
+drives a copy of a save): Free Play to a court and a CPU match. The options were `--gpu vulkan --gamepads 0
+--wait-stats 1 --perf-monitor off --window 0` (the picture drawn off-screen), for 127 s.
+
+Before and after each run, no other game process and no compiler was running ("quiet"). The configurations alternated:
+odd rounds ran none, `priority-inherit`, `preempt-disable`, `async-preempt`, then all three; even rounds ran them in
+reverse. A frame's time is the interval between two of the game's presents (`frames.tsv`). Tc is the first `past this
+device's limits` line after 60 s: the cut to the court. The entrance is [Tc+0.3, Tc+11.5) and the match
+[Tc+11.5, Tc+44.5). The 1% low is the mean of the match's slowest 1% of frames.
+
+| Run | Options | Entrance frames over 100 ms (ms) | Worst | Mutex sleeps / long frame | Hand-over ms / long frame | Match mean / 1% low (ms) |
+|---|---|---|---|---|---|---|
+| base-1 | none | 114 123 112 119 116 116 127 | 126.8 | 14,365 | 57.7 | 16.67 / 19.5 |
+| base-2 | none | 131 140 131 131 130 131 144 | 144.5 | 15,735 | 64.8 | 16.68 / 20.2 |
+| base-3 | none | 133 145 127 131 135 136 147 | 147.2 | 15,630 | 67.6 | 16.70 / 21.0 |
+| inh-1 | inherit | 123 127 119 120 120 123 134 | 134.1 | 14,873 | 61.9 | 16.70 / 21.6 |
+| inh-2 | inherit | 122 122 121 123 116 119 125 | 124.8 | 14,572 | 59.9 | 16.68 / 20.1 |
+| inh-3 | inherit | 123 139 124 129 137 206 180 | 206.5 | 14,935 | 71.0 | 16.71 / 21.9 |
+| dis-1 | disable | 125 130 123 130 124 128 142 | 141.8 | 15,205 | 64.3 | 16.68 / 19.9 |
+| dis-2 | disable | 124 131 126 123 118 120 131 | 131.3 | 15,075 | 62.5 | 16.75 / 24.3 |
+| dis-3 | disable | 126 149 124 126 130 126 141 | 148.7 | 15,340 | 64.8 | 16.71 / 21.5 |
+| asy-1 | async | 116 131 114 114 119 121 130 | 131.4 | 14,449 | 59.6 | 16.68 / 20.0 |
+| asy-2 | async | 122 138 125 145 125 125 136 | 145.5 | 14,933 | 65.2 | 16.72 / 23.7 |
+| asy-3 | async | 132 129 123 122 130 121 135 | 135.4 | 14,561 | 61.0 | 16.69 / 21.8 |
+| all-1 | all three | 125 139 129 123 131 131 141 | 141.3 | 15,474 | 65.5 | 16.67 / 18.9 |
+| all-2 | all three | 118 127 118 119 119 116 129 | 129.2 | 14,788 | 60.6 | 16.67 / 22.4 |
+| all-3 | all three | 123 135 126 121 125 128 139 | 139.1 | 15,053 | 63.0 | 16.67 / 22.1 |
+
+Every run ended with exit code 0 and no device lost, and its last picture (frame 6700) shows the match being played.
+The cut itself is one frame of 241 to 359 ms in every run. In asy-3 the load ended 3 s later. The route's button
+presses fall at fixed times, so its entrance ran 3.7 s longer and its last three long frames fell after Tc+11.5. With
+the fixed windows that run counts 4 frames, with a match 1% low of 39.5 ms. Its row uses [Tc+0.3, Tc+15.5) and
+[Tc+15.5, Tc+48.5). The opponent differs from run to run.
+
+- Every run has the same seven long frames, at nearly the same points of the entrance. Within one configuration the
+  worst frame spreads as much as between configurations (none: 126.8 to 147.2 ms). No option takes a frame under
+  100 ms, and none moves the sleeps (14,365 to 15,735) or the hand-over time (57.7 to 71.0 ms) per long frame.
+- In inh-3, the 206.5 ms frame holds one hand-over of 5.3 ms, a host wake-up late. Its 2 raised priorities cost
+  nothing measurable.
+- The options barely act during the entrance. Inheritance raised a priority 288 to 300 times over the 11 s, 0 to 2
+  per long frame, and spent 0.05 ms computing them. The convoy's waiters are almost never better than the owner.
+  The preemption-disable count deferred no request and SVC 0x36 gave up no core, in any run, over the whole run.
+  Asynchronous preemption interrupted no thread during the entrance and refused at most one stop.
+- Asynchronous preemption's 165 to 267 interrupts per run happen at boot and during the court's load. Its cost there
+  is 200 to 782 ms of stopped holders per run, with the kernel lock held ([Known problems](#known-problems)). asy-3
+  had both the most of it (772 ms) and the slowest load (62 frames over 40 ms). Other runs show the same spread
+  without the option (base-2: 33 frames).
+- Two diagnostic runs with the slow-stop log were made after the series. sp-asy-diag (quiet before and after)
+  presented only 6,433 frames in 127 s, against 7,253 to 7,470 for the others. From the cut on it ran at 30 to 43
+  frames a second, with command recording at 16.6 ms per frame against 8.6 to 8.8 ms, at the same GPU time. The cause
+  was not found. sp-asy-diag2, with the same executable, presented 7,253 frames; it was quiet before and another
+  worktree's compilers ran after it.
+
+The long frames remain bound by the mutex hand-over, about 15,000 host sleeps and 60 ms per frame. None of the three
+options engages there. In this runtime, they do not explain the earlier port's 80 to 94 ms entrance frames. The
+earlier port's own switches are measured in [the next section](#the-entrance-convoy-against-the-earlier-port).
+
+### The entrance convoy against the earlier port
+
+Measured 2026-12-12 on the machine and route above, branch `sched-convoy`. The diagnostic runs used a temporary
+per-mutex and per-function counter, now removed; the same counter was added to a scratch copy of the earlier port
+(the owner's previous runtime, from totk-pc-recomp). The earlier port ran with the owner's own settings. Its frame
+time is the interval between the game's present calls, the same quantity as `frames.tsv` here.
+
+**What the long frames are.** One guest mutex carries them: the lock of the game's allocator for NVN command memory.
+The game records command buffers on six worker threads (priority 42, core mask 0x3f). Each of them asks for more
+command memory through the NVN memory callback, which takes a chunk twice the size of the last one under that lock.
+When a recording is done, the game frees the chunks one by one, taking the lock once per chunk. In a long frame here:
+
+| Quantity, per long frame | This runtime | Earlier port |
+|---|---|---|
+| Mutex sleeps (ArbitrateLock) | 14,300–15,900 | 6,230–15,460 per burst (a burst can span two frames) |
+| Sleeps per worker | three workers 4,400–5,500, two about 300, one 24 | spread over all six |
+| Lock held, average | 2.8–4.9 µs | 3.2–6.1 µs |
+| Grant to the waiter holding the kernel lock again | 4.2–4.6 µs | 0.8–2.4 µs |
+| Kernel lock to a virtual core | 0.05 µs | not measured |
+| Hand-overs under 1 µs | 20–25 % | 60–75 % |
+| Long frames (game present to present) | 121–158 ms | 61–83 ms |
+
+Counted per cut-scene with a function counter, both ports do the same guest work: 10,631 against 9,588 chunk
+allocations, 5,749 against 6,350 free passes, 11,365 against 13,552 callbacks, about 20,000 lock acquisitions. This
+runtime sleeps on 70–75 % of them, the earlier port on about 45 %. Its kernel is built the same way: ArbitrateLock
+and ArbitrateUnlock under one kernel lock (an SRW lock), one condition variable per thread, an infinite wait,
+ownership handed to the best waiter, the virtual core given up before the wait. A hand-over under 1 µs catches a
+waiter that has not yet gone to sleep in the host; the rest pay a host wake-up of about 4–5 µs each, and the waiters
+queue behind each other (a lock convoy). Why the earlier port's waiters are caught awake more often is **not found**.
+
+Switched one at a time, none of these is the cause:
+
+| Candidate | Run | Result |
+|---|---|---|
+| 1 ms timer resolution (`timeBeginPeriod`, the earlier port's default) | earlier port with it off | same bursts, worst 82 ms, no frame over 100 ms |
+| Power throttling opt-out (EcoQoS, always on in the earlier port) | this runtime with it on | long frames 137–158 ms, 15,865 sleeps, 20 % under 1 µs |
+| The foreground window (the earlier port takes the focus) | earlier port never activated; this runtime `--window 1 --window-focus 1` | earlier port: bursts 6,230–15,457, 65–75 % under 1 µs, worst 82.7 ms; here: 141–152 ms, 15,497 sleeps, 20 %, 4.55 µs |
+| NVN command-memory accounting (each record counted as 8-byte words here, the console's sizes there) | function counter, above | the same number of callbacks and allocations |
+| SleepThread rounding | timed sleeps per long frame | about 25, on other threads |
+| Guest memory committed on a fault | commits during the entrance | 1 to 5 ([Memory](memory.md#physical-memory)) |
+
+#### Measured and removed
+
+Temporary switches built for these runs, each removed because it did not shorten the long frames:
+
+- The 1 ms timer resolution and the power-throttling opt-out, as the earlier port does them (numbers above).
+- Waiters that poll whatever the owner does (50 µs, one run) remove the host wake-ups: 97 % of hand-overs under 1 µs
+  (0.22 µs), 67 mutex sleeps in the whole entrance. The frames got worse: 15 over 100 ms (worst 814 ms), and the run
+  presented 6,406 frames against about 7,400, because six polling workers take host CPU from the owners.
+- Committing alias pages when they are mapped, as the earlier port does: [Memory](memory.md#physical-memory).
+
+What `--mutex-spin` does here: [Mutex spin](#mutex-spin).
+
+SleepThread, asked against taken, one run, 28,546 sleeps (Windows rounds a wait up to whole milliseconds and the
+kernel lock is taken again after it):
+
+| Asked | Sleeps | Asked, average | Taken, average |
+|---|---|---|---|
+| under 100 µs | 5 | 66 µs | 836 µs |
+| 100 µs – 1 ms | 36 | 471 µs | 1,319 µs |
+| 1–2 ms | 111 | 1.12 ms | 1.91 ms |
+| 2–5 ms | 464 | 3.81 ms | 4.55 ms |
+| 5–10 ms | 25,549 | 5.17 ms | 5.76 ms |
+| 10–17 ms | 4,078 | 13.5 ms | 14.2 ms |
+
 ## Known problems
 
+- The players' entrance has about seven frames of 120 to 160 ms, where the earlier port has 61 to 83 ms: a lock
+  convoy on the game's command-memory allocator, about 15,000 host wake-ups a frame
+  ([Measurements](#the-entrance-convoy-against-the-earlier-port)). Why the earlier port, with the same kernel design
+  and the same guest work, catches more waiters awake is not found.
 - No timer preemption or round-robin among equal priorities; a later phase adds them if a game depends on them.
 - The boot stub's unpackers still race `main` as they do on the console: StartThread's wait removes the late host
   thread, not the race. With `ipc-yield=0` the unpacker on core 0 (`main`'s core) runs only when `main` gives the core

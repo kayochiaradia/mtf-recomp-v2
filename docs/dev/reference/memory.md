@@ -68,6 +68,17 @@ their detail in either mode. On the Free Play court load (2026-12-11, i9-11900K,
 `cd08c61`), the previous default flushed 10,243 successful map lines between 77.0 and 80.08 s in final-4. This is a
 count of log writes. The effect on loading time still needs a paired run.
 
+The commits these maps cause, measured 2026-12-12 on the same machine and route (branch `sched-convoy`, a temporary
+counter, now removed), in six runs: 12,700 to 13,050 commits a run, every one in the alias region and none in the
+heap; 11,100 to 11,450 of them from a fault, and 3 to 5 with the kernel lock held (0.1 ms in all). About 770 to 810
+fall in the first 1.5 s of the Controls screen (1.06 to 2.74 s summed, single commits up to 37 ms) and 10,000 to
+10,950 in the white screen before the court (0.35 to 7.1 s summed, run to run); the players' entrance has 1 to 5.
+They do not cause the entrance's long frames ([Threads](threads.md#the-entrance-convoy-against-the-earlier-port)).
+The earlier port committed the heap at SetHeapSize and an alias range when it was mapped. Committing at the map here
+(a temporary switch, one run): the same number of commits, now under the books' lock, so a white screen of 9.0 s
+with 2.5 s (Controls) and 5.3 s (white) of kernel-lock waits, the entrance unchanged (4 frames over 100 ms, worst
+137 ms), private commit peak 8,076 MiB against 8,032 to 8,272 MiB lazily. Not kept.
+
 ### Stack moves
 
 `svcMapMemory(dst, src, size)` moves a thread stack into the stack region from the heap, the alias region, or a
