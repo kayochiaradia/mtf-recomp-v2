@@ -10,3 +10,4 @@
 - `headless.rs` runs prepare and status for other programs.
 - `payload.rs` installs the packaged runtime files under a folder lock.
 - `main.rs` chooses the interface language and dispatches the requested mode.
+- `model.rs` gates wizard transitions on preview results and derives progress and retry state.

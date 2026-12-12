@@ -3,6 +3,7 @@
 pub mod engine;
 pub mod headless;
 pub mod messages;
+pub mod model;
 pub mod options;
 pub mod package;
 pub mod payload;

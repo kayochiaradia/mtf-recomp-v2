@@ -47,3 +47,16 @@ checkpoint, then terminates its tree.
 An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
 
 `--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup.
+
+## State machine
+
+Welcome loads the fresh plan. Continue opens Copy. Selecting a file or folder runs its check immediately.
+A successful check enables Location. Changing the destination checks it again. Refusals stay on the page
+where the player can correct the path. Location advances to Engines when the runner supplies offers, or
+directly to Progress. Each offer starts unchecked. Progress accepts updates during the cancel confirmation.
+Keeping the run returns to Progress. A successful run opens Done, an error opens Failed and Retry restarts
+from the failed step when the runner names one. A completed run wins a race with the cancel dialog.
+
+The elapsed clock starts on each install attempt. Three consecutive samples at least three seconds apart
+with positive rates within 25 percent of each other enable the remaining-time estimate. A stall hides it.
+The bar retains the highest reported overall fraction and the current step shows counts only when supplied.
