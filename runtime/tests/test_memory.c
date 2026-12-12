@@ -1,12 +1,14 @@
 // Self-tests of the memory SVCs: heap, permissions, map / unmap (a stack move), QueryMemory, GetInfo's memory ids.
 // doc: docs/dev/reference/memory.md#how-to-test-it
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "base/cfg.h"
 #include "base/result.h"
 #include "kernel/kernel.h"
 #include "memory/mem.h"
+#include "platform/platform.h"
 #include "selftest.h"
 
 static MemInfo query(Cpu *c, uint64_t addr) {
@@ -252,7 +254,241 @@ static void t_fast_check(Cpu *c) {
     cfg_set("mem-check", was, "self-test");
 }
 
+#ifdef _WIN32
+// The committed runs the host reports over [next, end): each a private run of `unit` bytes (the last may be shorter).
+typedef struct { uint64_t next, end, unit, runs; } RunCheck;
+static int check_run(void *ctx, const PlatMemRegion *r) {
+    RunCheck *run = ctx;
+    if (r->base + r->size <= run->next) return 1;
+    uint64_t want = run->end - run->next < run->unit ? run->end - run->next : run->unit;
+    CHECK_EQ(r->base, run->next);
+    CHECK_EQ(r->size, want);
+    CHECK_EQ(r->kind, PLAT_MEM_PRIVATE);
+    run->next = r->base + r->size, run->runs++;
+    return run->next < run->end;
+}
+
+// The guest's view of memory over the host's reservation pieces, the same with --vk-pool-run-break 0 and 1 (run it
+// with each): three pieces of alias pages mapped 2 MiB at a time read as one mapping; the host reports one committed
+// run per piece (1) or one run (0); the written pages on both sides of both boundaries, exactly, before and after a
+// reset; a stack move over two boundaries; a protection refused at an unmapped page past a boundary leaves the page
+// before it writable; pages unmapped and mapped again read zero.
+// doc: docs/dev/reference/memory.md#bounded-reservations
+static void t_pool_blocks(Cpu *c) {
+    const uint64_t P = MEM_RUN_BREAK_PIECE, K = 4096, a = mem_region("alias").base + (768ull << 20), n = 3 * P;
+    for (uint64_t off = 0; off < n; off += 2ull << 20) {
+        CHECK_EQ(mem_map_physical(a + off, 2ull << 20), 0);
+        *(volatile uint8_t *)(uintptr_t)(a + off) = 7;   // committed by the fault hook, 2 MiB at a time
+    }
+    MemInfo mi = query(c, a);
+    CHECK_EQ(mi.base, a);
+    CHECK_EQ(mi.size, n);
+    CHECK_EQ(mi.perm, MEM_PERM_RW);
+    RunCheck runs = {a, a + n, cfg_bool("vk-pool-run-break") ? P : n, 0};
+    plat_mem_walk(check_run, &runs, 0);
+    CHECK_EQ(runs.next, a + n);
+
+    uint64_t *pages = malloc((n / K + 1) * sizeof *pages);
+    CHECK(pages != NULL);
+    if (!pages) return;
+    CHECK(plat_mem_written(a, n, pages, 1) >= 0);
+    const uint64_t at[] = {P / 2, P - K, P, 2 * P - K, 2 * P, 3 * P - K};
+    for (int i = 0; i < 6; i++) *(volatile uint8_t *)(uintptr_t)(a + at[i]) = (uint8_t)(i + 1);
+    for (int reset = 0; reset <= 1; reset++) {
+        CHECK_EQ(plat_mem_written(a, n, pages, reset), 6);
+        for (int i = 0; i < 6; i++) CHECK_EQ(pages[i], a + at[i]);
+    }
+    CHECK_EQ(plat_mem_written(a, n, pages, 0), 0);
+    *(volatile uint8_t *)(uintptr_t)(a + P - K) = 1, *(volatile uint8_t *)(uintptr_t)(a + P) = 2;
+    CHECK_EQ(plat_mem_written(a + P - 2 * K, 4 * K, pages, 1), 2);   // a range over one boundary
+    CHECK_EQ(pages[0], a + P - K);
+    CHECK_EQ(pages[1], a + P);
+    CHECK_EQ(plat_mem_written(a, n, pages, 0), 0);
+    free(pages);
+
+    uint64_t src = a + P - K, dst = mem_region("stack").base + 4 * P - K;
+    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)src;
+    p[5] = 11, p[8197] = 33;
+    CHECK_EQ(st_svc(c, 0x04, 3, dst, src, 4 * K), 0);   // commit and reprotect over both boundaries
+    CHECK_EQ(query(c, src).perm, MEM_PERM_NONE);
+    CHECK_EQ(*(uint8_t *)(uintptr_t)(dst + 8197), 33);
+    *(uint8_t *)(uintptr_t)(dst + 8197) = 44;
+    CHECK_EQ(st_svc(c, 0x05, 3, dst, src, 4 * K), 0);
+    CHECK_EQ(query(c, src).perm, MEM_PERM_RW);
+    CHECK_EQ(p[5], 11);
+    CHECK_EQ(p[8197], 44);
+    CHECK_EQ(mem_unmap_physical(src + K, K), 0);   // the first page past the boundary
+    CHECK_EQ(query(c, src + K).state, MEM_FREE);
+    CHECK(!plat_mem_protect(src, 2 * K, PLAT_PROT_READ));
+    p[5] = 9;   // the refusal past the boundary left the page before it writable
+    CHECK_EQ(mem_unmap_physical(src, K), 0);
+    CHECK_EQ(mem_map_physical(src, 2 * K), 0);
+    CHECK_EQ(p[5], 0);
+    CHECK_EQ(p[4096], 0);
+    CHECK_EQ(p[8197], 44);
+    CHECK_EQ(mem_unmap_physical(a, n), 0);
+}
+
+// What one sequence of platform calls answered over [B, B + 4.5 pieces), relative to B (t_blocks_twin).
+typedef struct {
+    int ok[11], runs;
+    uint64_t run[8][2];   // the committed runs the host reports after the first commit: offset, size
+    int64_t got[3];
+    uint64_t pages[3][8];
+    uint8_t zero, file_same;
+    uint64_t committed;
+} TwinTrace;
+
+typedef struct { uint64_t lo, hi, base; TwinTrace *t; } RunList;
+static int list_run(void *ctx, const PlatMemRegion *r) {
+    RunList *l = ctx;
+    if (r->base + r->size <= l->lo) return 1;
+    if (r->base >= l->hi) return 0;
+    if (l->t->runs < 8) l->t->run[l->t->runs][0] = r->base - l->base, l->t->run[l->t->runs][1] = r->size;
+    l->t->runs++;
+    return 1;
+}
+
+static void twin_run(uint64_t B, uint64_t P, const char *file, TwinTrace *t) {
+    const uint64_t K = 4096, n = 4 * P + P / 2, lo = P - 4 * K, hi = 4 * P + 4 * K;
+    int k = 0;
+    memset(t, 0, sizeof *t);
+    uint64_t *pages = malloc((n / K + 1) * sizeof *pages);
+    CHECK(pages != NULL);
+    if (!pages) return;
+    t->ok[k++] = plat_mem_commit(B + lo, hi - lo);   // over the boundaries at P, 2P, 3P and 4P
+    RunList runs = {B + lo, B + hi, B, t};
+    plat_mem_walk(list_run, &runs, 0);
+    t->ok[k++] = plat_mem_written(B, n, pages, 1) >= 0;
+    const uint64_t at[] = {P - K, P, 2 * P - K, 2 * P, 3 * P - K, 3 * P, 4 * P - K, 4 * P};
+    for (int i = 0; i < 8; i++) *(volatile uint8_t *)(uintptr_t)(B + at[i]) = (uint8_t)(i + 1);
+    const uint64_t q[3][3] = {{0, n, 0}, {P - 2 * K, 2 * P + 2 * K, 1}, {0, n, 0}};   // from, to, reset
+    for (int i = 0; i < 3; i++) {
+        t->got[i] = plat_mem_written(B + q[i][0], q[i][1] - q[i][0], pages, (int)q[i][2]);
+        for (int64_t j = 0; j < t->got[i] && j < 8; j++) t->pages[i][j] = pages[j] - B;
+    }
+    free(pages);
+    t->ok[k++] = plat_mem_protect(B + P - K, 2 * K, PLAT_PROT_READ);
+    t->ok[k++] = plat_mem_protect(B + P - K, 2 * K, PLAT_PROT_RW);
+    *(volatile uint8_t *)(uintptr_t)(B + P) = 0x44;   // writable again past the boundary
+    t->ok[k++] = plat_mem_decommit(B + 2 * P, K);
+    t->ok[k++] = plat_mem_protect(B + 2 * P - K, 2 * K, PLAT_PROT_READ);   // refused: 2P is not committed
+    *(volatile uint8_t *)(uintptr_t)(B + 2 * P - K) = 0x55;   // and nothing changed before it
+    t->ok[k++] = plat_mem_commit(B + 2 * P, K);
+    t->zero = *(volatile uint8_t *)(uintptr_t)(B + 2 * P) == 0;   // committed again: zero
+    // kernel I/O through one buffer over the boundary at 3P: a file written from it and read back into it
+    uint8_t *buf = (uint8_t *)(uintptr_t)(B + 3 * P - 32 * K);
+    for (uint64_t i = 0; i < 64 * K; i++) buf[i] = (uint8_t)(i * 7 + 3);
+    t->ok[k++] = plat_file_write(file, buf, 64 * K);
+    memset(buf, 0, 64 * K);
+    PlatFile *f = plat_file_open(file);
+    t->ok[k++] = f && plat_file_pread(f, buf, 64 * K, 0) == (int64_t)(64 * K);
+    if (f) plat_file_close(f);
+    t->file_same = 1;
+    for (uint64_t i = 0; i < 64 * K; i++) t->file_same &= buf[i] == (uint8_t)(i * 7 + 3);
+    t->ok[k++] = plat_mem_decommit(B + lo, hi - lo);
+    uint64_t resident;
+    t->ok[k++] = plat_mem_usage(B, n, &t->committed, &resident);
+}
+
+// The platform's divided reservations against one reservation, the same calls on both, whatever --vk-pool-run-break
+// says (so the gate runs it): the committed run ends at each piece's boundary (one run on the twin), and commits,
+// write tracking (exact pages, with and without reset, over the whole and over two boundaries), protections (one
+// refused at an uncommitted page past a boundary), decommits and a file written and read through one buffer over a
+// boundary answer the same on both. doc: docs/dev/reference/memory.md#bounded-reservations
+static void t_blocks_twin(Cpu *c) {
+    (void)c;
+    const uint64_t P = MEM_RUN_BREAK_PIECE, K = 4096, n = 4 * P + P / 2;
+    const uint64_t base[2] = {0x5100000000ull, 0x5200000000ull};   // divided, whole: free in the guest's layout
+    PlatMemBlocks counts = {0};
+    int ok = plat_mem_reserve_blocks(base[0], n, P, &counts);
+    CHECK(ok);
+    CHECK_EQ(counts.split, 2);   // two pairs; the half-piece tail is one reservation of its own
+    CHECK_EQ(counts.fallbacks, 0);
+    ok = ok && plat_mem_reserve(base[1], n);
+    CHECK(ok);
+    char dir[1100], file[1200];
+    CHECK(st_folder("blocks", dir, sizeof dir) && plat_mkdir_p(dir));
+    snprintf(file, sizeof file, "%s/span.bin", dir);
+    TwinTrace t[2];
+    for (int i = 0; ok && i < 2; i++) twin_run(base[i], P, file, &t[i]);
+    if (ok) {
+        // the divided twin's runs end at every boundary: [P-16K, P), three whole pieces, [4P, 4P+16K); the other's
+        // is one run
+        const uint64_t lo = P - 4 * K, hi = 4 * P + 4 * K, runs[5][2] = {{lo, 4 * K}, {P, P}, {2 * P, P}, {3 * P, P},
+                                                                         {4 * P, 4 * K}};
+        CHECK_EQ(t[0].runs, 5);
+        for (int j = 0; j < 5 && j < t[0].runs; j++) {
+            CHECK_EQ(t[0].run[j][0], runs[j][0]);
+            CHECK_EQ(t[0].run[j][1], runs[j][1]);
+        }
+        CHECK_EQ(t[1].runs, 1);
+        CHECK_EQ(t[1].run[0][0], lo);
+        CHECK_EQ(t[1].run[0][1], hi - lo);
+        const int want_ok[11] = {1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1};   // the fifth protection is the refused one
+        const uint64_t want[3][8] = {{P - K, P, 2 * P - K, 2 * P, 3 * P - K, 3 * P, 4 * P - K, 4 * P},
+                                     {P - K, P, 2 * P - K, 2 * P},
+                                     {3 * P - K, 3 * P, 4 * P - K, 4 * P}};
+        const int64_t want_got[3] = {8, 4, 4};
+        for (int i = 0; i < 2; i++) {
+            for (int j = 0; j < 11; j++) CHECK_EQ(t[i].ok[j], want_ok[j]);
+            for (int j = 0; j < 3; j++) {
+                CHECK_EQ(t[i].got[j], want_got[j]);
+                for (int m = 0; m < want_got[j]; m++) CHECK_EQ(t[i].pages[j][m], want[j][m]);
+            }
+            CHECK(t[i].zero);
+            CHECK(t[i].file_same);
+            CHECK_EQ(t[i].committed, 0);   // all of it decommitted at the end
+        }
+    }
+    for (int i = 0; i < 2; i++) plat_mem_release(base[i], n);
+    for (int i = 0; ok && i < 2; i++) {   // given back whole: the same range can be reserved again
+        CHECK(plat_mem_reserve(base[i], n));
+        plat_mem_release(base[i], n);
+    }
+}
+
+// The refusals plat_mem_reserve_blocks handles: a half refused (the pair kept as one reservation, still tracked), and
+// an address taken by someone else in a later pair (the pieces made before it given back, the region refused).
+static void t_block_fallback(Cpu *c) {
+    (void)c;
+    const uint64_t a = 0x5000000000ull, pair = 65536;
+    PlatMemBlocks counts = {0};
+    // Halves of 32 KiB: the second is refused (a reservation starts at a multiple of 64 KiB), so the pair is
+    // reserved whole at the same address, with write tracking.
+    int ok = plat_mem_reserve_blocks(a, pair, pair / 2, &counts);
+    CHECK(ok);
+    if (!ok) return;
+    CHECK_EQ(counts.split, 0);
+    CHECK_EQ(counts.fallbacks, 1);
+    CHECK(plat_mem_commit(a, pair));
+    uint64_t pages[16];
+    *(volatile uint8_t *)(uintptr_t)(a + pair - 1) = 5;
+    CHECK_EQ(plat_mem_written(a, pair, pages, 1), 1);
+    CHECK_EQ(pages[0], a + pair - 4096);
+    plat_mem_release(a, pair);
+
+    // Something else holds the third pair: the region is refused, its owner keeps it, the first pair is free again.
+    ok = plat_mem_reserve(a + 2 * pair, pair);
+    CHECK(ok);
+    if (!ok) return;
+    CHECK(!plat_mem_reserve_blocks(a, 4 * pair, pair, &counts));
+    CHECK_EQ(counts.split, 0);
+    CHECK_EQ(counts.fallbacks, 1);
+    ok = plat_mem_reserve(a, 2 * pair);
+    CHECK(ok);
+    if (ok) plat_mem_release(a, 2 * pair);
+    CHECK(plat_mem_commit(a + 2 * pair, pair));
+    plat_mem_release(a + 2 * pair, pair);
+}
+#endif
+
 const SelfTest st_memory[] = {
+#ifdef _WIN32
+    {"memory-pool-blocks", NULL, t_pool_blocks},
+    {"memory-blocks-twin", NULL, t_blocks_twin},
+    {"memory-block-fallback", NULL, t_block_fallback},
+#endif
     {"memory-physical", NULL, t_physical},
     {"memory-heap-query", NULL, t_heap_query},
     {"memory-permission", NULL, t_permission},

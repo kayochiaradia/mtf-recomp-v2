@@ -653,6 +653,14 @@ void nvn_h_nvnMemoryPoolInitialize(Cpu *c);
 void nvn_h_nvnMemoryPoolFinalize(Cpu *c);
 
 typedef struct { VkSpan s; uint32_t value; } FillCtx;
+// The allocation bases of the committed host pages on both sides of an address (0: not committed).
+typedef struct { uint64_t seam, before, after; } SeamBases;
+static int seam_bases(void *ctx, const PlatMemRegion *r) {
+    SeamBases *b = ctx;
+    if (r->base < b->seam && b->seam - r->base <= r->size) b->before = r->alloc_base;
+    if (r->base <= b->seam && b->seam - r->base < r->size) b->after = r->alloc_base;
+    return r->base <= b->seam;
+}
 static void fill_on_replay(void *arg) {
     const FillCtx *f = arg;
     VkCommandBuffer cb = vk_sync_one_shot_begin();
@@ -678,7 +686,10 @@ static void t_vk_import(Cpu *c) {
     gfx_backend_set(be);
     uint64_t validation_before = vk_backend_validation_count();
     MemRange al = mem_region("alias");
-    uint64_t a = al.base + al.size - (256ull << 20), n = 16ull << 20;
+    // The pool straddles a boundary of the host's reservation pieces: with --vk-pool-run-break 1 (Windows) one import
+    // spans two reservations, and one fill writes both sides of it (memory.md#bounded-reservations).
+    uint64_t n = 16ull << 20, seam = al.base + al.size - (256ull << 20), a = seam - n / 2;
+    CHECK_EQ((seam - al.base) % MEM_RUN_BREAK_PIECE, 0);   // a piece's first byte
     CHECK_EQ(mem_map_physical(a, n), 0);   // marked mapped; no page committed yet
     uint8_t *obj = (uint8_t *)(uintptr_t)st_alloc(0x100), b[0x40] = {0};
     uint32_t flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
@@ -686,12 +697,20 @@ static void t_vk_import(Cpu *c) {
     c->x[0] = (uint64_t)(uintptr_t)obj, c->x[1] = (uint64_t)(uintptr_t)b;
     nvn_h_nvnMemoryPoolInitialize(c);
     CHECK_EQ(c->x[0], 1);
+#ifdef _WIN32
+    SeamBases sb = {seam, 0, 0};   // the pool is committed now: two reservations with the option, one without
+    plat_mem_walk(seam_bases, &sb, 0);
+    CHECK(sb.before && sb.after);
+    if (cfg_bool("vk-pool-run-break")) CHECK(sb.before != sb.after);
+    else CHECK_EQ(sb.before, sb.after);
+#endif
     VkSpan s = {0};
-    CHECK(vk_pool_span(a + 0x1000, 256, &s));
+    CHECK(vk_pool_span(seam - 128, 256, &s));
     if (s.buf) {
         FillCtx f = {s, 0x5A5A1234u};
         vk_sync_on_replay(fill_on_replay, &f);
-        CHECK_EQ(*(volatile uint32_t *)(uintptr_t)(a + 0x10fc), 0x5A5A1234u);   // the GPU wrote the game's bytes
+        CHECK_EQ(*(volatile uint32_t *)(uintptr_t)(seam - 128), 0x5A5A1234u);
+        CHECK_EQ(*(volatile uint32_t *)(uintptr_t)(seam + 124), 0x5A5A1234u);   // same import, next reservation
     }
     VkBuf big;   // an allocation of its own (16 MiB), not carved from a block made before the import
     int ok = vk_buf_make(&big, 16u << 20, VK_BUFFER_USAGE_TRANSFER_DST_BIT,

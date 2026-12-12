@@ -301,6 +301,9 @@ test_memory.c`:
 
 | Test | Checks |
 |---|---|
+| `memory-pool-blocks` (Windows; run it with `--vk-pool-run-break 0` and `1`, the gate runs 0) | Three pieces of alias pages mapped 2 MiB at a time: one guest mapping; one committed host run per piece (1) or one run (0); the exact written pages on both sides of both boundaries before and after a reset, and over one boundary; a stack move over two boundaries; a protection refused past a boundary leaves the page before it writable; unmapped pages read zero when mapped again |
+| `memory-blocks-twin` (Windows, whatever the option says) | A region divided by `plat_mem_reserve_blocks` and one reservation of the same size given the same calls: runs end at every boundary on the divided one only; commits, exact written pages (whole, over two boundaries with reset, what the reset left), protections (one refused at an uncommitted page past a boundary, the page before it still writable), zero after a decommit, a file written from and read into one buffer over a boundary, the committed bytes: the same answers on both |
+| `memory-block-fallback` (Windows) | A refused half (32 KiB halves: a reservation starts at a multiple of 64 KiB): the pair reserved whole, still tracked; an address taken in a later pair: the region refused, its owner keeps it, the earlier pieces given back |
 | `memory-physical` | MapPhysicalMemory in the alias region (2 MiB at alias + 0x10000000), contents kept, GetInfo 7 used memory, unmap, zero on remap |
 | `memory-heap-query` | QueryMemory: the heap Normal RW where GetInfo puts it, Free past its end, a module's code Code RX, the end of the space Inaccessible |
 | `memory-permission` | SetMemoryPermission and SetMemoryAttribute on module data, the lock, the errors |
