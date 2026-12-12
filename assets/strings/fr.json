@@ -293,6 +293,8 @@
   "setting.vk-serial.label": "Attendre chaque tâche GPU",
   "setting.vk-serial.help": "Attend la fin de chaque tâche graphique avant la suivante, pour que celle sur laquelle le GPU échoue soit identifiée dans le journal. Beaucoup plus lent. Désactivé (par défaut) : les tâches peuvent se chevaucher.",
 
+  "setting.vk-temporal-facts.label": "Première image à tracer",
+  "setting.vk-temporal-facts.help": "Après le redémarrage, enregistre pendant 600 images les données de caméra et de profondeur à partir de cette image. La valeur 0 désactive l’enregistrement.",
   "setting.frame-link.label": "Suivre entrée et image",
   "setting.frame-link.help": "Après le redémarrage, enregistre le moment où le jeu lit un changement sur la manette et celui où l’image est présentée.",
   "setting.wait-stats.label": "Mesurer les attentes des threads",

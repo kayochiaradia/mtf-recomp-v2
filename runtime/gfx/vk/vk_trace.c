@@ -14,6 +14,7 @@
 #include "base/log.h"
 #include "base/png.h"
 #include "vk_exec.h"
+#include "vk_temporal.h"
 #include "vk_int.h"
 
 enum { MAX_NOTED = 1024 };   // a 3D scene uses ~100 views before the UI's
@@ -349,6 +350,7 @@ void vk_trace_present(const GfxPresent *p) {
             pixel_log();
         }
     }
+    if (vk_temporal_first) vk_temporal_present(p);
     g_cur = p->frame + 1;
     g_shot_selected = g_shots && vk_shot_selected(g_shots, g_cur);
 }

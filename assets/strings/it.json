@@ -293,6 +293,8 @@
   "setting.vk-serial.label": "Attendi ogni lavoro della GPU",
   "setting.vk-serial.help": "Attende la fine di ogni lavoro grafico prima del successivo, così quello su cui la GPU fallisce viene indicato nel log. Molto più lento. Disattivato (impostazione predefinita): i lavori possono sovrapporsi.",
 
+  "setting.vk-temporal-facts.label": "Fotogramma iniziale",
+  "setting.vk-temporal-facts.help": "Dopo il riavvio, registra per 600 fotogrammi i dati della telecamera e della profondità a partire da questo fotogramma. Imposta 0 per disattivare la registrazione.",
   "setting.frame-link.label": "Traccia i comandi fino all’immagine",
   "setting.frame-link.help": "Dopo il riavvio, registra quando il gioco legge un cambiamento sul controller e quando viene presentata l’immagine.",
   "setting.wait-stats.label": "Misura le attese dei thread",

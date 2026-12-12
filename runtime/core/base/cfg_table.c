@@ -52,11 +52,11 @@ static const CfgOption OPTIONS[] = {
      -1, 0, NULL},
     {"frame-link", "MTF_FRAME_LINK", CFG_BOOL, "0", 0, 1,
      "trace controller reads, game steps, render jobs and flips (frame-pipeline.md#frame-link)",
-     45, 0, NULL},
+     46, 0, NULL},
     {"wait-stats", "MTF_WAIT_STATS", CFG_BOOL, "0", 0, 1,
      "measure kernel sleeps, mutex hand-over latency and kernel-lock contention "
         "(threads.md#wait-counters)",
-     46, 0, NULL},
+     47, 0, NULL},
     {"trace-ipc", "MTF_TRACE_IPC", CFG_BOOL, "0", 0, 1,
      "log every IPC request, RomFS reads with their offset and size (the first of each service and "
         "command is always logged; tools/survey/cra.py reads names the files read)",
@@ -82,7 +82,7 @@ static const CfgOption OPTIONS[] = {
      -1, 0, NULL},
     {"ipc-yield", "MTF_IPC_YIELD", CFG_BOOL, "1", 0, 1,
      "a guest thread waiting for a system service gives its core up, as on the console (threads.md)",
-     48, 0, NULL},
+     49, 0, NULL},
     {"thread-start-wait", "MTF_THREAD_START_WAIT", CFG_INT, "1000", 0, 60000,
      "ms svcStartThread waits at most for the new thread's host thread to reach the scheduler (to "
         "hold a core or wait for one), as the console's StartThread returns with the thread on it; past "
@@ -116,7 +116,7 @@ static const CfgOption OPTIONS[] = {
     {"hid-batch", "MTF_HID_BATCH", CFG_BOOL, "1", 0, 1,
      "hid writes a sampling round into the game's read-only shared memory as one run (0: each write "
         "changes the pages' protection twice, as before; input.md)",
-     47, 0, NULL},
+     48, 0, NULL},
     {"gpu", "MTF_GPU", CFG_STR, "null", 0, 0,
      "the graphics back end: null (no GPU; gfx-backend.md) or vulkan (vk-backend.md; "
         "docs/user/graphics.md)",
@@ -211,6 +211,14 @@ static const CfgOption OPTIONS[] = {
      "a shader not translated yet: 0 its draws are skipped (logged), 1 translated on a worker (a "
         "development PC with the tools), 2 translated before the draw",
      -1, 0, "0"},
+    {"vk-temporal-facts", "MTF_VK_TEMPORAL_FACTS", CFG_INT, "0", 0, 1000000,
+     "first frame of the Vulkan temporal census in the run log folder (0: off, "
+        "vk-backend.md#temporal-census)",
+     45, 0, NULL},
+    {"vk-temporal-frames", "MTF_VK_TEMPORAL_FRAMES", CFG_INT, "600", 1, 100000,
+     "with --vk-temporal-facts: how many frames the census records from the first one before it "
+        "closes its file (vk-backend.md#temporal-census)",
+     -1, 0, NULL},
     {"vk-trace", "MTF_VK_TRACE", CFG_INT, "0", 0, 100000000,
      "log what the Vulkan back end did with each command of this frame and save every texture it used "
         "as PNG (vk-backend.md#the-frame-trace); 0: none",
@@ -386,16 +394,16 @@ static const CfgOption OPTIONS[] = {
     {"player1", "MTF_PLAYER1", CFG_STR, "auto", 0, 0,
      "player 1's controller: auto (the order controllers connect, as on the console), keyboard, none, "
         "or an identity --list-controllers prints (docs/user/controllers.md#choosing-who-plays)",
-     50, 0, NULL},
+     51, 0, NULL},
     {"player2", "MTF_PLAYER2", CFG_STR, "auto", 0, 0,
      "player 2's controller, as player1",
-     51, 0, NULL},
+     52, 0, NULL},
     {"player3", "MTF_PLAYER3", CFG_STR, "auto", 0, 0,
      "player 3's controller, as player1",
-     52, 0, NULL},
+     53, 0, NULL},
     {"player4", "MTF_PLAYER4", CFG_STR, "auto", 0, 0,
      "player 4's controller, as player1",
-     53, 0, NULL},
+     54, 0, NULL},
     {"tv-lines", "MTF_TV_LINES", CFG_INT, "1440", 720, 2160,
      "the docked console's TV output: 720, 1080, 1440 or 2160 lines (vi.md; what "
         "QueryDisplayBufferMaxResolution says)",
@@ -437,7 +445,7 @@ static const CfgOption OPTIONS[] = {
      -1, 0, "{data}/game/shaders/dump"},
     {"mutex-spin", "MTF_MUTEX_SPIN", CFG_INT, "0", 0, 200,
      "microseconds to poll for a mutex hand-over before sleeping (threads.md#mutex-spin)",
-     49, 0, NULL},
+     50, 0, NULL},
 };
 
 static const CfgChoice CHOICES_fullscreen[] = {
@@ -530,7 +538,7 @@ static const CfgChoice CHOICES_upscale_quality[] = {
 };
 static const char *const VALUES_upscale_quality_0[] = {"dlss", "fsr"};
 static const CfgRule RULES_upscale_quality[] = {
-    {CFG_RULE_SETTING, 58 /* upscaler */, VALUES_upscale_quality_0, 2, 0, 0},
+    {CFG_RULE_SETTING, 60 /* upscaler */, VALUES_upscale_quality_0, 2, 0, 0},
 };
 
 static const CfgChoice CHOICES_dlss_model[] = {
@@ -544,12 +552,12 @@ static const CfgChoice CHOICES_dlss_model[] = {
 };
 static const char *const VALUES_dlss_model_0[] = {"dlss"};
 static const CfgRule RULES_dlss_model[] = {
-    {CFG_RULE_SETTING, 58 /* upscaler */, VALUES_dlss_model_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 60 /* upscaler */, VALUES_dlss_model_0, 1, 0, 0},
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_DLSS},
 };
 static const char *const VALUES_upscale_sharpness_0[] = {"fsr"};
 static const CfgRule RULES_upscale_sharpness[] = {
-    {CFG_RULE_SETTING, 58 /* upscaler */, VALUES_upscale_sharpness_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 60 /* upscaler */, VALUES_upscale_sharpness_0, 1, 0, 0},
 };
 
 static const CfgChoice CHOICES_fxaa[] = {
@@ -571,7 +579,7 @@ static const CfgChoice CHOICES_keyboard[] = {
 };
 static const char *const VALUES_keyboard_map_0[] = {"off"};
 static const CfgRule RULES_keyboard_map[] = {
-    {CFG_RULE_SETTING, 85 /* keyboard */, VALUES_keyboard_map_0, 1, 1, 0},
+    {CFG_RULE_SETTING, 87 /* keyboard */, VALUES_keyboard_map_0, 1, 1, 0},
 };
 
 static const CfgChoice CHOICES_face_buttons[] = {
@@ -605,18 +613,18 @@ static const CfgChoice CHOICES_hd_rumble[] = {
 };
 static const char *const VALUES_hd_rumble_0[] = {"1"};
 static const CfgRule RULES_hd_rumble[] = {
-    {CFG_RULE_SETTING, 87 /* vibration */, VALUES_hd_rumble_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 89 /* vibration */, VALUES_hd_rumble_0, 1, 0, 0},
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
 };
 static const char *const VALUES_rumble_strength_0[] = {"1"};
 static const CfgRule RULES_rumble_strength[] = {
-    {CFG_RULE_SETTING, 87 /* vibration */, VALUES_rumble_strength_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 89 /* vibration */, VALUES_rumble_strength_0, 1, 0, 0},
 };
 static const char *const VALUES_hd_rumble_settings_0[] = {"1"};
 static const char *const VALUES_hd_rumble_settings_1[] = {"1"};
 static const CfgRule RULES_hd_rumble_settings[] = {
-    {CFG_RULE_SETTING, 87 /* vibration */, VALUES_hd_rumble_settings_0, 1, 0, 0},
-    {CFG_RULE_SETTING, 91 /* hd-rumble */, VALUES_hd_rumble_settings_1, 1, 0, 0},
+    {CFG_RULE_SETTING, 89 /* vibration */, VALUES_hd_rumble_settings_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 93 /* hd-rumble */, VALUES_hd_rumble_settings_1, 1, 0, 0},
     {CFG_RULE_CAPABILITY, -1, NULL, 0, 0, CFG_CAP_HD_RUMBLE},
 };
 
@@ -741,7 +749,7 @@ static const CfgChoice CHOICES_vk_prewarm_shipped[] = {
 };
 static const char *const VALUES_vk_prewarm_shipped_0[] = {"1"};
 static const CfgRule RULES_vk_prewarm_shipped[] = {
-    {CFG_RULE_SETTING, 74 /* vk-prewarm */, VALUES_vk_prewarm_shipped_0, 1, 0, 0},
+    {CFG_RULE_SETTING, 76 /* vk-prewarm */, VALUES_vk_prewarm_shipped_0, 1, 0, 0},
 };
 
 static const CfgChoice CHOICES_vk_shader_preload[] = {
@@ -848,22 +856,22 @@ static const CfgRow ROWS[] = {
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.output-lines.label", .help = "setting.output-lines.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "upscaler", .option = 58 /* upscaler */, .page = 1, .section = 7, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "upscaler", .option = 60 /* upscaler */, .page = 1, .section = 7, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_upscaler, .nchoices = 3, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.upscaler.label",
      .help = "setting.upscaler.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "upscale-quality", .option = 59 /* upscale-quality */, .page = 1, .section = 7, .order = 1,
+    {.id = "upscale-quality", .option = 61 /* upscale-quality */, .page = 1, .section = 7, .order = 1,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_upscale_quality, .nchoices = 5,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_upscale_quality, .nrules = 1,
      .label = "setting.upscale-quality.label", .help = "setting.upscale-quality.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT},
-    {.id = "dlss-model", .option = 61 /* dlss-model */, .page = 1, .section = 7, .order = 2, .kind = CFG_KIND_CHOICE,
+    {.id = "dlss-model", .option = 63 /* dlss-model */, .page = 1, .section = 7, .order = 2, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_dlss_model, .nchoices = 7, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = RULES_dlss_model, .nrules = 2,
      .label = "setting.dlss-model.label", .help = "setting.dlss-model.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "upscale-sharpness", .option = 60 /* upscale-sharpness */, .page = 1, .section = 7, .order = 3,
+    {.id = "upscale-sharpness", .option = 62 /* upscale-sharpness */, .page = 1, .section = 7, .order = 3,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 100, .step = 1, .unit = "unit.percent", .opens = -1, .rules = RULES_upscale_sharpness, .nrules = 1,
      .label = "setting.upscale-sharpness.label", .help = "setting.upscale-sharpness.help", .value_default = NULL,
@@ -872,7 +880,7 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_fxaa, .nchoices = 2, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.fxaa.label",
      .help = "setting.fxaa.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "audio-output", .option = 99 /* audio-output */, .page = 2, .section = 9, .order = 0,
+    {.id = "audio-output", .option = 101 /* audio-output */, .page = 2, .section = 9, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_audio_output, .nchoices = 4,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.audio-output.label", .help = "setting.audio-output.help", .value_default = NULL,
@@ -881,36 +889,36 @@ static const CfgRow ROWS[] = {
      .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0, .hi = 0, .step = 0,
      .unit = NULL, .opens = 7 /* players */, .rules = NULL, .nrules = 0, .label = "setting.players.label",
      .help = "setting.players.help", .value_default = NULL, .value_changed = NULL, .flags = 0},
-    {.id = "keyboard", .option = 85 /* keyboard */, .page = 3, .section = 11, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "keyboard", .option = 87 /* keyboard */, .page = 3, .section = 11, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_keyboard, .nchoices = 3, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.keyboard.label",
      .help = "setting.keyboard.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "keyboard-map", .option = 86 /* keyboard-map */, .page = 3, .section = 11, .order = 1,
+    {.id = "keyboard-map", .option = 88 /* keyboard-map */, .page = 3, .section = 11, .order = 1,
      .kind = CFG_KIND_LINK, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 0, .step = 0, .unit = NULL, .opens = 8 /* keys */, .rules = RULES_keyboard_map, .nrules = 1,
      .label = "setting.keyboard-map.label", .help = "setting.keyboard-map.help",
      .value_default = "setting.keyboard-map.value.default", .value_changed = "setting.keyboard-map.value.changed",
      .flags = 0},
-    {.id = "face-buttons", .option = 89 /* face-buttons */, .page = 3, .section = 12, .order = 0,
+    {.id = "face-buttons", .option = 91 /* face-buttons */, .page = 3, .section = 12, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_face_buttons, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_face_buttons, .nrules = 1,
      .label = "setting.face-buttons.label", .help = "setting.face-buttons.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "button-glyphs", .option = 103 /* button-glyphs */, .page = 3, .section = 12, .order = 1,
+    {.id = "button-glyphs", .option = 105 /* button-glyphs */, .page = 3, .section = 12, .order = 1,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_button_glyphs, .nchoices = 9,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.button-glyphs.label", .help = "setting.button-glyphs.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER},
-    {.id = "vibration", .option = 87 /* vibration */, .page = 3, .section = 13, .order = 0, .kind = CFG_KIND_TOGGLE,
+    {.id = "vibration", .option = 89 /* vibration */, .page = 3, .section = 13, .order = 0, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vibration, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.vibration.label",
      .help = "setting.vibration.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "hd-rumble", .option = 91 /* hd-rumble */, .page = 3, .section = 13, .order = 1, .kind = CFG_KIND_TOGGLE,
+    {.id = "hd-rumble", .option = 93 /* hd-rumble */, .page = 3, .section = 13, .order = 1, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_hd_rumble, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = RULES_hd_rumble, .nrules = 2, .label = "setting.hd-rumble.label",
      .help = "setting.hd-rumble.help", .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER},
-    {.id = "rumble-strength", .option = 92 /* rumble-strength */, .page = 3, .section = 13, .order = 2,
+    {.id = "rumble-strength", .option = 94 /* rumble-strength */, .page = 3, .section = 13, .order = 2,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_LIVE, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 300, .step = 10, .unit = "unit.percent", .opens = -1, .rules = RULES_rumble_strength, .nrules = 1,
      .label = "setting.rumble-strength.label", .help = "setting.rumble-strength.help", .value_default = NULL,
@@ -962,27 +970,27 @@ static const CfgRow ROWS[] = {
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.slot-phase.label", .help = "setting.slot-phase.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-indirect-draws", .option = 71 /* vk-indirect-draws */, .page = 6, .section = 21, .order = 0,
+    {.id = "vk-indirect-draws", .option = 73 /* vk-indirect-draws */, .page = 6, .section = 21, .order = 0,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_indirect_draws, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-indirect-draws.label", .help = "setting.vk-indirect-draws.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-unwritten-inputs", .option = 68 /* vk-unwritten-inputs */, .page = 6, .section = 21, .order = 1,
+    {.id = "vk-unwritten-inputs", .option = 70 /* vk-unwritten-inputs */, .page = 6, .section = 21, .order = 1,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_unwritten_inputs, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-unwritten-inputs.label", .help = "setting.vk-unwritten-inputs.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-viewport-fix", .option = 69 /* vk-viewport-fix */, .page = 6, .section = 21, .order = 2,
+    {.id = "vk-viewport-fix", .option = 71 /* vk-viewport-fix */, .page = 6, .section = 21, .order = 2,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_viewport_fix, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-viewport-fix.label", .help = "setting.vk-viewport-fix.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-pools-lazy", .option = 67 /* vk-pools-lazy */, .page = 6, .section = 22, .order = 0,
+    {.id = "vk-pools-lazy", .option = 69 /* vk-pools-lazy */, .page = 6, .section = 22, .order = 0,
      .kind = CFG_KIND_CHOICE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_pools_lazy, .nchoices = 3,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-pools-lazy.label", .help = "setting.vk-pools-lazy.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_STRICT | CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-mirror-early", .option = 66 /* vk-mirror-early */, .page = 6, .section = 22, .order = 1,
+    {.id = "vk-mirror-early", .option = 68 /* vk-mirror-early */, .page = 6, .section = 22, .order = 1,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_mirror_early, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-mirror-early.label", .help = "setting.vk-mirror-early.help", .value_default = NULL,
@@ -992,37 +1000,42 @@ static const CfgRow ROWS[] = {
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-mem-trim.label", .help = "setting.vk-mem-trim.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-tex-prefetch", .option = 80 /* vk-tex-prefetch */, .page = 6, .section = 22, .order = 3,
+    {.id = "vk-tex-prefetch", .option = 82 /* vk-tex-prefetch */, .page = 6, .section = 22, .order = 3,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_tex_prefetch, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-tex-prefetch.label", .help = "setting.vk-tex-prefetch.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-prewarm", .option = 74 /* vk-prewarm */, .page = 6, .section = 23, .order = 0,
+    {.id = "vk-prewarm", .option = 76 /* vk-prewarm */, .page = 6, .section = 23, .order = 0,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_prewarm, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-prewarm.label", .help = "setting.vk-prewarm.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-prewarm-shipped", .option = 75 /* vk-prewarm-shipped */, .page = 6, .section = 23, .order = 1,
+    {.id = "vk-prewarm-shipped", .option = 77 /* vk-prewarm-shipped */, .page = 6, .section = 23, .order = 1,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_prewarm_shipped, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = RULES_vk_prewarm_shipped,
      .nrules = 1, .label = "setting.vk-prewarm-shipped.label", .help = "setting.vk-prewarm-shipped.help",
      .value_default = NULL, .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-shader-preload", .option = 77 /* vk-shader-preload */, .page = 6, .section = 23, .order = 2,
+    {.id = "vk-shader-preload", .option = 79 /* vk-shader-preload */, .page = 6, .section = 23, .order = 2,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_vk_shader_preload, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.vk-shader-preload.label", .help = "setting.vk-shader-preload.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "vk-serial", .option = 55 /* vk-serial */, .page = 6, .section = 24, .order = 0, .kind = CFG_KIND_TOGGLE,
+    {.id = "vk-serial", .option = 57 /* vk-serial */, .page = 6, .section = 24, .order = 0, .kind = CFG_KIND_TOGGLE,
      .applies = CFG_APPLIES_LIVE, .choices = CHOICES_vk_serial, .nchoices = 2, .list = -1, .lo = 0, .hi = 0,
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.vk-serial.label",
      .help = "setting.vk-serial.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "frame-link", .option = 12 /* frame-link */, .page = 6, .section = 24, .order = 1,
+    {.id = "vk-temporal-facts", .option = 53 /* vk-temporal-facts */, .page = 6, .section = 24, .order = 1,
+     .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
+     .hi = 1000000, .step = 1, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
+     .label = "setting.vk-temporal-facts.label", .help = "setting.vk-temporal-facts.help", .value_default = NULL,
+     .value_changed = NULL, .flags = CFG_ROW_ADVANCED},
+    {.id = "frame-link", .option = 12 /* frame-link */, .page = 6, .section = 24, .order = 2,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_frame_link, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.frame-link.label", .help = "setting.frame-link.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "wait-stats", .option = 13 /* wait-stats */, .page = 6, .section = 24, .order = 2,
+    {.id = "wait-stats", .option = 13 /* wait-stats */, .page = 6, .section = 24, .order = 3,
      .kind = CFG_KIND_TOGGLE, .applies = CFG_APPLIES_RESTART, .choices = CHOICES_wait_stats, .nchoices = 2,
      .list = -1, .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.wait-stats.label", .help = "setting.wait-stats.help", .value_default = NULL,
@@ -1037,27 +1050,27 @@ static const CfgRow ROWS[] = {
      .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0, .label = "setting.ipc-yield.label",
      .help = "setting.ipc-yield.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_LAUNCHER | CFG_ROW_ADVANCED},
-    {.id = "mutex-spin", .option = 108 /* mutex-spin */, .page = 6, .section = 25, .order = 2,
+    {.id = "mutex-spin", .option = 110 /* mutex-spin */, .page = 6, .section = 25, .order = 2,
      .kind = CFG_KIND_SLIDER, .applies = CFG_APPLIES_RESTART, .choices = NULL, .nchoices = 0, .list = -1, .lo = 0,
      .hi = 200, .step = 1, .unit = "unit.microseconds", .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.mutex-spin.label", .help = "setting.mutex-spin.help", .value_default = NULL,
      .value_changed = NULL, .flags = CFG_ROW_ADVANCED},
-    {.id = "player1", .option = 93 /* player1 */, .page = 7, .section = 26, .order = 0, .kind = CFG_KIND_CHOICE,
+    {.id = "player1", .option = 95 /* player1 */, .page = 7, .section = 26, .order = 0, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player1, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player1.label", .help = "setting.player1.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player2", .option = 94 /* player2 */, .page = 7, .section = 26, .order = 1, .kind = CFG_KIND_CHOICE,
+    {.id = "player2", .option = 96 /* player2 */, .page = 7, .section = 26, .order = 1, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player2, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player2.label", .help = "setting.player2.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player3", .option = 95 /* player3 */, .page = 7, .section = 26, .order = 2, .kind = CFG_KIND_CHOICE,
+    {.id = "player3", .option = 97 /* player3 */, .page = 7, .section = 26, .order = 2, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player3, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player3.label", .help = "setting.player3.help", .value_default = NULL, .value_changed = NULL,
      .flags = CFG_ROW_NO_RESTORE},
-    {.id = "player4", .option = 96 /* player4 */, .page = 7, .section = 26, .order = 3, .kind = CFG_KIND_CHOICE,
+    {.id = "player4", .option = 98 /* player4 */, .page = 7, .section = 26, .order = 3, .kind = CFG_KIND_CHOICE,
      .applies = CFG_APPLIES_RESTART, .choices = CHOICES_player4, .nchoices = 3, .list = CFG_LIST_CONTROLLERS,
      .lo = 0, .hi = 0, .step = 0, .unit = NULL, .opens = -1, .rules = NULL, .nrules = 0,
      .label = "setting.player4.label", .help = "setting.player4.help", .value_default = NULL, .value_changed = NULL,
@@ -1125,7 +1138,7 @@ static const CfgAlias ALIASES[] = {
     {"vsync", "MTF_VSYNC", CFG_BOOL, 44 /* present-mode */, OLD_vsync, NEW_vsync, 2,
      "the V-Sync switch present-mode replaced: 1 (on, the old default) is fifo; 0 (off, which gave "
         "mailbox where the driver had it) is mailbox"},
-    {"vk-view-provider", "MTF_VK_VIEW_PROVIDER", CFG_STR, 58 /* upscaler */, OLD_vk_view_provider, NEW_vk_view_provider, 3,
+    {"vk-view-provider", "MTF_VK_VIEW_PROVIDER", CFG_STR, 60 /* upscaler */, OLD_vk_view_provider, NEW_vk_view_provider, 3,
      "the provider row upscaler replaced: off is game, dlss and fsr are themselves (copy: give "
         "--upscaler copy)"},
 };

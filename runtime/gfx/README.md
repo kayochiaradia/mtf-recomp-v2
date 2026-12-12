@@ -89,6 +89,8 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_present.c`, `vk_present_mode.c`, `vk_window_size.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, the window's size (`window.md#the-size`), screenshots, frame statistics, GPU time (`vk-present.md`) |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
 | `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
+| `vk_temporal.c/.h` | Record the temporal census on the replay thread and own its run-local TSV |
+| `vk_position_inputs.c` | Identify vertex inputs and constant banks reaching Position in a translated module |
 | `vk_trace.c` | `--vk-trace`: one frame's commands logged and its textures saved |
 
 ## replay/: captures without the game

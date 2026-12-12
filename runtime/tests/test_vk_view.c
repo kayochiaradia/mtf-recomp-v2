@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/log.h"
 #include "replay/replay.h"
 #include "selftest.h"
 #include "test_vk_view.h"
@@ -78,9 +79,11 @@ static void view_shader(const GfxShader *s) {
     if (s->id == V_COMPOSITE_FS) vk_sync_on_replay(mark_test_composite, NULL);
 }
 
+static const char *view_folder_tag = "";   // set for the replay run with the temporal census on
+
 static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *counts) {
     char name[64], path[1100], why[512];
-    snprintf(name, sizeof name, "vk-view-%s", setting);
+    snprintf(name, sizeof name, "vk-view-%s%s", setting, view_folder_tag);
     CHECK(st_folder(name, dir, cap) && plat_mkdir_p(dir));
     snprintf(path, sizeof path, "%s/views.nvncap", dir);
     CHECK(st_vk_view_capture(path, dir, !strcmp(setting, "copy")));
@@ -138,6 +141,35 @@ static void t_vk_view_replay(Cpu *c) {
                 free(other);
             }
             free(original);
+        }
+    }
+    // The census is an observer: the same capture with it on gives the same pictures as with it off, and it did
+    // record (its file exists), so the comparison is not of two runs with the census silently closed.
+    if (dir[0][0]) {
+        char census[1100], on[1000];
+        ViewCounts counted;
+        if (!*log_path()) CHECK(log_open(dir[0], "view-census"));
+        snprintf(census, sizeof census, "%.*s-temporal-facts.tsv", (int)strlen(log_path()) - 4, log_path());
+        remove(census);
+        view_folder_tag = "-census";
+        cfg_set("vk-temporal-facts", "1", "view self-test");
+        cfg_set("upscaler", "game", "view self-test");
+        int ran = view_replay("game", on, sizeof on, &counted);
+        cfg_set("vk-temporal-facts", "0", "view self-test");
+        view_folder_tag = "";
+        uint64_t census_size;
+        uint8_t *table = plat_file_read(census, &census_size);
+        CHECK(ran && table && census_size > 1000);
+        free(table);
+        for (int f = 1; ran && f <= 7; f++) {
+            uint64_t size, other_size;
+            snprintf(path, sizeof path, "%s/view-f%05d.png", dir[0], f);
+            uint8_t *original = plat_file_read(path, &size);
+            snprintf(path, sizeof path, "%s/view-f%05d.png", on, f);
+            uint8_t *other = plat_file_read(path, &other_size);
+            CHECK(original && other && size && size == other_size && !memcmp(original, other, size));
+            free(original);
+            free(other);
         }
     }
     gfx_host_set(NULL);

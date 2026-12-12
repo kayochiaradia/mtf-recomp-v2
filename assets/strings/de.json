@@ -293,6 +293,8 @@
   "setting.vk-serial.label": "Auf jeden GPU-Auftrag warten",
   "setting.vk-serial.help": "Wartet jeden Grafikauftrag ab, bevor der nächste beginnt, damit ein Auftrag, an dem die GPU scheitert, im Log genannt wird. Viel langsamer. „Aus“ (Standardeinstellung) lässt Aufträge sich überlappen.",
 
+  "setting.vk-temporal-facts.label": "Ab Bild aufzeichnen",
+  "setting.vk-temporal-facts.help": "Zeichnet nach dem Neustart ab diesem Bild 600 Bilder lang Kamera- und Tiefendaten auf. Mit 0 schaltest du die Aufzeichnung aus.",
   "setting.frame-link.label": "Eingabe bis Bild messen",
   "setting.frame-link.help": "Zeichnet nach dem Neustart auf, wann das Spiel eine geänderte Eingabe liest und wann das Bild ausgegeben wird.",
   "setting.wait-stats.label": "Thread-Wartezeiten messen",

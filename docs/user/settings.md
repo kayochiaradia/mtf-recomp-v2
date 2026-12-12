@@ -468,6 +468,11 @@ Much slower. Off, the default, lets jobs overlap.
 
 Default: Off. Takes effect at once. In `settings.toml`: `vk-serial`.
 
+**Trace from frame** After restart, record camera and depth data for 600 frames from this frame. Set to 0 to turn
+recording off.
+
+Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `vk-temporal-facts`.
+
 **Trace input to picture** After restart, record when the game reads a controller change and when its picture is
 presented.
 

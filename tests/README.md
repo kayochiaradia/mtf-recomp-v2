@@ -54,3 +54,5 @@ specification on the machine (decision 0010): without one they are skipped and t
 `test_vendor_runtimes.py` validates the optional vendor runtime manifest and its file pins.
 
 - `test_setup_vendor.py` exercises optional vendor setup with generated files. `_vendor_http.py` serves the HTTP responses on loopback.
+
+`test_temporal_facts.py` checks the temporal census summary on synthetic split-view passes and bank snapshots.

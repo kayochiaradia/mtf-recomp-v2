@@ -4,6 +4,8 @@ The module inventory and lock order are in [the graphics README](../README.md).
 
 | File | Responsibility |
 |---|---|
+| `vk_temporal.c/.h` | Record the replay thread's per-draw temporal census in the run log folder. |
+| `vk_position_inputs.c` | Trace the uniform banks and vertex inputs reaching a vertex module's Position output. |
 | `vk_vendor_lib.c/.h` | Find a vendor's files together in the installed layout. |
 | `vk_latency.c/.h`, `vk_reflex.c`, `vk_anti_lag.c` | Driver latency providers (Reflex, Anti-Lag 2), submit and present ids; the interface is `base/latency.h` (`docs/dev/reference/latency.md`). |
 | `vk_ffx.c/.h` | Bind the optional Windows FidelityFX loader and describe its Vulkan upscaling ABI. |

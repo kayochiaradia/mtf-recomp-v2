@@ -12,6 +12,7 @@
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_temporal.h"
 #include "vk_view_pass.h"
 
 typedef struct { int32_t x, y, z, w, h, d; } Region;   // NVNcopyRegion
@@ -164,6 +165,8 @@ static void clear_texture(VkRec *r, const uint64_t *w) {
             vkCmdClearColorImage(r->cb, v->image, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &sr);
         else {
             VkClearDepthStencilValue z = {c.float32[0], c.uint32[1]};
+            if (vk_temporal_active && v->depth)
+                vk_temporal_clear(id, (VkClearRect){{{0,0},{v->width,v->height}}, (uint32_t)g.z, layers}, z.depth);
             vkCmdClearDepthStencilImage(r->cb, v->image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &sr);
         }
         if (!whole) vk_exec_once("clear part", "vk exec: a partial ClearTexture of a depth texture clears it whole");
@@ -224,6 +227,7 @@ static void clear_depth_stencil(VkRec *r, const uint64_t *w) {
                  cr.rect.extent.height, cr.layerCount);
     if (!a || !cr.rect.extent.width || !cr.rect.extent.height) return;
     VkClearAttachment ca = {a, 0, {.depthStencil = {depth < 0 ? 0 : depth > 1 ? 1 : depth, stencil}}};
+    if (vk_temporal_active && (a & VK_IMAGE_ASPECT_DEPTH_BIT)) vk_temporal_clear(g_st.zt, cr, ca.clearValue.depthStencil.depth);
     vkCmdClearAttachments(r->cb, 1, &ca, 1, &cr);
 }
 
