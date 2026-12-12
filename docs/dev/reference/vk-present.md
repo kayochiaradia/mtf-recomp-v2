@@ -17,9 +17,10 @@ bytes are copied (an sRGB texture's stored values are what the console's display
 8-bit RGBA/BGRA are converted by a blit. With all four frame images waiting to be shown the replay thread waits for
 one (counted at the end: "waited for a free frame image N times").
 
-The present thread waits for each frame's job to complete; then, in every present mode, it waits until the display
-time the front end gave the frame (`frame-pipeline.md#pacing`: the window's 60 Hz slots), saves it when its number is
-in `--shots`, and shows it.
+The present thread waits for each frame's job to complete. Off and own pacing wait until the front end's
+`display_ns` before screenshots and window presentation. During a timed driver session the presenter prepares
+the blit first and waits for the measured host slot immediately before WSI, outside the queue lock.
+[Wait ownership and phase](latency.md#which-wait-paces-a-frame).
 
 What a picture needs, for `slot-phase = follow`'s target: for each paced frame (a display time other than 0) the time
 from the game's present call (its job's enqueue, on the game's thread inside `nvnQueuePresentTexture`) to the moment
@@ -70,7 +71,7 @@ surface does not offer IMMEDIATE (it offers FIFO, MAILBOX): MAILBOX instead`). E
 the setting and why: `vk present: swapchain 2405x1353, 3 images, MAILBOX, BGRA8 (present-mode auto: auto: the newest
 picture at each refresh, no tearing, no queue; the surface offers FIFO, FIFO_RELAXED, MAILBOX, IMMEDIATE)`.
 
-In every mode the present thread first waits for the frame's 60 Hz display slot (`#the-frame`): the game's own clock
+All four present modes use the selected display clock (`#the-frame`): the game's own clock
 paces the pictures, so mailbox and immediate show them no more often than FIFO, and mailbox renders nothing it throws
 away (why the other projects default to mailbox, and why this one does not: `docs/research/present-modes.md`). In a replay
 (`replay.md`) the slots are 0 and only `immediate` plays unpaced. The setting is live: its applier
@@ -83,7 +84,7 @@ Measured: `#measured` and `docs/tested/settings.md`.
 
 ### Frame pacing
 
-Two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
+With low latency off, two waits put a picture on the console's 60 Hz grid: the game's `AcquireTexture` waits until the texture it is given
 is off screen (its replacement's slot), and the present thread waits for each picture's slot (`#the-frame`). Where the
 slots sit is `slot-phase` (`frame-pipeline.md#pacing`): `fixed`, the console's clock, where a present late by less than
 a period takes the next slot; or `follow`, where the slots move toward a target after the game's present, 0.25 ms a
@@ -123,9 +124,14 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
 - `<log>-vk-frames.tsv`, one line per frame shown: frame, display time, queued-to-done and done-to-shown times, the
   time shown, the frame's GPU work, and what the back end did since the previous line: pipelines made and their
   time, MiB of texture uploads, recording time, the game's waits for the GPU, pipelines made ahead (`prewarm`) and
-  the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`: `vk-pipelines.md#made-ahead`); last,
-  the game's present call to the frame's GPU work done (`present_to_done_ms`, `#the-frame`). That names a slow
-  frame's cause.
+  the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`, see `vk-pipelines.md#made-ahead`).
+  The game's present call to GPU completion is `present_to_done_ms` (see `#the-frame`).
+  Four additional columns describe the timed provider decision.
+  `provider_slot_ns` is the chosen absolute host deadline, `slot_phase_ns` is that deadline modulo 16,666,667,
+  `slot_slack_ns` is signed time from blit submission readiness to the nominal slot, and `slot_misses` counts
+  missed pictures since the grid reset. A materially late WSI call records its negative slack instead. All four
+  are zero without a provider decision. `display_ns` remains in the console clock domain. Match the row's
+  `frame` to a successful `flip.window_frame` in the frame-link trace to measure actual WSI intervals.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
   `<log>-frames.tsv`, and the longest gaps with those columns. For runs with kernel counters each hitch also shows
@@ -252,6 +258,8 @@ Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftes
   slot, the picture before held two periods), late by a period or more (a new phase), interval 2 and 0.
 - `present-slot-follow`: `slot-phase = follow` on a made-up clock, and `fixed` bit for bit against the rule before it
   (`frame-pipeline.md#how-to-test-it`).
+- `present-provider-slots`, `present-slot-latency`: simulated cost changes, hold-off, jitter, session reset,
+  off-mode equality and the press-phase sweep ([latency](latency.md#how-to-test-it)).
 - `present-window-size`: the `window-size` values and the drawable area each asks for (`window.md#how-to-test-it`).
 
 The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 runs each).
@@ -266,6 +274,7 @@ The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 r
 
 | File | Contents |
 |---|---|
+| `runtime/gfx/vk/vk_present_slot.c/.h` | The provider display deadlines, phase adjustment and miss accounting |
 | `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, screenshots, the frame table |
 | `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (`slot-phase`: the console's clock or following the game's present) and the texture's wait (`frame-pipeline.md#pacing`) |
 | `runtime/platform/platform.h` and the `plat_*` files | `plat_sleep_until`, the precise wait (`kernel.md#sleeping-until-a-deadline`) |
