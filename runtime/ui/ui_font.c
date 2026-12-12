@@ -18,6 +18,7 @@
 #include "services/pl_fonts.h"
 #include "stb_truetype.h"
 #include "ui_draw.h"
+#include "ui_strings.h"
 
 enum { SLOTS = 16384, MAX_GLYPHS = 12288, SHELVES = 256, KERN_SLOTS = 4096 };
 
@@ -43,6 +44,7 @@ static struct {
     Face face[UI_FACES];
     PlButtonMap *map;
     uint8_t chain[UI_FACES - 1];   // the text fonts in the order the language prefers
+    UiFace ellipsis;
     uint8_t *pixels;
     uint64_t band[UI_ATLAS / OV_BAND];
     OvTexture tex;
@@ -116,7 +118,10 @@ void ui_fonts_prefer(UiFace face) {
     static const uint8_t KO[] = {UI_FACE_KO, UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_TC, UI_FACE_SC_EXT};
     static const uint8_t OTHER[] = {UI_FACE_STANDARD, UI_FACE_SC, UI_FACE_SC_EXT, UI_FACE_TC, UI_FACE_KO};
     const uint8_t *c = face == UI_FACE_SC ? HANS : face == UI_FACE_TC ? HANT : face == UI_FACE_KO ? KO : OTHER;
-    if (memcmp(g.chain, c, sizeof g.chain)) {
+    // doc: docs/dev/reference/fonts.md#ui-ellipsis
+    UiFace ellipsis = face == UI_FACE_STANDARD && strcmp(ui_strings_code(), "ja") ? UI_FACE_SC_EXT : face;
+    if (g.ellipsis != ellipsis || memcmp(g.chain, c, sizeof g.chain)) {
+        g.ellipsis = ellipsis;
         memcpy(g.chain, c, sizeof g.chain);
         if (g.pixels) atlas_reset();   // a Han character may now come from another font
     }
@@ -283,8 +288,10 @@ static uint64_t size_key(float px) { return (uint64_t)lroundf(px * 8.0f) & 0xfff
 
 static int find_text(uint64_t key, const void *arg, int *face, int *gid) {
     uint32_t cp = (uint32_t)(key & 0x1fffff);
-    for (int k = -1; k < UI_FACES - 1; k++) {   // below the CJK blocks the standard font first, whatever the language
-        int f = k < 0 ? (cp < 0x2e80 ? UI_FACE_STANDARD : -1) : g.chain[k];
+    int first = cp < 0x2e80 ? UI_FACE_STANDARD : -1;
+    if (cp == 0x2026) first = g.ellipsis;
+    for (int k = -1; k < UI_FACES - 1; k++) {
+        int f = k < 0 ? first : g.chain[k];
         if (f < 0 || !face_load(f)) continue;
         int id = stbtt_FindGlyphIndex(&g.face[f].info, (int)cp);
         if (id) return *face = f, *gid = id, 1;

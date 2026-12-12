@@ -79,9 +79,39 @@ when taller. Still missing: type 3's 40 code points U+F7EF to U+F816 (Big5 C8A5 
 gives a character (the WHATWG Encoding Standard's Big5 index has none); the console's font draws pieces of digit
 pairs there, which no text spells.
 
-Also in `build/fonts/`: `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`, `OFL-Noto-Sans-CJK.txt`,
+Also in `build/fonts/`: `ui-ellipsis.ttf` ([below](#ui-ellipsis)), `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`, `OFL-Noto-Sans-CJK.txt`,
 `OFL-Noto-Sans-Symbols.txt` for Noto Sans Math, Symbols and Symbols 2, `OFL-MTFR-Buttons.txt`) and `stamp.json` (what
 the build was made from, which sources each font drew from, and each file's SHA-256).
+
+### UI ellipsis
+
+The ellipsis (U+2026) is drawn at two heights in the set. The standard face (type 0) has the CJK style one, centred
+on the line (glyph y 314 to 446 of 1000, measured 2026-12-12 on `build/fonts`, no `locl` or other GSUB alternative in
+the font), as have the simplified, traditional and Korean faces. The SC Ext face (type 2), drawn from Noto Sans, has
+the Latin one on the baseline (y -15 to 133, as the full stop). The game's own text and the shared fonts are not
+changed: the console's type 0 is what the game asks for. Our own interfaces (the setup program and the in-game menu)
+choose the face of U+2026 by the language, so that "Choose file..." and the menu's "..." texts read as in Latin
+typography:
+
+| Language | U+2026 comes from | Source for the style |
+|---|---|---|
+| every language whose face is the standard one but Japanese (en, pt-BR, es, fr, de, it, nl, ru and the rest) | SC Ext (baseline) | Latin typography sets the ellipsis on the baseline |
+| ja | the standard face (centred) | not verified: W3C jlreq (read 2026-12-12) fixes only its spacing and that two of them are inseparable, not its height; kept as before |
+| zh-Hans, zh-Hant | the language's face (centred) | W3C clreq 5.4.1: the Chinese ellipsis is six dots, "horizontally and vertically centered within its character frame" |
+| ko | the Korean face (centred) | not verified: W3C klreq 6.4 (abbreviation, ellipsis and repetition) is still "TBD"; kept as before |
+
+How, without changing a font in the game: the in-game menu (`runtime/ui/ui_font.c`, `ui_fonts_prefer`) looks U+2026
+up in SC Ext first when the language's face is the standard one and the language is not Japanese; the lookup of every
+other character is unchanged. egui, which the setup program uses, can only order whole faces, so the build also
+writes `ui-ellipsis.ttf` (`tools/fonts/build_fonts.py`, `ui_ellipsis`): the SC Ext face cut to U+2026 alone, named
+"MTFR Sans Ellipsis", put before the standard face in the order of the Latin-script languages
+(`launcher/setup/src/appearance.rs`). A cut of a Noto Sans font is a Modified Version under the SIL OFL 1.1: the
+licence and notices of the name table are kept, the Noto fonts reserve no name, the file takes a name of its own as the
+others do, and `OFL-Noto-Sans.txt` is already shipped beside it; the file is not sold apart. The launcher uses the
+system's message boxes and has no font of its own. Tests: `tests/test_fonts.py` (the cut holds U+2026 only, its
+glyph is on the baseline), `runtime/tests/test_ui.c` (`t_glyphs`: the face and the glyph's height per language),
+`launcher/setup/src/capture.rs` (`ellipsis_tracks_the_language_in_an_open_window`: the rendered glyph's height per
+language).
 
 ### Metrics
 

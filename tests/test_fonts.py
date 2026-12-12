@@ -511,6 +511,20 @@ class GlyphMapTests(unittest.TestCase):
 
 
 class SetTests(unittest.TestCase):
+    def test_ui_ellipsis_only_claims_its_punctuation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.ttf"
+            output = Path(folder) / "ui-ellipsis.ttf"
+            source.write_bytes(tiny_font({0x2E: "b", 0x2026: "c", 0x22EF: "a"}))
+            build_fonts.ui_ellipsis(source, output)
+            with TTFont(output) as font:
+                self.assertEqual(set(font.getBestCmap()), {0x2026})
+                self.assertEqual(font["name"].getDebugName(1), "MTFR Sans Ellipsis")
+                glyph = font.getGlyphSet()[font.getBestCmap()[0x2026]]
+                pen = BoundsPen(font.getGlyphSet())
+                glyph.draw(pen)
+                self.assertEqual(pen.bounds, (0, 0, 700, 100))
+
     def test_the_shared_memory_is_laid_out_as_the_runtime_does(self):
         # each font behind its 8-byte header, 4-byte aligned, a page at the end (runtime/sdk/services/pl_fonts.c)
         self.assertEqual(build_fonts.shared_memory_bytes([100, 104, 108, 112, 116, 256]), 0x1000)

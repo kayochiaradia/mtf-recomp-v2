@@ -11,7 +11,8 @@ A build is kept while its stamp (the pins, these scripts, buttons.toml, fontTool
 
 Output (build/fonts, copied beside the executable as fonts/ by an installer: docs/dev/reference/fonts.md#install):
   standard.ttf, chinese-simplified.otf, chinese-simplified-ext.ttf, chinese-traditional.otf, korean.otf, buttons.ttf,
-  buttons.map, OFL-Noto-Sans.txt, OFL-Noto-Sans-CJK.txt, OFL-Noto-Sans-Symbols.txt, OFL-MTFR-Buttons.txt, stamp.json
+  buttons.map, ui-ellipsis.ttf, OFL-Noto-Sans.txt, OFL-Noto-Sans-CJK.txt, OFL-Noto-Sans-Symbols.txt,
+  OFL-MTFR-Buttons.txt, stamp.json
 doc: docs/dev/reference/fonts.md#rebuild
 
 Usage: uv run python tools/fonts/build_fonts.py [--out DIR] [--jobs N] [--force]
@@ -72,7 +73,26 @@ def stamp_of(src: dict[str, Path]) -> str:
 
 def files() -> list[str]:
     return [t.file for t in text_fonts.TYPES] + [button_font.FILE, button_font.MAP] + list(LICENCES.values()) + \
-        [SYMBOLS_LICENCE, 'OFL-MTFR-Buttons.txt']
+        [SYMBOLS_LICENCE, 'OFL-MTFR-Buttons.txt', 'ui-ellipsis.ttf']
+
+
+# doc: docs/dev/reference/fonts.md#ui-ellipsis
+def ui_ellipsis(source: Path, output: Path) -> None:
+    """egui selects whole faces. Offer just the baseline ellipsis before the standard face for Western text."""
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+    with TTFont(source) as font:
+        options = subset.Options()
+        options.name_IDs = ['*']  # retain the font's attribution and licence
+        keep = subset.Subsetter(options=options)
+        keep.populate(unicodes=[0x2026])
+        keep.subset(font)
+        # a Modified Version keeps the licence and notices (name IDs 0, 13, 14) and takes a name of its own, as every
+        # font of the set does (the Noto fonts reserve no name; renaming is the clean way)
+        for nid, value in {1: 'MTFR Sans Ellipsis', 3: 'mtf-recomp-v2;MTFRSansEllipsis-Regular',
+                           4: 'MTFR Sans Ellipsis', 6: 'MTFRSansEllipsis-Regular'}.items():
+            font['name'].setName(value, nid, 3, 1, 0x409)
+        font.save(output)
 
 
 def symbols_notice(src: dict[str, Path]) -> str:
@@ -123,6 +143,7 @@ def build(out: Path, jobs: int, force: bool = False) -> dict:
         facts = list(pool.map(_text, [(t, str(dl), str(tmp)) for t in order]))
         facts.sort(key=lambda f: f['type'])
         facts.append(button_font.build(src[button_font.LETTERS], tmp))
+    ui_ellipsis(tmp / text_fonts.TYPES[2].file, tmp / 'ui-ellipsis.ttf')
     for pin_name, name in LICENCES.items():
         shutil.copyfile(src[pin_name], tmp / name)
     ofl = src['Noto Sans OFL.txt'].read_text(encoding='utf-8')
