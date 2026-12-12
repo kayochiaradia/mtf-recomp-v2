@@ -282,6 +282,8 @@
   "setting.vk-serial.label": "Wait for each GPU job",
   "setting.vk-serial.help": "Waits for every graphics job before the next, so one the GPU fails on is named in the log. Much slower. Off, the default, lets jobs overlap.",
 
+  "setting.frame-link.label": "Trace input to picture",
+  "setting.frame-link.help": "After restart, record when the game reads a controller change and when its picture is presented.",
   "setting.wait-stats.label": "Measure thread waits",
   "setting.wait-stats.help": "Record how long threads wait for locks and how quickly they resume. Enable this before restarting to collect a log for slow frames.",
 

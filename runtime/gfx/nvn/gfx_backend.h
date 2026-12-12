@@ -8,6 +8,7 @@
 #pragma once
 #include <stdint.h>
 
+#include "base/frame_link.h"
 #include "nvn_cmd.h"
 #include "nvn_layout.h"
 
@@ -36,6 +37,7 @@ typedef struct {
     int32_t crop[4];             // x, y, w, h (w or h 0: the whole texture)
     uint64_t display_ns;         // when the console's display shows it (nvn_now_ns clock)
     int interval;
+    FrameLink link;              // observer only, excluded from the capture format
 } GfxPresent;
 typedef struct {
     uint32_t texview;

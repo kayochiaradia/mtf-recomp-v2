@@ -282,6 +282,8 @@
   "setting.vk-serial.label": "逐一等待 GPU 任务",
   "setting.vk-serial.help": "每个图形任务完成后才开始下一个，以便在日志中记下 GPU 出错的任务。速度会慢很多。关闭（默认设置）时任务可以重叠执行。",
 
+  "setting.frame-link.label": "跟踪输入到画面输出",
+  "setting.frame-link.help": "重启后，记录游戏读取手柄状态变化的时间以及画面输出的时间。",
   "setting.wait-stats.label": "测量线程等待",
   "setting.wait-stats.help": "记录线程等待锁的时长及其恢复运行的速度。请在重启前开启，以便收集慢帧的日志。",
 

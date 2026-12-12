@@ -13,6 +13,7 @@
 
 #include "base/log.h"
 #include "nvn/nvn_pace.h"
+#include "nvn/nvn_work.h"
 #include "platform/platform.h"
 #include "selftest.h"
 #include "vk/vk_backend.h"
@@ -270,7 +271,163 @@ static void t_follow(Cpu *c) {
     CHECK_EQ(b.moved_earlier + b.moved_later + b.held, 0);
 }
 
+enum { LINK_STEPS = 20000 };
+static uint64_t link_now;
+static uint64_t link_clock(void) { return link_now; }
+static uint64_t expected_slots[LINK_STEPS + 1], expected_signals[LINK_STEPS + 1];
+static FrameLink worker_link;
+
+typedef struct { FrameLink acquired, picture; uint64_t slot; } LinkHandoff;
+
+static void link_worker(void *arg) {
+    LinkHandoff *handoff = arg;
+    FrameLink background;
+    frame_link_queue_call(&background, 1, link_now);
+    worker_link = frame_link_queue(100000, link_now);
+    handoff->picture = frame_link_picture(handoff->acquired, handoff->slot);
+}
+
+static void link_stream(void) {
+    int observe = FRAME_LINK_ON();
+    NvnPace pace = {0};
+    NvnSync sync = {0};
+    uint64_t frame = 0, signal = 0;
+    link_now = P;
+    if (observe) frame_link_swapchain();
+    for (uint64_t i = 1; i <= LINK_STEPS; i++) {
+        link_now += P + (i % 131 == 0 ? P : 0);
+        if (i == 10001) link_now += 3 * 1000 * MS;   // paused: the virtual clock moves, no logic or draw
+        if (observe) {
+            // Only the synthetic source outruns real time. Drain outside the simulated schedule.
+            while (frame_link_buffered() > 1024) plat_sleep_ns(MS);
+            frame_link_event((FrameLinkEvent){.event = "sample", .ns = link_now - MS, .style = 1,
+                .sample = i * 4, .buttons = i & 1});
+            frame_link_step();
+            frame_link_read(0, 1, i * 4, i & 1, link_now);
+        }
+        if (i % 5 != 0) {
+            if (observe) frame_link_draw();
+            frame++;
+            signal++;
+            FrameLink job = {0};
+            if (observe) {
+                job = frame_link_queue(signal, link_now);
+                if (i == 3) frame_link_parts(worker_link, 100000, 1, link_now);   // frame 1 has ended
+                frame_link_parts(job, signal, frame % 2 == 0, link_now);
+            }
+            nvn_sync_fence(&sync, signal);
+            uint64_t slot = nvn_pace_slot(&pace, link_now, i % 5 == 1 && i > 1 ? 2 : 1);
+            if (observe) {
+                FrameLink picture;
+                if (i == 1) {
+                    LinkHandoff handoff = {.acquired = job, .slot = slot};
+                    PlatThread *t = plat_thread_start(link_worker, &handoff, 0, "test link producer");
+                    CHECK(t != NULL);
+                    if (t) plat_thread_join(t);
+                    picture = handoff.picture;
+                } else picture = frame_link_picture(job, slot);
+                frame_link_flip(picture, signal, slot, frame % 3, frame, 1, link_now, link_now);
+                if (i == 9999) {
+                    frame_link_swapchain();
+                    frame_link_flip(picture, signal, slot, 0, frame, 1, link_now + P, link_now + P);
+                }
+            }
+        } else if (observe) frame_link_skip();
+        uint64_t fence_state = sync.fence << 1 | (unsigned)sync.fenced;
+        if (observe) {
+            CHECK_EQ(expected_slots[i], pace.phase);
+            CHECK_EQ(expected_signals[i], fence_state);
+        } else {
+            expected_slots[i] = pace.phase;
+            expected_signals[i] = fence_state;
+        }
+    }
+    if (observe) frame_link_leave();
+}
+
+// Inspect the wire format from both producers. Uniqueness and all expected rows are checked per step.
+static void check_link_file(FILE *f) {
+    enum { STEP = 1, READ = 2, SKIP = 4, DRAW = 8, QUEUE = 16, SUBMIT = 32, PRE = 64, PICTURE = 128, FLIP = 256 };
+    static unsigned seen[LINK_STEPS + 1];
+    char line[512], event[48];
+    unsigned repeat = 0, worker = 0, background = 0, ended = 0, samples = 0;
+    int correct = fgets(line, sizeof line, f) != NULL;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long ns, step, frame, job, slot, generation, sample, buttons;
+        unsigned tid, uncertain, part, pad, style;
+        if (sscanf(line, "%47s %llu %u %llu %llu %u %llu %u %llu %llu %u %u %llu %llu", event, &ns, &tid, &step,
+                   &frame, &uncertain, &job, &part, &slot, &generation, &pad, &style, &sample, &buttons) != 14) {
+            correct = 0;
+            break;
+        }
+        if (!strcmp(event, "end")) { ended++; correct &= sample == 0; continue; }
+        if (!strcmp(event, "sample")) {
+            samples++;
+            correct &= sample == 4ull * samples && buttons == (samples & 1) && !step && !frame;
+            continue;
+        }
+        if (!strcmp(event, "background")) {
+            background++;
+            correct &= !step && !frame && !uncertain && (job >> 63);
+            continue;
+        }
+        if (job == 100000) {
+            correct &= step == 0 && frame == 1 && uncertain && tid != 0;
+            worker += !strcmp(event, "queue") || !strcmp(event, "submit-pre") || !strcmp(event, "submit");
+            continue;
+        }
+        if (!step || step > LINK_STEPS) { correct = 0; break; }
+        uint64_t id = step - step / 5;
+        unsigned bit = 0;
+        if (!strcmp(event, "step")) bit = STEP;
+        else if (!strcmp(event, "read")) {
+            bit = READ;
+            correct &= sample == 4 * step && buttons == (step & 1) && !pad && style == 1;
+        } else if (!strcmp(event, "skip")) bit = SKIP;
+        else if (!strcmp(event, "draw")) bit = DRAW;
+        else if (!strcmp(event, "queue")) bit = QUEUE;
+        else if (!strcmp(event, "submit-pre")) bit = PRE;
+        else if (!strcmp(event, "submit")) { bit = SUBMIT; correct &= part == (id % 2 == 0); }
+        else if (!strcmp(event, "picture")) bit = PICTURE;
+        else if (!strcmp(event, "flip")) { bit = FLIP; correct &= generation == (step > 10000 ? 2u : 1u); }
+        else if (!strcmp(event, "repeat")) { repeat++; correct &= step == 9999 && generation == 2; }
+        else if (strcmp(event, "flip-end")) correct = 0;
+        correct &= !uncertain && frame == (bit == STEP || bit == READ || bit == SKIP ? 0 : id);
+        if (job) correct &= job == id;
+        if (slot) correct &= slot == expected_slots[step];
+        correct &= !(seen[step] & bit);
+        seen[step] |= bit;
+    }
+    for (unsigned i = 1; i <= LINK_STEPS; i++) {
+        unsigned id = i - i / 5;
+        unsigned wanted = STEP | READ | (i % 5 ? DRAW | QUEUE | SUBMIT | PICTURE | FLIP | (id % 2 ? 0 : PRE) : SKIP);
+        correct &= seen[i] == wanted;
+    }
+    CHECK(correct);
+    CHECK_EQ(repeat, 1);
+    CHECK_EQ(worker, 3);
+    CHECK_EQ(background, 1);
+    CHECK_EQ(ended, 1);
+    CHECK_EQ(samples, LINK_STEPS);
+}
+
+static void t_frame_link(Cpu *c) {
+    (void)c;
+    char dir[1024], path[1100];
+    CHECK(!FRAME_LINK_ON());
+    link_stream();
+    if (!st_folder("frame-link", dir, sizeof dir) || !plat_mkdir_p(dir)) { CHECK(0); return; }
+    snprintf(path, sizeof path, "%s/trace.tsv", dir);
+    if (!frame_link_start(fopen(path, "w"), link_clock)) { CHECK(0); return; }
+    link_stream();
+    frame_link_finish();
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL);
+    if (f) { check_link_file(f); fclose(f); }
+}
+
 const SelfTest st_present[] = {
+    {"present-frame-link", NULL, t_frame_link},
     {"present-mode", NULL, t_present_mode},
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},

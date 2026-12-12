@@ -975,6 +975,30 @@
       }
     },
     {
+      "id": "frame-link",
+      "label": "Trace input to picture",
+      "group": "Advanced",
+      "help": "After restart, record when the game reads a controller change and when its picture is presented.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "frame-link": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "frame-link": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "frame-link": "false"
+      }
+    },
+    {
       "id": "wait-stats",
       "label": "Measure thread waits",
       "group": "Advanced",

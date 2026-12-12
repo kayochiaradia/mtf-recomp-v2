@@ -38,6 +38,7 @@ typedef struct {
     uint32_t w, h;
     VkFormat fmt;
     int state;                 // 0 free, 1 recorded (in a job not yet submitted), 2 submitted, 3 the present thread's
+    FrameLink link;
     uint64_t seq, frame, display_ns, t_queued;
     uint64_t t_presented;      // the game's present call (the job's enqueue on the guest thread, plat_now_ns)
     int interval;              // the window's present interval (when the next frame is due)
@@ -128,6 +129,8 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     const VkTexView *v = vk_tex_view(p->texview, NULL, "present");
     if (!v || v->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
         if (vk_view_observing()) vk_view_present(cb, j->seq, (ViewSurface){0}, (ViewSurface){0});
+        if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "no-view", .link = j->link,
+            .ns = plat_now_ns(), .job = j->seq, .slot_ns = p->display_ns});
         rt_log("vk present: frame %llu: presented texture view %u cannot be shown", (unsigned long long)p->frame, p->texview);
         return;
     }
@@ -138,6 +141,8 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     if (x + w > (int32_t)v->width) w = (int32_t)v->width - x;
     if (y + h > (int32_t)v->height) h = (int32_t)v->height - y;
     if (w <= 0 || h <= 0) {
+        if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "empty-crop", .link = j->link,
+            .ns = plat_now_ns(), .job = j->seq, .slot_ns = p->display_ns});
         if (vk_view_observing()) vk_view_present(cb, j->seq, (ViewSurface){0}, (ViewSurface){0});
         return;
     }
@@ -167,6 +172,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     }
     vk_exec_barrier(cb);
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
+    if (FRAME_LINK_ON()) s->link = j->link;
     s->t_presented = j->t_queued, s->interval = p->interval;
 }
 
@@ -306,6 +312,7 @@ static int swapchain_make(void) {
     VkSwapchainKHR old = g_swap;
     vk_overlay_forget_targets();   // its views of the old images
     VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_swap));
+    if (FRAME_LINK_ON()) frame_link_swapchain();
     if (old) {
         for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
         vkDestroySwapchainKHR(g_vk.dev, old, NULL);
@@ -368,9 +375,17 @@ static void window_open(const Slot *s) {
     swapchain_make();
 }
 
+static void display_event(const Slot *s, const char *event, uint64_t ns, uint32_t image) {
+    frame_link_event((FrameLinkEvent){.event = event, .link = s->link, .ns = ns, .job = s->seq,
+        .slot_ns = s->display_ns, .generation = frame_link_generation(), .image = image, .window_frame = s->frame});
+}
+
 static void show(const Slot *s) {
     if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) device_idle(), swapchain_make();
-    if (!g_swap && !swapchain_make()) return;
+    if (!g_swap && !swapchain_make()) {
+        if (FRAME_LINK_ON()) display_event(s, "no-swapchain", plat_now_ns(), 0);
+        return;
+    }
     uint32_t i;
     VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, 1000000000ull, g_acquired, VK_NULL_HANDLE, &i);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
@@ -380,11 +395,15 @@ static void show(const Slot *s) {
             submit_wait(g_acquired, VK_NULL_HANDLE);
             VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));
         }
+        if (FRAME_LINK_ON()) display_event(s, "acquire-remake", plat_now_ns(), 0);
         device_idle();
         swapchain_make();
         return;
     }
-    if (r == VK_TIMEOUT || r == VK_NOT_READY) return;
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) {
+        if (FRAME_LINK_ON()) display_event(s, "acquire-missed", plat_now_ns(), 0);
+        return;
+    }
     if (r != VK_SUCCESS) vk_die(r, "vkAcquireNextImageKHR", __FILE__, __LINE__);
     VkCommandBuffer cb = begin();
     image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -404,11 +423,18 @@ static void show(const Slot *s) {
     VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     if (vk_overlay_visible()) layout = vk_overlay_record(cb, g_images[i], g_swap_fmt, g_sw, g_sh, layout);
     image_barrier(cb, g_images[i], layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    if (FRAME_LINK_ON()) display_event(s, "blit-submit", plat_now_ns(), i);
     submit_wait(g_acquired, g_done[i]);
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done[i], 1, &g_swap, &i};
     plat_mutex_lock(&g_qlock);
+    uint64_t flip_ns = FRAME_LINK_ON() ? plat_now_ns() : 0;
     r = vkQueuePresentKHR(g_vk.queue, &pi);
+    uint64_t end_ns = flip_ns ? plat_now_ns() : 0;
     plat_mutex_unlock(&g_qlock);
+    if (flip_ns) {
+        int success = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+        frame_link_flip(s->link, s->seq, s->display_ns, i, s->frame, success, flip_ns, end_ns);
+    }
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));   // the frame image may be reused
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) device_idle(), swapchain_make();
     else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
@@ -537,6 +563,7 @@ static void frame(Slot *s) {
     if (vk_shot_selected(g_o.shots, s->frame)) screenshot(s);
     if (g_o.window && !g_win && g_window_open) window_open(s);
     if (g_win) show(s), g_last = s, g_last_seq = s->seq;
+    else if (FRAME_LINK_ON()) display_event(s, "no-window", plat_now_ns(), 0);
     uint64_t t = plat_now_ns();
     g_reshow_at = t + (uint64_t)(s->interval > 0 ? s->interval : 1) * NVN_PERIOD_NS + NVN_PERIOD_NS / 2;
     if (g_ntimes < MAX_TIMES) g_times[g_ntimes++] = t;

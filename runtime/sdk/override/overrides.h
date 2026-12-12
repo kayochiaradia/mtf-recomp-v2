@@ -10,6 +10,7 @@ extern const int ov_nv_count, ov_vi_count;
 
 // Adds every table here to the registry (before the boot).
 void sdk_overrides_register(void);
+void ov_hid_trace_register(void);
 void ov_resolution_layer(const Cpu *c);
 uint32_t ov_resolution_query(const Cpu *c, uint32_t tier);
 

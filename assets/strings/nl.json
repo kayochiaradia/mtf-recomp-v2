@@ -282,6 +282,8 @@
   "setting.vk-serial.label": "Op elke GPU-taak wachten",
   "setting.vk-serial.help": "Wacht op elke grafische taak voordat de volgende begint, zodat een taak waarop de GPU faalt in het log wordt genoemd. Veel trager. Uit, de standaardinstelling, laat taken overlappen.",
 
+  "setting.frame-link.label": "Invoer tot beeld volgen",
+  "setting.frame-link.help": "Legt na het herstarten vast wanneer het spel gewijzigde controllerinvoer leest en wanneer het beeld wordt weergegeven.",
   "setting.wait-stats.label": "Wachttijden van threads meten",
   "setting.wait-stats.help": "Registreert hoe lang threads op locks wachten en hoe snel ze daarna weer verdergaan. Zet dit aan vóór een herstart om een log van trage frames te verzamelen.",
 

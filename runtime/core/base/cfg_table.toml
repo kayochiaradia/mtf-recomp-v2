@@ -223,6 +223,15 @@ max = 1
 help = "log every SVC with its arguments and result"
 
 [[option]]
+key = "frame-link"
+env = "MTF_FRAME_LINK"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "trace controller reads, game steps, render jobs and flips (frame-pipeline.md#frame-link)"
+
+[[option]]
 key = "wait-stats"
 env = "MTF_WAIT_STATS"
 type = "bool"
@@ -1476,6 +1485,13 @@ page = "advanced"
 section = "diagnostics"
 kind = "toggle"
 applies = "live"
+
+[[row]]
+setting = "frame-link"
+page = "advanced"
+section = "diagnostics"
+kind = "toggle"
+applies = "restart"
 
 [[row]]
 setting = "wait-stats"
