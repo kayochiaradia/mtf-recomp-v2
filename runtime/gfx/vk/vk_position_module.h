@@ -28,6 +28,8 @@ typedef struct {
     const VkShader *shader;
     PositionId *id;
     uint32_t bound, entry;
+    uint32_t target_location;
+    int target_varying;
     size_t declarations;
 } PositionModule;
 static inline unsigned sp_op(const uint32_t *i) { return i[0] & 65535; }

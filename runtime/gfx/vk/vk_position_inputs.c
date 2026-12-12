@@ -16,13 +16,14 @@ typedef struct {
     PositionModule m;
     Node *nodes;
     Edge *edges;
-    uint32_t count, capacity, *queue, functions, lanes;
+    uint32_t count, capacity, *queue, functions, lanes, scope;
     VkPositionReason error;
 } Flow;
 
 // Node 0 is Position. Each ID has separate nodes for its value, its memory contents, and its execution conditions. A label's memory node collects selectors for its phis.
 static uint32_t memory(const Flow *f, uint32_t id) { return f->m.bound + id; }
 static uint32_t control(const Flow *f, uint32_t fn) { return 2 * f->m.bound + fn; }
+static uint32_t parents(const Flow *f, uint32_t fn) { return 3 * f->m.bound + fn; }
 
 static void link_nodes(Flow *f, uint32_t to, uint32_t from) {
     if (f->error != POS_OK) return;
@@ -58,7 +59,27 @@ static int label(const Flow *f, uint32_t fn, uint32_t id) {
     return sp_id(&f->m, id) && f->m.id[id].def && sp_op(f->m.id[id].def) == SpLabel && f->m.id[id].owner == fn;
 }
 
-// Unknown pointer bases keep all variables of the same storage class, including actual arguments in the caller.
+// A Function pointer can only designate storage in its own invocation or a caller still on its stack.
+// Compute the transitive callers once per function needing this fallback. Sibling calls have disjoint locals.
+static void local_scope(Flow *f, uint32_t fn) {
+    if (f->scope == fn) return;
+    f->scope = fn;
+    uint32_t *work = f->queue + f->m.bound;
+    unsigned count = 1;
+    work[0] = fn;
+    f->nodes[parents(f, fn)].visited = (int)fn;
+    for (unsigned j = 0; j < count; j++) {
+        for (uint32_t e = f->nodes[parents(f, work[j])].head; e; e = f->edges[e].next) {
+            uint32_t caller = f->edges[e].source;
+            Node *node = &f->nodes[parents(f, caller)];
+            if (node->visited == (int)fn) continue;
+            node->visited = (int)fn;
+            work[count++] = caller;
+        }
+    }
+}
+
+// Unknown pointer bases keep possible variables in the same storage class, including actual arguments in the caller.
 // The pointer value itself retains the selectors/indices that chose the address.
 static void access(Flow *f, uint32_t block, uint32_t ptr, uint32_t data, int store) {
     unsigned storage = sp_storage(&f->m, ptr);
@@ -73,9 +94,11 @@ static void access(Flow *f, uint32_t block, uint32_t ptr, uint32_t data, int sto
         return;
     }
     int found = 0;
+    if (!p->root && storage == ScFunction) local_scope(f, store ? f->m.id[block].owner : f->m.id[data].owner);
     for (uint32_t j = p->root ? p->root : 1; j < f->m.bound; j++) {
         PositionId *v = &f->m.id[j];
         if (v->root == j && sp_storage(&f->m, j) == storage) {
+            if (!p->root && storage == ScFunction && f->nodes[parents(f, v->owner)].visited != (int)f->scope) continue;
             found = 1;
             if (store) {
                 if (storage != ScOutput && storage != ScPrivate && storage != ScFunction) {
@@ -323,6 +346,13 @@ static int acyclic(Flow *f) {
 
 static void graph(Flow *f) {
     enqueue(f, f->m.entry);
+    // Index calls before resolving pointer parameters, including call sites appearing later in the module.
+    for (size_t k = f->m.declarations; k < f->m.shader->nspv;) {
+        const uint32_t *i = f->m.shader->spv + k;
+        if (sp_op(i) == SpCall && sp_len(i) >= 4 && value(f, i[2]) && value(f, i[3]))
+            link_nodes(f, parents(f, i[3]), f->m.id[i[2]].owner);
+        k += sp_len(i);
+    }
     for (uint32_t j = 1; j < f->m.bound; j++) {
         const PositionId *p = &f->m.id[j];
         if (p->owner || !p->type) continue;
@@ -408,12 +438,12 @@ static void closure(Flow *f, VkPositionFacts *out) {
 }
 
 // doc: docs/dev/reference/vk-backend.md#temporal-census
-VkPositionFacts vk_position_inputs(const VkShader *vs) {
-    Flow f = {0};
+static VkPositionFacts inputs(const VkShader *vs, int varying, uint32_t location) {
+    Flow f = {.m = {.target_location = location, .target_varying = varying}};
     VkPositionFacts out = {0};
     f.error = vk_position_module(&f.m, vs);
     if (f.error == POS_OK) {
-        uint32_t n = 3 * f.m.bound;
+        uint32_t n = 4 * f.m.bound;
         f.nodes = calloc(n, sizeof *f.nodes);
         f.queue = malloc(n * sizeof *f.queue);
         if (!f.nodes || !f.queue)
@@ -431,10 +461,15 @@ VkPositionFacts vk_position_inputs(const VkShader *vs) {
     free(f.nodes);
     free(f.edges);
     free(f.m.id);
-    out.exact =
-        (f.error == POS_MODULE || f.error == POS_ENTRY) ? (VkPositionInputs){.reason = f.error} : vk_position_exact(vs);
+    if (!varying)
+        out.exact = (f.error == POS_MODULE || f.error == POS_ENTRY) ? (VkPositionInputs){.reason = f.error}
+                                                                    : vk_position_exact(vs);
     return out;
 }
+
+VkPositionFacts vk_position_inputs(const VkShader *vs) { return inputs(vs, 0, 0); }
+
+VkPositionFacts vk_position_output_inputs(const VkShader *vs, uint32_t location) { return inputs(vs, 1, location); }
 
 const char *vk_position_reason(VkPositionReason reason) {
     static const char *const reasons[] = {[POS_NO_MODULE] = "no-module",
