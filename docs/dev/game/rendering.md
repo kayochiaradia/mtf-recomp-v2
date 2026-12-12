@@ -389,8 +389,20 @@ geometry on 21,754. Of the unknown draws, 61,971 declare c7. All 76,943 depth-at
 have c7 bound (288 to 5,568 bytes). The largest recorded c5, c6 and c13 ranges among these draws
 are 1,024, 256 and 256 bytes respectively. Across all draws, zero recorded VS ranges exceed 8 KiB.
 The writer computed the masks before attempting the snapshots. This proves zero position failures from the copy limit. The old rows record no analysis reason, so they cannot distinguish
-skinning, calls, branches or other causes. Repeat the same interval with the reason column and compare
-the per-family draw totals and matched pictures before interpreting changes in coverage.
+skinning, calls, branches or other causes. The second capture at `c59cc3a` recorded reasons.
+
+The same grass route and 120-frame interval produced 193,861 draws in the second capture. The path-exact
+analysis resolved 100,002. Of the 93,859 unknowns, 86,074 stopped at a branch, 5,289 at a loop and 2,496
+at a resource. About 77% of unknown draws declared c7. These counts describe the recorded draws.
+The TSV stores shader keys and interface masks. Repeating the route with possible inputs enabled in the
+census is needed to measure live coverage and compare matched pictures.
+
+On 2026-12-12 a CPU-only Windows scan (worktree based on `c59cc3a`) covered the two configured shader packs,
+using runtime search order and counting each vertex key once. All 6,915 distinct vertex programs had resolved
+possible inputs, across 27 bank masks. Of these, 2,835 also had exact masks. Their possible and exact bank, attribute
+and built-in masks agreed in all 2,835 cases. The three largest groups were c5+c6 (2,552 programs), c8+c9+c10
+(1,775) and c5+c7 (1,471). All 193,861 draw rows in the second capture matched a resolved cached vertex key.
+Live draw-weighted coverage with the new recorder still needs the repeated route.
 
 ## How this was measured
 

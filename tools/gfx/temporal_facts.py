@@ -2,6 +2,7 @@
 
 Use the picture or route annotation to name a screen. The same compositor serves several cameras.
 Run: uv run python tools/gfx/temporal_facts.py RUN-temporal-facts.tsv --family singles-serve --frames 5500:5531
+Use --positions for each program's possible and exact inputs, bank byte intervals and resource bindings.
 Use --unknown to rank unresolved vertex positions, or --details for camera and history candidates.
 Stdout is TSV. Counts refer to recorded NVN draw commands. Keep the input and any saved report in the log folder.
 """
@@ -16,11 +17,18 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-COLUMNS = (
+LEGACY_COLUMNS = (
     "event frame pass draw rect scissor colors color_fmt depth depth_fmt extent test write compare clear range "
     "clip blend program vs fs last_stage composite vs_banks position_banks attributes builtins "
     "position_reason geometry vb ib sampled bank address size bytes"
 ).split()
+POSITION_COLUMNS = (
+    "position_ranges position_resources position_exact_banks position_exact_attributes position_exact_builtins "
+    "position_exact_reason"
+).split()
+_geometry = LEGACY_COLUMNS.index("geometry")
+COLUMNS = LEGACY_COLUMNS[:_geometry] + POSITION_COLUMNS + LEGACY_COLUMNS[_geometry:]
+HEADERS = (COLUMNS, LEGACY_COLUMNS, [c for c in LEGACY_COLUMNS if c != "position_reason"])
 COMPARE = "NEVER LESS EQUAL LEQUAL GREATER NOT_EQUAL GEQUAL ALWAYS".split()
 UNKNOWN = "unknown"
 
@@ -41,7 +49,7 @@ def frames(path):
     csv.field_size_limit(sys.maxsize)
     with path.open(encoding="utf-8", newline="") as f:
         table = csv.DictReader(f, delimiter="\t")
-        if table.fieldnames not in (COLUMNS, [c for c in COLUMNS if c != "position_reason"]):
+        if table.fieldnames not in HEADERS:
             raise ValueError("unexpected temporal census header")
         for r in table:
             if ended or None in r or None in r.values():
@@ -55,6 +63,11 @@ def frames(path):
                     not r["position_reason"] or (r["position_reason"] == "ok") != (r["position_banks"] != UNKNOWN)
                 ):
                     raise ValueError(f"inconsistent position reason on row {table.line_num}")
+                if "position_exact_reason" in r and (
+                    not r["position_exact_reason"]
+                    or (r["position_exact_reason"] == "ok") != (r["position_exact_banks"] != UNKNOWN)
+                ):
+                    raise ValueError(f"inconsistent exact position reason on row {table.line_num}")
                 if draw != len(rows) + 1:
                     raise ValueError("missing or repeated draw")
                 r["blocks"] = {}
@@ -258,7 +271,8 @@ def perspective_candidate(block):
 
 def count_details(g, r):
     mask = r["position_banks"]
-    kind = motion(mask) if r["last_stage"] == "vertex" else UNKNOWN
+    resource_free = r.get("position_resources", "0") == "0"
+    kind = motion(mask) if r["last_stage"] == "vertex" and resource_free else UNKNOWN
     g.kinds[kind] += 1
     signature = mask_names(mask, "c") + "/" + mask_names(r["attributes"], "a")
     if r["builtins"] not in ("0", UNKNOWN):
@@ -271,6 +285,7 @@ def count_details(g, r):
     mode, vertices, instances, direct = r["geometry"].split(",")
     g.fullscreen_candidates += (
         r["last_stage"] == "vertex"
+        and resource_free
         and mask == "0"
         and r["vs_banks"] == "0"
         and direct == "direct"
@@ -446,6 +461,35 @@ def unknown_report(path, family=UNKNOWN, first=1, last=None):
         yield row("program/vs", pair, n, banks, attributes, reason)
 
 
+# doc: docs/dev/reference/vk-backend.md#temporal-census
+def position_report(path, family=UNKNOWN, first=1, last=None):
+    """Group identical input sets by program/VS. Older captures contain only the exact evaluator's result."""
+    signatures = Counter()
+    fields = ["program", "vs", "position_banks", "attributes", "builtins", "position_reason", *POSITION_COLUMNS]
+    for frame, rows, _ in frames(path):
+        if frame < first or (last is not None and frame > last):
+            continue
+        for r in rows:
+            if "position_ranges" not in r:
+                r = r | dict(
+                    position_exact_banks=r["position_banks"],
+                    position_exact_attributes=r["attributes"],
+                    position_exact_builtins=r["builtins"],
+                    position_exact_reason=r.get("position_reason", "unrecorded"),
+                    position_banks="unrecorded",
+                    attributes="unrecorded",
+                    builtins="unrecorded",
+                    position_reason="unrecorded",
+                )
+            signatures[tuple(r.get(k, "unrecorded") for k in fields)] += 1
+    for signature, count in signatures.most_common():
+        row = dict(zip(fields, signature, strict=True))
+        extra = "unrecorded" if row["position_banks"] == "unrecorded" else UNKNOWN
+        if row["position_reason"] == row["position_exact_reason"] == "ok":
+            extra = format(int(row["position_banks"], 16) & ~int(row["position_exact_banks"], 16), "x")
+        yield dict(family=family, draws=count, **row, extra_banks=extra)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trace", type=Path)
@@ -453,6 +497,7 @@ def main():
     parser.add_argument("--frames", default="1:", help="inclusive FIRST:LAST (empty LAST means through shutdown)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--unknown", action="store_true", help="rank draws with unresolved VS position sources")
+    mode.add_argument("--positions", action="store_true", help="compare possible and exact vertex inputs per program")
     mode.add_argument("--details", action="store_true", help="include motion, camera and history candidates")
     args = parser.parse_args()
     try:
@@ -461,7 +506,12 @@ def main():
         if first < 1 or (last is not None and last < first):
             raise ValueError("invalid frame interval")
         interval = args.trace, args.family, first, last
-        rows = list(unknown_report(*interval) if args.unknown else summary(*interval, details=args.details))
+        if args.positions:
+            rows = list(position_report(*interval))
+        elif args.unknown:
+            rows = list(unknown_report(*interval))
+        else:
+            rows = list(summary(*interval, details=args.details))
         if not rows:
             raise ValueError("no presented draws in the selected interval")
         writer = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")

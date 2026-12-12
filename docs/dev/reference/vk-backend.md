@@ -157,7 +157,7 @@ is written about once per frame; c6 and c7 are written in hex only in the first 
 0.6 MB per frame with about 1,000 draws, so 600 frames are below 400 MB; a 115 s run (about 6,900 frames) would
 be several GB, which is why the count is capped (estimate, not yet measured on the game).
 
-**File format.** The reader accepts the original UTF-8 TSV header and the version with `position_reason`. Empty cells are inapplicable. A frame has one `draw` row
+**File format.** The reader accepts all three UTF-8 TSV headers. The two older versions recorded the path-exact slice only. Empty cells are inapplicable. A frame has one `draw` row
 per successfully recorded NVN draw command, including each indirect command once. A `bank` row belongs to the
 preceding draw. A `clear` row records an effective depth clear. Each `present` seals and flushes a frame, including
 an empty one. Normal shutdown writes `end`. Keep the TSV private in the run log folder. It contains guest bytes.
@@ -171,6 +171,9 @@ an empty one. Normal shutdown writes `end`. Keep the TSV private in the run log 
 | `vs_banks` | Hex mask of uniform/word banks declared in the vertex interface, including banks used by other outputs. |
 | `position_banks attributes builtins` | Hex masks of constant banks, generic input locations and built-ins reaching the vertex Position stores. Built-in bits 0–4 denote VertexIndex, InstanceIndex, BaseVertex, BaseInstance and DrawIndex. Zero is a resolved empty set. An unresolved slice reads `unknown`. A later geometry or tessellation stage leaves the final motion class unknown. |
 | `position_reason` | On draw rows, `ok` for a resolved vertex Position or the blocker described below. The report identifies a reason missing from the original header as `unrecorded`. |
+| `position_ranges` | Comma-separated bank byte intervals. `c5=32..48` covers bytes 32 through 47 inclusive. One interval encloses all fixed reads from a bank, including gaps. `c7=*` covers the whole bank. A known empty set has an empty cell. |
+| `position_resources` | Hexadecimal mask of vertex descriptor bindings (bits 0–63) for sampled textures, images or other external buffers that may feed Position. Bank descriptors are represented in `position_banks`. |
+| `position_exact_banks position_exact_attributes position_exact_builtins position_exact_reason` | The previous lane-by-lane slice's three masks and its own success or failure reason. These masks can be smaller than the possible inputs. |
 | `geometry vb ib sampled` | NVN mode, vertex/index count, instance count and direct/indirect form. For a clear, geometry holds first layer and layer count. Used vertex streams with GPU addresses, index address, and resolved sampled texture/mip/base-layer identities follow. These IDs compare within this run. |
 | `bank address size bytes` | Stage and bank, hexadecimal guest GPU address, decimal bound byte size and a record-time host snapshot in memory byte order. `@D` reuses this bank's literal from draw D of the same frame. An unavailable snapshot is `unknown`. A dash denotes metadata-only capture. |
 
@@ -204,31 +207,42 @@ number of NVN programs and the draws they cover. The recorded-range count tests 
 Use a simultaneous one-frame `--vk-trace` and `frame_passes.py` when transfers, aliases or several writers
 could change the source. Compare bloom, tone-map and window rectangles before selecting an integration point.
 
-The position analysis traces the translated vertex module before the viewport correction. It follows scalar/vector
-SSA values per lane, whole and component Position stores, access chains and exact pointer copies. For example,
-a c7 array indexed by a vertex attribute depends on both c7 and that attribute. The element address can vary
-while the bank is statically known. The pass follows unconditional branches to the next block, single-input
-phi nodes from the visited predecessor and read-only single-block leaf calls with scalar/vector parameters and
-results. It evaluates each call with that call's arguments. Uncalled helpers do not affect the result.
+The analysis reads the translated vertex entry before viewport correction. It builds a dependency graph for the
+entry and each function it calls, then follows edges backwards from every possible Position store. Visiting a node
+once computes the fixed point even when a phi, memory store or call refers back to an earlier node.
 
-The reason is the first obstruction to tracing execution, or, if execution reaches the end, the first unresolved
-source in the four final lanes (in operand order within a lane). A branch can therefore be reported before a
-phi node or loop behind it. Later pre-raster stages affect motion classification separately. The snapshot size,
-mapping and contents cannot change a position reason.
+- An SSA result includes all data operands, including every input to a phi. Literal shuffle lanes, image operand
+  flags and block labels are decoded separately from IDs. Vector operations conservatively include all input lanes.
+- In a forward selection where every edge leads towards the merge, definitions in the arms and phis at the
+  merge include the selector. For loops, early exits and other control flow, all stores, definitions and returns
+  in the function include the selector. A callee inherits the conditions at each call site. This keeps the choice
+  between precomputed values and can widen results around loops or early exits.
+- Loads from Function, Private or Output storage include all stores to the root variable and its initializer.
+  Access chains and pointer copies keep the root and index dependencies. A pointer with several possible targets
+  includes candidate variables in its storage class. A direct store to a different varying contributes no Position edge.
+- Calls include every argument and every possible return. Formal parameters collect arguments from all call sites.
+  Sharing a helper's graph between calls can widen its result. Uncalled functions contribute no stores.
+- A bank read includes the bank and the subscript's inputs. Constant struct offsets, array and matrix strides,
+  row/column order and the loaded type give a byte interval. A computed subscript or unproved layout requires the whole bank. A sampled
+  value includes the binding, coordinates and extra image operands such as explicit LOD. External writes whose
+  aliases cannot be bounded leave a reason.
 
-| Position reason | Condition |
+These are possible inputs across defined executions. A resolved set can include overwritten stores and unused
+lanes. The analysis does not establish that the shader writes a defined value on every path. The exact evaluator
+still follows one path, individual lanes, direct pointer copies and pure single-block scalar/vector helpers.
+Use `--positions` for draw counts per program and vertex key, ranges, binding mask, exact masks and the mask of
+extra possible banks. In this report older files populate the exact columns and show `unrecorded` for possible
+inputs. The original summary and `--unknown` use the recorded masks in all versions.
+
+| Position reason | Meaning |
 |---|---|
-| `ok` | All four stored lanes have known vertex-interface sources, including a possible empty set. |
-| `no-module`, `invalid-module`, `allocation` | No retained vertex module, a failed module/header/instruction/ID check (including the one-million-ID bound), or insufficient memory for the analysis. |
-| `entry-point` | Missing or multiple entry points, a non-vertex entry, or no matching function definition. |
-| `function-call` | The callee, argument or result cannot be followed as a scalar/vector leaf. Includes pointer arguments, nested calls, stores and unsupported instructions in the helper. |
-| `loop`, `branch`, `phi` | Encountered a loop merge, a non-adjacent or conditional branch/switch/kill, or a phi without one proven incoming value. Control flow may change which Position is stored. |
-| `pointer` | Unresolved load/store pointer, whole output-block store or unsupported Position access path. |
-| `dynamic-index` | Unresolved source for a bank subscript, or a nonconstant selector for the Position output member/component. |
-| `memory` | Local/private variable contents on the slice or a memory-copy instruction whose effects are untracked. |
-| `resource` | Input location/built-in, binding, storage class or bank number outside the recognised vertex interface. |
-| `unsupported-value` | Undecoded operation, type, vector width, component or Position store shape on the slice. |
-| `incomplete-position` | At least one Position lane has no final store, or a read depends on an unwritten lane. |
+| `ok` | The interface inputs are known, including a possible empty set. |
+| `no-module`, `invalid-module`, `allocation` | Missing words, an invalid module structure or operand, or insufficient analysis memory. |
+| `entry-point`, `function-call` | No single identified vertex entry, or a call with unrecognised target, parameters or result. The exact pass also requires a read-only leaf. |
+| `loop`, `branch`, `phi` | The exact pass encountered control flow outside its single path. |
+| `pointer`, `dynamic-index`, `memory` | Unresolved pointer or memory effect, including memory without an identified writer. The exact pass can also refuse a variable read or index. |
+| `resource` | The input or descriptor cannot be mapped to the recorded vertex interface. |
+| `unsupported-value`, `incomplete-position` | An unmodelled value or possible side effect, or missing Position writes. |
 
 The detailed report counts distinct vertex keys for each position input signature.
 C7, c6 and c13 are **candidates** for skinning, placement and a separate camera. The corresponding fractions use
@@ -255,7 +269,8 @@ one viewport. Missing host bytes, an unresolved pass chain and unknown input sli
 The reader rejects a missing footer and reports any partial final frame omitted at normal shutdown.
 
 **Code.** `runtime/gfx/vk/vk_temporal.c/.h` owns the file, copied banks, frame boundaries and shader cache.
-`vk_position_inputs.c` reads the vertex module and its interface. Hooks are in `vk_backend.c`, `vk_exec.c`,
+`vk_position_module.c` reads the interface and layouts, `vk_position_inputs.c` follows possible dependencies, and
+`vk_position_exact.c` follows the original single-path slice. Hooks are in `vk_backend.c`, `vk_exec.c`,
 `vk_exec_bind.c`, `vk_exec_xfer.c` and `vk_trace.c`. The report is `tools/gfx/temporal_facts.py`.
 
 ### FidelityFX Vulkan
