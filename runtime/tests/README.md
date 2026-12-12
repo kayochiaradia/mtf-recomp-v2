@@ -43,6 +43,7 @@ the game (kernel, memory, a heap) with no game files. Reference: `docs/dev/refer
 | `test_vk_dlss.c` | Driver double for temporal parameters and histories, plus an optional real NGX probe. |
 | `test_vk_view.c` | `gfx-vk-view-replay` compares all seven pictures across off, copy and a refused DLSS probe, including back-end restarts. `gfx-vk-view-history` counts each camera’s resets and resource lifetimes. |
 | `test_vk_view.h` | The synthetic capture entry point and fixture view IDs shared with `test_vk.c`. |
+| `test_camera_math.c` | Checks camera decoding, analytic render-pixel motion, jitter and per-view cut thresholds on synthetic poses. |
 | `test_vk_temporal.c` | Check position inputs and the temporal census file on a synthetic two-rectangle frame. |
 | `test_vk_previous.c/.h` | Check previous-position output provenance, original function bytes, write isolation and refusals on synthetic vertex modules. |
 | `test_vk_parts.c` | `gfx-vk-spirv`, `gfx-vk-indirect`, `gfx-vk-viewport`, `gfx-vk-pipe-keys`, `gfx-vk-caps`: the Vulkan back end's parts that need no GPU: a module variant's demoted input starting at (0, 0, 0, 1), the position variant (a pushed viewport correction), an indirect draw's plan, a viewport past the limits, the pipeline key list's file format, the capability table's answers on made-up devices (shader needs, compute workgroup, the default vertex binding, sampler and depth-bounds clamps; `docs/dev/reference/vk-caps.md#how-to-test-it`) (`docs/dev/reference/vk-pipelines.md#how-to-test-it`) |
