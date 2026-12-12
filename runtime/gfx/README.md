@@ -42,6 +42,10 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `gfx_upscale.c/.h` | What the settings menu reads of the upscaling engines (`vk-backend.md#the-upscaler-row`): each engine's state, refusal class, version or model and whether it draws, its render size for a quality; the null one, Vulkan's `vk_upscale` |
 | `gfx_perf.c/.h` | What the performance monitor reads of the back end (`perf-monitor.md#the-sources`): a frame's GPU time, the pipelines made, the back end's counters (draws, textures, uploads, write-backs, the picture's sizes, the display's pace); the null one, Vulkan's `vk_perf` |
 
+## temporal/: per-view camera mathematics
+
+[temporal/](temporal/README.md) decodes the court camera and supplies unjittered camera vectors, jitter and cut decisions for tests.
+
 ## vk/: the Vulkan back end (phase 5c)
 
 Layer: above the front end (`gfx/vk` in `ARCHITECTURE.md` section 3); it includes the front end's headers, never the

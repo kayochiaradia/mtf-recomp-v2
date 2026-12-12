@@ -137,6 +137,121 @@ The producer must explicitly identify the colour domain. A temporal output needs
 provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
 The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
 
+### Camera mathematics
+
+The renderer-independent functions in `runtime/gfx/temporal` currently have self-test callers only. There is no
+setting, dispatch or change to the game's draws. They describe static geometry and sky for one active view.
+
+**Camera.** Supply the unjittered, record-time c5 bytes from a scene writer *whose position depends on c5*,
+the covering clear, compare operation, viewport depth endpoints and clip convention. The grass match has a c13
+writer first. The measured byte offsets and the draw selection are in
+[the court camera census](../game/rendering.md#court-camera-block).
+
+`camera_decode` loads little-endian binary32 rows into doubles. It checks that the view axes form a right-handed
+orthonormal basis and that the stored VP matches projection times view. It accepts rectilinear perspective including
+an off-centre frustum. A missing perspective row, inconsistent depth evidence, non-finite used word, singular
+matrix or infinity-norm condition number of at least 10 billion fails the decode. The reciprocal-condition floor
+leaves about six decimal digits in double before narrowing to shader floats. With view distance `t = -z`,
+clip depth after division is `-P22 + P23/t`. Solving at the near and far clip endpoints gives the distances. An
+exact zero denominator at the far endpoint means infinity. The angles of the top and bottom rays give vertical FOV
+in radians. LESS/LEQUAL with a clear at or beyond the high device-depth endpoint must agree with the matrix's
+near-to-far order. GREATER/GEQUAL uses the low endpoint. Map the result to `ViewInput` in `gfx/vk/vk_view.h` using
+`VIEW_NEAR_AT_ZERO` or `VIEW_NEAR_AT_ONE`, and `VIEW_FINITE_FAR` or `VIEW_INFINITE_FAR`. World scale in metres
+and elapsed frame time require independent evidence.
+
+**Motion.** `camera_reprojection` composes previous VP times inverse current VP in double using a pivoted inverse.
+Its shader ABI is seven consecutive float4 rows (112 bytes). Four encode the geometry transform. Three encode
+previous clip X, Y and W for a direction obtained by inverse-projecting the current ray. A direction has homogeneous
+world W zero, so the clear pixel has no translation even with a finite far plane. Rotation and a changed lens
+still affect that ray. Equal cameras produce exact identity.
+
+Bind the view's sampled depth aspect at binding 0, a scene-sized RG16F storage output at 1, and the rows as a
+uniform buffer at 2, all in set 0. The push constants give the depth image's active top-left pixel, viewport width
+and signed height, current jitter in render pixels, depth range, clear and clip mode. Dispatch 8 by 8 workgroups
+rounded up over the active extent. Check storage-image format support and the module's extended-storage-formats
+feature before dispatch. The worktree includes the source and offline-compiled word array. The GPU dispatch and
+vendor coverage await integration.
+
+**Requirements on the integration (a wrong one gives ghosting that looks like a quality problem).**
+Device depth is converted to clip Z as `z = (d - min)/(max - min)`, then `2z - 1` for a -w..w clip range, `z` for 0..w.
+That equals the image's contents only when the depth image holds what the Vulkan viewport transform makes of NVN's -1..1
+clip range with `VK_EXT_depth_clip_control` (`vk_pipe.c`, `negativeOneToOne`; the viewport range stays `min..max`).
+On a GPU without the extension the renderer clips the near half and the image holds the unremapped value, so this
+module's depth would be wrong: do not evaluate camera motion in that mode. `signed_height` is the host viewport's
+height with its sign as recorded after the window-origin flip: negative means NDC +Y is the image's top row (the grass
+match's viewport zero). Pass the same sign to `camera_motion`, `camera_jitter` and the shader.
+
+The reference takes view-local pixel centres after subtracting the current viewport jitter. The shader makes that
+subtraction itself before reconstructing clip coordinates. Both convert device depth through the viewport range
+and clip mode, then return previous minus current in render pixels, +X right, +Y down. No previous jitter enters
+the vector. Scale is (1, 1). A pixel behind the previous eye or outside finite RG16F vector range receives zero.
+The CPU reference returns failure there. Add object motion before declaring `VIEW_CURRENT_TO_PREVIOUS` complete.
+
+**Jitter.** Phase zero uses Halton index one, bases 2 and 3, each centred by subtracting 0.5. The fallback cycle
+is `max(16, ceil(8 * (output_width / scene_width)^2))`, giving 16, 18, 32 and 72 phases at 1x, 1.5x, 2x and 3x.
+A nonzero provider count takes precedence. Add the render-pixel offset to the device viewport origin and pass the
+same offset through `ViewInput.jitter`. In clip space, add `w * (2*jx/width, 2*jy/signed_height)` to XY. The court
+uses a negative viewport height, so a positive pixel Y moves geometry down.
+
+Conventions and their sources, checked on 2026-12-12 against the documents themselves (the DLSS guide dated 31 March
+2026, the FSR 3 upscaler manual page):
+
+| Convention | Source |
+|---|---|
+| Motion vector = previous position minus current ("current location + vector = previous location") | Confirmed against NVIDIA *DLSS Programming Guide* section 3.6; AMD *FidelityFX Super Resolution 3 – Upscaler* (motion vectors: current to previous, its example is `previous.xy/w - current.xy/w`) |
+| Units: pixels at render resolution, origin upper left, so +X right and +Y down | Confirmed against the DLSS guide, section 3.6.1 (items 1 and 2); FSR: scale `renderWidth`, `renderHeight` for NDC input |
+| Vectors carry no jitter | Confirmed against the DLSS guide, section 3.7.3 (jitter reported separately), and FSR (“should not have jitter applied” without the cancellation flag) |
+| Jitter offset in render pixels, within ±0.5, same axes as the vectors, 0 meaning none | Confirmed against the DLSS guide, section 3.7.3 (items 1, 2 and 4) |
+| Clip offset `+w*(2*jx/width, -2*jy/height)` for an upward NDC Y, so a positive pixel offset shifts geometry right and down | Confirmed against the FSR page, “Camera jitter” (`jitterX = 2 jx / renderWidth`, `jitterY = -2 jy / renderHeight`). The DLSS guide shows only a projection-matrix example in its own matrix convention (section 3.7.2); the direction of a positive offset is not verified against the DLSS document |
+| Halton (2,3) and the phase count 8 × ratio² | DLSS guide sections 3.7.1 and 3.7.1.1 (table: 18, 32 and 72 phases at 1.5, 2 and 3; 8 at 1.0). The floor of 16 at 1.0 is this project's choice, not a document's |
+
+The FSR page was read through a summarising fetch; its formulas were reported verbatim but the page was not read in
+full. Live SDK accumulation with this producer is unverified.
+[NVIDIA guide](https://github.com/NVIDIA/DLSS/blob/main/doc/DLSS_Programming_Guide_Release.pdf)
+and [AMD manual](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-upscaler/#camera-jitter).
+
+**History.** The caller keeps the last evaluated camera and phase per stable view. Pass a null camera for a gap
+or failed decode, and signal a change to any active/allocation size or format. A provider change invalidates its
+previous camera. On a cut set `VIEW_FIRST_AFTER_CUT`, emit zero motion and restart the phase. Without a camera also
+suppress jitter. Advance phase only after evaluation. On a continuous pair use `VIEW_CONTINUOUS`.
+
+| Cut when any test passes | Threshold and basis |
+|---|---|
+| Eye displacement | More than 10 times the smaller near distance, about 1 world unit on this route. The near plane supplies a scale available in both cameras. This exceeds two steps of the largest smooth displacement (0.1675 per step). |
+| Rotation, including roll | More than 1 degree from the trace of the relative rotation. The largest smooth step was 0.00539 degrees. |
+| Vertical FOV | More than 0.25 degrees. Smooth pairs had constant FOV. |
+| Projection | A coefficient changes by more than 4% of `max(1, abs(previous coefficient))`, or either finite plane by more than 4% of the smaller distance. A change of clip convention, device depth order/range or finite/infinite far mode resets immediately. |
+
+Of 119 steps in the grass match, median/p95/maximum eye deltas were 0.00965/0.15042/6.59814 world units.
+Rotation was 0/0.00527/12.41784 degrees. FOV was 0/0/3.00001 degrees and the largest normalized projection delta
+was 12.465%. The first frame and three transitions reset: frame 6373, and the two consecutive frames 6405 and 6406.
+They moved the eye by 6.598, 0.461 and 4.045 units and rotated it by 12.418, 1.498 and 10.953 degrees, respectively.
+Their FOV steps were 3.000, 0.360 and 2.640 degrees. The remaining 116 pairs stayed continuous.
+
+Frame 6373 is a one-frame jump (eye, rotation, FOV and projection all at once) followed by ordinary tiny deltas: a hard
+camera cut, such as the switch between serve and point cameras. Frames 6405–6406 are a two-step change that ends in a
+held camera (all deltas exactly zero from 6407): a camera transition, not plain motion. Over the 116 unflagged pairs
+the largest values were 0.1675 world units, 0.00539 degrees, FOV 0 and projection 0, so the margins are 6 times (eye;
+3 times for a 30 fps double step) and 185 times (rotation) against the thresholds, and unbounded for FOV and
+projection, which never moved. The weakest flagged step, 6405, passes on rotation (1.5 times the threshold, 280 times
+the largest smooth step) and FOV (1.4 times), not on eye distance. No threshold flagged plain motion in this capture.
+The eye scale is the camera only: how far players move per frame was not measured, and a fast legitimate pan above
+1 degree per frame (60 degrees per second at 60 fps) would be reset, which the rule accepts because a false
+positive costs one frame of history and a false negative costs ghosting. The smaller thresholds than the
+old four-unit/45-degree starting point deliberately catch the onset of the two-step transition. These are
+matrix discontinuities with no visual cut labels. Replay, other court scales and split views need annotated runs.
+
+**Verification.** Build with `uv run python tools/build/build.py --no-game`. Run `--selftest=gfx-camera-decode`,
+`gfx-camera-motion`, `gfx-camera-depth-motion`, `gfx-camera-world-points`, `gfx-camera-jitter` and `gfx-camera-cuts` on
+the self-test executable. These use synthetic cameras only. `gfx-camera-world-points` projects world points through each
+camera's own VP bytes (near 0.1, infinite far, both clip ranges, a negative-height viewport) and requires the module to
+return previous minus current, including a hand-computed 100 pixel pan. They check analytic pan, roll, zoom and dolly within 0.01 render pixel through
+3840×2160, exact stationary vectors, finite-far sky, reversed depth, both clip ranges, signed viewports,
+phase values and slow double-step pans. Offline sampling of the 119 captured pairs at two geometry pixels and one
+sky pixel per pair differed from an independent double reference by at most 0.000872 and 0.000102 pixels,
+respectively, before RG16F rounding. Shader compilation and validation commands are in the
+[module README](../../../runtime/gfx/temporal/README.md).
+
 ### Temporal census
 
 **What it records.** Advanced → Diagnostics → **Trace from frame** (`--vk-temporal-facts N`, restart) starts on

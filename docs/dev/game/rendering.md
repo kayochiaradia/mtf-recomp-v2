@@ -404,6 +404,32 @@ and built-in masks agreed in all 2,835 cases. The three largest groups were c5+c
 (1,775) and c5+c7 (1,471). All 193,861 draw rows in the second capture matched a resolved cached vertex key.
 Live draw-weighted coverage with the new recorder still needs the repeated route.
 
+### Court camera block
+
+On 2026-12-12 the third grass Free Play census (`a54b1e7`, frames 6300–6419, Windows x86-64-v3,
+GeForce RTX 5080, NVIDIA 621.47, 2560×1440) recorded 120 presented frames. Follow the compositor to its
+scene depth attachment, select the first depth-testing, depth-writing vertex draw whose position reads
+`c5=0..64`, and resolve same-frame bank references. In every frame the *first* scene-depth writer used c13
+for position. Its bound c5 was orthographic in 113 frames and matched the later perspective VP in seven.
+
+All 120 selected VS c5 blocks were 0x400 bytes. Their little-endian float4s are consecutive **rows** multiplying
+column vectors. Offsets below are bytes from the start of the bound range.
+
+| Offset | Field | Check over all frames |
+|---|---|---|
+| 0x000 | Four rows of unjittered view-projection | Largest elementwise error against projection times view below 0.0000008 |
+| 0x080 | World eye XYZ, homogeneous W | XYZ agrees with inverse-view translation within 0.000004 |
+| 0x090 | Three affine rows of world-to-view | Implicit last row (0,0,0,1) |
+| 0x0c0 | Three affine rows of view-to-world | Largest difference from the inverse of the stored view below 0.000005 |
+| 0x0f0 | Four inverse-projection rows | Largest difference from the inverse of projection below 0.0000002 |
+| 0x130 | Four perspective projection rows | Right-handed, clip W = minus view Z. Near approximately 0.1 world unit, infinite far. |
+
+Viewport zero had signed height −1440, device depth 0..1, clip −w..w, D24S8 (format 129), LESS, clear 1.
+The census summary leaves the clear unknown for a multi-viewport draw. The underlying clear row covers the
+entire depth view and viewport zero's scissor in each frame. These observations establish the layout for this
+camera family. The meaning of the other block bytes and the camera layout in other families remain unverified.
+See [Camera mathematics](../reference/vk-backend.md#camera-mathematics) for the measured frame deltas.
+
 ## How this was measured
 
 ```

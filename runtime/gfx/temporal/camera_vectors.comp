@@ -1,0 +1,38 @@
+#version 450
+// doc: docs/dev/reference/vk-backend.md#camera-mathematics
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D motion;
+layout(std140, set = 0, binding = 2) uniform Reprojection {
+    vec4 geometry[4];
+    vec4 sky[3];
+} camera;
+layout(push_constant) uniform View {
+    ivec2 depthOrigin;
+    ivec2 size;        // width and signed viewport height; output is sized to the active rectangle
+    vec2 jitter;       // actual viewport displacement, in render pixels
+    vec2 depthRange;
+    float clearDepth;
+    int clipMinusOne;
+} view;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, abs(view.size)))) return;
+    float depth = texelFetch(sceneDepth, view.depthOrigin + pixel, 0).r;
+    vec2 xy = (2.0 * (vec2(pixel) + 0.5 - view.jitter) - abs(vec2(view.size))) / vec2(view.size);
+    float z = (depth - view.depthRange.x) / (view.depthRange.y - view.depthRange.x);
+    vec4 pos = vec4(xy, view.clipMinusOne != 0 ? 2.0 * z - 1.0 : z, 1.0);
+    vec3 prev;
+    if (depth == view.clearDepth) {
+        prev = vec3(dot(camera.sky[0], pos), dot(camera.sky[1], pos), dot(camera.sky[2], pos));
+    } else {
+        prev = vec3(dot(camera.geometry[0], pos), dot(camera.geometry[1], pos), dot(camera.geometry[3], pos));
+    }
+    vec2 delta = vec2(0.0);
+    if (prev.z > 0.0) {
+        vec2 candidate = (prev.xy / prev.z - xy) * (0.5 * vec2(view.size));
+        if (all(lessThanEqual(abs(candidate), vec2(65504.0)))) delta = candidate;
+    }
+    imageStore(motion, pixel, vec4(delta, 0.0, 0.0));
+}
