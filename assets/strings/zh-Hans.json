@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "延迟",
+  "setting.low-latency.label": "低延迟",
+  "setting.low-latency.help": "由驱动程序调节读取输入的时机。",
+  "setting.low-latency.choice.off.help": "帧节奏保持不变，不调用驱动程序。",
+  "ui.latency.own": "内部调度",
+  "ui.latency.unavailable": "驱动程序调度不可用。",
+  "setting.low-latency-boost.help": "允许 Reflex 提高显卡功耗。",
+  "capability.reflex-boost": "Reflex 可用",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "显示",
   "section.display.window": "窗口",
   "section.display.sync": "同步",

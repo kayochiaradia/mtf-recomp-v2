@@ -12,7 +12,7 @@
 
 #include "base/cpu_account.h"
 #include "base/mem_account.h"
-#include "vk_int.h"
+#include "vk_latency.h"
 
 typedef struct Slot {
     VkCommandBuffer cb;
@@ -88,7 +88,7 @@ void vk_sync_enqueue(VkJob *j) {
     plat_mutex_lock(&g_lock);
     j->seq = ++g_seq;
     j->t_queued = plat_now_ns();
-    if (FRAME_LINK_ON()) {
+    if (FRAME_CONTEXT_ON()) {
         if (j->kind == VKJ_PRESENT) {
             j->link = j->present.link;
             frame_link_event((FrameLinkEvent){.event = "queue-picture", .link = j->link, .ns = j->t_queued,
@@ -190,7 +190,7 @@ VkDescriptorSet vk_job_descriptor_set(VkJob *j, VkDescriptorSetLayout layout) {
     }
 }
 
-static void submit_cb(VkCommandBuffer pre, VkCommandBuffer cb, uint64_t value) {   // pre: run first (may be null)
+static void submit_cb(VkCommandBuffer pre, VkCommandBuffer cb, uint64_t value, FrameLink link) {   // pre: run first (may be null)
     VkCommandBufferSubmitInfo ci[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, pre},
                                        {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb}};
     VkSemaphoreSubmitInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, g_timeline, value,
@@ -198,7 +198,7 @@ static void submit_cb(VkCommandBuffer pre, VkCommandBuffer cb, uint64_t value) {
     VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, 0, NULL, pre ? 2u : 1u, pre ? ci : ci + 1,
                          value ? 1u : 0u, &si};
     plat_mutex_lock(&g_qlock);
-    VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, VK_NULL_HANDLE));
+    vk_latency_submit(g_vk.queue, link, &sub, VK_NULL_HANDLE);
     plat_mutex_unlock(&g_qlock);
 }
 
@@ -244,7 +244,8 @@ static void run_job(VkJob *j) {
     vk_gputime_mark(s->cb, s->qp, 1);
     VK_CHECK(vkEndCommandBuffer(s->cb));
     if (FRAME_LINK_ON()) frame_link_parts(j->link, j->seq, pre != VK_NULL_HANDLE, plat_now_ns());
-    submit_cb(pre, s->cb, j->seq);
+    submit_cb(pre, s->cb, j->seq, j->link);
+    if (j->kind == VKJ_PRESENT && !j->link.uncertain) latency_mark(j->link.latency, LAT_SUBMIT_END, j->link.frame);
     if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "replay-end", .link = j->link,
         .ns = plat_now_ns(), .job = j->seq});
     __atomic_store_n(&g_submitted, j->seq, __ATOMIC_RELEASE);
@@ -283,7 +284,10 @@ static void replay_main(void *arg) {
         g_head = j->next;
         if (!g_head) g_tail = NULL;
         plat_mutex_unlock(&g_lock);
-        if (FRAME_LINK_ON()) replaying = j, one_shots = 0;
+        replaying = j, one_shots = 0;
+        static uint64_t last_render;
+        if (j->link.frame > last_render && !j->link.uncertain &&
+            latency_mark(j->link.latency, LAT_SUBMIT_START, j->link.frame)) last_render = j->link.frame;
         if (j->kind == VKJ_CALL) {   // a function the caller waits for (texels, one-shot work), or a posted one
             int posted = j->fn_posted;
             if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "replay-start", .link = j->link,
@@ -292,8 +296,8 @@ static void replay_main(void *arg) {
             if (FRAME_LINK_ON()) {
                 frame_link_event((FrameLinkEvent){.event = "replay-end", .link = j->link,
                     .ns = plat_now_ns(), .job = j->trace_job});
-                replaying = NULL;
             }
+            replaying = NULL;
             if (posted) free(j);     // nobody waits for it (vk_sync_post)
             plat_mutex_lock(&g_lock);
             if (!posted) j->fn_done = 1;
@@ -301,7 +305,7 @@ static void replay_main(void *arg) {
             continue;
         }
         run_job(j);
-        if (FRAME_LINK_ON()) replaying = NULL;
+        replaying = NULL;
         plat_mutex_lock(&g_lock);
     }
     plat_mutex_unlock(&g_lock);
@@ -310,7 +314,7 @@ static void replay_main(void *arg) {
 void vk_sync_on_replay(void (*fn)(void *), void *ctx) {
     VkJob j = {.kind = VKJ_CALL, .fn = fn, .fn_ctx = ctx};
     plat_mutex_lock(&g_lock);
-    if (FRAME_LINK_ON()) j.trace_job = frame_link_queue_call(&j.link, 0, plat_now_ns());
+    if (FRAME_CONTEXT_ON()) j.trace_job = frame_link_queue_call(&j.link, 0, plat_now_ns());
     if (g_tail) g_tail->next = &j;
     else g_head = &j;
     g_tail = &j;
@@ -366,7 +370,7 @@ void vk_sync_one_shot_end(VkCommandBuffer cb) {
     if (FRAME_LINK_ON() && replaying)
         frame_link_event((FrameLinkEvent){.event = "one-shot", .link = replaying->link, .ns = plat_now_ns(),
             .job = replaying->trace_job ? replaying->trace_job : replaying->seq, .part = ++one_shots});
-    VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, f));
+    vk_latency_submit(g_vk.queue, replaying ? replaying->link : (FrameLink){0}, &sub, f);
     plat_mutex_unlock(&g_qlock);
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, ~0ull));
     vkDestroyFence(g_vk.dev, f, NULL);

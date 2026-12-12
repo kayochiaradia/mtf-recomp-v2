@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latentie",
+  "setting.low-latency.label": "Lage latentie",
+  "setting.low-latency.help": "Het stuurprogramma bepaalt wanneer de invoer wordt gelezen.",
+  "setting.low-latency.choice.off.help": "De timing blijft zoals voorheen; geen aanroep naar de driver.",
+  "ui.latency.own": "Eigen ritme",
+  "ui.latency.unavailable": "Timing via het stuurprogramma niet beschikbaar.",
+  "setting.low-latency-boost.help": "De GPU mag met Reflex meer stroom gebruiken.",
+  "capability.reflex-boost": "Reflex is beschikbaar",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Scherm",
   "section.display.window": "Venster",
   "section.display.sync": "Synchronisatie",

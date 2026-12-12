@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latency",
+  "setting.low-latency.label": "Low latency",
+  "setting.low-latency.help": "Use driver pacing before reading input.",
+  "setting.low-latency.choice.off.help": "Pacing stays as before; no driver call is made.",
+  "ui.latency.own": "Own pacing",
+  "ui.latency.unavailable": "Driver pacing unavailable.",
+  "setting.low-latency-boost.help": "Allow higher GPU power use with Reflex.",
+  "capability.reflex-boost": "Reflex is available",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Display",
   "section.display.window": "Window",
   "section.display.sync": "Sync",

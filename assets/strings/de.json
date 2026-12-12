@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latenz",
+  "setting.low-latency.label": "Geringe Latenz",
+  "setting.low-latency.help": "Der Treiber steuert den Zeitpunkt der Eingabeabfrage.",
+  "setting.low-latency.choice.off.help": "Der Takt bleibt wie bisher; kein Treiberaufruf.",
+  "ui.latency.own": "Eigener Takt",
+  "ui.latency.unavailable": "Taktung durch Treiber nicht verfügbar.",
+  "setting.low-latency-boost.help": "Erlaubt höheren GPU-Stromverbrauch mit Reflex.",
+  "capability.reflex-boost": "Reflex ist verfügbar",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Anzeige",
   "section.display.window": "Fenster",
   "section.display.sync": "Synchronisierung",

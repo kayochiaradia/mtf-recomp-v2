@@ -655,6 +655,18 @@ class RepositoryTests(unittest.TestCase):
             src.write_text(TABLE.replace('help = "a number"', 'help = "a count"'), encoding="utf-8")
             self.assertEqual(run_gen("--check", "--root", str(root)), 1)   # the C table is stale
 
+    def test_low_latency_rows(self):
+        # the Latency section of Display: off by default, Boost offered only where a provider has it
+        t = table.load((ROOT / "runtime/core/base/cfg_table.toml").read_text(encoding="utf-8"),
+                       [x.code for x in langs.load(ROOT)])
+        self.assertEqual(t.option("low-latency").default, "off")
+        self.assertEqual(t.option("low-latency-boost").default, "0")
+        rows = {r.setting: r for r in t.rows}
+        for name in ("low-latency", "low-latency-boost"):
+            self.assertEqual((rows[name].page, rows[name].section, rows[name].applies), ("display", "latency", "live"))
+        self.assertEqual([c.value for c in rows["low-latency"].choices], ["off", "auto"])
+        self.assertEqual([r.capability for r in rows["low-latency-boost"].rules], ["reflex-boost"])
+
     def test_real_table(self):
         made, errors = gen.outputs(ROOT)
         self.assertEqual(errors, [])

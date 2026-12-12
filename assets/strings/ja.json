@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "遅延",
+  "setting.low-latency.label": "低遅延",
+  "setting.low-latency.help": "入力を読むタイミングをドライバーで調整します。",
+  "setting.low-latency.choice.off.help": "従来どおりのペース配分で、ドライバーは呼び出されません。",
+  "ui.latency.own": "内部制御",
+  "ui.latency.unavailable": "ドライバーによる制御は利用できません。",
+  "setting.low-latency-boost.help": "Reflex 使用中に GPU の消費電力の増加を許可します。",
+  "capability.reflex-boost": "Reflex が利用可能",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "画面",
   "section.display.window": "ウィンドウ",
   "section.display.sync": "同期",

@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latenza",
+  "setting.low-latency.label": "Bassa latenza",
+  "setting.low-latency.help": "Il driver regola il ritmo prima della lettura dei comandi.",
+  "setting.low-latency.choice.off.help": "Il ritmo resta invariato; nessuna chiamata al driver.",
+  "ui.latency.own": "Ritmo interno",
+  "ui.latency.unavailable": "Ritmo del driver non disponibile.",
+  "setting.low-latency-boost.help": "Consente alla GPU di consumare di più con Reflex.",
+  "capability.reflex-boost": "Reflex disponibile",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Schermo",
   "section.display.window": "Finestra",
   "section.display.sync": "Sincronizzazione",

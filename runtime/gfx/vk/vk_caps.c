@@ -15,6 +15,8 @@ typedef struct {
     VkPhysicalDeviceVulkan11Properties p11;
     VkPhysicalDeviceVulkan13Properties p13;
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT host;
+    VkPhysicalDevicePresentIdFeaturesKHR ids;
+    VkPhysicalDeviceAntiLagFeaturesAMD anti;
     VkPhysicalDeviceFeatures2 f;
     VkPhysicalDeviceVulkan11Features f11;
     VkPhysicalDeviceVulkan12Features f12;
@@ -32,11 +34,13 @@ typedef struct {
     uint32_t next;
 } Probe;
 
-static int has_ext(const Probe *p, const char *name) {
+static uint32_t ext_version(const Probe *p, const char *name) {
     for (uint32_t i = 0; i < p->next; i++)
-        if (!strcmp(p->ext[i].extensionName, name)) return 1;
+        if (!strcmp(p->ext[i].extensionName, name)) return p->ext[i].specVersion;
     return 0;
 }
+
+static int has_ext(const Probe *p, const char *name) { return ext_version(p, name) != 0; }
 
 static void probe_read(VkPhysicalDevice pd, Probe *p) {
     memset(p, 0, sizeof *p);
@@ -57,6 +61,8 @@ static void probe_read(VkPhysicalDevice pd, Probe *p) {
         p->s.pNext = chain;                                                                                            \
         chain = &p->s;                                                                                                 \
     }
+    LINK(ids, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, VK_KHR_PRESENT_ID_EXTENSION_NAME)
+    LINK(anti, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD, VK_AMD_ANTI_LAG_EXTENSION_NAME)
     LINK(matrix, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)
     LINK(fp8, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME)
     LINK(derivatives, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
@@ -104,6 +110,18 @@ T(t_fsr_storage) {
 }
 // doc: docs/dev/reference/vk-caps.md#ngx-super-sampling
 T(t_ngx) { (void)pd; return c->ngx_candidate = p->p.properties.vendorID == 0x10de; }
+// doc: docs/dev/reference/latency.md#device-selection
+int vk_latency_pick(uint32_t vendor, uint32_t nv_revision, int ids, int amd_feature) {
+    if (vendor == 0x10de && nv_revision >= 3 && ids) return VK_LAT_REFLEX;
+    if (vendor == 0x1002 && amd_feature) return VK_LAT_ANTI;
+    return VK_LAT_OWN;
+}
+T(t_latency) {
+    (void)pd;
+    c->latency = vk_latency_pick(p->p.properties.vendorID, ext_version(p, VK_NV_LOW_LATENCY_2_EXTENSION_NAME),
+                                 p->ids.presentId && g_vk.surface_caps2, p->anti.antiLag);
+    return c->latency != VK_LAT_OWN;
+}
 T(t_api) { (void)pd, (void)c; return p->p.properties.apiVersion >= VK_API_VERSION_1_3; }
 T(t_dynrender) { (void)pd, (void)c; return p->f13.dynamicRendering && p->f13.synchronization2; }
 T(t_timeline) { (void)pd, (void)c; return p->f12.timelineSemaphore; }
@@ -229,6 +247,7 @@ static const Row ROWS[] = {
     {"fsr-matrix-fp8", "FP8 cooperative matrix", "AMD selects from the available implementations", 'O', t_fsr_fp8},
     {"fsr-derivatives", "compute shader derivatives", "AMD selects from the available implementations", 'O', t_fsr_derivatives},
     {"fsr-storage", "RGBA16 UNORM storage-image load", "original scene rendering", 'O', t_fsr_storage},
+    {"driver-latency", "driver frame pacing", "own pacing", 'O', t_latency},
     {"ngx-candidate", "NVIDIA adapter eligible for NGX probing", "original scene rendering", 'O', t_ngx},
     {"swapchain", "VK_KHR_swapchain (a window)", "off-screen only (no window)", 'O', t_swapchain},
     {"memory-budget", "VK_EXT_memory_budget (the driver's usage and budget per memory heap)",
@@ -337,7 +356,9 @@ static VkDeviceDiagnosticsConfigCreateInfoNV g_nvdiag;
 static VkPhysicalDeviceCooperativeMatrixFeaturesKHR g_matrix;
 static VkPhysicalDeviceShaderFloat8FeaturesEXT g_fp8;
 static VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR g_derivatives;
-static const char *g_ext[16];
+static VkPhysicalDevicePresentIdFeaturesKHR g_ids;
+static VkPhysicalDeviceAntiLagFeaturesAMD g_anti;
+static const char *g_ext[20];
 
 void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, const char ***ext, uint32_t *n_ext, void **features) {
     Probe p;
@@ -363,6 +384,17 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, cons
 #define LINK(s)                                                                                                        \
     s.pNext = chain;                                                                                                   \
     chain = &s;
+    if (g_vk.windowed && caps->swapchain && caps->latency == VK_LAT_REFLEX) {
+        g_ext[n++] = VK_NV_LOW_LATENCY_2_EXTENSION_NAME;
+        g_ext[n++] = VK_KHR_PRESENT_ID_EXTENSION_NAME;
+        g_ids = p.ids;
+        LINK(g_ids)
+    }
+    if (g_vk.windowed && caps->swapchain && caps->latency == VK_LAT_ANTI) {
+        g_ext[n++] = VK_AMD_ANTI_LAG_EXTENSION_NAME;
+        g_anti = p.anti;
+        LINK(g_anti)
+    }
     if (fsr && caps->fsr_matrix) {
         g_ext[n++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
         g_matrix = p.matrix;

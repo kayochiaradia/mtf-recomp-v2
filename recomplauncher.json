@@ -129,6 +129,29 @@
       }
     },
     {
+      "id": "low-latency",
+      "label": "Low latency",
+      "group": "Display",
+      "help": "Use driver pacing before reading input.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "low-latency": "\"off\""
+          }
+        },
+        {
+          "label": "Automatic",
+          "set": {
+            "low-latency": "\"auto\""
+          }
+        }
+      ],
+      "defaults": {
+        "low-latency": "\"off\""
+      }
+    },
+    {
       "id": "cursor-hide",
       "label": "Hide mouse pointer",
       "group": "Display",

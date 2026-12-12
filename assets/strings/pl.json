@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Opóźnienie",
+  "setting.low-latency.label": "Niskie opóźnienie",
+  "setting.low-latency.help": "Sterownik ustala czas odczytu wejścia.",
+  "setting.low-latency.choice.off.help": "Taktowanie bez zmian; sterownik nie jest wywoływany.",
+  "ui.latency.own": "Własne tempo",
+  "ui.latency.unavailable": "Sterowanie tempem przez sterownik niedostępne.",
+  "setting.low-latency-boost.help": "Pozwala GPU zużywać więcej energii z Reflex.",
+  "capability.reflex-boost": "Reflex jest dostępny",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Ekran",
   "section.display.window": "Okno",
   "section.display.sync": "Synchronizacja",

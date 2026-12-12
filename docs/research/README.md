@@ -32,3 +32,4 @@ What was read in other projects: source, commit, licence, and what was done with
 | `ngx-vulkan.md` | DLSS release pin, driver ABI differences and facts used from the earlier integration. |
 | `fidelityfx-vulkan.md` | AMD 2.4.0 descriptor checks, version selection, library provenance and synthetic-test evidence. |
 | `setup-software-painter.md` | Desktop presentation and CPU painter sources for the setup window. |
+| `vulkan-latency.md` | Vulkan driver pacing contracts and the earlier Reflex measurement. |

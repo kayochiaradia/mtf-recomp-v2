@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latence",
+  "setting.low-latency.label": "Faible latence",
+  "setting.low-latency.help": "Le pilote cadence la lecture des commandes.",
+  "setting.low-latency.choice.off.help": "La cadence reste inchangée ; aucun appel au pilote.",
+  "ui.latency.own": "Cadence interne",
+  "ui.latency.unavailable": "Cadence du pilote indisponible.",
+  "setting.low-latency-boost.help": "Autorise une consommation accrue du GPU avec Reflex.",
+  "capability.reflex-boost": "Reflex est disponible",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Affichage",
   "section.display.window": "Fenêtre",
   "section.display.sync": "Synchronisation",

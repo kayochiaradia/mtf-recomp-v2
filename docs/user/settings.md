@@ -46,6 +46,21 @@ Default: On. Takes effect at once. In `settings.toml`: `present-mode`.
 | Off, can tear | Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear. |
 | Automatic | On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
 
+### Latency
+
+**Low latency** Use driver pacing before reading input.
+
+Default: Off. Takes effect at once. In `settings.toml`: `low-latency`.
+
+| Choice | What it does |
+|---|---|
+| Off | Pacing stays as before; no driver call is made. |
+| Automatic | Use driver pacing before reading input. |
+
+**Reflex Boost** Allow higher GPU power use with Reflex.
+
+Default: Off. Takes effect at once. In `settings.toml`: `low-latency-boost`. Shown when: Reflex is available.
+
 ### While you play
 
 **Hide mouse pointer** On hides the mouse pointer over the game as soon as you use a controller, or when the mouse rests

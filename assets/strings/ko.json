@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "지연 시간",
+  "setting.low-latency.label": "낮은 지연 시간",
+  "setting.low-latency.help": "드라이버가 입력을 읽는 시점을 조절합니다.",
+  "setting.low-latency.choice.off.help": "기존 방식 그대로 진행하며 드라이버를 호출하지 않습니다.",
+  "ui.latency.own": "자체 조절",
+  "ui.latency.unavailable": "드라이버의 시간 조절을 사용할 수 없습니다.",
+  "setting.low-latency-boost.help": "Reflex 사용 시 GPU 전력 소비 증가를 허용합니다.",
+  "capability.reflex-boost": "Reflex 사용 가능",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "화면",
   "section.display.window": "창",
   "section.display.sync": "동기화",

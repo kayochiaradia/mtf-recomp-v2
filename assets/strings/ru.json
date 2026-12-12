@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Задержка",
+  "setting.low-latency.label": "Малая задержка",
+  "setting.low-latency.help": "Драйвер выбирает момент опроса ввода.",
+  "setting.low-latency.choice.off.help": "Темп кадров остаётся прежним; драйвер не вызывается.",
+  "ui.latency.own": "Свой ритм",
+  "ui.latency.unavailable": "Управление ритмом через драйвер недоступно.",
+  "setting.low-latency-boost.help": "Разрешает повышенное энергопотребление GPU с Reflex.",
+  "capability.reflex-boost": "Reflex доступен",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Экран",
   "section.display.window": "Окно",
   "section.display.sync": "Синхронизация",

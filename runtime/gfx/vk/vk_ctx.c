@@ -161,6 +161,8 @@ static int make_instance(const VkCtxOptions *o, const DlssExtensions *ngx, char 
         if (has_extension(NULL, VK_KHR_SURFACE_EXTENSION_NAME) && has_extension(NULL, plat_window_vk_extension())) {
             ext[next++] = VK_KHR_SURFACE_EXTENSION_NAME;
             ext[next++] = plat_window_vk_extension();
+            g_vk.surface_caps2 = has_extension(NULL, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+            if (g_vk.surface_caps2) ext[next++] = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
             g_vk.windowed = 1;
         } else {
             rt_say("vk: the Vulkan loader has no %s: off-screen only", plat_window_vk_extension());
@@ -350,6 +352,11 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
         ci.ppEnabledExtensionNames = ext;
         ci.enabledExtensionCount = next;
         r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+    }
+    if (r != VK_SUCCESS && g_vk.caps.latency) {
+        rt_say("vk: driver pacing device setup refused (%s); retrying with own pacing", vk_result_name(r));
+        g_vk.caps.latency = VK_LAT_OWN;
+        return make_device(ngx, fsr, why, cap);
     }
     if (r != VK_SUCCESS && fsr && (g_vk.caps.fsr_matrix || g_vk.caps.fsr_derivatives)) {
         vk_fsr_device_error(r);
