@@ -1,4 +1,4 @@
-//! Own the widget host, async runner worker and UI action dispatch.
+//! Own the wizard controller, destination lock and runner workers outside the UI thread.
 //! doc: docs/dev/reference/setup-program.md#runner-lifetime
 use crate::{
     demo,
@@ -14,9 +14,9 @@ use mtf_launcher_core::{
 };
 use std::{
     fs,
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-enum Input {
+pub(crate) enum Input {
     Action(String, String),
     Update(Update),
     End(Result<i32, Failure>),
@@ -122,6 +122,7 @@ struct Window {
     demo: bool,
     close_after_cancel: bool,
     details: bool,
+    clipboard: Option<arboard::Clipboard>,
 }
 impl Window {
     fn work(&mut self, w: Work) {
@@ -137,7 +138,35 @@ impl Window {
         }
         self.job = Some(start(self.pkg.clone(), self.opts.clone(), &mut self.m, w, self.tx.clone()));
     }
+    fn system_action(&mut self, id: &str, value: String) -> Result<(), String> {
+        if id == "clipboard" {
+            let clipboard = match &mut self.clipboard {
+                Some(c) => c,
+                None => self.clipboard.insert(arboard::Clipboard::new().map_err(|e| e.to_string())?),
+            };
+            return clipboard.set_text(value).map_err(|e| e.to_string());
+        }
+        if !value.starts_with("https://") {
+            return Err(value);
+        }
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = Command::new("rundll32.exe");
+            cmd.arg("url.dll,FileProtocolHandler");
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(value).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
     fn action(&mut self, id: &str, value: String) -> Result<bool, Failure> {
+        if id == "clipboard" || id == "url" {
+            if let Err(detail) = self.system_action(id, value) {
+                self.m.issue = Some("io".into());
+                self.m.detail(detail);
+            }
+            return Ok(true);
+        }
         if id == "close" {
             if self.demo {
                 return Ok(false);
@@ -152,7 +181,7 @@ impl Window {
             }
             return Ok(false);
         }
-        if self.demo && id != "details" {
+        if self.demo && !matches!(id, "details" | "language") {
             return Ok(true);
         }
         if self.job.is_some() && !matches!(id, "cancel" | "stop" | "resume" | "details") {
@@ -238,8 +267,11 @@ impl Window {
         }
         Ok(true)
     }
-    fn event_loop(&mut self, rx: mpsc::Receiver<Input>, mut pipe: impl Write) -> Result<i32, Failure> {
-        let mut prev = String::new();
+    fn event_loop(
+        &mut self,
+        rx: mpsc::Receiver<Input>,
+        publish: impl Fn(view::Snapshot) -> bool,
+    ) -> Result<i32, Failure> {
         let mut log_tail = String::new();
         let mut last_read = None;
         loop {
@@ -252,17 +284,20 @@ impl Window {
                     log_tail = tail(&self.m.log).unwrap_or_else(|e| e.to_string());
                     last_read = Some(Instant::now());
                 }
-                v["details"] = format!("{}\n{}", v["details"].as_str().unwrap_or_default(), log_tail).into();
+                v.details.push('\n');
+                v.details.push_str(&log_tail);
             } else {
                 last_read = None;
             }
-            let line = v.to_string();
-            if prev != line {
-                writeln!(pipe, "{line}")?;
-                pipe.flush()?;
-                prev = line;
+            if !publish(v) {
+                return Ok(0);
             }
-            match rx.recv_timeout(Duration::from_millis(180)) {
+            let message = if self.job.is_some() {
+                rx.recv_timeout(Duration::from_secs(1))
+            } else {
+                rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            match message {
                 Ok(first) => {
                     for msg in std::iter::once(first).chain(rx.try_iter().take(500)) {
                         if !self.handle(msg)? {
@@ -278,29 +313,10 @@ impl Window {
 }
 
 pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
-    let mut host = Command::new(&pkg.python);
-    let mut colors = std::collections::BTreeMap::new();
-    for line in include_str!("../../../runtime/ui/ui_theme.h").lines() {
-        if let Some((name, rgb)) = line.strip_prefix("#define UI_C_").and_then(|s| s.split_once(" UI_HEX(0x")) {
-            colors.insert(name, format!("#{}", &rgb[..6]));
-        }
-    }
-    host.env("MTF_SETUP_THEME", serde_json::json!(colors).to_string());
-    host.args(["-B", "-X", "utf8", "-u", "-c", include_str!("widgets.py")])
-        .arg(&pkg.root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
     let demo = if let Mode::Demo(state) = &o.mode { Some(demo::model(state)?) } else { None };
     if demo.is_some() {
-        host.arg("--demo");
         o.game = Some("Mario Tennis Fever.nup".into());
         o.install = "MTF Recomp".into();
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        host.creation_flags(0x08000000);
     }
     let (location_lock, location_warning) = if demo.is_some() {
         (None, None)
@@ -311,28 +327,10 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
             Err(e) => (None, Some(e.detail)),
         }
     };
-    let mut child = host.spawn()?;
-    let err = child.stderr.take().ok_or_else(|| Failure::new("io", "stderr", 111))?;
-    let reader = thread::spawn(move || {
-        let mut s = String::new();
-        let _ = BufReader::new(err).take(32768).read_to_string(&mut s);
-        s
-    });
-    let out = child.stdout.take().ok_or_else(|| Failure::new("io", "stdout", 111))?;
-    let pipe = child.stdin.take().ok_or_else(|| Failure::new("io", "stdin", 111))?;
     let (tx, rx) = mpsc::channel();
-    let sender = tx.clone();
-    thread::spawn(move || {
-        for line in BufReader::new(out).lines().map_while(Result::ok) {
-            if let Ok((id, v)) = serde_json::from_str::<(String, String)>(&line)
-                && sender.send(Input::Action(id, v)).is_err()
-            {
-                return;
-            }
-        }
-        let _ = sender.send(Input::Closed);
-    });
     let t = Texts::setup(o.lang.as_deref().unwrap_or("en"));
+    let root = pkg.root.clone();
+    let actions = tx.clone();
     let mut window = Window {
         pkg,
         opts: o,
@@ -344,21 +342,25 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
         m: demo.unwrap_or_default(),
         close_after_cancel: false,
         details: false,
+        clipboard: None,
     };
-    if !window.demo {
-        window.work(Work::Welcome);
-        if let Some(detail) = location_warning {
-            window.m.warnings.push(("folder-not-writable".into(), window.opts.install.display().to_string()));
-            window.m.detail(detail);
+    let initial = view::snapshot(&window.m, &window.opts, &window.t);
+    if window.demo
+        && let Some(path) = std::env::var_os("MTF_SETUP_CAPTURE")
+    {
+        crate::capture::save(&root, &initial, Path::new(&path))?;
+        return Ok(0);
+    }
+    crate::desktop::run(&root, initial, actions, move |publish| {
+        if !window.demo {
+            window.work(Work::Welcome);
+            if let Some(detail) = location_warning {
+                window.m.warnings.push(("folder-not-writable".into(), window.opts.install.display().to_string()));
+                window.m.detail(detail);
+            }
         }
-    }
-    let result = window.event_loop(rx, pipe);
-    drop(window);
-    let status = child.wait()?;
-    if !status.success() {
-        return Err(Failure::new("tool-missing", reader.join().unwrap_or_default(), 111));
-    }
-    result
+        window.event_loop(rx, publish)
+    })
 }
 
 #[cfg(test)]
@@ -415,6 +417,7 @@ emit('done',result='ok',exit=0)
             demo: false,
             close_after_cancel: false,
             details: false,
+            clipboard: None,
         };
         w.work(Work::Welcome);
         settle(&mut w, &rx);
@@ -434,5 +437,32 @@ emit('done',result='ok',exit=0)
         assert_eq!(w.m.warnings, [("vendor-network".into(), "FSR".into())]);
         drop(w);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Closing the window while preparation runs asks first; a second close request keeps the question open.
+    #[test]
+    fn closing_during_preparation_asks_before_stopping() {
+        let (tx, _rx) = mpsc::channel();
+        let root = std::env::temp_dir();
+        let mut w = Window {
+            pkg: Package { root: root.clone(), python: "python".into(), runner: root.join("none.py") },
+            opts: Options::parse([], &root, None).unwrap(),
+            m: Model::default(),
+            t: Texts::setup("en"),
+            job: None,
+            location_lock: None,
+            tx,
+            demo: false,
+            close_after_cancel: false,
+            details: false,
+            clipboard: None,
+        };
+        assert!(!w.action("close", String::new()).unwrap(), "idle pages close at once");
+        w.m.page = Page::Progress;
+        assert!(w.action("close", String::new()).unwrap());
+        assert_eq!(w.m.page, Page::Confirm);
+        assert!(w.close_after_cancel);
+        assert!(w.action("close", String::new()).unwrap());
+        assert_eq!(w.m.page, Page::Confirm);
     }
 }

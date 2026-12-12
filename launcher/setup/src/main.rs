@@ -30,11 +30,7 @@ fn start(lang: &mut String) -> Result<i32, Failure> {
         o.lang = Some(lang.clone());
     }
     let pkg = if matches!(o.mode, Mode::Demo(_)) {
-        Package::interpreter(root, |k| env::var_os(k)).map(|python| Package {
-            root: root.into(),
-            python,
-            runner: Default::default(),
-        })
+        Ok(Package { root: root.into(), python: Default::default(), runner: Default::default() })
     } else {
         Package::locate(root, |k| env::var_os(k))
     }
