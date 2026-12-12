@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "Attendi ogni lavoro della GPU",
   "setting.vk-serial.help": "Attende la fine di ogni lavoro grafico prima del successivo, così quello su cui la GPU fallisce viene indicato nel log. Molto più lento. Disattivato (impostazione predefinita): i lavori possono sovrapporsi.",
 
+  "setting.frame-link.label": "Traccia i comandi fino all’immagine",
+  "setting.frame-link.help": "Dopo il riavvio, registra quando il gioco legge un cambiamento sul controller e quando viene presentata l’immagine.",
   "setting.wait-stats.label": "Misura le attese dei thread",
   "setting.wait-stats.help": "Registra quanto tempo i thread attendono i lock e quanto rapidamente riprendono. Attivalo prima di riavviare per raccogliere un log dei fotogrammi lenti.",
 

@@ -33,6 +33,7 @@ struct NvnWindow {
     int shown;                         // the texture on screen, -1 none
     uint64_t back_at[MAX_TEXTURES];    // when each texture comes back from the display (nvn_now_ns); ON_SCREEN
     uint8_t waited[MAX_TEXTURES];      // its last acquire waited for the display: its present is paced by the slots
+    FrameLink acquired[MAX_TEXTURES];  // observer token from the last acquire, under the existing work lock
     NvnPace pace;                      // the slots: the phase, late presents, new phases
     uint64_t frames;
 };
@@ -136,6 +137,7 @@ NVN_HOST(nvnWindowAcquireTexture) {
     }
     w->next = (i + 1) % active;
     nvn_work_lock();
+    if (FRAME_LINK_ON()) w->acquired[i] = frame_link_context();
     uint64_t v = gfx_backend()->fence();
     nvn_work_unlock();
     nvn_sync_fence(s, v);
@@ -158,7 +160,11 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     }
     if (w->shown >= 0 && w->shown != index) w->back_at[w->shown] = slot;
     w->back_at[index] = ON_SCREEN, w->shown = index;
-    GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval};
+    GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval, {0}};
+    if (FRAME_LINK_ON()) {
+        p.link = frame_link_picture(w->acquired[index], slot);
+        w->acquired[index] = (FrameLink){0};
+    }
     p.texview = nvn_texdesc_intern(nvn_texture_of(texture_at(window, index), "nvnQueuePresentTexture"), NULL);
     memcpy(p.crop, (const uint8_t *)window + 0x10, sizeof p.crop);
     gfx_backend()->present(&p);

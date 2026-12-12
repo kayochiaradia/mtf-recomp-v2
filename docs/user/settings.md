@@ -453,6 +453,11 @@ Much slower. Off, the default, lets jobs overlap.
 
 Default: Off. Takes effect at once. In `settings.toml`: `vk-serial`.
 
+**Trace input to picture** After restart, record when the game reads a controller change and when its picture is
+presented.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `frame-link`.
+
 **Measure thread waits** Record how long threads wait for locks and how quickly they resume. Enable this before
 restarting to collect a log for slow frames.
 

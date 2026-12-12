@@ -268,3 +268,22 @@ after themselves (`fixed`: 13 to 81 a little late, no such line); the wait from 
 plano-17's acceptance (pre-registered: press to picture, the slot's wait, spacing, the serve route) needs the
 observer of a monitor that is on, and the default stays `fixed` (`../dev/reference/frame-pipeline.md#measured-slot-phase`).
 Through the menu in the game: not proven (the live change is proven by `ui-appliers`).
+
+## Frame link
+
+Advanced → Diagnostics → Trace input to picture (`frame-link`, default off, restart). Windows no-game verification
+uses `--selftest=present-frame-link` and `uv run python -m unittest tests.test_frame_link`. The synthetic stream's
+20,000 fixed-clock steps produce 16,000 pictures, 4,000 skipped draws and one extra flip of the same picture.
+Every scheduled slot, fence value and signalled flag matched with tracing off and on. The Windows self-test passed
+40,009 checks. Of 20,000 synthetic changes, 10,000 were presses. Their sample-to-flip p10/p50/p90 were
+1.000/1.000/17.667 ms on the simulated clock.
+Trace columns and interpretation are in [Frame link](../dev/reference/frame-pipeline.md#frame-link).
+
+Game A/B pending. Use paired scripted menu and serve routes, FIFO, fixed slot phase and precise wait in both runs.
+Keep the same save, focus, display and script timing. Expect the same game events and order, including menu
+selections, the serve, contacts and score. The matched median press latency should be within 1 ms and the count
+of picture intervals over 25 ms should show no repeatable increase. Use the same external input-to-desktop
+measurement on both sides. Inspect whether the first HID consumption precedes the first queued NVN work in each
+scene. Report uncertain or incomplete associations separately. If ordering varies, the match needs a more specific
+boundary before using these IDs for latency markers. Slot counts or present frequency alone cannot establish
+simulation speed.

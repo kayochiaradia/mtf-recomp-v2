@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "GPU 작업마다 대기",
   "setting.vk-serial.help": "각 그래픽 작업이 끝날 때까지 기다린 뒤 다음 작업을 시작하므로, GPU가 어느 작업에서 실패했는지 로그에 기록됩니다. 훨씬 느려집니다. 기본값인 끔은 작업이 겹쳐 실행되게 합니다.",
 
+  "setting.frame-link.label": "입력부터 화면 출력까지 기록",
+  "setting.frame-link.help": "다시 시작하면 게임이 컨트롤러 입력 변화를 읽는 시점과 프레임을 출력하는 시점을 기록합니다.",
   "setting.wait-stats.label": "스레드 대기 측정",
   "setting.wait-stats.help": "스레드가 락을 얼마나 오래 기다리는지, 얼마나 빨리 다시 실행되는지 기록합니다. 느린 프레임에 대한 로그를 수집하려면 다시 시작하기 전에 켜세요.",
 

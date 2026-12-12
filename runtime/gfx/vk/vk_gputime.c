@@ -50,11 +50,14 @@ void vk_gputime_mark(VkCommandBuffer cb, VkQueryPool qp, int end) {
 }
 
 // After the job completed (the completion thread). present: the job ends a frame (its present number + 1; 0: not).
-void vk_gputime_done(VkQueryPool qp, uint64_t present) {
+void vk_gputime_done(VkQueryPool qp, const VkJob *job) {
+    uint64_t present = job->kind == VKJ_PRESENT ? job->present.frame + 1 : 0;
     if (qp) {
         uint64_t t[2];
         if (vkGetQueryPoolResults(g_vk.dev, qp, 0, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             uint64_t ns = (uint64_t)((double)((t[1] - t[0]) & g_mask) * g_period);
+            if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "gpu", .link = job->link,
+                .ns = plat_now_ns(), .job = job->seq, .gpu_ns = ns});
             g_frame_ns += ns, g_total_ns += ns, g_jobs++;
         }
     }

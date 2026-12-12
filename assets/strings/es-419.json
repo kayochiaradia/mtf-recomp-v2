@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "Esperar a cada tarea de GPU",
   "setting.vk-serial.help": "Espera a que termine cada tarea gráfica para identificar en el registro cuál falla. Es mucho más lento. Por defecto, las tareas pueden solaparse.",
 
+  "setting.frame-link.label": "Seguir la entrada hasta la imagen",
+  "setting.frame-link.help": "Después de reiniciar, registra cuándo lee el juego un cambio en el control y cuándo se presenta la imagen.",
   "setting.wait-stats.label": "Medir esperas de hilos",
   "setting.wait-stats.help": "Registra cuánto tiempo esperan los hilos por un bloqueo y cuánto tardan en reanudarse. Actívalo antes de reiniciar para investigar cuadros lentos.",
 

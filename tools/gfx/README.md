@@ -4,6 +4,7 @@
 
 | File | What it does |
 |---|---|
+| `frame_link.py` | Joins HID sample, consuming step, first eligible picture and WSI flip in a run’s frame-link TSV and reports press p10/p50/p90. |
 | `frame_passes.py` | Reads a Vulkan frame trace and writes TSV in command order with target and viewport sizes, sampled views, formats, transfers and the next observed reader. Use `--per-draw` for individual draws (`docs/dev/reference/vk-backend.md#the-frame-trace`). |
 | `capture_read.py` | Reads a capture file (`--capture N` writes `build/captures/<run>.nvncap`): every record checked, then the frames, submissions, commands, guest memory, objects and shaders by stage, and one line per frame; `--frames N`, `--commands N`, `--json`. The format's second, independent implementation (`docs/dev/reference/gfx-backend.md#capture-files`) |
 | `shader_stats.py` | (phase 5a2) The shader inventory: reads `build/shaders` (`--shader-dump`), checks each shader (control section, its key = SHA-256 of control + code, declared size, whole instructions) and prints counts by stage and instruction statistics; `--list`, `--json`; exit 1 when a shader is damaged |

@@ -556,7 +556,7 @@ void vk_exec_destroy(void);
 // ---- the GPU's time per job and per frame (vk_gputime.c)
 VkQueryPool vk_gputime_pool(void);                            // two timestamps; VK_NULL_HANDLE: not measured
 void vk_gputime_mark(VkCommandBuffer cb, VkQueryPool qp, int end);   // at a job's start (0) and end (1)
-void vk_gputime_done(VkQueryPool qp, uint64_t present);       // completion thread: the job finished (present: frame + 1)
+void vk_gputime_done(VkQueryPool qp, const VkJob *job);       // completion thread: the job finished
 float vk_gputime_frame(uint64_t frame);
 uint64_t vk_tex_upload_total(void);                           // bytes uploaded to textures so far
 void vk_tex_counts(uint64_t *images, uint64_t *bytes);         // the images held now and their memory (any thread)
@@ -571,6 +571,8 @@ enum { VKP_TIMESTAMP = 1, VKP_U32, VKP_ADD32, VKP_COPYBACK };   // COPYBACK: gpu
 typedef struct VkPost { uint64_t gpu; uint32_t kind, size; uint64_t value; } VkPost;   // CPU work after completion
 struct Slot;
 struct VkJob {
+    uint64_t trace_job;            // calls without timeline signals have their own trace IDs
+    FrameLink link;                // frozen at enqueue, including every command-buffer part
     int kind;
     uint64_t seq;                  // the timeline value it signals
     uint8_t *ops;                  // VKJ_SUBMIT: the resolved stream (owned)

@@ -14,6 +14,7 @@
 #include "base/cfg.h"
 #include "base/cpu_account.h"
 #include "base/folders.h"
+#include "base/frame_link.h"
 #include "base/mem_account.h"
 #include "base/prof.h"
 #include "bench.h"
@@ -141,6 +142,7 @@ static void on_exit_report(int code) {
         adsp_report();
         video_report();
         input_stop();
+        frame_link_finish();
         kern_dump_threads();
     }
 }
@@ -415,6 +417,15 @@ int mtf_main(int argc, char **argv) {
     if (!choose_gpu(name)) {
         log_flush();
         return 2;
+    }
+    if (cfg_bool("frame-link")) {
+        char path[1400];
+        snprintf(path, sizeof path, "%s", log_path());
+        char *ext = strrchr(path, '.');
+        if (ext) *ext = 0;
+        strcat(path, "-frame-link.tsv");
+        if (!frame_link_start(fopen(path, "w"), plat_now_ns))
+            rt_say("frame-link: could not start the trace; check memory and the log folder %s", path);
     }
     sdk_overrides_register();
     adsp_register();

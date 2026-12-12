@@ -197,6 +197,79 @@ presents, late presents and new phases, and the back end's submissions. With `--
 `<log>-vk-frames.tsv` (when each frame was done and shown, its GPU work, and the back end's work since the frame
 before) and `tools/gfx/frame_stats.py` gives per-scene statistics from both tables (`vk-present.md#frame-statistics`).
 
+## Frame link
+
+`--frame-link 1` (Advanced → Diagnostics, restart) writes `<log>-frame-link.tsv` beside the two frame tables.
+It measures from the host's sample of guest-visible controller state to the first Vulkan presentation that could
+carry that input. Desktop capture or a display measurement is needed to establish when a visible response arrived.
+
+**Guest boundaries.** The 1.1.1 NRO counts passes through its main loop and has a branch that bypasses drawing.
+For the matching build ID, the lifter locates the loop containing the counted pass at NRO+0x11f974c and the interval
+update at +0x11f98b4. It emits observers at the loop head and on the edge that can reach the interval update before
+the next pass. The generated NRO manifest records `frame_link_loops`. Check that the count is one. A pass gets a
+step ID even if it skips drawing. The draw edge opens a base-picture ID. The bypass edge records `skip` with frame
+zero. A drawn step without a matching guest present has a draw row and no corresponding picture row. The acquired
+window texture carries its known draw ID to the presenting producer. A guest present outside the observed draw
+gets its own picture ID and an uncertain link.
+
+The console supplies HID through shared memory. The sampler compares the buttons, sticks, style and attributes it
+publishes after controller mapping and menu filtering. The host timestamp is taken when the pad sample returns. For
+merged devices it is the last contributing sample in the round. A disconnect without a remaining device uses the
+publication time.
+Five optional import wrappers run the original lifted `GetNpadState` and record its output sampling number and
+button mask at return. The join assigns each returned sample to the most recent change on that pad at or before
+that sampling number, checking the style and mask. A change superseded between reads can stay unread.
+
+**Recorder and display.** A timeline job captures its association at publication. A worker without the owning
+step can report the frame active at publication only as a candidate. A deferred background job carries frame zero.
+Replay timestamps bracket CPU recording through the return of the Vulkan submit. Prep and main command buffers and
+one-shot submits retain their job identity. A completed timestamp query supplies an independent GPU duration.
+The window's scheduled slot follows the picture into the present thread. Each accepted WSI call has a start and end
+row. The same picture presented again keeps its ID across a swapchain recreation. The diagnostic adds no waits,
+signals, deadlines or file writes to HID, guest, replay or present hooks. Only the writer thread drains the rings.
+Off is the default. The file, writer, rings and HID wrappers are created only when enabled.
+
+| TSV column | Meaning |
+|---|---|
+| `event` | `sample`, `read`, `step`, `draw`, `skip`, `picture`; publication (`queue`, `queue-picture`, `queue-call`, `background`); `replay-start/end`, `submit-pre`, `submit`, `one-shot`, `gpu`; display events below; terminal `end`. |
+| `ns` | Monotonic host nanoseconds. For `flip`, `repeat` and `flip-failed`, just before the WSI call under the queue lock. `flip-end` is immediately after its return. Rings can reach disk out of time order. |
+| `tid` | Host OS thread ID of the producer. |
+| `step` | Run-wide loop pass ID, starting at one. Zero means no identified step. |
+| `frame` | Run-wide base-picture ID, starting at one. Zero means no frame association. |
+| `uncertain` | One for a candidate association or a missing owner. These rows remain available for timing investigations. |
+| `job` | Enqueued Vulkan timeline value. The high bit distinguishes replay calls that have no timeline signal. Zero when inapplicable. |
+| `part` | Zero-based command-buffer index for `submit-pre` and `submit`. A one-shot is numbered from one within its job. |
+| `slot_ns` | Scheduled slot on the NVN window clock, as in `-vk-frames.tsv`. A repeat retains the base picture's slot. The epoch differs from `ns`. |
+| `generation` | Swapchain generation, incremented after each successful creation. Zero before the first. |
+| `pad` | Guest NpadIdType on input rows. Player one is zero. |
+| `style` | Guest NpadStyleTag bit for the published state or the overload read. |
+| `sample` | Per-pad sampling number, including zero. On the terminal `end` row, the count of discarded events. |
+| `buttons` | Decimal 64-bit guest button mask. A stick or connection change can leave it unchanged. |
+| `image` | Zero-based swapchain image index on the blit and flip rows. |
+| `gpu_ns` | Device-measured duration for the job, on `gpu` rows. A missing query result leaves the row absent. |
+| `window_frame` | Existing per-window frame counter on present-job and display rows, for comparison with `-vk-frames.tsv`. |
+
+Display events include `blit-submit`, `flip`, `repeat`, `flip-failed` and `flip-end`. Surface and picture failures
+are visible as `no-view`, `empty-crop`, `no-window`, `no-swapchain`, `acquire-missed` or `acquire-remake`.
+Numeric fields outside their event's meaning are zero. A trace can buffer 2,048 rows per producer for up to 128
+producer threads. The join rejects a missing footer or any lost rows. Reduce competing disk traffic and repeat
+the measurement if the writer fell behind.
+
+**Analysis and verification.** Run `uv run python tools/gfx/frame_link.py <log>-frame-link.tsv`. Stdout has a row per
+change (press, release or other state), with the first read, first eligible draw and first successful flip for that
+picture. Stderr gives p10/p50/p90 sample-to-flip in milliseconds for known presses. Unread, uncertain, unflipped
+and unfinished links remain in the table. A read during drawing is uncertain. Crossing into a later step needs an explicit skip for every intervening pass.
+
+`--selftest=present-frame-link` checks 20,000 synthetic steps, two producers, split jobs, skipped draws, a pause and
+a repeat across a generation change. The enabled and disabled streams use the real fixed-slot rule and NVN signal
+values. `uv run python -m unittest tests.test_frame_link` checks the offline join. The paired menu/serve acceptance
+criteria are in `docs/tested/settings.md#frame-link`. The loop coverage and the first-read/first-submit order on
+those routes await game measurements.
+
+The owner is `runtime/core/base/frame_link.c/.h`. The hooks are in `recomp/gen.py`, `runtime/input/npad.c`,
+`runtime/sdk/override/ov_hid_trace.c`, `runtime/gfx/nvn/nvn_window.c` and the Vulkan files `vk_sync.c`,
+`vk_gputime.c` and `vk_present.c`. The composition root opens and closes the run in `runtime/app/main.c`.
+
 ## What the console does
 
 The driver writes GPU methods; the GPU runs queues in parallel with real dependencies between them; syncs signal when

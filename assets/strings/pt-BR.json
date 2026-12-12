@@ -284,6 +284,8 @@
   "setting.vk-serial.label": "Esperar cada tarefa da GPU",
   "setting.vk-serial.help": "Espera cada tarefa gráfica antes da próxima, para que o log diga em qual a GPU falhou. Bem mais lento. Desligado, o padrão, deixa as tarefas se sobreporem.",
 
+  "setting.frame-link.label": "Rastrear entrada até a imagem",
+  "setting.frame-link.help": "Após reiniciar, registra quando o jogo lê uma mudança no controle e quando a imagem é apresentada.",
   "setting.wait-stats.label": "Medir a espera das threads",
   "setting.wait-stats.help": "Registra quanto tempo as threads esperam por travas e quanto demoram para voltar a executar. Ative antes de reiniciar para registrar o que ocorre nos quadros lentos.",
 

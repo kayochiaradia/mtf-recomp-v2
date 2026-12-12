@@ -10,6 +10,7 @@
 // single Joy-Cons again (input.md#joy-cons). The sampling thread asks every device for its state every 4 ms and writes
 // each npad's lifos; the six-axis sensors the application started get a sample every 5 ms.
 #include "npad.h"
+#include "base/frame_link.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -74,6 +75,7 @@ typedef struct {
     int benched;       // the controller applet left it out
     int off;           // the device itself reports it is not connected
     int want;          // the npad a player option chose it for (-1: automatic)
+    uint64_t sample_ns;   // frame-link only, host device sample returned on this round
     PadState last;     // its state at the last sample
     uint64_t vibrations;
 } Dev;
@@ -866,6 +868,7 @@ uint64_t npad_idle_ns(void) {
 
 void npad_tick(uint64_t now) {
     lock();
+    int trace = FRAME_LINK_ON();
     int changed = 0;
     for (int d = 0; d < MAX_DEVS; d++) {
         Dev *v = &g.devs[d];
@@ -873,9 +876,12 @@ void npad_tick(uint64_t now) {
         PadState s;
         int e = 0;
         while (e < d && g.devs[e].pad != v->pad) e++;
-        if (e < d) s = g.devs[e].last;   // a split pair's second entry: the device was sampled this round
-        else {
+        if (e < d) {   // a split pair's second entry: the device was sampled this round
+            s = g.devs[e].last;
+            if (trace) v->sample_ns = g.devs[e].sample_ns;
+        } else {
             v->pad->sample(v->pad, now, &s);
+            if (trace) v->sample_ns = plat_now_ns();
             stick_circle(&s.lx, &s.ly), stick_circle(&s.rx, &s.ry);
             s.buttons &= ~0xff0000ull;   // the stick directions are hid's
             if (in_use(&s)) g.used_ns = now, g.used = 1;
@@ -903,21 +909,42 @@ void npad_tick(uint64_t now) {
         Npad *n = &g.np[i];
         if (!n->touched) continue;
         PadState s = {0}, part;
+        uint64_t sample_ns = 0;
         const PadState *ps = NULL;
         if (n->style) {
             entry_state(&g.devs[n->dev[0]], &s);
-            if (n->dev[1] >= 0) entry_state(&g.devs[n->dev[1]], &part), merge_into(&s, &part);
+            if (trace) sample_ns = g.devs[n->dev[0]].sample_ns;
+            if (n->dev[1] >= 0) {
+                Dev *other = &g.devs[n->dev[1]];
+                entry_state(other, &part), merge_into(&s, &part);
+                if (trace && other->sample_ns > sample_ns) sample_ns = other->sample_ns;
+            }
             for (int d = 0; d < MAX_DEVS; d++) {   // feeders of player 1, and left-out players when one is kept
                 Dev *v = &g.devs[d];
                 int feeds = v->pad && d != n->dev[0] && !v->off &&
                             ((v->how == NPAD_JOIN_PLAYER1 && v->npad == 0) || (v->benched && g.keep == 1));
-                if (i == 0 && feeds) entry_state(v, &part), merge_into(&s, &part);
+                if (i == 0 && feeds) {
+                    entry_state(v, &part), merge_into(&s, &part);
+                    if (trace && v->sample_ns > sample_ns) sample_ns = v->sample_ns;
+                }
             }
             if (__atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED))   // a library applet in front: nothing for the game
                 s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
             s.buttons |= stick_bits(s.lx, s.ly, 0) | stick_bits(s.rx, s.ry, 4);
             ps = &s;
             write_identity(i);   // battery and charging follow the controller
+        }
+        if (trace) {
+            // One sampler under the existing npad lock. Record transitions in the state actually offered to HID.
+            typedef struct { uint64_t buttons; int32_t lx, ly, rx, ry; uint32_t style, attrs; } State;
+            static State last[HID_NPADS];
+            State state = {s.buttons, s.lx, s.ly, s.rx, s.ry, n->style, attributes(n)};
+            if (!n->sampling || memcmp(&state, &last[i], sizeof state)) {
+                frame_link_event((FrameLinkEvent){.event = "sample", .ns = sample_ns ? sample_ns : plat_now_ns(),
+                    .pad = hid_npad_id(i),
+                    .style = n->style, .sample = n->sampling, .buttons = s.buttons});
+                last[i] = state;
+            }
         }
         hid_shmem_npad_sample(i, n->style, n->sampling++, ps, attributes(n));
         if (six && ps) six_axis(i, now);

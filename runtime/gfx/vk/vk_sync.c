@@ -88,6 +88,13 @@ void vk_sync_enqueue(VkJob *j) {
     plat_mutex_lock(&g_lock);
     j->seq = ++g_seq;
     j->t_queued = plat_now_ns();
+    if (FRAME_LINK_ON()) {
+        if (j->kind == VKJ_PRESENT) {
+            j->link = j->present.link;
+            frame_link_event((FrameLinkEvent){.event = "queue-picture", .link = j->link, .ns = j->t_queued,
+                .job = j->seq, .window_frame = j->present.frame});
+        } else j->link = frame_link_queue(j->seq, j->t_queued);
+    }
     if (g_tail) g_tail->next = j;
     else g_head = j;
     g_tail = j;
@@ -216,6 +223,7 @@ static void serial_wait(const VkJob *j) {
 
 static void run_job(VkJob *j) {
     uint64_t t0 = plat_now_ns();
+    if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "replay-start", .link = j->link, .ns = t0, .job = j->seq});
     Slot *s = slot_get();
     s->banks.local = 1;
     j->slot = s, j->arena = &s->arena, j->banks = &s->banks, j->dp_used = 0;
@@ -235,7 +243,10 @@ static void run_job(VkJob *j) {
     vk_gputime_trace_mark(s->cb, j->kind == VKJ_PRESENT ? "the present job's end" : "a job's end");
     vk_gputime_mark(s->cb, s->qp, 1);
     VK_CHECK(vkEndCommandBuffer(s->cb));
+    if (FRAME_LINK_ON()) frame_link_parts(j->link, j->seq, pre != VK_NULL_HANDLE, plat_now_ns());
     submit_cb(pre, s->cb, j->seq);
+    if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "replay-end", .link = j->link,
+        .ns = plat_now_ns(), .job = j->seq});
     __atomic_store_n(&g_submitted, j->seq, __ATOMIC_RELEASE);
     if (__atomic_load_n(&g_vkcfg.serial, __ATOMIC_RELAXED) && j->seq) serial_wait(j);
     if (j->kind == VKJ_PRESENT) vk_present_after_submit(j->seq), vk_trace_present(&j->present);
@@ -249,6 +260,9 @@ static void run_job(VkJob *j) {
     plat_cond_broadcast(&g_cond);
     plat_mutex_unlock(&g_lock);
 }
+
+static VkJob *replaying;   // replay thread only, for one-shot Vulkan parts issued within a job
+static uint32_t one_shots;
 
 static void replay_main(void *arg) {
     (void)arg;
@@ -269,9 +283,17 @@ static void replay_main(void *arg) {
         g_head = j->next;
         if (!g_head) g_tail = NULL;
         plat_mutex_unlock(&g_lock);
+        if (FRAME_LINK_ON()) replaying = j, one_shots = 0;
         if (j->kind == VKJ_CALL) {   // a function the caller waits for (texels, one-shot work), or a posted one
             int posted = j->fn_posted;
+            if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "replay-start", .link = j->link,
+                .ns = plat_now_ns(), .job = j->trace_job});
             j->fn(j->fn_ctx);
+            if (FRAME_LINK_ON()) {
+                frame_link_event((FrameLinkEvent){.event = "replay-end", .link = j->link,
+                    .ns = plat_now_ns(), .job = j->trace_job});
+                replaying = NULL;
+            }
             if (posted) free(j);     // nobody waits for it (vk_sync_post)
             plat_mutex_lock(&g_lock);
             if (!posted) j->fn_done = 1;
@@ -279,6 +301,7 @@ static void replay_main(void *arg) {
             continue;
         }
         run_job(j);
+        if (FRAME_LINK_ON()) replaying = NULL;
         plat_mutex_lock(&g_lock);
     }
     plat_mutex_unlock(&g_lock);
@@ -287,6 +310,7 @@ static void replay_main(void *arg) {
 void vk_sync_on_replay(void (*fn)(void *), void *ctx) {
     VkJob j = {.kind = VKJ_CALL, .fn = fn, .fn_ctx = ctx};
     plat_mutex_lock(&g_lock);
+    if (FRAME_LINK_ON()) j.trace_job = frame_link_queue_call(&j.link, 0, plat_now_ns());
     if (g_tail) g_tail->next = &j;
     else g_head = &j;
     g_tail = &j;
@@ -305,6 +329,7 @@ void vk_sync_post(void (*fn)(void *), void *ctx) {
     if (!j) rt_fatal("vk: out of host memory");
     j->kind = VKJ_CALL, j->fn = fn, j->fn_ctx = ctx, j->fn_posted = 1;
     plat_mutex_lock(&g_lock);
+    if (FRAME_LINK_ON()) j->trace_job = frame_link_queue_call(&j->link, 1, plat_now_ns());
     if (g_tail) g_tail->next = j;
     else g_head = j;
     g_tail = j;
@@ -338,6 +363,9 @@ void vk_sync_one_shot_end(VkCommandBuffer cb) {
     VkCommandBufferSubmitInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb};
     VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, 0, NULL, 1, &ci, 0, NULL};
     plat_mutex_lock(&g_qlock);
+    if (FRAME_LINK_ON() && replaying)
+        frame_link_event((FrameLinkEvent){.event = "one-shot", .link = replaying->link, .ns = plat_now_ns(),
+            .job = replaying->trace_job ? replaying->trace_job : replaying->seq, .part = ++one_shots});
     VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, f));
     plat_mutex_unlock(&g_qlock);
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, ~0ull));
@@ -392,7 +420,7 @@ static void completion_main(void *arg) {
         if (r != VK_SUCCESS) vk_die(r, "vkWaitSemaphores", __FILE__, __LINE__);
         g_wait_ns += plat_now_ns() - t0;
         finish_posts(j);
-        vk_gputime_done(j->slot->qp, j->kind == VKJ_PRESENT ? j->present.frame + 1 : 0);
+        vk_gputime_done(j->slot->qp, j);
         uint64_t done = plat_now_ns();
         vk_arena_reset(&j->slot->arena, done), vk_arena_reset(&j->slot->banks, done);
         vk_pool_gc(j->seq);

@@ -72,7 +72,62 @@ import regs  # noqa: E402
 from layout import GENERATED_MARKER, LayoutError  # noqa: E402
 from lifter import hx  # noqa: E402
 from module import Module  # noqa: E402
-from versions import VersionError, detect  # noqa: E402
+from versions import VersionError, detect, marked_loops  # noqa: E402
+
+
+def frame_link_sites(mod, entry, end, insns, successors, loops=None):
+    """Locate the marked loop (recomp/versions.py MARKED_LOOPS) of the function entry..end: its head, the branch that
+    decides whether a picture is drawn and which edge draws. None when no marked loop lies in this function.
+    Resolve the draw edge from reachability before the next pass, including a compiler-inverted branch.
+    doc: docs/dev/reference/frame-pipeline.md#frame-link
+    """
+    if loops is None:
+        loops = marked_loops(getattr(mod.exe, 'build_id', ''))
+    found = [m for m in loops if entry <= mod.base + m.counted_pass < mod.base + m.draw_update < end]
+    if not found:
+        return None
+    count = (mod.base + found[0].counted_pass - entry) // 4
+    present = (mod.base + found[0].draw_update - entry) // 4
+    edges = successors()
+    candidates = {j for targets in edges[present:] for j in targets if j <= count}
+
+    def dominates_counter(head):
+        # A jump to an earlier block can be a join. A loop header dominates the counted pass.
+        visited, pending = {head}, [0]
+        while pending:
+            i = pending.pop()
+            if i in visited:
+                continue
+            if i in (count, present):
+                return False
+            visited.add(i)
+            pending.extend(edges[i])
+        return True
+
+    heads = [candidate for candidate in candidates if dominates_counter(candidate)]
+    if candidates and not heads:
+        return None
+    head = max(heads, default=0)
+    before_present = {present}
+    reverse = [[] for _ in edges]
+    for i, targets in enumerate(edges):
+        for j in targets:
+            if j != head:
+                reverse[j].append(i)
+    todo = [present]
+    while todo:
+        for pred in reverse[todo.pop()]:
+            if pred not in before_present:
+                before_present.add(pred)
+                todo.append(pred)
+    # The counter and draw-byte decision are adjacent in this build. A path reaching only the next pass is a skip.
+    for i in range(count, min(count + 16, present)):
+        if insns[i].kind == 'bcond' and len(edges[i]) == 2:
+            taken, fall = (j in before_present for j in edges[i])
+            if taken != fall:
+                return head, i, taken
+    return None
+
 
 TERMINATORS = ('b', 'br', 'ret', 'trap')
 MUSTTAIL = '__attribute__((musttail)) return'
@@ -373,6 +428,9 @@ class Emitter:
         mod, starts = self.mod, self.starts
         insns = [mod.lift(a) for a in range(entry, end, 4)]
         labels, tables = self.scan(insns, entry, end)
+        trace = frame_link_sites(mod, entry, end, insns, lambda: self.flow(insns, entry, end, tables))
+        if trace:
+            self.stats['frame_link_loops'] += 1
         refs = set()
         # A setjmp caller is re-entered at the setjmp's return address after a guest longjmp, so it is built like a
         # function with an unresolved computed br: every instruction a label.
@@ -477,6 +535,8 @@ class Emitter:
             if a in labels:
                 emit(None, f'L_{a:x}:;')
             k = ins.kind
+            if trace and i == trace[0]:
+                emit(i, '    if (RT_FRAME_LINK_ON()) frame_link_step();')
             if a in self.patched:
                 emit(i, patch(i, ins, a))
             elif k == 'op':
@@ -494,7 +554,13 @@ class Emitter:
                     # The barrier makes every pass reload memory, as the guest does.
                     j = f'__asm__ volatile("" ::: "memory"); {j}'
                     self.stats['loop_barriers'] += 1
-                emit(i, '    ' + j if k == 'b' else f'    if ({fx(i, ins.cond)}) {{ {j} }}')
+                if trace and i == trace[1]:
+                    on_taken, on_fall = ('draw', 'skip') if trace[2] else ('skip', 'draw')
+                    j = f'if (RT_FRAME_LINK_ON()) frame_link_{on_taken}(); {j}'
+                    emit(i, f'    if ({fx(i, ins.cond)}) {{ {j} }}')
+                    emit(i, f'    if (RT_FRAME_LINK_ON()) frame_link_{on_fall}();')
+                else:
+                    emit(i, '    ' + j if k == 'b' else f'    if ({fx(i, ins.cond)}) {{ {j} }}')
             elif k == 'bl':
                 emit(i, '    ' + call(ins.target, a))
             elif k == 'blr':
@@ -510,6 +576,8 @@ class Emitter:
                 else:
                     emit(i, f'    {publish(i)}{spill}c->pc = {ins.target}; {MUSTTAIL} rt_dispatch(c);')
             elif k == 'ret':
+                if trace:
+                    emit(i, '    if (RT_FRAME_LINK_ON()) frame_link_leave();')
                 emit(i, f'    {spill}return;')
             else:
                 raise ValueError(f'{a:#x}: unknown instruction kind {k!r}')
@@ -847,6 +915,9 @@ def main(argv=None):
         for r in rs:
             stats.update(r['stats'])
             unsupported.update(r['unsupported'])
+        if not args.limit and stats['frame_link_loops'] != len(marked_loops(d['build_id'])):
+            print(f'{name}: frame-link loop could not be identified; check the counted pass and draw edge '
+                  'before using this trace for latency measurements', file=sys.stderr)
         t = time.perf_counter()
         table_written = write_if_changed(moddir / f'{name}_table.c', table_text(name, d['emitted']))
         removed = remove_stale(moddir, name, d['chunks'], errors)
@@ -886,6 +957,7 @@ def main(argv=None):
                 'local_reg_functions': stats['local_reg_functions'],
                 'spin_gates': stats['spin_gates'],
                 'loop_barriers': stats['loop_barriers'],
+                'frame_link_loops': stats['frame_link_loops'],
                 'unsupported': stats['unsupported'],
                 'external_branches': stats['external_branches'],
                 'external_calls': stats['external_calls'],
