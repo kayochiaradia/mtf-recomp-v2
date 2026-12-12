@@ -9,7 +9,7 @@ doc: docs/dev/reference/setup-steps.md
 
 Usage: python tools/setup/run.py --install FOLDER [--data FOLDER] [--game COPY] [--output text|json|recomplauncher]
          [--force STEP]... [--from STEP] [--status] [--cancel-file PATH] [--jobs N] [--clang PATH] [--kit FOLDER]
-         [--echo] [--steps FILE]
+         [--vendor fsr,dlss|none] [--accept-licenses amd,nvidia] [--remove-vendor] [--echo] [--steps FILE]
   --install      the installation (its mtf-recomp-install.txt marks it; tools/setup/dev_install.py makes one)
   --data         where everything is written (default: RECOMPLAUNCHER_DATA, else the installation: install-folders.md)
   --game         the player's copy: a .nup or a dump folder (default: the copy the last preparation used)
@@ -92,7 +92,23 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--kit")
     ap.add_argument("--echo", action="store_true")
     ap.add_argument("--steps")
-    return ap.parse_args(argv)
+    ap.add_argument("--vendor", action="append", metavar="fsr,dlss|none", default=[],
+                    help="engines to install after preparation (default: none)")
+    ap.add_argument("--accept-licenses", action="append", metavar="amd,nvidia", default=[],
+                    help="vendor licences explicitly accepted for this pin")
+    ap.add_argument("--remove-vendor", action="store_true", help="remove verified setup-owned vendor files")
+    args = ap.parse_args(argv)
+    engines = {item for group in args.vendor for item in group.split(",")}
+    licenses = {item for group in args.accept_licenses for item in group.split(",")}
+    if engines - {"fsr", "dlss", "none"} or ("none" in engines and len(engines) > 1):
+        ap.error("--vendor takes fsr, dlss, fsr,dlss or none")
+    if licenses - {"amd", "nvidia"}:
+        ap.error("--accept-licenses takes amd, nvidia or amd,nvidia")
+    args.vendor = sorted(engines - {"none"})
+    args.accept_licenses = sorted(licenses)
+    if args.vendor and args.remove_vendor:
+        ap.error("--remove-vendor requires --vendor none")
+    return args
 
 
 def output_of(argv: list[str]) -> str:
@@ -225,6 +241,7 @@ class Runner:
             env |= t.env
         options = {"jobs": a.jobs or process_cpus(), "steps_module": str(absolute(a.steps)) if a.steps else "",
                    "missing": {n: t.describe() for n, t in found.items() if not t.ok}}  # fmt: skip
+        options.update(vendor=a.vendor, accept_licenses=a.accept_licenses, remove_vendor=a.remove_vendor)
         records = {k: v for k, v in st["steps"].items() if k in ids}
         ctx = Context(lay, {n: t.path for n, t in found.items()}, options, {}, records, [], env)
         ctx.copy = self.copy(lay, st.get("copy", {}))
@@ -262,7 +279,16 @@ class Runner:
             if not p.run:
                 self.em.emit("step", step=p.step.id, state="skip", why=p.why)
                 continue
-            self.run_step(p, ctx, st, lay)
+            started = time.monotonic()
+            try:
+                self.run_step(p, ctx, st, lay)
+            except (SetupError, OSError) as exc:
+                if not p.step.optional:
+                    raise
+                self.em.warning("vendor-step", p.step.id, f"optional setup stopped: {exc}")
+                self.done_weight += p.step.weight
+                self.em.progress(p.step.id, 1.0, self.overall(0, 0), p.step.title)
+                self.em.emit("step", step=p.step.id, state="done", seconds=round(time.monotonic() - started, 2))
         shutil.rmtree(lay.run_dir, ignore_errors=True)
         self.em.emit("done", result="prepared", exit=EXIT_OK, seconds=round(time.monotonic() - t0, 1))
         return EXIT_OK
@@ -281,8 +307,9 @@ class Runner:
         if s.live and lay.ready.is_file():   # the game is no longer known whole until the last step writes it again
             lay.ready.unlink()
             self.write_log(f"setup: {lay.ready} removed: {s.id} rewrites files the game reads\n")
-        if st["steps"].pop(s.id, None) is not None:   # a run stopped from now on leaves it "not run yet": it runs
-            ctx.records.pop(s.id, None)                 # again, and so does every step that reads its outputs
+        # Optional downloads keep ownership and consent through an interrupted run.
+        if not s.optional and st["steps"].pop(s.id, None) is not None:
+            ctx.records.pop(s.id, None)
             state.save(lay.state, st)
         result, peak = self.child(s, ctx, lay, "run")
         seconds = round(time.monotonic() - t0, 2)
@@ -292,7 +319,7 @@ class Runner:
             rec["peak_memory"] = peak   # bytes: the largest process of the step's tree, the whole tree
         ctx.records[s.id] = rec
         st["steps"][s.id] = rec
-        if result["record"].get("copy"):
+        if not s.optional and result["record"].get("copy"):
             st["copy"] = result["record"]["copy"]
         state.save(lay.state, st)
         if type(s).cleanup is not Step.cleanup:

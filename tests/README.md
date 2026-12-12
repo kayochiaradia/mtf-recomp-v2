@@ -51,3 +51,5 @@ Vulkan SDK (`sm86/spirv/sdk.py`); the gate fails without it too. Their specifica
 specification on the machine (decision 0010): without one they are skipped and the gate says so.
 
 `test_vendor_runtimes.py` validates the optional vendor runtime manifest and its file pins.
+
+- `test_setup_vendor.py` exercises optional vendor setup with generated files. `_vendor_http.py` serves the HTTP responses on loopback.

@@ -28,7 +28,7 @@ from tools.setup.step import Context, Step  # noqa: E402
 from tools.setup.steps.environment import Environment  # noqa: E402
 
 SETUP = ROOT / "tools" / "setup"
-RAISERS = {"SetupError": 0, "warn": 0, "warning": 0, "error": 0, "run_tool": 1}   # call -> index of its code
+RAISERS = {"VendorFailure": 0, "SetupError": 0, "warn": 0, "warning": 0, "error": 0, "run_tool": 1}
 
 
 def raised_codes() -> dict[str, list[str]]:
@@ -245,6 +245,16 @@ class StateAndLayoutTest(unittest.TestCase):
             state.save(p, st)
             self.assertEqual(state.load(p)[0]["steps"]["a"]["key"], "k")
             self.assertFalse(p.with_name(p.name + ".tmp").exists())
+
+    def test_state_write_keeps_a_preexisting_temp_link_untouched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / "original"
+            original.write_bytes(b"keep")
+            (root / "setup-state.json.tmp").hardlink_to(original)
+            state.save(root / "setup-state.json", state.empty())
+            self.assertEqual(original.read_bytes(), b"keep")
+            self.assertEqual(state.load(root / "setup-state.json"), (state.empty(), ""))
 
     def test_the_marker_is_the_runtimes(self):
         header = (ROOT / "runtime" / "core" / "base" / "folders.h").read_text(encoding="utf-8")

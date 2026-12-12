@@ -30,6 +30,7 @@ from tools.setup.steps import (
     shader_extract,
     shader_pack,
     shader_translate,
+    vendor,
 )
 
 STEPS: list[Step] = [
@@ -47,6 +48,7 @@ STEPS: list[Step] = [
     shader_translate.ShaderTranslate(),
     shader_pack.ShaderPack(),
     finish.Finish(),
+    vendor.Vendor(),
 ]
 
 

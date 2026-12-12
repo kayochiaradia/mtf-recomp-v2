@@ -140,10 +140,14 @@ class Step:
     inputs: tuple[str, ...] = ()
     needs: tuple[str, ...] = ()
     transient = False
+    optional = False  # runs after preparation and keeps durable receipts while retrying
     always = False
     live = False   # it rewrites in place files the installed game reads: the ready file goes before it runs
     sources: tuple[str, ...] = ()
     version = 1   # raised when the step's own logic changes in a way its sources' hash would not show
+
+    def enabled(self, ctx: Context) -> bool:
+        return True
 
     def key_extra(self, ctx: Context) -> object:
         """What the step's result depends on besides its inputs and sources (options, the copy, the kit)."""

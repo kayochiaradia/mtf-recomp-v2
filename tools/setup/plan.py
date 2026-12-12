@@ -70,11 +70,15 @@ def make(steps: list[Step], ctx: Context, records: dict, force: set[str] | None 
     for s in steps:
         keys[s.id] = key_of(s, ctx, keys)
         rec = records.get(s.id)
-        if s.always:
+        if not s.enabled(ctx):
+            why, run = "not requested", False
+        elif s.optional and any(p.run for p in out):
+            why, run = "check after game preparation", True
+        elif s.always:
             why, run = "runs whenever another step runs", False
         elif s.id in force:
             why, run = "asked for (--force or --from)", True
-        elif rec is None:
+        elif rec is None or (s.optional and not isinstance(rec, dict)):
             why, run = "not run yet", True
         elif rec.get("key") != keys[s.id]:
             why, run = "its inputs, options or code changed", True
@@ -101,7 +105,7 @@ def make(steps: list[Step], ctx: Context, records: dict, force: set[str] | None 
             rec = records.get(d, {}).get("record", {})
             if q.step.transient and not q.run and not q.step.present(ctx, rec):
                 q.run, q.why = True, f"{p.step.id} reads its outputs, which were removed"
-    if any(p.run for p in out):
+    if any(p.run and not p.step.optional for p in out):
         for p in out:
             if p.step.always:
                 p.run = True
