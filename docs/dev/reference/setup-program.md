@@ -41,13 +41,13 @@ checkpoint, then terminates its tree.
 | 113 | Status found no ready marker (`not-prepared`) |
 | 114 | Status found stale preparation (`needs-update`) |
 | 115 | No prepare output for one hour. The supervisor stopped the tree. |
-| 120–125 | Runner outcome, forwarded by prepare (see setup-events) |
+| 120–125 | Runner outcome, forwarded by prepare. Operational errors such as in-use also propagate from status. See setup-events. |
 
 `--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner.
 `--prepare` relays bytes directly to stdout and flushes each read, including partial lines. Scratch files go under the data folder.
 An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
 
-`--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup.
+`--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup. Identical destination files keep their timestamps. Window cancellation also interrupts payload comparison and copying between blocks.
 
 ## Approval pictures
 
@@ -65,6 +65,8 @@ $env:MTF_SETUP_CAPTURE = 'build/progress-pt-BR.png'
 ```
 
 ## State machine
+
+Setup locks the selected folder for the lifetime of the window. Choosing a different destination moves the lock. An unwritable default is reported on Welcome and can be changed on Location.
 
 Welcome loads the fresh plan. Continue opens Copy. Selecting a file or folder runs its check immediately.
 A successful check enables Location. Changing the destination checks it again. Refusals stay on the page
@@ -90,9 +92,24 @@ From `launcher/` with the pinned toolchain, run `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, and
 `cargo test --workspace --locked --offline`. Run `cargo test --no-default-features -p mtf-setup --locked --offline`
 to check the headless build. Process tests use a stand-in runner. Point `MTF_SETUP_TEST_PYTHON`
-at a Python interpreter if it is outside PATH. The catalogue sync test reads `tools/setup/codes.py`
-at test time and compares all error and warning identifiers against the Rust message mapping.
+at a Python interpreter if it is outside PATH. The catalogue sync test loads `tools/setup/codes.py`
+with Python runpy at test time and compares the identifiers of every row in TABLE against the Rust message mapping.
 The repository's catalogue check requires identical keys in all fourteen files.
+
+## Catalogue keys
+
+The 75 new keys share the prefix `launcher.setup.`. These are their suffixes in the fourteen language catalogues.
+
+```text
+accept back busy cancel cancelled check-log clipboard confirm copy copy-damaged copy-encrypted
+copy-incomplete copy-moved copy-not-found copy-wrong-game copy-wrong-version cpu-level details disk-space
+done drop elapsed engines estimate failed file folder folder-not-writable in-use install intro io
+language location memory-low next nonempty open path-too-long play progress protocol remaining repair
+retry shaders-untranslated space stalled state-reset step.capture step.check step.environment
+step.extract step.finish step.lift step.link step.nvn step.romfs step.shader-extract step.shader-pack
+step.shader-translate step.vendor tool-missing usage vendor-foreign vendor-hash vendor-http
+vendor-license vendor-network vendor-unavailable verified version vulkan-missing warnings welcome
+```
 
 ## Known problems
 

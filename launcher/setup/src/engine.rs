@@ -180,13 +180,15 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     static NUMBER: AtomicUsize = AtomicUsize::new(0);
     fn fake(script: &str, cancel: bool) -> (Result<i32, Failure>, Vec<Update>) {
+        exercise(script, |u| cancel && matches!(u, Update::Stalled(true)))
+    }
+    fn exercise(script: &str, should_cancel: impl Fn(&Update) -> bool) -> (Result<i32, Failure>, Vec<Update>) {
         let logs = std::env::temp_dir().join(format!(
             "mtf-test-{}-{}",
             std::process::id(),
             NUMBER.fetch_add(1, Ordering::Relaxed)
         ));
-        let python = std::env::var_os("MTF_SETUP_TEST_PYTHON")
-            .unwrap_or_else(|| if cfg!(windows) { "python".into() } else { "python3".into() });
+        let python = crate::test_python();
         #[cfg(windows)]
         let mut cmd = Command::new(python);
         #[cfg(unix)]
@@ -200,7 +202,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let timing = Timing { silence: Duration::from_millis(120), grace: Duration::from_millis(500) };
         let result = run(cmd, &logs, &stop, &timing, |u| {
-            if matches!(u, Update::Stalled(true)) && cancel {
+            if should_cancel(&u) {
                 stop.store(true, Ordering::Release);
             }
             updates.push(u);
@@ -228,6 +230,33 @@ mod tests {
             ("print('{\"v\":1,\"type\":\"done\",\"result\":\"failed\",\"exit\":121}')", "protocol"),
         ] {
             assert_eq!(fake(script, false).0.unwrap_err().key, key);
+        }
+    }
+    #[test]
+    fn forced_cancellation_releases_a_grandchilds_socket() {
+        // A descendant owns the listening socket, while its parent ignores the cancel file.
+        let (out, updates) = exercise(
+            r#"import subprocess,sys,time
+subprocess.Popen([sys.executable,'-u','-c',"import socket,time; s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(); print(s.getsockname()[1]); time.sleep(30)"])
+time.sleep(30)"#,
+            |u| matches!(u,Update::Detail(port) if port.trim().parse::<u16>().is_ok()),
+        );
+        assert_eq!(out.unwrap(), 124);
+        let port = updates
+            .into_iter()
+            .find_map(|u| match u {
+                Update::Detail(s) => s.trim().parse::<u16>().ok(),
+                _ => None,
+            })
+            .unwrap();
+        let addr = (std::net::Ipv4Addr::LOCALHOST, port);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if std::net::TcpListener::bind(addr).is_ok() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "grandchild still holds the socket");
+            thread::sleep(Duration::from_millis(20));
         }
     }
     #[test]

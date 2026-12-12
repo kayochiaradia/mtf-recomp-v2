@@ -62,10 +62,8 @@ fn start(pkg: Package, mut opts: Options, model: &mut Model, work: Work, tx: mps
         let run = || {
             let mut cmd = pkg.command();
             cmd.args(opts.args());
-            let _lock;
             let logs = if work == Work::Install {
-                _lock = payload::claim(&opts.install)?;
-                payload::install(&pkg.root, &opts.install)?;
+                payload::install(&pkg.root, &opts.install, &cancel)?;
                 opts.data().join("logs")
             } else {
                 let preview = match work {
@@ -119,6 +117,7 @@ struct Window {
     m: Model,
     t: Texts,
     job: Option<Job>,
+    location_lock: Option<fs::File>,
     tx: mpsc::Sender<Input>,
     demo: bool,
     close_after_cancel: bool,
@@ -126,6 +125,16 @@ struct Window {
 }
 impl Window {
     fn work(&mut self, w: Work) {
+        if matches!(w, Work::Location | Work::Install) && self.location_lock.is_none() {
+            match payload::claim(&self.opts.install) {
+                Ok(lock) => self.location_lock = Some(lock),
+                Err(error) => {
+                    self.m.begin(w);
+                    self.m.finish(Err(error));
+                    return;
+                }
+            }
+        }
         self.job = Some(start(self.pkg.clone(), self.opts.clone(), &mut self.m, w, self.tx.clone()));
     }
     fn action(&mut self, id: &str, value: String) -> Result<bool, Failure> {
@@ -150,7 +159,18 @@ impl Window {
             return Ok(true);
         }
         let task = match id {
-            "next" => self.m.advance(),
+            "next" => {
+                let previous = self.m.page;
+                let next = self.m.advance();
+                if previous == Page::Welcome
+                    && self.m.page == Page::Copy
+                    && (self.opts.game.is_some() || self.opts.data().join("game/setup-state.json").is_file())
+                {
+                    Some(Work::Copy)
+                } else {
+                    next
+                }
+            }
             "back" => self.m.back(),
             "language" if languages().any(|s| s == value) => {
                 self.t = Texts::setup(&value);
@@ -161,6 +181,7 @@ impl Window {
                 Some(Work::Copy)
             }
             "location" if self.m.page == Page::Location => {
+                self.location_lock = None;
                 self.opts.install = value.into();
                 Some(Work::Location)
             }
@@ -203,6 +224,7 @@ impl Window {
     fn handle(&mut self, input: Input) -> Result<bool, Failure> {
         match input {
             Input::Action(id, v) => return self.action(&id, v),
+            Input::Update(Update::Event(crate::protocol::Event::Copy { path })) => self.opts.game = Some(path.into()),
             Input::Update(u) => self.m.update(u),
             Input::End(r) => {
                 self.job = None;
@@ -280,6 +302,15 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
         use std::os::windows::process::CommandExt;
         host.creation_flags(0x08000000);
     }
+    let (location_lock, location_warning) = if demo.is_some() {
+        (None, None)
+    } else {
+        match payload::claim(&o.install) {
+            Ok(lock) => (Some(lock), None),
+            Err(e) if e.exit == 123 => return Err(e),
+            Err(e) => (None, Some(e.detail)),
+        }
+    };
     let mut child = host.spawn()?;
     let err = child.stderr.take().ok_or_else(|| Failure::new("io", "stderr", 111))?;
     let reader = thread::spawn(move || {
@@ -307,6 +338,7 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
         opts: o,
         t,
         job: None,
+        location_lock,
         tx,
         demo: demo.is_some(),
         m: demo.unwrap_or_default(),
@@ -315,6 +347,10 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
     };
     if !window.demo {
         window.work(Work::Welcome);
+        if let Some(detail) = location_warning {
+            window.m.warnings.push(("folder-not-writable".into(), window.opts.install.display().to_string()));
+            window.m.detail(detail);
+        }
     }
     let result = window.event_loop(rx, pipe);
     drop(window);
@@ -323,4 +359,80 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
         return Err(Failure::new("tool-missing", reader.join().unwrap_or_default(), 111));
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn settle(w: &mut Window, rx: &mpsc::Receiver<Input>) {
+        while w.m.work.is_some() {
+            assert!(w.handle(rx.recv_timeout(Duration::from_secs(10)).unwrap()).unwrap());
+        }
+    }
+    #[test]
+    fn previews_offer_consent_and_retry_the_reported_step_in_the_same_installation() {
+        let root = std::env::temp_dir().join(format!("mtf-wizard-flow-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for dir in ["fonts", "kit"] {
+            fs::create_dir(root.join(dir)).unwrap();
+        }
+        for name in [payload::LAUNCHER, "pipeline-states.txt", "SDL3.dll"] {
+            fs::write(root.join(name), name).unwrap();
+        }
+        let runner = root.join("fake.py");
+        fs::write(&runner,r#"
+import json,sys
+args=sys.argv[1:]
+def emit(kind,**fields): print(json.dumps(dict(v=1,type=kind,**fields)))
+if '--preview' in args:
+    preview=args[args.index('--preview')+1]
+    if preview=='welcome':
+        emit('warning',code='vendor-license',fields=dict(engine='fsr',vendor='amd',license='AMD',license_url='https://example.org',files=[],total_bytes=0,commit='pin',license_sha256='hash'))
+    if preview=='copy': emit('copy',path='verified.nup')
+elif '--from' not in args:
+    assert args[args.index('--game')+1]=='verified.nup'
+    assert args[args.index('--accept-licenses')+1]=='amd'
+    assert args[args.index('--vendor')+1]=='fsr'
+    emit('error',code='translate-failed',step='shader-translate',text='failed');emit('done',result='failed',exit=121);sys.exit(121)
+else:
+    assert args[args.index('--from')+1]=='shader-translate'
+    emit('warning',code='vendor-network',fields=dict(engine='fsr'))
+emit('done',result='ok',exit=0)
+"#).unwrap();
+        let python = crate::test_python();
+        let mut opts = Options::parse([], &root, None).unwrap();
+        opts.install = root.join("destination");
+        opts.game = Some("chosen.nup".into());
+        let (tx, rx) = mpsc::channel();
+        let mut w = Window {
+            pkg: Package { root: root.clone(), python: python.into(), runner },
+            opts,
+            m: Model::default(),
+            t: Texts::setup("en"),
+            job: None,
+            location_lock: None,
+            tx,
+            demo: false,
+            close_after_cancel: false,
+            details: false,
+        };
+        w.work(Work::Welcome);
+        settle(&mut w, &rx);
+        for page in [Page::Copy, Page::Location, Page::Engines] {
+            w.action("next", String::new()).unwrap();
+            settle(&mut w, &rx);
+            assert_eq!(w.m.page, page);
+        }
+        assert_eq!(payload::claim(&w.opts.install).unwrap_err().exit, 123);
+        w.action("toggle", "fsr".into()).unwrap();
+        w.action("next", String::new()).unwrap();
+        settle(&mut w, &rx);
+        assert_eq!(w.m.page, Page::Failed);
+        w.action("next", String::new()).unwrap();
+        settle(&mut w, &rx);
+        assert_eq!(w.m.page, Page::Done);
+        assert_eq!(w.m.warnings, [("vendor-network".into(), "FSR".into())]);
+        drop(w);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

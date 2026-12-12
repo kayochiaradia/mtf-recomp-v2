@@ -65,8 +65,7 @@ mod tests {
     use super::*;
     #[test]
     fn no_newline_is_needed_and_an_open_silent_pipe_times_out() {
-        let python = std::env::var_os("MTF_SETUP_TEST_PYTHON")
-            .unwrap_or_else(|| if cfg!(windows) { "python".into() } else { "python3".into() });
+        let python = crate::test_python();
         #[cfg(windows)]
         let mut cmd = Command::new(python);
         #[cfg(unix)]

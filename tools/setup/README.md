@@ -9,6 +9,7 @@ resume, the memory rule, the measured table) and `setup-events.md` (events, code
 
 ```
 uv run python tools/setup/dev_install.py "D:/test install é"
+uv run python tools/setup/run.py --install FOLDER --preview welcome --output json
 uv run python tools/setup/run.py --install "D:/test install é" --game COPY [--output text|json|recomplauncher]
 ```
 

@@ -68,7 +68,7 @@ class Widgets:
         try:
             self.root.tk.call("package", "require", "tkdnd")
             self.root.tk.call("tkdnd::drop_target", "register", ".", "DND_Files")
-            self.root.tk.call("bind", ".", "<<Drop:DND_Files>>", self.root.register(self.drop) + " %D")
+            self.root.tk.call("bind", ".", "<<Drop>>", self.root.register(self.drop) + " %D")
             self.has_drop = True
         except tk.TclError:
             pass  # The file and folder pickers remain available in developer Python distributions.

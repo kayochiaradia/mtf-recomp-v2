@@ -82,14 +82,19 @@ mod tests {
     #[test]
     fn codes_match_python_table_and_have_translations() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/setup/codes.py");
-        let python = std::fs::read_to_string(path).unwrap();
-        // Extract the constructor calls even when Python formatters wrap their arguments.
-        let table = python.split_once("TABLE: tuple[Code, ...] = (").unwrap().1.split_once("\n)").unwrap().0;
-        let actual: BTreeSet<_> = ["_e(", "_w("]
-            .into_iter()
-            .flat_map(|prefix| table.split(prefix).skip(1))
-            .map(|row| row.trim_start().strip_prefix('"').unwrap().split('"').next().unwrap())
-            .collect();
+        let table = std::process::Command::new(crate::test_python())
+            .args([
+                "-I",
+                "-B",
+                "-c",
+                "import runpy,sys; print(*(r.code for r in runpy.run_path(sys.argv[1])['TABLE']),sep='\\n')",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(table.status.success(), "{}", String::from_utf8_lossy(&table.stderr));
+        let codes = String::from_utf8(table.stdout).unwrap();
+        let actual: BTreeSet<_> = codes.lines().collect();
         assert_eq!(actual, CODES.iter().map(|(code, _)| *code).collect());
         for lang in mtf_launcher_core::texts::languages() {
             let t = Texts::setup(lang);

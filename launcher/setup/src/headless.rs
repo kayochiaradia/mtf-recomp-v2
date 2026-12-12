@@ -13,7 +13,7 @@ use std::{fs, io, sync::atomic::AtomicBool, time::Duration};
 
 pub fn prepare(pkg: &Package, o: &Options) -> Result<i32, Failure> {
     let _lock = payload::claim(&o.install)?;
-    payload::install(&pkg.root, &o.install)?;
+    payload::install(&pkg.root, &o.install, &AtomicBool::new(false))?;
     let mut cmd = pkg.command();
     let temp = o.data().join("tmp");
     fs::create_dir_all(&temp)?;

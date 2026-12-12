@@ -85,9 +85,11 @@ fn prepare_passes_protocol_and_only_selected_licenses() {
     assert!(args.contains(&"fsr".into()) && args.contains(&"amd".into()));
     assert!(!args.contains(&"dlss".into()));
     assert!(dest.join(INSTALL_MARKER).is_file() && dest.join(payload::LAUNCHER).is_file());
+    let before = fs::metadata(dest.join(payload::LAUNCHER)).unwrap().modified().unwrap();
     let output = invoke().args(["--game", "missing.nup"]).output().unwrap();
     assert_eq!(output.status.code(), Some(122));
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim_end(), "wrong-input game refused");
+    assert_eq!(before, fs::metadata(dest.join(payload::LAUNCHER)).unwrap().modified().unwrap());
     let _held = payload::claim(&dest).unwrap();
     assert_eq!(invoke().output().unwrap().status.code(), Some(123));
 }

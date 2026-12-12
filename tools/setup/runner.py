@@ -241,7 +241,9 @@ class Runner:
             return self.run_locked(lay, t0)
         if a.preview == "copy":
             saved, _ = state.load(lay.state)
-            check.check_path(self.copy(lay, saved.get("copy", {}))["path"])
+            path = self.copy(lay, saved.get("copy", {}))["path"]
+            check.check_path(path)
+            self.em.emit("copy", path=path)
         else:
             fresh = [plan.Planned(s, "", True, "") for s in registry.load(a.steps) if not s.optional]
             rows = [{"id": p.step.id, "title": p.step.title, "weight": p.step.weight, "run": True} for p in fresh]

@@ -277,7 +277,7 @@ the consent fields, frontend wording, documented options and vendor-only warning
 
 The setup window calls the same runner with `--preview welcome|copy|location --output json`. Welcome emits the
 fresh plan (weights in measured seconds), space and a vendor-license warning for each available engine. Copy runs
-the check step's input check immediately. Location checks writable folders, the path limit and available space
+the check step's input check immediately. A successful check emits `copy.path`, the selected or recorded source, so changing the destination keeps that copy. Location checks writable folders, the path limit and available space
 against the pending plan. These calls accept an unmarked destination before installation. Success ends with
 `done.result = "preview"`, exit 0. Previews never execute preparation steps or record consent.
 

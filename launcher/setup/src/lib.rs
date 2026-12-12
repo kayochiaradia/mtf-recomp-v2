@@ -14,3 +14,9 @@ pub mod tree;
 pub mod view;
 #[cfg(feature = "window")]
 pub mod window;
+
+#[cfg(test)]
+fn test_python() -> std::ffi::OsString {
+    std::env::var_os("MTF_SETUP_TEST_PYTHON")
+        .unwrap_or_else(|| if cfg!(windows) { "python".into() } else { "python3".into() })
+}

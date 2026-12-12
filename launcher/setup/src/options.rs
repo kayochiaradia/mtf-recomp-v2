@@ -84,9 +84,13 @@ impl Options {
         engines.remove("none");
         let install =
             install.unwrap_or_else(|| if mode == Mode::Window { package::default_folder(root) } else { root.into() });
+        let install = std::path::absolute(install)?;
+        let game = game.map(std::path::absolute).transpose()?;
         let data = data
             .or_else(|| env_data.filter(|v| !v.is_empty()).map(PathBuf::from))
-            .or_else(|| (mode == Mode::Prepare).then(|| install.join("recompdata")));
+            .or_else(|| (mode == Mode::Prepare).then(|| install.join("recompdata")))
+            .map(std::path::absolute)
+            .transpose()?;
         if mode == Mode::Prepare && data.as_ref().is_some_and(|p| p != &install && p != &install.join("recompdata")) {
             return Err(Failure::new("usage", "--data", 110));
         }

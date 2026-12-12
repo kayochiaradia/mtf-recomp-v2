@@ -39,6 +39,9 @@ pub enum Event {
         steps: Vec<Step>,
         weight: f64,
     },
+    Copy {
+        path: String,
+    },
     Space {
         needed: u64,
         free: u64,

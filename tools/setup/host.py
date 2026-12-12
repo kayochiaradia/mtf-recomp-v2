@@ -114,8 +114,8 @@ class Proc:
 
 # doc: docs/dev/reference/setup-steps.md#stopping-and-resuming
 def start(cmd: list[str], **kw) -> Proc:
-    """Popen(cmd, **kw) in a tree of its own: a Job Object that is killed with the runner (Windows), or a new session
-    and process group (POSIX; the child asks to die with its parent: die_with_parent)."""
+    """Popen(cmd, **kw) in a tree of its own: a kill-on-close job (Windows), or a new process group
+    in the runner's session (POSIX; the child asks to die with its parent: die_with_parent)."""
     if WINDOWS:
         job = _k32.CreateJobObjectW(None, None)
         if job:
