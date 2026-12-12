@@ -113,6 +113,7 @@ uint32_t sync_wait_for_address(RtThread *t, uint64_t addr, uint32_t type, int64_
 uint32_t sync_signal_to_address(uint64_t addr, uint32_t type, int32_t value, int count);
 void sync_owner_off_core_locked(RtThread *owner);
 void sync_forget_locked(RtThread *t);                              // drop t from every wait list (timeout, exit)
+void sync_owner_gone_locked(RtThread *t);                          // t is destroyed: its mutex waiters end their wait
 
 // events (kern_object.c)
 uint32_t event_create(uint32_t *w, uint32_t *r);
