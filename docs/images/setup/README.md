@@ -1,6 +1,6 @@
 # Desktop setup screens
 
-Both images in each row show the named synthetic state. These are renders of the real Tk widgets.
+Both images in each row show the named synthetic state. The live wizard and these PNGs share the CPU painter.
 The renderer, inputs, font and reproduction commands are in [the reference](../../dev/reference/setup-program.md#approval-pictures).
 The [installing guide](../../user/installing.md) displays both languages side by side.
 
@@ -23,3 +23,9 @@ The [installing guide](../../user/installing.md) displays both languages side by
 | Ready to play | `en-done.png` | `pt-BR-done.png` |
 | Ready with a download warning | `en-done-warning.png` | `pt-BR-done-warning.png` |
 | Failed step and retry | `en-failed.png` | `pt-BR-failed.png` |
+
+| Additional language | Welcome | Progress | Failure |
+|---|---|---|---|
+| ja | `ja-welcome.png` | `ja-progress.png` | `ja-failed.png` |
+| ru | `ru-welcome.png` | `ru-progress.png` | `ru-failed.png` |
+| zh-Hans | `zh-Hans-welcome.png` | `zh-Hans-progress.png` | `zh-Hans-failed.png` |

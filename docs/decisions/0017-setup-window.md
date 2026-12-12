@@ -1,6 +1,6 @@
 # 0017. Tcl/Tk for the setup window
 
-Status: implemented for review. The owner reviews the screen renders before release.
+Status: superseded by [0018](0018-software-setup-window.md) after the owner reviewed the approval pictures.
 
 ## Question
 
@@ -22,8 +22,7 @@ game is available. The installer already carries CPython for the step runner.
 
 Use Tk 8.6.15 (Tcl/Tk permissive licence) with CPython's tkinter binding. The Rust application owns
 the application state, window lifetime, button commands and background jobs. A private widget host
-receives display data over pipes. Headless commands do not load Tk. Desktop packages need the Tk
-libraries, scripts, tkinter and TkDND for file drops. The widget host requests the project's Noto-derived
+received display data over pipes. The review build used a separate widget host, which requested the project's Noto-derived
 MTFR font for the selected script and uses platform font fallback. Tab, Shift-Tab, Space and Enter
 operate the controls. A visible focus indicator is required. Check CJK shaping and screen readers on
 each release platform. [Tkinter architecture](https://docs.python.org/3/library/tkinter.html)

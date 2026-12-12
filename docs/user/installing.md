@@ -4,7 +4,7 @@ Open **MTF-Setup.exe** on Windows or **mtf-setup** on Linux from the extracted r
 Keep the package together so setup can find its interpreter, tools and runtime files.
 
 1. Select your language. Welcome estimates the time and space needed for a fresh installation.
-2. Choose your decrypted `.nup` or the dump folder containing `exefs` and `romfs`. Setup checks the copy
+2. Drop or choose your decrypted `.nup` or the dump folder containing `exefs` and `romfs`. Setup checks the copy
    as soon as you select it. Keep it in that location after installation.
 3. Choose an installation folder. Setup compares free space against the pending steps. An existing marked
    installation offers **Update or repair**.
@@ -41,3 +41,11 @@ the full 1280 by 800 view. The game is never opened to produce these images.
 | Ready to play | [![Ready to play, en](../images/setup/en-done.png)](../images/setup/en-done.png) | [![Ready to play, pt-BR](../images/setup/pt-BR-done.png)](../images/setup/pt-BR-done.png) |
 | Ready with a download warning | [![Ready with a download warning, en](../images/setup/en-done-warning.png)](../images/setup/en-done-warning.png) | [![Ready with a download warning, pt-BR](../images/setup/pt-BR-done-warning.png)](../images/setup/pt-BR-done-warning.png) |
 | Failed step and retry | [![Failed step and retry, en](../images/setup/en-failed.png)](../images/setup/en-failed.png) | [![Failed step and retry, pt-BR](../images/setup/pt-BR-failed.png)](../images/setup/pt-BR-failed.png) |
+
+### More languages
+
+| Language | Welcome | Preparing | Stopped |
+|---|---|---|---|
+| 日本語 | [![日本語, welcome](../images/setup/ja-welcome.png)](../images/setup/ja-welcome.png) | [![日本語, progress](../images/setup/ja-progress.png)](../images/setup/ja-progress.png) | [![日本語, failed](../images/setup/ja-failed.png)](../images/setup/ja-failed.png) |
+| Русский | [![Русский, welcome](../images/setup/ru-welcome.png)](../images/setup/ru-welcome.png) | [![Русский, progress](../images/setup/ru-progress.png)](../images/setup/ru-progress.png) | [![Русский, failed](../images/setup/ru-failed.png)](../images/setup/ru-failed.png) |
+| 简体中文 | [![简体中文, welcome](../images/setup/zh-Hans-welcome.png)](../images/setup/zh-Hans-welcome.png) | [![简体中文, progress](../images/setup/zh-Hans-progress.png)](../images/setup/zh-Hans-progress.png) | [![简体中文, failed](../images/setup/zh-Hans-failed.png)](../images/setup/zh-Hans-failed.png) |

@@ -49,20 +49,46 @@ An explicit engine selection needs its matching licence tick even if an earlier 
 
 `--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup. Identical destination files keep their timestamps. Window cancellation also interrupts payload comparison and copying between blocks.
 
+## The window
+
+The interactive executable uses egui, winit and softbuffer. Its controller thread owns the runner jobs,
+log tail and destination lock. Native input sends actions to that thread. A typed snapshot wakes the
+event loop when the runner has news. The live elapsed clock updates once per second during work.
+Idle windows wait for OS input or an egui animation deadline. File dialogs run on a separate thread.
+Copy details keeps clipboard ownership for the lifetime of the window.
+
+Both drawing paths rasterize the same premultiplied triangles. The software painter uses the top-left
+coverage rule at pixel centres, egui's feathered edges and the atlas texture's filter. Presentation
+uses GDI on Windows or a shared-memory bitmap on Linux. The 960×600 logical minimum scales with monitor
+DPI. Tab and Shift-Tab move focus, Enter or Space activate the outlined control, and Escape closes or
+returns from the confirmation. The optional engines start unchecked. File drops and native pickers accept
+a decrypted file or a folder on the Copy page.
+
+Setup reads `fonts/` and `brand/logo-96.png` beside the executable. Checkout overrides are
+`MTF_FONT_DIR` and `MTF_BRAND_DIR`. The primary MTFR face comes from the selected row of
+`assets/strings/languages.tsv`, followed by standard and the other packaged CJK faces so every
+language's native name appears in the picker. Japanese and Russian use standard. Korean and the two
+Chinese variants have regional primaries. The catalogues use Latin, Cyrillic, kana, Han and Hangul.
+epaint 0.38 shapes with HarfRust and allows breaks between CJK characters with closing-punctuation
+restrictions. The font test resolves the complete catalogues through egui. The layout test checks
+wrapped punctuation and visible text bounds in the real screen.
+
 ## Approval pictures
 
-`--demo <state> --language en|pt-BR` opens a synthetic snapshot without starting preparation.
-The demo uses the embedded interpreter or `MTF_SETUP_PYTHON`. On Windows a developer with Pillow
-can set `MTF_SETUP_CAPTURE` to a PNG path to paint a fully transparent 1280 by 800 client and exit.
-The committed pictures use Windows, Tk 8.6.15, fixed Tk scaling (4/3), Pillow 13, and the project's
-`fonts/standard.ttf` and `brand/logo-48.png` beside the developer binary. Capture reads just the
-window's client image. The [gallery](../../user/installing.md#screens) lists every state. For example:
+`--demo <state> --language <code>` opens a synthetic state. Setting `MTF_SETUP_CAPTURE` writes the
+same layout to a 1280×800 RGB PNG and exits before opening a native window. The renderer uses fixed
+time and 1 pixel per point. Demo and capture run without a Python interpreter. From the checkout root
+after building the package assets and the release executable:
 
 ```powershell
-$env:MTF_SETUP_PYTHON = (Get-Command python).Source
-$env:MTF_SETUP_CAPTURE = 'build/progress-pt-BR.png'
+$env:MTF_SETUP_CAPTURE = Join-Path (Get-Location) 'docs/images/setup/pt-BR-progress.png'
 & './build/MTF-Setup.exe' --demo progress --language pt-BR
+Remove-Item Env:MTF_SETUP_CAPTURE
 ```
+
+The [gallery](../../user/installing.md#screens) has every fixture from `demo::STATES` in English and
+Brazilian Portuguese. Japanese, Russian and Simplified Chinese each show Welcome, Progress and Failed.
+The reference test decodes every PNG and compares every channel against a fresh render.
 
 ## State machine
 
@@ -87,6 +113,13 @@ program and shaders before the launcher can start it. The plan weights are the r
 colour tokens and the Noto-derived MTFR fonts in the package.
 
 ## How to test it
+
+The layout and pixel tests need the usual generated `build/fonts` and `build/brand` assets. On Windows the build helper passes the pinned Rust GNU toolchain its bundled LLD and the llvm-dlltool beside clang. For direct Cargo calls, use the environment below in PowerShell, with `MTF_CLANG` pointing to the project compiler. Encoded flags preserve spaces in the tool path.
+
+```powershell
+$dlltool = Join-Path (Split-Path $env:MTF_CLANG) llvm-dlltool.exe
+$env:CARGO_ENCODED_RUSTFLAGS = ("-Clinker=rust-lld","-Clinker-flavor=ld.lld","-Cdlltool=$dlltool") -join [char]31
+```
 
 From `launcher/` with the pinned toolchain, run `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, and
@@ -113,12 +146,14 @@ vendor-license vendor-network vendor-unavailable verified version vulkan-missing
 
 ## Known problems
 
-Tk 8.6 on Wayland needs XWayland. Check device scaling, screen reader output, CJK fallback,
-file drops with the packaged TkDND extension, and a full release installation on hardware.
-The desktop release must include Tk with its interpreter. A developer Python without TkDND
-uses the file and folder pickers. The launcher has no custom widgets to share.
+The Windows desktop has been exercised on a machine with a working graphics driver. Windows 10,
+a driverless machine, Linux X11 and Wayland, Steam Deck/gamescope, physical file drops and screen-reader
+output still need native acceptance tests. The window supplies AccessKit roles, labels, selection,
+focus and actions. WSL enumeration on the review host returned `E_ACCESSDENIED`.
 
 ## Code files
 
 [Setup sources](../../../launcher/setup/src/README.md), [process tests](../../../launcher/setup/tests/README.md),
 [runner](../../../tools/setup/README.md), and [launcher build helper](../../../tools/build/launcher_exe.py).
+The packaged standard face draws the ellipsis (U+2026) at mid height, so "Choose file…" shows centred dots. The glyph
+belongs to the fonts the build produces (`docs/user/fonts.md`), not to this window.
