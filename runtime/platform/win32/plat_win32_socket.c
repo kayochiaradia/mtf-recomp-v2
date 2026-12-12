@@ -1,0 +1,184 @@
+// platform/plat_socket.h on Windows (Winsock 2): IPv4 sockets for the game's own loopback and LAN traffic.
+// doc: docs/dev/reference/network.md#local-sockets
+// Written for mtf-recomp-v2.
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <mstcpip.h>
+#include <mswsock.h>
+#include <stdint.h>
+#include <string.h>
+
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
+#define NATIVE(s) ((SOCKET)(s))
+#define HOST_ERR(e) WSAE##e
+#define LAST_ERROR() WSAGetLastError()
+#define POLL_CALL(p, n, ms) WSAPoll(p, (ULONG)(n), ms)
+#define SEND_FLAGS 0
+typedef int SockLen;
+typedef WSAPOLLFD PollFd;
+
+#include "../plat_socket.h"
+#include "../plat_socket_errno.h"
+
+static int translate(int e) {
+    static const struct { int host, guest; } map[] = {
+        PLAT_SOCKET_ERRNO_ROWS(PLAT_SOCKET_ERRNO_ROW)
+    };
+    if (!e) return 0;
+    for (size_t i = 0; i < sizeof map / sizeof *map; i++)
+        if (map[i].host == e) return map[i].guest;
+    return 5; // unmapped host I/O error
+}
+
+static int checked(int n) { return n < 0 ? -translate(LAST_ERROR()) : n; }
+
+static int nonblock(PlatSocket s) {
+    unsigned long yes = 1;
+    return checked(ioctlsocket(NATIVE(s), FIONBIO, &yes));
+}
+
+static BOOL CALLBACK startup(PINIT_ONCE once, PVOID arg, PVOID *context) {
+    WSADATA data;
+    return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+}
+
+int plat_socket_open(int type, int protocol, PlatSocket *out) {
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    if (!InitOnceExecuteOnce(&once, startup, NULL, NULL)) return -100;
+    PlatSocket s = (PlatSocket)socket(AF_INET, type == 1 ? SOCK_STREAM : SOCK_DGRAM, protocol);
+    if (s == (PlatSocket)INVALID_SOCKET) return -translate(LAST_ERROR());
+    // TTL 1: a packet that somehow left through a router would die at it, a second guard beside on_link
+    int one = 1;
+    int r = checked(setsockopt(NATIVE(s), IPPROTO_IP, IP_TTL, (const char *)&one, sizeof one));
+    if (!r && type == 2) {
+        // Winsock reports an ICMP port-unreachable on an unconnected UDP socket as WSAECONNRESET on the next receive;
+        // a console's sockets do not
+        BOOL off = FALSE;
+        DWORD got = 0;
+        WSAIoctl(NATIVE(s), SIO_UDP_CONNRESET, &off, sizeof off, NULL, 0, &got, NULL, NULL);
+    }
+    if (!r) r = nonblock(s);
+    if (r) plat_socket_close(s);
+    else *out = s;
+    return r;
+}
+
+void plat_socket_close(PlatSocket s) { closesocket(NATIVE(s)); }
+
+// doc: docs/dev/reference/network.md#local-sockets
+// The only addresses a game socket may reach: loopback, broadcast, and what the routing table says is on a link of this
+// PC (a direct route that is not the default one). Everything else is "network unreachable", as on a console with no
+// internet; no packet of the game reaches a host beyond the LAN.
+static int on_link(const struct sockaddr_in *a) {
+    uint32_t ip = ntohl(a->sin_addr.s_addr);
+    if ((ip >> 24) == 127 || ip == UINT32_MAX) return 1;
+    if (!ip || (ip >> 28) >= 14) return 0;
+    MIB_IPFORWARDROW route;
+    return GetBestRoute(a->sin_addr.s_addr, 0, &route) == NO_ERROR && route.dwForwardType == MIB_IPROUTE_TYPE_DIRECT &&
+           route.dwForwardMask != 0;
+}
+
+static struct sockaddr_in address(const PlatEndpoint *a) {
+    struct sockaddr_in v = {.sin_family = AF_INET};
+    memcpy(&v.sin_port, a->port, 2);
+    memcpy(&v.sin_addr, a->ip, 4);
+    return v;
+}
+
+static void endpoint(PlatEndpoint *a, const struct sockaddr_in *v) {
+    memcpy(a->port, &v->sin_port, 2);
+    memcpy(a->ip, &v->sin_addr, 4);
+}
+
+int plat_socket_bind(PlatSocket s, const PlatEndpoint *a) {
+    struct sockaddr_in v = address(a);
+    return checked(bind(NATIVE(s), (struct sockaddr *)&v, sizeof v));
+}
+int plat_socket_connect(PlatSocket s, const PlatEndpoint *a) {
+    struct sockaddr_in v = address(a);
+    if (!on_link(&v)) return -101;
+    int r = checked(connect(NATIVE(s), (struct sockaddr *)&v, sizeof v));
+    return r == -11 ? -115 : r;
+}
+int plat_socket_listen(PlatSocket s, int n) { return checked(listen(NATIVE(s), n)); }
+int plat_socket_accept(PlatSocket s, PlatSocket *out, PlatEndpoint *peer) {
+    struct sockaddr_in v;
+    SockLen size = sizeof v;
+    PlatSocket child = (PlatSocket)accept(NATIVE(s), (struct sockaddr *)&v, &size);
+    if (child == (PlatSocket)-1) return -translate(LAST_ERROR());
+    int r = on_link(&v) ? nonblock(child) : -103;
+    if (r) plat_socket_close(child);
+    else {
+        endpoint(peer, &v);
+        *out = child;
+    }
+    return r;
+}
+int plat_socket_name(PlatSocket s, int peer, PlatEndpoint *a) {
+    struct sockaddr_in v;
+    SockLen size = sizeof v;
+    int n = peer ? getpeername(NATIVE(s), (struct sockaddr *)&v, &size) :
+                   getsockname(NATIVE(s), (struct sockaddr *)&v, &size);
+    if (!n) endpoint(a, &v);
+    return checked(n);
+}
+
+static int message_flags(unsigned f) {
+    int flags = 0;
+    if (f & 1) flags |= MSG_OOB;
+    if (f & 2) flags |= MSG_PEEK;
+    return flags;
+}
+int plat_socket_send(PlatSocket s, const void *data, int n, unsigned flags, const PlatEndpoint *to) {
+    int f = message_flags(flags) | SEND_FLAGS;
+    if (!to) return checked(send(NATIVE(s), data, n, f));
+    struct sockaddr_in v = address(to);
+    if (!on_link(&v)) return -101;
+    return checked(sendto(NATIVE(s), data, n, f, (struct sockaddr *)&v, sizeof v));
+}
+int plat_socket_recv(PlatSocket s, void *data, int n, unsigned flags, PlatEndpoint *from) {
+    if (!from) return checked(recv(NATIVE(s), data, n, message_flags(flags)));
+    struct sockaddr_in v = {0};
+    SockLen size = sizeof v;
+    int got = checked(recvfrom(NATIVE(s), data, n, message_flags(flags), (struct sockaddr *)&v, &size));
+    if (got >= 0) endpoint(from, &v);
+    return got;
+}
+int plat_socket_shutdown(PlatSocket s, int how) { return checked(shutdown(NATIVE(s), how)); }
+
+int plat_socket_poll(PlatSocket s, int events, int ms) {
+    PollFd p = {.fd = NATIVE(s)};
+    if (events & 1) p.events |= POLLIN;
+    if (events & 2) p.events |= POLLPRI;
+    if (events & 4) p.events |= POLLOUT;
+    int n = checked(POLL_CALL(&p, 1, ms));
+    if (n <= 0) return n;
+    return ((p.revents & POLLIN) ? 1 : 0) | ((p.revents & POLLPRI) ? 2 : 0) |
+           ((p.revents & POLLOUT) ? 4 : 0) | ((p.revents & POLLERR) ? 8 : 0) |
+           ((p.revents & POLLHUP) ? 16 : 0) | ((p.revents & POLLNVAL) ? 32 : 0);
+}
+int plat_socket_option(PlatSocket s, int set, int level, int name, int *value) {
+    static const struct { int guest, host; } options[] = {
+        {4, SO_REUSEADDR}, {8, SO_KEEPALIVE}, {0x20, SO_BROADCAST}, {0x1001, SO_SNDBUF},
+        {0x1002, SO_RCVBUF}, {0x1007, SO_ERROR}, {0x1008, SO_TYPE},
+    };
+    int opt = -1;
+    if (level == 0xffff) {
+        level = SOL_SOCKET;
+        for (size_t i = 0; i < sizeof options / sizeof *options; i++)
+            if (options[i].guest == name) opt = options[i].host;
+    } else if (level == 6 && name == 1) {
+        level = IPPROTO_TCP;
+        opt = TCP_NODELAY;
+    }
+    if (opt < 0) return -92;
+    if (set) return checked(setsockopt(NATIVE(s), level, opt, (const char *)value, sizeof *value));
+    SockLen size = sizeof *value;
+    int r = checked(getsockopt(NATIVE(s), level, opt, (char *)value, &size));
+    if (!r && opt == SO_ERROR && level == SOL_SOCKET) *value = translate(*value);
+    return r;
+}

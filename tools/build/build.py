@@ -271,7 +271,9 @@ def build_kit(args, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit
     libs = [x if x.startswith("-") else Path(x).name for x in f.vpx_libs]
     # user32: the window of the Vulkan back end (runtime/platform/win32/plat_win32_window.c); on Linux the X11 client
     # library is opened at run time (plat_linux_window.c), so a build needs only its headers
-    libs += ["-lbcrypt", "-lole32", "-luser32"] if args.target == "windows" else ["-lpthread", "-lm", "-ldl"]
+    # ws2_32 and iphlpapi: the game's sockets (runtime/platform/win32/plat_win32_socket.c)
+    win_libs = ["-lbcrypt", "-lole32", "-luser32", "-lws2_32", "-liphlpapi"]
+    libs += win_libs if args.target == "windows" else ["-lpthread", "-lm", "-ldl"]
     link = [MARCH, "-g1"]
     if args.target == "windows":
         # The guest regions sit at fixed addresses below 1 TiB (docs/decisions/0001-guest-address-equals-host-

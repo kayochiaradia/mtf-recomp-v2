@@ -52,6 +52,8 @@ int kern_thread_scheduled(uint32_t handle);
 // reference. doc: docs/dev/reference/kernel.md#handles
 enum { KO_THREAD = 1, KO_EVENT, KO_READABLE_EVENT, KO_SESSION, KO_PROCESS, KO_SHARED_MEMORY, KO_TRANSFER_MEMORY };
 uint32_t kern_handle_add(KObject *o, uint32_t *out);      // R_OK or R_OUT_OF_HANDLES; takes its own reference
+// Allocates both handles under the table lock. Both supplied objects retain their original references.
+uint32_t kern_handle_pair(KObject *first, KObject *second, uint32_t *a, uint32_t *b);
 KObject *kern_handle_get(uint32_t h, int type);           // a new reference, or NULL; the pseudo-handles resolve
 // A second handle to h's object, as a handle copied in an IPC message reaches the receiving process (one handle
 // table here: the sender keeps h and closes it on its own). type 0: any.

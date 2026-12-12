@@ -5,7 +5,7 @@
 | `kernel.h` | Kernel services used by other runtime modules |
 | `kern_int.h` | Private object, thread and wait-queue state |
 | `svc.c` | Dispatch and argument handling for guest SVCs |
-| `kern_object.c` | Object lifetimes, handles, events and shared memory |
+| `kern_object.c` | Object lifetimes, handles (`kern_handle_pair`: two handles under one lock), events and shared memory |
 | `kern_thread.c` | Guest thread scheduling, including virtual cores and blocking |
 | `wait_stats.h` | Snapshot of completed sleeps, mutex transfers, spin outcomes and kernel-lock contention |
 | `kern_sync.c` | Wait queues for handles, guest mutexes, process-wide keys and addresses |
