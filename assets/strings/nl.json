@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "Op de achtergrond",
   "setting.vk-pools-lazy.choice.background.help": "Geheugen dat alleen de GPU leest, wanneer een draw het voor het eerst gebruikt; de rest op een hulpthread, in de volgorde waarin het spel het aanmaakte, zodat de laadthreads van het spel niet op de driver wachten. Standaard.",
 
+  "setting.vk-mirror-early.label": "Spelgeheugen vooraf kopiëren",
+  "setting.vk-mirror-early.help": "Spelgeheugen dat de videokaart leest, wordt vlak voor het eerste frame dat het leest naar het videogeheugen gekopieerd, zodat dat frame het van de kaart leest in plaats van via de bus: het eerste frame van een baan kost de videokaart minder tijd. Uit, voorlopig de standaardinstelling, kopieert het zoals voorheen na dat frame: om te vergelijken.",
   "setting.vk-mem-trim.label": "GPU-geheugen teruggeven",
   "setting.vk-mem-trim.help": "Videogeheugen dat het spel niet meer gebruikt, gaat tijdens het spelen terug naar je pc; dit is de standaardinstelling. Uit houdt het vast tot het spel sluit: om te vergelijken.",
   "setting.vk-tex-prefetch.label": "Texturen vooraf klaarzetten",

@@ -1451,20 +1451,30 @@ static void mirror_granule_case(void) {
     gfx_host_set(NULL);
 }
 
-// The synthetic capture with mirrors forced, once for each --vk-mirror-sync: frame 3's CPU rewrite of a block the GPU
-// read two frames before (an idle mirror) is drawn, and the GPU's copy into a uniform block is read where it wrote;
-// then mirror_granule_frames. Without host write tracking (Linux) mirrors fall back to in-place reads and this checks
-// the pictures only. doc: docs/dev/reference/vk-memory.md#mirror-refresh
+// The synthetic capture with mirrors forced, once for each --vk-mirror-sync and once more for use with
+// --vk-mirror-early: frame 3's CPU rewrite of a block the GPU read two frames before (an idle mirror) is drawn, and the
+// GPU's copy into a uniform block is read where it wrote; then mirror_granule_frames (with early mirrors frame 1 reads
+// the far block through a mirror made during its recording: blue, then yellow and green as without). Without host
+// write tracking (Linux) mirrors fall back to in-place reads and this checks the pictures only.
+// doc: docs/dev/reference/vk-memory.md#mirror-refresh, docs/dev/reference/vk-memory.md#mirror-early
 static void t_vk_replay_mirror_sync(Cpu *c) {
-    char pools[64], sync[64];
+    char pools[64], sync[64], early[8];
     snprintf(pools, sizeof pools, "%s", cfg_str("vk-pools")), snprintf(sync, sizeof sync, "%s", cfg_str("vk-mirror-sync"));
+    snprintf(early, sizeof early, "%d", cfg_bool("vk-mirror-early"));
     cfg_set("vk-pools", "mirror", "self-test");
-    for (int i = 0; i < 2; i++) {
-        cfg_set("vk-mirror-sync", i ? "job" : "use", "self-test");
+    for (int i = 0; i < 3; i++) {
+        cfg_set("vk-mirror-sync", i == 1 ? "job" : "use", "self-test");
+        cfg_set("vk-mirror-early", i == 2 ? "1" : "0", "self-test");
         t_vk_replay(c);
+        int mode;
+        uint64_t mirrors, copied, back;
+        vk_pool_counts(&mode, &mirrors, &copied, &back);
+        // the early ones were made (with write tracking: mirrors at all); none without the switch
+        if (mode == 1) CHECK(i == 2 ? vk_pool_mirrors_early() > 0 : vk_pool_mirrors_early() == 0);
         mirror_granule_case();
     }
     cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", sync, "self-test");
+    cfg_set("vk-mirror-early", early, "self-test");
 }
 
 // The synthetic capture once for each --vk-pools-lazy (0: every pool imported when made; 1: a pool the CPU cannot

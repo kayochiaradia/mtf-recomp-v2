@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "在背景",
   "setting.vk-pools-lazy.choice.background.help": "只有GPU讀取的記憶體在繪製首次使用時配置；其餘則依遊戲建立的順序在輔助執行緒上配置，讓遊戲的載入執行緒不必等待驅動程式。預設值。",
 
+  "setting.vk-mirror-early.label": "預先複製遊戲記憶體",
+  "setting.vk-mirror-early.help": "顯示卡讀取的遊戲記憶體會在首次讀取它的影格之前複製到顯示記憶體，因此該影格直接從顯示卡讀取，而不是經由匯流排：球場第一個影格占用顯示卡的時間較短。關閉（目前的預設值）時，與以往一樣在該影格之後複製：用於比對。",
   "setting.vk-mem-trim.label": "歸還GPU記憶體",
   "setting.vk-mem-trim.help": "遊玩期間，遊戲不再使用的顯示記憶體會歸還給電腦；此為預設值。關閉則保留至遊戲關閉為止：用於比對。",
   "setting.vk-tex-prefetch.label": "預先準備材質",

@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "W tle",
   "setting.vk-pools-lazy.choice.background.help": "Pamięć odczytywana wyłącznie przez GPU – gdy pierwsze wywołanie rysowania jej użyje; pozostała – w wątku pomocniczym, w kolejności, w jakiej gra ją utworzyła, aby wątki wczytujące gry nie czekały na sterownik. Ustawienie domyślne.",
 
+  "setting.vk-mirror-early.label": "Wcześniejsze kopiowanie pamięci gry",
+  "setting.vk-mirror-early.help": "Pamięć gry odczytywana przez kartę graficzną jest kopiowana do pamięci karty tuż przed pierwszą klatką, która ją odczytuje, więc ta klatka czyta ją z karty, a nie przez magistralę: pierwsza klatka kortu zajmuje karcie graficznej mniej czasu. Wyłączone – na razie ustawienie domyślne – kopiuje ją po tej klatce, jak wcześniej: do porównań.",
   "setting.vk-mem-trim.label": "Zwalnianie pamięci GPU",
   "setting.vk-mem-trim.help": "Pamięć karty graficznej, której gra już nie używa, wraca do komputera jeszcze w trakcie gry; to ustawienie domyślne. Wyłączone: pamięć pozostaje zajęta do zamknięcia gry – do porównań.",
   "setting.vk-tex-prefetch.label": "Wstępne przygotowanie tekstur",

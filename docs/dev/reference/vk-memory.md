@@ -55,8 +55,9 @@ device-local copy at the same offsets:
 - draws read vertices, indices, uniform and read-only storage buffers from the mirror (`vk_pool_read`); a binding the
   shader writes uses the import (`vk_pool_span`);
 - the first read of a pool requests a mirror, copied in full before the commands of the job that asked
-  (`#mirror-refresh`). An active mirror gets the CPU-written 4 KiB pages copied before the commands of each job that
-  reads it, between the usual two barriers;
+  (`#mirror-refresh`); that job still reads the import, the next ones the mirror (`--vk-mirror-early`: that job reads
+  the mirror too, `#mirror-early`). An active mirror gets the CPU-written 4 KiB pages copied before the commands of
+  each job that reads it, between the usual two barriers;
 - what the GPU writes (storage stores, copies, fills, uniform updates) goes to the import; the 64 KiB granules it
   wrote are read from the import from then on (`vk_pool_wrote`), so nothing is ever written back;
 - mirrors take at most half of the largest device-local heap; a pool past that budget, or whose memory the host does
@@ -89,6 +90,70 @@ thread's busy samples in `GetWriteWatch` (1,874 of 9,117). After it (the same ma
 ms a frame with `job`, 8.42, 8.33 and 7.89 with `use`; 40 queries a job against 15; 60 fps both ways. Device losses
 and validation: 40 boots each way under `--vk-validation 1` and 40 without, each through the swapchain's re-creation
 at full screen: none lost, the same messages both ways (all from the overlay's placeholder textures, a defect of their own).
+
+### Mirror early
+
+With `--vk-mirror-sync use`, a pool's first reader requests its mirror, and the mirror is made and filled whole in
+that job's `pre` command buffer, but the job's own draws were recorded against the import: they read the game's
+memory over the bus. The court's first frame reads most of its pools for the first time, so it reads them all that
+way. `--vk-mirror-early 1` makes the mirror while the job is recorded, at the first binding that reads the pool
+(`span_of`: `mirror_make`, the host's write bits of the pool reset there), binds the mirror for that read and every
+later one of the job, and copies the pool whole in `pre` (`refresh_read`, `fill`), which runs before the job's
+commands. Pages the CPU writes after the reset are copied again for the next job that reads them. A granule the GPU
+wrote is read from the import as before. The mirrors made and the memory they take are those made today, a job
+earlier in the replay thread's timeline; the end line counts them (`N made as their first job was recorded`).
+
+Measured, the court's first frame (2026-12-12, i9-11900K, 64 GB, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200,
+2560x1440 off-screen (`--window 0`): the display was off; Academy clay Free Play route, 92 s; `perf-leads` at
+`0f8894c` with this change and a temporary per-job GPU timeline, not in git: a timestamp before each pass, draw,
+dispatch, transfer and texture upload). Its first job, without the switch: 264.5 ms of GPU work, of which 70.1 ms copy
+198.7 MiB into new mirrors (2.8 GB/s from the imports) and 153.9 ms are 10,007 draws reading the imports (4,303 draws
+of one program 45.1 ms, 1,920 of another 32.4 ms). With it: 95.0 ms, of which 43.6 ms copies (122.6 MiB) and 16.0 ms
+draws (the same two programs 1.5 and 1.1 ms). The rest of that job either way: three texture-to-texture copies 12.4
+ms, texture uploads 6-11 ms, dispatches 10-11 ms. Not the cause either way: pipelines (none made in that frame, the
+prewarm had them), textures prepared ahead (none adopted in that job; 34.5 MiB of uploads at their first draw). The
+old project's same frame is 80-94 ms (plano-27) because its draws never read host memory: it imports no pool the CPU
+can access on a discrete GPU, fills each mirror from staging copies made on the CPU, and makes most mirrors ahead, a
+few pools at each present of the loading screen, so its first match frame copied 7.7 ms
+(`docs/research/pool-mirrors-old-and-totk.md`). The frames around the court, alternated runs: the table below.
+
+Measured (2026-12-12, the machine above, Windows 11 Pro 10.0.26200; 2560x1440 full screen, FIFO, the window in
+front, the performance monitor off; the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s,
+the opponent random; `perf-leads` at `0f8894c` with this change, no instrumentation). Two passes, default and
+`--vk-mirror-early 1` alternated, each started after 2 minutes of an idle machine (CPU 7.6 % and 3.2 % on average, the
+disk idle) with the other workers held off; every run shown. Frame time is the interval between two frames' ready
+times (`build/scratch/perf-old-new/analyze.py`); Tc is the court's first shadow pass; the court's first frame is the
+one with the longest recording within 3 s of Tc (its time: the longest interval of it and the two after). VRAM:
+Windows' dedicated GPU memory of the process, sampled every second; private: the run's peak private commit.
+
+| Run | Controls screen: frames >25 ms | Court's first frame | its GPU | GPU of the next 10 frames | Entrance: frames >100 ms (worst) | Match 1 % low (mean fps) | VRAM / private peak | Quiet |
+|---|---|---|---|---|---|---|---|---|
+| a, default 1 | 3 | 183 ms | 105.9 ms | 53 ms | 4 (138 ms) | 53.4 (56.8) | 3,047 / 8,141 MiB | yes |
+| a, early 1 | 18 | 115 ms | 34.2 ms | 47 ms | 4 (139 ms) | 25.1 (45.8) | 3,130 / 8,210 MiB | **no**: a Rust build ran during its match |
+| a, default 2 | 7 | 176 ms | 97.9 ms | 53 ms | 5 (144 ms) | 45.3 (59.3) | 3,047 / 8,167 MiB | yes |
+| a, early 2 | 5 | 125 ms | 54.2 ms | 84 ms | 6 (152 ms) | 53.0 (59.9) | 2,983 / 8,025 MiB | yes |
+| a, default 3 | 1 | 187 ms | 116.3 ms | 53 ms | 7 (162 ms) | 54.6 (59.9) | 3,137 / 8,247 MiB | yes |
+| a, early 3 | 6 | 128 ms | 58.7 ms | 52 ms | 7 (160 ms) | 55.7 (60.0) | 2,983 / 8,021 MiB | yes |
+| b, default 1 | 4 | 208 ms | 139.2 ms | 48 ms | 7 (163 ms) | 52.2 (59.9) | 3,047 / 8,180 MiB | yes |
+| b, early 1 | 8 | 88 ms | 28.2 ms | 49 ms | 7 (154 ms) | 54.8 (60.0) | 3,047 / 8,103 MiB | yes |
+| b, default 2 | 2 | 181 ms | 128.8 ms | 49 ms | 7 (152 ms) | 45.6 (59.1) | 3,077 / 8,160 MiB | yes |
+| b, early 2 | 2 | 101 ms | 34.5 ms | 51 ms | 7 (151 ms) | 54.1 (60.0) | 2,984 / 8,026 MiB | yes |
+
+Every early run's court frame is shorter than every default run's: 88-128 ms against 176-208 ms, its GPU time 28-59
+ms against 98-139 ms. Nothing else moved beyond the spread between two runs of the same value: the Controls screen
+(1-7 frames over 25 ms by default, 2-8 early), the entrance cut-scenes (4-7 frames over 100 ms both ways), the match
+(1 % low 45.3-54.6 by default, 53.0-55.7 early: no claim), the frames after the court's first (one early run had 84 ms
+of GPU in the next ten, the rest 47-53 both ways), the memory (148-154 mirrors, 504-509 MiB, at the end of every
+run either way; 170-174 mirrors made early in each early run). No device was lost, and every run reached the match (its screenshot at frame
+6700). What is left of that frame is the recording, 63-76 ms on the replay thread both ways, before the GPU starts it.
+A profile of it (`--prof 1`, one early run, 90 ms of recording under the profiler; 90 busy samples of the replay
+thread in that frame and the three after): 47 % inside the driver's command recording, the draws 63 % in all (their
+bindings 30 %, render-pass starts 20 %, texture views 22 %), texture untiling at a first draw 11 % (`vk_tex_prepare`),
+two pools imported at their first use 6 %: the cost of recording some 10,000 draws, no single cause. Submitting such a
+job in parts, so the GPU starts on the first while the rest is recorded, would bring the frame toward the larger of
+the two instead of their sum (not done; `vk-backend.md` owns the job's recording).
+
+The default stays 0 until the owner's own session (plano-27's rule for a default); 1 is the proposal.
 
 ### Copy mode
 
@@ -203,6 +268,26 @@ only in its animated preview, as it does between two runs of 1.
 The owner made 2 the default all the same on 2026-12-11, for the 8 to 10 frames of up to 192 ms it removes; 1 remains
 the way before. The frames left are the helper's long imports (up to 51 ms each) holding the driver's lock.
 
+**What makes an import long** (2026-12-12, the machine above, NVIDIA 621.47; the same route, off-screen; a temporary
+timing of each import's driver calls, not in git). The time is the host's, not the pool's size: on the court load
+(70-80 s) the helper imported 275 pools (403 MiB) back to back, 5.7 s of driver time in 10 s, 14-22 ms each on
+average (the longest 65-69 ms), about half in `vkGetMemoryHostPointerPropertiesEXT` and half in `vkAllocateMemory`;
+at 40-55 s the same calls took 0.4-2.2 ms. A `VirtualQuery` of the pool's own first page, timed beside each import, took
+5-15 ms in that window (up to 110 ms), tracking the import's time (correlation 0.69 over 788 imports): the driver
+asks the host about the pool's address, and the host's answer costs time. A micro-benchmark outside the game (one
+64 GiB reservation, 2 MiB commits written to, an idle machine) shows why: `VirtualQuery` of an address inside a run
+of committed pages with the same protection walks to the run's end, 4.9 ms for 0.5 GiB beyond the address, 7.9 ms
+for 1 GiB, 14-21 ms for 2 GiB (with or without `MEM_WRITE_WATCH`), and 0.005-0.013 ms when every other 2 MiB is left
+uncommitted. The game's alias region commits its 2 MiB chunks into runs of GiB, so every import pays for the run
+after its pool, twice. Meanwhile the replay thread's mirror refresh (`#mirror-refresh`: 2-4 `GetWriteWatch` calls a
+job) waited for the same address space, 10-44 ms a job on the Controls screen against microseconds otherwise, and its
+`vkQueueSubmit2` 10-22 ms for the driver's lock: the game's wait for jobs of 0.2-0.5 ms of GPU work.
+The old port avoids both: from its commit `233038d` (2026-11-11) a CPU-visible pool is not imported at all on a
+discrete GPU; its mirror is filled from staging copies made on the CPU, and only the ranges the GPU writes are
+imported (`runtime/vk_memory.c`: `stage_lazy`, `stage_pool`, `stage_window`); and it freezes 2 MiB regions nothing
+wrote for 60 submissions read-only (`memory.c` `mem_freeze`), which also ends every committed run at the next frozen
+region.
+
 ### Giving memory back
 
 Until `--vk-mem-trim` (on by default) nothing went back to the system before the end of a run: a block stayed
@@ -306,6 +391,10 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 `--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
 and when (`#mirror-refresh`); job is the way before 2026-12-11.
 
+`--vk-mirror-early 0|1` (`MTF_VK_MIRROR_EARLY`, default 0; a switch under Advanced, GPU memory): with `use`, a pool's
+mirror is made while the first job that reads it is recorded and that job reads it (`#mirror-early`); 0 makes it
+after that job, which reads the pool in place, as before.
+
 `--vk-pools-lazy 0|1|2` (`MTF_VK_POOLS_LAZY`, default 2; a menu choice under Advanced, GPU memory): 1 imports a
 pool without CPU access at the first command that addresses it as a buffer; 0 imports every pool when it is made, as
 before 2026-12-08; 2 as 1, and the pools the CPU can access by the helper thread (`#lazy-import`). A bare
@@ -327,6 +416,8 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   `job`: the same pixels and bytes both ways. Then a three-frame capture each way: frame 1 draws with a uniform block
   far into the pool, the CPU rewrites it, frame 2 reads only the pool's first granule, frame 3 the far block again and
   must draw the rewrite (the far granule's written page kept for it by the host while frame 2 asked only for its own).
+  A third pass runs both with `use` and `--vk-mirror-early 1`: the same pictures, frame 1 drawn through a mirror made
+  during its recording, and early mirrors counted (none in the first two passes).
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
 - `gfx-vk-replay-pools-lazy`: `gfx-vk-replay` once with each `--vk-pools-lazy` (0, 1, 2), its read-back regions zeroed
@@ -369,6 +460,15 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   as with 1; how many that leaves on a load is what the end line counts.
 - A pool finalized while it waits for the helper keeps its ticket in the queue until the helper reaches it and
   passes it by (it is not searched out of the queue).
+- A host-memory import costs the length of the committed run after the pool (`#lazy-import`, what makes an import
+  long): 14-22 ms each on the court load, during which the replay thread's write-tracking queries and submissions
+  wait. Not fixed: the two ways measured elsewhere are not importing CPU-visible pools on a discrete GPU (mirrors
+  filled from staging, as the old port does) and ending committed runs early (the old port's frozen regions).
+- The whole-pool copies into new mirrors read the imports at 2.8-5.3 GB/s (198.7 MiB in 70 ms on the court's first
+  frame, 258 MiB in 48 ms in the intro after it): they stay with `--vk-mirror-early` (43.6 of the court frame's 95 ms of
+  GPU work in the instrumented run of `#mirror-early`). Not done: making mirrors ahead, a few pools at each present of the loading screen,
+  as the old project does (`docs/research/pool-mirrors-old-and-totk.md`), which would take them off that frame.
+- `--vk-mirror-early` is off by default until the owner's session (`#mirror-early`).
 
 ## Code files
 

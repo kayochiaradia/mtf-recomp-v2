@@ -267,6 +267,8 @@
   "setting.vk-pools-lazy.choice.background": "后台",
   "setting.vk-pools-lazy.choice.background.help": "仅由 GPU 读取的内存在绘制调用首次使用时准备；其余内存在辅助线程上按游戏创建的顺序准备，使游戏的加载线程无需等待驱动程序。默认设置。",
 
+  "setting.vk-mirror-early.label": "预先复制游戏内存",
+  "setting.vk-mirror-early.help": "显卡读取的游戏内存会在首次读取它的那一帧之前复制到显存，因此这一帧直接从显卡读取，而不是经由总线读取：球场的第一帧占用显卡的时间更短。关闭（目前的默认设置）时，与以往一样在这一帧之后复制：用于对比。",
   "setting.vk-mem-trim.label": "释放闲置显存",
   "setting.vk-mem-trim.help": "游玩期间，将游戏不再使用的显存归还给电脑；此为默认设置。关闭时会保留到游戏关闭：用于对比。",
   "setting.vk-tex-prefetch.label": "预先准备纹理",

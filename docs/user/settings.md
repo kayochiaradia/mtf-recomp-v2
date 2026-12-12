@@ -408,6 +408,12 @@ version's `true` (on) reads as GPU-only when used, its `false` (off) as When mad
 | GPU-only when used | Memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. The default before 2026-12-11. |
 | In the background | Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default. |
 
+**Copy game memory before its first use** Game memory the graphics card reads is copied into graphics memory just before
+the first frame that reads it, so that frame reads it from the card instead of over the bus: the first frame of a court
+takes less time on the graphics card. Off, the default for now, copies it after that frame, as before: for comparing.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-early`.
+
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.
 
