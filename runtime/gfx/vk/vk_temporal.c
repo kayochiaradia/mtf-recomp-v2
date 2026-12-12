@@ -7,13 +7,14 @@
 
 enum {
     EVENT, FRAME, PASS, DRAW, RECT, SCISSOR, COLORS, COLOR_FMT, DEPTH, DEPTH_FMT, EXTENT, TEST, WRITE, COMPARE,
-    CLEAR, RANGE, CLIP, BLEND, PROGRAM, VS, FS, LAST_STAGE, COMPOSITE, VS_BANKS, BANKS, ATTRS, BUILTINS, REASON, GEOMETRY,
+    CLEAR, RANGE, CLIP, BLEND, PROGRAM, VS, FS, LAST_STAGE, COMPOSITE, VS_BANKS, BANKS, ATTRS, BUILTINS, REASON, BANK_RANGES, RESOURCES, EXACT_BANKS, EXACT_ATTRS, EXACT_BUILTINS, EXACT_REASON, GEOMETRY,
     VB, IB, SAMPLED, BANK, ADDRESS, SIZE, BYTES
 };
 static const char header[] =
     "event\tframe\tpass\tdraw\trect\tscissor\tcolors\tcolor_fmt\tdepth\tdepth_fmt\textent"
     "\ttest\twrite\tcompare\tclear\trange\tclip\tblend\tprogram\tvs\tfs\tlast_stage\tcomposite"
-    "\tvs_banks\tposition_banks\tattributes\tbuiltins\tposition_reason\tgeometry\tvb\tib\tsampled\tbank\taddress\tsize\tbytes\n";
+    "\tvs_banks\tposition_banks\tattributes\tbuiltins\tposition_reason\tposition_ranges\tposition_resources\tposition_exact_banks"
+    "\tposition_exact_attributes\tposition_exact_builtins\tposition_exact_reason\tgeometry\tvb\tib\tsampled\tbank\taddress\tsize\tbytes\n";
 
 static FILE *out;
 static uint64_t frame, ordinal, last_frame;   // last_frame: the final frame recorded
@@ -23,7 +24,7 @@ uint64_t vk_temporal_first;
 typedef struct ShaderFacts {
     struct ShaderFacts *next;
     const VkShader *shader;
-    VkPositionInputs inputs;
+    VkPositionFacts inputs;
 } ShaderFacts;
 static ShaderFacts *cache[256];
 static const VkTexView *samples[6 * VK_STAGE_BINDINGS];
@@ -111,12 +112,12 @@ void vk_temporal_clear(uint32_t target, VkClearRect rect, float depth) {
     newline();
 }
 
-static VkPositionInputs inputs(const VkShader *s) {
+static VkPositionFacts inputs(const VkShader *s) {
     if (s->tr) s = s->tr;
     unsigned bucket = (unsigned)((uintptr_t)s >> 4) % 256;
     for (ShaderFacts *p = cache[bucket]; p; p = p->next)
         if (p->shader == s) return p->inputs;
-    VkPositionInputs value = vk_position_inputs(s);
+    VkPositionFacts value = vk_position_inputs(s);
     ShaderFacts *p = malloc(sizeof *p);
     if (p) {
         *p = (ShaderFacts){cache[bucket], s, value};
@@ -230,7 +231,17 @@ static void draw_state(const VkRec *r, const VkGfxKey *key, const VkShader *fs) 
         if (key->color_fmt[i] && ((outputs >> (i * 4)) & 15)) blend |= key->blend_enable & (1u << i);
     cell(BLEND, "%u", blend);
 }
-static void draw_inputs(const VkPipe *p, const Draw *d, const VkGfxKey *key, VkPositionInputs pos) {
+// Each evaluator has four adjacent columns for its masks and reason.
+static void position_masks(int column_start, VkPositionInputs inputs) {
+    const uint32_t masks[] = {inputs.banks, inputs.attributes, inputs.builtins};
+    for (int j = 0; j < 3; j++) {
+        if (inputs.reason == POS_OK) cell(column_start + j, "%x", masks[j]);
+        else cell(column_start + j, "unknown");
+    }
+    cell(column_start + 3, "%s", vk_position_reason(inputs.reason));
+}
+static void draw_inputs(const VkPipe *p, const Draw *d, const VkGfxKey *key, const VkPositionFacts *facts) {
+    VkPositionInputs pos = facts->may;
     cell(PROGRAM, "%llx", (unsigned long long)g_st.program);
     cell(VS, "%s", p->stage[0]->key);
     cell(FS, "%s", p->stage[1] ? p->stage[1]->key : "-");
@@ -251,23 +262,21 @@ static void draw_inputs(const VkPipe *p, const Draw *d, const VkGfxKey *key, VkP
         cell(VS_BANKS, "%x", declared);
     else
         cell(VS_BANKS, "unknown");
+    position_masks(BANKS, facts->may);
     if (pos.reason == POS_OK) {
-        cell(BANKS, "%x", pos.banks);
-        cell(ATTRS, "%x", pos.attributes);
-        cell(BUILTINS, "%x", pos.builtins);
+        for (unsigned b = 0; b < 32; b++) {
+            uint32_t bit = 1u << b;
+            if (!(pos.banks & bit)) continue;
+            cell(BANK_RANGES, "%sc%u=", pos.banks & (bit - 1) ? "," : "", b);
+            if (facts->whole & bit) cell(BANK_RANGES, "*");
+            else cell(BANK_RANGES, "%u..%u", facts->first[b], facts->end[b]);
+        }
+        cell(RESOURCES, "%llx", (unsigned long long)facts->resources);
     } else {
-        cell(BANKS, "unknown");
-        cell(ATTRS, "unknown");
-        cell(BUILTINS, "unknown");
+        cell(BANK_RANGES, "unknown");
+        cell(RESOURCES, "unknown");
     }
-    static const char *const reasons[] = {
-        [POS_NO_MODULE] = "no-module", [POS_OK] = "ok", [POS_UNSUPPORTED] = "unsupported-value", [POS_MODULE] = "invalid-module",
-        [POS_ALLOCATION] = "allocation", [POS_ENTRY] = "entry-point", [POS_CALL] = "function-call",
-        [POS_LOOP] = "loop", [POS_BRANCH] = "branch", [POS_PHI] = "phi", [POS_POINTER] = "pointer",
-        [POS_INDEX] = "dynamic-index", [POS_MEMORY] = "memory", [POS_RESOURCE] = "resource",
-        [POS_INCOMPLETE] = "incomplete-position"
-    };
-    cell(REASON, "%s", reasons[pos.reason]);
+    position_masks(EXACT_BANKS, facts->exact);
     cell(GEOMETRY, "%d,%u,%u,%s", d->mode, d->count, d->instances, d->ind ? "indirect" : "direct");
     uint32_t streams = vk_state_used_streams(key);
     for (unsigned i = 0; i < 16; i++)
@@ -282,16 +291,16 @@ static void draw_inputs(const VkPipe *p, const Draw *d, const VkGfxKey *key, VkP
 // doc: docs/dev/reference/vk-backend.md#temporal-census
 void vk_temporal_draw(const VkRec *r, const VkPipe *p, const VkGfxKey *key, const Draw *d, uint64_t pass) {
     ordinal++;
-    VkPositionInputs pos = inputs(p->stage[0]);
+    VkPositionFacts facts = inputs(p->stage[0]);
     row("draw", pass, ordinal);
     draw_state(r, key, p->stage[1]);
-    draw_inputs(p, d, key, pos);
+    draw_inputs(p, d, key, &facts);
     newline();
     if (r->depth) {
         const unsigned banks[] = {5, 6, 7, 13};
         for (unsigned i = 0; i < 4; i++) {
             unsigned b = banks[i];
-            if (b != 13 || pos.reason != POS_OK || (pos.banks & (1u << b)))
+            if (b != 13 || facts.may.reason != POS_OK || (facts.may.banks & (1u << b)))
                 bank(pass, i, 0, b, b == 5 || b == 13 || frame - vk_temporal_first < 32);
         }
     }

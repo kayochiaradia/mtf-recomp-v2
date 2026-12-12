@@ -1,380 +1,456 @@
-// Trace the SSA values stored to BuiltIn Position in the translator's optimised vertex module.
+// Position is the transitive closure of a finite graph. Back edges (including memory and loop-carried phi
+// operands) need no execution order: each newly reachable node enters the worklist exactly once.
 #include <stdlib.h>
 #include <string.h>
-#include "vk_temporal.h"
+#include "vk_position_module.h"
 
-enum {
-    OP_EXT_INST_IMPORT = 11,
-    OP_EXT_INST = 12,
-    OP_ENTRY_POINT = 15,
-    OP_TYPE_BOOL = 20,
-    OP_TYPE_FLOAT = 22,
-    OP_TYPE_VECTOR = 23,
-    OP_TYPE_POINTER = 32,
-    OP_CONSTANT_TRUE = 41,
-    OP_CONSTANT_FALSE = 42,
-    OP_CONSTANT = 43,
-    OP_CONSTANT_COMPOSITE = 44,
-    OP_CONSTANT_NULL = 46,
-    OP_FUNCTION = 54,
-    OP_FUNCTION_PARAMETER = 55,
-    OP_FUNCTION_END = 56,
-    OP_FUNCTION_CALL = 57,
-    OP_VARIABLE = 59,
-    OP_LOAD = 61,
-    OP_STORE = 62,
-    OP_COPY_MEMORY = 63,
-    OP_COPY_MEMORY_SIZED = 64,
-    OP_ACCESS_CHAIN = 65,
-    OP_IN_BOUNDS_ACCESS_CHAIN = 66,
-    OP_DECORATE = 71,
-    OP_MEMBER_DECORATE = 72,
-    OP_VECTOR_SHUFFLE = 79,
-    OP_COMPOSITE_CONSTRUCT = 80,
-    OP_COMPOSITE_EXTRACT = 81,
-    OP_COMPOSITE_INSERT = 82,
-    OP_COPY_OBJECT = 83,
-    OP_CONVERT_F_TO_U = 109,
-    OP_F_CONVERT = 115,
-    OP_BITCAST = 124,
-    OP_S_NEGATE = 126,
-    OP_VECTOR_TIMES_SCALAR = 142,
-    OP_DOT = 148,
-    OP_LOGICAL_EQUAL = 164,
-    OP_F_UNORD_GREATER_EQUAL = 191,
-    OP_SHIFT_RIGHT_LOGICAL = 194,
-    OP_NOT = 200,
-    OP_PHI = 245,
-    OP_LOOP_MERGE = 246,
-    OP_LABEL = 248,
-    OP_BRANCH = 249,
-    OP_KILL = 252,
-    OP_RETURN = 253,
-    OP_RETURN_VALUE = 254,
-    OP_UNREACHABLE = 255,
-};
-
-// A value carries the interface sources of its operands. Undecoded definitions remain unknown.
-// Each vector lane is independent, so an unrelated varying shuffled out of a vector adds no bank.
 typedef struct {
-    VkPositionInputs lane[4];
-    uint32_t width, root, pointee, member, literal, binding, location;
-    size_t function_at;
-    int constant, position, block, builtin, bound, located, glsl;
-} Id;
-static const VkPositionInputs immediate = {.reason = POS_OK};
+    uint32_t source, next;
+} Edge;
+typedef struct {
+    uint32_t head;
+    VkPositionReason failure;
+    int visited;
+} Node;
+typedef struct {
+    PositionModule m;
+    Node *nodes;
+    Edge *edges;
+    uint32_t count, capacity, *queue, functions, lanes;
+    VkPositionReason error;
+} Flow;
 
-static VkPositionInputs combine(VkPositionInputs a, VkPositionInputs b) {
-    return (VkPositionInputs){a.banks | b.banks, a.attributes | b.attributes, a.reason != POS_OK ? a.reason : b.reason,
-                              a.builtins | b.builtins};
-}
-static VkPositionInputs component(const Id *a, uint32_t k) {
-    if (!a->width || (a->width != 1 && k >= a->width)) return (VkPositionInputs){0};
-    return a->lane[a->width == 1 ? 0 : k];
-}
-static VkPositionInputs resource(const VkShader *s, Id v, uint32_t storage) {
-    if (storage == 1 && v.located && v.location < 32)
-        return (VkPositionInputs){.attributes = 1u << v.location, .reason = POS_OK};
-    if (storage == 1 && v.builtin) {
-        const int builtin[] = {42, 43, 4424, 4425, 4426};
-        for (unsigned i = 0; i < 5; i++)
-            if (v.builtin - 1 == builtin[i]) return (VkPositionInputs){0, 0, POS_OK, 1u << i};
+// Node 0 is Position. Each ID has separate nodes for its value, its memory contents, and its execution conditions. A label's memory node collects selectors for its phis.
+static uint32_t memory(const Flow *f, uint32_t id) { return f->m.bound + id; }
+static uint32_t control(const Flow *f, uint32_t fn) { return 2 * f->m.bound + fn; }
+
+static void link_nodes(Flow *f, uint32_t to, uint32_t from) {
+    if (f->error != POS_OK) return;
+    if (f->count + 1 >= f->capacity) {
+        if (f->capacity > UINT32_MAX / 2) {
+            f->error = POS_ALLOCATION;
+            return;
+        }
+        uint32_t cap = f->capacity ? f->capacity * 2 : 256;
+        Edge *p = realloc(f->edges, (size_t)cap * sizeof *p);
+        if (!p) {
+            f->error = POS_ALLOCATION;
+            return;
+        }
+        f->edges = p, f->capacity = cap;
     }
-    if (v.bound && (storage == 2 || storage == 12))
-        for (int j = 0; j < s->nbind; j++) {
-            const VkBinding *b = &s->bind[j];
-            if (b->binding == v.binding && b->bank < 32 && (b->kind == VKB_BANK_WORDS || b->kind == VKB_UNIFORM_BANK))
-                return (VkPositionInputs){.banks = 1u << b->bank, .reason = POS_OK};
-        }
-    return (VkPositionInputs){.reason = storage == 6 || storage == 7 ? POS_MEMORY : POS_RESOURCE};
+    Node *node = &f->nodes[to];
+    f->edges[++f->count] = (Edge){from, node->head};
+    node->head = f->count;
 }
 
-static void annotation(Id *a, const uint32_t *i, unsigned op, unsigned len) {
-    if (op == OP_MEMBER_DECORATE) {
-        if (len == 5 && i[3] == 11 && i[4] == 0) a->block = 1, a->member = i[2];
-    } else if (len == 4) {
-        if (i[2] == 11) a->builtin = (int)i[3] + 1, a->position = i[3] == 0;
-        if (i[2] == 30) a->located = 1, a->location = i[3];
-        if (i[2] == 33) a->bound = 1, a->binding = i[3];
+static int value(const Flow *f, uint32_t id) { return sp_id(&f->m, id) && f->m.id[id].type; }
+static void operand(Flow *f, uint32_t to, uint32_t id) {
+    if (value(f, id))
+        link_nodes(f, to, id);
+    else
+        f->error = POS_MODULE;
+}
+static void operands(Flow *f, uint32_t to, const uint32_t *i, unsigned first, unsigned end) {
+    for (unsigned j = first; j < end; j++) operand(f, to, i[j]);
+}
+static int label(const Flow *f, uint32_t fn, uint32_t id) {
+    return sp_id(&f->m, id) && f->m.id[id].def && sp_op(f->m.id[id].def) == SpLabel && f->m.id[id].owner == fn;
+}
+
+// Unknown pointer bases keep all variables of the same storage class, including actual arguments in the caller.
+// The pointer value itself retains the selectors/indices that chose the address.
+static void access(Flow *f, uint32_t block, uint32_t ptr, uint32_t data, int store) {
+    unsigned storage = sp_storage(&f->m, ptr);
+    if (storage == UINT32_MAX) {
+        f->error = POS_POINTER;
+        return;
+    }
+    const PositionId *p = &f->m.id[ptr];
+    unsigned pointee = f->m.id[p->type].def[3];
+    if ((store || sp_op(f->m.id[data].def) == SpLoad) && f->m.id[data].type != pointee) {
+        f->error = POS_MODULE;
+        return;
+    }
+    int found = 0;
+    for (uint32_t j = p->root ? p->root : 1; j < f->m.bound; j++) {
+        PositionId *v = &f->m.id[j];
+        if (v->root == j && sp_storage(&f->m, j) == storage) {
+            found = 1;
+            if (store) {
+                if (storage != ScOutput && storage != ScPrivate && storage != ScFunction) {
+                    f->error = POS_MEMORY; // external descriptors may alias each other
+                    return;
+                }
+                uint32_t dest = memory(f, j);
+                operand(f, dest, data);
+                operand(f, dest, ptr);
+                link_nodes(f, dest, control(f, block));
+                unsigned lanes = p->root ? p->lanes : v->lanes;
+                if (lanes) {
+                    // The output block can also contain unrelated varyings. Only candidate Position stores are sinks.
+                    operand(f, 0, data);
+                    operand(f, 0, ptr);
+                    link_nodes(f, 0, control(f, block));
+                    f->lanes |= lanes;
+                }
+            } else if (storage == ScPrivate || storage == ScFunction || storage == ScOutput)
+                link_nodes(f, data, memory(f, j));
+        }
+        if (p->root) break;
+    }
+    if (!found) f->error = POS_POINTER;
+}
+
+static void enqueue(Flow *f, uint32_t fn) {
+    if (!f->m.id[fn].reachable) {
+        f->m.id[fn].reachable = 1;
+        f->queue[f->functions++] = fn;
     }
 }
 
-static int operands(const uint32_t *i, unsigned start, unsigned len, uint32_t bound) {
-    for (unsigned j = start; j < len; j++)
-        if (!i[j] || i[j] >= bound) return 0;
-    return 1;
+static void call(Flow *f, uint32_t block, const uint32_t *i, unsigned n) {
+    if (n < 4 || !value(f, i[3]) || sp_op(f->m.id[i[3]].def) != SpFunction) {
+        f->error = POS_CALL;
+        return;
+    }
+    uint32_t target = i[3];
+    enqueue(f, target);
+    // Function IDs have no variable contents. Use that adjacency list to check the reachable call graph.
+    link_nodes(f, memory(f, f->m.id[block].owner), target);
+    f->m.id[target].callers++;
+    link_nodes(f, i[2], target); // returns from every call site share one summary
+    link_nodes(f, control(f, target), control(f, block));
+    const uint32_t *param = f->m.id[target].def + 5;
+    unsigned j = 4;
+    while (sp_op(param) == SpParameter) {
+        if (j >= n || sp_len(param) != 3 || !value(f, param[2]) || !value(f, i[j]) || f->m.id[i[j]].type != param[1]) {
+            f->error = POS_CALL;
+            return;
+        }
+        operand(f, param[2], i[j++]);
+        param += sp_len(param);
+    }
+    if (j != n || i[1] != f->m.id[target].type) f->error = POS_CALL;
+    operands(f, i[2], i, 4, n);
 }
 
-static int glsl_math(unsigned op) {
-    return (op >= 1 && op <= 32) || (op >= 37 && op <= 50);
+// SPIR-V operands include literal indices, component masks and labels. Only ID operands are graph edges.
+static unsigned math_words(unsigned op) {
+    if (op == 77 || op == 86 || op == 103 || op == 105 || (op >= 128 && op <= 152) || (op >= 161 && op <= 167) ||
+        (op >= 170 && op <= 191) || (op >= 194 && op <= 199))
+        return 5;
+    if (op == 78 || op == 169 || op == 202 || op == 203) return 6;
+    if (op == 201) return 7;
+    return 4;
 }
-
-static int component_op(unsigned op) {
-    return op == OP_COPY_OBJECT || (op >= OP_CONVERT_F_TO_U && op <= OP_F_CONVERT) || op == OP_BITCAST ||
-           (op >= OP_S_NEGATE && op <= OP_VECTOR_TIMES_SCALAR) ||
-           (op >= OP_LOGICAL_EQUAL && op <= OP_F_UNORD_GREATER_EQUAL) || (op >= OP_SHIFT_RIGHT_LOGICAL && op <= OP_NOT);
-}
-
-static int expression(Id *ids, uint32_t bound, const uint32_t *i, unsigned n) {
-    unsigned op = i[0] & 65535;
-    Id *v = &ids[i[2]], *type = &ids[i[1]];
-    if (op == OP_COMPOSITE_CONSTRUCT && type->width && operands(i, 3, n, bound)) { // CompositeConstruct
-        for (unsigned j = 3; j < n; j++) {
-            Id *a = &ids[i[j]];
-            if (!a->width || v->width + a->width > 4) {
-                v->width = 0;
-                return 1;
-            }
-            for (unsigned k = 0; k < a->width; k++)
-                v->lane[v->width++] = a->lane[k];
+static void expression(Flow *f, const uint32_t *i, unsigned op, unsigned n) {
+    unsigned first = 3, end = n;
+    uint32_t id = i[2];
+    if (op == SpExt) {
+        if (n < 6 || !sp_id(&f->m, i[3])) {
+            f->error = POS_MODULE;
+            return;
         }
-    } else if (op == OP_COMPOSITE_EXTRACT && n == 5 && i[3] < bound && i[4] < ids[i[3]].width) {
-        v->width = 1, v->lane[0] = ids[i[3]].lane[i[4]];
-    } else if (op == OP_COMPOSITE_INSERT && n == 6 && operands(i, 3, 5, bound)) { // CompositeInsert into a vector
-        const Id *old = &ids[i[4]], *inserted = &ids[i[3]];
-        if (old->width == type->width && i[5] < old->width && inserted->width == 1) {
-            v->width = old->width;
-            memcpy(v->lane, old->lane, sizeof v->lane);
-            v->lane[i[5]] = inserted->lane[0];
+        const uint32_t *set = f->m.id[i[3]].def;
+        if (!set || sp_op(set) != SpImport || sp_len(set) != 6 || memcmp(set + 2, "GLSL.std.450", 13) || i[4] == 35 ||
+            i[4] == 51 || i[4] > 81) {
+            f->error = POS_UNSUPPORTED;
+            return;
         }
-    } else if (op == OP_VECTOR_SHUFFLE && n <= 9 && n >= 6 && operands(i, 3, 5, bound)) {
-        Id *a = &ids[i[3]], *b = &ids[i[4]];
-        if (!a->width || !b->width) return 1;
-        v->width = n - 5;
-        for (unsigned k = 0; k < v->width; k++) {
-            unsigned c = i[5 + k];
-            if (c < a->width)
-                v->lane[k] = a->lane[c];
-            else if (c - a->width < b->width)
-                v->lane[k] = b->lane[c - a->width];
+        first = 5;
+    } else if (op == SpLoad || op == SpLength) {
+        if (n < 4 || (op == SpLength && n != 5) || !value(f, i[3])) {
+            f->error = POS_MODULE;
+            return;
         }
-    } else if (op == OP_DOT && n == 5 && operands(i, 3, n, bound)) { // Dot
-        if (!ids[i[3]].width || ids[i[3]].width != ids[i[4]].width) return 1;
-        v->width = 1, v->lane[0] = immediate;
-        for (unsigned j = 3; j < n; j++)
-            for (unsigned k = 0; k < ids[i[j]].width; k++)
-                v->lane[0] = combine(v->lane[0], ids[i[j]].lane[k]);
+        access(f, f->m.id[id].owner, i[3], id, 0);
+        end = 4;
+    } else if (op == SpExtract || op == SpInsert || op == SpShuffle) {
+        end = op == SpExtract ? 4 : 5;
+        if (n <= end) {
+            f->error = POS_MODULE;
+            return;
+        }
+    } else if (op >= 87 && op <= 98) {
+        // Sampling/fetch/gather: image, coordinate, optional Dref/component, then an image-operands literal
+        // followed by IDs (LOD, gradients, offsets, sample, ...). OpImageWrite is handled as a side effect.
+        unsigned mask = op == 89 || op == 90 || op == 93 || op == 94 || op == 96 || op == 97 ? 6 : 5;
+        if (n < mask) {
+            f->error = POS_MODULE;
+            return;
+        }
+        operands(f, id, i, first, mask);
+        first = mask + 1;
+    } else if (op == SpUndef || (op >= 117 && op <= 123) || (op >= 333 && op <= 366)) {
+        // Unmodelled pure definitions (e.g. subgroup results): only a use reaching Position prevents a proof.
+        f->nodes[id].failure = POS_UNSUPPORTED;
+        return;
+    } else if (op == SpConstruct || op == SpChain || op == SpInBounds || op == SpPtrChain || op == SpInBoundsPtrChain) {
+        if (n < 4) {
+            f->error = POS_MODULE;
+            return;
+        }
+    } else if ((op >= 77 && op <= 86) || (op >= 100 && op <= 107) || (op >= 109 && op <= 116) || op == 124 ||
+               (op >= 126 && op <= 152) || (op >= 154 && op <= 191) || (op >= 194 && op <= 205) ||
+               (op >= 207 && op <= 215)) {
+        if (n != math_words(op)) {
+            f->error = POS_MODULE;
+            return;
+        }
     } else {
-        // Component-wise conversions, arithmetic, comparisons, shifts and GLSL's scalar math (including Fma).
-        unsigned start = 3;
-        if (op == OP_EXT_INST && n >= 6 && i[3] < bound && ids[i[3]].glsl && glsl_math(i[4]))
-            start = 5;
-        else if (!component_op(op))
-            return 1;
-        if (!operands(i, start, n, bound)) return 0;
-        if (op == OP_BITCAST && (n != 4 || type->width != ids[i[3]].width)) return 1;
-        v->width = type->width;
-        for (unsigned k = 0; k < v->width; k++) {
-            v->lane[k] = immediate;
-            for (unsigned j = start; j < n; j++)
-                v->lane[k] = combine(v->lane[k], component(&ids[i[j]], k));
-        }
+        // An unfamiliar instruction might write through a pointer even if nobody uses its result.
+        f->error = POS_UNSUPPORTED;
+        return;
+    }
+    operands(f, id, i, first, end);
+}
+
+// Validate the edge labels. With a proposed forward merge, also prove that all edges move towards it.
+static int edges(Flow *f, uint32_t fn, const uint32_t *i, const uint32_t *merge) {
+    unsigned op = sp_op(i), n = sp_len(i), first = op == SpBranch ? 1 : 2, step = 1, end = n;
+    if (op == SpSwitch && n >= 3 && value(f, i[1])) {
+        const uint32_t *type = f->m.id[f->m.id[i[1]].type].def;
+        if (!type || sp_op(type) != SpInt || !type[2] || type[2] > 64) return 0;
+        step = type[2] > 32 ? 3 : 2;
+        if ((n - 3) % step) return 0;
+    } else if (op == SpConditional && (n == 4 || n == 6)) {
+        end = 4; // optional branch weights
+    } else if (op != SpBranch || n != 2) return 0;
+    for (unsigned j = first; j < end; j += step) {
+        if (!label(f, fn, i[j])) return 0;
+        const uint32_t *to = f->m.id[i[j]].def;
+        if (merge && (to <= i || to > merge)) return 0;
     }
     return 1;
 }
 
-// Only the caller can establish an execution order across basic blocks and calls.
-static VkPositionReason instruction(const VkShader *s, Id *ids, uint32_t bound, const uint32_t *i, unsigned n,
-                                    VkPositionInputs result[4], unsigned *written) {
-    unsigned op = i[0] & 65535;
-    if (op == OP_LOOP_MERGE) return POS_LOOP;
-    if (op == OP_PHI) return POS_PHI;
-    if (op >= OP_BRANCH && op <= OP_KILL) return POS_BRANCH;
-    if (op == OP_COPY_MEMORY || op == OP_COPY_MEMORY_SIZED) return POS_MEMORY;
-    if (op == OP_STORE) {
-        if (n < 3 || !operands(i, 1, 3, bound)) return POS_MODULE;
-        Id *p = &ids[i[1]], *v = &ids[i[2]];
-        if (!p->root || p->block) return POS_POINTER;
-        if (p->position) {
-            if (p->position == 1 && v->width == 4) {
-                memcpy(result, v->lane, sizeof v->lane);
-                *written = 15;
-            } else if (p->position >= 2 && p->position <= 5 && v->width == 1) {
-                unsigned lane = (unsigned)p->position - 2;
-                result[lane] = v->lane[0];
-                *written |= 1u << lane;
-            } else
-                return POS_UNSUPPORTED;
+// In a closed forward selection, every path reaches the merge. Only definitions inside it and the merge's
+// phis can acquire this selector. For early exits, backward edges or loops, retain the whole function's guard.
+static void selection(Flow *f, uint32_t fn, uint32_t merge_id, const uint32_t *branch) {
+    const uint32_t *merge = merge_id ? f->m.id[merge_id].def : NULL;
+    if (merge && merge > branch) {
+        for (const uint32_t *i = branch; i < merge; i += sp_len(i)) {
+            unsigned op = sp_op(i);
+            if (op >= SpBranch && op <= SpUnreachable && !edges(f, fn, i, merge)) {
+                merge = NULL;
+                break;
+            }
         }
-        return POS_OK;
+        if (merge) {
+            for (const uint32_t *i = branch; i < merge; i += sp_len(i))
+                if (sp_op(i) == SpLabel) operand(f, control(f, i[1]), branch[1]);
+            operand(f, memory(f, merge_id), branch[1]); // labels use this node for phi selectors
+            return;
+        }
     }
-    if (op == OP_DECORATE || op == OP_MEMBER_DECORATE) {
-        if (n < 3 || i[1] >= bound) return POS_MODULE;
-        annotation(&ids[i[1]], i, op, n);
-        return POS_OK;
+    operand(f, control(f, fn), branch[1]);
+}
+
+static void instruction(Flow *f, uint32_t fn, uint32_t block, uint32_t merge, const uint32_t *i) {
+    unsigned op = sp_op(i), n = sp_len(i);
+    uint32_t conditions = control(f, block);
+    switch (op) {
+    case 0: case 8: case 317: case SpParameter: case SpLabel: case SpReturn: case SpUnreachable: return;
+    case SpLoop: case SpSelection:
+        if (n < 3 || !label(f, fn, i[1]) || (op == SpLoop && (n < 4 || !label(f, fn, i[2])))) f->error = POS_MODULE;
+        return;
+    case SpBranch: case SpConditional: case SpSwitch:
+        if (!edges(f, fn, i, NULL)) f->error = POS_MODULE;
+        else if (op != SpBranch) selection(f, fn, merge, i);
+        return;
+    case 63:
+    case 64:
+    case SpImageWrite:
+        f->error = POS_MEMORY;
+        return;
+    case SpStore:
+        if (n < 3 || !value(f, i[1]) || !value(f, i[2])) {
+            f->error = POS_MODULE;
+            return;
+        }
+        access(f, block, i[1], i[2], 1);
+        return;
+    case SpReturnValue:
+        if (n != 2) {
+            f->error = POS_MODULE;
+            return;
+        }
+        operand(f, fn, i[1]);
+        link_nodes(f, fn, conditions);
+        return;
     }
-    if (op == OP_EXT_INST_IMPORT && n >= 3 && i[1] < bound)
-        ids[i[1]].glsl = n == 6 && !memcmp(i + 2, "GLSL.std.450", 13);
-    if (op >= OP_TYPE_BOOL && op <= OP_TYPE_POINTER) {
-        if (n < 2 || i[1] >= bound) return POS_MODULE;
-        Id *t = &ids[i[1]];
-        if (op <= OP_TYPE_FLOAT) t->width = 1;
-        if (op == OP_TYPE_VECTOR && n == 4 && i[3] <= 4) t->width = i[3];
-        if (op == OP_TYPE_POINTER && n == 4 && i[3] < bound) t->pointee = i[3];
-        return POS_OK;
+    if (n < 3 || !value(f, i[2]) || f->m.id[i[2]].def != i) {
+        f->error = POS_UNSUPPORTED;
+        return;
     }
-    // Only instructions with a typed result below may name ids in words 1 and 2.
-    if (n < 3 || i[1] >= bound || i[2] >= bound) return POS_OK;
-    Id *v = &ids[i[2]], *type = &ids[i[1]];
-    if (op == OP_VARIABLE && n >= 4) {
-        v->root = i[2];
-        Id t = ids[type->pointee];
-        v->block = i[3] == 3 && t.block, v->member = t.member;
-        v->position &= i[3] == 3;
-        v->lane[0] = resource(s, *v, i[3]);
-    } else if ((op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN) && n >= 5 && operands(i, 3, n, bound)) {
-        *v = ids[i[3]];
-        unsigned sub = 4;
-        if (v->block) {
-            if (!ids[i[sub]].constant) return POS_INDEX;
-            v->position = ids[i[sub++]].literal == v->member;
-            v->block = 0;
+    link_nodes(f, i[2], conditions);
+    if (op == SpCall)
+        call(f, block, i, n);
+    else if (op == SpVariable) {
+        if (n == 5) operand(f, memory(f, i[2]), i[4]);
+    } else if (op == SpPhi) {
+        if (n < 5 || !(n % 2)) {
+            f->error = POS_MODULE;
+            return;
         }
-        if (v->position && sub < n) {
-            if (!ids[i[sub]].constant) return POS_INDEX;
-            if (v->position != 1 || sub + 1 != n || ids[i[sub]].literal >= 4) return POS_POINTER;
-            v->position = 2 + (int)ids[i[sub]].literal;
+        for (unsigned j = 3; j < n; j += 2) {
+            if (!label(f, fn, i[j + 1])) {
+                f->error = POS_MODULE;
+                return;
+            }
+            operand(f, i[2], i[j]);
         }
-        for (unsigned j = 4; j < n; j++) {
-            VkPositionInputs index = ids[i[j]].lane[0];
-            if (index.reason != POS_OK) index.reason = POS_INDEX;
-            v->lane[0] = combine(v->lane[0], index);
-        }
-    } else if (op == OP_COPY_OBJECT && n == 4 && i[3] < bound && type->pointee) {
-        *v = ids[i[3]]; // an exact pointer alias keeps its root and all index dependencies
-    } else if (op == OP_CONSTANT && n == 4) {
-        v->constant = 1, v->literal = i[3], v->width = 1, v->lane[0] = immediate;
-    } else if (op == OP_CONSTANT_TRUE || op == OP_CONSTANT_FALSE || op == OP_CONSTANT_COMPOSITE ||
-               op == OP_CONSTANT_NULL) {
-        v->width = type->width;
-        for (unsigned k = 0; k < v->width; k++)
-            v->lane[k] = immediate;
-    } else if (op == OP_LOAD && n >= 4 && i[3] < bound) {
-        v->width = type->width;
-        Id *ptr = &ids[i[3]];
-        if (!ptr->root) {
-            for (unsigned k = 0; k < v->width; k++) v->lane[k].reason = POS_POINTER;
-            return POS_OK;
-        }
-        for (unsigned k = 0; k < v->width; k++)
-            v->lane[k] = ptr->position ? result[ptr->position == 1 ? k : (unsigned)ptr->position - 2] : ptr->lane[0];
+        link_nodes(f, i[2], memory(f, block));
     } else
-        return expression(ids, bound, i, n) ? POS_OK : POS_MODULE;
-    return POS_OK;
+        expression(f, i, op, n);
 }
 
-// Follow a single-block leaf called with scalar/vector values. Only read-only instructions are admitted:
-// there is no need to model a callee stack or to invalidate caller memory after the call.
-static VkPositionReason leaf(const VkShader *s, Id *ids, uint32_t bound, const uint32_t *call, unsigned argc,
-                             VkPositionInputs lanes[4]) {
-    if (argc < 4 || !operands(call, 1, argc, bound)) return POS_MODULE;
-    size_t at = ids[call[3]].function_at;
-    if (!at) return POS_CALL;
-    const uint32_t *w = s->spv;
-    at += w[at] >> 16;
-    unsigned arg = 4;
-    int labelled = 0;
-    unsigned written = 0;
-    for (; at < s->nspv; at += w[at] >> 16) {
-        const uint32_t *i = w + at;
-        unsigned n = i[0] >> 16, op = i[0] & 65535;
-        if (op == OP_FUNCTION_PARAMETER && !labelled) {
-            if (arg >= argc || n != 3 || !operands(i, 1, 3, bound)) return POS_CALL;
-            Id *value = &ids[call[arg++]];
-            if (!value->width || value->root || ids[i[1]].width != value->width) return POS_CALL;
-            ids[i[2]] = *value;
-        } else if (op == OP_LABEL && !labelled && arg == argc) {
-            labelled = 1;
-        } else if (op == OP_RETURN_VALUE && labelled && n == 2 && i[1] < bound) {
-            Id value = ids[i[1]];
-            if (!value.width || value.root || value.width != ids[call[1]].width) return POS_CALL;
-            ids[call[2]] = value;
-            return POS_OK;
-        } else {
-            // Other opcodes can store through an alias, terminate the invocation or call another function.
-            int read = op == OP_LOAD || op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN;
-            int math = op == OP_EXT_INST || (op >= OP_VECTOR_SHUFFLE && op <= OP_COMPOSITE_INSERT) ||
-                       op == OP_DOT || component_op(op);
-            if (!labelled || !(read || math) || n < 3 || !operands(i, 1, 3, bound)) return POS_CALL;
-            if (op == OP_EXT_INST && (n < 6 || i[3] >= bound || !ids[i[3]].glsl || !glsl_math(i[4]))) return POS_CALL;
-            ids[i[2]] = (Id){0}; // the same helper may be called with different inputs later in the shader
-            VkPositionReason reason = instruction(s, ids, bound, i, n, lanes, &written);
-            if (reason != POS_OK) return reason;
+// Vulkan shader calls must be acyclic. Strip incoming edges iteratively so a malformed module cannot recurse.
+static int acyclic(Flow *f) {
+    uint32_t *ready = f->queue + f->m.bound;
+    unsigned count = 0;
+    for (unsigned j = 0; j < f->functions; j++)
+        if (!f->m.id[f->queue[j]].callers) ready[count++] = f->queue[j];
+    for (unsigned j = 0; j < count; j++) {
+        for (uint32_t e = f->nodes[memory(f, ready[j])].head; e; e = f->edges[e].next) {
+            uint32_t target = f->edges[e].source;
+            if (!--f->m.id[target].callers) ready[count++] = target;
         }
     }
-    return POS_CALL;
+    return count == f->functions;
 }
 
-// Index function definitions before analysing the entry. SPIR-V may define the callee after its caller.
-static VkPositionReason definitions(const VkShader *s, Id *ids, uint32_t bound, uint32_t *entry) {
-    const uint32_t *w = s->spv;
-    for (size_t k = 5; k < s->nspv;) {
-        const uint32_t *i = w + k;
-        unsigned n = i[0] >> 16, op = i[0] & 65535;
-        if (!n || n > s->nspv - k) return POS_MODULE;
-        if (op == OP_ENTRY_POINT) {
-            if (*entry || n < 4 || i[1] != 0 || !i[2] || i[2] >= bound) return POS_ENTRY;
-            *entry = i[2];
-        }
-        if (op == OP_FUNCTION) {
-            if (n != 5 || !i[2] || i[2] >= bound) return POS_MODULE;
-            ids[i[2]].function_at = k;
-        }
-        k += n;
+static void graph(Flow *f) {
+    enqueue(f, f->m.entry);
+    for (uint32_t j = 1; j < f->m.bound; j++) {
+        const PositionId *p = &f->m.id[j];
+        if (p->owner || !p->type) continue;
+        const uint32_t *i = p->def;
+        unsigned op = sp_op(i);
+        if (op == SpVariable) {
+            if (sp_len(i) == 5) operand(f, memory(f, j), i[4]);
+        } else if (op == SpComposite)
+            operands(f, j, i, 3, sp_len(i));
+        else if (op != SpConstant && op != SpNull && op != SpTrue && op != SpFalse)
+            f->nodes[j].failure = POS_UNSUPPORTED;
     }
-    return *entry && ids[*entry].function_at ? POS_OK : POS_ENTRY;
+    for (uint32_t j = 0; j < f->functions && f->error == POS_OK; j++) {
+        uint32_t fn = f->queue[j];
+        uint32_t block = 0, merge = 0;
+        int labelled = 0;
+        for (const uint32_t *i = f->m.id[fn].def + 5; sp_op(i) != SpEnd && f->error == POS_OK; i += sp_len(i)) {
+            unsigned op = sp_op(i);
+            if (op == SpLabel) {
+                if (block || sp_len(i) != 2) {
+                    f->error = POS_MODULE;
+                    break;
+                }
+                labelled = 1;
+                block = i[1];
+                merge = 0;
+                link_nodes(f, control(f, block), control(f, fn));
+            } else if (!block && op != SpParameter && op != 8 && op != 317) {
+                f->error = POS_MODULE;
+                break;
+            }
+            instruction(f, fn, block, merge, i);
+            if (op == SpSelection && f->error == POS_OK) merge = i[1];
+            if (op >= SpBranch && op <= SpUnreachable) block = 0;
+        }
+        if (f->error == POS_OK && (block || !labelled)) f->error = POS_MODULE;
+    }
+}
+
+static void sources(const Flow *f, uint32_t id, VkPositionFacts *out) {
+    const PositionId *p = &f->m.id[id];
+    const uint32_t *i = p->def;
+    if (!i || (sp_op(i) != SpLoad && sp_op(i) != SpLength)) return;
+    const PositionId *ptr = &f->m.id[i[3]];
+    unsigned storage = sp_storage(&f->m, i[3]);
+    if (storage == ScPrivate || storage == ScFunction || storage == ScOutput) return;
+    uint32_t offset = sp_op(i) == SpLength ? UINT32_MAX : ptr->offset;
+    if (ptr->root)
+        vk_position_source(&f->m, ptr->root, offset, i[1], ptr->layout, out);
+    else
+        for (uint32_t j = 1; j < f->m.bound; j++)
+            if (f->m.id[j].root == j && sp_storage(&f->m, j) == storage)
+                vk_position_source(&f->m, j, UINT32_MAX, i[1], ptr->layout, out);
+}
+
+static void closure(Flow *f, VkPositionFacts *out) {
+    uint32_t count = 1;
+    f->queue[0] = 0;
+    f->nodes[0].visited = 1;
+    for (uint32_t k = 0; k < count && out->may.reason == POS_OK; k++) {
+        uint32_t id = f->queue[k];
+        Node *p = &f->nodes[id];
+        if (p->failure != POS_OK) {
+            out->may.reason = p->failure;
+            return;
+        }
+        if (id < f->m.bound)
+            sources(f, id, out);
+        else if (id < 2 * f->m.bound && !p->head) {
+            const PositionId *variable = &f->m.id[id - f->m.bound];
+            if (sp_op(variable->def) != SpLabel && (!variable->owner || f->m.id[variable->owner].reachable)) {
+                out->may.reason = POS_MEMORY;
+                return;
+            }
+        }
+        for (uint32_t e = p->head; e; e = f->edges[e].next) {
+            uint32_t src = f->edges[e].source;
+            if (f->nodes[src].visited) continue;
+            f->nodes[src].visited = 1;
+            f->queue[count++] = src;
+        }
+    }
 }
 
 // doc: docs/dev/reference/vk-backend.md#temporal-census
-VkPositionInputs vk_position_inputs(const VkShader *s) {
-    const uint32_t *w = s->spv;
-    if (!w) return (VkPositionInputs){.reason = POS_NO_MODULE};
-    if (s->nspv < 5 || w[0] != 0x07230203 || w[s->nspv - 1] != (1u << 16 | OP_FUNCTION_END) || !w[3] ||
-        w[3] > 1000000)
-        return (VkPositionInputs){.reason = POS_MODULE};
-    Id *ids = calloc(w[3], sizeof *ids);
-    if (!ids) return (VkPositionInputs){.reason = POS_ALLOCATION};
-    uint32_t entry = 0;
-    VkPositionReason reason = definitions(s, ids, w[3], &entry);
-    VkPositionInputs lanes[4];
-    for (unsigned k = 0; k < 4; k++) lanes[k] = (VkPositionInputs){.reason = POS_INCOMPLETE};
-    unsigned written = 0;
-    uint32_t label = 0, predecessor = 0;
-    int active = 1; // declarations, then the entry function only
-    for (size_t k = 5; k < s->nspv && reason == POS_OK; k += w[k] >> 16) {
-        const uint32_t *i = w + k;
-        unsigned n = i[0] >> 16, op = i[0] & 65535;
-        if (op == OP_FUNCTION) active = i[2] == entry;
-        if (!active) continue;
-        if (op == OP_LABEL) {
-            if (n != 2 || !operands(i, 1, 2, w[3])) {
-                reason = POS_MODULE;
-                break;
-            }
-            predecessor = label;
-            label = i[1];
+VkPositionFacts vk_position_inputs(const VkShader *vs) {
+    Flow f = {0};
+    VkPositionFacts out = {0};
+    f.error = vk_position_module(&f.m, vs);
+    if (f.error == POS_OK) {
+        uint32_t n = 3 * f.m.bound;
+        f.nodes = calloc(n, sizeof *f.nodes);
+        f.queue = malloc(n * sizeof *f.queue);
+        if (!f.nodes || !f.queue)
+            f.error = POS_ALLOCATION;
+        else {
+            for (uint32_t i = 0; i < n; i++) f.nodes[i].failure = POS_OK;
+            graph(&f);
+            if (f.error == POS_OK && !acyclic(&f)) f.error = POS_CALL;
+            if (f.error == POS_OK && f.lanes != 15) f.error = POS_INCOMPLETE;
         }
-        if (op == OP_PHI && n == 5 && operands(i, 1, n, w[3]) && i[4] == predecessor) {
-            ids[i[2]] = ids[i[3]]; // exactly one incoming edge and the predecessor was analysed
-            continue;
-        }
-        if (op == OP_RETURN) break;
-        if (op == OP_UNREACHABLE || op == OP_RETURN_VALUE || op == OP_FUNCTION_END) {
-            reason = POS_MODULE;
-            break;
-        }
-        if (op == OP_FUNCTION_CALL)
-            reason = leaf(s, ids, w[3], i, n, lanes);
-        else if (op == OP_BRANCH && n == 2 && k + n + 1 < s->nspv &&
-                 w[k + n] == (2u << 16 | OP_LABEL) && w[k + n + 1] == i[1])
-            continue; // one path into the immediately following block
-        else
-            reason = instruction(s, ids, w[3], i, n, lanes, &written);
     }
-    free(ids);
-    if (reason != POS_OK) return (VkPositionInputs){.reason = reason};
-    if (written != 15) return (VkPositionInputs){.reason = POS_INCOMPLETE};
-    VkPositionInputs result = immediate;
-    for (unsigned k = 0; k < 4; k++) result = combine(result, lanes[k]);
-    return result;
+    out.may.reason = f.error;
+    if (f.error == POS_OK) closure(&f, &out);
+    free(f.queue);
+    free(f.nodes);
+    free(f.edges);
+    free(f.m.id);
+    out.exact =
+        (f.error == POS_MODULE || f.error == POS_ENTRY) ? (VkPositionInputs){.reason = f.error} : vk_position_exact(vs);
+    return out;
+}
+
+const char *vk_position_reason(VkPositionReason reason) {
+    static const char *const reasons[] = {[POS_NO_MODULE] = "no-module",
+                                          [POS_OK] = "ok",
+                                          [POS_UNSUPPORTED] = "unsupported-value",
+                                          [POS_MODULE] = "invalid-module",
+                                          [POS_ALLOCATION] = "allocation",
+                                          [POS_ENTRY] = "entry-point",
+                                          [POS_CALL] = "function-call",
+                                          [POS_LOOP] = "loop",
+                                          [POS_BRANCH] = "branch",
+                                          [POS_PHI] = "phi",
+                                          [POS_POINTER] = "pointer",
+                                          [POS_INDEX] = "dynamic-index",
+                                          [POS_MEMORY] = "memory",
+                                          [POS_RESOURCE] = "resource",
+                                          [POS_INCOMPLETE] = "incomplete-position"};
+    return reasons[reason];
 }
