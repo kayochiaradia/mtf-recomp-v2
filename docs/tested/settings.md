@@ -297,6 +297,11 @@ Advanced → Diagnostics → Trace from frame, default 0, restart. Windows no-ga
 worktree based on `d2bd3c4`. The writer fixture covers a delayed start, vertex Position inputs, depth clears,
 two rectangles and a late HUD sharing depth. The offline fixture covers per-pass fractions, consecutive frames,
 a planted previous matrix and incomplete files. The 14-language row passed `ui-menu-fit`.
+The follow-up no-game Windows fixture checks the draw reason column, resolved bank and index-attribute
+masks, read-only helper calls, phi nodes and loop refusals. An oversize bank snapshot still has a resolved
+position in the same draw. The Python fixture reads both TSV headers, merges changing cascade rectangles
+and ranks unknowns by program. The original 120-frame Free Play measurement is in
+[Rendering](../dev/game/rendering.md#free-play-grass-match). Game coverage with reason codes awaits a new capture.
 On the Windows i9-11900K / RTX 5080, NVIDIA 621.47, all seven synthetic `gfx-vk-view-replay` pictures had equal
 SHA-256 hashes with the census at 0 and 1 (since the review of the same day, `gfx-vk-view-replay` itself runs the
 game capture again with the census on and compares its seven PNGs byte for byte with the run with it off, and the

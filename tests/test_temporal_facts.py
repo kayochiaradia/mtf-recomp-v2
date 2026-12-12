@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.gfx.temporal_facts import COLUMNS, clear_value, frames, perspective_candidate, summary
+from tools.gfx.temporal_facts import COLUMNS, clear_value, frames, perspective_candidate, summary, unknown_report
 
 
 class CensusTest(unittest.TestCase):
@@ -60,12 +60,18 @@ class CensusTest(unittest.TestCase):
         )
 
         def draw(n, p, **changes):
-            emit("draw", n, **(base | {"pass": p} | changes))
+            r = base | {"pass": p} | changes
+            if r["position_banks"] == "unknown":
+                r.update(position_reason="loop", attributes="unknown", builtins="unknown")
+            else:
+                r["position_reason"] = "ok"
+            emit("draw", n, **r)
 
         def bank(n, p, b, size, data):
             emit("bank", n, **{"pass": p}, bank=f"vs.c{b}", address=frame, size=size, bytes=data)
 
-        draw(1, 1, colors="", depth=1)
+        shadow = dict(colors="", color_fmt="", depth=1, depth_fmt=125, extent="1024,1024,4")
+        draw(1, frame, **shadow, rect=f"{frame}.1,0,400,400")
         for n, bits in enumerate(("20", "60", "e0", "2000", "400", "unknown", "0"), start=2):
             draw(n, 2, vs=f"program{bits}", position_banks=bits, vs_banks=bits, blend=int(n == 8), write=int(n != 8))
             if n in (3, 4):
@@ -84,31 +90,78 @@ class CensusTest(unittest.TestCase):
         color = dict(depth_fmt=0, depth=0, test=0, write=0, position_banks="0")
         draw(11, 3, **color, colors="4:post/0/0", sampled="scene/0/0")
         draw(12, 4, **color, colors="5:window/0/0", sampled="post/0/0", composite=1)
-        draw(13, 5, colors="5:window/0/0", test=0, write=0)
-        emit("present", 13, colors=5)
+        draw(13, 5, colors="6:window/0/0", test=0, write=0)
+        emit("present", 13, colors=6)
 
     def test_two_views_and_late_hud_with_scene_depth(self):
         rows = list(summary(self.path, "synthetic"))
-        by = {(r["pass_kind"], r["view_rect"]): r for r in rows}
-        left, right = "0,0,400,400", "400,0,400,400"
-        scene = by["scene-to-post", left]
-        self.assertEqual(scene["skinned_candidate_fraction"], "2/14")
-        self.assertEqual(scene["object_candidate_fraction"], "4/14")
-        self.assertEqual(scene["unknown_draws"], 4)
+        by = {r["pass_kind"]: r for r in rows}
+        self.assertEqual(len(rows), 4)
+        compact = list(summary(self.path, "synthetic", details=False))
+        self.assertNotIn("previous_matrix_candidates", compact[0])
+        self.assertEqual(compact, [{key: r[key] for key in compact[0]} for r in rows])
+        scene = by["main-scene"]
+        self.assertEqual(scene["skinned_candidate_fraction"], "2/18")
+        self.assertEqual(scene["object_candidate_fraction"], "4/18")
+        self.assertEqual(scene["unknown_draws"], 2)
+        self.assertEqual(scene["unknown_percent"], "11.11")
+        self.assertEqual(scene["draws_per_frame"], "9.00")
+        self.assertEqual(scene["unknown_motion_draws"], 4)
+        self.assertIn("c5+c6=2", scene["draws_by_position_banks"])
         self.assertEqual(scene["transparent_candidates"], 2)
         self.assertEqual(scene["fullscreen_candidates"], 2)
         self.assertEqual(scene["repeat_object_address"], "0/2")
         self.assertIn("c13-camera-candidate=2", scene["draws_by_position"])
         self.assertIn("c5+c6+c7/a0=1", scene["vertex_programs_by_banks_and_attributes"])
-        self.assertIn("unknown/a0=1", scene["vertex_programs_by_banks_and_attributes"])
         self.assertIn("129/LESS/1/1", scene["depth_format_compare_write_clear"])
-        other = by["scene-to-post", right]
-        self.assertEqual(other["vp_candidates"], "vs.c5[0:64]/128")
-        self.assertEqual(other["previous_matrix_candidates"], "vs.c5[64]=previous[0]")
-        self.assertEqual(other["repeat_buffer_program_ordinal"], "2/2")
-        self.assertEqual(by["depth-only", left]["draws"], 2)
-        self.assertEqual(by["window-overlay", left]["draws"], 2)
-        self.assertEqual(by["post-to-composite", left]["draws"], 2)
+        self.assertEqual(scene["vp_candidates"], "vs.c5[0:64]/128")
+        self.assertEqual(scene["previous_matrix_candidates"], "vs.c5[64]=previous[0]")
+        self.assertEqual(scene["repeat_buffer_program_ordinal"], "8/8")
+        self.assertEqual(by["shadow-cascade"]["draws"], 2)
+        self.assertEqual(by["UI"]["draws"], 2)
+        self.assertEqual(by["composite"]["draws"], 4)
+
+    def test_unknown_report_uses_position_mask_and_program_identity(self):
+        report = {(r["breakdown"], r["value"]): r for r in unknown_report(self.path, first=13)}
+        self.assertEqual(report["total", "all"]["unknown_draws"], 1)
+        self.assertEqual(report["programs_for_90_percent", "1"]["percent"], "100.00")
+        program = report["program/vs", "1/programunknown"]
+        self.assertEqual(
+            (program["vs_banks"], program["attributes"], program["position_reason"]), ("unknown", "unknown", "loop")
+        )
+        self.assertIn(("vs_banks", "unknown"), report)
+        self.assertIn(("attributes", "unknown"), report)
+        self.assertIn(("reason", "loop"), report)
+        # The first version of the writer had no reason column.
+        lines = self.path.read_text().splitlines()
+        i = COLUMNS.index("position_reason")
+        old = [line.split("\t") for line in lines]
+        self.path.write_text("\n".join("\t".join(row[:i] + row[i + 1 :]) for row in old) + "\n")
+        self.assertIn("unrecorded", [r["value"] for r in unknown_report(self.path) if r["breakdown"] == "reason"])
+
+    def test_program_cutoff_combines_vertex_variants_and_includes_exactly_ninety_percent(self):
+        with self.path.open(newline="") as f:
+            template = next(r for r in csv.DictReader(f, delimiter="\t") if r["position_banks"] == "unknown")
+        with self.path.open("w", newline="") as f:
+            table = csv.DictWriter(f, COLUMNS, delimiter="\t")
+            table.writeheader()
+            variants = [("a", "v1")] * 4 + [("a", "v2")] * 4 + [("b", "v3"), ("c", "v3")]
+            for i, (program, vs) in enumerate(variants, 1):
+                table.writerow(template | dict(draw=i, program=program, vs=vs))
+                if i == 1:
+                    table.writerow(
+                        dict(event="bank", frame=12, draw=i, bank="vs.c7", size=16384, bytes="unknown")
+                        | {"pass": template["pass"]}
+                    )
+            table.writerow(dict(event="present", frame=12, draw=10))
+            table.writerow(dict(event="end", frame=12, draw=0))
+        report = {(r["breakdown"], r["value"]): r["unknown_draws"] for r in unknown_report(self.path)}
+        self.assertEqual(report["programs_for_90_percent", "2"], 9)
+        self.assertEqual(report["program", "a"], 8)
+        self.assertEqual(report["program/vs", "a/v2"], 4)
+        self.assertEqual(report["vs", "v3"], 2)
+        self.assertEqual(report["recorded_vs_range_over_8KiB", "yes"], 1)
+        self.assertEqual(report["reason", "loop"], 10)
 
     def test_clear_only_when_it_covers_the_effective_view(self):
         draw = dict(rect="0,400,800,-400", scissor="400,0,400,400", extent="800,400,1", depth_fmt="129")

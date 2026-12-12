@@ -56,6 +56,110 @@ static uint32_t fullscreen[] = {
     0x100fd, 0x10038,
 };
 
+// Replace the fixture's component-wise product with two calls to a leaf that returns its second vec4 argument.
+// The last call supplies the input attribute only. A stale argument or a union of all arguments adds a false bank.
+static void check_calls(VkShader vs) {
+    uint32_t module[sizeof vertex / 4 + 80];
+    size_t used = 5;
+    memcpy(module, vertex, used * 4);
+    module[3] = 64;
+    const uint32_t function_type[] = {0x50021, 34, 7, 7, 7}; // vec4(vec4, vec4)
+    const uint32_t calls[] = {0x60039, 7, 40, 35, 0x12, 0x18,
+                              0x60039, 7, 0x19, 35, 40, 0x12,
+                              0x200f9, 41, 0x200f8, 41}; // unconditional branch to the next block
+    for (size_t k = 5; k < sizeof vertex / 4; k += vertex[k] >> 16) {
+        unsigned op = vertex[k] & 65535, n = vertex[k] >> 16;
+        if (op == 54) {
+            memcpy(module + used, function_type, sizeof function_type);
+            used += sizeof function_type / 4;
+        }
+        if (op == 133) {
+            memcpy(module + used, calls, sizeof calls);
+            used += sizeof calls / 4;
+        } else {
+            memcpy(module + used, vertex + k, n * 4);
+            used += n;
+        }
+    }
+    const uint32_t leaf[] = {0x50036, 7, 35, 0, 34, 0x30037, 7, 36, 0x30037, 7, 37, 0x200f8, 38,
+                             0x40053, 7, 39, 37, 0x200fe, 39, 0x10038};
+    memcpy(module + used, leaf, sizeof leaf);
+    vs.spv = module;
+    vs.nspv = used + sizeof leaf / 4;
+    VkPositionInputs p = vk_position_inputs(&vs);
+    CHECK_EQ(p.reason, POS_OK);
+    CHECK_EQ(p.banks, 0);
+    CHECK_EQ(p.attributes, 1);
+    // The same helper with a side effect cannot be treated as a pure value.
+    const uint32_t store[] = {0x3003e, 0x1c, 36, 0x200fe, 37, 0x10038};
+    memcpy(module + used + 13, store, sizeof store);
+    vs.nspv = used + 13 + sizeof store / 4;
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_CALL);
+}
+
+// Position = c7[location2], through a copied access-chain pointer. The index is an input even though
+// the selected element is unknown. Loading the index from untracked private storage must stay unknown.
+static void check_index(void) {
+    uint32_t module[] = {
+        0x07230203, 0x10000, 0, 40, 0,
+        0x20011, 1, 0x3000e, 0, 1, 0x7000f, 0, 20, 0x6e69616d, 0, 15, 16,
+        0x40047, 15, 30, 2, 0x40047, 16, 11, 0, // input Location 2, output Position
+        0x40047, 17, 33, 0, 0x40047, 17, 34, 0, 0x30047, 8, 2, // bound block
+        0x50048, 8, 0, 35, 0, 0x40047, 7, 6, 16, // member offset and ArrayStride
+        0x20013, 1, 0x30021, 2, 1, 0x30016, 3, 32, 0x40017, 4, 3, 4,
+        0x40015, 5, 32, 0, 0x4002b, 5, 6, 4, 0x4001c, 7, 4, 6, 0x3001e, 8, 7,
+        0x40020, 9, 1, 5, 0x40020, 10, 3, 4, 0x40020, 11, 2, 8, 0x40020, 12, 2, 4,
+        0x40020, 13, 6, 5, 0x4002b, 5, 14, 0,
+        0x4003b, 9, 15, 1, 0x4003b, 10, 16, 3, 0x4003b, 11, 17, 2, 0x5003b, 13, 18, 6, 14,
+        0x50036, 1, 20, 0, 2, 0x200f8, 21,
+        0x4003d, 5, 22, 15,               // index
+        0x60041, 12, 23, 17, 14, 22,      // pointer to block[0][index]
+        0x40053, 12, 24, 23,              // OpCopyObject
+        0x4003d, 4, 25, 24, 0x3003e, 16, 25, 0x100fd, 0x10038
+    };
+    VkBinding bank = {.kind = VKB_UNIFORM_BANK, .binding = 0, .bank = 7};
+    VkShader vs = {.spv = module, .nspv = sizeof module / 4, .bind = &bank, .nbind = 1};
+    VkPositionInputs p = vk_position_inputs(&vs);
+    CHECK_EQ(p.reason, POS_OK);
+    CHECK_EQ(p.banks, 1u << 7);
+    CHECK_EQ(p.attributes, 1u << 2);
+    for (size_t k = 5; k < vs.nspv; k += module[k] >> 16)
+        if (module[k] == 0x4003d && module[k + 2] == 22) module[k + 3] = 18;
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_INDEX);
+}
+
+// Insert control flow after the fixture's Position store. A conditional path could overwrite Position.
+static void check_flow(VkShader vs) {
+    uint32_t module[sizeof vertex / 4 + 32];
+    size_t tail = sizeof vertex / 4 - 2; // replace Return and FunctionEnd
+    memcpy(module, vertex, tail * 4);
+    module[3] = 48;
+    vs.spv = module;
+    const uint32_t loop[] = {0x200f9, 34, 0x200f8, 34, 0x400f6, 36, 35, 0, 0x200f9, 35,
+                             0x200f8, 35, 0x200f9, 34, 0x200f8, 36, 0x100fd, 0x10038};
+    memcpy(module + tail, loop, sizeof loop);
+    vs.nspv = tail + sizeof loop / 4;
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_LOOP);
+    const uint32_t jump[] = {0x200f9, 35, 0x200f8, 34, 0x100fd, 0x200f8, 35, 0x100fd, 0x10038};
+    memcpy(module + tail, jump, sizeof jump);
+    vs.nspv = tail + sizeof jump / 4;
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_BRANCH);
+    const uint32_t phi[] = {0x200f9, 34, 0x200f8, 34, 0x500f5, 7, 35, 0x19, 5,
+                            0x3003e, 0x1b, 35, 0x100fd, 0x10038};
+    memcpy(module + tail, phi, sizeof phi);
+    vs.nspv = tail + sizeof phi / 4;
+    VkPositionInputs forwarded = vk_position_inputs(&vs);
+    CHECK_EQ(forwarded.reason, POS_OK);
+    CHECK_EQ(forwarded.banks, 1u << vs.bind[0].bank);
+    CHECK_EQ(forwarded.attributes, 1);
+    const uint32_t loop_phi[] = {0x200f9, 34, 0x200f8, 34, 0x700f5, 7, 37, 0x19, 5, 0x12, 35,
+                                 0x400f6, 36, 35, 0, 0x200f9, 35, 0x200f8, 35, 0x200f9, 34,
+                                 0x200f8, 36, 0x100fd, 0x10038};
+    memcpy(module + tail, loop_phi, sizeof loop_phi);
+    vs.nspv = tail + sizeof loop_phi / 4;
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_PHI);
+}
+
 static uint8_t synthetic_bytes[8];
 static uint8_t *mapped(uint64_t gpu, uint64_t *avail) {
     if (gpu < 0x1000 || gpu >= 0x1008) {
@@ -78,7 +182,7 @@ static void check_file(const char *path) {
         unsigned tabs = 0;
         for (const char *p = line; *p; p++)
             tabs += *p == '\t';
-        CHECK_EQ(tabs, 34);
+        CHECK_EQ(tabs, 35);
         if (!strncmp(line, "bank\t", 5)) {
             const char *expect[] = {"5555555555555555", "55555555555555aa", "@2", "@2"};
             CHECK(snapshots < 4 && strstr(line, expect[snapshots]) != NULL);
@@ -86,7 +190,7 @@ static void check_file(const char *path) {
         }
         if (!strncmp(line, "draw\t", 5)) {
             draws++;
-            CHECK(strstr(line, "\t20\t1\t") != NULL);
+            CHECK(strstr(line, "\t20\t1\t0\tok\t") != NULL);
             CHECK(strstr(line, draws == 3 ? "400,0,400,400" : "0,0,400,400") || draws > 3);
         }
         presents += !strncmp(line, "present\t2\t0\t5\t", 14);
@@ -108,23 +212,26 @@ static void census(Cpu *c) {
     VkShader vs = {.spv = vertex, .nspv = sizeof vertex / 4, .bind = binds, .nbind = 2, .key = "synthetic-vs"};
     VkShader triangle = {.spv = fullscreen, .nspv = sizeof fullscreen / sizeof *fullscreen};
     VkPositionInputs generated = vk_position_inputs(&triangle);
-    CHECK(generated.known);
+    CHECK_EQ(generated.reason, POS_OK);
     CHECK_EQ(generated.banks, 0);
     CHECK_EQ(generated.attributes, 0);
     CHECK_EQ(generated.builtins, 1);   // VertexIndex
+    check_calls(vs);
+    check_index();
+    check_flow(vs);
     vs.nbind = 0;
-    CHECK(!vk_position_inputs(&vs).known);   // a valid shader whose binding has no known NVN source
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_RESOURCE);   // a valid shader whose binding has no known NVN source
     vs.nbind = 2;
     const unsigned banks[] = {5, 6, 7, 13, 10};
     for (unsigned i = 0; i < sizeof banks / sizeof *banks; i++) {
         binds[0].bank = (uint8_t)banks[i];
         VkPositionInputs p = vk_position_inputs(&vs);
-        CHECK(p.known);
+        CHECK_EQ(p.reason, POS_OK);
         CHECK_EQ(p.banks, 1u << banks[i]);
         CHECK_EQ(p.attributes, 1);
     }
     vs.nspv -= 3; // truncated module
-    CHECK(!vk_position_inputs(&vs).known);
+    CHECK_EQ(vk_position_inputs(&vs).reason, POS_MODULE);
     vs.nspv = sizeof vertex / 4;
     binds[0].bank = 5;
     char dir[1024], log[1100], path[1100];
@@ -190,19 +297,27 @@ static void census(Cpu *c) {
     vk_temporal_draw(&r, &pipe, &key, &d, 1);
     vk_temporal_present(&(GfxPresent){.frame = 1, .texview = 4});
     CHECK(vk_temporal_active);
+    VkShader missing = {.key = "no-module"};
+    pipe.stage[0] = &missing;
+    g_st.ubo[0][2] = (VkRange){0};
+    vk_temporal_draw(&r, &pipe, &key, &d, 1);
     vk_temporal_present(&(GfxPresent){.frame = 2, .texview = 4});
     CHECK(!vk_temporal_active && !vk_temporal_first);
     g_st = saved;
     f = fopen(path, "rb");
     CHECK(f != NULL);
-    unsigned oversize = 0, ends = 0;
+    unsigned oversize = 0, failures = 0, resolved = 0, ends = 0;
     char line[2048];
     while (f && fgets(line, sizeof line, f)) {
+        failures += strstr(line, "\tunknown\tunknown\tunknown\tno-module\t") != NULL;
+        resolved += strstr(line, "\t20\t1\t0\tok\t") != NULL;
         oversize += strstr(line, "\t16384\tunknown") != NULL;
         ends += !strncmp(line, "end\t", 4);
     }
     if (f) fclose(f);
     CHECK_EQ(oversize, 1);
+    CHECK_EQ(failures, 1);
+    CHECK_EQ(resolved, 1);
     CHECK_EQ(ends, 1);
 }
 const SelfTest st_vk_temporal[] = {{"gfx-vk-temporal-facts", NULL, census}, {NULL, NULL, NULL}};

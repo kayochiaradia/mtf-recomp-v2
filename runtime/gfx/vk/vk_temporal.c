@@ -7,13 +7,13 @@
 
 enum {
     EVENT, FRAME, PASS, DRAW, RECT, SCISSOR, COLORS, COLOR_FMT, DEPTH, DEPTH_FMT, EXTENT, TEST, WRITE, COMPARE,
-    CLEAR, RANGE, CLIP, BLEND, PROGRAM, VS, FS, LAST_STAGE, COMPOSITE, VS_BANKS, BANKS, ATTRS, BUILTINS, GEOMETRY,
+    CLEAR, RANGE, CLIP, BLEND, PROGRAM, VS, FS, LAST_STAGE, COMPOSITE, VS_BANKS, BANKS, ATTRS, BUILTINS, REASON, GEOMETRY,
     VB, IB, SAMPLED, BANK, ADDRESS, SIZE, BYTES
 };
 static const char header[] =
     "event\tframe\tpass\tdraw\trect\tscissor\tcolors\tcolor_fmt\tdepth\tdepth_fmt\textent"
     "\ttest\twrite\tcompare\tclear\trange\tclip\tblend\tprogram\tvs\tfs\tlast_stage\tcomposite"
-    "\tvs_banks\tposition_banks\tattributes\tbuiltins\tgeometry\tvb\tib\tsampled\tbank\taddress\tsize\tbytes\n";
+    "\tvs_banks\tposition_banks\tattributes\tbuiltins\tposition_reason\tgeometry\tvb\tib\tsampled\tbank\taddress\tsize\tbytes\n";
 
 static FILE *out;
 static uint64_t frame, ordinal, last_frame;   // last_frame: the final frame recorded
@@ -251,7 +251,7 @@ static void draw_inputs(const VkPipe *p, const Draw *d, const VkGfxKey *key, VkP
         cell(VS_BANKS, "%x", declared);
     else
         cell(VS_BANKS, "unknown");
-    if (pos.known) {
+    if (pos.reason == POS_OK) {
         cell(BANKS, "%x", pos.banks);
         cell(ATTRS, "%x", pos.attributes);
         cell(BUILTINS, "%x", pos.builtins);
@@ -260,6 +260,14 @@ static void draw_inputs(const VkPipe *p, const Draw *d, const VkGfxKey *key, VkP
         cell(ATTRS, "unknown");
         cell(BUILTINS, "unknown");
     }
+    static const char *const reasons[] = {
+        [POS_NO_MODULE] = "no-module", [POS_OK] = "ok", [POS_UNSUPPORTED] = "unsupported-value", [POS_MODULE] = "invalid-module",
+        [POS_ALLOCATION] = "allocation", [POS_ENTRY] = "entry-point", [POS_CALL] = "function-call",
+        [POS_LOOP] = "loop", [POS_BRANCH] = "branch", [POS_PHI] = "phi", [POS_POINTER] = "pointer",
+        [POS_INDEX] = "dynamic-index", [POS_MEMORY] = "memory", [POS_RESOURCE] = "resource",
+        [POS_INCOMPLETE] = "incomplete-position"
+    };
+    cell(REASON, "%s", reasons[pos.reason]);
     cell(GEOMETRY, "%d,%u,%u,%s", d->mode, d->count, d->instances, d->ind ? "indirect" : "direct");
     uint32_t streams = vk_state_used_streams(key);
     for (unsigned i = 0; i < 16; i++)
@@ -283,7 +291,7 @@ void vk_temporal_draw(const VkRec *r, const VkPipe *p, const VkGfxKey *key, cons
         const unsigned banks[] = {5, 6, 7, 13};
         for (unsigned i = 0; i < 4; i++) {
             unsigned b = banks[i];
-            if (b != 13 || !pos.known || (pos.banks & (1u << b)))
+            if (b != 13 || pos.reason != POS_OK || (pos.banks & (1u << b)))
                 bank(pass, i, 0, b, b == 5 || b == 13 || frame - vk_temporal_first < 32);
         }
     }

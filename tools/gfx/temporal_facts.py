@@ -1,8 +1,9 @@
-"""Summarise a temporal census by observed screen family, pass and device viewport.
+"""Summarise a temporal census by observed screen family, pass kind, attachment formats and extent.
 
 Use the picture or route annotation to name a screen. The same compositor serves several cameras.
 Run: uv run python tools/gfx/temporal_facts.py RUN-temporal-facts.tsv --family singles-serve --frames 5500:5531
-Stdout is TSV. Counts refer to recorded NVN draw commands. The input and any saved report belong in the log folder.
+Use --unknown to rank unresolved vertex positions, or --details for camera and history candidates.
+Stdout is TSV. Counts refer to recorded NVN draw commands. Keep the input and any saved report in the log folder.
 """
 
 import argparse
@@ -18,7 +19,7 @@ from pathlib import Path
 COLUMNS = (
     "event frame pass draw rect scissor colors color_fmt depth depth_fmt extent test write compare clear range "
     "clip blend program vs fs last_stage composite vs_banks position_banks attributes builtins "
-    "geometry vb ib sampled bank address size bytes"
+    "position_reason geometry vb ib sampled bank address size bytes"
 ).split()
 COMPARE = "NEVER LESS EQUAL LEQUAL GREATER NOT_EQUAL GEQUAL ALWAYS".split()
 UNKNOWN = "unknown"
@@ -40,7 +41,7 @@ def frames(path):
     csv.field_size_limit(sys.maxsize)
     with path.open(encoding="utf-8", newline="") as f:
         table = csv.DictReader(f, delimiter="\t")
-        if table.fieldnames != COLUMNS:
+        if table.fieldnames not in (COLUMNS, [c for c in COLUMNS if c != "position_reason"]):
             raise ValueError("unexpected temporal census header")
         for r in table:
             if ended or None in r or None in r.values():
@@ -50,6 +51,10 @@ def frames(path):
                 raise ValueError("frame changed without a present")
             number = frame
             if event == "draw":
+                if "position_reason" in r and (
+                    not r["position_reason"] or (r["position_reason"] == "ok") != (r["position_banks"] != UNKNOWN)
+                ):
+                    raise ValueError(f"inconsistent position reason on row {table.line_num}")
                 if draw != len(rows) + 1:
                     raise ValueError("missing or repeated draw")
                 r["blocks"] = {}
@@ -113,12 +118,13 @@ def targets(draw):
     return {v.split(":", 1)[1] for v in draw["colors"].split(",") if v and not v.endswith(":-")}
 
 
+# doc: docs/dev/reference/vk-backend.md#temporal-census
 def passes(rows, window):
     """Follow each window compositor's last source writer, respecting overwrites and split-view draw order."""
     last, posts = {}, set()
     for idx, r in enumerate(rows):
         reads = set(r["sampled"].split(",")) - {"", "-"}
-        if r["composite"] == "1" and any(v.startswith(window + ":") for v in r["colors"].split(",")):
+        if r["composite"] == "1":
             for source in reads:
                 if source in last:
                     post = last[source]
@@ -132,22 +138,25 @@ def passes(rows, window):
             scenes.add(idx)
         if idx in posts:
             readers.update(rows[idx]["sampled"].split(","))
-    window_written = False
+    scene_depths = {rows[i]["depth"] for i in scenes if rows[i]["depth_fmt"] != "0"}
+    composite_targets = set()
     for idx, r in enumerate(rows):
-        window_target = any(v.startswith(window + ":") for v in r["colors"].split(","))
+        surfaces = targets(r)
         if r["composite"] == "1":
             kind = "composite"
-            window_written |= window_target
-        elif window_written and window_target:
-            kind = "late-window-depth" if r["depth_fmt"] != "0" and r["test"] == "1" else "window-overlay"
-        elif not targets(r) and r["depth_fmt"] != "0":
-            kind = "depth-only"
+            composite_targets.update(surfaces)
+        elif composite_targets and (
+            surfaces & composite_targets or any(v.startswith(window + ":") for v in r["colors"].split(","))
+        ):
+            kind = "UI"
+        elif not surfaces and r["depth_fmt"] != "0":
+            # The documented court shadow maps have one or four D24 layers. Other depth maps stay separate.
+            cascade = r["depth_fmt"] == "125" and r["extent"] in {"1024,1024,1", "1024,1024,4"}
+            kind = "shadow-cascade" if cascade else "depth-only"
         elif idx in posts:
-            kind = "post-to-composite"
-        elif idx in scenes and r["depth_fmt"] != "0":
-            kind = "scene-to-post"
+            kind = "composite"
         elif r["depth_fmt"] != "0":
-            kind = "other-depth"
+            kind = "main-scene" if r["depth"] in scene_depths else "other-depth"
         else:
             kind = "other-color"
         yield kind, r
@@ -176,6 +185,7 @@ class Group:
     draws: int = 0
     transparent: int = 0
     fullscreen_candidates: int = 0
+    masks: Counter = field(default_factory=Counter)
     kinds: Counter = field(default_factory=Counter)
     depth: set = field(default_factory=set)
     programs: dict = field(default_factory=lambda: defaultdict(set))
@@ -246,8 +256,7 @@ def perspective_candidate(block):
     return True
 
 
-def count(g, r):
-    g.draws += 1
+def count_details(g, r):
     mask = r["position_banks"]
     kind = motion(mask) if r["last_stage"] == "vertex" else UNKNOWN
     g.kinds[kind] += 1
@@ -257,9 +266,6 @@ def count(g, r):
         bits = int(r["builtins"], 16)
         signature += "/" + "+".join(name for i, name in enumerate(names) if bits >> i & 1)
     g.programs[signature].add(r["vs"])
-    g.depth.add(
-        "/".join((r["depth_fmt"], COMPARE[int(r["compare"])] if r["test"] == "1" else "off", r["write"], r["clear"]))
-    )
     depth_written = r["depth_fmt"] != "0" and r["test"] == "1" and r["write"] == "1"
     g.transparent += bool(int(r["blend"]) and not depth_written)
     mode, vertices, instances, direct = r["geometry"].split(",")
@@ -282,24 +288,35 @@ def count(g, r):
                 g.camera.add(f"{b}[0:64]/{size}")
 
 
-def summary(path, family=UNKNOWN, first=1, last=None):
-    groups, previous, last_frame = {}, {}, None
+def family_key(kind, r):
+    return kind, r["color_fmt"] or "none", r["depth_fmt"], r["extent"]
+
+
+def summary(path, family=UNKNOWN, first=1, last=None, *, details=True):
+    groups, previous, last_frame = defaultdict(Group), {}, None
     previous_addresses, previous_cameras = Counter(), {}
+    frame_count = 0
     for frame, rows, window in frames(path):
         if frame < first or (last is not None and frame > last):
             continue
+        frame_count += 1
         current, ordinals, seen = {}, Counter(), set()
         addresses, cameras = defaultdict(list), {}
         consecutive = last_frame == frame - 1
         for kind, r in passes(rows, window):
-            relative_pass = int(r["pass"]) - int(rows[0]["pass"]) + 1
-            key = kind, relative_pass, r["rect"], r["scissor"]
-            g = groups.setdefault(key, Group())
+            key = family_key(kind, r)
+            g = groups[key]
             if key not in seen:
                 g.frames += 1
                 seen.add(key)
-            count(g, r)
-            view = kind, r["rect"], r["scissor"]
+            g.draws += 1
+            g.masks[mask_names(r["position_banks"], "c")] += 1
+            compare = COMPARE[int(r["compare"])] if r["test"] == "1" else "off"
+            g.depth.add("/".join((r["depth_fmt"], compare, r["write"], r["clear"])))
+            if not details:
+                continue
+            count_details(g, r)
+            view = key, r["rect"], r["scissor"]
             identity = (view, r["vb"], r["ib"], r["program"])
             ordinals[identity] += 1
             obj = identity, ordinals[identity]
@@ -330,17 +347,26 @@ def summary(path, family=UNKNOWN, first=1, last=None):
                     g.same_address += 1
         previous_addresses = Counter({a: len(v) for a, v in addresses.items()})
         previous_cameras, previous, last_frame = cameras, current, frame
-    for (kind, relative_pass, rect, scissor), g in sorted(groups.items()):
-        skin, rigid = g.kinds["c7-skin-candidate"], g.kinds["c6-object-candidate"]
-        yield dict(
+    for (kind, color, depth, extent), g in sorted(groups.items()):
+        row = dict(
             family=family,
             pass_kind=kind,
-            pass_in_frame=relative_pass,
-            scissor=scissor,
-            view_rect=rect,
+            color_fmt=color,
+            depth_fmt=depth,
+            extent=extent,
             frames=g.frames,
             draws=g.draws,
             depth_format_compare_write_clear=";".join(sorted(g.depth)),
+            draws_per_frame=f"{g.draws / frame_count:.2f}",
+            draws_by_position_banks=";".join(f"{k}={v}" for k, v in g.masks.most_common()),
+            unknown_draws=g.masks[UNKNOWN],
+            unknown_percent=f"{100 * g.masks[UNKNOWN] / g.draws:.2f}",
+        )
+        if not details:
+            yield row
+            continue
+        skin, rigid = g.kinds["c7-skin-candidate"], g.kinds["c6-object-candidate"]
+        yield row | dict(
             vp_candidates=";".join(sorted(g.camera)) or UNKNOWN,
             separate_view_projection=UNKNOWN,
             fs_c5_word0_range=(
@@ -351,7 +377,7 @@ def summary(path, family=UNKNOWN, first=1, last=None):
             skinned_candidate_fraction=f"{skin}/{g.draws}",
             object_candidate_fraction=f"{skin + rigid}/{g.draws}",
             non_scene_camera_candidate_fraction=f"{skin + rigid + g.kinds['c13-camera-candidate']}/{g.draws}",
-            unknown_draws=g.kinds[UNKNOWN],
+            unknown_motion_draws=g.kinds[UNKNOWN],
             fullscreen_candidates=g.fullscreen_candidates,
             transparent_candidates=g.transparent,
             repeat_buffer_program_ordinal=f"{g.repeat}/{g.objects}",
@@ -362,18 +388,80 @@ def summary(path, family=UNKNOWN, first=1, last=None):
         )
 
 
+# doc: docs/dev/reference/vk-backend.md#temporal-census
+def unknown_report(path, family=UNKNOWN, first=1, last=None):
+    """Count each unknown once per breakdown. Program concentration uses NVN IDs across vertex variants."""
+    counts = defaultdict(Counter)
+    programs_by_source = Counter()
+    total = draws = 0
+    for frame, rows, window in frames(path):
+        if frame < first or (last is not None and frame > last):
+            continue
+        draws += len(rows)
+        for kind, r in passes(rows, window):
+            if r["position_banks"] != UNKNOWN:
+                continue
+            total += 1
+            counts["pass"][" / ".join(family_key(kind, r))] += 1
+            counts["program"][r["program"]] += 1
+            banks = mask_names(r["vs_banks"], "c")
+            attributes = mask_names(r["attributes"], "a")
+            reason = r.get("position_reason", "unrecorded")
+            programs_by_source[r["program"] + "/" + r["vs"], banks, attributes, reason] += 1
+            counts["vs"][r["vs"]] += 1
+            counts["vs_banks"][banks] += 1
+            counts["last_stage"][r["last_stage"]] += 1
+            counts["attributes"][attributes] += 1
+            counts["reason"][reason] += 1
+            oversized = any(b.startswith("vs.") and size > 8192 for b, (_, size, _) in r["blocks"].items())
+            counts["recorded_vs_range_over_8KiB"]["yes" if oversized else "no"] += 1
+    if not draws:
+        return
+
+    def row(section, key, n, banks="", attributes="", reason=""):
+        percent = 100 * n / total if total else 0
+        return dict(
+            family=family,
+            breakdown=section,
+            value=key,
+            unknown_draws=n,
+            percent=f"{percent:.2f}",
+            vs_banks=banks,
+            attributes=attributes,
+            position_reason=reason,
+        )
+
+    yield row("total", "all", total)
+    covered = programs = 0
+    for _, n in counts["program"].most_common():
+        covered += n
+        programs += 1
+        if covered * 10 >= total * 9:
+            break
+    yield row("programs_for_90_percent", str(programs), covered)
+    for section, counter in counts.items():
+        for key, n in counter.most_common():
+            yield row(section, key, n)
+    for (pair, banks, attributes, reason), n in programs_by_source.most_common():
+        yield row("program/vs", pair, n, banks, attributes, reason)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trace", type=Path)
     parser.add_argument("--family", default=UNKNOWN, help="screen identified in this frame interval")
     parser.add_argument("--frames", default="1:", help="inclusive FIRST:LAST (empty LAST means through shutdown)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--unknown", action="store_true", help="rank draws with unresolved VS position sources")
+    mode.add_argument("--details", action="store_true", help="include motion, camera and history candidates")
     args = parser.parse_args()
     try:
         start, end = args.frames.split(":")
         first, last = int(start), int(end) if end else None
         if first < 1 or (last is not None and last < first):
             raise ValueError("invalid frame interval")
-        rows = list(summary(args.trace, args.family, first, last))
+        interval = args.trace, args.family, first, last
+        rows = list(unknown_report(*interval) if args.unknown else summary(*interval, details=args.details))
         if not rows:
             raise ValueError("no presented draws in the selected interval")
         writer = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")

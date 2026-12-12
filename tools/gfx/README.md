@@ -19,4 +19,4 @@ Captures and dumped shaders hold the game's data: they stay under `build/`.
 
 `check_ffx_abi.py` compiles size, offset and constant checks against local AMD SDK headers.
 
-`temporal_facts.py` summarises per-view temporal census rows, position sources and consecutive-frame identity candidates.
+`temporal_facts.py` summarises temporal draws by attachment family, ranks unknown position sources and compares consecutive-frame identity candidates.
