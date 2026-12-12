@@ -449,6 +449,14 @@ def fit_variants(cps: dict[int, dict], recipes: dict) -> dict[str, dict]:
     return out
 
 
+# The four-button cluster on a pad whose letters decide the buttons (layout `label`): the game's A, B, X, Y sit at
+# the bottom, right, left and top, so each marked position moves (right->down, down->right, up->left, left->up).
+# doc: docs/dev/reference/fonts.md#button-glyphs
+CLUSTER_BY_LABEL = {'DIR_R.o': 'dots.d', 'DIR_D.o': 'dots.r', 'DIR_U.o': 'dots.l', 'DIR_L.o': 'dots.u',
+                    'DIR_RD.o': 'dots.rd', 'DIR_LR.o': 'dots.ud', 'DIR_UR.o': 'dots.ld', 'DIR_LD.o': 'dots.ur',
+                    'DIR_UD.o': 'dots.lr', 'DIR_UL.o': 'dots.ul'}
+
+
 def family_glyphs(src: dict, fam: str, layout: str) -> dict[str, str]:
     """function[.o] -> glyph name for a family in a layout ('label' or 'position'), its parents' entries first."""
     fams = src['family']
@@ -467,6 +475,8 @@ def family_glyphs(src: dict, fam: str, layout: str) -> dict[str, str]:
                 key = pos + suffix
                 if key in face:
                     out[fn + suffix] = face[key]
+        if not by_pos:   # the cluster's mark follows the button: the game's A (right on the console) is at the bottom
+            out.update(CLUSTER_BY_LABEL)
     return out
 
 

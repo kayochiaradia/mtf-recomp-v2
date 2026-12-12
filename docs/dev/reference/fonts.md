@@ -160,6 +160,11 @@ their height on outlined icons, 0.144 to 0.159 on solid ones, 0.161 to 0.175 on 
 console's icon has at each code point (`fit` in `[code]`: the drawing scaled alike on both axes into it; `stretch` for
 the six pixel letters E030 to E035 and the four arrows E019 to E01C, which fill a square cell on the console).
 
+The four-button cluster (E0AA to E0AE, E0CA to E0CF, E0EA) is the face buttons with one or two marked: the game
+writes E0AE for "the left face button" in its shot prompts. Every controller family keeps the cluster; a family whose
+letters decide the buttons (layout `label`) moves the mark to where that button is on the pad, and the keyboard shows
+the keys of A, B, X and Y. It is never the d-pad (`test_the_button_cluster_is_never_the_dpad`).
+
 The same font carries one glyph set per controller family. `buttons.map` (written with the font) says, for each family
 and face layout, which glyph each code point shows. The font's character map is one format 4 subtable written by hand
 so that every icon code point goes through its glyph id array: choosing a family writes one 16-bit glyph id per code

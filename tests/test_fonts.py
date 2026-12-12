@@ -330,6 +330,22 @@ class ButtonSourceTests(unittest.TestCase):
         self.assertEqual(button_font.family_glyphs(self.src, "xbox360", "label")["PLUS"], "sys.forward")
         self.assertEqual(button_font.family_glyphs(self.src, "steam", "label")["L"], "sh.L1")
 
+    def test_the_button_cluster_is_never_the_dpad(self):
+        # the game shows E0AE (the cluster, left marked) for "the left face button": a d-pad there was the defect
+        for fam in ("xbox", "xbox360", "playstation", "dualshock3", "steam", "generic"):
+            for layout in ("label", "position"):
+                for fn, g in button_font.family_glyphs(self.src, fam, layout).items():
+                    if fn.startswith("DIR"):
+                        self.assertTrue(g.startswith("dots"), (fam, layout, fn, g))
+        self.assertNotIn("DIR_L.o", button_font.family_glyphs(self.src, "playstation", "label"))
+        self.assertNotIn("DIR_L.o", button_font.family_glyphs(self.src, "xbox", "position"))
+        # letters decide the button: the game's Y (left on the console) is the top button of an Xbox pad
+        self.assertEqual(button_font.family_glyphs(self.src, "xbox", "label")["DIR_L.o"], "dots.u")
+        self.assertEqual(button_font.family_glyphs(self.src, "xbox", "label")["DIR_R.o"], "dots.d")
+        kb = self.src["keyboard"]
+        self.assertEqual(kb["functions"]["DIR_L"], "Y")
+        self.assertEqual(kb["clusters"]["face"], ["X", "Y", "B", "A"])
+
     def test_the_keyboard_names_are_the_keyboard_maps(self):
         kb = self.src["keyboard"]
         src = (ROOT / "runtime" / "input" / "pad_map.c").read_text(encoding="utf-8")

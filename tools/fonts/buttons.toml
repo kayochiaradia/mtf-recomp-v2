@@ -1048,30 +1048,9 @@ generic = {base = "none", add = [{frame = [104, -17, 920, 797, 0, 56]}]}
 
 [family.gamepad]
 abstract = true
-[family.gamepad.glyphs]
-DIRS = "dpad"
-"DIRS.o" = "dpad.o"
-DIRS_ALL = "dpad"
-DIR_U = "dpad.u"
-DIR_D = "dpad.d"
-DIR_L = "dpad.l"
-DIR_R = "dpad.r"
-"DIR_U.o" = "dpad.o.u"
-"DIR_D.o" = "dpad.o.d"
-"DIR_L.o" = "dpad.o.l"
-"DIR_R.o" = "dpad.o.r"
-DIR_UD = "dpad.ud"
-DIR_LR = "dpad.lr"
-"DIR_UD.o" = "dpad.o.ud"
-"DIR_LR.o" = "dpad.o.lr"
-DIR_RD = "dpad"
-DIR_UR = "dpad"
-DIR_LD = "dpad"
-DIR_UL = "dpad"
-"DIR_RD.o" = "dpad.o"
-"DIR_UR.o" = "dpad.o"
-"DIR_LD.o" = "dpad.o"
-"DIR_UL.o" = "dpad.o"
+# The four-button cluster (E0AA to E0AE, E0CA to E0CF, E0EA: functions DIRS, DIR_*) is the face buttons with one or two
+# marked: the game uses it for "the left face button" in a prompt, not for the d-pad. Every family keeps the cluster;
+# with `letters` and the layout `label`, button_font.family_glyphs moves the mark to where that button is on the pad.
 
 [family.xbox]
 inherit = "gamepad"
@@ -1110,8 +1089,8 @@ glyphs = {L = "sh.L1", R = "sh.R1", ZL = "sh.L2", ZR = "sh.R2", "L.o" = "sh.L1.o
 [keyboard]
 cluster_offsets = [[357, 430], [27, 60], [357, 60], [687, 60]]
 cluster_default = "W"
-clusters = {lstick = ["LS_UP", "LS_LEFT", "LS_DOWN", "LS_RIGHT"], rstick = ["RS_UP", "RS_LEFT", "RS_DOWN", "RS_RIGHT"], dpad = ["UP", "LEFT", "DOWN", "RIGHT"]}
-functions = {A = "A", B = "B", X = "X", Y = "Y", L = "L", R = "R", ZL = "ZL", ZR = "ZR", PLUS = "PLUS", MINUS = "MINUS", DPAD_U = "UP", DPAD_D = "DOWN", DPAD_L = "LEFT", DPAD_R = "RIGHT", DIR_U = "UP", DIR_D = "DOWN", DIR_L = "LEFT", DIR_R = "RIGHT", LSTICK_PRESS = "LS", RSTICK_PRESS = "RS", STICK_PRESS = "LS", STICK = "lstick", LSTICK = "lstick", RSTICK = "rstick", DPAD = "dpad", DPAD_UD = "dpad", DPAD_LR = "dpad", DIRS = "dpad", DIRS_ALL = "dpad", DIR_RD = "dpad", DIR_LR = "dpad", DIR_UR = "dpad", DIR_LD = "dpad", DIR_UD = "dpad", DIR_UL = "dpad"}
+clusters = {lstick = ["LS_UP", "LS_LEFT", "LS_DOWN", "LS_RIGHT"], rstick = ["RS_UP", "RS_LEFT", "RS_DOWN", "RS_RIGHT"], dpad = ["UP", "LEFT", "DOWN", "RIGHT"], face = ["X", "Y", "B", "A"]}
+functions = {A = "A", B = "B", X = "X", Y = "Y", L = "L", R = "R", ZL = "ZL", ZR = "ZR", PLUS = "PLUS", MINUS = "MINUS", DPAD_U = "UP", DPAD_D = "DOWN", DPAD_L = "LEFT", DPAD_R = "RIGHT", DIR_U = "X", DIR_D = "B", DIR_L = "Y", DIR_R = "A", LSTICK_PRESS = "LS", RSTICK_PRESS = "RS", STICK_PRESS = "LS", STICK = "lstick", LSTICK = "lstick", RSTICK = "rstick", DPAD = "dpad", DPAD_UD = "dpad", DPAD_LR = "dpad", DIRS = "face", DIRS_ALL = "face", DIR_RD = "face", DIR_LR = "face", DIR_UR = "face", DIR_LD = "face", DIR_UD = "face", DIR_UL = "face"}
 
 [keyboard.labels]
 A = "A"
