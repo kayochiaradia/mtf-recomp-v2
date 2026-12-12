@@ -528,7 +528,7 @@ static void t_ahead_early(Cpu *c) {
 }
 
 // With the helper (--vk-pools-lazy 2): a pool it has not imported is passed by, never imported at a present and never
-// waited for; once imported it is made at the next one.
+// waited for (the present is held: the helper has work); once imported it is made at the next one.
 static void t_ahead_lazy(Cpu *c) {
     (void)c;
     const char *name = "gfx-vk-pools-ahead-lazy";
@@ -545,6 +545,7 @@ static void t_ahead_lazy(Cpu *c) {
     }
     present();
     CHECK_EQ(ahead_now().made, 0);
+    CHECK_EQ(ahead_now().held, 1);
     CHECK_EQ(counts().first, 0);              // nothing imported by the present
     vk_pool_test_hold(0);
     CHECK(vk_pool_bg_idle(10 * SECOND));
@@ -553,6 +554,48 @@ static void t_ahead_lazy(Cpu *c) {
     uint64_t before = copied_now();
     CHECK(job_reads(&p2, 0x1000, &out, 0, 4096));
     CHECK_EQ(copied_now() - before, 0);
+    stop_ahead(be);
+}
+
+// While the helper has a pool to import a present does nothing (each write-bit reset would wait for the driver's
+// import): no first slice, no next slice of a pool begun. A job that reads the pool begun meanwhile copies the rest
+// whole and sees the CPU's writes in it; once the helper is idle the presents go on.
+static void t_ahead_held(Cpu *c) {
+    (void)c;
+    const char *name = "gfx-vk-pools-ahead-held";
+    const GfxBackend *be = start_ahead(name, 2, 0, 1);
+    if (!be) return;
+    GfxPool p1 = pool_new(980, VISIBLE, 1), p2 = pool_new(981, VISIBLE, 2), out = pool_new(982, GPU_ONLY, 3);
+    vk_pool_made(&p1), vk_pool_made(&out);
+    if (!mirrored(be, name)) return;
+    CHECK(vk_pool_bg_idle(10 * SECOND));      // p1 imported by the helper
+    enum { SLICE = 64 << 10 };
+    vk_pool_test_ahead_budget(SLICE);
+    uint64_t before = copied_now();
+    present();                                // p1's first slice
+    CHECK_EQ(copied_now() - before, SLICE);
+    vk_pool_test_hold(981);
+    vk_pool_made(&p2);
+    CHECK(vk_pool_test_held(10 * SECOND));    // the helper is importing p2
+    before = copied_now();
+    present(), present();
+    CHECK_EQ(copied_now() - before, 0);       // neither p1's next slice nor anything else
+    VkPoolAhead a = ahead_now();
+    CHECK_EQ(a.presents, 3);
+    CHECK_EQ(a.held, 2);
+    CHECK_EQ(a.made, 1);
+    memset(p1.mem + 0x30000, 0xE6, 4096);     // in the rest, not copied yet
+    before = copied_now();
+    CHECK(job_reads(&p1, 0x30000, &out, 0, 4096));
+    CHECK_EQ(copied_now() - before, POOL - SLICE);   // the rest, whole, by the job
+    vk_pool_test_hold(0);
+    CHECK(vk_pool_bg_idle(10 * SECOND));
+    before = copied_now();
+    present();
+    CHECK_EQ(copied_now() - before, SLICE);   // p2's first slice: the presents go on
+    a = ahead_now();
+    CHECK_EQ(a.made, 2);
+    CHECK_EQ(a.held, 2);
     stop_ahead(be);
 }
 
@@ -586,6 +629,7 @@ const SelfTest st_vk_pools[] = {
     {"gfx-vk-pools-ahead-freed", NULL, t_ahead_freed},
     {"gfx-vk-pools-ahead-early", NULL, t_ahead_early},
     {"gfx-vk-pools-ahead-lazy", NULL, t_ahead_lazy},
+    {"gfx-vk-pools-ahead-held", NULL, t_ahead_held},
     {"gfx-vk-pools-ahead-off", NULL, t_ahead_off},
     {NULL, NULL, NULL},
 };

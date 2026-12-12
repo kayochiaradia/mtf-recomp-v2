@@ -175,7 +175,16 @@ and write-tracking model.
   passed by, never imported at a present, never waited for; the next present finds it.
 - **Where, and what it adds.** On the replay thread, at the start of each present job's command buffer, before the
   present's own commands: a lock, one `GetWriteWatch` look and reset per pool slice, one `vkCmdCopyBuffer` and two
-  barriers. The game's threads do nothing; the replay thread adds microseconds, the GPU adds the copy.
+  barriers. The game's threads do nothing; the replay thread adds microseconds, the GPU adds the copy. Nothing at all
+  while the import helper has work (next point).
+- **Held while the import helper has work.** A present does nothing, not even the next slice of a pool begun, while a
+  pool waits for the `--vk-pools-lazy 2` helper or the helper is importing one (`vk_pool_bg_pending`, asked before
+  `vk_pool.c`'s lock: the helper's lock is taken alone). Each write-bit reset waits for the driver's host-memory import
+  in progress (`GetWriteWatch` 1.4-1.6 ms a call while the helper imports, 0.00-0.21 ms while it is idle; "What made
+  the Controls screen worse" below), with the pools' lock held. A pool begun before the hold and read during it gets
+  its rest whole from its first reader, as above (`gfx-vk-pools-ahead-held`). The end line counts the presents held.
+  No constant: the hold ends when the helper's queue is empty and it is not importing. A grace time after its last
+  import was not tried, since the hold alone brought the Controls screen back to the level without the option.
 - **The budget: 2 MiB a present.** The copies read the import over the bus: 122.6 MiB in 43.6 ms on the court's first
   frame (RTX 5080, 2026-12-12, `#mirror-early`), so 2 MiB is about 0.7 ms of GPU time in a present job, 4 % of a 60 fps
   frame, in frames that are a loading screen's or a menu's. 199 MiB then take about 100 presents (1.7 s at 60 fps). A
@@ -204,8 +213,8 @@ and write-tracking model.
 - **With `--vk-mirror-early` and `--vk-pools-lazy`.** A mirror made ahead is found by early (`M_ON`: no second
   mirror, nothing to fill whole); a pool made after the last present is made by early as before
   (`gfx-vk-pools-ahead-early`). Lazy 0 and 1 import CPU-accessible pools when the game makes them, 2 by the helper in
-  the order they were made; a pool the helper has not imported is skipped (`gfx-vk-pools-ahead-lazy`). Pools the CPU
-  cannot access are never candidates.
+  the order they were made; while the helper has work the presents are held (above), and a pool it has not imported
+  is never imported at a present (`gfx-vk-pools-ahead-lazy`). Pools the CPU cannot access are never candidates.
 - **VRAM.** A mirror made ahead for a pool no job reads costs its size until the pool is finalized. They are counted
   (the memory table's row "pool mirror, made ahead" under the device-local heap, and "never read" in the end line) and
   capped: the mirrors made ahead and not read yet never exceed a quarter of the mirror budget or 512 MiB, whichever
@@ -214,8 +223,9 @@ and write-tracking model.
 - **Off.** With 0 (the default) `vk_pool_present` returns at once and no table field changes: every other path is the
   code of before, and the existing mirror tests pass unchanged (`gfx-vk-pools-ahead-off`).
 
-The end of the run says (with the option on): `vk pool: mirrors made ahead (vk-mirror-ahead): N at N presents, X MiB
-copied then; N read through the mirror, X MiB of the rest copied whole at a first read, X MiB never read at the end`.
+The end of the run says (with the option on): `vk pool: mirrors made ahead (vk-mirror-ahead): N at N presents (N held:
+the import helper had work), X MiB copied then; N read through the mirror, X MiB of the rest copied whole at a first
+read, X MiB never read at the end`.
 
 Measured 2026-12-12 (RTX 5080, driver 621.47, 2560x1440 full screen, FIFO, commit 78a4f62, both arms with
 `--vk-mirror-early 1`, the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s, the
@@ -241,9 +251,46 @@ this section named, and the pass was not on a sampled idle machine. Repeated the
 before, 1.2 % and 2.2 % after; the same route and options, commit 74ac313): court first frame 128 / 140 / 138 ms off
 and 63 / 99 / 88 ms on, its GPU time 59.3 / 58.4 / 58.4 ms against 15.5 / 33.6 / 37.3 ms; Controls-screen frames
 over 25 ms 3 / 3 / 5 off and 45 / 10 / 22 on; entrance and match unchanged; 68-76 MiB never read. Both effects are
-real: the court frame is 39-65 ms shorter and the Controls screen is worse. Open: if the
-Controls-screen cost is real, hold the ahead fills while the import helper has work queued (`#lazy-import`), since both
-load the same driver path there.
+real: the court frame is 39-65 ms shorter and the Controls screen is worse (fixed below).
+
+**What made the Controls screen worse** (2026-12-12, the same machine and route, commit 2294225 with a temporary
+timing of every `GetWriteWatch` call, pools'-lock wait and helper import, not kept; one run each way, the machine
+not sampled). In 74.4-75.7 s the import helper imports 2-5 pools a frame (170-207 imports, 1.2 s of driver time in
+1.3 s), and every write-tracking call of the replay thread waits behind them: 1.4-1.6 ms a call, against 0.00-0.21 ms
+in 75.9-76.9 s, when the helper is idle. Without the option the cost is already there: `vk_pool_sync_used`'s six calls
+a frame took 653 ms in those 70 frames, and the completion thread waited 504 ms for the pools' lock (`vk_pool_gc`)
+meanwhile. With the option each present added a reset per slice and per new mirror: 155 more calls, 241 ms in 67
+frames, the lock waits 649 ms; the frames over 25 ms are those with both. The helper's imports took the same time
+either way (1,227 ms against 1,188 ms): the fills do not slow the imports, they wait for them. With the presents held
+while the helper has work (`vk_pool_present`, above): 38 resets in those 74 frames took 0.6 ms (in the helper's
+gaps), the mirrors were made in its idle stretches instead (76 s and 78 s), the same 250 MiB before the court. The
+root, a host-memory import as long as the committed run after the pool and the write tracking waiting for it, is
+`#lazy-import`'s and the known problem below; the hold only keeps the fills out of its way. Which kernel lock the two
+share is not known (no kernel profile).
+
+With the hold, measured 2026-12-12 (RTX 5080, driver 621.47, the same route and options, the code of the commit that
+added the hold, built before it). The owner was using the machine that afternoon, so a run counts as quiet only when
+the idle check (CPU under 8 % average and 20 % at most, disk under 10 % and 40 % over two minutes) passed right before
+and right after it; every run is shown, the ones that failed a check marked. Only two runs passed both checks, one
+each way, so this is not the three quiet pairs a default change needs:
+
+| run | idle before / after | Controls frames >25 ms | court first frame ms | its GPU ms | entrance frames >100 ms | match 1 % low | private peak MiB | made ahead / tail / never read MiB (presents held) |
+|---|---|---|---|---|---|---|---|---|
+| off a | quiet / busy (a gate started 92 s after the run) | 6 | 91 | 30.0 | 7 | 41.7 | 8192 | - |
+| on a | quiet / quiet | 3 | 94 | 14.4 | 5 | 54.1 | 8075 | 237.7 / 3.7 / 68.4 (97) |
+| off b | quiet / busy (8.6 % average) | 11 | 118 | 33.7 | 7 | 48.1 | 8256 | - |
+| off c | quiet / quiet | 15 | 160 | 69.4 | 4 | 60.0 | 8230 | - |
+| on c | quiet / busy (29.4 % average) | 16 | 81 | 14.3 | 7 | 47.4 | 8375 | 250.2 / 4.4 / 71.4 (202) |
+
+Without the option the Controls screen had 6-15 frames over 25 ms in these runs (3-5 in the quiet pass before), with
+it 3 and 16: no longer the 45 / 10 / 22 of the pass before the hold. The court's first frame's GPU time is 14.3-14.4
+ms with the option against 30.0-69.4 ms without; the frame itself is 81-94 ms against 91-160 ms, because 68-100 ms of
+it is the replay thread's recording, which the option does not change: the frame gains most when the copies without
+it are long (off c, 69.4 ms of GPU work: 160 ms) and nothing when they are short (off a, 30.0 ms: 91 ms against 94).
+The same mirrors are made ahead as before the hold (237-250 MiB,
+3.7-4.4 MiB left to a first read, 68-71 MiB never read); 97 and 202 presents were held. The three instrumented runs
+of the finding above (not timed on a sampled machine): off 14 frames over 25 ms and 146 ms, on without the hold 19
+and 106 ms, on with a first form of it (the pools' table searched for a pool waiting for the helper) 10 and 104 ms. Before the default changes: three alternated pairs that pass both checks.
 
 ### Copy mode
 
@@ -512,14 +559,17 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   A third pass runs both with `use` and `--vk-mirror-early 1`: the same pictures, frame 1 drawn through a mirror made
   during its recording, and early mirrors counted (none in the first two passes). A fourth adds `--vk-mirror-ahead 1`:
   the same pictures.
-- `gfx-vk-pools-ahead-first`, `-budget`, `-freed`, `-early`, `-lazy`, `-off` (`runtime/tests/test_vk_pools.c`): the
+- `gfx-vk-pools-ahead-first`, `-budget`, `-freed`, `-early`, `-lazy`, `-held`, `-off` (`runtime/tests/test_vk_pools.c`): the
   present's fill and a job's reads and refresh run by hand on the replay thread, each awaited, on pools of the test's
   own memory with mirrors forced: a mirror made at a present and the first job copying none of it; a pool of zeros left
   alone until written; pages rewritten after the fill drawn as written, one page copied each; a budget of
   64 KiB respected at five presents, a pool read mid-fill copying the rest whole, with a rewrite in the part done and
   in the rest; a pool finalized before its turn, after its fill, and in the middle of it, and its unread bytes given
-  back; early and ahead together; the helper (`--vk-pools-lazy 2`) held on a pool and not waited for; off doing
-  nothing and the first read copying the pool whole as before (skipped without a device or write tracking).
+  back; early and ahead together; the helper (`--vk-pools-lazy 2`) held on a pool and not waited for; presents doing
+  nothing while the helper imports, not even the next slice of a pool begun, that pool's rest copied whole by its
+  first reader with the CPU's write in it, and the presents going on once the helper is idle (`-held`; with the hold
+  disabled it fails four of its 17 checks); off doing nothing and the first read copying the pool whole as before
+  (skipped without a device or write tracking).
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
 - `gfx-vk-replay-pools-lazy`: `gfx-vk-replay` once with each `--vk-pools-lazy` (0, 1, 2), its read-back regions zeroed
@@ -564,12 +614,16 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   passes it by (it is not searched out of the queue).
 - A host-memory import costs the length of the committed run after the pool (`#lazy-import`, what makes an import
   long): 14-22 ms each on the court load, during which the replay thread's write-tracking queries and submissions
-  wait. Not fixed: the two ways measured elsewhere are not importing CPU-visible pools on a discrete GPU (mirrors
+  wait (`GetWriteWatch` 1.4-1.6 ms a call while the helper imports, 0.00-0.21 ms while it is idle; `#mirror-ahead`,
+  which holds its fills meanwhile). Not fixed: the two ways measured elsewhere are not importing CPU-visible pools on a discrete GPU (mirrors
   filled from staging, as the old port does) and ending committed runs early (the old port's frozen regions).
 - The whole-pool copies into new mirrors read the imports at 2.8-5.3 GB/s (198.7 MiB in 70 ms on the court's first
   frame, 258 MiB in 48 ms in the intro after it): they stay with `--vk-mirror-early` (43.6 of the court frame's 95 ms of
   GPU work in the instrumented run of `#mirror-early`). `--vk-mirror-ahead` makes them ahead, a few at each present of the loading
   screen, as the old project does (`#mirror-ahead`; off by default until measured on the court).
+- `--vk-mirror-ahead` does nothing while the import helper has work, so a load during which the helper never goes
+  idle gets no mirror made ahead (the end line's "held" count says how many presents were held; 97-202 of about 7,500
+  on the court route, the mirrors made in the helper's idle stretches).
 - `--vk-mirror-ahead` makes no mirror for a pool that holds only zeros at its turn (it looks again 30 presents
   later), so a pool filled late in a load is made by its first reader; and it follows the game's creation order only,
   so a load that makes many never-read pools first can use the unread cap (512 MiB) before the court's pools are
@@ -581,9 +635,9 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 |---|---|
 | `runtime/gfx/vk/vk_mem.c` | device memory blocks, buffers, upload arenas |
 | `runtime/gfx/vk/vk_pool.c` | pools: import (and when: `#lazy-import`), mirrors and their refresh, mirrors made ahead (`#mirror-ahead`), copy mode |
-| `runtime/gfx/vk/vk_pool_import.c`, `vk_pool_import.h` | `--vk-pools-lazy 2`: the helper thread and its queue |
+| `runtime/gfx/vk/vk_pool_import.c`, `vk_pool_import.h` | `--vk-pools-lazy 2`: the helper thread and its queue; whether it has work (`vk_pool_bg_pending`, `#mirror-ahead`'s hold) |
 | `runtime/gfx/vk/vk_sync.c` | the command buffer of a job's mirror copies, submitted before the job's; a present job's start calls `vk_pool_present` |
 | `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
 | `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
-| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-off` |
+| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-held`, `-ahead-off` |
