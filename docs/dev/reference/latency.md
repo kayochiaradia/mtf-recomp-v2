@@ -117,6 +117,17 @@ start/end ... driver start/end ...` line every 32 frames from `vkGetLatencyTimin
 
 ## Known problems
 
+- **Measured 2026-12-12, Reflex on: lower latency, uneven pictures; the default stays off.** RTX 5080, driver 621.47,
+  2560x1440 borderless, `present-mode fifo`, the piloted grass-court route (115 s, Free Play), commit d8322c1, three
+  alternated pairs with `--frame-link 1`, read with `tools/gfx/frame_link.py`. Press to flip, median of 34 presses:
+  24.0 / 24.6 / 28.2 ms off, 14.9 / 12.1 / 15.9 ms with `low-latency auto`. Flip intervals over 25 ms in the last
+  20 s of the match: 3 / 3 / 3 off, 3 / 205 / 199 on (1st percentile 0.4 ms, 99th 33 ms on; 16.3 and 17.0 off). The
+  game's steps stay at 16.67 ms both ways. The gain is mostly the display-slot wait a provider-paced picture skips
+  (`#which-wait-paces-a-frame`), and nothing takes its place: the picture is shown when its GPU work ends. A
+  `minimumIntervalUs` of 16,666 in the sleep mode changed nothing (two runs: 236 and 201 intervals over 25 ms,
+  medians 10.8 and 13.8 ms) and was not kept. Open: a provider-paced picture needs an even slot of its own (a later
+  phase of the same 60 Hz grid, plano-29 stages 2 and 3) before the mode can be recommended.
+
 - Not run in a game: NVIDIA is for the coordinator to measure; AMD, Intel and Linux are not tested.
 - The sleep is called once per presented picture; a game that steps twice per picture does not wait the second time.
 - A mode switched on live with a pad-read override absent marks input at the step, not at the read.
