@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "延遲",
+  "setting.low-latency.label": "低延遲",
+  "setting.low-latency.help": "由驅動程式調節讀取輸入的時機。",
+  "setting.low-latency.choice.off.help": "影格節奏維持不變，不呼叫驅動程式。",
+  "ui.latency.own": "內部調度",
+  "ui.latency.unavailable": "無法使用驅動程式調度。",
+  "setting.low-latency-boost.help": "允許 Reflex 提高顯示卡功耗。",
+  "capability.reflex-boost": "可使用 Reflex",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "顯示",
   "section.display.window": "視窗",
   "section.display.sync": "同步",

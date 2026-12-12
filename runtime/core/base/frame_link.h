@@ -6,6 +6,8 @@
 typedef struct {
     uint64_t step, frame;
     int uncertain;
+    uint64_t latency;   // provider session at the start of this picture
+    int paced;
 } FrameLink;
 
 typedef struct {
@@ -23,6 +25,12 @@ uint64_t frame_link_buffered(void);
 void frame_link_finish(void);
 extern int frame_link_enabled;
 #define FRAME_LINK_ON() __builtin_expect(__atomic_load_n(&frame_link_enabled, __ATOMIC_ACQUIRE), 0)
+// The picture's context is also carried while a driver latency session needs the frame id (latency.md#frame-ownership);
+// the diagnostic's own flag above stays what it was, written only by frame_link_start and frame_link_finish.
+extern int frame_link_latency;
+#define FRAME_CONTEXT_ON() (FRAME_LINK_ON() || __builtin_expect(__atomic_load_n(&frame_link_latency, __ATOMIC_ACQUIRE), 0))
+void frame_link_input(void);          // the game's first pad read of a step (the driver's input marker)
+void frame_link_input_hooked(void);   // the pad-read override is installed: the step no longer marks input itself
 void frame_link_event(FrameLinkEvent e);
 void frame_link_leave(void);
 void frame_link_step(void);

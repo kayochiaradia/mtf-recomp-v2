@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latencia",
+  "setting.low-latency.label": "Baja latencia",
+  "setting.low-latency.help": "Usa el ritmo del controlador antes de leer la entrada.",
+  "setting.low-latency.choice.off.help": "El ritmo sigue como antes; sin llamadas al controlador.",
+  "ui.latency.own": "Ritmo propio",
+  "ui.latency.unavailable": "Ritmo del controlador no disponible.",
+  "setting.low-latency-boost.help": "Permite mayor consumo de la GPU con Reflex.",
+  "capability.reflex-boost": "Reflex disponible",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Pantalla",
   "section.display.window": "Ventana",
   "section.display.sync": "Sincronización",

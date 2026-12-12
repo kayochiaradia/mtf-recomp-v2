@@ -10,6 +10,7 @@
 #include "ui_pages.h"
 #include "ui_strings.h"
 #include "ui_upscale.h"
+#include "base/latency.h"
 
 static const CfgTable *table(const UiMenu *m) { return cfg_store_table(m->store); }
 static UiLevel *top(UiMenu *m) { return &m->level[m->depth - 1]; }
@@ -129,7 +130,10 @@ void ui_menu_value_text(UiMenu *m, int row, char *out, size_t cap) {
     }
     char label[160];
     snprintf(label, sizeof label, "%s", out);
-    ui_upscale_value_text(m, row, label, out, cap);
+    if (same(r->id, "low-latency") && same(st.value, "auto")) {
+        const LatencyProvider *p = latency_provider();
+        snprintf(out, cap, "%s", p == &latency_own ? ui_str("ui.latency.own") : p->name);
+    } else ui_upscale_value_text(m, row, label, out, cap);
 }
 
 void ui_menu_value_help(UiMenu *m, int row, char *out, size_t cap) {
@@ -140,7 +144,9 @@ void ui_menu_value_help(UiMenu *m, int row, char *out, size_t cap) {
         int cur, n = choices(m, row, c, 40, &cur);
         if (cur >= 0 && cur < n && c[cur].help) snprintf(out, cap, "%s", ui_str(c[cur].help));
     }
-    ui_upscale_value_help(m, row, out, cap);
+    if (same(r->id, "low-latency") && latency_requested() && latency_provider() == &latency_own)
+        snprintf(out, cap, "%s %s", ui_str("ui.latency.unavailable"), ui_str("ui.latency.own"));
+    else ui_upscale_value_help(m, row, out, cap);
 }
 
 void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap) {

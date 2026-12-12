@@ -26,7 +26,7 @@
 #include "base/log.h"
 #include "base/png.h"
 #include "nvn/nvn_pace.h"
-#include "vk_int.h"
+#include "vk_latency.h"
 #include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
@@ -69,6 +69,7 @@ static VkCommandBuffer g_cb;
 static Slot *g_last;            // the slot shown last (shown again while the overlay is up and no frame comes)
 static uint64_t g_last_seq, g_reshown;
 static uint64_t g_reshow_at;    // present thread: the last picture may be shown again from this time (plat_now_ns)
+static int g_swap_latency;      // atomic: the swapchain was made with VkSwapchainLatencyCreateInfoNV
 static int g_remake;            // atomic: the present mode changed: the swapchain is made again before the next picture
 static int g_fullscreen = -1;   // atomic: the full-screen setting the window should be in (-1: as opened)
 static int g_window_fullscreen; // what the window is in (present thread)
@@ -172,7 +173,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     }
     vk_exec_barrier(cb);
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
-    if (FRAME_LINK_ON()) s->link = j->link;
+    s->link = j->link;
     s->t_presented = j->t_queued, s->interval = p->interval;
 }
 
@@ -260,6 +261,7 @@ static void device_idle(void) {
 }
 
 static void swapchain_destroy(void) {
+    latency_bind(&latency_own);
     device_idle();
     vk_overlay_forget_targets();
     vk_overlay_target_size(0, 0);
@@ -311,7 +313,27 @@ static int swapchain_make(void) {
                             : (VkCompositeAlphaFlagBitsKHR)(sc.supportedCompositeAlpha & -sc.supportedCompositeAlpha);
     VkSwapchainKHR old = g_swap;
     vk_overlay_forget_targets();   // its views of the old images
-    VK_CHECK(vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_swap));
+    latency_bind(&latency_own);   // retire guest and recorder calls before replacing the swapchain
+    // The latency chain is asked for only while the mode is on (latency.md#off-is-untouched); switching it live
+    // makes the swapchain again (on_low_latency).
+    int reflex = g_vk.caps.latency == VK_LAT_REFLEX && latency_requested() && vk_reflex_surface(g_surface, mode);
+    __atomic_store_n(&g_swap_latency, reflex, __ATOMIC_RELEASE);
+    VkSwapchainLatencyCreateInfoNV latency = {VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV, NULL, VK_TRUE};
+    if (reflex) ci.pNext = &latency;
+    VkResult made = vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_swap);
+    if (reflex && made != VK_SUCCESS) {
+        rt_say("Reflex: swapchain request refused (%s); using own pacing", vk_result_name(made));
+        ci.pNext = NULL;
+        ci.oldSwapchain = VK_NULL_HANDLE;   // Vulkan retired the old chain on the first attempt
+        reflex = 0;
+        __atomic_store_n(&g_swap_latency, 0, __ATOMIC_RELEASE);
+        made = vkCreateSwapchainKHR(g_vk.dev, &ci, NULL, &g_swap);
+    }
+    VK_CHECK(made);
+    if (reflex && vk_reflex_attach(g_swap)) latency_bind(&vk_reflex);
+    else if (g_vk.caps.latency == VK_LAT_ANTI && vkAntiLagUpdateAMD) latency_bind(&vk_anti_lag);
+    else if (g_vk.caps.latency && latency_requested())
+        rt_log("latency: driver command, surface mode or timeline unavailable; own pacing");
     if (FRAME_LINK_ON()) frame_link_swapchain();
     if (old) {
         for (uint32_t i = 0; i < g_nimages; i++) vkDestroySemaphore(g_vk.dev, g_done[i], NULL);
@@ -380,7 +402,8 @@ static void display_event(const Slot *s, const char *event, uint64_t ns, uint32_
         .slot_ns = s->display_ns, .generation = frame_link_generation(), .image = image, .window_frame = s->frame});
 }
 
-static void show(const Slot *s) {
+static void show(const Slot *s, int repeat) {
+    FrameLink link = repeat ? (FrameLink){0} : s->link;
     if (__atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL) && g_swap) device_idle(), swapchain_make();
     if (!g_swap && !swapchain_make()) {
         if (FRAME_LINK_ON()) display_event(s, "no-swapchain", plat_now_ns(), 0);
@@ -428,7 +451,7 @@ static void show(const Slot *s) {
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done[i], 1, &g_swap, &i};
     plat_mutex_lock(&g_qlock);
     uint64_t flip_ns = FRAME_LINK_ON() ? plat_now_ns() : 0;
-    r = vkQueuePresentKHR(g_vk.queue, &pi);
+    r = vk_latency_present(link, &pi);
     uint64_t end_ns = flip_ns ? plat_now_ns() : 0;
     plat_mutex_unlock(&g_qlock);
     if (flip_ns) {
@@ -451,7 +474,7 @@ static void reshow(void) {
     if (s) s->state = 3;
     plat_mutex_unlock(&g_lock);
     if (!s) return;
-    show(s);
+    show(s, 1);
     g_reshown++;
     g_reshow_at = plat_now_ns() + NVN_PERIOD_NS;
     plat_mutex_lock(&g_lock);
@@ -555,14 +578,14 @@ uint64_t vk_present_cost(void) { return __atomic_load_n(&g_cost_p95, __ATOMIC_RE
 static void frame(Slot *s) {
     vk_sync_wait(s->seq, ~0ull);
     uint64_t done = plat_now_ns(), cost = note_cost(s, done);
-    {   // the console's display slot, in every present mode: when it would show this picture (replays unpaced: 0)
+    if (!latency_paced(s->link.latency, s->link.paced)) {   // the console's display slot, in every present mode: when it would show this picture (replays unpaced: 0)
         uint64_t now = gfx_now_ns(), host = plat_now_ns();
         if (s->display_ns > now)   // precise-wait: kernel.md#sleeping-until-a-deadline
             plat_sleep_until(host + (s->display_ns - now < 100000000ull ? s->display_ns - now : 100000000ull));
     }
     if (vk_shot_selected(g_o.shots, s->frame)) screenshot(s);
     if (g_o.window && !g_win && g_window_open) window_open(s);
-    if (g_win) show(s), g_last = s, g_last_seq = s->seq;
+    if (g_win) show(s, 0), g_last = s, g_last_seq = s->seq;
     else if (FRAME_LINK_ON()) display_event(s, "no-window", plat_now_ns(), 0);
     uint64_t t = plat_now_ns();
     g_reshow_at = t + (uint64_t)(s->interval > 0 ? s->interval : 1) * NVN_PERIOD_NS + NVN_PERIOD_NS / 2;
@@ -612,6 +635,7 @@ static void present_main(void *arg) {
     }
     g_present_cpu_ns = plat_thread_cpu_ns() - cpu0;
     if (g_swap) swapchain_destroy();
+    vk_reflex_stop();
     if (g_acquired) vkDestroySemaphore(g_vk.dev, g_acquired, NULL);
     if (g_surface) vkDestroySurfaceKHR(g_vk.inst, g_surface, NULL);
     if (g_win) plat_window_close(g_win);
@@ -620,6 +644,7 @@ static void present_main(void *arg) {
 }
 
 int vk_present_init(const VkPresentOptions *o) {
+    vk_latency_reset();
     g_o = *o;
     g_last = NULL, g_reshown = 0, g_reshow_at = 0, g_window_fullscreen = 0, g_ncost = 0;
     __atomic_store_n(&g_cost_p95, 0, __ATOMIC_RELAXED);
@@ -665,6 +690,14 @@ static void on_present_mode(void *ctx, const char *key, const char *value) {
         __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
 }
 
+// Reflex needs its swapchain made with the latency chain, and without it while the mode is off: a live switch makes
+// the swapchain again. doc: docs/dev/reference/latency.md#live-change
+static void on_low_latency(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key, (void)value;
+    if (g_vk.caps.latency == VK_LAT_REFLEX && latency_requested() != __atomic_load_n(&g_swap_latency, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
+}
+
 static void on_fullscreen(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
     __atomic_store_n(&g_fullscreen, strtol(value, NULL, 0) != 0, __ATOMIC_RELEASE);
@@ -680,7 +713,9 @@ static void on_window_size(void *ctx, const char *key, const char *value) {
 }
 
 void vk_present_settings(void) {
+    latency_settings();
     cfg_watch("present-mode", on_present_mode, NULL);
+    cfg_watch("low-latency", on_low_latency, NULL);   // after latency_settings(): the mode is already stored
     cfg_watch("fullscreen", on_fullscreen, NULL);
     cfg_watch("window-size", on_window_size, NULL);
     vk_window_size_hooks();

@@ -1,4 +1,13 @@
 {
+  "section.display.latency": "Latência",
+  "setting.low-latency.label": "Baixa latência",
+  "setting.low-latency.help": "Usa o ritmo do driver antes de ler o controle.",
+  "setting.low-latency.choice.off.help": "O ritmo continua como antes; nenhuma chamada ao driver.",
+  "ui.latency.own": "Ritmo próprio",
+  "ui.latency.unavailable": "Ritmo do driver indisponível.",
+  "setting.low-latency-boost.help": "Permite maior consumo da GPU com Reflex.",
+  "capability.reflex-boost": "Reflex disponível",
+  "setting.low-latency-boost.label": "Reflex Boost",
   "page.display": "Tela",
   "section.display.window": "Janela",
   "section.display.sync": "Sincronização",

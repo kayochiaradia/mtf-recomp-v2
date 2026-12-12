@@ -45,6 +45,10 @@ owner = "runtime/gfx/vk"
 name = "fsr"
 owner = "runtime/gfx/vk"
 
+[[capability]]
+name = "reflex-boost"
+owner = "runtime/gfx/vk"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -65,7 +69,7 @@ owner = "runtime/gfx/vk"
 [[page]]
 id = "display"
 tab = true
-sections = ["window", "sync", "play", "gpu"]
+sections = ["window", "sync", "latency", "play", "gpu"]
 
 # How the game draws its picture.
 [[page]]
@@ -506,6 +510,22 @@ env = "MTF_PRESENT_MODE"
 type = "str"
 default = "fifo"
 help = "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto (mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes (vk-present.md#present-mode)"
+
+[[option]]
+key = "low-latency"
+env = "MTF_LOW_LATENCY"
+type = "str"
+default = "off"
+help = "driver pacing before input: off or auto (Reflex, Anti-Lag 2, or the runtime's own pacing)"
+
+[[option]]
+key = "low-latency-boost"
+env = "MTF_LOW_LATENCY_BOOST"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "request Reflex Boost while Reflex is active"
 
 [[option]]
 key = "precise-wait"
@@ -1072,6 +1092,23 @@ section = "sync"
 kind = "choice"
 applies = "live"
 choices = [{ value = "fifo" }, { value = "mailbox" }, { value = "immediate" }, { value = "auto" }]
+
+[[row]]
+setting = "low-latency"
+page = "display"
+section = "latency"
+kind = "choice"
+applies = "live"
+choices = [{ value = "off", label = "value.off" }, { value = "auto", label = "setting.present-mode.choice.auto", help = "setting.low-latency.help" }]
+
+[[row]]
+setting = "low-latency-boost"
+page = "display"
+section = "latency"
+kind = "toggle"
+applies = "live"
+visible = [{ capability = "reflex-boost" }]
+launcher = false
 
 [[row]]
 setting = "cursor-hide"

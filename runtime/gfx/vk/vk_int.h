@@ -32,11 +32,14 @@
 #include "vk_load.h"
 
 // ---- capabilities (vk_caps.c). One row per thing the back end relies on; every optional row has a fallback.
+enum { VK_LAT_OWN, VK_LAT_REFLEX, VK_LAT_ANTI };
+int vk_latency_pick(uint32_t vendor, uint32_t nv_revision, int ids, int amd_feature);
 typedef struct VkCaps {
     uint32_t api;                     // the device's Vulkan version
     int discrete, integrated;         // VkPhysicalDeviceType
     int fsr_matrix, fsr_matrix_fp8, fsr_derivatives;   // advertised optional compute features for AMD's providers
     int fsr_storage;                  // typed RGBA16 UNORM storage image
+    int latency;
     int ngx_candidate;                // vendor eligibility only; NGX probes the selected device
     int host_import;                  // VK_EXT_external_memory_host: pools are imported, not copied
     uint32_t max_push_descriptors;    // VK_KHR_push_descriptor, zero when unavailable
@@ -79,6 +82,7 @@ typedef struct VkCtx {
     VkCaps caps;
     VkDebugUtilsMessengerEXT messenger;
     uint64_t validation_messages;     // errors and warnings the validation layer reported
+    int surface_caps2;
     int windowed;                     // the instance has the surface extensions
 } VkCtx;
 extern VkCtx g_vk;
