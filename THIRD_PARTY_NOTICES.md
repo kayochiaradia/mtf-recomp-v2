@@ -69,3 +69,5 @@ NVIDIA DLSS is an optional download from NVIDIA's DLSS repository. The installer
 RTX SDKs licence text beside the model. Windows and Linux pins and hashes are listed in
 [the manifest](assets/vendor-runtimes.json). [Windows licence](https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt)
 and [Linux licence](https://github.com/NVIDIA/DLSS/blob/374959484e79a640feaba44c93ac8cfb0a03f5b5/LICENSE.txt).
+
+Setup uses serde and serde_derive 1.0.230, proc-macro2 1.0.107, quote 1.0.47 and syn 3.0.10 (MIT OR Apache-2.0), and unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0), from crates.io. Cargo.lock pins their checksums.

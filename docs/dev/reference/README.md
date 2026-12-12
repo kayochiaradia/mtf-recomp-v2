@@ -54,3 +54,4 @@ checks those anchors exist.
 | `vk-present.md` | (phase 5c) Presenting: frame images, the window, the present mode (FIFO by default), frame pacing, screenshots, frame statistics; frame times measured; (plano-7 M3) the present mode and full screen changed while the game runs. |
 | `window.md` | (plano-10) The window on the desktop: opening in front (`window-focus`), the pointer hidden (`cursor-hide`), the display kept awake (`keep-awake`), the executable's manifest (per-monitor DPI, UTF-8). |
 | `replay.md` | (phase 5c) Replaying a capture without the game; the `gfx-vk-replay` self-test; a 600-frame replay measured. |
+- [setup-program.md](setup-program.md) describes the interactive installer and headless entry points.

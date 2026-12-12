@@ -131,7 +131,7 @@ def start(cmd: list[str], **kw) -> Proc:
             job = None
         _ntdll.NtResumeProcess(handle)
         return Proc(p, job)
-    return Proc(subprocess.Popen(cmd, start_new_session=True, **kw), None)
+    return Proc(subprocess.Popen(cmd, process_group=0, **kw), None)
 
 
 def die_with_parent() -> None:
