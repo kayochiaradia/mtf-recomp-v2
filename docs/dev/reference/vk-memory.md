@@ -237,7 +237,11 @@ lines: 240-252 MiB made ahead in 380-387 mirrors, 145-151 of them read, 1.9-4.8 
 three pairs) the court frame was 94-103 ms off and 85-94 ms on, its GPU time 25-26 ms against 18-19 ms, 47-51 MiB
 never read. **Not yet the default:** the Controls screen had more frames over 25 ms with the option in two of the
 three pairs (4 and 6 against 13 and 22; the first pair, 63 and 56, was disturbed both ways), which is the regression
-this section named, and the pass was not on a sampled idle machine. Open: repeat on an idle machine; if the
+this section named, and the pass was not on a sampled idle machine. Repeated the same day on a sampled idle machine (CPU 1.4 % average and 3.1 % at most
+before, 1.2 % and 2.2 % after; the same route and options, commit 74ac313): court first frame 128 / 140 / 138 ms off
+and 63 / 99 / 88 ms on, its GPU time 59.3 / 58.4 / 58.4 ms against 15.5 / 33.6 / 37.3 ms; Controls-screen frames
+over 25 ms 3 / 3 / 5 off and 45 / 10 / 22 on; entrance and match unchanged; 68-76 MiB never read. Both effects are
+real: the court frame is 39-65 ms shorter and the Controls screen is worse. Open: if the
 Controls-screen cost is real, hold the ahead fills while the import helper has work queued (`#lazy-import`), since both
 load the same driver path there.
 
