@@ -1458,23 +1458,25 @@ static void mirror_granule_case(void) {
 // write tracking (Linux) mirrors fall back to in-place reads and this checks the pictures only.
 // doc: docs/dev/reference/vk-memory.md#mirror-refresh, docs/dev/reference/vk-memory.md#mirror-early
 static void t_vk_replay_mirror_sync(Cpu *c) {
-    char pools[64], sync[64], early[8];
+    char pools[64], sync[64], early[8], ahead[8];
     snprintf(pools, sizeof pools, "%s", cfg_str("vk-pools")), snprintf(sync, sizeof sync, "%s", cfg_str("vk-mirror-sync"));
     snprintf(early, sizeof early, "%d", cfg_bool("vk-mirror-early"));
+    snprintf(ahead, sizeof ahead, "%d", cfg_bool("vk-mirror-ahead"));
     cfg_set("vk-pools", "mirror", "self-test");
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {   // the fourth: early and ahead both on, the same pictures
         cfg_set("vk-mirror-sync", i == 1 ? "job" : "use", "self-test");
-        cfg_set("vk-mirror-early", i == 2 ? "1" : "0", "self-test");
+        cfg_set("vk-mirror-early", i >= 2 ? "1" : "0", "self-test");
+        cfg_set("vk-mirror-ahead", i == 3 ? "1" : "0", "self-test");
         t_vk_replay(c);
         int mode;
         uint64_t mirrors, copied, back;
         vk_pool_counts(&mode, &mirrors, &copied, &back);
         // the early ones were made (with write tracking: mirrors at all); none without the switch
-        if (mode == 1) CHECK(i == 2 ? vk_pool_mirrors_early() > 0 : vk_pool_mirrors_early() == 0);
+        if (mode == 1) CHECK(i >= 2 ? vk_pool_mirrors_early() > 0 : vk_pool_mirrors_early() == 0);
         mirror_granule_case();
     }
     cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", sync, "self-test");
-    cfg_set("vk-mirror-early", early, "self-test");
+    cfg_set("vk-mirror-early", early, "self-test"), cfg_set("vk-mirror-ahead", ahead, "self-test");
 }
 
 // The synthetic capture once for each --vk-pools-lazy (0: every pool imported when made; 1: a pool the CPU cannot

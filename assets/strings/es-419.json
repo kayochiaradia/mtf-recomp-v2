@@ -278,6 +278,8 @@
 
   "setting.vk-mirror-early.label": "Copiar la memoria antes",
   "setting.vk-mirror-early.help": "La memoria del juego que lee la tarjeta de video se copia a la memoria gráfica justo antes del primer cuadro que la lee, así ese cuadro la lee desde la tarjeta y no a través del bus: el primer cuadro de una cancha tarda menos en la tarjeta de video. Desactivado, por ahora la opción predeterminada, la copia después de ese cuadro, como antes: para comparar.",
+  "setting.vk-mirror-ahead.label": "Anticipar copias",
+  "setting.vk-mirror-ahead.help": "Copia memoria del juego a la GPU poco a poco durante la carga. Puede acelerar el primer cuadro de la cancha y usa más memoria gráfica.",
   "setting.vk-mem-trim.label": "Liberar memoria gráfica",
   "setting.vk-mem-trim.help": "Devuelve al equipo la memoria gráfica que el juego deja de usar. Es la opción predeterminada. Desactiva esta opción para comparar conservando la memoria hasta que cierres el juego.",
   "setting.vk-tex-prefetch.label": "Preparar texturas antes",

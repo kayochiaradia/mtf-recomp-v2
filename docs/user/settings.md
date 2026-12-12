@@ -429,6 +429,11 @@ takes less time on the graphics card. Off, the default for now, copies it after 
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-early`.
 
+**Copy pools ahead** Copy game memory to the GPU a little each frame while loading. This can shorten the first court
+frame and uses extra graphics memory.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-ahead`.
+
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.
 

@@ -170,6 +170,8 @@ void vk_pool_mapped(const GfxMap *m);
 int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out);
 int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out);   // the same for a binding that only reads (a mirror)
 void vk_pool_wrote(uint64_t gpu, uint64_t size);   // a GPU write recorded there: reads of it use the import from now
+// A present job's start (replay thread): --vk-mirror-ahead's bounded mirror fills (vk-memory.md#mirror-ahead).
+void vk_pool_present(VkCommandBuffer cb);
 void vk_pool_sync(VkCommandBuffer cb, VkArena *arena);   // a job's start: mirrors or copies brought up to date
 // A submission's recording starts (replay thread): 1 when its mirrors are brought up to date after the recording,
 // in a command buffer submitted before the job's (vk_pool_sync_used; vk-memory.md#mirror-refresh).
@@ -180,6 +182,11 @@ void vk_pool_job_end(VkCommandBuffer cb, struct VkJob *j);   // copy mode: the j
 // The last run's (self-tests): mode 0 in place, 1 mirrors, 2 copies; bytes copied into mirrors or uploaded to copies;
 // bytes written back (copies).
 void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, uint64_t *bytes_back);
+// --vk-mirror-ahead's counts (self-tests, the end line): presents seen, mirrors made, read through the mirror since,
+// bytes copied at presents, bytes of unfinished mirrors copied whole at a first read, bytes made and not read yet.
+typedef struct { uint64_t presents, made, used, copied, tail, unread; } VkPoolAhead;
+void vk_pool_ahead_counts(VkPoolAhead *out);
+void vk_pool_test_ahead_budget(uint64_t bytes);   // self-tests: a present's byte budget (0: the default)
 uint64_t vk_pool_mirrors_early(void);   // the last run's mirrors made as their first job was recorded (vk-mirror-early)
 void vk_pool_gc(uint64_t completed);   // frees the buffers of finalized pools the GPU no longer uses
 VkBuffer vk_pool_zero(VkDeviceSize *size);   // a buffer of zeros for absent bindings

@@ -156,6 +156,80 @@ the two instead of their sum (not done; `vk-backend.md` owns the job's recording
 The default is 1 since 2026-12-12 (the owner left the choice to the project that day): every quiet early run's court
 frame is shorter than every default run's and nothing else moved beyond the run-to-run spread; 0 keeps the earlier way.
 
+### Mirror ahead
+
+`--vk-mirror-ahead 1` (default 0, a switch under Advanced, GPU memory; needs `--vk-mirror-sync use` and mirror mode)
+makes and fills mirrors before any job reads them, a few at each present, so the court's first job finds them and
+copies only what changed since. The old project does this (`docs/research/pool-mirrors-old-and-totk.md`: its
+`stage_ahead`, commit `233038d`, 4 MiB a present; written again here, no code taken); this is the idea on our import
+and write-tracking model.
+
+- **Which pools.** The oldest pool the game made first, among those that are imported, that the CPU can access and the
+  GPU can read, that are not shader code, that have no mirror and that hold bytes: 256 bytes at the start of each 64 KiB granule
+  are not all zero (a pool of zeros has nothing to read and is looked at again 30 presents later, at most 8 looks a
+  present; a pool whose data lies only between the samples is left to its first reader). The host's write bits cannot
+  tell whether the CPU wrote a pool: the driver's import marks every page of it written (a pool never written, right
+  after its import: 64 of 64 pages; RTX 5080, NVIDIA 621.47, 2026-12-12, `gfx-vk-pools-ahead-first`). The test cannot
+  tell a pool the GPU reads as a buffer from one it never reads (texture data the CPU wrote reaches the GPU as an
+  image upload): those cost VRAM until finalized, bounded by the cap below. A pool not imported yet (`--vk-pools-lazy 2`: the helper has not reached it, or is importing it) is
+  passed by, never imported at a present, never waited for; the next present finds it.
+- **Where, and what it adds.** On the replay thread, at the start of each present job's command buffer, before the
+  present's own commands: a lock, one `GetWriteWatch` look and reset per pool slice, one `vkCmdCopyBuffer` and two
+  barriers. The game's threads do nothing; the replay thread adds microseconds, the GPU adds the copy.
+- **The budget: 2 MiB a present.** The copies read the import over the bus: 122.6 MiB in 43.6 ms on the court's first
+  frame (RTX 5080, 2026-12-12, `#mirror-early`), so 2 MiB is about 0.7 ms of GPU time in a present job, 4 % of a 60 fps
+  frame, in frames that are a loading screen's or a menu's. 199 MiB then take about 100 presents (1.7 s at 60 fps). A
+  court load lasts longer than that (the old project counted about 100 pools over 120 presents of its loading
+  screen), but this is a prediction: the end line says how many mirrors were made, how many a job read, and how many
+  MiB the first reads still had to copy (the measurement below). A larger pool is filled in slices of the budget, one
+  a present. It is an internal constant (`AHEAD_BYTES`), not an option: the measured cost is per MiB, and a second
+  number to tune would only move that.
+- **What guarantees the first draw sees current bytes.** The same write tracking as every mirror
+  (`#mirror-refresh`). Making a mirror (or a slice) first resets the host's write bits of its range, then the copy is
+  recorded; the GPU runs it later. A page the CPU writes after the reset is in the bits when the first job that reads
+  that granule asks (`refresh_read`), and is copied again before that job's commands; a page written before the reset
+  is in the copy (the GPU reads the import when it runs, never before the reset). So the first draw sees everything
+  the CPU wrote before the job's recording ended, as with `--vk-mirror-early`. A rewrite after the fill and before the
+  first draw is drawn as written (`gfx-vk-pools-ahead-first`). What the GPU writes is untouched: the granule it wrote
+  is read from the import (`vk_pool_wrote`), never from a mirror.
+- **When not finished by the first use.** A job that reads a pool whose slices are not all copied reads the mirror
+  and copies the rest of it, whole, in its own `pre` command buffer (`refresh_read`, the rest's write bits reset
+  first): what `--vk-mirror-early` does for the whole pool, here for the rest (`gfx-vk-pools-ahead-budget`). A pool
+  whose turn has not come has no mirror: the early path (or, with early off, the next job) makes it as before.
+  Nothing waits.
+- **Pool destruction while queued.** A finalized pool is passed by (`dead_after`). One finalized after a slice was
+  recorded keeps its buffers until the GPU completed the fence of the finalize, which is at least the present job
+  that recorded the slice (the same rule as a job's reads); its unread bytes leave the count at the collection; no
+  further slice is made (`gfx-vk-pools-ahead-freed`).
+- **With `--vk-mirror-early` and `--vk-pools-lazy`.** A mirror made ahead is found by early (`M_ON`: no second
+  mirror, nothing to fill whole); a pool made after the last present is made by early as before
+  (`gfx-vk-pools-ahead-early`). Lazy 0 and 1 import CPU-accessible pools when the game makes them, 2 by the helper in
+  the order they were made; a pool the helper has not imported is skipped (`gfx-vk-pools-ahead-lazy`). Pools the CPU
+  cannot access are never candidates.
+- **VRAM.** A mirror made ahead for a pool no job reads costs its size until the pool is finalized. They are counted
+  (the memory table's row "pool mirror, made ahead" under the device-local heap, and "never read" in the end line) and
+  capped: the mirrors made ahead and not read yet never exceed a quarter of the mirror budget or 512 MiB, whichever
+  is less (the mirror budget itself, half of the largest device-local heap, still holds). A pool that does not fit is
+  looked at again 30 presents later and is otherwise left to its first reader.
+- **Off.** With 0 (the default) `vk_pool_present` returns at once and no table field changes: every other path is the
+  code of before, and the existing mirror tests pass unchanged (`gfx-vk-pools-ahead-off`).
+
+The end of the run says (with the option on): `vk pool: mirrors made ahead (vk-mirror-ahead): N at N presents, X MiB
+copied then; N read through the mirror, X MiB of the rest copied whole at a first read, X MiB never read at the end`.
+
+Measurement: **to be measured by the coordinator** (not run by the developer: the game was not started). The route is
+the one of `#mirror-early`: the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s,
+2560x1440 full screen, FIFO, the performance monitor off, an idle machine, alternated runs of `--vk-mirror-ahead 0`
+(the default) and `--vk-mirror-ahead 1` (`MTF_VK_MIRROR_AHEAD=1`), three each, every run shown, both with
+`--vk-mirror-early 1`. Columns of that table plus: the court's first frame's copy MiB (the per-job timeline) and the
+end line's three numbers. Predicted: the court's first frame 65-90 ms against 88-128 ms (its 63-76 ms of recording
+stays), its GPU 15-30 ms against 28-59 ms, its copies below 25 MiB against 122.6 MiB, +0.7 ms of GPU work in each
+loading-screen present (no frame over 25 ms because of it), the VRAM peak up by at most the unread mirrors (0-300 MiB;
+the cap is 512 MiB). It would count as a regression: the court's first frame not shorter than the early-only runs'
+range; more frames over 25 ms on the Controls screen than the 1-8 of the spread; a VRAM peak more than 512 MiB higher;
+the end line reporting more than 100 MiB never read (the choice of pools wastes memory); or more MiB copied whole at a
+first read than made ahead (the loading screen is too short for the budget: raise it).
+
 ### Copy mode
 
 For a driver without `VK_EXT_external_memory_host` (both drivers tested have it: `docs/tested/README.md`; the mode
@@ -396,6 +470,9 @@ and when (`#mirror-refresh`); job is the way before 2026-12-11.
 mirror is made while the first job that reads it is recorded and that job reads it (`#mirror-early`); 0 makes it
 after that job, which reads the pool in place, as before.
 
+`--vk-mirror-ahead 0|1` (`MTF_VK_MIRROR_AHEAD`, default 0; a switch under Advanced, GPU memory, applies at the next
+start): with `use`, a few mirrors are made and filled at each present before a job reads them (`#mirror-ahead`).
+
 `--vk-pools-lazy 0|1|2` (`MTF_VK_POOLS_LAZY`, default 2; a menu choice under Advanced, GPU memory): 1 imports a
 pool without CPU access at the first command that addresses it as a buffer; 0 imports every pool when it is made, as
 before 2026-12-08; 2 as 1, and the pools the CPU can access by the helper thread (`#lazy-import`). A bare
@@ -418,7 +495,16 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   far into the pool, the CPU rewrites it, frame 2 reads only the pool's first granule, frame 3 the far block again and
   must draw the rewrite (the far granule's written page kept for it by the host while frame 2 asked only for its own).
   A third pass runs both with `use` and `--vk-mirror-early 1`: the same pictures, frame 1 drawn through a mirror made
-  during its recording, and early mirrors counted (none in the first two passes).
+  during its recording, and early mirrors counted (none in the first two passes). A fourth adds `--vk-mirror-ahead 1`:
+  the same pictures.
+- `gfx-vk-pools-ahead-first`, `-budget`, `-freed`, `-early`, `-lazy`, `-off` (`runtime/tests/test_vk_pools.c`): the
+  present's fill and a job's reads and refresh run by hand on the replay thread, each awaited, on pools of the test's
+  own memory with mirrors forced: a mirror made at a present and the first job copying none of it; a pool of zeros left
+  alone until written; pages rewritten after the fill drawn as written, one page copied each; a budget of
+  64 KiB respected at five presents, a pool read mid-fill copying the rest whole, with a rewrite in the part done and
+  in the rest; a pool finalized before its turn, after its fill, and in the middle of it, and its unread bytes given
+  back; early and ahead together; the helper (`--vk-pools-lazy 2`) held on a pool and not waited for; off doing
+  nothing and the first read copying the pool whole as before (skipped without a device or write tracking).
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
 - `gfx-vk-replay-pools-lazy`: `gfx-vk-replay` once with each `--vk-pools-lazy` (0, 1, 2), its read-back regions zeroed
@@ -467,18 +553,22 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   filled from staging, as the old port does) and ending committed runs early (the old port's frozen regions).
 - The whole-pool copies into new mirrors read the imports at 2.8-5.3 GB/s (198.7 MiB in 70 ms on the court's first
   frame, 258 MiB in 48 ms in the intro after it): they stay with `--vk-mirror-early` (43.6 of the court frame's 95 ms of
-  GPU work in the instrumented run of `#mirror-early`). Not done: making mirrors ahead, a few pools at each present of the loading screen,
-  as the old project does (`docs/research/pool-mirrors-old-and-totk.md`), which would take them off that frame.
+  GPU work in the instrumented run of `#mirror-early`). `--vk-mirror-ahead` makes them ahead, a few at each present of the loading
+  screen, as the old project does (`#mirror-ahead`; off by default until measured on the court).
+- `--vk-mirror-ahead` makes no mirror for a pool that holds only zeros at its turn (it looks again 30 presents
+  later), so a pool filled late in a load is made by its first reader; and it follows the game's creation order only,
+  so a load that makes many never-read pools first can use the unread cap (512 MiB) before the court's pools are
+  made: the end line's "never read" figure shows it.
 
 ## Code files
 
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_mem.c` | device memory blocks, buffers, upload arenas |
-| `runtime/gfx/vk/vk_pool.c` | pools: import (and when: `#lazy-import`), mirrors and their refresh, copy mode |
+| `runtime/gfx/vk/vk_pool.c` | pools: import (and when: `#lazy-import`), mirrors and their refresh, mirrors made ahead (`#mirror-ahead`), copy mode |
 | `runtime/gfx/vk/vk_pool_import.c`, `vk_pool_import.h` | `--vk-pools-lazy 2`: the helper thread and its queue |
-| `runtime/gfx/vk/vk_sync.c` | the command buffer of a job's mirror copies, submitted before the job's |
+| `runtime/gfx/vk/vk_sync.c` | the command buffer of a job's mirror copies, submitted before the job's; a present job's start calls `vk_pool_present` |
 | `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
 | `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
-| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes` |
+| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-off` |
