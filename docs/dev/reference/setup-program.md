@@ -48,6 +48,12 @@ An explicit engine selection needs its matching licence tick even if an earlier 
 
 `--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup.
 
+## Approval pictures
+
+`--demo <state> --language en|pt-BR` opens a synthetic snapshot without starting preparation.
+The demo uses the embedded interpreter or `MTF_SETUP_PYTHON`. On Windows a developer with Pillow
+can set `MTF_SETUP_CAPTURE` to a PNG path to paint a 1280 by 800 client off screen and exit.
+
 ## State machine
 
 Welcome loads the fresh plan. Continue opens Copy. Selecting a file or folder runs its check immediately.

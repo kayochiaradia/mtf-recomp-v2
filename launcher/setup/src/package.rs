@@ -17,16 +17,24 @@ pub struct Package {
 
 impl Package {
     pub fn locate(root: &Path, var: impl Fn(&str) -> Option<OsString>) -> Result<Self, (&'static str, PathBuf)> {
+        let python = Self::interpreter(root, &var)?;
+        let runner = var("MTF_SETUP_RUNNER").map(PathBuf::from).unwrap_or_else(|| root.join("tools/setup/run.py"));
+        if !runner.is_file() {
+            return Err(("runner", runner));
+        }
+        Ok(Self { root: root.into(), python, runner })
+    }
+    pub fn interpreter(
+        root: &Path,
+        var: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<PathBuf, (&'static str, PathBuf)> {
         let python = var("MTF_SETUP_PYTHON").map(PathBuf::from).unwrap_or_else(|| {
             root.join(if cfg!(windows) { "tools/python/python.exe" } else { "tools/python/bin/python3" })
         });
-        let runner = var("MTF_SETUP_RUNNER").map(PathBuf::from).unwrap_or_else(|| root.join("tools/setup/run.py"));
-        for (key, path) in [("python", &python), ("runner", &runner)] {
-            if !path.is_file() {
-                return Err((key, path.clone()));
-            }
+        if !python.is_file() {
+            return Err(("python", python));
         }
-        Ok(Self { root: root.into(), python, runner })
+        Ok(python)
     }
     pub fn command(&self) -> Command {
         #[cfg(unix)]

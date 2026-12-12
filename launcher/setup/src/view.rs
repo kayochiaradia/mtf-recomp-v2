@@ -1,0 +1,149 @@
+//! Localized widget data for the current page. The toolkit host receives no runner command line.
+//! doc: docs/dev/reference/setup-program.md#state-machine
+use crate::{
+    messages::{fill, problem, step, text},
+    model::{Model, Page},
+    options::Options,
+};
+use mtf_launcher_core::texts::{Texts, languages};
+use serde_json::{Value, json};
+
+fn clock(s: u64) -> String {
+    format!("{}:{:02}", s / 60, s % 60)
+}
+pub fn snapshot(m: &Model, o: &Options, t: &Texts) -> Value {
+    let label = |k: &str| text(t, k);
+    let page = match m.page {
+        Page::Welcome => "welcome",
+        Page::Copy => "copy",
+        Page::Location => "location",
+        Page::Engines => "engines",
+        Page::Progress => "progress",
+        Page::Confirm => "confirm",
+        Page::Done => "done",
+        Page::Failed => "failed",
+    };
+    let busy = m.work.is_some();
+    let mut rows = vec![];
+    let mut buttons = vec![];
+    let mut button = |id: &str, key: &str, on: bool| buttons.push(json!({"id":id,"text":label(key),"on":on}));
+    let mut row = |kind: &str, s: String| rows.push(json!({"kind":kind,"text":s}));
+    let gib = |v: u64| format!("{:.1}", v as f64 / (1u64 << 30) as f64);
+    match m.page {
+        Page::Welcome => {
+            row("body", label("intro"));
+            if let Some((need, _)) = m.space {
+                row(
+                    "metric",
+                    fill(t, "estimate", &[("min", &format!("{:.0}", (m.seconds / 60.).ceil())), ("gb", &gib(need))]),
+                );
+            }
+            button("next", "next", m.checked && !busy);
+        }
+        Page::Copy => {
+            if let Some(p) = &o.game {
+                row("path", p.display().to_string());
+            }
+            if m.checked {
+                row("success", label("verified"));
+            }
+            button("back", "back", !busy);
+            button("next", "next", m.checked && !busy);
+        }
+        Page::Location => {
+            row("path", o.install.display().to_string());
+            if let Some((need, free)) = m.space {
+                row("metric", fill(t, "space", &[("free", &gib(free)), ("need", &gib(need))]));
+            }
+            button("back", "back", !busy);
+            button("next", if m.repair { "repair" } else { "next" }, m.checked && !busy);
+        }
+        Page::Engines => {
+            button("back", "back", true);
+            button("next", if m.repair { "repair" } else { "install" }, true);
+        }
+        Page::Progress => {
+            row("body", step(t, &m.step));
+            if let Some((a, b)) = m.counts {
+                row("metric", format!("{a} / {b}"));
+            }
+            row("time", fill(t, "elapsed", &[("time", &clock(m.elapsed))]));
+            if let Some(s) = m.remaining {
+                row("time", fill(t, "remaining", &[("time", &clock(s))]));
+            }
+            button("cancel", "cancel", true);
+        }
+        Page::Confirm => {
+            row("body", label("confirm"));
+            button("resume", "back", true);
+            button("stop", "cancel", true);
+        }
+        Page::Done => {
+            row("path", o.install.display().to_string());
+            button("open", "open", true);
+            button("play", "play", true);
+        }
+        Page::Failed => {
+            button("clipboard", "clipboard", true);
+            button("next", "retry", true);
+        }
+    }
+    if busy && matches!(m.page, Page::Welcome | Page::Copy | Page::Location) {
+        row("time", label("busy"));
+    }
+    if let Some(issue) = &m.issue {
+        row("error", problem(t, issue));
+    }
+    if m.stalled {
+        row("error", label("stalled"));
+    }
+    if (m.stalled || m.page == Page::Failed) && !m.log.as_os_str().is_empty() {
+        row("path", m.log.display().to_string());
+    }
+    if !m.warnings.is_empty() {
+        row("subhead", label("warnings"));
+        for w in &m.warnings {
+            row("warning", problem(t, w));
+        }
+    }
+    let offers:Vec<_>=m.offers.values().map(|l|{
+        let caption=fill(t,"accept",&[("license",&l.license),("engine",&l.engine.to_uppercase()),("size",&format!("{:.1}",l.total_bytes as f64/1048576.))]);
+        json!({"id":l.engine,"caption":caption,"license":l.license,"url":l.license_url,"files":l.files.iter().map(|f|&f.name).collect::<Vec<_>>(),"checked":m.accepted.contains(&l.engine)})
+    }).collect();
+    let names: Vec<_> = languages().map(|c| (c, t.get(&format!("language.{c}")))).collect();
+    let nav: Vec<_> = ["welcome", "copy", "location", "engines", "progress"]
+        .into_iter()
+        .filter(|k| *k != "engines" || !m.offers.is_empty() || page == "engines")
+        .map(|k| (k, label(k)))
+        .collect();
+    json!({"page":page,"title":label(if page=="confirm"{"cancel"}else if page=="location" && m.repair{"repair"}else{page}),
+        "app":label("welcome"),"rows":rows,"buttons":buttons,"nav":nav,"offers":offers,"lang":t.language,"languages":names,
+        "language_label":label("language"),"drop":label("drop"),"file":label("file"),"folder":label("folder"),"details_label":label("details"),
+        "details":m.details.iter().cloned().collect::<Vec<_>>().join("\n"),"log":m.log,"busy":busy,"fraction":m.overall})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+    use std::path::Path;
+    #[test]
+    fn approval_states_have_localized_controls_actions_and_refusals() {
+        let o = Options::parse([], Path::new("MTF Recomp"), None).unwrap();
+        for lang in ["en", "pt-BR"] {
+            let t = Texts::setup(lang);
+            for &id in demo::STATES {
+                let v = snapshot(&demo::model(id).unwrap(), &o, &t);
+                assert!(!v.to_string().contains("launcher.setup."), "{id}/{lang}");
+                assert!(!v["buttons"].as_array().unwrap().is_empty());
+                if id.starts_with("copy-") && id != "copy-ok" {
+                    assert_eq!(v["rows"].as_array().unwrap().last().unwrap()["text"], problem(&t, id));
+                    assert_eq!(v["buttons"][1]["on"], false);
+                }
+                if id == "engines" {
+                    assert_eq!(v["offers"].as_array().unwrap().len(), 2);
+                    assert_eq!(v["offers"][0]["checked"], false);
+                }
+            }
+        }
+    }
+}

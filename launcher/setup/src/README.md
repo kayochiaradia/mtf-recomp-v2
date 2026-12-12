@@ -11,3 +11,7 @@
 - `payload.rs` installs the packaged runtime files under a folder lock.
 - `main.rs` chooses the interface language and dispatches the requested mode.
 - `model.rs` gates wizard transitions on preview results and derives progress and retry state.
+- `window.rs` owns the widget host, dispatches actions and schedules runner work on a cancellable thread.
+- `view.rs` turns the model into localized controls and text.
+- `widgets.py` draws those controls with Tk and sends input back over private pipes.
+- `demo.rs` supplies deterministic approval states without reading a game copy.

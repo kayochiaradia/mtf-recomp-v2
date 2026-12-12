@@ -1,4 +1,5 @@
 //! Exercise the shipped CLI with a stand-in Python runner. All writes stay in a disposable package.
+#![cfg(test)]
 use mtf_launcher_core::install::INSTALL_MARKER;
 use mtf_setup::payload;
 use std::{
