@@ -35,6 +35,17 @@ pub fn model(state: &str) -> Result<Model, Failure> {
     m.checked = true;
     m.seconds = 720.;
     m.space = Some((4 << 30, 32 << 30));
+    let data: serde_json::Value = serde_json::from_str(include_str!("../../../assets/vendor-runtimes.json"))
+        .map_err(|e| Failure::new("protocol", e, 112))?;
+    for row in data["runtimes"].as_array().into_iter().flatten().filter(|v| v["platform"] == "windows-x86_64") {
+        let mut question = row.clone();
+        let files: Vec<_> = row["files"].as_array().into_iter().flatten().filter(|v| v["planned"] != true).collect();
+        question["files"] = serde_json::json!(files);
+        question["total_bytes"] = files.iter().filter_map(|f| f["bytes"].as_u64()).sum::<u64>().into();
+        question["license_sha256"] = "demo".into();
+        let l: License = serde_json::from_value(question).map_err(|e| Failure::new("protocol", e, 112))?;
+        m.offers.insert(l.engine.clone(), l);
+    }
     m.page = match state {
         "welcome" => Page::Welcome,
         "copy-ok" => Page::Copy,
@@ -49,21 +60,7 @@ pub fn model(state: &str) -> Result<Model, Failure> {
             m.checked = false;
             Page::Location
         }
-        "engines" => {
-            let data: serde_json::Value = serde_json::from_str(include_str!("../../../assets/vendor-runtimes.json"))
-                .map_err(|e| Failure::new("protocol", e, 112))?;
-            for row in data["runtimes"].as_array().into_iter().flatten().filter(|v| v["platform"] == "windows-x86_64") {
-                let mut question = row.clone();
-                let files: Vec<_> =
-                    row["files"].as_array().into_iter().flatten().filter(|v| v["planned"] != true).collect();
-                question["files"] = serde_json::json!(files);
-                question["total_bytes"] = files.iter().filter_map(|f| f["bytes"].as_u64()).sum::<u64>().into();
-                question["license_sha256"] = "demo".into();
-                let l: License = serde_json::from_value(question).map_err(|e| Failure::new("protocol", e, 112))?;
-                m.offers.insert(l.engine.clone(), l);
-            }
-            Page::Engines
-        }
+        "engines" => Page::Engines,
         "done" | "done-warning" => Page::Done,
         "failed" => {
             m.issue = Some("translate-failed".into());
@@ -86,7 +83,11 @@ pub fn model(state: &str) -> Result<Model, Failure> {
         }
     }
     if state.ends_with("warning") {
-        m.warnings.push("vendor-network".into());
+        m.warnings.push(if state == "done-warning" {
+            ("vendor-network".into(), "DLSS".into())
+        } else {
+            ("memory-low".into(), String::new())
+        });
     }
     Ok(m)
 }

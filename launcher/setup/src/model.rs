@@ -45,7 +45,7 @@ pub struct Model {
     rates: VecDeque<f64>,
     sample: (u64, f64),
     pub stalled: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<(String, String)>,
     pub details: VecDeque<String>,
     pub log: PathBuf,
     pub issue: Option<String>,
@@ -202,8 +202,15 @@ impl Model {
                 Event::License(l) if self.work == Some(Work::Welcome) => {
                     self.offers.insert(l.engine.clone(), l);
                 }
-                Event::License(_) => self.warnings.push("vendor-license".into()),
-                Event::Warning { code, .. } => self.warnings.push(code),
+                Event::License(_) => self.warnings.push(("vendor-license".into(), String::new())),
+                Event::Warning { code, fields } => {
+                    let subject = fields["engine"]
+                        .as_str()
+                        .map(str::to_uppercase)
+                        .or_else(|| fields["file"].as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    self.warnings.push((code, subject));
+                }
                 Event::Error { code, step, text, log } => {
                     self.issue = Some(code);
                     if !log.is_empty() {

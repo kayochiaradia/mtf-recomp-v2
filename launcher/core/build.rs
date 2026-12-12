@@ -20,6 +20,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let mut launcher = BTreeMap::new();
         for (key, value) in texts {
+            if key == "launcher.title" {
+                setup.insert(key.clone(), value.clone());
+            }
             if key.starts_with("launcher.setup.") {
                 setup.insert(key, value);
             } else if key.starts_with("launcher.") {

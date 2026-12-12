@@ -102,14 +102,28 @@ pub fn snapshot(m: &Model, o: &Options, t: &Texts) -> Value {
     }
     if !m.warnings.is_empty() {
         row("subhead", label("warnings"));
-        for w in &m.warnings {
-            row("warning", problem(t, w));
+        for (code, subject) in &m.warnings {
+            let why = problem(t, code);
+            row("warning", if subject.is_empty() { why } else { format!("{subject} · {why}") });
         }
     }
-    let offers:Vec<_>=m.offers.values().map(|l|{
-        let caption=fill(t,"accept",&[("license",&l.license),("engine",&l.engine.to_uppercase()),("size",&format!("{:.1}",l.total_bytes as f64/1048576.))]);
-        json!({"id":l.engine,"caption":caption,"license":l.license,"url":l.license_url,"files":l.files.iter().map(|f|&f.name).collect::<Vec<_>>(),"checked":m.accepted.contains(&l.engine)})
-    }).collect();
+    let offers: Vec<_> = m
+        .offers
+        .values()
+        .map(|offer| {
+            let size = format!("{:.1}", offer.total_bytes as f64 / 1048576.);
+            let caption = fill(
+                t,
+                "accept",
+                &[("license", &offer.license), ("engine", &offer.engine.to_uppercase()), ("size", &size)],
+            );
+            let names: Vec<_> = offer.files.iter().map(|file| &file.name).collect();
+            json!({
+                "id": offer.engine, "caption": caption, "license": offer.license, "url": offer.license_url,
+                "files": names, "checked": m.accepted.contains(&offer.engine)
+            })
+        })
+        .collect();
     let names: Vec<_> = languages().map(|c| (c, t.get(&format!("language.{c}")))).collect();
     let nav: Vec<_> = ["welcome", "copy", "location", "engines", "progress"]
         .into_iter()
@@ -117,7 +131,7 @@ pub fn snapshot(m: &Model, o: &Options, t: &Texts) -> Value {
         .map(|k| (k, label(k)))
         .collect();
     json!({"page":page,"title":label(if page=="confirm"{"cancel"}else if page=="location" && m.repair{"repair"}else{page}),
-        "app":label("welcome"),"rows":rows,"buttons":buttons,"nav":nav,"offers":offers,"lang":t.language,"languages":names,
+        "brand":t.get("launcher.title"),"app":label("welcome"),"rows":rows,"buttons":buttons,"nav":nav,"offers":offers,"lang":t.language,"languages":names,
         "language_label":label("language"),"drop":label("drop"),"file":label("file"),"folder":label("folder"),"details_label":label("details"),
         "details":m.details.iter().cloned().collect::<Vec<_>>().join("\n"),"log":m.log,"busy":busy,"fraction":m.overall})
 }

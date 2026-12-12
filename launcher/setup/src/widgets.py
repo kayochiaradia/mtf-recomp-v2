@@ -77,9 +77,21 @@ class Widgets:
         self.style.configure("TProgressbar", background=self.lime, troughcolor=self.bg, borderwidth=0,
                              lightcolor=self.lime, darkcolor=self.lime)
         self.family = ""
+        self.root.bind_all("<FocusIn>", self.reveal_focus, add="+")
         self.root.bind_all("<MouseWheel>", self.wheel)
         self.root.bind_all("<Button-4>", lambda _: self.canvas.yview_scroll(-1, "units"))
         self.root.bind_all("<Button-5>", lambda _: self.canvas.yview_scroll(1, "units"))
+
+    def reveal_focus(self, event):
+        if not hasattr(self, "canvas") or not str(event.widget).startswith(str(self.canvas) + "."):
+            return
+        top = event.widget.winfo_rooty() - self.canvas.winfo_rooty()
+        bottom = top + event.widget.winfo_height()
+        first, last = self.canvas.yview()
+        height = max(1, self.canvas.winfo_height())
+        if top < 0 or bottom > height:
+            shift = top if top < 0 else bottom - height
+            self.canvas.yview_moveto(first + shift * (last - first) / height)
 
     def wheel(self, event):
         self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
@@ -128,7 +140,7 @@ class Widgets:
         rail.pack_propagate(False)
         if self.logo:
             tk.Label(rail, image=self.logo, bg=self.panel).pack(anchor="w", padx=22, pady=(28, 0))
-        self.label(rail, m["app"], 14, bold=True, wraplength=180).pack(fill="x", padx=22, pady=(26, 36))
+        self.label(rail, m["brand"], 14, bold=True, wraplength=180).pack(fill="x", padx=22, pady=(26, 36))
         active = "progress" if m["page"] in ("confirm", "failed", "done") else m["page"]
         for key, name in m["nav"]:
             selected = key == active
@@ -163,11 +175,12 @@ class Widgets:
             box.pack(fill="x", pady=(0, 10))
             self.label(box, offer["id"].upper(), 13, self.lime, bold=True).pack(anchor="w")
             name = offer["id"]
-            check = tk.Checkbutton(box, name=name, text=offer["caption"], anchor="w", justify="left",
+            selected = tk.BooleanVar(box, value=offer["checked"])
+            check = tk.Checkbutton(box, name=name, variable=selected, text=offer["caption"], anchor="w", justify="left",
                                    wraplength=570, command=lambda n=name: send("toggle", n),
                                    bg=self.panel, fg=self.fg, activebackground=self.panel, activeforeground=self.lime,
                                    selectcolor=self.bg, highlightcolor=self.warn, font=(self.family, 11))
-            (check.select if offer["checked"] else check.deselect)()
+            check.selection = selected  # Keep the Tcl variable alive while this widget exists.
             check.pack(fill="x", pady=3)
             self.label(box, " · ".join(offer["files"]), 9, self.dim, wraplength=575).pack(fill="x", pady=2)
             if offer["url"].startswith("https://"):
@@ -198,7 +211,8 @@ class Widgets:
         for i, item in enumerate(m["buttons"]):
             name = item["id"]
             self.button(foot, item["text"], lambda n=name: self.command(n), name,
-                        primary=i == len(m["buttons"]) - 1, enabled=item["on"]).pack(side="right" if i else "left")
+                        primary=i == len(m["buttons"]) - 1, enabled=item["on"]).pack(
+                            side="right" if i == len(m["buttons"]) - 1 else "left")
         self.canvas = tk.Canvas(right, name="scroll", bg=self.bg, bd=0, highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
         bar = ttk.Scrollbar(right, orient="vertical", command=self.canvas.yview)
@@ -251,6 +265,7 @@ def main():
     if capture:
         root.overrideredirect(True)
         root.tk.call("tk", "scaling", 4 / 3)
+        root.option_add("*insertOffTime", 0)
         root.attributes("-alpha", 0)
         root.geometry("1280x800+0+0")
     lines = queue.Queue()
@@ -260,6 +275,16 @@ def main():
         lines.put(None)
     threading.Thread(target=receive, daemon=True).start()
 
+    def save_capture():
+        from PIL import ImageGrab
+        root.focus_set()  # Captures use a fixed neutral focus, independent of foreground activation.
+        root.update()
+        image = ImageGrab.grab(window=root.winfo_id())
+        if image.size != (1280, 800) or image.getextrema()[0][0] == image.getextrema()[0][1]:
+            raise RuntimeError("Tk returned an empty client image")
+        image.save(capture)
+        send("close")
+
     def poll():
         while not lines.empty():
             m = lines.get_nowait()
@@ -268,13 +293,7 @@ def main():
                 return
             window.paint(m)
             if capture:
-                from PIL import ImageGrab
-                root.update()
-                image = ImageGrab.grab(window=root.winfo_id())
-                if image.size != (1280, 800) or image.getextrema()[0][0] == image.getextrema()[0][1]:
-                    raise RuntimeError("Tk returned an empty client image")
-                image.save(capture)
-                send("close")
+                root.after(200, save_capture)
         root.after(35, poll)
     def failed(exc, value, trace):
         import traceback

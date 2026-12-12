@@ -15,3 +15,4 @@ kept in `settings.toml` (`settings.md`).
 | `amiibo.md` | (phase 10) Using your own amiibo dumps: where they go, how to hold one to the reader, what is kept where, what is not read. |
 | `perf-monitor.md` | The performance monitor over the game (F10): its modes, where it sits, how to read it, what it costs. |
 | `controllers.md` | (phase 9) Controllers: which ones work and how each shows in the game, players, choosing who plays, face buttons, the keyboard's keys, vibration, gamepads the library does not know, what to do when something is wrong. |
+| [installing.md](installing.md) | Prepare a game copy, install or repair the game, and review the setup screens in English and Brazilian Portuguese. |
