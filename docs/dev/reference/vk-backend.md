@@ -219,7 +219,9 @@ once computes the fixed point even when a phi, memory store or call refers back 
   between precomputed values and can widen results around loops or early exits.
 - Loads from Function, Private or Output storage include all stores to the root variable and its initializer.
   Access chains and pointer copies keep the root and index dependencies. A pointer with several possible targets
-  includes candidate variables in its storage class. A direct store to a different varying contributes no Position edge.
+  includes candidate variables in its storage class. Function locals can belong to the current invocation or
+  one of its transitive callers. Locals in a sibling call have a different lifetime. A direct store to a different
+  varying contributes no Position edge.
 - Calls include every argument and every possible return. Formal parameters collect arguments from all call sites.
   Sharing a helper's graph between calls can widen its result. Uncalled functions contribute no stores.
 - A bank read includes the bank and the subscript's inputs. Constant struct offsets, array and matrix strides,
@@ -272,6 +274,89 @@ The reader rejects a missing footer and reports any partial final frame omitted 
 `vk_position_module.c` reads the interface and layouts, `vk_position_inputs.c` follows possible dependencies, and
 `vk_position_exact.c` follows the original single-path slice. Hooks are in `vk_backend.c`, `vk_exec.c`,
 `vk_exec_bind.c`, `vk_exec_xfer.c` and `vk_trace.c`. The report is `tools/gfx/temporal_facts.py`.
+
+### Previous position vertex variant
+
+`vk_spirv_previous` takes a valid translated vertex shader (words and binding metadata), the possible-input
+facts for those exact words, a mask of explicitly shared banks, previous descriptor bindings and a free output
+Location. It returns heap-owned SPIR-V words or a reason with an empty result. A successful bank-free shader
+sets `is_static`. Its attributes, built-ins and resource values still come from this draw.
+
+Supply one row per live descriptor view of each non-shared possible bank. The row identifies the NVN bank,
+its original binding in set zero, and the destination set and binding. A uniform block and a read-only word
+buffer for the same bank need separate destinations backed by the same previous bytes. Explicit sharing lets a
+caller reuse the current camera while supplying previous object transforms. Inputs and other resources retain
+their original declarations.
+
+A new entry function calls the original body, then its clone. The original functions, including their Position
+arithmetic, stores and precision decorations, are copied verbatim. The clone has its own reachable functions,
+labels, SSA results, Function storage and Private globals. Position writes go to a standalone float32 vec4,
+including writes through a component or a member of the built-in output block. The new Location inherits
+Position precision and invariance. Other output stores disappear from the clone, including transform feedback,
+point size and clip distances. Its retained arithmetic keeps the original precision decorations.
+
+Cloning whole functions costs an extra copy of their live instructions, plus declarations and the entry
+wrapper. Expressions used only by removed stores drop out. A forward two-way choice with empty arms and no
+live merge phi can take a constant edge. These rules let unrelated banks be read only by the original body.
+If retained control flow or local memory would still require a second read of such a bank, the rewrite refuses.
+
+Other refusals include unknown provenance, missing or colliding bindings, identifier or interface overflow,
+an occupied or unsupported output layout, a whole-block or unresolved Position pointer, a live read from
+another output, and unmodelled memory effects, instructions or module semantics. The supported input is
+the translator's vertex dialect. The caller owns device-specific descriptor, output-component and pipeline
+limits. Binding numbers must also fit the runtime's 16-bit binding representation.
+
+**The current position.** The new entry calls the original entry function, unchanged, before the clone. The
+module-level declarations and every original function are copied word for word (so are their `NoContraction`,
+`RelaxedPrecision` and `Invariant` decorations, in the same order); the tests compare the words, and the trial
+compares them on every cached module. What this guarantees: the instructions that compute the current position
+are the ones the original program has. What it does not: the driver compiles the new module as a whole and may
+schedule, fuse or order the same instructions differently from the original program. Vulkan promises equal results
+between two programs only for an output decorated `Invariant` in both with the same expression. The translator
+declares no `Invariant` on Position in any of the 6,915 cached vertex modules (it declares `NoContraction` on 6,782
+of them, which stops fused multiply-add changes), so a depth-EQUAL draw of this variant against the original's
+depth is a hypothesis for a GPU to confirm, not a guarantee. If it fails on a vendor, the remedy is to decorate
+Position `Invariant` in the translator for both programs, not to change this rewrite.
+
+**What is cloned.** The call tree from the entry. Constants, types, `Input` variables, built-ins, resource
+descriptors and non-previous banks are shared. `Private` variables and everything inside the functions are copied
+with their initialisers. A write the clone would make to anything other than its own `Private` and `Function`
+variables or the new output is a refusal (a store to storage or an image, an atomic, `OpCopyMemory`) or is dropped
+(a store to another output). A call that is passed an `Output` pointer is refused. Whole-block stores and loads of
+`gl_PerVertex` are refused. A function pointer or a selected pointer in the clone can only reach clones of
+`Function` variables.
+
+**What is unverified (needs the GPU).** Measure, on each vendor, with the variant drawn depth-EQUAL against the
+original program's depth over a real frame: (1) the count of fragments that fail the EQUAL test (must be zero;
+compare against the same count for the original program drawn twice); (2) the same under the validation layer;
+(3) the vector for an animated object against its known motion; (4) the draw's cost (the clone doubles the vertex
+arithmetic and adds bank reads; the module is about 57 % larger); (5) behaviour on AMD, Intel and the Steam Deck
+profile: none was tested. Also open: `facts.resources` non-zero means Position reads a texture or a storage buffer
+that this variant reads at its current contents, so the previous position is wrong for that program unless the
+integration supplies a previous copy of it (it has no table row for resources); the caller must treat such programs
+as unsupported or accept the error.
+
+**What the integration provides.** The `VkShader` words and bindings exactly as the pipeline uses them, the
+`vk_position_inputs` facts of those words (`may.reason` must be `POS_OK`), the previous descriptor rows, a free
+output Location below the device's limit, the shared-bank mask, and the draw: depth EQUAL, writes off, the
+variant's two positions turned into a vector in the fragment stage. A specialization constant in the position
+code, a unit of module semantics the rewrite does not know (execution modes other than transform feedback) and a
+module whose analysis is not `POS_OK` come back as a reason.
+
+**How to test.** `--selftest=gfx-vk-temporal-facts` builds synthetic modules, compares the original instructions
+and evaluates the dependency graph independently at Position and at the new Location (`vk_position_output_inputs`, the same analysis with a standalone output Location as its sink; only the checks use it). Distinct labels for previous
+bindings detect reads of the current bank in the clone. Every program of the analysis' soundness attacks is also
+offered to the rewrite, which must return a proven module or a reason. Cases with their own tests: a callee
+writing Position through a pointer parameter, Position written twice, a `Private` global with an initialiser changed
+before the position, a bank read whole and by a runtime index, two entry points, an execution mode, a binding
+collision (a bank view, a texture), a specialization constant, SPIR-V 1.4 interface lists, a bank value carried
+through two helper levels by a pointer, a store to or copy from `PointSize`. With `spirv-val` installed,
+`build/` scripts of the developer can validate the outputs; no gate step needs it. Trial (CPU only, the
+development PC, 2026-12-12, on the commit that adds this rewrite): all 6,915 cached vertex modules rewritten with a
+synthetic table, 0 refused, 6,915 re-analyses equal to the expected set (previous bindings plus shared inputs),
+6,915 `spirv-val --target-env vulkan1.3` passes, original bodies and declarations verbatim in all, no write outside
+the clone's own variables in any; size +57.3 % in total (+61.3 MB over 106.9 MB), median +5.5 KB (+51.6 %); the
+rewrite itself 0.95 s summed over all modules (about 0.14 ms each). Only tests call the rewrite.
 
 ### FidelityFX Vulkan
 

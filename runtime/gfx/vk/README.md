@@ -8,6 +8,7 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_position_inputs.c/.h` | Find all possible vertex Position sources through SSA, memory, calls and control flow. |
 | `vk_position_module.c/.h` | Index the SPIR-V interface and resolve direct access-chain byte layouts. |
 | `vk_position_exact.c` | Compute the comparison masks for a single provable path through the vertex shader. |
+| `vk_spirv_prev.c/.h` | Rewrite a translated vertex module to emit a second clip position using caller-selected previous banks. |
 | `vk_vendor_lib.c/.h` | Find a vendor's files together in the installed layout. |
 | `vk_present_slot.c/.h` | The provider display grid and its hysteresis on the host clock. |
 | `vk_latency.c/.h`, `vk_reflex.c`, `vk_anti_lag.c` | Driver latency providers (Reflex, Anti-Lag 2), submit and present ids; the interface is `base/latency.h` (`docs/dev/reference/latency.md`). |

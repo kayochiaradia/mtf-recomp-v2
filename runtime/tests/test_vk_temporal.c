@@ -1,7 +1,9 @@
 // A synthetic position slice and replay recorder, with two rectangles, depth-only shadow and a late HUD.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "selftest.h"
+#include "test_vk_previous.h"
 #include "vk/vk_temporal.h"
 
 // glslc -O: gl_Position = location0 * binding0.x; varying_color = binding1.y (two uniform vec4 blocks).
@@ -243,6 +245,7 @@ static Program fixture(void) {
     INST(&p, 32, idLocalF, 7, idF32);
     INST(&p, 32, idOutF, 3, idF32);
     INST(&p, 33, idVoidPtrFn, idVoid, idLocal, idV4);
+    INST(&p, 33, idX8, idVoid, idOutput); // void(Output vec4 pointer)
     INST(&p, 33, idVec0, idV4);
     INST(&p, 46, idV4, idNullV4);
     INST(&p, 43, idF32, idOneF, 0x3f800000);
@@ -297,12 +300,18 @@ static void choose(Program *p, int helper) {
     else
         INST(p, 62, idPosition, idResult);
 }
-static VkPositionFacts analyse(Program *p) {
-    VkBinding bindings[] = {
+static VkShader fixture_shader(Program *p) {
+    static VkBinding bindings[] = {
         {.binding = 0, .kind = VKB_UNIFORM_BANK, .bank = 5},  {.binding = 1, .kind = VKB_UNIFORM_BANK, .bank = 7},
         {.binding = 2, .kind = VKB_UNIFORM_BANK, .bank = 9},  {.binding = 3, .kind = VKB_UNIFORM_BANK, .bank = 13},
         {.binding = 4, .kind = VKB_UNIFORM_BANK, .bank = 10}, {.binding = 40, .kind = VKB_TEXTURE}};
-    VkShader vs = {.spv = p->words, .nspv = p->used, .nbind = sizeof bindings / sizeof *bindings, .bind = bindings};
+    return (VkShader){.spv = p->words, .nspv = p->used, .nbind = sizeof bindings / sizeof *bindings, .bind = bindings};
+}
+static VkPositionFacts analyse(Program *p) {
+    VkShader vs = fixture_shader(p);
+    // Every program of the soundness attacks is also offered to the previous-position rewrite: it must come back
+    // proven (its own analysis agrees on the output) or refused with a reason, never wrong.
+    st_previous_any(vs);
     return vk_position_inputs(&vs);
 }
 static void branches(void) {
@@ -322,6 +331,7 @@ static void branches(void) {
         if (!helper) INST(&p, 253);
         INST(&p, 56);
         VkPositionFacts facts = analyse(&p);
+        st_previous(fixture_shader(&p), 0);
         CHECK_EQ(facts.may.reason, POS_OK);
         // The helper also takes the varying as an unused argument (conservative call rule).
         CHECK_EQ(facts.may.banks, 0x2a0u | (helper ? 1u << 13 : 0));
@@ -347,6 +357,372 @@ static void varying_branch(void) {
     CHECK_EQ(facts.may.reason, POS_OK);
     CHECK_EQ(facts.may.banks, 1u << 13);
     CHECK_EQ(facts.may.attributes, 4);
+    st_previous(fixture_shader(&p), 0);
+}
+
+static void previous_camera(void) {
+    Program p = fixture();
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    read_bank(&p, idBank7, idOne, idBPtr, idB);
+    INST(&p, 129, idV4, idResult, idA, idB);
+    INST(&p, 62, idPosition, idResult);
+    INST(&p, 253);
+    INST(&p, 56);
+    st_previous(fixture_shader(&p), 1u << 5);
+
+    // Capture the other varying through Xfb. The new Location must receive no capture decorations.
+    Program xfb = p;
+    xfb.used = 5;
+    for (unsigned k = 5; k < p.used; k += p.words[k] >> 16) {
+        unsigned op = p.words[k] & 65535, n = p.words[k] >> 16;
+        if (op == 14) INST(&xfb, 17, 53); // TransformFeedback
+        if (op == 19) {
+            INST(&xfb, 71, idPosition, 18); // Invariant
+            INST(&xfb, 71, idResult, 42); // NoContraction
+            INST(&xfb, 71, idVarying, 36, 0);
+            INST(&xfb, 71, idVarying, 37, 16);
+            INST(&xfb, 71, idVarying, 35, 0);
+        }
+        if (op == 253) INST(&xfb, 62, idVarying, idA);
+        memcpy(xfb.words + xfb.used, p.words + k, n * sizeof *p.words);
+        xfb.used += n;
+        if (op == 15) INST(&xfb, 16, idMain, 11); // Xfb
+    }
+    st_previous(fixture_shader(&xfb), 1u << 5);
+}
+
+// Two descriptor types expose one NVN bank. Both must reference the previous bytes at their own bindings.
+static void previous_bank_views(void) {
+    Program template = fixture(), p = template;
+    p.used = 5;
+    for (unsigned k = 5; k < template.used; k += template.words[k] >> 16) {
+        const uint32_t *i = template.words + k;
+        unsigned n = i[0] >> 16;
+        if ((i[0] & 65535) == 59 && i[2] == idBank7) {
+            INST(&p, 32, idX0, 12, idBlock);
+            INST(&p, 32, idX1, 12, idV4);
+            INST(&p, 59, idX0, idBank7, 12);
+        } else {
+            memcpy(p.words + p.used, i, n * sizeof *i);
+            p.used += n;
+        }
+    }
+    read_bank(&p, idBank5, idZero, idAPtr, idA);
+    INST(&p, 65, idX1, idBPtr, idBank7, idZero, idOne);
+    INST(&p, 61, idV4, idB, idBPtr);
+    INST(&p, 129, idV4, idResult, idA, idB);
+    INST(&p, 62, idPosition, idResult);
+    INST(&p, 253);
+    INST(&p, 56);
+    VkBinding views[] = {{.kind = VKB_UNIFORM_BANK, .bank = 5}, {.kind = VKB_BANK_WORDS, .binding = 1, .bank = 5}};
+    VkShader shader = {.spv = p.words, .nspv = p.used, .bind = views, .nbind = 2};
+    st_previous(shader, 0);
+    VkPositionFacts f = vk_position_inputs(&shader);
+    VkPreviousBinding one = {.bank = 5, .binding = 16};
+    VkPreviousModule v = vk_spirv_previous(&shader, &f, 0, &one, 1, 12);
+    CHECK(!v.words && v.reason && !strcmp(v.reason, "missing previous binding"));
+    free(v.words);
+}
+
+static void previous_memory_refusals(void) {
+    const char *const reasons[] = {"read of another output", "unrelated bank needed by cloned control or memory",
+                                   "memory access operands", "unsupported cloned instruction"};
+    for (unsigned j = 0; j < sizeof reasons / sizeof *reasons; j++) {
+        Program p = fixture();
+        read_bank(&p, idBank5, idZero, idAPtr, idA);
+        if (j == 0) {
+            INST(&p, 62, idVarying, idA);
+            INST(&p, 61, idV4, idB, idVarying);
+            INST(&p, 62, idPosition, idB);
+        } else {
+            if (j == 1) {
+                read_bank(&p, idBank7, idOne, idBPtr, idB);
+                INST(&p, 62, idState, idB);
+            } else if (j == 2) {
+                INST(&p, 61, idV4, idB, idAPtr, 2, 16); // Aligned 16
+            } else {
+                INST(&p, 61, idU32, idIndexValue, idIndex);
+                INST(&p, 338, idU32, idResult, idThree, idIndexValue);
+                INST(&p, 112, idF32, idComp, idResult);
+                INST(&p, 80, idV4, idB, idComp, idComp, idComp, idComp);
+                INST(&p, 62, idState, idB);
+            }
+            INST(&p, 62, idPosition, idA);
+        }
+        INST(&p, 253);
+        INST(&p, 56);
+        VkShader s = fixture_shader(&p);
+        VkPositionFacts f = vk_position_inputs(&s);
+        CHECK_EQ(f.may.reason, POS_OK);
+        VkPreviousModule v = vk_spirv_previous(&s, &f, f.may.banks, NULL, 0, 12);
+        CHECK(!v.words && v.reason && !strcmp(v.reason, reasons[j]));
+        free(v.words);
+    }
+}
+
+// ---- Attacks on the previous-position rewrite itself ----
+#define W(n, op) ((uint32_t)(n) << 16 | (op))
+static void splice(Program *p, unsigned at, unsigned remove, const uint32_t *words, unsigned n) {
+    if (p->used - remove + n > sizeof p->words / sizeof *p->words) {
+        CHECK(0);
+        return;
+    }
+    memmove(p->words + at + n, p->words + at + remove, (p->used - at - remove) * sizeof *words);
+    memcpy(p->words + at, words, n * sizeof *words);
+    p->used = p->used - remove + n;
+}
+static unsigned find_op(const Program *p, unsigned op, unsigned id) {
+    for (unsigned k = 5; k < p->used; k += p->words[k] >> 16)
+        if ((p->words[k] & 65535) == op && (!id || p->words[k + 1] == id || p->words[k + 2] == id)) return k;
+    CHECK(0);
+    return 0;
+}
+static void refuse_with(Program *p, uint32_t shared, const char *reason) {
+    VkShader vs = fixture_shader(p);
+    VkPositionReason analysis;
+    VkPreviousModule v = st_previous_try(vs, shared, &analysis);
+    CHECK_EQ(analysis, POS_OK);
+    CHECK(!v.words && v.reason && !strcmp(v.reason, reason));
+    if (v.reason && strcmp(v.reason, reason)) printf("  got refusal '%s', wanted '%s'\n", v.reason, reason);
+    free(v.words);
+}
+// Count the stores the cloned section makes into the new Location 12 variable.
+static unsigned stores_to_new_output(const VkPreviousModule *v) {
+    uint32_t out = 0;
+    for (size_t k = 5; k < v->count; k += v->words[k] >> 16)
+        if ((v->words[k] & 65535) == 71 && v->words[k + 2] == 30 && v->words[k + 3] == 12) out = v->words[k + 1];
+    unsigned n = 0;
+    for (size_t k = 5; k < v->count; k += v->words[k] >> 16)
+        n += (v->words[k] & 65535) == 62 && v->words[k + 1] == out;
+    return n;
+}
+static void finish(Program *p) {
+    INST(p, 253);
+    INST(p, 56);
+}
+
+static void previous_attacks(void) {
+    // A callee writes Position through a pointer parameter. The pointer cannot be redirected: refuse.
+    Program p = fixture();
+    INST(&p, 57, idVoid, idX0, idHelper, idPosition);
+    finish(&p);
+    INST(&p, 54, idVoid, idHelper, 0, idX8);
+    INST(&p, 55, idOutput, idX1);
+    INST(&p, 248, idEntry);
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 62, idX1, idA);
+    finish(&p);
+    refuse_with(&p, 0, "unsupported Position pointer");
+
+    // Position written twice: both stores stay, in order (the last write wins in the clone as in the original).
+    p = fixture();
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    read_bank(&p, idBank7, idOne, idBPtr, idB);
+    INST(&p, 62, idPosition, idA);
+    INST(&p, 62, idPosition, idB);
+    finish(&p);
+    st_previous(fixture_shader(&p), 0);
+    VkPositionReason analysis;
+    VkPreviousModule v = st_previous_try(fixture_shader(&p), 0, &analysis);
+    CHECK(v.words != NULL);
+    if (v.words) {
+        CHECK_EQ(stores_to_new_output(&v), 2);
+    }
+    free(v.words);
+
+    // A Private global with an initializer, changed on one path before Position: the clone gets its own copy with
+    // the same initializer, and the original's variable is never written by the clone (checked by the structure test).
+    p = fixture();
+    unsigned at = find_op(&p, 59, idState);
+    const uint32_t init[] = {W(5, 59), idPrivatePtr, idState, 6, idUnitV4};
+    splice(&p, at, 4, init, 5);
+    control_word(&p);
+    INST(&p, 171, idBool, idCond, idTemp, idZero);
+    INST(&p, 247, idMerge, 0);
+    INST(&p, 250, idCond, idLeft, idMerge);
+    INST(&p, 248, idLeft);
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 62, idState, idA);
+    INST(&p, 249, idMerge);
+    INST(&p, 248, idMerge);
+    INST(&p, 61, idV4, idX0, idState);
+    INST(&p, 62, idPosition, idX0);
+    finish(&p);
+    st_previous(fixture_shader(&p), 0);
+    v = st_previous_try(fixture_shader(&p), 0, &analysis);
+    unsigned initialised = 0;
+    for (size_t k = 5; v.words && k < v.count; k += v.words[k] >> 16)
+        initialised += (v.words[k] & 65535) == 59 && v.words[k] >> 16 == 5 && v.words[k + 4] == idUnitV4;
+    CHECK_EQ(initialised, 2);
+    free(v.words);
+
+    // One bank read both whole (a struct load) and through a runtime index: one previous view serves both.
+    p = fixture();
+    INST(&p, 61, idBlock, idX0, idBank5);
+    INST(&p, 81, idV4, idA, idX0, 0, 1);
+    INST(&p, 61, idU32, idIndexValue, idIndex);
+    read_bank(&p, idBank5, idIndexValue, idAPtr, idB);
+    INST(&p, 129, idV4, idResult, idA, idB);
+    INST(&p, 62, idPosition, idResult);
+    finish(&p);
+    st_previous(fixture_shader(&p), 0);
+
+    // Two entry points in one module cannot name one wrapper.
+    p = fixture();
+    p = fixture();
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 62, idPosition, idA);
+    finish(&p);
+    INST(&p, 54, idVoid, idHelper, 0, idVoidFn);
+    INST(&p, 248, idEntry);
+    finish(&p);
+    const uint32_t second[] = {W(6, 15), 0, idHelper, 0x6e69616d, 0, idPosition};
+    unsigned first_entry = find_op(&p, 15, 0);
+    splice(&p, first_entry + (p.words[first_entry] >> 16), 0, second, 6);
+    VkPreviousModule two = st_previous_try(fixture_shader(&p), 0, &analysis);
+    CHECK(!two.words && two.reason);
+    free(two.words);
+
+    // Execution modes other than Xfb change what the wrapper must declare: refused.
+    p = fixture();
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 62, idPosition, idA);
+    finish(&p);
+    const uint32_t mode[] = {W(4, 16), idMain, 4461, 32}; // SignedZeroInfNanPreserve
+    first_entry = find_op(&p, 15, 0);
+    splice(&p, first_entry + (p.words[first_entry] >> 16), 0, mode, 4);
+    refuse_with(&p, 0, "unsupported module semantics");
+
+    // A table row on the descriptor of a non-bank resource, or on another bank's binding, collides.
+    p = fixture();
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 62, idPosition, idA);
+    finish(&p);
+    VkShader vs = fixture_shader(&p);
+    VkPositionFacts f = vk_position_inputs(&vs);
+    VkPreviousBinding row = {.bank = 5, .source_binding = 0, .set = 0, .binding = 40};
+    v = vk_spirv_previous(&vs, &f, 0, &row, 1, 12);
+    CHECK(!v.words && v.reason && !strcmp(v.reason, "descriptor collision"));
+    row.binding = 1; // bank 7's binding
+    v = vk_spirv_previous(&vs, &f, 0, &row, 1, 12);
+    CHECK(!v.words && v.reason && !strcmp(v.reason, "descriptor collision"));
+    row.binding = 4; // bank 10's binding (not read by the position, but declared in the module)
+    v = vk_spirv_previous(&vs, &f, 0, &row, 1, 12);
+    CHECK(!v.words && v.reason && !strcmp(v.reason, "descriptor collision"));
+
+    // A specialization constant in the position arithmetic is outside the analysis (the value is chosen at pipeline
+    // creation), so the rewrite is refused through the analysis' own verdict.
+    p = fixture();
+    const uint32_t spec_decoration[] = {W(4, 71), idX6, 1, 7};
+    splice(&p, find_op(&p, 71, 0), 0, spec_decoration, 4);
+    const uint32_t spec[] = {W(4, 50), idF32, idX6, 0x3f800000};
+    splice(&p, find_op(&p, 54, 0), 0, spec, 4);
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 142, idV4, idResult, idA, idX6);
+    INST(&p, 62, idPosition, idResult);
+    finish(&p);
+    v = st_previous_try(fixture_shader(&p), 0, &analysis);
+    CHECK(!v.words && v.reason);
+    if (analysis == POS_OK) printf("analysis accepted a specialization constant: %s\n", v.reason);
+    free(v.words);
+
+    // A bank value carried through two helper levels by a pointer parameter into the caller's local (the analysis'
+    // Function-pointer scope covers the whole caller stack, not only the direct caller).
+    p = fixture();
+    INST(&p, 59, idLocal, idX0, 7); // variables first: the validator wants them at the head of the block
+    varying(&p);
+    INST(&p, 62, idX0, idNullV4);
+    read_bank(&p, idBank7, idOne, idBPtr, idB);
+    INST(&p, 57, idVoid, idX1, idHelper, idX0, idB);
+    INST(&p, 61, idV4, idX2, idX0);
+    INST(&p, 62, idPosition, idX2);
+    finish(&p);
+    INST(&p, 54, idVoid, idHelper, 0, idVoidPtrFn);
+    INST(&p, 55, idLocal, idX3);
+    INST(&p, 55, idV4, idX4);
+    INST(&p, 248, idEntry);
+    INST(&p, 57, idVoid, idX5, idWriter, idX3, idX4);
+    finish(&p);
+    INST(&p, 54, idVoid, idWriter, 0, idVoidPtrFn);
+    INST(&p, 55, idLocal, idX6);
+    INST(&p, 55, idV4, idX7);
+    INST(&p, 248, idRight);
+    INST(&p, 62, idX6, idX7);
+    finish(&p);
+    CHECK_EQ(analyse(&p).may.banks, 1u << 7);
+    st_previous(fixture_shader(&p), 0);
+
+    // SPIR-V 1.4 lists every global in the entry interface: the wrapper must list the clones too.
+    p = fixture();
+    p.words[1] = 0x10400;
+    read_bank(&p, idBank5, idOne, idAPtr, idA);
+    INST(&p, 61, idV4, idB, idState);
+    INST(&p, 129, idV4, idResult, idA, idB);
+    INST(&p, 62, idState, idResult);
+    INST(&p, 62, idPosition, idResult);
+    finish(&p);
+    const uint32_t entry[] = {W(10, 15), 0, idMain, 0x6e69616d, 0, idPosition, idVarying, idIndex, idBank5, idState};
+    at = find_op(&p, 15, 0);
+    splice(&p, at, p.words[at] >> 16, entry, 10);
+    st_previous(fixture_shader(&p), 0);
+    v = st_previous_try(fixture_shader(&p), 0, &analysis);
+    CHECK(v.words != NULL);
+    if (v.words) {
+        unsigned in_list = 0, globals = 0;
+        for (size_t k = 5; k < v.count; k += v.words[k] >> 16) {
+            if ((v.words[k] & 65535) == 59 && v.words[k + 3] != 7 && v.words[k + 2] >= idEndId) {
+                globals++;
+                for (size_t j = 5; j < v.count; j += v.words[j] >> 16)
+                    if ((v.words[j] & 65535) == 15)
+                        for (unsigned n = 5; n < (v.words[j] >> 16); n++) in_list += v.words[j + n] == v.words[k + 2];
+            }
+        }
+        CHECK_EQ(globals, 3); // the previous bank view, the Private copy and the new output
+        CHECK_EQ(in_list, globals);
+    }
+    free(v.words);
+}
+// Writes into the other members of gl_PerVertex (PointSize here) must never reach the clone, by a store or by a copy.
+static void previous_other_members(void) {
+    uint32_t module[sizeof fullscreen / 4 + 16];
+    size_t tail = sizeof fullscreen / 4 - 2; // before Return and FunctionEnd
+    memcpy(module, fullscreen, tail * 4);
+    module[3] = 0x2d;
+    const uint32_t point_size[] = {W(5, 65), 0x1d, 0x2a, 0xd, 0x13, W(3, 62), 0x2a, 0x25};
+    memcpy(module + tail, point_size, sizeof point_size);
+    size_t used = tail + sizeof point_size / 4;
+    module[used] = fullscreen[tail];
+    module[used + 1] = fullscreen[tail + 1];
+    VkShader vs = {.spv = module, .nspv = used + 2};
+    st_previous(vs, 0);
+    VkPositionReason analysis;
+    VkPreviousModule v = st_previous_try(vs, 0, &analysis);
+    CHECK(v.words != NULL);
+    free(v.words);
+
+    // A copy of memory from Position.z into PointSize and a read of PointSize into Position.x are both refused.
+    const uint32_t copy[] = {W(3, 63), 0x2a, 0x27};
+    memcpy(module + used, copy, sizeof copy);
+    used += 3;
+    module[used] = fullscreen[tail];
+    module[used + 1] = fullscreen[tail + 1];
+    vs.nspv = used + 2;
+    v = st_previous_try(vs, 0, &analysis);
+    // The analysis already gives up on OpCopyMemory (POS_MEMORY); the rewrite's own check is the second line.
+    CHECK(!v.words && v.reason);
+    free(v.words);
+    used -= 3;
+    const uint32_t read[] = {W(4, 61), 0x6, 0x2b, 0x2a, W(3, 62), 0x27, 0x2b};
+    memcpy(module + used, read, sizeof read);
+    used += 7;
+    module[used] = fullscreen[tail];
+    module[used + 1] = fullscreen[tail + 1];
+    module[3] = 0x2d;
+    vs.nspv = used + 2;
+    v = st_previous_try(vs, 0, &analysis);
+    CHECK_EQ(analysis, POS_OK);
+    CHECK(!v.words && v.reason && !strcmp(v.reason, "read of another output"));
+    free(v.words);
 }
 static void skin_loop(void) {
     Program p = fixture();
@@ -379,6 +755,7 @@ static void skin_loop(void) {
     CHECK_EQ(facts.may.banks, 0x2a0);
     CHECK_EQ(facts.may.attributes, 4);
     CHECK_EQ(facts.whole, 1u << 7);
+    st_previous(fixture_shader(&p), 0);
 }
 // A pointer formal may refer to either caller variable. Both variables' stores participate in the summary.
 static void pointer_argument(void) {
@@ -403,6 +780,7 @@ static void pointer_argument(void) {
     VkPositionFacts facts = analyse(&p);
     CHECK_EQ(facts.may.reason, POS_OK);
     CHECK_EQ(facts.may.banks, 0xa0u);
+    st_previous(fixture_shader(&p), 1u << 5); // camera stays current, object bank comes from the previous draw
 }
 static void matrix_column(void) {
     Program p = fixture();
@@ -416,6 +794,7 @@ static void matrix_column(void) {
     CHECK_EQ(facts.whole, 0);
     CHECK_EQ(facts.first[10], 36);
     CHECK_EQ(facts.end[10], 88); // four scalar reads at byte 36, 52, 68 and 84
+    st_previous(fixture_shader(&p), 0);
 }
 static void memory_and_resource(void) {
     Program p = fixture();
@@ -435,6 +814,7 @@ static void memory_and_resource(void) {
     CHECK_EQ(facts.first[5], 64);
     CHECK_EQ(facts.end[5], 80);
     CHECK_EQ(facts.exact.reason, POS_MEMORY);
+    st_previous(fixture_shader(&p), 0);
 
     p = fixture();
     INST(&p, 61, idImage, idImageValue, idTexture);
@@ -446,6 +826,7 @@ static void memory_and_resource(void) {
     CHECK_EQ(facts.may.reason, POS_OK);
     CHECK_EQ(facts.may.banks, 0);
     CHECK(facts.resources == (UINT64_C(1) << 40));
+    st_previous(fixture_shader(&p), 0);
     CHECK(facts.exact.reason != POS_OK);
 
     p = fixture();
@@ -754,12 +1135,20 @@ static void census(Cpu *c) {
                           {.kind = VKB_UNIFORM_BANK, .bank = 9, .binding = 1}};
     VkShader vs = {.spv = vertex, .nspv = sizeof vertex / 4, .bind = binds, .nbind = 2, .key = "synthetic-vs"};
     VkShader triangle = {.spv = fullscreen, .nspv = sizeof fullscreen / sizeof *fullscreen};
+    st_previous(triangle, 0);
+    st_previous(vs, 0);
+    st_previous_refusals(vs);
     VkPositionInputs generated = vk_position_exact(&triangle);
     CHECK_EQ(generated.reason, POS_OK);
     CHECK_EQ(generated.banks, 0);
     CHECK_EQ(generated.attributes, 0);
     CHECK_EQ(generated.builtins, 1);   // VertexIndex
     matrix_column();
+    previous_camera();
+    previous_bank_views();
+    previous_memory_refusals();
+    previous_attacks();
+    previous_other_members();
     pointer_argument();
     branches();
     varying_branch();

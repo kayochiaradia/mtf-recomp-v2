@@ -4,6 +4,7 @@ One row per fixed bug: what was seen, the first thing to check when it is seen a
 
 | Seen | First check | Cause | Fix |
 |---|---|---|---|
+| A previous-position dependency check reports both current and previous banks through a helper's Function pointer | Compare the owners of the candidate local variables with the helper's callers | The conservative alias search included locals from sibling calls | `vk_position_inputs.c` limits Function-storage candidates to possible caller stacks. [Previous position](reference/vk-backend.md#previous-position-vertex-variant) |
 | The setup window's sidebar shows a small grid of thin outlined rectangles at its foot, like a control drawn without its text | Look at the picture: no widget is there, and the language picker is on the Welcome page only | A decorative court drawn with outline strokes in `rail`; at that size and contrast it read as a broken widget | `launcher/setup/src/screen.rs` `rail` no longer draws it |
 | The two licence cards on the engines page end at different heights | The pictures `docs/images/setup/*-engines.png` | Each card took the height of its own text | `launcher/setup/src/screen.rs` `offer` takes the row's tallest height, measured in a first egui pass and applied in the repeat |
 | A debug setup build panics after painting its first frame | Read the epaint diagnostic about unapplied texture deltas | The painter uploaded and freed the textures but dropped the delta without acknowledging it | `launcher/setup/src/capture.rs` clears the applied delta in the shared render path |
