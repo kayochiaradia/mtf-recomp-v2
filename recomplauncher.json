@@ -129,6 +129,35 @@
       }
     },
     {
+      "id": "vrr",
+      "label": "Display with VRR",
+      "group": "Display",
+      "help": "Automatic keeps fixed-display timing when the system cannot confirm VRR. Choose Yes if VRR is active on this display.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "vrr": "\"auto\""
+          }
+        },
+        {
+          "label": "Yes",
+          "set": {
+            "vrr": "\"on\""
+          }
+        },
+        {
+          "label": "No",
+          "set": {
+            "vrr": "\"off\""
+          }
+        }
+      ],
+      "defaults": {
+        "vrr": "\"auto\""
+      }
+    },
+    {
       "id": "low-latency",
       "label": "Low latency",
       "group": "Display",
