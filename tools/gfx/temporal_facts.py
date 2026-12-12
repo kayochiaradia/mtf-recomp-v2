@@ -1,0 +1,387 @@
+"""Summarise a temporal census by observed screen family, pass and device viewport.
+
+Use the picture or route annotation to name a screen. The same compositor serves several cameras.
+Run: uv run python tools/gfx/temporal_facts.py RUN-temporal-facts.tsv --family singles-serve --frames 5500:5531
+Stdout is TSV. Counts refer to recorded NVN draw commands. The input and any saved report belong in the log folder.
+"""
+
+import argparse
+import csv
+import math
+import struct
+import sys
+import warnings
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+COLUMNS = (
+    "event frame pass draw rect scissor colors color_fmt depth depth_fmt extent test write compare clear range "
+    "clip blend program vs fs last_stage composite vs_banks position_banks attributes builtins "
+    "geometry vb ib sampled bank address size bytes"
+).split()
+COMPARE = "NEVER LESS EQUAL LEQUAL GREATER NOT_EQUAL GEQUAL ALWAYS".split()
+UNKNOWN = "unknown"
+
+
+def mask_names(mask, prefix):
+    if mask == UNKNOWN:
+        return UNKNOWN
+    bits = int(mask, 16)
+    return "+".join(f"{prefix}{i}" for i in range(32) if bits >> i & 1) or "none"
+
+
+def frames(path):
+    """Deliver only presented frames. Match bank references before discarding each frame's literals."""
+    rows, literals, clears = [], {}, defaultdict(list)
+    number = None
+    ended = False
+    # Word-addressed storage banks may exceed the default 128 KiB CSV limit when encoded as hex.
+    csv.field_size_limit(sys.maxsize)
+    with path.open(encoding="utf-8", newline="") as f:
+        table = csv.DictReader(f, delimiter="\t")
+        if table.fieldnames != COLUMNS:
+            raise ValueError("unexpected temporal census header")
+        for r in table:
+            if ended or None in r or None in r.values():
+                raise ValueError(f"malformed row {table.line_num}")
+            event, frame, draw = r["event"], int(r["frame"]), int(r["draw"])
+            if number is not None and number != frame:
+                raise ValueError("frame changed without a present")
+            number = frame
+            if event == "draw":
+                if draw != len(rows) + 1:
+                    raise ValueError("missing or repeated draw")
+                r["blocks"] = {}
+                r["clear"] = clear_value(r, clears[r["depth"]])
+                rows.append(r)
+            elif event == "bank":
+                if not rows or draw != len(rows) or r["pass"] != rows[-1]["pass"]:
+                    raise ValueError("bank without its draw")
+                bank, data = r["bank"], r["bytes"]
+                if data.startswith("@"):
+                    data = literals[int(data[1:]), bank]
+                elif data in ("-", UNKNOWN):
+                    data = None
+                else:
+                    data = bytes.fromhex(data)
+                    size = int(r["size"])
+                    if len(data) != (min(4, size) if bank == "fs.c5" else size):
+                        raise ValueError("incomplete bank snapshot")
+                    literals[draw, bank] = data
+                rows[-1]["blocks"][bank] = (r["address"], int(r["size"]), data)
+            elif event == "clear":
+                clears[r["depth"]].append(r)
+            elif event == "present":
+                if len(rows) != draw:
+                    raise ValueError("present draw count differs")
+                yield frame, rows, r["colors"]
+                rows, literals, clears = [], {}, defaultdict(list)
+                number = None
+            elif event == "end":
+                if rows or clears:
+                    warnings.warn(f"frame {frame} ended before present; omitting its {len(rows)} draws", stacklevel=2)
+                ended = True
+            else:
+                raise ValueError(f"unrecognised event {event!r}")
+    if not ended:
+        raise ValueError("missing end row; repeat the capture through shutdown")
+
+
+def clear_value(draw, clears):
+    if not clears or draw["depth_fmt"] == "0" or "|" in draw["rect"] or "|" in draw["scissor"]:
+        return UNKNOWN
+    x, y, w, h = map(float, draw["rect"].split(","))
+    sx, sy, sw, sh = map(int, draw["scissor"].split(","))
+    width, height, layers = map(int, draw["extent"].split(","))
+    left, right = max(0, sx, min(x, x + w)), min(width, sx + sw, max(x, x + w))
+    top, bottom = max(0, sy, min(y, y + h)), min(height, sy + sh, max(y, y + h))
+    if right <= left or bottom <= top:
+        return UNKNOWN
+    for c in reversed(clears):
+        cx, cy, cw, ch = map(int, c["rect"].split(","))
+        layer, count = map(int, c["geometry"].split(","))
+        if cx >= right or cy >= bottom or cx + cw <= left or cy + ch <= top:
+            continue
+        if cx <= left and cy <= top and cx + cw >= right and cy + ch >= bottom and layer == 0 and count >= layers:
+            return c["clear"]
+        return UNKNOWN
+    return UNKNOWN
+
+
+def targets(draw):
+    return {v.split(":", 1)[1] for v in draw["colors"].split(",") if v and not v.endswith(":-")}
+
+
+def passes(rows, window):
+    """Follow each window compositor's last source writer, respecting overwrites and split-view draw order."""
+    last, posts = {}, set()
+    for idx, r in enumerate(rows):
+        reads = set(r["sampled"].split(",")) - {"", "-"}
+        if r["composite"] == "1" and any(v.startswith(window + ":") for v in r["colors"].split(",")):
+            for source in reads:
+                if source in last:
+                    post = last[source]
+                    if rows[post]["depth_fmt"] == "0" and rows[post]["sampled"]:
+                        posts.add(post)
+        for surface in targets(r):
+            last[surface] = idx
+    scenes, readers = set(), set()
+    for idx in reversed(range(len(rows))):
+        if targets(rows[idx]) & readers:
+            scenes.add(idx)
+        if idx in posts:
+            readers.update(rows[idx]["sampled"].split(","))
+    window_written = False
+    for idx, r in enumerate(rows):
+        window_target = any(v.startswith(window + ":") for v in r["colors"].split(","))
+        if r["composite"] == "1":
+            kind = "composite"
+            window_written |= window_target
+        elif window_written and window_target:
+            kind = "late-window-depth" if r["depth_fmt"] != "0" and r["test"] == "1" else "window-overlay"
+        elif not targets(r) and r["depth_fmt"] != "0":
+            kind = "depth-only"
+        elif idx in posts:
+            kind = "post-to-composite"
+        elif idx in scenes and r["depth_fmt"] != "0":
+            kind = "scene-to-post"
+        elif r["depth_fmt"] != "0":
+            kind = "other-depth"
+        else:
+            kind = "other-color"
+        yield kind, r
+
+
+def motion(mask):
+    if mask == UNKNOWN:
+        return UNKNOWN
+    bits = int(mask, 16)
+    if bits & (1 << 7):
+        return "c7-skin-candidate"
+    if bits & (1 << 6):
+        return "c6-object-candidate"
+    if bits & (1 << 13) and not bits & ~((1 << 13) | (1 << 1)):
+        return "c13-camera-candidate"
+    if bits == 0:
+        return "bank-free"
+    if bits & (1 << 5) and not bits & ~((1 << 5) | (1 << 1)):
+        return "c5-camera-candidate"
+    return UNKNOWN
+
+
+@dataclass
+class Group:
+    frames: int = 0
+    draws: int = 0
+    transparent: int = 0
+    fullscreen_candidates: int = 0
+    kinds: Counter = field(default_factory=Counter)
+    depth: set = field(default_factory=set)
+    programs: dict = field(default_factory=lambda: defaultdict(set))
+    camera: set = field(default_factory=set)
+    exposure_words: set = field(default_factory=set)
+    repeat: int = 0
+    same_address: int = 0
+    address_candidates: int = 0
+    ambiguous_address: int = 0
+    objects: int = 0
+    matches: set = field(default_factory=set)
+    compared: int = 0
+
+
+def history(g, r, previous):
+    blocks = r["blocks"]
+    g.objects += 1
+    if previous is None:
+        return
+    g.repeat += 1
+    compare_blocks(g, blocks, previous, ("vs.c6", "vs.c7", "vs.c13"))
+
+
+def compare_blocks(g, blocks, previous, banks):
+    for b in banks:
+        if b not in previous or b not in blocks:
+            continue
+        old, new = previous[b][2], blocks[b][2]
+        if not old or not new or old == new:
+            continue
+        # Only a changed 64-byte lane can distinguish a previous matrix from a constant or a stationary camera.
+        changed = {
+            old[i : i + 64]: i
+            for i in range(0, min(len(old), len(new)) - 63, 64)
+            if old[i : i + 64] != new[i : i + 64] and any(old[i : i + 64]) and (i == 0 or b != "vs.c5")
+        }
+        if changed:
+            g.compared += 1
+        for i in range(0, len(new) - 63, 64):
+            j = changed.get(new[i : i + 64])
+            if j is not None:
+                g.matches.add(f"{b}[{i}]=previous[{j}]")
+
+
+def perspective_candidate(block):
+    """Necessary conditions for the row-major perspective VP hypothesis, checked at offset zero."""
+    if not block or len(block) < 64:
+        return False
+    values = struct.unpack_from("<16f", block)
+    if not all(map(math.isfinite, values)) or not any(values[12:15]):
+        return False
+    # Scale the pivot cutoff per row, so the choice of court units does not decide the test.
+    rows = []
+    for i in range(0, 16, 4):
+        scale = max(map(abs, values[i : i + 4]))
+        if scale == 0:
+            return False
+        rows.append([v / scale for v in values[i : i + 4]])
+    for k in range(4):
+        pivot = max(range(k, 4), key=lambda i: abs(rows[i][k]))
+        if abs(rows[pivot][k]) < 1e-8:
+            return False
+        rows[k], rows[pivot] = rows[pivot], rows[k]
+        for i in range(k + 1, 4):
+            ratio = rows[i][k] / rows[k][k]
+            for j in range(k + 1, 4):
+                rows[i][j] -= ratio * rows[k][j]
+    return True
+
+
+def count(g, r):
+    g.draws += 1
+    mask = r["position_banks"]
+    kind = motion(mask) if r["last_stage"] == "vertex" else UNKNOWN
+    g.kinds[kind] += 1
+    signature = mask_names(mask, "c") + "/" + mask_names(r["attributes"], "a")
+    if r["builtins"] not in ("0", UNKNOWN):
+        names = ("VertexIndex", "InstanceIndex", "BaseVertex", "BaseInstance", "DrawIndex")
+        bits = int(r["builtins"], 16)
+        signature += "/" + "+".join(name for i, name in enumerate(names) if bits >> i & 1)
+    g.programs[signature].add(r["vs"])
+    g.depth.add(
+        "/".join((r["depth_fmt"], COMPARE[int(r["compare"])] if r["test"] == "1" else "off", r["write"], r["clear"]))
+    )
+    depth_written = r["depth_fmt"] != "0" and r["test"] == "1" and r["write"] == "1"
+    g.transparent += bool(int(r["blend"]) and not depth_written)
+    mode, vertices, instances, direct = r["geometry"].split(",")
+    g.fullscreen_candidates += (
+        r["last_stage"] == "vertex"
+        and mask == "0"
+        and r["vs_banks"] == "0"
+        and direct == "direct"
+        and mode in {"4", "5", "6"}
+        and vertices in {"3", "4", "6"}
+        and instances == "1"
+    )
+    fs_bank = r["blocks"].get("fs.c5")
+    if fs_bank and fs_bank[2] and len(fs_bank[2]) == 4:
+        g.exposure_words.add(int.from_bytes(fs_bank[2], "little"))
+    for b in ("vs.c5", "vs.c13"):
+        if mask != UNKNOWN and int(mask, 16) & (1 << int(b[4:])) and b in r["blocks"]:
+            _, size, data = r["blocks"][b]
+            if perspective_candidate(data):
+                g.camera.add(f"{b}[0:64]/{size}")
+
+
+def summary(path, family=UNKNOWN, first=1, last=None):
+    groups, previous, last_frame = {}, {}, None
+    previous_addresses, previous_cameras = Counter(), {}
+    for frame, rows, window in frames(path):
+        if frame < first or (last is not None and frame > last):
+            continue
+        current, ordinals, seen = {}, Counter(), set()
+        addresses, cameras = defaultdict(list), {}
+        consecutive = last_frame == frame - 1
+        for kind, r in passes(rows, window):
+            relative_pass = int(r["pass"]) - int(rows[0]["pass"]) + 1
+            key = kind, relative_pass, r["rect"], r["scissor"]
+            g = groups.setdefault(key, Group())
+            if key not in seen:
+                g.frames += 1
+                seen.add(key)
+            count(g, r)
+            view = kind, r["rect"], r["scissor"]
+            identity = (view, r["vb"], r["ib"], r["program"])
+            ordinals[identity] += 1
+            obj = identity, ordinals[identity]
+            if r["depth_fmt"] != "0" and r["test"] == "1" and r["write"] == "1":
+                blocks = r["blocks"]
+                if consecutive:
+                    history(g, r, previous.get(obj))
+                current[obj] = blocks
+                mask = r["position_banks"]
+                used = int(mask, 16) if r["last_stage"] == "vertex" and mask != UNKNOWN else 0
+                address = tuple(
+                    (b, blocks[b][0]) for b in ("vs.c6", "vs.c7") if b in blocks and used & (1 << int(b[4:]))
+                )
+                if address:
+                    addresses[view, address].append(g)
+                if view not in cameras:
+                    cameras[view] = blocks
+                    if consecutive and view in previous_cameras:
+                        compare_blocks(g, blocks, previous_cameras[view], ("vs.c5",))
+        for address, owners in addresses.items():
+            if not consecutive:
+                continue
+            for g in owners:
+                g.address_candidates += 1
+                if len(owners) > 1 or previous_addresses[address] > 1:
+                    g.ambiguous_address += 1
+                elif previous_addresses[address] == 1:
+                    g.same_address += 1
+        previous_addresses = Counter({a: len(v) for a, v in addresses.items()})
+        previous_cameras, previous, last_frame = cameras, current, frame
+    for (kind, relative_pass, rect, scissor), g in sorted(groups.items()):
+        skin, rigid = g.kinds["c7-skin-candidate"], g.kinds["c6-object-candidate"]
+        yield dict(
+            family=family,
+            pass_kind=kind,
+            pass_in_frame=relative_pass,
+            scissor=scissor,
+            view_rect=rect,
+            frames=g.frames,
+            draws=g.draws,
+            depth_format_compare_write_clear=";".join(sorted(g.depth)),
+            vp_candidates=";".join(sorted(g.camera)) or UNKNOWN,
+            separate_view_projection=UNKNOWN,
+            fs_c5_word0_range=(
+                f"{min(g.exposure_words):08x}..{max(g.exposure_words):08x}" if g.exposure_words else UNKNOWN
+            ),
+            vertex_programs_by_banks_and_attributes=";".join(f"{k}={len(v)}" for k, v in sorted(g.programs.items())),
+            draws_by_position=";".join(f"{k}={v}" for k, v in sorted(g.kinds.items())),
+            skinned_candidate_fraction=f"{skin}/{g.draws}",
+            object_candidate_fraction=f"{skin + rigid}/{g.draws}",
+            non_scene_camera_candidate_fraction=f"{skin + rigid + g.kinds['c13-camera-candidate']}/{g.draws}",
+            unknown_draws=g.kinds[UNKNOWN],
+            fullscreen_candidates=g.fullscreen_candidates,
+            transparent_candidates=g.transparent,
+            repeat_buffer_program_ordinal=f"{g.repeat}/{g.objects}",
+            repeat_object_address=f"{g.same_address}/{g.address_candidates}",
+            ambiguous_address_draws=g.ambiguous_address,
+            changed_blocks_compared=g.compared,
+            previous_matrix_candidates=";".join(sorted(g.matches)) or ("none" if g.compared else UNKNOWN),
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("trace", type=Path)
+    parser.add_argument("--family", default=UNKNOWN, help="screen identified in this frame interval")
+    parser.add_argument("--frames", default="1:", help="inclusive FIRST:LAST (empty LAST means through shutdown)")
+    args = parser.parse_args()
+    try:
+        start, end = args.frames.split(":")
+        first, last = int(start), int(end) if end else None
+        if first < 1 or (last is not None and last < first):
+            raise ValueError("invalid frame interval")
+        rows = list(summary(args.trace, args.family, first, last))
+        if not rows:
+            raise ValueError("no presented draws in the selected interval")
+        writer = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    except (ValueError, IndexError, KeyError, OSError, csv.Error) as e:
+        parser.exit(1, f"{args.trace}: {e}\n")
+
+
+if __name__ == "__main__":
+    main()
