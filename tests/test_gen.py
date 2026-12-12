@@ -78,6 +78,39 @@ class JumpTableTests(unittest.TestCase):
                 self.assertEqual((stats["cut_windows"], stats["all_label_fallbacks"], stats["br_dispatch"]), (0, 0, 1))
 
 
+class FrameLinkSitesTests(unittest.TestCase):
+    def test_counted_loop_and_draw_edge(self):
+        # A made-up function with a prologue, poll at its loop head, a guard, a picture and a back-edge.
+        from types import SimpleNamespace
+
+        from versions import MarkedLoop
+
+        mod = SimpleNamespace(base=0, exe=SimpleNamespace(build_id="made-up"))
+        entry = 0x11F974C - 12
+        picture = (0x11F98B4 - entry) // 4
+        n = picture + 4
+        insns = [SimpleNamespace(kind="op") for _ in range(n)]
+        edges = [[i + 1] for i in range(n)] + [[]]
+        edges[picture + 2] = [1]
+        guard = 5
+        insns[guard].kind = "bcond"
+        loops = (MarkedLoop("made-up", 0x11F974C, 0x11F98B4),)
+        for taken in (True, False):
+            edges[guard] = [guard + 1, picture + 1] if taken else [picture + 1, guard + 1]
+            got = gen.frame_link_sites(mod, entry, entry + 4 * n, insns, lambda: edges, loops)
+            self.assertEqual(got, (1, guard, taken))
+        # Another module's build id, or a function that does not hold both offsets, is not marked.
+        self.assertIsNone(gen.frame_link_sites(mod, entry, entry + 4 * n, insns, lambda: self.fail("unrelated"), ()))
+        self.assertIsNone(gen.frame_link_sites(mod, entry, entry + 8, insns, lambda: self.fail("elsewhere"), loops))
+
+    def test_table_names_the_nro_once(self):
+        from versions import MARKED_LOOPS, marked_loops
+
+        build = MARKED_LOOPS[0].module_build_id
+        self.assertEqual(len(marked_loops(build)), 1)
+        self.assertEqual(marked_loops("0" * 40), ())
+
+
 class GenTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

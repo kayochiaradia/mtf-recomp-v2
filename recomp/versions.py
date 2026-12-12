@@ -49,6 +49,26 @@ VERSIONS = (
 )
 
 
+@dataclass(frozen=True)
+class MarkedLoop:
+    """A loop of one module whose passes the frame-link diagnostic observes (docs/dev/reference/frame-pipeline.md
+    #frame-link). Offsets are module offsets, read from the 1.1.1 NRO's own code (numbers, no instruction words), so
+    the table is checked into git like the build ids above; the generator finds the loop head and the draw edge from
+    them (recomp/gen.py frame_link_sites) and the manifest reports how many loops it marked."""
+
+    module_build_id: str  # build id of the module the offsets belong to (1.1.1's NRO: docs/dev/game/engine.md)
+    counted_pass: int  # the instruction that counts a pass of the game's main loop (the step the pad is read in)
+    draw_update: int  # the interval update after the draw decision: a picture exists on the way to it, or not
+
+
+MARKED_LOOPS = (MarkedLoop("250a510a934129cb38e930c9a29082b697fd76c4", 0x11F974C, 0x11F98B4),)
+
+
+def marked_loops(module_build_id: str) -> tuple[MarkedLoop, ...]:
+    """The loops to mark in the module with this build id (empty for any other build)."""
+    return tuple(m for m in MARKED_LOOPS if m.module_build_id == module_build_id)
+
+
 class ExefsSource(Protocol):
     def read_module(self, name: str, head: int | None = None) -> bytes | None:
         """The module's bytes (only its first head when given), None when the ExeFS has no such file."""
