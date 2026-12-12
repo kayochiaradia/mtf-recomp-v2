@@ -287,6 +287,8 @@
   "setting.vk-mirror-early.help": "A memória do jogo que a placa de vídeo lê é copiada para a memória de vídeo logo antes do primeiro quadro que a lê, assim esse quadro a lê da placa em vez de pelo barramento: o primeiro quadro de uma quadra leva menos tempo na placa de vídeo. Desligado, o padrão por enquanto, copia depois desse quadro, como antes: para comparar.",
   "setting.vk-mirror-ahead.label": "Antecipar cópias",
   "setting.vk-mirror-ahead.help": "Copia parte da memória do jogo para a GPU a cada quadro durante o carregamento. Pode acelerar o primeiro quadro da quadra e usa mais memória gráfica.",
+  "setting.vk-pool-run-break.label": "Acelerar a importação de memória",
+  "setting.vk-pool-run-break.help": "No Windows, reserva a memória do jogo em blocos menores para que o driver de vídeo possa importá-la mais rápido durante o carregamento. Desativado por padrão.",
   "setting.vk-mem-trim.label": "Devolver memória da GPU",
   "setting.vk-mem-trim.help": "A memória de vídeo que o jogo não usa mais volta para o seu PC enquanto você joga; este é o padrão. Desligado a guarda até o jogo fechar: para comparar.",
   "setting.vk-tex-prefetch.label": "Preparar texturas antes",

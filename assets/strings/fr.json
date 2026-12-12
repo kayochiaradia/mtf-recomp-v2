@@ -287,6 +287,8 @@
   "setting.vk-mirror-early.help": "La mémoire du jeu que lit la carte graphique est copiée en mémoire vidéo juste avant la première image qui la lit, qui la lit alors sur la carte au lieu de passer par le bus : la première image d’un court prend moins de temps à la carte graphique. Désactivé, la valeur par défaut pour l’instant, la copie après cette image, comme avant : à des fins de comparaison.",
   "setting.vk-mirror-ahead.label": "Anticiper les copies",
   "setting.vk-mirror-ahead.help": "Copie un peu de mémoire du jeu vers le GPU à chaque image pendant le chargement. Cela peut accélérer la première image du court et utilise plus de mémoire graphique.",
+  "setting.vk-pool-run-break.label": "Import mémoire rapide",
+  "setting.vk-pool-run-break.help": "Sous Windows, réserve la mémoire du jeu en blocs plus petits pour que le pilote graphique puisse l’importer plus vite pendant le chargement. Désactivé par défaut.",
   "setting.vk-mem-trim.label": "Restituer la mémoire GPU",
   "setting.vk-mem-trim.help": "La mémoire vidéo que le jeu n’utilise plus est rendue à votre PC pendant que vous jouez ; c’est la valeur par défaut. Désactivé : elle est conservée jusqu’à la fermeture du jeu, à des fins de comparaison.",
   "setting.vk-tex-prefetch.label": "Préparer les textures à l’avance",

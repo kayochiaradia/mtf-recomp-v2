@@ -130,6 +130,7 @@ static void on_exit_report(int code) {
     rt_log("report: exit code %d", code);
     prof_stop();   // first: the reports below are not the game's time
     kern_svc_report();
+    mem_blocks_report();
     ipc_report();
     write_calls();
     if (g_game) {

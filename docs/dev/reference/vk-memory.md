@@ -425,6 +425,102 @@ imported (`runtime/vk_memory.c`: `stage_lazy`, `stage_pool`, `stage_window`); an
 wrote for 60 submissions read-only (`memory.c` `mem_freeze`), which also ends every committed run at the next frozen
 region.
 
+### Bounded host imports
+
+On Windows, the optional `vk-pool-run-break` layout ends a driver's address query at the next private reservation
+boundary, at most 16 MiB away (`memory.md#bounded-reservations` gives the layout and why 16 MiB). The driver
+receives the same aligned pointer, byte count and host pages, including for a pool larger than one reservation.
+Vulkan requires the pointer and byte count to respect `minImportedHostPointerAlignment`
+and the full range to stay accessible throughout the imported memory object's lifetime. The back end still commits
+the pool before import and keeps the existing lifetime. [Vulkan specification, VkImportMemoryHostPointerInfoEXT](https://docs.vulkan.org/refpages/latest/refpages/source/VkImportMemoryHostPointerInfoEXT.html)
+and [VkMemoryAllocateInfo](https://docs.vulkan.org/refpages/latest/refpages/source/VkMemoryAllocateInfo.html).
+
+**Which boundaries are available.** Unmapped pages between guest regions or within a partially mapped alias chunk
+already stop a walk for free. The alias, heap and stack regions abut. The guest chooses which pages to map, and
+adjacent mapped chunks can be fully occupied. A reserved gap or a no-access padding page would take an address
+away from the guest. A second view of a pagefile section has a short run, but the existing private pages have no
+section handle. A mapped view also lacks the private reservation's write watch in the experiment below. Fixed
+adjacent private reservations need neither a second CPU mapping nor placeholder replacement (placeholders replaced
+with write tracking work, measured later, but cost more at start). Each division leaves both neighboring pages
+writable. [Guest layout and fallback](memory.md#bounded-reservations),
+[Microsoft Learn, VirtualAlloc2](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc2)
+and [MapViewOfFile3](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile3).
+
+**Standalone Windows benchmark.** 2026-12-12, i9-11900K, 64 GB, Windows 11, RTX 5080, NVIDIA 621.47,
+`run-break` at `a1bd412`, no game. Five processes rotated the layouts and alternated write watch on/off. Each
+process reserved 1 GiB, committed 2 MiB at a time and wrote one byte per 4 KiB page of the committed chunks.
+The gap case skipped alternate chunks. The protection case closed the last page of every chunk after writing it.
+The section case touched the full writable mapping and queried its first 2 MiB through a separate short view.
+The import used 64 KiB at the start, with 4 KiB required alignment. Each cell gives microseconds per call,
+median of five process means with minimum–maximum in parentheses. Each mean covers 16 queries, 128 peeks of
+16 written pages, or eight imports. Freeing device memory is outside the allocation timer.
+
+| Layout | Write watch | VirtualQuery | GetWriteWatch alone | GetWriteWatch with query loop | Vulkan host properties | Vulkan allocation |
+|---|---|---:|---:|---:|---:|---:|
+| Continuous commits | on | 9,672 (9,422–9,963) | 0.49 (0.48–0.59) | 527,932 (60,788–615,725) | 9,836 (9,398–10,275) | 9,703 (9,601–10,508) |
+| Continuous commits | off | 3,501 (3,410–3,543) | untracked | — | 3,544 (3,525–4,972) | 3,651 (3,552–5,144) |
+| Alternate reserved chunks | on | 6.48 (6.12–6.80) | 0.50 (0.48–0.52) | 259.7 (191.3–289.6) | 9.70 (9.34–11.74) | 74.3 (61.5–478.9) |
+| Alternate reserved chunks | off | 5.47 (5.35–14.96) | untracked | — | 7.78 (7.33–11.57) | 71.6 (59.0–450.2) |
+| No-access last page | on | 5.94 (5.56–10.06) | 0.51 (0.47–0.65) | 197.4 (167.4–308.4) | 9.50 (8.45–15.11) | 79.7 (67.3–599.7) |
+| No-access last page | off | 5.22 (4.81–5.86) | untracked | — | 8.18 (6.99–16.23) | 89.4 (73.3–448.3) |
+| Adjacent reservations | on | 5.97 (5.54–7.51) | 0.51 (0.46–0.60) | 230.2 (168.4–264.8) | 10.1 (9.0–13.2) | 75.8 (70.5–522.4) |
+| Adjacent reservations | off | 5.03 (4.85–5.13) | untracked | — | 7.04 (6.51–7.35) | 69.7 (61.8–267.2) |
+| Short second view | off | 1.46 (1.12–1.64) | untracked | — | 3.51 (3.29–4.08) | 68.5 (56.9–74.5) |
+
+The concurrent column has a second thread repeatedly querying the same address for the whole sample, with
+write-watch calls made for at least 150 ms. On the continuous layout a single wait can exceed that sampling
+interval. Those times describe a saturation test. The game's intermittent helper calls have their
+own measured baseline above. With write watch disabled, GetWriteWatch returned failure in every layout.
+
+With equal committed state and RW protection, separate private reservations reported exactly 2 MiB from the first
+page, versus 1 GiB for the continuous layout. A 128 KiB import beginning 64 KiB before the split spanned both
+reservations successfully in all five passes. With write watch on its query returned 64 KiB in 0.64 µs
+(0.63–0.68), its host-properties call took 1.77 µs (1.69–1.99) and allocation took 74.62 µs (58.69–502.85).
+The runtime's `gfx-vk-import` imports a 16 MiB pool straddling a piece boundary, checks that the boundary is real
+(two allocation bases with the option, one without) and writes both sides of it with one GPU fill, under the
+validation layer. The end report counts the pairs of pieces split and kept whole: 4,448 and 0 in the self-tests'
+layout. A real refusal is covered by `memory-block-fallback`.
+
+**Piece size.** The runtime uses 16 MiB pieces, not the 2 MiB above, because process exit grows with the square of
+the reservation count (`memory.md#bounded-reservations`). The same benchmark rerun 2026-12-12 on the same machine
+(i9-11900K, RTX 5080, NVIDIA 621.47, branch `run-break` on `a1bd412`, no game) reproduced the table above within its
+ranges (continuous with write watch: query 10,872 µs, allocation 11,978 µs; adjacent: 5.93 and 70.5 µs). A variant
+divided the 1 GiB into pieces of each size; write watch on, the 64 KiB import at a piece's start, µs, median of five
+processes (minimum–maximum):
+
+| Piece | VirtualQuery | Vulkan host properties | Vulkan allocation | GetWriteWatch with query loop |
+|---|---:|---:|---:|---:|
+| 2 MiB | 6.4 (5.8–8.2) | 14.2 (8.2–17.4) | 80.8 (57.5–134) | 160 (126–229) |
+| 4 MiB | 13.7 (13.2–14.4) | 20.6 (17.3–34.9) | 105 (86–286) | 5,179 (4,065–11,226) |
+| 8 MiB | 29.4 (23.3–50.5) | 37.2 (34.5–178) | 102 (93–680) | 32,656 (2,154–218,557) |
+| 16 MiB | 62.2 (56.8–105) | 62.4 (58.1–651) | 142 (125–2,103) | 19,978 (8,100–659,930) |
+| 32 MiB | 140 (121–299) | 141 (119–1,266) | 210 (195–1,207) | 850,430 (103,430–2,208,037) |
+| one 1 GiB run (rerun) | 10,872 (10,337–14,508) | 10,813 (9,558–20,905) | 11,978 (9,492–20,189) | 157,358 (80,823–178,683) |
+
+The 128 KiB import over a boundary succeeded at every size in every pass. A 16 MiB piece makes an import about
+0.2 ms instead of 22 ms. The last column is the saturation test (a second thread querying back to back): from 4 MiB
+on, a write-watch call can wait behind it about as long as behind the continuous run, so how long the render
+thread's write-watch calls wait while the helper imports (1.4-1.6 ms a call before, `#mirror-ahead`) is a number
+the court pass has to give, not one this benchmark predicts.
+
+**Court acceptance pass (pending).** With a game build of this change in the equipped checkout, run the same
+Academy clay Free Play route, full screen at 2560×1440, FIFO. Alternate three quiet pairs with the settings below,
+giving each run a fresh name. Replace `VALUE` with 0 or 1 and `NAME` with its run name.
+
+```text
+uv run python build/scratch/fable-1211/run_court.py 1 2 NAME 127 vk-pool-run-break=VALUE vk-pools-lazy=2 vk-mirror-early=1 vk-mirror-ahead=0 fullscreen=1 window-focus=1 perf-monitor=off
+uv run python build/scratch/perf-leads/pl2_metrics.py NAME
+```
+
+Count Controls-screen ready-to-flip intervals over 25 ms in [74, 77.3) s. The goal is zero. Compare entrance
+intervals over 100 ms, the game's pictures and import failures between arms. For driver time use a separate
+instrumented pair, taking the elapsed `import_range` time in `import_now` for helper imports in [70, 80) s.
+Report import count, MiB, mean and maximum. The goal is a return from the measured 14–22 ms mean toward
+the earlier 0.4–2.2 ms range at comparable volume. The ordinary end line measures the helper's entire run.
+A shorter import with unchanged Controls intervals establishes only the import gain. The arm with 1 must end its log
+with `memory: host reservation pairs split N, fallbacks 0`, no "could not be imported" line, and an exit (the
+game closed from its menu to the process's end) within about 0.1 s of the arm with 0.
+
 ### Giving memory back
 
 Until `--vk-mem-trim` (on by default) nothing went back to the system before the end of a run: a block stayed
@@ -525,6 +621,9 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 
 `--vk-pools auto|import|mirror|copy` (`MTF_VK_POOLS`).
 
+`--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 0, Advanced → GPU memory, restart required) selects
+the Windows reservation layout for guest-backed pools. [Bound and measurements](#bounded-host-imports).
+
 `--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
 and when (`#mirror-refresh`); job is the way before 2026-12-11.
 
@@ -615,8 +714,9 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 - A host-memory import costs the length of the committed run after the pool (`#lazy-import`, what makes an import
   long): 14-22 ms each on the court load, during which the replay thread's write-tracking queries and submissions
   wait (`GetWriteWatch` 1.4-1.6 ms a call while the helper imports, 0.00-0.21 ms while it is idle; `#mirror-ahead`,
-  which holds its fills meanwhile). Not fixed: the two ways measured elsewhere are not importing CPU-visible pools on a discrete GPU (mirrors
-  filled from staging, as the old port does) and ending committed runs early (the old port's frozen regions).
+  which holds its fills meanwhile). The optional Windows reservation layout shortens both Vulkan calls in a synthetic
+  load. Court intervals, the cost of more reservations at startup and during memory reports in the game, and other GPU
+  vendors still need measurement. Linux uses its original mapping. [Benchmark and route](#bounded-host-imports).
 - The whole-pool copies into new mirrors read the imports at 2.8-5.3 GB/s (198.7 MiB in 70 ms on the court's first
   frame, 258 MiB in 48 ms in the intro after it): they stay with `--vk-mirror-early` (43.6 of the court frame's 95 ms of
   GPU work in the instrumented run of `#mirror-early`). `--vk-mirror-ahead` makes them ahead, a few at each present of the loading

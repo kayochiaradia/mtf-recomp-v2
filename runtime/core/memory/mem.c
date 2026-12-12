@@ -136,6 +136,14 @@ MemRange mem_region(const char *name) {
     return (MemRange){0, 0};
 }
 
+static PlatMemBlocks g_blocks;
+
+void mem_blocks_report(void) {
+    if (g_blocks.split || g_blocks.fallbacks)
+        rt_log("memory: host reservation pairs split %llu, fallbacks %llu (pairs kept whole)",
+               (unsigned long long)g_blocks.split, (unsigned long long)g_blocks.fallbacks);
+}
+
 int mem_init(uint64_t lo, uint64_t hi) {
     if (plat_page_size() != PAGE) {
         rt_say("memory: the host's page size is %llu bytes; this runtime needs 4 KiB pages",
@@ -153,8 +161,11 @@ int mem_init(uint64_t lo, uint64_t hi) {
     struct { const char *name; uint64_t base, size; } want[NREG + 1];
     for (int i = 0; i < NREG; i++) want[i].name = REGIONS[i].name, want[i].base = REGIONS[i].base, want[i].size = REGIONS[i].size;
     want[NREG].name = "modules", want[NREG].base = lo, want[NREG].size = hi - lo;
+    int split = cfg_bool("vk-pool-run-break");
     for (int i = 0; i <= NREG; i++) {
-        if (!plat_mem_reserve(want[i].base, want[i].size)) {
+        int ok = split ? plat_mem_reserve_blocks(want[i].base, want[i].size, MEM_RUN_BREAK_PIECE, &g_blocks)
+                       : plat_mem_reserve(want[i].base, want[i].size);
+        if (!ok) {
             rt_say("memory: cannot reserve the %s region [%#llx, %#llx): something in this process already uses "
                    "that address range (run again; report it if it repeats)",
                    want[i].name, (unsigned long long)want[i].base, (unsigned long long)(want[i].base + want[i].size));

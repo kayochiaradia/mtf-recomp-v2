@@ -287,6 +287,8 @@
   "setting.vk-mirror-early.help": "显卡读取的游戏内存会在首次读取它的那一帧之前复制到显存，因此这一帧直接从显卡读取，而不是经由总线读取：球场的第一帧占用显卡的时间更短。关闭（目前的默认设置）时，与以往一样在这一帧之后复制：用于对比。",
   "setting.vk-mirror-ahead.label": "提前复制内存",
   "setting.vk-mirror-ahead.help": "加载时每帧将一部分游戏内存复制到 GPU。这样可能缩短球场首帧耗时，但会占用更多显存。",
+  "setting.vk-pool-run-break.label": "加快内存导入",
+  "setting.vk-pool-run-break.help": "在 Windows 上以较小的块预留游戏内存，使显卡驱动程序能在加载时更快地导入内存。默认关闭。",
   "setting.vk-mem-trim.label": "释放闲置显存",
   "setting.vk-mem-trim.help": "游玩期间，将游戏不再使用的显存归还给电脑；此为默认设置。关闭时会保留到游戏关闭：用于对比。",
   "setting.vk-tex-prefetch.label": "预先准备纹理",
