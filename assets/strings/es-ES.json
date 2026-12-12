@@ -280,6 +280,8 @@
   "setting.vk-mirror-early.help": "La memoria del juego que lee la tarjeta gráfica se copia a la memoria gráfica justo antes del primer fotograma que la lee, así ese fotograma la lee desde la tarjeta y no a través del bus: el primer fotograma de una pista tarda menos en la tarjeta gráfica. Desactivado, por ahora la opción predeterminada, la copia después de ese fotograma, como antes: para comparar.",
   "setting.vk-mirror-ahead.label": "Anticipar copias",
   "setting.vk-mirror-ahead.help": "Copia memoria del juego a la GPU poco a poco durante la carga. Puede acelerar el primer fotograma de la pista y usa más memoria gráfica.",
+  "setting.vk-pool-run-break.label": "Acelerar la importación de memoria",
+  "setting.vk-pool-run-break.help": "En Windows, reserva la memoria del juego en bloques más pequeños para que el controlador gráfico pueda importarla más rápido durante la carga. Desactivado de forma predeterminada.",
   "setting.vk-mem-trim.label": "Liberar memoria gráfica",
   "setting.vk-mem-trim.help": "Devuelve al equipo la memoria gráfica que el juego deja de usar. Es la opción predeterminada. Desactívalo para comparar conservando la memoria hasta que cierres el juego.",
   "setting.vk-tex-prefetch.label": "Preparar texturas antes",

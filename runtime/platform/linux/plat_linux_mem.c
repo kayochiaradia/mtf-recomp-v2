@@ -27,6 +27,11 @@ int plat_mem_reserve(uint64_t addr, uint64_t n) {
     return 1;
 }
 
+int plat_mem_reserve_blocks(uint64_t addr, uint64_t n, uint64_t chunk, PlatMemBlocks *counts) {
+    (void)chunk, (void)counts;
+    return plat_mem_reserve(addr, n);
+}
+
 void plat_mem_release(uint64_t addr, uint64_t n) { munmap((void *)(uintptr_t)addr, n); }
 
 int plat_mem_commit(uint64_t addr, uint64_t n) {

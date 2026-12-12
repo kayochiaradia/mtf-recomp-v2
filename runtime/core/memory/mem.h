@@ -23,6 +23,12 @@ typedef struct { uint64_t base, size; } MemRange;
 // Reserves every region (the modules' window [mods_lo, mods_hi) included) at its fixed address. 1 on success; on
 // failure the log names the region and what holds it.
 int mem_init(uint64_t mods_lo, uint64_t mods_hi);
+// --vk-pool-run-break 1 (Windows): each region is reserved as adjacent host reservations of this size, so a host query
+// of a committed address ends within it. 16 MiB: process exit grows with the square of the reservation count (2 MiB
+// pieces, 71,000 reservations: 0.25 s with pages committed in every region, 19 s when a region has none).
+// doc: docs/dev/reference/memory.md#bounded-reservations
+#define MEM_RUN_BREAK_PIECE (16ull << 20)
+void mem_blocks_report(void);   // the end-of-run line: pairs of pieces split, fallbacks (pairs kept whole)
 // The memory account's rows of the heap and the alias region (base/mem_account.h): parts of them are named by others.
 #define MEM_ROW_HEAP "guest heap"
 #define MEM_ROW_ALIAS "guest alias region (memory the game maps)"

@@ -280,6 +280,8 @@
   "setting.vk-mirror-early.help": "Pamięć gry odczytywana przez kartę graficzną jest kopiowana do pamięci karty tuż przed pierwszą klatką, która ją odczytuje, więc ta klatka czyta ją z karty, a nie przez magistralę: pierwsza klatka kortu zajmuje karcie graficznej mniej czasu. Wyłączone – na razie ustawienie domyślne – kopiuje ją po tej klatce, jak wcześniej: do porównań.",
   "setting.vk-mirror-ahead.label": "Kopiuj z wyprzedzeniem",
   "setting.vk-mirror-ahead.help": "Podczas ładowania co klatkę kopiuje część pamięci gry do GPU. Może skrócić czas pierwszej klatki kortu i zużywa dodatkową pamięć graficzną.",
+  "setting.vk-pool-run-break.label": "Przyspiesz import pamięci",
+  "setting.vk-pool-run-break.help": "W systemie Windows rezerwuje pamięć gry w mniejszych blokach, aby sterownik graficzny mógł ją szybciej importować podczas wczytywania. Domyślnie wyłączone.",
   "setting.vk-mem-trim.label": "Zwalnianie pamięci GPU",
   "setting.vk-mem-trim.help": "Pamięć karty graficznej, której gra już nie używa, wraca do komputera jeszcze w trakcie gry; to ustawienie domyślne. Wyłączone: pamięć pozostaje zajęta do zamknięcia gry – do porównań.",
   "setting.vk-tex-prefetch.label": "Wstępne przygotowanie tekstur",

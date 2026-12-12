@@ -899,6 +899,30 @@
       }
     },
     {
+      "id": "vk-pool-run-break",
+      "label": "Shorten pool imports",
+      "group": "Advanced",
+      "help": "On Windows, reserve game memory in smaller blocks so the graphics driver can import it faster during loading. Off by default.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vk-pool-run-break": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vk-pool-run-break": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vk-pool-run-break": "false"
+      }
+    },
+    {
       "id": "vk-mem-trim",
       "label": "Give GPU memory back",
       "group": "Advanced",

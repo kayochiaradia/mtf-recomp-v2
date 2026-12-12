@@ -280,6 +280,8 @@
   "setting.vk-mirror-early.help": "Spelgeheugen dat de videokaart leest, wordt vlak voor het eerste frame dat het leest naar het videogeheugen gekopieerd, zodat dat frame het van de kaart leest in plaats van via de bus: het eerste frame van een baan kost de videokaart minder tijd. Uit, voorlopig de standaardinstelling, kopieert het zoals voorheen na dat frame: om te vergelijken.",
   "setting.vk-mirror-ahead.label": "Geheugen vooraf kopiëren",
   "setting.vk-mirror-ahead.help": "Kopieert tijdens het laden elk beeld een beetje spelgeheugen naar de GPU. Het eerste beeld van de baan kan sneller verschijnen. Dit kost extra grafisch geheugen.",
+  "setting.vk-pool-run-break.label": "Geheugen sneller importeren",
+  "setting.vk-pool-run-break.help": "Reserveert op Windows het spelgeheugen in kleinere blokken, zodat het grafische stuurprogramma het tijdens het laden sneller kan importeren. Staat standaard uit.",
   "setting.vk-mem-trim.label": "GPU-geheugen teruggeven",
   "setting.vk-mem-trim.help": "Videogeheugen dat het spel niet meer gebruikt, gaat tijdens het spelen terug naar je pc; dit is de standaardinstelling. Uit houdt het vast tot het spel sluit: om te vergelijken.",
   "setting.vk-tex-prefetch.label": "Texturen vooraf klaarzetten",

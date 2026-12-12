@@ -712,6 +712,15 @@ max = 1
 help = "fill pool mirrors a little at each present before a draw needs them (vk-mirror-sync use, vk-memory.md#mirror-ahead)"
 
 [[option]]
+key = "vk-pool-run-break"
+env = "MTF_VK_POOL_RUN_BREAK"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "reserve guest memory as adjacent 16 MiB host reservations on Windows to shorten GPU pool imports (memory.md#bounded-reservations)"
+
+[[option]]
 key = "vk-pools-lazy"
 env = "MTF_VK_POOLS_LAZY"
 type = "int"
@@ -1522,6 +1531,13 @@ applies = "restart"
 
 [[row]]
 setting = "vk-mirror-ahead"
+page = "advanced"
+section = "memory"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "vk-pool-run-break"
 page = "advanced"
 section = "memory"
 kind = "toggle"

@@ -25,7 +25,7 @@ stack region of 2 GiB (mesosphere's `KAddressSpaceInfo`). The sizes are Horizon'
 | modules | `0x7000000000` | 94 MiB | `main`, `sdk`, the NRO slot (`layout.md`) |
 | hostfn | `0x7100000000` | 1 MiB | host functions' guest addresses; never mapped |
 
-Each region is one host reservation made at start (`memory:` lines at the top of the log). The pool (memory the
+By default each region is one host reservation made at start (`memory:` lines at the top of the log). The pool (memory the
 application may commit) is 9809 MiB, mkw-recomp's figure for a 12 GB Switch 2 (from eden-nx2's memory arrangement,
 not measured on a console); the system resource is 32 MiB, the size the game's NPDM asks for.
 
@@ -38,6 +38,88 @@ committed again, as fresh pages do on the console. Heap and alias pages are comm
 uncommitted page faults, the fault hook (on the faulting thread) commits the 2 MiB granule around it if the books say
 the page is mapped, and the access runs again. An access to a page the books do not map stays a fault (a crash
 report, exit 78).
+
+### Bounded reservations
+
+On Windows, `--vk-pool-run-break 1` reserves each fixed guest region at start as adjacent private reservations of
+16 MiB (`MEM_RUN_BREAK_PIECE`, `mem.h`) at the region's own addresses, made in pairs, before any guest page is
+committed; a tail shorter than a piece is one reservation. Windows ends the run `VirtualQuery` reports at an
+allocation boundary even when the pages on both sides are committed read-write, so a query of a committed guest
+address walks at most the rest of its piece instead of the rest of a run of committed alias chunks, which is GiB long
+on the court load (`vk-memory.md#lazy-import`: a host-memory import pays that walk twice). The guest sees none of it:
+QueryMemory answers from the books, so a mapping over any number of boundaries is one mapping, and every byte stays
+at its address. [Microsoft Learn, VirtualQuery](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualquery)
+and [MEMORY_BASIC_INFORMATION](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-memory_basic_information).
+
+**The piece's size.** Measured 2026-12-12 on the i9-11900K, Windows 11 (build 26200), branch `run-break` on
+`a1bd412`, standalone programs built on `plat_win32_mem.c`, no game: the whole guest space (139 GiB: alias, heap,
+stack, kernel, map, host functions, modules) reserved with `MEM_WRITE_WATCH`. The walk is the median of 16 queries
+at the first page of a piece inside a 2 GiB run committed 2 MiB at a time, every page written. Exit is from
+`CreateProcess` to the process's end after `TerminateProcess`, median of 5 rotated passes (minimum-maximum), with no
+page committed in the regions, then with commits like the game's (6 GiB of alias, 1 GiB of heap, 64 MiB of stacks,
+2 MiB of kernel, 32 MiB of map, the modules):
+
+| Piece | Reservations | Set-up | `VirtualQuery` walk | Exit, nothing committed | Exit, the game's commits |
+|---|---:|---:|---:|---:|---:|
+| one per region (the default) | 7 | 0.3 ms | 12,770 µs (the 2 GiB run) | 9 ms (7-92) | 62 ms (47-150) |
+| 2 MiB | about 71,200 | 49 ms | 19 µs | 32.2 s (23.9-36.1 s) | 295 ms (267-675) |
+| 16 MiB | about 8,900 | 8 ms | 151 µs | 400 ms (332-582) | 72 ms (69-210) |
+| 32 MiB | about 4,450 | 5 ms | 291 µs | 107 ms (98-207) | 66 ms (56-174) |
+
+Process exit grows with the square of the reservation count (an earlier run of the same program, nothing
+committed: 19.0 s, 1.24 s, 328 ms, 89 ms and 34 ms for 2, 8, 16, 32 and 64 MiB pieces; a quarter, half and all of
+the space in 2 MiB pieces: 2.2, 6.7 and 19 s), almost all of it kernel time. It is cheaper when the regions have
+committed pages, and the runtime always leaves by `TerminateProcess` (`plat_exit`), and releasing the pieces before
+leaving costs about as much (2 MiB pieces: 175 ms to release them, 238 ms with the exit). With 2 MiB pieces, as first
+written, every run paid about 0.3 s at exit, and a run ending before a region was used (a boot failing early, a
+launcher closing it then) half a minute of kernel time, its window and memory held meanwhile. 16 MiB keeps each walk
+at a hundredth of the court load's (0.15 ms against 14-22 ms an import) for 8 ms at start and, at exit, 10 ms more
+than one reservation per region with the game's commits, or 0.4 s for a run that never used a region. Committed
+pages and contents are the same at any size; only these costs change.
+
+**Range calls.** A commit (`VirtualAlloc`), decommit (`VirtualFree`), protection change (`VirtualProtect`) or
+write-tracking query (`GetWriteWatch`) over a range crossing two reservations fails and changes nothing (measured:
+error 487 for the commit and the protection, 87 for the decommit and the query; the side before the boundary keeps
+its state, protection and written pages). `plat_win32_mem.c` therefore cuts each call at the reservations'
+boundaries. Before a protection change over a boundary it checks that every page is committed, because
+`VirtualProtect` over one reservation refuses an uncommitted page without changing any: a refusal past a boundary
+leaves the pages before it as they were. A write-tracking query appends each piece's pages in address order into the
+caller's one array, each call given what is left of it (a count of 0 makes `GetWriteWatch` fail); with reset, a write
+racing a piece's reset is reported or kept for the next query, as within one reservation. A commit or decommit
+refused part-way leaves the earlier pieces done; the runtime then stops (`must`, exit 70), as it does for any refused
+commit. Lazy commit (a 2 MiB granule never crosses a piece), zero-on-remap, stack moves, code memory, shared and
+transfer memory all go through these calls. [Microsoft Learn, VirtualAlloc](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc),
+[VirtualFree](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualfree),
+[VirtualProtect](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualprotect) and
+[GetWriteWatch](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-getwritewatch).
+
+**One buffer over a boundary in a system call.** Measured with one buffer half on each side of a boundary between
+two committed reservations: `ReadFile` of 1 MiB (buffered and `FILE_FLAG_NO_BUFFERING`, overlapped), `WriteFile` of
+1 MiB (both ways), a 256 KiB TCP `send` and `recv` and a 32 KiB UDP `sendto` and `recvfrom` on loopback all succeed
+with the same bytes (`VirtualLock` too, which the runtime does not use). `memory-blocks-twin` repeats the file case
+through `plat_file_write` and `plat_file_pread`. A Vulkan host-memory import spanning two reservations, and a GPU
+write through it on both sides, work on NVIDIA 621.47 (`gfx-vk-import`); other drivers are not tested, and one that
+refused would log "could not be imported: draws reading it read zeros" for each pool over a boundary.
+
+**Start and its race.** The pieces are made one after another (8 ms for the whole space), not claimed in one call.
+Something else in the process allocating inside a region meanwhile would have to choose that address: allocations
+without one go bottom-up from low addresses (the program is linked without high-entropy ASLR, `build.md`) or
+top-down from the top of the 128 TiB space, and the regions start at 64 GiB. If it happens anyway, the region's pieces
+are given back and the region is claimed as one reservation, as without the option (its pairs counted as fallbacks);
+while the address stays taken, start fails with the same error as without the option. Claiming each region at once
+was measured and not taken: one placeholder reservation (`VirtualAlloc2`, `MEM_RESERVE_PLACEHOLDER`) split and each
+piece replaced with `MEM_REPLACE_PLACEHOLDER | MEM_WRITE_WATCH` works, write tracking included, but cost 180 ms for
+2 MiB pieces against 48 ms, for a race no run is known to lose.
+[Microsoft Learn, VirtualAlloc2](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc2).
+
+**Fallbacks.** A pair whose second half is refused is reserved whole at the same address (a 32 MiB reservation, still
+tracked). Without memory for the region's bookkeeping, the region is one reservation. The end of the log gives
+`memory: host reservation pairs split N, fallbacks M (pairs kept whole)`; with the option on and nothing refused,
+M is 0 and N is 4,448 in the self-tests' layout.
+
+Linux keeps one mapping per region with either value (`plat_linux_mem.c`: the function takes the plain path). Its
+entries in `/proc/self/maps` are VMAs; what a Vulkan driver's host-pointer query costs there is not measured, so no
+benefit is assumed. [Linux kernel documentation, The /proc Filesystem](https://www.kernel.org/doc/html/latest/filesystems/proc.html).
 
 ### Write tracking
 
@@ -208,6 +290,10 @@ Measured on the boot to the NRO capture: 21 MapPhysicalMemory, 7 MapMemory and 6
 (`#the-fast-check`); books asks the books under their lock every time, as before 2026-12-11. `trace-svc` logs every
 memory SVC (`build.md#options`).
 
+`--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 0, Advanced → GPU memory, read at start): the guest
+regions as 16 MiB host reservations on Windows (`#bounded-reservations`); no effect on Linux.
+[GPU import measurements](vk-memory.md#bounded-host-imports).
+
 ## How to test it
 
 `build/bin/avx2/mtf-recomp-selftest.exe --selftest=NAME` (the gate runs them), `runtime/tests/
@@ -230,6 +316,10 @@ test_memory.c`:
 - Code memory is never unmapped: `ldr:ro`'s UnmapManualLoadModuleMemory is not implemented (not reached; fatal).
 - Guest-writable shared memory with two views would not share guest writes.
 - The pool size is not measured on a console.
+- `--vk-pool-run-break 1` (Windows): process exit costs more with more reservations (with 16 MiB pieces 10 ms more
+  after the game's commits, 0.4 s for a run that never used a region, `#bounded-reservations`); a host-memory import
+  over a boundary is tested on NVIDIA 621.47 only; the gain in the game is not measured yet
+  (`vk-memory.md#bounded-host-imports`).
 
 ## Code files
 

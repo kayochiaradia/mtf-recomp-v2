@@ -280,6 +280,8 @@
   "setting.vk-mirror-early.help": "顯示卡讀取的遊戲記憶體會在首次讀取它的影格之前複製到顯示記憶體，因此該影格直接從顯示卡讀取，而不是經由匯流排：球場第一個影格占用顯示卡的時間較短。關閉（目前的預設值）時，與以往一樣在該影格之後複製：用於比對。",
   "setting.vk-mirror-ahead.label": "提前複製記憶體",
   "setting.vk-mirror-ahead.help": "載入時每幀將一部分遊戲記憶體複製到 GPU。這可能縮短球場第一幀的時間，但會使用更多顯示記憶體。",
+  "setting.vk-pool-run-break.label": "加快記憶體匯入",
+  "setting.vk-pool-run-break.help": "在 Windows 上以較小的區塊保留遊戲記憶體，讓顯示卡驅動程式能在載入時更快匯入記憶體。預設關閉。",
   "setting.vk-mem-trim.label": "歸還GPU記憶體",
   "setting.vk-mem-trim.help": "遊玩期間，遊戲不再使用的顯示記憶體會歸還給電腦；此為預設值。關閉則保留至遊戲關閉為止：用於比對。",
   "setting.vk-tex-prefetch.label": "預先準備材質",

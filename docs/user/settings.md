@@ -434,6 +434,11 @@ frame and uses extra graphics memory.
 
 Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-ahead`.
 
+**Shorten pool imports** On Windows, reserve game memory in smaller blocks so the graphics driver can import it faster
+during loading. Off by default.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-pool-run-break`.
+
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.
 

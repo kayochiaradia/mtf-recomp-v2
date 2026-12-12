@@ -143,6 +143,13 @@ int plat_modules(PlatModuleFn fn, void *ctx);
 enum { PLAT_PROT_NONE = 0, PLAT_PROT_READ = 1, PLAT_PROT_RW = 3, PLAT_PROT_RX = 5 };
 uint64_t plat_page_size(void);              // 4096 on every host this runtime builds for (checked at start)
 int plat_mem_reserve(uint64_t addr, uint64_t n);    // [addr, addr+n) reserved, no access; 1 on success, 0 if taken
+// plat_mem_reserve's region as adjacent reservations of chunk bytes (Windows; elsewhere plat_mem_reserve), so a query
+// of a committed address stops at the next boundary (memory.md#bounded-reservations). Startup only, one thread.
+// chunk: a power of two, a multiple of 64 KiB. Every call below takes ranges crossing the boundaries as it takes ranges
+// inside one reservation. counts: pairs of chunks split, and pairs kept as one reservation (a half refused, or the
+// whole region when part of it was taken: then it is one reservation, as plat_mem_reserve makes).
+typedef struct { uint64_t split, fallbacks; } PlatMemBlocks;
+int plat_mem_reserve_blocks(uint64_t addr, uint64_t n, uint64_t chunk, PlatMemBlocks *counts);
 void plat_mem_release(uint64_t addr, uint64_t n);   // gives a whole reservation back
 int plat_mem_commit(uint64_t addr, uint64_t n);     // read-write pages inside a reservation; 1 on success
 int plat_mem_decommit(uint64_t addr, uint64_t n);   // pages dropped and inaccessible again; 1 on success
@@ -151,8 +158,8 @@ void *plat_mem_alloc(size_t n);             // host pages anywhere, read-write a
 // n bytes of address space anywhere, no access and no write tracking (NULL on failure): plat_mem_commit makes pages of
 // it read-write and zeroed, plat_mem_free gives it all back. For a big table that is mostly never used.
 void *plat_mem_reserve_any(size_t n);
-// The pages of [addr, addr+n) (inside one reservation) the CPU wrote since the last reset (reset: from now on):
-// their addresses in pages[] (room for n / 4096). The count; -1 when this host does not track writes.
+// The pages of [addr, addr+n) (inside one region reserved above) the CPU wrote since the last reset (reset: from now
+// on): their addresses in pages[] (room for n / 4096). The count; -1 when this host does not track writes.
 int64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, int reset);
 void plat_mem_free(void *p, size_t n);
 
