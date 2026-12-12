@@ -1,7 +1,9 @@
 // Text on the draw list: UTF-8 laid out on a baseline with the style the mock uses (size, weight, letter spacing,
-// upper case), measured, and wrapped into paragraphs (at spaces; anywhere between CJK characters).
+// upper case), measured, and wrapped into paragraphs (at spaces, and between CJK characters but before a closing mark
+// or after an opening one; Korean at spaces).
 // doc: docs/dev/reference/ui.md#text
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #include "ui_draw.h"
@@ -30,6 +32,12 @@ float ui_baseline_centred(float cy, const UiStyle *st);
 // the number of lines. A '\n' starts a new line ("\n\n" leaves one empty). draw 0: only counts them.
 int ui_text_wrap(UiList *l, float x, float top, float width, float line_h, int max_lines, const char *s,
                  const UiStyle *st, int draw);
+// The lines ui_text_wrap makes of text at `width`: each one's start (bytes from text) and length (its trailing spaces
+// left out), the first `cap` of them; returns how many there are (the self-tests read where a paragraph breaks).
+typedef struct {
+    size_t start, len;
+} UiTextLine;
+int ui_text_lines(const UiList *l, float width, const char *text, const UiStyle *st, UiTextLine *out, int cap);
 // Draws a button icon (ui_glyph_button / ui_glyph_key: one of them NULL) centred on (cx, cy) at `size` virtual
 // units; returns its advance.
 float ui_icon(UiList *l, float cx, float cy, uint32_t cp, const char *family, int position, const char *key,

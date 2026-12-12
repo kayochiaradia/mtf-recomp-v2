@@ -5,7 +5,7 @@
 //! - [`command`]: the game's command line from the launcher's few options and the player's own arguments;
 //! - starting and watching the game is the platform's ([`platform::Platform::run`]); [`output`] reads what the
 //!   game writes on its standard error;
-//! - [`report`] and [`texts`]: telling the player what happened, in their language.
+//! - [`report`] and [`texts`]: telling the player what happened, in their language ([`languages`]).
 //!
 //! [`flow`] runs them in order over a [`platform::Platform`], the seam a window (stage 2) and other systems use.
 #![forbid(unsafe_code)]
@@ -14,6 +14,7 @@ pub mod command;
 pub mod cpu;
 pub mod flow;
 pub mod install;
+pub mod languages;
 pub mod output;
 pub mod platform;
 pub mod report;

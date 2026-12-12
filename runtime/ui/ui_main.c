@@ -89,7 +89,7 @@ static void on_language(void *ctx, const char *key, const char *value) {
     (void)ctx, (void)key;
     if (!g.started) return;   // the settings file's value: ui_start reads it
     rt_log("ui: menu language %s (menu-language=%s)", ui_strings_language(value), value);
-    ui_fonts_language(ui_strings_code());
+    ui_fonts_prefer(ui_strings_face());
 }
 
 static void on_size(void *ctx, const char *key, const char *value) {
@@ -438,7 +438,7 @@ int ui_start(const UiStart *s) {
     }
     rt_log("ui: menu language %s (menu-language=%s)", ui_strings_language(cfg_str("menu-language")),
            cfg_str("menu-language"));
-    ui_fonts_language(ui_strings_code());
+    ui_fonts_prefer(ui_strings_face());
     g.start = *s;
     ui_menu_init(&g.menu, cfg_main());
     g.menu.about = s->about;

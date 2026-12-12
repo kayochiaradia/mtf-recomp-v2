@@ -31,8 +31,12 @@ typedef struct {
 // cannot be read. Calling it again does nothing.
 int ui_fonts_open(char *why, size_t cap);
 int ui_fonts_ready(void);
-// The menu language's BCP 47 code ("zh-Hans", "ko", ...): which CJK font is looked in first.
-void ui_fonts_language(const char *code);
+// The text font looked in first for a character of the CJK blocks (from U+2E80): the menu language's
+// (ui_strings_face: UI_FACE_SC, UI_FACE_TC or UI_FACE_KO; UI_FACE_STANDARD, with its Japanese, for the others). The
+// other text fonts follow in a fixed order; below U+2E80 the standard font is first whatever the language.
+void ui_fonts_prefer(UiFace face);
+// The text font that draws cp in the order ui_fonts_prefer set (a UiFace), or -1 when none has it (the self-tests).
+int ui_font_face_of(uint32_t cp);
 // The glyph of code point cp at `px` pixels (the em) and weight; NULL when no font of the set has it.
 const UiGlyph *ui_glyph(uint32_t cp, float px, UiWeight weight);
 // The kerning between two glyphs of one font, pixels (0 across fonts).

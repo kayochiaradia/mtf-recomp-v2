@@ -183,7 +183,7 @@ key = "menu-language"
 env = "MTF_MENU_LANGUAGE"
 type = "str"
 default = "auto"
-help = "the settings menu's language: auto (the console language's, else English), en or pt-BR"
+help = "the settings menu's language: auto (the console language's, else English) or a language code the menu lists (en, pt-BR, ja, zh-Hant...)"
 
 [[option]]
 key = "menu-size"
@@ -1350,7 +1350,8 @@ section = "menu"
 kind = "choice"
 applies = "live"
 choice_help = "setting.menu-language.choice.help"
-choices = [{ value = "auto" }, { value = "en", label = "language.en" }, { value = "pt-BR", label = "language.pt-BR" }]
+choices = [{ value = "auto" }]
+languages = true   # then each language of assets/strings/languages.tsv, by its own name (language.<code>)
 launcher = false   # the launcher has a language of its own
 
 [[row]]

@@ -63,7 +63,7 @@ static void header(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o
     UiStyle sm = style(UI_SMALL_SIZE, UI_BOLD, UI_SMALL_TRACK, 1, UI_C_DIM);
     ui_text(l, x, ui_baseline_centred(top + 7.5f, &sm), "MTF Recomp · v2", &sm);
     UiStyle h1 = style(UI_H1_SIZE, UI_EXTRABOLD, UI_H1_TRACK, 1, UI_C_TEXT);
-    ui_text(l, x, ui_baseline_centred(top + 34.0f, &h1), ui_str("ui.title"), &h1);
+    float room = x + ui_text(l, x, ui_baseline_centred(top + 34.0f, &h1), ui_str("ui.title"), &h1) + 32;
     const CfgTable *t = cfg_store_table(m->store);
     char path[256];
     size_t n = 0;
@@ -76,8 +76,10 @@ static void header(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o
     char lead[96];
     snprintf(lead, sizeof lead, "%s · ", state);
     float wb = ui_text_width(l, path, &cb), wl = ui_text_width(l, lead, &cr), base = ui_baseline_centred(top + 43, &cr);
+    ui_clip(l, (UiRect){room, top, L->x1 - room + 2, 60});   // the crumbs never over the title (ui-menu-fit)
     ui_text(l, L->x1 - wb - wl, base, lead, &cr);
     ui_text(l, L->x1 - wb, base, path, &cb);
+    ui_clip_none(l);
 }
 
 // A bump: the tab-switch button's icon (L / R, or the key Q / E), with the mock's light chip behind a key name.
@@ -171,6 +173,17 @@ static void hd_head(UiList *l, UiMenu *m, const Layout *L, int i, float y) {
     char title[160];
     ui_hd_head(m, m->items[i].index, title, sizeof title);
     title_line(l, L, i == 0, y, title);
+}
+
+// Where a column of facts' values starts: `least` from the labels' edge, or further when the menu's language has a
+// wider label among `keys` (a translated label never runs into its value).
+static float label_column(const UiList *l, const char *const *keys, int n, const UiStyle *st, float least) {
+    float w = least;
+    for (int i = 0; i < n; i++) {
+        float t = ui_text_width(l, ui_str(keys[i]), st) + 24;
+        w = t > w ? t : w;
+    }
+    return w;
 }
 
 // The value column of a choice or a toggle: ‹ value ›.
@@ -296,10 +309,12 @@ static void fact_row(UiList *l, UiMenu *m, UiRect r, int i) {
     UiStyle val = style(UI_FACT_SIZE + 1, UI_REGULAR, 0, 0, UI_C_ROW_TEXT);
     char text[600];
     ui_menu_fact(m, (UiFact)m->items[i].index, text, sizeof text);
+    float col = UI_ROW_PAD + label_column(l, KEYS, UI_FACTS, &lab, 240 - UI_ROW_PAD);
     ui_rect(l, (UiRect){r.x, r.y + r.h - 1, r.w, 1}, UI_C_ROW_LINE);
+    ui_clip(l, (UiRect){r.x, r.y, col - 8, r.h});   // the label within its column
     ui_text(l, r.x + UI_ROW_PAD, ui_baseline_centred(r.y + r.h * 0.5f, &lab), ui_str(KEYS[m->items[i].index]), &lab);
-    ui_clip(l, (UiRect){r.x + 240, r.y, r.w - 240, r.h});
-    ui_text(l, r.x + 240, ui_baseline_centred(r.y + r.h * 0.5f, &val), text, &val);
+    ui_clip(l, (UiRect){r.x + col, r.y, r.w - col, r.h});
+    ui_text(l, r.x + col, ui_baseline_centred(r.y + r.h * 0.5f, &val), text, &val);
 }
 
 static void hd_row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
@@ -310,7 +325,11 @@ static void hd_row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
         UiStyle val = style(UI_FACT_SIZE + 1, UI_REGULAR, 0, 0, UI_C_ROW_TEXT);
         ui_rect(l, (UiRect){r.x, r.y + r.h - 1, r.w, 1}, UI_C_ROW_LINE);
         float x = r.x + UI_ROW_PAD;
-        if (value[0]) ui_text(l, x, ui_baseline_centred(r.y + r.h * 0.5f, &lab), label, &lab), x = r.x + 240;
+        if (value[0]) {   // the label within its column
+            float w = ui_text_width(l, label, &lab) + 24, col = UI_ROW_PAD + (w > 240 - UI_ROW_PAD ? w : 240 - UI_ROW_PAD);
+            ui_clip(l, (UiRect){r.x, r.y, col - 8, r.h});
+            ui_text(l, x, ui_baseline_centred(r.y + r.h * 0.5f, &lab), label, &lab), x = r.x + col;
+        }
         ui_clip(l, (UiRect){x, r.y, r.x + r.w - x, r.h});
         ui_text(l, x, ui_baseline_centred(r.y + r.h * 0.5f, &val), value[0] ? value : label, &val);
         return;
@@ -359,17 +378,25 @@ typedef struct {
     int amber;
 } Fact;
 
+// The detail pane's room left under its text, above its facts (ui_view_detail_room): what the last draw left.
+static float s_text_bottom, s_room;
+
 static void facts(UiList *l, const Layout *L, const Fact *f, int n) {
+    static const char *const LABELS[] = {"ui.fact.chosen", "ui.fact.default", "ui.fact.applies",
+                                         "ui.fact.from",   "ui.fact.keys",    "ui.fact.held"};
     float h = UI_FACT_PAD * 2 + 19, y = L->body_bottom - h * (float)n;
+    s_room = y - s_text_bottom;
     UiStyle lab = style(UI_FACT_LABEL_SIZE, UI_EXTRABOLD, UI_FACT_LABEL_TRACK, 1, UI_C_FAINT);
     UiStyle val = style(UI_FACT_SIZE, UI_REGULAR, 0, 0, UI_C_TEXT);
+    float col = label_column(l, LABELS, (int)(sizeof LABELS / sizeof *LABELS), &lab, UI_FACT_LABEL_W);
     ui_rect(l, (UiRect){L->detail_x, y, L->detail_w, 1}, UI_C_LINE);
     for (int i = 0; i < n; i++, y += h) {
         float cy = y + h * 0.5f;
+        ui_clip(l, (UiRect){L->detail_x, y, col - 8, h});   // the label within its column
         ui_text(l, L->detail_x, ui_baseline_centred(cy + 1, &lab), f[i].label, &lab);
         val.rgba = f[i].amber ? UI_C_AMBER : UI_C_TEXT;
-        ui_clip(l, (UiRect){L->detail_x + UI_FACT_LABEL_W, y, L->detail_w - UI_FACT_LABEL_W, h});
-        ui_text(l, L->detail_x + UI_FACT_LABEL_W, ui_baseline_centred(cy, &val), f[i].value, &val);
+        ui_clip(l, (UiRect){L->detail_x + col, y, L->detail_w - col, h});
+        ui_text(l, L->detail_x + col, ui_baseline_centred(cy, &val), f[i].value, &val);
         ui_clip_none(l);
         ui_rect(l, (UiRect){L->detail_x, y + h, L->detail_w, 1}, UI_C_LINE);
     }
@@ -389,7 +416,12 @@ static float detail_text(UiList *l, const Layout *L, const char *title, const ch
         y += (float)ui_text_wrap(l, L->detail_x, y, L->detail_w, UI_P_LINE, 0, more, &p, 1) * UI_P_LINE;
     }
     ui_clip_none(l);
+    s_text_bottom = y, s_room = L->body_bottom - y;
     return y;
+}
+
+float ui_view_detail_room(void) {
+    return s_room;
 }
 
 static void row_detail(UiList *l, UiMenu *m, const Layout *L, int row) {
@@ -419,6 +451,7 @@ static void row_detail(UiList *l, UiMenu *m, const Layout *L, int row) {
 
 static void detail(UiList *l, UiMenu *m, const Layout *L) {
     int i = m->level[m->depth - 1].focus;
+    s_text_bottom = L->body_top, s_room = L->body_bottom - L->body_top;
     if (ui_menu_page_kind(m) == UI_PAGE_ABOUT) {
         detail_text(l, L, ui_str("ui.about.title"), ui_str("ui.about.help"), NULL);
         return;
@@ -473,7 +506,7 @@ static void footer(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o
     x = prompt(l, x, cy, 0, ui_str("ui.prompt.select"), o);
     x = prompt(l, x, cy, 1, ui_str(m->depth > 1 ? "ui.prompt.back" : "ui.prompt.close"), o);
     if (k == UI_PAGE_TABLE || k == UI_PAGE_KEYS) x = prompt(l, x, cy, 2, ui_str("ui.prompt.default"), o);
-    if (k == UI_PAGE_TABLE && m->depth == 1) prompt(l, x, cy, 3, ui_str("ui.prompt.restore"), o);
+    if (k == UI_PAGE_TABLE && m->depth == 1) x = prompt(l, x, cy, 3, ui_str("ui.prompt.restore"), o);
     UiStyle st = style(UI_FOOT_SIZE, UI_BOLD, UI_FOOT_TRACK, 1, UI_C_AMBER);
     char text[300], num[16];
     int n = ui_menu_restart_count(m);
@@ -482,28 +515,27 @@ static void footer(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o
     else if (n) ui_strf(text, sizeof text, n == 1 ? "ui.restart.one" : "ui.restart.many", "n", num, NULL);
     else return;
     float w = ui_text_width(l, text, &st);
+    ui_clip(l, (UiRect){x + 8, L->foot_y, L->x1 - x - 6, UI_FOOT_TOP * 2 + UI_KEY});   // never over the prompts
     ui_text(l, L->x1 - w, ui_baseline_centred(cy, &st), text, &st);
     if (!m->note[0]) ui_circle(l, L->x1 - w - 16, cy, 3, UI_C_AMBER);
+    ui_clip_none(l);
 }
 
 // ---- the question dialogs
 static void dialog(UiList *l, UiMenu *m, const Layout *L) {
     ui_rect(l, L->s, UI_RGBA(0, 0, 0, 128));
     float w = 760, x = L->s.x + (L->s.w - w) * 0.5f;
-    char title[160], body[400], target[96];
-    const char *ans[2] = {NULL, NULL};
+    char target[96];
+    const char *title, *body, *ans[2] = {NULL, NULL};   // the texts themselves: a translation has no length limit
     if (m->dialog == UI_DLG_RESTORE) {
-        snprintf(title, sizeof title, "%s", ui_str("ui.dialog.restore.title"));
-        snprintf(body, sizeof body, "%s", ui_str("ui.dialog.restore.body"));
+        title = ui_str("ui.dialog.restore.title"), body = ui_str("ui.dialog.restore.body");
         ans[0] = ui_str("ui.dialog.restore.yes"), ans[1] = ui_str("ui.dialog.cancel");
     } else if (m->dialog == UI_DLG_RESTART) {
-        snprintf(title, sizeof title, "%s", ui_str("ui.dialog.restart.title"));
-        snprintf(body, sizeof body, "%s", ui_str("ui.dialog.restart.body"));   // the footer counts them
+        title = ui_str("ui.dialog.restart.title"), body = ui_str("ui.dialog.restart.body");   // the footer counts them
         ans[0] = ui_str("ui.dialog.restart.now"), ans[1] = ui_str("ui.dialog.restart.later");
     } else {
         snprintf(target, sizeof target, "ui.target.%s", pad_map_target_name(m->capture));
-        snprintf(title, sizeof title, "%s", ui_str(target));
-        snprintf(body, sizeof body, "%s", ui_str("ui.dialog.key.body"));
+        title = ui_str(target), body = ui_str("ui.dialog.key.body");
     }
     UiStyle h2 = style(UI_H2_SIZE, UI_EXTRABOLD, UI_H2_TRACK, 1, UI_C_TEXT);
     UiStyle p = style(UI_P_SIZE, UI_REGULAR, 0, 0, UI_C_PARA);

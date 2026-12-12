@@ -5,11 +5,8 @@
 
 use std::collections::HashMap;
 
-/// The languages, English first (the fallback of a missing language or text): `tools/settings/gen.py`'s LANGUAGES.
-const FILES: [(&str, &str); 2] = [
-    ("en", include_str!("../../../assets/strings/en.json")),
-    ("pt-BR", include_str!("../../../assets/strings/pt-BR.json")),
-];
+use crate::languages::{LANGUAGES, Language};
+
 /// The launcher's own keys start with it (`gen.py` accepts such a key though no setting names it).
 pub const PREFIX: &str = "launcher.";
 
@@ -50,27 +47,36 @@ pub const KEYS: [&str; 14] = [
 
 /// The codes of the languages the launcher has, English first.
 pub fn languages() -> impl Iterator<Item = &'static str> {
-    FILES.iter().map(|(code, _)| *code)
+    LANGUAGES.iter().map(|l| l.code)
 }
 
-/// The language for the system's preferred interface languages (BCP 47 tags, most preferred first), as the settings
-/// menu chooses (`runtime/ui/ui_strings.c`): any Portuguese is pt-BR, then the same tag, then the same language
-/// ("en-GB" is en); none of them: English.
+/// The language for the system's preferred interface languages (BCP 47 tags, most preferred first): the first tag
+/// one of `assets/strings/languages.tsv` answers for (its code or a desktop tag, any case, `_` read as `-`), trying
+/// the whole tag, then without its last subtags down to language and one subtag ("zh-Hant-TW" is zh-Hant), then the
+/// language's `xx-*` row ("es-MX" is es-419), then the language alone ("pt-PT" is pt-BR, "en-GB" en). None: English.
+/// doc: docs/dev/reference/settings.md#languages
 pub fn choose(preferred: &[String]) -> &'static str {
-    for tag in preferred {
-        let tag = tag.trim().replace('_', "-");
-        let lang = tag.split('-').next().unwrap_or("").to_ascii_lowercase();
-        if lang == "pt" {
-            return "pt-BR";
-        }
-        if let Some(code) = languages().find(|c| c.eq_ignore_ascii_case(&tag)) {
-            return code;
-        }
-        if let Some(code) = languages().find(|c| c.split('-').next().is_some_and(|l| l.eq_ignore_ascii_case(&lang))) {
-            return code;
-        }
-    }
-    "en"
+    choose_in(preferred, LANGUAGES)
+}
+
+fn choose_in(preferred: &[String], table: &'static [Language]) -> &'static str {
+    preferred.iter().find_map(|tag| lookup(&tag.trim().replace('_', "-"), table)).unwrap_or("en")
+}
+
+fn lookup(tag: &str, table: &'static [Language]) -> Option<&'static str> {
+    let named = |candidate: &str| {
+        let answers = |l: &&Language| {
+            l.code.eq_ignore_ascii_case(candidate) || l.desktop.iter().any(|t| t.eq_ignore_ascii_case(candidate))
+        };
+        table.iter().find(answers).map(|l| l.code)
+    };
+    let subtags: Vec<&str> = tag.split('-').filter(|s| !s.is_empty()).collect();
+    let language = subtags.first()?;
+    (2..=subtags.len())
+        .rev()
+        .find_map(|n| named(&subtags[..n].join("-")))
+        .or_else(|| if subtags.len() > 1 { named(&format!("{language}-*")) } else { None })
+        .or_else(|| named(language))
 }
 
 /// The preferred languages of a POSIX environment: `LANGUAGE` (a list), then the first of `LC_ALL`, `LC_MESSAGES`
@@ -102,7 +108,7 @@ pub struct Texts {
 
 impl Texts {
     pub fn new(language: &str) -> Texts {
-        let file = |code: &str| FILES.iter().find(|(c, _)| *c == code).map(|(_, text)| parse(text)).unwrap_or_default();
+        let file = |code: &str| LANGUAGES.iter().find(|l| l.code == code).map(|l| parse(l.json)).unwrap_or_default();
         let language = languages().find(|c| *c == language).unwrap_or("en");
         Texts { language, chosen: file(language), english: file("en") }
     }
@@ -155,10 +161,62 @@ mod tests {
         assert_eq!(choose(&tags(&["pt-BR", "en-US"])), "pt-BR");
         assert_eq!(choose(&tags(&["pt-PT"])), "pt-BR");
         assert_eq!(choose(&tags(&["en-GB", "pt-BR"])), "en");
-        assert_eq!(choose(&tags(&["ja-JP", "pt-BR"])), "pt-BR"); // the first one the launcher has
-        assert_eq!(choose(&tags(&["ja-JP"])), "en");
+        assert_eq!(choose(&tags(&["sr-Latn-RS", "pt-BR"])), "pt-BR"); // the first one the launcher has
+        assert_eq!(choose(&tags(&["sr-Latn-RS"])), "en");
         assert_eq!(choose(&tags(&[])), "en");
         assert_eq!(choose(&tags(&["PT_br"])), "pt-BR");
+    }
+
+    /// Each tag a system may give, read through a table with the rows of `languages.tsv` that decide by region and
+    /// script (made up here, so the test does not depend on which files exist): the region picks Spanish and Chinese.
+    #[test]
+    fn regions_and_scripts_pick_their_language() {
+        const fn row(code: &'static str, desktop: &'static [&'static str]) -> Language {
+            Language { code, desktop, json: "{}" }
+        }
+        static TABLE: [Language; 14] = [
+            row("en", &[]),
+            row("pt-BR", &["pt"]),
+            row("es-419", &["es-*"]),
+            row("es-ES", &["es"]),
+            row("fr", &[]),
+            row("de", &[]),
+            row("it", &[]),
+            row("nl", &[]),
+            row("pl", &[]),
+            row("ru", &[]),
+            row("ja", &[]),
+            row("ko", &[]),
+            row("zh-Hans", &["zh", "zh-CN", "zh-SG", "zh-MY"]),
+            row("zh-Hant", &["zh-TW", "zh-HK", "zh-MO"]),
+        ];
+        for (tag, code) in [
+            ("es", "es-ES"),
+            ("es-ES", "es-ES"),
+            ("es-MX", "es-419"),
+            ("es-419", "es-419"),
+            ("es-US", "es-419"),
+            ("zh", "zh-Hans"),
+            ("zh-CN", "zh-Hans"),
+            ("zh-SG", "zh-Hans"),
+            ("zh-Hans-HK", "zh-Hans"),
+            ("zh-TW", "zh-Hant"),
+            ("zh-HK", "zh-Hant"),
+            ("zh-Hant-TW", "zh-Hant"),
+            ("fr-CA", "fr"),
+            ("de-AT", "de"),
+            ("nl-BE", "nl"),
+            ("pl-PL", "pl"),
+            ("ru-RU", "ru"),
+            ("ja-JP", "ja"),
+            ("ko-KR", "ko"),
+            ("it-CH", "it"),
+            ("en-AU", "en"),
+            ("pt-PT", "pt-BR"),
+            ("sr-Latn-RS", "en"),
+        ] {
+            assert_eq!(choose_in(&tags(&[tag]), &TABLE), code, "{tag}");
+        }
     }
 
     #[test]
@@ -213,7 +271,7 @@ mod tests {
         }
     }
 
-    /// The embedded files are every file of assets/strings.
+    /// The embedded files are every file of assets/strings (`languages.rs` is written from `languages.tsv`).
     #[test]
     fn every_strings_file_is_embedded() {
         let mut on_disk: Vec<String> = std::fs::read_dir(crate::repo_file("assets/strings"))

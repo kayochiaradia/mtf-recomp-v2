@@ -7,12 +7,20 @@
 
 #include "services/services.h"
 
+typedef struct {
+    const char *console;   // a console LanguageCode (system_settings.c)
+    int lang;              // the index of the language menu-language = auto picks for it
+} UiConsoleLanguage;
+
 #if __has_include("ui_strings_data.h")
 #include "ui_strings_data.h"
 #else   // a build that did not run tools/settings/strings_c.py: the keys show as they are
 #define UI_NLANGS 1
 #define UI_NKEYS 1
+#define UI_NCONSOLE 0
 static const char *const UI_LANG_CODES[UI_NLANGS] = {"en"};
+static const UiFace UI_LANG_FACES[UI_NLANGS] = {UI_FACE_STANDARD};
+static const UiConsoleLanguage UI_CONSOLE[1] = {{"", 0}};
 static const char *const UI_KEYS[UI_NKEYS] = {""};
 static const char *const UI_TEXTS[UI_NLANGS][UI_NKEYS] = {{""}};
 #endif
@@ -25,20 +33,24 @@ static int find_lang(const char *code) {
     return -1;
 }
 
+// doc: docs/dev/reference/settings.md#languages
 const char *ui_strings_language(const char *code) {
     int i = code ? find_lang(code) : -1;
-    if (i < 0) {   // auto: the console's language, as its code
+    if (i < 0) {   // auto: the language the list gives the console's language code, else English
         uint64_t c = settings_language_code(settings_language());
         char tag[9] = {0};
         memcpy(tag, &c, 8);
-        i = !strncmp(tag, "pt", 2) ? find_lang("pt-BR") : find_lang(tag);
-        if (i < 0) i = 0;
+        i = 0;
+        for (int k = 0; k < UI_NCONSOLE; k++)
+            if (!strcmp(tag, UI_CONSOLE[k].console)) i = UI_CONSOLE[k].lang;
     }
     __atomic_store_n(&g_lang, i, __ATOMIC_RELAXED);
     return UI_LANG_CODES[i];
 }
 
 const char *ui_strings_code(void) { return UI_LANG_CODES[__atomic_load_n(&g_lang, __ATOMIC_RELAXED)]; }
+
+UiFace ui_strings_face(void) { return UI_LANG_FACES[__atomic_load_n(&g_lang, __ATOMIC_RELAXED)]; }
 
 static int cmp_key(const void *k, const void *e) { return strcmp((const char *)k, *(const char *const *)e); }
 
@@ -79,4 +91,13 @@ char *ui_strf(char *out, size_t cap, const char *key, ...) {
 int ui_strings_languages(const char *const **codes) {
     *codes = UI_LANG_CODES;
     return UI_NLANGS;
+}
+
+int ui_strings_keys(const char *const **keys) {
+    *keys = UI_KEYS;
+    return UI_NKEYS;
+}
+
+const char *ui_strings_text(int lang, int key) {
+    return lang >= 0 && lang < UI_NLANGS && key >= 0 && key < UI_NKEYS ? UI_TEXTS[lang][key] : "";
 }
