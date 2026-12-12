@@ -8,7 +8,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.gfx.temporal_facts import COLUMNS, clear_value, frames, perspective_candidate, summary, unknown_report
+from tools.gfx.temporal_facts import (
+    COLUMNS,
+    LEGACY_COLUMNS,
+    clear_value,
+    frames,
+    perspective_candidate,
+    position_report,
+    summary,
+    unknown_report,
+)
 
 
 class CensusTest(unittest.TestCase):
@@ -65,6 +74,18 @@ class CensusTest(unittest.TestCase):
                 r.update(position_reason="loop", attributes="unknown", builtins="unknown")
             else:
                 r["position_reason"] = "ok"
+            mask = r["position_banks"]
+            exact = "20" if mask == "60" else mask
+            r.update(
+                position_ranges=(
+                    "unknown" if mask == "unknown" else ",".join(f"c{i}=*" for i in range(32) if int(mask, 16) >> i & 1)
+                ),
+                position_resources="unknown" if mask == "unknown" else "0",
+                position_exact_banks=exact,
+                position_exact_attributes=r["attributes"],
+                position_exact_builtins=r["builtins"],
+                position_exact_reason=r["position_reason"],
+            )
             emit("draw", n, **r)
 
         def bank(n, p, b, size, data):
@@ -132,12 +153,45 @@ class CensusTest(unittest.TestCase):
         self.assertIn(("vs_banks", "unknown"), report)
         self.assertIn(("attributes", "unknown"), report)
         self.assertIn(("reason", "loop"), report)
-        # The first version of the writer had no reason column.
-        lines = self.path.read_text().splitlines()
-        i = COLUMNS.index("position_reason")
-        old = [line.split("\t") for line in lines]
-        self.path.write_text("\n".join("\t".join(row[:i] + row[i + 1 :]) for row in old) + "\n")
-        self.assertIn("unrecorded", [r["value"] for r in unknown_report(self.path) if r["breakdown"] == "reason"])
+
+    def test_position_report_and_legacy_headers(self):
+        rows = list(position_report(self.path))
+        row = next(r for r in rows if r["vs"] == "program60")
+        self.assertEqual((row["extra_banks"], row["position_exact_banks"], row["draws"]), ("40", "20", 2))
+        self.assertEqual(row["position_ranges"], "c5=*,c6=*")
+        self.assertEqual(next(r["extra_banks"] for r in rows if r["vs"] == "programunknown"), "unknown")
+        with self.path.open(newline="") as f:
+            original = list(csv.DictReader(f, delimiter="\t"))
+        for columns in (LEGACY_COLUMNS, [c for c in LEGACY_COLUMNS if c != "position_reason"]):
+            with self.path.open("w", newline="") as f:
+                table = csv.DictWriter(f, columns, delimiter="\t", extrasaction="ignore")
+                table.writeheader()
+                table.writerows(original)
+            row = next(r for r in position_report(self.path) if r["vs"] == "program60")
+            self.assertEqual(row["position_banks"], "unrecorded")
+            self.assertEqual(row["position_exact_banks"], "60")
+            reason = "loop" if "position_reason" in columns else "unrecorded"
+            self.assertIn(reason, [r["value"] for r in unknown_report(self.path) if r["breakdown"] == "reason"])
+
+    def test_resource_read_is_visible_in_position_report_and_motion_counts(self):
+        with self.path.open(newline="") as f:
+            rows = list(csv.DictReader(f, delimiter="\t"))
+        for r in rows:
+            if r["vs"] == "program0":
+                r.update(
+                    position_resources="10000000000", position_exact_banks="unknown", position_exact_reason="resource"
+                )
+                r.update(position_exact_attributes="unknown", position_exact_builtins="unknown")
+        with self.path.open("w", newline="") as f:
+            table = csv.DictWriter(f, COLUMNS, delimiter="\t")
+            table.writeheader()
+            table.writerows(rows)
+        row = next(r for r in position_report(self.path) if r["vs"] == "program0")
+        self.assertEqual(row["position_resources"], "10000000000")
+        self.assertEqual(row["position_exact_reason"], "resource")
+        scene = next(r for r in summary(self.path) if r["pass_kind"] == "main-scene")
+        self.assertEqual(scene["fullscreen_candidates"], 0)
+        self.assertEqual(scene["unknown_motion_draws"], 6)
 
     def test_program_cutoff_combines_vertex_variants_and_includes_exactly_ninety_percent(self):
         with self.path.open(newline="") as f:
