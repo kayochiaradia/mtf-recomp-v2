@@ -8,6 +8,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[derive(Clone)]
 pub struct Package {
     pub root: PathBuf,
     pub python: PathBuf,
@@ -37,6 +38,15 @@ impl Package {
         #[cfg(windows)]
         let mut cmd = Command::new(&self.python);
         cmd.args(["-B", "-X", "utf8", "-u"]).arg(&self.runner).stdin(Stdio::null()).env("PYTHONDONTWRITEBYTECODE", "1");
+        for (var, rel) in [
+            ("MTF_CLANG", if cfg!(windows) { "tools/llvm/bin/clang.exe" } else { "tools/llvm/bin/clang" }),
+            ("MTF_VULKAN_SDK", "tools/vulkan"),
+        ] {
+            let path = self.root.join(rel);
+            if env::var_os(var).is_none() && path.exists() {
+                cmd.env(var, path);
+            }
+        }
         cmd
     }
 }

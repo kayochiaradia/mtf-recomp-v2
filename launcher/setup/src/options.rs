@@ -84,7 +84,9 @@ impl Options {
         engines.remove("none");
         let install =
             install.unwrap_or_else(|| if mode == Mode::Window { package::default_folder(root) } else { root.into() });
-        let data = data.or_else(|| env_data.filter(|v| !v.is_empty()).map(PathBuf::from));
+        let data = data
+            .or_else(|| env_data.filter(|v| !v.is_empty()).map(PathBuf::from))
+            .or_else(|| (mode == Mode::Prepare).then(|| install.join("recompdata")));
         if mode == Mode::Prepare && data.as_ref().is_some_and(|p| p != &install && p != &install.join("recompdata")) {
             return Err(Failure::new("usage", "--data", 110));
         }

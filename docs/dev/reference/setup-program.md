@@ -21,3 +21,29 @@ After requesting cancellation through a unique file, the supervisor can end the 
 `--prepare` streams the RecompLauncher protocol. `--status` queries installed readiness. The default opens the
 window. Supply paths with `--install`, `--data` and `--game`. Step overrides use `--force` and `--from`.
 For a headless vendor download pass both the engine ID and its explicitly accepted vendor ID.
+
+## Runner contract
+
+The setup crate reads [version 1 events](setup-events.md). A line with an unknown event type counts as activity.
+Non-event output goes to the supervisor log. A stream with a different schema version, malformed known event,
+missing final event or conflicting process exit fails visibly. A quiet runner is marked stalled after 30 seconds
+(the default heartbeat is 25 seconds). Cancellation creates a per-run file, gives the runner five seconds to
+checkpoint, then terminates its tree.
+
+## Exit codes
+
+| Exit | Meaning |
+|---|---|
+| 0 | Success or current |
+| 110 | Invalid setup arguments |
+| 111 | Setup package, window, filesystem or process failure |
+| 112 | Incompatible, malformed or incomplete runner protocol |
+| 113 | Status found no ready marker (`not-prepared`) |
+| 114 | Status found stale preparation (`needs-update`) |
+| 120–125 | Runner outcome, forwarded by prepare (see setup-events) |
+
+`--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner.
+`--prepare` gives the runner the inherited stdout handle. Protocol lines appear as soon as the runner emits them.
+An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
+
+`--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts and runtime files under a per-install lock. The compiler and Vulkan tools come from the package beside setup.

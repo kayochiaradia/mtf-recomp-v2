@@ -1,0 +1,58 @@
+//! Headless preparation and the machine-readable readiness query.
+//! doc: docs/dev/reference/setup-program.md#exit-codes
+
+use crate::{
+    engine::{self, Failure, Timing, Update},
+    options::Options,
+    package::Package,
+    payload,
+    protocol::Event,
+    tree,
+};
+use std::{process::Stdio, sync::atomic::AtomicBool};
+
+pub fn prepare(pkg: &Package, o: &Options) -> Result<i32, Failure> {
+    let _lock = payload::claim(&o.install)?;
+    payload::install(&pkg.root, &o.install)?;
+    let mut cmd = pkg.command();
+    cmd.args(o.args()).args(["--output", "recomplauncher"]).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    let (mut child, _tree) = tree::spawn(&mut cmd)?;
+    child.wait()?.code().ok_or_else(|| Failure::new("protocol", "--prepare", 112))
+}
+
+pub fn status(pkg: &Package, o: &Options) -> Result<i32, Failure> {
+    if !o.data().join("game/ready.json").is_file() {
+        println!("{{\"status\":\"not-prepared\"}}");
+        return Ok(113);
+    }
+    let mut cmd = pkg.command();
+    cmd.args(o.args()).arg("--status");
+    let mut issue = None;
+    let mut log = String::new();
+    let code = engine::run(cmd, &o.data().join("logs"), &AtomicBool::new(false), &Timing::default(), |u| match u {
+        Update::Event(Event::Error { code, text, .. }) => issue = Some((code, text)),
+        Update::Log(path) => log = path.display().to_string(),
+        Update::Stalled(true) => eprintln!(
+            "{}\n{log}",
+            super::messages::text(
+                &mtf_launcher_core::texts::Texts::setup(o.lang.as_deref().unwrap_or("en")),
+                "stalled"
+            )
+        ),
+        _ => (),
+    })?;
+    match code {
+        0 => {
+            println!("{{\"status\":\"prepared\"}}");
+            Ok(0)
+        }
+        120 | 122 => {
+            println!("{{\"status\":\"needs-update\"}}");
+            Ok(114)
+        }
+        code => {
+            let (key, detail) = issue.unwrap_or_else(|| ("protocol".into(), code.to_string()));
+            Err(Failure::new(&key, detail, code))
+        }
+    }
+}

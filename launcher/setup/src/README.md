@@ -6,3 +6,7 @@
 - `tree.rs` owns the runner session or Windows job.
 - `package.rs` locates the interpreter and runner beside setup.
 - `options.rs` validates arguments and builds the runner command line.
+- `messages.rs` maps each runner code to a catalogue key.
+- `headless.rs` runs prepare and status for other programs.
+- `payload.rs` installs the packaged runtime files under a folder lock.
+- `main.rs` chooses the interface language and dispatches the requested mode.

@@ -6,7 +6,7 @@
 
 | File | What it is |
 |---|---|
-| `Cargo.toml`, `Cargo.lock` | The workspace (two crates), the lints, the release profile for size; the locked dependencies. |
+| `Cargo.toml`, `Cargo.lock` | The workspace (three crates), the lints, the release profile for size; the locked dependencies. |
 | `rust-toolchain.toml` | The Rust version the launcher is built and checked with. |
 | `.cargo/config.toml` | Everything cargo makes goes to `build/launcher/`. |
 | `rustfmt.toml`, `clippy.toml` | The formatting width and the test exceptions of the lints. |
