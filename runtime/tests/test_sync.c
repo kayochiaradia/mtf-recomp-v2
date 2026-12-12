@@ -448,6 +448,60 @@ static void t_spin_cores(Cpu *c) {
     CHECK_EQ(ld(addr), 0);
 }
 
+// ---- an owner that exits holding a mutex. doc: docs/dev/reference/threads.md#mutexes-and-condition-variables
+// When its thread object goes (its last handle closed), the thread blocked on the mutex ends its wait with
+// InvalidState, as mesosphere's KThread::Finalize cancels it; before, it waited for ever (the join below timed out).
+typedef struct {
+    uint64_t mutex;
+    atomic_int held, go;
+    _Atomic uint64_t result;
+} GoneJob;
+
+static void gone_owner(Cpu *c) {
+    GoneJob *j = (GoneJob *)(uintptr_t)c->x[0];
+    lock(c, j->mutex, kern_self_handle_value());
+    atomic_store(&j->held, 1);
+    while (!atomic_load(&j->go)) st_svc(c, 0x0B, 1, (uint64_t)1000000);
+    st_svc(c, 0x0A, 0);   // ExitThread, still holding it
+}
+
+static void gone_waiter(Cpu *c) {
+    GoneJob *j = (GoneJob *)(uintptr_t)c->x[0];
+    uint32_t owner = __atomic_fetch_or((uint32_t *)(uintptr_t)j->mutex, W, __ATOMIC_ACQ_REL) & ~W;
+    atomic_store(&j->result, st_svc(c, 0x1A, 3, (uint64_t)owner, j->mutex, (uint64_t)kern_self_handle_value()));
+    st_svc(c, 0x0A, 0);
+}
+
+static int blocked_on_mutex(uint32_t h) {
+    kern_lock();
+    RtThread *t = (RtThread *)handle_get_locked(h, KO_THREAD);
+    int w = t && t->wait_kind == WK_MUTEX && !atomic_load(&t->woken);
+    kern_unlock();
+    return w;
+}
+
+static void t_owner_gone(Cpu *c) {
+    GoneJob *j = (GoneJob *)(uintptr_t)st_alloc(sizeof(GoneJob));
+    uint64_t slot = st_alloc(4);
+    j->mutex = st_alloc(4);
+    atomic_store(&j->result, ~0ull);
+    uint32_t o = st_thread(c, gone_owner, (uintptr_t)j, 50, 1);
+    uint64_t start = plat_now_ns();
+    while (!atomic_load(&j->held)) {
+        if (plat_now_ns() - start > 5000000000ull) rt_fatal("selftest: the owner never took the mutex");
+        plat_sleep_ns(50000);
+    }
+    uint32_t w = st_thread(c, gone_waiter, (uintptr_t)j, 40, 2);
+    while (!blocked_on_mutex(w)) {
+        if (plat_now_ns() - start > 5000000000ull) rt_fatal("selftest: the waiter never blocked on the mutex");
+        plat_sleep_ns(50000);
+    }
+    atomic_store(&j->go, 1);
+    join_spin_worker(c, o, slot);   // waits for its end, then closes its last handle: the thread object goes
+    join_spin_worker(c, w, slot);
+    CHECK_EQ(atomic_load(&j->result), R_INVALID_STATE);
+}
+
 // the thread entries, registered as guest code before the dispatch table is built
 static void setup(void) {
     st_guest_fn("<selftest spin waiter>", spin_worker);
@@ -458,6 +512,8 @@ static void setup(void) {
     st_guest_fn("<selftest hand-over worker>", handover_worker);
     st_guest_fn("<selftest condvar consumer>", cv_consumer);
     st_guest_fn("<selftest arbiter waiter>", arb_waiter);
+    st_guest_fn("<selftest gone owner>", gone_owner);
+    st_guest_fn("<selftest gone waiter>", gone_waiter);
 }
 
 // ClearEvent (either side); CancelSynchronization of a thread that is not waiting (its next wait that would block
@@ -498,6 +554,7 @@ const SelfTest st_sync[] = {
     {"handles-events", setup, t_events},
     {"events-cancel-debug", NULL, t_events_more},
     {"mutex", NULL, t_mutex},
+    {"mutex-owner-gone", NULL, t_owner_gone},
     {"wait-stats", NULL, t_wait_stats},
     {"mutex-spin", NULL, t_mutex_spin},
     {"mutex-spin-cores", NULL, t_spin_cores},

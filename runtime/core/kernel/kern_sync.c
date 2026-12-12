@@ -63,6 +63,19 @@ static void wake_kq(RtThread *t, uint32_t result) {
     thread_wake_locked(t, result);
 }
 
+// mesosphere's KThread::Finalize cancels the wait of every thread blocked on a mutex the destroyed thread owns, with
+// InvalidState. Without it they would wait for ever, their lock_owner naming freed memory (a thread created later at
+// the same address would match it). doc: docs/dev/reference/threads.md#mutexes-and-condition-variables
+void sync_owner_gone_locked(RtThread *t) {
+    for (RtThread *w = kq, *next; w; w = next) {
+        next = w->wnext;
+        if (w->wait_kind == WK_MUTEX && w->lock_owner == t) {
+            w->lock_owner = NULL;
+            wake_kq(w, R_INVALID_STATE);
+        }
+    }
+}
+
 void sync_forget_locked(RtThread *t) {
     kq_remove(t);
     for (int i = 0; i < t->nnodes; i++) {

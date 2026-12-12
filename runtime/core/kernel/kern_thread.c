@@ -299,6 +299,7 @@ static void thread_destroy(KObject *o) {
     // the host thread is gone (exited) or never started; the TLR is reused by the next thread
     mem_kernel_free(t->tlr, TLR_SIZE);
     kern_lock();
+    sync_owner_gone_locked(t);   // threads blocked on a mutex it still owned (it exited holding it)
     for (RtThread **p = &g_threads; *p; p = &(*p)->all_next)
         if (*p == t) {
             *p = t->all_next;

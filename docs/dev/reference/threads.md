@@ -86,6 +86,9 @@ The SDK's mutex is a 32-bit tag word in guest memory: 0 when free, the owner's h
 - `svcSignalProcessWideKey(key, count)`: each signalled waiter (count <= 0: all) takes the mutex if it is free, or
   goes on to wait on the owner (keeping its timeout). When no waiter is left on the key, the key's word becomes 0;
   a waiter that timed out leaves the word at 1 until the next signal clears it.
+- A thread that exits holding a mutex leaves its waiters blocked until its thread object is destroyed (its last
+  handle closed); then each ends its wait with InvalidState, as mesosphere's `KThread::Finalize` cancels them
+  (`sync_owner_gone_locked`).
 
 ### Mutex spin
 
@@ -217,6 +220,7 @@ migrates threads between the cores of their masks. A thread in an SVC wait is of
 | Wake order | priority, then arrival | |
 | Mutex and condvar words | the tag format, the waiters bit, the key written before release, the key cleared when no waiter is left | |
 | Arbiter | the four wait types and three signal types, `value - 2` | |
+| Mutex owner destroyed | its mutex waiters end with InvalidState | |
 | Cores | six, held only while running guest code | no timer preemption: a better thread takes a core at the holder's next checkpoint, not at once; equals do not round-robin |
 | Thread limit | 96 | nxnative's figure (FreeThreadCount), not measured on a console |
 | IPC | the client blocks | the service runs on the client's host thread; the yield gives the core up meanwhile |
@@ -261,6 +265,7 @@ every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, 
 | `threads` | create, start, exit, priorities and their limits, core masks and their errors, thread ids, TLS (`TPIDRRO`, the TLR), waiting on a thread's end |
 | `thread-start` | with every new host thread held back 60 ms (`thread-start-delay`): StartThread returns with the thread on the scheduler and after the delay; with `thread-start-wait 0` before it; with a 10 ms bound at the bound, the thread still running later |
 | `mutex` | contended ArbitrateLock/Unlock across threads, hand-over order by priority, the tag and waiters bit |
+| `mutex-owner-gone` | a thread exits holding a mutex; when its last handle is closed the thread blocked on it ends with InvalidState |
 | `wait-stats` | Two threads on one core force eight mutex hand-overs, including a wake delayed by the busy core. Checks sleep totals for all five kinds, hand-over timing, histogram counts and interval resets. |
 | `mutex-spin` | Three threads, 24 forced transfers. Checks priority, tags, waiters bit, the protected counter, deferred cancellation and off-core admission. With `--mutex-spin 200` on a multicore host it checks both spin outcomes. |
 | `mutex-spin-cores` | Occupies all six application cores and queues a seventh thread on the contender's core. That thread must run before the owner releases the mutex. Repeat with `--mutex-spin 0` and `--mutex-spin 200`. |
