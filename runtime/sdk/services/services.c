@@ -1,7 +1,7 @@
 // Every service this host implements, by the name sm hands out. doc: docs/dev/reference/services.md
 #include "services.h"
 
-int services_net_session_active(void) { return 0; }   // no ldn or nifm service: no session (services.h)
+int services_net_session_active(void) { return 0; }   // no accepted internet request or ldn session (services.h)
 
 void services_register_all(void) {
     ipc_service_register("acc:u0", acc_u0_new);
@@ -16,6 +16,11 @@ void services_register_all(void) {
     ipc_service_register("hid", hid_new);
     ipc_service_register("ldr:ro", ldr_ro_new);
     ipc_service_register("lm", lm_new);
+    ipc_service_register("bsd:u", bsd_u_new);
+    ipc_service_register("nifm:u", nifm_u_new);
+    ipc_service_register("ntc", ntc_new);
+    ipc_service_register("sfdnsres", sfdnsres_new);
+    ipc_service_register("ssl", ssl_new);
     ipc_service_register("nfp:user", nfp_user_new);
     ipc_service_register("nsd:u", nsd_u_new);
     ipc_service_register("pctl", pctl_new);
