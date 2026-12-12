@@ -417,7 +417,7 @@ def runtime_stage() -> bool:
 def launcher_stage() -> bool:
     """Step 15 of the module docstring."""
     try:
-        steps = launcher_exe.checks()
+        steps = launcher_exe.checks(toolchain.find_clang())
     except launcher_exe.LauncherError as e:
         print(f"error: {e}")
         return False

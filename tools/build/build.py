@@ -25,7 +25,7 @@ installation's runtime finds it (docs/dev/reference/vk-pipelines.md#the-shipped-
 
 A game build for Windows ends with the launcher, build/MTF Recomp.exe, the program the player double-clicks
 (tools/build/launcher_exe.py: Rust, the toolchain launcher/rust-toolchain.toml pins; docs/dev/reference/launcher.md);
---launcher-only builds just that.
+--launcher-only builds the launcher and the separate setup program without building the game.
 
 Usage: uv run python tools/build/build.py [--no-game] [--version 1.1.1] [--target windows|linux] [--jobs N] [--clean]
                                           [--no-capture] [--code-opts NAME=0|1,...]
@@ -355,7 +355,8 @@ def main(argv: list[str] | None = None) -> int:
                          "#code-options)")
     ap.add_argument("--no-capture", action="store_true",
                     help="do not boot the game to capture a missing NRO (build without it)")
-    ap.add_argument("--launcher-only", action="store_true", help=f"build only the launcher, build/{LAUNCHER}")
+    ap.add_argument("--launcher-only", action="store_true",
+                    help=f"build {LAUNCHER} and {launcher_exe.SETUP_NAME} for the host")
     args = ap.parse_args(argv)
     if args.launcher_only:
         return 0 if launcher(find_clang()) else 1
@@ -382,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         ok = build_one(args, clang)[0]
     # a game build ends with the program the player starts it with (the self-test build has no use for it)
-    if ok and windows_game:
+    if ok and not args.no_game and not via_wsl:
         ok = launcher(clang)
     return 0 if ok else 1
 

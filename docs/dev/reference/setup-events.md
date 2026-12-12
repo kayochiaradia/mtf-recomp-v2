@@ -272,3 +272,15 @@ the consent fields, frontend wording, documented options and vendor-only warning
 | `tests/test_setup_units.py` | The table's, the exit codes' and the front ends' tests |
 | `tests/test_setup_runner.py` | Whole runs of made-up steps |
 | `tests/test_setup_vendor.py` | Loopback transfers, consent, cancellation and recovery through the runner |
+
+## Window previews
+
+The setup window calls the same runner with `--preview welcome|copy|location --output json`. Welcome emits the
+fresh plan (weights in measured seconds), space and a vendor-license warning for each available engine. Copy runs
+the check step's input check immediately. A successful check emits `copy.path`, the selected or recorded source, so changing the destination keeps that copy. Location checks writable folders, the path limit and available space
+against the pending plan. These calls accept an unmarked destination before installation. Success ends with
+`done.result = "preview"`, exit 0. Previews never execute preparation steps or record consent.
+
+The Rust consumer decodes the version before the event type, ignores additional fields and unknown event types, and checks that the final process status matches
+`done.exit`. Runner diagnostics and the supervisor's noise log are available in Details.
+See [the setup program](setup-program.md#runner-contract).

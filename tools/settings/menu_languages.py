@@ -159,7 +159,7 @@ def rust_source(languages: list[Language]) -> str:
              "    pub json: &'static str,", "}", "", "pub const LANGUAGES: &[Language] = &["]
     for lang in languages:
         fields = [f'code: "{lang.code}"', f"desktop: &[{', '.join(json.dumps(t) for t in lang.desktop)}]",
-                  f'json: include_str!("../../../assets/strings/{lang.code}.json")']
+                  f'json: include_str!(concat!(env!("OUT_DIR"), "/{lang.code}.json"))']
         one = f"    Language {{ {', '.join(fields)} }},"
         # as cargo fmt writes it (launcher/rustfmt.toml: 120 columns, small heuristics at their maximum)
         lines += [one] if len(one) <= 120 else ["    Language {", *(f"        {f}," for f in fields), "    },"]

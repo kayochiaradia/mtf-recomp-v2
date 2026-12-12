@@ -29,3 +29,4 @@ What was read in other projects: source, commit, licence, and what was done with
 | `present-modes.md` | Present modes: what mkw-recomp (MIT, 97364a25), totk-pc-recomp (MIT, 1657c6b4), mk8-pc-recomp (1c2f403), Longshot (GPL-3, 802ab11: reasons only) and the old project (cf470a7a) default to and why; FIFO, mailbox and immediate against v2's own 60 Hz clock at 60 to 165 Hz and VRR; power; the Steam Deck under gamescope; what v2 measured. |
 | `ngx-vulkan.md` | DLSS release pin, driver ABI differences and facts used from the earlier integration. |
 | `fidelityfx-vulkan.md` | AMD 2.4.0 descriptor checks, version selection, library provenance and synthetic-test evidence. |
+| `setup-software-painter.md` | Desktop presentation and CPU painter sources for the setup window. |

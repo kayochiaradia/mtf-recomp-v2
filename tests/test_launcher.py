@@ -55,6 +55,18 @@ class ToolchainTests(unittest.TestCase):
         self.assertIn("rustup toolchain install", text)
         self.assertIn(launcher_exe.CARGO_ENV, text)
 
+    @unittest.skipUnless(os.name == "nt", "Windows raw DLL imports")
+    def test_import_tool_path_with_spaces_is_one_rustc_argument(self):
+        with tempfile.TemporaryDirectory(prefix="llvm tools ") as tmp, patch.dict(os.environ, {}, clear=True):
+            dlltool = Path(tmp) / "llvm-dlltool.exe"
+            dlltool.touch()
+            cargo = Path("cargo.exe")
+            clang = str(Path(tmp) / "clang.exe")
+            env = launcher_exe.cargo_env(cargo, clang=clang)
+            self.assertEqual(env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")[-1], f"-Cdlltool={dlltool}")
+            override = launcher_exe.cargo_env(cargo, {"RUSTFLAGS": "-Cdebuginfo=1"}, clang)
+            self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", override)
+
 
 class CommandTests(unittest.TestCase):
     def test_every_call_is_locked_and_offline(self):
@@ -70,10 +82,11 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--check", checks["fmt"])
         self.assertEqual(checks["clippy"][-2:], ["-D", "warnings"])
 
-    def test_the_release_build_makes_only_the_program(self):
+    def test_the_release_build_selects_both_public_binaries(self):
         args = launcher_exe.build_command()
         self.assertIn("--release", args)
-        self.assertEqual(args[args.index("--bin") + 1], launcher_exe.PROGRAM)
+        self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--bin"],
+                         [launcher_exe.PROGRAM, launcher_exe.SETUP_PROGRAM])
 
     def test_windres_is_looked_for_beside_clang(self):
         with tempfile.TemporaryDirectory() as tmp:

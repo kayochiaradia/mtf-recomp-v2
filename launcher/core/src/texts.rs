@@ -106,7 +106,14 @@ pub struct Texts {
     english: HashMap<String, String>,
 }
 
+include!(concat!(env!("OUT_DIR"), "/setup.rs"));
+
 impl Texts {
+    pub fn setup(language: &str) -> Self {
+        let language = languages().find(|c| *c == language).unwrap_or("en");
+        Self { language, chosen: parse(setup_file(language)), english: parse(setup_file("en")) }
+    }
+
     pub fn new(language: &str) -> Texts {
         let file = |code: &str| LANGUAGES.iter().find(|l| l.code == code).map(|l| parse(l.json)).unwrap_or_default();
         let language = languages().find(|c| *c == language).unwrap_or("en");
@@ -140,7 +147,7 @@ fn parse(text: &str) -> HashMap<String, String> {
         return HashMap::new();
     };
     map.into_iter()
-        .filter(|(k, _)| k.starts_with(PREFIX))
+        .filter(|(k, _)| k.starts_with(PREFIX) || k.starts_with("language."))
         .filter_map(|(k, v)| match v {
             serde_json::Value::String(s) => Some((k, s)),
             _ => None,

@@ -126,6 +126,25 @@ class TreeTest(unittest.TestCase):
 
 
 class RunnerTest(unittest.TestCase):
+    def test_window_previews_run_no_steps_or_downloads(self):
+        (self.f.install / MARKER).unlink()
+        code, events, _ = self.f.run("--preview", "welcome")
+        self.assertEqual(code, 0)
+        self.assertGreater(of(events, "plan")[0]["weight"], 0)
+        questions = of(events, "warning", code="vendor-license")
+        self.assertTrue(questions)
+        for event in questions:
+            fields = event["fields"]
+            self.assertEqual(fields["total_bytes"], sum(f["bytes"] for f in fields["files"]))
+        code, events, _ = self.f.run("--preview", "location", "--game", str(self.f.copy))
+        self.assertEqual((code, events[-1]["result"]), (0, "preview"))
+        self.assertTrue(of(events, "space"))
+        encrypted = self.f.root / "copy.xci"
+        encrypted.touch()
+        code, events, _ = self.f.run("--preview", "copy", "--game", str(encrypted))
+        self.assertEqual((code, of(events, "error")[0]["code"]), (122, "copy-encrypted"))
+        self.assertFalse(self.f.runs())
+
     def setUp(self):
         self.f = Fixture()
         self.addCleanup(self.f.close)

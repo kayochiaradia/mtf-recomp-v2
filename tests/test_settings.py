@@ -590,7 +590,7 @@ class LanguageListTests(unittest.TestCase):
     def test_launcher_table(self):
         long = langs.Language("zh-Hans", "简体中文", "sc", (), ("zh", "zh-CN", "zh-SG", "zh-MY"))
         rust = langs.rust_source([langs.Language("en", "English", "standard", (), ()), long])
-        one = '    Language { code: "en", desktop: &[], json: include_str!("../../../assets/strings/en.json") },'
+        one = '    Language { code: "en", desktop: &[], json: include_str!(concat!(env!("OUT_DIR"), "/en.json")) },'
         self.assertIn(one, rust)
         self.assertIn('    Language {\n        code: "zh-Hans",\n        desktop: &["zh", "zh-CN", "zh-SG", "zh-MY"],',
                       rust)   # longer than 120 columns: cargo fmt's form

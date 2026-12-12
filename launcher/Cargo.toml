@@ -1,11 +1,12 @@
-# The launcher, MTF Recomp.exe (decision 0014): a workspace of two crates.
+# The launcher, MTF Recomp.exe (decision 0014): a workspace of three crates.
 #   core: the launcher's logic, free of any operating system (installation, command line, the game's report,
 #         messages, texts, the steps over the platform seam); tested with `cargo test` on any system.
 #   app:  the program and its platform (Windows now); its tests run the real program on made-up layouts.
+#   setup: the separate desktop wizard and headless prepare/status program.
 # Built by tools/build/build.py into build/MTF Recomp.exe; checked by tools/gate.py (fmt, clippy, test).
 # doc: docs/dev/reference/launcher.md
 [workspace]
-members = ["core", "app"]
+members = ["core", "app", "setup"]
 resolver = "3"
 
 [workspace.package]

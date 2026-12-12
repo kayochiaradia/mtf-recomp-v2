@@ -36,8 +36,8 @@ decision 0014.
 | (c) starting and watching | `app/src/windows/` (the platform), `app/src/portable.rs` (std alone), `core/src/output.rs` (the game's report) | processes, the job object, windows; nothing about messages. |
 | (d) telling the player | `core/src/report.rs`, `core/src/texts.rs` | the message of each outcome, the language; nothing about processes. |
 
-The workspace `launcher/` has two crates: `mtf-launcher-core` (pure logic, `#![forbid(unsafe_code)]`, no operating
-system: `cargo test` runs it anywhere) and `mtf-launcher` (the program and its platform).
+The launcher itself uses two of the workspace crates: `mtf-launcher-core` (pure logic, `#![forbid(unsafe_code)]`, no operating
+system: `cargo test` runs it anywhere) and `mtf-launcher` (the program and its platform). The third workspace crate is the separate [setup program](setup-program.md).
 
 ### The platform seam
 
@@ -175,7 +175,7 @@ crash code also in hexadecimal), and where the log is. The causes:
 
 ## Building
 
-`uv run python tools/build/build.py` ends a game build with the launcher (`--launcher-only` builds just it);
+`uv run python tools/build/build.py` builds both desktop executables (`--launcher-only` builds them without the game);
 `tools/build/launcher_exe.py` is the one place that finds the toolchain and calls cargo.
 
 - Toolchain: `launcher/rust-toolchain.toml` pins Rust 1.97.1 (`x86_64-pc-windows-gnu` on Windows: the llvm-mingw world
