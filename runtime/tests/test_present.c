@@ -272,68 +272,71 @@ static void t_follow(Cpu *c) {
     CHECK_EQ(b.moved_earlier + b.moved_later + b.held, 0);
 }
 
-// A 60 Hz producer, GPU/blit readiness on a host clock, console deadlines on an independent clock.
+// A 60 Hz producer, GPU readiness on a host clock, console deadlines on an independent clock.
 static void t_provider_slots(Cpu *c) {
     (void)c;
     VkPresentSlot g = {0};
-    uint64_t call = 1000 * MS, cost = 4 * MS, console = 17, slot = 0;
+    uint64_t call = 1000 * MS, cost = 6 * MS, console = 17, slot = 0;
     const uint64_t margin = NVN_FOLLOW_MARGIN_NS;
-    for (int i = 0; i < 120; i++, call += P) {
-        uint64_t prev = slot;
+    for (int i = 0; i < 64; i++, call += P) {
         slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
         CHECK_EQ(slot, call + cost + margin);
-        if (i) CHECK_EQ(slot - prev, P);
+        vk_present_slot_issued(&g, slot);
     }
-    // A surprise above p95 misses a tick. Another ready picture never produces a catch-up flip.
-    uint64_t prev = slot;
-    cost = 8 * MS;
-    slot = vk_present_slot(&g, 1, console, 1, call, call + cost, 4 * MS);
-    CHECK_EQ(slot - prev, 2 * P + 4 * MS);   // one held tick and the 4 ms later phase
-    CHECK_EQ((slot - call) % P, cost + margin);
-    CHECK(g.slack_ns < 0 && g.misses == 1);
-    for (int i = 0; i < 150; i++) {
-        call += P;
-        prev = slot;
-        slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
-        CHECK(slot - prev <= P && slot - prev >= P - NVN_FOLLOW_STEP_NS);
-        if (i < 15 || i >= 100) CHECK_EQ(slot - prev, P);
-    }
+    // One isolated 60 ms GPU hitch. Its first feasible tick is four ticks after its normal one.
+    // The producer resumes on the first free tick. Everything after the hitch is at steady latency.
+    slot = vk_present_slot(&g, 1, console, 1, call, call + 60 * MS, cost);
+    CHECK_EQ(slot, call + cost + margin + 4 * P);
     CHECK_EQ(g.misses, 1);
-    CHECK(slot - call >= cost + margin && slot - call <= cost + margin + NVN_FOLLOW_STEP_NS);
+    CHECK(g.slack_ns < 0);
+    VkPresentSlot pending = g;
+    vk_present_slot_issued(&g, slot);
+    call += 4 * P;
+    for (int i = 0; i < 120; i++) {
+        call += P;
+        slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
+        CHECK_EQ(slot - call, cost + margin);
+        vk_present_slot_issued(&g, slot);
+    }
+
+    // The same hitch with an active producer. The newest completed picture can revoke a reservation
+    // outside its own budget as soon as the old job completes. A different session is an ordering barrier.
+    uint64_t hitch = pending.call_ns, dropped = 0;
+    VkSlotCandidate queue[] = {{4, 1}, {2, 1}, {3, 1}};
+    CHECK_EQ(vk_present_slot_latest(queue, N(queue), 1, 1, 4, &dropped), 4);
+    CHECK_EQ(dropped, 3);
+    CHECK_EQ(vk_present_slot_take(&pending, 1, hitch + 3 * P, hitch + 60 * MS, cost), hitch + 4 * P + cost + margin);
+    vk_present_slot_issued(&pending, pending.deadline_ns);
+    // The following picture cannot meet its bounded slot and the previous issue spacing. It expires.
+    CHECK_EQ(vk_present_slot(&pending, 1, console, 1, hitch + 4 * P, hitch + 4 * P + cost, cost), 0);
+    for (int i = 5; i < 120; i++) {
+        uint64_t present = hitch + i * P;
+        uint64_t at = vk_present_slot(&pending, 1, console, 1, present, present + cost, cost);
+        CHECK_EQ(at - present, cost + margin);
+        vk_present_slot_issued(&pending, at);
+    }
+    CHECK_EQ(pending.misses, 1);
+    VkSlotCandidate next[] = {{6, 2}, {7, 1}, {5, 1}};
+    CHECK_EQ(vk_present_slot_latest(next, N(next), 4, 1, 4, &dropped), 4);
+    CHECK_EQ(vk_present_slot_latest(next, N(next), 4, 1, 7, &dropped), 5);
+    CHECK_EQ(dropped, 4);
+    // The nominal reserve, at most the jitter margin, trims 0.25 ms after 16 qualifying pictures.
     for (int i = 1; i <= 16; i++) {
-        prev = slot;
         call += P;
-        slot = vk_present_slot(&g, 1, console, 1, call, call + MS, MS);
-        CHECK_EQ(slot - prev, i < 16 ? P : P - NVN_FOLLOW_STEP_NS);
+        slot = vk_present_slot(&g, 1, console, 1, call, call + cost - MS, cost - MS);
+        CHECK_EQ(g.nominal_ns - call, cost + margin - (i == 16 ? NVN_FOLLOW_STEP_NS : 0));
+        if (slot) vk_present_slot_issued(&g, slot);
     }
-    // Alternate estimates across the old deadline by more than the advance threshold. Every other
-    // frame breaks the hold-off; only the initial later estimate may move the phase.
+    // A pause or new session clears the old phase. A late queue lock counts once and cannot shift the grid.
     call += 100 * P;
-    slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
-    CHECK_EQ(g.misses, 0);
-    unsigned changes = 0;
-    for (int i = 0; i < 128; i++) {
-        call += P;
-        prev = slot;
-        uint64_t jitter = cost + MS / 2 - (i % 2) * MS;
-        slot = vk_present_slot(&g, 1, console, 1, call, call + jitter, jitter);
-        changes += slot - prev != P;
-    }
-    CHECK_EQ(changes, 1);
-    // A fresh swapchain/session and a changed mode cannot inherit slack, misses or the old deadline.
-    call += P;
-    slot = vk_present_slot(&g, 2, console, 2, call, call + MS, MS);
-    CHECK_EQ(slot, call + MS + margin);
+    slot = vk_present_slot(&g, 2, console, 2, call, call + cost, cost);
+    CHECK_EQ(slot, call + cost + margin);
     CHECK_EQ(g.misses + g.early, 0);
-    call += 2 * P;
-    CHECK_EQ(vk_present_slot(&g, 2, console, 2, call, call + MS, MS), slot + 2 * P);
-    // An already submitted blit can still miss at the queue lock. The following call cannot catch up.
-    uint64_t issued = g.deadline_ns + 9 * MS;
-    vk_present_slot_issued(&g, issued);
+    vk_present_slot_issued(&g, slot + 9 * MS);
     CHECK_EQ(g.misses, 1);
     CHECK_EQ(g.slack_ns, -(int64_t)(9 * MS));
     call += 2 * P;
-    CHECK_EQ(vk_present_slot(&g, 2, console, 2, call, call + MS, MS), issued + 2 * P);
+    CHECK_EQ(vk_present_slot(&g, 2, console, 2, call, call + cost, cost), slot + 2 * P);
     NvnPace fixed = {0}, before = {0};
     for (int i = 0; i < 20000; i++) {
         int interval = i % 11 == 0 ? 0 : i % 3 == 0 ? 2 : 1;
@@ -345,28 +348,206 @@ static void t_provider_slots(Cpu *c) {
     CHECK_EQ(g.session, 0);
 }
 
-// Sweep the press uniformly through a logic tick. Model 2 ms from the read to the guest present and 4 ms
-// to GPU completion. The off grid is seeded 16 ms ahead of the present (a possible console phase).
+// ---- the whole present thread on a made-up clock: pick the oldest submitted picture, wait for its work, decide its
+// slot, then (as wait_picture does) sleep to it, taking the newest completed picture at each wake. One run is a
+// stream of guest presents (call) with the time their GPU work finishes (done, in order on one queue).
+enum { SIM_MAX = 2000, SIM_WARMUP = 64, PHASES = 101 };
+
+typedef struct {
+    uint64_t call[SIM_MAX], done[SIM_MAX];
+    unsigned n;
+} SimStream;
+
+typedef struct {
+    uint64_t delay[SIM_MAX];   // draw -> flip of each picture shown after the warm-up, in order
+    uint64_t at[SIM_MAX];      // its index in the stream
+    unsigned shown, replaced, expired;
+    uint64_t misses, max_delay;
+} SimRun;
+
+static uint64_t sim_rand(uint64_t *seed) {
+    *seed = *seed * 6364136223846793005ull + 1442695040888963407ull;
+    return *seed >> 33;
+}
+
+// cost: base +- spread; every spike_every-th picture (offset 7) costs spike instead; the guest call jitters by +-1 ms.
+// A GPU work waits for the one before it (one queue), half a millisecond apart at the least.
+static void sim_stream(SimStream *s, unsigned n, uint64_t base, uint64_t spread, uint64_t spike, unsigned every,
+                       unsigned hitch_at, uint64_t hitch, uint64_t seed) {
+    s->n = n;
+    for (unsigned i = 0; i < n; i++) {
+        uint64_t jitter = spread ? sim_rand(&seed) % (2 * spread + 1) : spread;
+        uint64_t cost = base - spread + jitter;
+        if (every && i % every == 7) cost = spike;
+        if (hitch && i == hitch_at) cost = hitch;
+        s->call[i] = 1000 * MS + i * P + (sim_rand(&seed) % (2 * MS + 1)) - MS;
+        s->done[i] = s->call[i] + cost;
+        if (i && s->done[i] < s->done[i - 1] + MS / 2) s->done[i] = s->done[i - 1] + MS / 2;
+    }
+}
+
+static void sim_run(const SimStream *s, int estimate_p95, SimRun *o) {
+    VkPresentSlot grid = {0};
+    VkPresentCosts costs = {0};
+    uint64_t free_at = 0, base_misses = 0;
+    uint64_t last_issue = 0;
+    memset(o, 0, sizeof *o);
+    for (unsigned i = 0; i < s->n;) {
+        uint64_t now = free_at > s->call[i] ? free_at : s->call[i];
+        if (now < s->done[i]) now = s->done[i];
+        vk_present_cost_sample(&costs, s->done[i] - s->call[i]);
+        uint64_t est = estimate_p95 ? costs.p95 : costs.p80;
+        uint64_t slot = vk_present_slot(&grid, 1, 0 + 17, 1, s->call[i], now, est);
+        if (!slot) {
+            if (i >= SIM_WARMUP) o->expired++;
+            free_at = now, i++;
+            continue;
+        }
+        for (;;) {   // wait_picture
+            uint64_t before = now;
+            unsigned j = i;
+            while (j + 1 < s->n && s->call[j + 1] <= before && s->done[j + 1] <= before) j++;
+            if (j != i) {
+                for (unsigned k = i + 1; k <= j; k++) vk_present_cost_sample(&costs, s->done[k] - s->call[k]);
+                if (i >= SIM_WARMUP) o->replaced += j - i;
+                i = j;
+                slot = vk_present_slot_take(&grid, 1, s->call[i], s->done[i], estimate_p95 ? costs.p95 : costs.p80);
+            } else if (before >= slot) break;
+            if (now < slot) now = slot;
+        }
+        CHECK(now >= last_issue + P - MS);    // never two flips closer than a tick (less the wake allowance)
+        vk_present_slot_issued(&grid, now);
+        last_issue = now;
+        free_at = now + 300000ull;
+        if (i >= SIM_WARMUP) {
+            if (!o->shown) base_misses = grid.misses;
+            o->at[o->shown] = i;
+            o->delay[o->shown++] = now - s->call[i];
+            if (now - s->call[i] > o->max_delay) o->max_delay = now - s->call[i];
+        }
+        i++;
+    }
+    o->misses = grid.misses - base_misses;
+}
+
+static uint64_t sim_percentile(const uint64_t *v, unsigned n, unsigned pct) {
+    uint64_t *c = malloc(n * sizeof *c), r;
+    memcpy(c, v, n * sizeof *c);
+    qsort(c, n, sizeof *c, cmp_u64);
+    r = c[(uint64_t)n * pct / 100 < n ? (uint64_t)n * pct / 100 : n - 1];
+    free(c);
+    return r;
+}
+
+// A press is uniform over the tick before the guest reads it, 2 ms before the picture's present call.
+static uint64_t sim_press_median(const SimRun *o) {
+    static uint64_t all[SIM_MAX * PHASES];
+    unsigned n = 0;
+    for (unsigned i = 0; i < o->shown; i++)
+        for (unsigned j = 0; j < PHASES; j++) all[n++] = o->delay[i] + 2 * MS + j * P / (PHASES - 1);
+    return sim_percentile(all, n, 50);
+}
+
+static void sim_print(const char *name, const char *estimate, const SimStream *s, const SimRun *o) {
+    double seconds = (double)(s->n - SIM_WARMUP) / 60.0;
+    rt_say("selftest: %-26s %s draw->flip median %.2f p95 %.2f max %.2f ms, press->flip median %.2f ms; "
+           "shown %u replaced %u expired %u misses %llu (%.2f per s)", name, estimate,
+           sim_percentile(o->delay, o->shown, 50) / 1e6, sim_percentile(o->delay, o->shown, 95) / 1e6,
+           o->max_delay / 1e6, sim_press_median(o) / 1e6, o->shown, o->replaced, o->expired,
+           (unsigned long long)o->misses, o->misses / seconds);
+}
+
+// Every picture shown leaves no more than one interval and a margin after its GPU work (the bound), and every
+// picture is accounted for: shown, replaced by a newer completed one, or expired.
+static void sim_check(const SimStream *s, const SimRun *o) {
+    CHECK_EQ(o->shown + o->replaced + o->expired, s->n - SIM_WARMUP);
+    for (unsigned k = 0; k < o->shown; k++) {
+        uint64_t wait = o->delay[k] - (s->done[o->at[k]] - s->call[o->at[k]]);
+        CHECK(wait <= P + NVN_FOLLOW_MARGIN_NS);
+    }
+}
+
+// the largest draw->flip of the pictures shown in [from, to)
+static uint64_t sim_max_delay(const SimRun *o, unsigned from, unsigned to) {
+    uint64_t m = 0;
+    for (unsigned k = 0; k < o->shown; k++)
+        if (o->at[k] >= from && o->at[k] < to && o->delay[k] > m) m = o->delay[k];
+    return m;
+}
+
+// Costs of pictures [from, to) set to cost, the GPU queue chained again.
+static void sim_heavy(SimStream *s, unsigned from, unsigned to, uint64_t cost) {
+    for (unsigned i = from; i < to; i++) s->done[i] = s->call[i] + cost;
+    for (unsigned i = 1; i < s->n; i++)
+        if (s->done[i] < s->done[i - 1] + MS / 2) s->done[i] = s->done[i - 1] + MS / 2;
+}
+
+// One 60 ms hitch in a steady 6 ms stream, and a burst of five 14 ms frames: lateness never beyond one interval and
+// a margin, and the pictures after are at the steady value at once (no ramp, 0.25 ms a picture would be 36 ms).
+static void t_slot_recovery(Cpu *c) {
+    (void)c;
+    static SimStream s;
+    static SimRun o;
+    sim_stream(&s, 300, 6 * MS, 200000ull, 0, 0, 120, 60 * MS, 9);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    uint64_t steady = sim_max_delay(&o, SIM_WARMUP, 120);
+    sim_print("hitch 60 ms in 6 ms", "p80", &s, &o);
+    CHECK(steady <= 6 * MS + 200000ull + 2 * NVN_FOLLOW_MARGIN_NS);
+    CHECK_EQ(o.misses, 1);
+    CHECK_EQ(o.expired, 0);
+    CHECK(o.replaced >= 3);                                  // the pictures finished with the hitch: the newest shown
+    CHECK(sim_max_delay(&o, 124, s.n) <= steady + MS);       // the first picture after the hitch is at the steady value
+    sim_stream(&s, 300, 6 * MS, 200000ull, 0, 0, 0, 0, 10);
+    sim_heavy(&s, 120, 125, 14 * MS);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    steady = sim_max_delay(&o, SIM_WARMUP, 120);
+    sim_print("five 14 ms frames in 6 ms", "p80", &s, &o);
+    CHECK(sim_max_delay(&o, 125, s.n) <= steady + MS);
+    CHECK(o.max_delay <= 14 * MS + 200000ull + P + NVN_FOLLOW_MARGIN_NS);
+}
+
+// Menu-like and match-like streams: the numbers the docs quote. Steady streams drop nothing.
 static void t_slot_latency(Cpu *c) {
     (void)c;
-    enum { SAMPLES = 101 };
-    VkPresentSlot g = {0};
-    uint64_t call = 1000 * MS;
-    NvnPace console = {.phase = call + 16 * MS - P};
-    uint64_t off[SAMPLES], immediate[SAMPLES], paced[SAMPLES];
-    for (unsigned i = 0; i < SAMPLES; i++, call += P) {
-        uint64_t press = call - 2 * MS - i * P / (SAMPLES - 1);
-        uint64_t ready = call + 4 * MS;
-        uint64_t blank = nvn_pace_slot(&console, call, 1);
-        off[i] = blank - press;
-        immediate[i] = ready - press;
-        paced[i] = vk_present_slot(&g, 7, blank, 1, call, ready, 4 * MS) - press;
-    }
-    unsigned mid = SAMPLES / 2;   // increasing press-to-read delay, hence sorted latency samples
-    CHECK_EQ(paced[mid] - immediate[mid], NVN_FOLLOW_MARGIN_NS);
-    CHECK_EQ(off[mid] - paced[mid], 10 * MS);
-    rt_log("selftest: model median press-to-flip: off %.3f ms, work-done %.3f ms, slot %.3f ms",
-           off[mid] / 1e6, immediate[mid] / 1e6, paced[mid] / 1e6);
+    static SimStream s;
+    static SimRun o;
+    sim_stream(&s, 600, 2 * MS, 200000ull, 0, 0, 0, 0, 1);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    sim_print("menu 2 ms", "p80", &s, &o);
+    CHECK_EQ(o.replaced + o.expired + o.misses, 0);
+    CHECK(o.max_delay <= 2 * MS + 200000ull + 2 * NVN_FOLLOW_MARGIN_NS);
+    sim_stream(&s, 600, 8 * MS, 500000ull, 0, 0, 0, 0, 2);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    sim_print("match 8 ms", "p80", &s, &o);
+    CHECK_EQ(o.replaced + o.expired + o.misses, 0);
+    CHECK(sim_percentile(o.delay, o.shown, 50) <= 8 * MS + 3 * NVN_FOLLOW_MARGIN_NS);
+    sim_stream(&s, 1200, 8 * MS, 2500000ull, 0, 0, 0, 0, 5);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    sim_print("match 8 +- 2.5 ms", "p80", &s, &o);
+    CHECK_EQ(o.replaced + o.expired + o.misses, 0);
+    sim_run(&s, 1, &o);
+    sim_print("match 8 +- 2.5 ms", "p95", &s, &o);
+    // A 14 ms frame in 64: each is one miss and one repeated picture whatever the estimate (it is rarer than the
+    // window), and p80 keeps the 10 ms median. One in 16 is the case for the p95 the console keeps.
+    sim_stream(&s, 1200, 8 * MS, 500000ull, 14 * MS, 64, 0, 0, 3);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    sim_print("match 8 ms, 14 ms 1 in 64", "p80", &s, &o);
+    CHECK(o.misses <= (s.n - SIM_WARMUP) / 64 + 1);
+    CHECK_EQ(o.expired, 0);
+    sim_run(&s, 1, &o);
+    sim_print("match 8 ms, 14 ms 1 in 64", "p95", &s, &o);
+    sim_stream(&s, 1200, 8 * MS, 500000ull, 14 * MS, 16, 0, 0, 4);
+    sim_run(&s, 0, &o);
+    sim_check(&s, &o);
+    sim_print("match 8 ms, 14 ms 1 in 16", "p80", &s, &o);
+    sim_run(&s, 1, &o);
+    sim_print("match 8 ms, 14 ms 1 in 16", "p95", &s, &o);
 }
 
 enum { LINK_STEPS = 20000 };
@@ -530,6 +711,7 @@ const SelfTest st_present[] = {
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},
     {"present-slot-latency", NULL, t_slot_latency},
+    {"present-slot-recovery", NULL, t_slot_recovery},
     {"present-provider-slots", NULL, t_provider_slots},
     {"present-slot-follow", NULL, t_follow},
     {"present-window-size", NULL, t_window_size},
