@@ -10,5 +10,8 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true   # assets/strings/<language>.json, embedded and read at start
 
+[build-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

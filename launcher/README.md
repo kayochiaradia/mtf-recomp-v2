@@ -15,3 +15,4 @@
 
 `setup/` contains the separate preparation program. See [its source index](setup/src/README.md).
 `app/src/lib.rs` exports `app/src/windows/setup_job.rs`, the suspended-child job used by setup.
+`core/build.rs` divides the shared catalogues at compile time so setup text is linked only by setup.
