@@ -582,6 +582,10 @@ static void t_glyphs(Cpu *c) {
         ui_strings_language(langs[g]);
         UiFace own = ui_strings_face();
         ui_fonts_prefer(own);
+        const UiGlyph *dots = ui_glyph(0x2026, 40, UI_REGULAR);
+        UiFace expected = own == UI_FACE_STANDARD && strcmp(langs[g], "ja") ? UI_FACE_SC_EXT : own;
+        CHECK(dots && dots->face == expected);
+        CHECK(dots && (expected == UI_FACE_SC_EXT ? dots->oy > -8 : dots->oy < -12));
         int before = told;
         for (int k = 0; k < nkeys; k++) {
             const char *s = ui_strings_text(g, k);

@@ -69,6 +69,33 @@ mod tests {
         view::snapshot(&demo::model(state).unwrap(), &opts, &Texts::setup(lang))
     }
     #[test]
+    fn ellipsis_tracks_the_language_in_an_open_window() {
+        let ctx = Context::default();
+        let assets = Appearance::load(&ctx, &root().join("build")).unwrap();
+        for (lang, centered) in [
+            ("en", false),
+            ("ja", true),
+            ("pt-BR", false),
+            ("ko", true),
+            ("zh-Hans", true),
+            ("zh-Hant", true),
+            ("ru", false),
+        ] {
+            assets.language(&ctx, lang);
+            let mut out = ctx.run_ui(input(960, 600, 0.), |ui| {
+                let text = ui.painter().layout_no_wrap(".…".into(), egui::FontId::proportional(40.), INK);
+                let glyphs = &text.rows[0].glyphs;
+                let rise = glyphs[0].uv_rect.offset.y - glyphs[1].uv_rect.offset.y;
+                if centered {
+                    assert!(rise > 8., "{lang} ellipsis rose {rise} points above the period");
+                } else {
+                    assert!(rise.abs() <= 1., "{lang} ellipsis rose {rise} points above the period");
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+    #[test]
     fn every_catalogue_character_has_a_packaged_glyph() {
         let ctx = Context::default();
         let assets = Appearance::load(&ctx, &root().join("build")).unwrap();

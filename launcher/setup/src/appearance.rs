@@ -23,6 +23,7 @@ const FACES: &[(&str, &str)] = &[
     ("sc", "chinese-simplified.otf"),
     ("tc", "chinese-traditional.otf"),
     ("ext", "chinese-simplified-ext.ttf"),
+    ("ellipsis", "ui-ellipsis.ttf"),
 ];
 pub fn read_png(path: &Path) -> io::Result<(png::OutputInfo, Vec<u8>)> {
     let mut reader = png::Decoder::new(BufReader::new(fs::File::open(path)?)).read_info()?;
@@ -73,8 +74,12 @@ impl Appearance {
             .map_or("standard", |(_, face)| face);
         let mut fonts = self.fonts.clone();
         let mut order = vec![primary.to_owned()];
+        // doc: docs/dev/reference/fonts.md#ui-ellipsis
+        if primary == "standard" && code != "ja" {
+            order.insert(0, "ellipsis".into());
+        }
         for &(face, _) in FACES {
-            if face != primary {
+            if face != primary && face != "ellipsis" {
                 order.push(face.into());
             }
         }

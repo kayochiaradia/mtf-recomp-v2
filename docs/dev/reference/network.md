@@ -18,7 +18,7 @@ command table in `runtime/sdk/services/`; only the socket calls go to the operat
 | `nifm:u` | `nifm.c` | the console without a configured network: see [Internet requests](#internet-requests) |
 | `ntc` | `ntc.c` | the network clock never set: see [Network clock](#network-clock) |
 | `bsd:u` | `bsd.c` (the IPC adapter), `bsd_fd.c/.h` (the descriptor table), `bsd_poll.c` (Select, Poll), `bsd_mmsg.c` (RecvMMsg, SendMMsg), `bsd_io.h` | host sockets, loopback and LAN only: [Local sockets](#local-sockets) |
-| `sfdnsres` | `sfdnsres.c` | `localhost` and numeric IPv4 only: [Name resolution](#name-resolution) |
+| `sfdnsres` | `sfdnsres.c` | Localhost and numeric IPv4 lookups. Command 1, the private DNS server address query, is open. [Name resolution](#name-resolution) |
 | `ssl` | `ssl.c`, `ssl_connection.c`, `ssl_internal.h` | contexts and connections that exist, never a session: [SSL](#ssl) |
 
 ### Internet requests
@@ -88,6 +88,21 @@ addresses resolve; **any other name fails** with EAI_NONAME (8) for `GetAddrInfo
 PC's resolver. Hints with a family other than IPv4 fail with EAI_FAMILY (5). The answer list is the console's
 serialisation (magic 0xBEEFCAFE, big-endian fields, a zero terminator: switchbrew "Sockets services").
 
+Command 1 reads private DNS configuration. Its companion, command 0, sets DNS addresses. Switchbrew names these
+`GetDnsAddressPrivateRequest` and `SetDnsAddressesPrivateRequest`. SwIPC gives each a u32 input and one buffer
+of unknown element type, an output B buffer for 1 and an input A buffer for 0. Neither source specifies what
+the u32 selects, the buffer layout or byte order, the scope and lifetime of the configuration, or the reply
+when no server has been configured. The offline lookup policy supplies none of those values.
+[Switchbrew, Sockets services](https://switchbrew.org/wiki/Sockets_services#sfdnsres) ·
+[SwIPC, IResolver](https://reswitched.github.io/SwIPC/ifaces.html#nn::socket::resolver::IResolver)
+
+For 1.1.1, the saved SDK survey found a command-1 request builder (HIPC type 6, four raw input bytes, one B
+buffer). Its `game=yes` marks a matching virtual slot reachable from a game import. Several interfaces can
+use that slot. The import list includes `nn::socket::GetAddrInfo`, `nnsocketGetAddrInfo` and its options form,
+and has no named private DNS getter or setter. The generated SDK sources were unavailable for tracing the
+receiver of that virtual call. Actual use by the game remains unconfirmed.
+[Survey method](system-surface.md#which-commands-the-game-can-send) · [SDK survey](../../system-surface.tsv)
+
 ### SSL
 
 `ssl` 0 creates a context, 1 counts them, 5 sets the interface version; 4 (`DebugIoctl`) fails as retail does. A
@@ -138,6 +153,13 @@ mode) would be a setting that is off by default.
 | `network-ssl` | a context and a connection created, counted and destroyed; the handshake fails with 123-106 |
 
 ## Known problems
+
+- Private DNS commands 0 and 1 have no handler, so a call to either is the fatal unknown-command error (exit 79,
+  [services](services.md)), never a made-up answer. Both sources name the commands and give only types, no
+  semantics, so nothing can be implemented without guessing. To implement and test them, establish the selector,
+  record format, sharing across sessions, and console results for an unset address, an invalid selector and a short buffer.
+  A client call trace can establish the argument use. A console set/get round trip and a read before the first set
+  can establish the stored values and failure replies.
 
 - The result codes above rest on one secondary source; see the table. A run against a console would settle them.
 - `RegisterClient` accepts any configuration; a game that reads its transfer-memory size back is not served.

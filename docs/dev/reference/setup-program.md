@@ -155,5 +155,3 @@ focus and actions. WSL enumeration on the review host returned `E_ACCESSDENIED`.
 
 [Setup sources](../../../launcher/setup/src/README.md), [process tests](../../../launcher/setup/tests/README.md),
 [runner](../../../tools/setup/README.md), and [launcher build helper](../../../tools/build/launcher_exe.py).
-The packaged standard face draws the ellipsis (U+2026) at mid height, so "Choose file…" shows centred dots. The glyph
-belongs to the fonts the build produces (`docs/user/fonts.md`), not to this window.
