@@ -71,3 +71,11 @@ RTX SDKs licence text beside the model. Windows and Linux pins and hashes are li
 and [Linux licence](https://github.com/NVIDIA/DLSS/blob/374959484e79a640feaba44c93ac8cfb0a03f5b5/LICENSE.txt).
 
 Setup uses serde and serde_derive 1.0.230, proc-macro2 1.0.107, quote 1.0.47 and syn 3.0.10 (MIT OR Apache-2.0), and unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0), from crates.io. Cargo.lock pins their checksums.
+
+## Setup desktop toolkit
+
+Tcl/Tk 8.6.15 uses the permissive Tcl/Tk licence. Preserve each distribution's copyright notices
+and license.terms when packaging the libraries and scripts. The tkinter binding belongs to CPython
+(PSF-2.0). TkDND 2.9.4 provides native file drops (Tcl/Tk BSD-style licence). No toolkit source or
+binaries are vendored. See [Tcl/Tk terms](https://www.tcl-lang.org/software/tcltk/license.html)
+and [TkDND](https://github.com/petasis/tkdnd).
