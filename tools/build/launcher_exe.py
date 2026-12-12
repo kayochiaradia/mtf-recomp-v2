@@ -33,7 +33,7 @@ TARGET_DIR = ROOT / "build" / "launcher"      # launcher/.cargo/config.toml's ta
 PROGRAM = "mtf-launcher"                      # the binary of launcher/app/Cargo.toml
 SETUP_PROGRAM = "mtf-setup"
 SETUP_NAME = "MTF-Setup.exe" if os.name == "nt" else SETUP_PROGRAM
-OUT_NAME = "MTF Recomp.exe" if os.name == "nt" else PROGRAM                   # what the player double-clicks, beside build/bin in a checkout
+OUT_NAME = "MTF Recomp.exe" if os.name == "nt" else PROGRAM
 CARGO_ENV = "MTF_CARGO"
 HOST = {"nt": "x86_64-pc-windows-gnu", "posix": "x86_64-unknown-linux-gnu"}
 WINDRES_NAMES = ("llvm-windres.exe", "llvm-windres", "x86_64-w64-mingw32-windres")
@@ -147,7 +147,7 @@ def build(clang: str | None, brand_dir: Path | None, out: Path | None = None) ->
         install(built_program(SETUP_PROGRAM), setup)
     except OSError as e:
         raise LauncherError(
-            f"could not install the desktop programs in {to.parent}: {e}. Check disk space, permissions and whether it is running."
+            f"could not install the programs in {to.parent}: {e}. Close them and check disk space and permissions."
         ) from e
     print(f"build: launcher: {to.relative_to(ROOT).as_posix() if to.is_relative_to(ROOT) else to} "
           f"({to.stat().st_size // 1024} KiB)", flush=True)  # fmt: skip

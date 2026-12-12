@@ -13,6 +13,6 @@
 | `core/` | `mtf-launcher-core`: the logic without an operating system: `install.rs` (layouts, the installation's marker, variants), `cpu.rs` (the processor's level), `command.rs` (the game's command line), `output.rs` (what the game reports), `report.rs` (the messages), `texts.rs` (the texts and the choice of language), `languages.rs` (the languages and their files, written by `tools/settings/gen.py` from `assets/strings/languages.tsv`), `platform.rs` (the seam), `flow.rs` (the whole run). |
 | `app/` | `mtf-launcher`: `src/main.rs` (the program), `src/portable.rs` (std alone), `src/windows/` (the Windows platform), `build.rs` and `launcher.rc` (icon, manifest, version), `tests/run.rs` (the program on made-up folders) and `tests/child/` (the stand-in game). |
 
-`setup/` contains the separate preparation program. See [its source index](setup/src/README.md).
+[setup/](setup/README.md) contains the separate preparation program. The [core](core/README.md) and [app](app/README.md) indexes list the shared and platform code. See [its source index](setup/src/README.md).
 `app/src/lib.rs` exports `app/src/windows/setup_job.rs`, the suspended-child job used by setup.
 `core/build.rs` divides the shared catalogues at compile time so setup text is linked only by setup.

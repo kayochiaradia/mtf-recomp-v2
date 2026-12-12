@@ -355,7 +355,8 @@ def main(argv: list[str] | None = None) -> int:
                          "#code-options)")
     ap.add_argument("--no-capture", action="store_true",
                     help="do not boot the game to capture a missing NRO (build without it)")
-    ap.add_argument("--launcher-only", action="store_true", help=f"build {LAUNCHER} and {launcher_exe.SETUP_NAME} for the host")
+    ap.add_argument("--launcher-only", action="store_true",
+                    help=f"build {LAUNCHER} and {launcher_exe.SETUP_NAME} for the host")
     args = ap.parse_args(argv)
     if args.launcher_only:
         return 0 if launcher(find_clang()) else 1

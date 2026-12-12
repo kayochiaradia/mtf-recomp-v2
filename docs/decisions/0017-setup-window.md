@@ -36,7 +36,7 @@ On disk the two core DLLs, their two script directories and the tkinter extensio
 This excludes the interpreter shared with the runner, TkDND, compression and fonts. Reading file
 sizes does not exercise the graphics device. The toolkit probe created and destroyed a hidden Win32 root.
 X11, Wayland/XWayland, Steam Deck, assistive technologies and a release Python distribution need hardware
-or package tests. Approval renders use a synthetic model and the installed toolkit.
+or package tests. Approval renders use a synthetic model and the installed toolkit. The Windows release build without icon resources produced a 772 KiB setup binary and a 446 KiB launcher on the same host.
 
 ## Revisit when
 
