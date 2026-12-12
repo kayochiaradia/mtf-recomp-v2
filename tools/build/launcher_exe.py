@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -85,11 +86,20 @@ def find_cargo(env: dict[str, str] | None = None, workspace: Path = WORKSPACE) -
     return p if p.is_file() else None
 
 
-def cargo_env(cargo: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+def cargo_env(cargo: Path, extra: dict[str, str] | None = None, clang: str | None = None) -> dict[str, str]:
     """The environment of a cargo call: the toolchain's bin folder first on PATH (its rustc, rustfmt, clippy and, on
     windows-gnu, its own linker), plus extra."""
     env = {**os.environ, **(extra or {})}
     env["PATH"] = str(cargo.parent) + os.pathsep + env.get("PATH", "")
+    # windows-link uses raw DLL imports. Rust's GNU host needs the import tool's absolute path
+    # even with the LLVM bin directory on PATH. Encoded flags preserve spaces in that path.
+    if os.name == "nt" and clang:
+        dlltool = Path(clang).with_name("llvm-dlltool.exe")
+        if dlltool.is_file() and not any(k in env for k in (
+            "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS",
+        )):
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(("-Clinker=rust-lld", "-Clinker-flavor=ld.lld",
+                                                        f"-Cdlltool={dlltool}"))
     return env
 
 
@@ -114,10 +124,15 @@ def install(built: Path, to: Path) -> bool:
     if to.is_file() and to.stat().st_size == built.stat().st_size and to.read_bytes() == built.read_bytes():
         return False
     to.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=to.parent) as staging:
-        staged = Path(staging) / to.name
+    # Stage on the same volume for atomic replacement. A private temporary directory can deny
+    # the restricted Windows build token access to its own contents.
+    with tempfile.NamedTemporaryFile(dir=to.parent, prefix=f".{to.name}-", delete=False) as f:
+        staged = Path(f.name)
+    try:
         shutil.copy2(built, staged)
         staged.replace(to)
+    finally:
+        staged.unlink(missing_ok=True)
     return True
 
 
@@ -134,7 +149,7 @@ def build(clang: str | None, brand_dir: Path | None, out: Path | None = None) ->
     else:
         print("build: launcher: no llvm-windres beside clang or no build/brand: MTF Recomp.exe has no icon, manifest "
               "or version", flush=True)  # fmt: skip
-    r = subprocess.run([str(cargo), *build_command()], cwd=WORKSPACE, env=cargo_env(cargo, extra),
+    r = subprocess.run([str(cargo), *build_command()], cwd=WORKSPACE, env=cargo_env(cargo, extra, clang),
                        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)  # fmt: skip
     if r.returncode:
         if any(m in r.stderr for m in OFFLINE_MARKS):
@@ -155,11 +170,12 @@ def build(clang: str | None, brand_dir: Path | None, out: Path | None = None) ->
     return to
 
 
-def checks() -> list[tuple[str, list[str], dict[str, str]]]:
+def checks(clang: str | None = None) -> list[tuple[str, list[str], dict[str, str]]]:
     """tools/gate.py's Rust step: (label, command, environment) per check. Raises LauncherError
     without the toolchain."""
     cargo = find_cargo()
     if not cargo:
         raise LauncherError(no_toolchain())
-    env = cargo_env(cargo)
+    env = cargo_env(cargo, clang=clang)
+    env.setdefault("MTF_SETUP_TEST_PYTHON", sys.executable)
     return [(f"launcher {name}", [str(cargo), *args], env) for name, args in CHECKS]
