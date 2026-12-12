@@ -5,7 +5,10 @@ more smoothly than this one, and which of totk-pc-recomp's memory changes (MIT, 
 started from a snapshot of its runtime of 2026-11-07 and does not hold its later commits) each project has. Read on
 2026-12-12 for plano-27's leads (a) and (b): the court's first frame bound by the GPU, and the Controls screen's waits
 on the helper's imports (`docs/dev/reference/vk-memory.md#mirror-early`, `#lazy-import`). Nothing was ported; the
-one change that came of it is this project's own (`--vk-mirror-early`).
+changes that came of it are this project's own (`--vk-mirror-early`, and `--vk-mirror-ahead` of 2026-12-12: the idea
+of `stage_ahead` written again on our import and write tracking, no code taken from `233038d`; it differs in making
+a mirror only for a pool the CPU wrote, a 2 MiB budget a present instead of 4 MiB, the GPU's copy straight from the
+import instead of a CPU `memcpy` into staging, and a cap on the mirrors no job read: `vk-memory.md#mirror-ahead`).
 
 ## What the old project does with a pool the CPU can access
 

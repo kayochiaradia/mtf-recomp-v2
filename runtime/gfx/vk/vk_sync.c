@@ -235,7 +235,7 @@ static void run_job(VkJob *j) {
     VkCommandBuffer pre = j->kind == VKJ_SUBMIT && vk_pool_job_begin() ? pre_begin(s) : VK_NULL_HANDLE;
     vk_gputime_mark(pre ? pre : s->cb, s->qp, 0);
     if (j->kind == VKJ_SUBMIT) vk_exec_record(j, s->cb), vk_pool_job_end(s->cb, j);
-    else if (j->kind == VKJ_PRESENT) vk_present_record(&j->present, j, s->cb);
+    else if (j->kind == VKJ_PRESENT) vk_pool_present(s->cb), vk_present_record(&j->present, j, s->cb);
     if (pre) {
         vk_pool_sync_used(pre);
         VK_CHECK(vkEndCommandBuffer(pre));
