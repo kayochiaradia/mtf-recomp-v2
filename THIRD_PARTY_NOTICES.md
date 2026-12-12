@@ -79,7 +79,7 @@ give the licence expressions below. For alternative licences the project uses th
 option. Four licences outside the MIT, Apache-2.0 and zlib set appear, all permissive and attribution-only: BSL-1.0
 (clipboard-win, error-code: the Windows clipboard path of arboard), ISC (libloading), Unicode-3.0 (yoke, zerofrom and
 their derive crates) and BSD-2/3-Clause (always as one alternative of a dual licence with Apache-2.0 or MIT). They
-are listed for the owner's review. Keep the notices supplied in the crates with binary distributions. The setup window
+are accepted by the project's rule (`AGENTS.md`, dependencies, 2026-12-12). Keep the notices supplied in the crates with binary distributions. The setup window
 loads the package's MTFR fonts covered above.
 
 | Crate | Version | Licence |

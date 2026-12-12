@@ -81,7 +81,8 @@ and its platform). The rules, checked by `tools/gate.py` step 15 with the toolch
   `launcher/app/tests/` with a stand-in child, never the real game. A test that reads a project file (the runtime's
   sources, the settings table) says which, so a change there fails the launcher's test, not the player.
 - **Dependencies**: std first; each crate is in `THIRD_PARTY_NOTICES.md` with its version and licence (MIT, Apache-2.0
-  or zlib class); `Cargo.lock` is committed; calls are `--locked --offline` after one fetch.
+  or zlib class; also the attribution-only BSL-1.0, ISC, BSD and Unicode-3.0, accepted 2026-12-12 with the setup
+  window's crates; nothing copyleft, and of a dual licence the permissive side is the one taken); `Cargo.lock` is committed; calls are `--locked --offline` after one fetch.
 - **Comments and `doc:`**: as everywhere; `//! doc: docs/dev/reference/launcher.md#anchor` above the code that keeps a
   rule of the page.
 ## Design rules (the owner's: SOLID, cohesion, design patterns where they solve a real problem)
