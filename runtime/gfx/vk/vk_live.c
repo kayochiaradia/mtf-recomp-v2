@@ -38,6 +38,7 @@ static void fxaa(void *ctx, const char *key, const char *v) {
 }
 
 void vk_live_settings(void) {
+    vk_smaa_settings();
     vk_fxaa_set(cfg_bool("fxaa"));
     cfg_watch("fxaa", fxaa, NULL);
     cfg_watch("vk-mem-trim", trim, NULL);

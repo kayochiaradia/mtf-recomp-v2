@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform Frame { vec4 metrics; };
+layout(binding = 0) uniform sampler2D source;
+layout(binding = 1) uniform sampler2D auxiliary;
+layout(binding = 2) uniform sampler2D search;
+layout(binding = 3, rgba8) writeonly uniform image2D outputImage;
+
+#define SMAA_GLSL_4 1
+#define SMAA_RT_METRICS metrics
+// The upstream fragment shader discards edgeless pixels over a cleared target.
+// Compute must explicitly overwrite those pixels when reusing the previous frame's image.
+#define discard return vec2(0.0)
+#include "SMAA.hlsl"
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, ivec2(metrics.zw)))) return;
+    vec2 uv = (vec2(pixel) + 0.5) * metrics.xy;
+#if defined(EDGES)
+    vec4 offsets[3];
+    SMAAEdgeDetectionVS(uv, offsets);
+    vec4 value = vec4(SMAAColorEdgeDetectionPS(uv, offsets, source), 0, 0);
+#elif defined(WEIGHTS)
+    vec4 offsets[3];
+    vec2 pos;
+    SMAABlendingWeightCalculationVS(uv, pos, offsets);
+    vec4 value = SMAABlendingWeightCalculationPS(uv, pos, offsets, source, auxiliary, search, vec4(0));
+#else
+    vec4 offset;
+    SMAANeighborhoodBlendingVS(uv, offset);
+    vec4 value = SMAANeighborhoodBlendingPS(uv, offset, source, auxiliary);
+#endif
+    imageStore(outputImage, pixel, value);
+}

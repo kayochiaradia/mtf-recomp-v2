@@ -1014,7 +1014,23 @@ static void t_appliers(Cpu *c) {
     int mode, full, remake;
 #define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
     CHECK(vk_fxaa_enabled());
-    SET("fxaa", "0");
+    CHECK_EQ(vk_smaa_level(), 0);
+    SET("smaa", "low");
+    CHECK_EQ(vk_smaa_level(), 1);
+    SET("smaa", "medium");
+    CHECK_EQ(vk_smaa_level(), 2);
+    SET("smaa", "high");
+    CHECK_EQ(vk_smaa_level(), 3);
+    CHECK(!vk_fxaa_enabled());
+    CHECK(!strcmp(cfg_str("fxaa"), "0"));
+    SET("fxaa", "1");
+    CHECK(vk_fxaa_enabled());
+    CHECK_EQ(vk_smaa_level(), 0);
+    CHECK(!strcmp(cfg_str("smaa"), "off"));
+    SET("smaa", "medium");
+    CHECK(!vk_fxaa_enabled());
+    SET("smaa", "off");
+    CHECK_EQ(vk_smaa_level(), 0);
     CHECK(!vk_fxaa_enabled());
     SET("fxaa", "1");
     CHECK(vk_fxaa_enabled());

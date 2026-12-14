@@ -18,6 +18,7 @@ typedef struct {
     uint64_t compute_skipped;                      // compute dispatches omitted
     int fxaa;                                      // game FXAA enabled in settings
     char display[128];                             // current output, mode refresh, VRR decision and present mode
+    int smaa;                                      // SMAA preset on the composed frame (0..3)
 } GfxPerfCounters;
 
 typedef struct GfxPerf {

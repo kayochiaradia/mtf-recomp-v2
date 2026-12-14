@@ -271,9 +271,12 @@ static void render_lines(UiPerfStats *s, const GfxPerfCounters *c) {
     else
         ui_strf(s->render[0], sizeof s->render[0], "ui.perf.render.scaled", "w", w, "h", h, "out_w", ow, "out_h", oh,
                 "share", share, NULL);
+    static const char *const levels[] = {"", "setting.smaa.choice.low", "setting.smaa.choice.medium", "setting.smaa.choice.high"};
+    char method[64];
+    if (c->smaa >= 1 && c->smaa <= 3) snprintf(method, sizeof method, "SMAA %s", ui_str(levels[c->smaa]));
+    else snprintf(method, sizeof method, "%s", c->fxaa ? "FXAA" : ui_str("ui.perf.off"));
     ui_strf(s->render[1], sizeof s->render[1], "ui.perf.render.methods", "upscaling",
-            ui_str(native ? "ui.perf.upscaling.off" : "ui.perf.upscaling.stretched"), "fxaa",
-            ui_str(c->fxaa ? "ui.perf.on" : "ui.perf.off"), NULL);
+            ui_str(native ? "ui.perf.upscaling.off" : "ui.perf.upscaling.stretched"), "aa", method, NULL);
 }
 
 // One decimal of a size in GiB, as the Dev lines show it.

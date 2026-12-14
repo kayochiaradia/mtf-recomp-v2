@@ -45,6 +45,7 @@ struct CfgStore {
     PlatMutex lock;
     Slot *slot;
     char path[1024];
+    int fxaa_arg_last;   // when both AA methods are enabled on the command line, its last switch wins
     int no_write;        // the file is there but could not be read: it is not replaced this run
     Kept *kept;
     int nkept, capkept;
@@ -197,6 +198,30 @@ static void installed_value(const char *v, const CfgSources *src, char *out, siz
     }
 }
 
+static int smaa_on(const char *value) {
+    return !strcmp(value, "low") || !strcmp(value, "medium") || !strcmp(value, "high");
+}
+
+// Legacy files could select both filters. Respect command line > environment > file > default.
+// Tied command-line arguments follow their order. A legacy file with both enabled uses the explicit SMAA preset.
+static void resolve_aa(CfgStore *s) {
+    int f = cfg_store_find(s, "fxaa"), m = cfg_store_find(s, "smaa");
+    if (f < 0 || m < 0) return;
+    Slot *fxaa = &s->slot[f], *smaa = &s->slot[m];
+    const char *from;
+    if (!strtoll(layered(fxaa, &from), NULL, 0) || !smaa_on(layered(smaa, &from))) return;
+    int fp = fxaa->cmd ? 3 : fxaa->env ? 2 : fxaa->saved ? 1 : 0;
+    int mp = smaa->cmd ? 3 : smaa->env ? 2 : smaa->saved ? 1 : 0;
+    int use_fxaa = fp > mp || (fp == 3 && mp == 3 && s->fxaa_arg_last);
+    Slot *loser = use_fxaa ? smaa : fxaa;
+    const char *off = use_fxaa ? "off" : "0";
+    publish(s, loser, off, use_fxaa ? "fxaa" : "smaa");
+    if (fp <= 1 && mp <= 1) {
+        replace(&loser->saved, strcmp(off, loser->def) ? off : NULL);
+        snprintf(loser->saved_from, sizeof loser->saved_from, "anti-aliasing");
+    }
+}
+
 CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
     CfgStore *s = calloc(1, sizeof *s);
     if (!s || !(s->slot = calloc((size_t)t->noptions, sizeof *s->slot))) rt_fatal("cfg: out of memory");
@@ -246,7 +271,11 @@ CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
         if (!v) continue;
         Slot *sl = &s->slot[i];
         const char *from, *keep = layered(sl, &from);
-        if (arg_valid(o, v)) replace(&sl->cmd, v);
+        if (arg_valid(o, v)) {
+            replace(&sl->cmd, v);
+            if (!strcmp(o->key, "fxaa")) s->fxaa_arg_last = 1;
+            else if (!strcmp(o->key, "smaa")) s->fxaa_arg_last = 0;
+        }
         else rt_say("cfg: %s=\"%s\" from command line is not valid (%s); keeping %s", o->key, v,
                     o->type == CFG_STR ? "empty" : "out of range or not a number", keep);
     }
@@ -258,6 +287,7 @@ CfgStore *cfg_store_new(const CfgTable *t, const CfgSources *src) {
         const char *from, *v = layered(sl, &from);
         publish(s, &s->slot[i], v, !strcmp(from, "env") ? (sl->env_from ? sl->env_from : t->options[i].env) : from);
     }
+    resolve_aa(s);
     return s;
 }
 
@@ -535,6 +565,9 @@ int cfg_store_load(CfgStore *s, const char *path) {
         plat_mutex_unlock(&s->lock);
     }
     free(held);
+    plat_mutex_lock(&s->lock);
+    resolve_aa(s);
+    plat_mutex_unlock(&s->lock);
     // The modules' copies follow the values the file changed.
     for (int i = 0; i < count; i++) {
         Call call[MAX_WATCH];
@@ -619,39 +652,57 @@ int cfg_store_shown(const CfgStore *s, int i, char *out, size_t cap) {
     return waits;
 }
 
+typedef struct {
+    Call calls[MAX_WATCH];
+    int count, waits;
+    const char *key, *value;
+} Change;
+
+static int choose_locked(CfgStore *s, int i, const char *value, Change *change, int *dirty) {
+    const CfgOption *o = &s->t->options[i];
+    const CfgRow *r = &s->t->rows[o->row];
+    Slot *sl = &s->slot[i];
+    int waited = waiting(s, sl, o), changed = 0;
+    const char *keep = strcmp(value, sl->def) ? value : NULL;
+    if (!same(sl->saved, keep)) {
+        replace(&sl->saved, keep);
+        snprintf(sl->saved_from, sizeof sl->saved_from, "menu");
+        *dirty = changed = 1;
+    }
+    if (r->applies == CFG_APPLIES_LIVE && strcmp(sl->value, value)) {
+        publish(s, sl, value, "menu");
+        change->count = watchers(s, i, change->calls);
+        changed = 1;
+    }
+    sl->chosen = 1;
+    change->key = o->key;
+    change->value = value;
+    change->waits = waiting(s, sl, o);
+    return changed || change->waits != waited;
+}
+
 // doc: docs/dev/reference/settings.md#changing-a-setting
 int cfg_store_choose(CfgStore *s, int i, const char *value) {
     const CfgOption *o = &s->t->options[i];
     if (o->row < 0) return 0;
-    const CfgRow *r = &s->t->rows[o->row];
-    Call call[MAX_WATCH];
-    int ncall = 0, changed = 0;
-    char now[1100];
+    int other = -1;
+    const char *off = NULL;
+    if (!strcmp(o->key, "fxaa") && strtoll(value, NULL, 0)) other = cfg_store_find(s, "smaa"), off = "off";
+    if (!strcmp(o->key, "smaa") && smaa_on(value)) other = cfg_store_find(s, "fxaa"), off = "0";
+    Change changes[2] = {0};
+    int count = 0, dirty = 0;
     plat_mutex_lock(&s->lock);
-    Slot *sl = &s->slot[i];
-    char before[1100];
-    int waited = waiting(s, sl, o);
-    snprintf(before, sizeof before, "%s", sl->value);
-    const char *keep = strcmp(value, sl->def) ? value : NULL;   // a setting at its default is not written
-    if (!same(sl->saved, keep)) {
-        replace(&sl->saved, keep);
-        snprintf(sl->saved_from, sizeof sl->saved_from, "menu");
-        save(s);
-        changed = 1;
-    }
-    if (r->applies == CFG_APPLIES_LIVE && strcmp(before, value)) {
-        publish(s, sl, value, "menu");
-        snprintf(now, sizeof now, "%s", value);
-        ncall = watchers(s, i, call);
-        changed = 1;
-    }
-    sl->chosen = 1;
-    int waits = waiting(s, sl, o);
-    changed |= waits != waited;
+    if (other >= 0 && s->t->options[other].row >= 0)
+        count += choose_locked(s, other, off, &changes[count], &dirty);
+    count += choose_locked(s, i, value, &changes[count], &dirty);
+    if (dirty) save(s);
     plat_mutex_unlock(&s->lock);
-    if (changed) rt_log("cfg: %s = %s (menu)%s", o->key, value, waits ? ", after a restart" : "");
-    for (int c = 0; c < ncall; c++) call[c].fn(call[c].ctx, o->key, now);
-    return changed;
+    for (int n = 0; n < count; n++) {
+        Change *c = &changes[n];
+        rt_log("cfg: %s = %s (menu)%s", c->key, c->value, c->waits ? ", after a restart" : "");
+        for (int k = 0; k < c->count; k++) c->calls[k].fn(c->calls[k].ctx, c->key, c->value);
+    }
+    return count != 0;
 }
 
 // ---- hooks

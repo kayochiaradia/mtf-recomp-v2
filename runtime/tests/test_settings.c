@@ -1004,6 +1004,39 @@ static CfgShown row_shown(CfgStore *s, int row) {
     return st.shown;
 }
 
+static void t_aa_exclusive(Cpu *c) {
+    (void)c;
+    char path[1200], why[128];
+    path_of("aa-exclusive.toml", path, sizeof path);
+    write_file(path, "fxaa = true\nsmaa = \"high\"\n");
+    CfgStore *s, *was = start_with(path, &s);
+    CHECK(!cfg_bool("fxaa") && is(cfg_choice("smaa"), "high"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "1", why, sizeof why), CFG_SET_DONE);
+    back_to(was);
+    was = start_with(path, &s);
+    CHECK(cfg_bool("fxaa") && is(cfg_choice("smaa"), "off"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "smaa"), "medium", why, sizeof why), CFG_SET_DONE);
+    back_to(was);
+    was = start_with(path, &s);
+    CHECK(!cfg_bool("fxaa") && is(cfg_choice("smaa"), "medium"));
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "smaa"), "off", why, sizeof why), CFG_SET_DONE);
+    back_to(was);
+    was = start_with(path, &s);
+    CHECK(!cfg_bool("fxaa") && is(cfg_choice("smaa"), "off"));
+    back_to(was);
+    char *fxaa_last[] = {"game", "--smaa=high", "--fxaa=1"};
+    char *smaa_last[] = {"game", "--fxaa=1", "--smaa=high"};
+    CfgSources src = {.argc = 3, .argv = fxaa_last, .root = "."};
+    s = cfg_store_new(&CFG_TABLE, &src);
+    int f = cfg_store_find(s, "fxaa"), m = cfg_store_find(s, "smaa");
+    CHECK(cfg_store_num(s, f) && is(cfg_store_get(s, m), "off"));
+    cfg_store_free(s);
+    src.argv = smaa_last;
+    s = cfg_store_new(&CFG_TABLE, &src);
+    CHECK(!cfg_store_num(s, f) && is(cfg_store_get(s, m), "high"));
+    cfg_store_free(s);
+}
+
 static void t_values_a_pc_may_lack(Cpu *c) {
     (void)c;
     char path[1200], why[128];
@@ -1108,6 +1141,7 @@ const SelfTest st_settings[] = {
     {"settings-scene-scale-old-name", NULL, t_scene_scale_old_name},
     {"settings-preset", NULL, t_preset},
     {"settings-next-start", NULL, t_next_start},
+    {"settings-aa-exclusive", NULL, t_aa_exclusive},
     {"settings-values-a-pc-may-lack", NULL, t_values_a_pc_may_lack},
     {NULL, NULL, NULL},
 };

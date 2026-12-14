@@ -397,7 +397,7 @@
       "id": "fxaa",
       "label": "Anti-aliasing (FXAA)",
       "group": "Graphics",
-      "help": "Smooth edges with the game's original filter. Turn it off to see the unfiltered picture. An upscaler chosen above does not draw in this version yet, so this filter works the same with one chosen or not.",
+      "help": "Smooth edges with the game's original filter. Turning on FXAA turns off SMAA.",
       "choices": [
         {
           "label": "On",
@@ -414,6 +414,41 @@
       ],
       "defaults": {
         "fxaa": "true"
+      }
+    },
+    {
+      "id": "smaa",
+      "label": "Anti-aliasing (SMAA)",
+      "group": "Graphics",
+      "help": "Smooths edges in the finished picture. Choosing a level turns off FXAA.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "smaa": "\"off\""
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "smaa": "\"low\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "smaa": "\"medium\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "smaa": "\"high\""
+          }
+        }
+      ],
+      "defaults": {
+        "smaa": "\"off\""
       }
     },
     {

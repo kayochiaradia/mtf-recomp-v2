@@ -177,10 +177,20 @@ is AMD FSR.
 
 ### Anti-aliasing
 
-**Anti-aliasing (FXAA)** Smooth edges with the game's original filter. Turn it off to see the unfiltered picture. An
-upscaler chosen above does not draw in this version yet, so this filter works the same with one chosen or not.
+**Anti-aliasing (FXAA)** Smooth edges with the game's original filter. Turning on FXAA turns off SMAA.
 
 Default: On. Takes effect at once. In `settings.toml`: `fxaa`.
+
+**Anti-aliasing (SMAA)** Smooths edges in the finished picture. Choosing a level turns off FXAA.
+
+Default: Off. Takes effect at once. In `settings.toml`: `smaa`.
+
+| Choice | What it does |
+|---|---|
+| Off | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
+| Low | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
+| Medium | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
+| High | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
 
 ## Sound
 

@@ -218,6 +218,14 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   mutex sleeps, total and maximum hand-over time, kernel-lock contention, and spin hand-overs, timeouts and elapsed polling time for the matching guest frame.
   See [Wait counters](threads.md#wait-counters).
 
+### Spatial anti-aliasing
+
+The optional SMAA 1x pass reads the composed crop in its eight-bit display encoding. It runs colour edge detection,
+area/search lookup and neighbourhood blending at the picture resolution before the final window stretch.
+Screenshots include the filter. The settings overlay is drawn afterwards. Selecting a preset switches off the game's FXAA scene filter. Enabling FXAA switches off SMAA. Low, Medium and High use the original SMAA spatial presets.
+The three temporary RGBA8 images take 12 bytes per pixel and are shared in replay queue order. Disabling SMAA or
+changing picture size releases them after their last GPU job. Off is the default.
+
 ## What the console does
 
 The display scans out the presented texture at the next 60 Hz vertical blank after its work is done; the game's
@@ -328,6 +336,10 @@ uploaded).
 
 `gfx-vk-replay` saves and checks its screenshot (`replay.md#the-self-test`). The live route with
 `--shots 1500,2800,4600` gives the title, the practice court and the main menu; `frame_stats.py` on its log.
+
+For SMAA, run `--selftest=gfx-vk-replay --smaa off --vk-validation 1`, keep the synthetic PNG, and repeat with
+`low`, `medium` and `high`. Compare the same pixels on the triangle boundaries and inside the flat regions.
+`--selftest=ui-appliers` checks all four live menu choices and both directions of the FXAA switch.
 
 Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftest=present-mode` and so on):
 

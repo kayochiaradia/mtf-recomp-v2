@@ -429,3 +429,7 @@ loads the package's MTFR fonts covered above.
 | zvariant | 5.15.1 | MIT |
 | zvariant_derive | 5.15.1 | MIT |
 | zvariant_utils | 4.2.0 | MIT |
+
+## SMAA 1x
+
+[SMAA](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez (2013), MIT. The algorithm and lookup data in `runtime/gfx/vk/smaa/` were obtained through [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp/tree/729d5876b8ee46ecade7acff3f3ee7d5f9e3f689/runtime/shaders/smaa), which expresses the area table in decimal. The full license is in `runtime/gfx/vk/smaa/LICENSE.txt`. The Vulkan integration and shader entry points are specific to this project.

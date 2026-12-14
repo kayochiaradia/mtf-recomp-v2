@@ -117,10 +117,11 @@ static int ff_frames(PerfFrame *out, int cap) {
 }
 static float ff_gpu(uint64_t frame) { return frame + 2 > g_ff[NF - 1].frame ? -1.0f : 9.0f; }
 static uint64_t ff_pipes(void) { return g_fpipes; }
+static int ff_smaa;
 static int ff_counters(GfxPerfCounters *c) {
     uint64_t k = (uint64_t)ff_count();
     *c = (GfxPerfCounters){100 * k, 3 * k, 20 * k, k / 400, 50, 3ull << 30, k << 20, 0, 1920, 1080, 2560, 1440,
-                           g_fhz, 1, k, 1, "Display 2  164.55 Hz  VRR on -> on  FIFO"};
+                           g_fhz, 1, k, !ff_smaa, "Display 2  164.55 Hz  VRR on -> on  FIFO", ff_smaa};
     return 1;
 }
 static int ff_vram(uint64_t *used, uint64_t *budget) {
@@ -165,7 +166,7 @@ static void t_model(Cpu *c) {
     CHECK(near(s->target_ms, UI_PERF_TARGET_MS));   // a 144 Hz display: the game's own 60
     CHECK(!strcmp(s->display, "Display 2  164.55 Hz  VRR on -> on  FIFO"));
     CHECK(!strcmp(s->render[0], "Resolution 1920x1080 to 2560x1440 (75%)"));
-    CHECK(!strcmp(s->render[1], "Upscaling: off (stretched), FXAA: on"));
+    CHECK(!strcmp(s->render[1], "Upscaling: off (stretched), AA: FXAA"));
     // B: half a second later, 25 frames came: 50 a second; three pipelines were built
     t += 500 * MS, g_fnow = t, g_fpipes = 13;
     ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
@@ -209,6 +210,7 @@ static void t_model(Cpu *c) {
     CHECK(near(s->target_ms, 20.0f));
     g_fhz = 144;
     ui_perf_model_free(&m);
+    ff_smaa = 3;
     // the same readings as A and B on a new model, in the menu's other language
     ui_strings_language("pt-BR");
     CHECK(ui_perf_model_init(&m));
@@ -216,7 +218,8 @@ static void t_model(Cpu *c) {
     ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
     CHECK(!strcmp(s->dev[0], "9.0 de 8.0 GB") && !strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 de 64.0 GB"));
     CHECK(!strcmp(s->render[0], "Resolução 1920x1080 para 2560x1440 (75%)"));
-    CHECK(!strcmp(s->render[1], "Upscaling: desligado (esticado), FXAA: ligado"));
+    CHECK(!strcmp(s->render[1], "Upscaling: desligado (esticado), AA: SMAA Alto"));
+    ff_smaa = 0;
     t += 500 * MS, g_fnow = t;
     ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
     CHECK(!strcmp(s->dev[UI_PERF_DEV_CPU], "3% de 12 CPUs lógicas"));
@@ -300,7 +303,7 @@ static void widest_stats(UiPerfStats *s) {
     ui_strf(s->render[0], sizeof s->render[0], "ui.perf.render.scaled", "w", "3840", "h", "2160", "out_w", "7680",
             "out_h", "4320", "share", "50", NULL);
     ui_strf(s->render[1], sizeof s->render[1], "ui.perf.render.methods", "upscaling",
-            ui_str("ui.perf.upscaling.stretched"), "fxaa", ui_str("ui.perf.off"), NULL);
+            ui_str("ui.perf.upscaling.stretched"), "aa", "SMAA Medium", NULL);
     s->cpu = "11th Gen Intel(R) Core(TM) i9-11900K @ 3.50GHz";
     s->gpu = "NVIDIA GeForce RTX 5080 Laptop GPU";
     s->driver = "NVIDIA 621.47, Vulkan 1.4.357";

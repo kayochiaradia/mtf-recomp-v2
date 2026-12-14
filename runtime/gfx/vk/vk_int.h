@@ -604,6 +604,11 @@ struct VkJob {
     int fn_posted;                 // VKJ_CALL from vk_sync_post: nobody waits, the replay thread frees the job
     uint64_t t_queued, t_recorded;
 };
+void vk_smaa_settings(void);
+int vk_smaa_level(void);   // off, low, medium, high (0..3)
+void vk_smaa_record(VkCommandBuffer cb, VkJob *job, VkImage frame, VkImageView *view, VkFormat format, uint32_t w, uint32_t h);
+int vk_smaa_active(void);  // preset on the last composed picture, zero when bypassed
+void vk_smaa_stop(void);
 void vk_job_post(VkJob *j, uint32_t kind, uint64_t gpu, uint32_t size, uint64_t value);
 VkDescriptorSet vk_job_descriptor_set(VkJob *j, VkDescriptorSetLayout layout);
 int vk_sync_start(void);

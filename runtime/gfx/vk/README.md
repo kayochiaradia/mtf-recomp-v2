@@ -17,3 +17,5 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_fsr_view.c` | Translate one camera's complete view into FidelityFX creation and dispatch descriptors. |
 
 The device probe publishes through release/acquire state. Replay owns the camera queue and retired list, and allows one background camera creation at a time. A worker holds only copied context parameters. Its completion flag transfers the context back to replay. Shutdown joins workers before closing the DLLs or the device.
+
+`vk_smaa.c` runs optional spatial anti-aliasing on the composed picture with the shaders and lookup tables in `smaa/`.

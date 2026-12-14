@@ -33,3 +33,10 @@ What was read in other projects: source, commit, licence, and what was done with
 | `fidelityfx-vulkan.md` | AMD 2.4.0 descriptor checks, version selection, library provenance and synthetic-test evidence. |
 | `setup-software-painter.md` | Desktop presentation and CPU painter sources for the setup window. |
 | `vulkan-latency.md` | Vulkan driver pacing contracts and the earlier Reflex measurement. |
+
+### SMAA on the presented picture
+
+[DKB's SMAA integration](https://github.com/Lucas-blip-png/dkb-pc-recomp/blob/729d5876b8ee46ecade7acff3f3ee7d5f9e3f689/runtime/vk_smaa.c)
+offers the Low, Medium and High presets on the scaled game image. This project uses the same three presets
+from [SMAA 1x](https://github.com/iryoku/smaa/tree/71c806a838bdd7d517df19192a20f0c61b3ca29d) (MIT),
+with compute passes on the composed crop shared by the screenshot and window paths.

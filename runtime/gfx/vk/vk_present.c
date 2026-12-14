@@ -33,6 +33,7 @@ enum { SLOTS = 4, MAX_IMAGES = 8, MAX_TIMES = 1 << 20 };
 
 typedef struct {
     VkImage img;
+    VkImageView smaa_view;
     VkAlloc a;
     uint32_t w, h;
     VkFormat fmt;
@@ -112,10 +113,11 @@ static Slot *free_slot(void) {
 
 static void slot_image(Slot *s, uint32_t w, uint32_t h, VkFormat fmt) {
     if (s->img && s->w == w && s->h == h && s->fmt == fmt) return;
+    if (s->smaa_view) vkDestroyImageView(g_vk.dev, s->smaa_view, NULL), s->smaa_view = VK_NULL_HANDLE;
     if (s->img) vkDestroyImage(g_vk.dev, s->img, NULL), vk_mem_free(&s->a);
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, fmt, {w, h, 1}, 1, 1,
                             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
-                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
     VK_CHECK(vkCreateImage(g_vk.dev, &ci, NULL, &s->img));
     VkMemoryRequirements r;
     vkGetImageMemoryRequirements(g_vk.dev, s->img, &r);
@@ -181,6 +183,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
         vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, s->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
     }
     vk_exec_barrier(cb);
+    vk_smaa_record(cb, j, s->img, &s->smaa_view, fmt, s->w, s->h);
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
     s->link = j->link;
     s->replay = p->replay;
@@ -924,6 +927,11 @@ void vk_present_stop(void) {
     plat_mutex_unlock(&g_lock);
     if (g_thread) plat_thread_join(g_thread);
     g_thread = NULL;
+    vk_smaa_stop();
+    for (int i = 0; i < SLOTS; i++) {
+        vkDestroyImageView(g_vk.dev, g_slot[i].smaa_view, NULL);
+        g_slot[i].smaa_view = VK_NULL_HANDLE;
+    }
     for (int i = 0; i < SLOTS; i++)
         if (g_slot[i].img) vkDestroyImage(g_vk.dev, g_slot[i].img, NULL), vk_mem_free(&g_slot[i].a), g_slot[i].img = VK_NULL_HANDLE;
     if (g_tsv) fclose(g_tsv), g_tsv = NULL;

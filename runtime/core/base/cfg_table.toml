@@ -462,6 +462,13 @@ max = 1
 help = "use the game's FXAA edge filter; 0 samples the scene at the same coordinates without filtering its edges"
 
 [[option]]
+key = "smaa"
+env = "MTF_SMAA"
+type = "str"
+default = "off"
+help = "SMAA 1x on the composed picture: off, low, medium or high"
+
+[[option]]
 key = "fullscreen"
 env = "MTF_FULLSCREEN"
 type = "bool"
@@ -1255,6 +1262,19 @@ page = "graphics"
 section = "aa"
 kind = "toggle"
 applies = "live"
+
+[[row]]
+setting = "smaa"
+page = "graphics"
+section = "aa"
+kind = "choice"
+applies = "live"
+choices = [
+  { value = "off", label = "value.off", help = "setting.smaa.help" },
+  { value = "low", help = "setting.smaa.help" },
+  { value = "medium", help = "setting.smaa.help" },
+  { value = "high", help = "setting.smaa.help" },
+]
 
 [[row]]
 setting = "audio-output"

@@ -54,6 +54,12 @@ All four take effect the next time the game starts. **In this version no engine 
 not hand the upscalers the motion and depth they need, so the picture stays the game's own whatever you choose, and
 Anti-aliasing (FXAA) works the same with or without one. Only an NVIDIA RTX 5080 has run the checks so far.
 
+### Anti-aliasing
+
+In Graphics, the two anti-aliasing controls switch immediately. Enabling FXAA switches SMAA off. Choosing Low,
+Medium or High under SMAA turns FXAA off. Turning the active filter off leaves both off. The developer performance
+monitor shows the current filter and the SMAA level in its AA field.
+
 ## Options
 
 | Option | What it does |
