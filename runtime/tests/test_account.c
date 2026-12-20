@@ -51,6 +51,26 @@ static void t_mem_account(Cpu *c) {
     ma_report("self-test, after");
     CHECK_EQ(ma_bytes(ranged), 0);
 
+    // A reservation can straddle accessible and inaccessible pages. Only its middle page is committed.
+    uint64_t page = plat_page_size();
+    uint8_t *block = plat_mem_reserve_any(3 * page);
+    CHECK(block != NULL);
+    if (block) {
+        uint64_t base = (uint64_t)(uintptr_t)block;
+        int ok = plat_mem_commit(base + page, page);
+        CHECK(ok);
+        if (ok) {
+            block[page] = 1;
+            CHECK(plat_mem_usage(base, 3 * page, &com, &res));
+            CHECK_EQ(com, page);
+            CHECK_EQ(res, page);
+            CHECK(plat_mem_decommit(base + page, page));
+            CHECK(plat_mem_usage(base, 3 * page, &com, &res));
+            CHECK(!com && !res);
+        }
+        plat_mem_free(block, 3 * page);
+    }
+
     PlatProcMem m;
     plat_process_memory_ex(&m);
     CHECK(m.commit > 0 && m.ws > 0 && m.private_ws > 0 && m.private_ws <= m.ws + 64 * MIB);

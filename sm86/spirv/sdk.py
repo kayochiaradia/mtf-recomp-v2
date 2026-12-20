@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 HOW = ("install the Vulkan SDK (https://vulkan.lunarg.com/sdk/home) and set VULKAN_SDK to its folder, or set "
-       "MTF_VULKAN_SDK; on Ubuntu the packages libshaderc1 (libshaderc_shared.so.1) and spirv-tools (the spirv-val "
+       "MTF_VULKAN_SDK; on Ubuntu the packages libshaderc1 (libshaderc.so.1) and spirv-tools (the spirv-val "
        "program, used when no shared SPIRV-Tools library is found) may do instead")  # fmt: skip
 # file names per system: (folder in the SDK, shaderc, SPIRV-Tools, spirv-val)
 NAMES = {
@@ -46,11 +46,17 @@ def library(which: str) -> str:
     """Path of 'shaderc' or 'spirv-tools'."""
     sub, shaderc, tools, _ = _names()
     name = shaderc if which == "shaderc" else tools
+    # LunarG uses shaderc_shared. Ubuntu's libshaderc1 exports the same C API as libshaderc.so.1.
+    # doc: docs/dev/reference/setup-program.md#package-layout
+    distro = sys.platform.startswith("linux") and which == "shaderc"
     for root in roots():
         for folder in (root / sub, root / "Bin", root / "lib", root / "x86_64" / "lib"):
-            if (folder / name).is_file():
-                return str(folder / name)
+            for candidate in ((name, "libshaderc.so.1") if distro else (name,)):
+                if (folder / candidate).is_file():
+                    return str(folder / candidate)
     found = ctypes.util.find_library("shaderc_shared" if which == "shaderc" else "SPIRV-Tools-shared")
+    if not found and distro:
+        found = ctypes.util.find_library("shaderc")
     if found:
         return found
     raise SdkMissing(f"no {name}: {HOW}")

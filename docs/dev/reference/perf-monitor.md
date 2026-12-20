@@ -7,7 +7,7 @@ o longshot, ou seja idêntico"; the element-by-element specification and what di
 `../../research/perf-monitor-longshot.md`). At the top right of the window by default, Longshot's corner (the other
 three corners are options). Six levels, Longshot's: off, FPS (the frame rate), Frame time (and the frame time with its
 1% low), Graph (and the last 4 s of frame times), Breakdown (and the legend of the frame's parts, the GPU's time,
-shaders built and draws left out), Dev (and the renderer's counters, the PC's memory and processor, and a footer with
+pipelines built and draws left out), Dev (and the renderer's counters, the PC's memory and processor, and a footer with
 the version, the CPU, the GPU, its driver and the render size). Off by default. F10 steps through the levels; the
 Interface tab of the settings menu has the level and the corner (`perf-monitor`, `perf-position`). It is drawn by the
 settings menu's thread on the menu's own draw list and overlay (`ui.md`): while the menu is open the monitor shows its
@@ -72,11 +72,11 @@ view (the console's memory, its cores, its GPU).
 |---|---|---|
 | frames: the rate, the frame time, the 1% low, the graph | `core/base/perf_frames.c` | the ring above, written at each of the game's presents with the host clock (`plat_now_ns`) |
 | GPU time of a frame | `gfx/backend/gfx_perf.h`, `vk_gputime.c` | the GPU's own time of each job between two presents (Vulkan timestamps around each command buffer, summed); -1 while the frame's last job has not completed |
-| shaders built, Pipelines | `gfx_perf.h`, `vk_pipe_stats` | the back end's count of pipelines made |
+| pipelines built, Pipelines | `gfx_perf.h`, `vk_pipe_stats` | pipelines made on demand, excluding preparation and the background motion worker |
 | draws left out, Draws, Dispatches, Passes, Skipped | `vk_exec_counts` | the back end's counts of draws, dispatches, render passes recorded and graphics draws omitted. The Dev skipped pair shows graphics draws and compute dispatches omitted per frame |
 | Textures, Uploads | `vk_tex_counts`, `vk_tex_upload_total` | the images the back end holds and their bytes; the bytes copied into textures |
 | Write-backs | `vk_pool_counts` | the bytes of GPU-written guest memory copied back (0 with the pools mirrored) |
-| Resolution, Upscaling | `vk_present_sizes` | the game's last picture and the size it was shown at in the window. AA names the active filter: FXAA, the SMAA preset applied to the picture, or off |
+| Resolution, Upscaling | `vk_present_sizes`, `ui_upscale_frame` | Picture and window sizes. An evaluated frame shows DLAA, FSR Native AA or XeSS Native AA at full size. At reduced size the name accompanies actual render and output dimensions. Otherwise AA reports the active stock filter or Off. |
 | the target (dashed line, colours) | `vk_present_pace`, `plat_window_display` | the game's own 60 frames a second; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (the current Windows mode rounded to Hz; on Linux the target stays at the game's 60) |
 | VRAM | `core/base/mem_account.c` `ma_gpu_memory`, `vk_mem.c` `vk_mem_budget` | `VK_EXT_memory_budget` of the device in use: what this process uses of its device-local heaps (`heapUsage`) and the budget the driver gives it now (`heapBudget`); "-" without the extension. The budget, not the card's total (Longshot's choice): on the test PC 14.9 GiB of the RTX 5080's 16 |
 | RAM | `plat_process_memory_ex` | this process's private working set (`K32GetProcessMemoryInfo` `PrivateWorkingSetSize`, Task Manager's "Memory"; Linux `/proc/self/status` `RssAnon`); the PC's physical memory in use (total less available) and its total (`GlobalMemoryStatusEx` `ullTotalPhys`, `ullAvailPhys`; Linux `/proc/meminfo` `MemTotal`, `MemAvailable`) |
@@ -117,12 +117,12 @@ All the frame numbers are the game's presents (the pictures it hands to the syst
   the target (16.7 ms for the game's 60), the top twice it, doubled while the usual column (the 90th percentile) does
   not fit under it, 4 times it at most, lowered only after 2 s. A red dot over a column marks a spike (over twice the
   target and 1.5 times the usual column, or past the top); at Breakdown and Dev a dot also marks a column in which
-  shaders were built or draws were left out.
+  pipelines were built or draws were left out.
 - **The legend** (Breakdown and up): Game, Renderer, the waits on the game's main thread, the render thread, the GPU
   fence, the GPU present, and Pacing, Longshot's parts of a frame. v2 does not measure them: each shows "-"
   (`../../research/perf-monitor-longshot.md#what-v2-does-not-measure-and-what-it-would-take`).
 - **GPU time**: the mean of the half second's frames' GPU times, and that as a share of the frame time.
-- **Shaders built**, **Draws left out**: in the last 4 s; red when not 0.
+- **Pipelines built**, **Draws left out**: in the last 4 s; red when not 0.
 - **Dev**: VRAM, RAM and CPU (`#the-sources`), then the back end's counters: Textures held now, Uploads a second,
   Draws, Dispatches, Passes and Skipped draw/compute per frame, Pipelines in all, Write-backs a frame, over the half second; Slot
   waits and Submits are not timed by v2 ("-"). A first reading, or one after 2 s away, shows "-".
@@ -143,8 +143,8 @@ to 16 points, and from Frame time never narrower than the frame-time line at its
 Latin letters are 10 % larger than Noto Sans' since they took the console's heights: `fonts.md`; Longshot's 150
 points fitted its own font, and the line stayed out of the column). Where a translation or a large value does not
 fit, v2 moves it, never draws one text over another: the Breakdown's two counts sit side by side in half the graph's
-width each, as Longshot's, and take a row each when a label and its value do not fit their half (pt-BR's "Shaders
-compilados" never does; five-digit counts in any language), staying so until both fit with 15 % to spare so the
+width each, as Longshot's, and take a row each when a label and its value do not fit their half (for example
+“Pipelines criados” with a five-digit count in pt-BR), staying so until both fit with 15 % to spare so the
 column does not jump; a footer line wider than the column (a processor's 46-character name) ends in "..." inside it.
 The colours are Longshot's (`ui_theme.h`, the `UI_C_PERF_*` tokens). The font is v2's own UI font, bold
 (Longshot uses the game's menu font).
@@ -227,8 +227,8 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
 - `perf-model`: the model on a fake source with known answers, Longshot's rules: 1200 frames of 20 ms with twelve of
   40 ms and two of 100 ms; nothing shown at the first reading, then 50 FPS read at a present half a second later; the
   frame time 20.8 then 20 ms; the 1% low the mean of the slowest 5 of 491 frames (52 ms), then 40 ms; the GPU's 9 ms;
-  three shaders built; the graph's 67 columns, the newest 1.8 slots old, its top 33.3 ms, two spikes, and the column
-  the shaders were built in marked once it is complete; no reading without a present half a second past the last
+  three pipelines built; the graph's 67 columns, the newest 1.8 slots old, its top 33.3 ms, two spikes, and the column
+  the pipelines were built in marked once it is complete; no reading without a present half a second past the last
   one, a reading at the moment after a whole second, then 0 and nothing shown; the Dev lines' formats ("-" at the
   first reading, VRAM over its budget, the PC's RAM "1.5 GB, PC 21.0 of 64.0 GB", CPU "3% of 12 logical CPUs", the
   render lines, and the same lines in Brazilian Portuguese: "9.0 de 8.0 GB", "3% de 12 CPUs lógicas", "Resolução

@@ -52,6 +52,7 @@ class Choice:
     label: str   # text key
     help: str    # text key, or "" (a toggle's on and off)
     capability: str = ""   # a [[capability]] this PC must have for the menu to offer the value; "" none
+    launcher: bool = True   # the static launcher has no device probe
 
 
 @dataclass
@@ -69,6 +70,8 @@ class Rule:
     values: list[str] = field(default_factory=list)
     negate: bool = False
     capability: str = ""
+    launcher: bool = True
+    launcher_value: str = ""   # the one remaining value of a launcher-visible setting rule
 
 
 @dataclass
@@ -307,7 +310,9 @@ def _rule(d: dict, what: str, opts: dict[str, Option], caps: list[str], errors: 
         if d["capability"] not in caps:
             errors.append(f"{what}: capability {d['capability']!r} is not declared")
         return Rule(capability=d["capability"])
-    keys = set(d) - {"setting"}
+    keys = set(d) - {"setting", "launcher"}
+    if not isinstance(d.get("launcher", True), bool):
+        errors.append(f"{what}: a rule's launcher must be true or false")
     if "setting" not in d or len(keys) != 1 or keys & {"is", "is_not"} != keys:
         errors.append(f"{what}: a rule is {{capability = ...}} or {{setting = ..., is | is_not = [...]}}")
         return None
@@ -323,7 +328,7 @@ def _rule(d: dict, what: str, opts: dict[str, Option], caps: list[str], errors: 
     for v in values:
         if why := value_ok(o, v):
             errors.append(f"{what}: {v!r} is {why} for {o.key}")
-    return Rule(setting=o.key, values=values, negate=negate)
+    return Rule(setting=o.key, values=values, negate=negate, launcher=d.get("launcher", True))
 
 
 def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str],
@@ -344,9 +349,9 @@ def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str],
         else:
             choices += [{"value": code, "label": f"language.{code}"} for code in languages]
     for c in choices:
-        extra = set(c) - {"value", "name", "label", "help", "capability"}
+        extra = set(c) - {"value", "name", "label", "help", "capability", "launcher"}
         if extra or "value" not in c:
-            errors.append(f"{what}: a choice is {{value, name?, label?, help?, capability?}}, not {c!r}")
+            errors.append(f"{what}: a choice is {{value, name?, label?, help?, launcher?, capability?}}, not {c!r}")
             continue
         value = c["value"]
         name = c.get("name", value)
@@ -358,7 +363,10 @@ def _choices(d: dict, row: Row, o: Option | None, what: str, errors: list[str],
         label = c.get("label", own)
         # A choice with a shared label (a language's own name) takes the row's shared help, unless it names its own.
         help_ = c.get("help", shared if "label" in c and shared else f"{own}.help")
-        out.append(Choice(value, name, label, help_, c.get("capability", "")))
+        launch = c.get("launcher", True)
+        if not isinstance(launch, bool) or (not launch and not c.get("capability")):
+            errors.append(f"{what}: launcher must be true or false, and only a choice needing a capability may omit it")
+        out.append(Choice(value, name, label, help_, c.get("capability", ""), launch))
     return out
 
 
@@ -528,8 +536,15 @@ def load(text: str, languages: Sequence[str] | None = None) -> Table:
     for r in rows:
         for rule in r.rules if r.launcher else []:
             # The launcher greys a setting out unless keys have values: one value, of a setting it shows too.
-            if rule.setting and (rule.negate or len(rule.values) != 1 or not opts[rule.setting].row >= 0
-                                 or not rows[opts[rule.setting].row].launcher):
+            if not rule.setting or not rule.launcher:
+                continue
+            index = opts[rule.setting].row
+            parent = rows[index] if index >= 0 else None
+            hidden = {c.value for c in parent.choices if not c.launcher} if parent else set()
+            offered = [value for value in rule.values if value not in hidden]
+            if parent and parent.launcher and not rule.negate and len(offered) == 1:
+                rule.launcher_value = offered[0]
+            else:
                 errors.append(f"row {r.id}: its rule on {rule.setting} cannot be the launcher's (one value of a "
                               "launcher setting): set launcher = false or change the rule")
     opened = {r.opens for r in rows if r.kind == "link"}

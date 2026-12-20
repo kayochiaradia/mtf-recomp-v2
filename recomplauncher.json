@@ -2,6 +2,55 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "MTF Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Mario Tennis Fever 1.1.1",
+      "help": "Select your decrypted .nup file or a folder containing exefs and romfs.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "nup"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "MTF-Setup.exe",
+      "mtf-setup"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}"
+    ],
+    "label": "Preparing the game and compiling shaders",
+    "done": [
+      "{data}/game/ready.json",
+      "{data}/game/shaders/shaders.pack"
+    ]
+  },
+  "start": {
+    "program": [
+      "MTF Recomp.exe",
+      "mtf-launcher"
+    ]
+  },
+  "saves": [
+    "{data}/save"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
+  },
   "config": [
     {
       "id": "main",
@@ -97,7 +146,7 @@
       "id": "present-mode",
       "label": "V-Sync",
       "group": "Display",
-      "help": "How each finished picture meets your monitor's refresh. The game keeps its 60 frames a second in every mode.",
+      "help": "How each finished picture meets your monitor's refresh. No mode changes how many frames the game makes each second; the frame rate cap sets that.",
       "choices": [
         {
           "label": "On",
@@ -155,6 +204,76 @@
       ],
       "defaults": {
         "vrr": "\"auto\""
+      }
+    },
+    {
+      "id": "game-speed",
+      "label": "Game speed",
+      "group": "Display",
+      "help": "What the game does when the PC cannot keep up with the frame rate cap.",
+      "choices": [
+        {
+          "label": "Real time",
+          "set": {
+            "game-speed": "\"realtime\""
+          }
+        },
+        {
+          "label": "Per frame",
+          "set": {
+            "game-speed": "\"per-frame\""
+          }
+        }
+      ],
+      "defaults": {
+        "game-speed": "\"per-frame\""
+      }
+    },
+    {
+      "id": "frame-rate-cap",
+      "label": "Game frame rate cap",
+      "group": "Display",
+      "help": "How many pictures the game draws each second. At 30 the match keeps its normal speed.",
+      "choices": [
+        {
+          "label": "30",
+          "set": {
+            "frame-rate-cap": "30"
+          }
+        },
+        {
+          "label": "60",
+          "set": {
+            "frame-rate-cap": "60"
+          }
+        },
+        {
+          "label": "80",
+          "set": {
+            "frame-rate-cap": "80"
+          }
+        },
+        {
+          "label": "90",
+          "set": {
+            "frame-rate-cap": "90"
+          }
+        },
+        {
+          "label": "96",
+          "set": {
+            "frame-rate-cap": "96"
+          }
+        },
+        {
+          "label": "120",
+          "set": {
+            "frame-rate-cap": "120"
+          }
+        }
+      ],
+      "defaults": {
+        "frame-rate-cap": "60"
       }
     },
     {
@@ -227,29 +346,6 @@
       }
     },
     {
-      "id": "scene-scale",
-      "label": "3D scene resolution",
-      "group": "Graphics",
-      "help": "How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the full Resolution.",
-      "choices": [
-        {
-          "label": "Game original",
-          "set": {
-            "scene-scale": "\"game\""
-          }
-        },
-        {
-          "label": "100 %",
-          "set": {
-            "scene-scale": "\"100\""
-          }
-        }
-      ],
-      "defaults": {
-        "scene-scale": "\"100\""
-      }
-    },
-    {
       "id": "output-lines",
       "label": "Resolution",
       "group": "Graphics",
@@ -309,10 +405,33 @@
       }
     },
     {
-      "id": "upscaler",
-      "label": "Upscaler",
+      "id": "scene-scale",
+      "label": "3D scene resolution",
       "group": "Graphics",
-      "help": "Which engine rebuilds the 3D scene from a smaller drawing and smooths its edges. One that cannot run on this PC gives the game's own picture, and the menu offers only those that can.",
+      "help": "How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the full Resolution.",
+      "choices": [
+        {
+          "label": "Game original",
+          "set": {
+            "scene-scale": "\"game\""
+          }
+        },
+        {
+          "label": "100 %",
+          "set": {
+            "scene-scale": "\"100\""
+          }
+        }
+      ],
+      "defaults": {
+        "scene-scale": "\"100\""
+      }
+    },
+    {
+      "id": "upscaler",
+      "label": "Method",
+      "group": "Graphics",
+      "help": "Choose the game's filters or a compatible temporal method. Native AA uses full resolution. Other modes render fewer pixels.",
       "choices": [
         {
           "label": "Game original",
@@ -321,15 +440,15 @@
           }
         },
         {
-          "label": "NVIDIA DLSS",
+          "label": "Off",
           "set": {
-            "upscaler": "\"dlss\""
+            "upscaler": "\"off\""
           }
         },
         {
-          "label": "AMD FSR",
+          "label": "Automatic",
           "set": {
-            "upscaler": "\"fsr\""
+            "upscaler": "\"auto\""
           }
         }
       ],
@@ -338,59 +457,47 @@
       }
     },
     {
-      "id": "dlss-model",
-      "label": "DLSS model",
+      "id": "upscale-quality",
+      "label": "Mode",
       "group": "Graphics",
-      "help": "Which of NVIDIA's models DLSS rebuilds the picture with.",
+      "help": "The size beside each mode is the 3D scene resolution. Menus and the scoreboard keep the output resolution.",
       "when": {
-        "upscaler": "\"dlss\""
+        "upscaler": "\"auto\""
       },
       "choices": [
         {
-          "label": "Driver's choice",
+          "label": "Native",
           "set": {
-            "dlss-model": "\"default\""
+            "upscale-quality": "\"native\""
           }
         },
         {
-          "label": "E",
+          "label": "Quality",
           "set": {
-            "dlss-model": "\"e\""
+            "upscale-quality": "\"quality\""
           }
         },
         {
-          "label": "F",
+          "label": "Balanced",
           "set": {
-            "dlss-model": "\"f\""
+            "upscale-quality": "\"balanced\""
           }
         },
         {
-          "label": "J",
+          "label": "Performance",
           "set": {
-            "dlss-model": "\"j\""
+            "upscale-quality": "\"performance\""
           }
         },
         {
-          "label": "K",
+          "label": "Ultra performance",
           "set": {
-            "dlss-model": "\"k\""
-          }
-        },
-        {
-          "label": "L",
-          "set": {
-            "dlss-model": "\"l\""
-          }
-        },
-        {
-          "label": "M",
-          "set": {
-            "dlss-model": "\"m\""
+            "upscale-quality": "\"ultra-performance\""
           }
         }
       ],
       "defaults": {
-        "dlss-model": "\"default\""
+        "upscale-quality": "\"native\""
       }
     },
     {
@@ -398,6 +505,9 @@
       "label": "Anti-aliasing (FXAA)",
       "group": "Graphics",
       "help": "Smooth edges with the game's original filter. Turning on FXAA turns off SMAA.",
+      "when": {
+        "upscaler": "\"game\""
+      },
       "choices": [
         {
           "label": "On",
@@ -421,6 +531,9 @@
       "label": "Anti-aliasing (SMAA)",
       "group": "Graphics",
       "help": "Smooths edges in the finished picture. Choosing a level turns off FXAA.",
+      "when": {
+        "upscaler": "\"game\""
+      },
       "choices": [
         {
           "label": "Off",
@@ -449,6 +562,101 @@
       ],
       "defaults": {
         "smaa": "\"off\""
+      }
+    },
+    {
+      "id": "smaa-scene",
+      "label": "Scene-only SMAA",
+      "group": "Graphics",
+      "help": "When SMAA is on, smooths only supported scenes before the score and menus are drawn.",
+      "when": {
+        "upscaler": "\"game\""
+      },
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "smaa-scene": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "smaa-scene": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "smaa-scene": "false"
+      }
+    },
+    {
+      "id": "texture-af",
+      "label": "Anisotropic filtering",
+      "group": "Graphics",
+      "help": "Uses up to 4x filtering on repeating textures to keep details sharp at an angle.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "texture-af": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "texture-af": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "texture-af": "false"
+      }
+    },
+    {
+      "id": "shadow-hd",
+      "label": "High resolution shadows",
+      "group": "Graphics",
+      "help": "Doubles the resolution of supported shadow maps. Uses more video memory.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "shadow-hd": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "shadow-hd": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "shadow-hd": "false"
+      }
+    },
+    {
+      "id": "gtao",
+      "label": "Ambient occlusion (GTAO)",
+      "group": "Graphics",
+      "help": "Darkens corners and contact points in 3D scenes with compatible depth data.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "gtao": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "gtao": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "gtao": "false"
       }
     },
     {
@@ -908,6 +1116,12 @@
           "set": {
             "vk-pools-lazy": "2"
           }
+        },
+        {
+          "label": "Stage mirror reads",
+          "set": {
+            "vk-pools-lazy": "3"
+          }
         }
       ],
       "defaults": {
@@ -1038,7 +1252,7 @@
       "id": "vk-prewarm",
       "label": "Prepare graphics ahead",
       "group": "Advanced",
-      "help": "At the start, prepares in the background the graphics states earlier sessions used, so a scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for comparing when a scene stutters or looks wrong.",
+      "help": "Finish preparing known graphics pipelines before the game starts. The first launch may take longer. Turning this off builds each pipeline at first use and can cause stutter.",
       "advanced": true,
       "choices": [
         {
@@ -1107,6 +1321,54 @@
       ],
       "defaults": {
         "vk-shader-preload": "true"
+      }
+    },
+    {
+      "id": "hid-batch",
+      "label": "Batch controller updates",
+      "group": "Advanced",
+      "help": "Each round of controller readings is written into the game's memory in one go; this is the default. Off writes each reading on its own, which is slower: for comparing only.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hid-batch": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hid-batch": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "hid-batch": "true"
+      }
+    },
+    {
+      "id": "ipc-yield",
+      "label": "Yield while waiting for the system",
+      "group": "Advanced",
+      "help": "A game thread waiting for a system service lets another thread run, as on the console; this is the default. Off keeps the waiting thread on its core: for comparing.",
+      "advanced": true,
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "ipc-yield": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "ipc-yield": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "ipc-yield": "true"
       }
     },
     {
@@ -1179,54 +1441,6 @@
       ],
       "defaults": {
         "wait-stats": "false"
-      }
-    },
-    {
-      "id": "hid-batch",
-      "label": "Batch controller updates",
-      "group": "Advanced",
-      "help": "Each round of controller readings is written into the game's memory in one go; this is the default. Off writes each reading on its own, which is slower: for comparing only.",
-      "advanced": true,
-      "choices": [
-        {
-          "label": "On",
-          "set": {
-            "hid-batch": "true"
-          }
-        },
-        {
-          "label": "Off",
-          "set": {
-            "hid-batch": "false"
-          }
-        }
-      ],
-      "defaults": {
-        "hid-batch": "true"
-      }
-    },
-    {
-      "id": "ipc-yield",
-      "label": "Yield while waiting for the system",
-      "group": "Advanced",
-      "help": "A game thread waiting for a system service lets another thread run, as on the console; this is the default. Off keeps the waiting thread on its core: for comparing.",
-      "advanced": true,
-      "choices": [
-        {
-          "label": "On",
-          "set": {
-            "ipc-yield": "true"
-          }
-        },
-        {
-          "label": "Off",
-          "set": {
-            "ipc-yield": "false"
-          }
-        }
-      ],
-      "defaults": {
-        "ipc-yield": "true"
       }
     }
   ]

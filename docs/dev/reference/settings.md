@@ -138,7 +138,7 @@ What a module that owns a player setting gives the settings (`cfg_hooks.h`), reg
 are checked and reach the modules' copies. A row marked `live` whose setting has no applier is a bug:
 `cfg_menu_live_unwatched` lists such rows, and the self-tests count each as a failure before running.
 
-The capabilities `dlss` and `fsr` are provided by the Vulkan back end (`vk_upscale.c`, `vk_upscale_settings`, right
+The capabilities `dlss`, `fsr`, `xess` and `upscale-auto` are provided by the Vulkan back end (`vk_upscale.c`, `vk_upscale_settings`, right
 after the device is made): each answers its engine's own probe, so it is absent while the probe runs and when the
 engine cannot run here (`vk-backend.md#the-upscaler-row`). Hooks M2 and M3 still need (none is provided yet; their rows
 say so):
@@ -271,19 +271,19 @@ the run.
 
 ### Values a PC may lack
 
-A choice can need a capability: `{ value = "dlss", capability = "dlss" }` on the Upscaler row
-(`vk-backend.md#the-upscaler-row`). Such a value exists on every PC (the file, the command line and the environment
-take it), but the menu offers it only while the capability's hook answers yes: `cfg_menu_choices` leaves it out,
-`cfg_menu_offered` says 0, and `cfg_menu_set` refuses it with `[not-offered]` (the menu's text
-`ui.refused.not-offered`). The one exception is the row's own value: a saved choice this PC cannot run now (another
-graphics card, a removed file) stays listed and named while it is the value, setting it again is `CFG_SET_SAME`, and
-once the player leaves it, it is not offered again. The owner module decides what a run does with a value it cannot
-honour and says so in the menu (the Upscaler's status lines).
+A choice can require a capability. For example, the Method row uses `{ value = "dlss", capability = "dlss" }`.
+The file, command line and environment accept a portable preference. When the hook cannot confirm it,
+`cfg_menu_choices` omits it, `cfg_menu_offered` returns 0 and `cfg_menu_set` refuses it with `[not-offered]`.
+This includes the stored value. `menu_value` projects the default into the visible row and every visibility
+rule that depends on it. Loading a file on another GPU or viewing the row does not rewrite the preference.
+Changing the method intentionally saves the new choice.
 
 The generator refuses a capability that is not declared, one on a row that is not a `choice` or that has a `list`,
 and one on the row's default (a PC without the capability gets the default). In C the choice's `needs` is
 `CFG_NEEDS(CFG_CAP_X)` (the capability plus one, so 0 is "none" and a zeroed choice needs nothing); the user page adds
-"Offered when <the capability's text>." to the choice's cell. The launcher cannot ask the hooks: it lists every value.
+"Offered when <the capability's text>." to the choice's cell. The launcher cannot call these hooks. The generator
+omits choices and rules marked `launcher = false`, including engine-specific names. Its portable choices are
+Game original, Off and Automatic. The game performs the final check on the selected Vulkan device.
 
 ### When a row is shown
 
@@ -386,6 +386,8 @@ that reason; the texts say which value is the console's.
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
 | `config-dir` | `MTF_CONFIG_DIR` | `build/config` | the folder of `settings.toml` (with `RECOMPLAUNCHER_DATA`: above) |
+| `game-speed` | `MTF_GAME_SPEED` | `per-frame` | Display / Sync. Draw every picture (`per-frame`: the console's rule at the step's rate) or keep match speed when drawing falls behind (`realtime`: above 60 the match's rate steps down first, then pictures are left out). |
+| `frame-rate-cap` | `MTF_FRAME_RATE_CAP` | `60` | Display / Sync. Limit the game to 30 or 60 drawn pictures per second, or (experimental) run a match at a rate above 60 from the row's list, a picture each step (`frame-pipeline.md#step-rate`). |
 
 Every option, with its `--help` line, is in `cfg_table.toml`; the player settings are in `docs/user/settings.md`.
 
@@ -417,8 +419,8 @@ Every option, with its `--help` line, is in `cfg_table.toml`; the player setting
     of stage 3b (75) refused by the row;
   - `settings-values-a-pc-may-lack`: on the run's table, the Upscaler's `dlss` and `fsr` left out and refused
     (`[not-offered]`) until a fake hook answers yes; Quality, DLSS model and Sharpness shown and hidden with the
-    engine (the model also needs `dlss`); a saved engine whose capability goes away still listed, set again as
-    `SAME`, not offered once left; a file's `upscaler = "dlss"` read and kept without the capability; the old
+    engine (the model also needs `dlss`); a saved engine whose capability goes away hidden and
+    refused until the capability returns; a file's `upscaler = "dlss"` read and kept without the capability; the old
     `vk-view-provider` read from a file (rewritten as `upscaler`), `copy` there unused and dropped, `off` on the command
     line read as `game`, `--upscaler copy` accepted; `vk-dlss-mode` and `vk-fsr-sharpness` lines kept as unknown keys;
   - `settings-preset`: a preset on a made-up table: its value derived from its rows (at the default, the Restart tag
@@ -441,7 +443,7 @@ What each setting's proof is, and what is not proven yet: `docs/tested/settings.
 
 - Most settings apply after a restart. Those of `runtime/gfx` and `runtime/video` could become live with an applier
   on their side; none is wired (`docs/tested/settings.md` lists the candidates).
-- Of the capability and list hooks, only `dlss` and `fsr` (`runtime/gfx/vk`, `vk_upscale.c`) are provided: the GPU
+- Of the capability and list hooks, the upscaler hooks (`runtime/gfx/vk`, `vk_upscale.c`) are provided: the GPU
   row and the players' controllers list show only their own choices, and the rows that need a gamepad or HD rumble
   stay hidden in the menu.
 - The refusal reasons (`why`) are English text for the log; the menu (M3) needs text keys for the ones it shows.

@@ -7,7 +7,7 @@
 
 static NgxLibrary library;
 static DlssExtensions extensions;
-static PlatThread *worker;
+static PlatThread *worker, *camera_worker;
 static NgxParams *caps;
 static int initialised, mode;
 static unsigned preset;
@@ -16,8 +16,13 @@ static GfxUpscaleWhy why_class;
 static enum { OFF, PREPARED, INITIALISING, READY, REFUSED } status;
 // NGX's PerfQualityValue by index; upscale-quality's native is DLAA (5)
 static const char *const modes[] = {"performance", "balanced", "quality", "ultra-performance", NULL, "native"};
-// The capability parameters a size query writes: the menu's thread and the replay's.
-static PlatMutex size_lock = PLAT_MUTEX_INIT;
+// The probe owns NGX until READY. After that, serialise the menu's size queries with replay's API calls.
+static PlatMutex api_lock = PLAT_MUTEX_INIT;
+static VkExtent2D suggested;   // first menu extent, handed to exactly one worker under api_lock
+static int query_locked(int quality, VkExtent2D output, VkExtent2D *render);
+
+void vk_dlss_lock(void) { plat_mutex_lock(&api_lock); }
+void vk_dlss_unlock(void) { plat_mutex_unlock(&api_lock); }
 
 static void publish(int value) { __atomic_store_n(&status, value, __ATOMIC_RELEASE); }
 static int state(void) { return __atomic_load_n(&status, __ATOMIC_ACQUIRE); }
@@ -78,6 +83,33 @@ const DlssExtensions *vk_dlss_prepare(int eligible, NgxLoader loader, const char
     return &extensions;
 }
 
+static void prepare_first(void) {
+    VkExtent2D render;
+    if (suggested.width && query_locked(mode, suggested, &render)) vk_dlss_prepare_camera(render, suggested);
+}
+
+static void prepare_late(void *unused) {
+    vk_dlss_lock();
+    if (state() == READY) prepare_first();
+    vk_dlss_unlock();
+}
+
+// A long pipeline warmup can finish after NGX. The lock pairs the size with publication of READY:
+// either the probe sees the first menu extent or the replay thread starts a separate builder.
+// doc: docs/dev/reference/vk-backend.md#ngx-abi
+void vk_dlss_output_hint(VkExtent2D output) {
+    if (!g_vk.queue || !output.width || !output.height) return;
+    vk_dlss_lock();
+    if (!suggested.width) {
+        suggested = output;
+        if (state() == READY) {
+            camera_worker = plat_thread_start(prepare_late, NULL, 1 << 20, "ngx-camera");
+            if (!camera_worker) rt_log("dlss: no camera worker, preparing at first use");
+        }
+    }
+    vk_dlss_unlock();
+}
+
 // doc: docs/dev/reference/vk-backend.md#ngx-abi
 static void probe(void *unused) {
     const wchar_t *paths[] = {library.directory};
@@ -107,8 +139,13 @@ static void probe(void *unused) {
         }
         return vk_dlss_refuse("super sampling unavailable (driver gave no feature failure code)");
     }
-    rt_log("dlss: ready");
-    publish(READY);
+    vk_dlss_lock();
+    prepare_first();
+    if (state() != REFUSED) {
+        rt_log("dlss: ready");
+        publish(READY);
+    }
+    vk_dlss_unlock();
 }
 
 void vk_dlss_start(void) {
@@ -117,12 +154,13 @@ void vk_dlss_start(void) {
     for (mode = 0; mode < 6; mode++)
         if (modes[mode] && !strcmp(name, modes[mode])) break;
     if (mode == 6) { rt_log("dlss: unknown upscale-quality '%s', using native (DLAA)", name); mode = 5; }
-    name = cfg_str("dlss-model");
+    name = !strcmp(cfg_str("upscaler"), "auto") ? "default" : cfg_str("dlss-model");
     preset = 0;
     if (strcmp(name, "default")) {
         if (*name && !name[1] && strchr("efjklm", *name)) preset = (unsigned)(*name - 'a' + 1);
         else rt_log("dlss: unknown dlss-model '%s', using the driver's default", name);
     }
+    suggested = (VkExtent2D){0};
     publish(INITIALISING);
     rt_log("dlss: initialising");
     worker = plat_thread_start(probe, NULL, 1 << 20, "ngx-init");
@@ -131,12 +169,13 @@ void vk_dlss_start(void) {
 
 void vk_dlss_join(void) {
     if (worker) plat_thread_join(worker);
-    worker = NULL;
+    if (camera_worker) plat_thread_join(camera_worker);
+    worker = camera_worker = NULL;
 }
 
 // doc: docs/dev/reference/vk-backend.md#ngx-abi
 static int query_locked(int quality, VkExtent2D output, VkExtent2D *render) {
-    if (state() != READY || !caps || !output.width || !output.height) return 0;
+    if (!caps || !output.width || !output.height) return 0;
     void *callback = NULL;
     if (!ngx_read_pointer(caps, "DLSSOptimalSettingsCallback", &callback) || !callback) {
         vk_dlss_refuse_as(GFX_UPSCALE_WHY_DRIVER, "optimal render size callback unavailable");
@@ -160,9 +199,9 @@ static int query_locked(int quality, VkExtent2D output, VkExtent2D *render) {
 
 static int query_size(int quality, VkExtent2D output, VkExtent2D *render) {
     *render = (VkExtent2D){0};
-    plat_mutex_lock(&size_lock);
-    int ok = query_locked(quality, output, render);
-    plat_mutex_unlock(&size_lock);
+    vk_dlss_lock();
+    int ok = state() == READY && query_locked(quality, output, render);
+    vk_dlss_unlock();
     return ok;
 }
 
@@ -180,11 +219,12 @@ int vk_dlss_mode_size(const char *name, VkExtent2D output, VkExtent2D *render) {
 void vk_dlss_stop(void) {
     vk_dlss_join();
     vk_dlss_collect(UINT64_MAX);   // session closed and GPU drained by the caller
-    plat_mutex_lock(&size_lock);   // no size query from here on: it sees OFF and no parameters
+    vk_dlss_lock();   // no size query from here on: it sees OFF and no parameters
     publish(OFF);
+    vk_dlss_drop_camera();
     NgxParams *was = caps;
     caps = NULL;
-    plat_mutex_unlock(&size_lock);
+    vk_dlss_unlock();
     vk_upscale_forget(GFX_UPSCALER_DLSS);
     if (was) library.api.dispose(was);
     if (initialised) {

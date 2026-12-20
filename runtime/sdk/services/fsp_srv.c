@@ -135,6 +135,8 @@ static void fsp_open_save_data_file_system(IpcObject *self, const IpcRequest *rq
     kern_core_leave();
     rs->result = save_open(dir, &s);
     kern_core_enter();
+    if (rs->result && rs->result != R_FS_TARGET_LOCKED)
+        rt_fatal("save: cannot prepare %s on the host. Check current and its commit folder before retrying.", dir);
     if (!rs->result) ipc_object_return(rs, fsp_save_fs_new(s));
 }
 

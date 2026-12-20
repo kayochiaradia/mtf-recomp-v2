@@ -6,10 +6,14 @@ alike, but only an NVIDIA RTX 5080 has been tried so far (`docs/tested/README.md
 
 ## The picture
 
-The game draws its own picture at its own size (2560x1440), as on the console, unless the menu's Graphics tab,
-Resolution, asks for another size (1280 x 720 to 7680 x 4320: the game then draws at that size itself); no upscaling
-yet (below), no HDR, no frame generation. The 3D scene uses the whole of that size; Graphics, 3D scene resolution, Game
-original instead lets the game pick a smaller scene the way the console does (in handheld mode, three quarters). It is shown in a window
+The default output is 2560 × 1440. **Graphics > Resolution** changes it from 1280 × 720 to 7680 × 4320.
+With **Game original** or **Off**, the 3D scene uses the full output by default. The **3D scene resolution**
+row lets you keep **100%** or use the game's own scale. At 100% the scene stays at full resolution
+when you close the PC menu. At the game's scale it can get smaller under load or when the game loses
+focus, then recover over several frames. With a temporal method, **Mode** sets the scene size.
+There is no frame generation.
+
+The game runs in a window
 you can resize; the picture keeps its shape (black bars around it). The window opens as large as the picture, or as
 large as fits your screen; the menu's Display tab, Window size, gives it a size in pixels instead (at once), and a size
 you drag it to is kept for the next time. It opens in front of your other windows, so a controller works at once without
@@ -21,7 +25,7 @@ window ends the game.
 
 ## Upscaling
 
-To get **DLSS** (Windows or Linux x86-64) or **FSR** (Windows x86-64), request the engine during setup.
+To get **DLSS** (Windows or Linux x86-64) or **FSR** or **XeSS** (Windows x86-64), request the engine during setup.
 The command-line runner prints the vendor licence link. In a front end with licence boxes, check the box only
 after reading and accepting the terms. The game stays
 ready if you decline or the connection fails. Run setup again later to retry. Start the game again after adding
@@ -30,35 +34,69 @@ the files so Graphics can check the engine and driver.
 From a checkout, rerun `uv run python tools/setup/run.py --install "INSTALL" --vendor dlss` against the same
 installation and data folder. On first preparation also pass `--game "COPY"`. The runner lists the files, total
 size and licence link. If you accept, repeat the command with `--accept-licenses nvidia`. For FSR use
-`--vendor fsr` and AMD's acceptance `--accept-licenses amd`. Requesting neither downloads nothing.
+`--vendor fsr` and AMD's acceptance `--accept-licenses amd`. For XeSS use
+`--vendor xess` and `--accept-licenses intel`. These downloads are optional.
 Setup keeps the files and licence in `vendor-libs` beside the game. If setup reports a hand-installed file,
 move it aside to opt into the pinned download. To remove setup's copies use `--vendor none --remove-vendor`.
 
-The menu's Graphics tab has an Upscaling section, as PC games do:
+Open **Graphics > Anti-aliasing and upscaling > Method**. Changes to the method, mode, DLSS model and FSR
+sharpening apply on the next start. You can keep playing and restart later.
 
-- **Upscaler**: Game original (the default: the game's own picture), NVIDIA DLSS or AMD FSR. The menu offers DLSS or
-  FSR only once the game has checked, as it starts, that it runs on your PC; the launcher cannot check and lists all
-  three. Below its help, one line per engine says what it does in this run: checking, can run here (with its model
-  or version), chosen and ready, drawing, its files not installed (the setup program downloads them into the
-  `vendor-libs` folder beside the game once you accept NVIDIA's or AMD's licence), or why it cannot run here (the
-  graphics card, the driver, the system; the log has the details). An engine you chose that cannot run (after you
-  change graphics card, say) gives the game's own picture; your choice stays saved, and its line says so.
-- **Upscaler quality** (with DLSS or FSR): the size the 3D scene is drawn at before the upscaler rebuilds it at the
-  full size, shown with each choice ("Balanced · 1114 × 626"). Native is the full size: DLAA with DLSS, Native AA
-  with FSR. The size is the engine's own answer once it runs here, and the makers' published shares before that.
-- **DLSS model** (with DLSS, where it runs): which of NVIDIA's models it uses; the driver's choice by default.
-- **Sharpness** (with FSR): 0 to 100 %, 0 by default. DLSS has no sharpening setting: NVIDIA's DLSS 310 does not
-  support one.
+- **Game original** is the default. It uses your [FXAA or SMAA settings](#anti-aliasing).
+- **Off** disables both filters and all temporal methods. Switch back to Game original to recover your saved
+  filters. Choose 100 % scene resolution too if you want every scene pixel drawn at output size.
+- **Automatic** selects the GPU maker's method when available. If it cannot run, you get the original picture.
+- Choose a compatible method directly to see its own controls. The game checks the selected GPU, driver
+  and installed libraries before offering a method. Moving the settings file to another PC keeps the old
+  preference on disk. The menu shows Game original if the saved method is unavailable.
 
-All four take effect the next time the game starts. **In this version no engine draws yet**: the game's scene does
-not hand the upscalers the motion and depth they need, so the picture stays the game's own whatever you choose, and
-Anti-aliasing (FXAA) works the same with or without one. Only an NVIDIA RTX 5080 has run the checks so far.
+| Method | Where the game offers it after a successful check | Full resolution under Mode | Other control |
+| --- | --- | --- | --- |
+| NVIDIA DLSS / DLAA | NVIDIA | [DLAA](../images/menu-dlaa.png) | DLSS model, driver choice by default |
+| AMD FSR | Compatible AMD, NVIDIA and Intel GPUs | [FSR Native AA](../images/menu-fsr-native.png) | FSR sharpening, 0 to 100 % |
+| Intel XeSS | Intel | [XeSS Native AA](../images/menu-xess-native.png) | None |
+
+**Mode** starts at native AA. Quality, Balanced, Performance and Ultra performance render the 3D scene with
+progressively fewer pixels. Check the size beside the mode. The score and menus stay at output resolution.
+The developer performance monitor shows which method actually ran and the input and output sizes. Supported
+3D scenes use one temporal method at a time. The original path handles videos, character selection, transitions
+while a method starts, and views without reliable camera and depth data.
+
+**After a point in Free Play**, the game can briefly blend the outgoing picture into the next one.
+This also happens with Method set to Off. The [measured transition](../research/rendering-performance-20261217.md#free-play-after-a-point)
+lasted about a third of a second. A persistent trail during a rally is a separate symptom.
+
+The static launcher offers Game original, [Off](../images/menu-aa-off.png) and Automatic. Use the in-game
+menu for GPU-specific choices. Only an RTX 5080 has been tested on physical hardware so far.
+
+### HDR
+
+The game uses high dynamic range lighting in the 3D scene. It maps this to an eight-bit SDR picture
+before presenting it. The PC port sends that picture to the display in SDR, including on HDR monitors.
+There is no native HDR output switch in the settings.
 
 ### Anti-aliasing
 
-In Graphics, the two anti-aliasing controls switch immediately. Enabling FXAA switches SMAA off. Choosing Low,
+Under **Game original**, the two filter controls switch immediately. Enabling FXAA switches SMAA off. Choosing Low,
 Medium or High under SMAA turns FXAA off. Turning the active filter off leaves both off. The developer performance
 monitor shows the current filter and the SMAA level in its AA field.
+
+### Optional scene effects
+
+These four settings start off. Under **Graphics > Quality** you can enable the following effects.
+
+- **Anisotropic filtering** improves detail on repeating surfaces viewed at an angle, up to 4x where available.
+- **High resolution shadows** doubles each side of compatible shadow maps. Restart to apply. Turn this off first
+  if video memory is tight.
+- **Ambient occlusion (GTAO)** adds contact shadows when the renderer can match the scene to its depth data.
+  The effect is approximate and can darken some edges.
+
+Under **Graphics > Anti-aliasing and upscaling**, select Game original, choose a SMAA level and enable **Scene-only SMAA** to leave the scoreboard
+and text sharp. A scene the renderer does not recognise stays unfiltered with this option on. Turn it off to
+smooth the whole picture again. The graphics menu itself always stays outside the filter.
+
+The 3D scenes in Adventure, practice, doubles and tournament can use the same effects. Prerecorded movies
+have no 3D depth of their own. Results can vary by camera and scene.
 
 ## Options
 
@@ -73,7 +111,7 @@ monitor shows the current filter and the SMAA level in its AA field.
 | `--precise-wait 1` (default) | the game's waits between frames end on time (a timer kept for the purpose, then a short busy wait), at the cost of a little processor time; it made frames more evenly spaced when measured with mailbox, and that was not shown with FIFO |
 | `--precise-wait 0` | the waits the console build used: they end up to a millisecond late |
 | `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
-| `--upscaler game` (default), `dlss`, `fsr` | the menu's Upscaler; `--upscale-quality`, `--dlss-model` and `--upscale-sharpness` its other rows. `--upscaler copy` is a diagnostic (a 1:1 copy of each view). The old name `--vk-view-provider` still works (`off` is `game`) |
+| `--upscaler game` (default), `off`, `auto`, `dlss`, `fsr`, `xess` | Method, with `--upscale-quality`, `--dlss-model` and `--upscale-sharpness` its other rows. `--upscaler copy` is a diagnostic (a 1:1 copy of each view). The old name `--vk-view-provider` still works (`off` is `game`) |
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
 | `--vk-device N` | draws with GPU number N of that list (default: a dedicated GPU first) |
 | `--window-size 1920x1080` | the window's picture area in pixels, `640x360` to `7680x4320` (default `auto`: the picture's size, made smaller to fit the screen); the menu's Window size. Made smaller, keeping its shape, where the screen is smaller |

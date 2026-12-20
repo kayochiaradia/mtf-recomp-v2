@@ -28,7 +28,7 @@ typedef struct {
 // filled when the text does not parse (the defaults are then kept whole).
 int pad_map_keyboard(const char *spec, KeyMap *out, char *why, size_t cap);
 // The state the keys give: buttons held, each stick at full tilt toward the directions held (opposites cancel).
-void pad_map_keys_sample(const KeyMap *m, int (*down)(PlatKey), PadState *out);
+void pad_map_keys_sample(const KeyMap *m, const uint8_t down[PLAT_KEY_COUNT], PadState *out);
 
 // ---- gamepads
 // A gamepad's controls by position, numbered as the platform's gamepad library (SDL3's SDL_GamepadButton) numbers
@@ -64,6 +64,7 @@ typedef struct {
     int32_t lx, ly, rx, ry;      // -32768..32767
     int32_t lt, rt;              // 0..32767
 } GpRaw;
+enum { GP_TRIGGER_PRESS = 32767 / 2 };   // ZL and ZR count above half travel
 
 // RenHDrum's controller families, as its option table's `devices` bits name them (renhdrum.h RenHdcOption).
 enum { HD_SWITCH = 1, HD_DUALSENSE = 2, HD_XBOX = 4, HD_STEAM = 8 };   // (the Steam Controller 2026: no row of ours)

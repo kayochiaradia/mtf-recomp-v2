@@ -284,7 +284,8 @@ def _glsl(dec: ProgramDecoder, shader) -> tuple[str, str]:
     if stop is not None:
         return "decode", f"word {len(insns)} opcode {stop.opcode:#x}: {stop.status}"
     try:
-        return "ok", translate(sph, insns, shader.stage, shader.compute_shape, shader.c1, Options()).glsl
+        return "ok", translate(sph, insns, shader.stage, shader.compute_shape, shader.c1, Options(),
+                               shader.compute_textures).glsl
     except Unsupported as e:
         return "translate", str(e)
 

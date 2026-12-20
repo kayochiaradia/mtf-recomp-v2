@@ -14,11 +14,14 @@ enum { HOLD = 16 };
 // Without the band a steady stream lost 1 picture in 100 to jitter (simulated, present-slot-latency).
 #define PHASE_BAND_NS (2 * NVN_FOLLOW_MARGIN_NS)
 
-static uint64_t grid_at_or_after(uint64_t origin, uint64_t earliest) {
+static uint64_t grid_at_or_after(uint64_t origin, uint64_t earliest, uint64_t period) {
     if (origin >= earliest) return origin;
-    uint64_t ticks = 1 + (earliest - origin - 1) / NVN_PERIOD_NS;
-    return origin + ticks * NVN_PERIOD_NS;
+    uint64_t ticks = 1 + (earliest - origin - 1) / period;
+    return origin + ticks * period;
 }
+
+// The game's display period: 1/60 s, or 1/N s in a match at N steps a second (frame-pipeline.md#pacing-above-60).
+static uint64_t period_of(const VkPresentSlot *g) { return g->period_ns ? g->period_ns : NVN_PERIOD_NS; }
 
 static uint64_t phase_target(uint64_t call, uint64_t ready, uint64_t estimate, uint64_t stride) {
     if (!estimate && ready > call) estimate = ready - call;
@@ -26,15 +29,16 @@ static uint64_t phase_target(uint64_t call, uint64_t ready, uint64_t estimate, u
 }
 
 // doc: docs/dev/reference/latency.md#which-wait-paces-a-frame
-uint64_t vk_present_slot(VkPresentSlot *g, uint64_t session, uint64_t console_ns, int interval,
+uint64_t vk_present_slot(VkPresentSlot *g, uint64_t session, uint64_t console_ns, int interval, uint32_t refresh_mhz,
                          uint64_t call, uint64_t ready, uint64_t estimate) {
+    uint64_t period = period_of(g);
     if (!session || !console_ns || interval <= 0) {
-        *g = (VkPresentSlot){0};
+        *g = (VkPresentSlot){.period_ns = g->period_ns};
         return console_ns;
     }
-    uint64_t stride = (uint64_t)interval * NVN_PERIOD_NS;
-    if (session != g->session || call < g->call_ns || call - g->call_ns >= stride + NVN_PERIOD_NS)
-        *g = (VkPresentSlot){.session = session};
+    uint64_t stride = (uint64_t)interval * period;
+    if (session != g->session || call < g->call_ns || call - g->call_ns >= stride + period || period != g->stride_period)
+        *g = (VkPresentSlot){.session = session, .period_ns = g->period_ns, .stride_period = period};
 
     uint64_t target = phase_target(call, ready, estimate, stride);
     // Spacing may shrink by one trim step (1.5 % of a tick) so the phase can come back by that step.
@@ -54,13 +58,22 @@ uint64_t vk_present_slot(VkPresentSlot *g, uint64_t session, uint64_t console_ns
         } else g->early = 0;
     } else g->early = 0;
 
-    // The latest slot this picture may take. On time, it is the steady slot (plus the jitter band): a picture
-    // the spacing would push a whole tick later is not shown, or the whole stream would stay one tick late behind
-    // it. A late picture may wait one more interval, and a younger completed picture takes the tick.
-    uint64_t cap = nominal + (ready > nominal ? stride : 0) + PHASE_BAND_NS;
     g->slack_ns = (int64_t)nominal - (int64_t)ready;
     g->nominal_ns = nominal;
     g->call_ns = call;
+    // With two or more display refreshes per game frame, a missed game tick can still reach the
+    // display before the next picture. Keep the steady target and space catch-up by one real refresh.
+    g->refresh_ns = interval == 1 && refresh_mhz >= 120000 ? 1000000000000ull / refresh_mhz : 0;
+    if (g->refresh_ns) {
+        uint64_t slot = ready > nominal ? ready : nominal;
+        if (ready > nominal) g->misses++, g->early = 0;
+        if (g->last_issue_ns && slot < g->last_issue_ns + g->refresh_ns)
+            slot = g->last_issue_ns + g->refresh_ns;
+        return g->deadline_ns = slot;
+    }
+    // On the game grid, spacing an on-time picture a whole tick later would keep the stream one
+    // tick behind. A late picture may wait one more interval and a younger one may take its tick.
+    uint64_t cap = nominal + (ready > nominal ? stride : 0) + PHASE_BAND_NS;
     uint64_t slot;
     if (ready > nominal) {
         // A late picture waits for the next point of the same grid, not for an accumulated debt: the picture
@@ -68,11 +81,11 @@ uint64_t vk_present_slot(VkPresentSlot *g, uint64_t session, uint64_t console_ns
         // next picture is back on the steady grid at once. The grid itself is not moved.
         g->misses++;
         g->early = 0;
-        slot = grid_at_or_after(nominal, ready > earliest ? ready : earliest);
+        slot = grid_at_or_after(nominal, ready > earliest ? ready : earliest, period);
     } else if (nominal < earliest && earliest - nominal <= PHASE_BAND_NS) {
         slot = earliest;   // jitter, not a new phase: the spacing sets this tick, and the phase follows it
         g->nominal_ns = earliest;
-    } else slot = grid_at_or_after(nominal, earliest);
+    } else slot = grid_at_or_after(nominal, earliest, period);
     // No point within the bound between two issued pictures: this picture is not shown (the previous one stays up,
     // the next picture takes its own phase). GPU work that itself ends beyond the bound cannot be helped.
     if (slot > cap && ready <= cap) slot = 0;
@@ -82,7 +95,7 @@ uint64_t vk_present_slot(VkPresentSlot *g, uint64_t session, uint64_t console_ns
 // A newer ready image can take the pending slot. Keep the reservation and its missed-picture count.
 // If the new guest present has a later estimate, it is the first point of the re-anchored grid.
 uint64_t vk_present_slot_take(VkPresentSlot *g, int interval, uint64_t call, uint64_t ready, uint64_t estimate) {
-    uint64_t stride = (uint64_t)interval * NVN_PERIOD_NS;
+    uint64_t stride = (uint64_t)interval * period_of(g);
     uint64_t target = phase_target(call, ready, estimate, stride);
     // A long render can reserve a tick beyond even the younger image's budget. At handoff the
     // unissued reservation is revocable. Only an already issued slot constrains the next issue.
@@ -93,12 +106,15 @@ uint64_t vk_present_slot_take(VkPresentSlot *g, int interval, uint64_t call, uin
     g->early = 0;
     if (target > g->deadline_ns) g->deadline_ns = target;
     if (ready > g->deadline_ns) g->deadline_ns = ready;
+    if (g->refresh_ns && g->last_issue_ns && g->deadline_ns < g->last_issue_ns + g->refresh_ns)
+        g->deadline_ns = g->last_issue_ns + g->refresh_ns;
     g->slack_ns = (int64_t)g->deadline_ns - (int64_t)ready;
     return g->deadline_ns;
 }
 
 void vk_present_slot_issued(VkPresentSlot *g, uint64_t issued) {
     g->last_slot_ns = g->deadline_ns;
+    g->last_issue_ns = issued;
     if (g->session && issued > g->deadline_ns + NVN_FOLLOW_MARGIN_NS) {
         if (g->slack_ns >= 0) g->misses++;
         g->slack_ns = (int64_t)g->deadline_ns - (int64_t)issued;

@@ -50,7 +50,15 @@ fn copy(src: &Path, dst: &Path, stop: &AtomicBool) -> Result<(), Failure> {
 fn copy_file(src: &Path, dst: &Path, permissions: fs::Permissions, stop: &AtomicBool) -> Result<(), Failure> {
     let mut source = File::open(src)?;
     let mut block = [0u8; 64 * 1024];
-    if dst.is_file() && fs::metadata(dst)?.len() == source.metadata()?.len() {
+    // A previous extraction may have lost the owner's execute bit even with identical bytes.
+    #[cfg(unix)]
+    let needs_exec = {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.mode() & 0o100 != 0 && dst.is_file() && fs::metadata(dst)?.permissions().mode() & 0o100 == 0
+    };
+    #[cfg(not(unix))]
+    let needs_exec = false;
+    if !needs_exec && dst.is_file() && fs::metadata(dst)?.len() == source.metadata()?.len() {
         let mut prior = File::open(dst)?;
         let mut previous = [0u8; 64 * 1024];
         loop {

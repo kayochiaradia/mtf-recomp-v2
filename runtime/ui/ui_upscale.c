@@ -11,23 +11,33 @@
 #include "backend/gfx_upscale.h"
 #include "ui_strings.h"
 
-static const char *const ENGINE[GFX_UPSCALER_COUNT] = {"dlss", "fsr"};   // the upscaler setting's values
-static const char *const NAME[GFX_UPSCALER_COUNT] = {"DLSS", "FSR"};
+static const char *const ENGINE[GFX_UPSCALER_COUNT] = {"dlss", "fsr", "xess"};   // the upscaler setting's values
+static const char *const NAME[GFX_UPSCALER_COUNT] = {"DLSS", "FSR", "XeSS"};
+static const char *const NATIVE[GFX_UPSCALER_COUNT] = {"DLAA", "FSR Native AA", "XeSS Native AA"};
 enum { GAME_LINES = 1440 };   // the game's own picture, 2560 x 1440 (docs/user/graphics.md#the-picture)
 
-// Each Quality's size across and down as a share of the output, as the engines document it (DLSS's programming guide,
-// AMD's FSR documentation; vk-backend.md#the-upscaler-row): the menu's size until an engine answers its own query.
+// Only estimates until the provider's exact query answers, in GfxUpscaler order.
+// doc: docs/dev/reference/ui.md#the-upscaling-rows
 static const struct {
     const char *quality;
-    float dlss, fsr;
+    float ratio[GFX_UPSCALER_COUNT];
 } RATIO[] = {
-    {"native", 1.0f, 1.0f}, {"quality", 1 / 1.5f, 1 / 1.5f}, {"balanced", 0.58f, 1 / 1.7f},
-    {"performance", 0.5f, 0.5f}, {"ultra-performance", 1 / 3.0f, 1 / 3.0f},
+    {"native", {1.f, 1.f, 1.f}},
+    {"quality", {1 / 1.5f, 1 / 1.5f, 1 / 1.7f}},
+    {"balanced", {0.58f, 1 / 1.7f, 0.5f}},
+    {"performance", {0.5f, 0.5f, 1 / 2.3f}},
+    {"ultra-performance", {1 / 3.f, 1 / 3.f, 1 / 3.f}},
 };
 
 static int engine_of(const char *value) {
-    for (int e = 0; e < GFX_UPSCALER_COUNT; e++)
+    for (int e = 0; e < GFX_UPSCALER_COUNT; e++) {
         if (!strcmp(value, ENGINE[e])) return e;
+        if (!strcmp(value, "auto")) {
+            GfxUpscaleStatus st = {0};
+            gfx_upscale()->status((GfxUpscaler)e, &st);
+            if (st.preferred) return e;
+        }
+    }
     return -1;
 }
 
@@ -55,7 +65,7 @@ int ui_upscale_render_size(const char *engine, const char *quality, uint32_t out
     *w = *h = 0;
     for (size_t k = 0; k < sizeof RATIO / sizeof *RATIO; k++)
         if (!strcmp(RATIO[k].quality, quality)) {
-            float r = e == GFX_UPSCALER_DLSS ? RATIO[k].dlss : RATIO[k].fsr;
+            float r = RATIO[k].ratio[e];
             *w = (uint32_t)((float)out_w * r + 0.5f), *h = (uint32_t)((float)out_h * r + 0.5f);
         }
     return 0;
@@ -63,22 +73,39 @@ int ui_upscale_render_size(const char *engine, const char *quality, uint32_t out
 
 void ui_upscale_output(UiMenu *m, uint32_t *w, uint32_t *h) {
     GfxPerfCounters c = {0};
-    if (gfx_perf()->counters(&c) && c.in_w && c.in_h) {
+    CfgRowState output;
+    cfg_menu_row_state(m->store, cfg_menu_row(m->store, "output-lines"), &output);
+    if (!output.pending_restart && gfx_perf()->counters(&c) && c.in_w && c.in_h) {
         *w = c.in_w, *h = c.in_h;
         return;
     }
     char *end;
-    long lines = strtol(run_value(m, "output-lines"), &end, 10);   // a number of lines, 16:9; or game
+    long lines = strtol(output.value, &end, 10);   // a number of lines, 16:9; or game
     if (*end || lines < 1 || lines > 8640) lines = GAME_LINES;
     *h = (uint32_t)lines, *w = (uint32_t)(lines * 16 / 9);
 }
 
+const char *ui_upscale_native_name(UiMenu *m) {
+    int e = shown_engine(m);
+    return e >= 0 ? NATIVE[e] : ui_str("setting.upscale-quality.choice.native");
+}
+
 int ui_upscale_value_text(UiMenu *m, int row, const char *label, char *out, size_t cap) {
+    if (!strcmp(row_id(m, row), "upscaler")) {
+        CfgRowState st;
+        cfg_menu_row_state(m->store, row, &st);
+        if (strcmp(st.value, "auto")) return 0;
+        int e = engine_of("auto");
+        if (e < 0) return 0;
+        snprintf(out, cap, "%s (%s)", label, NAME[e]);
+        return 1;
+    }
     if (strcmp(row_id(m, row), "upscale-quality")) return 0;
     int e = shown_engine(m);
     if (e < 0) return 0;
     CfgRowState st;
     cfg_menu_row_state(m->store, row, &st);
+    if (!strcmp(st.value, "native")) label = NATIVE[e];
     uint32_t ow, oh, w, h;
     ui_upscale_output(m, &ow, &oh);
     ui_upscale_render_size(ENGINE[e], st.value, ow, oh, &w, &h);
@@ -96,7 +123,7 @@ static void engine_line(UiMenu *m, int e, char *out, size_t cap) {
                                       "ui.upscale.why.other"};
     GfxUpscaleStatus st = {0};
     gfx_upscale()->status((GfxUpscaler)e, &st);
-    int chosen = !strcmp(run_value(m, "upscaler"), ENGINE[e]);
+    int chosen = engine_of(run_value(m, "upscaler")) == e;
     char version[96], what[600], key[64];
     if (e == GFX_UPSCALER_DLSS && st.model) {
         char letter[2] = {(char)toupper((unsigned char)st.model), 0};
@@ -137,20 +164,42 @@ static void engine_line(UiMenu *m, int e, char *out, size_t cap) {
 
 int ui_upscale_value_help(UiMenu *m, int row, char *out, size_t cap) {
     const char *id = row_id(m, row);
-    if (!strcmp(id, "upscale-quality")) {   // Native is DLAA with DLSS, Native AA with FSR
+    if (!strcmp(id, "upscale-quality")) {
         CfgRowState st;
         cfg_menu_row_state(m->store, row, &st);
         int e = shown_engine(m);
         if (e < 0 || strcmp(st.value, "native")) return 0;
-        snprintf(out, cap, "%s", ui_str(e == GFX_UPSCALER_DLSS ? "ui.upscale.native.dlss" : "ui.upscale.native.fsr"));
+        char key[64];
+        snprintf(key, sizeof key, "ui.upscale.native.%s", ENGINE[e]);
+        snprintf(out, cap, "%s", ui_str(key));
         return 1;
     }
     if (strcmp(id, "upscaler")) return 0;
+    int lines = 0;
     for (int e = 0; e < GFX_UPSCALER_COUNT; e++) {
+        if (!cfg_menu_offered(m->store, row, ENGINE[e])) continue;
         char line[700];
         engine_line(m, e, line, sizeof line);
+        if (!cap) return 0;
         size_t n = strlen(out);
-        snprintf(out + n, cap - n, "%s%s", n ? (e ? "\n" : "\n\n") : "", line);
+        snprintf(out + n, cap - n, "%s%s", n ? (lines ? "\n" : "\n\n") : "", line);
+        lines++;
     }
     return 1;
+}
+
+// A successful scene always carries both rectangles. Menus and refused frames use their original filter readout.
+// doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+int ui_upscale_frame(char *out, size_t cap) {
+    for (int e = 0; e < GFX_UPSCALER_COUNT; e++) {
+        GfxUpscaleStatus st = {0};
+        gfx_upscale()->status((GfxUpscaler)e, &st);
+        if (!st.drawing || !st.render_w || !st.render_h || !st.output_w || !st.output_h) continue;
+        if (st.render_w == st.output_w && st.render_h == st.output_h)
+            snprintf(out, cap, "%s · %u × %u", NATIVE[e], st.render_w, st.render_h);
+        else
+            snprintf(out, cap, "%s · %u × %u → %u × %u", NAME[e], st.render_w, st.render_h, st.output_w, st.output_h);
+        return 1;
+    }
+    return 0;
 }

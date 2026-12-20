@@ -1,4 +1,4 @@
-// The keyboard as a Pro Controller: the keys the game's window receives (platform.h, plat_key_down), through the
+// The keyboard as a Pro Controller: the keys the game's window receives (platform.h, plat_keys_sample), through the
 // keyboard map (pad_map.c). doc: docs/user/controllers.md#the-keyboard
 #include <stdlib.h>
 
@@ -9,7 +9,9 @@
 
 static void sample(PadDevice *d, uint64_t t, PadState *out) {
     (void)t;
-    pad_map_keys_sample(d->state, plat_key_down, out);
+    uint8_t down[PLAT_KEY_COUNT];
+    plat_keys_sample(down);
+    pad_map_keys_sample(d->state, down, out);
 }
 
 PadDevice *pad_keyboard_new(const char *map_spec) {

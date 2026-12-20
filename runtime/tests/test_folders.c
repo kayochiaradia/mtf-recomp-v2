@@ -67,6 +67,22 @@ static void t_situations(Cpu *c) {
     CHECK(!strcmp(f.data, "/"));
     folders_decide(inst, "C:/", &f);
     CHECK(!strcmp(f.data, "C:/"));
+    // The launcher's environment is absent after double-clicking the result of a headless preparation.
+    char managed[1300], local[1300];
+    dir_of("managed", inst, sizeof inst);
+    put(inst, FOLDERS_MARKER);
+    dir_of("managed/recompdata", managed, sizeof managed);
+    dir_of("managed/recompdata/game", data, sizeof data);
+    dir_of("managed/game", local, sizeof local);
+    put(data, "ready.json");
+    folders_decide(inst, NULL, &f);
+    CHECK_EQ(f.situation, FOLDERS_INSTALLED);
+    CHECK(!strcmp(f.data, managed) && !strcmp(f.program, inst));
+    folders_decide(inst, "other", &f);
+    CHECK(!strcmp(f.data, "other"));
+    put(local, "ready.json");
+    folders_decide(inst, "", &f);
+    CHECK(!strcmp(f.data, inst));
     // the marker wins: an installation made inside a checkout is an installation
     snprintf(nested, sizeof nested, "%s/build/install", co);
     CHECK(plat_mkdir_p(nested));

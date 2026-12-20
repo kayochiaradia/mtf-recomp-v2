@@ -16,6 +16,23 @@ screen) is `vk-present.md#the-window`; closing it asks the game to close first (
 `cursor-hide` and `keep-awake` apply at once (their appliers, `runtime/app/desktop.c`); `window-size` too (its applier,
 `runtime/gfx/vk/vk_present.c`, on the present thread); `window-focus` is read when the window opens. How each effect was proven: `../../tested/settings.md#the-window-on-the-desktop`.
 
+## Window thread
+
+On Windows the presenter starts a thread named `window` and waits for its creation result. That thread owns
+the HWND, dispatches input and close events and sleeps on a stop event and the message queue. The presenter
+reads the close flag. It still owns the Vulkan surface and swapchain. Explicit size and full-screen requests
+use synchronous window messages carrying scalar values. Cursor requests are coalesced and posted. During
+shutdown the caller cancels a modal drag, signals the event and joins the owner before freeing its state.
+X11 continues to dispatch on the presenter.
+
+Moving and changing displays invalidate the monitor check. A move within a monitor can reuse its display
+information. A periodic check after five seconds covers missed notifications. The window owner isolates
+message dispatch from the frame loop. A driver call can still delay presentation, as seen in the
+[Windows comparison](../../research/window-and-input.md).
+
+`window-owner` posts key, focus and close messages to two successive test windows on Windows. It checks
+delivery without pumping on the caller, key release and that a requested resize does not count as a drag.
+
 ## The size
 
 (plano-23 stage 2.) `window-size` is `auto` or `WxH`, from 640x360 to 7680x4320, in physical pixels (the process is

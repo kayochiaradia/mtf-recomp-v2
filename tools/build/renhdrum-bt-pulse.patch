@@ -1,0 +1,157 @@
+--- a/renhdrum_recomp_bridge.c
++++ b/renhdrum_recomp_bridge.c
+@@ -726,7 +726,15 @@
+ /* ---- DualSense state (per-pad slots; lock order: restart_lock -> tri_lock -> lock -> dsp_lock -> audio_claim_lock) ---- */
+ /* An IMPACT_PULSE beats layer 1 this long: the core pulse length (IMPACT_DURATION_MS 150 in RenHDrum). */
+ #define RH_PULSE_BEATS_TRI_MS 150
++/* dsp_lock protects both the targets and the packet that samples them. */
++typedef struct {
++    RenHdSideSample peak, latest;
++    int64_t onset_us;
++    int pending;
++} RhBtPulse;
++
+ typedef struct RhDsSlot {
++    RhBtPulse bt_pulse[2];
+     SRWLOCK restart_lock;
+     SRWLOCK tri_lock;
+     SRWLOCK lock;
+@@ -1318,6 +1326,53 @@
+     return any;
+ }
+ 
++static void rh_ds_target(RhDsSlot *slot, int side, float al, float fl, float ah, float fh, int64_t now_us) {
++    if (slot->is_bt) {
++        RhBtPulse *p = &slot->bt_pulse[side];
++        if (al > 0 || ah > 0) {
++            int onset = p->latest.amp_low <= 0 && p->latest.amp_high <= 0;
++            if (onset) {
++                p->pending = 1;
++                p->onset_us = now_us;
++            }
++            if (onset || (p->pending && al + ah > p->peak.amp_low + p->peak.amp_high))
++                p->peak = (RenHdSideSample){al, fl, ah, fh};
++        }
++        p->latest = (RenHdSideSample){al, fl, ah, fh};
++    }
++    rh.ds_set_half_target(slot->dsp, side == 1, al, fl, ah, fh);
++}
++
++/* Rescue a complete onset/release between samples for exactly one packet. No FIFO:
++   a later onset supersedes it; a stalled sender drops expired hits. The DSP normally
++   sees every update immediately, including release of a sustained note. */
++static int rh_ds_bt_packet(RhDsSlot *slot, int combined, uint8_t *report, int64_t now_us) {
++    int replay[2];
++    for (int side = 0; side < 2; side++) {
++        RhBtPulse *p = &slot->bt_pulse[side];
++        replay[side] = p->pending && p->latest.amp_low <= 0 && p->latest.amp_high <= 0 &&
++            now_us - p->onset_us <= (int64_t)(2 * RENHDRUM_DS5_BT_PERIOD_NS / 1000);
++        p->pending = 0;
++        if (replay[side])
++            rh.ds_set_half_target(slot->dsp, side == 1, p->peak.amp_low, p->peak.freq_low,
++                                  p->peak.amp_high, p->peak.freq_high);
++    }
++    int result;
++    if (combined) {
++        uint8_t state47[RENHDRUM_DS5_EFFECTS_SIZE];
++        int have_state = rh_ds_build_bt_trigger_state(slot, state47);
++        result = rh.ds_build_bt36_report(slot->dsp, have_state ? state47 : NULL, 0, report);
++    } else {
++        result = rh.ds_build_bt_report(slot->dsp, RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT, report);
++    }
++    for (int side = 0; side < 2; side++) {
++        if (!replay[side]) continue;
++        const RenHdSideSample *v = &slot->bt_pulse[side].latest;
++        rh.ds_set_half_target(slot->dsp, side == 1, v->amp_low, v->freq_low, v->amp_high, v->freq_high);
++    }
++    return result;
++}
++
+ static DWORD WINAPI rh_ds_bt_worker(void *arg) {
+     int slot_idx = (int)(intptr_t)arg;
+     RhDsSlot *slot = &rh_ds_slots[slot_idx];
+@@ -1340,15 +1395,8 @@
+         RenHdcDualSenseDsp *dsp = slot->dsp;
+         int combined = slot->bt_report36 && rh.ds_build_bt36_report != NULL;
+         int r = -1;
+-        if (dsp) {
+-            if (combined) {
+-                uint8_t state47[RENHDRUM_DS5_EFFECTS_SIZE];
+-                int have_state = rh_ds_build_bt_trigger_state(slot, state47);
+-                r = rh.ds_build_bt36_report(dsp, have_state ? state47 : NULL, 0, report36);
+-            } else if (rh.ds_build_bt_report) {
+-                r = rh.ds_build_bt_report(dsp, RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT, report142);
+-            }
+-        }
++        if (dsp && (combined || rh.ds_build_bt_report))
++            r = rh_ds_bt_packet(slot, combined, combined ? report36 : report142, hos_now_ns() / 1000);
+         ReleaseSRWLockExclusive(&slot->dsp_lock);
+ 
+         if (!dsp || (!combined && !rh.ds_build_bt_report)) {
+@@ -1395,6 +1443,7 @@
+             stats_at = now;
+         }
+ 
++        now = hos_now_ns();  /* A Bluetooth write may have consumed part of this period. */
+         if (next > now) {
+             int64_t ns = next - now;
+             if (timer) {
+@@ -1407,12 +1456,15 @@
+             }
+             if (ns >= 2000000LL) Sleep((DWORD)((ns - 1000000LL) / 1000000LL));
+             while (hos_now_ns() < next) SwitchToThread();
+-        } else if (now - next > 100000000LL) {
++        } else if (now - next >= (int64_t)RENHDRUM_DS5_BT_PERIOD_NS) {
+             next = now;
+         }
+     }
+ 
+     if (timer) CloseHandle(timer);
++    AcquireSRWLockExclusive(&slot->dsp_lock);
++    memset(slot->bt_pulse, 0, sizeof slot->bt_pulse);
++    ReleaseSRWLockExclusive(&slot->dsp_lock);
+     InterlockedExchange(&slot->bt_run, 0);
+     return 0;
+ }
+@@ -1697,6 +1749,7 @@
+ 
+     AcquireSRWLockExclusive(&slot->dsp_lock);
+     RenHdcDualSenseDsp *dsp = slot->dsp;
++    memset(slot->bt_pulse, 0, sizeof slot->bt_pulse);
+     slot->dsp = NULL;
+     memset(slot->bt_effect_set, 0, sizeof(slot->bt_effect_set));
+     ReleaseSRWLockExclusive(&slot->dsp_lock);
+@@ -2205,7 +2258,7 @@
+             if (slot->dsp) {
+                 for (int s = 0; s < 2; s++) {
+                     const RenHdSideSample *o = &out[RH_FX_DS0 + i][s];
+-                    rh.ds_set_half_target(slot->dsp, s == 1, o->amp_low, o->freq_low, o->amp_high, o->freq_high);
++                    rh_ds_target(slot, s, o->amp_low, o->freq_low, o->amp_high, o->freq_high, now_us);
+                 }
+             }
+             ReleaseSRWLockExclusive(&slot->dsp_lock);
+@@ -2475,6 +2528,7 @@
+                         if (rh.ds_set_half_target) {
+                             AcquireSRWLockExclusive(&slot->dsp_lock);
+                             if (slot->dsp) {
++                                slot->bt_pulse[s] = (RhBtPulse){0};
+                                 rh.ds_set_half_target(slot->dsp, s == 1, 0.0f, 160.0f, 0.0f, 320.0f);
+                             }
+                             ReleaseSRWLockExclusive(&slot->dsp_lock);
+@@ -2753,6 +2807,7 @@
+                     }
+                     AcquireSRWLockExclusive(&slot->dsp_lock);
+                     old_dsp = slot->dsp;
++                    memset(slot->bt_pulse, 0, sizeof slot->bt_pulse);
+                     slot->dsp = new_dsp;
+                     ReleaseSRWLockExclusive(&slot->dsp_lock);
+                     slot->dsp_vol = u.dualsense_volume;
+@@ -3735,7 +3790,7 @@
+                 if (rh.ds_set_half_target && !(fxm & (1u << (RH_FX_DS0 + i)))) {
+                     AcquireSRWLockExclusive(&slot->dsp_lock);
+                     if (slot->dsp) {
+-                        rh.ds_set_half_target(slot->dsp, side == 1, s_al, fl, s_ah, fh);
++                        rh_ds_target(slot, side, s_al, fl, s_ah, fh, now_us);
+                     }
+                     ReleaseSRWLockExclusive(&slot->dsp_lock);
+                 }

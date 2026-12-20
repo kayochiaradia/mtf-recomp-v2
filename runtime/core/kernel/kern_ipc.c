@@ -80,6 +80,7 @@ uint32_t ipc_connect_named(uint64_t name_addr, uint32_t *out) {
 }
 
 static int g_yield = -1;            // atomic: the kernel's copy of ipc-yield; -1 before kern_ipc_settings
+static int g_unpacking;
 static uint64_t g_requests, g_yields;   // atomic: requests sent, and those whose thread gave its core up meanwhile
 
 static void on_yield(void *ctx, const char *key, const char *value) {
@@ -102,7 +103,15 @@ void kern_ipc_settings(void) {
     __atomic_store_n(&g_yield, cfg_bool("ipc-yield"), __ATOMIC_RELAXED);
 }
 
+// One unpacker shares the main thread's virtual core. It needs a chance to read the boot arguments
+// before the creator reuses its stack. Keep the player's setting intact for the game itself.
+// doc: docs/dev/reference/threads.md#creating-and-starting
+void kern_ipc_unpacking(int active) {
+    __atomic_store_n(&g_unpacking, active, __ATOMIC_RELEASE);
+}
+
 int kern_ipc_yield_on(void) {
+    if (__atomic_load_n(&g_unpacking, __ATOMIC_ACQUIRE)) return 1;
     int on = __atomic_load_n(&g_yield, __ATOMIC_RELAXED);
     return on < 0 ? cfg_bool("ipc-yield") : on;
 }

@@ -18,12 +18,46 @@ sample count and mask, alpha to coverage, depth clamp, the polygon mode, the poi
 A pipeline is made on first use, on the replay thread, with dynamic rendering (no render pass objects), and kept for
 the run in a hash table by key; one an earlier run made is made ahead of its draw (`#made-ahead`). A compute pipeline's key is its shader.
 
+On a graphics pipeline switch, the replay thread hashes the 224-byte key with the x86-64-v3 CPU's CRC32C
+instruction, eight bytes at a time. The table used by prewarming selects buckets the same way. Both tables
+compare every byte of a candidate key before using its pipeline. Consecutive draws with the same key skip
+hashing. The on-disk key list has its own FNV-1a checksum.
+
+On 2026-12-17, an isolated lookup benchmark used 3,574 distinct graphics states from the local cache,
+with shader keys mapped to sequential runtime IDs. It looked up each state 250 times in a shuffled order
+and checked the returned entry each time. Across four samples per build, lookup took 191–195 ns with
+byte-wise FNV-1a and 31–32 ns with CRC32C. The longest chain in the 4,096-bucket table went from six
+entries to five. Both used clang `-O2 -march=x86-64-v3` on Windows, i9-11900K, checkout `05d5282`
+with local changes. This benchmark runs on the CPU.
+
+Four 126-second Academy clay runs on that checkout used the RTX 5080, driver 621.47, at native 1440p
+with SMAA High, the same scripted inputs and a fresh copy of the same warm cache and save each time.
+Only the bucket hash differed between the two binaries. Entrance counts use the first 11.5 seconds
+from the court viewport marker. Match statistics use the following 30 seconds.
+
+| Run order | Mean CPU recording (ms) | Presented FPS | Match intervals >25 ms | Entrance intervals >100 ms |
+|---|---:|---:|---:|---:|
+| FNV-1a 1 | 8.07 | 59.98 | 0 | 7 |
+| CRC32C 1 | 7.77 | 59.98 | 0 | 6 |
+| CRC32C 2 | 7.35 | 59.93 | 4 | 6 |
+| FNV-1a 2 | 7.96 | 59.96 | 1 | 3 |
+
+The CRC32C runs both used less mean recording time. Presented FPS stayed near the 60 FPS cap, and
+the entrance still had frames over 100 ms in every run. An interrupted CRC32C run was excluded and repeated.
+The Windows Vulkan replay passed 52 checks with validation. On Ubuntu 24.04 under WSL, llvmpipe
+passed the replay without the layer. With validation, both builds reported the same unsupported
+blit destination format (`B10G11R11_UFLOAT_PACK32`, VUID 02000). The later
+[copy through colour views](vk-backend.md#transfers-reports-and-events) fixes this validation error.
+
 ### The layout
 
 One descriptor set per pipeline: each stage's bindings in its own range (`vk_shader.c` renumbers a module's bindings
 into its stage's range), one layout per program (its shaders' translations), shared by every pipeline of that program.
 
 ### Module variants
+
+If allocating the SPIR-V output header fails, the variant builder returns no module and zero words with a
+memory diagnostic. This follows the same failure path as allocation errors later in the rewrite.
 
 Vulkan checks the interface between stages and the vertex input types, where the console's driver does not. Three
 cases in this game's shaders need the module changed for one pipeline (`vk_spirv.c`, on the SPIR-V words; a variant
@@ -127,13 +161,46 @@ for a draw or a dispatch (graphics and, since 2026-12-11, compute).
 pipelines per vertex and fragment shader pair. This PC's list stays in the cache folder, never in git or a release;
 what PCs listed reaches git only as the shipped list (`#the-shipped-list`), whose records are the same.
 
+### Post-processing
+
+With `vk-prewarm` enabled a short background job builds the active SMAA preset (edges, weights and
+shared blend), GTAO when selected, and the camera program when a temporal effect needs vectors. These
+programs use the same device cache and save lock as guest compute pipelines. None enters the list of
+guest keys. Only replay allocates scratch images, uploads lookup data or dispatches work. It joins the
+worker before the first use, or shutdown joins it before releasing any handles. A live preset change
+can add another pair of programs. Without prewarming, first use creates the same programs on demand.
+
+### Motion pipelines
+
+The optional temporal path starts one background compiler before regular pipeline prewarming. The list
+provides device-checked vertex translations with the court depth format, including D32S8 where it replaces D24S8.
+The first visit also prepares single-sample scene geometry with the HDR target at location 2 in the G-buffer
+or at 0 in forward rendering. Blended instances in the latter group generally draw particles, so only earlier
+observations schedule those. Local hints cover additional shapes. The real draw still checks depth writes,
+the current scene image and the original bindings. It can request a missing candidate or move a queued
+candidate to the front. A motion variant shares vertex,
+rasterisation, sample and depth state. Its own integer colour output and fragment shader replace the
+original targets, blending and fragment identity. The replay thread never calls the driver to build it.
+
+With `vk-prewarm` enabled the renderer remembers up to 4,096 normalised 64-bit key hashes in
+`vk-motion-v1-<vendor>-<device>.bin` in the local cache. It reads a bounded file, sorts on load and replaces
+the file atomically when adding entries at shutdown. The hash only schedules work on an existing, validated
+key. The runtime uses the full canonical in-memory key for equality. A missing, truncated or stale list
+can delay a warm-up or cause extra work. It cannot supply a shader or select an incorrect pipeline.
+`vk-prewarm 0` skips both the list and speculative requests. The background compiler handles new draws
+in both modes.
+
+A cold, unjittered scene stays original while required variants are pending. In a continuous view a newly
+seen mesh has no previous pose and receives camera motion until a previous pose becomes available.
+Stop replay and ordinary prewarming, then join the motion worker before destroying the device cache,
+translations or descriptor layouts. The cache contains no per-draw bindings or guest memory addresses.
+
 ### Made ahead
 
 With `--vk-prewarm 1` (the default) the pipelines of the key list read at the start are made before the draws that
 need them (`vk_pipe_prewarm.c`), on background threads (`vk-prewarm`, below normal priority) started once the cache
-file was read, while the game boots: as many as half the logical processors less one, 1 to 6
-(`--vk-prewarm-threads N` sets the number). Each takes the next record of the list, in the order the pipelines were
-first made:
+file was read. By default half the logical processors less one, between one and six, work in parallel
+(`--vk-prewarm-threads N` sets the number). Each takes the next record of the union described below.
 
 - a compute record is made first (the list is taken compute first: a dispatch has no draw's slack): its translation
   loaded by key, then its pipeline put in the compute table by translation (`vk_pipe.c` `compute_for`), which a dispatch
@@ -153,6 +220,22 @@ A skipped record's draw makes its pipeline as before, and so does the draw of on
 that needs a pipeline still being made waits for it (counted; logged as a hitch past 17 ms): no draw is skipped and
 nothing is drawn otherwise. Layouts are by translation too, under the made table's lock (`g_made_lock`), which is never
 held while a pipeline is made.
+
+For the first eight records with an unavailable shader the log names the local or shipped list,
+the stage and the first 16 hex digits of the translation key. Check the end-of-run shader and skipped
+draw counts separately. An unused key from an earlier run can fail preparation without affecting a draw.
+When the original full-screen composite passes the same eligibility check as a draw, prepare the local
+scene sampler alongside it. Its replacement fragment shader belongs to the renderer. The log reports
+its count separately and it never enters the shipped file. Draw-time retry remains available.
+
+The app waits before boot or replay. The input script, scene clock, frame limits, screenshots and
+performance samples start after preparation. The startup log counts completed attempts, including skips
+and failures. Completion first checks that all producers finished, then checks motion jobs including
+the one in the driver, the post-processing programs and any pack preload. The progress overlay can open
+the ordinary window during this wait. The presenter pumps it and reports close to the app, which tears
+down the device before entering the game. No extra game present or capture is generated. The process
+watchdog timeout still covers preparation. The hang timer starts at the first real game frame.
+See [the warm and cold comparisons](../../tested/courts.md#startup-and-first-use).
 
 The end of the run logs the list's size, how many were made ahead and how long that took from the start, how many
 failed, were skipped or made by their draw first, and how many draws took one made ahead or waited for one.
@@ -177,7 +260,45 @@ those graphics pipelines the earlier runs had not met; no draw waited for one be
 done before the first frame was shown, so no frame of the opening movie ran beside them. The cache file was there
 after each window closed.
 
+### Programs from the game
+
+The shader pack has two sources of information. A compute module determines its pipeline, so
+preparation includes every available compute translation, even if no dispatch has yet used it.
+Only actual dispatches add compute keys to the PC's list. Graphics shaders also need vertex and
+attachment formats and draw state. The [shipped list](#the-shipped-list) and the local list
+remain the sources for complete graphics pipelines.
+
+`tools/shaders/programs.py` reads BNSH stage combinations and FSHA input types and pass roles.
+It writes `programs.bin` beside the player's shader pack. The 48-byte header contains `MTFPROG`
+and a zero byte, version 1, the record count and a SHA-256 digest of the records. Each 164-byte
+record has five 32-byte translation keys in NVN stage order, a 16-bit integer-input mask and 16 bits
+of role flags. Loading checks the size, count (at most 131,072), digest, strict key order, known roles,
+vertex stage and paired tessellation stages. Without a valid index the renderer uses full pipelines
+and leaves passes that require a role match alone.
+
+On devices with fast linking through `VK_EXT_graphics_pipeline_library`, Setup can build the
+pre-rasterization and fragment shader parts for these programs. They share the complete pipeline's
+module variants and layout. The table deduplicates by part, layout, rewritten module handles and
+pre-raster patch size. Workers preparing the same part wait for its owner. Preparation requires
+shader preload and respects the pack and available memory limits. Logs count program attempts,
+skips and failures separately from successful unique library handles.
+
+Normal startup restores these parts only when the device offers `pipelineCreationCacheControl`.
+It requests `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT` for each part. A cache
+miss counts as a skip and does not start another compile. Setup can refill the cache. Known complete
+pipelines are still made ahead on every device. The startup wait includes both sets of workers.
+
+A new draw can link matching parts to its own vertex input and fragment output. This path requires
+single-sample fill, mask 1, point size 1, the -1 to 1 depth range, no depth clamp, alpha-to-coverage,
+viewport correction or replacement shader. Every dynamic state must have a known owner. A missing
+part, a part still in progress, an incompatible state or a failed link takes the complete pipeline path.
+An unseen draw can therefore still cost time at first use.
+
 ### The shipped list
+
+The 2026-12-17 tournament run added one compute record for the audience after its translation was fixed.
+On Windows 11, i9-11900K, RTX 5080 driver 621.47, working tree based on `05d5282`, its first build on the replay
+thread took 34.4 ms with validation enabled. The merged list has 2,135 records including 19 compute records.
 
 This PC's key list knows only what this PC drew: a first start has none, and a court, character or mode not played
 yet on the PC makes its pipelines on the replay thread at their first draws (150 to 196 pipelines in a piloted Free
@@ -214,6 +335,10 @@ What in a record depends on the PC that listed it, and what the list does about 
 - `vpfix` (a viewport past the device's limits, `vk-caps.md#viewport-limits`): kept as listed. A device with larger
   limits makes those few pipelines without using them (14 of the 2,134 shipped); one with smaller limits makes its
   own at the draw and lists them in its own list.
+- A patch size belongs to patch lists alone. The draw path sets it to the default three for every other topology.
+  Old local records are checked with their original hash first, normalised, sealed again and deduplicated.
+  The text list is normalised both when merged by the tool and when loaded by older installations with new binaries.
+  The actual number of control points for grass and other tessellated surfaces is preserved.
 - The FXAA switch's sampler pipelines are never listed (`#game-anti-aliasing`); everything else is the game's own
   state: the same game and version draw the same states on every PC. Settings that change the game's targets (console
   mode, scene scale) give other states, which the tour lists from runs with each setting (`#how-to-test-it`).
@@ -279,6 +404,31 @@ with the list off and 17.06–17.56 ms with it on. Clay ranged from 20.23–26.1
 The route uses a random CPU opponent. The pipeline counts show a consistent reduction in replay work across both
 courts. The presentation intervals overlap, and a first install with a cold vendor cache remains unmeasured.
 
+On 2026-12-17, the same PC ran Free Play on Academy clay for 126 s at native 2560×1440, SMAA High,
+with the working tree based on `05d5282`, `--mutex-spin 50 --mutex-spin-handoff 1` and six prewarm
+threads. Each run used an isolated folder. The empty folder retained access to the shipped pipeline
+list and shader packs, and NVIDIA's driver cache was left alone.
+
+| App cache | Listed | Made ahead | Wall time (ms) | Sum of worker creation times (ms) | Used ahead | Draw waits | Replay pipeline time, frame 1 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 47,610,491 bytes and 3,594 keys | 4,071 | 4,069 | 179 | 240.6 | 632 | 0 | 0.06 |
+| Empty | 2,134 | 2,134 | 551 | 2,687.7 | 632 | 0 | 0.34 |
+
+The local list overlapped 1,657 shipped records. The two local records skipped had the synthetic
+vertex and fragment keys from `test_vk.c` (repeated `a1` paired with `b2` or `c3`). Neither run
+added any game pipeline keys. Each created one pipeline on frame 1 and none on later frames.
+All 732 and 734 shaders used respectively found translations. No draws or dispatches were skipped.
+The static pack held 35,044 translations in 654.5 MiB. Only its 1.9 MiB index was needed up front.
+These runs give no evidence that loading the entire pack would help this route. Other modes may
+still discover new keys. See [Longshot's approach](../../research/pool-mirrors-old-and-totk.md#pipeline-preparation).
+
+For the 30 seconds following the 11.5 s entrance window, the empty-folder run showed 59.98 FPS.
+Its 1,799 frame rows had GPU times of 6.53 ms at the median, 8.16 ms at the 99th percentile and
+9.23 ms at maximum. The populated-folder run showed 57.89 FPS with 1,737 rows and corresponding
+GPU times of 6.13, 7.79 and 8.27 ms. A 524 ms delay between frame completion and the return from
+presentation in that run warrants separate investigation. Neither window had any pipeline wait or
+creation time. These two runs do not establish a frame rate advantage for either cache state.
+
 ## What the console does
 
 NVN has no pipelines: the GPU's state is set by methods and shaders are bound per stage; nothing is compiled at draw
@@ -311,7 +461,15 @@ written, its pipelines made ahead of their draws; 0: neither, each pipeline made
 `--vk-unwritten-inputs 0|1` (default 1: a demoted input starts at (0, 0, 0, 1); 0 leaves it undefined, the behaviour
 before 2026-12-08).
 
+`--vk-program-libraries 0|1` (default 1) enables the optional library path with `--vk-shader-preload 1`.
+`--prepare-graphics` runs the [installer's graphics step](setup-steps.md#graphics-preparation)
+without starting a game.
+
 ## How to test it
+
+Run `gfx-vk-shader-by-key` with validation. On a fast-link device it checks the complete pipeline
+fallback and a successful link. With cache control it also forces a library cache miss. Check the
+program, library and pipeline counts separately in the startup and exit logs.
 
 `gfx-vk-spirv` (no GPU, `runtime/tests/test_vk_parts.c`): the variant of a fragment and a geometry module compiled
 from GLSL, its demoted input a private variable with the (0, 0, 0, 1) initializer (the array one for each vertex),
@@ -359,19 +517,25 @@ live route under `--vk-validation 1` checks every pipeline the game makes (run L
   that thread's priority (`docs/research/pipelines-ahead.md#made-ahead`). Not done: no draw waited in the measured runs (`#made-ahead`).
 - A listed record that is skipped (its shader cannot be loaded, the device lacks something) stays in the list and
   is checked again at each start.
-- No pipeline libraries or shader objects (`VK_EXT_graphics_pipeline_library`, `VK_EXT_shader_object`) to cut that
-  cost; not needed on the route measured.
+- [Program libraries](#programs-from-the-game) cover only compatible state. The driver can discard
+  cached work independently of the files retained on disk.
 
 ## Game anti-aliasing
 
-The full-screen scene composite in 1.1.1 reads one scene texture at fragment binding 1 and writes a single colour
+When submitted, the full-screen scene composite in 1.1.1 reads one scene texture at fragment binding 1 and writes a single colour
 target before the HUD. Its fragment input at location 0 uses screen-linear interpolation. The original FXAA shader
 runs by default. With the Graphics switch off, the same draw samples mip zero at the same coordinates, with the
 game's sampler, attachment format and scaling. The host identifies the pass by its triangle pipeline, attachments,
-fragment interface and guest shader identity. Other post-processing passes use their original pipelines.
+fragment interface and guest shader identity. The direct vertex stage must also provide location zero.
+A composite tag alone cannot guarantee compatible UVs. The synthetic view fixture deliberately has no
+such output, so its own sampler runs even with Method set to Off.
 
 The scene sampler has its own in-memory pipeline key. Existing disk keys keep their original meaning. Switching
 back reuses the original pipeline. A driver failure building the scene sampler falls back to the game's shader.
+
+The switch permits the game's FXAA draw. It cannot filter a frame whose commands write the post
+pass straight to the output. Check for `scene composite` in that frame's Vulkan trace. Both paths
+were seen in the [court comparison](../../research/runtime-review.md#spatial-filters-and-the-shirt-hem).
 
 ## Code files
 
@@ -380,10 +544,14 @@ back reuses the original pipeline. A driver failure building the scene sampler f
 | `runtime/gfx/vk/vk_fxaa.c` | identification of the game composite and the host fragment which samples its scene |
 | `runtime/gfx/vk/vk_pipe.c` | keys, layouts, graphics and compute pipelines (compute by translation, made ahead or at the first dispatch), the cache file and its saver |
 | `runtime/gfx/vk/vk_pipe_keys.c` | the key list: records, the file, its checks |
+| `runtime/gfx/vk/vk_pipe_lib.c` | shared graphics library subsets, state checks and draw-time linking |
+| `runtime/gfx/vk/vk_program_index.c` | program index validation and lookup of pass roles |
+| `tools/shaders/programs.py` | extraction of stage combinations, integer inputs and pass roles |
 | `runtime/gfx/vk/vk_pipe_prewarm.c` | the listed pipelines made ahead: the union of the two lists, the threads, the device checks, the counts |
 | `runtime/gfx/vk/vk_pipe_states.c` | the shipped list: its text read and written, its depth formats for this device, where it is found |
 | `tools/gfx/pipe_keys.py` | the key list read without the runtime |
 | `tools/gfx/pipe_states.py` | the shipped list: key lists merged into it, its check |
 | `runtime/gfx/vk/vk_spirv.c` | module variants |
+| `runtime/gfx/vk/vk_motion.c/.h` | Key normalisation, motion hints and the asynchronous variant compiler |
 | `runtime/gfx/vk/vk_spirv_position.c` | the position variant: a pushed viewport correction in the last stage before the rasteriser |
 | `runtime/gfx/vk/vk_shader.c` | modules and their variants per translation |

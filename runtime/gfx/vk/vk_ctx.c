@@ -10,6 +10,7 @@
 #include "vk_int.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
+#include "vk_xess.h"
 
 VkCtx g_vk;
 
@@ -175,6 +176,7 @@ static int make_instance(const VkCtxOptions *o, const DlssExtensions *ngx, char 
         else rt_say("vk: --vk-validation: the Khronos validation layer is not installed (Vulkan SDK): running without");
     }
     if (ngx && !add_extensions(ext, &next, ngx->instance, ngx->instances, NULL)) return 0;
+    int intel = o->probe_xess && vk_xess_instance(ext, &next, EXT_LIMIT);
     VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "mtf-recomp", 1, "mtf-recomp", 1,
                             VK_API_VERSION_1_3};
     VkDebugUtilsMessengerCreateInfoEXT mi = {
@@ -186,6 +188,11 @@ static int make_instance(const VkCtxOptions *o, const DlssExtensions *ngx, char 
     VkInstanceCreateInfo ci = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nlay && debug ? &mi : NULL, 0, &ai, nlay, layers,
                                next, ext};
     VkResult r = vkCreateInstance(&ci, NULL, &g_vk.inst);
+    if (r != VK_SUCCESS && intel) {
+        vk_xess_refuse(GFX_UPSCALE_WHY_DRIVER, "Vulkan refused XeSS instance extensions");
+        g_vk.inst = VK_NULL_HANDLE;
+        return make_instance(o, ngx, why, cap);
+    }
     if (r != VK_SUCCESS) {
         snprintf(why, cap, "vkCreateInstance failed: %s", vk_result_name(r));
         return 0;
@@ -314,7 +321,21 @@ static int pick(const VkCtxOptions *o, char *why, unsigned cap) {
     return 1;
 }
 
-static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned cap) {
+// Preserve extension and latency negotiation if the driver declines the extra queue.
+// doc: docs/dev/reference/vk-present.md#the-window
+static VkResult create_device(const VkDeviceCreateInfo *ci, VkDeviceQueueCreateInfo *qi) {
+    VkResult r = vkCreateDevice(g_vk.pd, ci, NULL, &g_vk.dev);
+    if (r != VK_SUCCESS && qi->queueCount > 1) {
+        rt_log("vk: two queues refused (%s), retrying with one", vk_result_name(r));
+        qi->queueCount = 1;
+        g_vk.dev = VK_NULL_HANDLE;
+        r = vkCreateDevice(g_vk.pd, ci, NULL, &g_vk.dev);
+    }
+    if (r != VK_SUCCESS) g_vk.dev = VK_NULL_HANDLE;
+    return r;
+}
+
+static int make_device(const DlssExtensions *ngx, int fsr, int intel, char *why, unsigned cap) {
     uint32_t n = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(g_vk.pd, &n, NULL);
     VkQueueFamilyProperties q[32];
@@ -324,12 +345,24 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
     for (uint32_t i = 0; i < n && g_vk.qfam == UINT32_MAX; i++)
         if ((q[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT))
             g_vk.qfam = i;
-    float prio = 1.0f;
-    VkDeviceQueueCreateInfo qi = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, g_vk.qfam, 1, &prio};
+    if (g_vk.qfam == UINT32_MAX) {
+        snprintf(why, cap, "no queue family supports both graphics and compute");
+        return 0;
+    }
+    int split = g_vk.windowed && cfg_bool("vk-present-queue") && q[g_vk.qfam].queueCount >= 2;
+    float prio[] = {1.0f, 1.0f};
+    VkDeviceQueueCreateInfo qi = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, g_vk.qfam, split ? 2u : 1u, prio};
     const char **ext;
     uint32_t next;
     void *features;
     vk_caps_device_setup(g_vk.pd, &g_vk.caps, fsr, &ext, &next, &features);
+    const char *xe_ext[EXT_LIMIT];
+    if (intel) {
+        memcpy(xe_ext, ext, next * sizeof *ext);
+        if (!vk_xess_device(xe_ext, &next, EXT_LIMIT, &features))
+            return make_device(ngx, fsr, 0, why, cap);
+        ext = xe_ext;
+    }
     VkDeviceCreateInfo ci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, features, 0, 1, &qi, 0, NULL, next, ext, NULL};
     const char *combined[EXT_LIMIT];
     VkResult r = VK_SUCCESS;
@@ -339,7 +372,11 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
         if (add_extensions(combined, &count, ngx->device, ngx->devices, g_vk.pd)) {
             ci.ppEnabledExtensionNames = combined;
             ci.enabledExtensionCount = count;
-            r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+            r = create_device(&ci, &qi);
+            if (r != VK_SUCCESS && intel) {
+                vk_xess_refuse(GFX_UPSCALE_WHY_DRIVER, "combined XeSS device request refused");
+                return make_device(ngx, fsr, 0, why, cap);
+            }
             if (r != VK_SUCCESS) {
                 g_vk.dev = VK_NULL_HANDLE;
                 char msg[150];
@@ -351,12 +388,16 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
     if (!g_vk.dev) {
         ci.ppEnabledExtensionNames = ext;
         ci.enabledExtensionCount = next;
-        r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+        r = create_device(&ci, &qi);
+    }
+    if (r != VK_SUCCESS && intel) {
+        vk_xess_refuse(GFX_UPSCALE_WHY_DRIVER, "XeSS device requirements refused");
+        return make_device(ngx, fsr, 0, why, cap);
     }
     if (r != VK_SUCCESS && g_vk.caps.latency) {
         rt_say("vk: driver pacing device setup refused (%s); retrying with own pacing", vk_result_name(r));
         g_vk.caps.latency = VK_LAT_OWN;
-        return make_device(ngx, fsr, why, cap);
+        return make_device(ngx, fsr, 0, why, cap);
     }
     if (r != VK_SUCCESS && fsr && (g_vk.caps.fsr_matrix || g_vk.caps.fsr_derivatives)) {
         vk_fsr_device_error(r);
@@ -364,7 +405,7 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
         ci.pNext = features;
         ci.ppEnabledExtensionNames = ext;
         ci.enabledExtensionCount = next;
-        r = vkCreateDevice(g_vk.pd, &ci, NULL, &g_vk.dev);
+        r = create_device(&ci, &qi);
     }
     if (r != VK_SUCCESS) {
         snprintf(why, cap, "vkCreateDevice failed: %s", vk_result_name(r));
@@ -372,6 +413,10 @@ static int make_device(const DlssExtensions *ngx, int fsr, char *why, unsigned c
     }
     if (!vk_load_device(g_vk.dev, why, cap)) return 0;
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
+    g_vk.present_queue = g_vk.queue;
+    if (qi.queueCount > 1) vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 1, &g_vk.present_queue);
+    if (g_vk.windowed) rt_log("vk: presentation uses %s queue in family %u",
+                              g_vk.present_queue == g_vk.queue ? "the graphics" : "a separate", g_vk.qfam);
     for (uint32_t i = 0; i < ci.enabledExtensionCount; i++) rt_log("vk: device extension %s", ci.ppEnabledExtensionNames[i]);
     return 1;
 }
@@ -385,9 +430,25 @@ static void close_instance(void) {
 
 int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
     if (g_vk.dev) return 1;
-    if (!vk_load_global(why, cap) || !make_instance(o, NULL, why, cap) || !pick(o, why, cap)) return 0;
+    if (!vk_load_global(why, cap)) return 0;
+    // Select the adapter before opening optional libraries. Recreate the instance only for an eligible
+    // engine that needs its own extensions, with the plain instance as the fallback.
+    if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap)) { close_instance(); return 0; }
+    uint32_t vendor = g_vk.props.vendorID;
+    int intel = o->probe_xess && (!o->menu_engines || vk_upscale_allowed(vendor, "xess")) && vk_xess_prepare();
+    int fsr = o->probe_fsr && (!o->menu_engines || vk_upscale_allowed(vendor, "fsr"));
+    if (intel) {
+        close_instance();
+        if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap) || g_vk.props.vendorID != vendor) {
+            close_instance();
+            vk_xess_refuse(GFX_UPSCALE_WHY_DRIVER, "XeSS instance setup failed");
+            intel = 0;
+            if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap)) { vk_ctx_destroy(); return 0; }
+        }
+    }
     const DlssExtensions *ngx = NULL;
-    if (o->probe_dlss) ngx = vk_dlss_prepare(g_vk.caps.ngx_candidate, vk_ngx_open, cfg_str("vk-dlss-path"));
+    if (o->probe_dlss && (!o->menu_engines || vk_upscale_allowed(vendor, "dlss")))
+        ngx = vk_dlss_prepare(g_vk.caps.ngx_candidate, vk_ngx_open, cfg_str("vk-dlss-path"));
     if (ngx && ngx->instances) {
         // Device eligibility is only known after Vulkan has enumerated the baseline instance.
         close_instance();
@@ -399,12 +460,13 @@ int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap) {
             if (!make_instance(o, NULL, why, cap) || !pick(o, why, cap)) { vk_dlss_stop(); return 0; }
         }
     }
-    if (!make_device(ngx, o->probe_fsr, why, cap)) { vk_ctx_destroy(); return 0; }
+    if (!make_device(ngx, fsr, intel, why, cap)) { vk_ctx_destroy(); return 0; }
     vk_caps_log(&g_vk.caps);
     return 1;
 }
 
 void vk_ctx_destroy(void) {
+    vk_xess_stop();
     vk_fsr_stop();
     vk_dlss_stop();
     if (g_vk.dev) vkDestroyDevice(g_vk.dev, NULL);

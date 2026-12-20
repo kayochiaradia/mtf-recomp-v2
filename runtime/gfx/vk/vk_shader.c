@@ -173,8 +173,12 @@ static void unknown_need(const VkShader *s, const char *need) {
 
 static int check_needs(VkShader *s, const VkIface *f, char *why, size_t cap) {
     for (const char *n = f->needs; *n; n += strlen(n) + 1) {
-        int ok = vk_caps_need(&g_vk.caps, n, VKSTAGE[s->stage]);
-        if (!strcmp(n, "warp32")) s->warp32 = 1;
+        int ok;
+        if (!strcmp(n, "warp32")) {
+            VkWarpMode mode = vk_caps_warp_mode(&g_vk.caps, VKSTAGE[s->stage], s->workgroup);
+            s->pin_warp32 = mode == WARP_PIN_32;
+            ok = mode != WARP_UNAVAILABLE;
+        } else ok = vk_caps_need(&g_vk.caps, n, VKSTAGE[s->stage]);
         if (ok == 0) return snprintf(why, cap, "the GPU lacks %s for this %s shader", n, STAGE[s->stage]), 0;
         if (ok < 0) unknown_need(s, n);
     }
@@ -273,6 +277,8 @@ static int make_module(VkShader *s, uint32_t *w, size_t nwords, char *why, size_
     }
     for (int i = 0; i < s->nbind; i++) s->bind[i].binding += (uint16_t)base;
     s->game_composite = vk_fxaa_interface(s);
+    // doc: docs/dev/reference/vk-backend.md#optional-scene-quality
+    s->scene_post = s->stage == 1 && !strcmp(s->key, "15814f5d73f665492acd12dfa6dfa5f888b34bf01ac94f8c78c7b463d3987a17");
     if (s->stage != 3 && s->stage != 5) {   // kept for the pipeline variants (vk_spirv.c, vk_spirv_position.c)
         s->spv = malloc(nwords * 4);
         if (s->spv) memcpy(s->spv, w, nwords * 4), s->nspv = nwords;
@@ -319,23 +325,13 @@ static void bank1_check(const VkShader *s) {
            STAGE[s->stage]);
 }
 
-// The translation's key as bytes (it is 64 lower-case hex digits: a front-end shader's from its SHA-256, a key given
-// by key checked by vk_shader_by_key).
-static void key_bytes(const char *hex, uint8_t out[32]) {
-    for (int i = 0; i < 32; i++) {
-        unsigned v = 0;
-        sscanf(hex + 2 * i, "%2x", &v);
-        out[i] = (uint8_t)v;
-    }
-}
-
 // Looks for the translation in each folder of the list in order: its pack when the folder has one in use
 // (vk_shader_pack.c), else its two files. 1 loaded, 0 refused, -1 none (why says).
 static int load(VkShader *s, char *why, size_t cap) {
     char dirs[1024], path[1200];
     snprintf(dirs, sizeof dirs, "%s", g_vkcfg.shader_dirs ? g_vkcfg.shader_dirs : "");
     uint8_t key[32];
-    key_bytes(s->key, key);
+    vk_keys_shader_bytes(key, s->key);
     char *save = NULL;
     int di = -1;
     for (char *d = strtok_r(dirs, ";", &save); d; d = strtok_r(NULL, ";", &save)) {
@@ -566,7 +562,7 @@ struct VkModVariant { VkSpirvChange c; VkShaderModule m; };
 
 // A new module variant of translation s (its variant lock held): the interface's changes (vk_spirv.c), then the
 // position's (vk_spirv_position.c). A variant that cannot be made is the shader's own module, or VK_NULL_HANDLE when the
-// position had to move: no such pipeline, and the draw keeps its viewport inside the limits instead (vk_exec.c).
+// position had to move. A draw that needed XY can try again inside the viewport limits (vk_exec.c).
 static VkShaderModule make_variant(VkShader *s, const VkSpirvChange *c) {
     struct VkModVariant *v = realloc(s->var, (size_t)(s->nvar + 1) * sizeof *v);
     if (!v) return c->fix_position ? VK_NULL_HANDLE : s->module;
@@ -575,20 +571,15 @@ static VkShaderModule make_variant(VkShader *s, const VkSpirvChange *c) {
     char why[160] = "";
     size_t n = 0;
     uint32_t *w = vk_spirv_change(s->spv, s->nspv, c, &n, why, sizeof why);
-    if (w && c->fix_position) {
-        size_t n2 = 0;
-        uint32_t *w2 = vk_spirv_fix_position(w, n, &n2, why, sizeof why);
-        free(w);
-        w = w2, n = n2;
-    }
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, n * 4, w};
     VkResult r = w ? vkCreateShaderModule(g_vk.dev, &ci, NULL, &v->m) : VK_ERROR_UNKNOWN;
     if (r != VK_SUCCESS) {
         v->m = c->fix_position ? VK_NULL_HANDLE : s->module;
         rt_log("vk shader %.16s: no variant (demote in %#x out %#x, integer inputs %#x/%#x, position moved %u): %s; %s "
                "(report it)", s->key, c->demote_in, c->demote_out, c->uint_in, c->sint_in, c->fix_position,
-               w ? vk_result_name(r) : why, c->fix_position ? "its draws keep their viewport inside the limits"
-                                                            : "its own module is used");
+               w ? vk_result_name(r) : why,
+               c->fix_position & VK_POSITION_XY ? "retrying inside the viewport limits" :
+               c->fix_position & VK_POSITION_Z ? "no usable depth conversion" : "its own module is used");
     } else {
         vk_name(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)v->m, "%s %.16s variant", STAGE[s->stage], s->key);
     }

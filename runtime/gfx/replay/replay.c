@@ -42,13 +42,28 @@ static uint64_t g_t0;
 static int64_t g_clock_offset;
 
 // ---- the front end's part
+static Pool *pool_at(uint64_t gpu) {   // g_lock held
+    for (uint32_t i = 0; i < g_npools; i++) {
+        Pool *q = &g_pools[i];
+        if (q->alive && q->gpu && gpu >= q->gpu && gpu - q->gpu < q->size) return q;
+    }
+    return NULL;
+}
+
+static uint64_t r_virtual_bytes(uint64_t gpu) {
+    plat_mutex_lock(&g_lock);
+    Pool *q = pool_at(gpu);
+    uint64_t bytes = q && q->pages ? q->size - (gpu - q->gpu) : 0;
+    plat_mutex_unlock(&g_lock);
+    return bytes;
+}
+
 static uint8_t *r_gpu_to_host(uint64_t gpu, uint64_t *avail) {
     uint8_t *p = NULL;
     uint64_t n = 0;
     plat_mutex_lock(&g_lock);
-    for (uint32_t i = 0; i < g_npools; i++) {
-        Pool *q = &g_pools[i];
-        if (!q->alive || !q->gpu || gpu < q->gpu || gpu - q->gpu >= q->size) continue;
+    Pool *q = pool_at(gpu);
+    if (q) {
         uint64_t off = gpu - q->gpu;
         if (q->pages) {
             uint8_t *page = q->pages[off / NVN_SPARSE_PAGE];
@@ -56,7 +71,6 @@ static uint8_t *r_gpu_to_host(uint64_t gpu, uint64_t *avail) {
         } else if (q->mem) {
             p = q->mem + off, n = q->size - off;
         }
-        break;
     }
     plat_mutex_unlock(&g_lock);
     if (avail) *avail = n;
@@ -71,7 +85,7 @@ static const GfxShader *r_shader(uint64_t id) {
 }
 static uint64_t r_now(void) { return (uint64_t)((int64_t)(plat_now_ns() - g_t0) + g_clock_offset); }
 
-static const GfxHost g_host = {r_gpu_to_host, r_texview, r_sampler, r_shader, r_now};
+static const GfxHost g_host = {r_gpu_to_host, r_texview, r_sampler, r_shader, r_now, r_virtual_bytes};
 const GfxHost *replay_host(void) { return &g_host; }
 
 // ---- records
@@ -94,7 +108,7 @@ static int fail(R *r, const char *fmt, const char *a) {
 }
 
 static int names(R *r, const uint8_t *b, uint32_t n) {
-    if (n < 4) return fail(r, "a NAMES record is cut%s", "");
+    if (n < 4 || 4u + b[2] + b[3] > n) return fail(r, "a NAMES record is cut%s", "");
     uint16_t id;
     memcpy(&id, b, 2);
     char name[256], sig[256];
@@ -202,20 +216,29 @@ static void sampler(R *r, const uint8_t *b) {
     r->be->sampler(id, g_samplers[id]);
 }
 
-static void shader(R *r, const uint8_t *b, uint32_t n) {
-    GfxShader *s = calloc(1, sizeof *s);
+static int shader(R *r, const uint8_t *b, uint32_t n) {
     int32_t st[3];
-    memcpy(&s->id, b, 8), memcpy(st, b + 8, 12), memcpy(s->key, b + 20, 32);
+    memcpy(st, b + 8, 12);
+    if (52ull + (uint32_t)st[1] + (uint32_t)st[2] > n) return fail(r, "a SHADER record is cut%s", "");
+    GfxShader *s = calloc(1, sizeof *s);
+    if (!s) return fail(r, "out of memory for %s", "SHADER");
+    memcpy(&s->id, b, 8), memcpy(s->key, b + 20, 32);
     s->stage = st[0], s->control_size = (uint32_t)st[1], s->code_size = (uint32_t)st[2];
-    if (52ull + s->control_size + s->code_size > n) rt_fatal("replay: a SHADER record is cut");
     uint32_t c1 = n - 52 - s->control_size - s->code_size;   // version 3: the shader's own constants (else 0)
     uint8_t *c = malloc(s->control_size + s->code_size + c1 + 1);
+    GfxShader **more = c ? realloc(g_shaders, (g_nshaders + 1) * sizeof *g_shaders) : NULL;
+    if (!more) {
+        free(c);
+        free(s);
+        return fail(r, "out of memory for %s", "SHADER");
+    }
     memcpy(c, b + 52, s->control_size + s->code_size + c1);
     s->control = c, s->code = c + s->control_size;
     if (c1) s->c1 = c + s->control_size + s->code_size, s->c1_size = c1;
-    g_shaders = realloc(g_shaders, (g_nshaders + 1) * sizeof *g_shaders);
+    g_shaders = more;
     g_shaders[g_nshaders++] = s;
     r->be->shader(s);
+    return 1;
 }
 
 static void program(R *r, const uint8_t *b) {
@@ -231,22 +254,27 @@ static int submit(R *r, uint8_t *b, uint32_t n) {
     uint32_t c[2];
     memcpy(&s.queue, b, 8), memcpy(c, b + 8, 8);
     s.s.ops = b + 16, s.s.bytes = n - 16, s.s.count = c[0];
+    uint32_t count = 0;
     for (uint8_t *p = b + 16, *end = b + n; p < end;) {
+        if ((size_t)(end - p) < sizeof(NvnOp)) return fail(r, "a command header is cut%s", "");
         NvnOp *op = (NvnOp *)(void *)p;
-        if (!op->words || p + op->words * 8u > end) return fail(r, "a submission's command runs past it%s", "");
+        if (!op->words || op->words * 8u > end - p) return fail(r, "a submission's command runs past it%s", "");
         uint16_t id = op->proc < 1024 ? r->remap[op->proc] : 0xffff;
         if (id == 0xffff) return fail(r, "the capture uses a command this build does not have%s", "");
         op->proc = id;
         p += op->words * 8u;
+        count++;
     }
+    if (count != c[0]) return fail(r, "a SUBMIT command count is wrong%s", "");
     r->be->submit(&s);
     r->submitted = 1, r->st->submits++, r->st->records += c[0];
     return 1;
 }
 
-static void memory(R *r, const uint8_t *b, uint32_t n) {
+static int memory(R *r, const uint8_t *b, uint32_t n) {
     uint64_t q[2];
     memcpy(q, b, 16);
+    if (q[1] != n - 16) return fail(r, "a MEMORY byte count is wrong%s", "");
     if (r->submitted) {   // the game would have waited for its sync before writing memory the GPU reads
         r->be->wait(r->be->fence(), ~0ull);
         r->submitted = 0, r->st->drains++;
@@ -260,28 +288,35 @@ static void memory(R *r, const uint8_t *b, uint32_t n) {
         at += k;
     }
     r->st->memory_bytes += q[1];
+    return 1;
 }
 
-static void texels(R *r, uint8_t *b, uint32_t n) {
+static int texels(R *r, uint8_t *b, uint32_t n) {
     GfxTexels t;
     uint32_t a[2];
     uint64_t s[2];
     memcpy(a, b, 8), memcpy(t.region, b + 8, 24), memcpy(s, b + 32, 16);
     t.texview = a[0], t.row_stride = s[0], t.image_stride = s[1];
+    uint64_t d = (uint64_t)(t.region[5] > 0 ? t.region[5] : 1), h = (uint64_t)(t.region[4] > 0 ? t.region[4] : 1);
+    const NvnTexView *v = r_texview(t.texview);
+    uint64_t row = s[0] ? s[0] : (uint64_t)(t.region[3] > 0 ? t.region[3] : 1) * (v && v->L.bpb ? v->L.bpb : 4);
+    if (row > SIZE_MAX / h) return fail(r, "invalid %s row stride", "TEXELS");
+    uint64_t img = s[1] ? s[1] : row * h;
+    uint64_t images = a[1] ? d - 1 : d;
+    if (images > (SIZE_MAX - row * h) / img) return fail(r, "invalid %s image stride", "TEXELS");
+    uint64_t bytes = img * images + row * h;
     if (a[1]) {
+        if (!s[0] || !s[1] || bytes != n - 48) return fail(r, "a TEXELS byte count is wrong%s", "");
         t.host = b + 48;
         r->be->write_texels(&t);
     } else {   // a read: its bytes go nowhere (a capture has no answer to compare them with)
-        uint64_t d = (uint64_t)(t.region[5] > 0 ? t.region[5] : 1), h = (uint64_t)(t.region[4] > 0 ? t.region[4] : 1);
-        const NvnTexView *v = r_texview(t.texview);
-        uint64_t row = s[0] ? s[0] : (uint64_t)(t.region[3] > 0 ? t.region[3] : 1) * (v && v->L.bpb ? v->L.bpb : 4);
-        uint64_t img = s[1] ? s[1] : row * h;
-        t.host = calloc(1, img * d + row * h);
+        t.host = calloc(1, bytes);
+        if (!t.host) return fail(r, "out of memory for %s", "TEXELS");
         r->be->read_texels(&t);
         free(t.host);
     }
-    (void)n;
     r->st->texels++;
+    return 1;
 }
 
 static void present(R *r, const uint8_t *b) {
@@ -296,19 +331,26 @@ static void present(R *r, const uint8_t *b) {
     r->st->frames++;
 }
 
+// doc: docs/dev/reference/replay.md#how-it-works
 static int record(R *r, uint32_t type, uint8_t *b, uint32_t n) {
+    static const uint8_t minimum[] = {
+        [R_POOL] = 32, [R_MAP] = 40, [R_TEXVIEW] = 124, [R_SAMPLER] = 4 + NVN_SAMPLER_STATE_BYTES,
+        [R_SHADER] = 52, [R_PROGRAM] = 80, [R_SUBMIT] = 16, [R_MEMORY] = 16, [R_TEXELS] = 48,
+        [R_PRESENT] = 48, [R_HOST_WRITE] = 16, [R_DEVICE] = 12, [R_END] = 8,
+    };
+    if (type < sizeof minimum && n < minimum[type]) return fail(r, "a record is too short%s", "");
     switch (type) {
     case R_NAMES: return names(r, b, n);
-    case R_POOL: if (n >= 32) pool(r, b); break;
-    case R_MAP: if (n >= 40) map(r, b); break;
-    case R_TEXVIEW: if (n >= 124) texview(r, b); break;
-    case R_SAMPLER: if (n >= 44) sampler(r, b); break;
-    case R_SHADER: if (n >= 52) shader(r, b, n); break;
-    case R_PROGRAM: if (n >= 80) program(r, b); break;
-    case R_SUBMIT: return n >= 16 ? submit(r, b, n) : fail(r, "a SUBMIT record is cut%s", "");
-    case R_MEMORY: if (n >= 16) memory(r, b, n); break;
-    case R_TEXELS: if (n >= 48) texels(r, b, n); break;
-    case R_PRESENT: if (n >= 48) present(r, b); break;
+    case R_POOL: pool(r, b); break;
+    case R_MAP: map(r, b); break;
+    case R_TEXVIEW: texview(r, b); break;
+    case R_SAMPLER: sampler(r, b); break;
+    case R_SHADER: return shader(r, b, n);
+    case R_PROGRAM: program(r, b); break;
+    case R_SUBMIT: return submit(r, b, n);
+    case R_MEMORY: return memory(r, b, n);
+    case R_TEXELS: return texels(r, b, n);
+    case R_PRESENT: present(r, b); break;
     case R_HOST_WRITE: {
         GfxHostWrite w = {0, 0, "capture"};
         memcpy(&w.gpu, b, 8), memcpy(&w.size, b + 8, 8);
@@ -341,9 +383,23 @@ int replay_run(const char *path, const GfxBackend *be, const ReplayOptions *o, R
     g_t0 = plat_now_ns();
     int ok = 1;
     uint32_t rh[2];
-    while (ok && fread(rh, 1, 8, r.f) == 8) {
-        if (rh[1] + 1ull > r.cap) r.cap = rh[1] + 1ull + (rh[1] >> 2), r.buf = realloc(r.buf, r.cap);
-        if (!r.buf || fread(r.buf, 1, rh[1], r.f) != rh[1]) {
+    while (ok) {
+        size_t got = fread(rh, 1, sizeof rh, r.f);
+        if (!got && feof(r.f) && !ferror(r.f)) break;
+        if (got != sizeof rh) {
+            ok = fail(&r, "%s is cut inside a record header", path);
+            break;
+        }
+        if (rh[1] + 1ull > r.cap) {
+            r.cap = rh[1] + 1ull + (rh[1] >> 2);
+            uint8_t *more = realloc(r.buf, r.cap);
+            if (!more) {
+                ok = fail(&r, "out of memory reading %s", path);
+                break;
+            }
+            r.buf = more;
+        }
+        if (fread(r.buf, 1, rh[1], r.f) != rh[1]) {
             snprintf(why, cap, "%s is cut inside a record", path);
             ok = 0;
             break;

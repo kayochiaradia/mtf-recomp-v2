@@ -52,6 +52,10 @@ into the oldest buffer given to fill, then marks the buffer filled and its sync 
 nothing gives no output, unless it carries the end-of-stream flag, which then gets an output of its own with the last
 size.
 
+The `vdec_idle` test helper waits for all work to finish or for the worker to block on an empty output buffer
+queue. A returned buffer makes the worker busy again. The image write runs outside the lock and remains
+pending until the properties and sync handle are published together under the lock.
+
 ### The input queue
 
 What waits is counted together: packets queued, the packet in decode, a decoded picture waiting for a buffer. After a

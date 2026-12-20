@@ -34,6 +34,21 @@ static Range *g_ranges;
 static uint32_t g_nranges, g_cap;
 static PlatMutex g_lock;   // the table and the virtual pools' page tables
 
+// doc: docs/dev/reference/nvn-objects.md#memory-pools
+// A draw often asks for the same pool thousands of times. A hit uses only the thread's copy,
+// never a Range or a pointer to a page table. Writers invalidate before changing either table.
+// A reader that sees an earlier epoch is ordered as a lookup just before that change, with the
+// same guest memory lifetime as a pointer returned just before releasing the lock.
+enum { TRANSLATIONS = 128 };
+typedef struct { uint64_t epoch, start, size; uint8_t *base; } Translation;
+static _Thread_local Translation translations[TRANSLATIONS];
+static _Thread_local uint64_t reuses;
+static uint64_t range_epoch;
+
+static void changing_ranges(void) {   // g_lock held
+    __atomic_add_fetch(&range_epoch, 1, __ATOMIC_RELEASE);
+}
+
 static uint32_t lower_bound(uint64_t gpu) {   // first range with gpu > its start
     uint32_t lo = 0, hi = g_nranges;
     while (lo < hi) {
@@ -46,6 +61,7 @@ static uint32_t lower_bound(uint64_t gpu) {   // first range with gpu > its star
 
 static void range_add(NvnPool *p) {
     plat_mutex_lock(&g_lock);
+    changing_ranges();
     if (g_nranges == g_cap) {
         g_cap = g_cap ? g_cap * 2 : 256;
         if (!(g_ranges = realloc(g_ranges, g_cap * sizeof *g_ranges))) rt_fatal("nvn: out of host memory");
@@ -63,6 +79,7 @@ static void range_del(uint64_t serial) {
     plat_mutex_lock(&g_lock);
     for (uint32_t i = 0; i < g_nranges; i++)
         if (g_ranges[i].serial == serial) {
+            changing_ranges();
             memmove(&g_ranges[i], &g_ranges[i + 1], (g_nranges - i - 1) * sizeof *g_ranges);
             g_nranges--;
             break;
@@ -78,7 +95,7 @@ static const Range *range_at(uint64_t gpu) {   // g_lock held
 }
 
 // The host bytes at gpu and how many follow contiguously (to the pool's end, or the 64 KiB page's in a virtual pool).
-static uint8_t *host_at(uint64_t gpu, uint64_t *avail) {   // g_lock held
+static uint8_t *host_at(uint64_t gpu, uint64_t *avail, Translation *save) {   // g_lock held
     const Range *r = range_at(gpu);
     uint64_t off = r ? gpu - r->gpu : 0;
     uint8_t *p = NULL;
@@ -89,15 +106,40 @@ static uint8_t *host_at(uint64_t gpu, uint64_t *avail) {   // g_lock held
     } else if (r) {
         p = r->mem + off, n = r->size - off;
     }
+    // A later, overlapping range wins at its own start. Leave ambiguous spans to range_at.
+    if (save && p && (r + 1 == g_ranges + g_nranges || r[1].gpu - r->gpu >= r->size)) {
+        uint64_t before = r->virt ? off % NVN_SPARSE_PAGE : off;
+        *save = (Translation){__atomic_load_n(&range_epoch, __ATOMIC_RELAXED), gpu - before, n + before, p - before};
+    }
     if (avail) *avail = n;
     return p;
 }
 
+uint64_t nvn_gpu_reuses(void) { return reuses; }
+
+// doc: docs/dev/reference/nvn-objects.md#memory-pools
 uint8_t *nvn_gpu_to_host(uint64_t gpu, uint64_t *avail) {
+    Translation *entry = &translations[((gpu >> 16) ^ (gpu >> 24)) % TRANSLATIONS];
+    uint64_t off = gpu - entry->start;
+    if (off < entry->size && entry->epoch == __atomic_load_n(&range_epoch, __ATOMIC_ACQUIRE)) {
+        reuses++;
+        if (avail) *avail = entry->size - off;
+        return entry->base + off;
+    }
     plat_mutex_lock(&g_lock);
-    uint8_t *p = host_at(gpu, avail);
+    uint8_t *p = host_at(gpu, avail, entry);
     plat_mutex_unlock(&g_lock);
     return p;
+}
+
+// Limit a paged read to this one pool, even if a different pool starts immediately after it.
+// doc: docs/dev/reference/vk-formats.md#virtual-textures
+uint64_t nvn_gpu_virtual_bytes(uint64_t gpu) {
+    plat_mutex_lock(&g_lock);
+    const Range *r = range_at(gpu);
+    uint64_t bytes = r && r->virt ? r->size - (gpu - r->gpu) : 0;
+    plat_mutex_unlock(&g_lock);
+    return bytes;
 }
 
 uint64_t nvn_gpu_pool(uint64_t gpu) {
@@ -111,9 +153,10 @@ uint64_t nvn_gpu_pool(uint64_t gpu) {
 void nvn_gpu_write(uint64_t gpu, const void *src, uint64_t n, const char *proc) {
     const uint8_t *s = src;
     plat_mutex_lock(&g_lock);
+    changing_ranges();   // a new lookup must still wait for this packaged write to finish
     while (n) {
         uint64_t avail;
-        uint8_t *d = host_at(gpu, &avail);
+        uint8_t *d = host_at(gpu, &avail, NULL);
         if (!d) {
             plat_mutex_unlock(&g_lock);
             nvn_fail(proc, "GPU %#llx: no pool or mapping holds it", (unsigned long long)gpu);
@@ -339,6 +382,7 @@ NVN_HOST(nvnMemoryPoolMapVirtual) {
         NvnPool *src;
         check_request(p, &r[i], &src);
         plat_mutex_lock(&g_lock);
+        changing_ranges();
         for (uint64_t k = 0; k < r[i].size; k += NVN_SPARSE_PAGE)
             p->pages[((uint64_t)r[i].virt_off + k) / NVN_SPARSE_PAGE] = src ? src->mem + r[i].phys_off + k : NULL;
         plat_mutex_unlock(&g_lock);

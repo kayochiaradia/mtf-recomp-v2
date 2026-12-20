@@ -14,6 +14,7 @@
 #include "base/cfg.h"
 #include "base/cpu_account.h"
 #include "base/folders.h"
+#include "base/draw_skip.h"
 #include "base/frame_link.h"
 #include "base/mem_account.h"
 #include "base/prof.h"
@@ -144,6 +145,7 @@ static void on_exit_report(int code) {
         video_report();
         input_stop();
         frame_link_finish();
+        draw_skip_finish();
         kern_dump_threads();
     }
 }
@@ -187,7 +189,7 @@ static void on_window_closed(void) {
 }
 
 // The Vulkan back end with the options of the run (vk-backend.md). NULL after saying why.
-static const GfxBackend *make_vulkan(const char *run) {
+static const GfxBackend *make_vulkan(const char *run, int prepare_only) {
     static char dirs[4096], dump[1200];
     folders_expand(&g_folders, cfg_str("vk-shaders"), dirs, sizeof dirs);
     snprintf(dump, sizeof dump, "%s", cfg_str("shader-dir"));
@@ -195,18 +197,110 @@ static const GfxBackend *make_vulkan(const char *run) {
                   vk_present_mode_parse(cfg_str("present-mode")), dirs,
                   dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
                   run, g_folders.root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
-                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen"), 1};
+                  cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen"), !prepare_only,
+                  (uint32_t)cfg_int("vk-first-submit-draws"), prepare_only};
     char why[512];
     const GfxBackend *b = vk_backend_make(&c, why, sizeof why);
     if (!b) rt_say("--gpu vulkan: %s", why);
     return b;
 }
 
+// The game's input, elapsed time and first present all start after the device's list is ready.
+// Leave the window with the presenter: closing it cancels boot without opening a save.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static int prepare_graphics(VkPreparation *result) {
+    if (!cfg_bool("vk-prewarm") && !cfg_bool("vk-shader-preload")) return 1;
+    VkPreparation p;
+    uint64_t begin = plat_now_ns(), next = begin + 350000000, report = begin + 1000000000;
+    int window = cfg_bool("window"), visible = 0;
+    unsigned percent = 0;
+    while (!vk_backend_prepared(&p)) {
+        uint64_t now = plat_now_ns();
+        if (now >= next) {
+            uint64_t total = p.listed + p.motion_total + p.programs;
+            uint64_t done = p.processed + p.motion_done + p.programs_done;
+            unsigned progress = total ? (unsigned)(100 * done / total) : 100;
+            if (p.shaders_total) {
+                unsigned shaders = (unsigned)(100 * p.shaders_done / p.shaders_total);
+                if (progress > shaders) progress = shaders;
+            } else if (p.loading || !total) progress = 0;
+            if (progress > percent) percent = progress < 100 ? progress : 99;
+            if (window) {
+                window = ui_preparing(vk_overlay(), percent);
+                if (window) {
+                    visible = 1;
+                    if (!vk_backend_prepare_window(1)) break;
+                }
+            }
+            if (now >= report) {
+                if (result) rt_say("mtf-graphics-progress %u", percent);
+                rt_log("vk prewarm: %u%%, %llu/%llu listed, %llu/%llu motion, %llu/%llu pack jobs, %llu/%llu programs",
+                       percent,
+                       (unsigned long long)p.processed, (unsigned long long)p.listed,
+                       (unsigned long long)p.motion_done, (unsigned long long)p.motion_total,
+                       (unsigned long long)p.shaders_done, (unsigned long long)p.shaders_total,
+                       (unsigned long long)p.programs_done, (unsigned long long)p.programs);
+                report = now + 1000000000;
+            }
+            next = now + 50000000;
+        }
+        plat_sleep_ns(5000000);
+    }
+    if (visible) {
+        int open = vk_backend_prepare_window(0);
+        vk_overlay()->show(NULL);
+        if (!open) {
+            rt_log("vk prewarm: window closed, cancelling startup");
+            return 0;
+        }
+    }
+    if (result) *result = p;
+    rt_log("vk prewarm: startup wait %.1f ms, processed %llu/%llu listed, %llu/%llu motion, %llu/%llu pack jobs "
+           "and %llu/%llu programs (%llu skipped, %llu failed)",
+           (plat_now_ns() - begin) / 1e6, (unsigned long long)p.processed, (unsigned long long)p.listed,
+           (unsigned long long)p.motion_done, (unsigned long long)p.motion_total,
+           (unsigned long long)p.shaders_done, (unsigned long long)p.shaders_total,
+           (unsigned long long)p.programs_done, (unsigned long long)p.programs,
+           (unsigned long long)p.programs_skipped, (unsigned long long)p.programs_failed);
+    return 1;
+}
+
+// The installer's child uses the same Vulkan device selection, shaders and cache as boot. This path
+// never asks for game glue, mounts a save, opens a window or probes optional vendor downloads.
+// doc: docs/dev/reference/setup-steps.md#graphics-preparation
+static int prepare_installation(const char *name) {
+    const GfxBackend *b = make_vulkan(name, 1);
+    if (!b) return 2;
+    VkPreparation p = {0};
+    int ready = prepare_graphics(&p);
+    b->finish();
+    const char *path = vk_backend_saved_cache();
+    if (!ready || !path) {
+        rt_say("--prepare-graphics: the driver cache was not saved, check the log and the cache folder");
+        return 5;
+    }
+    // The file name uses hex digits and ASCII punctuation, independent of the player's folder names.
+    const char *file = strrchr(path, '/');
+    rt_say("mtf-graphics-result {\"cache\":\"%s\",\"loaded\":%llu,\"refused\":%llu,\"listed\":%llu,\"processed\":%llu,"
+           "\"shipped\":%llu,\"made\":%llu,\"compute\":%llu,\"missing\":%llu,\"unsupported\":%llu,\"failed\":%llu,"
+           "\"motion\":%llu,\"motion_failed\":%llu,\"extra_failed\":%llu,\"programs\":%llu,\"programs_done\":%llu,"
+           "\"programs_failed\":%llu,\"programs_skipped\":%llu,\"libraries\":%llu}",
+           file ? file + 1 : path, (unsigned long long)(p.shaders_done - p.refused), (unsigned long long)p.refused,
+           (unsigned long long)p.listed, (unsigned long long)p.processed, (unsigned long long)p.shipped,
+           (unsigned long long)p.made, (unsigned long long)p.compute, (unsigned long long)p.missing,
+           (unsigned long long)p.unsupported, (unsigned long long)p.failed, (unsigned long long)p.motion_done,
+           (unsigned long long)p.motion_failed, (unsigned long long)p.extra_failed, (unsigned long long)p.programs,
+           (unsigned long long)p.programs_done, (unsigned long long)p.programs_failed, (unsigned long long)p.programs_skipped,
+           (unsigned long long)p.libraries);
+    return 0;
+}
+
 // The graphics back end of --gpu, wrapped by the capture decorator when --capture asks for frames.
 static int choose_gpu(const char *run) {
     const GfxBackend *b = &gfx_null_backend;
     if (!strcmp(cfg_str("gpu"), "vulkan")) {
-        if (!(b = make_vulkan(run))) return 0;
+        if (!(b = make_vulkan(run, 0))) return 0;
+        if (!prepare_graphics(NULL)) { b->finish(); return -1; }
     } else if (strcmp(cfg_str("gpu"), "null")) {
         rt_say("--gpu %s: this build has null and vulkan (docs/dev/reference/gfx-backend.md)", cfg_str("gpu"));
         return 0;
@@ -250,6 +344,7 @@ static void usage(void) {
            "  Boots Mario Tennis Fever from build/game/<version> (tools/prepare/extract.py and setup.py prepare it).\n"
            "  --selftest       runs the runtime's own tests (no game needed); --selftest=NAME runs one\n"
            "  --bench-romfs    measures RomFS reads of the archive 42 on the prepared copy (no boot)\n"
+           "  --prepare-graphics  prepares Vulkan pipelines for this device and writes the driver cache (no boot)\n"
            "  --list-controllers  prints the controllers connected now, one line each, for a launcher (no boot)\n"
            "  --ui-render=DIR  draws the settings menu's pages on the CPU into DIR as PNGs (no boot; ui.md)\n"
            "  --folders        prints where this run reads and writes (install-folders.md; no boot, no log)\n"
@@ -262,7 +357,7 @@ static void usage(void) {
 
 int mtf_main(int argc, char **argv) {
     const char *selftest = NULL;
-    int bench = 0, devices = 0, controllers = 0, folders = 0;
+    int bench = 0, devices = 0, controllers = 0, folders = 0, prepare = 0;
     const char *ui_render = NULL, *nvn_probe = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
@@ -275,6 +370,7 @@ int mtf_main(int argc, char **argv) {
         else if (!strncmp(argv[i], "--selftest=", 11)) selftest = argv[i] + 11;
         else if (!strcmp(argv[i], "--bench-romfs")) bench = 1;
         else if (!strcmp(argv[i], "--vk-devices")) devices = 1;
+        else if (!strcmp(argv[i], "--prepare-graphics")) prepare = 1;
         else if (!strcmp(argv[i], "--list-controllers")) controllers = 1;
         else if (!strcmp(argv[i], "--folders")) folders = 1;
         else if (!strncmp(argv[i], "--ui-render=", 12)) ui_render = argv[i] + 12;
@@ -303,7 +399,7 @@ int mtf_main(int argc, char **argv) {
     localtime_r(&now, &tmv);
 #endif
     snprintf(name, sizeof name, "%s-%04d%02d%02d-%02d%02d%02d-%s-%u",
-             selftest ? "selftest" : nvn_probe ? "nvn-probe" : "boot",
+             selftest ? "selftest" : nvn_probe ? "nvn-probe" : prepare ? "graphics" : "boot",
              tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, MTF_BUILD,
              plat_process_id());
     if (!log_open(cfg_str("log-dir"), name)) {
@@ -317,13 +413,21 @@ int mtf_main(int argc, char **argv) {
     input_settings();
     kern_ipc_settings();
     nvn_pace_settings();
+    draw_skip_settings();
     vk_present_settings();
     vk_live_settings();
     ui_settings();
     desktop_settings();
     // The player's settings file, once its warnings can go to the log; the self-tests never read the developer's
     // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
-    if (!selftest && !ui_render) cfg_settings_load();   // the docs' pictures show the defaults
+    if (prepare) {
+        cfg_set("window", "0", "--prepare-graphics");
+        cfg_set("upscaler", "game", "--prepare-graphics");
+        cfg_set("vk-translate", "0", "--prepare-graphics");
+        cfg_set("vk-prewarm", "1", "--prepare-graphics");
+        cfg_set("vk-prewarm-shipped", "1", "--prepare-graphics");
+        cfg_set("vk-shader-preload", "1", "--prepare-graphics");
+    } else if (!selftest && !ui_render) cfg_settings_load();   // the docs' pictures show the defaults
     cfg_log();
     folders_log(&g_folders);
     rt_log("host: mtf_main at %p", (void *)mtf_main);   // where the host image landed (crash reports give host pcs)
@@ -351,6 +455,11 @@ int mtf_main(int argc, char **argv) {
         log_flush();
         return r;
     }
+    if (prepare) {
+        int rc = prepare_installation(name);
+        log_flush();
+        return rc;
+    }
     if (devices) {
         char why[512];
         int n = vk_backend_list_devices(why, sizeof why);
@@ -375,12 +484,17 @@ int mtf_main(int argc, char **argv) {
     }
     if (cfg_str("replay")[0]) {   // a capture through Vulkan, without the game (replay.md)
         gfx_host_set(replay_host());
-        const GfxBackend *b = make_vulkan(name);
+        const GfxBackend *b = make_vulkan(name, 0);
         if (!b) {
             log_flush();
             return 2;
         }
         // paced at the capture's 60 Hz display times, but present-mode immediate plays as fast as the back end goes
+        if (!prepare_graphics(NULL)) {
+            b->finish();
+            log_flush();
+            return 0;
+        }
         ReplayOptions o = {(uint64_t)cfg_int("frames"), vk_present_mode_parse(cfg_str("present-mode")) != VK_PM_IMMEDIATE};
         ReplayStats st;
         char why[512];
@@ -401,6 +515,14 @@ int mtf_main(int argc, char **argv) {
         log_flush();
         return 2;
     }
+    // Reserve the fixed guest addresses before Vulkan and optional SDKs allocate their own address ranges.
+    // Both the game and the NVN probe enter boot_run with this reservation. The self-tests use their own.
+    // doc: docs/dev/reference/loader.md#boot-sequence
+    if (!mem_init(g->lo, g->hi)) {
+        rt_say("boot: the guest address space cannot be reserved");
+        log_flush();
+        return 2;
+    }
     char game_dir[1100];
     snprintf(game_dir, sizeof game_dir, "%s", cfg_str("game-dir"));
     rt_say("boot: game %s from %s", g->version, game_dir);
@@ -415,9 +537,10 @@ int mtf_main(int argc, char **argv) {
         rt_log("boot: the NPDM allows %d services", nsac);
     }
     ipc_init();
-    if (!choose_gpu(name)) {
+    int gpu = choose_gpu(name);
+    if (gpu <= 0) {
         log_flush();
-        return 2;
+        return gpu < 0 ? 0 : 2;
     }
     if (cfg_bool("frame-link")) {
         char path[1400];

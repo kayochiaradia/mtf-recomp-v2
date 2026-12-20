@@ -104,7 +104,11 @@ def find_shaderc(lay: Layout) -> Tool:
         from sm86.spirv import sdk
 
         t.path = sdk.library("shaderc")
-        sdk.library("spirv-tools")
+        # Match sm86.spirv.validate.Validator. Ubuntu ships the command with static libraries.
+        try:
+            sdk.library("spirv-tools")
+        except sdk.SdkMissing:
+            t.looked.append(f"SPIR-V validator: {sdk.spirv_val()}")
         t.looked.append(f"found by sm86/spirv/sdk.py: {t.path}")
     except Exception as e:  # noqa: BLE001 - SdkMissing, or a broken SDK folder: reported as missing either way
         t.path = ""

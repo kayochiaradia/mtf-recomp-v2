@@ -29,14 +29,29 @@ typedef struct {
     const char *trace_pixel;   // --vk-trace-pixel "x,y" (fractions of each target): its value after each traced draw
     const char *pools;         // --vk-pools: auto, import or mirror (vk-memory.md#mirrors)
     int fullscreen;            // the window starts full screen (the fullscreen setting; vk-present.md#full-screen)
-    // Look for both upscaling engines, whatever the upscaler setting chose (the game: the menu offers an engine once
+    // Look for all upscaling engines, whatever the upscaler setting chose (the game: the menu offers an engine once
     // its own probe answers, vk-backend.md#the-upscaler-row); 0: only the chosen one (the self-tests' back ends).
     int upscalers;
+    uint32_t first_submit_draws;   // 0 keeps the whole recording together
+    int prepare_only;              // Setup: no game, window, optional vendor libraries or player preferences
 } VkConfig;
 
 // Opens Vulkan, picks the device, starts the back end's threads. NULL with why filled (what the PC or GPU lacks, or
 // what to do) when it cannot.
 const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap);
+// Before drawing starts. Each count includes finished attempts, including unsupported entries.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+typedef struct {
+    uint64_t processed, listed, motion_done, motion_total, shaders_done, shaders_total;
+    uint64_t made, compute, failed, missing, unsupported, refused, shipped, motion_failed, extra_failed;
+    uint64_t programs, programs_done, programs_failed, programs_skipped, libraries;
+    int loading;
+} VkPreparation;
+int vk_backend_prepared(VkPreparation *p);
+// After finish only. NULL if the driver cache was not successfully replaced on disk.
+const char *vk_backend_saved_cache(void);
+// Show the app's progress overlay in the game's window before boot. False if the user closed it.
+int vk_backend_prepare_window(int active);
 // The devices of this PC with the index --vk-device takes (logged and printed). Returns their number, -1 without Vulkan.
 int vk_backend_list_devices(char *why, unsigned cap);
 // Errors and warnings the validation layer reported in this process so far (--vk-validation).

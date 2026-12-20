@@ -61,6 +61,17 @@ static int same_value(const CfgOption *o, const char *a, const char *b) {
     return *a && *b && !*ea && !*eb ? x == y : !strcmp(a, b);
 }
 
+// Portable settings can name an engine missing from this PC. Project the same effective value into the
+// row, its child rules and the choice list, leaving the saved preference untouched.
+// doc: docs/dev/reference/settings.md#values-a-pc-may-lack
+static int menu_value(CfgStore *s, int option, char *value, size_t cap) {
+    int waits = cfg_store_shown(s, option, value, cap);
+    int row = cfg_store_table(s)->options[option].row;
+    if (row >= 0 && !cfg_menu_offered(s, row, value))
+        snprintf(value, cap, "%s", cfg_store_default(s, option));
+    return waits;
+}
+
 // doc: docs/dev/reference/settings.md#when-a-row-is-shown
 static CfgShown shown(CfgStore *s, const CfgRow *r, int *rule, int *about) {
     for (int k = 0; k < r->nrules; k++) {
@@ -72,7 +83,7 @@ static CfgShown shown(CfgStore *s, const CfgRow *r, int *rule, int *about) {
             continue;
         }
         char v[256];
-        cfg_store_shown(s, u->option, v, sizeof v);
+        menu_value(s, u->option, v, sizeof v);
         const CfgOption *o = &cfg_store_table(s)->options[u->option];
         int in = 0;
         for (int i = 0; i < u->nvalues; i++) in |= same_value(o, v, u->values[i]);
@@ -140,7 +151,7 @@ void cfg_menu_row_state(CfgStore *s, int row, CfgRowState *out) {
     if (r->preset) preset_state(s, r->preset, out);
     if (r->option < 0) return;
     const CfgOption *o = &t->options[r->option];
-    out->pending_restart = cfg_store_shown(s, r->option, out->value, sizeof out->value);
+    out->pending_restart = menu_value(s, r->option, out->value, sizeof out->value);
     out->at_default = same_value(o, out->value, cfg_store_default(s, r->option));
     cfg_store_from(s, r->option, out->from, sizeof out->from);
     if (r->kind == CFG_KIND_LINK) out->value_text = out->at_default ? r->value_default : r->value_changed;
@@ -163,15 +174,6 @@ int cfg_menu_offered(CfgStore *s, int row, const char *value) {
     return 1;   // not one of its choices: a list's item, a slider's number, a command line's own value
 }
 
-// The row's value as the menu shows it is listed even when not offered: the row names the saved choice (a run that
-// cannot use it says so in the help pane) and the player moves away from it; once left, it is not offered again.
-static int is_shown(CfgStore *s, int row, const char *value) {
-    CfgRowState st;
-    cfg_menu_row_state(s, row, &st);
-    const CfgTable *t = cfg_store_table(s);
-    return same_value(&t->options[t->rows[row].option], st.value, value);
-}
-
 int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap) {
     const CfgTable *t = cfg_store_table(s);
     if (row < 0 || row >= t->nrows) return 0;
@@ -192,7 +194,7 @@ int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap) {
         return n;
     }
     for (int c = 0; c < r->nchoices; c++) {
-        if (!offered(s, &r->choices[c]) && !is_shown(s, row, r->choices[c].value)) continue;
+        if (!offered(s, &r->choices[c])) continue;
         if (n < cap) {
             out[n] = (CfgChoiceItem){.label = r->choices[c].label, .help = r->choices[c].help};
             snprintf(out[n].value, sizeof out[n].value, "%s", r->choices[c].value);
@@ -216,7 +218,7 @@ CfgSetResult cfg_menu_set(CfgStore *s, int row, const char *value, char *why, si
     if (r->preset) return preset_set(s, r, value, why, cap);
     if (r->option < 0) return snprintf(why, cap, "%s has no value to set", r->id), CFG_SET_NO_VALUE;
     if (!cfg_store_valid(s, r->option, value, why, cap)) return CFG_SET_BAD_VALUE;
-    if (!cfg_menu_offered(s, row, value) && !is_shown(s, row, value))
+    if (!cfg_menu_offered(s, row, value))
         return snprintf(why, cap, "[not-offered] %s: %s cannot run on this PC now", r->id, value), CFG_SET_BAD_VALUE;
     return cfg_store_choose(s, r->option, value) ? CFG_SET_DONE : CFG_SET_SAME;
 }

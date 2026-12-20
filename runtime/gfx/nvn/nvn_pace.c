@@ -23,16 +23,18 @@
 #include "base/cfg_table.h"
 #include "base/log.h"
 
+static uint64_t period(const NvnPace *p) { return p->period ? p->period : NVN_PERIOD_NS; }
+
 uint64_t nvn_pace_slot(NvnPace *p, uint64_t now, int interval) {
     if (!interval) return p->phase = now;
-    uint64_t want = p->phase + (uint64_t)interval * NVN_PERIOD_NS;
-    if (!p->phase || now >= want + NVN_PERIOD_NS) {   // the first present, or a period late: a new phase
+    uint64_t want = p->phase + (uint64_t)interval * period(p);
+    if (!p->phase || now >= want + period(p)) {   // the first present, or a period late: a new phase
         if (p->phase) p->phase_restarts++;
         return p->phase = now;
     }
     if (now <= want) return p->phase = want;
     p->late++;
-    return p->phase = want + NVN_PERIOD_NS;
+    return p->phase = want + period(p);
 }
 
 uint64_t nvn_pace_target(uint64_t cost_ns) {
@@ -45,9 +47,9 @@ uint64_t nvn_pace_target(uint64_t cost_ns) {
 uint64_t nvn_pace_follow(NvnPace *p, uint64_t now, int interval, uint64_t target, int acquire_waited) {
     if (!interval) return p->phase = now;
     if (!p->phase) return p->phase = now + target;
-    uint64_t want = p->phase + (uint64_t)interval * NVN_PERIOD_NS;
+    uint64_t want = p->phase + (uint64_t)interval * period(p);
     if (now > want) {   // late: a target after the present, the phase from now on (no picture held two periods)
-        if (now >= want + NVN_PERIOD_NS) p->phase_restarts++;
+        if (now >= want + period(p)) p->phase_restarts++;
         else p->late++;
         return p->phase = now + target;
     }
@@ -62,6 +64,17 @@ uint64_t nvn_pace_follow(NvnPace *p, uint64_t now, int interval, uint64_t target
     else if (move < 0) p->moved_later++;
     p->moved_ns -= move;
     return p->phase = (uint64_t)((int64_t)want - move);
+}
+
+// doc: docs/dev/reference/frame-pipeline.md#pacing-after-steps-without-a-picture
+uint64_t nvn_pace_after_skip(NvnPace *p, uint64_t now, int interval, uint64_t target) {
+    if (!interval) return p->phase = now;
+    if (!p->phase) return p->phase = now + target;
+    uint64_t want = p->phase + (uint64_t)interval * period(p);
+    if (now <= want) return p->phase = want;
+    if (now >= want + period(p)) p->phase_restarts++;
+    else p->late++;
+    return p->phase = now + target;
 }
 
 // ---- the setting: the module's copy, set by its applier (any thread: the menu's, the settings file's)

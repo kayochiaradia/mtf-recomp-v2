@@ -295,9 +295,9 @@ class VendorSetupTest(unittest.TestCase):
         self.assertFalse(optional.live or optional.inputs or optional.needs)
 
     def test_repeated_option_groups_accumulate_without_implicit_consent(self):
-        args = parse(["--install", ".", "--vendor", "dlss", "--vendor", "fsr", "--accept-licenses", "amd"])
-        self.assertEqual(args.vendor, ["dlss", "fsr"])
-        self.assertEqual(args.accept_licenses, ["amd"])
+        args = parse(["--install", ".", "--vendor", "dlss", "--vendor", "fsr,xess", "--accept-licenses", "amd,intel"])
+        self.assertEqual(args.vendor, ["dlss", "fsr", "xess"])
+        self.assertEqual(args.accept_licenses, ["amd", "intel"])
 
 
     def test_staged_licence_and_loader_stay_private_when_last_file_fails(self):

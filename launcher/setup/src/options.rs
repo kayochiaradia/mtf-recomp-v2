@@ -58,14 +58,18 @@ impl Options {
                 Some("--install") => install = Some(PathBuf::from(value()?)),
                 Some("--data") => data = Some(PathBuf::from(value()?)),
                 Some("--game") => game = Some(PathBuf::from(value()?)),
+                Some(s) if s.starts_with("--game=") => {
+                    let path = s.strip_prefix("--game=").filter(|p| !p.is_empty()).ok_or_else(bad)?;
+                    game = Some(PathBuf::from(path));
+                }
                 Some("--language") => lang = Some(value()?.to_string_lossy().into_owned()),
                 Some("--force" | "--from" | "--cancel-file") => extra.extend([arg.clone(), value()?]),
                 Some("--remove-vendor") => extra.push(arg.clone()),
                 Some("--vendor" | "--accept-licenses") => {
                     for item in value()?.to_string_lossy().split(',') {
-                        if arg == "--vendor" && matches!(item, "fsr" | "dlss" | "none") {
+                        if arg == "--vendor" && matches!(item, "fsr" | "dlss" | "xess" | "none") {
                             engines.insert(item.into());
-                        } else if arg == "--accept-licenses" && matches!(item, "amd" | "nvidia") {
+                        } else if arg == "--accept-licenses" && matches!(item, "amd" | "nvidia" | "intel") {
                             licenses.insert(item.into());
                         } else {
                             return Err(bad());
@@ -86,24 +90,30 @@ impl Options {
             install.unwrap_or_else(|| if mode == Mode::Window { package::default_folder(root) } else { root.into() });
         let install = std::path::absolute(install)?;
         let game = game.map(std::path::absolute).transpose()?;
-        let data = data
-            .or_else(|| env_data.filter(|v| !v.is_empty()).map(PathBuf::from))
-            .or_else(|| {
-                let managed = install.join("recompdata");
-                let managed_status = mode == Mode::Status
-                    && !install.join("game/ready.json").is_file()
-                    && managed.join("game/ready.json").is_file();
-                (mode == Mode::Prepare || managed_status).then_some(managed)
-            })
-            .map(std::path::absolute)
-            .transpose()?;
-        if mode == Mode::Prepare && data.as_ref().is_some_and(|p| p != &install && p != &install.join("recompdata")) {
+        // The launcher owns its data root, which can be outside the portable installation.
+        let managed_data = env_data.filter(|v| !v.is_empty()).map(std::path::absolute).transpose()?;
+        let data = data.or_else(|| managed_data.clone()).map(std::path::absolute).transpose()?;
+        if mode == Mode::Prepare
+            && data != managed_data
+            && data.as_ref().is_some_and(|p| p != &install && p != &install.join("recompdata"))
+        {
             return Err(Failure::new("usage", "--data", 110));
         }
         Ok(Self { mode, install, data, game, lang, extra, engines, licenses })
     }
-    pub fn data(&self) -> &Path {
-        self.data.as_deref().unwrap_or(&self.install)
+    /// The user may change the destination after parsing. Repair, Play and --status must follow the
+    /// completed copy there, just like folders_decide when the player opens the program directly.
+    pub fn data(&self) -> PathBuf {
+        if let Some(path) = &self.data {
+            return path.clone();
+        }
+        let managed = self.install.join("recompdata");
+        if !self.install.join("game/ready.json").is_file()
+            && (self.mode == Mode::Prepare || managed.join("game/ready.json").is_file())
+        {
+            return managed;
+        }
+        self.install.clone()
     }
     pub fn args(&self) -> Vec<OsString> {
         let mut args =
@@ -112,11 +122,29 @@ impl Options {
             args.extend(["--game".into(), p.as_os_str().into()]);
         }
         args.extend(self.extra.clone());
-        for (engine, vendor) in [("fsr", "amd"), ("dlss", "nvidia")] {
+        for (engine, vendor) in [("fsr", "amd"), ("dlss", "nvidia"), ("xess", "intel")] {
             if self.engines.contains(engine) && self.licenses.contains(vendor) {
                 args.extend(["--vendor".into(), engine.into(), "--accept-licenses".into(), vendor.into()]);
             }
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_requested_engines_with_their_own_accepted_license_reach_the_runner() {
+        for (engine, vendor) in [("dlss", "nvidia"), ("fsr", "amd"), ("xess", "intel")] {
+            let requested = ["--vendor", "dlss,fsr,xess", "--accept-licenses", vendor];
+            let opts = Options::parse(requested.map(OsString::from), Path::new("setup"), None).unwrap();
+            let args = opts.args();
+            assert_eq!(&args[4..], ["--vendor", engine, "--accept-licenses", vendor].map(OsString::from));
+        }
+        let missing = ["--vendor", "xess", "--accept-licenses", "nvidia,amd"];
+        let opts = Options::parse(missing.map(OsString::from), Path::new("setup"), None).unwrap();
+        assert_eq!(opts.args().len(), 4);
     }
 }

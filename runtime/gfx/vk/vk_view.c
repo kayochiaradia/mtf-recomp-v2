@@ -99,7 +99,76 @@ int vk_view_supported(const ViewProvider *p, const ViewInput *v) {
            inside(&v->color) && inside(&v->depth) && inside(&v->output) && p->accepts(v);
 }
 
-static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, const ViewInput *v) {
+// At most one optional context. Its size comes from the provider. Do not borrow a window surface or
+// advance a camera history while the menu is visible.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+int vk_view_prepare(ViewSession *s, const ViewProvider *p, VkExtent2D output) {
+    VkExtent2D render;
+    if (s->first.provider || !p->prepare || !p->prepared || !p->render_size || !output.width || !output.height ||
+        !p->render_size(output, &render)) return 0;
+    void *state = p->prepare(render, output);
+    if (!state) return 0;
+    s->first = (ViewPreparation){p, state, render, output};
+    return 1;
+}
+
+static void discard_first(ViewSession *s) {
+    if (s->first.provider) s->first.provider->destroy(s->first.state, 0);
+    s->first = (ViewPreparation){0};
+}
+
+// Only a complete, independently supported scene can claim a ready context. A mismatch or failed
+// prediction takes the ordinary path and never disables the provider.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+static void *take_first(ViewSession *s, const ViewProvider *p, const ViewInput *v) {
+    ViewPreparation *first = &s->first;
+    if (!first->provider) return NULL;
+    if (p != first->provider || v->domain != VIEW_LINEAR || v->depth_direction != VIEW_NEAR_AT_ZERO ||
+        v->exposure_mode != VIEW_AUTO_EXPOSURE ||
+        ((p->requirements & VIEW_NEEDS_PROJECTION) && v->planes != VIEW_INFINITE_FAR) ||
+        memcmp(&first->render, &v->color.rect.extent, sizeof first->render) ||
+        memcmp(&first->output, &v->output.rect.extent, sizeof first->output) || !p->prepared(first->state)) {
+        rt_log("vk views: first context unused, expected %ux%u -> %ux%u, actual %ux%u -> %ux%u "
+               "(linear %d, near at zero %d, automatic exposure %d, infinite far %d)",
+               first->render.width, first->render.height, first->output.width, first->output.height,
+               v->color.rect.extent.width, v->color.rect.extent.height, v->output.rect.extent.width,
+               v->output.rect.extent.height, v->domain == VIEW_LINEAR, v->depth_direction == VIEW_NEAR_AT_ZERO,
+               v->exposure_mode == VIEW_AUTO_EXPOSURE, v->planes == VIEW_INFINITE_FAR);
+        discard_first(s);
+        return NULL;
+    }
+    rt_log("vk views: using prepared context for %ux%u -> %ux%u", first->render.width, first->render.height,
+           first->output.width, first->output.height);
+    void *state = first->state;
+    *first = (ViewPreparation){0};
+    return state;
+}
+
+// Brief cutaways interrupt the full-size view for a fraction of a second. Keep only that context,
+// never a borrowed image or a camera still being built. An idle context is unusable until its last
+// submission has completed. A reset is mandatory even if the caller reports a continuous view.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+static void leave(ViewSession *s, ViewHistory *h) {
+    if (!h->provider) return;
+    if (s->window.width && h->provider->needs_history && h->camera && h->last_submission &&
+        h->family == VIEW_SCENE && !memcmp(&h->sizes[5], &s->window, sizeof s->window)) {
+        release(&s->idle);
+        s->idle = *h;
+        s->remaining = VK_VIEW_KEEP_FRAMES;
+        *h = (ViewHistory){0};
+    } else release(h);
+}
+
+static int matches(const ViewHistory *h, const ViewProvider *p, const ViewInput *v,
+                   const VkExtent2D sizes[6], const VkFormat formats[3]) {
+    return h->provider == p && h->camera == v->camera && h->domain == v->domain && h->family == v->family &&
+        (!(p->requirements & VIEW_NEEDS_PROJECTION) || h->planes == (int)v->planes) &&
+        h->exposure_mode == (int)v->exposure_mode && h->depth_direction == v->depth_direction &&
+        h->clip_minus_one == v->clip_minus_one && !memcmp(h->sizes, sizes, sizeof h->sizes) &&
+        !memcmp(h->formats, formats, sizeof h->formats);
+}
+
+static int evaluate(ViewSession *s, ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, const ViewInput *v) {
     if (!vk_view_supported(p, v)) {
         release(h);
         return 0;
@@ -107,12 +176,23 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
     VkExtent2D sizes[] = {v->color.extent, v->color.rect.extent, v->depth.extent, v->depth.rect.extent,
                           v->output.extent, v->output.rect.extent};
     VkFormat formats[] = {v->color.format, v->depth.format, v->output.format};
-    if (h->provider != p || h->camera != v->camera || h->domain != v->domain || h->family != v->family ||
-        (p->requirements & VIEW_NEEDS_PROJECTION && h->planes != (int)v->planes) ||
-        h->exposure_mode != (int)v->exposure_mode || h->depth_direction != v->depth_direction || h->clip_minus_one != v->clip_minus_one ||
-        memcmp(h->sizes, sizes, sizeof sizes) || memcmp(h->formats, formats, sizeof formats)) {
-        release(h);
-        if (!p->init(v, &h->state)) {
+    int reset = v->cut == VIEW_FIRST_AFTER_CUT;
+    if (!matches(h, p, v, sizes, formats)) {
+        if (memcmp(&h->sizes[5], &v->output.rect.extent, sizeof s->window)) leave(s, h);
+        else release(h);
+        if (s->idle.provider && !memcmp(&v->output.rect.extent, &s->window, sizeof s->window)) {
+            if (s->idle.last_submission <= s->completed && matches(&s->idle, p, v, sizes, formats)) {
+                *h = s->idle;
+                s->idle = (ViewHistory){0};
+                s->reused++;
+                reset = 1;
+            } else release(&s->idle);
+            s->remaining = 0;
+        }
+    }
+    if (!h->provider) {
+        h->state = take_first(s, p, v);
+        if (!h->state && !p->init(v, &h->state)) {
             if (h->state) p->destroy(h->state, 0);
             h->state = NULL;
             return 0;
@@ -124,8 +204,8 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
         memcpy(h->sizes, sizes, sizeof sizes);
         memcpy(h->formats, formats, sizeof formats);
     }
-    if (v->cut == VIEW_FIRST_AFTER_CUT) p->reset(h->state);
-    if (p->pending && p->pending(h->state)) { h->seen = 1; return 0; }
+    if (reset) p->reset(h->state);
+    if (p->pending && p->pending(h->state)) { s->pending++; h->seen = 1; return 0; }
     h->last_submission = v->submission;
     if (p->evaluate(h->state, cb, v)) {
         h->seen = h->evaluated = 1;
@@ -139,7 +219,7 @@ static int evaluate(ViewHistory *h, const ViewProvider *p, VkCommandBuffer cb, c
 int vk_view_evaluate(ViewSession *s, const ViewProvider *p, VkCommandBuffer cb, const ViewInput *v) {
     if (!v->camera) {
         ViewHistory temporary = {0};
-        int ok = evaluate(&temporary, p, cb, v);
+        int ok = evaluate(s, &temporary, p, cb, v);
         release(&temporary);
         return ok;
     }
@@ -147,20 +227,27 @@ int vk_view_evaluate(ViewSession *s, const ViewProvider *p, VkCommandBuffer cb, 
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
         ViewHistory *h = &s->views[i];
         if (h->provider && h->camera == v->camera && h->family == v->family)
-            return !h->evaluated && evaluate(h, p, cb, v);
+            return !h->evaluated && evaluate(s, h, p, cb, v);
         if (!h->provider && !empty) empty = h;
     }
-    return empty && evaluate(empty, p, cb, v);
+    return empty && evaluate(s, empty, p, cb, v);
 }
 
 void vk_view_end_frame(ViewSession *s) {
+    if (s->remaining && (--s->remaining == 0 || memcmp(&s->idle.sizes[5], &s->window, sizeof s->window))) {
+        release(&s->idle);
+        s->remaining = 0;
+    }
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
-        if (!s->views[i].seen) release(&s->views[i]);
+        if (!s->views[i].seen) leave(s, &s->views[i]);
         s->views[i].seen = s->views[i].evaluated = 0;
     }
 }
 
 void vk_view_close(ViewSession *s) {
+    discard_first(s);
+    release(&s->idle);
+    s->remaining = 0;
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) release(&s->views[i]);
 }
 
@@ -177,4 +264,40 @@ void vk_view_collect(ViewRetired **list, uint64_t completed, void (*dispose)(Vie
         *list = camera->next;
         dispose(camera);
     }
+}
+
+// doc: docs/dev/reference/vk-backend.md#temporal-inputs
+int vk_view_whole(const ViewSurface *s, VkExtent2D size, VkImageAspectFlags aspect) {
+    return s->image && s->view && s->whole_image && s->aspect == aspect && !s->mip && !s->layer &&
+           !s->rect.offset.x && !s->rect.offset.y && s->extent.width == size.width &&
+           s->extent.height == size.height && s->rect.extent.width == size.width && s->rect.extent.height == size.height;
+}
+// AMD and Intel require shader-read-only inputs and a GENERAL storage output during dispatch.
+// doc: docs/dev/reference/vk-backend.md#temporal-inputs
+void vk_view_layouts(VkCommandBuffer cb, const ViewInput *v, int entering) {
+    const ViewSurface *inputs[] = {&v->color, &v->depth, &v->motion,
+        v->exposure_mode == VIEW_EXPOSURE_IMAGE ? &v->exposure : NULL, &v->reactive, &v->transparency, &v->output};
+    VkImageMemoryBarrier2 barriers[7];
+    unsigned count = 0;
+    for (unsigned i = 0; i < sizeof inputs / sizeof *inputs; i++) {
+        const ViewSurface *s = inputs[i];
+        if (!s || !s->image) continue;
+        unsigned j = 0;
+        while (j < count && barriers[j].image != s->image) j++;
+        if (j < count) continue;   // the producer can supply a single image for both masks
+        int output = s == &v->output;
+        VkImageLayout layout = output ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkAccessFlags2 access = output ? (VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT) : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        VkAccessFlags2 any = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        barriers[count++] = (VkImageMemoryBarrier2){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+            .srcStageMask = entering ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            .dstStageMask = entering ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            .srcAccessMask = entering ? any : access, .dstAccessMask = entering ? access : any,
+            .oldLayout = entering ? VK_IMAGE_LAYOUT_GENERAL : layout, .newLayout = entering ? layout : VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = s->image, .subresourceRange = {s->aspect, 0, 1, 0, 1}};
+    }
+    VkDependencyInfo dep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                            .imageMemoryBarrierCount = count, .pImageMemoryBarriers = barriers};
+    vkCmdPipelineBarrier2(cb, &dep);
 }

@@ -6,6 +6,11 @@ MTF-Setup prepares one x86-64-v3 installation. The launcher starts the installed
 
 ## Package layout
 
+Linux setup recognises both LunarG's `libshaderc_shared.so.1` and Ubuntu's `libshaderc.so.1`.
+The preflight accepts the same two validators as the translator, the shared SPIRV-Tools
+library or the `spirv-val` program. The compiler remains required. Test with
+`tests/test_setup_units.py` and a real compiler and validator on Linux.
+
 The setup executable finds `tools/setup/run.py` and `tools/python/python.exe` (Linux
 `tools/python/bin/python3`) beside itself. For a checkout, point `MTF_SETUP_PYTHON` at the interpreter and
 `MTF_SETUP_RUNNER` at the script. The working directory does not select tools.
@@ -21,6 +26,16 @@ After requesting cancellation through a unique file, the supervisor can end the 
 `--prepare` streams the RecompLauncher protocol. `--status` queries installed readiness. The default opens the
 window. Supply paths with `--install`, `--data` and `--game`. Step overrides use `--force` and `--from`.
 For a headless vendor download pass both the engine ID and its explicitly accepted vendor ID.
+
+The portable package includes the root `recomplauncher.json`. Its `prepare` entry selects
+`MTF-Setup.exe` on Windows or `mtf-setup` on Linux and passes `--prepare` and a single
+`--game={input:game}` argument. The original two-argument spelling also works. Setup honours
+`RECOMPLAUNCHER_DATA` even outside the installation. The launcher checks both
+`{data}/game/ready.json` and `{data}/game/shaders/shaders.pack`. Play runs `MTF Recomp.exe`
+or `mtf-launcher` in the installation. The data root also contains `config/settings.toml`,
+`save` and `logs`. On Linux, installing a matching file again restores the owner's execute
+permission if it was lost and the source has it. Run the headless integration tests and
+`tests/test_setup_units.py` to verify the arguments and completion paths.
 
 ## Runner contract
 
@@ -61,7 +76,9 @@ Both drawing paths rasterize the same premultiplied triangles. The software pain
 coverage rule at pixel centres, egui's feathered edges and the atlas texture's filter. Presentation
 uses GDI on Windows or a shared-memory bitmap on Linux. The 960×600 logical minimum scales with monitor
 DPI. Tab and Shift-Tab move focus, Enter or Space activate the outlined control, and Escape closes or
-returns from the confirmation. The optional engines start unchecked. File drops and native pickers accept
+returns from the confirmation. The optional engines start unchecked. Windows can present three equal-height cards,
+one per optional runtime. Each shows its files on separate lines and has an independent licence action.
+The child receives only the requested engines with matching accepted vendor IDs. File drops and native pickers accept
 a decrypted file or a folder on the Copy page.
 
 Setup reads `fonts/` and `brand/logo-96.png` beside the executable. Checkout overrides are

@@ -113,6 +113,18 @@ class CommandTests(unittest.TestCase):
             self.assertTrue(launcher_exe.install(built, to))
             self.assertEqual(to.read_bytes(), b"other")
 
+    @unittest.skipUnless(os.name == "posix", "Unix executable permissions")
+    def test_install_repairs_lost_execute_bit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "built", Path(tmp) / "installed"
+            for file in (source, target):
+                file.write_bytes(b"same program")
+            source.chmod(0o755)
+            target.chmod(0o644)
+            self.assertTrue(launcher_exe.install(source, target))
+            self.assertTrue(target.stat().st_mode & 0o100)
+            self.assertFalse(launcher_exe.install(source, target))
+
     def test_failed_copy_preserves_the_installed_program(self):
         def interrupted_copy(source, destination):
             Path(destination).write_bytes(source.read_bytes()[:1])

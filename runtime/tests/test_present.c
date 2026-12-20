@@ -62,6 +62,25 @@ static void t_present_mode(Cpu *c) {
 // kept for leaving it, the row hidden) is ui-appliers'. doc: docs/dev/reference/window.md#the-size
 static void t_window_size(Cpu *c) {
     (void)c;
+    const VkFormat rgba = VK_FORMAT_R8G8B8A8_UNORM, bgra = VK_FORMAT_B8G8R8A8_UNORM;
+    VkExtent2D native = {2560, 1440};
+    VkPictureTransfer p = vk_present_transfer(native, native, rgba, rgba);
+    CHECK(p.copy && !p.bars && !p.scale);
+    CHECK_EQ(p.rect.extent.width, 2560);
+    CHECK_EQ(p.rect.extent.height, 1440);
+    p = vk_present_transfer(native, native, rgba, bgra);
+    CHECK(!p.copy && !p.bars && !p.scale);
+    p = vk_present_transfer(native, (VkExtent2D){1280, 720}, rgba, rgba);
+    CHECK(!p.copy && !p.bars && p.scale);
+    p = vk_present_transfer(native, (VkExtent2D){1024, 768}, rgba, bgra);
+    CHECK(!p.copy && p.bars && p.scale);
+    CHECK(p.rect.offset.y == 96 && p.rect.extent.height == 576);
+    p = vk_present_transfer(native, (VkExtent2D){2561, 1440}, bgra, bgra);
+    CHECK(p.copy && p.bars && !p.scale && p.rect.offset.x == 0);   // one uncovered column on the right
+    p = vk_present_transfer(native, (VkExtent2D){3440, 1440}, bgra, bgra);
+    CHECK(p.copy && p.bars && p.rect.offset.x == 440);
+    p = vk_present_transfer(native, (VkExtent2D){1, 1}, rgba, rgba);
+    CHECK(p.scale && !p.bars && p.rect.extent.height == 1);
     int w = -1, h = -1;
     CHECK(vk_window_size_parse("auto", &w, &h) && w == 0 && h == 0);
     CHECK(vk_window_size_parse("1700x956", &w, &h) && w == 1700 && h == 956);   // a drag's: any size in range
@@ -280,13 +299,13 @@ static void t_provider_slots(Cpu *c) {
     uint64_t call = 1000 * MS, cost = 6 * MS, console = 17, slot = 0;
     const uint64_t margin = NVN_FOLLOW_MARGIN_NS;
     for (int i = 0; i < 64; i++, call += P) {
-        slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
+        slot = vk_present_slot(&g, 1, console, 1, 60000, call, call + cost, cost);
         CHECK_EQ(slot, call + cost + margin);
         vk_present_slot_issued(&g, slot);
     }
     // One isolated 60 ms GPU hitch. Its first feasible tick is four ticks after its normal one.
     // The producer resumes on the first free tick. Everything after the hitch is at steady latency.
-    slot = vk_present_slot(&g, 1, console, 1, call, call + 60 * MS, cost);
+    slot = vk_present_slot(&g, 1, console, 1, 60000, call, call + 60 * MS, cost);
     CHECK_EQ(slot, call + cost + margin + 4 * P);
     CHECK_EQ(g.misses, 1);
     CHECK(g.slack_ns < 0);
@@ -295,7 +314,7 @@ static void t_provider_slots(Cpu *c) {
     call += 4 * P;
     for (int i = 0; i < 120; i++) {
         call += P;
-        slot = vk_present_slot(&g, 1, console, 1, call, call + cost, cost);
+        slot = vk_present_slot(&g, 1, console, 1, 60000, call, call + cost, cost);
         CHECK_EQ(slot - call, cost + margin);
         vk_present_slot_issued(&g, slot);
     }
@@ -309,10 +328,10 @@ static void t_provider_slots(Cpu *c) {
     CHECK_EQ(vk_present_slot_take(&pending, 1, hitch + 3 * P, hitch + 60 * MS, cost), hitch + 4 * P + cost + margin);
     vk_present_slot_issued(&pending, pending.deadline_ns);
     // The following picture cannot meet its bounded slot and the previous issue spacing. It expires.
-    CHECK_EQ(vk_present_slot(&pending, 1, console, 1, hitch + 4 * P, hitch + 4 * P + cost, cost), 0);
+    CHECK_EQ(vk_present_slot(&pending, 1, console, 1, 60000, hitch + 4 * P, hitch + 4 * P + cost, cost), 0);
     for (int i = 5; i < 120; i++) {
         uint64_t present = hitch + i * P;
-        uint64_t at = vk_present_slot(&pending, 1, console, 1, present, present + cost, cost);
+        uint64_t at = vk_present_slot(&pending, 1, console, 1, 60000, present, present + cost, cost);
         CHECK_EQ(at - present, cost + margin);
         vk_present_slot_issued(&pending, at);
     }
@@ -324,29 +343,45 @@ static void t_provider_slots(Cpu *c) {
     // The nominal reserve, at most the jitter margin, trims 0.25 ms after 16 qualifying pictures.
     for (int i = 1; i <= 16; i++) {
         call += P;
-        slot = vk_present_slot(&g, 1, console, 1, call, call + cost - MS, cost - MS);
+        slot = vk_present_slot(&g, 1, console, 1, 60000, call, call + cost - MS, cost - MS);
         CHECK_EQ(g.nominal_ns - call, cost + margin - (i == 16 ? NVN_FOLLOW_STEP_NS : 0));
         if (slot) vk_present_slot_issued(&g, slot);
     }
     // A pause or new session clears the old phase. A late queue lock counts once and cannot shift the grid.
     call += 100 * P;
-    slot = vk_present_slot(&g, 2, console, 2, call, call + cost, cost);
+    slot = vk_present_slot(&g, 2, console, 2, 60000, call, call + cost, cost);
     CHECK_EQ(slot, call + cost + margin);
     CHECK_EQ(g.misses + g.early, 0);
     vk_present_slot_issued(&g, slot + 9 * MS);
     CHECK_EQ(g.misses, 1);
     CHECK_EQ(g.slack_ns, -(int64_t)(9 * MS));
     call += 2 * P;
-    CHECK_EQ(vk_present_slot(&g, 2, console, 2, call, call + cost, cost), slot + 2 * P);
+    CHECK_EQ(vk_present_slot(&g, 2, console, 2, 60000, call, call + cost, cost), slot + 2 * P);
     NvnPace fixed = {0}, before = {0};
     for (int i = 0; i < 20000; i++) {
         int interval = i % 11 == 0 ? 0 : i % 3 == 0 ? 2 : 1;
         call += P + (i % 17 == 0 ? 2 * P : 0);
         console = nvn_pace_slot(&fixed, call, interval);
-        CHECK_EQ(vk_present_slot(&g, 0, console, interval, call, call + cost, cost), slot_before(&before, call, interval));
+        CHECK_EQ(vk_present_slot(&g, 0, console, interval, 60000, call, call + cost, cost), slot_before(&before, call, interval));
     }
-    CHECK_EQ(vk_present_slot(&g, 3, 0, 1, call, call + cost, cost), 0);
+    CHECK_EQ(vk_present_slot(&g, 3, 0, 1, 60000, call, call + cost, cost), 0);
     CHECK_EQ(g.session, 0);
+
+    // At 165 Hz a 60 Hz game's picture that finishes 1 ms late can still be presented this tick.
+    // A late OS issue also leaves a full display refresh before the next picture or its replacement.
+    const uint32_t hz_milli = 165000;
+    uint64_t refresh = 1000000000000ull / hz_milli;
+    call += P;
+    uint64_t late = call + cost + margin + MS;
+    CHECK_EQ(vk_present_slot(&g, 4, 17, 1, hz_milli, call, late, cost), late);
+    vk_present_slot_issued(&g, late + 13 * MS);
+    call += P;
+    slot = vk_present_slot(&g, 4, 17, 1, hz_milli, call, call + cost, cost);
+    CHECK_EQ(slot, late + 13 * MS + refresh);
+    CHECK_EQ(vk_present_slot_take(&g, 1, call, call + cost, cost), slot);
+    vk_present_slot_issued(&g, slot);
+    call += P;
+    CHECK_EQ(vk_present_slot(&g, 4, 17, 1, hz_milli, call, call + cost, cost), call + cost + margin);
 }
 
 // ---- the whole present thread on a made-up clock: pick the oldest submitted picture, wait for its work, decide its
@@ -399,7 +434,7 @@ static void sim_run(const SimStream *s, int estimate_p95, PlatVrr vrr, SimRun *o
         vk_present_cost_sample(&costs, s->done[i] - s->call[i]);
         uint64_t est = estimate_p95 ? costs.p95 : costs.p80;
         int use_grid = vk_present_wait(vrr, VK_PRESENT_MODE_FIFO_KHR, LAT_DISPLAY_SLOT, 1, 0) == VK_WAIT_PROVIDER;
-        uint64_t slot = use_grid ? vk_present_slot(&grid, 1, 17, 1, s->call[i], now, est) : now;
+        uint64_t slot = use_grid ? vk_present_slot(&grid, 1, 17, 1, 60000, s->call[i], s->done[i], est) : now;
         if (!slot) {
             if (i >= SIM_WARMUP) o->expired++;
             free_at = now, i++;

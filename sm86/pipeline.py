@@ -68,7 +68,8 @@ class Pipeline:
         if stop is not None:
             return self._fail(r, "decode", f"word {len(insns)} decodes to no single class: {stop.status}")
         try:
-            tr = translate(sph, insns, shader.stage, shader.compute_shape, shader.c1, self.opts)
+            tr = translate(sph, insns, shader.stage, shader.compute_shape, shader.c1, self.opts,
+                           shader.compute_textures)
         except Unsupported as e:
             return self._fail(r, "translate", str(e))
         r.glsl, r.flow, r.structured = tr.glsl, tr.flow, tr.structured

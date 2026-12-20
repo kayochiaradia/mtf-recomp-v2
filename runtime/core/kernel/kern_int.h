@@ -48,9 +48,10 @@ struct RtThread {
     // waiting
     int wait_kind, cancel;
     atomic_int woken;
-    atomic_int polling;                // cleared under G when the owner changes or gives up its core
-    int has_pollers;                   // owner had a polling waiter since last taking its core (G)
+    atomic_int polling;                // only the waiting host thread can start a poll
+    int has_pollers;                   // a poller joined this owner or followed a mutex transfer (G)
     uint64_t handover_start_ns;        // successful mutex grant, consumed on return to a core (G)
+    uint64_t unlock_request_ns;        // ArbitrateUnlock entry of the matching successful grant (G)
     _Atomic uint32_t wait_result;
     int wait_index;
     WaitNode nodes[MAX_WAIT_OBJS];
@@ -59,7 +60,9 @@ struct RtThread {
     uint32_t key_value;                // the tag to write when the mutex is handed over
     uint64_t cv_key;
     RtThread *lock_owner;              // WK_MUTEX: the owner it waits on
-    RtThread *wnext;                   // in kq (mutex, condvar and arbiter waiters)
+    RtThread *mutex_waiters;           // threads waiting for mutexes owned by this thread
+    RtThread *wnext, **wlink;          // next waiter and link pointing to this one, NULL when unlinked
+    uint64_t wseq;                     // arrival order, unchanged by a transfer between queues
     // virtual cores
     uint64_t cseq;                     // (the preemption request is cpu->preempt, which rt_dispatch reads)
     RtThread *cnext;
@@ -73,6 +76,7 @@ struct RtThread {
 };
 
 void kern_lock(void);
+uint64_t kern_wait_clock(void);        // zero while wait statistics are off
 void kern_unlock(void);
 RtThread *kern_thread_of(Cpu *c);
 
@@ -94,6 +98,8 @@ void thread_exit_self(void) __attribute__((noreturn));
 // Returns 1 when woken, 0 on timeout.
 int thread_sleep_locked(RtThread *t, int64_t timeout_ns);
 void thread_wake_locked(RtThread *t, uint32_t result);
+void thread_transfer_poll_locked(RtThread *waiter, RtThread *owner);
+int thread_owner_resuming_locked(const RtThread *owner);
 void core_put_locked(RtThread *t);
 void core_take_locked(RtThread *t);
 void core_checkpoint(RtThread *t);                                 // G not held

@@ -5,6 +5,7 @@
 #include "game.h"
 #include "loader/module.h"
 
+// The caller reserves the guest addresses with mem_init before setting up graphics.
 // Creates the process from build/game/<version> (game_dir) and runs it; never returns (the process ends through
 // kern_exit_process).
 void boot_game(const GameGlue *g, const char *game_dir) __attribute__((noreturn));

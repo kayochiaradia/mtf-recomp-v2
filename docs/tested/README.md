@@ -6,6 +6,8 @@ builds the project had then (`avx2` and `noavx2`); since that day it builds one,
 
 ## Graphics (phase 5c, the Vulkan back end)
 
+[Court coverage and rendering](courts.md) records the 2026-12-18 match checks, GTAO comparisons and moving-line tests.
+
 | Date | Machine | GPU, driver | System | What ran | Result |
 |---|---|---|---|---|---|
 | 2026-12-07 | i9-11900K, 64 GB | RTX 5080 (discrete), NVIDIA 621.47, Vulkan 1.4.357 | Windows 11 Pro 10.0.26200 | every self-test, both CPU variants (`avx2` 64 tests / 2,197 checks, `noavx2` 64 / 2,176; 0 failed); `gfx-vk-replay` in import, mirror and copy pool modes under the validation layer | pass; 0 validation messages |

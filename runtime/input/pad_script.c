@@ -34,7 +34,7 @@ static int number(const char *it, const char *name, double lo, double hi, double
     if (strncmp(it, name, n)) return 0;
     char *end;
     *v = strtod(it + n, &end);
-    return !*end && *v >= lo && *v <= hi ? 1 : -1;
+    return end != it + n && !*end && *v >= lo && *v <= hi ? 1 : -1;
 }
 
 static int parse_key(const char *it, Step *st) {
@@ -69,6 +69,7 @@ static int parse_item(const char *it, PadState *s) {
     return 0;
 }
 
+// doc: docs/dev/reference/input.md#pad-scripts
 static void load(Script *sc, const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) rt_fatal("pad script %s: cannot open it", path);
@@ -84,7 +85,11 @@ static void load(Script *sc, const char *path) {
         char *end;
         double at = strtod(t, &end);
         char *what = strtok(NULL, " \t\r\n");
-        if (*end || at < last || !what) rt_fatal("pad script %s:%d: want `<seconds, not going back> <what>`", path, no);
+        // 2^64 is exact as a double. UINT64_MAX would round up to the first invalid timestamp.
+        if (*end || !(at >= last && at * 1e9 < 0x1p64) || !what || strtok(NULL, " \t\r\n"))
+            rt_fatal("pad script %s:%d: expected increasing or equal seconds and one control field", path, no);
+        if (*what == '+' || what[strlen(what) - 1] == '+' || strstr(what, "++"))
+            rt_fatal("pad script %s:%d: empty control", path, no);
         last = at;
         Step st = {.at_ns = (uint64_t)(at * 1e9), .s = {.connected = 1, .battery = PAD_BATTERY_UNKNOWN}};
         if (strcmp(what, "-"))
@@ -94,6 +99,7 @@ static void load(Script *sc, const char *path) {
         if (!(sc->steps = realloc(sc->steps, (size_t)(sc->n + 1) * sizeof *sc->steps))) rt_fatal("pad script: out of memory");
         sc->steps[sc->n++] = st;
     }
+    if (ferror(f)) rt_fatal("pad script %s: read failed after line %d", path, no);
     fclose(f);
     rt_log("input: pad script %s, %d steps", path, sc->n);
 }

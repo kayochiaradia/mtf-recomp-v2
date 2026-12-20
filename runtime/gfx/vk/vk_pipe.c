@@ -15,19 +15,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <nmmintrin.h>
 
 #include "base/cfg.h"
 #include "vk_int.h"
+#include "vk_court.h"
 
 typedef struct PipeEntry { VkGfxKey key; uint64_t cs; VkPipe p; struct PipeEntry *next; } PipeEntry;
 typedef struct LayoutEntry {
-    uint64_t shader[6];
     VkShaderStageFlags push;   // the stage a viewport correction is pushed to (a vp_fix pipeline's layout); 0 none
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
     uint32_t nwrites;
     int push_descriptors;
     struct LayoutEntry *next;
+    uint32_t binding[];   // count 1, no immutable samplers. Binding number, stage and type are the variable fields.
 } LayoutEntry;
 
 // A graphics pipeline by translation: being made by one thread (others wait), or made (its pipeline, or none when
@@ -52,7 +54,7 @@ enum { BUCKETS = 4096 };
 static PipeEntry *g_pipes[BUCKETS], *g_last_graphics;
 static CsEntry *g_cs_tab[256];
 static MadeEntry *g_made_tab[BUCKETS];
-static LayoutEntry *g_layouts;
+static LayoutEntry *g_layouts[BUCKETS];
 static PlatMutex g_made_lock;            // g_made_tab, g_layouts, the counters of waits; never held while making one
 static PlatCond g_made_cond;             // an entry was made
 static uint64_t g_waits, g_wait_ns, g_wait_max, g_used;   // draws that waited for one being made ahead; took one
@@ -61,6 +63,7 @@ static VkPipelineCache g_cache;
 // every pipeline put into the cache, ahead too (the saver's).
 static uint64_t g_made, g_made_all, g_failed, g_ns, g_max_ns, g_cache_loaded;
 static char g_cache_path[1200];
+static int g_saved;
 // Pipelines are made into g_cache holding g_cache_use shared; a save copies the cache's data holding it exclusive, so
 // no pipeline is being made into the cache while the driver reads it. Vulkan allows both at once, but Intel's Windows
 // driver crashed on it (totk-pc-recomp issue 681): the lock is taken on every driver. Lock order: g_save_lock, then
@@ -70,14 +73,21 @@ static PlatMutex g_save_lock;            // one save at a time
 static uint64_t g_last_new_ns;           // when the last pipeline was made (plat_now_ns)
 static size_t g_cache_bytes;             // the cache's size as last read from the file or written to it
 
-static uint64_t key_hash(const void *k, size_t n) {
-    const uint8_t *p = k;
-    uint64_t h = 0xcbf29ce484222325ull;
-    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
-    return h;
+// CRC32C selects an in-memory bucket. Both tables compare the complete key before returning a pipeline.
+// doc: docs/dev/reference/vk-pipelines.md#dynamic-state-and-the-key
+static uint32_t key_hash(const VkGfxKey *key) {
+    _Static_assert(sizeof *key % sizeof(uint64_t) == 0, "hash every byte of the graphics key");
+    const uint8_t *bytes = (const uint8_t *)key;
+    uint64_t crc = 0;
+    for (size_t offset = 0; offset < sizeof *key; offset += sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, bytes + offset, sizeof word);
+        crc = _mm_crc32_u64(crc, word);
+    }
+    return (uint32_t)crc;
 }
 
-static VkDescriptorType desc_type(int kind) {
+VkDescriptorType vk_pipe_desc_type(int kind) {
     switch (kind) {
     case VKB_UNIFORM_BANK:
     case VKB_VIEWPORT_FIX: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -96,25 +106,30 @@ static VkShaderStageFlags push_stage(const VkGfxKey *k, VkShader *const st[6]) {
     return k->vp_fix && st[0] ? vk_shader_vk_stage(last_raster_stage(st)) : 0;
 }
 
-// The layout of a program, by its translations (their bindings are the same for every game shader with the key) and
-// the stage a correction is pushed to (push: a vp_fix pipeline's own layout, with one vec4 at offset 0); the replay
-// thread and the prewarm's threads ask for it.
+// A program's layout depends on its descriptor interface and push range. Sharing identical layouts lets
+// programs reuse either stage library and avoids a linear search through tens of thousands of programs.
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
 static LayoutEntry *layout_for(VkShader *const st[6], VkShaderStageFlags push) {
-    uint64_t ids[6] = {0};
-    for (int k = 0; k < 6; k++) ids[k] = st[k] ? st[k]->tid : 0;
+    uint32_t sig[6 * VK_STAGE_BINDINGS], n = 0, hash = push;
+    for (int k = 0; k < 6; k++)
+        for (int i = 0; st[k] && i < st[k]->nbind; i++) {
+            const VkBinding *b = &st[k]->bind[i];
+            sig[n] = b->binding | ((uint32_t)st[k]->stage << 16) | ((uint32_t)vk_pipe_desc_type(b->kind) << 24);
+            hash = _mm_crc32_u32(hash, sig[n++]);
+        }
+    size_t bytes = n * sizeof *sig;
+    LayoutEntry **bucket = &g_layouts[hash & (BUCKETS - 1)];
     plat_mutex_lock(&g_made_lock);
-    LayoutEntry *e = g_layouts;
-    while (e && (memcmp(e->shader, ids, sizeof ids) || e->push != push)) e = e->next;
+    LayoutEntry *e = *bucket;
+    while (e && (e->push != push || e->nwrites != n || memcmp(e->binding, sig, bytes))) e = e->next;
     if (!e) {
         VkDescriptorSetLayoutBinding b[6 * VK_STAGE_BINDINGS];
-        uint32_t n = 0;
-        for (int k = 0; k < 6; k++)
-            for (int i = 0; st[k] && i < st[k]->nbind; i++)
-                b[n++] = (VkDescriptorSetLayoutBinding){st[k]->bind[i].binding, desc_type(st[k]->bind[i].kind), 1,
-                                                        vk_shader_vk_stage(st[k]->stage), NULL};
-        e = calloc(1, sizeof *e);
+        for (uint32_t i = 0; i < n; i++)
+            b[i] = (VkDescriptorSetLayoutBinding){sig[i] & 65535, (VkDescriptorType)(sig[i] >> 24), 1,
+                                                   vk_shader_vk_stage((sig[i] >> 16) & 255), NULL};
+        e = calloc(1, sizeof *e + bytes);
         if (!e) rt_fatal("vk pipe: no memory for a pipeline layout");
-        memcpy(e->shader, ids, sizeof ids);
+        memcpy(e->binding, sig, bytes);
         e->push = push;
         VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, n, b};
         e->push_descriptors = n && n <= g_vk.caps.max_push_descriptors && vkCmdPushDescriptorSetKHR;
@@ -125,7 +140,7 @@ static LayoutEntry *layout_for(VkShader *const st[6], VkShaderStageFlags push) {
                                          push ? 1u : 0u, push ? &pc : NULL};
         VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &li, NULL, &e->layout));
         e->nwrites = n;
-        e->next = g_layouts, g_layouts = e;
+        e->next = *bucket, *bucket = e;
     }
     plat_mutex_unlock(&g_made_lock);
     return e;
@@ -141,8 +156,7 @@ static VkPipelineShaderStageCreateInfo stage_info(VkShader *s, VkShaderModule m,
                                                   VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *sub) {
     VkPipelineShaderStageCreateInfo i = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     i.stage = vk_shader_vk_stage(s->stage), i.module = m, i.pName = "main", i.pSpecializationInfo = spec;
-    if (s->warp32 && g_vk.caps.subgroup_size != 32 && g_vk.caps.subgroup_ctl &&
-        (g_vk.caps.subgroup_req_stages & i.stage)) {
+    if (s->pin_warp32) {
         *sub = (VkPipelineShaderStageRequiredSubgroupSizeCreateInfo){
             VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, NULL, 32};
         i.pNext = sub;
@@ -150,14 +164,36 @@ static VkPipelineShaderStageCreateInfo stage_info(VkShader *s, VkShaderModule m,
     return i;
 }
 
+static VkResult cached_compute(const VkComputePipelineCreateInfo *info, VkPipeline *out) {
+    plat_rw_lock_shared(&g_cache_use);
+    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, info, NULL, out);
+    plat_rw_unlock_shared(&g_cache_use);
+    return r;
+}
+
+static void cache_added(void) {
+    __atomic_store_n(&g_last_new_ns, plat_now_ns(), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_made_all, 1, __ATOMIC_RELAXED);
+}
+
+// Host passes use the same driver cache and exclusion against saving, without creating guest key records.
+// doc: docs/dev/reference/vk-pipelines.md#post-processing
+VkPipeline vk_pipe_post_compute(const VkComputePipelineCreateInfo *info) {
+    VkPipeline result = VK_NULL_HANDLE;
+    VkResult r = cached_compute(info, &result);
+    if (r != VK_SUCCESS) {
+        rt_log("vk pipe: post-processing pipeline unavailable: %s", vk_result_name(r));
+        return VK_NULL_HANDLE;
+    }
+    cache_added();
+    return result;
+}
+
 // After making a pipeline. ahead: on a prewarm thread (counted there; its failure is made again by the draw);
 // otherwise on the replay thread (its own counts, a hitch past 17 ms).
 static void timed(uint64_t t0, VkResult r, const char *what, const char *key, int ahead) {
     uint64_t ns = plat_now_ns() - t0;
-    if (r == VK_SUCCESS) {
-        __atomic_store_n(&g_last_new_ns, plat_now_ns(), __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_made_all, 1, __ATOMIC_RELAXED);
-    }
+    if (r == VK_SUCCESS) cache_added();
     if (ahead) {
         if (r != VK_SUCCESS)
             rt_log("vk pipe: making a %s pipeline (%s) ahead of its draw failed: %s; its draw makes it", what, key,
@@ -175,21 +211,32 @@ static void timed(uint64_t t0, VkResult r, const char *what, const char *key, in
     }
 }
 
-// The module stage i uses in this pipeline: a variant when the vertex formats or the stage before need one
-// (vk-pipelines.md#module-variants), or when it is the last before the rasteriser of a vp_fix pipeline
-// (vk-caps.md#viewport-limits). VK_NULL_HANDLE: that position variant cannot be made.
-static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey *k) {
+// doc: docs/dev/reference/vk-caps.md#clip-depth
+unsigned vk_pipe_position_fixes(const VkGfxKey *k) {
+    unsigned fixes = k->vp_fix ? VK_POSITION_XY : 0;
+    if (k->depth_minus_one && !g_vk.caps.depth_clip_control) fixes |= VK_POSITION_Z;
+    return fixes;
+}
+
+void vk_pipe_integer_attributes(const VkGfxKey *k, const VkShader *vs, VkSpirvChange *c) {
+    for (uint32_t loc = 0; loc < 16; loc++) {
+        if (!(vs->inputs_mask >> loc & 1)) continue;
+        uint32_t w = k->vattr[loc];
+        int kind = vk_format_int_kind(vk_state_vertex_format((int)vk_state_field(VKS_VATTR_FORMAT, (const uint8_t *)&w)));
+        c->uint_in |= (kind == 1) << loc, c->sint_in |= (uint32_t)(kind == 2) << loc;
+    }
+}
+
+// Only the last stage can correct Position. Earlier stages pass the game's coordinates on unchanged.
+static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey *k, const VkProgramRec *program) {
     static int init_in = -1;   // --vk-unwritten-inputs: a demoted input reads (0, 0, 0, 1), as on the console
     int in = __atomic_load_n(&init_in, __ATOMIC_RELAXED);   // the replay and the prewarm's threads
     if (in < 0) __atomic_store_n(&init_in, in = (int)cfg_int("vk-unwritten-inputs"), __ATOMIC_RELAXED);
-    VkSpirvChange c = {.init_in = (uint32_t)in, .fix_position = k->vp_fix && i == last_raster_stage(st)};
+    VkSpirvChange c = {.init_in = (uint32_t)in};
+    if (i == last_raster_stage(st)) c.fix_position = vk_pipe_position_fixes(k);
     if (i == 0) {   // integer attribute formats: integer inputs
-        for (uint32_t loc = 0; loc < 16; loc++) {
-            if (!(st[0]->inputs_mask >> loc & 1)) continue;
-            uint32_t w = k->vattr[loc];
-            int kind = vk_format_int_kind(vk_state_vertex_format((int)vk_state_field(VKS_VATTR_FORMAT, (const uint8_t *)&w)));
-            c.uint_in |= (kind == 1) << loc, c.sint_in |= (uint32_t)(kind == 2) << loc;
-        }
+        if (program) c.uint_in = program->uint_inputs & st[0]->inputs_mask;
+        else vk_pipe_integer_attributes(k, st[0], &c);
     } else if (i == 2 && st[2]->passthrough) {   // copies of the generics the stage before writes (and the next reads)
         const VkShader *prev = st[4] ? st[4] : st[0];
         uint32_t written = prev->outputs_generic, read = st[1] ? st[1]->inputs_mask : 0;
@@ -198,7 +245,7 @@ static VkShaderModule stage_module(int i, VkShader *const st[6], const VkGfxKey 
         const VkShader *prev = st[2] ? st[2] : st[4] ? st[4] : st[0];
         uint32_t written = prev->outputs_generic | (st[2] && st[2]->passthrough ? st[1]->inputs_mask : 0);
         c.demote_in = st[1]->inputs_mask & ~written;
-        for (uint32_t t = 0; t < 8; t++)
+        for (uint32_t t = 0; !program && t < 8; t++)
             if ((st[1]->outputs_mask >> (4 * t) & 15) && !k->color_fmt[t]) c.demote_out |= 1u << t;
     }
     return vk_shader_module(st[i], &c);
@@ -245,7 +292,21 @@ static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, cons
                                                   bd, nat, at};
 }
 
-static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipelineLayout layout, int ahead) {
+VkResult vk_pipe_create_cached(const VkGraphicsPipelineCreateInfo *ci, VkPipeline *out) {
+    plat_rw_lock_shared(&g_cache_use);
+    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, ci, NULL, out);
+    plat_rw_unlock_shared(&g_cache_use);
+    if (r == VK_SUCCESS && (ci->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)) cache_added();
+    return r;
+}
+
+typedef struct {
+    const VkProgramRec *record;
+    int restore, status;
+} ProgramBuild;
+
+static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipelineLayout layout, int ahead,
+                                const VkShaderModule *replacement, ProgramBuild *program) {
     VkPipelineShaderStageCreateInfo stages[5];
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub[5];
     VkSpecializationMapEntry me = {0, 0, 4};
@@ -253,12 +314,16 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     uint32_t ns = 0;
     for (int i = 0; i < 5; i++) {
         if (!st[i]) continue;
-        VkShaderModule m = stage_module(i, st, k);
-        if (!m) return VK_NULL_HANDLE;   // a position variant that cannot be made (vk_shader.c said why)
+        VkShaderModule m = replacement ? replacement[i] : stage_module(i, st, k, program ? program->record : NULL);
+        if (!m) {
+            if (program) program->status = -1;
+            return VK_NULL_HANDLE;   // vk_shader.c said why
+        }
         stages[ns] = stage_info(st[i], m, i == 0 ? &spec : NULL, &sub[ns]), ns++;
     }
     VertexInput vin;
-    VkPipelineVertexInputStateCreateInfo vi = vertex_input(k, st[0], &vin);
+    VkPipelineVertexInputStateCreateInfo vi = {0};
+    if (!program) vi = vertex_input(k, st[0], &vin);
     VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
                                                  (VkPrimitiveTopology)k->topology_class};
     VkPipelineTessellationStateCreateInfo ts = {VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO, NULL, 0,
@@ -310,6 +375,10 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     ci.pTessellationState = st[3] || st[4] ? &ts : NULL, ci.pViewportState = &vp, ci.pRasterizationState = &rs;
     ci.pMultisampleState = &ms, ci.pDepthStencilState = &ds, ci.pColorBlendState = &bs, ci.pDynamicState = &dy;
     ci.layout = layout;
+    if (program) {
+        if (program->restore) ci.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        return vk_lib_prepare(&ci, &program->status);
+    }
     VkShaderModule scene = VK_NULL_HANDLE;
     if (k->fxaa_off) {
         scene = vk_fxaa_scene_module();
@@ -318,15 +387,46 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     }
     VkPipeline pipe = VK_NULL_HANDLE;
     uint64_t t0 = plat_now_ns();
-    plat_rw_lock_shared(&g_cache_use);
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, &ci, NULL, &pipe);
-    plat_rw_unlock_shared(&g_cache_use);
+    if (!ahead && !replacement && g_vk.caps.fast_link && vk_lib_compatible(k) && vk_lib_count())
+        pipe = vk_lib_link(&ci);
+    VkResult r = pipe ? VK_SUCCESS : vk_pipe_create_cached(&ci, &pipe);
     if (scene) vkDestroyShaderModule(g_vk.dev, scene, NULL);
     char name[64];
     snprintf(name, sizeof name, "vs %.12s fs %.12s", st[0]->key, st[1] ? st[1]->key : "-");
     timed(t0, r, "graphics", name, ahead);
+    if (scene && !ahead && r == VK_SUCCESS)
+        rt_log("vk pipe: made the local scene sampler outside the game pipeline list (%s)", name);
     if (r == VK_SUCCESS) vk_name(VK_OBJECT_TYPE_PIPELINE, (uint64_t)pipe, "%s", name);
     return r == VK_SUCCESS ? pipe : VK_NULL_HANDLE;
+}
+
+// The shader subsets use no vertex layout or render target. Prepare the common non-MSAA state from
+// the program. A draw must match both rewritten module handles and all relevant fixed state to link.
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
+int vk_pipe_program(const VkProgramRec *program, VkShader *const st[6], int restore) {
+    VkGfxKey k = {.samples = 1, .sample_mask = 1, .polygon_mode = 2, .depth_minus_one = 1, .point_size = 1.0f,
+                  .logic_op = 3, .patch_points = 3, .topology_class = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    if (st[3]) k.topology_class = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    VkPipelineLayout layout = layout_for(st, 0)->layout;
+    ProgramBuild work = {program, restore, 1};
+    // Patch size belongs to the pre-raster subset. Retain the worst result of both observed sizes.
+    if (st[3]) {
+        k.patch_points = 1;
+        make_graphics(&k, st, layout, 1, NULL, &work);
+        k.patch_points = 4;
+    }
+    make_graphics(&k, st, layout, 1, NULL, &work);
+    return work.status;
+}
+
+// No entry in the disk list. These short-lived variants use our fragment shader and the original vertex layout.
+// doc: docs/dev/reference/vk-backend.md#previous-position-vertex-variant
+VkPipeline vk_pipe_motion(const VkGfxKey *original, VkShader *vs, VkPipelineLayout layout, VkShaderModule vertex,
+                          VkShaderModule fragment) {
+    VkShader fs = {.stage = 1, .key = "object-motion"};
+    VkShader *st[6] = {vs, &fs};
+    const VkShaderModule modules[5] = {vertex, fragment};
+    return make_graphics(original, st, layout, 1, modules, NULL);
 }
 
 static MadeEntry *made_find(const VkGfxKey *tk, uint64_t h) {   // g_made_lock held
@@ -345,7 +445,7 @@ static void made_done(MadeEntry *e, VkPipeline p, int ahead) {
 // The pipeline of translation key tk for a draw (the replay thread): made before or ahead, waited for while a prewarm
 // thread makes it, or made here.
 static VkPipeline made_for_draw(const VkGfxKey *tk, VkShader *const st[6], VkPipelineLayout layout) {
-    uint64_t h = key_hash(tk, sizeof *tk), waited = 0;
+    uint64_t h = key_hash(tk), waited = 0;
     plat_mutex_lock(&g_made_lock);
     MadeEntry *e = made_find(tk, h);
     if (e && e->making) {
@@ -370,14 +470,14 @@ static VkPipeline made_for_draw(const VkGfxKey *tk, VkShader *const st[6], VkPip
                waited / 1e6, st[0]->key, st[1] ? st[1]->key : "-");
     if (!make) return p;
     if (!e) rt_fatal("vk pipe: no memory for a pipeline's entry");
-    p = make_graphics(tk, st, layout, 0);
+    p = make_graphics(tk, st, layout, 0, NULL, NULL);
     made_done(e, p, 0);
     return p;
 }
 
 int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns) {
     LayoutEntry *l = layout_for(st, push_stage(tk, st));
-    uint64_t h = key_hash(tk, sizeof *tk);
+    uint64_t h = key_hash(tk);
     plat_mutex_lock(&g_made_lock);
     MadeEntry *e = made_find(tk, h);
     if (e) {
@@ -389,7 +489,7 @@ int vk_pipe_make_ahead(const VkGfxKey *tk, VkShader *const st[6], uint64_t *ns) 
     plat_mutex_unlock(&g_made_lock);
     if (!e) return -1;
     uint64_t t0 = plat_now_ns();
-    VkPipeline p = make_graphics(tk, st, l->layout, 1);
+    VkPipeline p = make_graphics(tk, st, l->layout, 1, NULL, NULL);
     *ns = plat_now_ns() - t0;
     made_done(e, p, 1);
     return p ? 1 : -1;
@@ -403,7 +503,7 @@ void vk_pipe_ahead_stats(uint64_t *waits, uint64_t *wait_ns, uint64_t *wait_max,
 
 VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     if (g_last_graphics && !memcmp(&g_last_graphics->key, k, sizeof *k)) return &g_last_graphics->p;
-    uint64_t h = key_hash(k, sizeof *k);
+    uint64_t h = key_hash(k);
     PipeEntry **b = &g_pipes[h & (BUCKETS - 1)];
     for (PipeEntry *e = *b; e; e = e->next)
         if (!e->cs && !memcmp(&e->key, k, sizeof *k)) {
@@ -422,6 +522,9 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     if (!st[0]) return &e->p;
     LayoutEntry *l = layout_for(st, push_stage(k, st));
     fill_pipe(&e->p, l, st);
+    e->p.court = vk_court_program(k, st[0], st[1]);
+    e->p.roles = vk_program_roles(st);
+    if (e->p.court && !cfg_bool("court-lines")) e->p.court = 0;
     VkGfxKey tk = *k;   // the made table's key: the shaders' translations (vk-pipelines.md#made-ahead)
     for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
     e->p.pipe = made_for_draw(&tk, st, l->layout);
@@ -458,16 +561,16 @@ static int compute_for(VkShader *cs, int ahead, VkPipeline *out, uint64_t *ns) {
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo sub;
     VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = stage_info(cs, cs->module, NULL, &sub), ci.layout = l->layout;
-    if (ci.stage.pNext && cs->workgroup[0] % 32 == 0) ci.stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+    if (cs->pin_warp32 && g_vk.caps.full_subgroups && cs->workgroup[0] % 32 == 0)
+        ci.stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
     uint64_t t0 = plat_now_ns();
     VkPipeline p = VK_NULL_HANDLE;
-    plat_rw_lock_shared(&g_cache_use);
-    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, &p);
-    plat_rw_unlock_shared(&g_cache_use);
+    VkResult r = cached_compute(&ci, &p);
     *ns = plat_now_ns() - t0;
     timed(t0, r, "compute", cs->key, ahead);
     if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
-    else vk_keys_note_compute(cs);   // listed for the next start, which makes it ahead (vk-pipelines.md#the-key-list)
+    // A pack entry prepared speculatively is not an observed dispatch. It is already in the next preload.
+    else if (!ahead) vk_keys_note_compute(cs);
     plat_mutex_lock(&g_made_lock);
     e->pipe = p, e->making = 0, e->retry = ahead && !p;
     plat_cond_broadcast(&g_made_cond);
@@ -501,6 +604,7 @@ VkPipe *vk_pipe_compute(VkShader *cs) {
 // ---- the driver's pipeline cache on disk, one file per device and driver (the driver checks its own header too)
 static void saver_start(void);
 void vk_pipe_cache_load(void) {
+    g_saved = 0;
     const uint8_t *u = g_vk.props.pipelineCacheUUID;
     snprintf(g_cache_path, sizeof g_cache_path,
              "%s/vk-pipelines-%04x-%04x-%08x-%02x%02x%02x%02x%02x%02x%02x%02x.bin", g_vkcfg.cache_dir,
@@ -521,7 +625,6 @@ void vk_pipe_cache_load(void) {
     g_waits = g_wait_ns = g_wait_max = g_used = 0;
     if (cfg_bool("vk-prewarm")) vk_keys_open();   // 0: no list read or written (vk-pipelines.md#the-key-list)
     saver_start();
-    if (cfg_bool("vk-prewarm")) vk_prewarm_start();   // the listed pipelines made ahead (vk-pipelines.md#made-ahead)
 }
 
 void vk_pipe_cache_save_to(const char *path) {
@@ -589,7 +692,7 @@ static int cache_save(int during) {
     return ok;
 }
 
-void vk_pipe_cache_save(void) { cache_save(0); }
+const char *vk_backend_saved_cache(void) { return g_saved ? g_cache_path : NULL; }
 
 // The saver (--vk-cache-autosave 1): a background thread that saves the cache once pipelines were made and none for
 // 5 s (the 500 ms poll is the resolution), so a run that ends without its end (a crash, the process killed) keeps what
@@ -653,9 +756,8 @@ void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max
 
 void vk_pipe_destroy(void) {
     g_last_graphics = NULL;
-    vk_prewarm_stop();   // first: its threads make pipelines into the cache
     saver_stop();
-    vk_pipe_cache_save();
+    g_saved = cache_save(0);
     vk_keys_flush();
     vk_keys_close();
     for (int b = 0; b < BUCKETS; b++) {
@@ -678,13 +780,15 @@ void vk_pipe_destroy(void) {
             if (e->pipe) vkDestroyPipeline(g_vk.dev, e->pipe, NULL);
             free(e);
         }
-    while (g_layouts) {
-        LayoutEntry *l = g_layouts;
-        g_layouts = l->next;
-        vkDestroyPipelineLayout(g_vk.dev, l->layout, NULL);
-        vkDestroyDescriptorSetLayout(g_vk.dev, l->set, NULL);
-        free(l);
-    }
+    vk_lib_destroy();
+    for (int b = 0; b < BUCKETS; b++)
+        while (g_layouts[b]) {
+            LayoutEntry *l = g_layouts[b];
+            g_layouts[b] = l->next;
+            vkDestroyPipelineLayout(g_vk.dev, l->layout, NULL);
+            vkDestroyDescriptorSetLayout(g_vk.dev, l->set, NULL);
+            free(l);
+        }
     if (g_cache) vkDestroyPipelineCache(g_vk.dev, g_cache, NULL);
     g_cache = VK_NULL_HANDLE;
     rt_log("vk pipe: %llu pipelines made in %.1f ms (longest %.1f ms), %llu failed, %llu made in all with those made "

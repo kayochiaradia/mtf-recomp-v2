@@ -105,7 +105,9 @@ static NgxResult create(VkCommandBuffer cb, int feature, NgxParams *p, NgxHandle
     CHECK_EQ(entry(p, "PerfQualityValue")->value.u, 2);
     CHECK_EQ(entry(p, "DLSS.Hint.Render.Preset.Quality")->value.u, 11);
     CHECK_EQ(entry(p, "DLSS.Enable.Output.Subrects")->value.u, 1);
-    CHECK_EQ(entry(p, "DLSS.Feature.Create.Flags")->value.u, expected->exposure_mode == VIEW_AUTO_EXPOSURE ? 75 : 11);
+    unsigned flags = 3 | (expected->exposure_mode == VIEW_AUTO_EXPOSURE ? 64 : 0);
+    if (expected->depth_direction == VIEW_NEAR_AT_ONE) flags |= 8;
+    CHECK_EQ(entry(p, "DLSS.Feature.Create.Flags")->value.u, flags);
     if (fake.deny_create) return 0xbad00011;
     *h = calloc(1, sizeof **h);
     (*h)->id = ++fake.created;
@@ -328,6 +330,72 @@ static void t_fake(Cpu *cpu) {
     cfg_set("dlss-model", preset, "DLSS test");
 }
 
+// Real command pool and fence, fake provider. A menu may supply dimensions, never a frame of history.
+static void t_warm(Cpu *cpu) {
+    if (st_vk_skipped("gfx-vk-dlss-warm")) return;
+    char why[512], mode[64], preset[64], prewarm[16], scale[16];
+    if (!vk_ctx_init(&(VkCtxOptions){0, cfg_bool("vk-validation"), -1}, why, sizeof why)) {
+        rt_say("selftest: DLSS warm-up device: %s", why);
+        CHECK(0);
+        return;
+    }
+    uint64_t messages = vk_backend_validation_count();
+    snprintf(mode, sizeof mode, "%s", cfg_str("upscale-quality"));
+    snprintf(preset, sizeof preset, "%s", cfg_str("dlss-model"));
+    snprintf(prewarm, sizeof prewarm, "%s", cfg_str("vk-prewarm"));
+    snprintf(scale, sizeof scale, "%s", cfg_str("scene-scale"));
+    cfg_set("upscale-quality", "quality", "DLSS test");
+    cfg_set("dlss-model", "k", "DLSS test");
+    cfg_set("scene-scale", "100", "DLSS test");
+    for (int run = 0; run < 10; run++) {
+        int late = run >= 5, scenario = run % 5;
+        cfg_set("vk-prewarm", scenario == 3 ? "0" : "1", "DLSS test");
+        ViewInput v = {.camera = 1, .cut = VIEW_FIRST_AFTER_CUT, .depth_direction = VIEW_NEAR_AT_ZERO,
+            .domain = VIEW_LINEAR, .storage_output = 1, .submission = 1, .jitter_known = 1,
+            .exposure_mode = VIEW_AUTO_EXPOSURE, .pre_exposure = 1,
+            .motion_convention = VIEW_CURRENT_TO_PREVIOUS, .motion_scale = {1, 1},
+            .color = surface(1, VK_FORMAT_R16G16B16A16_SFLOAT, 1903, 1071),
+            .depth = surface(2, VK_FORMAT_D32_SFLOAT, 1903, 1071),
+            .motion = surface(3, VK_FORMAT_R16G16_SFLOAT, 1903, 1071),
+            .output = surface(4, VK_FORMAT_R16G16B16A16_SFLOAT, 1920, 1080)};
+        expected = &v;
+        memset(&fake, 0, sizeof fake);
+        fake.hold = fake.available = 1;
+        fake.init_result = NGX_SUCCESS;
+        fake.deny_create = scenario == 4;
+        CHECK(vk_dlss_prepare(1, load, ""));
+        vk_view_start("dlss");
+        // The first valid extent can arrive on either side of the graphics startup wait.
+        vk_view_present(NULL, 0, (ViewSurface){0}, (ViewSurface){0});
+        if (late) {
+            __atomic_store_n(&fake.hold, 0, __ATOMIC_RELEASE);
+            vk_dlss_join();
+            CHECK(vk_dlss_ready() && !fake.created);
+        }
+        vk_view_present(NULL, 0, v.output, (ViewSurface){0});
+        vk_view_present(NULL, 0, v.output, (ViewSurface){0});
+        __atomic_store_n(&fake.hold, 0, __ATOMIC_RELEASE);
+        vk_dlss_join();
+        CHECK(vk_dlss_ready());
+        CHECK_EQ(fake.created, scenario < 3);
+        CHECK(!fake.evaluations && !menu_status().drawing);
+        if (scenario != 2) {   // also close with a prepared camera which no draw has taken
+            if (scenario == 1) v.depth_direction = VIEW_NEAR_AT_ONE;
+            fake.deny_create = 0;
+            CHECK(submit(&v, 1));
+            CHECK_EQ(fake.created, scenario == 1 ? 2 : 1);
+            CHECK_EQ(fake.evaluations, 1);
+        }
+        end();
+    }
+    CHECK_EQ(vk_backend_validation_count(), messages);
+    vk_ctx_destroy();
+    cfg_set("upscale-quality", mode, "DLSS test");
+    cfg_set("dlss-model", preset, "DLSS test");
+    cfg_set("vk-prewarm", prewarm, "DLSS test");
+    cfg_set("scene-scale", scale, "DLSS test");
+}
+
 static void t_real(Cpu *cpu) {
     if (st_vk_skipped("gfx-vk-dlss-real")) return;
     char why[512];
@@ -359,5 +427,6 @@ static void t_real(Cpu *cpu) {
 }
 
 const SelfTest st_vk_dlss[] = {
-    {"gfx-vk-dlss", NULL, t_fake}, {"gfx-vk-dlss-real", NULL, t_real}, {NULL, NULL, NULL},
+    {"gfx-vk-dlss", NULL, t_fake}, {"gfx-vk-dlss-warm", NULL, t_warm},
+    {"gfx-vk-dlss-real", NULL, t_real}, {NULL, NULL, NULL},
 };

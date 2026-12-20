@@ -6,10 +6,13 @@ typedef struct Camera {
     ViewRetired retired;
     NgxParams *params;
     NgxHandle *feature;
-    int reset;
+    VkExtent2D render, output;
+    int flags, reset;
 } Camera;
 
 static ViewRetired *retired;
+static Camera *prepared;   // published by a joined worker, consumed by at most one camera
+static void dispose(ViewRetired *node);
 
 static int equal(VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; }
 
@@ -28,7 +31,23 @@ static int accepts(const ViewInput *v) {
              equal(e->extent, (VkExtent2D){1, 1}) && e->image != d->image));
 }
 
+enum { LINEAR_WITH_MOTION = 1 | 2, INVERTED = 8, AUTO_EXPOSURE = 64 };
+
+static NgxResult allocate(Camera *camera, VkExtent2D render, VkExtent2D output, int flags) {
+    camera->render = render;
+    camera->output = output;
+    camera->flags = flags;
+    camera->reset = 1;
+    return vk_dlss_api()->allocate(&camera->params);
+}
+
+void vk_dlss_drop_camera(void) {
+    if (prepared) dispose(&prepared->retired);
+    prepared = NULL;
+}
+
 static int camera_init(const ViewInput *v, void **state) {
+    vk_dlss_join();   // accepts already checked READY. A late size hint can still have a builder.
     VkExtent2D render;
     if (!vk_dlss_render_size(v->output.rect.extent, &render)) return 0;
     if (!equal(v->color.rect.extent, render)) {
@@ -36,35 +55,93 @@ static int camera_init(const ViewInput *v, void **state) {
                v->color.rect.extent.height, render.width, render.height);
         return 0;
     }
+    int flags = LINEAR_WITH_MOTION;
+    if (v->depth_direction == VIEW_NEAR_AT_ONE) flags |= INVERTED;
+    if (v->exposure_mode == VIEW_AUTO_EXPOSURE) flags |= AUTO_EXPOSURE;
+    if (prepared && prepared->flags == flags && equal(prepared->render, render) &&
+        equal(prepared->output, v->output.rect.extent)) {
+        *state = prepared;
+        prepared = NULL;
+        rt_log("dlss: first camera took the prepared feature");
+        return 1;
+    }
     Camera *camera = calloc(1, sizeof *camera);
     if (!camera) { vk_dlss_refuse("out of memory allocating camera history"); return 0; }
     *state = camera;
-    camera->reset = 1;
-    NgxResult r = vk_dlss_api()->allocate(&camera->params);
+    vk_dlss_lock();
+    vk_dlss_drop_camera();   // a different depth convention, exposure or rectangle
+    NgxResult r = allocate(camera, render, v->output.rect.extent, flags);
+    vk_dlss_unlock();
     if (r != NGX_SUCCESS || !camera->params) { vk_dlss_error("allocate camera parameters", r); return 0; }
     return 1;
 }
 
-static int create(Camera *camera, VkCommandBuffer cb, const ViewInput *v) {
+static NgxResult create(Camera *camera, VkCommandBuffer cb) {
     static const char *const hints[] = {"DLSS.Hint.Render.Preset.Performance", "DLSS.Hint.Render.Preset.Balanced",
         "DLSS.Hint.Render.Preset.Quality", "DLSS.Hint.Render.Preset.UltraPerformance", NULL, "DLSS.Hint.Render.Preset.DLAA"};
     NgxParams *p = camera->params;
-    int flags = 1 | 2;  // HDR scene and render-resolution vectors
-    if (v->depth_direction == VIEW_NEAR_AT_ONE) flags |= 8;
-    if (v->exposure_mode == VIEW_AUTO_EXPOSURE) flags |= 64;
-    ngx_int(p, "DLSS.Feature.Create.Flags", flags);
+    ngx_int(p, "DLSS.Feature.Create.Flags", camera->flags);
     ngx_int(p, "DLSS.Enable.Output.Subrects", 1);
     ngx_uint(p, "CreationNodeMask", 1);
     ngx_uint(p, "VisibilityNodeMask", 1);
-    ngx_uint(p, "Width", v->color.rect.extent.width);
-    ngx_uint(p, "Height", v->color.rect.extent.height);
-    ngx_uint(p, "OutWidth", v->output.rect.extent.width);
-    ngx_uint(p, "OutHeight", v->output.rect.extent.height);
+    ngx_uint(p, "Width", camera->render.width);
+    ngx_uint(p, "Height", camera->render.height);
+    ngx_uint(p, "OutWidth", camera->output.width);
+    ngx_uint(p, "OutHeight", camera->output.height);
     ngx_int(p, "PerfQualityValue", vk_dlss_mode());
     if (vk_dlss_preset()) ngx_uint(p, hints[vk_dlss_mode()], vk_dlss_preset());
-    NgxResult r = vk_dlss_api()->create(cb, 1, p, &camera->feature);
-    if (r != NGX_SUCCESS || !camera->feature) { vk_dlss_error("create super sampling", r); return 0; }
-    return 1;
+    return vk_dlss_api()->create(cb, 1, p, &camera->feature);
+}
+
+// NGX requires a recording command buffer. Only the submit shares the graphics queue. Waiting for
+// this buffer's fence on the probe thread leaves replay free to record its own submissions.
+// doc: docs/dev/reference/vk-backend.md#ngx-abi
+static int build(Camera *camera) {
+    VkCommandPool pool;
+    VkCommandPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT, .queueFamilyIndex = g_vk.qfam};
+    if (vkCreateCommandPool(g_vk.dev, &pi, NULL, &pool) != VK_SUCCESS) return 0;
+    VkCommandBuffer cb;
+    VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, pool,
+                                       VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL,
+                                   VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VkFence fence = VK_NULL_HANDLE;
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    int ok = 0;
+    if (vkAllocateCommandBuffers(g_vk.dev, &ai, &cb) == VK_SUCCESS &&
+        vkBeginCommandBuffer(cb, &bi) == VK_SUCCESS && create(camera, cb) == NGX_SUCCESS && camera->feature &&
+        vkEndCommandBuffer(cb) == VK_SUCCESS && vkCreateFence(g_vk.dev, &fi, NULL, &fence) == VK_SUCCESS) {
+        VkCommandBufferSubmitInfo cmd = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, cb};
+        VkSubmitInfo2 sub = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1,
+                             .pCommandBufferInfos = &cmd};
+        plat_mutex_lock(&g_qlock);
+        VkResult r = vkQueueSubmit2(g_vk.queue, 1, &sub, fence);
+        plat_mutex_unlock(&g_qlock);
+        if (r == VK_SUCCESS) {
+            VK_CHECK(vkWaitForFences(g_vk.dev, 1, &fence, VK_TRUE, UINT64_MAX));
+            ok = 1;
+        }
+    }
+    vkDestroyFence(g_vk.dev, fence, NULL);
+    vkDestroyCommandPool(g_vk.dev, pool, NULL);
+    return ok;
+}
+
+// No history exists yet. Failure to prepare the hinted size leaves on-demand creation available.
+// doc: docs/dev/reference/vk-backend.md#ngx-abi
+void vk_dlss_prepare_camera(VkExtent2D render, VkExtent2D output) {
+    uint64_t start = plat_now_ns();
+    Camera *candidate = calloc(1, sizeof *candidate);
+    if (candidate && allocate(candidate, render, output, LINEAR_WITH_MOTION | AUTO_EXPOSURE) == NGX_SUCCESS &&
+        candidate->params && build(candidate)) {
+        prepared = candidate;
+        rt_log("dlss: prepared %ux%u -> %ux%u in %.1f ms in the background", render.width, render.height,
+               output.width, output.height, (plat_now_ns() - start) / 1e6);
+    } else {
+        if (candidate) dispose(&candidate->retired);
+        rt_log("dlss: optional preparation failed, trying again on the first matching scene");
+    }
 }
 
 static NgxImage image(const ViewSurface *s, bool writable) {
@@ -73,9 +150,11 @@ static NgxImage image(const ViewSurface *s, bool writable) {
 }
 
 // doc: docs/dev/reference/vk-backend.md#temporal-inputs
-static int evaluate(void *state, VkCommandBuffer cb, const ViewInput *v) {
-    Camera *camera = state;
-    if (!camera->feature && !create(camera, cb, v)) return 0;
+static int record(Camera *camera, VkCommandBuffer cb, const ViewInput *v) {
+    if (!camera->feature) {
+        NgxResult result = create(camera, cb);
+        if (result != NGX_SUCCESS || !camera->feature) { vk_dlss_error("create super sampling", result); return 0; }
+    }
     NgxParams *p = camera->params;
     NgxImage color = image(&v->color, false), depth = image(&v->depth, false), motion = image(&v->motion, false);
     NgxImage output = image(&v->output, true), exposure = image(&v->exposure, false);
@@ -108,6 +187,13 @@ static int evaluate(void *state, VkCommandBuffer cb, const ViewInput *v) {
     return 1;
 }
 
+static int evaluate(void *state, VkCommandBuffer cb, const ViewInput *v) {
+    vk_dlss_lock();
+    int ok = record(state, cb, v);
+    vk_dlss_unlock();
+    return ok;
+}
+
 static void reset(void *state) { ((Camera *)state)->reset = 1; }
 
 static void retire(void *state, uint64_t fence) {
@@ -122,7 +208,12 @@ static void dispose(ViewRetired *node) {
     free(camera);
 }
 
-void vk_dlss_collect(uint64_t completed) { vk_view_collect(&retired, completed, dispose); }
+void vk_dlss_collect(uint64_t completed) {
+    if (!retired) return;
+    vk_dlss_lock();
+    vk_view_collect(&retired, completed, dispose);
+    vk_dlss_unlock();
+}
 
 const ViewProvider vk_view_dlss = {
     .domains = 1u << VIEW_LINEAR, .needs_history = 1,

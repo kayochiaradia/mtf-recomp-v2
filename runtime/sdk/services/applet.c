@@ -9,6 +9,7 @@
 
 #include "base/cfg.h"
 #include "base/log.h"
+#include "base/step_rate.h"
 #include "dispatch.h"
 #include "base/result.h"
 #include "boot/game.h"
@@ -135,6 +136,7 @@ static void focus_update(void) {
         kern_event_signal(g_am.msg_event);
     }
     plat_mutex_unlock(&g_am.lock);
+    step_rate_focus(focus == 1);   // out of focus a match at N steps a second goes to 60 (frame-pipeline.md#the-match-signal)
     if (changed) rt_log("appletOE: focus %d (message 15 queued)", focus);
 }
 

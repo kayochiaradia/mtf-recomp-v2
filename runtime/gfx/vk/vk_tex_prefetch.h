@@ -14,6 +14,10 @@ void vk_tex_prefetch_stop(void);
 
 // Guest threads (the front end's calls, through vk_backend.c).
 void vk_tex_prefetch_registered(uint32_t id, const NvnTexView *v);   // nvnTexturePoolRegisterTexture
+// A new view can announce a small depth target before its first use. A helper binds an empty image.
+// The replay thread takes ownership only if its ordinary creation parameters match exactly.
+void vk_tex_prefetch_depth(const NvnTexView *v);
+int vk_tex_take_depth(const VkImageCreateInfo *ci, VkImage *image, VkAlloc *memory);
 // A pool made (noted) or finalized: its textures leave the queue; a thread reading its memory for one (a helper, or
 // the replay thread making an image ahead) is waited for, so the game frees nothing that is being read. Textures in
 // a virtual pool are not queued (its pages move), so a mapping change needs nothing here.
@@ -45,12 +49,14 @@ typedef struct {
     uint64_t cap_waits, vram_paused, budget_stops;    // helper waits at the cap; presents paused (VRAM); budget ends
     uint64_t pool_waits, pool_wait_ns;                // finalizes that waited for a reader
     uint64_t helpers;                                 // helper threads started
+    uint64_t depth_queued, depth_made, depth_taken, depth_missed, depth_expired, depth_failed;
+    uint64_t depth_held, depth_peak;
 } VkTexPrefetchCounts;
 void vk_tex_prefetch_counts(VkTexPrefetchCounts *out);
 
 // Self-tests. Budgets: 0 keeps the computed one; vram_permille: the share of the budget above which nothing is made
 // ahead (0 keeps 700); drop_after: presents a prepared texture waits before it is given up (0 keeps 1800).
-typedef struct { uint64_t ns, bytes, cap; uint32_t vram_permille, drop_after; int stop_adopting; } VkTexPrefetchTest;
+typedef struct { uint64_t ns, bytes, cap; uint32_t vram_permille, drop_after; int stop_adopting, hold_depth; } VkTexPrefetchTest;
 void vk_tex_prefetch_test_set(const VkTexPrefetchTest *t);
 // The helper that prepared the texture at gpu stops before it publishes it, until a thread waits for that texture (a
 // finalize) or the hold is lifted (0). held: 1 once a helper stopped there (within timeout).

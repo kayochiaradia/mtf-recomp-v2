@@ -39,6 +39,7 @@ typedef struct {
     int automatic;
 } VideoMode;
 static VideoMode g_video;
+int rt_scene_scale_fixed;
 static uint64_t g_query_lr;
 static PlatMutex g_mode_lock;
 
@@ -58,6 +59,9 @@ void ov_resolution_layer(const Cpu *c) {
     uint64_t size = c->x[0] + 0x20;   // layer at +0xe8 and width at +0x108 of its renderer
     if ((cfg_int("vk-trace") || cfg_bool("vk-trace-shots")) && mem_guest_ok(size, 8, 0))
         rt_log("video: game requested layer %ux%u before output settings", LD32(size), LD32(size + 4));
+    // Match the display-mode choice in the per-frame controller too. A focus loss
+    // otherwise forces its minimum scale even at 100%. Keep the original policy in Game.
+    __atomic_store_n(&rt_scene_scale_fixed, !automatic, __ATOMIC_RELEASE);
     if (!h && automatic) return;
     if (!mem_guest_ok(size, 8, 1)) rt_fatal("video: renderer dimensions are inaccessible");
     VideoMode mode;

@@ -56,8 +56,19 @@ the scene. `scene-scale` decides the scene's share of it:
 `scene-scale` replaced the switch `game-scene-scale` ("Original scene scale", on by default), which reads as its old
 name (`settings.md#old-names`): on (1) is `game`, off (0) is `100`. The default moved with it from the game's choice
 to 100 %: the same picture on a TV, the whole Resolution in handheld mode (plano-23 decision 5, owner 11/12; the
-game's way stays a choice). No frame-time target or feedback loop was found in that selection. The presentation
-window fits the finished image to the screen.
+game's way stays a choice). The presentation window fits the finished image to the screen.
+
+There is a second, independent scale decision after the display-mode update. In 1.1.1 the per-frame
+controller at NRO +0x11a4360 receives the load sample at +0x11f9514. Losing focus selects a sample of
+1000. The controller can step the live scene down as far as 40% even after the display tier chose 100%.
+The next frames use the smaller viewport until enough low samples have accumulated. Returning from
+the PC menu used to expose this recovery, including at native AA.
+
+At 100% the verified layer publishes `rt_scene_scale_fixed`. The lifter keeps the original conditional
+branch at +0x11a4378 and takes its existing exit (+0x11a48d4) also while that flag is set. The manifest
+must match the NRO build ID, conditional target, return and exactly one site. Game scale keeps both
+guest decisions. The explicit input size of a reconstruction method is applied separately. Neither
+focus handling nor the game clock changes. See the [measurements](../../research/rendering-performance-20261217.md#returning-from-the-pc-menu).
 
 The 1.1.1 NRO build ID and the two caller offsets guard these overrides. The layer caller has completed the
 renderer dimensions and their halves. The mode-update caller has a width/height pair and a mode index. The

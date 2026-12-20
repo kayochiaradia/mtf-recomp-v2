@@ -18,4 +18,10 @@ for stage in ("edges", "weights", "blend"):
         parts.append(f"static const uint32_t {name}[] = {{")
         parts.extend("    " + ", ".join(words[i:i + 8]) + "," for i in range(0, len(words), 8))
         parts.append("};")
+for source, name in (("gtao.comp", "ambient_occlusion"), ("gtao_filter.comp", "ambient_filter")):
+    shader = subprocess.check_output(["glslc", "-O", source, "-o", "-"], cwd=root)
+    words = [f"0x{word:08x}" for (word,) in struct.iter_unpack("<I", shader)]
+    parts.append(f"static const uint32_t {name}[] = {{")
+    parts.extend("    " + ", ".join(words[i:i + 8]) + "," for i in range(0, len(words), 8))
+    parts.append("};")
 (root / "programs.h").write_text("\n".join(parts) + "\n", encoding="ascii", newline="\n")

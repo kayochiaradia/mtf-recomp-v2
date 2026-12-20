@@ -1,10 +1,7 @@
-"""How many worker processes a shader step starts: one per processor, as long as free memory holds them.
+"""Setup's shared budget for code generation, compilation, shaders and Vulkan.
 
-Why: the shader extraction and the translator start a process per worker, each holding its own copy of the
-decoder's tables and the shader it works on; on a PC with many processors and little memory, one per processor
-would page. The per-worker figures are the largest peak a worker reached in the measured run
-(docs/dev/reference/setup-steps.md#the-memory-rule), rounded up; RESERVE is left to the system and the game's other
-programs.
+The window, the disk scanner and other applications need CPU time and memory even on a fast machine. Each
+step checks memory again. Count commit as well as the resident pages of the largest measured processes.
 doc: docs/dev/reference/setup-steps.md#the-memory-rule
 
 Usage: count(cpus, available_bytes, per_worker_bytes) -> workers (at least 1)
@@ -14,13 +11,36 @@ from __future__ import annotations
 
 MIB = 1 << 20
 RESERVE = 1536 * MIB
-EXTRACT_WORKER = 560 * MIB      # measured peak working set 527.5 MiB (2026-12-11, setup-steps.md#the-memory-rule)
-TRANSLATE_WORKER = 320 * MIB    # measured peak working set 297.1 MiB (2026-12-11, setup-steps.md#the-memory-rule)
+LIFT_WORKER = 896 * MIB
+COMPILE_WORKER = 384 * MIB
+EXTRACT_WORKER = 1024 * MIB
+TRANSLATE_WORKER = 512 * MIB
+
+
+def cpu_budget(cpus: int, requested: int | None, windows: bool) -> int:
+    """At most three quarters of the usable logical CPUs. --jobs can lower this ceiling."""
+    slots = max(1, cpus * 3 // 4)
+    if windows:
+        slots = min(slots, 61)   # ProcessPoolExecutor on Windows
+    return min(slots, requested) if requested else slots
+
+
+def graphics_threads(slots: int) -> int:
+    """Two simultaneous Vulkan pools (modules, pipelines), plus one motion worker."""
+    return max(1, min(6, (slots - 1) // 2))
+
+
+def readers(slots: int, cpus: int, available: int | None) -> int:
+    """Disk and antivirus work share the processors with the file readers."""
+    if available is None or available < 2 * 1024 * MIB:
+        return 1
+    return max(1, min(slots, cpus // 2, 8))
 
 
 # doc: docs/dev/reference/setup-steps.md#the-memory-rule
 def count(cpus: int, available: int | None, per_worker: int, reserve: int = RESERVE) -> int:
-    """min(cpus, (available - reserve) / per_worker), at least 1; cpus alone when free memory is unknown."""
+    """Leave at least a quarter of available memory and at least reserve bytes. Always allow one worker."""
     if available is None:
-        return max(1, cpus)
-    return max(1, min(cpus, (available - reserve) // per_worker))
+        return max(1, min(cpus, 4))
+    budget = min(available - reserve, available * 3 // 4)
+    return max(1, min(cpus, budget // per_worker))

@@ -17,6 +17,7 @@ The runner registers these in `../registry.py`. See the [step reference](../../.
 | `shader_extract.py` | Every shader by key (`tools/shaders/extract.py`) |
 | `shader_translate.py` | Every shader to SPIR-V (`tools/shaders/translate_all.py`), workers by the memory rule |
 | `shader_pack.py` | The pack, renamed into place; removes the loose files and the work folder |
+| `graphics.py` | Runs the installed Vulkan preparation and checks the resulting cache against the active driver |
 | `finish.py` | The new program over the old, the leftovers removed, `ready.json` last |
 | `vendor.py` | Checks consent, retains ownership receipts and publishes verified vendor files after the game is ready. |
 | `_link.py` | What the two link steps share: compile the units with counts, link |

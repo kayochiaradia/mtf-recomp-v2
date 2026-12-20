@@ -10,7 +10,15 @@ per-job upload arenas that carry banks and staging data, and the game's NVN memo
 
 ### Device memory
 
-64 MiB blocks per memory type, carved first-fit; an allocation of 16 MiB or more gets its own `vkAllocateMemory`.
+64 MiB blocks per memory type, carved first-fit. An allocation of 16 MiB or more gets its own `vkAllocateMemory`.
+When [bufferImageGranularity](https://docs.vulkan.org/spec/latest/chapters/resources.html#resources-memory-aliasing)
+exceeds one byte, linear buffers and optimally tiled images use separate blocks. Empty blocks can
+change use. This prevents simultaneous access to the same granularity page even after holes are reused.
+If a full block fails, try the resource size alone, then other allowed memory types. GPU-only
+resources may fall back to host memory. Required host visibility and coherency are preserved.
+Protected, lazily allocated and AMD device-coherent types require special usage or features absent
+here. A mapping failure releases the allocation before retry. `gfx-vk-mem-holes` forces a 64 KiB
+granularity and denies large allocations while requesting a small image allocation alongside buffers.
 `vk_buf_make` makes a buffer with the wanted properties (device-local for mirrors and copies). The end-of-run line
 gives the device memory held. A block's list of free ranges grows as needed: until 2026-12-10 it held 512 ranges and
 a free past that, or an alignment gap past that, was dropped, so those bytes were lost to the block until the end of
@@ -39,7 +47,7 @@ import of reserved pages. The first pool decides the mode for the run:
 | Mode | When (`--vk-pools auto`) | The GPU reads | The GPU writes |
 |---|---|---|---|
 | import | an integrated GPU (its memory is the host's); no host write tracking (Linux today) | the imported host memory | the imported host memory |
-| mirror | a discrete GPU with host write tracking (Windows) | device-local mirrors, brought up to date before each job's commands | the imported host memory |
+| mirror | a discrete GPU with host write tracking (Windows) | device-local mirrors, with [some reads in place](#mirrors) | the imported host memory |
 | copy | the driver cannot import host memory (`vk-caps.md#host-import`) | the pool's own device buffer | that buffer, copied back after the job |
 
 `--vk-pools import|mirror|copy` forces a mode (mirror and copy need write tracking: without it mirror falls back to
@@ -54,7 +62,7 @@ device-local copy at the same offsets:
 
 - draws read vertices, indices, uniform and read-only storage buffers from the mirror (`vk_pool_read`); a binding the
   shader writes uses the import (`vk_pool_span`);
-- the first read of a pool requests a mirror, copied in full before the commands of the job that asked
+- the first read eligible for a mirror requests one, normally copied in full before the commands of the job that asked
   (`#mirror-refresh`); that job still reads the import, the next ones the mirror (`--vk-mirror-early`: that job reads
   the mirror too, `#mirror-early`). An active mirror gets the CPU-written 4 KiB pages copied before the commands of
   each job that reads it, between the usual two barriers;
@@ -62,6 +70,51 @@ device-local copy at the same offsets:
   wrote are read from the import from then on (`vk_pool_wrote`), so nothing is ever written back;
 - mirrors take at most half of the largest device-local heap; a pool past that budget, or whose memory the host does
   not track, is read in place (logged once, counted at the end).
+
+The GPU write check happens before a read can request, allocate or renew a mirror.
+If any 64 KiB granule in the binding has a GPU store, the entire binding reads the import.
+Another binding in the same pool can still request a mirror if its range is disjoint.
+This also applies to a read spanning two granules when only the second has a store.
+
+With `--vk-pools auto` and `--vk-mirror-sync use`, pools flagged exactly
+`CPU_CACHED | GPU_UNCACHED` stay in host memory. The GPU can read the whole import, including
+bytes beyond a binding's declared size. This avoids a full first fill for sparse reads. GPU writes
+still invalidate texture checks. Explicit `--vk-pools mirror` retains the full fill under `use`.
+The [ahead pass](#mirror-ahead) skips these direct imports. The copy fallback, integrated GPU
+path, `job` and `lazy` retain their pool selection.
+
+Measured on 2026-12-17 in two 126 s Academy clay Free Play runs, before and after this change
+(local tree over `05d5282`, Windows 11, i9-11900K, RTX 5080, 621.47). Both used fresh copies of
+the same save, settings and caches, native 2560×1440, SMAA High, FIFO, 164.55 Hz, low latency auto,
+developer overlay and 50 µs mutex polling without handover polling. The pool's first binding read
+16 bytes. The wider window checks whether the delay simply moved to an adjacent picture.
+
+| Measure | Full first fill | Read in place |
+|---|---:|---:|
+| Mirrors left at exit (MiB) | 507.7 | 251.6 |
+| Frame 4836 GPU time (ms) | 51.499 | 1.629 |
+| Frame 4836 display interval (ms) | 69.892 | 16.820 |
+| Longest display interval in frames 4800–4900 (ms) | 69.892 | 17.702 |
+| Longest display interval in frames 4651–5300 (ms) | 120.50 | 124.26 |
+| Match FPS over 30 s starting 11.5 s after the viewport warning | 60.00 | 59.98 |
+| Longest match interval (ms) | 27.27 | 21.69 |
+
+Neither run built a pipeline in frames 4651–5300. The first court picture still took about
+60 ms of GPU time. The longest gap in each run coincided with a 97.71 MiB upload. Guest presents
+were already 100.29 and 104.61 ms apart respectively. The pair shows a smaller mirror footprint
+and a local reduction in GPU work. It does not establish a faster match or a shorter worst pause.
+
+A follow-up on the same machine, date, revision, settings and route traced mirror allocation
+and the first binding that actually selected each mirror. Two early mirrors (64 and 8 MiB,
+both CPU-inaccessible) were never selected. All their reads touched at least one GPU-written
+granule. The old path allocated the mirrors before checking for stores. With early allocation
+enabled these mirrors were never filled, so the saving here is device memory. With early
+allocation disabled the old path could also queue a full copy for such a read.
+
+Checking the range first left 175.6 MiB of mirrors at exit, compared with 251.6 MiB before.
+The two traced allocations explain 72 MiB of the difference. Pool lifetimes and the set of
+bindings can vary between runs. This comparison does not attribute the remaining 4 MiB to the
+change. The test covers the same decision with both early and deferred allocation.
 
 ### Mirror refresh
 
@@ -76,12 +129,34 @@ are asked and when:
   written pages of just those granules, in runs (runs 512 KiB apart or closer are asked as one: a call costs ~0.5 us
   plus ~0.8 us a MiB scanned, measured on an i9-11900K), and the mirrors requested during the recording are made there
   (copied whole). The copies go into a command buffer of their own, submitted before the job's in the same
-  `vkQueueSubmit2`, so they run first. A job therefore sees every CPU write made before its recording ended, its start
-  included. A granule no job reads is not asked: the host keeps its written pages (per page) and the next job that
+  `vkQueueSubmit2`, so they run first. Each recording therefore sees every CPU write made before its refresh. With
+  [early submission](vk-backend.md#early-submission), both parts refresh separately, including
+  the writes made before the job was queued. A granule no job reads is not asked: the host keeps its written pages (per page) and the next job that
   reads it copies them.
+- `lazy` (experimental) uses the same read tracking as `use`. For mirrors made during recording by
+  `--vk-mirror-early 1`, a second bitset records which granules have had their first copy. A first read
+  copies the whole 64 KiB granule up to the pool end. Subsequent reads refresh written pages as usual.
+  Mirrors started at a present keep their existing fill schedule. The mirror still reserves its full size.
+  An understated binding range could let a shader read uninitialized bytes, so this mode remains opt-in.
+  See the [measurements](../../research/pool-mirrors-old-and-totk.md#texture-change-detection-and-mirror-fills-2026-12-17).
 - `job` (the way before 2026-12-11): at the start of each job's recording, every mirror read in the last three jobs
   is asked and refreshed inside the job's own command buffer. A job sees the CPU writes made before its start; the
   first read after three jobs without one reads the import, and the next refresh catches up.
+
+**Repeated reads within one recording.** With per-use refresh, the replay thread keeps 256 recent
+read results indexed by the translated host address (`vk_pool_reads.h`). The GPU address is translated
+on each request, including any virtual page walk. A hit requires a live mirror and a byte range entirely
+within granules already marked for this recording, bounded by both the import and the current contiguous
+span. Size zero asks for all those bytes. Direct, copy and writable bindings take the ordinary path.
+An overlapping later import rules out a cached decision. The entry holds no pointer into the movable
+import table. The first read still marks every granule that must be refreshed and controls mirror use
+accounting. The shortcut does not cache any payload.
+
+A new recording, an import table change or a GPU store invalidates these entries. A store can make the
+import the only up-to-date source for its entire granule. Finalized buffers stay alive until their fence
+as before. `gfx-vk-pools-ahead-first` covers a contained read, a read across the granule boundary,
+a size-zero read, reuse across jobs being refused and the direct binding after a GPU store.
+See the [doubles measurements](../../research/rendering-performance-20261217.md#measured-overlap-and-cpu-samples).
 
 Measured before the change (2026-12-11, i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200; Academy clay
 court, 127 s profile of 6328e01, `job`): 0.539 ms and 35 queries a job (~15 us a query), 20.6 % of the replay
@@ -158,13 +233,14 @@ frame is shorter than every default run's and nothing else moved beyond the run-
 
 ### Mirror ahead
 
-`--vk-mirror-ahead 1` (default 0, a switch under Advanced, GPU memory; needs `--vk-mirror-sync use` and mirror mode)
+`--vk-mirror-ahead 1` (default 0, a switch under Advanced, GPU memory, needs mirror mode and sync `use` or `lazy`)
 makes and fills mirrors before any job reads them, a few at each present, so the court's first job finds them and
 copies only what changed since. The old project does this (`docs/research/pool-mirrors-old-and-totk.md`: its
 `stage_ahead`, commit `233038d`, 4 MiB a present; written again here, no code taken); this is the idea on our import
 and write-tracking model.
 
-- **Which pools.** The oldest pool the game made first, among those that are imported, that the CPU can access and the
+- **Which pools.** The oldest pool the game made first, among those that are imported, eligible for a
+  [mirror](#mirrors), that the CPU can access and the
   GPU can read, that are not shader code, that have no mirror and that hold bytes: 256 bytes at the start of each 64 KiB granule
   are not all zero (a pool of zeros has nothing to read and is looked at again 30 presents later, at most 8 looks a
   present; a pool whose data lies only between the samples is left to its first reader). The host's write bits cannot
@@ -226,6 +302,35 @@ and write-tracking model.
 The end of the run says (with the option on): `vk pool: mirrors made ahead (vk-mirror-ahead): N at N presents (N held:
 the import helper had work), X MiB copied then; N read through the mirror, X MiB of the rest copied whole at a first
 read, X MiB never read at the end`.
+
+On 2026-12-17 the automatic policy started keeping CPU-cached GPU-uncached pools in place
+with ahead enabled too. A diagnostic run logged the first use of each mirror. Of 125.9 MiB
+of pools first read between seconds 77 and 79, 120.9 MiB had a mirror allocated ahead.
+Some still needed a final slice or a refresh. The diagnostic logging was removed for the timed
+pair below. These runs used the same machine, build base, settings and 126 s script as
+[the direct read comparison](#mirrors). Both include the GPU store check before allocation.
+Only the second run enabled ahead. No validation or builds ran concurrently with the pair.
+
+The first court picture had the most recording time from 1 s before the viewport warning to
+0.1 s after it. The loading window spans 8.4 to 0.4 s before the warning. Entrance ends
+11.5 s after the warning, followed by 30 s of play. Each window counts intervals between
+pictures within it.
+
+| Measure | Off | On |
+|---|---:|---:|
+| Loading intervals over 25 ms | 4 | 4 |
+| First court picture GPU work (ms) | 38.25 | 15.28 |
+| First court display interval (ms) | 70.42 | 58.67 |
+| Longest entrance interval (ms) | 119.49 | 128.70 |
+| Match FPS | 59.99 | 58.79 |
+| Longest match interval (ms) | 18.50 | 414.07 |
+| Mirrors at exit (MiB) | 175.6 | 233.1 |
+
+Ahead copied 236.6 MiB over the run, with 53.4 MiB still unread at exit. The longer match
+interval overlapped a [window pump delay](vk-present.md#frame-statistics). This pair
+does not establish that ahead caused it. The two longest entrance intervals both coincided
+with a 97.71 MiB upload. No new pipeline was built in either entrance. Given the extra memory
+and the variable timing, ahead remains opt-in.
 
 Measured 2026-12-12 (RTX 5080, driver 621.47, 2560x1440 full screen, FIFO, commit 78a4f62, both arms with
 `--vk-mirror-early 1`, the Academy clay Free Play route of `build/scratch/fable-1211/run_court.py`, 127 s, the
@@ -320,10 +425,69 @@ the pool is made, at every value):
 | Value | A pool the CPU cannot access (`CPU_NO_ACCESS`) | A pool the CPU can access |
 |---|---|---|
 | 0 (as before 2026-12-08) | when made, on the game's thread | when made, on the game's thread |
-| 1 (the default) | when a command first addresses it as a buffer (the replay thread) | when made, on the game's thread |
-| 2 (not proven in the game) | as 1 | by the helper thread `vk-pool-import`, in the order the game made them; at its first use if that comes first |
+| 1 | when a command first addresses it as a buffer (the replay thread) | when made, on the game's thread |
+| 2 (the default) | as 1 | by the helper thread `vk-pool-import`, in the order the game made them; at its first use if that comes first |
+| 3 | as 1 | [stage read-only data](#staging-mirrors) where possible, otherwise use the helper |
 
 An earlier version's `vk-pools-lazy = true` reads as 1 and `false` as 0 (`settings.md#old-types`).
+
+Before page preparation, five 32 s Windows runs on 2026-12-17 on the i9-11900K and RTX 5080 (621.47, native 1440p,
+SMAA High, split reservations, local tree based on `05d5282`) crossed the end of the opening video.
+The following are the longest intervals between consecutive `shown_ms` samples whose second guest
+present was at 20–22.5 s. The build checks were running concurrently. These are individual diagnostic
+runs. Compare [the full route](vk-present.md#frame-statistics) for normal presentation times.
+
+| Import setting | Performance monitor | Longest interval (ms) |
+|---|---|---:|
+| 2 | Dev | 74.59 |
+| 2 | Off | 73.91 |
+| 1 | Dev | 117.22 |
+| 0 | Dev | 159.86 |
+| Copy mode | Dev | 236.17 |
+
+With 2, recording the transfer took 51.11 and 50.69 ms on the slow frame. The longest background
+import in each run took 51.97 and 51.88 ms. This is consistent with driver contention, but the aggregate
+import maximum has no timestamp tying it to a particular frame. With 1 and 0 the delay also affected
+repeated pictures. With copy mode the largest recording interval reached 185 ms and uploads reached
+9,440 MiB over the run. None of these alternatives shortened this transition. The default stays at 2.
+
+**Preparing pages before import.** With 2, the helper reads one byte per 4 KiB page before calling
+the driver for a pool with exactly `CPU_CACHED | GPU_UNCACHED`. These pages are already committed.
+The read lets the host handle first access outside the driver's critical section. It leaves the bytes
+and CPU write tracking intact. The helper skips this step if the aligned range extends beyond the
+pool. The table lock stays free and `IMP_BUSY` protects the mapping until import finishes. If the
+replay thread claims a queued pool first, it goes straight to the driver. Modes 0, 1 and copy do
+no preparation. An unsuccessful import leaves both handles null even if the driver rejected the
+allocation after buffer creation.
+
+On the same PC and build base, a 126 s run through Academy clay Free Play with import and first-use
+timestamps showed a 256 MiB import taking 50.69 ms at the end of the video. Recording the presentation
+transfer took 49.56 ms during that call. The pool never served as a buffer on this route. A second
+256 MiB pool with the same flags did serve as a buffer 7.4 s after creation. Deferring both until
+first use reduced the opening gap to 27.13 ms but put a 49.75 ms import on the replay thread.
+The longest recording time at 80–83 s rose from 7.88 to 61.30 ms. This is why both imports stay
+on the helper.
+
+The same route and settings, with a copy of the same warm cache for each run, gave these
+individual timings. The first three columns of times cover the 20–22.5 s window. The final column
+covers the entire run. The 126 s run with preparation overlapped the build checks until shortly
+before the court. The last 32 s run was isolated.
+
+| Run | Longest shown interval (ms) | Peak composition (ms) | Peak command recording (ms) | Longest first-use import (ms) |
+|---|---:|---:|---:|---:|
+| 126 s, background import with tracing | 72.59 | 50.015 | 6.73 | 4.70 |
+| 126 s, defer until first use, experiment only | 27.13 | 0.150 | 6.61 | 49.75 |
+| 126 s, prepare pages on helper | 32.93 | 0.281 | 10.86 | 5.13 |
+| 32 s, prepare pages on helper | 23.89 | 0.203 | 7.14 | 0.14 |
+
+The last run spent 75.60 ms preparing four pools off the render thread. Its longest background
+driver import took 7.44 ms and waits for imports in progress totalled 0.17 ms. In the 126 s run
+with preparation those waits totalled 0.32 ms. The longest recording time at 80–83 s was 8.03 ms.
+The entrance still had a 124.03 ms gap. In the 30 s after the 11.5 s entrance window, the baseline
+and prepared runs both averaged about 60 FPS, with 2 and 0 gaps over 25 ms respectively.
+These measurements support a shorter pause at the title. Other routes may use a pool while the
+helper is still touching its pages. Watch the import wait times in that case. Performance on
+other GPUs and operating systems remains untested.
 
 **Pools the CPU cannot access.** The driver holds every page of an imported range in RAM from the import on, written
 or not (measured with NVIDIA 621.47: the working set holds all of a pool the moment it is imported). Most of the
@@ -380,8 +544,12 @@ The end of the run says what happened, for 1 and 2:
 ```
 vk pool: N pools the CPU cannot access (... MiB) were not imported when made; N of them (... MiB) were imported when a command first addressed them as buffers
 vk pool: the imports at a first use took ... ms of the threads that first used the pools (in the game, the replay thread), ... ms the longest
+vk pool: helper read one byte per page of N pools before import in ... ms
 vk pool: background import (vk-pools-lazy 2): N pools the CPU can access (... MiB) were given to the helper when made; it imported N (... MiB) in ... ms of the driver's time (... ms the longest); N (... MiB) were imported at their first use before it reached them; N were finalized before either; N still waited at the end. N waits for an import in progress, ... ms in all, ... ms the longest
 ```
+
+The helper reports page preparation separately from driver time. The final imported byte count sums live
+Vulkan memory handles. Deferred pools without a handle and copies do not contribute to this total.
 
 The rule written before measuring (plano-25; 3 runs of each value, alternated, the same route, the same day): in each
 run of 2 at most 1 frame over 40 ms at the court load; frame B no longer than the median of 1 plus 10 %; no device
@@ -424,6 +592,25 @@ discrete GPU; its mirror is filled from staging copies made on the CPU, and only
 imported (`runtime/vk_memory.c`: `stage_lazy`, `stage_pool`, `stage_window`); and it freezes 2 MiB regions nothing
 wrote for 60 submissions read-only (`memory.c` `mem_freeze`), which also ends every committed run at the next frozen
 region.
+
+### Staging mirrors
+
+With `--vk-pools-lazy 3`, a CPU-visible pool backed by whole, write-tracked pages can feed a mirror
+without first registering those pages with the driver. This requires mirror mode, early mirrors and
+per-use or lazy refresh. In automatic mode, CPU-cached, GPU-uncached pools that will be read directly
+still go to the helper for page preparation and import. Partial aligned ranges and job-wide refresh
+also keep the helper path. Copy mode retains its own write-back rules.
+
+On a read, copy only the requested upload ranges to contiguous storage in the submitting job's arena.
+Keep the destination offsets in the mirror. The job owns the upload until its fence signals.
+`--vk-mirror-ahead 1` uses the same path in the present job, subject to the ordinary per-present budget.
+If the first read interrupts a partial fill, refresh the written pages in the completed slices and copy
+the remaining tail once. The first direct access or failed mirror allocation requests a host import.
+Subsequent refreshes use that import. GPU-written granules always read the imported bytes.
+
+Check `vk pool: staged mirrors` and the separate background import count. Run `gfx-vk-pools-staged`,
+`gfx-vk-pools-ahead-budget`, `gfx-vk-pools-direct` and `gfx-vk-pools-same-bytes` under validation.
+They cover sparse rewrites, partial fills, direct access, and GPU readback for all four policies.
 
 ### Bounded host imports
 
@@ -503,7 +690,35 @@ on, a write-watch call can wait behind it about as long as behind the continuous
 thread's write-watch calls wait while the helper imports (1.4-1.6 ms a call before, `#mirror-ahead`) is a number
 the court pass has to give, not one this benchmark predicts.
 
-**Court acceptance pass (pending).** With a game build of this change in the equipped checkout, run the same
+**Measured in game, 2026-12-14.** Windows 11, i9-11900K, RTX 5080, driver 621.47, build of `6e86114`.
+Three on/off pairs ran consecutively on the Academy clay court route at 2560×1440, 100% scene scale, FIFO,
+low latency Auto, monitor overlay off. In the Controls window [74, 77.3) s, all guest presents were counted,
+including pictures the presenter later dropped. Each run started with a copy of the same save and cache.
+
+| Host reservations | Controls FPS (three runs) | Guest intervals over 25 ms | Driver time importing pools over the run |
+|---|---|---|---|
+| Whole | 53.3 / 54.7 / 54.5 | 24 / 20 / 24 | 4.59 / 4.45 / 4.08 s |
+| 16 MiB | 60.1 / 59.8 / 60.0 | 4 / 4 / 4 | 0.279 / 0.268 / 0.271 s |
+
+All three divided runs reported 4,453 split pairs, zero fallbacks and zero failed imports. Each arm still
+had seven guest intervals over 100 ms during the entrance. These passes had no external idle sampling or
+per-import instrumentation. The zero-hitch target and cross-device acceptance remain open.
+
+On 2026-12-14, the same machine, driver and route on the working build based on `6e86114` ran with the
+developer overlay, split reservations and 50 µs mutex polling. In the order ahead off / on / on / off,
+the first heavy court recording took 53.3 / 44.8 / 45.5 / 52.3 ms on the replay thread, with 36.1 / 15.8 /
+15.7 / 34.1 ms of GPU work. The Controls screen had 4 / 4 / 3 / 4 guest intervals over 25 ms. During the
+entrance, 5 / 7 / 3 / 7 intervals exceeded 100 ms. In the last off pass two match intervals exceeded 100 ms,
+with a 368 ms maximum; the cause of that outlier was not measured. All four used the same save and cache.
+
+Two later complete runs of the descriptor-cache build used the same route without requesting window focus.
+The first heavy court job took 37.2 ms of GPU work with ahead enabled and 32.3 ms with it disabled. The
+court marker came 2.15 s later in the enabled run, and it copied 759.5 MiB ahead (about 249 MiB in the
+earlier enabled pair). During the entrance there were six guest intervals over 100 ms with it enabled,
+four with it disabled. The earlier GPU saving did not repeat consistently enough to enable this option
+in the tested player's settings.
+
+**Court acceptance procedure.** With a game build of this change in the equipped checkout, run the same
 Academy clay Free Play route, full screen at 2560×1440, FIFO. Alternate three quiet pairs with the settings below,
 giving each run a fresh name. Replace `VALUE` with 0 or 1 and `NAME` with its run name.
 
@@ -624,19 +839,19 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 `--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 0, Advanced → GPU memory, restart required) selects
 the Windows reservation layout for guest-backed pools. [Bound and measurements](#bounded-host-imports).
 
-`--vk-mirror-sync use|job` (`MTF_VK_MIRROR_SYNC`, default use): which mirrors are brought up to date for a job,
-and when (`#mirror-refresh`); job is the way before 2026-12-11.
+`--vk-mirror-sync use|lazy|job` (`MTF_VK_MIRROR_SYNC`, default `use`) selects which mirrors are brought up to date
+for a job and when. See [mirror refresh](#mirror-refresh) for the experimental `lazy` mode and the older `job` mode.
 
-`--vk-mirror-early 0|1` (`MTF_VK_MIRROR_EARLY`, default 1; a switch under Advanced, GPU memory): with `use`, a pool's
+`--vk-mirror-early 0|1` (`MTF_VK_MIRROR_EARLY`, default 1, Advanced, GPU memory) applies with `use` or `lazy`. A pool's
 mirror is made while the first job that reads it is recorded and that job reads it (`#mirror-early`); 0 makes it
 after that job, which reads the pool in place, as before.
 
 `--vk-mirror-ahead 0|1` (`MTF_VK_MIRROR_AHEAD`, default 0; a switch under Advanced, GPU memory, applies at the next
-start): with `use`, a few mirrors are made and filled at each present before a job reads them (`#mirror-ahead`).
+start) makes and fills a few mirrors at each present before a job reads them with `use` or `lazy` (`#mirror-ahead`).
 
-`--vk-pools-lazy 0|1|2` (`MTF_VK_POOLS_LAZY`, default 2; a menu choice under Advanced, GPU memory): 1 imports a
+`--vk-pools-lazy 0|1|2|3` (`MTF_VK_POOLS_LAZY`, default 2, under Advanced, GPU memory). Mode 1 imports a
 pool without CPU access at the first command that addresses it as a buffer; 0 imports every pool when it is made, as
-before 2026-12-08; 2 as 1, and the pools the CPU can access by the helper thread (`#lazy-import`). A bare
+before 2026-12-08. Mode 2 adds the helper thread (`#lazy-import`). Mode 3 adds `#staging-mirrors`. A bare
 `--vk-pools-lazy` is 1, and an old settings file's `true`/`false` reads as 1/0.
 
 `--vk-mem-trim 0|1` (`MTF_VK_MEM_TRIM`, default 1): give empty blocks and idle upload arena chunks back during a
@@ -657,7 +872,16 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   must draw the rewrite (the far granule's written page kept for it by the host while frame 2 asked only for its own).
   A third pass runs both with `use` and `--vk-mirror-early 1`: the same pictures, frame 1 drawn through a mirror made
   during its recording, and early mirrors counted (none in the first two passes). A fourth adds `--vk-mirror-ahead 1`:
-  the same pictures.
+  the same pictures. A fifth checks both captures with `lazy` and early mirrors.
+- `gfx-vk-pools-written-first` marks a GPU store, reads across its boundary and within its granule,
+  then reads a disjoint granule. Only the disjoint read requests a mirror. Reading the first range
+  again after changing the import still returns its current bytes, with early allocation on and off.
+- `gfx-vk-pools-direct` compares automatic and forced mirrors with ahead on and off on a discrete GPU with host write tracking.
+  The GPU reads 16 bytes before and after a CPU rewrite. Only the forced mode copies the uncached pool.
+  Both modes still copy the GPU-cached control pool.
+- `gfx-vk-pools-lazy-fill` checks byte counts and contents on first use, a page rewrite spanning two granules,
+  a repeated read and a read at the pool end. `gfx-vk-pools-ahead-first` also checks two overlapping textures
+  around a write-watch reset, a wrong pool serial and a GPU store that touches only one of the two ranges.
 - `gfx-vk-pools-ahead-first`, `-budget`, `-freed`, `-early`, `-lazy`, `-held`, `-off` (`runtime/tests/test_vk_pools.c`): the
   present's fill and a job's reads and refresh run by hand on the replay thread, each awaited, on pools of the test's
   own memory with mirrors forced: a mirror made at a present and the first job copying none of it; a pool of zeros left
@@ -671,15 +895,17 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   (skipped without a device or write tracking).
 - `gfx-vk-import`: pool memory obtained the game's way (alias pages committed on first touch) imported, the GPU's
   write landing in the game's memory, then host-visible allocations still possible.
-- `gfx-vk-replay-pools-lazy`: `gfx-vk-replay` once with each `--vk-pools-lazy` (0, 1, 2), its read-back regions zeroed
-  before each run: every run's pictures right, the six regions the same bytes in the three, and the counts of each
+- `gfx-vk-replay-pools-lazy`: `gfx-vk-replay` once with each `--vk-pools-lazy` (0, 1, 2, 3), its read-back regions zeroed
+  before each run: every run's pictures right, the six regions the same bytes in all four, and the counts of each
   value (with 2 the CPU-visible pool went to the helper; pool B, the GPU's only, waits for a first use with 1 and 2).
 - `gfx-vk-pools-*` (`runtime/tests/test_vk_pools.c`), pools of the test's own memory given to a running back end
   with `--vk-pools-lazy 2`; where the helper is is made certain by a hold (`vk_pool_test_hold`: the helper stops
   after it claimed that pool until a thread waits for it), never by a sleep:
   - `-queue`: with the helper held on the first pool, a second is used (imported by its user), a third finalized
     (never imported), a GPU-only one never queued; the first finalized while the helper holds it (the finalize waits,
-    1 wait); the counts; a GPU copy out of the used one and out of the GPU-only one gives their bytes;
+    1 wait); the counts; a GPU copy out of the used one and out of the GPU-only one gives their bytes.
+    It also checks that only the helper prepares CPU-cached GPU-uncached pools, that each page keeps its
+    contents and that a GPU copy through a previously untouched destination preserves the data.
   - `-busy`: a pool used while the helper imports it: the user waits (1 wait), the helper imported it once, nobody
     else; a GPU copy gives its bytes;
   - `-threads`: 8 threads make 48 pools at once, use every other one at once and finalize every third, the helper
@@ -720,7 +946,7 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 - The whole-pool copies into new mirrors read the imports at 2.8-5.3 GB/s (198.7 MiB in 70 ms on the court's first
   frame, 258 MiB in 48 ms in the intro after it): they stay with `--vk-mirror-early` (43.6 of the court frame's 95 ms of
   GPU work in the instrumented run of `#mirror-early`). `--vk-mirror-ahead` makes them ahead, a few at each present of the loading
-  screen, as the old project does (`#mirror-ahead`; off by default until measured on the court).
+  screen, as the old project does (see the [measurements](#mirror-ahead) for why it remains optional).
 - `--vk-mirror-ahead` does nothing while the import helper has work, so a load during which the helper never goes
   idle gets no mirror made ahead (the end line's "held" count says how many presents were held; 97-202 of about 7,500
   on the court route, the mirrors made in the helper's idle stretches).
@@ -740,4 +966,4 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 | `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
 | `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
-| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-held`, `-ahead-off` |
+| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-held`, `-ahead-off`, `-lazy-fill` |

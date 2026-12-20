@@ -93,6 +93,7 @@ void kern_port_register(const char *name, KPortConnect connect);
 // when the setting changes (the menu, the settings file); each request reads it once. Called at the start.
 // doc: docs/dev/reference/settings.md#appliers-and-capabilities
 void kern_ipc_settings(void);
+void kern_ipc_unpacking(int active);   // IPC releases the client's core until the game module is ready
 // IPC requests sent so far, and those whose thread gave its virtual core up while the service answered (ipc-yield).
 void kern_ipc_counts(uint64_t *requests, uint64_t *yielded);
 int kern_ipc_yield_on(void);   // the kernel's copy of ipc-yield

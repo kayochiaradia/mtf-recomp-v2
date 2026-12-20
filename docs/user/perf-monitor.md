@@ -26,7 +26,7 @@ While the settings menu is open the monitor shows only its top lines, at the top
 | FPS | the frames per second |
 | Frame time | also the time of a frame and the "1% low" (the slowest 1% of the last 10 seconds' frames); the number turns amber or red when the game runs below its pace |
 | Graph | also the last four seconds of frame times; the dashed line is the game's pace (16.7 ms), a red dot a hitch |
-| Breakdown | also the graphics card's time per frame, shaders built and draws left out in the last four seconds |
+| Breakdown | also the graphics card's time per frame, pipelines built and draws left out in the last four seconds |
 | Dev | also video memory, your PC's memory and processor use, the renderer's counts, and the version, processor, graphics card, driver and picture size |
 
 | FPS | Frame time | Graph |
@@ -41,8 +41,10 @@ While the settings menu is open the monitor shows only its top lines, at the top
 
 - The game aims at 60 frames a second. A steady 60 with a flat graph is the game as it should be. With V-Sync on and
   a display slower than 60 Hz, the pace is the display's.
-- A red dot over the graph is a frame that came late: a hitch. At Breakdown and Dev a dot also marks the moment the
-  game needed a new shader, which happens the first time a scene or effect is seen.
+- A red dot marks a late frame. Breakdown and Dev also mark intervals when the renderer had to build a pipeline
+  or leave out a draw. **Pipelines built** counts new combinations of shaders and drawing settings made during
+  rendering in the last four seconds. A shader translated at installation can be part of many such combinations.
+  Preparation at startup is outside this count.
 - The memory and processor figures are your PC's, read from Windows (or Linux), never the console's: **RAM** is what
   this program holds in your PC's memory (Task Manager's "Memory" column for it), then how much of your PC's memory is
   in use, of its total (Task Manager's "In use" is a little lower: it leaves out memory waiting to be written to disk);

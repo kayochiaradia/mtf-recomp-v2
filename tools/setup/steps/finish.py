@@ -17,6 +17,7 @@ from tools.setup import host
 from tools.setup.codes import SetupError
 from tools.setup.state import write_atomic
 from tools.setup.step import MB, Context, Step
+from tools.setup.steps._link import linked_program
 from tools.setup.steps._tools import file_id, remove, same_file, version_of
 
 FORMAT = 1
@@ -28,7 +29,7 @@ class Finish(Step):
     weight = 0.5
     peak = 0
     space = -65 * MB
-    inputs = ("link-nro", "nvn", "romfs", "extract", "shader-pack")
+    inputs = ("link-nro", "nvn", "romfs", "extract", "shader-pack", "graphics")
 
     def tools(self, ctx: Context) -> tuple[str, ...]:
         return ("fonts", "pipeline-list", "sdl3")   # the game reads them from beside the program: they ship with it
@@ -38,7 +39,11 @@ class Finish(Step):
 
     def run(self, ctx: Context) -> dict:
         lay = ctx.layout
-        if lay.new_program.is_file():
+        program = linked_program(lay, ctx.records["link-nro"]["record"])
+        if program is None:
+            raise SetupError("finish-failed", "the linked program is missing or changed, run Setup again",
+                             path=str(lay.program))  # fmt: skip
+        if program == lay.new_program:
             if host.program_in_use(lay.program):
                 raise SetupError("in-use", f"{lay.program} is running (the game is open): close it and prepare again",
                                  what="game", path=str(lay.program))  # fmt: skip
@@ -47,9 +52,6 @@ class Finish(Step):
             except OSError as e:
                 raise SetupError("finish-failed", f"{lay.new_program} cannot replace {lay.program}: {e}",
                                  path=str(lay.program)) from None  # fmt: skip
-        elif not lay.program.is_file():
-            raise SetupError("finish-failed", f"neither {lay.new_program} nor {lay.program} is there",
-                             path=str(lay.program))  # fmt: skip
         for leftover in (lay.capture_program, lay.code, lay.shader_work):
             remove(leftover)
         ready = {"format": FORMAT, "version": version_of(ctx), "program": lay.program.name,

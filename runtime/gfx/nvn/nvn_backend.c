@@ -25,6 +25,10 @@ void gfx_host_set(const GfxHost *h) { g_host = h; }
 uint8_t *gfx_gpu_to_host(uint64_t gpu, uint64_t *avail) {
     return g_host ? g_host->gpu_to_host(gpu, avail) : nvn_gpu_to_host(gpu, avail);
 }
+uint64_t gfx_gpu_virtual_bytes(uint64_t gpu) {
+    if (!g_host) return nvn_gpu_virtual_bytes(gpu);
+    return g_host->virtual_bytes ? g_host->virtual_bytes(gpu) : 0;
+}
 const NvnTexView *gfx_texview(uint32_t id) { return g_host ? g_host->texview(id) : nvn_texdesc(id); }
 const uint8_t *gfx_sampler(uint32_t id) { return g_host ? g_host->sampler(id) : nvn_samplerdesc(id); }
 const GfxShader *gfx_shader(uint64_t id) { return g_host ? g_host->shader(id) : nvn_shader(id); }

@@ -49,8 +49,7 @@ void plat_process_memory_ex(PlatProcMem *m) {
 }
 
 void plat_mem_walk(PlatMemWalkFn fn, void *ctx, int want_resident) {
-    (void)want_resident;   // smaps gives Rss with each mapping at no extra cost
-    FILE *f = fopen("/proc/self/smaps", "r");
+    FILE *f = fopen(want_resident ? "/proc/self/smaps" : "/proc/self/maps", "r");
     if (!f) return;
     char line[512], perms[8], path[256];
     PlatMemRegion r = {0};
@@ -59,7 +58,10 @@ void plat_mem_walk(PlatMemWalkFn fn, void *ctx, int want_resident) {
     while (fgets(line, sizeof line, f)) {
         path[0] = 0;
         if (sscanf(line, "%llx-%llx %7s %llx %*s %llu %255[^\n]", &lo, &hi, perms, &off, &ino, path) >= 5) {
-            if (have && accessible && !fn(ctx, &r)) break;
+            if (have && accessible && !fn(ctx, &r)) {
+                fclose(f);
+                return;
+            }
             const char *name = path + strspn(path, " ");
             r = (PlatMemRegion){lo, hi - lo, 0, lo, !ino ? PLAT_MEM_PRIVATE : strstr(name, ".so") || perms[2] == 'x' ? PLAT_MEM_IMAGE
                                                                                                                   : PLAT_MEM_MAPPED};
@@ -72,24 +74,48 @@ void plat_mem_walk(PlatMemWalkFn fn, void *ctx, int want_resident) {
     fclose(f);
 }
 
+// Use the same accessible mappings as the full report. An untouched 8 MiB allocation with 2 MiB
+// written is still 8 MiB accessible. mincore alone only tells us the second number.
+// doc: docs/dev/reference/memory-budget.md#what-the-system-reports
 int plat_mem_usage(uint64_t addr, uint64_t n, uint64_t *committed, uint64_t *resident) {
     *committed = *resident = 0;
-    uint64_t at = addr & ~0xfffull, end = (addr + n + 0xfff) & ~0xfffull;
-    static unsigned char vec[65536];
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&lock);
+    if (!n) return 1;
+    uint64_t page = plat_page_size();
+    if (n > UINT64_MAX - addr || addr + n > UINT64_MAX - (page - 1)) return 0;
+    uint64_t end = (addr + n + page - 1) & ~(page - 1);
+    addr &= ~(page - 1);
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f) return 0;
+    uint64_t total = 0, in_ram = 0;
+    char *line = NULL;
+    size_t cap = 0;
+    unsigned char vec[1024];
     int ok = 1;
-    while (at < end && ok) {
-        uint64_t len = end - at < sizeof vec * 4096ull ? end - at : sizeof vec * 4096ull;
-        if (mincore((void *)(uintptr_t)at, len, vec)) {
-            ok = 0;   // a hole in the range: not one mapping
-            break;
+    while (ok && getline(&line, &cap, f) >= 0) {
+        char *p;
+        uint64_t lo = strtoull(line, &p, 16);
+        if (p == line || *p != '-') continue;
+        if (lo >= end) break;
+        uint64_t hi = strtoull(p + 1, &p, 16);
+        if (hi <= addr || *p != ' ' || (p[1] != 'r' && p[2] != 'w')) continue;
+        if (lo < addr) lo = addr;
+        if (hi > end) hi = end;
+        total += hi - lo;
+        for (uint64_t at = lo; at < hi;) {
+            uint64_t len = hi - at < sizeof vec * page ? hi - at : sizeof vec * page;
+            if (mincore((void *)(uintptr_t)at, len, vec)) {
+                ok = 0;
+                break;
+            }
+            for (uint64_t i = 0; i < len / page; i++) in_ram += (vec[i] & 1) * page;
+            at += len;
         }
-        for (uint64_t i = 0; i < len >> 12; i++) *resident += vec[i] & 1 ? 4096 : 0;
-        at += len;
+        if (hi == end) break;
     }
-    pthread_mutex_unlock(&lock);
-    *committed = *resident;   // what Linux charges for: the pages touched
+    ok = ok && !ferror(f);
+    free(line);
+    fclose(f);
+    if (ok) *committed = total, *resident = in_ram;
     return ok;
 }
 

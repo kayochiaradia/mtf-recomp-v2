@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 
+from tools.setup import host, workers
 from tools.setup.step import MB, Context, Step
 from tools.setup.steps._tools import remove
 from tools.setup.toolbox import CODE_ROOT
@@ -34,6 +35,7 @@ class Lift(Step):
     def run(self, ctx: Context) -> dict:
         gen = ctx.layout.generated
         remove(gen)   # a fresh folder: no NRO slot of an earlier run is left in it
+        jobs = workers.count(int(ctx.options.get("jobs") or 4), host.available_memory(), workers.LIFT_WORKER)
         ctx.run_tool([sys.executable, str(CODE_ROOT / "recomp" / "gen.py"), "--exefs", str(ctx.layout.exefs),
-                      "--out", str(gen)], "lift-failed", "recomp/gen.py")  # fmt: skip
-        return {}
+                      "--out", str(gen), "--jobs", str(jobs)], "lift-failed", "recomp/gen.py")  # fmt: skip
+        return {"workers": jobs}

@@ -4,6 +4,7 @@
 // performance monitor (F10; perf-monitor.md). The composition root (app/main.c) starts it after the graphics and the
 // controllers. doc: docs/dev/reference/ui.md
 #pragma once
+#include "backend/gfx_overlay.h"
 #include "ui_menu.h"
 #include "ui_perf_model.h"
 
@@ -20,6 +21,8 @@ void ui_settings(void);
 int ui_size_percent(void);   // the menu size the menu-size applier set: 85, 100 or 125 (the self-tests)
 UiPerfMode ui_perf_mode(void);       // the monitor's mode and corner its appliers set (the self-tests)
 UiPerfCorner ui_perf_corner(void);
+// Before the menu starts, the main thread is the sole overlay producer.
+int ui_preparing(const GfxOverlay *overlay, unsigned percent);
 // Starts the menu over the overlay of the run (gfx_overlay.h); 0 (said in the log) when there is no overlay to draw
 // on (null graphics, no window) or the fonts cannot be read.
 int ui_start(const UiStart *s);

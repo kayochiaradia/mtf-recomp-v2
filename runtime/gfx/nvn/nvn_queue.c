@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/draw_skip.h"
 #include "gfx_backend.h"
 #include "nvn_cmdbuf.h"
 #include "nvn_ids.h"
@@ -63,7 +64,6 @@ static uint64_t *buf_grow(Buf *b, uint64_t words) {
         b->cap = cap;
     }
     uint64_t *w = (uint64_t *)(b->p + b->len);
-    memset(w, 0, words * 8);
     b->len = need;
     return w;
 }
@@ -85,6 +85,7 @@ static void resolve_op(Buf *b, const NvnOp *op) {
         uint64_t bytes = (uint64_t)a[i].elem * a[i].count;
         if (bytes && !src) rt_fatal("nvn: %s: deferred array of %u at NULL", nvn_cmd_name(op->proc), a[i].count);
         uint64_t *w = buf_grow(b, (bytes + 7) / 8);
+        if (bytes % 8) w[bytes / 8] = 0;   // only the last word can have padding
         if (bytes) memcpy(w, src, bytes);
     }
     NvnOp *h = (NvnOp *)(b->p + at);
@@ -94,21 +95,21 @@ static void resolve_op(Buf *b, const NvnOp *op) {
     b->count++;
 }
 
-static int has_deferred(int id) {
-    const char *s = nvn_cmd_sig(id);
-    return s && strchr(s, 'd');
-}
-
 static void resolve(Buf *b, const NvnRec *r) {
+    if (!r->bytes) return;
+    if (!(r->pending & NVN_REC_DEFERRED)) {
+        memcpy(buf_grow(b, r->bytes / 8), r->ops, r->bytes);
+        b->count += r->count;
+        return;
+    }
     const uint8_t *p = r->ops, *end = r->ops + r->bytes;
     while (p < end) {
         const NvnOp *op = (const NvnOp *)p;
         if (!op->words) rt_fatal("nvn: an empty record in a recording");
-        if (has_deferred(op->proc)) {
+        if (!(op->flags & NVN_OP_RESOLVED)) {
             resolve_op(b, op);
         } else {
             memcpy(buf_grow(b, op->words), op, op->words * 8u);
-            ((NvnOp *)(b->p + b->len - op->words * 8u))->flags |= NVN_OP_RESOLVED;
             b->count++;
         }
         p += op->words * 8u;
@@ -136,12 +137,25 @@ NVN_HOST(nvnQueueSubmitCommands) {
     if (n < 0 || (n && !h)) nvn_fail("nvnQueueSubmitCommands", "%d handles at %p", n, (const void *)h);
     nvn_work_lock();
     b.len = 0, b.count = 0;
-    for (int i = 0; i < n; i++) resolve(&b, nvn_rec_of(h[i], "nvnQueueSubmitCommands"));
-    GfxSubmit s = {q->h.serial, {b.p, b.len, b.count}};
+    uint32_t pending = 0;
+    // The step it belongs to: the back end may leave out of a step without a picture what the next one draws again.
+    // doc: docs/dev/reference/frame-pipeline.md#light-replay
+    GfxSubmit s = {.queue = q->h.serial, .step = draw_skip_step(),
+                   .no_picture = __atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE) != 0};
+    for (int i = 0; i < n; i++) {
+        const NvnRec *r = nvn_rec_of(h[i], "nvnQueueSubmitCommands");
+        pending |= r->pending;
+        // The large court submission is a single handle. Lend the finished bytes only during submit.
+        // The asynchronous back end still makes its own copy. No handle pointer survives that call.
+        // doc: docs/dev/reference/frame-pipeline.md#queues
+        if (n == 1 && !pending && r->bytes) s.s = (NvnStream){r->ops, r->bytes, r->count};
+        else resolve(&b, r);
+    }
+    if (!s.s.ops) s.s = (NvnStream){b.p, b.len, b.count};
     const GfxBackend *be = gfx_backend();
     be->submit(&s);
-    fence_syncs(&b, be->fence());
-    q->submits++, q->records += b.count, q->bytes += b.len;
+    if (pending & NVN_REC_FENCE) fence_syncs(&b, be->fence());
+    q->submits++, q->records += s.s.count, q->bytes += s.s.bytes;
     nvn_work_unlock();
 }
 

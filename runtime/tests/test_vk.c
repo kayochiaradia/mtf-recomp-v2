@@ -27,6 +27,7 @@
 #include "vk/vk_astc.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
+#include "vk/vk_exec.h"
 #include "vk/vk_pool_import.h"
 #include "test_vk_view.h"
 
@@ -111,6 +112,7 @@ static const char FS1_JSON[] =
 #define B 0x200000000ull   // pool B: GPU only (the render target)
 #define POOL_SIZE 0x100000ull
 #define RT_VIEW 1
+#define RT_SRGB_VIEW 7                 // the same bytes read as sRGB during the pause copy
 #define TEX_VIEW 2
 #define BLIT_RGBA 3
 #define BLIT_FLOAT 4                   // the same storage seen in the pause background's packed float format
@@ -125,6 +127,7 @@ static const char FS1_JSON[] =
 #define READBACK2 (A + 0x90000)        // frame 2's picture
 #define READBACK3 (A + 0xA0000)        // frame 3's
 #define BLIT_READBACK (A + 0xB0000)
+#define BANK_READBACK (A + 0xC0000)
 #define UBO_GPU (A + 0x20000)          // a uniform block the GPU writes (copied from UBO_SRC), in its own 64 KiB
 #define UBO_SRC (A + 0x21000)
 #define IND_ARGS (A + 0x3100)          // an indirect draw's record: the bottom-right strip of frames 2 and 3
@@ -176,6 +179,9 @@ static void commands(void) {
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2000, 32ull);   // green
     OP(DrawElements, 4ull, 0ull, 6ull, A + 0x1000);         // triangles, 8-bit indices: x 0..15
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2100, 32ull);   // blue
+    OP(SetRasterizerDiscard, 1ull);
+    OP(DrawElements, 4ull, 0ull, 6ull, A + 0x1000);         // discard this blue redraw: x 0..15 must stay green
+    OP(SetRasterizerDiscard, 0ull);
     OP(DrawArrays, 7ull, 4ull, 4ull);                       // a quad: the top-right quarter
     OP(BindUniformBuffer, 1ull, 0ull, A + 0x2200, 32ull);   // the texture
     OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
@@ -183,9 +189,17 @@ static void commands(void) {
     OP(Barrier, 0ull);
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), READBACK, 0ull);
     OP(ClearTexture, (uint64_t)BLIT_RGBA, i2(0, 0), i2(0, 64), i2(64, 1), f2(0, 0), f2(0, 0), 15ull);
-    OP(CopyTextureToTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1),
+    OP(CopyTextureToTexture, (uint64_t)RT_SRGB_VIEW, i2(0, 0), i2(0, 64), i2(64, 1),
        (uint64_t)BLIT_FLOAT, i2(0, 0), i2(0, 64), i2(64, 1), 1ull);
     OP(CopyTextureToBuffer, (uint64_t)BLIT_FLOAT, i2(0, 0), i2(0, 64), i2(64, 1), BLIT_READBACK, 0ull);
+    // A partial, scaled nearest copy mirrored in both axes, leaving the other packed pixels intact.
+    OP(CopyTextureToTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1),
+       (uint64_t)BLIT_FLOAT, i2(16, 8), i2(0, 32), i2(32, 1),
+       (uint64_t)(NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT));
+    OP(CopyTextureToBuffer, (uint64_t)BLIT_FLOAT, i2(0, 0), i2(0, 64), i2(64, 1), BLIT_READBACK + 0x8000, 0ull);
+    // A copy implemented by a draw must return the previous pipeline, descriptors and dynamic state to this strip.
+    OP(ClearTexture, (uint64_t)RT_VIEW, i2(40, 40), i2(0, 12), i2(12, 1), f2(0, 0), f2(0, 0), 15ull);
+    OP(DrawArrays, 5ull, 8ull, 4ull);
     // Convert one pixel back through the float view and check that its neighbour keeps its colour.
     OP(CopyTextureToTexture, (uint64_t)BLIT_FLOAT, i2(8, 40), i2(0, 1), i2(1, 1),
        (uint64_t)RT_VIEW, i2(24, 40), i2(0, 1), i2(1, 1), 1ull);
@@ -220,7 +234,13 @@ static void commands_later(uint64_t readback) {
     OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
     OP(DrawArraysIndirect, 5ull, IND_ARGS);   // the same strip, its arguments read by the GPU
     OP(BindProgram, (uint64_t)PROGRAM1, 3ull);
-    OP(DrawArrays, 5ull, 12ull, 4ull);        // x 16..31, y -1..0: cyan from the shader's own constants
+    // Draw each half with the same inline bank and descriptors. The second half needs the recorded set.
+    OP(SetScissor, 0ull, 0ull, 24ull, 64ull);
+    OP(DrawArrays, 5ull, 12ull, 4ull);
+    OP(SetScissor, 24ull, 0ull, 40ull, 64ull);
+    OP(BindVertexBuffer, 0ull, A + 96, 32ull); // same buffer, new offset and range: vertices 12..15 move to 0..3
+    OP(DrawArrays, 5ull, 0ull, 4ull);
+    OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
     OP(Barrier, 0ull);
     OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), readback, 0ull);
 }
@@ -286,6 +306,7 @@ static int write_capture_with(const char *path, void (*frames)(Cap *c)) {
     rec(&c, 2, pa, 24, fa, 8), rec(&c, 2, pb, 24, fb, 8);
     uint64_t rt_size, tex_size;
     texview(&c, RT_VIEW, 64, 64, B, NVN_FORMAT_RGBA8, &rt_size);
+    texview(&c, RT_SRGB_VIEW, 64, 64, B, NVN_FORMAT_RGBA8_SRGB, &rt_size);
     texview(&c, BLIT_RGBA, 64, 64, B + 0x10000, NVN_FORMAT_RGBA8, &rt_size);
     texview(&c, BLIT_FLOAT, 64, 64, B + 0x10000, NVN_FORMAT_R11G11B10F, &rt_size);
     texview(&c, TEX_VIEW, 8, 8, A + 0x40000, NVN_FORMAT_RGBA8, &tex_size);
@@ -427,7 +448,7 @@ static void view_frames_off(Cap *c) { view_frames(c, 0); }
 static void view_frames_copy(Cap *c) { view_frames(c, 1); }
 
 // The synthetic capture's three frames (the header comment): what gfx-vk-replay and the tests made over it check.
-static void synthetic_frames(Cap *c) {
+static void synthetic_draws(Cap *c) {
     float white[8] = {1, 1, 1, 1, 0, 0, 0, 0}, yellow[8] = {1, 1, 0, 1, 0, 0, 0, 0}, magenta[8] = {1, 0, 1, 1, 0, 0, 0, 0};
     memory(c, UBO_SRC, white, sizeof white);
     commands();
@@ -449,11 +470,52 @@ static void synthetic_frames(Cap *c) {
     rec(c, 7, sh, sizeof sh, g_ops, g_nops);
     commands_later(READBACK3 + 0x4000);
     submit_present(c, 3);
+}
+
+static void synthetic_frames(Cap *c) {
+    synthetic_draws(c);
     uint64_t frames = 3;
     rec(c, 11, &frames, 8, NULL, 0);
 }
 
 static int write_capture(const char *path) { return write_capture_with(path, synthetic_frames); }
+
+// One extra submission for gfx-vk-replay: bank 2 at 0x20 holds two handles as the R and B words of a vec4.
+static void bank_frames(Cap *c) {
+    synthetic_draws(c);
+    shader(c, 110, 1, 0xe5, NULL, 0);
+    uint64_t program[10] = {11, 3 | (uint64_t)1 << 32, VS_ID, 110};
+    rec(c, 6, program, sizeof program, NULL, 0);
+    const uint16_t direct_indices[] = {12, 13, 14, 15};
+    const uint32_t shared_indices[] = {12, 13, 14, 15, 0x00010000, 0x00030002};
+    const uint32_t indirect_args[] = {4, 1, 8, 12, 0}; // four uint16 indices at byte 16, base vertex 12
+    memory(c, A + 0x3400, direct_indices, sizeof direct_indices);
+    memory(c, A + 0x3500, shared_indices, sizeof shared_indices);
+    memory(c, A + 0x3600, indirect_args, sizeof indirect_args);
+    g_nops = g_count = 0;
+    OP(SetRenderTargets, 1ull, (uint64_t)BLIT_RGBA, 0ull);
+    OP(BindProgram, 11ull, 3ull);
+    OP(BindVertexBuffer, 0ull, A, 256ull);
+    OP(BindTexture, 1ull, 0ull, 0x3f800000ull);
+    OP(BindTexture, 1ull, 1ull, 0ull);
+    for (unsigned part = 0; part < 3; part++) {
+        // Two pipelines share the shader layout. Switch back while changing the texture bank on the third strip.
+        OP(BindChannelMaskState, part == 1 ? 0xfffffffbull : 0xffffffffull);
+        if (part == 2) {
+            OP(BindTexture, 1ull, 0ull, 0ull);
+            OP(BindTexture, 1ull, 1ull, 0x3f800000ull);
+        }
+        OP(SetScissor, 16ull + part * 5, 0ull, 5ull, 64ull);
+        if (part == 0) OP(DrawElements, 5ull, 1ull, 4ull, A + 0x3400);
+        else if (part == 1) OP(DrawElementsIndirect, 5ull, 1ull, A + 0x3500, A + 0x3600);
+        else OP(DrawElements, 5ull, 2ull, 4ull, A + 0x3500); // same offset as indirect, different type
+    }
+    OP(Barrier, 0ull);
+    OP(CopyTextureToBuffer, (uint64_t)BLIT_RGBA, i2(0, 0), i2(0, 64), i2(64, 1), BANK_READBACK, 0ull);
+    uint64_t submit[2] = {1, (uint64_t)g_count}, frames = 3;
+    rec(c, 7, submit, sizeof submit, g_ops, g_nops);
+    rec(c, 11, &frames, sizeof frames, NULL, 0);
+}
 
 // One frame for gfx-vk-viewport-fix: the game's viewport (-64, -64, 192 x 192) is three times the 64 x 64 target, a
 // quad drawn through it by the vertex program alone (no geometry stage) at NDC x -1/3..0, y -1/3..1/3: the target's
@@ -482,6 +544,13 @@ static void viewport_frames(Cap *c) {
     rec(c, 11, &frames, 8, NULL, 0);
 }
 
+// The replay reads the mode from its device record. Change it in the stream before the first draw.
+static void viewport_minus_w(Cap *c) {
+    int32_t dev[3] = {0, NVN_DEPTH_MODE_NEAR_IS_MINUS_W, NVN_WINDOW_ORIGIN_MODE_UPPER_LEFT};
+    rec(c, 14, dev, sizeof dev, NULL, 0);
+    viewport_frames(c);
+}
+
 static int write_shader(const char *dir, uint8_t key_byte, const uint32_t *spv, size_t n, const char *json) {
     char key[65], path[1200];
     for (int i = 0; i < 32; i++) snprintf(key + 2 * i, 3, "%02x", key_byte);
@@ -508,14 +577,32 @@ static uint32_t pixel(const uint8_t *img, int x, int y) {
 // The block-linear order: packing then unpacking a level gives the same rows back (both GOB orders, a 3D level).
 static void t_vk_swizzle(Cpu *c) {
     (void)c;
-    for (int x1 = 0; x1 < 2; x1++) {
-        VkSwz s = {37, 21, 3, 4, 1, 1, x1};
+    const VkSwz cases[] = {
+        {37, 21, 3, 4, 1, 1, 0}, {37, 21, 3, 4, 1, 1, 1},
+        {560, 959, 1, 4, 4, 0, 0}, {624, 1023, 1, 1, 4, 0, 0},
+        {128, 132, 3, 4, 4, 1, 0}, {128, 132, 3, 4, 4, 1, 1}, {64, 4, 1, 1, 0, 0, 0},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; k++) {
+        VkSwz s = cases[k];
         uint64_t row = (uint64_t)s.w * s.bpb, img = row * s.h, n = img * s.d, st = vk_swz_level_bytes(&s);
         uint8_t *a = malloc(n), *b = calloc(1, n), *m = calloc(1, st);
         for (uint64_t i = 0; i < n; i++) a[i] = (uint8_t)(i * 131 + (i >> 8));
         vk_swz_pack(&s, m, st, a, row, img);
         vk_swz_unpack(&s, m, st, b, row, img);
         CHECK(!memcmp(a, b, n));
+        // A pitched destination leaves the gap between rows and the gap between slices untouched.
+        uint64_t pitch = row + 17, slice = pitch * s.h + 7;
+        uint8_t *padded = calloc(s.d, slice);
+        vk_swz_unpack(&s, m, st, padded, pitch, slice);
+        for (uint32_t z = 0; z < s.d; z++) {
+            for (uint32_t y = 0; y < s.h; y++) {
+                uint8_t *p = padded + z * slice + y * pitch;
+                CHECK(!memcmp(a + z * img + y * row, p, row));
+                CHECK_EQ(p[row], 0);
+            }
+            CHECK_EQ(padded[(z + 1) * slice - 1], 0);
+        }
+        free(padded);
         // The last two pieces of the first GOB row lie past this cut, while the first two fit.
         memset(b, 0xff, n);
         vk_swz_unpack(&s, m, 256, b, row, img);
@@ -544,6 +631,49 @@ static void perf_figures_check(void) {
            "driver \"%s\"", used / 1073741824.0, budget / 1073741824.0, local / 1073741824.0, name, driver);
 }
 
+static void replay_shift(void *ctx) {
+    unsigned *bits = ctx;
+    *bits <<= 1;
+}
+
+static void replay_set(void *ctx) {
+    unsigned *bits = ctx;
+    *bits |= 1;
+}
+
+// The presenter must drain every completed image before shutdown. The two intervals split the old
+// observation time, with each number rounded independently to the nearest microsecond.
+// doc: docs/dev/reference/vk-present.md#frame-statistics
+static void check_picture_times(void) {
+    char path[1300], line[1024];
+    snprintf(path, sizeof path, "%.*s-vk-frames.tsv", (int)strlen(log_path()) - 4, log_path());
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL);
+    if (!f) return;
+    CHECK(fgets(line, sizeof line, f) && strstr(line, "\tqueued_to_ready_ms\tready_to_observed_ms"));
+    unsigned frame = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned id;
+        double total, record, wait, ready, observed;
+        char *tail = strrchr(line, '\t');
+        if (tail) *tail++ = 0;
+        char *split = strrchr(line, '\t');
+        int parsed = tail && split &&
+                     sscanf(line, "%u %*s %lf %*s %*s %*s %*s %*s %*s %lf %lf", &id, &total, &record, &wait) == 4 &&
+                     sscanf(split, "%lf", &ready) == 1 && sscanf(tail, "%lf", &observed) == 1;
+        CHECK(parsed);
+        if (!parsed) break;
+        frame++;
+        CHECK_EQ(id, frame);
+        // The short replay must not subtract a preceding run's totals and wrap the nanosecond counters.
+        CHECK(record >= 0 && wait >= 0 && record < 60000 && wait < 60000);
+        double error = total - ready - observed;
+        CHECK(ready >= 0 && observed >= 0 && error > -0.002 && error < 0.002);
+    }
+    CHECK_EQ(frame, 3);
+    fclose(f);
+}
+
 static void t_vk_replay(Cpu *c) {
     (void)c;
     char why[512], dir[1000], path[1100], shots[1100];
@@ -557,8 +687,18 @@ static void t_vk_replay(Cpu *c) {
     CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
     CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
     CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
+    // Move the fragment uniform block's two Offset decorations to the texture table at 0x20 in driver bank 2.
+    uint32_t words[sizeof FS_SPV / 4];
+    memcpy(words, FS_SPV, sizeof words);
+    for (size_t i = 5; i < sizeof words / 4; i += words[i] >> 16)
+        if (words[i] == (5u << 16 | 72u) && words[i + 3] == 35) words[i + 4] += 0x20;
+    CHECK(write_shader(dir, 0xe5, words, sizeof words / 4,
+                       "{\"format\":1,\"stage\":\"fragment\",\"bindings\":["
+                       "{\"binding\":0,\"kind\":\"uniform_bank\",\"bank\":2,\"fixed_bytes\":[32,48]},"
+                       "{\"binding\":1,\"kind\":\"texture\",\"type\":\"sampler2D\",\"handle\":{\"bank\":2,\"byte\":0}}],"
+                       "\"state\":{\"targets_mask\":\"0xf\"}}"));
     snprintf(path, sizeof path, "%s/synthetic.nvncap", dir);
-    CHECK(write_capture(path));
+    CHECK(write_capture_with(path, bank_frames));
     gfx_host_set(replay_host());
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "1", dir,
                     "synthetic", ".", NULL, 0};
@@ -571,14 +711,32 @@ static void t_vk_replay(Cpu *c) {
         return;
     }
     perf_figures_check();   // while the device is up (the replay's end takes it down)
+    // Posted work and a synchronous caller share FIFO order without advancing the GPU timeline.
+    uint64_t fence = vk_sync_fence();
+    unsigned bits = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        vk_sync_post(replay_shift, &bits);
+        vk_sync_on_replay(replay_set, &bits);
+        CHECK_EQ(bits, (2u << i) - 1);
+    }
+    CHECK_EQ(vk_sync_fence(), fence);
+    CHECK(!vk_sync_wait(fence + 1, 0));
     ReplayOptions o = {0, 0};
     ReplayStats st;
     uint64_t validation_before = vk_backend_validation_count();
     CHECK_EQ(replay_run(path, be, &o, &st, why, sizeof why), 0);
     CHECK_EQ(st.frames, 3);
-    CHECK_EQ(st.submits, 8);
+    CHECK_EQ(st.submits, 9);
+    check_picture_times();
     const GfxHost *h = replay_host();
     uint64_t avail;
+    const uint8_t *banks = h->gpu_to_host(BANK_READBACK, &avail);
+    CHECK(banks && avail >= 64 * 256);
+    if (banks && avail >= 64 * 256) {
+        CHECK_EQ(pixel(banks, 18, 40), 0x000000ffu);
+        CHECK_EQ(pixel(banks, 23, 40), 0x000000ffu);
+        CHECK_EQ(pixel(banks, 28, 40), 0x00ff0000u);
+    }
     const uint8_t *img = h->gpu_to_host(READBACK, &avail);
     CHECK(img && avail >= 64 * 256);
     if (img) {
@@ -602,12 +760,27 @@ static void t_vk_replay(Cpu *c) {
         CHECK_EQ(pixel(packed, 24, 40), 15u << 6);         // red 1.0 in R11
         CHECK_EQ(pixel(packed, 8, 40), 15u << (6 + 11));  // green 1.0 in G11
         CHECK_EQ(pixel(packed, 48, 16), 15u << (5 + 22)); // blue 1.0 in B10
+        // sRGB 128,64,32 decodes to about 0.216,0.0513,0.0144. Allow sampler and float packing rounding.
+        uint32_t rgb = pixel(packed, 48, 48), red = rgb & 2047, green = (rgb >> 11) & 2047, blue = rgb >> 22;
+        CHECK(red >= 813 && red <= 817);
+        CHECK(green >= 679 && green <= 683);
+        CHECK(blue >= 281 && blue <= 285);
+    }
+    const uint8_t *flipped = h->gpu_to_host(BLIT_READBACK + 0x8000, &avail);
+    CHECK(flipped && avail >= 64 * 64 * 4);
+    if (flipped && avail >= 64 * 64 * 4) {
+        CHECK_EQ(pixel(flipped, 22, 32), 15u << (5 + 22)); // blue, from the top right
+        CHECK_EQ(pixel(flipped, 44, 12), 15u << (6 + 11)); // green, from the bottom left
+        CHECK_EQ(pixel(flipped, 36, 25), 15u << 6);        // red
+        CHECK_EQ(pixel(flipped, 15, 20), 15u << (6 + 11)); // outside the copy
+        CHECK_EQ(pixel(flipped, 48, 16), 15u << (5 + 22));
     }
     const uint8_t *restored = h->gpu_to_host(BLIT_READBACK + 0x4000, &avail);
     CHECK(restored && avail >= 64 * 64 * 4);
     if (restored && avail >= 64 * 64 * 4) {
         CHECK_EQ(pixel(restored, 24, 40), 0xff00ff00u);
         CHECK_EQ(pixel(restored, 23, 40), 0xff0000ffu);
+        CHECK_EQ(pixel(restored, 48, 48), 0xff204080u);
     }
     CHECK(img2 && img3);
     if (img2 && img3) {
@@ -618,6 +791,7 @@ static void t_vk_replay(Cpu *c) {
         CHECK_EQ(pixel(img3, 48, 16), 0xffff00ffu);   // magenta: the GPU's copy of the rewritten source
         CHECK_EQ(pixel(img3, 48, 48), 0x71717171u);   // texels already in the lazy pool's backing storage
         CHECK_EQ(pixel(img2, 24, 40), 0xffffff00u);   // cyan: bank 1, the shader's own constants (black if not bound)
+        CHECK_EQ(pixel(img2, 20, 40), 0xffffff00u);
         CHECK_EQ(pixel(img3, 24, 40), 0xffffff00u);
         CHECK_EQ(pixel(img2, 24, 8), 0xff0000ffu);    // red above it: the clear
     }
@@ -653,6 +827,7 @@ void nvn_h_nvnMemoryPoolInitialize(Cpu *c);
 void nvn_h_nvnMemoryPoolFinalize(Cpu *c);
 
 typedef struct { VkSpan s; uint32_t value; } FillCtx;
+#ifdef _WIN32
 // The allocation bases of the committed host pages on both sides of an address (0: not committed).
 typedef struct { uint64_t seam, before, after; } SeamBases;
 static int seam_bases(void *ctx, const PlatMemRegion *r) {
@@ -661,6 +836,7 @@ static int seam_bases(void *ctx, const PlatMemRegion *r) {
     if (r->base <= b->seam && b->seam - r->base < r->size) b->after = r->alloc_base;
     return r->base <= b->seam;
 }
+#endif
 static void fill_on_replay(void *arg) {
     const FillCtx *f = arg;
     VkCommandBuffer cb = vk_sync_one_shot_begin();
@@ -827,6 +1003,12 @@ static void t_vk_window_closed(Cpu *c) {
         uint64_t made, failed, ns, max_ns, loaded;
         vk_pipe_stats(&made, &failed, &ns, &max_ns, &loaded);
         CHECK_EQ(loaded, n);
+        // During preparation the app still owns shutdown. No guest thread or save has started.
+        CHECK(vk_backend_prepare_window(1));
+        vk_present_close();
+        end = plat_now_ns() + 5000000000ull;
+        while (vk_present_window_open() && plat_now_ns() < end) plat_sleep_ns(1000000);
+        CHECK(!vk_backend_prepare_window(0));
         be->finish();
     }
     gfx_host_set(NULL);
@@ -874,6 +1056,18 @@ static void t_vk_view_ids(Cpu *c) {
     if (!be) return;
     const VkTexView *before = vk_tex_view(RT_VIEW, "target", "selftest");
     CHECK(before != NULL);
+    // The same colour handle can occur in both branches of a shader. Keep its ordinary view.
+    const VkTexView *colour = vk_tex_view(RT_VIEW, "sampler2DArray", "selftest");
+    CHECK(colour && !colour->depth);
+    CHECK(!vk_tex_view(RT_VIEW, "sampler2DArrayShadow", "selftest"));
+    CHECK(vk_tex_view(RT_VIEW, "sampler2DArray", "selftest") == colour);
+    const VkTexView *shadow = vk_tex_dummy("sampler2DArrayShadow");
+    CHECK(shadow->view && shadow->depth && shadow->aspect == VK_IMAGE_ASPECT_DEPTH_BIT);
+    CHECK_EQ(shadow->format, VK_FORMAT_D16_UNORM);
+    CHECK(vk_tex_dummy("sampler2DArrayShadow") == shadow);
+    CHECK(vk_tex_dummy("sampler2DArray")->image != shadow->image);
+    const VkTexView *cube = vk_tex_dummy("samplerCubeShadow");
+    CHECK(cube->image == shadow->image && cube->view != shadow->view && cube->layers == 6);
     NvnTexView none = {0};
     for (uint32_t id = 3; id < (1u << 20); id = id * 2 + 1) vk_tex_note_view(id, &none);   // the table grown 10 times
     CHECK(vk_tex_view(RT_VIEW, "target", "selftest") == before);
@@ -956,7 +1150,12 @@ static void t_vk_prewarm(Cpu *c) {
     CHECK(be != NULL);
     if (!be) return gfx_host_set(NULL);
     uint64_t made, skip_shader, skip_device, failed, end = plat_now_ns() + 10000000000ull;
-    while (!vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    VkPreparation progress;
+    while (!vk_backend_prepared(&progress) && plat_now_ns() < end) plat_sleep_ns(1000000);
+    CHECK(vk_backend_prepared(&progress));
+    CHECK_EQ(progress.listed, n + 3);
+    CHECK_EQ(progress.processed, progress.listed);
+    CHECK_EQ(progress.motion_done, progress.motion_total);
     CHECK(vk_prewarm_counts(&made, &skip_shader, &skip_device, &failed));
     CHECK_EQ(made, n);
     CHECK_EQ(skip_shader, 2);
@@ -1023,6 +1222,62 @@ static void variant_thread(void *arg) {
     }
 }
 
+// Reproduce an empty driver cache even on a PC with an implicit driver cache from a previous test.
+static unsigned restore_calls;
+static VKAPI_ATTR VkResult VKAPI_CALL cold_library(VkDevice device, VkPipelineCache cache, uint32_t count,
+                                                   const VkGraphicsPipelineCreateInfo *ci,
+                                                   const VkAllocationCallbacks *callbacks, VkPipeline *out) {
+    (void)device, (void)cache, (void)callbacks;
+    CHECK_EQ(count, 1);
+    CHECK(ci->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR);
+    CHECK(ci->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+    restore_calls++;
+    *out = VK_NULL_HANDLE;
+    return VK_PIPELINE_COMPILE_REQUIRED;
+}
+
+// Two matching interfaces with different attachment masks must link from one pair of libraries.
+// A different fixed point size must take the normal complete pipeline path on the same device.
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
+static void link_program(VkShader *vs, VkShader *fs) {
+    if (!g_vk.caps.fast_link || !cfg_bool("vk-program-libraries")) return;
+    VkProgramRec program = {0};
+    VkShader *st[6] = {vs, fs};
+    VkGfxKey k = {.shader = {VS_ID, FS_ID}, .samples = 1, .sample_mask = 1, .depth_minus_one = 1,
+                  .point_size = 1.0f, .polygon_mode = 2, .topology_class = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                  .patch_points = 3, .logic_op = 3, .color_fmt = {VK_FORMAT_R8G8B8A8_UNORM}};
+    if (g_vk.caps.cache_control) {
+        PFN_vkCreateGraphicsPipelines saved = vkCreateGraphicsPipelines;
+        restore_calls = 0;
+        vkCreateGraphicsPipelines = cold_library;
+        CHECK_EQ(vk_pipe_program(&program, st, 1), 0);
+        CHECK_EQ(vk_pipe_program(&program, st, 1), 0);
+        vkCreateGraphicsPipelines = saved;
+        CHECK_EQ(restore_calls, 2);   // one per part, no retry on a miss
+        CHECK_EQ(vk_lib_count(), 0);
+        k.channel_mask = 7;
+        VkPipe *full = vk_pipe_graphics(&k);
+        CHECK(full && full->pipe);
+        CHECK_EQ(vk_lib_links(), 0);
+        vk_lib_destroy();
+    }
+    CHECK_EQ(vk_pipe_program(&program, st, 0), 1);
+    CHECK_EQ(vk_pipe_program(&program, st, g_vk.caps.cache_control), 1);
+    CHECK_EQ(vk_lib_count(), 2);
+    uint64_t links = vk_lib_links();
+    for (int i = 0; i < 2; i++) {
+        k.channel_mask = i ? 11 : 9;
+        VkPipe *p = vk_pipe_graphics(&k);
+        CHECK(p && p->pipe);
+        CHECK_EQ(vk_lib_links(), ++links);
+    }
+    k.point_size = 2.0f;
+    CHECK(!vk_lib_compatible(&k));
+    VkPipe *p = vk_pipe_graphics(&k);
+    CHECK(p && p->pipe);
+    CHECK_EQ(vk_lib_links(), links);
+}
+
 static void t_vk_shader_by_key(Cpu *c) {
     (void)c;
     char dir[1000], cache[1300], a1[65], b2[65], dd[65], bad[65];
@@ -1075,6 +1330,7 @@ static void t_vk_shader_by_key(Cpu *c) {
     CHECK(fvs && fvs->module == vs->module && fvs->tid == vs->tid && fvs->tr == vs);
     CHECK(ffs && ffs->module == fs->module && ffs->tid == fs->tid);
     CHECK(ff1 && ff1->module && ff1->tid != fs->tid && ff1->c1 != NULL);
+    link_program(vs, fs);
     be->finish();
     gfx_host_set(NULL);
 }
@@ -1110,15 +1366,26 @@ static void t_vk_astc_upload(Cpu *c) {
 // half the clear's red. With --vk-viewport-fix 0 the viewport is kept inside the limits (64 wide from x -64) and the
 // quad lands left of the target: all red. That was every such draw before 2026-12-10, the dark patches on the court as
 // a player runs in (docs/dev/symptoms.md).
-static int viewport_case(int fix, uint32_t *left, uint32_t *right) {
+static int viewport_case(int fix, int negative, uint32_t *left, uint32_t *right) {
     char why[512], dir[1000], path[1100];
-    CHECK(st_folder(fix ? "vk-viewport-fix" : "vk-viewport-kept", dir, sizeof dir));
+    CHECK(st_folder(negative ? "vk-viewport-depth" : fix ? "vk-viewport-fix" : "vk-viewport-kept", dir, sizeof dir));
     CHECK(plat_mkdir_p(dir));
-    CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
+    uint32_t vs[sizeof VS_SPV / 4];
+    memcpy(vs, VS_SPV, sizeof vs);
+    if (negative) {
+        // The fixture's float constant 21 is clip Z. A quad at -0.5 is visible only with -W..W.
+        unsigned changed = 0;
+        for (size_t at = 5; at < sizeof vs / 4; at += vs[at] >> 16) {
+            if (vs[at] == 0x4002b && vs[at + 1] == 6 && vs[at + 2] == 21)
+                vs[at + 3] = 0xbf000000u, changed++;
+        }
+        CHECK_EQ(changed, 1);
+    }
+    CHECK(write_shader(dir, 0xa1, vs, sizeof vs / 4, VS_JSON));
     CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
     CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
     snprintf(path, sizeof path, "%s/viewport.nvncap", dir);
-    CHECK(write_capture_with(path, viewport_frames));
+    CHECK(write_capture_with(path, negative == 1 ? viewport_minus_w : viewport_frames));
     gfx_host_set(replay_host());
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir,
                     "viewport", ".", NULL, 0};
@@ -1132,6 +1399,10 @@ static int viewport_case(int fix, uint32_t *left, uint32_t *right) {
     }
     CHECK(g_vk.caps.limits.maxViewportDimensions[0] == 64);
     vk_viewport_fix_set(fix);
+    if (negative) {
+        // No prewarm workers in these cases. Exercise the same fallback even on a device with the extension.
+        g_vk.caps.depth_clip_control = 0;
+    }
     uint64_t validation_before = vk_backend_validation_count();
     ReplayOptions o = {0, 0};
     ReplayStats st;
@@ -1153,14 +1424,27 @@ static void t_vk_viewport_fix(Cpu *c) {
     snprintf(was, sizeof was, "%lld", (long long)cfg_int("vk-viewport-max"));
     cfg_set("vk-viewport-max", "64", "self-tests");
     uint32_t left = 0, right = 0;
-    if (viewport_case(1, &left, &right)) {
+    if (viewport_case(1, 0, &left, &right)) {
         CHECK_EQ(left, 0xff00ff00u);    // green: the quad where the game's viewport puts it
         CHECK_EQ(right, 0xff0000ffu);   // red: the clear
     }
-    if (viewport_case(0, &left, &right)) {
+    if (viewport_case(0, 0, &left, &right)) {
         CHECK_EQ(left, 0xff0000ffu);    // kept inside the limits: the quad is off the target
         CHECK_EQ(right, 0xff0000ffu);
     }
+    int old_clip = g_depth_minus_one, old_origin = g_lower_left;
+    int prewarm = cfg_bool("vk-prewarm");
+    cfg_set("vk-prewarm", "0", "self-tests");
+    if (viewport_case(1, 1, &left, &right)) {
+        CHECK_EQ(left, 0xff00ff00u);
+        CHECK_EQ(right, 0xff0000ffu);
+    }
+    if (viewport_case(1, 2, &left, &right)) {
+        CHECK_EQ(left, 0xff0000ffu);
+        CHECK_EQ(right, 0xff0000ffu);
+    }
+    vk_exec_set_device_modes(old_clip, old_origin);
+    cfg_set("vk-prewarm", prewarm ? "1" : "0", "self-tests");
     cfg_set("vk-viewport-max", was, "self-tests");
     vk_viewport_fix_set((int)cfg_int("vk-viewport-fix"));
 }
@@ -1365,6 +1649,17 @@ static void check_idle_staging(void) {
     vk_mem_trim_set(trim);
 }
 
+static PFN_vkAllocateMemory test_allocate;
+static unsigned denied_blocks;
+static VKAPI_ATTR VkResult VKAPI_CALL deny_large_block(VkDevice dev, const VkMemoryAllocateInfo *info,
+                                                     const VkAllocationCallbacks *callbacks, VkDeviceMemory *mem) {
+    if (info->allocationSize >= (64u << 20)) {
+        denied_blocks++;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return test_allocate(dev, info, callbacks, mem);
+}
+
 // The blocks' free lists never drop a range: 1,200 buffers of 16 KiB, every other one freed (600 holes in a block,
 // past the 512 the fixed list held), then the rest; the free ranges and allocations still add up to every block.
 // doc: docs/dev/reference/vk-memory.md#device-memory
@@ -1379,12 +1674,35 @@ static void t_vk_mem_holes(Cpu *c) {
     CHECK(be != NULL);
     if (!be) return;
     enum { N = 1200 };
+    VkDeviceSize granularity = g_vk.caps.limits.bufferImageGranularity;
+    g_vk.caps.limits.bufferImageGranularity = 65536;
     VkBuf *b = calloc(N, sizeof *b);
     int made = 0;
     for (int i = 0; b && i < N; i++)
         made += vk_buf_make(&b[i], 16u << 10, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                             "self-test holes");
     CHECK_EQ(made, N);
+    if (made == N) {
+        // This idle device has no jobs in flight. Force a new image block beside the live
+        // buffers in the very same memory type, then refuse a full block but allow 16 KiB.
+        VkMemoryRequirements req = {16384, 256, 1u << b[0].a.type};
+        VkAlloc img;
+        test_allocate = vkAllocateMemory;
+        denied_blocks = 0;
+        vkAllocateMemory = deny_large_block;
+        int ok = vk_mem_alloc(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &img, "self-test image");
+        vkAllocateMemory = test_allocate;
+        CHECK(ok);
+        if (ok) {
+            CHECK(img.mem != b[0].a.mem);
+            if (denied_blocks) CHECK_EQ(img.block, UINT32_MAX);
+            vk_mem_free(&img);
+        }
+        CHECK(vk_mem_alloc(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &img, "self-test image"));
+        CHECK(img.mem != b[0].a.mem);
+        vk_mem_free(&img);
+    }
+    g_vk.caps.limits.bufferImageGranularity = granularity;
     int most;
     for (int i = 0; b && i < N; i += 2) vk_buf_free(&b[i]);
     CHECK(vk_mem_consistent(&most));
@@ -1420,7 +1738,14 @@ static void mirror_granule_frames(Cap *c) {
         OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
         OP(BindVertexStreamState, 1ull, 8ull);
         OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
+        // A CPU-visible buffer write in the middle frame must hold the entire job together.
+        if (f == 1) OP(CopyBufferToBuffer, A + 0x2000, UBO_GPU, 32ull, 0ull);
         OP(BindUniformBuffer, 1ull, 0ull, ubo[f], 32ull);
+        // Both strips depend on identical guest bindings across a potential early submission.
+        OP(SetScissor, 0ull, 0ull, 16ull, 64ull);
+        OP(DrawArrays, 5ull, 0ull, 4ull);
+        OP(Barrier, 0ull);
+        OP(SetScissor, 16ull, 0ull, 16ull, 64ull);
         OP(DrawArrays, 5ull, 0ull, 4ull);
         OP(Barrier, 0ull);
         OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), out[f], 0ull);
@@ -1444,6 +1769,7 @@ static void mirror_granule_case(void) {
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir,
                     "granules", ".", NULL, 0};
     cfg.pools = cfg_str("vk-pools");
+    cfg.first_submit_draws = 1;
     const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
     CHECK(be != NULL);
     if (!be) {
@@ -1462,6 +1788,7 @@ static void mirror_granule_case(void) {
         const uint8_t *img = replay_host()->gpu_to_host(out[f], &avail);
         CHECK(img && avail >= 64 * 256);
         if (img && avail >= 64 * 256) {
+            CHECK_EQ(pixel(img, 8, 32), want[f]);
             CHECK_EQ(pixel(img, 16, 32), want[f]);
             CHECK_EQ(pixel(img, 48, 32), 0xff0000ffu);   // red: the clear
         }
@@ -1482,8 +1809,9 @@ static void t_vk_replay_mirror_sync(Cpu *c) {
     snprintf(early, sizeof early, "%d", cfg_bool("vk-mirror-early"));
     snprintf(ahead, sizeof ahead, "%d", cfg_bool("vk-mirror-ahead"));
     cfg_set("vk-pools", "mirror", "self-test");
-    for (int i = 0; i < 4; i++) {   // the fourth: early and ahead both on, the same pictures
-        cfg_set("vk-mirror-sync", i == 1 ? "job" : "use", "self-test");
+    static const char *const modes[] = {"use", "job", "use", "use", "lazy"};
+    for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        cfg_set("vk-mirror-sync", modes[i], "self-test");
         cfg_set("vk-mirror-early", i >= 2 ? "1" : "0", "self-test");
         cfg_set("vk-mirror-ahead", i == 3 ? "1" : "0", "self-test");
         t_vk_replay(c);
@@ -1493,25 +1821,26 @@ static void t_vk_replay_mirror_sync(Cpu *c) {
         // the early ones were made (with write tracking: mirrors at all); none without the switch
         if (mode == 1) CHECK(i >= 2 ? vk_pool_mirrors_early() > 0 : vk_pool_mirrors_early() == 0);
         mirror_granule_case();
+        CHECK_EQ(vk_sync_prefixes(), (mode == 1 && !strcmp(modes[i], "use")) ? 2 : 0);
     }
     cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", sync, "self-test");
     cfg_set("vk-mirror-early", early, "self-test"), cfg_set("vk-mirror-ahead", ahead, "self-test");
 }
 
 // The synthetic capture once for each --vk-pools-lazy (0: every pool imported when made; 1: a pool the CPU cannot
-// access at its first use; 2: as 1, the CPU-accessible ones by the helper thread): each run's pictures are checked by
-// t_vk_replay, and each read-back region holds the same bytes in the three. The regions are zeroed before each run
+// access at its first use; 2: helper imports; 3: stage read-only mirrors): each run's pictures are checked by
+// t_vk_replay, and each read-back region holds the same bytes in all four. The regions are zeroed before each run
 // (the replay's pools keep their memory from run to run), so a run that drew nothing cannot pass on an earlier run's
 // pictures. doc: docs/dev/reference/vk-memory.md#lazy-import
 static void t_vk_replay_pools_lazy(Cpu *c) {
     static const uint64_t AT[] = {READBACK, READBACK2, READBACK3, READBACK3 + 0x4000, BLIT_READBACK,
-                                  BLIT_READBACK + 0x4000};
+                                  BLIT_READBACK + 0x4000, BLIT_READBACK + 0x8000};
     enum { N = sizeof AT / sizeof AT[0], BYTES = 0x4000 };
     static uint8_t first[N][BYTES];
     if (st_vk_skipped("gfx-vk-replay-pools-lazy")) return;
     char was[16];
     snprintf(was, sizeof was, "%lld", cfg_int("vk-pools-lazy"));
-    for (int v = 0; v < 3; v++) {
+    for (int v = 0; v < 4; v++) {
         char value[4];
         snprintf(value, sizeof value, "%d", v);
         cfg_set("vk-pools-lazy", value, "self-test");
@@ -1529,7 +1858,8 @@ static void t_vk_replay_pools_lazy(Cpu *c) {
         vk_pool_imports(&n);
         if (mode != 2) {   // copies (no host import, --vk-pools copy) are made when the pool is: nothing waits
             CHECK_EQ(n.lazy > 0, v > 0);           // pool B: the GPU's only
-            CHECK_EQ(n.queued > 0, v == 2);        // pool A
+            CHECK_EQ(n.queued + n.staged > 0, v >= 2);   // pool A, aligned and tracked or helper fallback
+            if (v != 3) CHECK_EQ(n.staged, 0);
             CHECK_EQ(n.queued, n.helper + n.first_queued + n.dropped + n.waiting);
         }
         for (int k = 0; k < N; k++) {

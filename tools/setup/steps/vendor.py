@@ -1,4 +1,4 @@
-"""Install explicitly selected graphics libraries after finish. Run tools/setup/run.py --vendor fsr,dlss.
+"""Install explicitly selected graphics libraries after finish. Run tools/setup/run.py --vendor fsr,dlss,xess.
 
 The child's checkpoints keep licence acceptance and ownership across cancellation, including a stop during publication.
 """
@@ -57,7 +57,7 @@ def foreign(ctx, name):
 # doc: docs/dev/reference/setup-steps.md#security-review
 def validate_record(record):
     """Read all ownership claims before acting on one, including during removal."""
-    if not isinstance(record, dict) or record.keys() - {"amd", "nvidia"}:
+    if not isinstance(record, dict) or record.keys() - set(vendor_manifest.ENGINES.values()):
         raise ValueError("invalid vendor record")
     for entry in record.values():
         for name, receipt in entry["files"].items():

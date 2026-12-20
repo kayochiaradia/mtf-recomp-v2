@@ -12,12 +12,9 @@
 // zeros), then each entry's SPIR-V and record, each padded to 8. The whole file is read into memory when it is opened
 // and given back by vk_pack_close_all, once every translation was loaded (vk_shader_preload.c).
 //
-// A pack too big to hold (the static extraction: 35,045 translations, hundreds of MiB, vk-shaders.md#the-static-pack) is
-// opened lazily instead: only its header and index are read (about 2 MB), its handle stays open, and a lookup reads that
-// entry's SPIR-V and record with one positioned read (plat_file_pread), so a first use costs a read of its own bytes
-// and no search of a 70,000-file folder. It is not preloaded and not listed against its folder (listing that folder
-// takes more than two minutes on the disk it was measured on): each entry's loose files are compared with the sizes
-// the pack recorded when the entry is first used, two open-and-size calls, and an entry that differs is read loose.
+// Large packs start with just their checked index and a handle for positioned reads. The preload worker
+// can stage a whole pack in RAM if there is room, while pipeline workers continue reading by key.
+// On a tight memory budget or a stale folder, keep the indexed reader and its per-entry size checks.
 // doc: docs/dev/reference/vk-shaders.md#the-static-pack
 //
 // A pack is used only if it is whole (every offset inside the file, keys in order) and no loose file of a key it
@@ -102,10 +99,11 @@ static int hex_key(const char *s, uint8_t out[32]) {   // 64 lower-case hex digi
     return 1;
 }
 
-typedef struct { const Pack *p; uint64_t differ; char first[80]; } Listing;
+typedef struct { const Pack *p; uint64_t differ; char first[80]; const int *stop; } Listing;
 // A loose file of a key the pack holds must be the size the pack recorded (the pack is made from those files).
 static int list_one(void *ctx, const char *name, int is_dir, uint64_t size) {
     Listing *l = ctx;
+    if (l->stop && __atomic_load_n(l->stop, __ATOMIC_ACQUIRE)) return 0;
     size_t len = strlen(name);
     uint8_t key[32];
     int json = len == 69 && !strcmp(name + 64, ".json");
@@ -162,14 +160,14 @@ static void open_one(Pack *p, const char *dir) {
     p->n = n;
     if (lazy) {
         p->file = f, p->index_copy = buf, p->index = buf;
-        rt_log("vk shader pack: %u translations in %s (%.1f MiB; its %.1f MiB index read in %.1f ms; each translation is read "
-               "from it at its first use, its loose files' sizes checked then)", n, path, p->size / 1048576.0,
+        rt_log("vk shader pack: %u translations in %s (%.1f MiB; its %.1f MiB index read in %.1f ms, "
+               "ready for reads by key)", n, path, p->size / 1048576.0,
                (double)n * ENTRY_BYTES / 1048576.0, (plat_now_ns() - t0) / 1e6);
         return;
     }
     plat_file_close(f);
     p->buf = buf, p->index = buf + HEAD_BYTES;
-    Listing l = {p, 0, ""};
+    Listing l = {.p = p};
     int files = plat_dir_list(dir, list_one, &l);
     if (files < 0 || l.differ) {
         rt_log("vk shader pack: %s is older than its folder (%s%s): the loose files are read; tools/shaders/pack.py makes "
@@ -180,6 +178,51 @@ static void open_one(Pack *p, const char *dir) {
     }
     rt_log("vk shader pack: %u translations in %s (%.1f MiB read and checked in %.1f ms; %d files in the folder)", p->n, path,
            p->size / 1048576.0, (plat_now_ns() - t0) / 1e6, files);
+}
+
+// Read in large contiguous blocks, checking for cancellation between them. The immutable index and
+// file outlive every lookup. Publish only the checked buffer, never a partially read pack.
+// doc: docs/dev/reference/vk-shaders.md#the-static-pack
+static int hold(Pack *p, const int *stop) {
+    uint64_t start = plat_now_ns();
+    uint8_t *buf = malloc((size_t)p->size);
+    if (!buf) return 0;
+    for (uint64_t off = 0, block; off < p->size; off += block) {
+        block = p->size - off;
+        if (block > (16u << 20)) block = 16u << 20;
+        if (__atomic_load_n(stop, __ATOMIC_ACQUIRE) ||
+            plat_file_pread(p->file, buf + off, block, off) != (int64_t)block) {
+            free(buf);
+            return 0;
+        }
+    }
+    Listing l = {.p = p, .stop = stop};
+    if (memcmp(buf, MAGIC, 8) || rd32(buf + 8) != VERSION || rd32(buf + 12) != p->n ||
+        memcmp(buf + HEAD_BYTES, p->index, (size_t)p->n * ENTRY_BYTES) ||
+        plat_dir_list(p->dir, list_one, &l) < 0 || l.differ || __atomic_load_n(stop, __ATOMIC_ACQUIRE)) {
+        if (l.differ) rt_log("vk shader pack: %s/shaders.pack: %s", p->dir, l.first);
+        free(buf);
+        return 0;
+    }
+    plat_mutex_lock(&g_lock);
+    p->buf = buf;
+    plat_mutex_unlock(&g_lock);
+    rt_log("vk shader pack: %s/shaders.pack: %.1f MiB read and checked together in %.1f ms", p->dir,
+           p->size / 1048576.0, (plat_now_ns() - start) / 1e6);
+    return 1;
+}
+
+// One preload worker only. No lock over disk I/O, and shutdown joins it before release_all.
+// doc: docs/dev/reference/vk-shaders.md#the-static-pack
+void vk_pack_hold_indexed(uint64_t budget, const int *stop) {
+    for (int i = 0; i < g_np && !__atomic_load_n(stop, __ATOMIC_ACQUIRE); i++) {
+        Pack *p = &g_pack[i];
+        if (!p->file || p->buf) continue;
+        if (p->size <= budget && hold(p, stop)) budget -= p->size;
+        else if (!__atomic_load_n(stop, __ATOMIC_ACQUIRE))
+            rt_log("vk shader pack: %s/shaders.pack: keeping indexed reads (%s)", p->dir,
+                   p->size > budget ? "memory budget" : "whole pack could not be read or verified");
+    }
 }
 
 // Everything given back (the lock is held); a lazy pack says what it served.
@@ -301,13 +344,13 @@ static int get_lazy(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv
 }
 
 int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_bytes, VkIface *iface, char *why, size_t cap) {
-    int r = 0, lazy = 0;
-    plat_mutex_lock(&g_lock);
-    lazy = dir >= 0 && dir < g_np && g_pack[dir].file;
-    plat_mutex_unlock(&g_lock);
-    if (lazy) return get_lazy(dir, key, spv, spv_bytes, iface, why, cap);
+    int r = 0;
     plat_mutex_lock(&g_lock);
     const Pack *p = dir >= 0 && dir < g_np ? &g_pack[dir] : NULL;
+    if (p && p->file && !p->buf) {
+        plat_mutex_unlock(&g_lock);
+        return get_lazy(dir, key, spv, spv_bytes, iface, why, cap);
+    }
     const uint8_t *e = p && p->buf ? find(p, key) : NULL;
     if (e) {
         uint64_t off = rd64(e + 32), n = rd32(e + 40);
@@ -325,19 +368,35 @@ int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_byt
     return r;
 }
 
-size_t vk_pack_keys(VkPackKey **out) {   // the packs held in memory: a lazy pack is not preloaded
+// A compute shader alone specifies a complete pipeline. Collect those keys even if there
+// is too little free memory to preload the entire pack. Never read a stale or freed index.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static size_t collect_keys(VkPackKey **out, int compute) {
     plat_mutex_lock(&g_lock);
     size_t total = 0, k = 0;
-    for (int i = 0; i < g_np; i++) total += g_pack[i].buf ? g_pack[i].n : 0;
+    for (int i = 0; i < g_np; i++) {
+        const Pack *p = &g_pack[i];
+        if (!compute) total += p->buf ? p->n : 0;
+        else if (in_use(p))
+            for (uint32_t j = 0; j < p->n; j++) total += p->index[(size_t)j * ENTRY_BYTES + 52] == 5;
+    }
     *out = total ? malloc(total * sizeof **out) : NULL;
-    for (int i = 0; *out && i < g_np; i++)
-        for (uint32_t j = 0; g_pack[i].buf && j < g_pack[i].n; j++) {
-            const uint8_t *e = g_pack[i].index + (size_t)j * ENTRY_BYTES;
+    for (int i = 0; *out && i < g_np; i++) {
+        const Pack *p = &g_pack[i];
+        if (compute ? !in_use(p) : !p->buf) continue;
+        for (uint32_t j = 0; j < p->n; j++) {
+            const uint8_t *e = p->index + (size_t)j * ENTRY_BYTES;
+            if (compute && e[52] != 5) continue;
             memcpy((*out)[k].key, e, 32), (*out)[k++].stage = e[52];
         }
+    }
     plat_mutex_unlock(&g_lock);
+    if (total && !*out) rt_log("vk shader pack: not enough memory to list %zu keys", total);
     return *out ? k : 0;
 }
+
+size_t vk_pack_keys(VkPackKey **out) { return collect_keys(out, 0); }
+size_t vk_pack_compute_keys(VkPackKey **out) { return collect_keys(out, 1); }
 
 void vk_pack_close_all(void) {   // the packs held in memory; a lazy pack stays for the run (vk_pack_shutdown)
     plat_mutex_lock(&g_lock);

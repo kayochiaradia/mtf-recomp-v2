@@ -26,7 +26,8 @@ UiPageKind ui_menu_page_kind(const UiMenu *m) {
 int ui_menu_focusable(const UiMenu *m, int i) {
     if (i < 0 || i >= m->nitems) return 0;
     UiItem it = m->items[i];
-    return it.kind != UI_IT_SECTION && it.kind != UI_IT_FACT && it.kind != UI_IT_HD_HEAD &&
+    if (m->moving && it.kind != UI_IT_SEAT) return 0;
+    return it.kind != UI_IT_ORDER_HEAD && it.kind != UI_IT_SECTION && it.kind != UI_IT_FACT && it.kind != UI_IT_HD_HEAD &&
            (it.kind != UI_IT_HD || ui_hd_focusable(it.index));
 }
 
@@ -49,6 +50,7 @@ void ui_menu_init(UiMenu *m, CfgStore *store) {
 void ui_menu_free(UiMenu *m) { ui_pages_free(m); }
 
 void ui_menu_opened(UiMenu *m) {
+    m->moving = 0;
     m->dialog = UI_DLG_NONE, m->restart_later = 0, m->want_close = m->want_restart = 0, m->note[0] = 0;
     m->follow = 1;
 }
@@ -74,7 +76,21 @@ static void table_items(UiMenu *m) {
 }
 
 void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
+    // Keep the same control selected if another row appears or disappears above it (e.g. scene scale).
+    int old = top(m)->focus, keep = -1;
+    if (old >= 0 && old < m->nitems && m->items[old].kind == UI_IT_ROW) keep = m->items[old].index;
     m->nitems = 0;
+    if (!strcmp(table(m)->pages[ui_menu_page(m)].id, "players")) {
+        uint32_t was = m->seats.generation;
+        input_seats(&m->seats);
+        if (m->moving && was != m->seats.generation) {
+            m->moving = 0;
+            note(m, now_ns, ui_str("ui.order.changed"));
+        }
+        push(m, UI_IT_ORDER_HEAD, 0);
+        for (int i = 0; i < INPUT_PLAYERS; i++) push(m, UI_IT_SEAT, i);
+        push(m, UI_IT_ORDER_HEAD, 1);
+    } else m->moving = 0;
     switch (ui_menu_page_kind(m)) {
     case UI_PAGE_KEYS: ui_pages_keys(m); break;
     case UI_PAGE_AMIIBO: ui_pages_amiibo(m); break;
@@ -83,6 +99,9 @@ void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
     default: table_items(m); break;
     }
     UiLevel *l = top(m);
+    if (keep >= 0)
+        for (int i = 0; i < m->nitems; i++)
+            if (m->items[i].kind == UI_IT_ROW && m->items[i].index == keep) { l->focus = i; break; }
     if (!ui_menu_focusable(m, l->focus)) {   // the focused row went away (or none yet): the nearest one
         int f = l->focus < 0 ? 0 : l->focus >= m->nitems ? m->nitems - 1 : l->focus;
         while (f < m->nitems && !ui_menu_focusable(m, f)) f++;
@@ -170,6 +189,10 @@ void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap) {
     }
     if (r->kind == CFG_KIND_LINK) {
         snprintf(out, cap, "%s", r->value_default ? ui_str(r->value_default) : d);
+        return;
+    }
+    if (same(r->id, "upscale-quality") && same(d, "native")) {
+        snprintf(out, cap, "%s", ui_upscale_native_name(m));
         return;
     }
     for (int c = 0; c < r->nchoices; c++)
@@ -266,6 +289,7 @@ static void move(UiMenu *m, int dir, int steps) {
 
 static void go_tab(UiMenu *m, int t) {
     if (!m->ntabs) return;
+    m->moving = 0;
     m->tab = (t % m->ntabs + m->ntabs) % m->ntabs;
     m->depth = 1;
     m->level[0] = (UiLevel){m->tabs[m->tab], -1, 0};
@@ -304,7 +328,19 @@ static void answer(UiMenu *m, int a, uint64_t now) {
 // What A, a click and X do to the focused item.
 static void accept(UiMenu *m, int item, int dir, uint64_t now) {
     UiItem it = m->items[item];
-    if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
+    if (it.kind == UI_IT_SEAT) {
+        const InputSeat *seat = &m->seats.seat[it.index];
+        m->note[0] = 0;
+        if (m->moving == it.index + 1) m->moving = 0;
+        else if (!seat->movable || (!m->moving && !seat->occupied)) note(m, now, ui_str("ui.order.unavailable"));
+        else if (!m->moving) m->moving = it.index + 1;
+        else {
+            int ok = input_move(m->moving - 1, it.index, m->seats.generation);
+            m->moving = 0;
+            if (!ok) note(m, now, ui_str("ui.order.changed"));
+            input_seats(&m->seats);
+        }
+    } else if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
     else if (it.kind == UI_IT_KEY) m->dialog = UI_DLG_KEY, m->capture = it.index;
     else if (it.kind == UI_IT_AMIIBO) ui_pages_amiibo_hold(m, it.index, now);
     else if (it.kind == UI_IT_HD) ui_hd_change(m, it.index, dir, now);
@@ -345,6 +381,20 @@ void ui_menu_act(UiMenu *m, UiAct a, uint64_t now) {
     }
     UiLevel *l = top(m);
     int f = l->focus;
+    if (m->moving) {
+        if (a.kind == UI_ACT_BACK) {
+            m->moving = 0;
+            return;
+        }
+        int item = a.kind == UI_ACT_CLICK ? a.arg : f;
+        if (a.kind == UI_ACT_RESTORE_TAB || a.kind == UI_ACT_DEFAULT || a.kind == UI_ACT_LEFT ||
+            a.kind == UI_ACT_RIGHT || a.kind == UI_ACT_SLIDE) return;
+        if ((a.kind == UI_ACT_ACCEPT || a.kind == UI_ACT_CLICK) &&
+            (item < 0 || item >= m->nitems || m->items[item].kind != UI_IT_SEAT)) {
+            m->moving = 0;
+            return;
+        }
+    }
     switch (a.kind) {
     case UI_ACT_UP: move(m, -1, 1); break;
     case UI_ACT_DOWN: move(m, 1, 1); break;

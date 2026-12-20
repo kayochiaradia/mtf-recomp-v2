@@ -5,6 +5,7 @@ shaders, their translations, their decodes) and stays under `build/`.
 
 | File | What it does |
 |---|---|
+| `programs.py` | Parses the FSHA input dictionary and keeps BNSH graphics stage combinations in the player's `programs.bin`. |
 | `extract.py` | Every shader of the game, without running it, into `build/shaders-static` by key (`<key>.ctl`, `.code`, `.c1`) with `index.tsv` (stage, folder, first file, nxnative's key); `extract_all()` is the installer's step (I3); the BNSH walk of `sm86/front/bnsh.py` (`docs/dev/reference/sm86-shaders.md#finding-them-the-bnsh-walk`) |
 | `translate_all.py` | A folder of shaders to checked SPIR-V in parallel: `<key>.spv` and `<key>.json` under `build/sm86/out/<folder>`, a results table and a summary (`build/sm86/results-<folder>.tsv`, `summary-<folder>.json`): counts by cause, time per shader and step, sizes, needs, the flow check, `--cli N` the spirv-val program on a sample; `--check` is the gate's step (`docs/dev/reference/sm86-translator.md#failures`); `translate_folder()` the installer's step (I3): own results table, translations written whole, a stopped run resumes |
 | `pack.py` | A folder of translations into `<folder>/shaders.pack`: one file with each translation's SPIR-V and its interface as a binary record, which the runtime reads at the start (`docs/dev/reference/vk-shaders.md#the-pack`); `translate_all.py` runs it after each run |

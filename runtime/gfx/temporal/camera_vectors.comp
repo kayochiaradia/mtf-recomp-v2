@@ -7,6 +7,12 @@ layout(std140, set = 0, binding = 2) uniform Reprojection {
     vec4 geometry[4];
     vec4 sky[3];
 } camera;
+layout(set = 0, binding = 3) uniform sampler2D sceneLight;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D linearLight;
+layout(std430, set = 0, binding = 5) writeonly buffer Depth {
+    float value[];
+} packed;
+layout(set = 0, binding = 6) uniform usampler2D objectVectors;
 layout(push_constant) uniform View {
     ivec2 depthOrigin;
     ivec2 size;        // width and signed viewport height; output is sized to the active rectangle
@@ -14,12 +20,21 @@ layout(push_constant) uniform View {
     vec2 depthRange;
     float clearDepth;
     int clipMinusOne;
+    int reset;
+    int objects;
+    int debug;
+    ivec2 sourceSize;
 } view;
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(pixel, abs(view.size)))) return;
-    float depth = texelFetch(sceneDepth, view.depthOrigin + pixel, 0).r;
+    // During asynchronous setup retain the full-resolution original until the first successful dispatch.
+    ivec2 src = view.depthOrigin + ivec2((vec2(pixel) + 0.5) * vec2(view.sourceSize) / abs(vec2(view.size)));
+    float depth = texelFetch(sceneDepth, src, 0).r;
+    // Isolate the rectangle from aliases, stencil and unrelated mips before handing these images to a provider.
+    packed.value[pixel.y * view.size.x + pixel.x] = depth;
+    vec3 light = texelFetch(sceneLight, src, 0).rgb;
     vec2 xy = (2.0 * (vec2(pixel) + 0.5 - view.jitter) - abs(vec2(view.size))) / vec2(view.size);
     float z = (depth - view.depthRange.x) / (view.depthRange.y - view.depthRange.x);
     vec4 pos = vec4(xy, view.clipMinusOne != 0 ? 2.0 * z - 1.0 : z, 1.0);
@@ -30,9 +45,22 @@ void main() {
         prev = vec3(dot(camera.geometry[0], pos), dot(camera.geometry[1], pos), dot(camera.geometry[3], pos));
     }
     vec2 delta = vec2(0.0);
-    if (prev.z > 0.0) {
+    if (view.reset == 0 && prev.z > 0.0) {
         vec2 candidate = (prev.xy / prev.z - xy) * (0.5 * vec2(view.size));
         if (all(lessThanEqual(abs(candidate), vec2(65504.0)))) delta = candidate;
     }
+    // A later depth writer may have covered the object since the equal-depth pass.
+    bool dynamicObject = false;
+    if (view.reset == 0 && view.objects != 0 && depth != view.clearDepth) {
+        uvec2 object = texelFetch(objectVectors, src, 0).rg;
+        if (object.y != 0xffffffffu && abs(uintBitsToFloat(object.y) - depth) < 2e-7) {
+            dynamicObject = true;
+            delta = unpackHalf2x16(object.x);
+        }
+    }
+    if (view.debug == 1) light = vec3(abs(delta) / 4.0, dynamicObject ? 0.5 : 0.0);
+    if (view.debug == 2) light = vec3(min(1.0, abs(depth - view.clearDepth) * 100.0));
+    if (view.debug == 3) light = dynamicObject ? vec3(0.5, length(delta) * 0.3, 0.0) : light * 0.1;
+    imageStore(linearLight, pixel, vec4(light, 1.0));
     imageStore(motion, pixel, vec4(delta, 0.0, 0.0));
 }

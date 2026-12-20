@@ -32,7 +32,7 @@ Guest threads only copy and queue (`vk_backend.c`): a submission's records are c
 job of its own, objects are noted for the replay thread to make on first use. Every job takes the next value of one
 timeline semaphore when it is queued; that value is the front end's fence. Three threads of the back end:
 
-- `vk-replay` records each job into a command buffer, in queue order, and submits it with a signal of its value;
+- `vk-replay` records each job in queue order. Only its last submission signals the job's value.
 - `vk-complete` waits for the values in order, writes what the CPU must see after the GPU's work (`VkPost`: counter
   reports, timestamps, events, copy mode's write-backs), hands the job's command buffer, descriptor pools and arenas
   back and publishes the value as completed;
@@ -43,15 +43,54 @@ timeline semaphore when it is queued; that value is the front end's fence. Three
 Lock order and every wait between threads: `runtime/gfx/README.md`. A back end made again in the same process (the
 self-tests make several) starts its queues, counters and its one-shot command buffer from nothing (`vk_sync_start`).
 
+The replay and completion queues each have one consumer. Under the same mutex, appending to an empty
+queue signals just that consumer. An already queued item guarantees that the consumer will check again.
+Fence waiters and callers waiting for a replay function have separate condition variables. Each group
+rechecks its own predicate on broadcast. Completion skips the fence broadcast when no thread is waiting.
+The count changes under the job lock, including the timeout path. A completed picture goes straight
+to the [present thread](vk-present.md#the-frame) after that lock is released.
+A posted function has no caller to wake. During shutdown,
+replay drains its input and signals completion that no more submissions can arrive. Completion drains
+the remaining submitted jobs before returning. `gfx-vk-replay` checks FIFO order across posted and
+synchronous calls, an unchanged timeline for both, a zero-timeout wait and the subsequent GPU readback.
+
+### Early submission
+
+One large recording can delay the start of the GPU's work until much of the frame has passed.
+`--vk-first-submit-draws` lets one job use at most two submissions. Zero keeps a single submission.
+At the first eligible boundary after the threshold, the recorder must be between commands with no
+rendering pass open. Any object draws for a closed pass are already flushed. A job needs
+[per-use mirror refresh](vk-memory.md#mirror-refresh). A GPU buffer write to a CPU-visible or unknown
+range, a traced frame, serial mode, lazy fills or other pool modes keep the job together. Writes
+to a pool marked CPU_NO_ACCESS still use the original import, in order, with the same barriers.
+
+Each part refreshes the mirror granules its commands read. Both use the same queue, the same frame
+identity and the same slot for descriptors and upload allocations. The second command buffer must
+establish graphics pipeline, descriptors, viewport, scissor, vertex and index bindings again. The
+game's NVN state persists. Each part measures its own GPU ticks. The total excludes time between parts.
+The first part has no timeline signal. The last signal covers both parts. Posts, fences, resource
+retirement, presentation and object history stay with their original job or frame.
+
+`gfx-vk-replay-mirror-sync` forces a boundary between adjacent strips. Check both colours and the
+untouched red area over a changed uniform and across the pool modes. See the
+[doubles measurements](../../research/rendering-performance-20261217.md#why-the-doubles-introduction-slows-down)
+for the machine, route and timing limits. This path has only been measured on the Windows RTX PC.
+
 ### Replay
 
-`vk_exec.c` turns a job's NVN commands, in stream order, into one Vulkan command buffer: one handler per command (a
+`vk_exec.c` turns a job's NVN commands, in stream order, into Vulkan commands: one handler per command (a
 table by procedure id; a command without one is logged once by name and has no effect). State commands write the
 replay state, which persists across submissions as the console's GPU state does. A draw turns the state into a
 pipeline key (`vk-pipelines.md`), a descriptor set and dynamic state, opening a render pass on the current targets
 when none is open. A pass closes when the targets change, at a barrier, before a transfer outside it and at the end
 of the job, each time with a full memory barrier: coarse ordering that is always correct. At the start of each job
 the pools' mirrors or copies are brought up to date (`vk-memory.md#mirrors`).
+
+The draw checks for an open pass before pipeline lookup and again after binding, since a texture upload can
+close it. The two checks and attachment clears inline the same condition. An active pass with unchanged
+targets continues immediately. Only a closed pass or dirty targets enter `vk_exec_open_pass`, which
+allocates the attachment descriptions on the stack. The [comparison](../../research/pool-mirrors-old-and-totk.md#longshot-on-pc)
+records the draw and pass counts.
 
 ### State
 
@@ -61,10 +100,60 @@ checks the table), and maps NVN enums to Vulkan's. Everything Vulkan 1.3 can set
 
 Each state field indexes its measured byte range directly. The replay thread remembers its last graphics
 pipeline lookup by the full key. Within one command buffer it also remembers the bound graphics pipeline,
-depth and stencil settings, viewports and scissors. The first draw records the required state again
-when the next command buffer starts.
+depth and stencil settings, viewports and scissors. It also remembers the polygon state, topology, discard,
+primitive restart, depth bias, blend constants and line width. On a group change, it updates each affected
+Vulkan command independently, including front and back stencil values and topology-dependent primitive restart.
+The first draw in each command buffer records them all. The Vulkan replay test changes
+discard between two otherwise identical indexed draws and checks the pixels read back.
 
 ### Banks and descriptors
+
+For each job the replay keeps the last upload of graphics bank 0, each stage's texture-handle bank, and the
+viewport correction block. An equal descriptor range and byte-for-byte equal source reuse the arena offset.
+The original zero-filled tail is part of that range. Comparisons use ordinary CPU memory. Guest uniform ranges
+still go through pool read tracking at every use. The end-of-run bank counters give requests, hits and upload
+bytes avoided (including padding, before alignment between allocations).
+
+Vertex buffers are resolved against the current pool on every draw. Within a command buffer, only slots whose
+resolved buffer, offset, size or dynamic stride changed need rebinding. Consecutive changed slots share a call.
+The default attribute buffer participates in the same comparison. The vertex counters compare the former
+number of single-slot calls with the actual Vulkan calls recorded.
+
+On 2026-12-14 (Windows 11, i9-11900K, RTX 5080, 621.47, Academy clay Free Play, working build on `6e86114`),
+one control and two changed runs used the player settings, split host reservations, 50 µs mutex polling,
+2560×1440 and the developer overlay. Wait tracing and mirror-ahead were off. In the changed 126 s runs,
+42.49 / 42.76 million vertex slot requests took 11.13 / 11.20 million Vulkan calls. Of 2.60 / 2.59 million
+graphics bank requests, 2.51 / 2.50 million reused an upload, avoiding 692.5 / 692.6 MB of arena writes.
+No graphics draw or compute dispatch was skipped. The corresponding 33 s match intervals were:
+
+| Measure | Control | Changed 1 | Changed 2 |
+|---|---:|---:|---:|
+| CPU command recording, mean / p99 (ms) | 8.18 / 9.66 | 7.74 / 9.24 | 8.41 / 9.38 |
+| Vulkan presented FPS, mean / reciprocal p99 | 59.98 / 57.18 | 59.96 / 55.21 | 59.98 / 56.02 |
+| Presented intervals over 25 ms | 0 | 5 | 0 |
+
+The calls and bytes saved repeated. This comparison did not demonstrate higher 1% lows. The GPU replay
+self-test checks a changed vertex offset and range and renders three strips from the same graphics bank,
+changing its source bytes for the last strip. Its pixel checks passed with pushed and allocated descriptor sets.
+
+Within one command buffer, draws using the same graphics pipeline layout compare each resolved binding
+with the last one sent. Pipelines sharing that layout use the same shader translations, binding order and
+push-constant range. A new command buffer or different layout starts with a full set. Push sets receive
+only changed entries. An ordinary set can stay bound if all entries
+match; any change requires a complete new set. Buffer offsets and ranges, image views, samplers and layouts
+participate in the comparison. Texture preparation, write accounting and observation still run for each draw.
+Each stage can reuse its last upload of the same shader's inline constants within the job. The end-of-run
+`graphics descriptors` line counts writes avoided and draws that reused a complete set.
+
+On the 2026-12-14 Academy clay Free Play route (Windows 11, i9-11900K, RTX 5080, driver 621.47, working build
+on `6e86114`, 2560×1440, 100% scene scale, developer overlay), a complete 126 s run avoided 21,647,083 of
+75,778,743 graphics descriptor writes (28.6%) and reused the whole set for 237,408 draws. The renderer
+reported zero skipped graphics draws or compute dispatches. The 33 s match sample averaged 59.97 presented
+FPS, with 56.24 FPS at the reciprocal 99th-percentile interval. The benchmark did not isolate a descriptor-only
+FPS gain. The synthetic GPU replay also checks pixels in both halves of a draw split at a scissor change.
+With ahead copies disabled, the complete run avoided 23,434,472 of 82,172,117 writes (28.5%). Its match
+sample averaged 60.0 FPS, with 54.63 FPS at the reciprocal 99th-percentile interval, two intervals above
+25 ms and no replaced or expired picture.
 
 `vk_exec_bind.c` makes each draw's or dispatch's descriptor set: the constant banks the translated shader reads
 (`sm86-interface.md`), storage buffers, textures and images. The banks the back end makes itself (the driver's banks
@@ -108,23 +197,44 @@ and viewed one slice at a time.
 
 ### The per-view contract
 
-`--upscaler game|copy|fsr|dlss` takes effect at back-end start. The default is `game`. Graphics → Upscaling offers
-game, DLSS and FSR in the menu and the launcher (`#the-upscaler-row`); an unknown value logs and uses `game`. Copy is
-a diagnostic at 1:1, on the command line only. It leaves the game's scene scale and FXAA selection under their
-existing settings.
+The graphics method takes effect at back-end start. The [method and mode rows](#the-upscaler-row)
+list the adapter-filtered choices. Unknown methods warn and use the default, `game`. The command-line
+`copy` diagnostic performs a 1:1 copy with the current scene scale and FXAA setting.
 
 | Input at evaluation | Meaning |
 |---|---|
 | Colour, depth and output | Borrowed Vulkan image, view, format, aspect, mip and array layer. Each has its own allocation extent and active rectangle in texels. The caller orders the last writer, evaluation in `GENERAL`, and the next reader. |
-| Colour domain | Linear before post-processing or after tone mapping. The automatic copy reads the surviving FXAA output. The integration point for reconstruction remains open. |
+| Colour domain | Linear before post-processing or after tone mapping. The automatic copy reads the surviving FXAA output. The temporal providers use the linear scene before tone mapping. |
 | Depth | The scene writer's compare operation, device viewport depth endpoints, clip convention and a separately declared near-at-zero, near-at-one or unconfirmed direction. A comparison alone cannot establish the projection. |
 | History | A stable camera token and view family identify a history, even when writers reuse storage or swap execution order. The cut signal is continuous, first frame after cut, or unknown. A provider needing history requires an identified camera and a known cut signal. |
-| Lifetime | Initialisation creates provider state. Evaluation carries the recording job's timeline value. A cut resets only that history before evaluation. A change of extent, format, domain, depth direction or clip convention recreates the instance. End of frame releases absent views. Stop releases the session. Destruction receives the last-use fence for retiring GPU objects. |
+| Lifetime | Initialisation creates provider state. Evaluation carries the recording job's timeline value. A cut resets only that history before evaluation. Extent, format, domain, depth direction or clip convention changes require a matching instance with fresh history. Absent views retire after their last submission, subject to the one-slot reuse rule below. Stop releases the session. |
 
 Providers declare accepted colour domains, history requirements and surface capabilities. A session holds up to eight
 identified views. Copy uses one `vkCmdCopyImage` per view and borrows its destination. It accepts matching active
 extents, RGBA8 or BGRA8 with their sRGB interpretations, or RGBA16F. It needs zero additional GPU bytes. Stored values
 survive the transfer, including alpha. The existing present slots still own their images and fences.
+
+**Preparing the first camera.** With `--vk-prewarm 1` and scene scale 100 %, the selected engine
+can use a valid window extent during menus. [NGX](#ngx-abi) accepts the extent before or after probing.
+After a successful probe, FSR and XeSS can start their ordinary camera worker on the first window
+present before a supported scene arrives. They receive only the output size and the input size from
+their own query. The game uses [linear colour, near at zero and an infinite far
+plane](../game/rendering.md) with automatic exposure here. FSR requires the same far-plane mode.
+A prepared context owns no scene image and receives no camera identity until an actual view passes
+all checks. Only a completed successful creation with matching parameters is adopted. A mismatch,
+failure or early arrival retires the prediction and starts ordinary demand creation. An unused
+prediction retires at shutdown. A first dispatch always resets the history.
+
+**Brief changes of size.** Under the same prewarming policy, a session can retain one window-sized
+scene context for at most 60 presents. This covers the observed 0.60-second cutaway to a smaller
+viewport and uses some extra vendor memory during the cutaway. The session holds no borrowed image.
+Only a previously evaluated context is eligible. The last submitted work must have completed before
+reuse. The camera, family, provider, allocation and active extents, formats, depth, exposure, clip
+convention and any required projection mode have to match. The next dispatch forces a reset, even for
+a continuous camera. No frame waits for a retained instance. Expiry, incompatible return or shutdown
+retires it with the original fence. `gfx-vk-view-history` covers these cases, while `gfx-vk-fsr` and
+`gfx-vk-xess` exercise predicted creation, retry and disposal. See the
+[practice measurements](../../research/rendering-performance-20261217.md#camera-preparation-and-return).
 
 ### Temporal inputs
 
@@ -135,12 +245,105 @@ depth direction, camera identity and cut. Exposure is an explicitly selected aut
 exposure image, with the pre-exposure multiplier used by the renderer. A zero jitter is valid when declared known.
 The producer must explicitly identify the colour domain. A temporal output needs a writable storage view. The producer orders accesses to the borrowed subresources and
 provides a submission number for retirement. It can query the provider's input size for a given output rectangle.
-The replay recogniser currently establishes none of the motion, jitter, exposure or camera inputs.
+The stage-3 recogniser (`#recognising-a-view`) establishes none of the motion, jitter, exposure or camera inputs.
+The scene producer below establishes the camera, the jitter, the depth facts and the cut of the 3D scene view.
+
+### The scene producer
+
+The live temporal path enables `vk_scene.c` when a provider is selected. GTAO can also observe the
+camera without enabling jitter or reconstruction. The replay thread updates observation at presentation
+when this setting changes. With no provider, GTAO or diagnostics the hooks reduce to a flag check.
+`--temporal-inputs camera` recognises the scene and checks the
+camera without changing the picture when no provider is selected. Development views `vectors`, `objects`, `depth`
+and `light` publish diagnostic images before the game's post-processing. Keep these out of the settings file.
+
+**The view.** The tone mapper's linear R11G11B10 input and its last depth-attached writer identify the scene
+lighting (L) and depth (S) for the next frame. Some courts blend a final layer of light over L without S
+attached. The producer retains the association on the same linear view for the observed RGB equation
+`src + dst * srcAlpha`. A different view, a copy or a replacement blend drops it. The association lasts only
+within that frame and retirement clears it. A fallback follows the FXAA composite to its input's last writer
+and requires exactly one depth-attached R11G11B10 source. Ambiguous chains, a retired dependency or a missing
+frame invalidate the learned pair. An unrelated texture retirement keeps the current view. The composite also
+closes the detection window, excluding the character previews drawn over that background.
+
+| Point | Rule |
+|---|---|
+| Clear | A clear of S before the view opens gives the clear value the camera's depth needs. |
+| Open | The first draw with S attached and depth test and write on. Its device viewport 0 is the view's rectangle (whole pixels inside the target, either height sign) and keeps its signed height, the host's sign after the window-origin flip (`#window-origin`). |
+| Inside | Draws with S attached. The first one with L as a colour target gives L's view. |
+| End | Before the first draw or dispatch without S that samples L: the first post-processing read. The view is evaluated there, in the same recording, before that read. |
+| Abandoned | The composite, the present or a retired texture before the end: no evaluation this frame. Retiring either scene attachment also invalidates the learned pair. |
+
+Everything else (shadows, auxiliary passes, the HUD and the 3D inset drawn later on S, menus) is outside the view.
+
+#### The scene camera
+
+The camera is the VS c5 block (up to 0x400 bytes) of the first draw inside the view that tests and writes depth and
+whose position reads c5's first 64 bytes, copied from guest memory when the draw is recorded. The court's first depth
+writer is the crowd, whose position reads c13 and whose bound c5 is usually orthographic, so the rule names the
+program's position inputs (`vk_position_inputs`), not the first draw ([court camera block](../game/rendering.md#court-camera-block)).
+`camera_decode` reads it with the draw's depth facts: the compare operation of its depth state, the clear of S, the
+device viewport's depth range and the clip convention of the pipeline (`depth_minus_one`). A view without a camera
+has no evaluation, and the next frame no jitter. The reasons, counted at the end of the run:
+
+| Reason | Meaning |
+|---|---|
+| no c5 writer | no draw of the view tested and wrote depth with its position from c5's first 64 bytes |
+| no depth clear | S was not cleared before the view opened (no evidence of the far value) |
+| unreadable c5 block | less than 0x170 bytes of the bound c5 could be read |
+| not a perspective camera | `camera_decode` refused the block (`#camera-mathematics`) |
+| viewport not whole pixels inside the target, scene colour never targeted | the view's surfaces are not usable |
+
+#### Scene jitter
+
+Jitter exists only for a consumer: the upscaler set to a provider that evaluates the scene, or one of the four `--temporal-inputs` image diagnostics.
+A frame can be jittered after a consumer took the frame before and its depth was cleared. A known cut on
+the first draw cancels jitter. The phase (`camera_jitter`, Halton 2,3, 16 phases at 1:1)
+moves on only after a taken frame and starts again at a cut. The offset is added to the origin of every device
+viewport of a jittered draw, after the viewport is computed for that draw, so nothing else sees it.
+
+Inside the view every draw is jittered except a screen-space one: a vertex program alone (no geometry or tessellation
+stage) whose position reads no resource and no projective matrix, a 64-byte window on a 16-byte step inside a bank's
+read interval (the first 1 KiB of the bound range for an indexed read) whose fourth row is not (0, 0, 0, 1). The
+court's lighting rectangles (position from c10's second vector) and full-screen passes (position from the vertex index)
+are screen-space: jittering them would move the lighting against the G-buffer it reads. A program whose position could
+not be analysed, a geometry stage (the grass) and every camera-projected draw are jittered. Draws outside the view
+(shadows, HUD, the inset, menus) never are. The end of the run counts each class, and the camera-projected draws whose
+matrices are not the camera's view-projection.
+
+#### Scene cuts and history
+
+A view's history is keyed by a camera token made of its family and index (`VIEW_SCENE`, 0), never an image. The
+evaluation gets `VIEW_FIRST_AFTER_CUT` when `camera_cut` finds a jump against the previous frame's camera (or there is
+none), when the scene surfaces changed, or when the consumer did not take the frame before; then the previous camera is
+not used (zero vectors) and the phase starts again. The current producer covers one court view. Multiple independent
+split-screen cameras still need capture and validation. Camera motion is tested on unjittered poses.
+The decision used when selecting the jitter and the one used for reprojection share the same rule.
+An already jittered pass keeps its offset if the camera is discovered after its first draw.
+
+#### Rendering at the requested resolution
+
+`vk_scale.c` accepts the known four colour attachments, a cleared depth target, a decoded scene camera and a
+full, single-sampled viewport. A size query returns the render extent for this output. An unjittered first frame
+seeds the history from a full-size scene. When the previous frame was accepted, the renderer substitutes
+render-size colour and depth images, sampled aliases, viewports and scissors. It patches the matching reciprocal
+dimensions in private constant-bank copies. Guest memory and the post-process viewport keep their original sizes.
+
+`vk_scene_gpu.c` converts the linear lighting into RGBA16F, normalises the depth into a sampled D32F image
+and computes current-to-previous pixel motion in RG16F. The producer supplies the decoded depth convention,
+a unit motion scale, automatic exposure and unit pre-exposure. A successful dispatch publishes to L using a
+compatible attachment view before post-processing. A reduced scene whose resolve fails restores colour
+spatially and restores depth before the first reader. Rebind the reader after either path. The HUD, menus
+and final SDR transfer stay at the game's output resolution.
+
+The monitor reads the most recent successful pair of render and output dimensions. Frames without a temporal
+result use the stock path. Its filters are suppressed on evaluated scenes so FXAA or SMAA cannot soften the
+temporal result again.
 
 ### Camera mathematics
 
-The renderer-independent functions in `runtime/gfx/temporal` currently have self-test callers only. There is no
-setting, dispatch or change to the game's draws. They describe static geometry and sky for one active view.
+The renderer-independent functions in `runtime/gfx/temporal` describe static geometry and sky for one active view.
+The scene producer (`#the-scene-producer`) calls the decode, phase, jitter and cut functions.
 
 **Camera.** Supply the unjittered, record-time c5 bytes from a scene writer *whose position depends on c5*,
 the covering clear, compare operation, viewport depth endpoints and clip convention. The grass match has a c13
@@ -174,10 +377,10 @@ vendor coverage await integration.
 
 **Requirements on the integration (a wrong one gives ghosting that looks like a quality problem).**
 Device depth is converted to clip Z as `z = (d - min)/(max - min)`, then `2z - 1` for a -w..w clip range, `z` for 0..w.
-That equals the image's contents only when the depth image holds what the Vulkan viewport transform makes of NVN's -1..1
-clip range with `VK_EXT_depth_clip_control` (`vk_pipe.c`, `negativeOneToOne`; the viewport range stays `min..max`).
-On a GPU without the extension the renderer clips the near half and the image holds the unremapped value, so this
-module's depth would be wrong: do not evaluate camera motion in that mode. `signed_height` is the host viewport's
+The driver applies the -1..1 convention through `VK_EXT_depth_clip_control` or the last stage
+[converts clip depth](vk-caps.md#clip-depth) before the viewport transform. Both store the same window-depth
+convention, so the camera keeps the original projection and the viewport range stays `min..max`.
+`signed_height` is the host viewport's
 height with its sign as recorded after the window-origin flip: negative means NDC +Y is the image's top row (the grass
 match's viewport zero). Pass the same sign to `camera_motion`, `camera_jitter` and the shader.
 
@@ -218,8 +421,8 @@ suppress jitter. Advance phase only after evaluation. On a continuous pair use `
 | Cut when any test passes | Threshold and basis |
 |---|---|
 | Eye displacement | More than 10 times the smaller near distance, about 1 world unit on this route. The near plane supplies a scale available in both cameras. This exceeds two steps of the largest smooth displacement (0.1675 per step). |
-| Rotation, including roll | More than 1 degree from the trace of the relative rotation. The largest smooth step was 0.00539 degrees. |
-| Vertical FOV | More than 0.25 degrees. Smooth pairs had constant FOV. |
+| Rotation, including roll | More than 1 degree from the trace of the relative rotation unless the turn continues as described below. Always reset above 5 degrees. |
+| Vertical FOV | More than 0.25 degrees unless a zoom continues as described below. Always reset above 1.5 degrees. |
 | Projection | A coefficient changes by more than 4% of `max(1, abs(previous coefficient))`, or either finite plane by more than 4% of the smaller distance. A change of clip convention, device depth order/range or finite/infinite far mode resets immediately. |
 
 Of 119 steps in the grass match, median/p95/maximum eye deltas were 0.00965/0.15042/6.59814 world units.
@@ -235,11 +438,16 @@ the largest values were 0.1675 world units, 0.00539 degrees, FOV 0 and projectio
 3 times for a 30 fps double step) and 185 times (rotation) against the thresholds, and unbounded for FOV and
 projection, which never moved. The weakest flagged step, 6405, passes on rotation (1.5 times the threshold, 280 times
 the largest smooth step) and FOV (1.4 times), not on eye distance. No threshold flagged plain motion in this capture.
-The eye scale is the camera only: how far players move per frame was not measured, and a fast legitimate pan above
-1 degree per frame (60 degrees per second at 60 fps) would be reset, which the rule accepts because a false
-positive costs one frame of history and a false negative costs ghosting. The smaller thresholds than the
-old four-unit/45-degree starting point deliberately catch the onset of the two-step transition. These are
-matrix discontinuities with no visual cut labels. Replay, other court scales and split views need annotated runs.
+A separate Free Play entrance contains a smooth 41-frame turn, peaking at 4.37 degrees per
+frame. An isolated displacement still uses the thresholds above. To recognise sustained motion, the
+producer retains the preceding unjittered pose as well. The preceding and current changes of the camera
+basis must differ in Euclidean norm by at most half the smaller change for an above-threshold rotation.
+The corresponding signed differences in FOV have the same test for a zoom. If both are above threshold,
+both must pass. The change in eye velocity must also be at most half the larger of the near scale and
+the shorter eye step. The eye limit, projection and depth guards apply independently. A turn over
+5 degrees or a zoom over 1.5 degrees always resets. No extra pose is used across missing views, a
+changed attachment or a failed evaluation. See the
+[entrance and point results](../../research/rendering-performance-20261217.md#camera-movement-during-player-entrances).
 
 **Verification.** Build with `uv run python tools/build/build.py --no-game`. Run `--selftest=gfx-camera-decode`,
 `gfx-camera-motion`, `gfx-camera-depth-motion`, `gfx-camera-world-points`, `gfx-camera-jitter` and `gfx-camera-cuts` on
@@ -446,10 +654,16 @@ original program's depth over a real frame: (1) the count of fragments that fail
 compare against the same count for the original program drawn twice); (2) the same under the validation layer;
 (3) the vector for an animated object against its known motion; (4) the draw's cost (the clone doubles the vertex
 arithmetic and adds bank reads; the module is about 57 % larger); (5) behaviour on AMD, Intel and the Steam Deck
-profile: none was tested. Also open: `facts.resources` non-zero means Position reads a texture or a storage buffer
-that this variant reads at its current contents, so the previous position is wrong for that program unless the
-integration supplies a previous copy of it (it has no table row for resources); the caller must treat such programs
-as unsupported or accept the error.
+profile: none was tested. A nonzero `facts.resources` means that Position reads a texture or storage
+buffer whose previous contents are unknown. The motion compiler refuses such a variant.
+
+**State within one motion batch.** Every motion variant uses dynamic viewport, scissor and vertex
+strides. The first solid sets all of them. Consecutive solids compare the exact variant, viewport and
+scissor. A new variant or viewport refreshes the fragment constants. Vertex bindings compare buffer,
+offset, range and stride for each active stream, including the default attribute. Each solid still
+binds its own descriptor set, preserves draw order and tests equal depth. The pass invalidates the
+graphics state on exit. `gfx-vk-pipe-keys` tests isolated changes to each binding component. See
+[the measured command counts](../../research/rendering-performance-20261217.md#motion-pass-state).
 
 **What the integration provides.** The `VkShader` words and bindings exactly as the pipeline uses them, the
 `vk_position_inputs` facts of those words (`may.reason` must be `POS_OK`), the previous descriptor rows, a free
@@ -471,13 +685,23 @@ development PC, 2026-12-12, on the commit that adds this rewrite): all 6,915 cac
 synthetic table, 0 refused, 6,915 re-analyses equal to the expected set (previous bindings plus shared inputs),
 6,915 `spirv-val --target-env vulkan1.3` passes, original bodies and declarations verbatim in all, no write outside
 the clone's own variables in any; size +57.3 % in total (+61.3 MB over 106.9 MB), median +5.5 KB (+51.6 %); the
-rewrite itself 0.95 s summed over all modules (about 0.14 ms each). Only tests call the rewrite.
+rewrite itself 0.95 s summed over all modules (about 0.14 ms each). The background motion compiler now calls the rewrite for eligible vertex programs.
 ### Object history
 
 **What it is.** Per-object motion vectors need, for each solid scene draw, the previous frame's bytes of the constant
 banks its vertex Position depends on (c6 and c7 for the object matrix and the bones, c13 for the crowd). The camera
 bank (c5) is per view; the object banks are per object. `runtime/gfx/temporal/object_history.c/.h` keeps those bytes
-for one frame, per object, per view. It knows neither Vulkan nor NVN and nothing integrates it yet.
+for one frame, per object, per view. The Vulkan replay thread supplies these snapshots through `vk_objects.c`.
+
+The read-only vertex descriptors already resolve the guest's uniform bank addresses. For the lifetime of a
+single draw, `vk_scene_vertex_bank` exposes their host spans to the camera, projection test and object
+snapshot. `vk_scene_bind` drops the entire mask even for a dispatch or a draw without this bank. If a span
+does not cover the binding, the reader follows the individual pages as before. Private copies used to adjust
+the scaled render size do not replace the original projection. Motion compares the two recorded object
+slices in the history. Rereading the guest for that comparison could see an update for another subdraw.
+The camera bank still contributes to the previous transform and cannot by itself trigger an object draw.
+`gfx-vk-scene-recognition` checks reuse, partial spans and invalidation. `gfx-object-history` includes guest
+rewrites both with and without an actual change to the saved pose.
 
 **Which key is "the same object".** Measured with `tools/gfx/temporal_facts.py <census> --identity` on one
 120-frame match census (119 consecutive pairs, 61,181 solid scene draws whose Position reads c6, c7 or c13; recorded
@@ -517,7 +741,12 @@ nearest is the same object. That needs a GPU check mode later: draw the previous
 and look for motion on an object that did not move.
 
 **The store.** Two generations of a fixed arena per view, allocated at creation; `put` copies into the current one,
-`end_frame` swaps. Nothing is allocated or freed after creation, a draw only copies bytes.
+`end_frame` swaps. Nothing is allocated or freed after creation. Each generation has small slot
+headers and a separate key array. Only the headers need clearing. Keys with no bank head are ignored.
+Consecutive banks of the same draw share the current slot and, on first request, a lookup of the
+previous slot. The fast path compares the entire supplied key with the saved key, including its ordinal.
+A different key takes the normal path including stream normalization and collision checks. This cache
+expires at every `begin_frame`. The search counter in `gfx-object-history` checks both reuse and invalidation.
 
 - Key: `ObjectKey`, compared exactly (the hash only picks the probe sequence). Streams outside the mask are zeroed
   on entry; a mask above 16 bits is invalid.
@@ -526,28 +755,29 @@ and look for motion on an object that did not move.
   ended or no frame before answers "none" with the reason counted.
 - `put(key, bank, first, bytes, size)`: copies the object's range of one bank. The current put fixes the range: a
   previous slice of another size or start returns "none" (`range`).
-- `previous(key, bank)`: the previous frame's bytes or NULL. The pointer is valid until the next `begin_frame` of
+- `previous(key, bank, changed)`: the previous frame's bytes or NULL. If requested, `changed` compares
+  both saved byte ranges on a match and is false on a miss. The pointer is valid until the next `begin_frame` of
   this view; copy it, do not keep it. Never older than one frame, never of another size.
 - Duplicates: the same key and bank twice in one frame marks the object as duplicate, in this frame and when it is
   the previous one: it answers "none" (`duplicate`). The ordinal in the key should make this rare; it is counted.
-- Budget: 1 MiB of payload per generation (two per view), at most 768 objects and 3 banks each. The census's draws
-  per frame are 574 (median) and 586 (p95 and maximum); the object payload is 728,720 (median) and 733,808 (p95 and
-  maximum): the budget has 43 % over the payload and 31 % over the draws. Over a limit, that put and the rest of the
-  frame's puts and lookups are "none" (`budget`, counted), and the next frame starts clean.
-- Counters per frame: objects, bytes, refused puts, lookups by result (match, absent, cut, frame gap, range,
+- Each generation holds up to 3,072 objects, 9,216 bank records and 2 MiB of payload. Metadata for both
+  generations fits in 2 MiB. The first exhausted limit stops further access for the frame. The next frame
+  starts with a fresh budget. A doubles run on 2026-12-17 reached 2,087 objects and 1,178,576 bytes. The earlier
+  768-object practice estimate missed large crowds and the extra players.
+- Counters per frame: objects, bytes, refused puts, key searches, lookups by result (match, absent, cut, frame gap, range,
   duplicate, budget, invalid) and the lifetime high-water mark.
 
 **Threads.** Not thread-safe by design: one owner calls `begin_frame`, `put`, `previous` and `end_frame` for a view,
 the thread that records that view's draws, the Vulkan replay thread, where the census snapshots the banks
-(`#temporal-census`); no lock. The integration must call `begin_frame` and `end_frame` at the present boundary of
-that thread's frames, per view, pass the camera cut of that view, and put the banks of a draw before it queries the
-draw (the current put fixes the range). The banks' bytes it hands over must be the record-time snapshot the census
-takes: a GPU write ordered ahead of a draw may change what the shader reads (`#temporal-census`).
+(`#temporal-census`); no lock. `vk_objects.c` starts a generation on the first eligible solid draw and ends it at present.
+It pairs previous position-bank ranges and replays moving solids at equal depth into a private motion target
+before their job-local buffers expire. The variant selects a free varying for the previous position. The compute
+pass uses the camera's reprojection wherever a reliable object match is unavailable. Late overlays, depth-writing
+fragment programs, indirect and unsupported geometry remain outside this replay. The log records eligibility,
+matching, submissions, drops and peak object and payload counts.
 
 **Not verified.** The pairing on other scenes, on other camera moves and on a console-faithful run; the 13 % tie
-and the 2 % of the ordering analysis; the budget in a split-screen match (two views, each its own store); the real
-cost of the per-frame table clear (about 190 KiB per view) on the replay thread, a memset by arithmetic, not
-measured.
+and the 2 % of the ordering analysis; the budget in a split-screen match (two views, each its own store); and the isolated cost of clearing the per-frame table on the replay thread.
 
 **How to test.** `--selftest=gfx-object-history` (presence in consecutive frames, new object, skipped frame,
 size change, two views, cut in one view, duplicates, exact keys, abandoned frame, every cap and 600 frames of 250
@@ -558,7 +788,7 @@ objects with a flat high-water mark); `uv run python -m unittest tests.test_temp
 ### FidelityFX Vulkan
 
 The console game has no FSR. On PC, **Game original** is the default. The game's back end starts FSR's device probe
-on a worker at every start, whatever Graphics → Upscaling chose (`#the-upscaler-row`). The Windows runtime loads the signed FidelityFX API from AMD's FSR SDK 2.4.0. It asks
+on a worker at every start, independently of the selected method (`#the-upscaler-row`). The Windows runtime loads the signed FidelityFX API from AMD's FSR SDK 2.4.0. It asks
 for the device's upscaler count, then reads the names and opaque IDs together. It prefers the highest listed 4.x
 version and otherwise takes the highest listed 3.1.x. Equal versions preserve AMD's order. A 64×64 device probe
 context verifies creation and the active provider ID before replay can ask for a render size. It never dispatches.
@@ -576,13 +806,14 @@ this pin. [Installer manifest](../../../assets/vendor-runtimes.json)
 The selected provider computes the render size for the actual output size. `upscale-sharpness` runs from 0 to 100
 percent, with zero disabling sharpening. Both menu settings apply on restart.
 
-**Stage 4 producer contract.** Submit one scene before its next reader. Route the consumer to the new output only
-when `vk_view_scene` returns success. A camera's first eligible frame schedules creation on a worker. Pending
+**Producer contract.** Submit one scene before its next reader. Route the consumer to the new output only
+when `vk_view_scene` returns success. Without a matching prepared context the first eligible frame
+schedules creation on a worker. Pending
 frames draw the original, with no borrowed image held by the worker. The first successful dispatch resets history.
 Each camera keeps its own context. A cut resets just that camera, a size or projection-mode change recreates its
 context, and retirement waits for both outstanding creation and its last GPU submission.
 
-| Stage 4 supplies | What the provider consumes |
+| Scene inputs | What the provider consumes |
 |---|---|
 | Scene colour and domain | Sampled RGBA16F scene-linear HDR, or confirmed perceptual sRGB after tone mapping in RGBA8 UNORM or RGBA16F. Creation declares HDR or non-linear input. Non-linear dispatch specifies sRGB. |
 | Depth and projection | Sampled D32F at render size. Declare near-at-zero or near-at-one, a positive physical near distance, a finite far distance or explicit infinity, vertical FOV in radians and meters per view-space unit. Inverted depth swaps the API's plane endpoints. Infinity uses the SDK sentinel at the far endpoint. |
@@ -602,26 +833,42 @@ shader-read-only, orders writes to the GENERAL storage output, and restores the 
 | Version query failed, no eligible offer or unexpected active ID | The device probe reports the query result, missing family or ID mismatch. |
 | AMD offers 3.1 without 4 | The report names the verified 3.1 version and the device/driver eligibility result. The API supplies no finer exclusion reason. |
 | Context creation or dispatch refused | The status reports the operation and FidelityFX return code. The caller uses the original frame. |
-| Temporal data missing or creation pending | No evaluation. No camera is allocated for incomplete input. The end report names missing stage 4 fields. |
+| Temporal data missing or creation pending | No evaluation. No camera is allocated for incomplete input. The end report separates a missing input from a pending context. |
 | Size query invalid, render extent mismatched, unsupported surface or crop | No dispatch into the output. The original scene remains available. |
 
 **Tests and known limits.** Build with `uv run python tools/build/build.py --no-game --jobs 4`. Run the self-test
 executable with `--selftest=gfx-vk-fsr` for the driver double or `--selftest=gfx-vk-fsr-real` for a local
 device and library. The latter prints a skip reason when the pair is absent. `gfx-vk-view-replay` compares all
 seven synthetic presented frames against Original when FSR is refused. On Windows, RTX 5080 driver 621.47,
-the real device passed the storage requirement and enabled cooperative matrix, FP8 matrix and compute derivatives. The AMD pair was absent. AMD, Intel, integrated GPUs and Linux
-have not been tested here. **Not run in the game: waits for stage 4.** No FSR image-quality or timing measurement
-exists for this game. [Settings evidence](../../tested/settings.md)
+the device passed the storage requirement. The installed pair selected 3.1.6 on this RTX.
+FSR 4 did not appear in the device query. On 3.1.6, Vulkan validation found incompatible component widths
+between typed storage instructions and their image views. `vk_ffx_storage.c` supplies matching 32-bit float
+storage images and views through the context's Vulkan function table, after checking device support. It does
+not patch the vendor binary or replace entry points outside that context. The corresponding output is RGBA32F.
+This consumes additional device memory. See [the tests](../../tested/settings.md).
 
 ### NGX ABI
 
 The console game has no DLSS. On PC, every start of the game's back end starts a helper which initialises the
 installed NGX core and probes super sampling (`#the-upscaler-row`). The renderer continues on the original path during initialisation and whenever a view is
 ineligible. The Stage 3 copy diagnostic observes the final composite. DLSS accepts linear scene light before
-post-processing. Stage 4 must call `vk_view_scene_size` for the output rectangle, produce a full scene at the
-accepted size and call `vk_view_scene` before its first consumer. Only success permits the consumer to use the
+post-processing. The producer calls `vk_view_scene_size` for the output rectangle and passes the resulting
+scene to `vk_view_scene` before its first consumer. Only success permits the consumer to use the
 separate output. HUD and video stay on the original path. Each split-screen or inset camera gets its own handle.
 When a camera leaves or changes size, release waits for its last submission to complete.
+
+**First camera.** With `vk-prewarm 1` and scene scale 100, the selected provider gets the first
+nonempty menu extent before a scene. No picture or camera state goes with the hint. The NGX API lock
+orders this handoff and publication of readiness. If the extent arrives first, the probe uses it.
+If the probe finishes first, a separate builder handles the extent. Only one of them requests
+the render size and records creation on a private graphics command buffer. It takes the queue
+lock for submission only and waits on its own fence. Join before using the result or draining
+the device. The
+first complete scene takes that unused feature with history reset only when render size, output size,
+depth convention and exposure all match. A mismatch, no hint or a failed optional preparation leaves
+creation to the real scene. Unused resources are released before NGX shutdown. The device probe has
+exclusive API access until ready. A mutex serialises subsequent size queries and rendering calls.
+See [the court measurements](../../research/rendering-performance-20261217.md).
 
 **Feature discovery.** An explicit absolute `vk-dlss-path` selects one file. A bad explicit path gives a refusal.
 With the default `auto`, the loader searches `vendor-libs/`, beside the executable, then the legacy `libs/` directory. The expected filename
@@ -657,55 +904,62 @@ The real probe checked exports, feature search, initialisation and the parameter
 | Unsupported GPU | NGX reports super sampling unsupported |
 | Other NGX refusal | Operation and numeric result, including feature denial, or unavailable with no failure code |
 | Size unavailable or mismatched | Mode and output size refused, or actual scene and required render size |
-| Temporal data unconfirmed | Ready, waiting for Stage 4, followed by each missing input |
+| Temporal data unconfirmed | No supported scene with motion and jitter, followed by each missing input |
 
-**Modes.** Graphics → Upscaling's `upscale-quality` applies on restart; its `native` is DLAA, which requires the
+**Modes.** The Graphics mode setting `upscale-quality` applies on restart; its `native` is DLAA, which requires the
 queried size to equal output. Quality, Balanced, Performance and Ultra Performance use the driver's optimal settings
 callback on the output rectangle. `dlss-model` accepts `default` (omit the model hint), `e`, `f`, `j`, `k`, `l` or
 `m`. E and F are deprecated in this SDK. Sharpening is off: this SDK has none (`#the-upscaler-row`).
 
 **Testing and known problems.** Run either no-game executable with `--selftest=gfx-vk-dlss` for the fake driver or
-`--selftest=gfx-vk-dlss-real` for the installed driver. The real probe prints a skip reason when the DLL is absent.
+`--selftest=gfx-vk-dlss-real` for the installed driver. `gfx-vk-dlss-warm` uses a fake NGX driver with a real
+Vulkan queue to test reuse, a changed depth convention, an unused camera, disabled prewarming and retry. The real probe prints a skip reason when the DLL is absent.
 `gfx-vk-view-replay` compares all seven original, copy and refused-DLSS frames byte for byte.
 On Windows, i9-11900K, RTX 5080, driver 621.47, 2026-12-11, the no-game probe from the integration in `dd269aa` at 1920×1080 returned 1920×1080,
-1280×720, 1114×626, 960×540 and 640×360 in the above order. The real shutdown call then waited in NVIDIA telemetry
-inside the sandbox. A 55-second repeat timed out. Real teardown and restart remain unverified. The driver double covers feature creation,
-evaluation, cuts, resizing, fence retirement and restart. Linux, AMD, Intel and Steam Deck are not tested for this
-change. Not run in the game: waits for Stage 4. Image quality, cost and coverage of 3D screens are unmeasured.
+1280×720, 1114×626, 960×540 and 640×360 in the above order. The December 11 shutdown stalled in driver telemetry. On December 17 the installed DLL
+completed starts, active court evaluations, multiple resolution changes and shutdown on the RTX 5080. The
+game now reserves its guest address range before optional GPU libraries initialise. Physical AMD, Intel,
+Linux and Deck hardware have not been tested.
 
 **Code.** `vk_ngx.c/.h` binds the driver ABI. `vk_dlss.c/.h` owns the worker and capability parameters.
 `vk_dlss_view.c` owns camera features and retirement. `vk_view_pass.c/.h` exposes the scene producer seam.
 
+### Intel XeSS
+
+The Windows x86-64 provider binds the XeSS-SR subset of the [Intel SDK](https://github.com/intel/xess/releases/tag/v3.0.2)
+from the installed `vendor-libs/libxess.dll` or an explicit absolute `--vk-xess-path` directory. `vk_xess.c`
+checks the required instance and device extensions and features before creating its probe context. An optional
+feature failure retries the base device. Quality, Balanced, Performance, Ultra performance and Native AA use
+the SDK's size query. Native AA requires equal input and output dimensions.
+
+`vk_xess_view.c` initialises the camera off the recording thread, including the optional
+[preparation before play](#the-per-view-contract). It requires complete linear colour, D32F
+depth, pixel-space RG16F vectors and a distinct storage output. Dispatch takes the current jitter, unit exposure
+scale and reset after a cut. A retiring camera waits for both its worker and the last submission that used it.
+`gfx-vk-xess` covers the ABI with a double, `gfx-vk-xess-real` checks an installed runtime. A diagnostic replay
+on an RTX tests the SDK without offering the Intel choice in that machine's game menu.
+
 ### The upscaler row
 
-The menu's Graphics tab has an Upscaling section between Resolution and Anti-aliasing. All four rows are
-command-line options too and wait for a restart:
+Method, Mode, DLSS model and FSR sharpening share the Graphics tab's Anti-aliasing and upscaling section.
+All four apply at restart. See [the menu](ui.md#the-upscaling-rows) for the conditional controls.
 
-| Row | Option | Values | Shown |
-|---|---|---|---|
-| Upscaler | `upscaler` | `game` (default: the game's own picture), `dlss`, `fsr`; `copy` (the 1:1 diagnostic of `#the-per-view-contract`) on the command line only | always; `dlss` and `fsr` only where they can run |
-| Upscaler quality | `upscale-quality` | `native` (default: DLAA with DLSS, Native AA with FSR), `quality`, `balanced`, `performance`, `ultra-performance` | with DLSS or FSR |
-| DLSS model | `dlss-model` | `default` (the driver's model), `e`, `f`, `j`, `k`, `l`, `m` | with DLSS, where it can run |
-| Sharpness | `upscale-sharpness` | 0 to 100 %, default 0 (none) | with FSR |
+| Option | Behaviour |
+|---|---|
+| `upscaler` | `game` (default), `off`, `auto`, `dlss`, `fsr` or `xess`. The separate `copy` diagnostic is command-line only. |
+| `upscale-quality` | `native` (default), `quality`, `balanced`, `performance` or `ultra-performance`. |
+| `dlss-model` | `default`, `e`, `f`, `j`, `k`, `l` or `m` with NVIDIA selected. |
+| `upscale-sharpness` | 0 to 100 %, default 0, with FSR selected. |
 
-**Both engines are looked for at every start.** The game's back end (`VkConfig.upscalers`, set by `main.c`) asks for
-NGX's instance and device extensions and FSR's device features, then starts both probes on their own threads
-(`vk_dlss_start`, `vk_fsr_start`), whatever `upscaler` says. Nothing waits for them. The capabilities `dlss` and `fsr`
-(`vk_upscale.c`) answer `vk_dlss_ready()` and `vk_fsr_ready()`, so the menu offers an engine only once its own probe
-says it runs here. No vendor is tested anywhere: NGX refuses a GPU that is not NVIDIA's, AMD lists the upscalers it
-offers this device and driver. Without this, an engine never chosen could never be offered. The self-tests' back
-ends look only for the engine `upscaler` names. The cost: on a PC with NVIDIA's driver and `nvngx_dlss.dll`
-installed, every start initialises NGX and every end shuts it down, even with Original chosen; the real shutdown
-waited in NVIDIA telemetry inside the sandbox (`#ngx-abi`) and is still unverified in a game run. A refused extension
-or feature never stops the start: the device is made without it, as before.
+The selected adapter determines which optional runtimes to probe. The live menu requires NVIDIA for DLSS,
+Intel for XeSS, and a successful runtime check on any compatible GPU for FSR. Automatic uses the adapter
+maker's engine and appears only after that probe succeeds. Diagnostic replay can explicitly request another
+vendor's technically compatible library. Probe status comes from `gfx_upscale()`. The player sees only
+available choices and status lines. The log retains refused probes and the detailed reason.
 
-**A saved engine that cannot run** (another graphics card, a removed file, a driver update) gives the game's own
-picture for that run: its provider is selected but never ready, so nothing is evaluated. The settings file keeps the
-value, the row still names it (`settings.md#values-a-pc-may-lack`), and the status line says so.
-
-**Status.** `gfx_upscale()` (`runtime/gfx/backend/gfx_upscale.h`; `vk_upscale()` fills it, the null one answers
-"not checked") gives each engine's state for the menu, any thread: unchecked, checking, ready (with whether a view
-was evaluated in this run) or refused with one class; the log keeps the technical reason.
+A saved unsupported method remains in the file. The game uses the original picture, and the menu projects
+the default into the row and all dependent controls until that choice becomes available again.
+The static launcher exposes the portable values Game original, Off and Automatic.
 
 | Class | DLSS refusals | FSR refusals |
 |---|---|---|
@@ -718,42 +972,36 @@ was evaluated in this run) or refused with one class; the log keeps the technica
 
 The menu's words for each state are `ui.md#the-upscaling-rows`.
 
-**Sizes.** `vk_dlss_mode_size` and `vk_fsr_mode_size` answer a quality's render size for any output from the
+**Sizes.** `vk_dlss_mode_size`, `vk_fsr_mode_size` and `vk_xess_mode_size` answer a quality's render size for any output from the
 engine's own query (NGX's optimal settings callback on the capability parameters, AMD's size query on the probe
 context), under a lock shared with the engine's stop. `vk_upscale.c` keeps up to eight answers per engine until its
 stop, so the menu, which draws every frame, asks each quality and output once. Before an engine is ready the menu
 uses the makers' documented shares (`ui.md#the-upscaling-rows`). On 2026-12-11 NGX gave 1920 × 1080, 1280 × 720,
 1114 × 626, 960 × 540 and 640 × 360 for a 1920 × 1080 output (`#ngx-abi`): the DLSS shares round to the same sizes.
 
-**Restart, not live.** The engine decides the Vulkan instance's and device's extensions and features, which exist
-only from the start; quality, model and sharpness are read when the engine starts (`vk_dlss_start`, `vk_fsr_probe`)
-and fixed into each camera's feature or context when it is made, and no path makes those again for a setting. A live
-change would be large and nothing draws yet (`#temporal-inputs`).
+**Restart.** The provider can require Vulkan extensions and device features at startup. Each camera
+context also keeps its mode, model and sharpening parameters until retirement. The file can be updated
+while a frame is running. A restart applies the new selection to a fresh context.
 
 **No DLSS sharpness.** DLSS 310.9.16's `nvsdk_ngx_defs.h` marks its sharpening flag deprecated, "Sharpness is not
 supported" (`ngx-vulkan.md`), so Sharpness is FSR's row only.
 
-**FXAA.** No engine draws in this version, so the game's FXAA (Anti-aliasing) works on the game's own picture with
-or without an upscaler chosen; the Upscaler row's status line says when one starts drawing.
+**Filtering.** `vk_live_settings` watches the selected method so a settings-file load after registration
+also applies Off. The restart row keeps the active session stable. Off masks FXAA and both SMAA paths,
+leaving the saved filter levels intact. Game original enables the normal live filter controls. An evaluated
+temporal frame bypasses the game's FXAA pass and both SMAA paths. The game's composite and HUD still run.
 
 **Old names.** `vk-view-provider` (the Advanced tab's provider row of 2026-12-11) is an old name of `upscaler`
 (`settings.md#old-names`): `off` is `game`, `dlss` and `fsr` are themselves; its `copy` is none of the row's values, so
 a file's `copy` is not used and leaves the file at the next save (`--upscaler copy` gives it). `vk-dlss-mode`,
 `vk-fsr-mode`, `vk-fsr-sharpness` and `vk-dlss-preset` have no old name: a file's line of one is "not a setting of this
 version", kept and not used. Two old mode keys cannot become one setting (a later alias line would override an earlier
-one), a percentage alias would list 101 values, none of them changed the picture (nothing draws yet), and they
+one), a percentage alias would list 101 values, none changed the picture at that time, and they
 existed one day without a release.
 
-**The launcher.** It cannot run the probes, so its Upscaler lists all three; a choice that cannot run gives the
-game's picture as above. Quality is not in the launcher (its `when` takes one value of one setting, and the row is
-either engine's); DLSS model is, when `upscaler` is `dlss`; Sharpness is a slider, which the launcher has no kind for.
-
-**Tests and what is not proven.** `gfx-vk-dlss` and `gfx-vk-fsr` read the menu's status through `vk_upscale()` for
-each refusal's class, for checking while the probe is held, for ready (DLSS's model, FSR's short version), for DLSS's
-drawing after an evaluation, and check that a size is asked of the engine once. `gfx-vk-view-replay` makes its back
-ends look for both engines, as the game does. `settings-values-a-pc-may-lack`, `ui-upscale` and `ui-menu-fit` cover
-the rows (`settings.md#how-to-test-it`, `ui.md#how-to-test-it`). Not run: a game start that probes both engines on a
-real driver (the NGX shutdown above), any AMD or Intel GPU, Linux.
+**Tests.** `gfx-vk-dlss`, `gfx-vk-fsr` and `gfx-vk-xess` test probes and per-camera lifetimes.
+`gfx-vk-view-replay` checks the fallback frames. `settings-values-a-pc-may-lack`, `ui-upscale`,
+`ui-appliers` and `ui-menu-fit` cover saved choices, restart, capabilities and layout.
 
 ### Recognising a view
 
@@ -783,7 +1031,7 @@ source allocation. The automatic path can copy only views whose colour and depth
 retain an ordered frame plan of subresource writers, active regions, readers, transfers and clears. Validate the
 whole plan before redirecting the first consumer, while preserving the visibility of per-submission fences, reports
 and CPU reads. Evaluate each identified view before its input is overwritten and bind its output to that consumer.
-Camera identity and the first frame after a cut need evidence independent of viewport size. Stage 4 must confirm
+Camera identity and the first frame after a cut need evidence independent of viewport size. The scene producer must confirm
 projection and depth conventions, apply jitter only to the 3D scene and establish camera and object motion vectors.
 
 **How to test.** `gfx-vk-view-replay` uses synthetic NVN submissions and a synthetic shader marked as the composite
@@ -804,7 +1052,7 @@ check. [Measured screens and pass order](../game/rendering.md#scene-post-process
 
 NVN's window origin mode decides whether NDC +1 is the top or the bottom row. The device's mode (logged as
 `vk: device modes`) is read once; in upper-left mode each viewport is flipped (`y + height`, negative height), which
-Vulkan 1.1 allows. NVN's -1..1 depth mode uses `VK_EXT_depth_clip_control` (`vk-caps.md`). A viewport's depth
+Vulkan 1.1 allows. NVN's -1..1 depth mode uses [clip control or shader conversion](vk-caps.md#clip-depth). A viewport's depth
 range outside 0..1 is clamped to it (`VK_EXT_depth_range_unrestricted` is not used).
 
 ### Samplers
@@ -814,6 +1062,141 @@ shader samples through a Shadow type (Vulkan leaves a comparing sampler on a col
 use `VK_EXT_custom_border_color` when present (else the nearest standard colour, logged); wrap modes Vulkan lacks
 (GL's CLAMP, MIRROR_CLAMP) take the nearest edge mode (logged once).
 
+Vulkan checks [depth comparison support](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDrawIndexed.html#VUID-vkCmdDrawIndexed-None-06479)
+on the view even when a shader selects between several lookups. On 2026-12-17, the Academy clay
+entrance on Windows (RTX 5080, 621.47) produced ten reports of `VUID-vkCmdDrawIndexed-None-06479`
+before the validation layer stopped repeating it. A frame trace showed the same GPU-written 1024×1024
+RG16 handle at binding 74 (`sampler2DArrayShadow`) and 82 (`sampler2D`) of one fragment program,
+and again at binding 65 of another program. A colour view cannot provide the first comparison.
+
+`make_view` rejects only the shadow view when its aspect lacks depth. The ordinary view of the same
+storage remains usable. Missing and incompatible shadow bindings use a zero-cleared D16 image of the
+requested shape, with comparison still enabled. This defines a fallback for an otherwise invalid
+descriptor. The trace cannot establish the console result if a shader actually uses that comparison.
+Valid shadow maps retain their original depth image. The fallback images are allocated on first use
+per dimension and aspect. Their views are cached by view type, including array and cube views.
+
+The repeat on the same PC and route (126 s, native 2560×1440, SMAA High, validation on and Reflex off)
+reached the court with zero validation messages, missing shaders, skipped draws or skipped dispatches.
+At frame 4890 the trace showed the fallback at 74 and the original handle's colour view at 82.
+The captured rally at frame 5270 showed player and court shadows, the net, ball effect and score.
+Validation changes the frame rate, so captures at equal frame numbers showed different poses.
+This was a visual check of two pictures, not a pixel comparison with the console.
+
+### Court lines
+
+With the camera moving in Academy doubles, markings on an adjacent court can land between all
+pixel centres in a row. This happens on the unfiltered path too. These are triangles. Widening
+Vulkan line primitives would have no effect. The PC default `--court-lines 1` integrates their
+colour before lighting, independently of the AA mode. Use `--court-lines 0` for the original
+single centre sample. This option does not control ambient occlusion.
+
+The pipeline lookup matches the full vertex and fragment identifiers from the shipped pipeline
+list, an opaque four-target G-buffer with a single sample and normal D24S8 depth. Only direct
+indexed lists with known mesh and instance counts and LESS depth writes qualify. The player's
+own grass can satisfy every one of those tests. Both vertex programs read a row-major affine
+matrix at the start of c6. Require a complete matrix with finite horizontal translation away
+from the origin. The two grass draws must have the same horizontal translation. This keeps the
+player's grass and paint at their original coverage across camera cuts. Leave other passes,
+corrected viewports, unsupported layouts and unmatched pairs alone. The occasional
+extra pipelines use the same shader stages, descriptors and vertex layout. Build all the
+variants needed for a draw before touching its state. Two floor constructions need different
+treatment.
+
+- The white stripe and grass tile the ground. Remember the stripe only until the next draw
+  in the same pass and command buffer. Require a matching turf viewport and scissor. Keep the
+  original pair as sample zero. Draw the pair at ten other offsets with a running mean of RGB
+  in linear light. Ordinary descriptor sets are job-local. For push descriptors copy the entire
+  writes and pointed-to values before the changed-slot filter. The last sample restores both
+  vertex streams, indices and the original turf descriptors.
+- On the blue surface the base is already present. Blend the coverage of the painted geometry
+  at eleven offsets before its centre draw, which then writes everything except albedo RGB.
+  A constant weight of 0.103 per hit approximates coverage. The effective opacity for `n` hits
+  is `1 - 0.897^n`. A wide stroke can have a softer peak. This is limited to that mesh.
+
+The offsets are symmetric permutations of eleven equally spaced positions per axis. The
+intervals span 1.2 physical pixels on turf and 0.8 on paint. Subpixel draws keep the original
+stencil test with a zero write mask. Use LESS_OR_EQUAL with a small bias toward the camera to
+cover the slope of the ground. Never write displaced depth, alpha, normals or other targets.
+Re-emit dynamic state before the next ordinary draw. Every member of a pair keeps the original
+projection jitter. No history or motion pass sees an additional object.
+
+Run `gfx-vk-court-lines` without the game to check dispatch guards and sample symmetry. For a
+title run, check for `vk court: grass markings` and `vk court: painted markings` and compare the
+same moving camera with the option off and on. With AA off, require an identical foreground
+in grass albedo and lower variation on the adjacent court. Check before lighting because the
+finished image can change slightly over a wider area. Verify the backing addresses of views
+in a final dump. Storage for normals can already hold the tone-mapped scene at that point.
+See [court tests](../../tested/courts.md).
+
+### Optional scene quality
+
+All four switches default to off. They recognise resources and draws independently of the mode name.
+
+- `texture-af` requests up to 4x anisotropy for ordinary colour sampler2D views with mipmaps,
+  linear minification and magnification, repeating or mirrored coordinates and a positive LOD range.
+  Keep higher requests from the game. Keep comparison, reduction, integer, depth, single-level and
+  unsupported cases on the original path. The sampler cache distinguishes the two variants.
+- `shadow-hd` uses the current run's value when creating a candidate texture. At that point the
+  settings file has loaded and pending restart changes still affect only the saved value. Test a full
+  off/on/off cycle with `ui-appliers`. For single-sample 1024 by 1024 DEPTH24 arrays with four layers
+  and one level, try a 2048 by 2048 image within format and framebuffer limits. This costs about
+  48 MiB extra at four bytes per texel. Keep the original game storage description for alias matching.
+  Double physical viewports, scissors and clear rectangles. If the image or its allocation fails,
+  retry the original size. Run `gfx-vk-scene-quality` to check clipping at the edges.
+- `gtao` tracks the HDR attachment and depth of full-size geometry with normal depth (LESS, 0 to 1).
+  The HDR target is attachment 2 in the four-target pass and 0 in later passes. Preserve the image
+  identities across submissions until a matching depth clear or presentation. At the recognised
+  post-process triangle, binding 65 must read the tracked HDR image. Resolve the depth view again
+  and check its identity, aspect and size before sampling. An unmatched scene gets no occlusion.
+  Read the [program index](vk-pipelines.md#programs-from-the-game) for pass roles. In a matching
+  ambient volume pair, reuse the first draw's colour-masked pipeline for the second. Keep both
+  draws' dynamic depth and stencil operations. This requires a matching layout and masked key,
+  active stencil, no depth writes, the tracked attachments, usable depth and a ready GTAO target.
+  A failed pair keeps the native colour and prevents a second occlusion pass on that scene. Count
+  the shared blur, wide AO and SSAO roles separately. Shared blur is also used by other effects,
+  so the renderer leaves it intact. With GTAO off the original volume draws run unchanged.
+- `smaa-scene` moves SMAA to that post-process draw when a preset is active. The colour pass
+  requires a full viewport and scissor, a single-layer RGBA8 destination and the recognised HDR input.
+  The movie path uses a different shader. See [spatial anti-aliasing](vk-present.md#spatial-anti-aliasing).
+
+The compute passes operate on a copy of the encoded colour bytes. GTAO uses three slices and four
+horizon samples per side. For a matched full-size depth image, use the current camera's perspective
+when centred, near at zero, with an infinite far plane and horizontal and vertical focal lengths
+agreeing within 1% in pixels. The width of a pixel at unit distance is 2 / (height × projection[1][1]).
+Limit the 2.2% depth-relative radius to 0.30 scene units, expressed in near-plane distances.
+This keeps a distant painted stripe from sampling occluders well beyond its local neighbourhood.
+Without a match, retain the earlier 1 / height estimate and relative radius. Log the fraction of
+composites with a validated camera. Both paths lack information about hidden geometry.
+Run `gfx-vk-ao-camera` for the projection, radius, incompatible depth images and camera fallbacks.
+Reconstruct each tangent from both
+sides of the pixel for small depth differences. The shorter one-sided difference alone can invert
+the slope on a raised marking and falsely occlude a whole row at once. Smoothly return to that
+one-sided estimate between 0.9% and 1.8% relative depth change to keep silhouettes separate.
+On receding surfaces, sample both axes one eighth of the projected search radius to either side.
+Clamp that distance between height / 240 and height / 180, round to pixels and take at least two
+(six to eight at 1440p). This covers more of a nearby marking without extending the search across
+distant edges. Blend towards the wider normal as the vertical reciprocal-depth slope
+rises from 0.30 to 0.72. Fade that weight back to zero as the largest relative second difference
+rises from 1.3% to 1.8%. On the resulting plane, ramp each horizon sample's contribution from
+zero to full between 0.3% and 0.5% normal separation relative to view depth. Shallow turf and
+paint then contribute less while larger steps retain their contact shadows.
+Stop a horizon ray at the edge of the depth image. Clamping its next tap can make the pixel
+itself or an unrelated sample along the border act as an occluder.
+The first dispatch stores an 8-bit
+occlusion value and the upper 24 bits of the reciprocal distance in one RGBA8 mask. A compute barrier
+separates this from a 5 × 5 bilateral filter. The separable spatial weights per axis are 1, 0.78 and
+0.38 at distances 0, 1 and 2. Depth weights fall between 0.9% and 2.5% relative difference, around the
+2.2% horizon radius. The second dispatch reads neighbours only from the mask. Each invocation applies the
+filtered shadow to its own encoded source pixel, once, leaving alpha and the sky alone. A missing filter
+pipeline skips the whole effect. See the [noise measurements](../../research/rendering-performance-20261217.md#occlusion-on-the-grass).
+The optional SMAA
+passes follow the shading. Both finish before the game's interface. The source copy takes four bytes
+per pixel and the additional GTAO target four more. Resize and shutdown wait for the last job using
+those images. Allocation failure leaves the original scene or any available independent effect.
+Use `--vk-trace-shots 1` with `--shots` to check individual frames for `scene post`. An activation
+message alone only establishes that the effect ran at least once.
+
 ### Textures
 
 `vk_tex.c` makes a Vulkan image per texture storage (GPU address and shape) when a draw, copy or clear first uses
@@ -821,7 +1204,7 @@ one of its views, and fills it from guest memory then, block-linear (`vk-formats
 linear. ASTC, which desktop GPUs cannot sample, is decoded to RGBA8 on the CPU at upload (`vk_astc.c`, ported:
 `THIRD_PARTY_NOTICES.md`). From the moment the GPU writes an image (a target, a storage image, a copy or clear
 destination) it is the texture and memory is not read again. A texture the GPU never wrote whose pool the CPU can
-write is checked once a submission by a hash of its storage in 64 KiB chunks and changed chunks are uploaded again; a
+write is checked once per submission. Changed 64 KiB chunks are uploaded again. A
 host write (a movie picture) and a GPU write into its storage through a buffer mark it too. Textures over one storage
 (same address, shape and tiling) whose colour formats have the same block size share one image, viewed in each
   format (`formats_alias`, including the game's sRGB and UNORM pair of its final picture). Pages of 1,024 ids hold the
@@ -833,14 +1216,68 @@ With `--vk-tex-prefetch 1` (the default) a compressed texture's image may be mad
 helper threads prepared when the game registered it, and the first use reads memory again when it changed meanwhile
 (`vk-formats.md#prepared-ahead`).
 
+For a directly mapped texture of at least 64 KiB in mirror mode, `vk_pool_texture_clean` can skip the hash
+after a baseline check. It needs the same live pool serial, the entire storage range, no GPU writes to the
+covered granules and a successful read-only query reporting no CPU writes. The query includes the pages at
+both ends. Explicit dirty ranges still trigger uploads.
+
+The mirror and texture checks share a lock and a page buffer. When a mirror clears the host's written-page
+bits, `mirror_written` records the generation of each affected 64 KiB region. Every overlapping texture
+compares those generations to its own last check. The table has 65,536 slots, so addresses 4 GiB apart
+can force an extra hash. A failed reset invalidates all older stamps because some reservations may already
+have been reset. A texture query never resets the host bits.
+
+The fallback and prefetch checks hash each chunk with eight independent 64-bit accumulators, combine them
+in order and include any trailing words and bytes. The checksum lives only in memory. `gfx-vk-hash-chunks`
+tests individual byte changes across a chunk boundary, an unaligned base and a short final chunk. For the
+total time spent checking for CPU writes, add the page-check time and the hash time in the two `vk tex` lines.
+See the [measurements](../../research/pool-mirrors-old-and-totk.md#texture-change-detection-and-mirror-fills-2026-12-17).
+
+### Texture addresses
+
+The texture lock protects a compact array sorted by storage start. Equal addresses keep the most
+recent description first. A lookup still checks the complete shape, format compatibility and tiling.
+Each entry records the last byte it covers and the largest last byte seen so far. Binary search for
+the first prefix reaching a write finds even a long earlier range that spans several smaller images.
+Stop at the first start beyond the write. A new image, a write and a pool release use the same index.
+Host writes extend the dirty interval without resetting an outstanding GPU sequence.
+
+Only index entries move. Images and their view pointers stay at stable addresses. A pool release
+unlinks each eligible entry before the completion thread can free it. Ranges still owned by another
+pool stay live. `gfx-vk-tex-index` checks the searches against a direct scan through insertion and
+removal, including overlapping, equal, empty and end-of-address-space queries. Run
+`gfx-vk-tex-release`, `gfx-vk-view-ids` and the prefetch tests for the Vulkan lifetime checks.
+
 ### Transfers, reports and events
+
+A first full-colour `ClearTexture` can transition its backing image directly from undefined to general
+without gathering guest pages, hashing or uploading them. The region must start at the origin and
+match the exact XY extent, with all colour channels. A copy view describes a single layer, so the
+command's layer count is compared with the **storage**. This path requires a fresh single-level 2D
+colour image, matching format, base level and layer zero, every layer covered, no pending write,
+no decoded ASTC and transfer-destination support. The normal clear and its barrier still run.
+`gfx-vk-first-clear` reads back nonzero data after full, partial, layered, subview and mip tests.
+[Measurements](../../research/rendering-performance-20261217.md#first-clear-of-a-texture).
 
 Blits convert pixels using the NVN source and destination view formats. Vulkan takes images for this operation,
 so when a view reinterprets the backing image, the transfer uses an image in the view's format and copies the
 affected region as raw bits before reading or after writing. Each texture retains its transfer image for reuse.
 The same source handling applies to frame traces and presentation. The Adventure prologue uses this to copy
 its sRGB frame to a packed R11G11B10F pause background on storage previously used for sRGB.
-`gfx-vk-replay` checks the packed red, green and blue bit patterns and a one-pixel conversion back to RGBA8.
+
+The `r11-blit-dst` capability checks optimal tiling before a conversion to R11G11B10F. When the
+format lacks `BLIT_DST`, `vk_blit.c` draws a triangle over the destination rectangle with blending off.
+The copy views have identity swizzles. Sampling the source decodes sRGB where appropriate. The colour
+attachment packs the result into the original storage. The filter and signed rectangles preserve scaling
+and mirroring. The attachment loads the existing image. The copy invalidates cached graphics state,
+so the next draw restores its pipeline, descriptors, dynamic state and vertex strides. The replay thread
+owns the pipeline and samplers until shutdown. Descriptor sets belong to the submission.
+This path requires distinct, single-sample 2D colour subresources at the views' base layers, a filterable
+source for linear copies and a renderable destination. Unsupported shapes are logged and skipped.
+
+Run `gfx-vk-replay` with `--vk-validation 1`. Check sRGB decoding, packed RGB unit values, a scaled
+and mirrored partial copy, untouched neighbours, a one-pixel conversion back to RGBA8 and the first
+textured draw after the copy. Check `vk caps: r11-blit-dst` to see which route ran.
 
 `vk_exec_xfer.c`: copies, clears, fills and uniform updates run outside a render pass (the open one is closed), each
 followed by a full memory barrier; clears of the current targets stay inside the pass (`vkCmdClearAttachments`).
@@ -850,6 +1287,21 @@ front end's clock. Every range the GPU writes is told to the pools (`vk_pool_wro
 copies right (`vk-memory.md`).
 
 ### Indirect draws
+
+Direct indexed draws, indirect indexed draws and converted index lists share the index binding recorded in
+the current command buffer. Resolve the index span first so pool read tracking and alignment checks still run.
+Emit `vkCmdBindIndexBuffer` whenever the resolved buffer, byte offset or index type changes. The first indexed
+draw in each new command buffer always binds. The end-of-run `index buffers` line counts repeated bindings
+and total requests. The GPU replay checks a direct uint16 draw, an indirect draw at a different offset and
+a direct uint32 draw at that same offset by reading back three separately drawn strips.
+
+In a 126-second Free Play run at 2560×1440 on Windows (i9-11900K, RTX 5080, 2026-12-14), counting before
+enabling reuse found 1,041,818 identical requests out of 9,459,543 (11.0%). Each hit avoids recording one
+Vulkan command. This count covers the whole route from startup through the match.
+With reuse enabled the same route skipped 1,059,523 of 9,781,013 requests. During 33 seconds of play,
+recording averaged 7.53 ms (7.95–8.01 ms across three controls). Presentation averaged 59.97 FPS with one
+expired or replaced slot (59.98–60.00 FPS and zero in the controls). The one enabled run establishes how
+many commands were saved. It does not establish an improvement in frame pacing.
 
 `vk_exec_indirect.c`: `DrawArraysIndirect`, `DrawElementsIndirect` and the `MultiDraw...IndirectCount` forms go
 through the same draw path as the direct ones (pipeline, descriptors, dynamic state) and end in
@@ -935,8 +1387,8 @@ numbers: shaders loaded and translated, pipelines made and their time, GPU memor
 times, validation messages, mirrors or copies. A fatal error on one of the back end's own threads ends the run without
 waiting for the GPU (waiting would wait for itself).
 
-A closed window ends the run from a thread of its own. The present thread sees the close (the window's events are
-pumped there) and calls `vk_backend_window_closed`, which starts `vk-close` to run the configured `on_close`
+A closed window ends the run from a thread of its own. The presenter observes the [close flag](window.md#window-thread)
+and calls `vk_backend_window_closed`, which starts `vk-close` to run the configured `on_close`
 (`app/main.c`: the process exit, as `--seconds` ends it). So the end of the run never runs on `vk-present`: from there
 it would be on one of the back end's own threads and return before the pipeline cache is written. That was the case
 until 2026-12-08: 9 of 9 runs the owner ended by closing the window saved no cache, and the next start made its 775
@@ -982,6 +1434,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `--vk-prewarm-shipped 0` | only this PC's key list made ahead, as before 2026-12-11 (default 1: the shipped list's pipelines too, `vk-pipelines.md#the-shipped-list`) |
 | `--vk-pipeline-states FILE` | the shipped pipeline list (default `@assets/pipeline-states/pipeline-states.txt`; `pipeline-states.txt` beside the program when that is not there) |
 | `--upscaler game\|dlss\|fsr\|copy` (old name `--vk-view-provider`, whose `off` is `game`) | the game's own picture (default), DLSS or FSR for verified scene inputs, or the 1:1 diagnostic, after restart; with `--upscale-quality`, `--dlss-model`, `--upscale-sharpness` (`#the-upscaler-row`) |
+| `--temporal-inputs off\|camera` | development: the scene producer (`#the-scene-producer`); default off |
+| `--court-lines 0\|1` | [integrate coverage of thin court markings](#court-lines), default on |
 | `--vk-trace N`, `--vk-trace-pixel` | the frame trace |
 | `--vk-serial 1` | each job waited for: names the job a lost GPU failed in (slow) |
 | `--vk-skip KEYS` | debugging: draws with shaders whose keys start so are not drawn (logged) |
@@ -997,7 +1451,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
   `gfx-vk-window-closed` (the close asked of the present thread ends the run on a thread that is not the back end's,
   the pipeline cache file exists afterwards and the driver takes it at the next start), `gfx-vk-cache-autosave`
   (`vk-pipelines.md#saved-during-the-run`), `gfx-vk-shader-by-key` (`vk-shaders.md#how-to-test-it`) and
-  `gfx-vk-view-ids` (a texture view stays where it is while later ids are described, `#textures`) and
+  `gfx-vk-view-ids` (view addresses across later ids, independent colour and shadow lookups, and
+  the depth fallback's array and cube views, `#textures` and `#samplers`) and
   `gfx-vk-prewarm` (`vk-pipelines.md#made-ahead`) and `gfx-vk-viewport-fix` (a vertex program alone drawing through
   a viewport past a limit set to 64: the quad where the game's viewport puts it, off the target with the correction
   off, `vk-caps.md#viewport-limits`); without a
@@ -1007,6 +1462,14 @@ and events are written by the GPU as it reaches them; the display shows a presen
   viewport does) and `gfx-vk-pipe-keys` (the pipeline key list's format, `vk-pipelines.md#the-key-list`) and `gfx-vk-caps` (the capability table's answers on made-up devices, `vk-caps.md#how-to-test-it`). The gate
   runs them and `gfx-vk-replay` again under the validation layer, which must report nothing.
   `--selftest=gfx-vk-replay --vk-pools copy|mirror|import` runs the replay in each pool mode.
+- The scene producer without a GPU: `gfx-vk-scene-recognition` (`runtime/tests/test_vk_scene.c`) draws frames shaped
+  like the court's (shadow, crowd on c13, camera on c5, a geometry stage, the lighting rectangle on c10, a full-screen
+  pass, transparents, bloom, tone map, composite, a HUD on S) through the hooks: nothing in the frame that learns, the
+  camera from the c5 draw and not the crowd, the host's negative viewport height, no jitter without a consumer or in
+  the consumer's first frame, then exactly the crowd, camera, geometry and transparent draws jittered (never the shadow,
+  the rectangle, the full-screen pass, post-processing or the HUD), the phase sequence, a small move continuous and a
+  turn a cut, a valid camera without clip control and each refusal (no clear, no c5 writer, a retired texture)
+  keeping the picture.
 - A replay of a 600-frame capture (`replay.md`).
 - The live route to the main menu (`docs/dev/game/routes/main-menu-vk.txt`, about 80 s):
   `docs/dev/game/boot.md#routes`. Under validation the game runs about half as fast:
@@ -1037,14 +1500,21 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_upscale.c`, `runtime/gfx/backend/gfx_upscale.c/.h` | the engines' status, sizes and capabilities for the menu (`#the-upscaler-row`) |
 | `runtime/gfx/vk/vk_caps.c` | the capability table (`vk-caps.md`) |
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
+| `runtime/gfx/vk/vk_blit.c`, `vk_screen.c` | packed colour copies using a host graphics pipeline |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: state, draws, descriptors, transfers |
 | `runtime/gfx/vk/vk_view.c/.h`, `vk_view_pass.c/.h` | per-view provider lifecycle and copy, replay recognition through present |
+| `runtime/gfx/vk/vk_xess.c/.h`, `vk_xess_internal.h`, `vk_xess_view.c` | Intel provider, device requirements, size queries and cameras |
+| `runtime/gfx/vk/vk_scale.c/.h`, `vk_post.c/.h`, `vk_objects.c/.h`, `vk_ffx_storage.c` | Scene resolution, post-process resources, previous-position motion and FidelityFX format handling |
+| `runtime/gfx/vk/vk_scene.c/.h`, `vk_scene_gpu.c` | the scene producer: view, camera, jitter, cuts; its GPU work (`#the-scene-producer`) |
+| `runtime/gfx/vk/vk_court.c/.h` | [court markings](#court-lines) during geometry recording |
 | `runtime/gfx/vk/vk_exec_indirect.c` | indirect draws |
 | `runtime/gfx/vk/vk_viewport.c`, `vk_spirv_position.c` | a viewport past the device's limits; the position variant that corrects it (`vk-caps.md#viewport-limits`) |
 | `runtime/gfx/vk/vk_state.c`, `vk_sampler.c` | NVN state objects; samplers |
 | `runtime/gfx/vk/vk_tex.c`, `vk_swz.c`, `vk_astc.c`, `vk_format.c` | textures, block-linear order, ASTC, formats |
+| `runtime/gfx/vk/vk_tex_index.c`, `vk_tex_index.h` | ordered texture storage and write range queries |
 | `runtime/gfx/vk/vk_shader.c`, `vk_spirv.c`, `vk_pipe.c` | shaders, module variants, pipelines |
 | `runtime/gfx/vk/vk_mem.c`, `vk_pool.c` | device memory, arenas, pools (`vk-memory.md`) |
 | `runtime/gfx/vk/vk_present.c`, `vk_gputime.c` | presenting, GPU time (`vk-present.md`) |
 | `runtime/gfx/vk/vk_trace.c` | the frame trace |
 | `runtime/tests/test_vk.c`, `test_vk_parts.c` | the self-tests (on a device; without a GPU) |
+| `runtime/tests/test_vk_scene.c`, `test_vk_scene_spv.h` | the scene producer's self-tests and their vertex programs |

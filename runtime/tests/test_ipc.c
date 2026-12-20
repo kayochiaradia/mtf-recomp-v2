@@ -4,6 +4,7 @@
 
 #include "base/result.h"
 #include "ipc/ipc.h"
+#include "kernel/kernel.h"
 #include "memory/mem.h"
 #include "selftest.h"
 
@@ -39,12 +40,20 @@ static void t_ipc(Cpu *c) {
     memcpy((void *)(uintptr_t)name, "sm:", 4);
     CHECK_EQ(st_svc(c, 0x1F, 2, (uint64_t)0, name), 0);   // ConnectToNamedPort
     uint32_t sm = (uint32_t)c->x[1];
+    int configured = kern_ipc_yield_on();
+    uint64_t n, before, after;
+    kern_ipc_counts(&n, &before);
+    kern_ipc_unpacking(1);
     // TIPC RegisterClient (type 16 + 0), with the process id
     uint32_t *w = msg(c);
     w[0] = 16;
     w[1] = 2 | 1u << 31;
     w[2] = 1;   // send pid
     CHECK_EQ(st_svc(c, 0x21, 1, (uint64_t)sm), 0);
+    kern_ipc_unpacking(0);
+    kern_ipc_counts(&n, &after);
+    CHECK_EQ(after - before, 1);
+    CHECK_EQ(kern_ipc_yield_on(), configured);
     CHECK_EQ(w[2], 0);   // the result: the first raw word (the reply has no special header)
     // TIPC GetServiceHandle (type 16 + 1): the name as a u64
     w = msg(c);
@@ -52,6 +61,8 @@ static void t_ipc(Cpu *c) {
     w[1] = 2;
     memcpy(&w[2], "selftest", 8);
     CHECK_EQ(st_svc(c, 0x21, 1, (uint64_t)sm), 0);
+    kern_ipc_counts(&n, &before);
+    CHECK_EQ(before - after, (uint64_t)configured);
     CHECK_EQ(w[1] >> 31, 1);           // a special header: one move handle
     CHECK_EQ((w[2] >> 5) & 15, 1);
     uint32_t svc = w[3];

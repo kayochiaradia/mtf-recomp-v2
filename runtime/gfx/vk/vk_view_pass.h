@@ -9,14 +9,16 @@ typedef enum {
 } ViewRefusal;
 
 int vk_view_observing(void);
-// The upscaler setting's value: game (none), copy, dlss or fsr; another is logged and taken as game.
+int vk_view_at_scene(void);   // the selected provider evaluates the scene (vk_view_scene), any setting but game and copy
+// The upscaler setting's value: game (none), copy, dlss, fsr or xess; another is logged and taken as game.
 void vk_view_start(const char *setting);
-// 1 when provider name ("dlss", "fsr") is this run's and has evaluated a view (any thread).
-int vk_view_drawn(const char *name);
+// Current or last presented scene dimensions. Cleared on a frame without temporal output (any thread).
+int vk_view_last_size(const char *name, VkExtent2D *render, VkExtent2D *output);
 void vk_view_refuse(ViewRefusal reason);
 // Called once per present, including invalid presents. A true result recorded the complete crop into dst.
 int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window, ViewSurface dst);
 // Stage 4 scene producer, on the replay thread before post-processing. Output is consumed only on success.
+VkFormat vk_view_scene_format(void);
 int vk_view_scene_size(VkExtent2D output, VkExtent2D *render);
 int vk_view_scene(VkCommandBuffer cb, const ViewInput *view);
 void vk_view_stop(void);

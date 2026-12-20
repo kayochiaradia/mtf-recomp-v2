@@ -37,5 +37,12 @@ typedef struct {
 uint32_t camera_phase_count(uint32_t output_width, uint32_t scene_width, uint32_t provider_count);
 int camera_jitter(uint32_t phase, uint32_t count, int width, int signed_height, CameraJitter *out);
 
-// Pass NULL for absent/unevaluated cameras. surface_changed includes active and allocation sizes and formats.
-int camera_cut(const TemporalCamera *previous, const TemporalCamera *current, int surface_changed);
+// older is the pose before previous, only for consecutive evaluations of the same view.
+// Pass NULL for absent cameras. surface_changed includes active and allocation sizes and formats.
+int camera_cut(const TemporalCamera *older, const TemporalCamera *previous, const TemporalCamera *current,
+               int surface_changed);
+// The same when steps (1 to 4) of the game went by between the poses: a picture every 2nd step sees twice the motion
+// of one step, so the speed, turn, zoom and projection limits grow with steps (the spacing of older stays steps too).
+// doc: docs/dev/reference/frame-pipeline.md#temporal-data-across-steps-without-a-picture
+int camera_cut_steps(const TemporalCamera *older, const TemporalCamera *previous, const TemporalCamera *current,
+                     int surface_changed, int steps);

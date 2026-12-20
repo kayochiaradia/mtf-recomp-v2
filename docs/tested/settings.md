@@ -32,6 +32,8 @@ frames with `--shots`; both stay under `build/` (they show the game).
 | Setting | Applies | Proof (run: what was measured) |
 |---|---|---|
 | `present-mode` (named `vsync` in these runs; `vsync = 0` is now `mailbox`) | at once | R1: `cfg: vsync = 0 (menu)` at 108.22 s, then `vk present: swapchain 2405x1353, 3 images, MAILBOX` at 108.24 (FIFO before). The present thread's wait for the display slot, mean per frame: 7.1 ms (95-103 s), 14.9 ms (103-108 s, menu open), 0.16 to 0.23 ms from 111 s on. Frames shown: 57.5 to 60 a second before and 60.0 after: the game paces itself at 60 Hz, V-Sync off shows each frame sooner, not more often. R3: MAILBOX at 108.23 s, FIFO again at 124.45 s after Restore tab. R7: MAILBOX at 108.22 s. |
+| `game-speed` | live row | Through the menu with a pad script: not proven. Through the menu's own path (`cfg_menu_set`, saved and applied live) in the game, 19/12 (the owner's PC while busy: RTX 5080, driver 621.47, Windows 11; commit 05d5282 plus the uncommitted tree), qGrass with a recorded pad and 14 ms more per picture (`MTF_DIAG_SPEED_FLIP`, `MTF_DIAG_CAP_FLIP`, run `g-flip` of packet E), each switch logged with its step: `realtime` 59.7 to 60.0 steps a second at either cap, `per-frame` 52.9 to 53.6 (slow motion, as before), back and forth four times. Pictures of the match with steps without a picture, 19/12 after the fix of the frame's end (`../dev/reference/frame-pipeline.md#the-end-of-a-frame`), same PC and tree: `realtime` with a made-up cost on grass, clay, the night court and the Tournament (14 ms) and Waluigi Pinball (18 ms), 59.99 to 60.01 steps and 30.0 pictures a second from step 1500, the HUD's score digits whole in every shot (zoomed crops; before the fix 31 to 41 crops flagged by the detector on Waluigi Pinball and the Tournament, 3 to 4 after, none of them a flat digit). Above 60, 19/12 (same PC and tree): the launcher `MTF Recomp.exe` from a full build, full screen 2560 × 1440 at 164.55 Hz (FIFO, VRR not confirmed), the owner's settings, no controllers (`--gamepads 0`), the input from a pad script, `menu-match-vk.txt` to the Tournament's match, then the menu opened with F1 five times; run `vf3-ptbr` in Brazilian Portuguese and `vf3-en` in English (the final tree's build). Each change logged (`cfg: game-speed = per-frame (menu)`), the match's rate switched as the menu closed. Over the match between the menus (`ptbr` / `en`, steps a second): cap 120 `realtime` 100.5 / 102.3 (the match's rate between 96 and 120), `per-frame` 117.3 / 108.9 (120 throughout); cap 96 `realtime` 96.1 / 96.1, `per-frame` 95.6 / 96.0; cap 60 `realtime` 60.0 / 60.0. Behind the menu 60 (`appletOE: focus 3`, then `step-rate: 60`). |
+| `frame-rate-cap` | live row | Through the menu with a pad script: not proven. Self-test `light-scope` (`runtime/tests/test_light.c`): 30 set through `cfg_menu_set` gives a picture every 2nd step, 60 every step. In the game, run `g-flip` (see `game-speed`): `realtime` at 30 59.9 steps and 30.0 pictures a second, `per-frame` at 30 53.3 and 26.7 with the made-up cost (59.1 and 29.6 once it settled), `per-frame` at 60 one picture every step. With a picture every 2nd step forced (`MTF_DIAG_DRAW_SKIP=2`, what the cap at 30 gives) after the fix of the frame's end, 19/12: the score digits whole on the five courts tried (see `game-speed`). Above 60, runs `vf3-ptbr` and `vf3-en` (see `game-speed`): RIGHT cycled 60, 80, 90, 96, 120 and wrapped to 30, X gave 60 again, each logged (`cfg: frame-rate-cap = 80 (menu)`); the window's pictures show the row's label, its help and each value's own help in both languages (they stay under `build/`); after the menu closed the match ran at the chosen rate (see `game-speed`). One harness run a rate (qGrass, `per-frame`, 98 s of match, `--window 0`): 80, 90, 96 and 120 gave 79.93, 89.96, 95.92 and 117.75 steps and 58.9 to 60.0 game steps a second; 144 to 240 held only 115 to 132 steps a second on this busy PC and are not offered (`../dev/reference/frame-pipeline.md#measured-step-rate`). |
 | `fullscreen` | at once | R1, F11 (which sets this row through the menu, `cfg: fullscreen = 1 (menu)`): `the window is full screen (borderless, on its monitor)` at 116.23 s and `swapchain 2560x1440` at 116.26 (the monitor's size; 2405x1353 before); the window's client area 2560 x 1440 at 0,0 at 118 s; F11 again: `a window again` at 121.23 s, `swapchain 2405x1353` at 121.24. R7: full screen at 121.21 s (2560x1440 at 121.24), a window at 124.22 s (2405x1353 at 124.23). |
 | `vk-indirect-draws` | at once | R3 (on): `1830 indirect draws ..., 0 not drawn`. R2 (off at 23.27 s, before the first indirect draw): `0 indirect draws ..., 1576 not drawn`, `indirect draws not drawn: --vk-indirect-draws 0` at 92.6 s. (R1 had none: their shaders were still being translated.) |
 | `vk-viewport-fix` | at once | R3 (on, `--vk-viewport-max 16384`): 3,886 draws past the limit corrected by the program, 59,398 kept inside. R2 (off at 24.48 s, "so far 0 ... fixed, 0 kept"): 0 corrected, 97,650 kept. |
@@ -39,6 +41,7 @@ frames with `--shots`; both stay under `build/` (they show the game).
 | `vk-translate` (no row since plano-23 stage 1: the command line only) | at once | R3 (1): at 78.7 to 78.9 s eleven `is not translated: translating it now; its draws are skipped until then`, translated on the worker. R2 (2 from 26.47 s): the same shaders translated on the replay thread one after another (85.8 to 92.1 s, 0.47 to 0.60 s each) with no "skipped until then" line: their draws waited. The value 0 was not run. |
 | `vk-serial` | at once | R2: on at 27.27 s ("so far 0 jobs waited for"), off at 28.87 s ("380"); at the end `380 jobs waited for at once`. R3 (off): 0. |
 | `mutex-spin` | restart | Windows, 2026-12-11, runtime `d0196ac`. Both CPU variants passed the full self-test suite at 0 µs. At 200 µs, `mutex-spin` and `mutex-spin-cores` each passed 200/200 runs per variant. With affinity restricted to one logical CPU before startup, each variant completed the convoy once with all three spin counters at zero. In the game, 2026-12-12, branch `sched-convoy`, court route, three quiet runs at 50 µs alternated with four at 0: the entrance's seven long frames 106.9 to 113.7 ms on average (worst 117.7 to 123.3) against 120.7 to 125.9 (worst 130.2 to 136.1), mutex sleeps per long frame 8,987 to 9,122 against 14,393 to 14,898, the match the same; still seven frames over 100 ms in every run, so the default stays 0 (`../dev/reference/threads.md#mutex-spin`). |
+| `mutex-spin-handoff` | restart | `kern_init` reads the switch at startup. Windows 2026-12-17, `05d5282` with local changes, i9-11900K, RTX 5080 driver 621.47. In Academy clay Free Play at 1440p the command-line switch with a 50 µs budget recorded 36,834 polls during owner resumption and 21,016 grants without sleeping. [Results](../dev/reference/threads.md#mutex-spin). |
 | `ipc-yield` | at once | R2: off at 30.47 s ("10404 of 10404 requests" gave their core up), on at 32.48 s ("10404 of 11205"): 801 requests in those 2 s without; at the end 42,441 requests, 41,640 with the core given up (all but those 801). |
 | `vibration` | at once | R2: off at 35.87 s ("so far 0 vibration values held back"); at the end `41388 vibration values held back by the vibration setting`, none played to any device. R3 (on): 0 held back. No real controller in these runs: the values stop at npad, before any device. |
 | `language` | restart | R4: `cfg: language = ja (menu), after a restart` at 25.79 s; closing asked Restart now / Later; Restart now: `a new run started with the same arguments; this one ends` at 27.19 s. The new run (the same command line): `cfg: language = ja (settings.toml:4)`, `settings: system language ja (option ja, ...)`, the game asks `GetDesiredLanguage`. |
@@ -75,6 +78,69 @@ application that HOME's menu covers it (`../dev/reference/ui.md#pause`). Measure
 - What the console does for this game is not this: it asks `SetFocusHandlingMode(0, 0, 1)` with out-of-focus
   suspending off, which in libnx's reading is "suspended by the system while HOME's menu or sleep has it", not told
   by a message. The run shows the game handles the message anyway; nothing of ours stops the game's threads.
+
+### Scene effects and session order
+
+2026-12-17. Windows 11, Core i9-11900K, RTX 5080 driver 621.47, tree based on `05d5282`,
+Mario Tennis Fever 1.1.1, 2560 x 1440 with the Portuguese menu in a 960 x 540 window and validation on.
+Each run used separate test folders. For the [practice route](../dev/game/routes/menu-quality-vk.txt)
+start with SMAA High, FXAA off and the four optional switches at their defaults. These times are
+from the first run. At 56.26 s the menu closed with four changes and the restart deferred.
+
+| Setting | Changed in the menu | Observed |
+|---|---|---|
+| `texture-af` | 49.05 s | First eligible sampler at 56.28 s, 4x on a device with a 16x limit. |
+| `shadow-hd` | 50.26 s | A four-layer 1024 x 1024 depth clear stayed at the original size. The next start with the saved file produced 2048 x 2048. |
+| `gtao` | 51.45 s | Missing depth at 56.30 s bypassed the effect. The first matched 2560 x 1440 scene ran it at 56.78 s. |
+| `smaa-scene` | 55.06 s | The scene pass ran at 56.30 s, before UI. The preset stayed High. |
+
+The first attempt to reload shadows exposed a launch-order bug. After the fix, the second start
+read all four saved choices. Running the route again turned them all off. The depth clear remained
+2048 x 2048 after closing the menu at frame 3400, then returned to 1024 x 1024 on the third start
+with [practice-vk.txt](../dev/game/routes/practice-vk.txt), frames 2130 and 2250. The resulting file
+preserved the original AA settings. No draw or dispatch was skipped and validation logged no messages.
+See [the same-frame comparison](../research/runtime-review.md#optional-scene-effects-across-modes).
+
+Four scripted controllers opened Controls > Players once at the title. The first and fourth changed
+places at 19.25 s. Plus and Minus held on different devices at 21 s left the menu open. Disconnecting
+device four at 22 s vacated player one. It returned there at 23 s. The menu closed at 25.25 s with
+zero settings changes and 16,058 samples held back from the game. The run logged zero validation
+messages. `input-session-order` checks the sampled buttons, vibration stop, player numbers, stale
+selection, empty places and reconnection. Four physical controllers were not tested together.
+
+### Returning from F1 at full scene resolution
+
+On 2026-12-17, 1.1.1, RTX 5080, DLAA at 2560 × 1440, the same scripted court entrance and
+two focus changes with no setting changed gave 1024 × 576 for 403 and 351 ms after closing F1 at game
+scale. At 100% every reported input stayed at 2560 × 1440. Five more open/close cycles in an ordinary
+launcher session on this build also kept 2560 × 1440. The [trace and guard](../dev/reference/vi.md#native-render-resolution)
+describe this separately from the reconstruction presets.
+
+### Temporal methods and turning AA off
+
+2026-12-17, working tree over `05d5282`. Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47.
+The runtime, installer and native launcher use NVIDIA DLSS, AMD FSR and Intel XeSS-SR as optional downloads.
+The approved local installation verified SHA-256 for all seven files. All four DLLs had valid Windows signatures.
+No frame generation package was installed. The in-game menu presented NVIDIA and compatible FSR on this card.
+The XeSS run below uses the replay path. No AMD or Intel hardware was available.
+
+- Start practice with a scratch save, controller script and Portuguese menu. Open with Plus and Minus, press R,
+  select Method and cycle. The previously selected row retained focus through the change in scene-scale visibility.
+  DLAA evaluated 569 of 569 views. FSR Native AA evaluated 532 of 536. FSR Quality evaluated 653 of 656,
+  including 650 reduced scenes at 1706 × 960 for 2560 × 1440 output. Pending contexts left the original picture.
+- Start with DLSS Quality and high scene-only SMAA stored. Select Automatic then Off. The running session
+  still used DLSS (622 of 622). On the next boot the method was Off and GTAO ran without SMAA. Return to
+  Game original. The following boot restored high SMAA before UI. The [menu route](../dev/game/routes/menu-quality-vk.txt)
+  toggled all four scene effects in their revised order, first off then on. All four runs skipped zero graphics
+  draws and compute dispatches, with zero Vulkan validation messages.
+- A separate normal-speed doubles run evaluated 6,793 DLSS views, 6,531 at reduced resolution. The 2,087
+  object and 1,178,576 byte peaks fit both generations. All 1,465,271 moving solids queued in this run were
+  drawn. This run had validation disabled. The earlier validation run reached the serve with four players.
+  Portrait and unsupported views stay on the original path.
+- `ui-appliers` exercises five starts with no vendor capabilities. `ui-upscale` checks NVIDIA, AMD and Intel
+  capability combinations and hidden names in help. `ui-menu-fit` covers the 14 menu languages. These and
+  the scene, object and provider doubles passed on Windows and on Ubuntu 24.04 under WSL. The Linux replay
+  check used software Vulkan. Physical Linux and Steam Deck performance remain untested.
 
 ## The window on the desktop
 
@@ -230,7 +296,7 @@ its first commit (both variants).
 | `vk-serial` | `vk_sync.c`: `g_vkcfg.serial`, at each job | `settings-next-start` | `ui-appliers` |
 | `vk-unwritten-inputs` | `vk_pipe.c` `stage_module` (a static copy at the first program) | `settings-next-start` | not proven |
 | `vk-pools-lazy` (0, 1, 2 since 2026-12-11; on and off before) | `vk_pool.c` `vk_pool_made` (a copy at each back-end start's first pool) | `settings-next-start`; `settings-old-types` (an earlier file's `true` and `false` read as 1 and 0) | partly, 2026-12-11 on branch `pool-import` (RTX 5080): `gfx-vk-pools-*` (2: the helper, a pool used or finalized before and during its import, many threads, restarts), `gfx-vk-replay-pools-lazy` and `gfx-vk-pools-same-bytes` (0, 1 and 2 give the same bytes). 2 (the default since 2026-12-11) in the game: 3+3 runs of the court route, RTX 5080 only (`../dev/reference/vk-memory.md#lazy-import`) |
-| `vk-pool-run-break` (since 2026-12-12; default 0) | `mem_init` reserves the fixed regions at start (16 MiB pieces on Windows; Linux unchanged) | `settings-next-start` | partly, 2026-12-12 on branch `run-break` (Windows 11, RTX 5080, NVIDIA 621.47): every self-test with each value; `memory-pool-blocks` (the guest's view over three pieces), `memory-blocks-twin` (divided against one reservation, run by the gate whatever the value), `memory-block-fallback`, and `gfx-vk-import` under validation (one import over a checked boundary, a GPU fill on both sides). Not in the game yet; other GPU vendors and Linux not tested ([the measurements](../dev/reference/memory.md#bounded-reservations), [the imports](../dev/reference/vk-memory.md#bounded-host-imports)) |
+| `vk-pool-run-break` (since 2026-12-12; default 0) | `mem_init` reserves the fixed regions at start (16 MiB pieces on Windows; Linux unchanged) | `settings-next-start` | partly, 2026-12-12 on branch `run-break` (Windows 11, RTX 5080, NVIDIA 621.47): every self-test with each value; `memory-pool-blocks` (the guest's view over three pieces), `memory-blocks-twin` (divided against one reservation, run by the gate whatever the value), `memory-block-fallback`, and `gfx-vk-import` under validation (one import over a checked boundary, a GPU fill on both sides). Three alternating game pairs on the Academy clay court on 2026-12-14: Controls had 4 guest intervals above 25 ms per divided run and 20-24 with whole reservations. Other GPU vendors and Linux not tested ([the measurements](../dev/reference/memory.md#bounded-reservations), [the imports](../dev/reference/vk-memory.md#bounded-host-imports)) |
 | `vk-mirror-ahead` (since 2026-12-12; default 0) | `vk_pool.c` `decide`, at each back-end start's first pool; `vk_pool_present` at each present job | `settings-next-start` | partly: `gfx-vk-pools-ahead-first`, `-budget`, `-freed`, `-early`, `-lazy`, `-held`, `-off` and the fourth pass of `gfx-vk-replay-mirror-sync` (the first job copies none of a pool made ahead, rewrites after the fill drawn as written, the budget per present, a pool finalized while queued, with early and with `--vk-pools-lazy 2`, the presents held while the import helper has work, off unchanged). In the game (2026-12-12, RTX 5080, the Academy clay court route, set on the command line, not through the menu): the court's first frame's GPU time about halved; the Controls screen's regression found and fixed (the fills held while the import helper imports); the pairs are in `../dev/reference/vk-memory.md#mirror-ahead` |
 | `vk-tex-prefetch` (since 2026-12-11) | `vk_tex_prefetch.c` `vk_tex_prefetch_start`, at each back-end start | `settings-next-start` | partly, 2026-12-11 on branch `tex-prefetch` (RTX 5080, NVIDIA 621.47): `gfx-vk-prefetch-*` (1: the same pictures as the first-use path for ASTC and BC with levels and layers, bytes changed by the CPU or the GPU before the first use, a pool finalized before and during a helper's work, contents never used given back, the budgets, restarts; 0: nothing queued, no helper). In the game, 2026-12-11, commit 6c3f112, court route, two runs each: the worst frame entering the court 539-586 ms with 0 and 209-244 ms with 1, GPU memory about 18 % higher with 1, no device loss; default 1 since then by the owner's choice (`../dev/reference/vk-formats.md#prepared-ahead`). Other vendors not tested |
 | `hid-batch` | `hid_shmem.c` `hid_shmem_batch` (a static copy) | `settings-next-start` | not proven |

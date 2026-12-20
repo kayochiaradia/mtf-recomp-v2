@@ -24,6 +24,7 @@
 #include "base/result.h"
 #include "dispatch.h"
 #include "hid_shmem.h"
+#include "input.h"
 #include "motion.h"
 #include "platform/platform.h"
 
@@ -72,6 +73,7 @@ typedef struct {
                        // pair is two entries of one device, a half each
     int npad;          // the npad index it is on (-1: none); a player-1 feeder is on 0 while it feeds
     int dropped;       // DisconnectNpad turned it off: it comes back at its next button press
+    int pressed;       // identify a device while the menu holds its input
     int benched;       // the controller applet left it out
     int off;           // the device itself reports it is not connected
     int want;          // the npad a player option chose it for (-1: automatic)
@@ -111,7 +113,9 @@ static struct {
         char id[PAD_ID_MAX];
         int seen;      // the chosen device has connected in this run: its npad is kept for it
     } choice[NPAD_CHOICE_PLAYERS];
+    uint32_t generation;   // invalidates a pending move when a player changes
     int settled;       // npad_choices_settle ran
+    int scanning, keyboard_used;  // initial icon choice while a Bluetooth pad can still reconnect
     NpadLook look;     // player 1's controller as the button icons see it (look_update)
     const PadDevice *p1;   // the device on No1 (look_update)
     uint32_t p1_changes;   // atomic: counted up when p1 changes
@@ -122,7 +126,7 @@ static struct {
         void *ctx;
     } observers[NPAD_LOOK_OBSERVERS];
     int nobservers;
-    NpadFilter filter;   // the overlay menu's hold on the controllers (npad_filter_set)
+    InputFilter filter;   // the overlay menu's hold on the controllers (input_filter_set)
     void *filter_ctx;
     uint64_t withheld;   // samples the filter took from the game
     uint64_t round_ns, used_ns;   // the last round's time; the last round that found a controller in use
@@ -304,6 +308,7 @@ static void show(int i, int dev0, int dev1) {
     }
     write_identity(i);
     if (was == n->style && was0 == n->dev[0] && was1 == n->dev[1]) return;
+    if (i < INPUT_PLAYERS) g.generation++;
     if (n->event) kern_event_signal(n->event);
     if (!n->style) {
         rt_log("hid: npad %s: no controller", npad_name(i));
@@ -484,6 +489,17 @@ static int single_joy(int i) {
     return h == HALF_BOTH ? 0 : h;
 }
 
+// A scan can remove a pad before the sampler sees it disconnect. Clear the menu's held direction
+// and shortcut history before the next device can reuse this slot.
+// doc: docs/dev/reference/input.md#the-menus-hold
+static void filter_disconnect(int slot) {
+    Dev *v = &g.devs[slot];
+    if (g.filter && !v->off) {
+        InputSample gone = {.family = v->pad->family, .slot = slot};
+        g.filter(g.filter_ctx, &gone);
+    }
+}
+
 uint32_t hid_npad_merge(uint32_t a, uint32_t b) {
     int i = hid_npad_index(a), j = hid_npad_index(b);
     if (i < 0 || j < 0) return R_HID_INVALID_NPAD;
@@ -502,6 +518,7 @@ uint32_t hid_npad_merge(uint32_t a, uint32_t b) {
         g.np[i].single = 0;
         if (g.devs[di].pad == g.devs[dj].pad) {   // the two halves of one pair: one entry again
             g.devs[di].half = HALF_BOTH;
+            filter_disconnect(dj);
             g.devs[dj] = (Dev){.npad = -1};
             show(j, -1, -1), show(i, di, -1);
         } else {
@@ -530,6 +547,8 @@ int hid_npad_joy_single(uint32_t id, int keep_right, uint32_t *moved_to) {
             int e = 0;
             while (e < MAX_DEVS && g.devs[e].pad) e++;
             if (e < MAX_DEVS) {
+                // npad_tick samples the first entry only. A lower free slot takes over the menu input.
+                if (e < d0) filter_disconnect(d0);
                 g.devs[e] = g.devs[d0];
                 g.devs[d0].half = keep, g.devs[e].half = HALF_BOTH & ~keep, g.devs[e].npad = -1;
                 g.devs[e].want = -1;   // the half that moves is the device's second player
@@ -574,6 +593,7 @@ void hid_npad_six_axis(uint32_t h, int started) {
     plat_mutex_unlock(&g.lock);
 }
 
+static const PadVibration NEUTRAL = {0, 160, 0, 320};
 static int g_vibration = -1;   // atomic: npad's copy of the vibration setting; -1 before hid_npad_settings
 static uint64_t g_vib_off;     // atomic: vibration values the game sent that the setting held back
 
@@ -587,7 +607,6 @@ static void on_vibration(void *ctx, const char *key, const char *value) {
     rt_log("hid: vibration %s (the setting); so far %llu vibration values held back", on ? "on" : "off",
            (unsigned long long)__atomic_load_n(&g_vib_off, __ATOMIC_RELAXED));
     if (on) return;
-    static const PadVibration NEUTRAL = {0, 160, 0, 320};
     lock();
     for (int d = 0; d < MAX_DEVS; d++) {
         PadDevice *p = g.devs[d].pad;
@@ -735,11 +754,75 @@ void npad_device_remove(PadDevice *p) {
         if (g.devs[d].pad == p) {
             if (!any) rt_log("hid: %s disconnected", p->name);
             any = 1;
+            filter_disconnect(d);
             g.devs[d] = (Dev){.npad = -1};   // reassign() empties its npad: the style event is signalled
         }
     reassign();
     if (p->set_player) p->set_player(p, 0);
     plat_mutex_unlock(&g.lock);
+}
+
+// doc: docs/dev/reference/input.md#session-order
+// Under the sampling lock. A feeder belongs to No1. Split/merged Joy-Cons and applet assignments
+// belong to the game's pairing flow. Never overwrite a reservation whose owner is away.
+static int movable(int i) {
+    const Npad *n = &g.np[i];
+    if (!g.active || !id_supported(hid_npad_id(i)) || __atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED) ||
+        (g.keep && i >= g.keep) || n->dev[1] >= 0 || g.choice[i].kind == NPAD_CHOICE_NONE) return 0;
+    if (n->dev[0] < 0) return g.choice[i].kind == NPAD_CHOICE_AUTO;
+    const Dev *v = &g.devs[n->dev[0]];
+    return n->style && v->how == NPAD_JOIN_OWN && v->half == HALF_BOTH && usable(v) &&
+           (v->want == i || (v->want < 0 && g.choice[i].kind == NPAD_CHOICE_AUTO));
+}
+
+void input_seats(InputSeats *out) {
+    lock();
+    *out = (InputSeats){.generation = g.generation};
+    for (int i = 0; i < INPUT_PLAYERS; i++) {
+        InputSeat *s = &out->seat[i];
+        s->movable = movable(i);
+        if (!g.np[i].style) continue;
+        const Dev *v = &g.devs[g.np[i].dev[0]];
+        int other = g.np[i].dev[1];
+        s->occupied = 1;
+        s->pressed = v->pressed || (other >= 0 && g.devs[other].pressed);
+        snprintf(s->name, sizeof s->name, "%s%s%s", v->pad->name, other >= 0 ? " + " : "",
+                 other >= 0 ? g.devs[other].pad->name : "");
+    }
+    plat_mutex_unlock(&g.lock);
+}
+
+// Change the in-memory choice only. A reconnect with the same identity returns to the new seat.
+static void seat_device(int i, int d) {
+    memset(&g.choice[i], 0, sizeof g.choice[i]);
+    if (d < 0) return;
+    Dev *v = &g.devs[d];
+    PadDevice *pad = v->pad;
+    if (pad->vibrate) pad->vibrate(pad, 0, &NEUTRAL), pad->vibrate(pad, 1, &NEUTRAL);
+    v->npad = i;
+    v->want = pad->id[0] ? i : -1;
+    if (v->want >= 0) {
+        g.choice[i].kind = NPAD_CHOICE_DEVICE;
+        g.choice[i].seen = 1;
+        snprintf(g.choice[i].id, sizeof g.choice[i].id, "%s", pad->id);
+    }
+}
+
+int input_move(int from, int to, uint32_t generation) {
+    if (from < 0 || from >= INPUT_PLAYERS || to < 0 || to >= INPUT_PLAYERS || from == to) return 0;
+    lock();
+    int a = g.np[from].dev[0], b = g.np[to].dev[0];
+    int ok = generation == g.generation && a >= 0 && movable(from) && movable(to);
+    if (ok) {
+        rt_log("hid: session order %s -> %s (%s)", npad_name(from), npad_name(to), b < 0 ? "move" : "swap");
+        seat_device(from, b);
+        seat_device(to, a);
+        show(from, b, -1);
+        show(to, a, -1);
+        reassign();   // refresh feeder, waiting devices and player LEDs before the next sample
+    }
+    plat_mutex_unlock(&g.lock);
+    return ok;
 }
 
 void npad_choose(int player, NpadChoice c, const char *id) {
@@ -752,12 +835,13 @@ void npad_choose(int player, NpadChoice c, const char *id) {
     plat_mutex_unlock(&g.lock);
 }
 
-void npad_choices_settle(void) {
+void npad_choices_settle(int scanning) {
     lock();
     if (g.settled) {
         plat_mutex_unlock(&g.lock);
         return;
     }
+    g.scanning = scanning;
     g.settled = 1;
     int fell = 0;
     for (int k = 0; k < NPAD_CHOICE_PLAYERS; k++)
@@ -777,9 +861,12 @@ void npad_choices_settle(void) {
     plat_mutex_unlock(&g.lock);
 }
 
-int npad_choices_settled(void) {
+int npad_start_look_ready(void) {
     lock();
-    int s = g.settled;
+    int dev = g.np[0].dev[0];
+    int idle_feeder = dev >= 0 && g.devs[dev].how == NPAD_JOIN_PLAYER1 &&
+                      same_text(g.look.family, PAD_FAMILY_KEYBOARD) && !g.keyboard_used;
+    int s = g.settled && !(g.scanning && idle_feeder);
     plat_mutex_unlock(&g.lock);
     return s;
 }
@@ -884,13 +971,18 @@ void npad_tick(uint64_t now) {
             if (trace) v->sample_ns = plat_now_ns();
             stick_circle(&s.lx, &s.ly), stick_circle(&s.rx, &s.ry);
             s.buttons &= ~0xff0000ull;   // the stick directions are hid's
-            if (in_use(&s)) g.used_ns = now, g.used = 1;
-            NpadSample f = {v->pad->family, d, s.connected, s.buttons, s.lx, s.ly};
+            v->pressed = in_use(&s);
+            if (v->pressed) {
+                g.used_ns = now, g.used = 1;
+                if (s.connected && v->how == NPAD_JOIN_PLAYER1 && v->npad == 0) g.keyboard_used = 1;
+            }
+            InputSample f = {v->pad->family, d, s.connected, s.buttons, s.lx, s.ly};
             if (g.filter && s.connected && g.filter(g.filter_ctx, &f)) {   // the menu holds it: nothing for the game
                 s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
                 g.withheld++;
             }
         }
+        if (!s.connected && !v->off) filter_disconnect(d);
         if ((!s.connected) != v->off) v->off = !s.connected, v->benched = 0, changed = 1;
         uint64_t mine = is_joy(v) && v->half != HALF_BOTH ? (v->half == HALF_LEFT ? PAD_LEFT_HALF : PAD_RIGHT_HALF) :
                                                             ~0ull;
@@ -962,7 +1054,9 @@ void npad_tick(uint64_t now) {
     for (int k = 0; k < tell; k++) fn[k](ctx[k]);
 }
 
-void npad_filter_set(NpadFilter fn, void *ctx) {
+// Publish the function and its context together under the same lock that protects each call.
+// doc: docs/dev/reference/input.md#the-menus-hold
+void input_filter_set(InputFilter fn, void *ctx) {
     lock();
     g.filter = fn, g.filter_ctx = ctx;
     plat_mutex_unlock(&g.lock);
@@ -1036,17 +1130,16 @@ void hid_report(void) {
 
 void npad_test_reset(void) {
     lock();
+    hid_shmem_test_reset();
     for (int i = 0; i < HID_NPADS; i++) {
-        if (g.np[i].style) {
-            NpadIdentity none = {.full_color = {2}, .joy_color = {2}};
-            hid_shmem_npad_identity(i, &none);
-        }
         KObject *ev = g.np[i].event;
         memset(&g.np[i], 0, sizeof g.np[i]);
         g.np[i].dev[0] = g.np[i].dev[1] = -1, g.np[i].event = ev;
     }
     memset(g.devs, 0, sizeof g.devs);
+    g.scanning = g.keyboard_used = 0;
     g.styles = 0, g.nids = 0, g.ids_set = 0, g.active = 0, g.keep = 0, g.next_six_ns = 0;
+    g.generation++;
     memset(g.choice, 0, sizeof g.choice);
     g.settled = 0;
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;

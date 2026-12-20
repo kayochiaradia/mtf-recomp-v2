@@ -93,6 +93,21 @@ class Shader:
         x, y, z, smem = struct.unpack_from("<4I", self.control, 0x58)
         return x or 1, y or 1, z or 1, smem
 
+    # doc: docs/dev/reference/sm86-translator.md#indexed-compute-textures
+    @property
+    def compute_textures(self) -> range:
+        """Byte offsets of combined handles in the C0 layout populated by vk_exec_bind.c compute_bank."""
+        if self.stage != "compute":
+            return range(0)
+        ub, sb, count, separate, samplers, images = self.control[0xB1:0xB7]
+        push = (self.control[0xA9] * 4 + 15) & ~15
+        start = 16 + push + (ub + sb) * 16
+        end = start + count * 8
+        total = struct.unpack_from("<H", self.control, 0xBA)[0]
+        if count > 32 or end + 8 * (separate + samplers + images) != total:
+            return range(0)
+        return range(start, end, 8)
+
 
 def from_area(control: bytes, area: bytes) -> Shader:
     """A shader from its control section and the whole code area the control section declares (instructions, padding,

@@ -12,6 +12,10 @@
 #include "base/mem_account.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
+#include "vk_xess.h"
+#include "vk_scene.h"
+#include "vk_motion.h"
+#include "vk_post.h"
 #include "vk_view_pass.h"
 #include "vk_temporal.h"
 #include "nvn/nvn.h"
@@ -48,8 +52,7 @@ static void be_device(const GfxDevice *d) {
     vk_tex_set_gob_order((d->flags & 0x10000) != 0);
     vk_exec_set_device_modes(minus_one, lower_left);
     rt_log("vk: device modes: depth %s%s, origin %s%s, GOB order %s", minus_one ? "-1..1" : "0..1",
-           minus_one && !g_vk.caps.depth_clip_control ? " (no VK_EXT_depth_clip_control on this GPU: the near half of "
-                                                         "the depth range is clipped)" : "",
+           minus_one && !g_vk.caps.depth_clip_control ? " (converted to 0..1 in the shader)" : "",
            lower_left ? "lower left" : "upper left (NDC y flipped inside each viewport)", "", d->flags & 0x10000 ? "Tegra X1" : "Switch 2");
 }
 
@@ -81,6 +84,7 @@ static void be_submit(const GfxSubmit *s) {
     if (!enter()) return;
     VkJob *j = calloc(1, sizeof *j);
     j->kind = VKJ_SUBMIT, j->bytes = s->s.bytes, j->count = s->s.count;
+    j->step = s->step, j->no_picture = s->no_picture;   // frame-pipeline.md#light-replay
     j->ops = malloc(s->s.bytes ? s->s.bytes : 1);
     if (!j || !j->ops) rt_fatal("vk: out of host memory for a submission of %llu bytes", (unsigned long long)s->s.bytes);
     memcpy(j->ops, s->s.ops, s->s.bytes);
@@ -154,14 +158,20 @@ static void be_finish(void) {
         stats_log();
         return;
     }
+    vk_dlss_join();   // either NGX worker can submit a private initialisation buffer before device idle
+    vk_post_join();
     vk_present_stop();
     vk_sync_stop();
     if (vk_temporal_first) vk_temporal_stop();
     vk_view_stop();
+    vk_prewarm_stop();   // no more hints before the motion compiler drains its in-flight job
+    vk_motion_stop();
+    vk_scene_stop();
     vk_tex_prefetch_stop();   // after the replay thread: it makes images from the prepared contents
     stats_log();
     vk_overlay_destroy();
     vk_shader_preload_stop();   // before the pipelines and the shaders go: its threads load translations
+    vk_program_index_close();
     vk_pipe_destroy();
     vk_shader_destroy();
     vk_sampler_destroy();
@@ -208,14 +218,32 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
     g_vkcfg = *cfg;
     g_closing = 0, g_inside = 0, g_close_started = 0, g_submits = g_presents = g_bytes = 0;
     vk_trace_set(cfg->trace_frame);
-    // The game looks for both engines whatever upscaler chose: the menu offers an engine only once its own probe says
-    // it runs here, and neither probe holds up the start (vk-backend.md#the-upscaler-row).
+    // The game looks for installed engines whatever upscaler chose: the menu offers an engine only once its own probe says
+    // it runs here, and no probe holds up the start (vk-backend.md#the-upscaler-row).
     const char *up = cfg_str("upscaler");
-    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index, cfg->upscalers || !strcmp(up, "dlss"),
-                      cfg->upscalers || !strcmp(up, "fsr")};
+    int menu = cfg->upscalers && !*cfg_str("replay");
+    int all = menu || !strcmp(up, "auto");
+    // Request the menu's optional Vulkan compute features during Setup too. The driver can key
+    // its compiled code on the device features. No vendor runtime is needed to request these.
+    VkCtxOptions o = {cfg->window, cfg->validation, cfg->device_index, all || !strcmp(up, "dlss"),
+                      cfg->prepare_only || all || !strcmp(up, "fsr"), all || !strcmp(up, "xess"), menu};
     if (!vk_ctx_init(&o, why, cap)) return NULL;
     vk_upscale_settings();
+    if (menu) {
+        o.probe_dlss &= vk_upscale_allowed(g_vk.props.vendorID, "dlss");
+        o.probe_fsr &= vk_upscale_allowed(g_vk.props.vendorID, "fsr");
+        o.probe_xess &= vk_upscale_allowed(g_vk.props.vendorID, "xess");
+        if (!vk_upscale_allowed(g_vk.props.vendorID, up)) {
+            rt_log("vk: saved upscaler '%s' belongs to another GPU, using game", up);
+            up = "game";
+        }
+    }
+    if (!strcmp(up, "auto")) {
+        up = vk_upscale_auto(g_vk.props.vendorID);
+        rt_log("vk: automatic upscaler candidate %s", up);
+    }
     vk_mem_account_start(), vk_tex_account_start(), vk_pool_account_start();
+    vk_program_index_open(cfg->shader_dirs);
     vk_shader_preload_start();   // the translations loaded on background threads, while the cache is read and the game boots
     vk_pipe_cache_load();
 
@@ -237,9 +265,17 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
         return NULL;
     }
     if (o.probe_dlss) vk_dlss_start();   // the probes, on their own threads
-    if (o.probe_fsr) vk_fsr_start();
+    if (o.probe_fsr && !cfg->prepare_only) vk_fsr_start();
+    if (o.probe_xess) vk_xess_start();
     vk_temporal_start(log_path(), (uint64_t)cfg_int("vk-temporal-facts"), (uint64_t)cfg_int("vk-temporal-frames"));
     vk_view_start(up);
+    vk_scene_start();   // after the provider: it asks whether one evaluates the scene
+    int vectors = cfg->prepare_only || vk_view_at_scene() || vk_scene_debug();
+    if (vectors) vk_motion_start();
+    if (cfg_bool("vk-prewarm")) {
+        vk_post_warm(vectors);
+        vk_prewarm_start();   // may also supply motion candidates
+    }
     rt_log("vk: back end ready on %s (%s), %s, present-mode %s", g_vk.props.deviceName, g_vk.driver.driverInfo,
            po.window ? "windowed" : "off-screen", vk_present_want_name(cfg->present_mode));
     return &g_be;

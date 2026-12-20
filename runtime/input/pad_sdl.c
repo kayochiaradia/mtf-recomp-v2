@@ -4,7 +4,7 @@
 // SDL3 is opened at run time (SDL3.dll beside the program on Windows, the system's libSDL3.so.0 on Linux), so a
 // computer without it runs the game with the keyboard and the pad scripts. Every SDL call is made on one thread of
 // this file ("gamepads"): SDL counts the thread that initialises it as its main thread, its start can take seconds
-// (5 s measured on the test PC, input.md#gamepads) and its devices are found and read there, every 2 ms, into a
+// (5 s measured on the test PC, input.md#gamepads) and open devices are read there every 2 ms into a
 // reading per gamepad that hid's sampler takes under this file's lock. What the game asks of a gamepad (rumble, its
 // player number) goes the other way, applied by the same thread. On Windows SDL finds devices on a thread of its own
 // (SDL_HINT_JOYSTICK_THREAD's default), so no window of ours is involved. SDL's events are off: nothing pumps them.
@@ -91,7 +91,7 @@ typedef struct Slot {
     int hd;             // its family has a RenHDrum engine: pad_hd.c may give it to RenHDrum
     struct Slot *next;
     // under g.lock
-    GpReading reading;
+    GpSamples samples;
     uint16_t rumble[2];
     uint32_t rumble_ms;
     int rumble_new, player, player_new;
@@ -102,7 +102,9 @@ typedef struct Slot {
 static struct {
     PlatMutex lock;   // the slots' fields marked so
     PlatThread *thread;
-    volatile int stop, done;
+    int stop, done;   // atomic: shutdown may be requested by a crash handler
+    PlatMutex idle_lock;
+    PlatCond idle;
     int state;   // 0 not tried, 1 running, -1 not available
     int closed;  // the gamepads quiet() closed at exit
     GpFace face;
@@ -265,7 +267,7 @@ static void read_now(Slot *s, GpReading *r) {
 static void src_read(void *ctx, GpReading *r) {
     Slot *s = ctx;
     plat_mutex_lock(&g.lock);
-    *r = s->reading;
+    gp_samples_read(&s->samples, r, plat_input_session());
     plat_mutex_unlock(&g.lock);
 }
 static void src_rumble(void *ctx, uint16_t low, uint16_t high, uint32_t ms) {
@@ -285,9 +287,10 @@ static void src_lights(void *ctx, int player) {
 // is SDL's player index 0..7 (player lights, a light bar's colour); 0 none (-1).
 static void poll_slot(Slot *s) {
     GpReading r;
+    uint64_t session = plat_input_session();
     read_now(s, &r);
     plat_mutex_lock(&g.lock);
-    s->reading = r;
+    gp_samples_publish(&s->samples, &r, session);
     int rumble = s->rumble_new, lights = s->player_new, player = s->player;
     uint16_t low = s->rumble[0], high = s->rumble[1];
     uint32_t ms = s->rumble_ms;
@@ -439,7 +442,10 @@ static void open_gamepad(SDL_JoystickID id) {
     if (pad_map_hd_engine(&d) && g.rh_loaded) src.hd = hd_vibrate, s->hd = 1;
     if (d.stand_in) rt_log("input: %s is a virtual gamepad (Steam Input's, or SDL's): no HD rumble on it", d.name);
 #endif
-    read_now(s, &s->reading);   // connected from its first sample
+    GpReading initial;
+    uint64_t session = plat_input_session();
+    read_now(s, &initial);   // connected from its first sample
+    gp_samples_publish(&s->samples, &initial, session);
     s->dev = pad_gamepad_new(&d, &src, g.face);
     rt_log("input: %s [%s]: style of %s, %s, %s, %s", s->dev->name, s->dev->id, kind_text(f->kind),
            d.sensors ? "motion sensors" : "no motion sensor",
@@ -642,22 +648,38 @@ static void quiet(void) {
     g.closed = n;
 }
 
+// With no pad there is no reading to publish until scan() can open one. In a 14.6 s keyboard
+// run the old 2 ms timer woke 5970 times without a device. Keep the same discovery deadline.
+// doc: docs/dev/reference/input.md#gamepads
+static void wait_next_poll(uint64_t start) {
+    if (g.slots) {
+        uint64_t spent = plat_now_ns() - start;
+        if (spent < POLL_NS) plat_sleep_ns(POLL_NS - spent);
+        return;
+    }
+    plat_mutex_lock(&g.idle_lock);
+    uint64_t now = plat_now_ns();
+    if (now < g.next_scan_ns && !__atomic_load_n(&g.stop, __ATOMIC_ACQUIRE))
+        plat_cond_wait_ns(&g.idle, &g.idle_lock, g.next_scan_ns - now);
+    plat_mutex_unlock(&g.idle_lock);
+}
+
 static void gamepads_thread(void *arg) {
     (void)arg;
     start();
     if (g.state < 0) {
-        npad_choices_settle();   // no gamepads: a player option naming one falls back now
-        g.done = 1;
+        npad_choices_settle(0);   // no gamepads: a player option naming one falls back now
+        __atomic_store_n(&g.done, 1, __ATOMIC_RELEASE);
         return;
     }
-    while (!g.stop) {
+    while (!__atomic_load_n(&g.stop, __ATOMIC_ACQUIRE)) {
         uint64_t now = plat_now_ns();
         sdl.SDL_UpdateGamepads();
         if (now >= g.next_scan_ns) {
             scan();
             g.next_scan_ns = now + SCAN_NS;
             if (!g.settled && now >= g.up_ns + SETTLE_NS) {   // the gamepads present at the start are found
-                npad_choices_settle();
+                npad_choices_settle(1);
                 g.settled = 1;
             }
         }
@@ -668,14 +690,13 @@ static void gamepads_thread(void *arg) {
             sdl.SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
             g.next_flush_ns = now + FLUSH_NS;
         }
-        uint64_t spent = plat_now_ns() - now;
-        if (spent < POLL_NS) plat_sleep_ns(POLL_NS - spent);
+        wait_next_poll(now);
         static CaSite site;
-        if (!site) site = ca_site("gamepads: SDL read every 2 ms (idle: no gamepad connected)");
+        if (!site) site = ca_site("gamepads: SDL read 2 ms, idle scan 50 ms");
         ca_wake(site, g.slots != NULL);
     }
     quiet();
-    g.done = 1;
+    __atomic_store_n(&g.done, 1, __ATOMIC_RELEASE);
 }
 
 int pad_sdl_start(void) {
@@ -701,13 +722,20 @@ int pad_sdl_start(void) {
 #define STOP_WAIT_NS 1500000000ull
 void pad_sdl_stop(void) {
     if (!g.thread) return;
-    g.stop = 1;
     uint64_t t0 = plat_now_ns();
-    while (!g.done && plat_now_ns() - t0 < STOP_WAIT_NS) plat_sleep_ns(1000000);
-    if (g.done && g.state > 0)
+    __atomic_store_n(&g.stop, 1, __ATOMIC_RELEASE);
+    // Never block on a potentially crashed worker. A missed signal costs at most one idle interval.
+    if (plat_mutex_trylock(&g.idle_lock)) {
+        plat_cond_signal(&g.idle);
+        plat_mutex_unlock(&g.idle_lock);
+    }
+    while (!__atomic_load_n(&g.done, __ATOMIC_ACQUIRE) && plat_now_ns() - t0 < STOP_WAIT_NS)
+        plat_sleep_ns(1000000);
+    int done = __atomic_load_n(&g.done, __ATOMIC_ACQUIRE);
+    if (done && g.state > 0)
         rt_log("input: %d gamepad%s closed at exit, %.0f ms after the stop was asked", g.closed, g.closed == 1 ? "" : "s",
                (double)(plat_now_ns() - t0) / 1e6);
-    else if (!g.done)
+    else if (!done)
         rt_say("input: the gamepads thread did not stop within %.1f s: its gamepads are left to the process's exit",
                STOP_WAIT_NS / 1e9);
 }

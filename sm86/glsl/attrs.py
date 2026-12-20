@@ -257,6 +257,10 @@ class AttrOps:
                 self.regs.add(r)
                 stmts.append(f"r{r} = uint({target[5:]});" if target.startswith("#int ") else
                              f"r{r} = floatBitsToUint({target});")
+        if vertex is not None and i.v("Rd") <= i.v("Rb") < i.v("Rd") + n - 1:
+            # ALD reads its index once. Write an aliased index register last so every
+            # component still uses the incoming value, even when the first load is a float.
+            stmts.append(stmts.pop(i.v("Rb") - i.v("Rd")))
         return " ".join(stmts)
 
     def vertex_index(self, i: Insn) -> str:

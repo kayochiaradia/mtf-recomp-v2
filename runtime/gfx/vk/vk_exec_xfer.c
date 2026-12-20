@@ -12,6 +12,8 @@
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_light.h"
+#include "vk_scene.h"
 #include "vk_temporal.h"
 #include "vk_view_pass.h"
 
@@ -24,14 +26,18 @@ static Region region(const uint64_t *w) {
 }
 
 // A texture view for a transfer: filled from memory first when stale. NULL (logged once) when it cannot be used.
-static const VkTexView *xfer_view(VkRec *r, uint32_t id, const char *what) {
+static const VkTexView *xfer_view(VkRec *r, uint32_t id, const char *what, const Region *clear) {
     const VkTexView *v = id ? vk_tex_view(id, NULL, what) : NULL;
     if (!v) {
         vk_exec_once(what, "vk exec: %s: texture view %u cannot be used: skipped", what, id);
         return NULL;
     }
     vk_exec_end_pass(r);
-    if (vk_tex_stale(v->tex)) vk_tex_prepare(r->cb, v->tex, r->job->arena);
+    if (vk_tex_stale(v->tex)) {
+        int full = clear && !clear->x && !clear->y && !clear->z && clear->w == (int32_t)v->width &&
+                   clear->h == (int32_t)v->height && clear->d > 0;
+        if (!full || !vk_tex_first_clear(r->cb, v, (uint32_t)clear->d)) vk_tex_prepare(r->cb, v->tex, r->job->arena);
+    }
     vk_trace_note(id, "copy");
     vk_trace_log("%s: view %u (%ux%u)", what, id, v->width, v->height);
     return v;
@@ -55,7 +61,7 @@ static void texel_copy(VkRec *r, const NvnOp *op, const uint64_t *w, int to_text
     uint32_t id = (uint32_t)(to_texture ? w[1] : w[0]);
     Region g = region(to_texture ? w + 2 : w + 1);
     const char *what = to_texture ? "CopyBufferToTexture" : "CopyTextureToBuffer";
-    const VkTexView *v = xfer_view(r, id, what);
+    const VkTexView *v = xfer_view(r, id, what, NULL);
     const NvnTexView *d = gfx_texview(id);
     if (!v || !d) return;
     const VkFmt *f = view_format(id);
@@ -110,8 +116,8 @@ static void texel_copy(VkRec *r, const NvnOp *op, const uint64_t *w, int to_text
 
 static void copy_tex_tex(VkRec *r, const uint64_t *w) {
     Region sg = region(w + 1), dg = region(w + 5);
-    const VkTexView *src = xfer_view(r, (uint32_t)w[0], "CopyTextureToTexture source");
-    const VkTexView *dst = xfer_view(r, (uint32_t)w[4], "CopyTextureToTexture destination");
+    const VkTexView *src = xfer_view(r, (uint32_t)w[0], "CopyTextureToTexture source", NULL);
+    const VkTexView *dst = xfer_view(r, (uint32_t)w[4], "CopyTextureToTexture destination", NULL);
     if (!src || !dst) return;
     uint32_t flags = (uint32_t)w[8];
     const NvnTexView *sd = gfx_texview((uint32_t)w[0]), *dd = gfx_texview((uint32_t)w[4]);
@@ -129,18 +135,21 @@ static void copy_tex_tex(VkRec *r, const uint64_t *w) {
         VkImageBlit b = {layers_of(src, &sg, s3), {{sg.x, sg.y, sz}, {sg.x + sg.w, sg.y + sg.h, s3 ? sz + sg.d : 1}},
                          layers_of(dst, &dg, d3), {{mx ? dg.x + dg.w : dg.x, my ? dg.y + dg.h : dg.y, mz ? end_z : dz},
                          {mx ? dg.x : dg.x + dg.w, my ? dg.y : dg.y + dg.h, mz ? dz : end_z}}};
-        VkExtent3D extent = {(uint32_t)sg.w, (uint32_t)sg.h, s3 ? (uint32_t)sg.d : 1};
-        VkImage from = vk_tex_blit_source(r->cb, src, b.srcSubresource, b.srcOffsets[0], extent);
-        VkImage to = vk_tex_blit_image(r->cb, dst);
-        int depth = (src->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
-        vkCmdBlitImage(r->cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
-                       flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT && !depth ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-        if (to != dst->image) {
-            vk_exec_barrier(r->cb);
-            VkOffset3D at = {dg.x, dg.y, dz};
-            VkImageCopy c = {b.dstSubresource, at, b.dstSubresource, at,
-                             {(uint32_t)dg.w, (uint32_t)dg.h, d3 ? (uint32_t)dg.d : 1}};
-            vkCmdCopyImage(r->cb, to, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+        VkFilter filter = flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT && !src->depth ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        if (dst->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && !g_vk.caps.r11_blit_dst) {
+            if (!vk_blit_r11(r, src, dst, &b, filter)) return;
+        } else {
+            VkExtent3D extent = {(uint32_t)sg.w, (uint32_t)sg.h, s3 ? (uint32_t)sg.d : 1};
+            VkImage from = vk_tex_blit_source(r->cb, src, b.srcSubresource, b.srcOffsets[0], extent);
+            VkImage to = vk_tex_blit_image(r->cb, dst);
+            vkCmdBlitImage(r->cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &b, filter);
+            if (to != dst->image) {
+                vk_exec_barrier(r->cb);
+                VkOffset3D at = {dg.x, dg.y, dz};
+                VkImageCopy c = {b.dstSubresource, at, b.dstSubresource, at,
+                                 {(uint32_t)dg.w, (uint32_t)dg.h, d3 ? (uint32_t)dg.d : 1}};
+                vkCmdCopyImage(r->cb, to, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+            }
         }
     }
     vk_tex_written(dst->tex);
@@ -152,8 +161,9 @@ static void clear_texture(VkRec *r, const uint64_t *w) {
     uint32_t id = (uint32_t)w[0];
     Region g = region(w + 1);
     uint32_t mask = (uint32_t)w[6];
-    const VkTexView *v = xfer_view(r, id, "ClearTexture");
+    const VkTexView *v = xfer_view(r, id, "ClearTexture", (mask & 15) == 15 ? &g : NULL);
     if (!v) return;
+    if (vk_light_clear(r, v)) return;   // a step without a picture (frame-pipeline.md#light-replay)
     if ((mask & 15) != 15) vk_exec_once("clear mask", "vk exec: ClearTexture with channel mask %#x clears all channels", mask);
     VkClearColorValue c;
     memcpy(&c, w + 4, 16);
@@ -167,6 +177,10 @@ static void clear_texture(VkRec *r, const uint64_t *w) {
             VkClearDepthStencilValue z = {c.float32[0], c.uint32[1]};
             if (vk_temporal_active && v->depth)
                 vk_temporal_clear(id, (VkClearRect){{{0,0},{v->width,v->height}}, (uint32_t)g.z, layers}, z.depth);
+            if (v->depth) {
+                vk_quality_clear(v->image);
+                if (vk_scene_on) vk_scene_clear(v->image, z.depth);
+            }
             vkCmdClearDepthStencilImage(r->cb, v->image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &sr);
         }
         if (!whole) vk_exec_once("clear part", "vk exec: a partial ClearTexture of a depth texture clears it whole");
@@ -196,7 +210,7 @@ static void clear_texture(VkRec *r, const uint64_t *w) {
 static VkClearRect clear_rect(VkRec *r) {
     int32_t x0 = 0, y0 = 0, x1 = (int32_t)r->width, y1 = (int32_t)r->height;
     if (g_st.nsc) {
-        VkRect2D s = g_st.sc[0];
+        VkRect2D s = vk_exec_scissor(r, g_st.sc[0]);
         if (s.offset.x > x0) x0 = s.offset.x;
         if (s.offset.y > y0) y0 = s.offset.y;
         if (s.offset.x + (int32_t)s.extent.width < x1) x1 = s.offset.x + (int32_t)s.extent.width;
@@ -226,7 +240,12 @@ static void clear_depth_stencil(VkRec *r, const uint64_t *w) {
                  depth, depth_mask, stencil, smask, g_st.zt, cr.rect.offset.x, cr.rect.offset.y, cr.rect.extent.width,
                  cr.rect.extent.height, cr.layerCount);
     if (!a || !cr.rect.extent.width || !cr.rect.extent.height) return;
+    if (vk_light_clear(r, r->depth)) return;   // a step without a picture (frame-pipeline.md#light-replay)
     VkClearAttachment ca = {a, 0, {.depthStencil = {depth < 0 ? 0 : depth > 1 ? 1 : depth, stencil}}};
+    if (a & VK_IMAGE_ASPECT_DEPTH_BIT) {
+        vk_quality_clear(r->depth->image);
+        if (vk_scene_on) vk_scene_clear(r->depth->image, ca.clearValue.depthStencil.depth);
+    }
     if (vk_temporal_active && (a & VK_IMAGE_ASPECT_DEPTH_BIT)) vk_temporal_clear(g_st.zt, cr, ca.clearValue.depthStencil.depth);
     vkCmdClearAttachments(r->cb, 1, &ca, 1, &cr);
 }
@@ -242,6 +261,7 @@ static void clear_color(VkRec *r, const uint64_t *w) {
     vk_trace_log("ClearColor target %u (view %u), rect %d,%d %ux%u", index, g_st.rt[index], cr.rect.offset.x,
                  cr.rect.offset.y, cr.rect.extent.width, cr.rect.extent.height);
     if (!cr.rect.extent.width || !cr.rect.extent.height) return;
+    if (vk_light_clear(r, r->color[index])) return;   // a step without a picture (frame-pipeline.md#light-replay)
     VkClearAttachment ca = {VK_IMAGE_ASPECT_COLOR_BIT, index};
     memcpy(&ca.clearValue.color, w + 1, 16);
     vkCmdClearAttachments(r->cb, 1, &ca, 1, &cr);

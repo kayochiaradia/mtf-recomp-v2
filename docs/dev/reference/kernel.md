@@ -102,7 +102,8 @@ frequency (`CNTFRQ_EL0` lifts to `RT_TICK_HZ`, 31,250,000; 1.1.1's `nn::os::GetS
 service registered by `sdk/ipc` (only `sm:` is a named port at boot), a session is a kernel object, and a request is
 handed to the service's handler on the client's own host thread, outside the kernel lock. With `ipc-yield` (default
 on) the client gives its virtual core up while it is served, as a client blocked in IPC does on the console
-(`threads.md#virtual-cores`). `SendSyncRequestWithUserBuffer` checks as mesosphere does: the buffer address is page
+(`threads.md#virtual-cores`). While [unpacking the game](threads.md#creating-and-starting) it always releases
+the core, even if the player disabled yielding during play. `SendSyncRequestWithUserBuffer` checks as mesosphere does: the buffer address is page
 aligned (InvalidAddress), the size is a non-zero multiple of a page (InvalidSize), the range does not wrap
 (InvalidCurrentMemory). The messages themselves are `services.md`'s.
 

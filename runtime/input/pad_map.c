@@ -85,13 +85,13 @@ int pad_map_keyboard(const char *spec, KeyMap *out, char *why, size_t cap) {
     return 1;
 }
 
-static int any_down(const KeyMap *m, int t, int (*down)(PlatKey)) {
+static int any_down(const KeyMap *m, int t, const uint8_t down[PLAT_KEY_COUNT]) {
     for (int s = 0; s < MAP_KEYS_PER_TARGET; s++)
-        if (m->keys[t][s] && down(m->keys[t][s])) return 1;
+        if (m->keys[t][s] && down[m->keys[t][s]]) return 1;
     return 0;
 }
 
-void pad_map_keys_sample(const KeyMap *m, int (*down)(PlatKey), PadState *out) {
+void pad_map_keys_sample(const KeyMap *m, const uint8_t down[PLAT_KEY_COUNT], PadState *out) {
     *out = (PadState){.connected = 1, .battery = PAD_BATTERY_UNKNOWN};
     for (int t = 0; t < 16; t++)
         if (any_down(m, t, down)) out->buttons |= 1ull << t;
@@ -167,7 +167,6 @@ int pad_map_face(const char *option, GpFace *out) {
 }
 
 #define DEAD_ZONE 0.10
-#define TRIGGER_PRESS (32767 / 2)
 
 static void stick(int32_t x, int32_t y, int32_t *ox, int32_t *oy) {
     double fx = x / 32767.0, fy = y / 32767.0, r = sqrt(fx * fx + fy * fy);
@@ -187,8 +186,8 @@ void pad_map_gamepad(const GpDesc *d, PadKind kind, GpFace face, const GpRaw *ra
         out->buttons |= by_letter ? by_letter : BY_POSITION[b];
         if (kind != PAD_KIND_FULL) out->buttons |= RAILS[b];
     }
-    if (raw->lt > TRIGGER_PRESS) out->buttons |= PAD_ZL;
-    if (raw->rt > TRIGGER_PRESS) out->buttons |= PAD_ZR;
+    if (raw->lt > GP_TRIGGER_PRESS) out->buttons |= PAD_ZL;
+    if (raw->rt > GP_TRIGGER_PRESS) out->buttons |= PAD_ZR;
     stick(raw->lx, raw->ly, &out->lx, &out->ly);
     stick(raw->rx, raw->ry, &out->rx, &out->ry);
 }

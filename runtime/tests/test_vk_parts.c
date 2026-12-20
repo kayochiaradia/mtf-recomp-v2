@@ -18,6 +18,8 @@
 #include "selftest.h"
 #include "vk/vk_exec.h"
 #include "vk/vk_int.h"
+#include "vk/vk_motion.h"
+#include "vk/vk_tex_index.h"
 
 // Two modules compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
 //   fragment: layout(location = 2) in vec4 a; layout(location = 0) out vec4 o; void main() { o = a; }
@@ -126,7 +128,7 @@ static const uint32_t GS_VPI[] = {
 };
 
 enum { OP_CONSTANT = 43, OP_CONSTANT_COMPOSITE = 44, OP_VARIABLE = 59, SC_PRIVATE = 6 };
-enum { OP_ENTRY_POINT = 15, OP_TYPE_STRUCT = 30, OP_TYPE_POINTER = 32, OP_STORE = 62, OP_VECTOR_SHUFFLE = 79,
+enum { OP_ENTRY_POINT = 15, OP_TYPE_STRUCT = 30, OP_TYPE_POINTER = 32, OP_STORE = 62, OP_VECTOR_SHUFFLE = 79, OP_INSERT = 82,
        OP_FADD = 129, OP_FMUL = 133, OP_DECORATE = 71, OP_MEMBER_DECORATE = 72, OP_EMIT_VERTEX = 218, OP_RETURN = 253,
        SC_PUSH_CONSTANT = 9, DEC_BLOCK = 2, DEC_OFFSET = 35 };
 
@@ -197,14 +199,15 @@ static uint32_t pushed(const uint32_t *w, size_t n) {
     return var && listed && block && offset0 ? var : 0;
 }
 
-// The instructions with opcode site right after a store of the moved position (a value made by OpVectorShuffle).
-static int moved_before(const uint32_t *w, size_t n, uint32_t site) {
+// Vertex exits right after a store of the moved position. Only Z may change in a depth conversion.
+static int moved_before(const uint32_t *w, size_t n, uint32_t site, uint32_t result) {
     int c = 0;
     size_t prev = 0;
     for (size_t k = 5; k < n && w[k] >> 16; prev = k, k += w[k] >> 16) {
         if ((w[k] & 0xffff) != site || !prev || (w[prev] & 0xffff) != OP_STORE) continue;
         for (size_t m = 5; m < n && w[m] >> 16; m += w[m] >> 16)
-            if ((w[m] & 0xffff) == OP_VECTOR_SHUFFLE && w[m + 2] == w[prev + 2]) {
+            if ((w[m] & 0xffff) == result && w[m + 2] == w[prev + 2] &&
+                (result != OP_INSERT || ((w[m] >> 16) == 6 && w[m + 5] == 2))) {
                 c++;
                 break;
             }
@@ -215,41 +218,53 @@ static int moved_before(const uint32_t *w, size_t n, uint32_t site) {
 // doc: docs/dev/reference/vk-caps.md#viewport-limits
 // The position's correction: one pushed vec4, applied before each return of a vertex program and before each vertex a
 // geometry program emits (x' = x k.x + w k.z, y' = y k.y + w k.w: two multiplies and one add each); the other
-// programs' words untouched but for what is added. A geometry program writing a viewport index is refused.
+// programs' words untouched but for what is added. A viewport index only precludes the XY change.
 static void position_checks(void) {
     char why[160] = "";
     size_t n = 0;
-    uint32_t *v = vk_spirv_fix_position(VS_POS, sizeof VS_POS / 4, &n, why, sizeof why);
+    uint32_t *v = vk_spirv_fix_position(VS_POS, sizeof VS_POS / 4, VK_POSITION_XY, &n, why, sizeof why);
     CHECK(v != NULL);
     if (v) {
         CHECK(pushed(v, n) != 0);
         CHECK(v[3] > VS_POS[3]);
-        CHECK_EQ(moved_before(v, n, OP_RETURN), op_count(VS_POS, sizeof VS_POS / 4, OP_RETURN));
+        CHECK_EQ(moved_before(v, n, OP_RETURN, OP_VECTOR_SHUFFLE), op_count(VS_POS, sizeof VS_POS / 4, OP_RETURN));
         CHECK_EQ(op_count(v, n, OP_FMUL) - op_count(VS_POS, sizeof VS_POS / 4, OP_FMUL), 2);
         CHECK_EQ(op_count(v, n, OP_FADD) - op_count(VS_POS, sizeof VS_POS / 4, OP_FADD), 1);
     }
     free(v);
-    v = vk_spirv_fix_position(GS_POS, sizeof GS_POS / 4, &n, why, sizeof why);
+    v = vk_spirv_fix_position(GS_POS, sizeof GS_POS / 4, VK_POSITION_XY, &n, why, sizeof why);
     CHECK(v != NULL);
     if (v) {
         CHECK(pushed(v, n) != 0);
-        CHECK_EQ(moved_before(v, n, OP_EMIT_VERTEX), 1);
-        CHECK_EQ(moved_before(v, n, OP_RETURN), 0);   // a geometry program's vertices leave at EmitVertex only
+        CHECK_EQ(moved_before(v, n, OP_EMIT_VERTEX, OP_VECTOR_SHUFFLE), 1);
+        CHECK_EQ(moved_before(v, n, OP_RETURN, OP_VECTOR_SHUFFLE), 0);   // a geometry program's vertices leave at EmitVertex only
     }
     free(v);
-    VkSpirvChange both = {.demote_out = 1u << 5, .fix_position = 1};   // after the interface's changes, as a variant
-    uint32_t *c1 = vk_spirv_change(GS_POS, sizeof GS_POS / 4, &both, &n, why, sizeof why);
-    size_t n2 = 0;
-    v = c1 ? vk_spirv_fix_position(c1, n, &n2, why, sizeof why) : NULL;
+    VkSpirvChange both = {.demote_out = 1u << 5, .fix_position = VK_POSITION_XY | VK_POSITION_Z};
+    v = vk_spirv_change(GS_POS, sizeof GS_POS / 4, &both, &n, why, sizeof why);
     CHECK(v != NULL);
-    if (v) CHECK_EQ(moved_before(v, n2, OP_EMIT_VERTEX), 1);
-    free(c1), free(v);
+    if (v) {
+        CHECK(pushed(v, n) != 0);
+        CHECK_EQ(moved_before(v, n, OP_EMIT_VERTEX, OP_INSERT), 1);
+        CHECK_EQ(op_count(v, n, OP_FMUL) - op_count(GS_POS, sizeof GS_POS / 4, OP_FMUL), 3);
+        CHECK_EQ(op_count(v, n, OP_FADD) - op_count(GS_POS, sizeof GS_POS / 4, OP_FADD), 2);
+    }
+    free(v);
+    v = vk_spirv_fix_position(GS_VPI, sizeof GS_VPI / 4, VK_POSITION_Z, &n, why, sizeof why);
+    CHECK(v != NULL);
+    if (v) {
+        CHECK_EQ(pushed(v, n), 0);
+        CHECK_EQ(op_count(v, n, OP_VARIABLE), op_count(GS_VPI, sizeof GS_VPI / 4, OP_VARIABLE));
+        CHECK_EQ(moved_before(v, n, OP_EMIT_VERTEX, OP_INSERT), op_count(GS_VPI, sizeof GS_VPI / 4, OP_EMIT_VERTEX));
+        CHECK_EQ(moved_before(v, n, OP_RETURN, OP_INSERT), 0);
+    }
+    free(v);
     why[0] = 0;
-    v = vk_spirv_fix_position(GS_VPI, sizeof GS_VPI / 4, &n, why, sizeof why);
+    v = vk_spirv_fix_position(GS_VPI, sizeof GS_VPI / 4, VK_POSITION_XY, &n, why, sizeof why);
     CHECK(v == NULL);
     CHECK(strstr(why, "viewport index") != NULL);
     free(v);
-    CHECK(vk_spirv_fix_position(VS_POS, 4, &n, why, sizeof why) == NULL);   // not a module
+    CHECK(vk_spirv_fix_position(VS_POS, 4, VK_POSITION_XY, &n, why, sizeof why) == NULL);   // not a module
 }
 
 static void t_vk_spirv(Cpu *c) {
@@ -387,6 +402,17 @@ static void t_vk_viewport(Cpu *c) {
     CHECK(v.height == -16384 && v.y + v.height == -19329);
     float id[4] = {1, 1, 0, 0};
     CHECK(!same_windows(&sun, &v, id));
+
+    const float bounds[] = {l32.lo, l32.hi}, neg[] = {-0.25f, -0.390625f}, pos[] = {0.375f, 0.25f};
+    v = (VkViewport){-65536, -32768, 32768, -32768, 0, 1};
+    vk_viewport_jitter(&v, neg, bounds);
+    CHECK(vk_viewport_fits(&v, &l32) && v.x == -65536 && v.y == -32768 && v.height == -32768);
+    v = (VkViewport){32767, 32767, 32768, 32768, 0, 1};
+    vk_viewport_jitter(&v, pos, bounds);
+    CHECK(vk_viewport_fits(&v, &l32) && v.x == 32767 && v.y == 32767 && v.width == 32768);
+    v = (VkViewport){0, 1440, 2560, -1440, 0, 1};
+    vk_viewport_jitter(&v, neg, bounds);
+    CHECK(v.x == neg[0] && v.y == 1440 + neg[1] && v.width == 2560 && v.height == -1440);
 }
 
 // The pipeline key list's format (vk_pipe_keys.c): records made from a key and its shaders name the shaders by key
@@ -419,8 +445,82 @@ static size_t parsed(const uint8_t *b, size_t size, int *whole, uint64_t *bad) {
     return n;
 }
 
+// Only the original vertex input, rasterisation and depth state affect the previous-position pass.
+// doc: docs/dev/reference/vk-pipelines.md#motion-pipelines
+static void motion_keys(void) {
+    VkGfxKey a = key_of(1), b = a;
+    a.shader[0] = 9, a.shader[1] = 12;
+    b.shader[0] = 16, b.shader[1] = 24;
+    b.blend_enable ^= 1;
+    b.blend[0][1] ^= 1;
+    b.channel_mask ^= 4;
+    b.color_fmt[2] = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    b.fxaa_off = b.a2c = 1;
+    VkGfxKey x = vk_motion_key(&a, 42), y = vk_motion_key(&b, 42);
+    CHECK(!memcmp(&x, &y, sizeof x));
+    CHECK(x.color_fmt[0] == VK_FORMAT_R32G32_UINT && x.color_fmt[2] == 0);
+    CHECK(x.shader[0] == 42 && x.shader[1] == 0 && x.channel_mask == 3);
+    CHECK(!x.fxaa_off && !x.a2c && !x.blend_enable && x.logic_op == 3);
+    y = vk_motion_key(&b, 43);
+    CHECK(memcmp(&x, &y, sizeof x));
+    b.vattr[2] ^= 1;
+    y = vk_motion_key(&b, 42);
+    CHECK(memcmp(&x, &y, sizeof x));
+    b = a;
+    b.depth_minus_one ^= 1;
+    y = vk_motion_key(&b, 42);
+    CHECK(memcmp(&x, &y, sizeof x));
+    b = a;
+    b.depth_fmt ^= 1;
+    y = vk_motion_key(&b, 42);
+    CHECK(memcmp(&x, &y, sizeof x));
+    VkGfxKey k = {0};
+    CHECK(!vk_motion_candidate(&k));
+    k.color_fmt[2] = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    k.vinstance = 1;
+    k.blend_enable = 1;
+    CHECK(vk_motion_candidate(&k));
+    k.color_fmt[0] = k.color_fmt[2];
+    k.color_fmt[2] = 0;
+    CHECK(!vk_motion_candidate(&k));
+    k.blend_enable = 2;
+    CHECK(vk_motion_candidate(&k));
+    k.blend_enable = 1;
+    k.vinstance = 0;
+    CHECK(vk_motion_candidate(&k));
+    k.color_fmt[0] = VK_FORMAT_R8G8B8A8_SRGB;
+    CHECK(!vk_motion_candidate(&k));
+}
+
+// A default stream at 16 and a gap in the active bindings. Each part of the binding can change alone.
+static void motion_streams(void) {
+    VkRecordedVertices now = {0}, saved = {0};
+    const unsigned mask = (1u << 16) | 5u;
+    saved.buffer[0] = saved.buffer[2] = saved.buffer[16] = (VkBuffer)(uintptr_t)1;
+    saved.buffer[1] = (VkBuffer)(uintptr_t)2;
+    saved.size[0] = saved.size[2] = 256;
+    saved.size[16] = 16;
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), mask);
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), 0);
+    CHECK(now.buffer[1] == VK_NULL_HANDLE);
+    saved.offset[2] = 32;
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), 4);
+    saved.size[2] = 192;
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), 4);
+    saved.stride[2] = 16;
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), 4);
+    saved.buffer[2] = saved.buffer[1];
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, 1), 0);
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), 4);
+    memset(now.buffer, 0, sizeof now.buffer);
+    CHECK_EQ(vk_exec_restore_slots(&now, &saved, mask), mask);
+    CHECK_EQ(now.requests, 22);
+}
+
 static void t_vk_pipe_keys(Cpu *c) {
     (void)c;
+    motion_keys();
+    motion_streams();
     VkShader vs = {0}, fs = {0};
     for (int i = 0; i < 32; i++) snprintf(vs.key + 2 * i, 3, "%02x", i), snprintf(fs.key + 2 * i, 3, "%02x", 255 - i);
     VkShader *st[6] = {&vs, &fs, NULL, NULL, NULL, NULL};
@@ -434,6 +534,30 @@ static void t_vk_pipe_keys(Cpu *c) {
     CHECK(r[0].key[0][0] == 0 && r[0].key[0][31] == 31 && r[0].key[1][0] == 255 && r[0].key[2][0] == 0);
     CHECK(r[0].state.shader[0] == 0 && r[0].state.shader[1] == 0);   // the ids are not kept
     CHECK(r[0].state.vattr[0] == 0 && r[1].state.vattr[0] == 1 && r[0].hash != r[1].hash);
+    // doc: docs/dev/reference/vk-pipelines.md#made-ahead
+    VkKeyRec legacy = r[1];
+    legacy.state.patch_points = 4;
+    vk_keys_rec_seal(&legacy);
+    CHECK(legacy.hash != r[1].hash);
+    CHECK(vk_keys_normalize(&legacy));
+    CHECK(!memcmp(&legacy, &r[1], sizeof legacy));
+    CHECK(!vk_keys_normalize(&legacy));
+    legacy.state.topology_class = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    legacy.state.patch_points = 4;
+    CHECK(!vk_keys_normalize(&legacy) && legacy.state.patch_points == 4);
+    legacy = (VkKeyRec){0};
+    legacy.key[5][0] = 1;
+    CHECK(!vk_keys_normalize(&legacy) && legacy.state.patch_points == 0);
+    VkGfxKey sample = {.topology_class = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, .color_fmt = {37}};
+    VkShader vertex = {.outputs_generic = 1}, fragment = {.game_composite = 1};
+    CHECK(vk_fxaa_candidate(&sample, &vertex, &fragment));
+    sample.depth_fmt = VK_FORMAT_D24_UNORM_S8_UINT;
+    CHECK(!vk_fxaa_candidate(&sample, &vertex, &fragment));
+    sample.depth_fmt = 0, sample.shader[2] = 1;
+    CHECK(!vk_fxaa_candidate(&sample, &vertex, &fragment));
+    sample.shader[2] = 0, vertex.outputs_generic = 0;
+    CHECK(!vk_fxaa_candidate(&sample, &vertex, &fragment));
+    CHECK(!vk_fxaa_candidate(&sample, NULL, &fragment));
     size_t size = 0;
     uint8_t *b = vk_keys_bytes(r, 3, &size);
     CHECK(b && size == 24 + 3 * sizeof(VkKeyRec));
@@ -683,6 +807,33 @@ static void t_vk_caps(Cpu *c) {
     CHECK_EQ(vk_caps_need(&lim, "maxPerStageDescriptorSampledImages>=16", FRAG), 1);
     CHECK_EQ(vk_caps_need(&lim, "maxPerStageDescriptorSampledImages>=30", FRAG), 0);
 
+    // A fixed wave64 carries two independent logical warps. A variable size may drop below 32
+    // even when the default is 32, and only some stages may allow a size request.
+    VkCaps wave = {.subgroup_stages = FRAG | COMP | VK_SHADER_STAGE_VERTEX_BIT,
+                   .subgroup_size = 64, .subgroup_min = 64, .subgroup_max = 64};
+    CHECK_EQ(vk_caps_need(&wave, "warp32", COMP), 1);
+    CHECK_EQ(vk_caps_warp_mode(&wave, COMP, NULL), WARP_NATIVE);
+    CHECK_EQ(vk_caps_need(&wave, "warp32", VK_SHADER_STAGE_GEOMETRY_BIT), 0);
+    wave.subgroup_size = 32;
+    wave.subgroup_min = 8;
+    CHECK_EQ(vk_caps_need(&wave, "warp32", FRAG), 0);
+    wave.subgroup_ctl = 1;
+    wave.subgroup_req_stages = COMP;
+    wave.max_compute_subgroups = 4;
+    const uint32_t small[] = {32, 4, 1}, large[] = {32, 4, 2};
+    CHECK_EQ(vk_caps_warp_mode(&wave, COMP, small), WARP_PIN_32);
+    CHECK_EQ(vk_caps_warp_mode(&wave, COMP, large), WARP_UNAVAILABLE);
+    CHECK_EQ(vk_caps_need(&wave, "warp32", FRAG), 0);
+    wave.subgroup_min = 32;
+    CHECK_EQ(vk_caps_warp_mode(&wave, COMP, large), WARP_NATIVE);
+    wave.subgroup_max = 32;
+    CHECK_EQ(vk_caps_warp_mode(&wave, COMP, small), WARP_NATIVE);
+    wave.subgroup_ops = VK_SUBGROUP_FEATURE_QUAD_BIT;
+    CHECK_EQ(vk_caps_need(&wave, "subgroup:quad", FRAG), 1);
+    CHECK_EQ(vk_caps_need(&wave, "subgroup:quad", VK_SHADER_STAGE_VERTEX_BIT), 0);
+    wave.quad_all_stages = 1;
+    CHECK_EQ(vk_caps_need(&wave, "subgroup:quad", VK_SHADER_STAGE_VERTEX_BIT), 1);
+
     // a compute workgroup against the least Vulkan guarantees: 128 invocations, 128 x 128 x 64, 16 KiB shared
     VkCaps least = {0};
     least.limits.maxComputeWorkGroupInvocations = 128, least.limits.maxComputeSharedMemorySize = 16384;
@@ -741,7 +892,68 @@ static void t_vk_caps(Cpu *c) {
     CHECK(o[0] == 0.0f && o[1] == 1.0f);
 }
 
+// doc: docs/dev/reference/vk-backend.md#optional-scene-quality
+static void t_scene_quality(Cpu *c) {
+    (void)c;
+    VkTexView z = {.depth = 1};
+    VkRec r = {.depth = &z};
+    VkRect2D s = {{16, 8}, {128, 256}}, p = vk_exec_scissor(&r, s);
+    CHECK(p.offset.x == 16 && p.offset.y == 8 && p.extent.width == 128 && p.extent.height == 256);
+    z.shadow_hd = 1;
+    p = vk_exec_scissor(&r, s);
+    CHECK(p.offset.x == 32 && p.offset.y == 16 && p.extent.width == 256 && p.extent.height == 512);
+    p = vk_exec_scissor(&r, (VkRect2D){{-8, 1020}, {16, UINT32_MAX}});
+    CHECK(p.offset.x == 0 && p.offset.y == 2040 && p.extent.width == 16 && p.extent.height == 8);
+    p = vk_exec_scissor(&r, (VkRect2D){{1024, 1024}, {UINT32_MAX, UINT32_MAX}});
+    CHECK(!p.extent.width && !p.extent.height);
+}
+
+// Compare every range to an independent scan through a mix of nested and equal-start allocations.
+// doc: docs/dev/reference/vk-backend.md#texture-addresses
+static void t_tex_index(Cpu *cpu) {
+    enum { N = 601 };
+    VkTexIndex index = {0};
+    uint64_t start[N], size[N];
+    int alive[N] = {0};
+    for (int i = 0; i < N; i++) {
+        start[i] = (uint64_t)(i * 131 % 349) * 4;
+        size[i] = i % 47 == 0 ? 768 : (uint64_t)(i % 51 + 1);
+        VkTex *id = (VkTex *)(uintptr_t)(i + 1);
+        vk_tex_insert(&index, start[i], size[i], id);
+        CHECK(index.ranges[vk_tex_lower(&index, start[i])].tex == id);
+        alive[i] = 1;
+    }
+    for (int pass = 0; pass < 4; pass++) {
+        for (uint64_t base = 0; base < 2200; base += 11) {
+            uint64_t bytes = base % 35;
+            int seen[N] = {0};
+            VkTexMatches matches = vk_tex_overlaps(&index, base, bytes);
+            for (VkTex *t; (t = vk_tex_next(&matches));) {
+                uintptr_t id = (uintptr_t)t;
+                CHECK(id && id <= N);
+                if (id && id <= N) seen[id - 1]++;
+            }
+            for (int i = 0; i < N; i++)
+                CHECK_EQ(seen[i], alive[i] && bytes && start[i] < base + bytes && base < start[i] + size[i]);
+        }
+        for (size_t i = index.count; i-- > 0;) {
+            uintptr_t id = (uintptr_t)index.ranges[i].tex;
+            if (pass < 2 && id % 3 != (uintptr_t)pass) continue;
+            alive[id - 1] = 0;
+            vk_tex_remove(&index, i);
+        }
+    }
+    CHECK_EQ(index.count, 0);
+    VkTex *edge = (VkTex *)(uintptr_t)1;
+    vk_tex_insert(&index, UINT64_MAX - 2, 3, edge);
+    VkTexMatches matches = vk_tex_overlaps(&index, UINT64_MAX, 2);
+    CHECK(vk_tex_next(&matches) == edge && !vk_tex_next(&matches));
+    free(index.ranges);
+}
+
 const SelfTest st_vk_parts[] = {
+    {"gfx-vk-tex-index", NULL, t_tex_index},
+    {"gfx-vk-scene-quality", NULL, t_scene_quality},
     {"gfx-vk-spirv", NULL, t_vk_spirv},
     {"gfx-vk-indirect", NULL, t_vk_indirect},
     {"gfx-vk-viewport", NULL, t_vk_viewport},

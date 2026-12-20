@@ -4,7 +4,7 @@
 // so it never takes anything away from other programs; it reports whether it has the keyboard focus, the keys pressed
 // in it and the mouse over it. Full screen is the window without its frame over its monitor (borderless), when asked.
 // It shows the program's icon (resource 1, tools/brand). Its messages are pumped by the thread that opened it (the
-// Vulkan back end's present thread). The desktop's side of it (docs/dev/reference/window.md): it opens in front with
+// dedicated window thread). The desktop's side of it (docs/dev/reference/window.md): it opens in front with
 // the focus when asked, hides the pointer over its picture when asked, follows a monitor's scale (the manifest makes
 // the process per-monitor DPI aware), and keeps the display awake for the thread that asks.
 #define WIN32_LEAN_AND_MEAN
@@ -115,23 +115,6 @@ int plat_process_start(const char *const *argv) {
 // ---- the keyboard: which keys are down, from the window's own WM_KEYDOWN / WM_KEYUP (and their WM_SYS forms, which
 // Alt and F10 produce). No hook and no raw input: a key pressed while another program has the focus never arrives.
 // doc: docs/dev/reference/input.md#the-keyboard
-static volatile LONG g_keys[PLAT_KEY_COUNT];
-
-int plat_key_down(PlatKey k) { return k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT && InterlockedCompareExchange(&g_keys[k], 0, 0); }
-static void (*volatile g_key_fn)(void *, PlatKey);
-static void *volatile g_key_ctx;
-void plat_key_observe(void (*fn)(void *ctx, PlatKey k), void *ctx) { g_key_ctx = ctx, g_key_fn = fn; }
-
-void plat_key_set(PlatKey k, int down) {
-    if (k <= PLAT_KEY_NONE || k >= PLAT_KEY_COUNT) return;
-    LONG was = InterlockedExchange(&g_keys[k], down != 0);
-    void (*fn)(void *, PlatKey) = g_key_fn;
-    if (down && !was && fn) fn(g_key_ctx, k);
-}
-void plat_keys_release(void) {
-    for (int k = 0; k < PLAT_KEY_COUNT; k++) InterlockedExchange(&g_keys[k], 0);
-}
-
 // The virtual-key code of a key message as a PlatKey; Shift, Ctrl and Alt by side (the scan code and the extended
 // bit tell the sides apart: Microsoft's "About Keyboard Input", keystroke message flags).
 static PlatKey key_of(WPARAM vk, LPARAM lp) {
@@ -204,17 +187,21 @@ static void mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 // ---- the window
 struct PlatWindow {
     HWND hwnd;
+    PlatThread *owner;
+    HANDLE stop;
+    volatile LONG display_dirty, cursor_pending;
+    volatile LONG64 hand;        // latest completed drag, width and height published together
+    // The presenter owns the display cache. The window thread owns placement, DPI and drag state.
     HMONITOR display_monitor;
     PlatDisplay display;
     uint64_t display_checked;
     volatile LONG closed, focused;
     int fullscreen;
-    int cursor_hidden;           // what the window's thread last applied (plat_cursor_hide asks; the pump applies)
+    volatile LONG cursor_hidden;
     WINDOWPLACEMENT placement;   // the framed window's, while full screen
     int fixed;                   // the size is the player's: kept in pixels across a change of scale (plat_window_resize)
     int later_w, later_h;        // a size asked for while full screen: given when it leaves (0: none)
     int drag_w, drag_h;          // the drawable area when a move or size loop began
-    int hand, hand_w, hand_h;    // a drag ended with another size (plat_window_resized_by_hand)
 };
 static HICON g_icon, g_icon_small;
 static volatile LONG g_windows, g_focused;   // windows open, of them with the focus
@@ -240,8 +227,7 @@ void plat_cursor_hide(int hide) { InterlockedExchange(&g_cursor_hide, hide != 0)
 // this window: the cursor is shared, and setting it with the pointer over another program would change theirs.
 static void cursor_apply(PlatWindow *w) {
     int hide = InterlockedCompareExchange(&g_cursor_hide, 0, 0) != 0;
-    if (hide == w->cursor_hidden) return;
-    w->cursor_hidden = hide;
+    if (InterlockedExchange(&w->cursor_hidden, hide) == hide) return;
     if (InterlockedCompareExchange(&g_minside, 0, 0)) SetCursor(hide ? NULL : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
 }
 
@@ -298,7 +284,7 @@ int plat_window_work_area(PlatWindow *w, int *width, int *height) {
     return 1;
 }
 
-int plat_window_resize(PlatWindow *w, int width, int height, int fixed) {
+static int resize_on_owner(PlatWindow *w, int width, int height, int fixed) {
     if (!w || width <= 0 || height <= 0) return 0;
     w->fixed = fixed;
     if (w->fullscreen) {   // given when it leaves full screen
@@ -309,19 +295,41 @@ int plat_window_resize(PlatWindow *w, int width, int height, int fixed) {
 }
 
 int plat_window_resized_by_hand(PlatWindow *w, int *width, int *height) {
-    if (!w || !w->hand) return 0;
-    w->hand = 0;
-    *width = w->hand_w, *height = w->hand_h;
+    uint64_t size = w ? (uint64_t)InterlockedExchange64(&w->hand, 0) : 0;
+    if (!size) return 0;
+    *width = (int)(size >> 32), *height = (int)(uint32_t)size;
     return 1;
 }
 
 int plat_window_sizable(void) { return 1; }
 
+// Only explicit settings changes need the new dimensions before returning. No pointers cross the message queue.
+enum { WIN_AUTO = WM_APP + 1, WIN_FIXED, WIN_FULLSCREEN, WIN_CURSOR };
+static int fullscreen_on_owner(PlatWindow *w, int on);
+int plat_window_resize(PlatWindow *w, int width, int height, int fixed) {
+    return w && SendMessageW(w->hwnd, fixed ? WIN_FIXED : WIN_AUTO, width, height) != 0;
+}
+int plat_window_fullscreen(PlatWindow *w, int on) {
+    return w && SendMessageW(w->hwnd, WIN_FULLSCREEN, !!on, 0) != 0;
+}
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     PlatWindow *w = (PlatWindow *)GetWindowLongPtrW(h, GWLP_USERDATA);
     switch (m) {
+    case WIN_FIXED:
+    case WIN_AUTO: return w && resize_on_owner(w, (int)wp, (int)lp, m == WIN_FIXED);
+    case WIN_FULLSCREEN: return w && fullscreen_on_owner(w, !!wp);
+    case WIN_CURSOR:
+        if (w) {
+            InterlockedExchange(&w->cursor_pending, 0);
+            cursor_apply(w);
+        }
+        return 0;
+    case WM_WINDOWPOSCHANGED:
+        if (w) InterlockedOr(&w->display_dirty, 2);
+        break;
     case WM_DISPLAYCHANGE:
-        if (w) w->display_checked = 0;
+        if (w) InterlockedOr(&w->display_dirty, 1);
         break;
     case WM_CLOSE:   // the user asked: reported by plat_window_pump, the owner closes it
         if (w) InterlockedExchange(&w->closed, 1);
@@ -329,7 +337,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_SETCURSOR:   // over the drawable area: no pointer while it is hidden (the frame keeps the system's)
         if (LOWORD(lp) == HTCLIENT && InterlockedCompareExchange(&g_cursor_hide, 0, 0)) {
             SetCursor(NULL);
-            if (w) w->cursor_hidden = 1;
+            if (w) InterlockedExchange(&w->cursor_hidden, 1);
             return TRUE;
         }
         break;
@@ -350,8 +358,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (w && !w->fullscreen && !IsZoomed(h) && !IsIconic(h)) {
             int cw, ch;
             client_size(h, &cw, &ch);
-            if (cw > 0 && ch > 0 && (cw != w->drag_w || ch != w->drag_h))   // the player's size from now on
-                w->hand = 1, w->hand_w = cw, w->hand_h = ch, w->fixed = 1;
+            if (cw > 0 && ch > 0 && (cw != w->drag_w || ch != w->drag_h)) {
+                w->fixed = 1;
+                InterlockedExchange64(&w->hand, ((LONG64)cw << 32) | ch);
+            }
         }
         break;
     case WM_SIZE:   // minimized to the taskbar, or shown again
@@ -383,6 +393,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL:
     case WM_MOUSELEAVE:
         mouse_message(h, m, wp, lp);
+        if (w) cursor_apply(w);
         return 0;
     case WM_ERASEBKGND:   // the swapchain covers it
         return 1;
@@ -392,7 +403,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t cap) {
+static PlatWindow *open_on_owner(const char *title, int w, int h, char *why, size_t cap) {
     HINSTANCE inst = GetModuleHandleW(NULL);
     static ATOM cls;
     if (!cls) {
@@ -411,6 +422,11 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
         }
     }
     PlatWindow *pw = calloc(1, sizeof *pw);
+    if (!pw || !(pw->stop = CreateEventW(NULL, TRUE, FALSE, NULL))) {
+        snprintf(why, cap, "cannot allocate window or stop event");
+        free(pw);
+        return NULL;
+    }
     wchar_t *wt = widen(title);
     // made hidden, then sized and centred on the work area of the monitor it landed on, at that monitor's scale (a
     // frame's size depends on it); larger than that area, made smaller keeping its shape
@@ -419,6 +435,7 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
     free(wt);
     if (!pw->hwnd) {
         snprintf(why, cap, "CreateWindowEx failed (error %lu)", GetLastError());
+        CloseHandle(pw->stop);
         free(pw);
         return NULL;
     }
@@ -439,12 +456,9 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
 }
 
 int plat_window_pump(PlatWindow *w) {
-    MSG m;
-    while (PeekMessageW(&m, w->hwnd, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-    cursor_apply(w);
+    if (InterlockedCompareExchange(&g_cursor_hide, 0, 0) != InterlockedCompareExchange(&w->cursor_hidden, 0, 0) &&
+        !InterlockedExchange(&w->cursor_pending, 1) && !PostMessageW(w->hwnd, WIN_CURSOR, 0, 0))
+        InterlockedExchange(&w->cursor_pending, 0);
     return !InterlockedCompareExchange(&w->closed, 0, 0);
 }
 
@@ -489,11 +503,13 @@ static uint32_t path_refresh(const WCHAR *device) {
 // doc: docs/dev/reference/vk-present.md#variable-refresh
 PlatDisplay plat_window_display(PlatWindow *w) {
     if (!w) return (PlatDisplay){0};
-    HMONITOR mon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST);
     uint64_t now = plat_now_ns();
     // Refresh-only changes need not resize the window or invalidate a Vulkan swapchain.
-    if (mon == w->display_monitor && w->display_checked && now - w->display_checked < 5000000000ull)
-        return w->display;
+    LONG dirty = InterlockedExchange(&w->display_dirty, 0);
+    int current = !(dirty & 1) && w->display_checked && now - w->display_checked < 5000000000ull;
+    if (current && !dirty) return w->display;
+    HMONITOR mon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST);
+    if (current && mon == w->display_monitor) return w->display;
     w->display_monitor = mon;
     w->display_checked = now;
     w->display = (PlatDisplay){0};
@@ -525,7 +541,7 @@ int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64
     return 1;
 }
 
-int plat_window_fullscreen(PlatWindow *w, int on) {
+static int fullscreen_on_owner(PlatWindow *w, int on) {
     if (!w || !!on == w->fullscreen) return 1;
     if (on) {
         MONITORINFO mi = {.cbSize = sizeof mi};
@@ -571,13 +587,82 @@ int plat_manifest_in_effect(int *dpi_v2, int *utf8) {
     return 1;
 }
 
-void plat_window_close(PlatWindow *w) {
+typedef struct {
+    const char *title;
+    int width, height;
+    char *why;
+    size_t cap;
+    PlatMutex lock;
+    PlatCond ready;
+    int done;
+    PlatWindow *window;
+} WindowStart;
+
+// A single PeekMessageW took 410 ms on a device change even with no queued messages.
+// Keep all dispatch on the HWND owner. The presenter never holds a lock needed by this thread.
+// doc: docs/dev/reference/window.md#window-thread
+static void window_main(void *arg) {
+    WindowStart *start = arg;
+    PlatWindow *w = open_on_owner(start->title, start->width, start->height, start->why, start->cap);
+    plat_mutex_lock(&start->lock);
+    start->window = w;
+    start->done = 1;
+    plat_cond_signal(&start->ready);
+    plat_mutex_unlock(&start->lock);   // last use of the caller's stack
     if (!w) return;
+
+    for (;;) {
+        DWORD wake = MsgWaitForMultipleObjectsEx(1, &w->stop, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (wake == WAIT_OBJECT_0) break;
+        if (wake == WAIT_FAILED) {
+            InterlockedExchange(&w->closed, 1);
+            WaitForSingleObject(w->stop, INFINITE);
+            break;
+        }
+        MSG m;
+        if (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) InterlockedExchange(&w->closed, 1);
+            else {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+    }
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);
-    if (InterlockedExchange(&w->focused, 0)) InterlockedDecrement(&g_focused);
+    if (InterlockedExchange(&w->focused, 0)) {
+        InterlockedDecrement(&g_focused);
+        plat_keys_release();
+    }
     InterlockedDecrement(&g_windows);
     DestroyWindow(w->hwnd);
-    MSG m;
-    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+}
+
+PlatWindow *plat_window_open(const char *title, int width, int height, char *why, size_t cap) {
+    WindowStart start = {.title = title, .width = width, .height = height, .why = why, .cap = cap};
+    PlatThread *owner = plat_thread_start(window_main, &start, 0, "window");
+    if (!owner) {
+        snprintf(why, cap, "cannot start the window thread");
+        return NULL;
+    }
+    plat_mutex_lock(&start.lock);
+    while (!start.done) plat_cond_wait(&start.ready, &start.lock);
+    plat_mutex_unlock(&start.lock);
+    if (start.window) start.window->owner = owner;
+    else plat_thread_join(owner);
+    return start.window;
+}
+
+void plat_window_close(PlatWindow *w) {
+    if (!w) return;
+    PostMessageW(w->hwnd, WM_CANCELMODE, 0, 0);   // let a system menu or a resize loop return
+    SetEvent(w->stop);
+    plat_thread_join(w->owner);
+    CloseHandle(w->stop);
     free(w);
+}
+
+int plat_window_test_messages(PlatWindow *w) {
+    // Only the test window receives these events. No system input or foreground changes.
+    return PostMessageW(w->hwnd, WM_KEYDOWN, VK_F8, 1) &&
+           PostMessageW(w->hwnd, WM_KILLFOCUS, 0, 0) && PostMessageW(w->hwnd, WM_CLOSE, 0, 0);
 }

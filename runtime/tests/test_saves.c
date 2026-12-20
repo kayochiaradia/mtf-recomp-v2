@@ -196,6 +196,50 @@ static void t_save_store(Cpu *c) {
     save_close(s);
 }
 
+// A missing or damaged pointer must not make a populated save look new.
+static void t_save_reopen(Cpu *c) {
+    (void)c;
+    char dir[1100], marker[1200], data[1200], backup[1200], work[1200];
+    CHECK(st_folder("save-reopen", dir, sizeof dir));
+    SaveFs *s = NULL;
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (!s) return;
+    CHECK_EQ(save_create_file(s, "/keep", 4), 0);
+    CHECK_EQ(save_commit(s), 0);
+    save_close(s);
+    snprintf(marker, sizeof marker, "%s/current", dir);
+    snprintf(data, sizeof data, "%s/c1/keep", dir);
+    snprintf(backup, sizeof backup, "%s/c1.backup", dir);
+    snprintf(work, sizeof work, "%s/working/keep", dir);
+    CHECK(plat_dir_create(backup));
+    const char *bad[] = {"c1junk", "c01", "c+1", "c4294967297", "c2", "c", ""};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        CHECK(plat_file_write(marker, bad[i], strlen(bad[i])));
+        uint32_t result = save_open(dir, &s);
+        CHECK_EQ(result, R_FS_TARGET_NOT_FOUND);
+        if (!result) {
+            save_close(s);
+            return;
+        }
+        CHECK_EQ(plat_path_kind(data), 1);
+        CHECK_EQ(plat_path_kind(work), 1);
+    }
+    CHECK(plat_file_write(marker, "c1\0", 3));
+    CHECK_EQ(save_open(dir, &s), R_FS_TARGET_NOT_FOUND);
+    CHECK(plat_file_delete(marker));
+    CHECK_EQ(save_open(dir, &s), R_FS_TARGET_NOT_FOUND);
+    CHECK_EQ(plat_path_kind(marker), 0);
+    CHECK(plat_dir_create(marker));
+    CHECK_EQ(save_open(dir, &s), R_FS_TARGET_NOT_FOUND);
+    CHECK(plat_dir_delete(marker));
+    CHECK(plat_file_write(marker, "c1", 2));
+    CHECK_EQ(save_open(dir, &s), 0);
+    CHECK_EQ(plat_path_kind(data), 1);
+    CHECK_EQ(plat_path_kind(work), 1);
+    CHECK_EQ(plat_path_kind(backup), 2);
+    save_close(s);
+}
+
 // ---- fsp-srv over IPC objects
 static IpcRequest path_request(const char *path, const void *in, uint32_t in_size) {
     IpcRequest rq = {0};
@@ -356,6 +400,7 @@ const SelfTest st_saves[] = {
     {"saves-platform-files", NULL, t_plat_files},
     {"saves-paths", NULL, t_save_paths},
     {"saves-store", NULL, t_save_store},
+    {"saves-reopen", NULL, t_save_reopen},
     {"saves-commit-wait", NULL, t_commit_wait},
     {"saves-fsp-srv", NULL, t_fsp_save},
     {NULL, NULL, NULL},

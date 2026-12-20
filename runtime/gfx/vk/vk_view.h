@@ -67,6 +67,11 @@ typedef struct {
     unsigned requirements;
     int (*render_size)(VkExtent2D output, VkExtent2D *render);
     int (*pending)(void *state);  // retain the camera and render the original while initialisation runs
+    VkFormat (*output_format)(void);   // optional override for the linear output
+    // Optional first-use context with no images, camera identity or history. Linear, automatic exposure,
+    // near at zero and infinite far only. The provider still validates the actual view before adoption.
+    void *(*prepare)(VkExtent2D render, VkExtent2D output);
+    int (*prepared)(void *state);
 } ViewProvider;
 
 typedef struct {
@@ -83,9 +88,21 @@ typedef struct {
     int seen, evaluated;
 } ViewHistory;
 
-enum { VK_VIEW_LIMIT = 8 };
+typedef struct {
+    const ViewProvider *provider;
+    void *state;
+    VkExtent2D render, output;
+} ViewPreparation;
+
+enum { VK_VIEW_LIMIT = 8, VK_VIEW_KEEP_FRAMES = 60 };
 typedef struct {
     ViewHistory views[VK_VIEW_LIMIT];
+    ViewPreparation first;
+    ViewHistory idle;   // one window-sized context, reusable only after completion and reset
+    VkExtent2D window;
+    unsigned remaining;
+    uint64_t completed, reused;
+    uint64_t pending;   // views left original while an SDK prepares its history
 } ViewSession;
 
 // Embed first in each provider's camera object. The replay thread owns the list.
@@ -99,6 +116,9 @@ extern const ViewProvider vk_view_copy;
 unsigned vk_view_missing(const ViewProvider *provider, const ViewInput *view);
 int vk_view_supported(const ViewProvider *p, const ViewInput *v);
 int vk_view_evaluate(ViewSession *session, const ViewProvider *provider, VkCommandBuffer cb, const ViewInput *view);
+int vk_view_prepare(ViewSession *session, const ViewProvider *provider, VkExtent2D output);
 void vk_view_end_frame(ViewSession *session);
 void vk_view_close(ViewSession *session);
+int vk_view_whole(const ViewSurface *s, VkExtent2D size, VkImageAspectFlags aspect);
+void vk_view_layouts(VkCommandBuffer cb, const ViewInput *v, int entering);
 ViewSurface vk_view_surface(const VkTexView *texture, VkRect2D rect);

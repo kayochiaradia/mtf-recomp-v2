@@ -19,10 +19,17 @@
 
 #include "nvn/nvn_obj.h"
 #include "vk_exec.h"
+#include "vk_court.h"
+#include "vk_light.h"
+#include "vk_scene.h"
+#include "vk_scale.h"
+#include "vk_objects.h"
 #include "vk_temporal.h"
 #include "vk_view_pass.h"
 
 enum { BANK_BYTES = 0x1000 };
+// Written by the replay thread only. Each new VkRec invalidates the associated buffers without clearing these bytes.
+static uint8_t bank_snapshot[8][0x670];
 
 typedef struct {
     VkDescriptorBufferInfo buf[6 * VK_STAGE_BINDINGS];
@@ -35,6 +42,41 @@ typedef struct {
     uint32_t base_instance;
     int c0_made;
 } Binds;
+
+// Only the replay thread records guest commands. A new VkRec has no recorded descriptor layout, so its first bind
+// replaces every slot even if Vulkan reuses the command buffer handle. Compute uses a separate bind point.
+static union {
+    VkDescriptorBufferInfo buf;
+    VkDescriptorImageInfo img;
+} recorded[6 * VK_STAGE_BINDINGS];
+
+// doc: docs/dev/reference/vk-backend.md#banks-and-descriptors
+static uint32_t changed_bindings(VkRec *r, const VkPipe *p, Binds *b) {
+    uint32_t changed = 0;
+    int same = r->descriptor_layout == p->layout;
+    for (uint32_t i = 0; i < b->n; i++) {
+        VkWriteDescriptorSet *w = &b->w[i];
+        if (w->pBufferInfo) {
+            const VkDescriptorBufferInfo *v = w->pBufferInfo;
+            if (same && v->buffer == recorded[i].buf.buffer && v->offset == recorded[i].buf.offset &&
+                v->range == recorded[i].buf.range) continue;
+            recorded[i].buf = *v;
+        } else {
+            const VkDescriptorImageInfo *v = w->pImageInfo;
+            if (same && v->sampler == recorded[i].img.sampler && v->imageView == recorded[i].img.imageView &&
+                v->imageLayout == recorded[i].img.imageLayout) continue;
+            recorded[i].img = *v;
+        }
+        // An ordinary descriptor set is freshly allocated when any slot changes and needs every write.
+        if (p->push_descriptors && changed != i) b->w[changed] = *w;
+        changed++;
+    }
+    r->descriptor_layout = p->layout;
+    r->graphics_writes += b->n;
+    if (p->push_descriptors || !changed) r->saved_writes += b->n - changed;
+    r->reused_sets += !changed;
+    return changed;
+}
 
 static uint64_t rd64(const uint8_t *b, uint32_t at) {
     uint64_t v = 0;
@@ -97,7 +139,7 @@ static void zero_buffer(Binds *B, const VkBinding *b, VkDescriptorType t) {
 }
 
 // Bank data the back end makes (driver banks, inline constants, viewport corrections): copied to the job's arena.
-static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data, uint32_t size) {
+static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data, uint32_t size, int slot) {
     VkDescriptorType t = b->kind == VKB_BANK_WORDS ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     uint32_t n = size > b->bank_need ? size : b->bank_need;
     n = (n + 15) & ~15u;
@@ -108,17 +150,33 @@ static void arena_bank(VkRec *r, Binds *B, const VkBinding *b, const void *data,
                      "(the shader sees no byte past it)", n, lim, t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? "uniform" : "storage");
         n = lim;
     }
+    uint32_t copied = size < n ? size : n;
+    if (slot >= 0) {
+        const VkDescriptorBufferInfo *last = &r->driver_bank[slot];
+        r->bank_requests++;
+        if (last->buffer && last->range == n && !memcmp(bank_snapshot[slot], data, copied)) {
+            r->bank_hits++;
+            r->bank_bytes_saved += n;
+            add_buffer(B, b, t, last->buffer, last->offset, n);
+            return;
+        }
+    }
     VkBuffer buf;
     VkDeviceSize off;
     uint8_t *p = vk_arena_get(r->job->banks, n, 256, &buf, &off);
-    memcpy(p, data, size < n ? size : n);
+    memcpy(p, data, copied);
     if (n > size) memset(p + size, 0, n - size);
     add_buffer(B, b, t, buf, off, n);
+    if (slot >= 0) {
+        memcpy(bank_snapshot[slot], data, copied); // never read back a mapped upload
+        r->driver_bank[slot] = B->buf[B->n - 1];
+    }
 }
 
 // Guest memory [addr, addr + size) as a uniform or storage buffer.
 // doc: docs/dev/reference/vk-caps.md#uniform-range
-static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType t, VkRange g, const char *what) {
+static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType t, VkRange g,
+                        const char *what, int vertex_bank) {
     if (!g.addr || !g.size) {
         if (b->kind == VKB_STORAGE) vk_exec_once(what, "vk exec: %s: storage buffer address 0: a buffer of zeros instead", what);
         zero_buffer(B, b, t);
@@ -130,6 +188,7 @@ static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType
         zero_buffer(B, b, t);
         return 1;
     }
+    if (vertex_bank && vk_scene_on && !b->written) vk_scene_vertex_bank(b->bank, &s);
     VkDeviceSize range = g.size < s.avail ? g.size : s.avail;
     VkDeviceSize align = t == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ? g_vk.caps.limits.minUniformBufferOffsetAlignment
                                                                 : g_vk.caps.limits.minStorageBufferOffsetAlignment;
@@ -159,14 +218,31 @@ static int guest_buffer(VkRec *r, Binds *B, const VkBinding *b, VkDescriptorType
 
 static int bind_bank(VkRec *r, Binds *B, const VkShader *s, const VkBinding *b, int stage) {
     VkDescriptorType t = b->kind == VKB_UNIFORM_BANK ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    if (b->bank == 0) return arena_bank(r, B, b, bank0(B), stage == 5 ? 0x400 : 0x650), 1;
+    if (b->bank == 0) return arena_bank(r, B, b, bank0(B), stage == 5 ? 0x400 : 0x650,
+                                        stage == 5 ? -1 : 0), 1;
     if (b->bank == 1) {
-        if (s->c1) arena_bank(r, B, b, s->c1, s->c1_size);
-        else zero_buffer(B, b, t);
+        if (!s->c1) zero_buffer(B, b, t);
+        else if (r->inline_bank[stage].binding == b) {
+            VkDescriptorBufferInfo v = r->inline_bank[stage].buffer;
+            add_buffer(B, b, t, v.buffer, v.offset, v.range);
+        } else {
+            arena_bank(r, B, b, s->c1, s->c1_size, -1);
+            r->inline_bank[stage].binding = b;   // belongs to this immutable VkShader, including its range and type
+            r->inline_bank[stage].buffer = B->buf[B->n - 1];
+        }
         return 1;
     }
-    if (b->bank == 2 && stage != 5) return arena_bank(r, B, b, g_st.texture_bank[stage].bytes, 0x670), 1;
-    if (b->bank >= 3 && b->bank < 3 + 18) return guest_buffer(r, B, b, t, g_st.ubo[stage][b->bank - 3], "uniform buffer");
+    if (b->bank == 2 && stage != 5)
+        return arena_bank(r, B, b, g_st.texture_bank[stage].bytes, 0x670, 1 + stage), 1;
+    if (vk_scene_on && (b->bank == 4 || b->bank == 5) && stage < 5) {
+        uint8_t camera[1024];
+        if (vk_scale_camera(r, b, g_st.ubo[stage][b->bank - 3], camera)) {
+            arena_bank(r, B, b, camera, (unsigned)g_st.ubo[stage][b->bank - 3].size, 7);
+            return 1;
+        }
+    }
+    if (b->bank >= 3 && b->bank < 3 + 18)
+        return guest_buffer(r, B, b, t, g_st.ubo[stage][b->bank - 3], "uniform buffer", stage == 0);
     vk_exec_once(s->key, "vk exec: shader %.16s reads bank %u, which this back end does not fill: zeros", s->key, b->bank);
     zero_buffer(B, b, t);
     return 1;
@@ -185,7 +261,8 @@ static const uint8_t *pool_entry(uint64_t pool, uint64_t count, uint32_t id, uin
 
 static void add_image(Binds *B, const VkBinding *b, VkDescriptorType t, const VkTexView *v, VkSampler smp) {
     uint32_t i = B->n++;
-    B->img[i] = (VkDescriptorImageInfo){smp, v->view, VK_IMAGE_LAYOUT_GENERAL};
+    VkImageView view = vk_scene_on && t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ? vk_scale_sample(v) : v->view;
+    B->img[i] = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
     B->w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, VK_NULL_HANDLE, b->binding, 0, 1, t,
                                      &B->img[i], NULL, NULL};
     if (v->tex) {
@@ -224,7 +301,15 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
             vk_view_refuse(VIEW_ATTACHMENT);
         r->view_sample = v;
     }
+    if (s->scene_post && b->binding == VK_STAGE_BINDINGS + 1 && v && !v->base_level && !v->base_layer &&
+        v->samples == 1 && v->layers == 1 && v->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+        r->post_input = v->image;
+    if (stage == 5 && v) vk_light_bound(r, v, image && b->written);   // frame-pipeline.md#light-replay
+    // the census's stale reads: a draw binds only when it runs; a dispatch of a step without a picture that would read
+    // one is left out (vk_light_dispatch)
+    if (vk_light_census && v && !(image && b->written) && (stage != 5 || !r->light)) vk_light_read(r, v);
     if (vk_temporal_active && !image) vk_temporal_sample(v);
+    if (vk_scene_on && !image) vk_scene_sample(v);
     if (s->game_composite && v && r->color[0]) vk_fxaa_sizes(v->width, v->height, r->color[0]->width, r->color[0]->height);
     vk_trace_note(v ? view : 0, image ? "image" : "sampled");
     vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
@@ -232,8 +317,11 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
     if (!v) v = vk_tex_dummy(b->type);
     if (image) return add_image(B, b, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, v, VK_NULL_HANDLE);
     VkSampler smp;
-    if (pool_entry(g_st.smp_pool, g_st.smp_count, sid, NVN_DESC_SAMPLER, 0, &sdesc)) smp = vk_sampler(sdesc, b->shadow);
-    else smp = vk_sampler(0, b->shadow);   // state 0: unknown, the default sampler (logged by vk_sampler)
+    int boost = v->levels > 1 && !b->shadow && !v->depth && !v->integer && g_vk.caps.aniso &&
+                vk_texture_af() && !strcmp(b->type, "sampler2D");
+    if (pool_entry(g_st.smp_pool, g_st.smp_count, sid, NVN_DESC_SAMPLER, 0, &sdesc))
+        smp = vk_sampler(sdesc, b->shadow, boost);
+    else smp = vk_sampler(0, b->shadow, 0);   // state 0: unknown, the default sampler (logged by vk_sampler)
     if (vk_trace_active()) {
         char d[160];
         vk_sampler_describe(sdesc, d, sizeof d);
@@ -254,11 +342,11 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
             if (r->observe_views) vk_view_refuse(VIEW_ATTACHMENT);
             const uint8_t *bank = bank0(B);   // the address is a bank-0 word (driver segment)
             VkRange g = {rd64(bank, b->byte), rd32(bank, b->byte + 8)};
-            if (!guest_buffer(r, B, b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, g, "storage buffer")) return 0;
+            if (!guest_buffer(r, B, b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, g, "storage buffer", 0)) return 0;
             break;
         }
         case VKB_VIEWPORT_FIX:   // doc: docs/dev/reference/vk-caps.md#viewport-limits
-            arena_bank(r, B, b, r->vp_k, sizeof r->vp_k);
+            arena_bank(r, B, b, r->vp_k, sizeof r->vp_k, 6);
             break;
         default: bind_texture(r, B, s, b, stage); break;
         }
@@ -283,6 +371,7 @@ static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance) {
     static Binds B;
     if (vk_temporal_active) vk_temporal_bind();
+    if (vk_scene_on) vk_scene_bind();
     B.n = B.nprep = B.nwritten = 0;
     B.base_instance = base_instance;
     B.c0_made = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
@@ -308,13 +397,23 @@ int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t gro
     if (B.n != p->nwrites)
         rt_fatal("vk exec: %u descriptors for a set of %u (vk_exec_bind.c and vk_pipe.c disagree)", B.n, p->nwrites);
     if (!B.n) return 1;
+    uint32_t writes = B.n;
+    if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+        if (vk_scene_on) vk_objects_bind(p, B.w, B.n);
+        if (p->push_descriptors && (p->court == COURT_STRIPE || p->court == COURT_TURF))
+            vk_court_bind(p->court, B.w, B.n);
+        uint32_t changed = changed_bindings(r, p, &B);
+        if (!changed) return 1;
+        if (p->push_descriptors) writes = changed;
+    }
     if (p->push_descriptors) {
-        vkCmdPushDescriptorSetKHR(r->cb, bp, p->layout, 0, B.n, B.w);
+        vkCmdPushDescriptorSetKHR(r->cb, bp, p->layout, 0, writes, B.w);
         return 1;
     }
     VkDescriptorSet set = vk_job_descriptor_set(r->job, p->set_layout);
     for (uint32_t i = 0; i < B.n; i++) B.w[i].dstSet = set;
     vkUpdateDescriptorSets(g_vk.dev, B.n, B.w, 0, NULL);
     vkCmdBindDescriptorSets(r->cb, bp, p->layout, 0, 1, &set, 0, NULL);
+    if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) r->graphics_set = set;
     return 1;
 }

@@ -292,6 +292,15 @@ static void show_row(CfgStore *s, const CfgRow *row) {
             for (int j = 0; j < u->nvalues; j++) listed |= !strcmp(o->choices[c].value, u->values[j]);
             if (!listed) v = o->choices[c].value;
         }
+        char number[24];
+        if (!v && o->kind == CFG_KIND_SLIDER) {
+            for (long long x = o->lo; x <= o->hi && !v; x += o->step) {
+                snprintf(number, sizeof number, "%lld", x);
+                int listed = 0;
+                for (int j = 0; j < u->nvalues; j++) listed |= !strcmp(number, u->values[j]);
+                if (!listed) v = number;
+            }
+        }
         if (v) cfg_menu_set(s, other, v, why, sizeof why);
     }
 }
@@ -382,6 +391,7 @@ static void fit_rows(Fit *f, UiMenu *m, CfgStore *s, int page) {
             int item = -1;
             for (int i = 0; i < m->nitems; i++)
                 if (m->items[i].kind == UI_IT_ROW && m->items[i].index == r) item = i;
+            if (item < 0) rt_say("selftest: ui-menu-fit: hidden row %s", row->id);
             CHECK(item >= 0);   // shown: its rules hold
             snprintf(what, sizeof what, "row %s = %s", row->id, v[k] ? v[k] : "(link)");
             fit_draw(f, m, item, what);
@@ -479,7 +489,7 @@ static void fit_upscale(Fit *f) {
     char what[160];
     gfx_upscale_set(&FAKE_UP);
     for (int e = 0; e < GFX_UPSCALER_COUNT; e++) {
-        char *argv[] = {"mtf-recomp", "--upscaler", e == GFX_UPSCALER_DLSS ? "dlss" : "fsr"};
+        char *argv[] = {"mtf-recomp", "--upscaler", e == GFX_UPSCALER_DLSS ? "dlss" : e == GFX_UPSCALER_FSR ? "fsr" : "xess"};
         CfgStore *s = store_args(3, argv);
         UiMenu m = {0};
         ui_menu_init(&m, s);
@@ -494,6 +504,8 @@ static void fit_upscale(Fit *f) {
         CHECK(item >= 0);
         for (int k = 0; item >= 0 && k < (int)(sizeof FIT_UP / sizeof *FIT_UP); k++) {
             memcpy(g_up, FIT_UP[k], sizeof g_up);
+            g_up[2] = g_up[0];
+            if (g_up[2].state == GFX_UPSCALE_READY) strcpy(g_up[2].version, "XeSS 2.0.2");
             snprintf(what, sizeof what, "row upscaler, %s this run's, engine states %d", argv[2], k);
             fit_draw(f, &m, item, what);
         }
@@ -517,11 +529,15 @@ static void t_menu_fit(Cpu *c) {
     int nlangs = ui_strings_languages(&languages);
     fh_reset(NULL);
     pad_hd_page_start(&(HdOptionsSource){.count = fh_count, .at = fh_at, .get = fh_get, .set = fh_set,
-                                         .reset = fh_reset, .status = fh_status, .version = 0x000702});
+                                         .reset = fh_reset, .status = fh_status, .version = 0x000800});
     Fit f = {0};
     for (int g = 0; g < nlangs; g++) {
         f.lang = languages[g];
         ui_strings_language(languages[g]), ui_fonts_prefer(ui_strings_face());
+        for (unsigned value = 0; value <= 100; value += 50) {
+            ui_list_begin(&f.l, 1280, 720, 1.0f);
+            CHECK(ui_view_preparing(&f.l, value) > 20.0f);
+        }
         CfgStore *s = fresh_store();
         for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
         UiMenu m = {0};
@@ -795,7 +811,7 @@ static void t_hd_page(Cpu *c) {
     ui_strings_language("en");
     uh_reset(NULL);
     pad_hd_page_start(&(HdOptionsSource){.count = uh_count, .at = uh_at, .get = uh_get, .set = uh_set,
-                                         .reset = uh_reset, .status = uh_status, .version = 0x000702});
+                                         .reset = uh_reset, .status = uh_status, .version = 0x000800});
     CfgStore *s = fresh_store();
     UiMenu m = {0};
     ui_menu_init(&m, s);
@@ -816,7 +832,7 @@ static void t_hd_page(Cpu *c) {
     ui_hd_texts(&m, UI_HD_STATUS, label, sizeof label, value, sizeof value);
     CHECK(!strcmp(value, "Player 1's controller cannot play HD rumble: ordinary rumble"));   // the bridge's line, ours
     ui_hd_texts(&m, UI_HD_CREDIT, label, sizeof label, value, sizeof value);
-    CHECK(!strcmp(label, "Powered by RenHDrum 0.7.2"));
+    CHECK(!strcmp(label, "Powered by RenHDrum 0.8.0"));
     // the other controllers: the DualSense's card with Haptics and Strength, the Xbox
     // card; a row our strings do not know shows the core's English
     act(&m, UI_ACT_DOWN, 0);
@@ -908,8 +924,12 @@ static void t_input(Cpu *c) {
     CHECK(acts_of(&in, &m, &d, 2100000000ull, a) == 1 && a[0].kind == UI_ACT_RESTORE_TAB);
     d.pad[3].buttons = PAD_R;
     CHECK(acts_of(&in, &m, &d, 2200000000ull, a) == 1 && a[0].kind == UI_ACT_TAB_NEXT);
+    d.pad[3].buttons = PAD_PLUS;
+    d.pad[0] = (UiPad){PAD_MINUS, 0, 0, 1, "xbox"};
+    CHECK_EQ(acts_of(&in, &m, &d, 2250000000ull, a), 0);
     d.pad[3].buttons = PAD_PLUS | PAD_MINUS;
     CHECK(acts_of(&in, &m, &d, 2300000000ull, a) == 1 && a[0].kind == UI_ACT_CLOSE);
+    d.pad[0] = (UiPad){0};
     d.pad[3].buttons = 0, d.pad[3].ly = PAD_STICK_MAX;            // the stick past half: up
     CHECK(acts_of(&in, &m, &d, 2400000000ull, a) == 1 && a[0].kind == UI_ACT_UP);
     d.pad[3].ly = 0;
@@ -1002,9 +1022,91 @@ static void appliers_window_size(CfgStore *s) {
 #undef SET
 }
 
+// Register the graphics settings before loading the file, in the same order as main. A pending change
+// must survive the next start without resizing a shadow map in the current game.
+// doc: docs/dev/reference/vk-backend.md#optional-scene-quality
+static void shadow_restart(void) {
+    char dir[1100], path[1200], why[192];
+    int ok = st_folder("ui-shadow", dir, sizeof dir);
+    CHECK(ok);
+    if (!ok) return;
+    plat_mkdir_p(dir);
+    snprintf(path, sizeof path, "%s/settings.toml", dir);
+    for (int run = 0; run < 3; run++) {
+        CfgStore *s = fresh_store(), *was = cfg_main_swap(s);
+        vk_live_settings();
+        CHECK(cfg_store_load(s, path));
+        CHECK_EQ(vk_shadow_hd(), run == 1);
+        if (run < 2) {
+            int row = cfg_menu_row(s, "shadow-hd");
+            CHECK_EQ(cfg_menu_set(s, row, run ? "0" : "1", why, sizeof why), CFG_SET_DONE);
+            CHECK_EQ(vk_shadow_hd(), run == 1);
+            CfgRowState st;
+            cfg_menu_row_state(s, row, &st);
+            CHECK(st.pending_restart);
+        }
+        cfg_main_swap(was);
+        cfg_store_free(s);
+    }
+}
+
+static int visible_row(CfgStore *s, const char *id) {
+    CfgRowState row;
+    cfg_menu_row_state(s, cfg_menu_row(s, id), &row);
+    return row.shown == CFG_SHOWN;
+}
+
+// A PC without vendor libraries must still be able to bypass both filters and recover its own choice.
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+static void aa_restart(void) {
+    char dir[1100], path[1200], why[192];
+    int ok = st_folder("ui-aa-restart", dir, sizeof dir);
+    CHECK(ok);
+    if (!ok) return;
+    plat_mkdir_p(dir);
+    snprintf(path, sizeof path, "%s/settings.toml", dir);
+    for (int run = 0; run < 5; run++) {
+        CfgStore *s = fresh_store(), *was = cfg_main_swap(s);
+        vk_live_settings();
+        CHECK(cfg_store_load(s, path));
+        int row = cfg_menu_row(s, "upscaler"), off = run & 1;
+        CfgChoiceItem choices[6];
+        CHECK_EQ(cfg_menu_choices(s, row, choices, 6), 2);
+        CHECK(!strcmp(choices[0].value, "game") && !strcmp(choices[1].value, "off"));
+        CHECK_EQ(vk_aa_disabled(), off);
+        CHECK_EQ(vk_fxaa_enabled(), run == 0 || run == 2);
+        CHECK_EQ(vk_smaa_level(), run == 4 ? 3 : 0);
+        CHECK_EQ(vk_scene_smaa(), run == 4);
+        CHECK(!strcmp(cfg_str("smaa"), run < 3 ? "off" : "high"));
+        CHECK(!strcmp(cfg_str("fxaa"), run < 3 ? "1" : "0"));
+        CHECK_EQ(visible_row(s, "fxaa"), !off);
+        CHECK_EQ(visible_row(s, "smaa"), !off);
+        CHECK_EQ(visible_row(s, "smaa-scene"), run == 4);
+        CHECK(visible_row(s, "scene-scale") && !visible_row(s, "upscale-quality"));
+        if (run == 2) {
+            CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "smaa"), "high", why, sizeof why), CFG_SET_DONE);
+            CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "smaa-scene"), "1", why, sizeof why), CFG_SET_DONE);
+        }
+        if (run < 4) {
+            CHECK_EQ(cfg_menu_set(s, row, off ? "game" : "off", why, sizeof why), CFG_SET_DONE);
+            CHECK_EQ(vk_aa_disabled(), off);   // the run keeps its method, the menu previews the change
+            CHECK_EQ(visible_row(s, "fxaa"), off);
+            CHECK_EQ(visible_row(s, "smaa"), off);
+            CHECK_EQ(visible_row(s, "smaa-scene"), run == 3);
+        } else {
+            CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "smaa-scene"), "0", why, sizeof why), CFG_SET_DONE);
+            CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "1", why, sizeof why), CFG_SET_DONE);
+        }
+        cfg_main_swap(was);
+        cfg_store_free(s);
+    }
+}
+
 // ---- the appliers: each live row of the menu reaches its module at once
 static void t_appliers(Cpu *c) {
     (void)c;
+    shadow_restart();
+    aa_restart();
     CfgStore *s = fresh_store(), *was = cfg_main_swap(s);
     nvn_pace_settings();
     vk_present_settings();
@@ -1015,7 +1117,17 @@ static void t_appliers(Cpu *c) {
 #define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
     CHECK(vk_fxaa_enabled());
     CHECK_EQ(vk_smaa_level(), 0);
+    CHECK(!vk_texture_af() && !vk_scene_gtao() && !vk_scene_smaa() && !vk_shadow_hd());
+    SET("texture-af", "1");
+    SET("gtao", "1");
+    SET("smaa-scene", "1");
+    CHECK(vk_texture_af() && vk_scene_gtao() && !vk_scene_smaa());
     SET("smaa", "low");
+    CHECK(vk_scene_smaa());
+    SET("texture-af", "0");
+    SET("gtao", "0");
+    SET("smaa-scene", "0");
+    CHECK(!vk_texture_af() && !vk_scene_gtao() && !vk_scene_smaa());
     CHECK_EQ(vk_smaa_level(), 1);
     SET("smaa", "medium");
     CHECK_EQ(vk_smaa_level(), 2);
@@ -1126,6 +1238,48 @@ static const char *quality_text(UiMenu *m, const char *quality) {
     return out;
 }
 
+// Also cover compatible FSR on NVIDIA and Intel. A hidden option must stay out of the help pane.
+static void vendor_choices(void) {
+    static const char *const names[] = {"dlss", "fsr", "xess"};
+    static const char *const labels[] = {"DLSS", "FSR", "XeSS"};
+    static const CfgCapability caps[] = {CFG_CAP_DLSS, CFG_CAP_FSR, CFG_CAP_XESS};
+    for (int vendor = 0; vendor < 3; vendor++) {
+        CfgStore *s = fresh_store();
+        int up = cfg_menu_row(s, "upscaler");
+        cfg_store_capability(s, caps[vendor], has_all, NULL);
+        cfg_store_capability(s, CFG_CAP_FSR, has_all, NULL);
+        cfg_store_capability(s, CFG_CAP_UPSCALE_AUTO, has_all, NULL);
+        for (int k = 0; k < 3; k++)
+            g_up[k] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .preferred = k == vendor};
+        UiMenu m = {0};
+        ui_menu_init(&m, s);
+        char text[2048], why[128];
+        ui_menu_value_help(&m, up, text, sizeof text);
+        CHECK(cfg_menu_offered(s, up, "auto"));
+        for (int k = 0; k < 3; k++) {
+            int offered = k == vendor || k == GFX_UPSCALER_FSR;
+            CHECK_EQ(cfg_menu_offered(s, up, names[k]), offered);
+            CHECK_EQ(strstr(text, labels[k]) != NULL, offered);
+            if (!offered) {
+                CHECK_EQ(cfg_menu_set(s, up, names[k], why, sizeof why), CFG_SET_BAD_VALUE);
+                continue;
+            }
+            CHECK_EQ(cfg_menu_set(s, up, names[k], why, sizeof why), CFG_SET_DONE);
+            CHECK(visible_row(s, "upscale-quality") && !visible_row(s, "scene-scale"));
+            CHECK(!visible_row(s, "fxaa") && !visible_row(s, "smaa") && !visible_row(s, "smaa-scene"));
+            CHECK_EQ(visible_row(s, "dlss-model"), k == GFX_UPSCALER_DLSS);
+            CHECK_EQ(visible_row(s, "upscale-sharpness"), k == GFX_UPSCALER_FSR);
+        }
+        CHECK_EQ(cfg_menu_set(s, up, "auto", why, sizeof why), CFG_SET_DONE);
+        ui_menu_value_text(&m, up, text, sizeof text);
+        CHECK(strstr(text, labels[vendor]));
+        CHECK(!visible_row(s, "dlss-model") && !visible_row(s, "upscale-sharpness"));
+        ui_menu_free(&m);
+        cfg_store_free(s);
+    }
+    memset(g_up, 0, sizeof g_up);
+}
+
 static void t_upscale(Cpu *c) {
     (void)c;
     char was[16], text[2048], why[128];
@@ -1134,6 +1288,7 @@ static void t_upscale(Cpu *c) {
     gfx_perf_set(&gfx_null_perf);   // no picture yet: the output's size comes from output-lines
     gfx_upscale_set(&FAKE_UP);
     ui_strings_language("en");
+    vendor_choices();
     char *game[] = {"mtf-recomp", "--output-lines", "1080"};
     CfgStore *s = store_args(3, game);
     UiMenu m = {0};
@@ -1156,8 +1311,7 @@ static void t_upscale(Cpu *c) {
     g_up[0] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU};
     g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_NOT_INSTALLED};
     CHECK(help_line(&m, "DLSS: cannot run here: this graphics card does not support it."));
-    CHECK(help_line(&m, "FSR: files not installed. The setup program downloads them into the vendor-libs folder beside "
-                        "the game once you accept AMD's licence."));
+    CHECK(help_line(&m, "FSR: files missing. Install via Setup (AMD licence)."));
     g_up[0].why = GFX_UPSCALE_WHY_DRIVER, g_up[1].why = GFX_UPSCALE_WHY_SYSTEM;
     CHECK(help_line(&m, "DLSS: cannot run here: the graphics driver is too old or lacks a part it needs: update the "
                         "driver."));
@@ -1173,6 +1327,7 @@ static void t_upscale(Cpu *c) {
     CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_DONE);
     ui_menu_value_help(&m, q, text, sizeof text);
     CHECK(!strcmp(text, ui_str("ui.upscale.native.dlss")));
+    CHECK(!strcmp(quality_text(&m, "native"), "DLAA · 1920 × 1080"));
     CHECK(!strcmp(quality_text(&m, "balanced"), "Balanced · 1114 × 626"));
     CHECK(!strcmp(quality_text(&m, "performance"), "Performance · 960 × 540"));
     g_up_answers = 1;
@@ -1180,6 +1335,24 @@ static void t_upscale(Cpu *c) {
     CHECK(!strcmp(quality_text(&m, "quality"), "Quality · 1903 × 1071"));
     CHECK(help_line(&m, "DLSS: can run here (the driver's choice of model)."));   // shown, not this run's: not chosen
     g_up_answers = 0;
+    CHECK_EQ(cfg_menu_set(s, up, "xess", why, sizeof why), CFG_SET_DONE);
+    CHECK(!strcmp(quality_text(&m, "native"), "XeSS Native AA · 1920 × 1080"));
+    ui_menu_value_help(&m, q, text, sizeof text);
+    CHECK(!strcmp(text, ui_str("ui.upscale.native.xess")));
+    CHECK(!strcmp(quality_text(&m, "quality"), "Quality · 1129 × 635"));
+    CHECK(!strcmp(quality_text(&m, "balanced"), "Balanced · 960 × 540"));
+    CHECK(!strcmp(quality_text(&m, "performance"), "Performance · 835 × 470"));
+    g_up[2] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .preferred = 1, .drawing = 1, .render_w = 960,
+                                 .render_h = 540, .output_w = 1920, .output_h = 1080};
+    CHECK(ui_upscale_frame(text, sizeof text) && !strcmp(text, "XeSS · 960 × 540 → 1920 × 1080"));
+    g_up[2].render_w = 1920, g_up[2].render_h = 1080;
+    CHECK(ui_upscale_frame(text, sizeof text) && !strcmp(text, "XeSS Native AA · 1920 × 1080"));
+    CHECK_EQ(cfg_menu_set(s, up, "auto", why, sizeof why), CFG_SET_DONE);
+    CHECK(!strcmp(quality_text(&m, "native"), "XeSS Native AA · 1920 × 1080"));
+    ui_menu_value_text(&m, up, text, sizeof text);
+    CHECK(strstr(text, "XeSS") != NULL);
+    g_up[2] = (GfxUpscaleStatus){0};
+    CHECK(!ui_upscale_frame(text, sizeof text));
     // FSR this run's engine: Native is Native AA; FSR's shares; waiting, drawing, refused with the fallback said
     char *fsr[] = {"mtf-recomp", "--upscaler", "fsr", "--output-lines", "1080"};
     CfgStore *f = store_args(5, fsr);
@@ -1187,14 +1360,13 @@ static void t_upscale(Cpu *c) {
     ui_menu_init(&mf, f);
     ui_menu_value_help(&mf, q, text, sizeof text);
     CHECK(!strcmp(text, ui_str("ui.upscale.native.fsr")));
-    CHECK(!strcmp(quality_text(&mf, "native"), "Native · 1920 × 1080"));
+    CHECK(!strcmp(quality_text(&mf, "native"), "FSR Native AA · 1920 × 1080"));
     CHECK(!strcmp(quality_text(&mf, "balanced"), "Balanced · 1129 × 635"));
     CHECK(!strcmp(quality_text(&mf, "ultra-performance"), "Ultra performance · 640 × 360"));
     ui_menu_value_help(&mf, q, text, sizeof text);
     CHECK(strcmp(text, ui_str("ui.upscale.native.fsr")));   // Native's own words only on Native
     g_up[0] = g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY};
-    CHECK(help_line(&mf, "FSR: chosen and ready (FSR), but it does not draw yet in this version: the picture is the "
-                         "game's own."));
+    CHECK(help_line(&mf, "FSR: ready (FSR), waiting for a 3D scene."));
     g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_READY, .drawing = 1, .version = "FSR 3.1.6"};
     CHECK(help_line(&mf, "FSR: drawing the 3D scene (FSR 3.1.6)."));
     g_up[1] = (GfxUpscaleStatus){.state = GFX_UPSCALE_REFUSED, .why = GFX_UPSCALE_WHY_GPU};
@@ -1206,6 +1378,30 @@ static void t_upscale(Cpu *c) {
     CHECK(help_line(&mf, "DLSS: verificando se funciona aqui…"));
     CHECK(help_line(&mf, "FSR: não funciona aqui: esta placa de vídeo não o suporta. Nesta execução a imagem é a do "
                          "próprio jogo; sua escolha continua salva."));
+    // A PC advertising only NVIDIA never shows either other technology, even in the detail pane.
+    char *local[] = {"mtf-recomp"};
+    CfgStore *one = store_args(1, local);
+    cfg_store_capability(one, CFG_CAP_FSR, NULL, NULL);
+    cfg_store_capability(one, CFG_CAP_XESS, NULL, NULL);
+    UiMenu dropdown = {0};
+    ui_menu_init(&dropdown, one);
+    ui_menu_value_help(&dropdown, up, text, sizeof text);
+    CHECK(strstr(text, "DLSS") && !strstr(text, "FSR") && !strstr(text, "XeSS"));
+    act(&dropdown, UI_ACT_TAB, 1);
+    for (int k = 0; k < 8 && focused_row(&dropdown) != up; k++) act(&dropdown, UI_ACT_DOWN, 0);
+    CHECK_EQ(focused_row(&dropdown), up);
+    act(&dropdown, UI_ACT_RIGHT, 0);   // Off still has scene scale
+    CHECK_EQ(focused_row(&dropdown), up);
+    act(&dropdown, UI_ACT_RIGHT, 0);   // Automatic removes scene scale above the method
+    CHECK_EQ(focused_row(&dropdown), up);
+    act(&dropdown, UI_ACT_RIGHT, 0);
+    CHECK_EQ(focused_row(&dropdown), up);
+    CHECK_EQ(cfg_menu_set(one, cfg_menu_row(one, "output-lines"), "1080", why, sizeof why), CFG_SET_DONE);
+    CHECK(!strcmp(quality_text(&dropdown, "native"), "DLAA · 1920 × 1080"));
+    act(&dropdown, UI_ACT_DEFAULT, 0);
+    CHECK_EQ(focused_row(&dropdown), up);
+    ui_menu_free(&dropdown);
+    cfg_store_free(one);
     // no output-lines number: the game's own 2560 x 1440
     uint32_t w, h;
     ui_upscale_output(&m, &w, &h);

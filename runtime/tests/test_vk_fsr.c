@@ -133,8 +133,9 @@ static uint32_t dispatch(void **ctx, FfxHeader *header) {
     CHECK(d->motion_scale[0] == v->motion_scale[0] && d->motion_scale[1] == v->motion_scale[1]);
     CHECK(d->jitter[0] == v->jitter[0] && d->jitter[1] == v->jitter[1]);
     CHECK(d->vertical_fov == v->vertical_fov && d->meters == v->meters_per_unit);
-    CHECK(d->near_plane == (v->depth_direction == VIEW_NEAR_AT_ONE ? FLT_MAX : v->near_plane));
-    CHECK(d->far_plane == (v->depth_direction == VIEW_NEAR_AT_ONE ? v->near_plane : v->far_plane));
+    float far = v->planes == VIEW_INFINITE_FAR ? FLT_MAX : v->far_plane;
+    CHECK(d->near_plane == (v->depth_direction == VIEW_NEAR_AT_ONE ? far : v->near_plane));
+    CHECK(d->far_plane == (v->depth_direction == VIEW_NEAR_AT_ONE ? v->near_plane : far));
     CHECK_EQ(d->flags, v->domain == VIEW_LINEAR ? 0 : FFX_SRGB);
     fake.last = ((History *)*ctx)->serial;
     fake.evaluations++;
@@ -271,6 +272,47 @@ static void pending_retirement(void) {
     CHECK_EQ(fake.destroys, destroyed + 1);
 }
 
+// Only the first complete matching view may take a prepared context. No dummy images go to AMD.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+static void first_camera(void) {
+    VkExtent2D size = {1024, 640};
+    for (int i = 0; i < 7; i++) {
+        ViewInput v = camera(1, i == 1 ? (VkExtent2D){900, 576} : size);
+        if (i != 4) v.depth_direction = VIEW_NEAR_AT_ZERO;
+        if (i == 6) v.planes = VIEW_FINITE_FAR, v.far_plane = 700;
+        unsigned before = fake.creates, calls = fake.evaluations;
+        uint64_t pending = session.pending;
+        fake.deny_create = i == 2;
+        if (i == 5) __atomic_store_n(&fake.hold, 2, __ATOMIC_RELEASE);
+        int started = vk_view_prepare(&session, &vk_view_fsr, size);
+        if (i != 5) vk_fsr_join();
+        CHECK(started);
+        CHECK(!vk_view_prepare(&session, &vk_view_fsr, size));
+        CHECK_EQ(fake.evaluations, calls);
+        fake.deny_create = 0;
+        if (i == 5) {
+            // A slow builder can be retired before the first real frame. Neither collect nor
+            // evaluation waits for it, or this test would hang.
+            CHECK(!vk_view_evaluate(&session, &vk_view_fsr, NULL, &v));
+            vk_view_close(&session);
+            vk_fsr_collect(0);
+            __atomic_store_n(&fake.hold, 0, __ATOMIC_RELEASE);
+            vk_fsr_join();
+        } else if (i != 3) {
+            CHECK(submit(&v, true));
+            CHECK_EQ(fake.creates - before, i == 0 || i == 2 ? 1 : 2);
+            CHECK_EQ(session.pending - pending, i == 0 ? 0 : 1);
+            CHECK_EQ(fake.evaluations, calls + 1);
+            unsigned flags = FFX_HDR | FFX_AUTO_EXPOSURE | (i == 4 ? FFX_INVERTED : 0);
+            CHECK_EQ(fake.flags, i == 6 ? flags : flags | FFX_INFINITE);
+        }
+        vk_view_close(&session);
+        vk_fsr_collect(UINT64_MAX);
+        CHECK(vk_fsr_ready() && !session.first.provider);
+        CHECK_EQ(fake.creates, fake.destroys + 1);    // only the size-query probe
+    }
+}
+
 static void t_fake(Cpu *cpu) {
     PFN_vkCmdPipelineBarrier2 saved = vkCmdPipelineBarrier2;
     vkCmdPipelineBarrier2 = barriers;
@@ -333,6 +375,7 @@ static void t_fake(Cpu *cpu) {
         CHECK(!vk_view_fsr.render_size((VkExtent2D){1351, 777}, &render));
         check_extent(render, (VkExtent2D){0});
         fake.invalid_size = 0;
+        if (fake.mode == 0) first_camera();
         if (fake.mode == 1) cameras();
         if (fake.mode == 3) pending_retirement();
         if (fake.mode == 2) {

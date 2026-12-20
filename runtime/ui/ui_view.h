@@ -15,6 +15,7 @@ typedef struct {
 
 // Draws the menu into l (begun by the caller at the window's size and the menu size's zoom).
 void ui_view_draw(UiList *l, UiMenu *m, const UiViewOptions *o);
+float ui_view_preparing(UiList *l, unsigned percent);
 // The last draw's room in the detail pane under the focused item's title and help, above its facts, in virtual units:
 // below 0, the help ran into the facts or out of the pane (the self-test ui-menu-fit checks it).
 float ui_view_detail_room(void);

@@ -1,4 +1,4 @@
-// The helper thread of --vk-pools-lazy 2: the pools the CPU can access, imported one at a time in the order the game
+// The helper thread of --vk-pools-lazy 2: queued pools are imported one at a time in the order the game
 // made them, below normal priority, so the game's loader threads do not wait for the driver's host-memory import (it
 // walks and pins the pages under a lock of the driver's, and the replay thread queued on it: plano-25). The queue
 // holds tickets, not pointers: vk_pool.c's table moves its entries, and a pool may be finalized or imported at its

@@ -68,14 +68,26 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_fsr.c/.h` | Probes FidelityFX on a worker, picks AMD's offered version and asks it for render sizes |
 | `vk_fsr_internal.h` | Exposes the device session to its camera implementation |
 | `vk_fsr_view.c` | One FidelityFX context per eligible camera, created on a worker, dispatched and retired by fence |
+| `vk_ffx_storage.c` | Supplies matching floating-point storage formats for the 3.1.6 Vulkan implementation |
+| `vk_xess.c/.h`, `vk_xess_internal.h` | Intel XeSS-SR Vulkan ABI, optional library, feature requests, size probes and status |
+| `vk_xess_view.c` | Intel per-camera creation, dispatch, reset and retirement |
+| `vk_scene.c/.h`, `vk_scene_gpu.c` | Identify the linear scene, camera and cuts, build temporal inputs, publish before post-processing |
+| `vk_scale.c/.h` | Render compatible scene attachments at the requested internal resolution |
+| `vk_motion.c/.h` | Canonical motion variants, the local warm-up hints and background compiler |
+| `vk_program_index.c` | The graphics stages of a program, unsigned inputs and pass roles from the player's shader archives. |
+| `vk_objects.c/.h` | Reproject moving solids with their previous position data at equal depth |
+| `vk_court.c/.h` | Integrate thin painted geometry in the colour buffer before lighting |
+| `vk_post.c/.h` | Shared post-processing images and pipelines |
 | `vk_ffx.c/.h` | Locates AMD's loader and upscaler pair and binds the FidelityFX API |
 | `vk_vendor_lib.c/.h` | Where a vendor library is looked for (`vendor-libs/`, beside the program) |
-| `vk_upscale.c` | The engines as the settings menu sees them (`gfx_upscale.h`), and the capabilities `dlss` and `fsr` from their probes (`vk-backend.md#the-upscaler-row`) |
+| `vk_upscale.c` | The engines as the settings menu sees them (`gfx_upscale.h`), and the capabilities `dlss`, `fsr`, `xess` and `upscale-auto` from their probes (`vk-backend.md#the-upscaler-row`) |
 | `vk_view_pass.c/.h` | Recognises scene writers and readers through the present crop on the replay thread |
 | `vk_viewport.c` | A viewport past the device's limits: the target's extent and the clip-space correction the program applies (`vk-caps.md#viewport-limits`) |
 | `vk_exec_indirect.c` | Indirect draws: what each needs from the device, then the commands that read their arguments from the game's memory |
 | `vk_state.c`, `vk_sampler.c` | NVN state objects as the driver lays them out; samplers |
+| `vk_tex_source.c` | Bounds a texture read to its pool, gathers disjoint pages and verifies zero contents |
 | `vk_tex.c`, `vk_swz.c`, `vk_astc.c/.h`, `vk_format.c` | Textures, the block-linear order, ASTC (ported), formats (`vk-formats.md`) |
+| `vk_tex_index.c/.h` | Exact and overlapping storage ranges under the texture lock |
 | `vk_tex_gc.c` | Textures given back with their pools: the live pools, the release posted to the replay thread, the images waiting for the GPU (`vk-memory.md#textures-given-back`) |
 | `vk_astc_workers.c` | Shares large ASTC uploads between the replay thread and sleeping decoder workers |
 | `vk_tex_prefetch.c/.h` | `--vk-tex-prefetch 1`: compressed textures queued at their registration, their contents prepared by helper threads, their images made by the replay thread within a present's budget (`vk-formats.md#prepared-ahead`) |
@@ -89,9 +101,12 @@ other way round (the composition root, `app/main.c`, makes it).
 | `vk_pipe_prewarm.c` | The listed pipelines made ahead of their draws on background threads at the start: this PC's key list and the shipped list, each pipeline once (`vk-pipelines.md#made-ahead`) |
 | `vk_pipe_states.c` | The shipped pipeline list (`assets/pipeline-states/`): its text read and written, its depth formats for this device, where it is found (`vk-pipelines.md#the-shipped-list`) |
 | `vk_mem.c`, `vk_pool.c` | Device memory, upload arenas, the game's pools: import, mirrors, copies (`vk-memory.md`) |
+| `vk_pool_reads.h` | Reuse mirror reads within a recording without retaining pointers into the import table |
 | `vk_pool_import.c/.h` | `--vk-pools-lazy 2`: the helper thread that imports the CPU-accessible pools in the order made, and its queue (`vk-memory.md#lazy-import`) |
 | `vk_latency.c/.h`, `vk_reflex.c`, `vk_anti_lag.c` | Driver latency: Reflex and Anti-Lag 2 providers, submit and present ids (`latency.md`) |
 | `vk_present.c`, `vk_present_slot.c/.h`, `vk_present_mode.c`, `vk_window_size.c`, `vk_gputime.c` | Presenting, the present mode picked from the surface's, the window's size (`window.md#the-size`), screenshots, frame statistics, GPU time (`vk-present.md`) |
+| `vk_blit.c` | Filtered 2D copies into R11G11B10F colour attachments where direct blits are unavailable |
+| `vk_screen.c` | Construction of single-colour host pipelines for copies and overlay draws |
 | `vk_overlay.c` | The overlay drawn over the presented picture: its pipeline, buffers and textures (`ui.md#the-vulkan-overlay`) |
 | `vk_live.c` | The Advanced settings applied at once: each applier and what it reads back (`vk-backend.md#settings-applied-at-once`) |
 | `vk_temporal.c/.h` | Record the temporal census on the replay thread and own its run-local TSV |
@@ -123,7 +138,8 @@ start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy 2`, up to se
 | Wait (Vulkan) | Where | Why |
 |---|---|---|
 | a fence or sync's value | `vk_sync.c` `vk_sync_wait` (guest threads through `be_wait`; `nvnQueueFinish`, `nvnSyncWait`) | the value completes when the completion thread has seen the GPU finish that job and written its posts |
-| the next job | `vk_sync.c` replay thread | nothing queued: it sleeps until a guest thread queues one |
+| the next job | `vk_sync.c` replay thread | waits on `g_queued` until the first item arrives or shutdown starts |
+| a submitted job | `vk_sync.c` completion thread | waits on `g_submitted_jobs` until the first submission arrives or replay has drained and stopped |
 | the GPU | `vk_sync.c` completion thread, `vkWaitSemaphores` on the job's timeline value (1 s steps; a lost GPU ends the run) | posts (reports, events, copy mode's write-backs) are written only after the GPU's work |
 | CPU texel access | `vk_tex.c` `read_texels`/`write_texels` through `vk_sync_on_replay` (a guest thread) | the image belongs to the replay thread: the copy runs there, in stream order |
 | a texture filled by a buffer copy | `vk_tex.c` `vk_tex_stale` (replay thread) | the copy's job must complete before memory is read for the image |
@@ -143,8 +159,10 @@ start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy 2`, up to se
 | the helper at the end | `vk_pool.c` `vk_pool_destroy` -> `vk_pool_bg_stop` (the end of a run, a restart of the back end) | it finishes the import it is in and is joined before the pools' table is freed; never from the helper itself (it is one of the back end's own threads) |
 | the next texture to prepare (`--vk-tex-prefetch 1`) | `vk_tex_prefetch.c` `helper_main` (`vk-tex-prefetch`): a condition wait (`g_work` with `g_lock`), timed at 2 ms while the oldest queued textures wait for the GPU to complete the jobs queued before their registration (each submission's start wakes them too) | nothing queued, the prepared bytes at the cap, or a registration's earlier jobs not done yet (memory is read only after them) |
 | a pool finalized while a texture in it is read | `vk_tex_prefetch.c` `pool_gone` (a guest thread in `be->pool`, holding no front-end lock): a condition wait (`g_done` with `g_lock`) | a helper preparing one of its textures stops at its next strip and lets go; the replay thread making its image or taking its contents lets go once recorded; the game frees nothing being read; counted, with the time, in the end line (`vk-formats.md#prepared-ahead`) |
-| an engine's size query, and its stop | `vk_dlss.c` and `vk_fsr.c` `size_lock`: the menu's thread (`vk_upscale.c` `render_size`) and the replay thread ask the engine for a render size while holding it; `vk_dlss_stop` and `vk_fsr_stop` take it to mark the engine off and detach what the query uses | a query never runs on parameters or a context being freed; held for one driver call |
-| the menu's kept sizes | `vk_upscale.c` `g_lock`: taken around a size query (above, inside it) and by `vk_upscale_forget` at an engine's stop | the menu draws every frame and asks each quality once; a leaf lock but for the engine's `size_lock` taken inside it |
+| Engine calls and shutdown | `vk_dlss.c` `api_lock` serialises menu queries with replay calls after publication. `vk_fsr.c` holds `size_lock` around size queries. Each engine detaches its context under its own lock. | Query parameters remain live during the call. The exclusive NGX probe takes `g_qlock` only for its private submit and releases it before its fence wait. |
+| Cached menu sizes | `vk_upscale.c` `g_lock` wraps a size query and `vk_upscale_forget` | The menu can ask every frame and query the engine once per size and quality. |
+| Motion variants | `vk_motion.c` holds its lock for the entry table and queue only. It removes an item before doing any driver work. | No cache, layout or GPU lock is taken inside it. Replay reads a completed program by acquire after the worker's release. |
+| Post-processing | `vk_post.c` worker owns optional program creation, replay joins it on first use | Shutdown joins any remaining job before `vk_smaa_stop`. The worker does no queue submission. |
 | the helpers at the end | `vk_backend.c` `be_finish` -> `vk_tex_prefetch_stop`, after `vk_sync_stop` (the end of a run, a restart of the back end) | each stops at its next strip and is joined before the entries are freed; the replay thread is already stopped, so no image is being made; never from a helper itself (they are the back end's own threads) |
 
 `vk_view_pass.c` owns its frame observations and provider session on the replay thread. It takes no locks: the
@@ -162,8 +180,10 @@ and `vk_tex_gc.c`'s `g_lock` (the live pools, the images waiting for the GPU) ar
 `vk_tex_gc.c` takes its lock alone everywhere else and calls `vk_tex_detach` and `vk_tex_free` without it; the other
 Vulkan locks (`vk_mem.c`, `vk_pool.c`, `vk_present.c`, `vk_pipe_keys.c`: its list, released before the file is written)
 guard their own tables, are taken alone and never held across a wait or a call into the front end. `vk_upscale.c`'s
-`g_lock` is taken before an engine's `size_lock` (`vk_dlss.c`, `vk_fsr.c`), never the other way round: an engine's
-stop lets its `size_lock` go before it calls `vk_upscale_forget`. `vk_pool.c`'s
+`g_lock` precedes the engine lock (`api_lock` for NGX, `size_lock` for FidelityFX). Either NGX
+builder can take `g_qlock` inside `api_lock` for its private submit. Release the queue lock before
+waiting for the fence. The replay thread joins the builder outside both locks. Shutdown drops
+the engine lock before calling `vk_upscale_forget`. `vk_pool.c`'s
 `g_lock` and `vk_pool_import.c`'s `g_tlock` (the helper's queue) are never held together: a pool goes into the table
 under `g_lock` and its ticket into the queue after `g_lock` is let go; the helper takes a ticket under `g_tlock`, lets
 it go, then takes `g_lock`. `g_import_cond` is waited on with `g_lock`, which the wait lets go; with

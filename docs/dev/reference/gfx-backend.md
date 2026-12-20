@@ -32,6 +32,9 @@ CPU code or a GPU command. The composition root points the video area's write ho
 counts the ones outside any pool (the decoder's own image pools); the exit report gives both counts. One back end is active, chosen by the composition root before the boot (`--gpu`); calls come
 from guest threads, with the front end's work lock held for submit, fence and present, so they arrive in submission
 order. A back end reads guest memory through `gfx_gpu_to_host` (the front end's pool table, sparse pages included).
+A contiguous read can end at a 64 KiB page boundary. For multi-page textures `gfx_gpu_virtual_bytes`
+gives the length remaining in that pool even when the first page is absent. The replayer implements
+the same two queries. See [virtual textures](vk-formats.md#virtual-textures).
 
 ### The null back end
 
@@ -125,9 +128,10 @@ The GPU runs the work; nothing is recorded.
 
 ## How to test it
 
-- Self-test `gfx-capture` (`runtime/tests/test_gfx.c`): the self-tests before it run inside a capture of 2 frames;
-  the file is read back record by record: names first, the pools, two sparse mappings (the refused request wrote
-  none), one shader and two programs, one submission, the guest memory its copy read, two presents, the END record.
+- The `gfx-capture` self-test in `runtime/tests/test_gfx.c` reads back two captured frames. It checks that the names
+  come first and a virtual page maps to the second physical page, then the first, then no page. The refused
+  request contributes no record. It also checks the pools, three shaders, four programs, one submission, the
+  memory the copy read, the two presents and the END record.
 - Self-test `gfx-nvn-submit`: the null back end's value report and buffer copy (`frame-pipeline.md#how-to-test-it`).
 - Self-test `gfx-nvn-pools`: `nvn_host_wrote` inside a pool reaches the back end, outside one is only counted;
   `gfx-capture` reads the HOSTWRITE record back. `video-pools` checks the addresses and sizes the video area reports.

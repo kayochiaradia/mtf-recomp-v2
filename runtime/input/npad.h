@@ -83,8 +83,8 @@ void npad_choose(int player, NpadChoice choice, const char *id);
 // The devices present at the start have been found (the gamepads' first scans): a chosen device not connected is said
 // in the log and its player is automatic until it connects; the automatic controllers seated meanwhile take the lowest
 // free npads again. Once per run; the later calls do nothing.
-void npad_choices_settle(void);
-int npad_choices_settled(void);   // 1 once npad_choices_settle ran
+void npad_choices_settle(int scanning);   // SDL can still discover a reconnecting controller when scanning
+int npad_start_look_ready(void);   // a startup lookup can commit to the current icon family
 
 // ---- player 1's controller, for the button icons (input.c, input_player1_look; input.md#for-button-icons)
 typedef struct {
@@ -106,19 +106,6 @@ uint32_t npad_player1_changes(void);
 // Plays v[0] and v[1] on the left and right of player 1's controller, as the game's values for No1 would be played
 // (RenHDrum or the motors), unless the vibration setting is off: HD rumble's test vibration (pad_hd_page.c).
 void npad_player1_vibrate(const PadVibration v[2]);
-
-// ---- the overlay menu's hold (input.h input_filter_set): each device's sample of a round, before the npads read it
-typedef struct {
-    const char *family;   // PadDevice.family
-    int slot;             // the device's entry (stable while it is connected)
-    int connected;
-    uint64_t buttons;     // PAD_* bits
-    int32_t lx, ly;       // the left stick, up and right positive
-} NpadSample;
-// 1: the sample is taken from the game (nothing held, sticks centred). Called on the sampling thread with npad.c's
-// lock held: it must only record and decide.
-typedef int (*NpadFilter)(void *ctx, const NpadSample *s);
-void npad_filter_set(NpadFilter fn, void *ctx);   // NULL: none
 
 // How long the controllers have been left alone: the sampling rounds' time since a round found a button held or a stick
 // tilted on any connected controller (before the menu's hold), UINT64_MAX when none ever was. The desktop's

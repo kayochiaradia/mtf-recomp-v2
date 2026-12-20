@@ -68,6 +68,17 @@ controller is on it. An empty numbered slot means the game is waiting for that p
 players are), or B to cancel, which the game takes as the console's cancel (a match ends, for example). While that
 screen is up the game itself reads no controller.
 
+### Change the order during play
+
+Open **Settings** with F1 or press Plus and Minus together on one controller. Go to **Controls > Players**.
+Under **Current session**, move a stick to light up the matching player number. Select the controller with A,
+Enter or a click. Then select another player to swap, or an available place to move there. B or Esc cancels.
+If someone disconnects while you choose, select the controller again.
+
+A controller with a stable identity keeps the new place when it reconnects in this session. The keyboard that
+shares player 1 stays there. The game manages split Joy-Cons and pairing while its controller screen is open.
+The **After a restart** rows below the current players control the saved assignments.
+
 ## Choosing who plays
 
 To give a player a particular controller, whatever order they connect in:

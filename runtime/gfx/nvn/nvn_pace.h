@@ -27,6 +27,9 @@ typedef struct {
     // up); the sum of the moves (negative: earlier)
     uint64_t moved_earlier, moved_later, held;
     int64_t moved_ns;
+    // One display period: 0 is NVN_PERIOD_NS (60 Hz); the window sets the step rate's before each present (a match at
+    // N steps a second shows N pictures a second, frame-pipeline.md#pacing-above-60)
+    uint64_t period;
 } NvnPace;
 
 // fixed: the display time of a present at now with the window's present interval: interval 0 shows at once; on time,
@@ -37,6 +40,10 @@ uint64_t nvn_pace_slot(NvnPace *p, uint64_t now, int interval);
 // show target after now, which becomes the phase; one on time takes that slot moved toward now + target by
 // 1/NVN_FOLLOW_GAIN of the difference, at most NVN_FOLLOW_STEP_NS, unless acquire_waited (its slot stays on the grid).
 uint64_t nvn_pace_follow(NvnPace *p, uint64_t now, int interval, uint64_t target, int acquire_waited);
+// The present after steps without a picture (draw_skip.h), in either mode: on time, its slot on the grid; late, target
+// after now, the phase from now on (follow's late rule: no picture held a period more while the game catches up).
+// doc: docs/dev/reference/frame-pipeline.md#pacing-after-steps-without-a-picture
+uint64_t nvn_pace_after_skip(NvnPace *p, uint64_t now, int interval, uint64_t target);
 // follow's target for a recent cost (the back end's present-to-GPU-done 95th percentile; 0: not known yet).
 uint64_t nvn_pace_target(uint64_t cost_ns);
 

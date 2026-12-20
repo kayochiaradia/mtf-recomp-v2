@@ -12,12 +12,13 @@ The [boot measurements](../boot.md#routes) describe save prerequisites and the s
 | `main-menu.txt`, `main-menu-new-save.txt` | Reach the main menu with an existing or a new save. |
 | `main-menu-vk.txt`, `main-menu-vk-validation.txt` | Reach the main menu with Vulkan, with timings for normal or validation runs. |
 | `menu-advanced-vk.txt`, `menu-match-vk.txt` | Exercise the settings menu on the title screen and during a match. |
+| `menu-quality-vk.txt` | Toggle the four scene effects during practice and defer the shadow restart. |
 | `menu-restart-vk.txt`, `menu-restore-vk.txt` | Exercise restart and restore actions in settings. |
 | `perf-monitor-vk.txt` | Exercise the performance monitor. |
 | `practice-vk.txt`, `practice-pause-vk.txt` | Reach the practice court and its pause prompt. |
 | `tournament-vk.txt`, `tournament-serve-vk.txt` | Reach the first tournament match and play a serve. |
 
-The settings-menu routes (`menu-*-vk.txt`, `perf-monitor-vk.txt`) press the keys the menu took when each was built
+Except for `menu-quality-vk.txt` (2026-12-17), the settings-menu routes (`menu-*-vk.txt`, `perf-monitor-vk.txt`) press the keys the menu took when each was built
 (2026-12-08 and 12-09). Since then the menu changed: plano-23 stage 1 (2026-12-11) opens it on a new first tab, Display
 (seven tabs: Display, Graphics, Sound, Controls, Game, Interface, Advanced), V-Sync follows Full screen and (stage 2,
 out of full screen) Window size, and the Advanced tab starts with Picture timing and has no Missing shaders or Vulkan

@@ -43,7 +43,10 @@ void folders_decide(const char *exe_dir, const char *launcher_data, Folders *out
                 out->data[n - 1] = 0;
         } else {
             out->situation = FOLDERS_INSTALLED;
-            snprintf(out->data, sizeof out->data, "%s", exe_dir);
+            // A double-click after --prepare has no launcher environment. A directory alone may just be
+            // a cache from an earlier failed boot. Follow the same completed installation as Setup --status.
+            int nested = !has(exe_dir, "game/ready.json", 1) && has(exe_dir, "recompdata/game/ready.json", 1);
+            snprintf(out->data, sizeof out->data, "%s%s", exe_dir, nested ? "/recompdata" : "");
         }
         return;
     }

@@ -22,8 +22,9 @@ controller has its A. PlayStation controllers have shapes, so their icons follow
 
 The icons are chosen once, when the game starts: the game keeps each icon it has drawn, so changing controllers during
 a run would mix two kinds. Plug the controller in before starting the game; if you change it later, the next start
-shows the new one (the log says so). At the start the game may wait up to a few seconds for the computer to find its
-gamepads (usually about half a second).
+shows the new one (the log says so). Automatic icons allow up to eight seconds at startup for a Bluetooth controller
+to reconnect. If you are playing on the keyboard, pressing a mapped key ends the extra wait. An explicitly selected
+icon family skips controller discovery for the font.
 
 `--button-glyphs <value>` (or `MTF_BUTTON_GLYPHS`) picks a set instead of following the controller:
 

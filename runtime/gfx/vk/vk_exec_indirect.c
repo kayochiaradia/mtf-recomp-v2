@@ -90,8 +90,8 @@ static int bind_indices(VkRec *r, const Draw *d) {
                      "aligned to its index size: skipped", (unsigned long long)d->index_addr);
         return 0;
     }
-    vkCmdBindIndexBuffer(r->cb, sp.buf, sp.off, isz == 1 ? VK_INDEX_TYPE_UINT8_EXT : isz == 2 ? VK_INDEX_TYPE_UINT16
-                                                                                         : VK_INDEX_TYPE_UINT32);
+    vk_exec_bind_index(r, sp.buf, sp.off, isz == 1 ? VK_INDEX_TYPE_UINT8_EXT : isz == 2 ? VK_INDEX_TYPE_UINT16
+                                                                                       : VK_INDEX_TYPE_UINT32);
     return 1;
 }
 

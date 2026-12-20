@@ -20,6 +20,7 @@ pub struct Row {
 #[derive(Debug)]
 pub struct Offer {
     pub id: String,
+    pub name: String,
     pub caption: String,
     pub license: String,
     pub url: String,
@@ -153,18 +154,16 @@ pub fn snapshot(m: &Model, o: &Options, t: &Texts) -> Snapshot {
         .values()
         .map(|offer| {
             let size = format!("{:.1}", offer.total_bytes as f64 / 1048576.);
-            let caption = fill(
-                t,
-                "accept",
-                &[("license", &offer.license), ("engine", &offer.engine.to_uppercase()), ("size", &size)],
-            );
+            let name = if offer.engine == "xess" { "XeSS".to_owned() } else { offer.engine.to_uppercase() };
+            let caption = fill(t, "accept", &[("license", &offer.license), ("engine", &name), ("size", &size)]);
             let names: Vec<_> = offer.files.iter().map(|file| file.name.as_str()).collect();
             Offer {
                 id: offer.engine.clone(),
+                name,
                 caption,
                 license: offer.license.clone(),
                 url: offer.license_url.clone(),
-                files: names.join(" · "),
+                files: names.join("\n"),
                 checked: m.accepted.contains(&offer.engine),
             }
         })
@@ -222,8 +221,9 @@ mod tests {
                     assert!(!v.buttons[1].on);
                 }
                 if id == "engines" {
-                    assert_eq!(v.offers.len(), 2);
-                    assert!(!v.offers[0].checked);
+                    let names: Vec<_> = v.offers.iter().map(|item| item.name.as_str()).collect();
+                    assert_eq!(names, ["DLSS", "FSR", "XeSS"]);
+                    assert!(v.offers.iter().all(|item| !item.checked));
                 }
             }
         }

@@ -232,12 +232,16 @@ class _Body:
             self.body.append(f"    case {i.pc}u:")
             if i.pc:
                 b.fold.clear()  # another path may arrive here
+                b.texture_bases.clear()
+                b.texture_handles.clear()
         b.predicated = guard(i) is not None
         if i.op in ("CALL", "RET", "BRX", "BRXU", "BRA"):
             stmt = self.control(i)
         else:
             b.fold_new.clear()
             stmt = b.insn(i)
+            if b.compute_textures and i.has("URd"):
+                stmt = b.track_texture(i) + stmt
             b.track_ssbo(i)
             for n in {int(x) for x in re.findall(r"\br(\d+) = ", stmt or "")} - b.fold_new:
                 b.fold.pop(n, None)  # written outside dst(): no longer what the fold knew
@@ -273,6 +277,7 @@ def prologue(b: Builder, opts: Options) -> list[str]:
     # precise: no FMUL + FADD fused into an FMA by the compiler, so two programs computing one position (a depth
     # pre-pass and an EQUAL colour pass) get the same bits, as on the console
     out = [f"    precise uint {regs};", f"    bool {preds};", "    uint loops = 0u;"]
+    out.extend(f"    uint tex_addr{n} = 0u;" for n in sorted(b.texture_selectors))
     if b.zombie:
         out.append("    bool exited = false;")
     if b.stage == "vertex":
@@ -330,7 +335,7 @@ def passthrough_main(b: Builder, opts: Options) -> list[str]:
 
 
 def translate(sph: Sph | None, insns: list[Insn], stage: str, shape: tuple[int, int, int, int] = (1, 1, 1, 0),
-              c1: bytes = b"", opts: Options = Options()) -> Translation:
+              c1: bytes = b"", opts: Options = Options(), compute_textures: range = range(0)) -> Translation:
     """GLSL of one program. shape: the compute workgroup and shared bytes (container.Shader.compute_shape); c1: the
     program's own constants, where a BRX's jump table is."""
     if stage not in STAGES:
@@ -341,6 +346,8 @@ def translate(sph: Sph | None, insns: list[Insn], stage: str, shape: tuple[int, 
         raise Unsupported(f"{stage} program without a program header (SPH) at the start of its code")
     opts.check()
     b = Builder(sph, stage, shape)
+    if stage == "compute" and compute_textures and any(i.op == "TEX" and i.has("URc") for i in insns):
+        b.compute_textures = compute_textures
     if stage == "geometry" and sph is not None and sph.gs_passthrough:
         b.passthrough = True
         b.pt_written = set()

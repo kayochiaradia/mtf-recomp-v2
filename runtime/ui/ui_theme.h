@@ -6,7 +6,7 @@
 // ---- colours (--text, --dim, --faint, --line, --flame1, --flame2, --ball, --amber of the mock)
 #define UI_C_TEXT UI_HEX(0xf4f6f8, 255)
 #define UI_C_DIM UI_HEX(0x9aa3b2, 255)
-#define UI_C_FAINT UI_HEX(0x5d6573, 255)
+#define UI_C_FAINT UI_HEX(0x858fa0, 255)
 #define UI_C_LINE UI_RGBA(255, 255, 255, 23)           // rgba(255,255,255,.09)
 #define UI_C_ROW_LINE UI_RGBA(255, 255, 255, 11)       // rgba(255,255,255,.045)
 #define UI_C_FLAME1 UI_HEX(0xff5a1f, 255)
@@ -59,19 +59,19 @@
 #define UI_BODY_TOP 26.0f
 #define UI_BODY_GAP 56.0f
 #define UI_LIST_SHARE 1.55f         // grid 1.55fr / 1fr
-#define UI_SEC_SIZE 11.0f
+#define UI_SEC_SIZE 13.0f
 #define UI_SEC_TRACK 3.0f
 #define UI_SEC_TOP 22.0f            // margin 22 0 6
 #define UI_SEC_BOTTOM 6.0f
 #define UI_SEC_GAP 14.0f
-#define UI_ROW_H 46.0f
+#define UI_ROW_H 52.0f
 #define UI_ROW_PAD 18.0f
 #define UI_UNDER_INDENT 28.0f   // a row under a preset (Quality): its label this much further in
 #define UI_ROW_SIZE 16.0f
 #define UI_VALUE_W 340.0f
 #define UI_ARROW_SIZE 15.0f
 #define UI_ARROW_W 16.0f
-#define UI_FOCUS_BAR 3.0f
+#define UI_FOCUS_BAR 5.0f
 #define UI_TAG_SIZE 10.0f
 #define UI_TAG_TRACK 1.4f
 #define UI_MOD_DOT 6.0f
@@ -80,7 +80,7 @@
 #define UI_PIP_GAP 4.0f
 #define UI_BAR_H 4.0f
 #define UI_NUM_W 58.0f
-#define UI_SCROLL_W 2.0f
+#define UI_SCROLL_W 4.0f
 #define UI_SHOT_H 236.0f
 #define UI_DETAIL_GAP 18.0f
 #define UI_H2_SIZE 24.0f

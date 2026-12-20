@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "base/cfg_menu.h"
+#include "input/input.h"
 
 typedef enum {
     UI_ACT_NONE,
@@ -34,6 +35,8 @@ typedef struct {
 } UiAct;
 
 typedef enum {
+    UI_IT_ORDER_HEAD,   // 0 session order, 1 saved choices
+    UI_IT_SEAT,         // index: player in the session
     UI_IT_SECTION,   // index: a CfgSection (its title)
     UI_IT_ROW,       // index: a CfgRow
     UI_IT_KEY,       // index: a target of the keyboard's keys (pad_map.h MAP_*)
@@ -104,6 +107,8 @@ typedef struct UiMenu {
     float list_view_h, list_full_h;  // the list's visible and whole heights, the last frame's (the scroll's range)
     float item_y[UI_MAX_ITEMS];      // each item's top in the list, the last frame's (keeps the focus in view)
     float item_h[UI_MAX_ITEMS];
+    InputSeats seats;
+    int moving;                      // source player (1..4), zero when no move is pending
     uint32_t changes;                // counted up at each change of a setting through the menu
     uint8_t hd_others, hd_advanced;  // HD rumble's page: the other controllers' and the advanced rows are shown
 } UiMenu;

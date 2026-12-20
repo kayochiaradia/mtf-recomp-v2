@@ -26,38 +26,44 @@
 #include "nvn/nvn_pace.h"
 #include "vk_latency.h"
 #include "vk_present_slot.h"
+#include "vk_scene.h"
 #include "vk_view_pass.h"
 #include "vk_tex_prefetch.h"
 
 enum { SLOTS = 4, MAX_IMAGES = 8, MAX_TIMES = 1 << 20 };
 
-typedef struct {
+typedef struct VkFrameSlot {
     VkImage img;
     VkImageView smaa_view;
     VkAlloc a;
     uint32_t w, h;
     VkFormat fmt;
-    int state;                 // 0 free, 1 recorded (in a job not yet submitted), 2 submitted, 3 the present thread's
+    int state;                 // 0 free, 1 reserved by a job, 2 completed, 3 the present thread's
     FrameLink link;
     uint64_t seq, frame, display_ns, t_queued;
-    uint64_t done_ns, cost_ns; // present thread observation and timestamped GPU cost for the frame table
+    uint64_t ready_ns, done_ns, cost_ns;   // completion publication, presenter observation, present-to-ready cost
     uint64_t t_presented;      // the game's present call (the job's enqueue on the guest thread, plat_now_ns)
     uint64_t provider_slot, slot_misses;   // this real picture's decision; zero when the console owns the wait
     int64_t slot_slack;
     int replay;
     int interval;              // the window's present interval (when the next frame is due)
+    uint64_t period_ns;        // one display period (0: 1/60 s; frame-pipeline.md#pacing-above-60)
 } Slot;
 
 static VkPresentOptions g_o;
 static Slot g_slot[SLOTS];
 static PlatMutex g_lock;
-static PlatCond g_cond;
+static PlatCond g_picture_ready, g_image_free;
+static int g_replay_waiting;   // only replay can wait for an image, under g_lock
 static PlatThread *g_thread;
 static int g_stop, g_window_open = 1, g_close;
+enum { GAME, PREPARING, CANCELLED };
+static int g_preparing;   // app owns close requests until the game starts (atomic)
 static uint64_t g_frames, g_shots, g_dropped, g_present_cpu_ns, g_slot_waits;
+static uint64_t g_clears, g_copies, g_blits;   // includes repeat presentations under the overlay
 static uint64_t g_expired;   // pictures with no slot inside their bound; g_dropped counts these and the replaced ones
 static uint64_t g_row_dropped, g_row_expired;   // the totals at the last row of the frame table
-static uint64_t *g_times;      // per frame: present time (ns), and its delay after the frame completed
+static uint64_t *g_times;      // per frame: present time (ns), retained for the shutdown report
 static uint32_t g_ntimes;
 static FILE *g_tsv;
 // the present thread's own objects
@@ -107,7 +113,9 @@ static Slot *free_slot(void) {
                 return &g_slot[i];
             }
         g_slot_waits++;
-        plat_cond_wait(&g_cond, &g_lock);
+        g_replay_waiting = 1;
+        plat_cond_wait(&g_image_free, &g_lock);
+        g_replay_waiting = 0;
     }
 }
 
@@ -137,8 +145,11 @@ static void image_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, V
 }
 
 void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
+    vk_scene_present();   // a live GTAO change can start or stop camera observation for the next frame
+    vk_quality_clear(VK_NULL_HANDLE);
     vk_tex_prefetch_present();   // the budget of textures made ahead until the next present
     const VkTexView *v = vk_tex_view(p->texview, NULL, "present");
+    if (v) vk_tex_mark_presented(v->tex);   // frame-pipeline.md#light-replay
     if (!v || v->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
         if (vk_view_observing()) vk_view_present(cb, j->seq, (ViewSurface){0}, (ViewSurface){0});
         if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "no-view", .link = j->link,
@@ -159,6 +170,7 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
         return;
     }
     Slot *s = free_slot();
+    j->picture = s;
     VkFormat fmt = is_bgra8(v->format) ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
     slot_image(s, (uint32_t)w, (uint32_t)h, fmt);
     if (vk_tex_stale(v->tex)) vk_tex_prepare(cb, v->tex, j->arena);   // a texture never drawn: its contents from memory
@@ -187,14 +199,22 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     s->seq = j->seq, s->frame = p->frame, s->display_ns = p->display_ns, s->t_queued = plat_now_ns();
     s->link = j->link;
     s->replay = p->replay;
-    s->t_presented = j->t_queued, s->interval = p->interval;
+    s->t_presented = j->t_queued, s->interval = p->interval, s->period_ns = p->period_ns;
 }
 
-void vk_present_after_submit(uint64_t seq) {
+// doc: docs/dev/reference/vk-present.md#the-frame
+void vk_present_ready(Slot *s, uint64_t ready_ns) {
     plat_mutex_lock(&g_lock);
-    for (int i = 0; i < SLOTS; i++)
-        if (g_slot[i].state == 1 && g_slot[i].seq == seq) g_slot[i].state = 2;
-    plat_cond_broadcast(&g_cond);
+    s->ready_ns = ready_ns;
+    s->state = 2;
+    plat_cond_signal(&g_picture_ready);
+    plat_mutex_unlock(&g_lock);
+}
+
+static void release_image(Slot *s) {
+    plat_mutex_lock(&g_lock);
+    s->state = 0;
+    if (g_replay_waiting) plat_cond_signal(&g_image_free);
     plat_mutex_unlock(&g_lock);
 }
 
@@ -220,16 +240,21 @@ static VkCommandBuffer begin(void) {
     return g_cb;
 }
 
-static void submit_wait(VkSemaphore wait, VkSemaphore signal) {
+typedef struct { uint64_t request, locked; } SubmitTimes;
+
+static SubmitTimes submit_wait(VkSemaphore wait, VkSemaphore signal) {
     VK_CHECK(vkEndCommandBuffer(g_cb));
     VkCommandBufferSubmitInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, NULL, g_cb};
     VkSemaphoreSubmitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, wait, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
     VkSemaphoreSubmitInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO, NULL, signal, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
     VkSubmitInfo2 sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2, NULL, 0, wait ? 1u : 0u, &wi, 1, &ci, signal ? 1u : 0u, &si};
     VK_CHECK(vkResetFences(g_vk.dev, 1, &g_fence));
+    uint64_t request = plat_now_ns();
     plat_mutex_lock(&g_qlock);
+    uint64_t locked = plat_now_ns();
     VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, g_fence));
     plat_mutex_unlock(&g_qlock);
+    return (SubmitTimes){request, locked};
 }
 
 static void screenshot(const Slot *s) {
@@ -441,7 +466,7 @@ static void display_event(const Slot *s, const char *event, uint64_t ns, uint32_
 // doc: docs/dev/reference/latency.md#which-wait-paces-a-frame
 static void wait_console(Slot *s) {
     uint64_t now = gfx_now_ns(), host = plat_now_ns();
-    uint64_t slot = vk_present_slot(&g_grid, 0, s->display_ns, s->interval, s->t_presented, now, 0);
+    uint64_t slot = vk_present_slot(&g_grid, 0, s->display_ns, s->interval, 0, s->t_presented, now, 0);
     if (slot > now) {
         uint64_t wait = slot - now;
         plat_sleep_until(host + (wait < 100000000ull ? wait : 100000000ull));
@@ -460,11 +485,11 @@ static uint64_t pace_frame(Slot *s) {
     return 0;
 }
 
-static uint64_t note_cost(const Slot *s, uint64_t done);
+static uint64_t note_cost(const Slot *s);
 
 static void observe_picture(Slot *s) {
     s->done_ns = plat_now_ns();
-    s->cost_ns = note_cost(s, s->done_ns);
+    s->cost_ns = note_cost(s);
 }
 
 // Claim the whole completed prefix under the image lock. Take screenshots and release superseded images
@@ -496,10 +521,7 @@ static Slot *latest_picture(Slot *s, uint64_t session) {
     for (unsigned i = 1; i < count; i++) {
         Slot *old = claimed[i - 1], *next = claimed[i];
         if (FRAME_LINK_ON()) display_event(old, "slot-replaced", plat_now_ns(), 0);
-        plat_mutex_lock(&g_lock);
-        old->state = 0;
-        plat_cond_broadcast(&g_cond);
-        plat_mutex_unlock(&g_lock);
+        release_image(old);
         observe_picture(next);
         if (vk_shot_selected(g_o.shots, next->frame)) screenshot(next);
     }
@@ -523,6 +545,7 @@ static Slot *wait_picture(Slot *s, uint64_t session) {
         Slot *latest = latest_picture(s, session);
         if (latest != s) {
             s = latest;
+            g_grid.period_ns = s->period_ns;
             slot = vk_present_slot_take(&g_grid, s->interval, s->t_presented, s->t_presented + s->cost_ns, g_costs.p80);
         } else if (before >= slot) break;
         plat_sleep_until(slot);
@@ -539,13 +562,66 @@ static Slot *wait_picture(Slot *s, uint64_t session) {
     return s;
 }
 
-static Slot *show(Slot *s, int repeat, uint64_t session) {
+// doc: docs/dev/reference/vk-present.md#the-frame
+VkPictureTransfer vk_present_transfer(VkExtent2D src, VkExtent2D dst, VkFormat from, VkFormat to) {
+    // Compare before division. At 2561x1440 truncating height first would stretch a 2560x1440 picture.
+    uint64_t w = dst.width, h = dst.height;
+    if (w * src.height > h * src.width) w = h * src.width / src.height;
+    else h = w * src.height / src.width;
+    // Even a one-pixel window needs a nonempty blit.
+    if (!w) w = 1;
+    if (!h) h = 1;
+    VkRect2D rect = {{(int32_t)((dst.width - w) / 2), (int32_t)((dst.height - h) / 2)}, {(uint32_t)w, (uint32_t)h}};
+    int scale = w != src.width || h != src.height;
+    return (VkPictureTransfer){rect, w != dst.width || h != dst.height, !scale && from == to, scale};
+}
+
+static void record_picture(VkCommandBuffer cb, const Slot *s, VkImage image) {
+    VkPictureTransfer p = vk_present_transfer((VkExtent2D){s->w, s->h}, (VkExtent2D){g_sw, g_sh}, s->fmt, g_swap_fmt);
+    uint32_t w = p.rect.extent.width, h = p.rect.extent.height;
+    int32_t x = p.rect.offset.x, y = p.rect.offset.y;
+    __atomic_store_n(&g_sizes, (uint64_t)s->w << 48 | (uint64_t)s->h << 32 | (uint64_t)w << 16 | h, __ATOMIC_RELAXED);
+    VkImageLayout dst = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    image_barrier(cb, image, VK_IMAGE_LAYOUT_UNDEFINED, dst);
+    if (p.bars || !s->img) {
+        VkClearColorValue black = {{0, 0, 0, 1}};
+        VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(cb, image, dst, &black, 1, &all);
+        if (!s->img) return;   // progress before the first game frame: just a background for the overlay
+        image_barrier(cb, image, dst, dst);
+        g_clears++;
+    }
+    VkImageSubresourceLayers layer = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    if (p.copy) {
+        VkImageCopy c = {layer, {0, 0, 0}, layer, {x, y, 0}, {w, h, 1}};
+        vkCmdCopyImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, image, dst, 1, &c);
+        g_copies++;
+    } else {
+        // Even at native size, RGBA to BGRA needs a format conversion.
+        VkImageBlit b = {layer, {{0, 0, 0}, {(int32_t)s->w, (int32_t)s->h, 1}},
+                         layer, {{x, y, 0}, {x + (int32_t)w, y + (int32_t)h, 1}}};
+        vkCmdBlitImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, image, dst, 1, &b,
+                       p.scale ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        g_blits++;
+    }
+}
+
+// Times belong to one display attempt. A later picture can replace s while the same acquired image
+// is waiting for its slot. doc: docs/dev/reference/vk-present.md#frame-statistics
+typedef struct {
+    uint64_t acquire, slot, compose, queue, present, fence;
+} ShowTimes;
+
+static Slot *show(Slot *s, int repeat, uint64_t session, ShowTimes *times) {
     if (!g_swap && !swapchain_make()) {
         if (FRAME_LINK_ON()) display_event(s, "no-swapchain", plat_now_ns(), 0);
         return s;
     }
     uint32_t i;
+    uint64_t start = plat_now_ns();
     VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, 1000000000ull, g_acquired, VK_NULL_HANDLE, &i);
+    uint64_t acquired = plat_now_ns();
+    times->acquire = acquired - start;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
         if (r == VK_SUBOPTIMAL_KHR) {   // the acquire signalled: present nothing this time, let it be waited on
             VkCommandBuffer cb = begin();
@@ -563,42 +639,44 @@ static Slot *show(Slot *s, int repeat, uint64_t session) {
     }
     if (r != VK_SUCCESS) vk_die(r, "vkAcquireNextImageKHR", __FILE__, __LINE__);
     if (session) s = wait_picture(s, session);
+    uint64_t ready = session ? plat_now_ns() : acquired;
     VkCommandBuffer cb = begin();
-    image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkClearColorValue black = {{0, 0, 0, 1}};
-    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(cb, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
-    image_barrier(cb, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    // the picture scaled to fit, its aspect ratio kept
-    uint64_t dw = g_sw, dh = (uint64_t)g_sw * s->h / s->w;
-    if (dh > g_sh) dh = g_sh, dw = (uint64_t)g_sh * s->w / s->h;
-    int32_t x0 = (int32_t)((g_sw - dw) / 2), y0 = (int32_t)((g_sh - dh) / 2);
-    __atomic_store_n(&g_sizes, (uint64_t)s->w << 48 | (uint64_t)s->h << 32 | dw << 16 | dh, __ATOMIC_RELAXED);
-    VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)s->w, (int32_t)s->h, 1}},
-                     {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{x0, y0, 0}, {x0 + (int32_t)dw, y0 + (int32_t)dh, 1}}};
-    vkCmdBlitImage(cb, s->img, VK_IMAGE_LAYOUT_GENERAL, g_images[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
-                   dw == s->w && dh == s->h ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    record_picture(cb, s, g_images[i]);
+    uint64_t transferred = plat_now_ns();
     VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     if (vk_overlay_visible()) layout = vk_overlay_record(cb, g_images[i], g_swap_fmt, g_sw, g_sh, layout);
     image_barrier(cb, g_images[i], layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     if (FRAME_LINK_ON()) display_event(s, "blit-submit", plat_now_ns(), i);
-    submit_wait(g_acquired, g_done[i]);
+    SubmitTimes submit = submit_wait(g_acquired, g_done[i]);
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done[i], 1, &g_swap, &i};
-    plat_mutex_lock(&g_qlock);
-    uint64_t flip_ns = FRAME_LINK_ON() || (!repeat && s->provider_slot) ? plat_now_ns() : 0;
+    // The blit still runs on the graphics queue. Its per-image semaphore orders the flip on either
+    // queue. Only this thread uses a separate present queue, including during device_idle().
+    // doc: docs/dev/reference/vk-present.md#the-window
+    int shared = g_vk.present_queue == g_vk.queue;
+    uint64_t submitted = plat_now_ns();
+    if (shared) plat_mutex_lock(&g_qlock);
+    uint64_t flip_ns = plat_now_ns();
     if (!repeat && s->provider_slot) {
         vk_present_slot_issued(&g_grid, flip_ns);
         s->slot_slack = g_grid.slack_ns;
         s->slot_misses = g_grid.misses;
     }
     r = vk_latency_present(repeat ? (FrameLink){0} : s->link, &pi);
-    uint64_t end_ns = FRAME_LINK_ON() ? plat_now_ns() : 0;
-    plat_mutex_unlock(&g_qlock);
-    if (end_ns) {
+    uint64_t end_ns = plat_now_ns();
+    if (shared) plat_mutex_unlock(&g_qlock);
+    if (FRAME_LINK_ON()) {
         int success = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
         frame_link_flip(s->link, s->seq, s->display_ns, i, s->frame, success, flip_ns, end_ns);
     }
+    uint64_t wait = plat_now_ns();
     VK_CHECK(vkWaitForFences(g_vk.dev, 1, &g_fence, VK_TRUE, ~0ull));   // the frame image may be reused
+    *times = (ShowTimes){acquired - start, ready - acquired, submitted - ready, flip_ns - submitted,
+                         end_ns - flip_ns, plat_now_ns() - wait};
+    if (times->compose > NVN_PERIOD_NS)
+        rt_log("vk present: frame %llu%s composition %.2f ms: transfer recording %.2f, overlay and finish %.2f, "
+               "queue lock %.2f, submit %.2f", (unsigned long long)s->frame, repeat ? " repeat" : "",
+               times->compose / 1e6, (transferred - ready) / 1e6, (submit.request - transferred) / 1e6,
+               (submit.locked - submit.request) / 1e6, (submitted - submit.locked) / 1e6);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_make();
     else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
     return s;
@@ -611,17 +689,21 @@ static Slot *show(Slot *s, int repeat, uint64_t session) {
 // doc: docs/dev/reference/ui.md#the-vulkan-overlay
 static void reshow(void) {
     plat_mutex_lock(&g_lock);
-    Slot *s = g_last && g_last->img && !g_last->state && g_last->seq == g_last_seq ? g_last : NULL;
+    Slot *s = g_last && !g_last->state && g_last->img && g_last->seq == g_last_seq ? g_last : NULL;
+    // A frame still on the GPU used to keep this thread inside vk_sync_wait. Do not queue a repeat ahead of it.
+    for (int i = 0; i < SLOTS; i++)
+        if (g_slot[i].state == 1 || g_slot[i].state == 2) s = NULL;
     if (s) s->state = 3;
     plat_mutex_unlock(&g_lock);
     if (!s) return;
-    show(s, 1, 0);
+    ShowTimes times = {0};
+    show(s, 1, 0, &times);
+    if (times.acquire + times.queue + times.present + times.fence > NVN_PERIOD_NS)
+        rt_log("vk present: frame %llu repeat acquire %.2f ms, present lock %.2f ms, WSI %.2f ms, fence %.2f ms",
+               (unsigned long long)s->frame, times.acquire / 1e6, times.queue / 1e6, times.present / 1e6, times.fence / 1e6);
     g_reshown++;
     g_reshow_at = plat_now_ns() + NVN_PERIOD_NS;
-    plat_mutex_lock(&g_lock);
-    s->state = 0;
-    plat_cond_broadcast(&g_cond);
-    plat_mutex_unlock(&g_lock);
+    release_image(s);
 }
 
 // The window given the size the setting now asks for (in full screen: the size it gets back on leaving it); a
@@ -654,7 +736,7 @@ static void window_mode(void) {
 }
 
 // ---- the present thread
-static Slot *next_frame(void) {   // the oldest submitted frame, or NULL after 10 ms
+static Slot *next_frame(void) {   // the oldest completed frame, or NULL after 10 ms
     plat_mutex_lock(&g_lock);
     Slot *s = NULL;
     for (int tries = 0; !s && tries < 2; tries++) {
@@ -663,7 +745,7 @@ static Slot *next_frame(void) {   // the oldest submitted frame, or NULL after 1
         if (!s && !g_stop && !tries) {
             static CaSite site;
             if (!site) site = ca_site("vk-present: the next frame (10 ms poll)");
-            plat_cond_wait_ns(&g_cond, &g_lock, 10000000ull);
+            plat_cond_wait_ns(&g_picture_ready, &g_lock, 10000000ull);
             int ready = 0;
             for (int i = 0; i < SLOTS; i++) ready |= g_slot[i].state == 2;
             ca_wake(site, ready);
@@ -677,15 +759,17 @@ static Slot *next_frame(void) {   // the oldest submitted frame, or NULL after 1
 // One line of <log>-vk-frames.tsv: the frame's times, its GPU work, and what the back end did since the previous
 // line (pipelines made and their time, texture uploads, recording, the game's waits for the GPU): a slow frame's cause.
 // doc: docs/dev/reference/vk-present.md#frame-statistics
-static void table_line(const Slot *s, uint64_t done, uint64_t t, uint64_t cost) {
+static void table_line(const Slot *s, uint64_t done, uint64_t t, uint64_t cost, const ShowTimes *show) {
     static uint64_t last[7];
+    if (!g_frames) memset(last, 0, sizeof last);   // the counters start over on each back-end start
     uint64_t now[7], failed, max_ns, cache, waits, wait_max, used;
     vk_pipe_stats(&now[0], &failed, &now[1], &max_ns, &cache);
     now[2] = vk_tex_upload_total();
     vk_sync_counters(&now[3], &now[4]);
     now[5] = vk_prewarm_made();   // pipelines made ahead, and the replay thread's waits for them (in pipeline_ms too)
     vk_pipe_ahead_stats(&waits, &now[6], &wait_max, &used);
-    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\t%llu\t%.2f\t%.3f\t%llu\t%llu\t%lld\t%llu\t%llu\t%llu\n",
+    fprintf(g_tsv, "%llu\t%llu\t%.3f\t%.3f\t%.3f\t%.3f\t%llu\t%.2f\t%.2f\t%.2f\t%.2f\t%llu\t%.2f\t%.3f\t%llu\t%llu\t%lld\t%llu\t%llu\t%llu"
+                   "\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\n",
             (unsigned long long)s->frame, (unsigned long long)s->display_ns, (done - s->t_queued) / 1e6,
             (t - done) / 1e6, t / 1e6, vk_gputime_frame(s->frame), (unsigned long long)(now[0] - last[0]),
             (now[1] - last[1]) / 1e6, (now[2] - last[2]) / 1048576.0, (now[3] - last[3]) / 1e6,
@@ -693,7 +777,9 @@ static void table_line(const Slot *s, uint64_t done, uint64_t t, uint64_t cost) 
             (unsigned long long)s->provider_slot, (unsigned long long)(s->provider_slot % NVN_PERIOD_NS),
             (long long)s->slot_slack, (unsigned long long)s->slot_misses,
             (unsigned long long)(g_dropped - g_expired - (g_row_dropped - g_row_expired)),
-            (unsigned long long)(g_expired - g_row_expired));
+            (unsigned long long)(g_expired - g_row_expired),
+            show->acquire / 1e6, show->slot / 1e6, show->compose / 1e6, show->queue / 1e6,
+            show->present / 1e6, show->fence / 1e6, (s->ready_ns - s->t_queued) / 1e6, (done - s->ready_ns) / 1e6);
     g_row_dropped = g_dropped, g_row_expired = g_expired;
     memcpy(last, now, sizeof last);
 }
@@ -701,9 +787,8 @@ static void table_line(const Slot *s, uint64_t done, uint64_t t, uint64_t cost) 
 // A paced frame's time from the game's present call to its GPU work done, into the last COSTS; their 95th percentile
 // published. The completion thread's time for the frame's job: the present thread may come to a frame late (it waited
 // for the slot of the one before). doc: docs/dev/reference/vk-present.md#the-frame
-static uint64_t note_cost(const Slot *s, uint64_t done) {
-    uint64_t ready = vk_sync_done_ns(s->seq);
-    if (!ready || ready > done) ready = done;
+static uint64_t note_cost(const Slot *s) {
+    uint64_t ready = s->ready_ns;
     uint64_t cost = ready > s->t_presented ? ready - s->t_presented : 0;
     if (!s->display_ns || !s->t_presented) return cost;   // a replay's unpaced frames say nothing of a game's
     vk_present_cost_sample(&g_costs, cost);
@@ -714,14 +799,14 @@ static uint64_t note_cost(const Slot *s, uint64_t done) {
 uint64_t vk_present_cost(void) { return __atomic_load_n(&g_cost_p95, __ATOMIC_RELAXED); }
 
 static Slot *frame(Slot *s) {
-    vk_sync_wait(s->seq, ~0ull);
     observe_picture(s);
     uint64_t session = pace_frame(s);
     if (vk_shot_selected(g_o.shots, s->frame)) screenshot(s);
     if (session) {
         if (s->link.new_phase) g_grid = (VkPresentSlot){0};
-        s->provider_slot = vk_present_slot(&g_grid, session, s->display_ns, s->interval, s->t_presented,
-                                          s->done_ns, g_costs.p80);
+        g_grid.period_ns = s->period_ns;
+        s->provider_slot = vk_present_slot(&g_grid, session, s->display_ns, s->interval, g_display.refresh_mhz,
+                                          s->t_presented, s->t_presented + s->cost_ns, g_costs.p80);
         if (!s->provider_slot) {
             if (FRAME_LINK_ON()) display_event(s, "slot-expired", plat_now_ns(), 0);
             g_dropped++, g_expired++;
@@ -729,14 +814,32 @@ static Slot *frame(Slot *s) {
         }
     }
     if (g_o.window && !g_win && g_window_open) window_open(s);
-    if (g_win) s = show(s, 0, session), g_last = s, g_last_seq = s->seq;
+    ShowTimes times = {0};
+    if (g_win) s = show(s, 0, session, &times), g_last = s, g_last_seq = s->seq;
     else if (FRAME_LINK_ON()) display_event(s, "no-window", plat_now_ns(), 0);
     uint64_t t = plat_now_ns();
-    g_reshow_at = t + (uint64_t)(s->interval > 0 ? s->interval : 1) * NVN_PERIOD_NS + NVN_PERIOD_NS / 2;
+    uint64_t period = s->period_ns ? s->period_ns : NVN_PERIOD_NS;
+    g_reshow_at = t + (uint64_t)(s->interval > 0 ? s->interval : 1) * period + period / 2;
     if (g_ntimes < MAX_TIMES) g_times[g_ntimes++] = t;
-    if (g_tsv) table_line(s, s->done_ns, t, s->cost_ns);
+    if (g_tsv) table_line(s, s->done_ns, t, s->cost_ns, &times);
     g_frames++;
     return s;
+}
+
+// Use the real swapchain so full screen, resizing and closing work during a long first preparation.
+// A progress update has no frame number, pace, image slot, capture or performance sample.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static void preparation(void) {
+    if (!g_o.window || !g_window_open || plat_now_ns() < g_reshow_at || !vk_overlay_visible()) return;
+    uint32_t h = (uint32_t)atoi(cfg_choice("output-lines"));
+    if (!h) h = 1440;   // the initial docked picture, before the game reports the actual dimensions
+    Slot blank = {.w = h * 16 / 9, .h = h};
+    if (!g_win) window_open(&blank);
+    if (g_win && g_o.window) {
+        ShowTimes times = {0};
+        show(&blank, 1, 0, &times);
+        g_reshow_at = plat_now_ns() + 50000000;
+    }
 }
 
 static void present_main(void *arg) {
@@ -752,12 +855,16 @@ static void present_main(void *arg) {
     VK_CHECK(vkCreateFence(g_vk.dev, &fi, NULL, &g_fence));
     uint64_t cpu0 = plat_thread_cpu_ns();
     for (;;) {
+        uint64_t pump = plat_now_ns();
         if ((g_win && !plat_window_pump(g_win)) || __atomic_exchange_n(&g_close, 0, __ATOMIC_ACQ_REL)) {
             rt_say("vk present: the window was closed");
             if (g_win) plat_window_close(g_win), g_win = NULL;
+            int status = PREPARING;
+            __atomic_compare_exchange_n(&g_preparing, &status, CANCELLED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
             __atomic_store_n(&g_window_open, 0, __ATOMIC_RELEASE);
-            vk_backend_window_closed();   // the run ends on a thread of its own (vk-backend.md#the-end-of-a-run)
+            if (status == GAME) vk_backend_window_closed();
         }
+        uint64_t pumped = plat_now_ns();
         int dw, dh;
         if (g_win && plat_window_resized_by_hand(g_win, &dw, &dh)) vk_present_window_dragged(dw, dh);
         if (g_win) {
@@ -768,9 +875,14 @@ static void present_main(void *arg) {
                 if (!swapchain_make()) __atomic_store_n(&g_remake, 1, __ATOMIC_RELEASE);
             }
         }
+        uint64_t checked = plat_now_ns();
+        if (checked - pump > NVN_PERIOD_NS)
+            rt_log("vk present: window messages %.2f ms, display and swapchain checks %.2f ms",
+                   (pumped - pump) / 1e6, (checked - pumped) / 1e6);
         Slot *s = next_frame();
         if (!s) {
-            if (g_win && vk_overlay_visible() && plat_now_ns() >= g_reshow_at) reshow();
+            if (__atomic_load_n(&g_preparing, __ATOMIC_ACQUIRE) == PREPARING) preparation();
+            else if (g_win && vk_overlay_visible() && plat_now_ns() >= g_reshow_at) reshow();
             plat_mutex_lock(&g_lock);
             int stop = g_stop;
             int busy = 0;
@@ -780,10 +892,7 @@ static void present_main(void *arg) {
             continue;
         }
         s = frame(s);
-        plat_mutex_lock(&g_lock);
-        s->state = 0;
-        plat_cond_broadcast(&g_cond);
-        plat_mutex_unlock(&g_lock);
+        release_image(s);
     }
     g_present_cpu_ns = plat_thread_cpu_ns() - cpu0;
     if (g_swap) swapchain_destroy();
@@ -804,6 +913,7 @@ int vk_present_init(const VkPresentOptions *o) {
     g_status[0] = 0;
     plat_mutex_unlock(&g_status_lock);
     g_costs = (VkPresentCosts){0};
+    g_clears = g_copies = g_blits = 0;
     g_dropped = g_expired = g_row_dropped = g_row_expired = 0;
     g_last = NULL, g_reshown = 0, g_reshow_at = 0, g_window_fullscreen = 0;
     __atomic_store_n(&g_cost_p95, 0, __ATOMIC_RELAXED);
@@ -812,8 +922,11 @@ int vk_present_init(const VkPresentOptions *o) {
     int ww, wh;
     if (!vk_window_size_parse(cfg_str("window-size"), &ww, &wh)) ww = wh = 0;   // the check said why: Automatic
     __atomic_store_n(&g_wsize, (uint64_t)ww << 32 | (uint64_t)wh, __ATOMIC_RELEASE);
-    g_stop = 0, g_window_open = 1, g_close = 0;   // a back end made again in the same process (the self-tests)
-    g_times = malloc(MAX_TIMES * sizeof *g_times);
+    g_stop = 0, g_window_open = 1, g_close = 0, g_preparing = GAME;   // a back end made again in the same process
+    // The shutdown report reads these after present_stop. Reuse the storage across back-end restarts.
+    g_frames = g_shots = g_present_cpu_ns = g_slot_waits = g_ntimes = 0;
+    if (!g_times) g_times = malloc(MAX_TIMES * sizeof *g_times);
+    if (!g_times) rt_fatal("vk present: out of memory for frame times");
     char path[1300];
     snprintf(path, sizeof path, "%s", log_path());
     char *dot = strrchr(path, '.');
@@ -822,12 +935,23 @@ int vk_present_init(const VkPresentOptions *o) {
     if ((g_tsv = fopen(path, "w")))
         fprintf(g_tsv, "frame\tdisplay_ns\tqueued_to_done_ms\tdone_to_shown_ms\tshown_ms\tgpu_ms\tpipelines\tpipeline_ms"
                        "\tupload_mib\trecord_ms\tgame_wait_ms\tprewarm\tprewarm_wait_ms\tpresent_to_done_ms"
-                       "\tprovider_slot_ns\tslot_phase_ns\tslot_slack_ns\tslot_misses\tslot_replaced\tslot_expired\n");
+                       "\tprovider_slot_ns\tslot_phase_ns\tslot_slack_ns\tslot_misses\tslot_replaced\tslot_expired"
+                       "\tacquire_ms\tslot_wait_ms\tcompose_ms\tpresent_lock_ms\twsi_ms\tfence_ms"
+                       "\tqueued_to_ready_ms\tready_to_observed_ms\n");
     g_thread = plat_thread_start(present_main, NULL, 1 << 20, "vk-present");
     return g_thread != NULL;
 }
 
 int vk_present_window_open(void) { return __atomic_load_n(&g_window_open, __ATOMIC_ACQUIRE); }
+int vk_backend_prepare_window(int active) {
+    // The last update and a close can race. Only one path may take responsibility for shutdown.
+    int status = __atomic_load_n(&g_preparing, __ATOMIC_ACQUIRE);
+    while (status != CANCELLED) {
+        if (__atomic_compare_exchange_n(&g_preparing, &status, active ? PREPARING : GAME, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 1;
+    }
+    return 0;
+}
 void vk_present_close(void) { __atomic_store_n(&g_close, 1, __ATOMIC_RELEASE); }
 
 void vk_present_pace(GfxPerfCounters *c) {
@@ -923,7 +1047,7 @@ void vk_present_wanted(int *present_mode, int *fullscreen, int *remake) {
 void vk_present_stop(void) {
     plat_mutex_lock(&g_lock);
     g_stop = 1;
-    plat_cond_broadcast(&g_cond);
+    plat_cond_signal(&g_picture_ready);
     plat_mutex_unlock(&g_lock);
     if (g_thread) plat_thread_join(g_thread);
     g_thread = NULL;
@@ -943,6 +1067,8 @@ static int cmp_u64(const void *a, const void *b) {
 }
 
 void vk_present_stats_log(void) {
+    rt_log("vk present: swapchain transfers: %llu copies, %llu blits, %llu clears for bars (including repeats)",
+           (unsigned long long)g_copies, (unsigned long long)g_blits, (unsigned long long)g_clears);
     rt_log("vk present: %llu frames shown or saved, %llu screenshots, %llu dropped (%llu expired; zero with "
            "low-latency off), the replay thread waited for a free frame image %llu times; present thread CPU %.1f ms "
            "(%.3f ms a frame); %llu pictures shown again under the "

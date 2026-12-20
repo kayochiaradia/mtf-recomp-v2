@@ -348,13 +348,14 @@ def launcher(t: Table, en: dict[str, str], existing: dict | None) -> dict:
         if r.advanced and group not in groups:
             groups.append(group)
         entry: dict = {"id": r.setting, "label": en[r.label], "group": group, "help": en[r.help]}
-        when = {rule.setting: toml_value(t, rule.setting, rule.values[0]) for rule in r.rules if rule.setting}
+        when = {rule.setting: toml_value(t, rule.setting, rule.launcher_value)
+                for rule in r.rules if rule.setting and rule.launcher}
         if when:
             entry["when"] = when
         if r.advanced:
             entry["advanced"] = True
         entry["choices"] = [{"label": en[c.label], "set": {r.setting: toml_value(t, r.setting, c.value)}}
-                            for c in r.choices]
+                            for c in r.choices if c.launcher]
         entry["defaults"] = {r.setting: toml_value(t, r.setting, o.default)}
         settings.append(entry)
     doc["groups"] = [{"id": g, "advanced": True} for g in groups]
@@ -365,7 +366,8 @@ def launcher(t: Table, en: dict[str, str], existing: dict | None) -> dict:
 def _launcher_preset(t: Table, r: Row, en: dict[str, str]) -> dict:
     """A preset as one launcher setting: each choice sets every row under it, defaults are all of theirs."""
     entry: dict = {"id": r.id, "label": en[r.label], "group": en[t.page(r.page).label], "help": en[r.help]}
-    when = {rule.setting: toml_value(t, rule.setting, rule.values[0]) for rule in r.rules if rule.setting}
+    when = {rule.setting: toml_value(t, rule.setting, rule.launcher_value)
+            for rule in r.rules if rule.setting and rule.launcher}
     if when:
         entry["when"] = when
     entry["choices"] = [{"label": en[lv.label], "set": {k: toml_value(t, k, lv.values[k]) for k in r.members}}

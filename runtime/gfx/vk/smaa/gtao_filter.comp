@@ -1,0 +1,35 @@
+#version 450
+// doc: docs/dev/reference/vk-backend.md#optional-scene-quality
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform sampler2D mask;
+layout(binding=3, rgba8) uniform image2D scene;
+layout(push_constant) uniform Metrics { vec4 size; };
+
+vec2 sampleMask(ivec2 p) {
+    vec4 packed = texelFetch(mask,clamp(p,ivec2(0),ivec2(size.zw)-1),0);
+    return vec2(packed.r,uintBitsToFloat(packUnorm4x8(packed) & 0xffffff00u));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p,ivec2(size.zw)))) return;
+    vec2 center = sampleMask(p);
+    if (center.y <= 1e-6) return;
+    // Near-coplanar samples share a shadow. Stop across a depth step about as large
+    // as the horizon search radius, so a foreground player cannot darken the sky.
+    const float kernel[3] = float[3](1.0,0.78,0.38);
+    float total = 0.0, sum = 0.0;
+    for (int y=-2; y<=2; y++) {
+        for (int x=-2; x<=2; x++) {
+            vec2 neighbor = sampleMask(p+ivec2(x,y));
+            float dz = abs(neighbor.y-center.y)/center.y;
+            float w = kernel[abs(x)]*kernel[abs(y)]*(1.0-smoothstep(0.009,0.025,dz));
+            sum += neighbor.x*w;
+            total += w;
+        }
+    }
+    // Only this invocation reads and writes this pixel. All neighbours come from mask.
+    vec4 color = imageLoad(scene,p);
+    color.rgb *= 1.0-0.35*(sum/total);
+    imageStore(scene,p,color);
+}

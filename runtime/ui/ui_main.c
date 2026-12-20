@@ -51,7 +51,7 @@ static struct {
     PlatMutex pads_lock;         // the controllers' last samples (the filter writes them on hid's thread)
     UiPad pads[UI_PADS];
     uint8_t combo[UI_PADS];      // Plus and Minus were both held at the slot's last sample
-    uint32_t guard;              // atomic: slots held from the game after the menu closed, until they are let go
+    uint32_t guard;              // under pads_lock: slots held after the menu closed, until released
     int zoom_pct;                // atomic: the menu size (menu-size: 85, 100, 125)
     PlatThread *thread;
     UiStart start;
@@ -129,24 +129,29 @@ void ui_settings(void) {
     on_perf_corner(NULL, "perf-position", cfg_str("perf-position"));
 }   // the language is resolved at ui_start: "auto" asks the console's, which is fixed once asked (system_settings.c)
 
-// ---- the controllers' hold (hid's sampling thread, input's lock held: record and decide only)
+// ---- the controllers' hold (input's lock held, including on removal)
+// doc: docs/dev/reference/ui.md#the-menus-hold
+static int navigating(const UiPad *p) {
+    const int32_t q = PAD_STICK_MAX / 2;
+    return p->connected && (p->buttons || p->lx > q || p->lx < -q || p->ly > q || p->ly < -q);
+}
+
 static int filter(void *ctx, const InputSample *s) {
     (void)ctx;
     if (s->slot < 0 || s->slot >= UI_PADS) return 0;
     const uint64_t both = PAD_PLUS | PAD_MINUS;
-    int combo = (s->buttons & both) == both, open = ui_is_open();
+    int combo = (s->buttons & both) == both;
+    uint32_t bit = 1u << s->slot;
     plat_mutex_lock(&g.pads_lock);
+    int open = ui_is_open();
     g.pads[s->slot] = (UiPad){s->buttons, s->lx, s->ly, s->connected, s->family};
     int was = g.combo[s->slot];
     g.combo[s->slot] = (uint8_t)combo;
+    if (!navigating(&g.pads[s->slot])) g.guard &= ~bit;
+    int held = (g.guard & bit) != 0;
     plat_mutex_unlock(&g.pads_lock);
     if (!open && combo && !was) ui_request_open();
-    if (open) return 1;
-    uint32_t bit = 1u << s->slot;
-    if (!(__atomic_load_n(&g.guard, __ATOMIC_RELAXED) & bit)) return 0;
-    if (s->buttons) return 1;   // still held from the menu: the game does not see the press that closed it
-    __atomic_and_fetch(&g.guard, ~bit, __ATOMIC_RELAXED);
-    return 0;
+    return open || held || combo;   // hide the shortcut while the menu thread wakes
 }
 
 // The controller applet's view changed (its thread): this thread draws it.
@@ -155,7 +160,7 @@ static void on_applet(void *ctx) {
     wake(&g.want_applet);
 }
 
-static void on_key(void *ctx, PlatKey k) {   // the window's pump (present thread): must not block for long
+static void on_key(void *ctx, PlatKey k) {   // called during input dispatch, only wake the UI
     (void)ctx;
     if (k == PLAT_KEY_F1) ui_request_open();
     else if (k == PLAT_KEY_F11) wake(&g.want_fullscreen);
@@ -229,8 +234,8 @@ static void monitor_log(UiPerfMode m, uint64_t now) {
         snprintf(graph, sizeof graph, "; graph %d of %d columns with a frame, top %.1f ms", with, s->ncols, s->top_ms);
     }
     if (m >= UI_PERF_BREAKDOWN && !over)
-        snprintf(more, sizeof more, "; GPU %.2f ms, shaders built %u, draws left out %u in 4 s; frame thread %.2f ms, "
-                 "%.2f cores", s->gpu_ms, s->shaders_built, s->left_out, s->thread_ms, s->cores);
+        snprintf(more, sizeof more, "; GPU %.2f ms, pipelines built %u, draws left out %u in 4 s; frame thread %.2f ms, "
+                 "%.2f cores", s->gpu_ms, s->pipelines_built, s->left_out, s->thread_ms, s->cores);
     if (m == UI_PERF_DEV && !over)
         snprintf(more + strlen(more), sizeof more - strlen(more), "; VRAM %s, RAM %s, CPU %s, textures %s, draws %s, "
                  "dispatches %s, passes %s, skipped draw/compute %s, uploads %s, pipelines %s, write-backs %s; %s, %s", s->dev[0],
@@ -291,10 +296,10 @@ static void menu_close(void) {
     uint32_t held = 0;
     plat_mutex_lock(&g.pads_lock);
     for (int i = 0; i < UI_PADS; i++)
-        if (g.pads[i].connected && g.pads[i].buttons) held |= 1u << i;
-    plat_mutex_unlock(&g.pads_lock);
-    __atomic_store_n(&g.guard, held, __ATOMIC_RELAXED);
+        if (navigating(&g.pads[i])) held |= 1u << i;
+    g.guard = held;
     __atomic_store_n(&g.open, 0, __ATOMIC_RELEASE);
+    plat_mutex_unlock(&g.pads_lock);
     if (!applet_controller_active()) monitor_frame();
     if (g.paused) applet_focus_menu(0);   // the focus HOME took comes back
     rt_log("ui: the menu closed%s (%u settings changed through it so far)", g.paused ? "; the game has the focus again"
@@ -424,6 +429,30 @@ static void thread_main(void *arg) {
         if (g.applet_shown || cycle || moved || plat_now_ns() >= g.perf_next) monitor_frame();
         g.applet_shown = 0;
     }
+}
+
+// The app draws only during boot, before handing the overlay and font atlas to the menu thread.
+// doc: docs/dev/reference/ui.md#the-view
+int ui_preparing(const GfxOverlay *overlay, unsigned percent) {
+    if (!ui_fonts_ready()) {
+        char why[256];
+        if (!ui_fonts_open(why, sizeof why)) {
+            rt_say("ui: cannot show graphics preparation: %s", why);
+            return 0;
+        }
+        ui_strings_language(cfg_str("menu-language"));
+        ui_fonts_prefer(ui_strings_face());
+    }
+    uint32_t w, h;
+    if (!overlay->target(&w, &h) || !w || !h) w = 1920, h = 1080;
+    UiList list = {0};
+    ui_list_begin(&list, w, h, 1.0f);
+    ui_list_textures(&list, ui_atlas(), ui_image_sheet());
+    ui_view_preparing(&list, percent);
+    OvList v = ui_list_view(&list);
+    overlay->show(&v);
+    ui_list_free(&list);
+    return 1;
 }
 
 int ui_start(const UiStart *s) {

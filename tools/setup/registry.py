@@ -21,6 +21,7 @@ from tools.setup.steps import (
     environment,
     extract,
     finish,
+    graphics,
     lift,
     lift_nro,
     link,
@@ -47,6 +48,7 @@ STEPS: list[Step] = [
     shader_extract.ShaderExtract(),
     shader_translate.ShaderTranslate(),
     shader_pack.ShaderPack(),
+    graphics.Graphics(),
     finish.Finish(),
     vendor.Vendor(),
 ]

@@ -3,19 +3,29 @@
 #include <string.h>
 
 #include "base/log.h"
-#include "vk_int.h"
+#include "vk_scene.h"
 
 static int g_enabled = 1;
 
 void vk_fxaa_set(int on) { __atomic_store_n(&g_enabled, on, __ATOMIC_RELAXED); }
 
-int vk_fxaa_enabled(void) { return __atomic_load_n(&g_enabled, __ATOMIC_RELAXED); }
+int vk_fxaa_enabled(void) { return !vk_aa_disabled() && __atomic_load_n(&g_enabled, __ATOMIC_RELAXED); }
+
+static int composite_target(const VkGfxKey *k) {
+    return !k->depth_fmt && !k->stencil_fmt && k->color_fmt[0] &&
+           k->topology_class == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && !k->shader[2] && !k->shader[3] && !k->shader[4];
+}
+
+// Translation objects are available during prewarm before any game program is bound.
+int vk_fxaa_candidate(const VkGfxKey *k, const VkShader *vs, const VkShader *fs) {
+    // The replacement reads UV at location zero. A composite tag alone cannot provide that vertex output.
+    return fs && fs->game_composite && vs && (vs->outputs_generic & 1u) && composite_target(k);
+}
 
 int vk_fxaa_bypass(const VkGfxKey *k) {
-    if (vk_fxaa_enabled() || k->depth_fmt || k->stencil_fmt || !k->color_fmt[0] ||
-        k->topology_class != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || !k->shader[1]) return 0;
+    if ((vk_fxaa_enabled() && !vk_scene_resolved()) || !composite_target(k) || !k->shader[1] || !k->shader[0]) return 0;
     const VkShader *fs = vk_shader_get(k->shader[1]);
-    return fs && fs->game_composite;
+    return fs && fs->game_composite && vk_fxaa_candidate(k, vk_shader_get(k->shader[0]), fs);
 }
 
 int vk_fxaa_interface(const VkShader *fs) {

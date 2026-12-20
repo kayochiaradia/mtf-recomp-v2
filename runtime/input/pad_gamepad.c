@@ -19,6 +19,39 @@
 #include "dispatch.h"
 #include "rumble.h"
 
+// SDL polls twice per HID interval. Keep rising edges until HID sees them once. Holding a button
+// across another poll must not turn a later release into one more press.
+// doc: docs/dev/reference/input.md#gamepads
+static void neutral(GpSamples *s) {
+    s->latest.raw = (GpRaw){0};
+    s->latest.motion_valid = 0;
+    s->pressed = 0;
+    s->lt = s->rt = 0;
+}
+
+void gp_samples_publish(GpSamples *s, const GpReading *r, uint64_t session) {
+    if (s->session != session) neutral(s);
+    s->session = session;
+    const GpRaw *last = &s->latest.raw;
+    if (session && r->connected) {
+        s->pressed |= r->raw.buttons & ~last->buttons;
+        if (r->raw.lt > GP_TRIGGER_PRESS && last->lt <= GP_TRIGGER_PRESS) s->lt = r->raw.lt;
+        if (r->raw.rt > GP_TRIGGER_PRESS && last->rt <= GP_TRIGGER_PRESS) s->rt = r->raw.rt;
+    }
+    s->latest = *r;
+    if (!session || !r->connected) neutral(s);
+}
+
+void gp_samples_read(GpSamples *s, GpReading *out, uint64_t session) {
+    if (!session || session != s->session) neutral(s);
+    *out = s->latest;
+    out->raw.buttons |= s->pressed;
+    if (s->lt && out->raw.lt <= GP_TRIGGER_PRESS) out->raw.lt = s->lt;
+    if (s->rt && out->raw.rt <= GP_TRIGGER_PRESS) out->raw.rt = s->rt;
+    s->pressed = 0;
+    s->lt = s->rt = 0;
+}
+
 typedef struct {
     PadDevice dev;
     GpDesc desc;

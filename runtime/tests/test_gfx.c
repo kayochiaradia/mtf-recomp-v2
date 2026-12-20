@@ -18,6 +18,7 @@
 #include "nvn/nvn_work.h"
 #include "override/overrides.h"
 #include "platform/platform.h"
+#include "replay/replay.h"
 #include "selftest.h"
 
 #define H(name) void nvn_h_##name(Cpu *c);
@@ -25,6 +26,8 @@ H(nvnDeviceInitialize) H(nvnMemoryPoolInitialize) H(nvnMemoryPoolFinalize) H(nvn
 H(nvnMemoryPoolGetBufferAddress) H(nvnMemoryPoolGetFlags) H(nvnMemoryPoolGetSize) H(nvnMemoryPoolMapVirtual)
 H(nvnCommandBufferInitialize) H(nvnCommandBufferAddCommandMemory) H(nvnCommandBufferAddControlMemory)
 H(nvnCommandBufferBeginRecording) H(nvnCommandBufferEndRecording) H(nvnCommandBufferReportValue)
+H(nvnCommandBufferCallCommands) H(nvnCommandBufferCopyCommands) H(nvnCommandBufferFenceSync)
+H(nvnCommandBufferPushGraphicsConstantsDeferred)
 H(nvnCommandBufferCopyBufferToBuffer) H(nvnQueueInitialize) H(nvnQueueSubmitCommands) H(nvnQueueFinish)
 H(nvnSyncInitialize) H(nvnQueueFenceSync) H(nvnSyncWait) H(nvnTextureBuilderGetStorageSize) H(nvnTextureInitialize)
 H(nvnWindowInitialize) H(nvnWindowAcquireTexture) H(nvnQueuePresentTexture) H(nvnWindowSetPresentInterval)
@@ -81,6 +84,11 @@ static void t_pools(Cpu *c) {
     uint64_t avail = 0;
     CHECK_EQ(P(nvn_gpu_to_host(g.bgpu + 0x10, &avail)), P(g.bmem + 0x10));
     CHECK_EQ(avail, 0x10000 - 0x10);
+    uint64_t reused = nvn_gpu_reuses();
+    CHECK_EQ(P(nvn_gpu_to_host(g.bgpu, &avail)), P(g.bmem));
+    CHECK_EQ(avail, 0x10000);
+    CHECK_EQ(P(nvn_gpu_to_host(g.bgpu + 0x11, NULL)), P(g.bmem + 0x11));
+    CHECK_EQ(nvn_gpu_reuses() - reused, 2);
     CHECK_EQ(P(nvn_gpu_to_host(g.agpu + 0x40000, NULL)), 0);            // one past the end
     // memory the host wrote outside NVN (a decoded picture): to the back end inside a pool (the capture records it),
     // counted only outside
@@ -96,12 +104,16 @@ static void t_pools(Cpu *c) {
     uint8_t *phys = pool(c, NVN_MEMORY_POOL_FLAGS_PHYSICAL | hidden, pmem, 0x20000);
     uint8_t *virt = pool(c, NVN_MEMORY_POOL_FLAGS_VIRTUAL | hidden, NULL, 0x40000);
     uint64_t vgpu = CALL(c, nvnMemoryPoolGetBufferAddress, P(virt));
+    CHECK_EQ(nvn_gpu_virtual_bytes(g.bgpu), 0);
+    CHECK_EQ(nvn_gpu_virtual_bytes(vgpu), 0x40000);
+    CHECK_EQ(nvn_gpu_virtual_bytes(vgpu + 0x3ffff), 1);
     CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20000, NULL)), 0);              // unmapped
     uint64_t *rq = (uint64_t *)(uintptr_t)st_alloc(0x1000);
     uint64_t map[5] = {P(phys), 0x10000, 0x20000, 0x10000, 0};
     memcpy(rq, map, sizeof map);
     CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 1);
     CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20008, &avail)), P(pmem + 0x10008));
+    CHECK_EQ(nvn_gpu_virtual_bytes(vgpu + 0x20008), 0x20000 - 8);
     CHECK_EQ(avail, 0x10000 - 8);                                       // to the end of the 64 KiB page
     uint32_t v = 0xABCD1234;
     nvn_gpu_write(vgpu + 0x20010, &v, 4, "test");
@@ -110,6 +122,18 @@ static void t_pools(Cpu *c) {
     memcpy(rq, bad, sizeof bad);
     CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 0);
     CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20000, NULL)), P(pmem + 0x10000));
+    reused = nvn_gpu_reuses();
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20010, &avail)), P(pmem + 0x10010));
+    CHECK_EQ(nvn_gpu_reuses() - reused, 1);
+    CHECK_EQ(avail, 0xfff0);
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x30000, &avail)), 0);
+    CHECK_EQ(avail, 0);
+    map[1] = 0;    // same virtual address, a new physical page
+    memcpy(rq, map, sizeof map);
+    CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 1);
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20010, &avail)), P(pmem + 0x10));
+    CHECK_EQ(avail, 0xfff0);
+    CHECK_EQ(P(nvn_gpu_to_host(vgpu + 0x20000, NULL)), P(pmem));
     uint64_t unmap[5] = {0, 0, 0x20000, 0x10000, 0};
     memcpy(rq, unmap, sizeof unmap);
     CHECK_EQ(CALL(c, nvnMemoryPoolMapVirtual, P(virt), 1, P(rq)), 1);
@@ -117,6 +141,77 @@ static void t_pools(Cpu *c) {
     CALL(c, nvnMemoryPoolFinalize, P(virt));
     CALL(c, nvnMemoryPoolFinalize, P(phys));
     CHECK_EQ(nvn_gpu_pool(vgpu), 0);
+}
+
+// doc: docs/dev/reference/frame-pipeline.md#queues
+static uint64_t submitted[128], submission_id;
+static uint32_t submitted_count;
+static void inspect_submit(const GfxSubmit *s) {
+    CHECK(s->s.bytes <= sizeof submitted);
+    memset(submitted, 0xee, sizeof submitted);
+    if (s->s.bytes && s->s.bytes <= sizeof submitted) memcpy(submitted, s->s.ops, s->s.bytes);
+    submitted_count = s->s.count;
+    submission_id++;
+}
+static uint64_t inspected_id(void) { return submission_id; }
+
+static void submit_blocks(Cpu *c, uint8_t *cmd, uint64_t *hs) {
+    const GfxBackend *saved = gfx_backend();
+    static const GfxBackend inspect = {.submit = inspect_submit, .fence = inspected_id};
+    uint8_t *sync = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    CHECK_EQ(CALL(c, nvnSyncInitialize, P(sync), P(g.dev)), 1);
+    NvnSync *fence = nvn_sync_of(sync, "test");
+    const NvnRec *plain = nvn_rec_of(hs[0], "test");
+    uint8_t bytes[11] = {0};
+    // The source changes *after* CallCommands and CopyCommands and again before the second submit.
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    CALL(c, nvnCommandBufferPushGraphicsConstantsDeferred, P(cmd), 0, 0, sizeof bytes, P(bytes));
+    CALL(c, nvnCommandBufferFenceSync, P(cmd), P(sync), NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
+    hs[1] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    CALL(c, nvnCommandBufferCallCommands, P(cmd), 2, P(hs));
+    hs[1] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    CALL(c, nvnCommandBufferCopyCommands, P(cmd), 1, P(hs + 1));
+    hs[1] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    hs[2] = hs[0];
+    gfx_backend_set(&inspect);
+    for (int i = 1; i <= 2; i++) {
+        memset(bytes, i * 23, sizeof bytes);
+        CALL(c, nvnQueueSubmitCommands, P(g.queue), 3, P(hs));
+        CHECK_EQ(submitted_count, 8);
+        CHECK(fence->fenced && fence->fence == submission_id);
+        const NvnOp *op = (const NvnOp *)submitted;
+        for (int n = 0; n < 8; n++) {
+            if ((const uint8_t *)op >= (const uint8_t *)(submitted + 128)) { CHECK(0); break; }
+            CHECK_EQ(op->flags, NVN_OP_RESOLVED);
+            if (n == 4) {
+                NvnArg args[4];
+                CHECK_EQ(nvn_cmd_decode(op, args, 4), 4);
+                CHECK_EQ(op->words, 6);
+                const uint8_t *data = (const uint8_t *)(NVN_OP_WORDS(op) + 3);
+                CHECK(!memcmp(data, bytes, sizeof bytes));
+                for (int j = 11; j < 16; j++) CHECK_EQ(data[j], 0);
+            }
+            op = NVN_OP_NEXT(op);
+        }
+    }
+    uint64_t last = fence->fence;
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs));
+    CHECK_EQ(submitted_count, plain->count);
+    CHECK_EQ(fence->fence, last);
+    CHECK_EQ(((NvnOp *)submitted)->flags, NVN_OP_RESOLVED);
+    // A new recording on the same buffer must forget both bits from the nested deferred block.
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    CALL(c, nvnCommandBufferReportValue, P(cmd), 7, g.agpu + 0x100);
+    hs[2] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    CHECK_EQ(nvn_rec_of(hs[2], "test")->pending, 0);
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs + 2));
+    CHECK_EQ(submitted_count, 1);
+    CHECK_EQ(fence->fence, last);
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 0, 0);
+    CHECK_EQ(submitted_count, 0);
+    gfx_backend_set(saved);
 }
 
 // A recorded command buffer submitted to a queue: the null back end carries out what the CPU can see.
@@ -148,6 +243,7 @@ static void t_submit(Cpu *c) {
     CALL(c, nvnQueueFenceSync, P(g.queue), P(g.sync), NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
     CHECK_EQ(CALL(c, nvnSyncWait, P(g.sync), 1000000), NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED);
     CALL(c, nvnQueueFinish, P(g.queue));
+    submit_blocks(c, cmd, hs);
     // Handle lifetime: a handle lives until the control memory its 16 bytes were counted in is added again. Two
     // adjacent chunks of 32 bytes; the second handle fills the first chunk exactly: adding the second chunk (the next
     // 32 bytes) keeps it, adding the first again retires both.
@@ -290,6 +386,7 @@ static void t_capture(Cpu *c) {
     CHECK_EQ(fread(ver, 4, 2, f), 2);
     CHECK_EQ(ver[0], 3);
     int seen[16] = {0}, order_ok = 1, last = 0, with_c1 = 0;
+    GfxMap maps[3] = {0};
     uint64_t end_frames = 0, copied_source = 0;
     uint32_t h[2];
     static uint8_t body[1 << 20];
@@ -297,6 +394,10 @@ static void t_capture(Cpu *c) {
         if (h[0] >= 16 || h[1] > sizeof body || fread(body, 1, h[1], f) != h[1]) {
             CHECK(0);
             break;
+        }
+        if (h[0] == 12 && seen[12] < 3) {   // R_MAP, in the order the back end saw the accepted requests
+            CHECK_EQ(h[1], sizeof(GfxMap));
+            if (h[1] == sizeof(GfxMap)) memcpy(&maps[seen[12]], body, sizeof(GfxMap));
         }
         seen[h[0]]++;
         if (h[0] == 9) {   // R_MEMORY {gpu, size, bytes}
@@ -317,7 +418,17 @@ static void t_capture(Cpu *c) {
     fclose(f);
     CHECK(seen[1] > 100);   // R_NAMES: every recorded command
     CHECK(seen[2] >= 4);    // R_POOL
-    CHECK_EQ(seen[12], 2);  // R_MAP: the map and the unmap (the refused request changed nothing)
+    CHECK_EQ(seen[12], 3);  // map, remap, unmap. The misaligned request must leave no record.
+    CHECK(maps[0].phys_serial != 0);
+    CHECK_EQ(maps[0].phys_offset, 0x10000);
+    CHECK_EQ(maps[1].phys_serial, maps[0].phys_serial);
+    CHECK_EQ(maps[1].phys_offset, 0);
+    CHECK_EQ(maps[2].phys_serial, 0);
+    for (int i = 0; i < 3; i++) {
+        CHECK_EQ(maps[i].pool, maps[0].pool);
+        CHECK_EQ(maps[i].gpu, maps[0].gpu);
+        CHECK_EQ(maps[i].size, 0x10000);
+    }
     CHECK_EQ(seen[5], 3);   // R_SHADER: once each (gfx-nvn-programs: one shared, one with constants, one without)
     CHECK_EQ(with_c1, 1);   // the constants after the code
     CHECK_EQ(seen[6], 4);   // R_PROGRAM: four programs
@@ -477,7 +588,38 @@ static void t_gpu_window(Cpu *c) {
     gfx_backend_set(before);
 }
 
+// doc: docs/dev/reference/replay.md#the-self-test
+static void t_replay_records(Cpu *c) {
+    (void)c;
+    char dir[1000], path[1100], why[256];
+    CHECK(st_folder("replay-records", dir, sizeof dir) && plat_mkdir_p(dir));
+    snprintf(path, sizeof path, "%s/test.nvncap", dir);
+    uint8_t data[160] = "NVNCAP01";
+    data[8] = 3;
+    ReplayStats st;
+    ReplayOptions o = {0};
+    // Ending between records is allowed. A partial header is not.
+    CHECK(plat_file_write(path, data, 16));
+    CHECK_EQ(replay_run(path, &gfx_null_backend, &o, &st, why, sizeof why), 0);
+    CHECK(plat_file_write(path, data, 19));
+    CHECK_EQ(replay_run(path, &gfx_null_backend, &o, &st, why, sizeof why), 1);
+    // type, body bytes, offset within the body, byte value
+    const uint8_t bad[][4] = {
+        {1, 4, 2, 5}, {2, 31}, {3, 123}, {4, 43}, {5, 52, 12, 1}, {6, 79},
+        {7, 17}, {7, 16, 8, 1}, {8, 47}, {9, 16, 8, 1}, {10, 47}, {10, 48, 4, 1},
+        {11, 7}, {12, 39}, {13, 15}, {14, 11},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        memset(data + 16, 0, sizeof data - 16);
+        data[16] = bad[i][0], data[20] = bad[i][1], data[24 + bad[i][2]] = bad[i][3];
+        CHECK(plat_file_write(path, data, 24 + data[20]));
+        CHECK_EQ(replay_run(path, &gfx_null_backend, &o, &st, why, sizeof why), 1);
+        CHECK_EQ(st.frames + st.memory_bytes + st.texels + st.submits, 0);
+    }
+}
+
 const SelfTest st_gfx[] = {
+    {"gfx-replay-records", NULL, t_replay_records},
     {"gfx-nvn-pools", NULL, t_pools},
     {"gfx-nvn-submit", NULL, t_submit},
     {"gfx-nvn-programs", NULL, t_programs},

@@ -57,7 +57,7 @@ uint32_t vdec_give(VidDec *d, uint32_t index, uint32_t image);
 // The properties of a filled buffer: 1, or 0 while it is not filled.
 int vdec_props(VidDec *d, uint32_t index, VidProps *out);
 int vdec_pending(VidDec *d);     // packets queued + in decode + held pictures (tests)
-// Waits until the decoder's thread has nothing queued or in decode (tests); 0 on timeout.
+// Waits until all work is published or stalled for lack of an output buffer (tests). Returns 0 on timeout.
 int vdec_idle(VidDec *d, uint64_t timeout_ns);
 
 // Counts for the report and the tests.

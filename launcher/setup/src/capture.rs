@@ -198,7 +198,12 @@ mod tests {
                     required.extend(v.buttons.iter().map(|b| b.text.as_str()));
                     if v.page == "engines" {
                         for item in &v.offers {
-                            required.extend([item.caption.as_str(), item.license.as_str(), item.files.as_str()]);
+                            required.extend([
+                                item.name.as_str(),
+                                item.caption.as_str(),
+                                item.license.as_str(),
+                                item.files.as_str(),
+                            ]);
                         }
                     }
                     for label in required.into_iter().filter(|s| !s.is_empty()) {

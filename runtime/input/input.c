@@ -90,7 +90,7 @@ void input_start(void) {
     } else if (strcmp(kb, "off")) {
         rt_say("input: keyboard=\"%s\" is none of player1, own, off: the keyboard is off", kb);
     }
-    if (!pad_sdl_start()) npad_choices_settle();   // no gamepads to wait for
+    if (!pad_sdl_start()) npad_choices_settle(0);   // no gamepads to wait for
     npad_start();
 }
 
@@ -159,23 +159,10 @@ int input_look_observe(void (*fn)(void *ctx), void *ctx) { return npad_look_obse
 
 uint64_t input_idle_ns(void) { return npad_idle_ns(); }
 
-// The menu's filter seen through npad's sample type (the same fields; nothing above input sees a device).
-_Static_assert(sizeof(InputSample) == sizeof(NpadSample), "InputSample mirrors NpadSample");
-static InputFilter g_filter;
-static int filter_bridge(void *ctx, const NpadSample *s) {
-    const InputSample in = {s->family, s->slot, s->connected, s->buttons, s->lx, s->ly};
-    return g_filter(ctx, &in);
-}
-
-void input_filter_set(InputFilter fn, void *ctx) {
-    g_filter = fn;
-    npad_filter_set(fn ? filter_bridge : NULL, ctx);
-}
-
-// Polled every 2 ms: the settle is one event per run, and the gamepads thread signals nothing else.
+// The font is chosen once. After discovery an idle keyboard feeder leaves time for Bluetooth to reconnect.
 int input_wait_start_controllers(unsigned timeout_ms) {
     uint64_t end = plat_now_ns() + (uint64_t)timeout_ms * 1000000u;
-    while (!npad_choices_settled()) {
+    while (!npad_start_look_ready()) {
         if (plat_now_ns() >= end) return 0;
         plat_sleep_ns(2000000u);
     }

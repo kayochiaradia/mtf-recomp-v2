@@ -2,7 +2,7 @@
 
 Why: every step and the runner name the same folders; one class owns them, so the layout changes in one place and
 docs/dev/reference/install-folders.md and setup-steps.md describe what this file says. The data folder follows the
-runtime's rule (runtime/core/base/folders.c): RECOMPLAUNCHER_DATA when it is set, else the installation itself.
+runtime's rule (runtime/core/base/folders.c). An explicit data directory wins over discovery of a ready installation.
 doc: docs/dev/reference/setup-steps.md#where-things-go
 
 Usage: lay = Layout(install, data, target); lay.game, lay.pack, lay.program ...
@@ -20,9 +20,14 @@ STEM = "mtf-recomp"
 
 
 def default_data(install: Path, env: dict[str, str] | None = None) -> Path:
-    """The runtime's rule for an installation's data folder: RECOMPLAUNCHER_DATA when set and not empty."""
+    """Match folders_decide and Setup --status, including a double-click after headless preparation."""
     value = (env if env is not None else os.environ).get(DATA_ENV, "")
-    return Path(value) if value else install
+    if value:
+        return Path(value)
+    nested = install / "recompdata"
+    if not (install / "game/ready.json").is_file() and (nested / "game/ready.json").is_file():
+        return nested
+    return install
 
 
 def this_target() -> str:
@@ -125,6 +130,11 @@ class Layout:
         return self.shaders / "shaders.pack"
 
     @property
+    def graphics_cache(self) -> Path:
+        """The installed vk-cache-dir, also when the installation and data folders differ."""
+        return self.shaders / "cache"
+
+    @property
     def shader_work(self) -> Path:
         """The extracted shaders and their loose translations: removed once the pack is in place."""
         return self.shaders / "work"
@@ -138,10 +148,9 @@ class Layout:
         return self.shader_work / "out"
 
     def child_env(self, base: dict[str, str] | None = None) -> dict[str, str]:
-        """The environment of a run of the game's program: its data folder is this layout's (the runtime takes
-        RECOMPLAUNCHER_DATA, else the installation)."""
+        """Make the child use this layout even during a repair with a second ready copy under recompdata."""
         env = dict(base if base is not None else os.environ)
-        if self.data.resolve() == self.install.resolve():
+        if self.data.resolve() == self.install.resolve() and default_data(self.install, {}) == self.install:
             env.pop(DATA_ENV, None)
         else:
             env[DATA_ENV] = str(self.data)

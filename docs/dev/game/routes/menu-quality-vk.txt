@@ -1,0 +1,42 @@
+# Mario Tennis Fever 1.1.1. Windowed Vulkan, --window-focus 0 --gamepads 0 --seconds 74.
+# Use a new save directory and a scratch config directory with fxaa = false and smaa = "high"
+# in settings.toml. Keep the default game resolution, upscaler and scene size. Use --vk-validation 1
+# --vk-trace-shots 1 --shots 1850,2150,2300,2500,2780,3100,3400 to inspect the depth clears.
+# Start again with the saved config and a fresh save to toggle the same four options off.
+# The third start uses practice-vk.txt and the config from the second run. See docs/tested/settings.md.
+20.00 A
+20.15 -
+30.00 A
+30.15 -
+47.00 PLUS+MINUS  # Display
+47.18 -
+47.60 R  # Graphics
+47.78 -
+48.20 DOWN  # Scene scale
+48.38 -
+48.80 DOWN  # Method
+48.98 -
+49.40 DOWN  # FXAA
+49.58 -
+50.00 DOWN  # SMAA
+50.18 -
+50.60 DOWN  # Scene-only SMAA
+50.78 -
+51.20 A
+51.38 -
+51.80 DOWN
+51.98 -
+52.40 A  # Anisotropic filtering
+52.58 -
+53.00 DOWN
+53.18 -
+53.60 A  # High resolution shadows
+53.78 -
+54.20 DOWN
+54.38 -
+54.80 A  # Ambient occlusion
+54.98 -
+55.40 B  # Close
+55.58 -
+56.00 B  # Later
+56.18 -

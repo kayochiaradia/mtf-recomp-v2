@@ -17,6 +17,14 @@ driver exports and loaded the specified external feature. A host fault in the fi
 of the driver call identified the extra shutdown argument. With that argument, a thread trace on driver 621.47
 showed teardown waiting inside NVIDIA's telemetry module. Fake-driver teardown verifies ownership independently.
 
+## First feature creation
+
+2026-12-17, same proprietary release and revision. The [NVIDIA Vulkan header](https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_vk.h#L466-L524)
+requires a recording command buffer at feature creation. The [threading note](https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/include/nvsdk_ngx_vk.h#L14-L15)
+assigns serialisation to the caller. The new probe creates a feature in its own command pool while it
+still has exclusive access. Menu queries and replay calls share the session lock after publication.
+[Measurements and context](rendering-performance-20261217.md).
+
 ## Sharpening
 
 DLSS 310.9.16 has no sharpening input. Its `include/nvsdk_ngx_defs.h` (commit

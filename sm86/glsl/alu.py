@@ -140,8 +140,6 @@ class AluOps:
         return self.flo(i)
 
     def ulea(self, i: Insn) -> str:
-        if i.v("UPu", PT) != PT:
-            raise Unsupported("ULEA with carry")
         return self.lea(i)
 
     def usel(self, i: Insn) -> str:
@@ -372,16 +370,19 @@ class AluOps:
             out.append(f"{'up' if u else 'p'}{d} = {' || '.join(terms) or 'false'};")
         return " ".join(out)
 
+    # doc: docs/dev/reference/sm86-translator.md#indexed-compute-textures
     def lea(self, i: Insn) -> str:
         """LEA.LO: (a << s) + b. LEA.HI: high word of ({c:a} << s) + b; .SX32 takes c as a's sign."""
         s = i.v("scaleU5")
-        if i.v("Pu", PT) != PT:
+        uniform = i.has("URd")
+        pu = i.v("UPu" if uniform else "Pu", PT)
+        if pu != PT:
             if i.sym("hilo") == "HI":
                 raise Unsupported(f"{i.cls} HI with carry out")
             a, b = self.neg_u(i, "a"), self.neg_u(i, "b")
-            pu = i.v("Pu")
+            prefix = "up" if uniform else "p"
             return (f"{{ uint lk, ls = uaddCarry({a} << {s}u, {b}, lk); {self.dst(i, 'ls')} "
-                    f"p{pu} = lk != 0u; }}")  # fmt: skip
+                    f"{prefix}{pu} = lk != 0u; }}")  # fmt: skip
         a, b = self.neg_u(i, "a"), self.neg_u(i, "b")
         if i.sym("hilo") == "HI":
             c = f"uint(int({a}) >> 31)" if i.has("sx32") and i.sym("sx32") == "SX32" else self.src_u(i, "c")

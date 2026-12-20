@@ -136,7 +136,8 @@ static void t_queue(Cpu *c) {
     (void)c;
     const GfxBackend *be = start("gfx-vk-pools-queue", 2);
     if (!be) return;
-    GfxPool p1 = pool_new(901, VISIBLE, 1), p2 = pool_new(902, VISIBLE, 2), p3 = pool_new(903, VISIBLE, 3);
+    uint32_t flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_UNCACHED;
+    GfxPool p1 = pool_new(901, VISIBLE, 1), p2 = pool_new(902, flags, 2), p3 = pool_new(903, VISIBLE, 3);
     GfxPool p4 = pool_new(904, GPU_ONLY, 4), out = pool_new(905, VISIBLE, 5);
     vk_pool_test_hold(901);
     vk_pool_made(&p1);
@@ -168,6 +169,17 @@ static void t_queue(Cpu *c) {
     n = counts();
     CHECK_EQ(n.first - n.first_queued, 1);       // p4
     CHECK_EQ(n.queued, n.helper + n.first_queued + n.dropped);
+    CHECK_EQ(n.prepared, 0);   // p2 won the race with the helper. Never walk the pages on first use.
+    GfxPool src = pool_new(906, flags, 6), dst = pool_make(907, flags, 7, 0);
+    vk_pool_made(&src), vk_pool_made(&dst);
+    CHECK(vk_pool_bg_idle(10 * SECOND));
+    CHECK_EQ(counts().queued, n.queued + 2);
+    CHECK_EQ(counts().prepared, 2);
+    CHECK_EQ(counts().helper, n.helper + 2);
+    for (size_t i = 0; i < POOL; i += 4096) CHECK_EQ(src.mem[i], 6);
+    CHECK(gpu_copies(&src, 0x2000, &dst, 0x1000));
+    CHECK(gpu_copies(&dst, 0x1000, &out, 0));
+    CHECK_EQ(counts().first, n.first);
     vk_pool_gc(UINT64_MAX);        // the finalized ones freed (their buffers null or the helper's)
     stop(be);
 }
@@ -290,10 +302,10 @@ static void t_restart(Cpu *c) {
     vk_pool_test_hold(0);
 }
 
-// ---- 0, 1 and 2 give the GPU the same bytes: a copy from a pool the CPU can access and from one it cannot.
+// ---- All four policies give the GPU the same bytes, including when an operation needs a direct import.
 static void t_same_bytes(Cpu *c) {
     (void)c;
-    for (int lazy = 0; lazy < 3; lazy++) {
+    for (int lazy = 0; lazy <= 3; lazy++) {
         const GfxBackend *be = start("gfx-vk-pools-same-bytes", lazy);
         if (!be) return;
         GfxPool vis = pool_new(931, VISIBLE, 31), gpu = pool_new(932, GPU_ONLY, 32), out = pool_new(933, VISIBLE, 33);
@@ -302,7 +314,7 @@ static void t_same_bytes(Cpu *c) {
         CHECK(gpu_copies(&gpu, 0x6000, &out, 0x1000));
         VkPoolImports n = counts();
         CHECK_EQ(n.lazy, lazy ? 1 : 0);
-        CHECK_EQ(n.queued, lazy == 2 ? 2 : 0);
+        CHECK_EQ(n.queued + n.staged, lazy >= 2 ? 2 : 0);
         stop(be);
     }
 }
@@ -311,16 +323,19 @@ static void t_same_bytes(Cpu *c) {
 // ---- --vk-mirror-ahead (vk-memory.md#mirror-ahead)
 static char g_was_pools[64], g_was_sync[16], g_was_early[8], g_was_ahead[8];
 
-// A back end with mirrors forced, sync use and the two switches as given.
-static const GfxBackend *start_ahead(const char *name, int lazy, int early, int ahead) {
+static const GfxBackend *start_policy(const char *name, const char *pools, int lazy, int early, int ahead) {
     snprintf(g_was_pools, sizeof g_was_pools, "%s", cfg_str("vk-pools"));
     snprintf(g_was_sync, sizeof g_was_sync, "%s", cfg_str("vk-mirror-sync"));
     snprintf(g_was_early, sizeof g_was_early, "%d", cfg_bool("vk-mirror-early"));
     snprintf(g_was_ahead, sizeof g_was_ahead, "%d", cfg_bool("vk-mirror-ahead"));
-    cfg_set("vk-pools", "mirror", "self-test"), cfg_set("vk-mirror-sync", "use", "self-test");
+    cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", "use", "self-test");
     cfg_set("vk-mirror-early", early ? "1" : "0", "self-test");
     cfg_set("vk-mirror-ahead", ahead ? "1" : "0", "self-test");
     return start(name, lazy);
+}
+
+static const GfxBackend *start_ahead(const char *name, int lazy, int early, int ahead) {
+    return start_policy(name, "mirror", lazy, early, ahead);
 }
 
 static void stop_ahead(const GfxBackend *be) {
@@ -355,8 +370,10 @@ static VkPoolAhead ahead_now(void) {
 static void present_on_replay(void *arg) {   // a present job's start
     (void)arg;
     VkCommandBuffer cb = vk_sync_one_shot_begin();
-    vk_pool_present(cb);
+    VkArena arena = {0};
+    vk_pool_present(cb, &arena);
     vk_sync_one_shot_end(cb);
+    vk_arena_free(&arena);
 }
 static void present(void) { vk_sync_on_replay(present_on_replay, NULL); }
 
@@ -369,7 +386,8 @@ static void job_on_replay(void *arg) {
     vk_pool_job_begin();
     VkSpan from = {0}, to = {0};
     CHECK(vk_pool_read(j->from->gpu + j->off, j->n, &from) && vk_pool_span(j->to->gpu + j->dst, j->n, &to));
-    vk_pool_sync_used(cb);
+    VkArena arena = {0};
+    vk_pool_sync_used(cb, &arena);
     VkBufferCopy r = {from.off, to.off, j->n};
     vkCmdCopyBuffer(cb, from.buf, to.buf, 1, &r);
     VkMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, NULL, VK_PIPELINE_STAGE_2_COPY_BIT,
@@ -377,6 +395,7 @@ static void job_on_replay(void *arg) {
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 1, &mb};
     vkCmdPipelineBarrier2(cb, &di);
     vk_sync_one_shot_end(cb);
+    vk_arena_free(&arena);
 }
 // 1 when `to` holds the bytes `from` holds now (the CPU's latest writes included).
 static int job_reads(const GfxPool *from, uint64_t off, const GfxPool *to, uint64_t dst, uint64_t n) {
@@ -384,6 +403,45 @@ static int job_reads(const GfxPool *from, uint64_t off, const GfxPool *to, uint6
     memset(to->mem + dst, 0, n);
     vk_sync_on_replay(job_on_replay, &j);
     return !memcmp(to->mem + dst, from->mem + off, n);
+}
+
+// A mirror can skip a second lookup only within the granules already registered for this job.
+// doc: docs/dev/reference/vk-memory.md#mirror-refresh
+static void read_reuse_on_replay(void *arg) {
+    const GfxPool *p = arg;
+    VkSpan first, again, direct;
+    for (int pass = 0; pass < 2; pass++) {
+        VkCommandBuffer cb = vk_sync_one_shot_begin();
+        CHECK(vk_pool_job_begin());
+        uint64_t before = vk_pool_read_reuses();
+        CHECK(vk_pool_span(p->gpu, 16, &direct));
+        CHECK(vk_pool_read(p->gpu + 32, 16, &first));
+        CHECK(first.buf != direct.buf);
+        CHECK_EQ(vk_pool_read_reuses(), before);   // first read must mark the job
+        CHECK(vk_pool_read(p->gpu + 8, 8, &again));
+        CHECK_EQ(vk_pool_read_reuses(), before + 1);
+        CHECK(again.buf == first.buf && again.host == p->mem + 8);
+        CHECK_EQ(again.off, direct.off + 8);
+        CHECK_EQ(again.avail, POOL - 8);
+        CHECK(vk_pool_read(p->gpu + 65532, 16, &again));   // starts here, reaches another granule
+        CHECK_EQ(vk_pool_read_reuses(), before + 1);
+        CHECK(vk_pool_read(p->gpu + 65532, 0, &again));    // size 0 asks for all remaining bytes
+        CHECK_EQ(vk_pool_read_reuses(), before + 1);
+        CHECK(vk_pool_can_submit());
+        if (pass) {
+            vk_pool_wrote(p->gpu + 24, 4);
+            CHECK(!vk_pool_can_submit());
+            CHECK(vk_pool_read(p->gpu + 8, 8, &again));
+            CHECK(again.buf == direct.buf);   // same granule, no longer safe in the mirror
+            CHECK_EQ(vk_pool_read_reuses(), before + 1);
+            CHECK(vk_pool_read(p->gpu + 65536, 8, &again));
+            CHECK(again.buf == first.buf);
+        }
+        VkArena arena = {0};
+        vk_pool_sync_used(cb, &arena);
+        vk_sync_one_shot_end(cb);
+        vk_arena_free(&arena);
+    }
 }
 
 // The mirror is made and filled at a present, and the first job that reads the pool copies none of it. A pool of zeros
@@ -410,16 +468,31 @@ static void t_ahead_first(Cpu *c) {
     CHECK_EQ(a.unread, 0);
     CHECK_EQ(a.tail, 0);
     CHECK_EQ(vk_pool_mirrors_early(), 0);
+    // Two textures covering the same page. One checks before the mirror reset, the other only afterwards.
+    uint64_t first = 0, second = 0;
+    CHECK(!vk_pool_texture_clean(p1.mem, 65536, p1.serial, &first));
+    CHECK(vk_pool_texture_clean(p1.mem, 65536, p1.serial, &first));
+    CHECK(!vk_pool_texture_clean(p1.mem + 1, 65536, p1.serial, &second));
     // The CPU rewrites two pages after the fill and before the draws that read them: both are drawn as written, each
     // job copies just its page, and a page nobody wrote is not copied.
     memset(p1.mem + 0x8000, 0xA5, 4096), memset(p1.mem + 0x24000, 0x5A, 4096);
+    CHECK(!vk_pool_texture_clean(p1.mem, 65536, p1.serial, &first));
     before = copied_now();
     CHECK(job_reads(&p1, 0x8000, &out, 0x1000, 4096));
     CHECK_EQ(copied_now() - before, 4096);
+    CHECK(!vk_pool_texture_clean(p1.mem + 1, 65536, p1.serial, &second));
+    CHECK(vk_pool_texture_clean(p1.mem + 1, 65536, p1.serial, &second));
+    CHECK(!vk_pool_texture_clean(p1.mem, 65536, p1.serial + 1, &first));
     CHECK(job_reads(&p1, 0x24000, &out, 0x2000, 4096));
     CHECK_EQ(copied_now() - before, 8192);
     CHECK(job_reads(&p1, 0x10000, &out, 0x3000, 4096));
     CHECK_EQ(copied_now() - before, 8192);
+    // GPU stores do not set CPU write bits. Only the covered granule loses the shortcut.
+    CHECK(vk_pool_texture_clean(p1.mem + 1, 65536, p1.serial, &second));
+    vk_pool_wrote(p1.gpu + 65536, 4);
+    CHECK(!vk_pool_texture_clean(p1.mem + 1, 65536, p1.serial, &second));
+    CHECK(!vk_pool_texture_clean(p1.mem, 65536, p1.serial, &first));
+    CHECK(vk_pool_texture_clean(p1.mem, 65536, p1.serial, &first));
     // blank: looked at again some presents later, and mirrored once written
     for (int i = 0; i < 40; i++) present();
     CHECK_EQ(ahead_now().made, 1);
@@ -429,15 +502,15 @@ static void t_ahead_first(Cpu *c) {
     before = copied_now();
     CHECK(job_reads(&blank, 0x10000, &out, 0x4000, 4096));
     CHECK_EQ(copied_now() - before, 0);
+    vk_sync_on_replay(read_reuse_on_replay, &blank);
     stop_ahead(be);
 }
 
 // A present copies at most its budget: a pool bigger than that takes several presents; a job that reads it before its
 // last slice copies the rest whole, and sees a rewrite made in the slices done and in the rest.
-static void t_ahead_budget(Cpu *c) {
-    (void)c;
+static void check_ahead_budget(int lazy) {
     const char *name = "gfx-vk-pools-ahead-budget";
-    const GfxBackend *be = start_ahead(name, 1, 0, 1);
+    const GfxBackend *be = start_ahead(name, lazy, lazy == 3, 1);
     if (!be) return;
     GfxPool p1 = pool_new(955, VISIBLE, 1), p2 = pool_new(956, VISIBLE, 2), out = pool_new(957, GPU_ONLY, 3);
     vk_pool_made(&p1), vk_pool_made(&p2), vk_pool_made(&out);
@@ -464,7 +537,16 @@ static void t_ahead_budget(Cpu *c) {
     present(), present();
     CHECK_EQ(copied_now() - before, 0);              // p2 is whole: nothing more to do, p1 neither
     CHECK(job_reads(&p1, 0x20000, &out, 0x2000, 4096));
+    CHECK_EQ(counts().staged, lazy == 3 ? 2 : 0);
+    CHECK_EQ(counts().promoted, 0);
+    CHECK_EQ(counts().queued, 0);
     stop_ahead(be);
+}
+
+static void t_ahead_budget(Cpu *c) {
+    (void)c;
+    check_ahead_budget(1);
+    check_ahead_budget(3);
 }
 
 // A pool finalized before its turn gets nothing; one finalized after its fill (or in the middle of it) is freed with
@@ -618,7 +700,132 @@ static void t_ahead_off(Cpu *c) {
     stop_ahead(be);
 }
 
+// doc: docs/dev/reference/vk-memory.md#mirror-refresh
+static void t_lazy_fill(Cpu *c) {
+    (void)c;
+    const char *name = "gfx-vk-pools-lazy-fill";
+    const GfxBackend *be = start_ahead(name, 1, 1, 0);
+    if (!be) return;
+    cfg_set("vk-mirror-sync", "lazy", "self-test");
+    GfxPool src = pool_new(981, VISIBLE, 1), dst = pool_new(982, GPU_ONLY, 2);
+    vk_pool_made(&src), vk_pool_made(&dst);
+    if (!mirrored(be, name)) return;
+    uint64_t before = copied_now();
+    CHECK(job_reads(&src, 0, &dst, 0, 4096));
+    CHECK_EQ(copied_now() - before, 65536);
+    // The next job reads a changed page and crosses into a granule never read before.
+    memset(src.mem + 61440, 0xcd, 8192);
+    before = copied_now();
+    CHECK(job_reads(&src, 61440, &dst, 0, 8192));
+    CHECK_EQ(copied_now() - before, 4096 + 65536);
+    CHECK(job_reads(&src, 65536, &dst, 0, 65536));
+    before = copied_now();
+    CHECK(job_reads(&src, 65536, &dst, 0, 65536));
+    CHECK_EQ(copied_now(), before);
+    CHECK(job_reads(&src, POOL - 4096, &dst, 0, 4096));
+    CHECK_EQ(copied_now() - before, 65536);
+    stop_ahead(be);
+}
+
+// doc: docs/dev/reference/vk-memory.md#mirrors
+static void t_direct(Cpu *c) {
+    (void)c;
+    const char *name = "gfx-vk-pools-direct";
+    for (int pass = 0; pass < 8; pass++) {
+        int force = pass & 1, ahead = (pass >> 1) & 1, staged = pass >> 2;
+        const GfxBackend *be = start_policy(name, force ? "mirror" : "auto", staged ? 3 : 0, 1, ahead);
+        if (!be) return;
+        GfxPool src = pool_new(981, NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_UNCACHED, 1);
+        GfxPool cached = pool_new(982, VISIBLE, 2), dst = pool_new(983, GPU_ONLY, 3);
+        vk_pool_made(&src), vk_pool_made(&dst);
+        if (!mirrored(be, name)) continue;
+        CHECK(vk_pool_bg_idle(10 * SECOND));
+        CHECK_EQ(counts().queued, staged && !force);
+        CHECK_EQ(counts().staged, staged && force);
+        uint64_t before = copied_now();
+        if (ahead) {
+            present();
+            CHECK_EQ(ahead_now().made, force);
+        }
+        CHECK(job_reads(&src, 4096, &dst, 0, 16));
+        CHECK_EQ(copied_now() - before, force ? POOL : 0);
+        src.mem[4096] ^= 0x55;
+        CHECK(job_reads(&src, 4096, &dst, 0, 16));
+        if (!force) CHECK_EQ(copied_now(), before);
+        before = copied_now();
+        vk_pool_made(&cached);
+        if (ahead) {
+            present();
+            CHECK_EQ(ahead_now().made, force + 1);
+        }
+        CHECK(job_reads(&cached, 4096, &dst, 0, 16));
+        CHECK_EQ(copied_now() - before, POOL);
+        CHECK_EQ(counts().promoted, 0);
+        stop_ahead(be);
+    }
+}
+
+// A range touching a GPU store must use the import, even on the very first read. A disjoint range can
+// still request a mirror later. doc: docs/dev/reference/vk-memory.md#mirrors
+static void t_written_first(Cpu *c) {
+    (void)c;
+    const char *name = "gfx-vk-pools-written-first";
+    for (int early = 0; early <= 1; early++) {
+        const GfxBackend *be = start_ahead(name, 0, early, 0);
+        if (!be) return;
+        GfxPool src = pool_new(984, GPU_ONLY, 4), dst = pool_new(985, GPU_ONLY, 5);
+        vk_pool_made(&src), vk_pool_made(&dst);
+        if (!mirrored(be, name)) return;
+        uint64_t before = copied_now();
+        vk_pool_wrote(src.gpu + 65536, 4);
+        CHECK(job_reads(&src, 65532, &dst, 0, 8));
+        CHECK(job_reads(&src, 65540, &dst, 0, 16));
+        CHECK_EQ(vk_pool_mirrors_early(), 0);
+        CHECK_EQ(copied_now(), before);
+        CHECK(job_reads(&src, 0, &dst, 0, 16));
+        CHECK_EQ(vk_pool_mirrors_early(), early);
+        CHECK_EQ(copied_now() - before, POOL);
+        src.mem[65536] ^= 0x55;
+        CHECK(job_reads(&src, 65536, &dst, 0, 16));
+        CHECK_EQ(copied_now() - before, POOL);
+        stop_ahead(be);
+    }
+}
+
+// A mirror can be filled and updated without importing either read-only pool. A later direct access
+// registers only that pool. doc: docs/dev/reference/vk-memory.md#staging-mirrors
+static void t_staged(Cpu *c) {
+    (void)c;
+    const char *name = "gfx-vk-pools-staged";
+    const GfxBackend *be = start_policy(name, "mirror", 3, 1, 0);
+    if (!be) return;
+    GfxPool p = pool_new(995, VISIBLE, 1), other = pool_new(996, VISIBLE, 2), dst = pool_new(997, GPU_ONLY, 3);
+    vk_pool_made(&p), vk_pool_made(&other), vk_pool_made(&dst);
+    if (!mirrored(be, name)) return;
+    CHECK_EQ(counts().staged, 2);
+    CHECK(job_reads(&p, 0, &dst, 0, POOL));
+    p.mem[4097] ^= 0x55;
+    p.mem[190037] ^= 0xaa;
+    CHECK(job_reads(&p, 0, &dst, 0, POOL));
+    CHECK(job_reads(&other, 65532, &dst, 16, 16));
+    CHECK_EQ(counts().promoted, 0);
+    VkSpan span = {0};
+    CHECK(vk_pool_span(p.gpu, 256, &span) && span.buf && span.host == p.mem);
+    CHECK_EQ(counts().promoted, 1);
+    vk_pool_wrote(p.gpu, 256);
+    p.mem[0] ^= 0xff;
+    CHECK(job_reads(&p, 0, &dst, 0, 256));
+    p.mem[190038] ^= 0x55;
+    CHECK(job_reads(&p, 190036, &dst, 0, 8));
+    CHECK_EQ(counts().promoted, 1);
+    stop_ahead(be);
+}
+
 const SelfTest st_vk_pools[] = {
+    {"gfx-vk-pools-staged", NULL, t_staged},
+    {"gfx-vk-pools-written-first", NULL, t_written_first},
+    {"gfx-vk-pools-direct", NULL, t_direct},
+    {"gfx-vk-pools-lazy-fill", NULL, t_lazy_fill},
     {"gfx-vk-pools-queue", NULL, t_queue},
     {"gfx-vk-pools-busy", NULL, t_busy},
     {"gfx-vk-pools-threads", NULL, t_threads},

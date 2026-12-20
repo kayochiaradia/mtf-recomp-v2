@@ -43,12 +43,19 @@ int plat_dir_list(const char *path, PlatDirFn fn, void *ctx) {
     DIR *d = opendir(path);
     if (!d) return -1;
     int count = 0;
-    for (struct dirent *e; (e = readdir(d));) {
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (!e) {
+            if (errno) count = -1;
+            break;
+        }
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        char full[4096];
         struct stat st;
-        snprintf(full, sizeof full, "%s/%s", path, e->d_name);
-        if (stat(full, &st)) continue;
+        if (fstatat(dirfd(d), e->d_name, &st, 0)) {
+            count = -1;
+            break;
+        }
         count++;
         if (!fn(ctx, e->d_name, S_ISDIR(st.st_mode), S_ISDIR(st.st_mode) ? 0 : (uint64_t)st.st_size)) break;
     }

@@ -370,8 +370,9 @@ static void t_old_types(Cpu *c) {
     cfg_store_free(s);
     // true, a number, one out of range (the default), a string (the default)
     static const char *const FILES[][2] = {{"vk-pools-lazy = true\n", "1"}, {"vk-pools-lazy = 2\n", "2"},
-                                           {"vk-pools-lazy = 3\n", "2"}, {"vk-pools-lazy = \"1\"\n", "2"}};
-    for (int k = 0; k < 4; k++) {
+                                           {"vk-pools-lazy = 3\n", "3"}, {"vk-pools-lazy = 4\n", "2"},
+                                           {"vk-pools-lazy = \"1\"\n", "2"}};
+    for (int k = 0; k < (int)(sizeof FILES / sizeof FILES[0]); k++) {
         char name[32];
         snprintf(name, sizeof name, "t%d.toml", k + 2);
         CHECK(is(lazy_from(NULL, name, FILES[k][0], &s), FILES[k][1]));
@@ -1049,7 +1050,7 @@ static void t_values_a_pc_may_lack(Cpu *c) {
     int model = cfg_menu_row(s, "dlss-model"), sharp = cfg_menu_row(s, "upscale-sharpness");
     CHECK(up >= 0 && q >= 0 && model >= 0 && sharp >= 0);
     // no answer yet (the probes still running, or no Vulkan back end): the game's own picture only
-    CHECK(listed(s, up, "game") && !listed(s, up, "dlss") && !listed(s, up, "fsr"));
+    CHECK(listed(s, up, "game") && listed(s, up, "off") && !listed(s, up, "dlss") && !listed(s, up, "fsr"));
     CHECK(cfg_menu_offered(s, up, "game") && !cfg_menu_offered(s, up, "fsr"));
     CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_BAD_VALUE);
     CHECK(!strncmp(why, "[not-offered]", 13));
@@ -1065,12 +1066,12 @@ static void t_values_a_pc_may_lack(Cpu *c) {
     CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_DONE);
     CHECK(row_shown(s, q) == CFG_SHOWN && row_shown(s, model) == CFG_SHOWN);
     CHECK_EQ(row_shown(s, sharp), CFG_HIDDEN_SETTING);   // DLSS takes no sharpening
-    // the saved engine stops running here (another card, a removed file): still named, choosing it again is nothing;
-    // once left, it is not offered again
+    // A change of card or a removed runtime hides that engine and all of its child rows.
     g_dlss = 0;
-    CHECK_EQ(row_shown(s, model), CFG_HIDDEN_CAPABILITY);
-    CHECK(listed(s, up, "dlss"));
-    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_SAME);
+    CHECK_EQ(row_shown(s, model), CFG_HIDDEN_SETTING);
+    CHECK_EQ(row_shown(s, q), CFG_HIDDEN_SETTING);
+    CHECK(!listed(s, up, "dlss"));
+    CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_BAD_VALUE);
     CHECK_EQ(cfg_menu_set(s, up, "game", why, sizeof why), CFG_SET_DONE);
     CHECK(!listed(s, up, "dlss"));
     CHECK_EQ(cfg_menu_set(s, up, "dlss", why, sizeof why), CFG_SET_BAD_VALUE);
@@ -1080,6 +1081,10 @@ static void t_values_a_pc_may_lack(Cpu *c) {
     write_file(path, "upscaler = \"dlss\"\n");
     was = start_with(path, &s);
     CHECK(is(cfg_store_get(s, o), "dlss"));
+    CfgRowState state;
+    cfg_menu_row_state(s, up, &state);
+    CHECK(is(state.value, "game") && !listed(s, up, "dlss") && state.shown == CFG_SHOWN);
+    CHECK_EQ(row_shown(s, cfg_menu_row(s, "scene-scale")), CFG_SHOWN);
     CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "fxaa"), "0", why, sizeof why), CFG_SET_DONE);
     char *text = read_file(path);
     CHECK(strstr(text, "upscaler = \"dlss\"\n") != NULL);

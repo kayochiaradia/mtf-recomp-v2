@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 
+from tools.setup import host, workers
 from tools.setup.codes import SetupError
 from tools.setup.step import MB, Context, Step
 from tools.setup.steps._tools import remove, tool
@@ -36,6 +37,8 @@ class LiftNro(Step):
         if not nro:
             raise SetupError("capture-failed", "no captured NRO to lift: the capture step's output is gone")
         remove(ctx.layout.generated / ns.SLOT)
+        jobs = workers.count(int(ctx.options.get("jobs") or 4), host.available_memory(), workers.LIFT_WORKER)
         ctx.run_tool([sys.executable, str(CODE_ROOT / "recomp" / "gen.py"), "--module", str(nro), "--name", ns.SLOT,
-                      "--out", str(ctx.layout.generated)], "lift-failed", "recomp/gen.py --module")  # fmt: skip
-        return {}
+                      "--out", str(ctx.layout.generated), "--jobs", str(jobs)],
+                     "lift-failed", "recomp/gen.py --module")  # fmt: skip
+        return {"workers": jobs}

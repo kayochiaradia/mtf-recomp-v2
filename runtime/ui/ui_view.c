@@ -23,6 +23,31 @@ static UiStyle style(float size, UiWeight w, float track, int upper, uint32_t rg
     return (UiStyle){size, w, track, upper, rgba};
 }
 
+// The same theme and text atlas as the settings menu. The view is fully opaque: the game
+// has not supplied a picture yet. Return the space left between label and value for the fit test.
+// doc: docs/dev/reference/ui.md#the-view
+float ui_view_preparing(UiList *l, unsigned percent) {
+    if (percent > 100) percent = 100;
+    UiRect screen = ui_screen(l);
+    ui_rect_vgrad(l, screen, UI_HEX(0x121720, 255), UI_HEX(0x080a0e, 255));
+    ui_logo(l, (UiRect){888, 315, 144, 144});
+    UiStyle name = style(20, UI_BOLD, 5, 1, UI_C_DIM);
+    const char *brand = "MTF Recomp · v2";
+    ui_text(l, 960 - ui_text_width(l, brand, &name) / 2, 510, brand, &name);
+    UiStyle heading = style(35, UI_SEMIBOLD, 0, 0, UI_C_TEXT);
+    UiStyle value = style(35, UI_BOLD, 0, 0, UI_C_BALL);
+    char number[12];
+    snprintf(number, sizeof number, "%u%%", percent);
+    float right = 1320 - ui_text_width(l, number, &value);
+    float left = 600 + ui_text(l, 600, 632, ui_str("ui.preparing"), &heading);
+    ui_text(l, right, 632, number, &value);
+    ui_round_rect(l, (UiRect){600, 666, 720, 9}, 4, UI_C_TRACK);
+    float filled = 720.0f * (float)percent / 100;
+    if (filled > 0) ui_round_rect(l, (UiRect){600, 666, filled, 9}, 4, UI_C_BALL);
+    ui_circle(l, 600 + filled, 670.5f, 8, UI_C_BALL);
+    return right - left;
+}
+
 static void hit(UiMenu *m, UiRect r, UiHitKind k, int arg) {
     if (m->nhits < (int)(sizeof m->hits / sizeof m->hits[0]))
         m->hits[m->nhits++] = (UiHit){r.x, r.y, r.w, r.h, (uint8_t)k, (int16_t)arg};
@@ -101,6 +126,8 @@ static void tabs(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o) 
     for (int i = 0; i < m->ntabs; i++) {
         const char *label = ui_str(t->pages[m->tabs[i]].label);
         float w = ui_text_width(l, label, &on) + 2 * UI_TAB_PAD_X;
+        if (i == m->tab)
+            ui_round_rect(l, (UiRect){x, cy - 18, w, 36}, 6, UI_RGBA(255, 178, 58, 30));
         ui_text(l, x + UI_TAB_PAD_X, ui_baseline_centred(cy, &on), label, i == m->tab ? &on : &off);
         if (i == m->tab) {
             UiRect u = {x + UI_TAB_LINE_INSET, L->line_y - 1, w - 2 * UI_TAB_LINE_INSET, 3};
@@ -116,7 +143,9 @@ static void tabs(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o) 
 
 // ---- the list
 static float item_height(const UiMenu *m, int i, int first) {
-    if (m->items[i].kind == UI_IT_SECTION || m->items[i].kind == UI_IT_HD_HEAD)
+    if (m->items[i].kind == UI_IT_SEAT) return 78;
+    if (m->items[i].kind == UI_IT_SECTION || m->items[i].kind == UI_IT_HD_HEAD ||
+        m->items[i].kind == UI_IT_ORDER_HEAD)
         return (first ? 0 : UI_SEC_TOP) + 15.0f + UI_SEC_BOTTOM;
     return UI_ROW_H;
 }
@@ -143,7 +172,8 @@ static float place(UiList *l, UiMenu *m, const Layout *L) {
     UiLevel *lv = &m->level[m->depth - 1];
     int f = lv->focus;
     if (m->follow && f >= 0 && f < m->nitems) {
-        int titled = f > 0 && (m->items[f - 1].kind == UI_IT_SECTION || m->items[f - 1].kind == UI_IT_HD_HEAD);
+        int titled = f > 0 && (m->items[f - 1].kind == UI_IT_SECTION || m->items[f - 1].kind == UI_IT_HD_HEAD ||
+                               m->items[f - 1].kind == UI_IT_ORDER_HEAD);
         float top = titled ? m->item_y[f - 1] : m->item_y[f];
         if (top - lv->scroll < 0) lv->scroll = top;
         if (m->item_y[f] + m->item_h[f] - lv->scroll > m->list_view_h)
@@ -157,6 +187,9 @@ static float place(UiList *l, UiMenu *m, const Layout *L) {
 
 static void title_line(UiList *l, const Layout *L, int first, float y, const char *label) {
     UiStyle st = style(UI_SEC_SIZE, UI_EXTRABOLD, UI_SEC_TRACK, 1, UI_C_FLAME2);
+    // Long translated headings (in particular the HD controller hint) need less letter spacing.
+    float width = ui_text_width(l, label, &st);
+    if (width > L->list_w - UI_SEC_GAP) st.tracking = 1;
     float top = y + (first ? 0 : UI_SEC_TOP);
     float w = ui_text(l, L->list_x, ui_baseline_centred(top + 7.5f, &st), label, &st);
     ui_rect(l, (UiRect){L->list_x + w + UI_SEC_GAP, top + 7, L->list_x + L->list_w - (L->list_x + w + UI_SEC_GAP), 1},
@@ -258,6 +291,50 @@ static UiRect row_frame(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
     return (UiRect){r.x + r.w - UI_ROW_PAD - UI_VALUE_W, r.y, UI_VALUE_W, r.h};
 }
 
+static void value_toggle(UiList *l, UiRect v, const char *text, int on) {
+    float cy = v.y + v.h * 0.5f, x = v.x + v.w - 60;
+    UiStyle st = style(UI_ROW_SIZE, UI_SEMIBOLD, 0, 0, on ? UI_C_BALL : UI_C_ROW_TEXT);
+    ui_text(l, x - 16 - ui_text_width(l, text, &st), ui_baseline_centred(cy, &st), text, &st);
+    ui_round_rect(l, (UiRect){x, cy - 11, 46, 22}, 11, on ? UI_C_BALL : UI_C_FAINT);
+    ui_circle(l, x + (on ? 35 : 11), cy, 8, on ? UI_C_KEY_TEXT : UI_C_TEXT);
+}
+
+// doc: docs/dev/reference/ui.md#session-order
+static void seat_row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
+    int seat = m->items[i].index;
+    const InputSeat *s = &m->seats.seat[seat];
+    int selected = m->moving == seat + 1;
+    float cy = r.y + r.h * 0.5f;
+    static const uint32_t colors[INPUT_PLAYERS] = {UI_HEX(0xff8862, 255), UI_HEX(0x70caff, 255),
+                                                  UI_HEX(0xffd065, 255), UI_HEX(0x89e6b2, 255)};
+    uint32_t color = s->occupied ? colors[seat] : UI_C_DIM;
+    row_frame(l, m, r, i, focus);
+    if (selected) ui_rect(l, r, UI_RGBA(201, 242, 61, 46));
+    char number[8], label[90];
+    snprintf(number, sizeof number, "%d", seat + 1);
+    ui_strf(label, sizeof label, "ui.applet.player", "n", number, NULL);
+    UiStyle name = style(20, UI_BOLD, 0, 0, color);
+    UiStyle device = style(UI_ROW_SIZE, UI_REGULAR, 0, 0, s->occupied ? UI_C_TEXT : UI_C_DIM);
+    float x = r.x + 38;
+    if (s->pressed) ui_circle(l, x, cy, 24, UI_C_TEXT);
+    ui_circle(l, x, cy, 19, color);
+    UiStyle num = style(20, UI_EXTRABOLD, 0, 0, UI_C_KEY_TEXT);
+    ui_text(l, x - ui_text_width(l, number, &num) * 0.5f, ui_baseline_centred(cy, &num), number, &num);
+    ui_text(l, r.x + 74, ui_baseline_centred(cy, &name), label, &name);
+    float dx = r.x + 96 + ui_text_width(l, label, &name);
+    const char *name_text = s->occupied ? s->name : ui_str("player.choice.none");
+    float room = r.x + r.w - dx - 60;
+    ui_clip(l, (UiRect){dx, r.y, room, r.h});
+    int lines = ui_text_wrap(l, dx, 0, room, 20, 2, name_text, &device, 0);
+    ui_text_wrap(l, dx, cy - 10 * lines, room, 20, 2, name_text, &device, 1);
+    ui_clip(l, r);
+    if (selected || s->pressed) ui_circle(l, r.x + r.w - 30, cy, 7, selected ? UI_C_BALL : color);
+    else if (s->movable) {
+        UiStyle arrow = style(24, UI_BOLD, 0, 0, UI_C_DIM);
+        ui_text(l, r.x + r.w - 36, ui_baseline_centred(cy, &arrow), "\xe2\x80\xba", &arrow);
+    }
+}
+
 static void row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
     const CfgRow *cr = &cfg_store_table(m->store)->rows[m->items[i].index];
     CfgRowState st;
@@ -270,7 +347,8 @@ static void row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
     ui_clip(l, v);
     char text[256];
     ui_menu_value_text(m, m->items[i].index, text, sizeof text);
-    if (cr->kind == CFG_KIND_LINK) value_link(l, v, text);
+    if (cr->kind == CFG_KIND_TOGGLE) value_toggle(l, v, text, strcmp(st.value, "0") != 0);
+    else if (cr->kind == CFG_KIND_LINK) value_link(l, v, text);
     else if (cr->kind == CFG_KIND_SLIDER) value_slider(l, m, v, i, cr, st.value);
     else value_arrows(l, m, v, i, text, focus);
 }
@@ -353,6 +431,10 @@ static void list(UiList *l, UiMenu *m, const Layout *L) {
         if (r.y + r.h < box.y || r.y > box.y + box.h) continue;
         ui_clip(l, box);
         switch (m->items[i].kind) {
+        case UI_IT_ORDER_HEAD:
+            title_line(l, L, i == 0, r.y, ui_str(m->items[i].index ? "ui.applies.restart" : "ui.order.title"));
+            break;
+        case UI_IT_SEAT: seat_row(l, m, r, i, i == focus); break;
         case UI_IT_SECTION: section(l, m, L, i, r.y); break;
         case UI_IT_ROW: row(l, m, r, i, i == focus); break;
         case UI_IT_KEY: key_row(l, m, r, i, i == focus); break;
@@ -458,7 +540,14 @@ static void detail(UiList *l, UiMenu *m, const Layout *L) {
     }
     if (i < 0 || i >= m->nitems) return;
     UiItem it = m->items[i];
-    if (it.kind == UI_IT_ROW) {
+    if (it.kind == UI_IT_SEAT) {
+        char label[96], num[8];
+        snprintf(num, sizeof num, "%d", m->moving ? m->moving : it.index + 1);
+        ui_strf(label, sizeof label, "ui.applet.player", "n", num, NULL);
+        const InputSeat *seat = &m->seats.seat[it.index];
+        const char *help = ui_str(m->moving ? "ui.order.to" : "ui.order.help");
+        detail_text(l, L, label, help, seat->occupied && !seat->movable ? ui_str("ui.order.unavailable") : NULL);
+    } else if (it.kind == UI_IT_ROW) {
         row_detail(l, m, L, it.index);
     } else if (it.kind == UI_IT_KEY) {
         char label[96], keys[128];
@@ -505,7 +594,9 @@ static void footer(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o
     UiPageKind k = ui_menu_page_kind(m);
     x = prompt(l, x, cy, 0, ui_str("ui.prompt.select"), o);
     x = prompt(l, x, cy, 1, ui_str(m->depth > 1 ? "ui.prompt.back" : "ui.prompt.close"), o);
-    if (k == UI_PAGE_TABLE || k == UI_PAGE_KEYS) x = prompt(l, x, cy, 2, ui_str("ui.prompt.default"), o);
+    int focus = m->level[m->depth - 1].focus;
+    if ((k == UI_PAGE_TABLE || k == UI_PAGE_KEYS) && focus >= 0 && m->items[focus].kind != UI_IT_SEAT)
+        x = prompt(l, x, cy, 2, ui_str("ui.prompt.default"), o);
     if (k == UI_PAGE_TABLE && m->depth == 1) x = prompt(l, x, cy, 3, ui_str("ui.prompt.restore"), o);
     UiStyle st = style(UI_FOOT_SIZE, UI_BOLD, UI_FOOT_TRACK, 1, UI_C_AMBER);
     char text[300], num[16];
@@ -567,6 +658,8 @@ void ui_view_draw(UiList *l, UiMenu *m, const UiViewOptions *o) {
     header(l, m, &L, o);
     tabs(l, m, &L, o);
     list(l, m, &L);
+    ui_round_rect(l, (UiRect){L.detail_x - 20, L.body_top - 12, L.detail_w + 40,
+                              L.body_bottom - L.body_top + 24}, 12, UI_RGBA(88, 111, 144, 29));
     detail(l, m, &L);
     footer(l, m, &L, o);
     if (m->dialog) {

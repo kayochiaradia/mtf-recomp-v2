@@ -230,21 +230,64 @@ static void jitter(Cpu *cpu) {
 static void cuts(Cpu *cpu) {
     (void)cpu;
     TemporalCamera base = pose(origin, 1, 0, 1), last = base;
-    CHECK(camera_cut(NULL, &base, 0) && camera_cut(&base, NULL, 0) && camera_cut(&base, &base, 1));
+    CHECK(camera_cut(NULL, NULL, &base, 0) && camera_cut(NULL, &base, NULL, 0) && camera_cut(NULL, &base, &base, 1));
     for (int step = 1; step <= 2; step++) {
         last = base;
         for (int frame = step; frame < 120; frame += step) {
             double eye[] = {0.02 * frame, 0, 0};
             TemporalCamera next = pose(eye, 1, frame * 0.001, 1);
-            CHECK(!camera_cut(&last, &next, 0));
+            CHECK(!camera_cut(NULL, &last, &next, 0));
             last = next;
         }
     }
     TemporalCamera roll = pose(origin, 2, 0.04, 1), zoom = pose(origin, 1, 0, 1.1);
     const double eye[] = {11, 0, 0};
     TemporalCamera jump = pose(eye, 1, 0, 1);
-    CHECK(camera_cut(&base, &roll, 0) && camera_cut(&base, &zoom, 0) && camera_cut(&base, &jump, 0));
-    CHECK(!camera_cut(&jump, &jump, 0));
+    CHECK(camera_cut(NULL, &base, &roll, 0) && camera_cut(NULL, &base, &zoom, 0) && camera_cut(NULL, &base, &jump, 0));
+    CHECK(!camera_cut(NULL, &jump, &jump, 0));
+
+    // A pan accelerates through the single-step limit, then keeps turning. A direction
+    // reversal, new axis, lens jump, or a large change of position still starts a new shot.
+    TemporalCamera a = pose(origin, 1, .014, 1), b = pose(origin, 1, .034, 1);
+    TemporalCamera c = pose(origin, 1, .060, 1), sideways = pose(origin, 0, .060, 1);
+    CHECK(camera_cut(NULL, &a, &b, 0));
+    CHECK(!camera_cut(&base, &a, &b, 0));
+    CHECK(!camera_cut(&a, &b, &c, 0));
+    CHECK(camera_cut(&a, &b, &a, 0));
+    CHECK(camera_cut(&a, &b, &sideways, 0));
+    CHECK(camera_cut(&a, &b, &c, 1));
+    CHECK(camera_cut(&base, &base, &b, 0));
+    TemporalCamera pan = pose(origin, 1, .13, 1), too_fast = pose(origin, 1, .26, 1);
+    CHECK(camera_cut(&base, &pan, &too_fast, 0));
+    const double other_eye[] = {5.0, 0, 0};
+    TemporalCamera elsewhere = pose(other_eye, 1, .060, 1);
+    CHECK(camera_cut(&a, &b, &elsewhere, 0));
+    TemporalCamera zoom1 = pose(origin, 1, 0, 1.01), zoom2 = pose(origin, 1, 0, 1.02);
+    CHECK(!camera_cut(&base, &zoom1, &zoom2, 0));
+    CHECK(camera_cut(&base, &zoom1, &base, 0));
+    CHECK(camera_cut(&base, &zoom1, &zoom, 0));
+    CHECK(camera_cut(&base, &base, &zoom1, 0));
+    TemporalCamera relens = pose(origin, 1, .060, 1.01);
+    CHECK(camera_cut(&a, &b, &relens, 0));
+}
+
+// A picture every k steps of the game (frame-pipeline.md#temporal-data-across-steps-without-a-picture): a steady pan
+// whose turn per picture passes the one-step limit is no cut at k = 2; a reversal or a far jump still is.
+static void cut_steps(Cpu *cpu) {
+    (void)cpu;
+    TemporalCamera a = pose(origin, 1, 0, 1), b = pose(origin, 1, .12, 1), c = pose(origin, 1, .24, 1);
+    CHECK(camera_cut_steps(&a, &b, &c, 0, 1));
+    CHECK(!camera_cut_steps(&a, &b, &c, 0, 2));
+    CHECK(camera_cut_steps(&a, &b, &a, 0, 2));
+    CHECK(camera_cut_steps(&a, &b, &c, 1, 4));
+    CHECK(camera_cut(&a, &b, &c, 0) == camera_cut_steps(&a, &b, &c, 0, 1));
+    TemporalCamera base = pose(origin, 1, 0, 1);
+    const double near_eye[] = {11, 0, 0}, far_eye[] = {25, 0, 0};
+    TemporalCamera moved = pose(near_eye, 1, 0, 1), jump = pose(far_eye, 1, 0, 1);
+    CHECK(camera_cut_steps(NULL, &base, &moved, 0, 1) && !camera_cut_steps(NULL, &base, &moved, 0, 2));
+    CHECK(camera_cut_steps(NULL, &base, &jump, 0, 2));
+    // out of range steps are read as the nearest of 1 and 4
+    CHECK(camera_cut_steps(&a, &b, &c, 0, 0) && !camera_cut_steps(&a, &b, &c, 0, 9));
 }
 
 const SelfTest st_camera_math[] = {{"gfx-camera-decode", NULL, decode},
@@ -253,4 +296,5 @@ const SelfTest st_camera_math[] = {{"gfx-camera-decode", NULL, decode},
                                    {"gfx-camera-world-points", NULL, world_points},
                                    {"gfx-camera-jitter", NULL, jitter},
                                    {"gfx-camera-cuts", NULL, cuts},
+                                   {"gfx-camera-cut-steps", NULL, cut_steps},
                                    {NULL, NULL, NULL}};

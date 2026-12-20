@@ -13,15 +13,48 @@ from typing import ClassVar
 
 from sm86.front.program import Insn
 
-from .common import PT, RZ, Unsupported, reg
+from .common import PT, RZ, URZ, Unsupported, reg
 
 
 class TexOps:
+    # doc: docs/dev/reference/sm86-translator.md#indexed-compute-textures
+    def track_texture(self, i: Insn) -> str:
+        """Keep the address before ULDC overwrites its own index. Other uses still see the loaded handle."""
+        dest, src = i.v("URd"), i.v("URa", URZ)
+        base = self.texture_bases.get(src)
+        for n in range(dest, dest + (2 if i.op == "ULDC" and i.sym("sz") == "64" else 1)):
+            self.texture_handles.discard(n)
+            self.texture_bases.pop(n, None)
+        if dest == URZ or self.predicated:
+            return ""
+        if i.op == "ULEA" and i.has("Sb") and i.v("scaleU5") == 3 and i.sym("hilo") != "HI":
+            self.texture_bases[dest] = i.v("Sb")
+        if i.op == "ULDC" and base is not None and i.sym("sz") in ("32", ""):
+            address = next(v for k, v in i.f.items() if k.startswith("ConstBankAddress"))
+            bank, offset = (v for _, v in address.slot_values)
+            if bank == 0 and base + offset == self.compute_textures.start:
+                self.texture_handles.add(dest)
+                self.texture_selectors.add(dest)
+                return f"tex_addr{dest} = {self.ureg(src)} + {offset}u; "
+        return ""
+
+    def indexed_sample(self, i: Insn, coords: list[str], lod: str) -> str:
+        """Constant sampler bindings keep the runtime's descriptor layout and work without dynamic indexing."""
+        ur = i.v("URc")
+        if ur not in self.texture_handles:
+            raise Unsupported(f"{i.cls}: texture handle in a register (picked at run time)")
+        cases = []
+        for byte in self.compute_textures:
+            idx = byte // 4
+            self.use_texture((0, idx), "sampler2D")
+            sample = f"textureLod(t0_{idx}, vec2({', '.join(coords)}), {lod})"
+            cases.append(f"case {byte}u: tv = {sample}; break;")
+        return (f"{{ vec4 tv = vec4(0.0); switch (tex_addr{ur}) {{ {' '.join(cases)} }} "
+                f"{' '.join(self.tex_outs(i))} }}")
+
     @staticmethod
     def handle(i: Insn) -> tuple[int, int]:
-        """(bank, word index) of the constant word holding a texture's or image's handle. The forms with the handle in
-        a register (.B, a URc operand: tex_scr_urc_ and the like) read it at run time, which needs descriptor indexing
-        in the back end (phase 5c) and is not translated."""
+        """(bank, word index) for fixed handles. Indexed compute samples are resolved separately."""
         if not (i.has("bank5") and i.has("tsPtrIdx")):
             raise Unsupported(f"{i.cls}: texture handle in a register (picked at run time)")
         return i.v("bank5"), i.v("tsPtrIdx")
@@ -188,6 +221,9 @@ class TexOps:
             return f"uintBitsToFloat({reg(regs[n])})"
 
         coords = [f(f"c{k}") for k in range(ncoord)]
+        if (i.has("URc") and i.op == "TEX" and dim == "2D" and lod in ("LL", "LZ")
+                and not aoffi and not dc):
+            return self.indexed_sample(i, coords, f("lod") if lod == "LL" else "0.0")
         key = self.handle(i)
         t = f"t{key[0]}_{key[1]}"
         if aoffi:  # 4-bit signed texel offsets per axis; GLSL wants them constant, so they move the coordinates

@@ -104,6 +104,11 @@ NV_geometry_shader_passthrough the translator emits it itself, copying all 32 ge
 layer and viewport mask the program wrote (its body runs first, from `LEPC`/`BMOV` to `OUT.FINAL` at its at-exit
 handler; an at-exit handler that does anything else is refused).
 
+One multiword ALD takes all components from the same vertex. Its index register may also be an
+early destination. For an input array the translator then writes that destination last. Without this
+ordering, loading x could change the vertex used for y, z and w. The synthetic test covers geometry
+and both tessellation stages with the address in each of the first two destinations.
+
 ### Viewport mask and layer
 
 A viewport mask (attribute 0x3a0) fans the primitive out over 16 invocations, invocation k emitting a copy to viewport
@@ -158,7 +163,7 @@ memory (`mem.py`), textures and images (`tex.py`), threads, warps and special re
 - Global memory is a storage buffer per base address the program reads from bank 0 (the interface's `storage`
   bindings); an address that matches none is found at run time among them (`gfind`).
 - A texture is named after the constant word holding its handle, `c[bank][index * 4]` (`t<bank>_<index>`); a handle
-  sampled as two sampler types, or held in a register, is refused by name. Register packing of TEX/TLD4 sources is
+  sampled as two sampler types or from an unrecognised register source is refused by name. Register packing of TEX/TLD4 sources is
   Mesa NAK's (`nak_nir_lower_tex.c`, MIT, facts); `.SCR` with a lod uses the same split (hypothesis: to check on a
   picture).
 - Warp operations (SHFL, VOTE, MATCH, REDUX, HMMA, LDSM, MOVM) act on the 32-lane logical warp inside the subgroup
@@ -196,15 +201,37 @@ IABS), the device lost about 2 s after the menu opened, every run. The compiler 
 slot in any of the 667 compiled programs of the run to the main menu, the menu draws). Ported from mkw-recomp
 (`sm86/translate/glsl/alu.py`, MIT, 6de36c19). How it was found: `vk-backend.md#a-lost-gpu`.
 
+### Indexed constant banks
+
+In the 1.1.1 set, 360 LDC instructions in 255 programs have mode 2 (`.IS`). All are 32-bit loads with
+immediate slot and byte offset zero. The high 16 bits of the address register select the additional
+slot and the low 16 bits give the additional byte offset. `mem.py` separates the additions. `head.py`
+selects among the bounded word views declared by the shader, including its inline constants (slot 1)
+and the immediate slot. Missing slots and words outside a view read zero. An ordinary LDC continues
+to use the entire address register. Other indexed modes and widths have no samples here and raise
+`Unsupported` instead of silently performing a direct load. Programs using these loads need fresh
+translations and a fresh pack. The guest shader key alone does not change when the translator changes.
+See [the grass draw](../../research/rendering-performance-20261217.md#the-missing-grass-draw).
+
+### Indexed compute textures
+
+The compute control section gives the counts used by `vk_exec_bind.c` to build bank 0. After the 16-byte header,
+push data rounded to 16 bytes and 16 bytes per uniform or storage buffer, the combined texture table holds
+one handle every eight bytes. `Shader.compute_textures` checks the declared total including separate textures,
+samplers and images. A table over 32 slots or one with inconsistent metadata is unavailable to indexed sampling.
+
+For a 2D compute sample with explicit or zero LOD, the translator follows an unguarded eight-byte scaled ULEA
+and an indexed 32-bit ULDC in the same block. It saves the byte address before the load overwrites the index.
+Every case reads a fixed combined sampler through the existing Vulkan bindings. The shader still sees the
+loaded register for arithmetic. Overwrites and jump targets invalidate the association. A low ULEA with carry
+sets its uniform predicate for the high word of the output buffer address. See the
+[layout comparison](../../research/runtime-review.md#compute-texture-follow-up).
+
 ### Failures
 
 A failure carries its step and a reason (`Result.step`, `Result.detail`); `translate_all.py` groups them by cause
 (the reason with numbers as N) with a count and one key each. The gate accepts only the causes listed in
-`KNOWN_GAPS` (`tools/shaders/translate_all.py`), each with why and which phase takes it:
-
-| Cause | Shaders | Why | Who |
-|---|---|---|---|
-| `translate: tex_scr_urc_: texture handle in a register (picked at run time)` | 1 (compute `2e1f4f9c...`, also in the dump) | samples a texture picked per workgroup from an array of 32 handles in NVN2's compute c[0] (nxnative: "Indexed texture handles in NVN2 compute c0"); where that array sits comes from the control section's compute c[0] layout, not read yet, and needs a texture array binding | phase 5c |
+`KNOWN_GAPS` (`tools/shaders/translate_all.py`). The list is empty after the indexed compute correction.
 
 ## What the console does
 
@@ -218,8 +245,7 @@ state (topology, tessellation mode, point size, transform feedback).
 - The draw-time state a program's GLSL depends on is an option (`sm86-interface.md#specialization`).
 - No vendor extension: the passthrough geometry program and the viewport mask are emulated (above), not
   `NV_geometry_shader_passthrough` / `NV_viewport_array2`.
-- Bindless textures (a handle from a register) are not translated; the game has none in its graphics programs (every
-  graphics handle is at a fixed word of bank 2, every compute handle of bank 0) but the one above.
+- Register handles outside the indexed compute case above remain unsupported.
 
 ## Options
 
@@ -243,7 +269,6 @@ build/shaders-static] --cli 2000`; the gate runs `--check` over a dump (step 11)
 
 ## Known problems
 
-- The compute c[0] layout of NVN2 is not read (one shader, above).
 - The geometry input topology and the tessellation mode are options, not read from the draw (assumed: triangles;
   quads, equal spacing, counter-clockwise): `sm86-interface.md#specialization`.
 - `.SCR` texture sources with a lod follow NAK's split for the other forms (hypothesis until checked on a picture).

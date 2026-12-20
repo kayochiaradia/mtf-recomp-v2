@@ -1,4 +1,5 @@
-// Called under the existing queue lock. A Reflex submit ID must not decrease on its queue and a present ID must
+// The graphics queue lock protects submitted. Only vk-present updates presented. A Reflex submit ID must not
+// decrease on its queue and a present ID must
 // increase on its swapchain (VkLatencySubmissionPresentIdNV, VkPresentIdKHR), so each keeps its last value.
 // doc: docs/dev/reference/latency.md#marker-placement
 #include "vk_latency.h"
@@ -34,7 +35,7 @@ VkResult vk_latency_present(FrameLink link, VkPresentInfoKHR *info) {
         presented = link.frame;
         if (latency_provider() == &vk_reflex) info->pNext = &id;
     }
-    VkResult result = vkQueuePresentKHR(g_vk.queue, info);
+    VkResult result = vkQueuePresentKHR(g_vk.present_queue, info);
     if (marked) latency_mark(link.latency, LAT_PRESENT_END, link.frame);
     info->pNext = id.pNext;
     return result;

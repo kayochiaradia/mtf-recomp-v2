@@ -3,10 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Draws p95 and maximum in the 120-frame census are 586; banks per object are c6, c7 and c13 at most.
-enum { OBJECT_LIMIT = 768, SLOTS = 1024, BANKS_PER_OBJECT = 3, BANK_LIMIT = OBJECT_LIMIT * BANKS_PER_OBJECT };
+enum { SLOTS = 4096, BANKS_PER_OBJECT = 3, BANK_LIMIT = OBJECT_HISTORY_LIMIT * BANKS_PER_OBJECT };
+_Static_assert(OBJECT_HISTORY_LIMIT < SLOTS && BANK_LIMIT <= UINT16_MAX, "bounded probes and bank lists");
 typedef struct {
-    ObjectKey key;
     uint16_t banks;  // one-based list head, zero also marks an unused object slot
     bool duplicate;
 } Object;
@@ -15,7 +14,8 @@ typedef struct {
     uint16_t number, next;
 } Bank;
 typedef struct {
-    Object slots[SLOTS];
+    Object slots[SLOTS];       // clear the small list heads, stale keys are never examined
+    ObjectKey keys[SLOTS];
     Bank banks[BANK_LIMIT];
     uint8_t *bytes;
     size_t used, objects, count, peak;
@@ -27,11 +27,16 @@ struct ObjectHistory {
     size_t limit;
     uint64_t frame;
     unsigned current;
+    // One draw supplies several banks in a row. Neither generation relocates until the frame ends.
+    const ObjectKey *active_key;
+    Object *active;
+    const Object *previous;
+    unsigned start;
     ObjectHistoryResult discontinuity;
     bool open, ended;
 };
 _Static_assert(sizeof(ObjectKey) == 19 * sizeof(uint64_t) + 6 * sizeof(uint32_t), "no padding in draw key");
-_Static_assert(sizeof(ObjectHistory) <= 512 * 1024, "per-view metadata budget");
+_Static_assert(sizeof(ObjectHistory) <= 2 * 1024 * 1024, "per-view metadata budget");
 
 ObjectHistory *object_history_create(size_t payload_limit) {
     if (!payload_limit || payload_limit > OBJECT_HISTORY_BYTES) return NULL;
@@ -66,6 +71,7 @@ bool object_history_begin_frame(ObjectHistory *h, uint64_t frame, bool cut) {
     else if (frame == 0 || h->frame != frame - 1) h->discontinuity = OH_FRAME_GAP;
     h->frame = frame;
     h->open = true;
+    h->active_key = NULL;
     Generation *g = &h->gen[h->current];
     memset(g->slots, 0, sizeof g->slots);
     g->objects = g->used = g->count = 0;
@@ -83,24 +89,49 @@ bool object_history_end_frame(ObjectHistory *h) {
 }
 
 // Streams outside the mask carry nothing: zero them so equality never depends on the caller's leftovers.
-static bool normalize(const ObjectKey *in, ObjectKey *out) {
-    if (!in || in->streams > 0xffff) return false;
+static void normalize(const ObjectKey *in, ObjectKey *out) {
     *out = *in;
     for (unsigned i = 0; i < 16; i++)
         if (!(in->streams & (1u << i))) out->vertex[i] = 0;
-    return true;
 }
 
-static Object *slot(Generation *g, const ObjectKey *key) {
+static unsigned start_of(const ObjectKey *key) {
     uint64_t hash = key->program ^ key->index ^ ((uint64_t)key->count << 32) ^ key->ordinal;
-    for (unsigned i = 0; i < 16; i++)
-        if (key->streams & (1u << i)) hash = hash * 31 + key->vertex[i];
+    for (unsigned mask = key->streams; mask; mask &= mask - 1)
+        hash = hash * 31 + key->vertex[__builtin_ctz(mask)];
     hash ^= hash >> 33;
     hash *= UINT64_C(0xff51afd7ed558ccd);
-    size_t i = (hash ^ (hash >> 33)) % SLOTS;
-    while (g->slots[i].banks && memcmp(&g->slots[i].key, key, sizeof *key))
+    return (unsigned)((hash ^ (hash >> 33)) % SLOTS);
+}
+
+static unsigned search(ObjectHistory *h, const Generation *g, const ObjectKey *key) {
+    unsigned i = h->start;
+    h->stats.searches++;
+    while (g->slots[i].banks && memcmp(&g->keys[i], key, sizeof *key))
         i = (i + 1) % SLOTS;
-    return &g->slots[i];  // OBJECT_LIMIT leaves empty slots even at the hard cap
+    return i;   // OBJECT_HISTORY_LIMIT leaves empty slots even at the hard cap
+}
+
+// doc: docs/dev/reference/vk-backend.md#object-history
+// The fast path compares the complete key, including the draw ordinal, against a saved copy.
+// A caller with garbage in unused streams still gets the normalised lookup.
+static Object *current_object(ObjectHistory *h, Generation *g, const ObjectKey *raw, bool create) {
+    if (h->active_key && !memcmp(raw, h->active_key, sizeof *raw)) return h->active;
+    ObjectKey key;
+    normalize(raw, &key);
+    h->start = start_of(&key);
+    unsigned i = search(h, g, &key);
+    if (!g->slots[i].banks) {
+        if (!create) {
+            h->active_key = NULL;
+            return NULL;
+        }
+        g->keys[i] = key;
+    }
+    h->active_key = &g->keys[i];
+    h->active = &g->slots[i];
+    h->previous = NULL;
+    return h->active;
 }
 
 static const Bank *bank_of(const Generation *g, const Object *obj, unsigned number) {
@@ -117,22 +148,17 @@ static ObjectHistoryResult budget_miss(ObjectHistory *h, Generation *g) {
 
 ObjectHistoryResult object_history_put(ObjectHistory *h, const ObjectKey *raw, unsigned bank, uint32_t first,
                                        const void *bytes, size_t size) {
-    ObjectKey exact;
-    if (!h || !h->open || !normalize(raw, &exact) || !bytes || !size || bank >= 32) return OH_INVALID;
-    const ObjectKey *key = &exact;
+    if (!h || !h->open || !raw || raw->streams > 0xffff || !bytes || !size || bank >= 32) return OH_INVALID;
     Generation *g = &h->gen[h->current];
     if (g->exhausted) return budget_miss(h, g);
-    Object *obj = slot(g, key);
+    Object *obj = current_object(h, g, raw, true);
     if (obj->duplicate || bank_of(g, obj, bank)) {
         obj->duplicate = true;
         return OH_DUPLICATE;
     }
-    if (size > h->limit - g->used || g->count == BANK_LIMIT || (!obj->banks && g->objects == OBJECT_LIMIT))
+    if (size > h->limit - g->used || g->count == BANK_LIMIT || (!obj->banks && g->objects == OBJECT_HISTORY_LIMIT))
         return budget_miss(h, g);
-    if (!obj->banks) {
-        obj->key = *key;
-        g->objects++;
-    }
+    if (!obj->banks) g->objects++;
     g->banks[g->count] = (Bank){(uint32_t)g->used, first, (uint32_t)size, (uint16_t)bank, obj->banks};
     obj->banks = (uint16_t)++g->count;
     memcpy(g->bytes + g->used, bytes, size);
@@ -143,30 +169,33 @@ ObjectHistoryResult object_history_put(ObjectHistory *h, const ObjectKey *raw, u
     return OH_MATCH;
 }
 
-static ObjectHistoryResult lookup(ObjectHistory *h, const ObjectKey *raw, unsigned bank, const uint8_t **bytes) {
-    ObjectKey exact;
-    if (!h->open || !normalize(raw, &exact) || bank >= 32) return OH_INVALID;
-    const ObjectKey *key = &exact;
+static ObjectHistoryResult lookup(ObjectHistory *h, const ObjectKey *raw, unsigned bank, const uint8_t **bytes,
+                                  bool *changed) {
+    if (!h->open || !raw || raw->streams > 0xffff || bank >= 32) return OH_INVALID;
     Generation *g = &h->gen[h->current], *old = &h->gen[h->current ^ 1];
     if (g->exhausted) return OH_BUDGET;
-    const Object *obj = slot(g, key);
+    const Object *obj = current_object(h, g, raw, false);
+    if (!obj) return OH_ABSENT;
     if (obj->duplicate) return OH_DUPLICATE;
     const Bank *now = bank_of(g, obj, bank);
     if (!now) return OH_ABSENT;
     if (h->discontinuity != OH_MATCH) return h->discontinuity;
-    obj = slot(old, key);
+    if (!h->previous) h->previous = &old->slots[search(h, old, h->active_key)];
+    obj = h->previous;
     if (obj->duplicate) return OH_DUPLICATE;
     const Bank *prev = bank_of(old, obj, bank);
     if (!prev) return old->exhausted ? OH_BUDGET : OH_ABSENT;
     if (prev->size != now->size || prev->first != now->first) return OH_RANGE;
     *bytes = old->bytes + prev->offset;
+    if (changed) *changed = memcmp(*bytes, g->bytes + now->offset, now->size) != 0;
     return OH_MATCH;
 }
 
-const uint8_t *object_history_previous(ObjectHistory *h, const ObjectKey *key, unsigned bank) {
+const uint8_t *object_history_previous(ObjectHistory *h, const ObjectKey *key, unsigned bank, bool *changed) {
+    if (changed) *changed = false;
     const uint8_t *bytes = NULL;
     if (h) {
-        ObjectHistoryResult result = lookup(h, key, bank, &bytes);
+        ObjectHistoryResult result = lookup(h, key, bank, &bytes, changed);
         h->stats.lookups[result]++;
     }
     return bytes;

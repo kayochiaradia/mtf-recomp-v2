@@ -37,11 +37,34 @@ static inline uint64_t addr(const Geo *g, uint32_t x, uint32_t y, uint32_t z, in
            (uint64_t)((z % g->bd) * g->bh + gy % g->bh) * 512 + gob_off(x & 63, y & 7, x1);
 }
 
+// Switch 2 stores four successive rows of each 16-byte piece in one cache line. Read the line
+// together before moving to the next block, which may be many KiB away on large textures.
+// doc: docs/dev/reference/vk-formats.md#block-linear-order
+static void unpack_four(const Geo *g, const uint8_t *src, uint8_t *dst, uint64_t row) {
+    for (uint32_t x = 0; x < g->gx; x++) {
+        const uint8_t *p = src + x * g->block;
+        uint8_t *d = dst + x * 64;
+        for (unsigned y = 0; y < 4; y++) {
+            memcpy(d + row * y, p + y * 16, 16);
+            memcpy(d + row * y + 16, p + y * 16 + 64, 16);
+            memcpy(d + row * y + 32, p + y * 16 + 256, 16);
+            memcpy(d + row * y + 48, p + y * 16 + 320, 16);
+        }
+    }
+}
+
 void vk_swz_unpack(const VkSwz *s, const uint8_t *src, uint64_t src_avail, uint8_t *dst, uint64_t row, uint64_t img) {
     Geo g = geo(s);
     uint32_t width = s->w * s->bpb;
+    uint32_t bulk = 0;
+    if (!s->x1_order && width && !(width & 63) && src_avail >= vk_swz_level_bytes(s)) {
+        bulk = s->h & ~3u;
+        for (uint32_t z = 0; z < s->d; z++)
+            for (uint32_t y = 0; y < bulk; y += 4)
+                unpack_four(&g, src + addr(&g, 0, y, z, 0), dst + z * img + y * row, row);
+    }
     for (uint32_t z = 0; z < s->d; z++)
-        for (uint32_t y = 0; y < s->h; y++) {
+        for (uint32_t y = bulk; y < s->h; y++) {
             uint8_t *d = dst + z * img + y * row;
             uint32_t x = 0;
             uint64_t a = addr(&g, 0, y, z, s->x1_order);

@@ -21,13 +21,6 @@ static void push(UiAct *out, int *n, int cap, UiActKind k, int arg, int arg2) {
     if (*n < cap) out[(*n)++] = (UiAct){k, arg, arg2};
 }
 
-static uint64_t pad_buttons(const UiDevices *d) {
-    uint64_t b = 0;
-    for (int i = 0; i < UI_PADS; i++)
-        if (d->pad[i].connected) b |= d->pad[i].buttons;
-    return b;
-}
-
 // The directions held: arrows, d-pads, left sticks past half.
 static unsigned dirs(const UiDevices *d) {
     unsigned m = 0;
@@ -99,10 +92,15 @@ static void keys(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct
 }
 
 static void pads(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct *out, int *n, int cap) {
-    uint64_t held = pad_buttons(now), was = pad_buttons(&in->last), down = held & ~was;
-    if ((held & (PAD_PLUS | PAD_MINUS)) == (PAD_PLUS | PAD_MINUS) && (down & (PAD_PLUS | PAD_MINUS))) {
-        push(out, n, cap, UI_ACT_CLOSE, 0, 0);
-        return;
+    uint64_t down = 0, both = PAD_PLUS | PAD_MINUS;
+    for (int i = 0; i < UI_PADS; i++) {
+        if (!now->pad[i].connected) continue;
+        uint64_t held = now->pad[i].buttons, was = in->last.pad[i].connected ? in->last.pad[i].buttons : 0;
+        if ((held & both) == both && (was & both) != both) {
+            push(out, n, cap, UI_ACT_CLOSE, 0, 0);
+            return;
+        }
+        down |= held & ~was;
     }
     if (down & PAD_A) push(out, n, cap, UI_ACT_ACCEPT, 0, 0);
     if (down & PAD_B) push(out, n, cap, UI_ACT_BACK, 0, 0);

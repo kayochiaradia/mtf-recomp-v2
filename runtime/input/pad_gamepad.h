@@ -17,6 +17,16 @@ typedef struct {
     int charging, wired;
 } GpReading;
 
+// One per SDL slot, protected by the slot lock. One HID reader, including for split Joy-Cons.
+typedef struct {
+    GpReading latest;
+    uint64_t session;
+    uint32_t pressed;
+    int32_t lt, rt;
+} GpSamples;
+void gp_samples_publish(GpSamples *s, const GpReading *r, uint64_t session);
+void gp_samples_read(GpSamples *s, GpReading *out, uint64_t session);
+
 // The source behind a gamepad device. Every call comes from the sampling thread with npad.c's lock held (a source may
 // take a lock of its own inside: lock order npad.c's, then the source's), except hd, which comes from hid's IPC
 // threads with npad.c's lock held: it must be safe on any thread and take no lock of input/.

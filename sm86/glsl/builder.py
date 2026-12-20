@@ -50,6 +50,7 @@ class Builder(AluOps, AttrOps, MemOps, TexOps, ThreadOps):
     def __init__(self, sph: Sph | None, stage: str, shape: tuple[int, int, int, int] = (1, 1, 1, 0)) -> None:
         self.sph, self.stage, self.shape = sph, stage, shape
         self.cbufs: set[int] = set()
+        self.bank_indexed = False  # LDC.IS can select the inline bank through its address register
         self.cbufs_w: set[int] = set()  # banks also read at computed addresses, through their word view
         self.cb_fixed: dict[int, set[int]] = {}  # bank -> bytes read at fixed addresses (the interface's list)
         self.in_attrs: set[int] = set()
@@ -74,6 +75,10 @@ class Builder(AluOps, AttrOps, MemOps, TexOps, ThreadOps):
         self.images: dict[tuple[int, int], str] = {}
         self.images_written: set[tuple[int, int]] = set()   # stored to (SUST, SURED, SUATOM)
         self.textures: dict[tuple[int, int], str] = {}
+        self.compute_textures = range(0)
+        self.texture_bases: dict[int, int] = {}  # UR -> constant part of an eight-byte table address
+        self.texture_handles: set[int] = set()  # URs loaded from that table in this block
+        self.texture_selectors: set[int] = set()  # address snapshots to declare in main
         self.ssbos: set[int] = set()  # bank 0 offsets of the storage buffer addresses read
         self.ssbos_written: set[int] = set()
         self.ur_ssbo: dict[int, int] = {}  # uniform register -> the c[0] offset its 64-bit value came from

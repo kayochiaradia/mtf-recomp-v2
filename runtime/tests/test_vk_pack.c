@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/sha256.h"
 #include "selftest.h"
 #include "vk/vk_int.h"
 
@@ -181,6 +182,18 @@ static void t_vk_shader_pack_lazy(Cpu *c) {
     CHECK_EQ(opened(dir, golden, n, JSON_AB), 1);
     VkPackKey *keys = NULL;
     CHECK_EQ(vk_pack_keys(&keys), 0);   // not preloaded
+    CHECK_EQ(vk_pack_compute_keys(&keys), 1);
+    CHECK(keys && keys[0].key[0] == 0x11 && keys[0].stage == 5);
+    free(keys);
+    int stop = 1;
+    vk_pack_hold_indexed(n, &stop);
+    CHECK_EQ(vk_pack_keys(&keys), 0);   // closing the window before staging
+    stop = 0;
+    vk_pack_hold_indexed(n - 1, &stop);
+    CHECK_EQ(vk_pack_keys(&keys), 0);
+    vk_pack_hold_indexed(n, &stop);
+    CHECK_EQ(vk_pack_keys(&keys), 2);
+    free(keys);
     key_of(0xab, key);
     CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
     uint32_t w0 = 0;
@@ -200,6 +213,8 @@ static void t_vk_shader_pack_lazy(Cpu *c) {
     CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
     free(spv);
     loose(dir, 0xab, JSON_AB + 1);   // its .json is another size now: the pack is older than that file
+    vk_pack_hold_indexed(n, &stop);
+    CHECK_EQ(vk_pack_keys(&keys), 0);   // stale data cannot enter the list, the other key still works
     CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 0);
     key_of(0x11, key);   // the other entry's files are as recorded
     CHECK_EQ(vk_pack_get(0, key, &spv, &bytes, f, why, sizeof why), 1);
@@ -215,6 +230,16 @@ static void t_vk_shader_pack_lazy(Cpu *c) {
     vk_pack_shutdown();
     vk_pack_lazy_over(64ull << 20);
     free(cutf), free(f), free(golden);
+
+    uint64_t gib = 1ull << 30;
+    PlatProcMem available = {0};
+    CHECK_EQ(vk_shader_preload_budget(&available), 0);
+    available.ram_free = 16 * gib;
+    CHECK_EQ(vk_shader_preload_budget(&available), gib);
+    available.commit_limit = 18 * gib, available.commit_used = 8 * gib;
+    CHECK_EQ(vk_shader_preload_budget(&available), gib / 2);
+    available.commit_used = 19 * gib;
+    CHECK_EQ(vk_shader_preload_budget(&available), 0);
 }
 
 // The pack of the first folder of --vk-shaders against its loose files, on a game's translations (skipped without a pack
@@ -291,7 +316,64 @@ static void t_vk_shader_pack_folder(Cpu *c) {
     vk_pack_close_all();
 }
 
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
+static void t_vk_program_index(Cpu *c) {
+    (void)c;
+    char dir[1000], dirs[1100], path[1200];
+    CHECK(st_folder("vk-programs", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    snprintf(dirs, sizeof dirs, "%s/absent;%s", dir, dir);
+    snprintf(path, sizeof path, "%s/programs.bin", dir);
+    struct {
+        char magic[8];
+        uint32_t version, count;
+        uint8_t digest[32];
+        VkProgramRec rec[2];
+    } f = {.magic = "MTFPROG", .version = 1, .count = 2};
+    VkShader *pair = calloc(2, sizeof *pair);
+    CHECK(pair);
+    if (!pair) return;
+    for (int i = 0; i < 2; i++) {
+        memset(pair[i].key, i ? 'b' : 'a', 64);
+        key_of(0xaa, f.rec[i].key[0]);
+        key_of(i ? 0xcc : 0xbb, f.rec[i].key[1]);
+        f.rec[i].roles = i ? VK_AO_BLUR : VK_AO_VOLUME;
+        f.rec[i].uint_inputs = 0x4080;
+    }
+    VkShader *st[6] = {pair, pair + 1};
+    sha256(f.rec, sizeof f.rec, f.digest);
+    CHECK(plat_file_write(path, &f, sizeof f));
+    CHECK_EQ(vk_program_index_open(dirs), 2);
+    CHECK_EQ(vk_program_count(), 2);
+    CHECK_EQ(vk_program_roles(st), VK_AO_VOLUME);
+    CHECK(vk_program_record(0) && vk_program_record(0)->uint_inputs == 0x4080);
+    CHECK(!vk_program_record(2));
+    memset(pair[1].key, 'c', 64);
+    CHECK_EQ(vk_program_roles(st), VK_AO_BLUR);
+    st[2] = pair;
+    CHECK_EQ(vk_program_roles(st), 0);
+    st[2] = NULL;
+    for (int i = 0; i < 7; i++) {
+        if (i == 0) f.magic[0] = 'X';
+        if (i == 1) f.magic[0] = 'M', f.version = 2;
+        if (i == 2) f.version = 1;
+        if (i == 3) f.digest[2] ^= 1;
+        if (i == 4) f.rec[0].roles = 32;
+        if (i == 5) f.rec[0].roles = 1, f.rec[0].key[3][0] = 1;
+        if (i == 6) f.rec[0] = f.rec[1];
+        if (i >= 4) sha256(f.rec, sizeof f.rec, f.digest);
+        CHECK(plat_file_write(path, &f, sizeof f - (i == 2)));
+        CHECK_EQ(vk_program_index_open(dir), 0);
+        CHECK_EQ(vk_program_count(), 0);
+        CHECK_EQ(vk_program_roles(st), 0);
+        CHECK(!vk_program_record(0));
+    }
+    vk_program_index_close();
+    free(pair);
+}
+
 const SelfTest st_vk_pack[] = {
+    {"gfx-vk-program-index", NULL, t_vk_program_index},
     {"gfx-vk-shader-pack", NULL, t_vk_shader_pack},
     {"gfx-vk-shader-pack-folder", NULL, t_vk_shader_pack_folder},
     {"gfx-vk-shader-pack-lazy", NULL, t_vk_shader_pack_lazy},

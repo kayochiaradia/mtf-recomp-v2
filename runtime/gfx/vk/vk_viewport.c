@@ -25,6 +25,17 @@ int vk_viewport_fits(const VkViewport *v, const VkVpLimits *l) {
            y0 + h <= l->hi;
 }
 
+// The viewport already fits. Limit just the translation, including the far end of a flipped viewport.
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
+void vk_viewport_jitter(VkViewport *v, const float offset[2], const float bounds[2]) {
+    float x = v->x + offset[0], y = v->y + offset[1];
+    float right = bounds[1] - v->width;
+    float lo = v->height < 0 ? bounds[0] - v->height : bounds[0];
+    float hi = v->height < 0 ? bounds[1] : bounds[1] - v->height;
+    v->x = x < bounds[0] ? bounds[0] : x > right ? right : x;
+    v->y = y < lo ? lo : y > hi ? hi : y;
+}
+
 int vk_viewport_clamp(VkViewport *v, const VkVpLimits *l) {
     VkViewport o = *v;
     float y0 = v->height < 0 ? v->y + v->height : v->y, h = v->height < 0 ? -v->height : v->height;   // rows y0..y0+h

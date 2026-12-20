@@ -135,12 +135,14 @@ uint64_t boot_map_nro(int slot, uint64_t nro, uint64_t nro_size, uint64_t bss, u
     if (!ldr_map_nro(row->name, row->base, row->size, nro, nro_size, bss, bss_size, m)) return 0;
     g_nmods++;
     rt_dispatch_add(row);   // its lifted code becomes callable only now, as its pages appear only now
+    kern_ipc_unpacking(0);
     rt_say("boot: %s: the game's NRO mapped at %#llx, %llu lifted functions", row->name, (unsigned long long)row->base,
            (unsigned long long)row->count);
     return row->base;
 }
 
 void boot_game(const GameGlue *g, const char *game_dir) {
+    kern_ipc_unpacking(1);
     boot_run(g, game_dir, "<rtld: main thread start>", guest_main);
 }
 
@@ -150,7 +152,6 @@ void boot_run(const GameGlue *g, const char *game_dir, const char *entry_name, G
     g_glue = g;
     snprintf(path, sizeof path, "%s/exefs/main.npdm", game_dir);
     if (!npdm_read(path, &p)) kern_exit_process(2, "the game's main.npdm cannot be read (run tools/prepare/extract.py)");
-    if (!mem_init(g->lo, g->hi)) kern_exit_process(2, "the guest address space cannot be reserved");
     kern_init(&p);
     for (int i = 0; i < g->nmods; i++) {
         if (g->is_nro[i]) continue;   // filled at run time by nn::ro (the NRO slot)

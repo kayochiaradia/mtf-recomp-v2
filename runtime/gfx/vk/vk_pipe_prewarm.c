@@ -1,6 +1,6 @@
 // Pipelines made ahead of their draws (--vk-prewarm 1): at the start, a few background threads make the pipelines of
 // this PC's key list (vk_pipe_keys.c), the ones earlier runs made for draws and dispatches, and of the shipped list
-// (vk_pipe_states.c, --vk-prewarm-shipped 1), the ones other PCs made, while the game boots, so that the replay thread
+// (vk_pipe_states.c, --vk-prewarm-shipped 1), the ones other PCs made, before the game boots, so that the replay thread
 // finds them made instead of making each at its first draw. doc: docs/dev/reference/vk-pipelines.md#made-ahead
 //
 // The union is taken once: this PC's records in the order they were first made, then the shipped list's records this
@@ -18,6 +18,8 @@
 
 #include "base/cfg.h"
 #include "vk_int.h"
+#include "vk_motion.h"
+#include "vk_post.h"
 
 enum { MAX_THREADS = 6, DEVICE_LOGS = 8 };
 
@@ -26,6 +28,7 @@ static int g_nthr;
 static VkKeyRec *g_list;
 static uint8_t *g_shipped;               // per record of g_list: 1 when only the shipped list holds it
 static size_t g_n, g_own, g_from_shipped, g_in_both;
+static size_t g_from_pack, g_shipped_read;
 static size_t g_next;                    // the next record to take (atomic)
 static int g_stop;                       // the run ends: take no more (atomic)
 static int g_running;                    // threads not yet done (atomic)
@@ -34,6 +37,11 @@ static uint64_t g_t0, g_end_ns;          // the start; when the last thread was 
 static uint64_t g_made, g_ns, g_max_ns, g_failed, g_skip_shader, g_skip_device, g_already, g_device_logs, g_compute;
 // the same for the records only the shipped list holds: made, skipped for a shader, for the device
 static uint64_t g_s_made, g_s_skip_shader, g_s_skip_device;
+static uint64_t g_scene_made, g_scene_failed;
+static uint64_t g_processed;
+static size_t g_programs, g_next_program;
+static uint64_t g_program_done, g_program_failed, g_program_skipped;
+static int g_limited;
 
 static void add(uint64_t *v, uint64_t n) { __atomic_add_fetch(v, n, __ATOMIC_RELAXED); }
 
@@ -111,8 +119,14 @@ static void made(int shipped, uint64_t ns) {
     if (shipped) add(&g_s_made, 1);
 }
 
-static void skipped_shader(int shipped) {   // vk_shader.c logs why, once per translation
-    add(&g_skip_shader, 1);
+// A local key list can outlive a shader pack. Distinguish unavailable prewarm candidates from a
+// missing shader at draw time, and show where to look without logging every repeated combination.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+static void skipped_shader(int shipped, int stage, const char *key) {
+    static const char *const stages[] = {"vs", "fs", "gs", "tcs", "tes", "cs"};
+    if (__atomic_fetch_add(&g_skip_shader, 1, __ATOMIC_RELAXED) < DEVICE_LOGS)
+        rt_log("vk prewarm: %s list, %s %.16s unavailable for preparation, checked again if drawn",
+               shipped ? "shipped" : "local", stages[stage], key);
     if (shipped) add(&g_s_skip_shader, 1);
 }
 
@@ -121,7 +135,7 @@ static void make_compute(const VkKeyRec *r, int shipped) {
     char key[65];
     hex(r->key[5], key);
     VkShader *cs = vk_shader_by_key(key, 5);
-    if (!cs || !cs->module) return skipped_shader(shipped);
+    if (!cs || !cs->module) return skipped_shader(shipped, 5, key);
     uint64_t ns = 0;
     int got = vk_pipe_make_compute_ahead(cs, &ns);
     if (got > 0) made(shipped, ns), add(&g_compute, 1);
@@ -136,7 +150,7 @@ static void make_one(const VkKeyRec *r, int shipped) {
     for (int i = 0; i < 5; i++) {
         if (!any(r->key[i], 32)) continue;
         hex(r->key[i], key);
-        if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) return skipped_shader(shipped);
+        if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) return skipped_shader(shipped, i, key);
     }
     if (!device_ok(&r->state, st, why, sizeof why)) {
         if (__atomic_fetch_add(&g_device_logs, 1, __ATOMIC_RELAXED) < DEVICE_LOGS)
@@ -149,10 +163,60 @@ static void make_one(const VkKeyRec *r, int shipped) {
     VkGfxKey tk = r->state;
     for (int i = 0; i < 5; i++) tk.shader[i] = st[i] ? st[i]->tid : 0;
     uint64_t ns = 0;
+    vk_motion_warm(&tk, st);
     int got = vk_pipe_make_ahead(&tk, st, &ns);   // 1 made, 0 made or being made by another thread, -1 failed
     if (got > 0) made(shipped, ns);
     else if (got == 0) add(&g_already, 1);
     else add(&g_failed, 1);
+    // The local sampler has no game key on disk. Prepare it alongside the matching composite even if
+    // FXAA is currently selected: the user can change AA later. Retain the draw-time retry on failure.
+    if (got >= 0 && vk_fxaa_candidate(&tk, st[0], st[1])) {
+        tk.fxaa_off = 1;
+        int result = vk_pipe_make_ahead(&tk, st, &ns);
+        if (result > 0) add(&g_scene_made, 1);
+        if (result < 0) add(&g_scene_failed, 1);
+    }
+}
+
+// Use the game's real stage combinations after the exact states, never their Cartesian product.
+// Wait for the pack once per worker to avoid competing with its bulk read. Recheck memory in batches
+// as driver allocations grow. The full pipeline code remains available on unsupported devices.
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
+static int has_room(void) {
+    PlatProcMem mem = {0};
+    plat_process_memory_ex(&mem);
+    return vk_shader_preload_budget(&mem) != 0;
+}
+
+static int make_program(const VkProgramRec *r) {
+    VkShader *st[6] = {0};
+    if ((!g_vk.caps.geometry && any(r->key[2], 32)) || (!g_vk.caps.tess && any(r->key[3], 32))) return 0;
+    for (int i = 0; i < 5; i++) {
+        if (!any(r->key[i], 32)) continue;
+        char key[65];
+        hex(r->key[i], key);
+        if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) return -1;
+    }
+    return vk_pipe_program(r, st, !g_vkcfg.prepare_only);
+}
+
+static void programs(void) {
+    if (!g_programs) return;
+    uint64_t loaded, total, refused;
+    while (!vk_shader_preload_progress(&loaded, &total, &refused)) {
+        if (__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) return;
+        plat_sleep_ns(5000000);
+    }
+    if (!total || !has_room()) __atomic_store_n(&g_limited, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) {
+        size_t i = __atomic_fetch_add(&g_next_program, 1, __ATOMIC_RELAXED);
+        if (i >= g_programs) break;
+        if (!(i & 511) && !has_room()) __atomic_store_n(&g_limited, 1, __ATOMIC_RELEASE);
+        int result = __atomic_load_n(&g_limited, __ATOMIC_ACQUIRE) ? 0 : make_program(vk_program_record(i));
+        if (result == 0) add(&g_program_skipped, 1);
+        if (result < 0) add(&g_program_failed, 1);
+        add(&g_program_done, 1);
+    }
 }
 
 static void worker(void *arg) {
@@ -163,7 +227,9 @@ static void worker(void *arg) {
         size_t i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED);
         if (i >= g_n) break;
         make_one(&g_list[i], g_shipped[i]);
+        add(&g_processed, 1);
     }
+    programs();
     if (!__atomic_sub_fetch(&g_running, 1, __ATOMIC_ACQ_REL)) __atomic_store_n(&g_end_ns, plat_now_ns(), __ATOMIC_RELEASE);
 }
 
@@ -183,7 +249,10 @@ int vk_prewarm_thread_count(void) {
 static int take_union(VkKeyRec *own, size_t n_own) {
     size_t n_ship = 0;
     VkKeyRec *ship = vk_states_load(&n_ship);
-    size_t total = n_own + n_ship, cap = 1;
+    for (size_t i = 0; i < n_ship; i++) vk_keys_normalize(&ship[i]);
+    const VkPackKey *compute = NULL;
+    size_t n_compute = vk_shader_preload_compute(&compute);
+    size_t total = n_own + n_ship + n_compute, cap = 1;
     while (cap < 2 * total) cap <<= 1;
     VkKeyRec *all = malloc((total ? total : 1) * sizeof *all);
     uint8_t *from = malloc(total ? total : 1);
@@ -195,20 +264,34 @@ static int take_union(VkKeyRec *own, size_t n_own) {
         return 0;
     }
     if (ship) vk_keys_hold_back(ship, n_ship);
+    g_shipped_read = n_ship;
     size_t k = 0;
-    for (int pass = 0; pass < 4; pass++) {   // compute of this PC's, of the shipped list's, then graphics the same way
-        const VkKeyRec *src = pass & 1 ? ship : own;
-        size_t n = pass & 1 ? n_ship : n_own;
+    // Keep the pack additions separate. They need no render state and do not enter a list of observed draws.
+    // doc: docs/dev/reference/vk-pipelines.md#made-ahead
+    for (int pass = 0; pass < 5; pass++) {
+        int packed = pass == 2, shipped = pass == 1 || pass == 4;
+        size_t n = packed ? n_compute : shipped ? n_ship : n_own;
         for (size_t i = 0; i < n; i++) {
-            if (any(src[i].key[5], 32) != (pass < 2)) continue;
-            size_t j = (size_t)src[i].hash & (cap - 1);
-            while (set[j] && set[j] != src[i].hash) j = (j + 1) & (cap - 1);
+            VkKeyRec cs;
+            const VkKeyRec *r;
+            if (packed) {
+                memset(&cs, 0, sizeof cs);
+                memcpy(cs.key[5], compute[i].key, 32);
+                vk_keys_rec_seal(&cs);
+                r = &cs;
+            } else {
+                r = shipped ? &ship[i] : &own[i];
+                if (any(r->key[5], 32) != (pass < 2)) continue;
+            }
+            size_t j = (size_t)r->hash & (cap - 1);
+            while (set[j] && set[j] != r->hash) j = (j + 1) & (cap - 1);
             if (set[j]) {
-                g_in_both++;   // only a shipped record can repeat one: each list holds a record once
+                g_in_both += shipped;   // an older shipped list may also repeat a normalized key
                 continue;
             }
-            set[j] = src[i].hash, all[k] = src[i], from[k++] = (uint8_t)(pass & 1);
-            g_from_shipped += pass & 1;
+            set[j] = r->hash, all[k] = *r, from[k++] = (uint8_t)shipped;
+            g_from_shipped += shipped;
+            g_from_pack += packed;
         }
     }
     free(set), free(ship), free(own);
@@ -220,17 +303,31 @@ void vk_prewarm_start(void) {
     g_next = 0, g_stop = 0, g_nthr = 0, g_running = 0, g_end_ns = 0, g_device_logs = 0;
     g_made = g_ns = g_max_ns = g_failed = g_skip_shader = g_skip_device = g_already = g_compute = 0;
     g_s_made = g_s_skip_shader = g_s_skip_device = 0;
-    g_own = g_from_shipped = g_in_both = 0;
+    g_scene_made = g_scene_failed = g_processed = 0;
+    g_program_done = g_program_failed = g_program_skipped = g_next_program = 0;
+    g_limited = 0;
+    // Only Setup compiles speculative shader combinations. A new driver or an incomplete cache
+    // must not turn ordinary startup into a second installation. Exact pipelines still run first.
+    int libraries = g_vk.caps.fast_link && cfg_bool("vk-program-libraries") && cfg_bool("vk-shader-preload");
+    g_programs = libraries && (g_vkcfg.prepare_only || g_vk.caps.cache_control) ? vk_program_count() : 0;
+    if (libraries && !g_vkcfg.prepare_only && !g_vk.caps.cache_control)
+        rt_log("vk prewarm: cache-only library restore unavailable, using complete pipelines");
+    g_own = g_from_shipped = g_in_both = g_from_pack = g_shipped_read = 0;
     size_t n_own = 0;
     VkKeyRec *own = vk_keys_list(&n_own);
     take_union(own, n_own);
-    if (!g_n || !g_list || !g_shipped) return;
+    if (g_from_pack) rt_log("vk prewarm: %zu additional compute pipelines from the shader pack", g_from_pack);
+    if (g_n && (!g_list || !g_shipped)) return;
+    if (!g_n && !g_programs) return;
+    if (g_programs) rt_log("vk prewarm: %zu program combinations for graphics libraries (%s)", g_programs,
+                           g_vkcfg.prepare_only ? "setup" : "cache only");
     int want = vk_prewarm_thread_count();
     g_t0 = plat_now_ns();
     g_running = want;
     for (int i = 0; i < want; i++)
         if ((g_thr[g_nthr] = plat_thread_start(worker, NULL, 1 << 20, "vk-prewarm"))) g_nthr++;
     if (g_nthr < want) __atomic_sub_fetch(&g_running, want - g_nthr, __ATOMIC_ACQ_REL);
+    if (!g_nthr) rt_say("vk prewarm: could not start any workers, pipelines will be made at first use");
     rt_log("vk prewarm: making the %zu listed pipelines ahead of their draws on %d threads (%zu of this PC's list, %zu "
            "more of the shipped list, whose other %zu this PC's list holds)", g_n, g_nthr, g_own, g_from_shipped, g_in_both);
 }
@@ -238,6 +335,28 @@ void vk_prewarm_start(void) {
 void vk_prewarm_listed(size_t *own, size_t *shipped, size_t *both) { *own = g_own, *shipped = g_from_shipped, *both = g_in_both; }
 
 uint64_t vk_prewarm_made(void) { return __atomic_load_n(&g_made, __ATOMIC_RELAXED); }
+
+// Observe completion of all producers before asking the motion worker. A late enqueue must never
+// let boot proceed a job early, and rejected records must never keep it waiting.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+int vk_backend_prepared(VkPreparation *p) {
+    int done = !__atomic_load_n(&g_running, __ATOMIC_ACQUIRE);
+    p->listed = g_n;
+    p->processed = __atomic_load_n(&g_processed, __ATOMIC_RELAXED);
+    p->programs = g_programs;
+    p->programs_done = __atomic_load_n(&g_program_done, __ATOMIC_RELAXED);
+    vk_motion_progress(&p->motion_done, &p->motion_total, &p->motion_failed);
+    p->loading = !vk_shader_preload_progress(&p->shaders_done, &p->shaders_total, &p->refused);
+    if (!done || p->motion_done != p->motion_total || p->loading || !vk_post_ready()) return 0;
+    vk_prewarm_counts(&p->made, &p->missing, &p->unsupported, &p->failed);
+    p->compute = g_compute;
+    p->shipped = g_shipped_read;
+    p->extra_failed = g_scene_failed + vk_post_failures();
+    p->programs_failed = g_program_failed;
+    p->programs_skipped = g_program_skipped;
+    p->libraries = vk_lib_count();
+    return 1;
+}
 
 int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_device, uint64_t *failed) {
     *made = __atomic_load_n(&g_made, __ATOMIC_RELAXED), *failed = __atomic_load_n(&g_failed, __ATOMIC_RELAXED);
@@ -249,6 +368,12 @@ int vk_prewarm_counts(uint64_t *made, uint64_t *skip_shader, uint64_t *skip_devi
 void vk_prewarm_stop(void) {
     __atomic_store_n(&g_stop, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < g_nthr; i++) plat_thread_join(g_thr[i]);
+    if (g_programs)
+        rt_log("vk prewarm: %llu/%zu programs processed, %llu failed, %llu skipped%s",
+               (unsigned long long)g_program_done, g_programs, (unsigned long long)g_program_failed,
+               (unsigned long long)g_program_skipped, g_limited ? " (pack or memory limit)" :
+               g_program_skipped && !g_vkcfg.prepare_only ? " (device or cache miss, run Setup to refresh)" : "");
+    g_programs = 0;
     if (g_n) {
         uint64_t waits, wait_ns, wait_max, used, end = g_end_ns ? g_end_ns : plat_now_ns();
         vk_pipe_ahead_stats(&waits, &wait_ns, &wait_max, &used);
@@ -260,6 +385,9 @@ void vk_prewarm_stop(void) {
                (unsigned long long)g_skip_device, (unsigned long long)g_already,
                g_end_ns ? "the list was done" : "the run ended first", (unsigned long long)used,
                (unsigned long long)waits, wait_ns / 1e6, wait_max / 1e6);
+        if (g_scene_made || g_scene_failed)
+            rt_log("vk prewarm: local scene samplers outside the list: %llu made ahead, %llu failed",
+                   (unsigned long long)g_scene_made, (unsigned long long)g_scene_failed);
         if (g_from_shipped)
             rt_log("vk prewarm: of the %zu only the shipped list holds: %llu made ahead, %llu skipped for a shader that "
                    "cannot be loaded and %llu for this device", g_from_shipped, (unsigned long long)g_s_made,

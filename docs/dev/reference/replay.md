@@ -18,7 +18,13 @@ before the draw so the picture does not depend on timing (the default, 1, skips 
 `--frames N` stops after N presents. The end line gives frames, submissions, commands, memory records, waits and
 time; the back end's own end lines follow.
 
+Both the runtime and `tools/gfx/capture_read.py` accept a capture ending between records. They reject partial
+headers, short records, truncated names or shader bytes, inconsistent command counts and mismatched memory or
+texture write lengths. The replay checks these lengths before calling the back end for the record.
+
 ### The self-test
+
+`gfx-replay-records` uses synthetic records and the null back end to check incomplete captures without a GPU.
 
 `gfx-vk-replay` (`runtime/tests/test_vk.c`) writes a capture of its own (no game data: two small shaders compiled from
 GLSL in the test's comment, a 64x64 picture) and replays it through Vulkan, then reads the results back:

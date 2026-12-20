@@ -53,10 +53,30 @@ typedef struct {
 } VkRecordedDepth;
 
 typedef struct {
+    uint32_t poly;
+    VkPrimitiveTopology topology;
+    int discard, restart;
+    float bias[3], blend_color[4], line_width;
+} VkRecordedRaster;
+
+typedef struct {
+    VkBuffer buffer[17];
+    VkDeviceSize offset[17], size[17], stride[17];
+    uint64_t requests, calls;
+} VkRecordedVertices;
+
+typedef struct {
     VkJob *job;
     VkCommandBuffer cb;
+    int light;                     // a step without a picture: replayed light (vk_light.c)
+    int light_stale;               // such a step: the dispatch's bindings read a texture it leaves as it was
+    int light_nout;                // the dispatch's storage images, written (vk_light.c)
+    VkTex *light_out[8];
+    const VkTexView *light_why;    // the census: the binding that made the dispatch's bindings stale
     int observe_views;             // setting sampled once per replay job
     const VkTexView *view_sample;   // first resolved sampled view of this draw (copy provider only)
+    VkImage post_input;
+    int scene_effects;
     int rendering;                 // a dynamic render pass is open
     int targets_dirty;             // the render targets changed since it was opened
     uint32_t width, height;        // the open pass's area
@@ -65,7 +85,24 @@ typedef struct {
     uint64_t draws, skipped, dispatches;
     VkRecordedDepth recorded_depth;
     int have_depth_state;
+    VkRecordedRaster recorded_raster;
+    int have_raster_state;
     VkPipeline bound_graphics;
+    VkRecordedVertices vertices;
+    VkBuffer index_buffer;
+    VkDeviceSize index_offset;
+    VkIndexType index_type;
+    uint64_t index_requests, index_repeated;
+    VkDescriptorBufferInfo driver_bank[8]; // bank 0, five stage-specific texture banks, viewport correction
+    uint64_t bank_requests, bank_hits, bank_bytes_saved;
+    VkPipelineLayout descriptor_layout; // layout of the last graphics descriptors written in this command buffer
+    VkDescriptorSet graphics_set;   // last ordinary graphics set, also on a descriptor cache hit
+    uint64_t court_next;            // only that next draw in this pass may reuse the painted mesh
+    uint64_t graphics_writes, saved_writes, reused_sets;
+    struct {
+        const VkBinding *binding;
+        VkDescriptorBufferInfo buffer;
+    } inline_bank[6];              // immutable shader constants uploaded in this job, by stage
     uint32_t viewport_count, scissor_count;
     VkViewport recorded_viewports[16];
     VkRect2D recorded_scissors[16];
@@ -76,18 +113,35 @@ typedef struct {
 } VkRec;
 
 void vk_view_record_draw(const VkRec *r, const VkGfxKey *key, const VkPipe *pipe);
+void vk_exec_bind_index(VkRec *r, VkBuffer buffer, VkDeviceSize offset, VkIndexType type);
 
 extern VkNvnState g_st;
+VkRect2D vk_exec_scissor(const VkRec *r, VkRect2D rect);
+void vk_quality_draw(VkRec *r, int composite);
+int vk_quality_gtao(void);
+VkPipe *vk_quality_pass(VkRec *r, VkPipe *p, const VkGfxKey *key);
 extern int g_depth_minus_one, g_lower_left;
 
 void vk_trace_pixel(VkRec *r, uint64_t draw, const VkShader *vs, const VkShader *fs);   // vk_trace.c: after a traced draw (--vk-trace-pixel)
 void vk_exec_end_pass(VkRec *r);   // closes the open render pass and orders what it wrote before what follows
-int vk_exec_begin_pass(VkRec *r);  // opens a pass on the current render targets (0: none usable)
+int vk_exec_open_pass(VkRec *r);   // resolve targets and start rendering (0 if none usable)
+
+// A draw checks twice because preparing textures can close the pass during binding. Keep the common
+// case outside the stack frame for the attachment descriptions. doc: docs/dev/reference/vk-backend.md#replay
+static inline int vk_exec_begin_pass(VkRec *r) {
+    return (r->rendering && !r->targets_dirty) || vk_exec_open_pass(r);
+}
 
 // vk_exec_bind.c: the descriptor set of a draw or dispatch (textures prepared first, outside the pass). 0: skipped.
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance);
 
 // vk_exec_xfer.c
+void vk_exec_raster(VkRec *r, VkRecordedRaster raster);
+uint32_t vk_exec_restore_slots(VkRecordedVertices *to, const VkRecordedVertices *from, uint32_t slots);
+void vk_exec_vertex_slots(VkRec *r, uint32_t changed);
+void vk_exec_invalidate_graphics(VkRec *r);
+int vk_blit_r11(VkRec *r, const VkTexView *src, const VkTexView *dst, const VkImageBlit *b, VkFilter filter);
+void vk_blit_destroy(void);
 void vk_exec_xfer(VkRec *r, const NvnOp *op);   // copies, clears, fills, updates, reports, events
 
 // vk_viewport.c: a viewport past the device's limits (docs/dev/reference/vk-caps.md#viewport-limits). Heights keep
@@ -98,6 +152,7 @@ int vk_viewport_clamp(VkViewport *v, const VkVpLimits *l);   // kept inside the 
 // On an axis past the limits the viewport becomes the target's extent and k the clip-space correction that keeps the
 // game's window positions (x' = x k0 + w k2, y' = y k1 + w k3); k is the identity and 0 returned when it fits.
 int vk_viewport_correct(VkViewport *v, float k[4], const VkVpLimits *l, float target_w, float target_h);
+void vk_viewport_jitter(VkViewport *v, const float offset[2], const float bounds[2]);
 
 // A draw. Direct: count .. index_addr. Indirect (ind != 0): the GPU reads up to `max` records of `stride` bytes (0:
 // tightly packed) at GPU address ind, and the number of them to draw from count_addr when it is not 0.

@@ -54,3 +54,4 @@ void hid_shmem_npad_hold_type(uint32_t hold);
 
 // Reads back (the self-tests): bytes of the shared memory as the SDK would see them.
 void hid_shmem_read(uint32_t off, void *out, uint32_t n);
+void hid_shmem_test_reset(void);   // empty the sample histories, keeping the shared object

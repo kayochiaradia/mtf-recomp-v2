@@ -10,8 +10,8 @@ doc: docs/dev/reference/setup-steps.md#the-steps
 from __future__ import annotations
 
 from tools.setup.step import MB, Context, Step
-from tools.setup.steps._link import SOURCES, compile_and_link
-from tools.setup.steps._tools import clang_identity, kit_identity, remove, same_file
+from tools.setup.steps._link import SOURCES, compile_and_link, linked_program
+from tools.setup.steps._tools import clang_identity, kit_identity, remove
 
 
 class LinkNro(Step):
@@ -33,8 +33,7 @@ class LinkNro(Step):
     def present(self, ctx: Context, record: dict) -> bool:
         """Its program is there under its own name, or already renamed by the last step (a rename keeps the size
         and the date it recorded)."""
-        lay = ctx.layout
-        return lay.new_program.is_file() or same_file(lay.program, record.get("program"))
+        return linked_program(ctx.layout, record) is not None
 
     def run(self, ctx: Context) -> dict:
         return compile_and_link(ctx, nro=True, exe=ctx.layout.new_program)

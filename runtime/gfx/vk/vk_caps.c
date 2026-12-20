@@ -22,6 +22,7 @@ typedef struct {
     VkPhysicalDeviceVulkan12Features f12;
     VkPhysicalDeviceVulkan13Features f13;
     VkPhysicalDeviceDepthClipControlFeaturesEXT clip;
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT libraries;
     VkPhysicalDeviceCustomBorderColorFeaturesEXT border;
     VkPhysicalDeviceRobustness2FeaturesEXT robust2;
     VkPhysicalDeviceIndexTypeUint8FeaturesEXT u8;
@@ -68,6 +69,8 @@ static void probe_read(VkPhysicalDevice pd, Probe *p) {
     LINK(derivatives, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR,
          VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)
     LINK(clip, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT, VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME)
+    LINK(libraries, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT,
+         VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)
     LINK(border, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT,
          VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME)
     LINK(robust2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)
@@ -155,6 +158,16 @@ T(t_push_descriptors) {
     c->max_push_descriptors = push.maxPushDescriptors;
     return c->max_push_descriptors != 0;
 }
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
+T(t_cache_control) { (void)pd; return c->cache_control = p->f13.pipelineCreationCacheControl; }
+T(t_fast_link) {
+    if (!p->libraries.graphicsPipelineLibrary || !has_ext(p, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME)) return 0;
+    VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT lib = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
+    VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &lib};
+    vkGetPhysicalDeviceProperties2(pd, &props);
+    return c->fast_link = !!lib.graphicsPipelineLibraryFastLinking;
+}
 T(t_host_import) {
     (void)pd;
     if (!has_ext(p, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) || !p->host.minImportedHostPointerAlignment) return 0;
@@ -180,6 +193,10 @@ T(t_fault) {
 T(t_nvdiag) { (void)pd; return c->nv_diag = p->nvdiag.diagnosticsConfig; }
 T(t_budget) { (void)pd; return c->memory_budget = has_ext(p, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); }
 T(t_swapchain) { (void)pd; return c->swapchain = has_ext(p, VK_KHR_SWAPCHAIN_EXTENSION_NAME); }
+T(t_r11_blit) {
+    (void)p;
+    return c->r11_blit_dst = fmt_ok(pd, VK_FORMAT_B10G11R11_UFLOAT_PACK32, VK_FORMAT_FEATURE_BLIT_DST_BIT);
+}
 T(t_d24s8) {
     VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     (void)p;
@@ -203,7 +220,10 @@ T(t_subgroup) {
     c->subgroup_stages = p->p11.subgroupSupportedStages;
     c->subgroup_min = p->p13.minSubgroupSize, c->subgroup_max = p->p13.maxSubgroupSize;
     c->subgroup_req_stages = p->p13.requiredSubgroupSizeStages;
-    return c->subgroup_ctl = p->f13.subgroupSizeControl && p->f13.computeFullSubgroups;
+    c->quad_all_stages = p->p11.subgroupQuadOperationsInAllStages;
+    c->max_compute_subgroups = p->p13.maxComputeWorkgroupSubgroups;
+    c->full_subgroups = p->f13.computeFullSubgroups;
+    return c->subgroup_ctl = p->f13.subgroupSizeControl;
 }
 #undef T
 
@@ -220,11 +240,15 @@ static const Row ROWS[] = {
     // Measured: NVIDIA and lavapipe have it. AMD, Intel and Mesa's hardware drivers: not tested. Without it pools are
     // copies (needs the host's write tracking: Windows; docs/dev/reference/vk-caps.md#host-import)
     {"push-descriptors", "VK_KHR_push_descriptor", "allocate a descriptor set from the submission pool", 'O', t_push_descriptors},
+    {"graphics-libraries", "VK_EXT_graphics_pipeline_library with fast linking",
+     "create complete pipelines from the recorded draw states", 'O', t_fast_link},
+    {"pipeline-cache-control", "pipelineCreationCacheControl",
+     "use complete pipelines without speculative library restoration at boot", 'O', t_cache_control},
     {"host-import", "VK_EXT_external_memory_host with an alignment of 64 KiB or less (the game's pools read in place)",
      "pools are device copies: the CPU's writes uploaded at each job, the GPU's written back at its end "
      "(vk-memory.md#copy-mode)", 'O', t_host_import},
     {"depth-clip-control", "VK_EXT_depth_clip_control (NVN's -1..1 depth)",
-     "draws in -1..1 depth mode are logged and drawn with 0..1 depth (wrong depth range)", 'O', t_clip},
+     "the last vertex stage converts -1..1 clip depth to 0..1", 'O', t_clip},
     {"custom-border-color", "VK_EXT_custom_border_color without format",
      "border colours become the closest of transparent black, opaque black, opaque white", 'O', t_border},
     {"robustness2", "VK_EXT_robustness2 robustBufferAccess2 (a read past a binding gives zero, as the console's "
@@ -253,6 +277,8 @@ static const Row ROWS[] = {
     {"memory-budget", "VK_EXT_memory_budget (the driver's usage and budget per memory heap)",
      "the memory account shows what the back end holds without the driver's own count; budgets are the heaps' sizes",
      'O', t_budget},
+    {"r11-blit-dst", "R11G11B10F as a blit destination",
+     "draw filtered 2D copies into the packed colour view", 'O', t_r11_blit},
     {"d24s8", "D24_UNORM_S8_UINT as depth attachment and sampled",
      "D32_SFLOAT_S8_UINT (depth values keep their meaning; depth bias steps differ)", 'O', t_d24s8},
     {"geometry-shader", "geometryShader", "draws whose program has a geometry stage are skipped (logged)", 'O',
@@ -274,8 +300,8 @@ static const Row ROWS[] = {
     {"storage-image-write-without-format", "shaderStorageImageWriteWithoutFormat (storage images written without a "
                                            "format)", "the compute programs that write one are refused (logged by key)",
      'O', t_storage_write_fmt},
-    {"subgroup-size-control", "subgroupSizeControl and computeFullSubgroups (32-lane programs)",
-     "programs that need 32 lanes run only where the default subgroup size is 32; elsewhere refused (logged)", 'O',
+    {"subgroup-size-control", "subgroupSizeControl (request a 32-lane subgroup)",
+     "warp programs require a minimum subgroup size of at least 32 lanes", 'O',
      t_subgroup},
 };
 
@@ -309,6 +335,8 @@ int vk_caps_probe(VkPhysicalDevice pd, VkCaps *caps, char *why, unsigned cap) {
 void vk_caps_log(const VkCaps *c) {
     // The rows' results again from the filled caps (the probe is gone): one line per optional row.
     struct { const char *name; int on; } r[] = {
+        {"graphics-libraries", c->fast_link},
+        {"pipeline-cache-control", c->cache_control},
         {"push-descriptors", c->max_push_descriptors != 0}, {"host-import", c->host_import}, {"depth-clip-control", c->depth_clip_control},
         {"custom-border-color", c->custom_border}, {"robustness2", c->robust2}, {"index-uint8", c->index_u8},
         {"multi-draw-indirect", c->multi_draw_indirect}, {"draw-indirect-first-instance", c->indirect_first_instance},
@@ -317,7 +345,7 @@ void vk_caps_log(const VkCaps *c) {
         {"fsr-matrix", c->fsr_matrix}, {"fsr-matrix-fp8", c->fsr_matrix_fp8}, {"fsr-derivatives", c->fsr_derivatives},
         {"fsr-storage", c->fsr_storage},
         {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
-        {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
+        {"r11-blit-dst", c->r11_blit_dst}, {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
         {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines},
         {"storage-image-read-without-format", c->storage_read_wo_format},
@@ -358,7 +386,8 @@ static VkPhysicalDeviceShaderFloat8FeaturesEXT g_fp8;
 static VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR g_derivatives;
 static VkPhysicalDevicePresentIdFeaturesKHR g_ids;
 static VkPhysicalDeviceAntiLagFeaturesAMD g_anti;
-static const char *g_ext[20];
+static VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT g_libraries;
+static const char *g_ext[24];
 
 void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, const char ***ext, uint32_t *n_ext, void **features) {
     Probe p;
@@ -411,6 +440,12 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, cons
         g_derivatives = p.derivatives;
         LINK(g_derivatives)
     }
+    if (caps->fast_link && cfg_bool("vk-program-libraries")) {
+        g_ext[n++] = VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME;
+        g_ext[n++] = VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME;
+        g_libraries = p.libraries;
+        LINK(g_libraries)
+    }
     if (caps->depth_clip_control) {
         g_ext[n++] = VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME;
         g_clip = (VkPhysicalDeviceDepthClipControlFeaturesEXT){VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT,
@@ -462,6 +497,22 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, cons
     *features = &g_f;
 }
 
+// SPIR-V 1.6 permits varying subgroup sizes. The translator splits wide subgroups into logical warps
+// but cannot join two narrow ones. A required size also limits the compute workgroup (VUID 02756).
+// doc: docs/dev/reference/vk-caps.md#shader-needs
+VkWarpMode vk_caps_warp_mode(const VkCaps *c, uint32_t stage, const uint32_t wg[3]) {
+    if (!(c->subgroup_stages & stage)) return WARP_UNAVAILABLE;
+    uint32_t lo = c->subgroup_min, hi = c->subgroup_max;
+    int native = lo >= 32 && hi >= lo && hi <= 128;
+    if (lo == 32 && hi == 32) return WARP_NATIVE;
+    if (c->subgroup_ctl && (c->subgroup_req_stages & stage) && lo <= 32 && hi >= 32) {
+        if (stage != VK_SHADER_STAGE_COMPUTE_BIT || !wg ||
+            (uint64_t)wg[0] * wg[1] * wg[2] <= 32ull * c->max_compute_subgroups)
+            return WARP_PIN_32;
+    }
+    return native ? WARP_NATIVE : WARP_UNAVAILABLE;
+}
+
 // Shader needs (sm86-interface.md#needs): Vulkan feature names, subgroup operation classes, 32 lanes, quad lanes and
 // per-stage limits ("maxPerStageDescriptorSampledImages>=30").
 int vk_caps_need(const VkCaps *c, const char *need, uint32_t stage) {
@@ -473,15 +524,15 @@ int vk_caps_need(const VkCaps *c, const char *need, uint32_t stage) {
     };
     if (!strncmp(need, "subgroup:", 9)) {
         if (!(c->subgroup_stages & stage)) return 0;
+        if (!strcmp(need + 9, "quad") && !c->quad_all_stages &&
+            !(stage & (VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT))) return 0;
         for (size_t i = 0; i < sizeof OPS / sizeof *OPS; i++)
             if (!strcmp(need + 9, OPS[i].name)) return (c->subgroup_ops & OPS[i].bit) != 0;
         return 0;
     }
     if (!strcmp(need, "quad_lanes"))
         return (c->subgroup_ops & VK_SUBGROUP_FEATURE_QUAD_BIT) && (c->subgroup_stages & stage);
-    if (!strcmp(need, "warp32"))
-        return c->subgroup_size == 32 ||
-               (c->subgroup_ctl && c->subgroup_min <= 32 && c->subgroup_max >= 32 && (c->subgroup_req_stages & stage));
+    if (!strcmp(need, "warp32")) return vk_caps_warp_mode(c, stage, NULL) != WARP_UNAVAILABLE;
     const char *ge = strstr(need, ">=");
     if (ge) {
         long want = strtol(ge + 2, NULL, 10);

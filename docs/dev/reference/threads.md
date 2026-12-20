@@ -20,6 +20,11 @@ then enters the guest entry with `x0 = arg` and `sp = stack_top`. Thread ids sta
 guest thread that returns from its entry function ends the process (exit 71): on the console it would run into the
 SDK's own exit path, which never returns.
 
+During game startup, `boot_game` asks the kernel to release the calling thread's virtual core during IPC.
+One unpacker needs the same core as the main thread to read its startup record before that record is reused.
+The first successful NRO mapping ends this rule. Subsequent requests follow the player's `ipc-yield` value.
+The option itself never changes. The `ipc` test checks the request counters on both sides of this transition.
+
 `svcStartThread` returns once the new thread has reached the scheduler: it holds a virtual core or waits in the queue
 for one. Horizon's StartThread puts the thread on its scheduler before it returns, so a thread with a free core runs
 at once and one without is queued before its creator's next instruction; here the system starts the host thread some
@@ -90,7 +95,82 @@ The SDK's mutex is a 32-bit tag word in guest memory: 0 when free, the owner's h
   handle closed); then each ends its wait with InvalidState, as mesosphere's `KThread::Finalize` cancels them
   (`sync_owner_gone_locked`).
 
+The PC kernel indexes mutex waits by owner. Each thread holds a list of waiters for its mutexes. An unlock
+selects the highest priority waiter for the exact mutex and moves any remaining waiters for that mutex to
+the winner. Waiters for other mutexes stay with the old owner. Leaving a virtual core and destroying a thread
+also visit just that owner's list. Process-wide keys and arbiter addresses use separate 64-bucket tables.
+The full key comparison prevents an address collision from waking a thread on a different key.
+
+All lists stay under the kernel lock. Each waiter carries its next pointer and the incoming link for
+constant-time insertion and removal. An arrival number breaks ties at equal priority and survives a transfer
+between lists, including a condition signal that finds the mutex held. The original timeout also stays in
+force. A timeout unlinks the waiter before it tries to regain a virtual core, since that request itself can
+sleep and release the kernel lock. `mutex-queues` exercises two locks held by one owner, three equal-priority transfers and the waiters
+bit. `condvar` and `arbiter` exercise colliding addresses. See the
+[comparisons](../../research/pool-mirrors-old-and-totk.md#wait-queues-during-the-entrance).
+
 ### Mutex spin
+
+After a successful mutex grant, the new owner may still be polling or returning to the kernel lock.
+While its polling flag is set, new contenders can use their configured `--mutex-spin` budget just as
+transferred waiters can keep polling. This closes a window where a new arrival could go to sleep
+even though the winner was already awake. The grant, wait kind and polling flag are checked together
+under the kernel lock. The window closes when the owner clears its polling flag.
+
+`--mutex-spin-handoff 1` (experimental, default 0) also allows one new contender to poll while a
+sleeping winner returns from a host wait, provided the winner has no pollers yet. That window ends
+when the winner clears its wait kind. A zero budget, a sleeping owner without a grant or a single-core
+machine keeps the ordinary sleep path. With `--wait-stats 1`, the `mutex owner resuming` line counts
+both kinds of extra polls and how many completed without a condition wait.
+
+During a grant, `hand_over` moves the remaining waiters on that mutex to the winner's list.
+When both the winner and the transferred waiter are polling, the latter keeps its original deadline.
+The winner's polling flag stays set until it reacquires the kernel lock, including the time it takes
+to return to that lock. A transfer to a sleeping winner ends the poll unless `mutex-spin-handoff`
+is enabled. The transfer records continuing pollers on the new owner under the kernel lock.
+Only the waiter's own host thread can start a poll. A sleeping waiter still receives its condition
+signal when granted the mutex. An owner giving up its virtual core ends the polls. Both modes use
+the same priority, arrival and grant rules.
+
+The [Academy clay measurements](../../research/pool-mirrors-old-and-totk.md#longshot-on-pc) include two
+126-second runs with this option and a 50 µs budget. The longest entrance intervals were 81.3 and 79.2 ms.
+One presentation slot was lost during the match in each run. A single GPU and one route leave the
+trade-off on other hosts open.
+
+**Transferring active waiters.** On 2026-12-17, Windows 11, Core i9-11900K, RTX 5080 driver 621.47,
+working tree based on `05d5282`, Academy clay Free Play at native 2560×1440 with SMAA High, a
+50 µs budget and the developer overlay. Each 126 s run used copies of the same settings, save and
+warm cache. Wait counters were off. The interval is the difference between consecutive `shown_ms`
+values. The entrance covers 11.5 s from the first court viewport correction, followed by 30 s
+of play. The mean covers the seven longest entrance intervals, including any presentation stalls.
+
+| Polling policy | Low latency | Mean of seven (ms) | Worst entrance (ms) | Match FPS | Worst match (ms) |
+|---|---|---:|---:|---:|---:|
+| End on transfer, handover off | Auto | 104.50 | 122.64 | 60.00 | 27.83 |
+| End on transfer, one new poll on handover | Auto | 76.32 | 94.84 | 58.75 | 441.15 |
+| Continue on every transfer, handover on | Auto | 68.26 | 84.09 | 57.81 | 432.77 |
+| Continue on every transfer, handover on, repeat | Auto | 141.92 | 401.43 | 59.97 | 24.14 |
+| Continue on every transfer, handover on | Off | 62.30 | 91.04 | 59.99 | 21.83 |
+| Continue for polling winners, handover off | Auto | 102.94 | 120.37 | 59.98 | 20.58 |
+| Continue for polling winners, handover off | Off | 98.76 | 131.62 | 60.00 | 21.80 |
+| Continue on every transfer, handover on | Off | 66.10 | 90.75 | 59.99 | 22.64 |
+
+The first and fourth rows used the same binary in succession. All three runs with handover
+polling and automatic low latency had a gap above 400 ms. In the repeat, presentation took
+about 185 ms after GPU completion on frame 5199. On frame 5204 the presenter observed completion
+397 ms after recording, with 1.5 ms of measured GPU work. The gap changed position between runs.
+With the switch off and the 50 µs budget, keeping existing pollers for a polling winner changed
+the seven-interval mean by only 1.56 ms. This single comparison cannot distinguish that difference
+from normal variation. A clean configuration with a zero budget still sleeps immediately.
+
+The last two runs used the final binary after the build checks finished. Only the handover
+switch changed. Neither match had an interval above 25 ms. Handover polling reduced the mean
+of the seven longest entrance gaps by 33% in this pair. Both runs also showed long gaps during
+the opening video, outside the table's windows. With the switch off, frame 456 took 352 ms
+in the presentation submit. With it on, frame 196 had an 883 ms interval. The presenter observed
+completion 882 ms after recording, [at least 869 ms after publication](vk-present.md).
+GPU work took 0.8 ms. The previous run with both handover polling on and low
+latency off had no such pause. The cause remains open. Handover polling stays opt-in.
 
 Horizon takes a mutex waiter off its core and transfers ownership to the best waiter on unlock. The PC keeps that
 queue, priority and arrival order, the tag and waiters bit, and the transfer of the remaining waiters to the new
@@ -103,9 +183,10 @@ polling. A seventh runnable thread can use that core even if the mutex owner nee
 progress. Every grantee takes a virtual core through the usual scheduler before returning to guest code.
 
 Under the kernel lock, a nonnegative `cur_core` identifies an owner to which the virtual scheduler has assigned a
-core. The host OS can still deschedule that thread. A waiter polls only when the owner has a core and startup found
-at least two physical cores available to the process. Missing topology information falls back to sleep. An owner
-giving up its core or handing another waiter the mutex ends polling for its affected waiters. Each poll checks the
+core. The host OS can still deschedule that thread. With handoff polling off, the owner must have a core
+or be the polling winner of a successful grant. Startup must have found at least two physical cores
+available to the process. Missing topology information falls back to sleep. An owner
+giving up its core ends polling for its affected waiters. Each poll checks the
 wake flag and executes the x86 PAUSE instruction. Every 16 pauses it checks the monotonic clock. Host preemption
 can extend the elapsed time beyond the budget. The waiter always checks for a grant under the kernel lock before
 entering the condition wait. [Kernel lock order](../../../runtime/core/kernel/README.md#lock-order)
@@ -177,6 +258,83 @@ frame logging for the first row). A wait spanning frames appears in full in the 
 | `mutex_spin_handovers` | Successful grants after polling, including grants found at the final locked check, with no mutex condition wait |
 | `mutex_spin_timeouts` | Poll budgets exhausted followed by a mutex condition wait |
 | `mutex_spin_ms` | Summed elapsed ms in polling, excluding time reacquiring the kernel lock or a virtual core |
+| `unlock_grants` | ArbitrateUnlock grants whose chosen waiter resumed in this interval |
+| `mutex_request_to_grant_ms` | Sum from each owner's ArbitrateUnlock entry, before taking the kernel lock, to the grant |
+| `mutex_grant_to_lock_ms` | Sum from each grant to its waiter back under the kernel lock, including host wake-up or polling |
+| `mutex_lock_to_core_ms` | Sum from that point until the waiter has a virtual core |
+
+These three durations refer to the same completed transfers. Divide a column by `unlock_grants` to get its
+mean per transfer. A release in a condition-variable wait does not enter these four columns.
+
+With wait statistics enabled, `<log>-grants.tsv` samples every 64th completed unlock grant. It records the
+host thread ID, guest mutex address, and the absolute monotonic timestamps at grant and reacquisition of the
+kernel lock. The frame column identifies the next drain of the sample buffer. Use the frame clock origin in
+the log for precise frame boundaries. On Windows these timestamps are QPC converted to nanoseconds. A frame
+can drain up to 512 samples; excess samples are counted in the log. Samples can be joined to the thread's
+ETW ReadyThread and CSwitch events to distinguish runnable time from running time.
+
+On 2026-12-14, Windows 11 / i9-11900K / RTX 5080 (621.47), a working build based on `6e86114` ran the Academy
+clay entrance with 50 µs polling, split host reservations, 1440p and the developer overlay. A 16 s WPR system
+trace captured ProcessThread, CSwitch and ReadyThread events, without stacks. The six priority-42 recording
+workers were identified by OS thread ID in the run's CPU table. In the seven guest frames over 100 ms, 1,569
+sampled grants belonged to the same guest mutex. For each grant, intersect the interval from `grant_ns` to
+`locked_ns` with its thread's ETW states (raw QPC ticks converted at the ETL header frequency). Treat a
+switch out into a wait as waiting, ReadyThread as ready and a switch in as running. A preempted runnable
+thread counts as ready. Discard an interval with incomplete states or a non-running end.
+
+| Grant to reacquiring the kernel lock, 1,568 complete intervals | Mean per grant | Share of elapsed time |
+|---|---:|---:|
+| Waiting | 0.486 µs | 12.2% |
+| Ready, waiting for host CPU | 2.671 µs | 67.1% |
+| Running | 0.824 µs | 20.7% |
+
+The mean was 3.981 µs. Of these intervals, 981 included a switch in and 21 included a further switch out
+to a wait after running. One sample failed the state coverage check. ETW reported zero events and buffers
+lost, and the runtime reported no sample overflow. The running part can include polling and reacquiring
+the lock. A trace with stacks would be needed to attribute those instructions. This is a scheduling profile
+of the instrumented entrance, not a measurement of uninstrumented FPS.
+
+The earlier port's installed Windows 1.1.1 game build ran the same Academy clay route on this machine on
+2026-12-14, with its own copied profile and pipeline cache. Its scheduling and presentation trace wrote CRIT
+events over frames 4400–5680. A WPR trace spanning the entrance captured the same kernel scheduling events.
+Match successful mutex wakes of the six priority-42 recording workers to their OS state at that timestamp.
+For v2 use the existing one-in-64 grant sample. Use the full 11.5 s from each port's court marker, independent
+of which frames exceeded 100 ms. Both ETLs reported zero lost events or buffers.
+
+| Entrance measurement | Earlier port | v2 (50 µs owner-aware polling) |
+|---|---:|---:|
+| Worker grants observed | 55,776 | 1,569 |
+| Worker already running at grant | 63.6% | 40.0% |
+| Ready to next switch in, mean for positive observed waits | 4.36 µs | 4.28 µs |
+| Idle thread on the eventual logical processor during that ready time | 71.1% | 85.6% |
+| Another recording worker on that processor | 27.2% | 12.9% |
+
+Taking every 64th old worker grant gives 62.7% already running (871 samples). The old trace records all worker
+wakes from the lock state; v2 samples completed ArbitrateUnlock grants system-wide before filtering by worker.
+These separate instrumented runs explain a difference in how often a worker needed dispatch. They do not
+establish its cause. Idle time here is on the logical processor where that waiter actually resumed; it does
+not establish whether Windows could dispatch it there sooner.
+
+On the same 1440p route, three paired runs tested restricting the 50 µs polling budget to the next waiter
+in priority/FIFO order for each mutex. The control used the existing owner-on-core rule. The six runs shared
+one binary, with recording off for the wait samples and an index-binding counter active in both modes.
+Run order was control/trial, trial/control, control/trial. The table covers the first 11.5 seconds on court.
+
+| Entrance measurement | Control (pairs 1 / 2 / 3) | Next waiter only (pairs 1 / 2 / 3) |
+|---|---|---|
+| Frames over 100 ms | 3 / 5 / 5 | 7 / 6 / 7 |
+| Mean of the seven longest frame intervals (ms) | 104.9 / 105.2 / 105.5 | 115.7 / 107.2 / 109.8 |
+
+All six runs had zero expired or replaced presentation slots over the following 33 seconds of play.
+The existing polling policy is retained because restricting it increased long frames in every pair.
+
+On 2026-12-14, Windows 11, i9-11900K, RTX 5080 (621.47), Academy clay Free Play at 2560×1440 on the working
+build based on `6e86114`: seven entrance frames over 100 ms contained 99,378 completed unlock grants. The
+three means were 0.302 µs (request to grant), 3.575 µs (grant to waiter back under the kernel lock) and
+0.041 µs (kernel lock to virtual core), using a 50 µs polling budget and split host reservations. Host
+wake-up and reacquisition are combined in the middle figure. These are sums over threads divided by grants,
+not times that can be added to a frame's wall clock. A waiter still polling observes the atomic grant and
+checks it under the lock before sleeping, so the owner can omit the host condition signal in that case.
 
 A polling waiter that learns of an owner change or departure can sleep early. Its polling time counts even when
 neither spin outcome applies. Error wakes also contribute polling time. Successful grants on either path contribute
@@ -263,12 +421,13 @@ for 20 boots of the earlier path, none of which crashed.
 
 ## Options
 
-`ipc-yield` (default 1, as the console blocks a client in IPC; 0 keeps the core through requests), `thread-start-wait`
+`ipc-yield` (default 1, 0 keeps the core through requests after unpacking), `thread-start-wait`
 (default 1000 ms: StartThread's bound; 0 returns at once, the earlier behaviour), `thread-start-delay` (development:
 every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, `trace-svc` (`build.md#options`).
 `wait-stats` (default off) enables the [wait counters](#wait-counters) at kernel startup.
 `mutex-spin` (default 0 µs) sets the [polling budget](#mutex-spin) at the same point. It works independently of
-`wait-stats`.
+`wait-stats`. The optional `mutex-spin-handoff` switch (**Poll during mutex handover**) needs a nonzero
+budget. Both settings take effect after restart.
 
 ## How to test it
 
@@ -282,6 +441,8 @@ every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, 
 | `mutex-owner-gone` | a thread exits holding a mutex; when its last handle is closed the thread blocked on it ends with InvalidState |
 | `wait-stats` | Two threads on one core force eight mutex hand-overs, including a wake delayed by the busy core. Checks sleep totals for all five kinds, hand-over timing, histogram counts and interval resets. |
 | `mutex-spin` | Three threads, 24 forced transfers. Checks priority, tags, waiters bit, the protected counter, deferred cancellation and off-core admission. With `--mutex-spin 200` on a multicore host it checks both spin outcomes. |
+| `mutex-transfer` | Models a priority grant with a polling waiter and a sleeping waiter remaining. Checks both handover modes, the waiters bit and cancellation of polling when the new owner leaves its core. Run with `--mutex-spin-handoff 0` and `1`. |
+| `mutex-queues` | Two mutexes held by the same thread, equal priorities, FIFO transfers and independent waiters bits. |
 | `mutex-spin-cores` | Occupies all six application cores and queues a seventh thread on the contender's core. That thread must run before the owner releases the mutex. Repeat with `--mutex-spin 0` and `--mutex-spin 200`. |
 | `condvar` | WaitProcessWideKeyAtomic with signal one and all, timeouts, the key's word after a timeout and after the signal |
 | `arbiter` | the four wait types and three signal types, `value - 2`, alignment and timeout errors |
@@ -436,9 +597,11 @@ kernel lock is taken again after it):
   ([Measurements](#the-entrance-convoy-against-the-earlier-port)). Why the earlier port, with the same kernel design
   and the same guest work, catches more waiters awake is not found.
 - No timer preemption or round-robin among equal priorities; a later phase adds them if a game depends on them.
-- The boot stub's unpackers still race `main` as they do on the console: StartThread's wait removes the late host
-  thread, not the race. With `ipc-yield=0` the unpacker on core 0 (`main`'s core) runs only when `main` gives the core
-  up, which the console does at every IPC request (`ipc-yield=1`); no crash was seen this way (60 of 60 boots above).
+- On 2026-12-17 a run with `ipc-yield=0` and the default StartThread wait hit the startup race on core 0
+  at 0.326 s. After the [startup IPC change](#creating-and-starting), 12 short boots and a full match route
+  reached the game module with the same profile on Windows, i9-11900K, RTX 5080 driver 621.47, working tree
+  based on `05d5282`. The full run released the core during 74 of 41,144 IPC requests. The startup record
+  still belongs to the game, so this test cannot rule out every scheduling race.
 - `SetThreadActivity` and `GetThreadContext3` have no handler (not reached).
 
 ## Code files

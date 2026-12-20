@@ -78,6 +78,223 @@ class JumpTableTests(unittest.TestCase):
                 self.assertEqual((stats["cut_windows"], stats["all_label_fallbacks"], stats["br_dispatch"]), (0, 0, 1))
 
 
+class SceneScaleTests(unittest.TestCase):
+    """Only the verified adaptive-resolution decision can take the early return at full scale."""
+
+    @staticmethod
+    def emit(build_id, branch=0x54000040, target=0xD65F03C0):
+        # A made-up b.eq to a ret, with a fall-through instruction in between.
+        exe = lift_diff.SyntheticExecutable([branch, 0xD503201F, target])
+        exe.build_id = build_id
+        mod = Module("video", exe, 0x10000)
+        emitter = gen.Emitter(mod, {mod.lo})
+        body, _ = emitter.function(mod.lo, mod.lo + 12)
+        return "\n".join(body), emitter.stats["scene_scale_gates"]
+
+    def test_full_scale_uses_the_existing_exit_on_one_build(self):
+        from unittest.mock import patch
+
+        with patch.dict(gen.SCENE_SCALE_GATES, {"test-video": (0, 8)}):
+            body, count = self.emit("test-video")
+            other, unmarked = self.emit("another")
+        self.assertEqual((count, unmarked), (1, 0))
+        self.assertIn("rt_scene_scale_fixed", body)
+        self.assertIn("||", body)
+        self.assertIn("goto L_10008", body)
+        self.assertNotIn("rt_scene_scale_fixed", other)
+
+    def test_mismatch_refuses_the_scale_gate(self):
+        from unittest.mock import patch
+
+        with patch.dict(gen.SCENE_SCALE_GATES, {"test-video": (0, 8)}):
+            for bad in [dict(branch=0x54000020), dict(branch=0x14000002), dict(target=0xD503201F)]:
+                with self.subTest(bad=bad), self.assertRaises(gen.patches.PatchError):
+                    self.emit("test-video", **bad)
+
+
+class DrawSkipSitesTests(unittest.TestCase):
+    """The step's decision point and the present stretch a step without a picture passes by (recomp/versions.py
+    DRAW_SKIP_SITES; docs/dev/reference/frame-pipeline.md#steps-without-a-picture)."""
+
+    @staticmethod
+    def emit(build_id, words, sites):
+        from unittest.mock import patch
+
+        exe = lift_diff.SyntheticExecutable(words)
+        exe.build_id = build_id
+        mod = Module("skip", exe, 0x10000)
+        with patch.dict(gen.DRAW_SKIP_SITES, {"test-skip": sites}):
+            emitter = gen.Emitter(mod, {mod.lo})
+            body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
+        return "\n".join(body), emitter.stats["draw_skip_sites"]
+
+    # nop (the point); mov x1, #2 (where the step leaves); bl +4 (the acquire); nop (where it comes back); ret
+    WORDS = [0xD503201F, 0xD2800041, 0x94000001, 0xD503201F, 0xD65F03C0]
+
+    def test_point_and_bypass_on_one_build_only(self):
+        body, count = self.emit("test-skip", self.WORDS, (0, (4, 12)))
+        other, unmarked = self.emit("another", self.WORDS, (0, (4, 12)))
+        self.assertEqual((count, unmarked), (2, 0))
+        self.assertIn("draw_skip_point();", body)
+        test = "if (__atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE)) { goto L_1000c; }"
+        self.assertIn(test, body)
+        self.assertIn("L_1000c:;", body)
+        self.assertLess(body.index(test), body.index("0x2ull"))            # the step leaves before the instruction
+        self.assertLess(body.index("0x2ull"), body.index("L_1000c:;"))     # and comes back after the call
+        self.assertNotIn("draw_skip", other)
+        self.assertNotIn("L_1000c", other)
+
+    def test_a_bypass_that_is_not_the_present_stretch_is_refused(self):
+        # comes back where no call ends; leaves at a branch; comes back before it leaves; comes back outside
+        branch = [0xD503201F, 0x14000001, 0x94000001, 0xD503201F, 0xD65F03C0]
+        for words, bypass in [(self.WORDS, (4, 8)), (branch, (4, 12)), (self.WORDS, (12, 4)), (self.WORDS, (4, 20))]:
+            with self.subTest(bypass=bypass), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-skip", words, (None, bypass))
+
+    def test_the_registers_plan_sees_the_bypass(self):
+        # mov x0, #1; nop (leaves); bl +4; bl +4 (comes back): without the edge the first call's spill would be taken
+        # as done on every path to the second, and a step without a picture would call with a stale x0 in the Cpu.
+        words = [0xD2800020, 0xD503201F, 0x94000001, 0x94000001, 0xD65F03C0]
+        body, _ = self.emit("test-skip", words, (None, (4, 12)))
+        plain, _ = self.emit("another", words, (None, (4, 12)))
+
+        def second(text):
+            return next(line for line in text.splitlines() if "0x10010ull" in line and "c->x[30]" in line)
+
+        self.assertIn("c->x[0] = x0;", second(body))
+        self.assertNotIn("c->x[0] = x0;", second(plain))
+
+    def test_frame_limiter_returns_at_its_entry_when_the_runtime_paces(self):
+        from unittest.mock import patch
+
+        exe = lift_diff.SyntheticExecutable([0xD503201F, 0xD65F03C0])
+        exe.build_id = "test-skip"
+        mod = Module("skip", exe, 0x10000)
+        # (the function, the int it reads its steps a second from: the runtime sets it to the step's rate)
+        with patch.dict(gen.FRAME_LIMITERS, {"test-skip": (0, 0x40)}):
+            emitter = gen.Emitter(mod, {mod.lo})
+            body, _ = emitter.function(mod.lo, mod.lo + 8)
+            self.assertEqual(emitter.stats["frame_limiters"], 1)
+            text = "\n".join(body)
+            self.assertIn("if (frame_limiter_step((void *)(uintptr_t)0x10040ull)) {", text)
+            self.assertLess(text.index("frame_limiter_step"), text.index("/* hint */"))
+        with patch.dict(gen.FRAME_LIMITERS, {"test-skip": (4, 0x40)}), self.assertRaises(gen.patches.PatchError):
+            gen.Emitter(mod, {mod.lo}).function(mod.lo, mod.lo + 8)
+
+    def test_the_limiter_of_1_1_1_and_its_rate(self):
+        from versions import FRAME_LIMITERS
+
+        self.assertEqual(FRAME_LIMITERS["250a510a934129cb38e930c9a29082b697fd76c4"], (0x1261AB8, 0x1799A90))
+
+    def test_only_the_present_stretch_is_passed_by(self):
+        # A step without a picture leaves after the frame index advanced (0x11F9764-0x11F9780) and comes back for the
+        # pools' swap (0x11D0F14, called at 0x11F98E0), the deferred queue and the window-index flip: left out with
+        # the present, the swap gave the HUD's digits another draw's data (plano-31, investigation F). The submits
+        # stay the game's: a step that did not submit lost its glyph uploads (plano-31, run r9 against r11).
+        from versions import DRAW_SKIP_SITES
+
+        point, (leave, rejoin) = DRAW_SKIP_SITES["250a510a934129cb38e930c9a29082b697fd76c4"]
+        self.assertEqual((point, leave, rejoin), (0x11F8748, 0x11F9784, 0x11F98D4))
+        self.assertLess(0x11F9780, leave)     # the frame index's store runs
+        self.assertLess(rejoin, 0x11F98E0)    # the swap's call runs
+
+
+class StepScaleSitesTests(unittest.TestCase):
+    """The stores of the match's game-speed float scaled by what a step is worth at the step rate (recomp/versions.py
+    STEP_SCALE_SITES; docs/dev/reference/frame-pipeline.md#step-rate)."""
+
+    @staticmethod
+    def emit(build_id, words, sites):
+        from unittest.mock import patch
+
+        exe = lift_diff.SyntheticExecutable(words)
+        exe.build_id = build_id
+        mod = Module("scale", exe, 0x10000)
+        with patch.dict(gen.STEP_SCALE_SITES, {"test-scale": sites}):
+            emitter = gen.Emitter(mod, {mod.lo})
+            body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
+        return "\n".join(body), emitter.stats["step_scale_sites"]
+
+    def test_the_stored_value_is_scaled_on_one_build_only(self):
+        words = [0xBD000100, 0xBD000500, 0xD65F03C0]   # str s0, [x8]; str s0, [x8, #4]; ret
+        body, count = self.emit("test-scale", words, (0,))
+        other, unmarked = self.emit("another", words, (0,))
+        self.assertEqual((count, unmarked), (1, 0))
+        self.assertIn("ST32(ea, step_rate_scale_bits(VS32(0)))", body)
+        self.assertEqual(body.count("step_rate_scale_bits(VS32"), 1)   # the other store is the game's
+        self.assertNotIn("step_rate_scale_bits", other)
+
+    def test_a_site_that_is_not_a_float_store_is_refused(self):
+        for word in (0xB9000100, 0xBD400100, 0xD503201F):   # str w0, [x8]; ldr s0, [x8]; nop
+            with self.subTest(word=hex(word)), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-scale", [word, 0xD65F03C0], (0,))
+
+    def test_the_two_stores_of_1_1_1(self):
+        # NRO+0x1018FD4 (the match step's own) and NRO+0x10DE3C0; the camera's test of the speed byte stays the game's.
+        from versions import STEP_SCALE_SITES
+
+        self.assertEqual(STEP_SCALE_SITES["250a510a934129cb38e930c9a29082b697fd76c4"], (0x1018FD4, 0x10DE3C0))
+
+
+class StepTickTests(unittest.TestCase):
+    """The match's step counters moved once a game step above 60 steps a second (recomp/versions.py STEP_TICK_SITES,
+    STEP_TICK_BYPASSES; docs/dev/reference/frame-pipeline.md#step-counters)."""
+
+    @staticmethod
+    def emit(build_id, words, sites=(), bypasses=()):
+        from unittest.mock import patch
+
+        exe = lift_diff.SyntheticExecutable(words)
+        exe.build_id = build_id
+        mod = Module("tick", exe, 0x10000)
+        with patch.dict(gen.STEP_TICK_SITES, {"test-tick": sites}), \
+                patch.dict(gen.STEP_TICK_BYPASSES, {"test-tick": bypasses}):
+            emitter = gen.Emitter(mod, {mod.lo})
+            body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
+        return "\n".join(body), emitter.stats
+
+    # ldr w8, [x0]; sub w8, w8, #1; str w8, [x0]; subs w9, w9, #1; ret
+    WORDS = [0xB9400008, 0x51000508, 0xB9000008, 0x71000529, 0xD65F03C0]
+
+    def test_a_counter_moves_by_zero_on_a_step_without_a_game_step(self):
+        body, stats = self.emit("test-tick", self.WORDS, (4, 12))
+        other, plain = self.emit("another", self.WORDS, (4, 12))
+        self.assertEqual((stats["step_tick_sites"], plain["step_tick_sites"]), (2, 0))
+        self.assertEqual(stats["patched_sites"], 0)   # not a switch of the patch table
+        self.assertEqual(body.count("if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED))"), 2)
+        self.assertNotIn("rt_step_tick", other)
+        # the alternative is the same instruction with #0 (a subs keeps setting the flags), the original in the else
+        self.assertIn("{ x8 = (uint32_t)((uint32_t)x8 - 0x0ull); } else { x8 = (uint32_t)((uint32_t)x8 - 0x1ull); }",
+                      body)
+        self.assertIn("{ x9 = (uint32_t)(fsub32(&F, (uint32_t)x9, 0x0ull)); } else "
+                      "{ x9 = (uint32_t)(fsub32(&F, (uint32_t)x9, 0x1ull)); }", body)
+
+    def test_a_site_that_is_no_add_or_sub_of_an_immediate_is_refused(self):
+        for site in (0, 8, 16):   # ldr, str, ret
+            with self.subTest(site=site), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-tick", self.WORDS, (site,))
+
+    def test_a_bypass_leaves_at_a_plain_instruction_for_further_on(self):
+        body, stats = self.emit("test-tick", self.WORDS, (), ((4, 12),))
+        self.assertEqual(stats["step_tick_bypasses"], 1)
+        test = "if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED)) { goto L_1000c; }"
+        self.assertIn(test, body)
+        self.assertIn("L_1000c:;", body)
+        for bad in ((12, 4), (4, 24), (16, 20)):   # back, past the function, at a ret
+            with self.subTest(bad=bad), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-tick", self.WORDS, (), (bad,))
+
+    def test_the_registers_plan_sees_a_bypass(self):
+        # mov x0, #1; nop (leaves); bl +4; bl +4 (comes back): as for the draw skip's bypass
+        words = [0xD2800020, 0xD503201F, 0x94000001, 0x94000001, 0xD65F03C0]
+        body, _ = self.emit("test-tick", words, (), ((4, 12),))
+
+        def second(text):
+            return next(line for line in text.splitlines() if "0x10010ull" in line and "c->x[30]" in line)
+
+        self.assertIn("c->x[0] = x0;", second(body))
+
+
 class FrameLinkSitesTests(unittest.TestCase):
     def test_reader_mark_survives_live_enable_without_an_import_wrapper(self):
         exe = lift_diff.SyntheticExecutable([0xD65F03C0, 0xD65F03C0])

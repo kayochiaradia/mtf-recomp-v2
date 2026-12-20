@@ -47,10 +47,11 @@ class VendorPins(unittest.TestCase):
                 self.assertIs(type(file["bytes"]), int)
                 self.assertGreater(file["bytes"], 0)
                 self.assertRegex(file["sha256"], r"^[0-9a-f]{64}$")
-        self.assertEqual(platforms, {("dlss", "windows-x86_64"), ("dlss", "linux-x86_64"), ("fsr", "windows-x86_64")})
+        self.assertEqual(platforms, {("dlss", "windows-x86_64"), ("dlss", "linux-x86_64"),
+                                     ("fsr", "windows-x86_64"), ("xess", "windows-x86_64")})
         self.assertTrue({"amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll",
                          "LICENSE-AMD-FSR-SDK.md", "nvngx_dlss.dll", "nvngx_dlssg.dll", "libnvidia-ngx-dlss.so",
-                         "LICENSE-NVIDIA-RTX-SDKs.txt"} <= names)
+                         "LICENSE-NVIDIA-RTX-SDKs.txt", "libxess.dll", "LICENSE-Intel-XeSS.txt"} <= names)
 
 
     def test_launcher_licence_ticks_match_the_platform_pins(self):

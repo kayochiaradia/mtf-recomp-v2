@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Payload per view and generation. Census p95 and maximum of a frame: 733,808 bytes; this leaves 43 % above it.
-enum { OBJECT_HISTORY_BYTES = 1024 * 1024 };
+// Reserve two generations on demand. Doubles introductions have many more solids than a practice rally.
+enum { OBJECT_HISTORY_BYTES = 2 * 1024 * 1024, OBJECT_HISTORY_LIMIT = 3072 };
 typedef struct ObjectHistory ObjectHistory;
 
 // Zero unused streams. Family identifies the attachment formats, extent/layers and pass kind.
@@ -21,6 +21,7 @@ typedef enum {
 
 typedef struct {
     size_t objects, bytes, refused_budget, lookups[OH_RESULTS];
+    size_t searches;  // hash table searches, shared by consecutive banks of one draw
     size_t high_water;  // lifetime peak payload of each arena added together
 } ObjectHistoryStats;
 
@@ -34,6 +35,8 @@ bool object_history_end_frame(ObjectHistory *h);
 ObjectHistoryResult object_history_put(ObjectHistory *h, const ObjectKey *key, unsigned bank, uint32_t first,
                                        const void *bytes, size_t size);
 // The current put fixes the expected interval and size. NULL on a miss, else the previous frame's bytes: valid
-// until the next begin_frame of this view (never copy the pointer across frames).
-const uint8_t *object_history_previous(ObjectHistory *h, const ObjectKey *key, unsigned bank);
+// until the next begin_frame of this view (never copy the pointer across frames). When requested,
+// changed compares the two recorded slices, even if the guest has since overwritten the source.
+// A missing or incompatible pair returns NULL and clears changed.
+const uint8_t *object_history_previous(ObjectHistory *h, const ObjectKey *key, unsigned bank, bool *changed);
 ObjectHistoryStats object_history_stats(const ObjectHistory *h);

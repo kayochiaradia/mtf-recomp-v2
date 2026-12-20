@@ -38,6 +38,12 @@ come in one of two orders, by the bits of the byte column x (0-63) and the row y
 | Tegra X1's (a device made with flag 0x10000) | x5 y2 y1 x4 y0 |
 | the Switch 2's own (flag clear) | x5 y2 x4 y1 y0 (offset bits 5 and 6 exchanged) |
 
+For the Switch 2 order, four successive rows of the same 16-byte piece are contiguous. The CPU now
+unpacks four rows at a time if the full tiled level is available and the byte width is divisible by
+64. Any final one to three rows use the row path. The X1 order, partial widths and short storage
+keep the existing bounds checks. Run `gfx-vk-swizzle` for both layouts, odd heights, pitches, depth
+slices and truncated inputs. See the [court entry measurements](../../research/runtime-review.md#court-entry-follow-up).
+
 The CPU unpacks the four pieces of a complete 64-byte GOB row together. Narrow rows and truncated storage
 use per-piece bounds checks. On an i9-11900K (Windows, RTX 5080, driver 621.47, 2026-12-10, base
 `0bc8170`), unpacking one synthetic 2560×1440 RGBA8 level into host memory took 3.83 ms before and
@@ -46,6 +52,62 @@ use per-piece bounds checks. On an i9-11900K (Windows, RTX 5080, driver 621.47, 
 This game's device has flags 0 (`docs/dev/game/rendering.md`): the Switch 2's order. Fact from nxnative
 `docs/reference/nvn-objects.md`, "The Switch 2's order inside a GOB" (MIT; facts only, the code is written here).
 Level sizes and offsets are the front end's layout (`nvn_layout.c`). Pitch-linear textures are copied row by row.
+
+### Virtual textures
+
+The front end and the replayer resolve one contiguous mapping at a time. A virtual pool can have a new
+physical address every 64 KiB. The first lookup ends at that page boundary even if the logical image
+continues. `gfx_gpu_virtual_bytes` bounds the walk to the original virtual pool, including unmapped holes.
+`vk_tex_source` gathers each mapped segment in virtual address order **before** the block-linear unpack,
+including later layers and levels. An unmapped page reads zero. CPU-write checks use the same source.
+A short contiguous pool stays short. The read cannot run on into a neighbouring allocation.
+
+A fresh GPU-only colour storage of at least one sparse page (64 KiB, `NVN_SPARSE_PAGE`) is eligible for a zero clear on a small set of
+formats whose numeric zero has zero bits in every stored component. Every mapped byte must be zero,
+including the last partially occupied page. A zero prefix needs no temporary buffer. The first nonzero
+byte selects the regular upload. Compressed data, including ASTC decoded to RGBA8, keeps its byte path.
+Page residency never establishes that a texture is empty.
+
+Run `gfx-vk-virtual-textures` with Vulkan validation. It compares disjoint and continuous storage byte
+for byte after GPU readback, including holes, swapped pages, the final byte, multiple layers and mips,
+zero contents and 512 KiB of encoded blocks. Cases 7 and 8 use a 128 x 128 RGBA8 sRGB target with its
+second mip on a separate page. Case 7 clears the all-zero target. In case 8 a single nonzero final byte
+forces an upload. Both cases check the upload count and the readback. The test also reads an unaligned span that reaches beyond
+the virtual pool and checks the exact bounded result. The court data are in the
+[renderer comparison](../../research/rendering-performance-20261217.md).
+
+### Depth images
+
+With texture prefetch enabled, `vk_tex_note_view` calls `vk_tex_prefetch_depth` when a view is announced.
+It queues the shape of a nonempty DEPTH32F or DEPTH16 2D image up to 256 x 256 with one level, layer and
+sample. A helper creates and binds an empty image. It needs no guest contents. The reserve holds up to
+192 entries across waiting, binding and ready states. Bound memory is limited to the smaller of 16 MiB
+and 1/16 of the held-byte cap. `vk_mem_try_image` uses free space in existing device-local blocks only.
+It neither allocates a block nor tries another heap. Each present releases up to four unused ready images
+once their hints reach 120 presents of age.
+
+At creation, `vk_tex_take_depth` takes a ready image only for the exact Vulkan format, extent and usage.
+The request must also specify 2D, depth one, one mip, layer and sample, optimal tiling, exclusive sharing,
+undefined initial layout, zero flags and no extension chain. On a miss it cancels one waiting hint of the
+same format and dimensions, if present. Ordinary creation proceeds without waiting for an in-flight bind.
+
+When hints were queued, the end-of-run `vk tex prefetch: depth targets` line reports hints queued, images
+bound ahead, images taken, eligible misses made on demand, unused images expired, preparations unavailable
+and peak reserve in MiB. Run `gfx-vk-prefetch-depth` with Vulkan validation to check eligibility, misses,
+exact reuse, the memory cap, expiry and release at shutdown.
+
+At court entry on 2026-12-19 (RTX 5080, i9-11900K), one step created 132 small depth images in Tournament
+and 127 in Free Play. Binding took about 17 ms. Batching the Vulkan calls did not reduce that time.
+The median lead from announcement to use was 40-57 ms across the runs.
+
+What the reserve does in the game, same machine and day (driver 621.47, working tree on `05d5282`, 2560x1440):
+the Tournament route ended with 195 hints, 195 bound, 195 taken and none made on demand (8.63 MiB peak
+reserve); two Free Play runs on grass ended with 201 and 191 hints, all bound and taken (8.45 and 8.07 MiB).
+A replay of 1,601 clay-court frames gave the same 100 pictures byte for byte as the build without the reserve
+(upscaler off), with no validation message. The time the reserve saves at court entry is not measured yet: the
+machine was busy with other work that day, so a comparison of frame times would not be reliable. Owed on a
+quiet machine: the routes `bootTournament` and Free Play, the build before the reserve against the build with
+it, alternated, at least three pairs.
 
 ### CPU decoding of ASTC
 
@@ -138,6 +200,8 @@ textures from their registration (`#prepared-ahead`); 0 fills each at its first 
 
 ## How to test it
 
+Run `gfx-vk-virtual-textures` with validation for the [sparse-page zero-clear cases](#virtual-textures).
+
 `gfx-vk-astc-upload` compares every byte of a split level against the serial decoder across a backend restart.
 
 Self-test `gfx-vk-swizzle`: packing then unpacking a level gives the same rows back, in both GOB orders and for a 3D
@@ -182,6 +246,9 @@ proof in the game; not measured yet.
 - No CPU decode of BC textures (a device without BC is refused).
 
 ## Code files
+
+`runtime/gfx/vk/vk_tex_source.c` resolves the source bytes before upload. The virtual pool limit comes
+from `runtime/gfx/nvn/nvn_pool.c` or `runtime/gfx/replay/replay.c` through the graphics host interface.
 
 | File | Contents |
 |---|---|

@@ -12,6 +12,7 @@ static int g_on = -1;                  // -1: not decided yet
 static double g_period;                // ns per tick (VkPhysicalDeviceLimits::timestampPeriod)
 static uint64_t g_mask;                // the valid bits
 static uint64_t g_frame_ns, g_jobs, g_total_ns;
+static uint64_t g_nopic_ns, g_nopic_jobs;   // submissions of steps without a picture (frame-pipeline.md#light-replay)
 static float *g_frames;                // GPU ms of each frame
 static uint32_t g_nframes, g_cap;
 static VkQueryPool g_tr;               // --vk-trace's marks (below)
@@ -49,17 +50,24 @@ void vk_gputime_mark(VkCommandBuffer cb, VkQueryPool qp, int end) {
     vkCmdWriteTimestamp2(cb, end ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_2_NONE, qp, (uint32_t)end);
 }
 
-// After the job completed (the completion thread). present: the job ends a frame (its present number + 1; 0: not).
-void vk_gputime_done(VkQueryPool qp, const VkJob *job) {
+static int ticks(VkQueryPool qp, uint64_t *total) {
+    uint64_t t[2];
+    if (vkGetQueryPoolResults(g_vk.dev, qp, 0, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return 0;
+    *total += (t[1] - t[0]) & g_mask;
+    return 1;
+}
+
+// Sum both parts of a job, excluding any idle interval while the CPU records the rest.
+// doc: docs/dev/reference/vk-backend.md#early-submission
+void vk_gputime_done(VkQueryPool qp, VkQueryPool tail, const VkJob *job) {
     uint64_t present = job->kind == VKJ_PRESENT ? job->present.frame + 1 : 0;
-    if (qp) {
-        uint64_t t[2];
-        if (vkGetQueryPoolResults(g_vk.dev, qp, 0, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            uint64_t ns = (uint64_t)((double)((t[1] - t[0]) & g_mask) * g_period);
-            if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "gpu", .link = job->link,
-                .ns = plat_now_ns(), .job = job->seq, .gpu_ns = ns});
-            g_frame_ns += ns, g_total_ns += ns, g_jobs++;
-        }
+    uint64_t total = 0;
+    if (qp && ticks(qp, &total) && (!tail || ticks(tail, &total))) {
+        uint64_t ns = (uint64_t)((double)total * g_period);
+        if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "gpu", .link = job->link,
+            .ns = plat_now_ns(), .job = job->seq, .gpu_ns = ns});
+        g_frame_ns += ns, g_total_ns += ns, g_jobs++;
+        if (job->kind == VKJ_SUBMIT && job->step && job->no_picture) g_nopic_ns += ns, g_nopic_jobs++;
     }
     if (!present || g_on != 1) return;
     if (g_tr) trace_read();
@@ -124,6 +132,11 @@ void vk_gputime_log(void) {
            "over 16.7 ms of GPU work; %llu jobs, %.1f ms in all", g_nframes, g_total_ns / 1e6 / g_nframes,
            s[g_nframes / 2], s[g_nframes * 9 / 10], s[g_nframes * 99 / 100], s[g_nframes - 1], over,
            (unsigned long long)g_jobs, g_total_ns / 1e6);
+    if (g_nopic_jobs)   // steps without a picture (frame-pipeline.md#light-replay): what their submissions cost the GPU
+        rt_log("vk gputime: %llu of the jobs were submissions of steps without a picture: %.1f ms of GPU work in all "
+               "(%.3f ms a job; the other jobs %.3f ms)", (unsigned long long)g_nopic_jobs, g_nopic_ns / 1e6,
+               g_nopic_ns / 1e6 / (double)g_nopic_jobs,
+               g_jobs > g_nopic_jobs ? (g_total_ns - g_nopic_ns) / 1e6 / (double)(g_jobs - g_nopic_jobs) : 0.0);
     free(s);
 }
 

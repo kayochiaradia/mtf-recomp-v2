@@ -79,6 +79,7 @@ def runtime_sources(target: str, game: bool) -> list[Path]:
     for sub in ("cpu", "core", "sdk", "audio", "input", "nfc", "video", "gfx", "ui", "app", "tests"):
         out += sorted((rt / sub).rglob("*.c"))
     plat = "win32" if target == "windows" else "linux"
+    out += sorted((rt / "platform").glob("*.c"))
     out += sorted((rt / "platform" / plat).glob("*.c"))
     skip = "game_none.c" if game else "game_glue.c"
     return [p for p in out if p.name != skip]

@@ -228,7 +228,7 @@ void nvn_cmdbuf_account(Cpu *c, NvnCmdBuf *cb, uint64_t cmd_bytes, uint64_t ctl_
 NVN_HOST(nvnCommandBufferBeginRecording) {
     CB("nvnCommandBufferBeginRecording");
     if (cb->recording) nvn_fail("nvnCommandBufferBeginRecording", "already recording");
-    cb->recording = 1, cb->rec_len = 0, cb->rec_count = 0;
+    cb->recording = 1, cb->rec_len = 0, cb->rec_count = 0, cb->rec_pending = 0;
     publish(cb);
 }
 
@@ -243,6 +243,7 @@ NVN_HOST(nvnCommandBufferEndRecording) {
     // the handle's 16 control bytes are the last counted: they start 16 bytes before the cursor (the cursor itself is
     // the next chunk's first byte when they fill the chunk, and that chunk added again must not retire this handle)
     r->bytes = cb->rec_len, r->count = cb->rec_count, r->serial = nvn_serial_next();
+    r->pending = cb->rec_pending;
     r->ctl = cb->ctl + (cb->ctl_used >= CTL_PER_HANDLE ? cb->ctl_used - CTL_PER_HANDLE : 0);
     plat_mutex_lock(&g_rec_lock);
     rec_insert(r);
@@ -285,6 +286,7 @@ static void inline_handles(Cpu *c, int copy) {
         uint64_t *w = nvn_cmdbuf_grow(cb, r->bytes / 8);
         memcpy(w, r->ops, r->bytes);
         cb->rec_count += r->count;
+        cb->rec_pending |= r->pending;
     }
 }
 NVN_HOST(nvnCommandBufferCallCommands) { inline_handles(c, 0); }

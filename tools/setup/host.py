@@ -58,6 +58,8 @@ if WINDOWS:
     _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
     _ntdll.NtResumeProcess.restype = ctypes.c_long
     _EXTENDED_LIMITS = 9               # JobObjectExtendedLimitInformation
+    _CPU_RATE = 15                    # JobObjectCpuRateControlInformation
+    _HARD_CAP = 0x1 | 0x4             # ENABLE | HARD_CAP
     _KILL_ON_JOB_CLOSE = 0x2000        # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     CREATE_NEW_PROCESS_GROUP = 0x200   # the child does not get the console's Ctrl+C; the runner decides
     CREATE_SUSPENDED = 0x4             # in the job before it runs: nothing it starts can escape it
@@ -122,9 +124,14 @@ def start(cmd: list[str], **kw) -> Proc:
             info = _ExtendedLimits()
             info.basic.flags = _KILL_ON_JOB_CLOSE
             _k32.SetInformationJobObject(job, _EXTENDED_LIMITS, ctypes.byref(info), ctypes.sizeof(info))
+            # The linker and the Vulkan driver may create more threads than requested. Limit their aggregate
+            # time too. Nested or restricted jobs can refuse a CPU rate. Keep cancellation independent of it.
+            rate = (wintypes.DWORD * 2)(_HARD_CAP, 7500)
+            _k32.SetInformationJobObject(job, _CPU_RATE, ctypes.byref(rate), ctypes.sizeof(rate))
         # Started suspended and put in the job before it runs: a child that starts its own child at once (a venv's
         # python.exe is a launcher that starts the real interpreter) would otherwise put that one outside the job.
-        p = subprocess.Popen(cmd, creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED, **kw)
+        flags = CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        p = subprocess.Popen(cmd, creationflags=flags, **kw)
         handle = int(p._handle)  # noqa: SLF001 - Popen keeps the process handle
         if job and not _k32.AssignProcessToJobObject(job, handle):
             _k32.CloseHandle(job)
@@ -132,6 +139,15 @@ def start(cmd: list[str], **kw) -> Proc:
         _ntdll.NtResumeProcess(handle)
         return Proc(p, job)
     return Proc(subprocess.Popen(cmd, process_group=0, **kw), None)
+
+
+def lower_priority() -> None:
+    """Only the step and its descendants. The UI and the game launched after Setup keep their priority."""
+    if not WINDOWS:
+        try:
+            os.nice(10)
+        except OSError:
+            pass
 
 
 def die_with_parent() -> None:
@@ -187,11 +203,11 @@ class Lock:
 
 
 def available_memory() -> int | None:
-    """Physical memory free for new work, in bytes (Windows: ullAvailPhys; Linux: MemAvailable); None if unknown."""
+    """Bytes free for new work, also bounded by available commit on Windows. None if unknown."""
     if WINDOWS:
         st = _MemoryStatus()
         st.length = ctypes.sizeof(st)
-        return int(st.avail) if _k32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
+        return min(st.avail, st.avail_page) if _k32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemAvailable:"):

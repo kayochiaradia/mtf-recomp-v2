@@ -36,6 +36,7 @@ import shader_census  # noqa: E402
 from sm86.front import bnsh  # noqa: E402
 from sm86.front.container import CONTROL_BYTES, ContainerError, from_area  # noqa: E402
 from sm86.front.store import ShaderStore  # noqa: E402
+from tools.shaders import programs  # noqa: E402
 from tools.shaders.memory import peak_bytes  # noqa: E402
 
 NX_KEY_CONTROL = 0x48  # nxnative's NVN2_KEY_CTL
@@ -54,38 +55,49 @@ def _init(game_dir: str, out: str) -> None:
     _STORE = ShaderStore(out)
 
 
-def save_blob(store: ShaderStore, blob: bytes) -> tuple[list[tuple[str, str, str]], list[str]]:
+def save_blob(store: ShaderStore, blob: bytes, graphics: dict[bytes, int]
+              ) -> tuple[list[tuple[str, str, str]], list[str]]:  # fmt: skip
     """Writes the shaders a buffer holds; ([(key, stage, nx_key)], [problems])."""
     found, problems = [], []
     try:
-        recs, _ = bnsh.records(blob)
-    except bnsh.BnshError as e:
+        variations = bnsh.programs(blob)
+        inputs = programs.program_flags(blob) if variations else {}
+    except ValueError as e:
         return found, [str(e)]
-    for c, d, size in recs:
-        control, area = blob[c:c + CONTROL_BYTES], blob[d:d + size]
-        try:
-            shader = from_area(control, area)
-        except ContainerError as e:
-            problems.append(str(e))
-            continue
-        if not (store.folder / f"{shader.key}.ctl").is_file():
-            store.save(shader)  # two workers may write one key: the same bytes
-        found.append((shader.key, shader.stage, nx_key(control, area)))
+    for base, stages in variations:
+        keys = [bytes(32)] * 5
+        for c, d, size in stages:
+            control, area = blob[c:c + CONTROL_BYTES], blob[d:d + size]
+            try:
+                shader = from_area(control, area)
+            except ContainerError as e:
+                problems.append(str(e))
+                continue
+            if not (store.folder / f"{shader.key}.ctl").is_file():
+                store.save(shader)  # two workers may write one key: the same bytes
+            found.append((shader.key, shader.stage, nx_key(control, area)))
+            stage = control[0x56]
+            if stage < len(keys):
+                keys[stage] = bytes.fromhex(shader.key)
+        if any(keys[0]):
+            key = b"".join(keys)
+            graphics[key] = graphics.get(key, 0) | inputs.get(base, 0)
     return found, problems
 
 
-def extract_file(entry: cra.Entry) -> tuple[str, list[tuple[str, str, str]], list[str], int]:
-    """(the file's path, its shaders, its problems, this worker's peak memory so far)."""
+def extract_file(entry: cra.Entry) -> tuple[str, list[tuple[str, str, str]], dict[bytes, int], list[str], int]:
+    """The file's path, shaders, graphics programs, problems and this worker's peak memory so far."""
     assert _ARC is not None and _STORE is not None
     blobs, skip, err = shader_census.file_blobs(_ARC, entry)
     if err:
-        return entry.path, [], [err], peak_bytes()
+        return entry.path, [], {}, [err], peak_bytes()
     found, problems = [], []
+    graphics: dict[bytes, int] = {}
     for b in blobs:
-        f, p = save_blob(_STORE, b)
+        f, p = save_blob(_STORE, b, graphics)
         found += f
         problems += p
-    return entry.path, found, problems, peak_bytes()
+    return entry.path, found, graphics, problems, peak_bytes()
 
 
 def extract_all(game_dir: Path, out: Path, jobs: int, progress: Callable[[int, int], None] | None = None
@@ -96,10 +108,13 @@ def extract_all(game_dir: Path, out: Path, jobs: int, progress: Callable[[int, i
     files = cra.Archive(game_dir).table.entries()
     out.mkdir(parents=True, exist_ok=True)
     index: dict[str, tuple[str, str, str]] = {}
+    graphics: dict[bytes, int] = {}
     errors: list[str] = []
     peak = 0
     with ProcessPoolExecutor(jobs, initializer=_init, initargs=(str(game_dir), str(out))) as pool:
-        for n, (path, found, problems, worker_peak) in enumerate(pool.map(extract_file, files, chunksize=8), 1):
+        for n, (path, found, groups, problems, worker_peak) in enumerate(pool.map(extract_file, files, chunksize=8), 1):
+            for key, mask in groups.items():
+                graphics[key] = graphics.get(key, 0) | mask
             errors += [f"{path}: {p}" for p in problems]
             peak = max(peak, worker_peak)
             for key, stage, nx in found:
@@ -108,10 +123,12 @@ def extract_all(game_dir: Path, out: Path, jobs: int, progress: Callable[[int, i
                 progress(n, len(files))
     store = ShaderStore(out)
     for nro in sorted((game_dir / "nro").glob("*.nro")):
-        found, problems = save_blob(store, nro.read_bytes())
+        found, problems = save_blob(store, nro.read_bytes(), graphics)
         errors += [f"{nro.name}: {p}" for p in problems]
         for key, stage, nx in found:
             index.setdefault(key, (stage, f"nro/{nro.name}", nx))
+    programs.write(out, graphics)
+    print(f"extract: {len(graphics):,} distinct graphics programs from the shader archives")
     tmp = out / "index.tsv.tmp"
     with tmp.open("w", encoding="utf-8", newline="\n") as f:
         f.write("key\tstage\tfolder\tfirst_source\tnx_key\n")

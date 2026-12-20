@@ -35,7 +35,8 @@ shows it.
 
 ### Sync
 
-**V-Sync** How each finished picture meets your monitor's refresh. The game keeps its 60 frames a second in every mode.
+**V-Sync** How each finished picture meets your monitor's refresh. No mode changes how many frames the game makes each
+second; the frame rate cap sets that.
 
 Default: On. Takes effect at once. In `settings.toml`: `present-mode`.
 
@@ -57,6 +58,28 @@ Default: Automatic. Takes effect at once. In `settings.toml`: `vrr`.
 | Yes | Prefer FIFO in Automatic and let the display follow finished pictures. |
 | No | Use fixed-display timing. |
 
+**Game speed** What the game does when the PC cannot keep up with the frame rate cap.
+
+Default: Per frame. Takes effect at once. In `settings.toml`: `game-speed`.
+
+| Choice | What it does |
+|---|---|
+| Real time | The match keeps its normal speed: above 60 the match's frame rate is lowered first, then the game shows fewer pictures. |
+| Per frame | Every picture is drawn, and the match runs in slow motion when the PC falls behind, as on the console. |
+
+**Game frame rate cap** How many pictures the game draws each second. At 30 the match keeps its normal speed.
+
+Default: 60. Takes effect at once. In `settings.toml`: `frame-rate-cap`.
+
+| Choice | What it does |
+|---|---|
+| 30 | A picture every second step: the match keeps its normal speed with half the pictures. |
+| 60 | A picture every step, as on the console. |
+| 80 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 90 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 96 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 120 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+
 ### Latency
 
 **Low latency** Use driver pacing before reading input.
@@ -70,7 +93,8 @@ Default: Off. Takes effect at once. In `settings.toml`: `low-latency`.
 
 **Reflex Boost** Allow higher GPU power use with Reflex.
 
-Default: Off. Takes effect at once. In `settings.toml`: `low-latency-boost`. Shown when: Reflex is available.
+Default: Off. Takes effect at once. In `settings.toml`: `low-latency-boost`. Shown when: Low latency is Automatic;
+Reflex is available.
 
 ### While you play
 
@@ -98,18 +122,6 @@ more than one graphics card that can run the game. The menu also lists each GPU 
 
 ## Graphics
 
-### Quality
-
-**3D scene resolution** How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the
-full Resolution.
-
-Default: 100 %. Takes effect the next time the game starts. In `settings.toml`: `scene-scale`.
-
-| Choice | What it does |
-|---|---|
-| Game original | The size the game picks for the console mode: all of it on a TV, three quarters in handheld mode. |
-| 100 % | The whole Resolution, in either console mode. The default. |
-
 ### Resolution
 
 **Resolution** The size the game draws its picture at, before it is fitted to the window or the screen.
@@ -127,37 +139,50 @@ Default: Game original (2560 × 1440). Takes effect the next time the game start
 | 5120 × 2880 | More pixels than the game's own; above your screen's size the gain is small and the cost in graphics memory is large. |
 | 7680 × 4320 | More pixels than the game's own; above your screen's size the gain is small and the cost in graphics memory is large. |
 
-### Upscaling
+**3D scene resolution** How much of the Resolution the 3D scene is drawn at. Menus and the scoreboard always use the
+full Resolution.
 
-**Upscaler** Which engine rebuilds the 3D scene from a smaller drawing and smooths its edges. One that cannot run on
-this PC gives the game's own picture, and the menu offers only those that can.
+Default: 100 %. Takes effect the next time the game starts. In `settings.toml`: `scene-scale`. Shown when: Method is
+Game original or Off.
+
+| Choice | What it does |
+|---|---|
+| Game original | The size the game picks for the console mode: all of it on a TV, three quarters in handheld mode. |
+| 100 % | The whole Resolution, in either console mode. The default. |
+
+### Anti-aliasing and upscaling
+
+**Method** Choose the game's filters or a compatible temporal method. Native AA uses full resolution. Other modes render
+fewer pixels.
 
 Default: Game original. Takes effect the next time the game starts. In `settings.toml`: `upscaler`.
 
 | Choice | What it does |
 |---|---|
-| Game original | The game's own picture, as on the console. The default. |
-| NVIDIA DLSS | NVIDIA's DLSS rebuilds the 3D scene at the size Upscaler quality picks. Offered when DLSS can run on this PC. |
-| AMD FSR | AMD's FSR rebuilds the 3D scene at the size Upscaler quality picks. Offered when FSR can run on this PC. |
+| Game original | Uses the FXAA or SMAA settings below. The default. |
+| Off | No anti-aliasing or upscaling. Your FXAA and SMAA preferences stay saved. |
+| Automatic | Uses the GPU maker's engine. Falls back to the game if unavailable. Offered when The GPU maker's engine is available. |
+| NVIDIA DLSS / DLAA | Choose DLAA to keep the native resolution or an upscaling mode to reduce the 3D rendering cost. Offered when DLSS can run on this PC. |
+| AMD FSR | Choose FSR Native AA to keep the native resolution or an upscaling mode to reduce the 3D rendering cost. Offered when FSR can run on this PC. |
+| Intel XeSS | Choose XeSS Native AA to keep the native resolution or an upscaling mode to reduce the 3D rendering cost. Offered when XeSS can run on this PC. |
 
-**Upscaler quality** The size the 3D scene is drawn at before the upscaler rebuilds it at the full size. Each choice
-shows that size for your picture.
+**Mode** The size beside each mode is the 3D scene resolution. Menus and the scoreboard keep the output resolution.
 
-Default: Native. Takes effect the next time the game starts. In `settings.toml`: `upscale-quality`. Shown when: Upscaler
-is NVIDIA DLSS or AMD FSR.
+Default: Native. Takes effect the next time the game starts. In `settings.toml`: `upscale-quality`. Shown when: Method
+is Automatic or NVIDIA DLSS / DLAA or AMD FSR or Intel XeSS.
 
 | Choice | What it does |
 |---|---|
-| Native | The full size: the upscaler only smooths edges (DLAA with DLSS, Native AA with FSR). The default. |
-| Quality | Two thirds of the full size across and down. |
-| Balanced | A little under 60 % of the full size across and down. |
-| Performance | Half the full size across and down. |
-| Ultra performance | A third of the full size across and down. |
+| Native | Native AA at full resolution. The default. |
+| Quality | Favors detail. |
+| Balanced | Balances detail and speed. |
+| Performance | Favors frame rate. |
+| Ultra performance | Uses the lowest render resolution. |
 
 **DLSS model** Which of NVIDIA's models DLSS rebuilds the picture with.
 
 Default: Driver's choice. Takes effect the next time the game starts. In `settings.toml`: `dlss-model`. Shown when:
-Upscaler is NVIDIA DLSS; DLSS can run on this PC.
+Method is NVIDIA DLSS / DLAA; DLSS can run on this PC.
 
 | Choice | What it does |
 |---|---|
@@ -169,21 +194,18 @@ Upscaler is NVIDIA DLSS; DLSS can run on this PC.
 | L | NVIDIA's model for Ultra performance. |
 | M | NVIDIA's model for Performance. |
 
-**Sharpness** How much FSR sharpens the picture it rebuilds. 0 % turns sharpening off. DLSS has no sharpening of its
-own.
+**FSR sharpening** How much FSR sharpens the picture it rebuilds. 0 % turns sharpening off.
 
-Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `upscale-sharpness`. Shown when: Upscaler
-is AMD FSR.
-
-### Anti-aliasing
+Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `upscale-sharpness`. Shown when: Method is
+AMD FSR; FSR can run on this PC.
 
 **Anti-aliasing (FXAA)** Smooth edges with the game's original filter. Turning on FXAA turns off SMAA.
 
-Default: On. Takes effect at once. In `settings.toml`: `fxaa`.
+Default: On. Takes effect at once. In `settings.toml`: `fxaa`. Shown when: Method is Game original.
 
 **Anti-aliasing (SMAA)** Smooths edges in the finished picture. Choosing a level turns off FXAA.
 
-Default: Off. Takes effect at once. In `settings.toml`: `smaa`.
+Default: Off. Takes effect at once. In `settings.toml`: `smaa`. Shown when: Method is Game original.
 
 | Choice | What it does |
 |---|---|
@@ -191,6 +213,25 @@ Default: Off. Takes effect at once. In `settings.toml`: `smaa`.
 | Low | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
 | Medium | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
 | High | Smooths edges in the finished picture. Choosing a level turns off FXAA. |
+
+**Scene-only SMAA** When SMAA is on, smooths only supported scenes before the score and menus are drawn.
+
+Default: Off. Takes effect at once. In `settings.toml`: `smaa-scene`. Shown when: Method is Game original; Anti-aliasing
+(SMAA) is not Off.
+
+### Quality
+
+**Anisotropic filtering** Uses up to 4x filtering on repeating textures to keep details sharp at an angle.
+
+Default: Off. Takes effect at once. In `settings.toml`: `texture-af`.
+
+**High resolution shadows** Doubles the resolution of supported shadow maps. Uses more video memory.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `shadow-hd`.
+
+**Ambient occlusion (GTAO)** Darkens corners and contact points in 3D scenes with compatible depth data.
+
+Default: Off. Takes effect at once. In `settings.toml`: `gtao`.
 
 ## Sound
 
@@ -376,7 +417,7 @@ Default: Off. Takes effect at once. In `settings.toml`: `perf-monitor`.
 | FPS | The frame rate: frames shown a second over the last half second. |
 | Frame time | And the frame time, with its 1% low: the mean time of the slowest 1% of frames of the last 10 seconds. |
 | Graph | And a graph of the last 4 seconds' frame times, with a dashed line at the game's 60 frames a second. |
-| Breakdown | And the graphics card's time per frame, the shaders built and the draws left out in the last 4 seconds (red dots mark them in the graph). The frame's parts show - : this game does not measure them. |
+| Breakdown | And the graphics card's time per frame, the pipelines built and the draws left out in the last 4 seconds (red dots mark them in the graph). The frame's parts show - : this game does not measure them. |
 | Dev | And, for debugging, the renderer's own numbers (video memory, textures, draws, dispatches and render passes a frame, draws skipped, texture uploads, pipelines built) and the version, processor, graphics card, driver and render size. |
 
 **Monitor position** The corner of the window the monitor sits in. While this menu is open it shows its frame rate and
@@ -443,6 +484,7 @@ version's `true` (on) reads as GPU-only when used, its `false` (off) as When mad
 | When made | All of it as soon as the game makes it, on the game's own threads. |
 | GPU-only when used | Memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. The default before 2026-12-11. |
 | In the background | Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default. |
+| Stage mirror reads | Copy changed ranges and register memory with the driver only when direct GPU access is needed. |
 
 **Copy game memory before its first use** Game memory the graphics card reads is copied into graphics memory just before
 the first frame that reads it, so that frame reads it from the card instead of over the bus: the first frame of a court
@@ -473,9 +515,8 @@ Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk
 
 ### Shaders
 
-**Prepare graphics ahead** At the start, prepares in the background the graphics states earlier sessions used, so a
-scene's first frames do not wait for them; this is the default. Off prepares each one when it is first drawn: for
-comparing when a scene stutters or looks wrong.
+**Prepare graphics ahead** Finish preparing known graphics pipelines before the game starts. The first launch may take
+longer. Turning this off builds each pipeline at first use and can cause stutter.
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-prewarm`.
 
@@ -491,6 +532,29 @@ do not wait to read them; this is the default. Off loads each one when it is fir
 stutters or looks wrong.
 
 Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-shader-preload`.
+
+### Input and system
+
+**Batch controller updates** Each round of controller readings is written into the game's memory in one go; this is the
+default. Off writes each reading on its own, which is slower: for comparing only.
+
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `hid-batch`.
+
+**Yield while waiting for the system** A game thread waiting for a system service lets another thread run, as on the
+console; this is the default. Off keeps the waiting thread on its core: for comparing.
+
+Default: On. Takes effect at once. In `settings.toml`: `ipc-yield`.
+
+**Mutex spin time** Time in microseconds (0–200) to check for a mutex hand-over before sleeping. Zero sleeps
+immediately. Longer waits can use more CPU.
+
+Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `mutex-spin`.
+
+**Poll during mutex handover** Allow active waiting even while a sleeping mutex owner resumes. This can reduce stutter
+or use more CPU. Off by default. Requires a spin time above zero.
+
+Default: Off. Takes effect the next time the game starts. In `settings.toml`: `mutex-spin-handoff`. Shown when: Mutex
+spin time is not `0`.
 
 ### Diagnostics
 
@@ -513,23 +577,6 @@ Default: Off. Takes effect the next time the game starts. In `settings.toml`: `f
 restarting to collect a log for slow frames.
 
 Default: Off. Takes effect the next time the game starts. In `settings.toml`: `wait-stats`.
-
-### Input and system
-
-**Batch controller updates** Each round of controller readings is written into the game's memory in one go; this is the
-default. Off writes each reading on its own, which is slower: for comparing only.
-
-Default: On. Takes effect the next time the game starts. In `settings.toml`: `hid-batch`.
-
-**Yield while waiting for the system** A game thread waiting for a system service lets another thread run, as on the
-console; this is the default. Off keeps the waiting thread on its core: for comparing.
-
-Default: On. Takes effect at once. In `settings.toml`: `ipc-yield`.
-
-**Mutex spin time** Time in microseconds (0–200) to check for a mutex hand-over before sleeping. Zero sleeps
-immediately. Longer waits can use more CPU.
-
-Default: `0`. Takes effect the next time the game starts. In `settings.toml`: `mutex-spin`.
 
 ## Players
 
@@ -589,4 +636,4 @@ name the next time it saves your settings.
 |---|---|
 | `game-scene-scale` | 3D scene resolution (`scene-scale`): `game-scene-scale = true`: Game original (`game`); `game-scene-scale = false`: 100 % (`100`) |
 | `vsync` | V-Sync (`present-mode`): `vsync = true`: On (`fifo`); `vsync = false`: On, newest picture (Mailbox) (`mailbox`) |
-| `vk-view-provider` | Upscaler (`upscaler`): `vk-view-provider = "off"`: Game original (`game`); `vk-view-provider = "dlss"`: NVIDIA DLSS (`dlss`); `vk-view-provider = "fsr"`: AMD FSR (`fsr`) |
+| `vk-view-provider` | Method (`upscaler`): `vk-view-provider = "off"`: Game original (`game`); `vk-view-provider = "dlss"`: NVIDIA DLSS / DLAA (`dlss`); `vk-view-provider = "fsr"`: AMD FSR (`fsr`) |

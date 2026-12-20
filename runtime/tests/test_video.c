@@ -276,6 +276,7 @@ static void t_service(Cpu *c) {
     int taken = 0;
     for (int i = 0; i < BURST; i++) taken += vdec_submit(d, (uint8_t[12]){'M', 'T', 'F', 'V', 16, 0, 8, 0, 5, 1}, 12, 5000 + i, 0) == 0;
     CHECK_EQ(taken, BURST);
+    CHECK(vdec_idle(d, 2000000000ull));   // the held picture needs a buffer
     CHECK_EQ(vdec_pending(d), BURST);
     CHECK(!signalled(c, eh));
     VidStats st;
@@ -284,7 +285,7 @@ static void t_service(Cpu *c) {
     CHECK_EQ(st.pending_max, BURST);
     // a buffer given back: the held picture goes in, one fewer waits
     CHECK_EQ(vdec_give(d, 0, p.image_handle), 2);
-    for (int i = 0; i < 200 && vdec_pending(d) == BURST; i++) plat_sleep_ns(1000000);
+    CHECK(vdec_idle(d, 2000000000ull));   // the returned buffer must be published before the next wait
     CHECK_EQ(vdec_pending(d), BURST - 1);
     CHECK(vdec_props(d, 0, &pr) && pr.time_ns == 5000000);
     // the byte limit: input past VDEC_HOLD_BYTES is refused (3603); the end-of-stream packet, which has no bytes, never

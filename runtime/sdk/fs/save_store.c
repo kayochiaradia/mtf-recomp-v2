@@ -17,7 +17,7 @@
 #include "host_tree.h"
 #include "platform/platform.h"
 
-#define HOST_PATH 1400
+#define HOST_PATH (1100 + sizeof "/working" + SAVE_PATH_MAX)
 
 struct SaveFile {
     SaveFs *s;
@@ -48,36 +48,63 @@ typedef struct {
     const SaveFs *s;
     int ok;
 } Sweep;
-// A crash's leftovers: commits other than the current one, the old working copy, a `current` being written
+// Only names written by commit() are journal entries. Check all bytes, including any embedded NUL.
+// doc: docs/dev/reference/saves.md#the-store-on-the-host
+static int commit_number(const char *t, size_t n, unsigned *out) {
+    if (n < 2 || n > 11 || t[0] != 'c' || (n > 2 && t[1] == '0')) return 0;
+    uint64_t v = 0;
+    for (size_t i = 1; i < n; i++) {
+        if (t[i] < '0' || t[i] > '9') return 0;
+        v = v * 10 + (t[i] - '0');
+    }
+    if (v > UINT32_MAX) return 0;
+    *out = (unsigned)v;
+    return 1;
+}
+
 static int sweep_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
     (void)size;
     Sweep *w = ctx;
-    char p[HOST_PATH], cur[16];
-    snprintf(cur, sizeof cur, "c%u", w->s->commit);
+    char p[HOST_PATH];
+    unsigned id;
+    if (is_dir ? !commit_number(name, strlen(name), &id) || id == w->s->commit : strcmp(name, "current.tmp")) return 1;
     snprintf(p, sizeof p, "%s/%s", w->s->dir, name);
-    if (is_dir && strcmp(name, cur)) w->ok &= host_tree_remove(p);
-    else if (!is_dir && strcmp(name, "current")) w->ok &= plat_file_delete(p);
-    return 1;
+    w->ok = is_dir ? host_tree_remove(p) : plat_file_delete(p);
+    return w->ok;
+}
+
+// An interrupted first open can only leave c0 and the temporary marker.
+static int first_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
+    (void)size;
+    int *ok = ctx;
+    *ok = !strcmp(name, is_dir ? "c0" : "current.tmp");
+    return *ok;
 }
 
 static int read_current(SaveFs *s) {
     char p[HOST_PATH];
     snprintf(p, sizeof p, "%s/current", s->dir);
-    uint64_t n;
-    char *t = (char *)plat_file_read(p, &n);
-    if (!t) {   // a new save: an empty first commit
+    PlatFile *f = plat_file_open(p);
+    if (!f) {
+        int fresh = 1;
+        if (plat_dir_list(s->dir, first_entry, &fresh) < 0 || !fresh) return 0;
         snprintf(p, sizeof p, "%s/c0", s->dir);
         s->commit = 0;
         if (plat_path_kind(p) != 2 && !plat_dir_create(p)) return 0;
         snprintf(p, sizeof p, "%s/current", s->dir);
         return plat_file_replace(p, "c0", 2);
     }
-    int ok = n > 1 && t[0] == 'c' && sscanf(t + 1, "%u", &s->commit) == 1;
-    free(t);
+    char t[11];
+    int64_t n = plat_file_size(f);
+    int ok = n >= 2 && n <= (int64_t)sizeof t && plat_file_pread(f, t, (uint64_t)n, 0) == n &&
+             commit_number(t, (size_t)n, &s->commit);
+    plat_file_close(f);
     return ok;
 }
 
 uint32_t save_open(const char *dir, SaveFs **out) {
+    *out = NULL;
+    if (strlen(dir) >= sizeof ((SaveFs *)0)->dir) return R_FS_TOO_LONG_PATH;
     plat_mutex_lock(&g_open_lock);
     for (SaveFs *o = g_open; o; o = o->next) {
         if (!strcmp(o->dir, dir)) {
@@ -91,11 +118,17 @@ uint32_t save_open(const char *dir, SaveFs **out) {
     char cur[HOST_PATH], work[HOST_PATH];
     Sweep w = {s, 1};
     int ok = plat_mkdir_p(dir) && read_current(s);
-    if (ok) ok = plat_dir_list(dir, sweep_entry, &w) >= 0 && w.ok;
     snprintf(cur, sizeof cur, "%s/c%u", dir, s->commit);
     snprintf(work, sizeof work, "%s/working", dir);
-    if (ok) ok = plat_path_kind(cur) == 2 && host_tree_copy(cur, work);
-    if (!ok) rt_fatal("save: cannot prepare the save in %s on the host", dir);
+    if (ok) ok = plat_path_kind(cur) == 2;
+    if (ok && plat_path_kind(work) == 2) ok = host_tree_remove(work);
+    if (ok) ok = host_tree_copy(cur, work);
+    if (ok) ok = plat_dir_list(dir, sweep_entry, &w) >= 0 && w.ok;
+    if (!ok) {
+        free(s);
+        plat_mutex_unlock(&g_open_lock);
+        return R_FS_TARGET_NOT_FOUND;
+    }
     s->next = g_open;
     g_open = s;
     plat_mutex_unlock(&g_open_lock);

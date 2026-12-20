@@ -30,6 +30,10 @@ typedef struct { uint64_t serial; uint32_t stage_mask; uint64_t shader[8]; } Gfx
 typedef struct {
     uint64_t queue;              // the queue's serial
     NvnStream s;                 // resolved records (NVN_OP_RESOLVED)
+    // The game's step it was submitted in (0: not known, a capture's) and whether that step shows a picture: what a
+    // back end may leave out of a step without one (frame-pipeline.md#light-replay). Not in a capture.
+    uint64_t step;
+    int no_picture;
 } GfxSubmit;
 typedef struct {
     uint64_t window, frame;      // window serial; presents of that window so far
@@ -39,6 +43,7 @@ typedef struct {
     int interval;
     FrameLink link;              // observer only, excluded from the capture format
     int replay;                  // recorded pictures have no live game pacing their production
+    uint64_t period_ns;          // one display period (0: 1/60 s; 1/N s in a match at N steps a second). Not in a capture
 } GfxPresent;
 typedef struct {
     uint32_t texview;
@@ -90,11 +95,12 @@ typedef struct GfxBackend {
 // What the front end gives every back end (nvn_backend.c): guest memory behind a GPU address, the interned
 // descriptions by id, the shaders by id, and the clock the front end's timestamps use.
 uint8_t *gfx_gpu_to_host(uint64_t gpu, uint64_t *avail);   // NULL, *avail 0: no memory pool holds it
+uint64_t gfx_gpu_virtual_bytes(uint64_t gpu);   // to the end of the virtual pool, including gaps, or 0
 const NvnTexView *gfx_texview(uint32_t id);
 const uint8_t *gfx_sampler(uint32_t id);
 const GfxShader *gfx_shader(uint64_t id);
 uint64_t gfx_now_ns(void);
-// Who answers those five: the front end (default), or the replayer of a capture (runtime/gfx/replay), which plays the
+// Who answers these queries: the front end (default), or the replayer of a capture (runtime/gfx/replay), which plays the
 // front end's part without the game. Set before the back end is made; NULL restores the front end.
 typedef struct {
     uint8_t *(*gpu_to_host)(uint64_t gpu, uint64_t *avail);
@@ -102,6 +108,7 @@ typedef struct {
     const uint8_t *(*sampler)(uint32_t id);
     const GfxShader *(*shader)(uint64_t id);
     uint64_t (*now_ns)(void);
+    uint64_t (*virtual_bytes)(uint64_t gpu);   // optional on hosts without paged memory
 } GfxHost;
 void gfx_host_set(const GfxHost *h);
 

@@ -129,6 +129,14 @@ typedef struct {
 static void shot(Out *o, UiMenu *m, const char *name, const UiPerfStats *perf) {
     const uint32_t w = 1920, h = 1080;
     ui_menu_refresh(m, 0);
+    if (!strcmp(name, "menu-players")) {   // illustrate local multiplayer without opening real devices
+        static const char *const sample[4] = {"Xbox Wireless Controller", "DualSense", "Pro Controller", "Joy-Con"};
+        for (int i = 0; i < INPUT_PLAYERS; i++) {
+            InputSeat *s = &m->seats.seat[i];
+            *s = (InputSeat){.occupied = 1, .movable = 1, .pressed = i == 2};
+            snprintf(s->name, sizeof s->name, "%s", sample[i]);
+        }
+    }
     UiViewOptions vo = {1, "keyboard", 0};
     for (int pass = 0; pass < 2; pass++) {   // twice: the first frame's scroll settles on the focus
         ui_list_begin(&o->list, w, h, 1.0f);
@@ -152,6 +160,49 @@ static void open_page(UiMenu *m, const char *id) {
             ui_pages_opened(m);
             return;
         }
+}
+
+static int sample_capability(void *ctx) {
+    (void)ctx;
+    return 1;
+}
+
+static const char *sample_env(void *ctx, const char *name) {
+    (void)ctx, (void)name;
+    return NULL;
+}
+
+// Like the four controller examples, these are isolated examples for the manual, not a probe of this machine.
+// doc: docs/dev/reference/ui.md#the-cpu-rasteriser
+static void aa_pages(Out *o) {
+    static const struct { const char *method, *name; CfgCapability cap; } samples[] = {
+        {"dlss", "menu-dlaa", CFG_CAP_DLSS},
+        {"fsr", "menu-fsr-native", CFG_CAP_FSR},
+        {"xess", "menu-xess-native", CFG_CAP_XESS},
+        {"off", "menu-aa-off", CFG_CAP_COUNT},
+    };
+    for (size_t i = 0; i < sizeof samples / sizeof *samples; i++) {
+        const char *method = samples[i].method;
+        CfgStore *s = cfg_store_new(&CFG_TABLE, &(CfgSources){.root = ".", .env = sample_env});
+        if (!s) return;
+        if (samples[i].cap != CFG_CAP_COUNT) {
+            cfg_store_capability(s, samples[i].cap, sample_capability, NULL);
+            cfg_store_capability(s, CFG_CAP_UPSCALE_AUTO, sample_capability, NULL);
+        }
+        cfg_store_override(s, cfg_store_find(s, "upscaler"), method, "menu sample");
+        UiMenu m = {0};
+        ui_menu_init(&m, s);
+        for (int tab = 0; tab < m.ntabs; tab++)
+            if (!strcmp(CFG_TABLE.pages[m.tabs[tab]].id, "graphics"))
+                ui_menu_act(&m, (UiAct){UI_ACT_TAB, tab, 0}, 0);
+        ui_menu_refresh(&m, 0);
+        int row = cfg_menu_row(s, !strcmp(method, "off") ? "upscaler" : "upscale-quality");
+        for (int j = 0; j < m.nitems; j++)
+            if (m.items[j].kind == UI_IT_ROW && m.items[j].index == row) m.level[0].focus = j;
+        shot(o, &m, samples[i].name, NULL);
+        ui_menu_free(&m);
+        cfg_store_free(s);
+    }
 }
 
 int ui_render_pages(const char *dir, char *why, size_t cap) {
@@ -214,6 +265,7 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
     ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 0);
     shot(&o, &m, "menu-dialog-restart", NULL);
     ui_menu_free(&m);
+    aa_pages(&o);
     ui_list_free(&o.list);
     static const char *const APPLET[UI_SAMPLE_COUNT] = {"applet-controllers", "applet-strap-guide", "applet-reconnect"};
     for (int k = 0; k < UI_SAMPLE_COUNT; k++) {

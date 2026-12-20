@@ -26,6 +26,7 @@ from sm86.front.container import (
 )
 from sm86.front.program import ProgramDecoder, Sph
 from sm86.front.store import ShaderStore
+from tools.shaders import programs
 
 
 def insn(low: int) -> bytes:
@@ -90,6 +91,50 @@ class StoreTest(unittest.TestCase):
 
 
 class BnshTest(unittest.TestCase):
+    def test_stage_groups_and_attribute_mask(self) -> None:
+        area = HEADER + insn(7) + bytes(16)
+        vs = _sm86.control(len(area), stage=0)
+        fs = _sm86.control(len(area), stage=1)
+        pair = _sm86.bnsh_file([(vs, area), (fs, area)])
+        buffer = bytearray(0x300)
+        buffer[:12] = b"FSHA    \x00\x00\x08\x00"
+        struct.pack_into("<Q", buffer, 0x48, 0x80)
+        struct.pack_into("<H", buffer, 0x78, 1)
+        struct.pack_into("<QQ", buffer, 0xA8, 0x188, 0x190)
+        struct.pack_into("<Q", buffer, 0x128, len(buffer))
+        buffer[0x16C] = 2
+        buffer[0x188:0x18C] = bytes((0, 3, 1, 4))
+        struct.pack_into("<I", buffer, 0x194, 2)
+        for off, text in ((0x1B0, b"_i0"), (0x1C0, b"_w0")):
+            struct.pack_into("<Q", buffer, off, off + 0x80)
+            struct.pack_into("<H3s", buffer, off + 0x80, 3, text)
+        buffer += pair + pair
+        self.assertEqual(programs.program_flags(buffer), {0x300: 8})
+        struct.pack_into("<Q", buffer, 0x80, 0x260)
+        struct.pack_into("<H13s", buffer, 0x260, 13, b"pfx_ssao_blur")
+        self.assertEqual(programs.program_flags(buffer), {0x300: 8 | (8 << 16)})
+        grouped = bnsh.programs(buffer)
+        self.assertEqual([(base, len(rows)) for base, rows in grouped], [(0x300, 2), (0x300 + len(pair), 2)])
+        self.assertEqual(bnsh.records(buffer)[0], grouped[0][1] + grouped[1][1])
+        buffer[0x189] = 16
+        with self.assertRaisesRegex(ValueError, "input location"):
+            programs.program_flags(buffer)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            programs.program_flags(buffer[:64])
+
+    def test_graphics_program_index(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            key = bytes([1]) * 64 + bytes(96)
+            programs.write(folder, {key: 128})
+            data = (folder / programs.NAME).read_bytes()
+            body = data[programs.HEADER.size:]
+            self.assertEqual(programs.HEADER.unpack_from(data), (b"MTFPROG\0", 1, 1, hashlib.sha256(body).digest()))
+            self.assertEqual(programs.ENTRY.unpack(body), (key, 128))
+            with self.assertRaises(ValueError):
+                programs.write(folder, {bytes(160): 7})
+            self.assertEqual((folder / programs.NAME).read_bytes(), data)
+
     def test_walks_the_tables_and_ignores_look_alikes(self) -> None:
         area = HEADER + insn(7) + bytes(16)
         ctl = _sm86.control(len(area), stage=1)

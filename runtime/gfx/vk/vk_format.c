@@ -220,6 +220,22 @@ VkFormat vk_format_device(VkFormat f, int *substituted) {
 // The image format on this device of an NVN format.
 VkFormat vk_format_image(int nvn, int *substituted) { return vk_format_device(vk_format(nvn)->vk, substituted); }
 
+// Image, view and ahead-of-use creation agree on the device's allowed operations.
+VkImageUsageFlags vk_format_usage(VkFormat f, const VkFmt *fmt, int *storage_ok) {
+    VkFormatProperties fp;
+    vkGetPhysicalDeviceFormatProperties(g_vk.pd, f, &fp);
+    VkFormatFeatureFlags o = fp.optimalTilingFeatures;
+    VkImageUsageFlags u = 0;
+    if (o & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) u |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (o & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) u |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (o & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) u |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (o & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (o & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    *storage_ok = (o & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && !(fmt->flags & VKF_SRGB);
+    if (*storage_ok) u |= VK_IMAGE_USAGE_STORAGE_BIT;
+    return u;
+}
+
 VkImageAspectFlags vk_format_aspect(int nvn) {
     const VkFmt *f = vk_format(nvn);
     VkImageAspectFlags a = 0;

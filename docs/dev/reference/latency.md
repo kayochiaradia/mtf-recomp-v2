@@ -22,6 +22,21 @@ before). A session is a number: it changes whenever the mode or the swapchain ch
 session it began under, and a call made for an older session is dropped. `latency_bind` retires the previous provider
 and waits until the calls already admitted return, so no call touches a swapchain that is being replaced.
 
+On 2026-12-17 the Windows validation layer reported five `UNASSIGNED-Threading-MultipleThreads-Read`
+messages on an RTX 5080 (driver 621.47) during the 126 s main menu validation route with Reflex.
+All five paired `vkSetLatencyMarkerNV` with acquisition (one) or presentation (four). The
+[Vulkan rule for this call](https://docs.vulkan.org/refpages/latest/refpages/source/vkSetLatencyMarkerNV.html)
+explicitly allows those overlaps. Destruction is the exception. Both replacement and shutdown in
+`vk_present.c` bind the fallback provider and drain admitted calls before destroying the old swapchain.
+Keep the messages visible and check both function names. A report involving destruction, or another
+pair of functions, needs separate investigation.
+
+In a second 126 s validation run on Academy clay with the local profile (Reflex auto, mutex polling
+50 µs, handover polling off), the layer printed 14 messages. Thirteen named this same marker paired
+with acquisition or presentation, and one announced the duplicate limit for the read warning.
+There were no other reported errors and no skipped draws or dispatches. See the
+[depth comparison check](vk-backend.md#samplers) for the separate run with Reflex off.
+
 ### Marker placement
 
 | Marker | Where | Thread |
@@ -33,11 +48,12 @@ and waits until the calls already admitted return, so no call touches a swapchai
 | RENDERSUBMIT_START | `replay_main` (`runtime/gfx/vk/vk_sync.c`), the first job of a picture | the replay thread |
 | RENDERSUBMIT_END | `run_job` (`vk_sync.c`), after the recorder's submit of the picture's present job | the replay thread |
 | submit id | `vk_latency_submit` (`vk_latency.c`) chains `VkLatencySubmissionPresentIdNV` to the recorder's submits, never decreasing | the replay thread, under the queue lock |
-| PRESENT_START/END, present id | `vk_latency_present` (`vk_latency.c`) around the real `vkQueuePresentKHR`, with `VkPresentIdKHR`; once per picture (a repeated flip of the same picture is not announced) | the present thread, under the queue lock |
+| PRESENT_START/END, present id | `vk_latency_present` (`vk_latency.c`) around the real `vkQueuePresentKHR`, with `VkPresentIdKHR`; once per picture (a repeated flip of the same picture is not announced) | the presenter, under the graphics lock only on the shared queue |
 | Anti-Lag PRESENT | the same PRESENT_START call | the present thread |
 
 The display blit is not tagged: the specification makes the submit id optional, and tagging it would need a second queue
-to keep ids from decreasing on one queue. There is no second queue.
+for graphics submissions to keep ids from decreasing. The optional [present queue](vk-present.md#the-window)
+only presents. The blit always uses the graphics queue.
 
 ### Which wait paces a frame
 
@@ -65,7 +81,12 @@ swapchain image, then waits for the slot with nothing bound to that image (`wait
 
 1. The steady slot is the guest's present call plus the cost estimate plus 2 ms, held a tick after the previous
    picture's while the new target is no more than 4 ms earlier (jitter), so the grid does not chase the call jitter.
-2. A picture is the first point of that same grid at or after its readiness and after the previous slot plus one
+2. At a known refresh of at least 120 Hz and guest interval 1, two or more refreshes fit in a game frame.
+   The presenter keeps the steady target for an on-time picture. A late picture can go as soon as its GPU work
+   finishes and a monitor period has passed since the last issue. This also applies when a newer completed
+   picture takes the reservation. The GPU completion timestamp supplies readiness even if the present thread
+   observes it later. For slower or unknown refresh rates and other guest intervals, a picture takes the first
+   point of that same grid at or after its readiness and after the previous slot plus one
    tick (less 0.25 ms). A late picture waits for the next grid point (one repeated picture); nothing accumulates,
    because the grid is not moved by a miss and the next picture is back on it at once. A picture the spacing would
    push a whole tick off the grid is not shown (expired) instead of leaving the whole stream one tick late.
@@ -157,6 +178,19 @@ scanout requires a display measurement.
 | `--low-latency-boost 0\|1` (`MTF_LOW_LATENCY_BOOST`) | Reflex Boost; shown in the menu only where the provider has it; live |
 
 ## How to test it
+
+On 2026-12-14, Windows 11, i9-11900K, RTX 5080 (621.47), 164.55 Hz, FIFO, VRR reported unknown, Reflex Auto:
+the Academy clay Free Play route used a copy of the same save and cache for each run. The scene was 2560×1440,
+100% scale. In the 33 seconds starting 11.5 seconds after the first court pass, build `6e86114` with split
+reservations delivered 27 / 33 / 36 fewer Vulkan pictures than guest presents in three runs. With the high-refresh
+timing and raster state changes on that build the counts were 0 / 2 / 1. Intervals between consecutive Vulkan
+table rows longer than 25 ms went from 27 / 32 / 36 to 2 / 5 / 2. The middle corrected run used a 50 µs mutex
+polling budget, the others used zero. These timings end in the application, before physical scanout.
+
+A final run with the player's developer overlay enabled, split reservations and the 50 µs polling budget
+averaged 60.0 FPS over the same 33 seconds. Its 99th-percentile interval between Vulkan presents was
+18.1 ms (55.2 FPS), with three intervals over 25 ms and one picture replaced. Separately, in the entrance
+before the rally, seven intervals between game-produced frames exceeded 100 ms, the longest 129.9 ms.
 
 Self-tests without a GPU (`runtime/tests/test_latency.c`, `--selftest=latency-off` and the others), on a fake provider
 that records every call: `latency-off` (a bound provider is never called, ids as before), `latency-markers` (the order

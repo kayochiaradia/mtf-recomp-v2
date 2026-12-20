@@ -163,13 +163,13 @@ static float whole(const Plan *p, float v) { return ceilf(v / p->px - 1e-3f) * p
 
 // The Breakdown's counts as shown: pipelines built and draws left out in the graph's 4 s ("-": not kept).
 static void counts_text(const UiPerfStats *s, char built[16], char left[16]) {
-    snprintf(built, 16, "%u", s->shaders_built);
+    snprintf(built, 16, "%u", s->pipelines_built);
     if (s->counts_known) snprintf(left, 16, "%u", s->left_out);
     else snprintf(left, 16, "-");
 }
 
 // Longshot puts the two counts side by side, each in half the graph's width; a label and its value that do not fit
-// their half (pt-BR's "Shaders compilados" with any value at all, any language's five-digit counts) take a row each,
+// their half (long translations or a pair of five-digit counts) take a row each,
 // and stay so until both fit with room to spare, so the column does not jump as the counts change (2026-12-10: the
 // value was drawn over the label). doc: docs/dev/reference/perf-monitor.md#how-it-looks
 static int g_counts_apart;
@@ -181,7 +181,7 @@ void ui_perf_layout_forget(void) {
 static int counts_apart(UiList *l, const Plan *p, const UiPerfStats *s) {
     char v[2][16];
     counts_text(s, v[0], v[1]);
-    const char *name[2] = {ui_str("ui.perf.shaders_built"), ui_str("ui.perf.left_out")};
+    const char *name[2] = {ui_str("ui.perf.pipelines_built"), ui_str("ui.perf.left_out")};
     float worst = 0;
     for (int k = 0; k < 2; k++) {
         float room = p->gw / 2 - (k ? 0 : 8 * p->s);
@@ -425,8 +425,8 @@ static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
         rule(&b);
         char built[16], left[16];
         counts_text(s, built, left);
-        cell(&b, p->counts_apart ? -1 : 0, 0, 0, ui_str("ui.perf.shaders_built"), built,
-             s->shaders_built ? UI_C_PERF_RED : UI_C_PERF_DIM);
+        cell(&b, p->counts_apart ? -1 : 0, 0, 0, ui_str("ui.perf.pipelines_built"), built,
+             s->pipelines_built ? UI_C_PERF_RED : UI_C_PERF_DIM);
         if (p->counts_apart) b.by += p->lh;
         cell(&b, p->counts_apart ? -1 : 1, 0, 0, ui_str("ui.perf.left_out"), left,
              s->counts_known && s->left_out ? UI_C_PERF_RED : UI_C_PERF_DIM);

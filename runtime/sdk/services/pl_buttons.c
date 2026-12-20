@@ -262,8 +262,8 @@ no_slot:
 // ---- the family of the run
 
 // The longest wait for the controllers present at the start: SDL's gamepad layer took up to 5.03 s to start on the
-// test PC and input then gives the gamepads' scans 1 s (input.md#gamepads); the fonts are made 0.42 s into the boot.
-enum { START_WAIT_MS = 6000 };
+// test PC. A Bluetooth DualSense appeared 6.63 s after boot despite an empty initial scan at 0.28 s.
+enum { START_WAIT_MS = 8000 };
 
 // Chosen once in pl_buttons_attach, before the observer below is registered (npad.c's lock orders the two); read
 // only afterwards.
@@ -317,7 +317,7 @@ void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path) {
         int known = input_wait_start_controllers(START_WAIT_MS);
         double s = (double)(plat_now_ns() - t0) / 1e9;
         if (known) rt_log("pl: button icons: the controllers present at the start known after %.2f s", s);
-        else rt_say("pl: button icons: the gamepads were not found within %.1f s; the icons follow the controller "
+        else rt_say("pl: button icons: controller discovery timed out after %.1f s; the icons follow the controller "
                     "player 1 has now", s);
     }
     InputLook look;

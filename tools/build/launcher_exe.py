@@ -121,7 +121,9 @@ def built_program(name: str = PROGRAM) -> Path:
 
 def install(built: Path, to: Path) -> bool:
     """Replace the installed launcher atomically when its contents change."""
-    if to.is_file() and to.stat().st_size == built.stat().st_size and to.read_bytes() == built.read_bytes():
+    if (to.is_file() and to.stat().st_size == built.stat().st_size
+            and (os.name != "posix" or not (built.stat().st_mode & ~to.stat().st_mode & 0o100))
+            and to.read_bytes() == built.read_bytes()):
         return False
     to.parent.mkdir(parents=True, exist_ok=True)
     # Stage on the same volume for atomic replacement. A private temporary directory can deny

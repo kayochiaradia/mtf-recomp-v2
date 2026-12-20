@@ -18,7 +18,9 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "base/draw_skip.h"
 #include "base/latency.h"
+#include "base/step_rate.h"
 #include "gfx_backend.h"
 #include "nvn_pace.h"
 #include "nvn_work.h"
@@ -99,6 +101,7 @@ NVN_HOST(nvnWindowSetPresentInterval) {
     int32_t v = nvn_arg_i32(c, 1);
     if (v < 0 || v > 4) nvn_note("nvnWindowSetPresentInterval", "interval %d refused", v);
     else {
+        if (v != field32(g, 0x28)) rt_log("nvn: window: present interval %d -> %d", field32(g, 0x28), v);
         memcpy(g + 0x28, &v, 4);
         latency_display_interval(v);
     }
@@ -137,7 +140,9 @@ NVN_HOST(nvnWindowAcquireTexture) {
     w->waited[i] = at > now;
     if (at > now) {
         NVN_WAIT_BEGIN();
-        plat_sleep_until(plat_now_ns() + (at - now));   // precise-wait: kernel.md#sleeping-until-a-deadline
+        uint64_t t0 = plat_now_ns();
+        plat_sleep_until(t0 + (at - now));   // precise-wait: kernel.md#sleeping-until-a-deadline
+        draw_skip_display_wait(plat_now_ns() - t0);   // the display's pace, not the step's work (frame-pipeline.md#policy)
         NVN_WAIT_END();
     }
     w->next = (i + 1) % active;
@@ -154,10 +159,14 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     (void)queue_serial;
     NvnWindow *w = nvn_obj_get(&nvn_fam_window, window, "nvnQueuePresentTexture");
     if (index < 0 || index >= field32(window, 0x20)) nvn_fail("nvnQueuePresentTexture", "texture %d of %d", index, field32(window, 0x20));
-    int interval = field32(window, 0x28);
+    int interval = draw_skip_presented(field32(window, 0x28));
     uint64_t restarts = w->pace.phase_restarts;
+    w->pace.period = step_rate_period_ns();   // the step's rate: N pictures a second in a match at N (frame-pipeline.md)
     uint64_t now = nvn_now_ns(), slot;
-    if (nvn_pace_mode() == NVN_SLOT_FOLLOW) {   // frame-pipeline.md#pacing
+    if (draw_skip_unpictured_before()) {   // frame-pipeline.md#pacing-after-steps-without-a-picture
+        const GfxBackend *be = gfx_backend();
+        slot = nvn_pace_after_skip(&w->pace, now, interval, nvn_pace_target(be->present_cost ? be->present_cost() : 0));
+    } else if (nvn_pace_mode() == NVN_SLOT_FOLLOW) {   // frame-pipeline.md#pacing
         const GfxBackend *be = gfx_backend();
         uint64_t target = nvn_pace_target(be->present_cost ? be->present_cost() : 0);
         slot = nvn_pace_follow(&w->pace, now, interval, target, index < MAX_TEXTURES && w->waited[index]);
@@ -166,7 +175,7 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     }
     if (w->shown >= 0 && w->shown != index) w->back_at[w->shown] = slot;
     w->back_at[index] = ON_SCREEN, w->shown = index;
-    GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval, {0}, 0};
+    GfxPresent p = {w->h.serial, ++w->frames, 0, {0}, slot, interval, {0}, 0, w->pace.period};
     if (FRAME_CONTEXT_ON()) {
         p.link = frame_link_picture(w->acquired[index], slot);
         p.link.new_phase = w->pace.phase_restarts != restarts;

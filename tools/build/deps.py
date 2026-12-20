@@ -41,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -101,14 +102,14 @@ LIBUSB_SRC = Pin('libusb-src', '1.0.29',
                  'LGPL-2.1-or-later')
 # RenHDrum (phase 9, HD rumble): the release's source (its recomp C bridge, compiled into the Windows executables,
 # and its header) and its Windows library, opened at run time by the bridge from beside the executable. The tag
-# archive's hash was measured at its first download (tag v0.7.2 = commit 923d65c8); the library's is the release
+# archive's hash was measured at its first download (tag v0.8.0 = commit 493dfddc); the library's is the release
 # page's.
-RENHDRUM_SRC = Pin('RenHDrum', '0.7.2', 'https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.7.2.tar.gz',
-                   '81fd00e435e479a1795ff3979aae3b24143704c3e29c0b62283b5ebae22b6622', 'RenHDrum-0.7.2',
+RENHDRUM_SRC = Pin('RenHDrum', '0.8.0', 'https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.8.0.tar.gz',
+                   '302c6e2b72c7ff6b07fced53e29b3ae0045a07b8eb117a4910eb9f84d6b4e138', 'RenHDrum-0.8.0',
                    'MIT OR Apache-2.0')
-RENHDRUM_DLL = Pin('renhdrum.dll', '0.7.2',
-                   'https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2/renhdrum.dll',
-                   '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d', '', 'MIT OR Apache-2.0')
+RENHDRUM_DLL = Pin('renhdrum.dll', '0.8.0',
+                   'https://github.com/trzz1214/RenHDrum/releases/download/v0.8.0/renhdrum.dll',
+                   'cbacf4eae2527bda6835b155c5d03da519723dfef4aa0b61d61ac796645c7338', '', 'MIT OR Apache-2.0')
 # stb_truetype (the settings menu's text, runtime/ui/ui_font.c): one header at a fixed commit of nothings/stb, its
 # implementation compiled once (runtime/ui/ui_stb.c). Single file (folder ''); the hash measured at the first download.
 STB_TRUETYPE = Pin('stb_truetype.h', '1.26', 'https://raw.githubusercontent.com/nothings/stb/'
@@ -370,8 +371,17 @@ def libvpx_sources(src: Path, config: dict[str, str]) -> list[str]:
 
 # ---- building
 
+# doc: docs/dev/reference/build.md#third-party-libraries
 def _tool(name: str) -> str:
-    found = shutil.which(name)
+    search = os.environ.get('PATH', os.defpath)
+    if os.name == 'nt' and name == 'bash':
+        # WSL's bash launchers cannot run configure with our Windows clang and MSYS paths.
+        windows = Path(os.environ.get('SystemRoot', r'C:\Windows'))
+        aliases = {windows / folder for folder in ('System32', 'Sysnative', 'SysWOW64')}
+        if local := os.environ.get('LOCALAPPDATA'):
+            aliases.add(Path(local) / 'Microsoft' / 'WindowsApps')
+        search = os.pathsep.join(p for p in search.split(os.pathsep) if Path(p.strip('"')) not in aliases)
+    found = shutil.which(name, path=search)
     if found:
         return found
     if os.name == 'nt':
@@ -419,11 +429,13 @@ def build_libvpx(target: str, clang: str, jobs: int, force: bool = False) -> Pat
     work.mkdir(parents=True)
     print(f'deps: building libvpx {LIBVPX.version} for {target} with {clang}', flush=True)
     env = dict(os.environ)
-    env['PATH'] = os.pathsep.join([str(bindir), str(Path(nasm).parent), env.get('PATH', '')])
+    bash = _tool('bash')
+    # Git for Windows may expose only git.exe on PATH. Its non-login Bash still needs sed, awk and diff.
+    env['PATH'] = os.pathsep.join([str(bindir), str(Path(nasm).parent), str(Path(bash).parent), env.get('PATH', '')])
     env.update(CC=Path(clang).name, CXX=Path(clang).name.replace('clang', 'clang++'), AR=ar.name, LD=Path(clang).name,
                AS='nasm', STRIP='true')
     rel_src = os.path.relpath(src, work).replace('\\', '/')
-    _run([_tool('bash'), f'{rel_src}/configure', f'--target={TARGETS[target]}', *CONFIGURE], work, env)
+    _run([bash, f'{rel_src}/configure', f'--target={TARGETS[target]}', *CONFIGURE], work, env)
     mk = work / f'libs-{TARGETS[target]}.mk'
     config = read_config(mk)
     if target == 'windows':
@@ -438,7 +450,7 @@ def build_libvpx(target: str, clang: str, jobs: int, force: bool = False) -> Pat
     for sym, defs in RTCD:
         _run([_tool('perl'), _posix(src / 'build/make/rtcd.pl'), f'--arch={arch}',
               f'--sym={sym}', f'--config={mk.name}', _posix(src / defs)], work, out=work / f'{sym}.h')
-    _run([_tool('bash'), _posix(src / 'build/make/version.sh'), rel_src, 'vpx_version.h'], work, env)
+    _run([bash, _posix(src / 'build/make/version.sh'), rel_src, 'vpx_version.h'], work, env)
     config_h = (work / 'vpx_config.h').read_text(encoding='utf-8')
     (work / 'vpx_config.asm').write_text(''.join(
         f'{m.group(1)} equ {m.group(2)}\n' for m in re.finditer(r'#define ([A-Z0-9_]+) ([01])\s*$', config_h, re.M)),
@@ -641,7 +653,18 @@ def renhdrum_bridge(target: str) -> tuple[Path, list[Path]] | None:
         return None
     src = fetch(RENHDRUM_SRC, DEPS / 'src')
     bridge = src / 'integrations' / 'recomp-c' / 'bridge'
-    return bridge / 'renhdrum_recomp_bridge.c', [bridge, src / 'include']
+    patch = Path(__file__).with_name('renhdrum-bt-pulse.patch')
+    dest = DEPS / 'build' / f'renhdrum-{RENHDRUM_SRC.version}-{_sha256(patch)[:16]}'
+    dest.mkdir(parents=True, exist_ok=True)
+    source = dest / 'renhdrum_recomp_bridge.c'
+    if not source.is_file():
+        with tempfile.TemporaryDirectory(dir=dest) as temp:
+            work = Path(temp)
+            shutil.copyfile(bridge / source.name, work / source.name)
+            _run(['git', 'apply', '--whitespace=nowarn', '--directory=' + work.relative_to(ROOT).as_posix(),
+                  str(patch)], ROOT)
+            (work / source.name).replace(source)
+    return source, [dest, bridge, src / 'include']
 
 
 def main(argv: list[str] | None = None) -> int:

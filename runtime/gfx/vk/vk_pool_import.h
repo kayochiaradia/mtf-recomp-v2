@@ -25,6 +25,9 @@ void vk_pool_bg_import(const uint8_t *lo, uint64_t id);
 // end, the last start's (until the next start's first pool).
 typedef struct {
     uint64_t lazy, lazy_bytes;       // pools the CPU cannot access, not imported when made (vk-pools-lazy 1 and 2)
+    uint64_t staged, staged_bytes;   // visible pools that may fill a mirror without a host import (mode 3)
+    uint64_t promoted, promoted_bytes;   // of those, first addressed directly (e.g. for a GPU write)
+    uint64_t prepared, prep_ns;      // CPU-cached GPU-uncached pools read by the helper before import
     uint64_t queued, queued_bytes;   // pools the CPU can access given to the helper when made (2)
     uint64_t helper, helper_bytes;   // imported by the helper
     uint64_t first, first_bytes;     // imported when a command first addressed them (either kind)

@@ -12,6 +12,8 @@
 #include "base/cfg.h"
 #include "nvn/gfx_backend.h"
 #include "nvn/nvn.h"
+#include "nvn/nvn_ids.h"
+#include "nvn/nvn_obj.h"
 #include "platform/platform.h"
 #include "selftest.h"
 #include "vk/vk_backend.h"
@@ -27,7 +29,24 @@ static Mem g_mem[NMEM];
 static int g_nmem;
 static NvnTexView g_views[NVIEW];
 
+// Virtual slots have physical pages in reverse order. One has a hole in its middle, one at its start.
+static uint64_t paged;
+static uint64_t virtual_bytes(uint64_t gpu) {
+    if (!paged || gpu < paged || gpu - paged >= POOL) return 0;
+    return SLOT - (gpu - paged) % SLOT;
+}
+
 static uint8_t *host_of(uint64_t gpu, uint64_t *avail) {
+    if (virtual_bytes(gpu)) {
+        uint64_t slot = (gpu - paged) / SLOT, offset = (gpu - paged) % SLOT;
+        uint64_t page = offset / NVN_SPARSE_PAGE, within = offset % NVN_SPARSE_PAGE;
+        if ((slot == 1 && page == 2) || (slot == 2 && !page)) {
+            if (avail) *avail = 0;
+            return NULL;
+        }
+        if (avail) *avail = NVN_SPARSE_PAGE - within;
+        return (uint8_t *)(uintptr_t)(paged + (slot + 1) * SLOT - (page + 1) * NVN_SPARSE_PAGE + within);
+    }
     for (int i = 0; i < g_nmem; i++)
         if (gpu >= (uint64_t)(uintptr_t)g_mem[i].at && gpu < (uint64_t)(uintptr_t)g_mem[i].at + g_mem[i].n) {
             if (avail) *avail = (uint64_t)(uintptr_t)g_mem[i].at + g_mem[i].n - gpu;
@@ -39,7 +58,7 @@ static uint8_t *host_of(uint64_t gpu, uint64_t *avail) {
 static const NvnTexView *view_of(uint32_t id) { return id < NVIEW && g_views[id].gpu ? &g_views[id] : NULL; }
 static const uint8_t *no_sampler(uint32_t id) { return (void)id, NULL; }
 static const GfxShader *no_shader(uint64_t id) { return (void)id, NULL; }
-static const GfxHost HOST = {host_of, view_of, no_sampler, no_shader, plat_now_ns};
+static const GfxHost HOST = {host_of, view_of, no_sampler, no_shader, plat_now_ns, virtual_bytes};
 
 static const uint32_t VISIBLE = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
 static const uint32_t GPU_ONLY = NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
@@ -169,7 +188,7 @@ static void read_run(void *arg) {
         for (uint32_t level = 0; level < r->v->d.levels; level++) {
             uint32_t w = r->v->d.width >> level ? r->v->d.width >> level : 1;
             uint32_t h = r->v->d.height >> level ? r->v->d.height >> level : 1;
-            VkBufferImageCopy c = {off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1}, {0, 0, 0}, {w, h, 1}};
+            VkBufferImageCopy c = {off, 0, 0, {tv->aspect, level, layer, 1}, {0, 0, 0}, {w, h, 1}};
             vkCmdCopyImageToBuffer(cb, tv->image, VK_IMAGE_LAYOUT_GENERAL, b.buf, 1, &c);
             off += level_bytes(r->v, level);
         }
@@ -342,6 +361,28 @@ static void scribble(const NvnTexView *v, uint64_t seed) {
     g_rng = seed;
     uint8_t *p = (uint8_t *)(uintptr_t)v->gpu;
     for (uint64_t i = 0; i < v->L.size; i += 97) p[i] = next_byte();
+}
+
+// A change in any lane, the last word or the short tail must invalidate just its own chunk.
+static void t_hash_chunks(Cpu *c) {
+    (void)c;
+    enum { N = VK_TEX_HASH_CHUNK + 79 };
+    static uint8_t storage[N + 2];
+    uint8_t *data = storage + 1;
+    uint64_t before[2], after[2];
+    CHECK_EQ(vk_tex_hash_chunks(data, N, before), 2);
+    for (unsigned i = VK_TEX_HASH_CHUNK - 64; i < N; i++) {
+        data[i] ^= 1;
+        vk_tex_hash_chunks(data, N, after);
+        unsigned changed = i / VK_TEX_HASH_CHUNK;
+        CHECK(after[changed] != before[changed]);
+        CHECK_EQ(after[1 - changed], before[1 - changed]);
+        data[i] ^= 1;
+    }
+    data[N] ^= 1;
+    vk_tex_hash_chunks(data, N, after);
+    data[N] ^= 1;
+    CHECK(!memcmp(before, after, sizeof before));
 }
 
 static void t_changed(Cpu *c) {
@@ -553,17 +594,200 @@ static void t_restart(Cpu *c) {
     NvnTexView a = tex_at(&p, 0, NVN_FORMAT_RGBA_ASTC_6x5, 128, 128, 1, 2), ra = tex_at(&r, 0, a.d.format, 128, 128, 1, 2);
     copy_bytes(&ra, &a);
     registered(be, 1, &a), describe(be, 2, &ra);
+    NvnTexView depth = tex_at(&p, 1, NVN_FORMAT_DEPTH32F, 128, 128, 1, 1);
+    describe(be, 3, &depth);
     present(), job(be);
     CHECK(same_picture(1, 2));
     VkTexPrefetchCounts n = counts();
     CHECK_EQ(n.registered, 0);
+    CHECK_EQ(n.depth_queued, 0);
     CHECK_EQ(n.queued, 0);
     CHECK_EQ(n.helpers, 0);
     if (base >= 0) CHECK_EQ(helpers_alive(), 0);
     stop(be);
 }
 
+// doc: docs/dev/reference/vk-formats.md#virtual-textures
+static void t_paged(Cpu *c) {
+    (void)c;
+    const GfxBackend *be = start("gfx-vk-virtual-textures", 0, 1);
+    if (!be) return;
+    uint64_t messages = vk_backend_validation_count();
+    GfxPool gpu = pool_new(970, GPU_ONLY, 1), ref = pool_new(971, VISIBLE, 2);
+    be->pool(&gpu, 1), be->pool(&ref, 1);
+    paged = gpu.gpu;
+    for (int i = 0; i < 9; i++) {
+        // The 512 KiB RGBA8 images occupy exactly eight pages. Test tail bytes, holes, layers/mips
+        // and an all-zero compressed storage whose encoded blocks must survive unchanged.
+        int bc = i == 6;
+        NvnTexView v = tex_at(&gpu, i, bc ? NVN_FORMAT_RGBA_DXT1 : NVN_FORMAT_RGBA8,
+                              bc ? 1024 : i == 5 ? 128 : 512, bc ? 1024 : i == 5 ? 128 : 256,
+                              i == 5 ? 3 : 1, i == 5 ? 4 : 1);
+        if (bc) CHECK_EQ(v.L.size, SLOT);
+        if (i >= 7) {   // The small render targets at court entry have a second level on a separate page.
+            v = tex_at(&gpu, i, NVN_FORMAT_RGBA8_SRGB, 128, 128, 1, 2);
+            CHECK(v.L.size > NVN_SPARSE_PAGE && v.L.size < 2 * NVN_SPARSE_PAGE);
+        }
+        NvnTexView reference = v;
+        reference.gpu = ref.gpu + (uint64_t)i * SLOT;
+        uint8_t *dst = (uint8_t *)(uintptr_t)reference.gpu;
+        memset(dst, 0, SLOT);
+        if (i < 3 || i == 5)
+            for (size_t b = 0; b < v.L.size; b++) dst[b] = (uint8_t)(b / NVN_SPARSE_PAGE * 7 + b + 1);
+        if (i == 3) dst[SLOT - 1] = 0x55;
+        if (i == 8) dst[v.L.size - 1] = 0x55;
+        for (uint64_t k = 0; k < SLOT; k += NVN_SPARSE_PAGE) {
+            uint8_t *page = host_of(v.gpu + k, NULL);
+            if (page) memcpy(page, dst + k, NVN_SPARSE_PAGE);
+            else memset(dst + k, 0, NVN_SPARSE_PAGE);
+        }
+        // Start inside a page and ask for more than the slot. This exercises a non-aligned head,
+        // partial final mips, a hole in the middle or at the beginning, and clamping at the pool end.
+        uint64_t head = NVN_SPARSE_PAGE - 13;
+        VkTexSource span = vk_tex_source(v.gpu + head, SLOT, 0);
+        CHECK_EQ(span.size, SLOT - head);
+        CHECK(span.data && !memcmp(span.data, dst + head, SLOT - head));
+        CHECK(!span.zero);
+        free(span.owned);
+        if (i == 3 || i == 4) {
+            span = vk_tex_source(v.gpu + head, SLOT - head, 1);
+            CHECK_EQ(span.zero, i == 4);
+            CHECK(i == 4 ? !span.data && !span.owned : span.data && !memcmp(span.data, dst + head, SLOT - head));
+            free(span.owned);
+        }
+        uint32_t id = (uint32_t)i + 1;
+        describe(be, id, &v), describe(be, id + 16, &reference);
+        uint64_t before = vk_tex_upload_total();
+        CHECK(same_picture(id, id + 16));
+        uint64_t copies = i == 4 || i == 7 ? 1 : 2;   // only zero GPU-only uncompressed storage can be cleared
+        CHECK_EQ(vk_tex_upload_total() - before, copies * vk_tex_contents_size(&v));
+    }
+    CHECK_EQ(vk_backend_validation_count(), messages);
+    stop(be);
+    paged = 0;
+}
+
+// The original nonzero contents must survive outside the first clear, including other levels and layers.
+// doc: docs/dev/reference/vk-backend.md#transfers-reports-and-events
+static void t_first_clear(Cpu *c) {
+    (void)c;
+    const GfxBackend *be = start("gfx-vk-first-clear", 0, 1);
+    if (!be) return;
+    uint64_t messages = vk_backend_validation_count();
+    GfxPool gpu = pool_new(972, GPU_ONLY, 1);
+    be->pool(&gpu, 1);
+    for (int i = 0; i < 6; i++) {
+        int partial = i == 1, all_layers = i == 4;
+        uint32_t layers = i == 2 || i == 4 || i == 5 ? 2 : 1;
+        uint32_t levels = i == 3 ? 3 : 1;
+        NvnTexView v = tex_at(&gpu, i, NVN_FORMAT_RGBA8, 64, 64, layers, levels);
+        memset((void *)(uintptr_t)v.gpu, 0x33, v.L.size);
+        uint32_t id = (uint32_t)i + 1;
+        describe(be, id, &v);
+        NvnTexView sub = v;
+        if (i == 5) sub.min_layer = 1, sub.num_layers = 1;
+        if (i == 3) sub.num_levels = 1;
+        describe(be, id + 8, &sub);
+        struct {
+            NvnOp op;
+            uint64_t view;
+            int32_t region[6];
+            float color[4];
+            uint64_t mask;
+        } cmd = {{NVN_ID_nvnCommandBufferClearTexture, 8, NVN_OP_RESOLVED}, id + 8,
+                 {partial ? 32 : 0, 0, 0, partial ? 32 : 64, 64, all_layers ? 2 : 1}, {1, 1, 1, 1}, 15};
+        uint64_t before = vk_tex_upload_total();
+        GfxSubmit submit = {1, {(const uint8_t *)&cmd, sizeof cmd, 1}};
+        be->submit(&submit);
+        CHECK(be->wait(be->fence(), 10 * SECOND));
+        uint64_t n;
+        uint8_t *out = read_image(id, &n);
+        CHECK(out && n == vk_tex_contents_size(&v));
+        int same = 1;
+        for (uint64_t j = 0; out && j < n; j++) {
+            int painted = i == 5 ? j >= 64 * 64 * 4 : all_layers || j < 64 * 64 * 4;
+            if (partial && j / 4 % 64 < 32) painted = 0;
+            if (out[j] != (painted ? 0xff : 0x33)) same = 0;
+        }
+        CHECK(same);
+        CHECK_EQ(vk_tex_upload_total() - before, i == 0 || all_layers ? 0 : n);
+        free(out);
+    }
+    CHECK_EQ(vk_backend_validation_count(), messages);
+    stop(be);
+}
+
+// doc: docs/dev/reference/vk-formats.md#depth-images
+static void t_depth(Cpu *c) {
+    (void)c;
+    const GfxBackend *be = start("gfx-vk-prefetch-depth", 1, 2);
+    if (!be) return;
+    uint64_t messages = vk_backend_validation_count();
+    GfxPool p = pool_new(973, GPU_ONLY, 1);
+    be->pool(&p, 1);
+    VkTexPrefetchTest t = {.hold_depth = 1, .vram_permille = 100000, .drop_after = 3};
+    vk_tex_prefetch_test_set(&t);
+    NvnTexView a = tex_at(&p, 0, NVN_FORMAT_DEPTH32F, 128, 128, 1, 1);
+    NvnTexView b = tex_at(&p, 1, NVN_FORMAT_DEPTH32F, 128, 128, 1, 1);
+    NvnTexView other = tex_at(&p, 2, NVN_FORMAT_DEPTH32F, 64, 64, 1, 1);
+    NvnTexView layers = tex_at(&p, 3, NVN_FORMAT_DEPTH32F, 128, 128, 2, 1);
+    NvnTexView levels = tex_at(&p, 4, NVN_FORMAT_DEPTH32F, 128, 128, 1, 2);
+    describe(be, 1, &a), describe(be, 4, &layers), describe(be, 5, &levels);
+    CHECK_EQ(counts().depth_queued, 1);
+    // First use cancels the held hint and supplies a block with room for the next images.
+    uint64_t n;
+    uint8_t *bytes = read_image(1, &n);
+    CHECK(bytes && n == 128 * 128 * 4 && !bytes[0] && !memcmp(bytes, bytes + 1, (size_t)n - 1));
+    free(bytes);
+    CHECK_EQ(counts().depth_missed, 1);
+    CHECK(vk_tex_prefetch_idle(10 * SECOND));
+    t.hold_depth = 0;
+    vk_tex_prefetch_test_set(&t);
+    describe(be, 2, &b);
+    CHECK(vk_tex_prefetch_idle(10 * SECOND));
+    VkTexPrefetchCounts ready = counts();
+    CHECK_EQ(ready.depth_made, 1);
+    CHECK(ready.depth_held > 0 && ready.depth_held == ready.depth_peak);
+    t.hold_depth = 1;
+    vk_tex_prefetch_test_set(&t);
+    describe(be, 3, &other);
+    bytes = read_image(3, &n);
+    CHECK(bytes && n == 64 * 64 * 4);
+    free(bytes);
+    CHECK_EQ(counts().depth_taken, 0);
+    CHECK_EQ(counts().depth_held, ready.depth_held);
+    CHECK(same_picture(1, 2));
+    CHECK_EQ(counts().depth_taken, 1);
+    CHECK_EQ(counts().depth_held, 0);
+
+    t.hold_depth = 0, t.cap = 1;   // no room, ordinary creation remains available
+    vk_tex_prefetch_test_set(&t);
+    vk_tex_prefetch_depth(&a);
+    CHECK(vk_tex_prefetch_idle(10 * SECOND));
+    CHECK_EQ(counts().depth_failed, 1);
+    t.cap = 0;
+    vk_tex_prefetch_test_set(&t);
+    vk_tex_prefetch_depth(&a);
+    CHECK(vk_tex_prefetch_idle(10 * SECOND));
+    present(), present();
+    CHECK_EQ(counts().depth_expired, 0);
+    present();
+    CHECK_EQ(counts().depth_expired, 1);
+    CHECK_EQ(counts().depth_held, 0);
+    vk_tex_prefetch_depth(&a);   // a ready image at shutdown belongs to the reserve
+    CHECK(vk_tex_prefetch_idle(10 * SECOND));
+    CHECK(counts().depth_held > 0);
+    CHECK_EQ(vk_backend_validation_count(), messages);
+    stop(be);
+    CHECK_EQ(counts().depth_held, 0);
+    CHECK_EQ(vk_backend_validation_count(), messages);
+}
+
 const SelfTest st_vk_prefetch[] = {
+    {"gfx-vk-prefetch-depth", NULL, t_depth},
+    {"gfx-vk-first-clear", NULL, t_first_clear},
+    {"gfx-vk-virtual-textures", NULL, t_paged},
+    {"gfx-vk-hash-chunks", NULL, t_hash_chunks},
     {"gfx-vk-prefetch-same", NULL, t_same},
     {"gfx-vk-prefetch-changed", NULL, t_changed},
     {"gfx-vk-prefetch-gone", NULL, t_gone},

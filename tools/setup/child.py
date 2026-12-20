@@ -30,6 +30,7 @@ from tools.setup.step import Context  # noqa: E402
 
 def main(argv: list[str]) -> int:
     host.die_with_parent()
+    host.lower_priority()
     if os.name != "nt":   # stopped by the runner or its end: take every process of this step with it
         signal.signal(signal.SIGTERM, lambda *_: os.killpg(0, signal.SIGKILL))
     channel = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")

@@ -238,16 +238,20 @@ void plat_lib_close(void *lib);
 
 // ---- a window for the picture (the Vulkan back end's present thread). The window never captures the mouse or grabs
 // the keyboard and never changes display settings; it takes the focus when it opens only when asked
-// (plat_window_focus_on_open); it goes full screen (borderless, over its monitor) only when asked; the thread that
-// opened it pumps its events. doc: docs/dev/reference/vk-present.md#the-window
+// (plat_window_focus_on_open); it goes full screen (borderless, over its monitor) only when asked. The presenter
+// polls for close. Win32 dispatches on its own thread, X11 on the caller.
+// doc: docs/dev/reference/window.md#window-thread
 typedef struct PlatWindow PlatWindow;
 // A window whose drawable area is w x h pixels (smaller when the screen's work area is), with title. NULL when the
 // system has no display (why says so).
 PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t cap);
-int plat_window_pump(PlatWindow *w);        // handles pending events; 0 once the user closed it
+int plat_window_pump(PlatWindow *w);        // polls events and cursor state, 0 once the user closed it
+#ifdef _WIN32
+int plat_window_test_messages(PlatWindow *w);   // window-owner self-test: F8, focus loss, close
+#endif
 void plat_window_size(PlatWindow *w, int *width, int *height);   // the drawable area now
 int plat_window_focused(PlatWindow *w);     // 1 while it has the keyboard focus (input reads only then)
-// Window thread only. Rates are millihertz, zero when the platform cannot identify them.
+// Present thread only. Rates are millihertz, zero when the platform cannot identify them.
 typedef enum { PLAT_VRR_UNKNOWN, PLAT_VRR_ON, PLAT_VRR_OFF } PlatVrr;
 typedef struct {
     char name[40];
@@ -336,14 +340,17 @@ typedef enum {
     PLAT_KEY_COUNT
 } PlatKey;
 int plat_key_down(PlatKey k);   // 1 while k is held in the focused window
+void plat_keys_sample(uint8_t down[PLAT_KEY_COUNT]);   // HID only: held keys and presses since its last sample
 void plat_key_set(PlatKey k, int down);   // the window's own key messages (and the self-tests) report a key
-// fn(ctx, k) at each press of a key (not at its repeats), on the thread that reports it (the window's pump: the
-// present thread): it must not block. One observer (the settings menu's F1 and F11); NULL: none.
+// fn(ctx, k) at each press of a key (not at its repeats), on the thread reporting it. The observer must
+// not block or replace itself. One observer (the settings menu's F1, F10 and F11); NULL: none.
 void plat_key_observe(void (*fn)(void *ctx, PlatKey k), void *ctx);
 void plat_keys_release(void);   // every key let go (the window lost the focus)
 // 1 while the picture's window has the keyboard focus, and in a run with no window (null graphics, the self-tests):
 // gamepads, which the system lets every program read, count for the game only then. Read from any thread.
 int plat_input_focused(void);
+// Zero in the background. Changes even if focus left and returned between two polls.
+uint64_t plat_input_session(void);
 
 // ---- process
 // Runs a program (argv[0], searched on PATH) in cwd (NULL: this one) and waits for it; its output (stdout and stderr)

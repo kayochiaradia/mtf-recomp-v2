@@ -96,6 +96,10 @@ typedef uint32_t __attribute__((aligned(1), may_alias)) u32u;
 typedef uint64_t __attribute__((aligned(1), may_alias)) u64u;
 typedef uint8_t __attribute__((may_alias)) u8a;
 
+// The verified adaptive resolution test retains its original early return at fixed scene scale.
+// doc: docs/dev/reference/vi.md#native-render-resolution
+extern int rt_scene_scale_fixed;
+
 // The marked guest loop also carries a driver session when the TSV writer is off.
 extern int frame_link_enabled, frame_link_latency;
 #define RT_FRAME_LINK_ON() __builtin_expect(__atomic_load_n(&frame_link_enabled, __ATOMIC_ACQUIRE) || \

@@ -142,8 +142,7 @@ static void t_pad_script(Cpu *c) {
 }
 
 // ---- the keyboard and gamepad maps
-static int g_keys[PLAT_KEY_COUNT];
-static int test_key_down(PlatKey k) { return g_keys[k]; }
+static uint8_t g_keys[PLAT_KEY_COUNT];
 
 static void t_maps(Cpu *c) {
     (void)c;
@@ -153,23 +152,23 @@ static void t_maps(Cpu *c) {
     CHECK(pad_map_keyboard("default", &m, why, sizeof why));
     memset(g_keys, 0, sizeof g_keys);
     g_keys[PLAT_KEY_W] = g_keys[PLAT_KEY_D] = g_keys[PLAT_KEY_L] = g_keys[PLAT_KEY_UP] = 1;
-    pad_map_keys_sample(&m, test_key_down, &s);
+    pad_map_keys_sample(&m, g_keys, &s);
     CHECK_EQ(s.buttons, PAD_A | PAD_UP);
     CHECK_EQ(s.lx, PAD_STICK_MAX);
     CHECK_EQ(s.ly, PAD_STICK_MAX);   // npad.c holds the diagonal inside the stick's circle
     g_keys[PLAT_KEY_S] = 1;          // up and down together cancel
-    pad_map_keys_sample(&m, test_key_down, &s);
+    pad_map_keys_sample(&m, g_keys, &s);
     CHECK_EQ(s.ly, 0);
     memset(g_keys, 0, sizeof g_keys);
     g_keys[PLAT_KEY_ENTER] = g_keys[PLAT_KEY_ESCAPE] = g_keys[PLAT_KEY_K] = 1;
-    pad_map_keys_sample(&m, test_key_down, &s);
+    pad_map_keys_sample(&m, g_keys, &s);
     CHECK_EQ(s.buttons, PAD_A | PAD_PLUS | PAD_B);
     // the option's changes: A on SPACE only, B on no key
     CHECK(pad_map_keyboard("A=SPACE,B=none", &m, why, sizeof why));
-    pad_map_keys_sample(&m, test_key_down, &s);
+    pad_map_keys_sample(&m, g_keys, &s);
     CHECK_EQ(s.buttons, PAD_PLUS);
     g_keys[PLAT_KEY_SPACE] = 1;
-    pad_map_keys_sample(&m, test_key_down, &s);
+    pad_map_keys_sample(&m, g_keys, &s);
     CHECK_EQ(s.buttons, PAD_PLUS | PAD_A);
     CHECK(!pad_map_keyboard("A=NOKEY", &m, why, sizeof why));
     CHECK(!pad_map_keyboard("JUMP=SPACE", &m, why, sizeof why));
@@ -1336,7 +1335,7 @@ static void t_choices(Cpu *c) {
     // automatic: the order of connection (the console's)
     npad_test_reset();
     app_setup();
-    npad_choices_settle();
+    npad_choices_settle(0);
     npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
     CHECK(on_npad(0, "pad A") && on_npad(1, "pad B"));
     npad_device_remove(d[0]), npad_device_remove(d[1]);
@@ -1348,7 +1347,7 @@ static void t_choices(Cpu *c) {
     npad_device_add(d[0], NPAD_JOIN_OWN);
     CHECK(on_npad(1, "pad A") && hid_npad_style(0) == 0);
     npad_device_add(d[3], NPAD_JOIN_OWN);
-    npad_choices_settle();
+    npad_choices_settle(0);
     CHECK(on_npad(0, "pad X") && on_npad(1, "pad A"));
     CHECK_EQ(tp[3].player, 1);
     CHECK_EQ(tp[0].player, 2);
@@ -1375,7 +1374,7 @@ static void t_choices(Cpu *c) {
     npad_choose(2, NPAD_CHOICE_DEVICE, IDS[4]);
     npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
     CHECK(on_npad(0, "pad A") && on_npad(2, "pad B") && hid_npad_style(1) == 0);
-    npad_choices_settle();
+    npad_choices_settle(0);
     CHECK(on_npad(0, "pad A") && on_npad(1, "pad B") && hid_npad_style(2) == 0);
     // pad Z connects later: its npad is held, so it takes the next free one; from then on No2 is kept for it
     npad_device_add(d[4], NPAD_JOIN_OWN);
@@ -1396,7 +1395,7 @@ static void t_choices(Cpu *c) {
     PadDevice *kb = test_pad("keys", &kt);
     snprintf(kb->id, sizeof kb->id, "keyboard");
     npad_device_add(kb, NPAD_JOIN_OWN);   // input_start adds the keyboard before the gamepads are found
-    npad_choices_settle();
+    npad_choices_settle(0);
     npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
     CHECK(on_npad(2, "keys") && on_npad(0, "pad A") && on_npad(3, "pad B") && hid_npad_style(1) == 0);
     npad_device_remove(kb), npad_device_remove(d[0]), npad_device_remove(d[1]);
@@ -1405,7 +1404,7 @@ static void t_choices(Cpu *c) {
     npad_test_reset();
     app_setup();
     npad_choose(1, NPAD_CHOICE_NONE, NULL);
-    npad_choices_settle();
+    npad_choices_settle(0);
     npad_device_add(kb, NPAD_JOIN_PLAYER1);
     CHECK_EQ(hid_npad_style(0), 0);
     npad_device_add(d[0], NPAD_JOIN_OWN);
@@ -1458,6 +1457,9 @@ static void t_look(Cpu *c) {
     PadDevice *kbd = pad_keyboard_new("default");
     npad_device_add(kbd, NPAD_JOIN_PLAYER1);
     npad_tick(0);
+    CHECK_EQ(input_wait_start_controllers(0), 0);
+    npad_choices_settle(1);
+    CHECK_EQ(input_wait_start_controllers(5), 0);   // only the idle feeder after the first SDL scans
     CHECK_EQ(calls, 1);
     CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
     input_player1_look(&l);
@@ -1470,6 +1472,7 @@ static void t_look(Cpu *c) {
     PadDevice *d = pad_gamepad_new(&ds->d, &src, GP_FACE_LABEL);
     npad_device_add(d, NPAD_JOIN_OWN);
     npad_tick(4 * MS);
+    CHECK_EQ(input_wait_start_controllers(0), 1);   // the late physical pad is now the first player
     CHECK_EQ(calls, 2);
     CHECK(look_is("DualSense", 0, 0));
     npad_tick(8 * MS);
@@ -1502,18 +1505,238 @@ static void t_look(Cpu *c) {
     npad_tick(28 * MS);
     CHECK(look_is(NULL, 0, 0));
     CHECK_EQ(calls, 8);
-    // the controllers present at the start: not known until the gamepads' first scans settle the choices
-    CHECK_EQ(input_wait_start_controllers(0), 0);
-    CHECK_EQ(input_wait_start_controllers(5), 0);
-    npad_choices_settle();
     CHECK_EQ(input_wait_start_controllers(0), 1);
     npad_test_reset();
+    TestPad keys;
+    PadDevice *feeder = test_pad("keyboard feeder", &keys);
+    feeder->family = PAD_FAMILY_KEYBOARD;
+    app_setup();
+    npad_device_add(feeder, NPAD_JOIN_PLAYER1);
+    npad_choices_settle(1);
+    npad_tick(0);
+    CHECK_EQ(input_wait_start_controllers(0), 0);
+    keys.s.buttons = PAD_A;
+    npad_tick(4 * MS);
+    keys.s.buttons = 0;
+    npad_tick(8 * MS);
+    CHECK_EQ(input_wait_start_controllers(0), 1);   // even a released mapped key identifies the keyboard
+    npad_test_reset();
+    app_setup();
+    npad_device_add(feeder, NPAD_JOIN_PLAYER1);
+    npad_choices_settle(0);   // SDL disabled or unavailable
+    CHECK_EQ(input_wait_start_controllers(0), 1);
+    npad_test_reset();
+    free(feeder);
     pad_gamepad_free(d), pad_gamepad_free(jp);
     free(kbd->state), free(kbd);
     free(script->state), free(script);
 }
 
+// doc: docs/dev/reference/input.md#the-keyboard, docs/dev/reference/input.md#gamepads
+static void t_short_presses(Cpu *c) {
+    (void)c;
+    uint8_t keys[PLAT_KEY_COUNT];
+    KeyMap map;
+    char why[128];
+    PadState pad;
+    CHECK(pad_map_keyboard("A=Q,B=Q", &map, why, sizeof why));
+    plat_keys_release();
+    plat_key_set(PLAT_KEY_Q, 1);
+    plat_key_set(PLAT_KEY_Q, 0);
+    CHECK(!plat_key_down(PLAT_KEY_Q));
+    plat_keys_sample(keys);
+    pad_map_keys_sample(&map, keys, &pad);
+    CHECK_EQ(pad.buttons & (PAD_A | PAD_B), PAD_A | PAD_B);
+    plat_keys_sample(keys);
+    CHECK(!keys[PLAT_KEY_Q]);
+    plat_key_set(PLAT_KEY_Q, 1);
+    plat_keys_sample(keys);
+    CHECK(keys[PLAT_KEY_Q]);
+    plat_key_set(PLAT_KEY_Q, 1);   // a repeat, followed by a release
+    plat_key_set(PLAT_KEY_Q, 0);
+    plat_keys_sample(keys);
+    CHECK(!keys[PLAT_KEY_Q]);
+    plat_key_set(PLAT_KEY_Q, 1);
+    plat_keys_release();
+    plat_keys_sample(keys);
+    CHECK(!keys[PLAT_KEY_Q]);
+
+    GpSamples samples = {0};
+    GpReading down = {.connected = 1, .raw = {.buttons = 1u << GP_EAST, .lx = 26000,
+                      .lt = GP_TRIGGER_PRESS + 1, .rt = GP_TRIGGER_PRESS}, .motion_valid = 1};
+    GpReading up = {.connected = 1, .battery_percent = 42}, r;
+    gp_samples_publish(&samples, &down, 1);
+    gp_samples_publish(&samples, &up, 1);
+    gp_samples_read(&samples, &r, 1);
+    CHECK_EQ(r.raw.buttons, down.raw.buttons);
+    CHECK_EQ(r.raw.lt, GP_TRIGGER_PRESS + 1);
+    CHECK_EQ(r.raw.rt, 0);
+    CHECK(!r.motion_valid && !r.raw.lx && r.battery_percent == 42);
+    gp_samples_read(&samples, &r, 1);
+    CHECK(!r.raw.buttons && !r.raw.lt);
+    gp_samples_publish(&samples, &down, 1);
+    gp_samples_read(&samples, &r, 1);
+    CHECK(r.raw.buttons && r.raw.lx && r.motion_valid);
+    gp_samples_publish(&samples, &down, 1);
+    gp_samples_publish(&samples, &up, 1);
+    gp_samples_read(&samples, &r, 1);
+    CHECK(!r.raw.buttons && !r.raw.lt);
+    gp_samples_publish(&samples, &down, 1);
+    gp_samples_read(&samples, &r, 0);   // focus lost before the next poll
+    CHECK(r.connected && !r.raw.buttons && !r.raw.lx && !r.motion_valid && !r.raw.lt);
+    gp_samples_read(&samples, &r, 1);
+    CHECK(!r.raw.buttons && !r.raw.lt);
+    gp_samples_publish(&samples, &down, 1);
+    gp_samples_publish(&samples, &(GpReading){0}, 1);
+    gp_samples_publish(&samples, &up, 1);
+    gp_samples_read(&samples, &r, 1);
+    CHECK(r.connected && !r.raw.buttons && !r.raw.lt);
+    gp_samples_publish(&samples, &down, 1);
+    gp_samples_read(&samples, &r, 2);   // lost and regained focus between samples
+    CHECK(r.connected && !r.raw.buttons && !r.raw.lt && !r.raw.lx && !r.motion_valid);
+    gp_samples_publish(&samples, &down, 2);
+    gp_samples_publish(&samples, &up, 3);   // same transition between SDL polls
+    gp_samples_read(&samples, &r, 3);
+    CHECK(!r.raw.buttons && !r.raw.lt && r.battery_percent == 42);
+    gp_samples_publish(&samples, &down, 3);
+    gp_samples_read(&samples, &r, 3);
+    CHECK(r.raw.buttons && r.raw.lt && r.motion_valid);
+}
+
+typedef struct {
+    InputSample last;
+    int calls;
+} FilterLog;
+
+static int record_filter(void *ctx, const InputSample *s) {
+    FilterLog *log = ctx;
+    log->last = *s;
+    log->calls++;
+    return 1;
+}
+
+// doc: docs/dev/reference/input.md#the-menus-hold
+static void t_filter_disconnect(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    FilterLog menu = {0}, next = {0};
+    input_filter_set(record_filter, &menu);
+    TestPad tp;
+    PadDevice *d = test_pad("menu pad", &tp);
+    tp.s.buttons = PAD_PLUS | PAD_MINUS;
+    tp.s.ly = 24000;
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_tick(MS);
+    CHECK(menu.last.connected && menu.last.buttons == tp.s.buttons && menu.last.ly == tp.s.ly);
+    int slot = menu.last.slot;
+    npad_device_remove(d);   // removed by a scan between two HID rounds
+    CHECK_EQ(menu.calls, 2);
+    CHECK(menu.last.slot == slot && !menu.last.connected && !menu.last.buttons && !menu.last.ly);
+    input_filter_set(record_filter, &next);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_tick(2 * MS);
+    CHECK(next.last.slot == slot && next.last.connected && next.last.buttons == tp.s.buttons);
+    tp.s.connected = 0;   // reported by a device while its last values still say held
+    npad_tick(3 * MS);
+    CHECK(!next.last.connected && !next.last.buttons && !next.last.ly);
+    npad_tick(4 * MS);
+    npad_device_remove(d);
+    CHECK_EQ(next.calls, 2);
+    CHECK_EQ(menu.calls, 2);
+    input_filter_set(NULL, NULL);
+    tp.s.connected = 1;
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_tick(5 * MS);
+    npad_device_remove(d);
+    CHECK_EQ(next.calls, 2);
+
+    // A split can use a lower slot freed by a different device. Only the first entry is sampled.
+    npad_test_reset();
+    TestPad pair_pad;
+    PadDevice *pair = kind_pad("menu pair", &pair_pad, PAD_KIND_JOY_PAIR);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_device_add(pair, NPAD_JOIN_OWN);
+    npad_device_remove(d);
+    app_setup();
+    input_filter_set(record_filter, &next);
+    pair_pad.s.buttons = PAD_UP;
+    npad_tick(6 * MS);
+    CHECK(next.last.connected && next.last.slot == 1 && next.last.buttons == PAD_UP);
+    uint32_t to = 0;
+    CHECK_EQ(hid_npad_joy_single(0, 0, &to), 1);
+    CHECK(!next.last.connected && next.last.slot == 1 && !next.last.buttons);
+    npad_tick(7 * MS);
+    CHECK(next.last.connected && next.last.slot == 0);
+    CHECK_EQ(hid_npad_merge(0, to), 0);
+    CHECK(!next.last.connected && next.last.slot == 0);
+    input_filter_set(NULL, NULL);
+    npad_device_remove(pair);
+    free(pair);
+    free(d);
+    npad_test_reset();
+}
+
+// doc: docs/dev/reference/input.md#session-order
+static void t_order(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    app_setup();
+    TestPad state[5];
+    PadDevice *pads[5];
+    InputSeats seats;
+    for (int i = 0; i < 5; i++) {
+        pads[i] = test_pad("Same Model", &state[i]);
+        snprintf(pads[i]->id, sizeof pads[i]->id, "script%d", i + 1);
+        if (i < 4) npad_device_add(pads[i], NPAD_JOIN_OWN);
+    }
+    state[3].s.buttons = PAD_A;
+    npad_tick(0);
+    input_seats(&seats);
+    for (int i = 0; i < 4; i++) {
+        CHECK(seats.seat[i].occupied && seats.seat[i].movable);
+        CHECK_EQ(seats.seat[i].pressed, i == 3);
+    }
+    CHECK(!input_move(4, 0, seats.generation) && !input_move(1, -1, seats.generation));
+    CHECK(!input_move(0, 0, seats.generation));
+    npad_applet_hold(1);
+    CHECK(!input_move(0, 3, seats.generation));
+    npad_applet_hold(0);
+    CHECK(input_move(3, 0, seats.generation));
+    CHECK(!input_move(0, 1, seats.generation));
+    CHECK_EQ(state[0].player, 4);
+    CHECK_EQ(state[3].player, 1);
+    CHECK_EQ(state[3].vibrations, 2);
+    CHECK_EQ(state[0].vibrations, 2);
+    CHECK(npad_player1_device() == pads[3]);
+    npad_tick(4 * MS);
+    Common e;
+    CHECK(newest(0, 0x28, &e) && e.buttons == PAD_A);
+    CHECK(newest(3, 0x28, &e) && !e.buttons);
+    input_seats(&seats);
+    npad_device_remove(pads[3]);
+    CHECK(!input_move(1, 2, seats.generation));
+    npad_device_add(pads[4], NPAD_JOIN_OWN);
+    input_seats(&seats);
+    CHECK(!seats.seat[0].occupied && !seats.seat[0].movable && !state[4].player);
+    npad_device_add(pads[3], NPAD_JOIN_OWN);
+    CHECK_EQ(state[3].player, 1);
+    CHECK_EQ(state[1].player, 2);
+    CHECK_EQ(state[2].player, 3);
+    npad_device_remove(pads[4]);
+    npad_device_remove(pads[1]);
+    input_seats(&seats);
+    CHECK(input_move(2, 1, seats.generation));
+    CHECK_EQ(state[2].player, 2);
+    npad_device_add(pads[1], NPAD_JOIN_OWN);
+    CHECK_EQ(state[1].player, 3);
+    for (int i = 0; i < 5; i++) npad_device_remove(pads[i]), free(pads[i]);
+    npad_test_reset();
+}
+
 const SelfTest st_input[] = {
+    {"input-session-order", NULL, t_order},
+    {"input-filter-disconnect", NULL, t_filter_disconnect},
+    {"input-short-presses", NULL, t_short_presses},
     {"input-pad-script", NULL, t_pad_script},
     {"input-maps", NULL, t_maps},
     {"input-hid-shmem", NULL, t_hid_shmem},

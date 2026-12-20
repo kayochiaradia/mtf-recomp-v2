@@ -15,8 +15,8 @@ typedef struct SaveFs SaveFs;
 typedef struct SaveFile SaveFile;
 
 // The save in folder dir (made, empty, when missing; a crash's leftovers cleaned): its last commit becomes the
-// working copy. TargetLocked while the save is open already (the console mounts a save once); a fatal error when the
-// folder cannot be prepared on the host.
+// working copy. TargetLocked while already open. The service treats TargetNotFound (cannot prepare the store)
+// and TooLongPath as host failures so the game cannot replace an unreadable save with an empty one.
 uint32_t save_open(const char *dir, SaveFs **out);
 void save_close(SaveFs *s);   // the working copy's changes since the last commit are dropped, as on the console
 uint32_t save_commit(SaveFs *s);

@@ -13,11 +13,11 @@ frame ring), `input` (the controllers' hold, the keyboard map) and the interface
 | `ui_theme.h` | The mock's colours, sizes and spacing; the performance monitor's (`UI_PERF_*`) |
 | `ui_image.c/.h` | The image sheet: the project's logo (`tools/brand/make_icon.py`) |
 | `ui_strings.c/.h` | The menu's texts by key in its language (`assets/strings`, compiled in) |
-| `ui_menu.c/.h` | The model: tabs, pages and links, items, focus, scroll, the two questions, actions on the settings |
+| `ui_menu.c/.h` | The model: tabs, pages and links, items, focus, scroll, session order, the two questions, actions on the settings |
 | `ui_pages.c/.h` | The pages the menu fills itself: the keyboard's keys, amiibo, About |
 | `ui_hd.c/.h` | The HD rumble page: RenHDrum's options laid out as its guide asks (the controller in use, the other controllers and the advanced rows behind a switch each, the test, the reset, the status and credit), from input's `pad_hd_page.h` |
 | `ui_upscale.c/.h` | The Graphics tab's upscaling rows beyond the table: each engine's status line under the Upscaler, each Upscaler quality's size, Native's name per engine (`ui.md#the-upscaling-rows`), through `gfx/backend/gfx_upscale.h` |
-| `ui_view.c/.h` | The model drawn with the theme: shade, header, tabs, list, detail pane, footer prompts, questions |
+| `ui_view.c/.h` | The themed startup progress view and settings menu with shade, header, tabs, list, detail pane, prompts and questions |
 | `ui_applet.c/.h` | The controller applet's screen: its view (`sdk/services/applet_controller.h`) drawn over the whole window, the players' cards, the prompts, the strap guide |
 | `ui_input.c/.h` | Keyboard, mouse and controllers to the model's actions; repeat; which device's prompts |
 | `ui_main.c/.h` | The menu's thread, what opens it, the game's focus, the controllers' hold, F11, restart now; the performance monitor's schedule, the controller applet's screen, F10 and its settings' appliers |

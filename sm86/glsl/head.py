@@ -167,6 +167,12 @@ def resources(b) -> list[str]:
             head.append(f"uint cb{n}w_at(uint i) {{ return i < uint(cb{n}w.w.length()) ? cb{n}w.w[i] : 0u; }}")
             binds.append({"binding": nb, "kind": "bank_words", "bank": n})
             nb += 1
+    if b.bank_indexed:
+        # All indexed loads in the checked set select among these bounded word views.
+        head.append("uint bank_load(uint slot, uint byte_addr) { switch (slot) {")
+        for n in sorted(b.cbufs_w):
+            head.append(f"case {n}u: return cb{n}w_at(byte_addr >> 2);")
+        head.append("default: return 0u; } }")
     for o in sorted(b.ssbos):
         head.append(f"layout(std430, binding = {nb}) buffer SB{o:x} {{ uint d[]; }} sb{o:x};")
         binds.append({"binding": nb, "kind": "storage", "address": {"bank": 0, "byte": o},

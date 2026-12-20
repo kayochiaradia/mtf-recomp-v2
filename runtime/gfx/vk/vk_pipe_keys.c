@@ -94,18 +94,17 @@ int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap) {
     return 1;
 }
 
-static void key_bytes(uint8_t out[32], const char *hex) {
-    for (int b = 0; b < 32; b++) {
-        unsigned v = 0;
-        sscanf(hex + 2 * b, "%2x", &v);
-        out[b] = (uint8_t)v;
-    }
+// All callers use VkShader.key, exactly 64 lowercase hex digits, checked by vk_shader_by_key or made from SHA-256.
+static unsigned nibble(char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
+
+void vk_keys_shader_bytes(uint8_t out[32], const char *hex) {
+    for (int b = 0; b < 32; b++) out[b] = (uint8_t)((nibble(hex[2 * b]) << 4) | nibble(hex[2 * b + 1]));
 }
 
 void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[6]) {
     memset(r, 0, sizeof *r);
     for (int i = 0; i < 5; i++)
-        if (st[i]) key_bytes(r->key[i], st[i]->key);
+        if (st[i]) vk_keys_shader_bytes(r->key[i], st[i]->key);
     r->state = *k;
     memset(r->state.shader, 0, sizeof r->state.shader);
     r->hash = rec_hash(r);
@@ -113,11 +112,21 @@ void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[6]) {
 
 void vk_keys_rec_make_compute(VkKeyRec *r, const VkShader *cs) {
     memset(r, 0, sizeof *r);
-    key_bytes(r->key[5], cs->key);
+    vk_keys_shader_bytes(r->key[5], cs->key);
     r->hash = rec_hash(r);
 }
 
 void vk_keys_rec_seal(VkKeyRec *r) { r->hash = rec_hash(r); }
+
+// Older runs kept the last patch size even on unrelated triangle draws. A valid compute record has no state.
+// doc: docs/dev/reference/vk-pipelines.md#made-ahead
+int vk_keys_normalize(VkKeyRec *r) {
+    VkGfxKey *k = &r->state;
+    if (!k->patch_points || k->patch_points == 3 || k->topology_class == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) return 0;
+    k->patch_points = 3;
+    vk_keys_rec_seal(r);
+    return 1;
+}
 
 // A version 1 record (five keys, the state, its own hash over 384 bytes) as a current one. 0 when its hash is wrong.
 static int legacy_rec(const uint8_t *src, VkKeyRec *r) {
@@ -163,10 +172,11 @@ int vk_keys_parse(const uint8_t *data, size_t size, VkKeyRec **out, size_t *n, u
         } else if (!vk_keys_rec_check(&r[*n], one, sizeof one)) {
             if (!*bad) snprintf(why, cap, "record %zu refused: %s", i, one);
             ++*bad, ok = 0;
-        } else if (!seen_add(set, r[*n].hash)) {
-            ok = 0, snprintf(why, cap, "record %zu repeats an earlier one", i);
         } else {
-            ++*n;
+            if (vk_keys_normalize(&r[*n]) && ok)
+                ok = 0, snprintf(why, cap, "an unused patch size from an earlier build");
+            if (seen_add(set, r[*n].hash)) ++*n;
+            else if (ok) ok = 0, snprintf(why, cap, "record %zu repeats an earlier one", i);
         }
     }
     free(set);

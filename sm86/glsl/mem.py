@@ -249,6 +249,19 @@ class MemOps:
         iv = next(v for k, v in i.f.items() if k.startswith("ConstBankAddress"))
         bank, off = (v for _, v in iv.slot_values)
         self.cbufs.add(bank)
+        if i.sym("mode") == "IS":
+            # The slot selector is separate from the byte offset. Treating the selector
+            # as an extra 64 KiB made every grass material read fall outside bank zero.
+            # doc: docs/dev/reference/sm86-translator.md#indexed-constant-banks
+            if sz != "32":
+                raise Unsupported(f"LDC.IS.{sz}")
+            self.bank_indexed = True
+            self.cbufs.add(1)
+            self.cbufs_w.update((bank, 1))
+            base = self.src_u(i, "a")
+            return self.dst(i, f"bank_load({bank}u + ({base} >> 16), ({base} & 65535u) + {off}u)")
+        if i.v("mode"):
+            raise Unsupported(f"LDC.{i.sym('mode')}")
         addr = f"({self.src_u(i, 'a')} + {off}u)"
         out, n = [], i.v("Rd")
         if sub:

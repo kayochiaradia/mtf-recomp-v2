@@ -18,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from _load import ROOT, load
 
@@ -27,6 +28,26 @@ synth = load("tools/build/synth_guest.py", "synth_guest")
 kits = build.runtime_kit      # the modules build.py itself uses (tools/build is on the path once it is loaded)
 link = build.link_game
 link_check = load("tools/build/link_check.py", "link_check")
+
+
+@unittest.skipUnless(os.name == "nt", "Windows Bash launchers")
+class BuildToolTests(unittest.TestCase):
+    def test_wsl_launchers_do_not_hide_native_bash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            aliases = [root / "Microsoft/WindowsApps", root / "System32"]
+            native, fallback = root / "custom", root / "Git/usr/bin"
+            for folder in [*aliases, native, fallback]:
+                folder.mkdir(parents=True)
+                (folder / "bash.exe").touch()
+            with patch.dict(os.environ, SystemRoot=temp, LOCALAPPDATA=temp, ProgramFiles=temp):
+                os.environ["PATH"] = os.pathsep.join(map(str, [*aliases, native]))
+                self.assertEqual(Path(build.deps._tool("bash")), native / "bash.exe")
+                os.environ["PATH"] = os.pathsep.join(map(str, aliases))
+                self.assertEqual(Path(build.deps._tool("bash")), fallback / "bash.exe")
+                (fallback / "bash.exe").unlink()
+                with self.assertRaises(build.deps.DepsError):
+                    build.deps._tool("bash")
 
 
 class LevelTests(unittest.TestCase):

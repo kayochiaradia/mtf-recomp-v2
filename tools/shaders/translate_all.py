@@ -53,16 +53,12 @@ from sm86.spirv.sdk import SdkMissing  # noqa: E402
 from sm86.spirv.shaderc import Shaderc  # noqa: E402
 from sm86.spirv.validate import Validator  # noqa: E402
 from tools.shaders import pack as shader_pack  # noqa: E402
+from tools.shaders import programs  # noqa: E402
 from tools.shaders.memory import peak_bytes  # noqa: E402
 
 # doc: docs/dev/reference/sm86-translator.md#failures
 # Failures the gate accepts: a cause (its normalised text, as the table's `cause` column) -> why and who takes it
-KNOWN_GAPS: dict[str, str] = {
-    "translate: tex_scr_urc_: texture handle in a register (picked at run time)":
-        "one compute shader samples a texture picked per workgroup from an array of handles in NVN2's compute c[0] "
-        "(nxnative: 'Indexed texture handles in NVN2 compute c0'); where that array sits comes from the control "
-        "section's compute c[0] layout, not read yet, and a texture array binding: phase 5c",
-}  # fmt: skip
+KNOWN_GAPS: dict[str, str] = {}
 COLUMNS = ("key", "stage", "status", "cause", "detail", "instructions", "flow", "spirv_bytes", "needs",
            *(f"ms_{s}" for s in STEPS))  # fmt: skip
 _PIPE: Pipeline | None = None
@@ -289,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"table: {table.relative_to(ROOT).as_posix()}" + (f"; outputs: {out}" if out else ""))
     if out and a.pack != "no":
         write_pack(out, a.pack == "yes", bool(a.only))
+        if not a.only:
+            programs.publish(a.shaders, out)
     if not a.check:
         return 0
     bad = [f for f in s["failed"] if f["cause"] not in KNOWN_GAPS]

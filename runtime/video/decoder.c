@@ -101,7 +101,10 @@ static void grow(VidDec *d) {
 
 // Under d->lock: waits for a buffer to fill. -1 when the stream ended meanwhile (stop, close).
 static int take_buffer(VidDec *d, uint32_t epoch) {
-    if (!d->fill_n) d->st.waited++;
+    if (!d->fill_n) {
+        d->st.waited++;
+        plat_cond_broadcast(&d->cv);   // idle observers can now see the wait for a buffer
+    }
     while (!d->quit && d->epoch == epoch && !d->fill_n) plat_cond_wait(&d->cv, &d->lock);
     if (d->quit || d->epoch != epoch) return -1;
     int b = d->fill[0];
@@ -119,6 +122,7 @@ static int output(VidDec *d, uint32_t epoch, const VdecPicture *pic, const Packe
         return 0;
     }
     uint32_t image = d->buf[b].image, gen = d->buf[b].gen;
+    d->held = 0, d->in_decode = 1;   // filling outside the lock is still work until props and sync are published
     plat_mutex_unlock(&d->lock);
     if (pic) {
         VidPool pool;
@@ -128,7 +132,6 @@ static int output(VidDec *d, uint32_t epoch, const VdecPicture *pic, const Packe
         vpool_write(&pool, index, pic);
     }
     plat_mutex_lock(&d->lock);
-    d->held = 0;
     if (d->buf[b].gen != gen) return 1;   // given again meanwhile (a release raced the fill): its new turn is queued
     uint16_t w = (uint16_t)(pic ? pic->w : d->w), h = (uint16_t)(pic ? pic->h : d->h);
     if (pic) d->w = pic->w, d->h = pic->h, d->st.pictures++;
@@ -320,17 +323,20 @@ int vdec_pending(VidDec *d) {
     return n;
 }
 
+// doc: docs/dev/reference/movies.md#the-decoder
 int vdec_idle(VidDec *d, uint64_t timeout_ns) {
     uint64_t end = plat_now_ns() + timeout_ns;
     plat_mutex_lock(&d->lock);
-    while ((d->qn || d->in_decode) && !d->held) {
+    while (pending(d) && !(d->held && !d->fill_n)) {
         uint64_t now = plat_now_ns();
-        if (now >= end) break;
+        if (now >= end) {
+            plat_mutex_unlock(&d->lock);
+            return 0;
+        }
         plat_cond_wait_ns(&d->cv, &d->lock, end - now);
     }
-    int r = !(d->qn || d->in_decode) || d->held;
     plat_mutex_unlock(&d->lock);
-    return r;
+    return 1;
 }
 
 void vdec_stats(const VidDec *d, VidStats *out) {

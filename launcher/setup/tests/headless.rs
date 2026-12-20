@@ -93,6 +93,21 @@ fn prepare_passes_protocol_and_only_selected_licenses() {
     let _held = payload::claim(&dest).unwrap();
     assert_eq!(invoke().output().unwrap().status.code(), Some(123));
 }
+#[cfg(unix)]
+#[test]
+fn prepare_restores_the_launchers_execute_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Package::new();
+    let dest = p.0.join("dest");
+    let launcher = dest.join(payload::LAUNCHER);
+    fs::set_permissions(p.0.join(payload::LAUNCHER), fs::Permissions::from_mode(0o755)).unwrap();
+    let run = || p.cmd().args(["--prepare", "--install"]).arg(&dest).output().unwrap();
+    assert!(run().status.success());
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(run().status.success());
+    assert_ne!(fs::metadata(launcher).unwrap().permissions().mode() & 0o100, 0);
+}
+
 #[test]
 fn status_checks_the_marker_then_the_plan() {
     let p = Package::new();
@@ -113,6 +128,39 @@ fn status_checks_the_marker_then_the_plan() {
     fs::rename(p.0.join("game"), p.0.join("recompdata/game")).unwrap();
     assert_eq!(invoke(), (0, "prepared".into()));
 }
+#[test]
+fn repair_keeps_the_existing_portable_game_beside_the_program() {
+    let p = Package::new();
+    let dest = p.0.join("portable");
+    fs::create_dir_all(dest.join("game")).unwrap();
+    // An installation made by this program always carries its marker; a folder without it is refused (111).
+    fs::write(dest.join(INSTALL_MARKER), "").unwrap();
+    fs::write(dest.join("game/ready.json"), "{}").unwrap();
+    let result = p.cmd().arg("--prepare").arg("--install").arg(&dest).output().unwrap();
+    assert!(result.status.success());
+    assert!(dest.join("args.json").is_file());
+    assert!(!dest.join("recompdata/args.json").is_file());
+}
+#[test]
+fn managed_prepare_forwards_a_single_game_argument_and_external_data() {
+    let p = Package::new();
+    let external = Package::new();
+    let data = external.0.join("managed data");
+    let game = p.0.join("cópia = 1.nup");
+    let output = p
+        .cmd()
+        .env("RECOMPLAUNCHER_DATA", &data)
+        .arg("--prepare")
+        .arg(format!("--game={}", game.display()))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(122));
+    assert!(String::from_utf8(output.stdout).unwrap().contains("wrong-input game refused"));
+    let args: Vec<String> = serde_json::from_slice(&fs::read(data.join("args.json")).unwrap()).unwrap();
+    assert!(args.windows(2).any(|a| a[0] == "--game" && a[1] == game.to_string_lossy()));
+    assert_eq!(p.cmd().args(["--prepare", "--game="]).output().unwrap().status.code(), Some(110));
+}
+
 #[test]
 fn missing_tools_and_invalid_paths_have_actions() {
     let p = Package::new();

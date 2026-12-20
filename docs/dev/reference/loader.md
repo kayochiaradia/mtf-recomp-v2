@@ -100,8 +100,9 @@ No other runtime file includes generated headers.
 
 ### Boot sequence
 
-1. Read `exefs/main.npdm` (`kernel.md#the-process`); reserve the address space (`memory.md#regions`); start the
-   kernel.
+1. Reserve the game address space in `main.c` before the GPU back end can load optional driver libraries.
+   The game and the NVN probe share this ordering. Self-tests own their separate memory setup. Read
+   `exefs/main.npdm` (`kernel.md#the-process`) and start the kernel with that reservation (`memory.md#regions`).
 2. Load `main` and `sdk` (the NRO slot is skipped: filled at run time).
 3. Register rtld's three callbacks and the main thread's entry as host functions.
 4. Link (above); bind unresolved names to traps; give the rtld lookup slot.

@@ -125,6 +125,10 @@ class CaptureReadTest(unittest.TestCase):
         with self.assertRaises(capture_read.CaptureError):
             capture_read.read(self.write(b"NVNCAP01" + struct.pack("<II", 4, 0)))   # versions 1 to 3 are known
         base = b"NVNCAP01" + struct.pack("<II", 1, 0)
+        for data in (base[:8], base[:15], base + rec(1, b"\0\0\5\0"), base + rec(4, bytes(43)),
+                     base + rec(10, struct.pack("<II", 1, 1) + bytes(40))):
+            with self.subTest(data=data), self.assertRaises(capture_read.CaptureError):
+                capture_read.read(self.write(data))
         bad_count = rec(7, struct.pack("<QII", 1, 2, 0) + op(3, 1, 2))
         with self.assertRaises(capture_read.CaptureError):
             capture_read.read(self.write(base + bad_count))
@@ -289,6 +293,41 @@ class FrameStatsTest(unittest.TestCase):
                 self.assertEqual(frame_stats.main([str(log), "--scene", "x:100-160", "--hitches", "1"]), 0)
             self.assertIn("hitch: frame 130 40.0 ms after the previous", out.getvalue())
             self.assertIn("3 pipelines in 6.00 ms", out.getvalue())
+            self.assertNotIn("display attempt", out.getvalue())
+
+    def test_completion_observation(self) -> None:
+        old = {"queued_to_done_ms": "881.636", "present_to_done_ms": "12.586"}
+        self.assertEqual(frame_stats._completion(old), ", ready to presenter at least 869.049 ms")
+        self.assertEqual(frame_stats._completion({"queued_to_done_ms": "0.25", "present_to_done_ms": "2"}), "")
+        self.assertEqual(frame_stats._completion({}), "")
+        split = {**old, "queued_to_ready_ms": "11.636", "ready_to_observed_ms": "870.000"}
+        self.assertEqual(frame_stats._completion(split), ", queued to ready 11.636 ms, ready to presenter 870.000 ms")
+
+    def test_live_tables_end_mid_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.tables(Path(tmp))
+            with (Path(tmp) / "run-frames.tsv").open("a", encoding="utf-8") as f:
+                f.write("161\t0")
+            with (Path(tmp) / "run-vk-frames.tsv").open("a", encoding="utf-8") as f:
+                f.write("161\t0\t1\t1\t1150\t1\t0\t0\t0\t0\t0.")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(frame_stats.main([str(log)]), 0)
+            self.assertIn("all (frames 100-160): 61 frames", out.getvalue())
+
+    def test_hitch_display_times(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = self.tables(Path(tmp))
+            path = log.parent / "run-vk-frames.tsv"
+            rows = path.read_text(encoding="utf-8").splitlines()
+            rows[0] += "\tacquire_ms\tslot_wait_ms\tcompose_ms\tpresent_lock_ms\twsi_ms\tfence_ms"
+            for i in range(1, len(rows)):
+                wsi = "25.010" if rows[i].startswith("130\t") else "0.000"
+                rows[i] += f"\t0.1\t1\t0.2\t0.3\t{wsi}\t0.4"
+            path.write_text("\n".join(rows), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(frame_stats.main([str(log), "--hitches", "1"]), 0)
+            self.assertIn("acquire 0.1, slot 1, compose 0.2, present lock 0.3, WSI 25.010, fence 0.4", out.getvalue())
 
     def test_hitch_wait_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

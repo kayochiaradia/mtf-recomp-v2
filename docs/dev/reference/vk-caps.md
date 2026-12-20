@@ -32,9 +32,11 @@ no translated shader asks for stay off).
 |---|---|
 | ngx-candidate | DLSS keeps original rendering. See [NGX super sampling](#ngx-super-sampling). |
 | push-descriptors | allocate and bind a set from the submission pool. Layouts exceeding the device’s push limit use this path too |
+| graphics-libraries | use complete pipelines when graphics pipeline libraries or fast linking are unavailable |
+| pipeline-cache-control | skip [optional library restoration](vk-pipelines.md#programs-from-the-game) at normal startup. Setup can still compile on fast-link devices |
 | host-import | pools are device copies (`vk-memory.md#copy-mode`) |
 | memory-budget | `VK_EXT_memory_budget`: without it the memory account shows the heaps' sizes and no driver usage (`memory-budget.md#gpu-memory`) |
-| depth-clip-control | draws in NVN's -1..1 depth mode are drawn with 0..1 depth (wrong depth range; logged) |
+| depth-clip-control | [the last stage converts clip depth](#clip-depth) for draws in the -1..1 mode |
 | custom-border-color | border colours become the closest of transparent black, opaque black, opaque white |
 | robustness2 | `robustBufferAccess`: reads past a binding stay inside it (not zero, as the console's banks give) |
 | index-uint8 | 8-bit indices widened to 16 bits on the replay thread |
@@ -44,17 +46,18 @@ no translated shader asks for stay off).
 | device-fault | a lost GPU is reported without the driver's fault addresses |
 | nv-diagnostics | (debugging, with `--vk-serial`) a lost GPU's dump has no shader error details |
 | swapchain | off-screen only |
+| r11-blit-dst | Filter the source 2D colour view and draw into the R11G11B10F attachment when the packed format lacks `BLIT_DST`. See [transfers](vk-backend.md#transfers-reports-and-events). |
 | d24s8 | `D32_SFLOAT_S8_UINT` (depth values keep their meaning; depth bias steps differ) |
 | geometry-shader, tessellation | draws whose program has those stages are skipped (logged) |
 | float64, int64, int16 | shaders that need them are refused (logged by key) |
 | anisotropy, depth-bounds, logic-op, dual-source-blend, wide-lines | off, COPY, SRC instead of SRC1, 1-pixel lines (logged) |
 | storage-image-read-without-format, storage-image-write-without-format | `shaderStorageImageRead/WriteWithoutFormat` (the translation declares storage images without a format; asked apart): the compute programs that need the missing one are refused (logged by key), the rest of the game runs. 4 programs write and 3 read (`game/rendering.md`); before 2026-12-10 the device was refused as a whole without both |
-| subgroup-size-control | programs that need 32 lanes run only where the default subgroup size is 32; elsewhere refused |
+| subgroup-size-control | logical warps can also run when every possible subgroup size holds whole 32-lane warps |
 
 ### Shader needs
 
 Each translated shader's description lists its needs (`sm86-interface.md#needs`): Vulkan feature names, subgroup
-operation classes (`subgroup:ballot`, ...), `quad_lanes`, `warp32` (the program assumes 32 lanes) and per-stage limits
+operation classes (`subgroup:ballot`, ...), `quad_lanes`, `warp32` (logical groups of 32 lanes) and per-stage limits
 (`maxPerStageDescriptorSampledImages>=30`). `vk_caps_need` answers each against the table; a shader whose need is
 missing is refused with the reason, its draws skipped and logged once. A need the table does not name is logged once
 per name (with the first shader that had it) and left to the driver; every name the translator writes is in the table
@@ -63,8 +66,16 @@ program's `LocalSize` and shared bytes are checked too, though no program lists 
 (`vk_caps_compute_fits`): its invocations against `maxComputeWorkGroupInvocations`, each side against
 `maxComputeWorkGroupSize` and `shared_bytes` against `maxComputeSharedMemorySize`; refused with the reason. The game's
 programs are 72 of 32 x 1 x 1, 4 of 16 x 16 x 1 and 1 of 32 x 32 x 1 (1,024), so a device at Vulkan's guaranteed 128
-invocations refuses the last five (not tested on such a device). A `warp32` program gets `requiredSubgroupSize` 32 (and full subgroups for compute) where the
-default size differs and size control allows 32.
+invocations refuses the last five (not tested on such a device).
+
+SPIR-V 1.6 permits [varying subgroup sizes](https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-scope-subgroup-size).
+For `warp32`, check the stage and the full range. Fixed 32 runs directly. Request 32 if available
+for the stage and the compute workgroup fits `32 * maxComputeWorkgroupSubgroups`
+([VUID 02756](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineShaderStageCreateInfo.html)).
+The full-subgroups flag also requires the corresponding feature and an X size divisible by 32.
+Without a size request the translator's lane masks and shuffle offsets handle 32, 64 and 128.
+If a smaller size is possible, refuse the shader. Quad operations outside fragment and compute
+also require `subgroupQuadOperationsInAllStages`. Run `gfx-vk-caps` for simulated stage and size limits.
 
 ### Uniform range
 
@@ -103,7 +114,31 @@ and Mesa's hardware drivers: not tested. Without it pools are
 copies (`vk-memory.md#copy-mode`), which needs the host's write tracking (Windows). The fallback
 was run on the game with `--vk-pools copy` on a driver that has the extension; no driver without it was available.
 
+### Clip depth
+
+NVN can place the near plane at minus W. With `VK_EXT_depth_clip_control` the viewport state requests
+`negativeOneToOne` directly. Without the extension the last vertex-producing stage writes
+`(z + w) * 0.5` to the Z component of Position. Vulkan then clips at zero. Both paths map the same
+near and far planes to the viewport's minimum and maximum depth. The zero-near-plane mode needs no change.
+
+`vk_spirv_position.c` changes only the output position at the vertex or tessellation evaluation entry
+point's returns, or at each geometry emit. The Z change needs no descriptor, push constant or viewport index.
+If the [viewport also exceeds the device limit](#viewport-limits), both corrections share one load and
+store. The equal-depth object pass uses the same Z conversion. Its previous-position varying and the camera's
+projection keep the original coordinates for motion vectors. The ordinary pipeline key already includes the
+game's clip convention, and the device capability stays fixed for the lifetime of its module cache.
+
+`gfx-vk-viewport-fix` reads back a triangle at negative clip Z with the extension disabled. It must appear
+only in the minus-W mode, including when XY also needs a correction. `gfx-vk-spirv` checks the geometry
+emits with and without viewport indices. `gfx-vk-scene-recognition` checks the camera stays usable.
+
 ### Viewport limits
+
+Camera jitter is applied after viewport correction. `vk_viewport_jitter` clamps the sub-pixel translation
+so both ends of each axis stay within `viewportBoundsRange`. For a flipped viewport, the lower end is
+`y + height`. The width and signed height stay fixed, and a shift that fits is applied in full.
+Without a geometry stage, `vk_scene.c` shifts only viewport 0. With a geometry stage it applies the
+clamp to each active viewport.
 
 NVN allows viewports larger than a Vulkan device's `maxViewportDimensions` and `viewportBoundsRange`; the game's
 shadow cascades zoom part of the sun's view with one. Measured on the RTX 5080 (limits 32,768, bounds +-65,536): the
@@ -199,7 +234,7 @@ clamp instead of the correction (above).
   the fan-out ones, which have their own binding. None seen in the game.
 - A program's first draw past the limits makes its `vp_fix` pipeline at that draw, like any pipeline no earlier run
   listed (`vk-pipelines.md#made-ahead`); the key list has it for the next start.
-- A device whose subgroups cannot be 32 lanes refuses the `warp32` programs (5 in the game's shaders known so far).
+- Devices limited to subgroups smaller than 32 lanes still refuse `warp32` programs.
 - Not run on AMD, Intel, Apple or mobile drivers: their verdicts are not tested.
 
 ## Code files

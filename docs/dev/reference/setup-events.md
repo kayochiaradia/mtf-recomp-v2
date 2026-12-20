@@ -84,6 +84,8 @@ somewhere) and to this page's table (the same codes, kinds and exit codes).
 | `shaders-extract-failed` | error | 121 | the game's shaders could not be read from its data | see the log; try again |
 | `translate-failed` | error | 121 | the shader translator could not run | see the log; try again |
 | `pack-failed` | error | 121 | the shader pack could not be written | see the log; try again |
+| `graphics-failed` | error | 121 | the Vulkan preparation failed or its cache was not saved | check free space and the graphics log, then retry |
+| `graphics-incomplete` | warning | - | the device could not prepare every entry | check the graphics log and update the driver, then retry |
 | `finish-failed` | error | 121 | the prepared game could not be put in place | see the log; try again |
 | `step-crashed` | error | 121 | a step's process ended without a result (`fields.exit`, `fields.last`: its last lines), or the runner itself failed (`fields.bug`) | report it with the log; starting again resumes |
 | `cancelled` | error | 124 | stopped before the end (`fields.by`: the signal or the cancel file) | start again: it resumes |
@@ -151,8 +153,19 @@ arguments on); `recomplauncher.json` is not changed until then:
 
 ```json
 "prepare": {
-  "program": ["<the setup program for Windows>", "<the setup program for Linux>"],
-  "args": ["--install", "{install}", "--data", "{data}", "--game={input:game}", "--output", "recomplauncher"],
+  "program": [
+    "<the setup program for Windows>",
+    "<the setup program for Linux>"
+  ],
+  "args": [
+    "--install",
+    "{install}",
+    "--data",
+    "{data}",
+    "--game={input:game}",
+    "--output",
+    "recomplauncher"
+  ],
   "options": [
     {
       "id": "fsr_7539ae8b6568_32357259b965",
@@ -191,6 +204,24 @@ arguments on); `recomplauncher.json` is not changed until then:
       }
     },
     {
+      "id": "xess_8fe81bdbbaf0_784be42c39a4",
+      "label": "Download XeSS",
+      "os": [
+        "windows"
+      ],
+      "default": false,
+      "args": [
+        "--vendor",
+        "xess",
+        "--accept-licenses",
+        "intel"
+      ],
+      "license": {
+        "name": "Intel Simplified Software License (October 2022)",
+        "url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/LICENSE.txt"
+      }
+    },
+    {
       "id": "dlss_374959484e79_d4216e39ebef",
       "label": "Download DLSS",
       "os": [
@@ -210,7 +241,9 @@ arguments on); `recomplauncher.json` is not changed until then:
     }
   ],
   "label": "Preparing the game from your copy",
-  "done": ["{data}/game/ready.json"]
+  "done": [
+    "{data}/game/ready.json"
+  ]
 }
 ```
 

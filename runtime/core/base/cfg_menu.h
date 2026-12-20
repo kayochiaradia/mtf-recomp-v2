@@ -45,8 +45,8 @@ typedef struct {
     char value[256], name[128];
     const char *label, *help;
 } CfgChoiceItem;
-// A choice that needs a capability (CfgChoice.needs) is left out while this PC lacks it, unless it is the row's value
-// (the saved choice stays named; once the player leaves it, it is not offered again).
+// Omit unavailable choices, including a preference saved on a different GPU. The row and its dependent
+// controls show the default until the capability becomes available. The file keeps the preference.
 int cfg_menu_choices(CfgStore *s, int row, CfgChoiceItem *out, int cap);
 // 1 when the menu offers value on row now: 0 for a choice whose capability this PC lacks (or has not answered yet).
 // doc: docs/dev/reference/settings.md#values-a-pc-may-lack
@@ -60,7 +60,7 @@ typedef enum {
     CFG_SET_NO_ROW,
 } CfgSetResult;
 // A preset row's level sets each row under it, once every one of them accepts its value (else none is set). A value
-// the menu does not offer now (cfg_menu_offered) is refused, "[not-offered] ..." in why, unless it is the row's value.
+// the menu does not offer now (cfg_menu_offered) is refused, "[not-offered] ..." in why.
 CfgSetResult cfg_menu_set(CfgStore *s, int row, const char *value, char *why, size_t cap);
 
 typedef enum { CFG_RESTORE_ROW, CFG_RESTORE_PAGE, CFG_RESTORE_ALL } CfgRestore;

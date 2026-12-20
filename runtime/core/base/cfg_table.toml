@@ -46,6 +46,14 @@ name = "fsr"
 owner = "runtime/gfx/vk"
 
 [[capability]]
+name = "xess"
+owner = "runtime/gfx/vk"
+
+[[capability]]
+name = "upscale-auto"
+owner = "runtime/gfx/vk"
+
+[[capability]]
 name = "reflex-boost"
 owner = "runtime/gfx/vk"
 
@@ -75,7 +83,7 @@ sections = ["window", "sync", "latency", "play", "gpu"]
 [[page]]
 id = "graphics"
 tab = true
-sections = ["quality", "resolution", "upscaling", "aa"]
+sections = ["resolution", "aa", "quality"]
 
 [[page]]
 id = "sound"
@@ -103,7 +111,7 @@ id = "advanced"
 tab = true
 notice = true
 advanced = true
-sections = ["pacing", "rendering", "memory", "shaders", "diagnostics", "system"]
+sections = ["pacing", "rendering", "memory", "shaders", "system", "diagnostics"]
 
 [[page]]
 id = "players"
@@ -453,6 +461,42 @@ default = "100"
 help = "how much of the Resolution the 3D scene is drawn at: game (the size the game picks for the console mode) or 100 (vi.md)"
 
 [[option]]
+key = "texture-af"
+env = "MTF_TEXTURE_AF"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "raise anisotropy to 4x for repeating mipmapped textures"
+
+[[option]]
+key = "shadow-hd"
+env = "MTF_SHADOW_HD"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "double the resolution of supported cascaded shadow maps"
+
+[[option]]
+key = "gtao"
+env = "MTF_GTAO"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "apply ambient occlusion to supported scenes with depth"
+
+[[option]]
+key = "smaa-scene"
+env = "MTF_SMAA_SCENE"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "apply SMAA only to recognized scenes before the interface"
+
+[[option]]
 key = "fxaa"
 env = "MTF_FXAA"
 type = "bool"
@@ -524,6 +568,22 @@ env = "MTF_VRR"
 type = "str"
 default = "auto"
 help = "whether the display uses variable refresh: auto (unknown keeps fixed-display pacing), on or off"
+
+[[option]]
+key = "game-speed"
+env = "MTF_GAME_SPEED"
+type = "str"
+default = "per-frame"
+help = "match speed when drawing falls behind: realtime keeps normal speed, per-frame draws every picture"
+
+[[option]]
+key = "frame-rate-cap"
+env = "MTF_FRAME_RATE_CAP"
+type = "int"
+default = "60"
+min = 30
+max = 120
+help = "maximum pictures the game draws per second: 30, 60, or a rate above 60 the match runs at (experimental: 80, 90, 96 or 120)"
 
 [[option]]
 key = "low-latency"
@@ -609,6 +669,13 @@ max = 100000
 help = "with --vk-temporal-facts: how many frames the census records from the first one before it closes its file (vk-backend.md#temporal-census)"
 
 [[option]]
+key = "temporal-inputs"
+env = "MTF_TEMPORAL_INPUTS"
+type = "str"
+default = "off"
+help = "development: off (normal), camera (trace the 3D scene), vectors (absolute motion), depth or objects (moving geometry). The visual checks replace linear scene colour and bypass the provider (vk-backend.md#the-scene-producer)"
+
+[[option]]
 key = "vk-trace"
 env = "MTF_VK_TRACE"
 type = "int"
@@ -654,14 +721,14 @@ key = "upscaler"
 env = "MTF_UPSCALER"
 type = "str"
 default = "game"
-help = "the engine that rebuilds the 3D scene: game (the game's own picture), dlss or fsr (each needs its files, and a GPU and driver that run it), or copy (command line only: a 1:1 diagnostic copy of each view)"
+help = "the engine that rebuilds the 3D scene: game (the game's own filters), off (no AA or upscaling), auto (the GPU maker's engine), dlss, fsr or xess (each needs its files, and a GPU and driver that run it), or copy (command line only: a 1:1 diagnostic copy of each view)"
 
 [[option]]
 key = "upscale-quality"
 env = "MTF_UPSCALE_QUALITY"
 type = "str"
 default = "native"
-help = "the size the upscaler draws the 3D scene at: native (DLAA, FSR Native AA), quality, balanced, performance or ultra-performance"
+help = "the size the upscaler draws the 3D scene at: native (DLAA, FSR Native AA, XeSS Native AA), quality, balanced, performance or ultra-performance"
 
 [[option]]
 key = "upscale-sharpness"
@@ -678,6 +745,13 @@ env = "MTF_DLSS_MODEL"
 type = "str"
 default = "default"
 help = "the DLSS model: default (the driver's choice for each quality), e, f, j, k, l or m"
+
+[[option]]
+key = "vk-xess-path"
+env = "MTF_VK_XESS_PATH"
+type = "str"
+default = "auto"
+help = "absolute directory containing Intel's libxess.dll Vulkan runtime"
 
 [[option]]
 key = "vk-fsr-path"
@@ -701,11 +775,20 @@ default = "auto"
 help = "how the GPU reads the game's memory pools: auto (a device-local mirror on a discrete GPU, in place otherwise; copies when the driver cannot import host memory), import (in place), mirror, or copy (vk-memory.md#copy-mode)"
 
 [[option]]
+key = "vk-first-submit-draws"
+env = "MTF_VK_FIRST_SUBMIT_DRAWS"
+type = "int"
+default = "1500"
+min = 0
+max = 1000000
+help = "let the GPU start a long recording at a pass boundary after this many draws when pool updates permit it (0 keeps the entire submission together)"
+
+[[option]]
 key = "vk-mirror-sync"
 env = "MTF_VK_MIRROR_SYNC"
 type = "str"
 default = "use"
-help = "when the pools' device-local mirrors are brought up to date: use (the pools each job reads, after its recording, in a command buffer run before it) or job (every pool read in the last three jobs, at each job's start, as before 2026-12-11; vk-memory.md#mirror-refresh)"
+help = "when to refresh device-local mirrors: use (the ranges each job reads, before it runs), lazy (as use, filling early mirrors in 64 KiB blocks on first read), or job (every pool read in the last three jobs, at each job's start; vk-memory.md#mirror-refresh)"
 
 [[option]]
 key = "vk-mirror-early"
@@ -714,7 +797,7 @@ type = "bool"
 default = "1"
 min = 0
 max = 1
-help = "a pool's device-local mirror is made while the first job that reads it is recorded and filled just before that job runs, so its draws read GPU memory instead of the game's memory over the bus (vk-mirror-sync use only; 0: made after that job, which reads the pool in place, as before; vk-memory.md#mirror-early)"
+help = "a pool's device-local mirror is made while the first job that reads it is recorded and filled just before that job runs, so its draws read GPU memory instead of the game's memory over the bus (vk-mirror-sync use or lazy; 0: made after that job, which reads the pool in place, as before; vk-memory.md#mirror-early)"
 
 [[option]]
 key = "vk-mirror-ahead"
@@ -723,7 +806,7 @@ type = "bool"
 default = "0"
 min = 0
 max = 1
-help = "fill pool mirrors a little at each present before a draw needs them (vk-mirror-sync use, vk-memory.md#mirror-ahead)"
+help = "fill pool mirrors a little at each present before a draw needs them (vk-mirror-sync use or lazy, vk-memory.md#mirror-ahead)"
 
 [[option]]
 key = "vk-pool-run-break"
@@ -740,9 +823,9 @@ env = "MTF_VK_POOLS_LAZY"
 type = "int"
 default = "2"
 min = 0
-max = 2
+max = 3
 was_bool = true
-help = "when a pool is imported for the GPU: 0 when the game makes it, on the game's thread (as before 2026-12-08); 1 the same, but a pool the CPU cannot access when a command first addresses it as a buffer; 2 as 1, but a pool the CPU can access on a helper thread, in the order the game made them, or at its first use if that comes first (vk-memory.md#lazy-import)"
+help = "pool import policy: 0 on creation, 1 defer GPU-only pools, 2 import CPU-visible pools on a helper, 3 stage CPU reads into early mirrors and import only for direct access where possible (vk-memory.md#staging-mirrors)"
 
 [[option]]
 key = "vk-unwritten-inputs"
@@ -804,7 +887,7 @@ type = "bool"
 default = "1"
 min = 0
 max = 1
-help = "make the graphics pipelines earlier runs made for draws ahead of their draws, on background threads at the start, from the list kept beside the pipeline cache (vk-pipeline-keys-<vendor>-<device>.bin) (0: no list read or written, each pipeline made at its first draw, as before 2026-12-08; vk-pipelines.md#made-ahead)"
+help = "prepare known graphics and compute pipelines before starting the game or a replay, including scene motion variants for temporal upscalers (0: no list read or written, each pipeline made at its first use, vk-pipelines.md#made-ahead)"
 
 [[option]]
 key = "vk-prewarm-shipped"
@@ -830,7 +913,16 @@ type = "bool"
 default = "1"
 min = 0
 max = 1
-help = "load every translated shader at the start, on background threads, from the pack (shaders.pack, written by tools/shaders/pack.py) of each shader folder, so a draw finds its shaders loaded (0: no pack read, each shader read from its loose files at its first draw on the thread that draws, as before 2026-12-11; vk-shaders.md#loaded-at-the-start)"
+help = "load translated shader packs before starting the game when available memory permits, using indexed reads for larger packs on a tight budget (0: read only loose files as needed, vk-shaders.md#loaded-at-the-start)"
+
+[[option]]
+key = "vk-program-libraries"
+env = "MTF_VK_PROGRAM_LIBRARIES"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "prepare shader libraries for the game's graphics programs when the driver supports fast linking (0: use complete pipelines only, vk-pipelines.md#programs-from-the-game)"
 
 [[option]]
 key = "vk-prewarm-threads"
@@ -1077,6 +1169,33 @@ min = 0
 max = 200
 help = "microseconds to poll for a mutex hand-over before sleeping (threads.md#mutex-spin)"
 
+[[option]]
+key = "mutex-spin-handoff"
+env = "MTF_MUTEX_SPIN_HANDOFF"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "allow polling even while a sleeping mutex owner resumes, within mutex-spin (threads.md#mutex-spin)"
+
+[[option]]
+key = "vk-present-queue"
+env = "MTF_VK_PRESENT_QUEUE"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "use a second queue from the graphics family for presentation when available (vk-present.md#the-window)"
+
+[[option]]
+key = "court-lines"
+env = "MTF_COURT_LINES"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "sample thin court markings at subpixel positions before lighting (vk-backend.md#court-lines)"
+
 # ---- old names: an option renamed or replaced keeps its old command-line name, environment variable and settings-file
 # key, each old value read as a value of the option that replaced it (docs/dev/reference/settings.md#old-names). The
 # new name wins when both are given; a settings file's old line becomes the new key when the settings are next saved.
@@ -1152,6 +1271,29 @@ applies = "live"
 choices = [{ value = "auto", help = "setting.vrr.help" }, { value = "on" }, { value = "off" }]
 
 [[row]]
+setting = "game-speed"
+page = "display"
+section = "sync"
+kind = "choice"
+applies = "live"
+choices = [{ value = "realtime" }, { value = "per-frame" }]
+
+[[row]]
+setting = "frame-rate-cap"
+page = "display"
+section = "sync"
+kind = "choice"
+applies = "live"
+choices = [
+    { value = "30" },
+    { value = "60" },
+    { value = "80", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "90", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "96", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "120", help = "setting.frame-rate-cap.help-above-60" },
+]
+
+[[row]]
 setting = "low-latency"
 page = "display"
 section = "latency"
@@ -1165,7 +1307,7 @@ page = "display"
 section = "latency"
 kind = "toggle"
 applies = "live"
-visible = [{ capability = "reflex-boost" }]
+visible = [{ setting = "low-latency", is = ["auto"] }, { capability = "reflex-boost" }]
 launcher = false
 
 [[row]]
@@ -1194,14 +1336,6 @@ list = "gpus"
 visible = [{ capability = "several-gpus" }]
 launcher = false   # the GPUs are known only to the game
 
-[[row]]
-setting = "scene-scale"
-page = "graphics"
-section = "quality"
-kind = "choice"
-applies = "restart"
-choices = [{ value = "game" }, { value = "100" }]
-
 # 1440 is no row value: the game's own size is 2560x1440, so it was the same picture as "game" (plano-23 finding C).
 # The row is strict, so a --output-lines 1440 is read as game with a warning (cfg_choice): the same picture.
 [[row]]
@@ -1212,32 +1346,48 @@ kind = "choice"
 applies = "restart"
 choices = [{ value = "game" }, { value = "720" }, { value = "900" }, { value = "1080" }, { value = "1800" }, { value = "2160" }, { value = "2880" }, { value = "4320" }]
 
+[[row]]
+setting = "scene-scale"
+page = "graphics"
+section = "resolution"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "100" }]
+visible = [{ setting = "upscaler", is = ["game", "off"], launcher = false }]
+
 # The upscaling engines (vk-backend.md#the-upscaler-row). Each engine is offered only where its own probe says it can
 # run (the choice's capability); a saved engine that cannot run gives the game's own picture for that run, and the
 # file keeps it. Restart: the engine is chosen when Vulkan's instance and device are made, and quality, model and
-# sharpness are read when the engine starts. The launcher cannot know the PC's capabilities: it offers all three.
+# sharpness are read when the engine starts. The static launcher exposes game, off and auto.
 [[row]]
 setting = "upscaler"
 page = "graphics"
-section = "upscaling"
+section = "aa"
 kind = "choice"
 applies = "restart"
-choices = [{ value = "game" }, { value = "dlss", capability = "dlss" }, { value = "fsr", capability = "fsr" }]
+choices = [
+  { value = "game" },
+  { value = "off", label = "value.off" },
+  { value = "auto", capability = "upscale-auto", label = "setting.present-mode.choice.auto" },
+  { value = "dlss", capability = "dlss", launcher = false },
+  { value = "fsr", capability = "fsr", launcher = false },
+  { value = "xess", capability = "xess", launcher = false },
+]
 
 [[row]]
 setting = "upscale-quality"
 page = "graphics"
-section = "upscaling"
+section = "aa"
 kind = "choice"
 applies = "restart"
 choices = [{ value = "native" }, { value = "quality" }, { value = "balanced" }, { value = "performance" }, { value = "ultra-performance" }]
-visible = [{ setting = "upscaler", is = ["dlss", "fsr"] }]
-launcher = false   # the launcher's rule takes one value of upscaler, and this row is either engine's
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }]
 
 [[row]]
 setting = "dlss-model"
+launcher = false
 page = "graphics"
-section = "upscaling"
+section = "aa"
 kind = "choice"
 applies = "restart"
 choices = [{ value = "default" }, { value = "e" }, { value = "f" }, { value = "j" }, { value = "k" }, { value = "l" }, { value = "m" }]
@@ -1247,14 +1397,14 @@ visible = [{ setting = "upscaler", is = ["dlss"] }, { capability = "dlss" }]
 [[row]]
 setting = "upscale-sharpness"
 page = "graphics"
-section = "upscaling"
+section = "aa"
 kind = "slider"
 applies = "restart"
 lo = 0
 hi = 100
 step = 1
 unit = "unit.percent"
-visible = [{ setting = "upscaler", is = ["fsr"] }]
+visible = [{ setting = "upscaler", is = ["fsr"] }, { capability = "fsr" }]
 
 [[row]]
 setting = "fxaa"
@@ -1262,6 +1412,7 @@ page = "graphics"
 section = "aa"
 kind = "toggle"
 applies = "live"
+visible = [{ setting = "upscaler", is = ["game"] }]
 
 [[row]]
 setting = "smaa"
@@ -1269,12 +1420,42 @@ page = "graphics"
 section = "aa"
 kind = "choice"
 applies = "live"
+visible = [{ setting = "upscaler", is = ["game"] }]
 choices = [
   { value = "off", label = "value.off", help = "setting.smaa.help" },
   { value = "low", help = "setting.smaa.help" },
   { value = "medium", help = "setting.smaa.help" },
   { value = "high", help = "setting.smaa.help" },
 ]
+
+[[row]]
+setting = "smaa-scene"
+page = "graphics"
+section = "aa"
+kind = "toggle"
+applies = "live"
+visible = [{ setting = "upscaler", is = ["game"] }, { setting = "smaa", is_not = ["off"], launcher = false }]
+
+[[row]]
+setting = "texture-af"
+page = "graphics"
+section = "quality"
+kind = "toggle"
+applies = "live"
+
+[[row]]
+setting = "shadow-hd"
+page = "graphics"
+section = "quality"
+kind = "toggle"
+applies = "restart"
+
+[[row]]
+setting = "gtao"
+page = "graphics"
+section = "quality"
+kind = "toggle"
+applies = "live"
 
 [[row]]
 setting = "audio-output"
@@ -1555,7 +1736,7 @@ page = "advanced"
 section = "memory"
 kind = "choice"
 applies = "restart"
-choices = [{ value = "0", name = "made" }, { value = "1", name = "used" }, { value = "2", name = "background" }]
+choices = [{ value = "0", name = "made" }, { value = "1", name = "used" }, { value = "2", name = "background" }, { value = "3", name = "staged" }]
 
 [[row]]
 setting = "vk-mirror-early"
@@ -1672,3 +1853,12 @@ lo = 0
 hi = 200
 step = 1
 unit = "unit.microseconds"
+
+[[row]]
+setting = "mutex-spin-handoff"
+page = "advanced"
+section = "system"
+kind = "toggle"
+applies = "restart"
+visible = [{ setting = "mutex-spin", is_not = ["0"] }]
+launcher = false

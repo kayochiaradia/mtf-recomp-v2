@@ -6,8 +6,9 @@ rules; each folder's README names its files.
 
 ## 1. Goals, in order
 
-1. **Fidelity.** The game behaves as on the console: every function it uses works (`docs/coverage.tsv`), the picture
-   and timing match, and with nothing changed the player gets the console's settings.
+1. **Fidelity.** Preserve game-visible behavior, graphics quality and the timing the game relies on
+   (`docs/coverage.tsv`). Choose host scheduling, memory transfers and presentation for the PC. Check changes
+   to these paths with correctness tests and frame timings from the same scene.
 2. **Runs everywhere it can.** Windows and Linux; NVIDIA, AMD, Intel and integrated GPUs; the Steam Deck.
 3. **Changeable.** A new upscaler, GPU quirk, game version or SDK service is a new file and a table row.
 4. **Checkable without the game.** Most changes are proven in seconds by tests, captures and probes.
@@ -111,8 +112,9 @@ saved choice that cannot run here stays saved and its row says why.
   nothing defines binds, as the console's lazy binding does, to a trap that names the symbol if it is ever called:
   never a silent stub.
 - **Threads.** One host thread per guest thread, six virtual cores as on the console, a core held only while guest
-  code runs. Long work (shader translation, pipeline builds, file reads, decoding) runs on worker threads that hold no
-  virtual core.
+  code runs. Host waits use per-owner mutex lists and separate tables for conditions and address waits.
+  The game sees priority, arrival order, wake results and deadlines. Long work (shader translation, pipeline
+  builds, file reads, decoding) runs on worker threads that hold no virtual core.
 - **The system process.** Console server code the SDK carries (the audio renderer's server, `docs/decisions/0008`)
   runs lifted on threads of a second process the kernel knows, on the two cores the application lacks, so what
   separates processes on the console (handles, transfer memory, who may map what) holds. It shares the host process,

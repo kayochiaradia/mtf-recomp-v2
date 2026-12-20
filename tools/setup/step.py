@@ -30,7 +30,7 @@ import sys
 import threading
 from collections import deque
 from pathlib import Path
-from typing import TextIO
+from typing import Callable, TextIO
 
 from tools.setup.codes import BY_CODE, SetupError
 from tools.setup.layout import Layout
@@ -94,7 +94,8 @@ class Context:
         self._send({"kind": "warning", "code": code, "text": text, "fields": fields})
 
     def run_tool(self, cmd: list[str], code: str, what: str, timeout: float | None = None,
-                 env: dict[str, str] | None = None, cwd: Path | None = None) -> list[str]:  # fmt: skip
+                 env: dict[str, str] | None = None, cwd: Path | None = None,
+                 on_line: Callable[[str], None] | None = None) -> list[str]:  # fmt: skip
         """Runs a tool with its output going to the log (this process's stderr); returns its last lines. env: the
         environment to start from (default this process's); the context's env is set over it. A non-zero exit or a
         timeout raises SetupError(code) with the exit code and the last lines."""
@@ -109,6 +110,8 @@ class Context:
             for line in p.stdout:
                 sys.stderr.write(line)
                 tail.append(line.rstrip())
+                if on_line is not None:
+                    on_line(line.rstrip())
             sys.stderr.flush()
 
         reader = threading.Thread(target=pump, daemon=True)

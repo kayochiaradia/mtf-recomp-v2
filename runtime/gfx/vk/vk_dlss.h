@@ -10,6 +10,7 @@ const DlssExtensions *vk_dlss_prepare(int eligible, NgxLoader loader, const char
 void vk_dlss_refuse(const char *reason);                         // class GFX_UPSCALE_WHY_OTHER
 void vk_dlss_refuse_as(GfxUpscaleWhy why, const char *reason);   // reason to the log, why to the menu
 void vk_dlss_start(void);
+void vk_dlss_output_hint(VkExtent2D output);   // first valid menu extent of the selected engine
 void vk_dlss_join(void);
 const char *vk_dlss_status(void);
 int vk_dlss_ready(void);

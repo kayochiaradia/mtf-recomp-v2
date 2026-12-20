@@ -41,8 +41,9 @@ def shown(p: Path) -> str:
 
 
 class Builder:
-    def __init__(self, clang: str, target: str, obj: Path, jobs: int):
+    def __init__(self, clang: str, target: str, obj: Path, jobs: int, *, identity: str = ""):
         self.clang, self.target, self.obj, self.jobs = clang, target, obj, jobs
+        self.identity = identity
         self.via_wsl = target == "linux" and os.name == "nt"   # a Linux build from Windows runs clang in WSL
         self.compiled = 0
         self.cached = 0
@@ -80,7 +81,10 @@ class Builder:
         return src.stat().st_mtime > t
 
     def compile(self, src: Path, o: Path, flags: list[str]) -> None:
-        key = hashlib.sha256(" ".join([self.clang, *flags]).encode()).hexdigest()
+        signature = " ".join([self.clang, *flags])
+        if self.identity:
+            signature += "\0" + self.identity
+        key = hashlib.sha256(signature.encode()).hexdigest()
         if not self.stale(src, o, key):
             self.cached += 1
             return

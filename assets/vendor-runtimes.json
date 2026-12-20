@@ -84,6 +84,36 @@
       "license_file": "LICENSE-NVIDIA-RTX-SDKs.txt"
     },
     {
+      "repository": "https://github.com/intel/xess",
+      "commit": "8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0",
+      "tag": "v3.0.2",
+      "platform": "windows-x86_64",
+      "destination": "vendor-libs",
+      "license": "Intel Simplified Software License (October 2022)",
+      "license_url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/LICENSE.txt",
+      "files": [
+        {
+          "source": "bin/libxess.dll",
+          "name": "libxess.dll",
+          "bytes": 77795704,
+          "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+          "option": "upscaler",
+          "value": "xess"
+        },
+        {
+          "source": "LICENSE.txt",
+          "name": "LICENSE-Intel-XeSS.txt",
+          "bytes": 4194,
+          "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df",
+          "option": "upscaler",
+          "value": "xess"
+        }
+      ],
+      "vendor": "intel",
+      "engine": "xess",
+      "license_file": "LICENSE-Intel-XeSS.txt"
+    },
+    {
       "repository": "https://github.com/NVIDIA/DLSS",
       "commit": "374959484e79a640feaba44c93ac8cfb0a03f5b5",
       "tag": "v310.9.1",

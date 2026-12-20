@@ -21,13 +21,16 @@ count, sum, both maxima and histogram, and the contended-acquisition count and t
 the counters under `G` and release it before formatting or logging. The enable flag is atomic because a thread must
 read it before acquiring `G`. The lock order is documented in `kern_int.h`.
 
-A mutex waiter joins the arbitration queue and returns its virtual core under `G`. An eligible host thread then
+A mutex waiter joins its owner's list and returns its virtual core under `G`. Condition and arbiter waits have
+separate tables indexed by key. Queue transfers preserve arrival numbers under `G`. An eligible host thread then
 polls only its own atomic flags with `G` released. The running thread holds a reference to itself. All reads of the
-owner and queue stay under `G`. An owner leaving its core, or a transfer to a different owner, can clear the waiter's
-polling hint. The hint only shortens the spin.
+owner and queue stay under `G`. An owner leaving its core clears the polling hint. During a transfer,
+current pollers keep their budgets if the winner is also polling. `mutex-spin-handoff` extends that
+rule to sleeping winners. The new owner tracks pollers under `G`. A waiter that has entered its
+condition wait stays asleep until signalled.
 
-The waker removes the winner, stores the result, release-stores `woken` and always signals the waiter's condition
-variable under `G`. An acquire poll can observe that publication. Whatever ended the poll, the waiter reacquires
+The waker removes the winner, stores the result, release-stores `woken` and signals the condition variable if the
+waiter is no longer polling. An acquire poll can observe that publication. Whatever ended the poll, the waiter reacquires
 `G` and checks `woken` again. An earlier grant is visible there. For a later grant, the condition wait atomically
 releases `G` and starts waiting before the waker can signal. Spurious signals (including core grants on the same
 condition variable) retest the predicate. Spin counters join the other counters under `G` on return to a core.

@@ -6,7 +6,7 @@ the devices behind them. Reference: `docs/dev/reference/input.md`; for players: 
 
 Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and `hid_shmem.h`, the composition root
 `input.h` and `npad.h`. Nothing here knows a window system: the keyboard comes through the platform layer
-(`plat_key_down`).
+(`plat_keys_sample`).
 
 | File | Contents |
 |---|---|
@@ -26,7 +26,7 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 
 Self-tests: `input-pad-script`, `input-maps`, `input-hid-shmem`, `input-players`, `input-six-axis`,
 `input-joycons`, `input-families`, `input-rumble`, `input-hd-routing`, `input-hid-service`, `input-choices`,
-`input-look` (`runtime/tests/test_input.c`).
+`input-session-order`, `input-look`, `input-short-presses`, `input-filter-disconnect` (`runtime/tests/test_input.c`).
 
 ## Locks and threads
 
@@ -35,17 +35,20 @@ Lock order, outer first: `npad.c`'s lock, then `hid_shmem.c`'s, then the kernel'
 reading); SDL's and RenHDrum's own locks are leaves below ours (`rh_vibration` is called with `npad.c`'s lock held).
 A device's `sample`, `vibrate` and `set_player` run with `npad.c`'s lock held and must not call into `npad.c`. The
 gamepads thread adds and removes devices (`npad_device_add`, `npad_device_remove`) with no lock of ours held. The
-platform's key state and focus are atomic and take no lock.
+platform's key state and focus are atomic. The observer lock protects key callback lifetime. The npad
+lock protects the input filter and its context. The UI takes its pad lock inside that filter and
+releases it before waking its thread. An idle SDL wait takes only its own lock.
 
 | State | Owner | Read by |
 |---|---|---|
 | players, npads, devices, the application's settings | `npad.c`, under its lock | hid's IPC threads, the sampling thread |
 | the shared memory's bytes | `hid_shmem.c`, under its lock | the guest (read-only mapping), the self-tests |
-| a keyboard key's state | the platform's window (`plat_key_set`) | the sampling thread (`plat_key_down`) |
-| the window's focus | the platform's window | the gamepads thread (`plat_input_focused`) |
+| a keyboard key's state | the platform's window (`plat_key_set`) | the sampling thread consumes presses (`plat_keys_sample`), the UI reads held keys (`plat_key_down`) |
+| the window's focus | the platform's window | the gamepads and sampling threads (`plat_input_session`) |
+| the wait for the next scan with no open pads | `pad_sdl.c`, under `idle_lock` alone, no nested locks | the exit path sets the atomic stop request and tries the lock to wake the worker |
 | SDL and the open gamepads | the gamepads thread (`pad_sdl.c`) | nobody else; `--list-controllers` uses SDL on the main thread instead |
 | a gamepad's last reading, its rumble and player-number requests | `pad_sdl.c`, under its lock | the sampling thread (through the device) |
 | which controller RenHDrum plays | `pad_hd.c`, the gamepads thread only (no lock) | any thread through `pad_hd_driven` (atomic); the device's own switch (`pad_gamepad_set_hd`, atomic) is read by hid's IPC and sampling threads |
 | player 1's device and its change count | `npad.c`, under its lock (the count atomic) | the gamepads thread (`pad_hd_update`) |
 | HD rumble's page: the shown options, the queue of the menu's changes, the controller in use | `pad_hd_page.c`: the list set once before it is published; the queue under its own lock (a leaf: no other lock taken inside, the source called outside it); the controller in use an atomic written by the gamepads thread | the menu's thread (reads, queueing), the gamepads thread (`pad_hd_page_pump`) |
-| the player options' choices | `npad.c`, under its lock | the sampling thread, the gamepads thread |
+| the player options and session order | `npad.c`, under its lock | the menu, sampling and gamepad threads |

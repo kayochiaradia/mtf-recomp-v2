@@ -20,7 +20,8 @@
 // contents carry the chunk hashes of the memory they came from: the first use compares (vk_tex_stale), as every use
 // of such a texture does. Uncompressed formats are not queued: a render target or an image the game also writes may
 // be one, and making its image ahead would change which description makes it. Virtual pools are not queued (their
-// pages move under the texture).
+// pages move under the texture). Empty depth images are independent of pool contents. A small reserve
+// of these can be bound before the first render pass without assigning them a guest address.
 //
 // Lock: g_lock (entries, queues, counts, the pool table). Taken alone, or with the front end's pool lock
 // (gfx_gpu_to_host) or the memory account's inside it, both leaves; vk_tex.c, vk_tex_gc.c, vk_pool.c and vk_mem.c are
@@ -79,6 +80,25 @@ static VkTexPrefetchCounts g_c;
 static VkTexPrefetchTest g_test;
 static uint64_t g_hold;
 static int g_held, g_waiters, g_at_cap;
+
+// doc: docs/dev/reference/vk-formats.md#depth-images
+// Court entry uses over a hundred small depth targets together. Only a shape crosses threads.
+// Ownership of the uninitialised image passes from the helper to the reserve, then to the replay
+// thread. Never hold g_lock across a Vulkan call or an allocation in vk_mem.c.
+enum { DEPTH_COUNT = 192, DEPTH_BYTES = 16 << 20, DEPTH_AGE = 120 };
+typedef struct {
+    int format;
+    uint32_t width, height;
+    uint64_t at;
+    VkImageUsageFlags usage;
+    VkImage image;
+    VkAlloc memory;
+} Depth;
+static struct {
+    Depth waiting[DEPTH_COUNT], ready[DEPTH_COUNT];
+    unsigned nwait, nready, busy;
+} g_depth;
+static int vram_full(uint32_t permille);
 
 static MaRow held_row(void) {
     static MaRow r;
@@ -326,12 +346,61 @@ static void prepare_one(Entry *e) {
     plat_cond_broadcast(&g_done);
 }
 
+static void release_depth(Depth *d) {
+    if (d->image) vkDestroyImage(g_vk.dev, d->image, NULL);
+    vk_mem_free(&d->memory);
+}
+
+// doc: docs/dev/reference/vk-formats.md#depth-images
+static int bind_depth(Depth *d, uint64_t room) {
+    const VkFmt *fmt = vk_format(d->format);
+    int storage;
+    d->usage = vk_format_usage(fmt->vk, fmt, &storage);
+    if (!(d->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || !(d->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+        return 0;
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D, ci.format = fmt->vk, ci.extent = (VkExtent3D){d->width, d->height, 1};
+    ci.mipLevels = ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT, ci.usage = d->usage;
+    VkImage image;
+    if (vkCreateImage(g_vk.dev, &ci, NULL, &image) != VK_SUCCESS) return 0;
+    d->image = image;
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(g_vk.dev, image, &req);
+    return req.size <= room && vk_mem_try_image(&req, &d->memory) &&
+           vkBindImageMemory(g_vk.dev, image, d->memory.mem, d->memory.off) == VK_SUCCESS;
+}
+
+// One helper at a time. The others keep preparing compressed content. g_lock held on entry and return.
+static void prepare_depth(void) {
+    Depth d = g_depth.waiting[--g_depth.nwait];
+    uint64_t cap = held_cap() / 16;
+    if (cap > DEPTH_BYTES) cap = DEPTH_BYTES;
+    uint64_t room = g_c.depth_held < cap ? cap - g_c.depth_held : 0;
+    uint32_t permille = g_test.vram_permille;
+    g_depth.busy = 1;
+    plat_mutex_unlock(&g_lock);
+    int ok = room && !vram_full(permille) && bind_depth(&d, room);
+    if (!ok) release_depth(&d);
+    plat_mutex_lock(&g_lock);
+    if (ok) {
+        g_depth.ready[g_depth.nready++] = d;
+        g_c.depth_made++, g_c.depth_held += d.memory.size;
+        if (g_c.depth_held > g_c.depth_peak) g_c.depth_peak = g_c.depth_held;
+    } else g_c.depth_failed++;
+    g_depth.busy = 0;
+    plat_cond_broadcast(&g_done);
+}
+
 static void helper_main(void *arg) {
     (void)arg;
     plat_thread_background();
     vk_sync_thread_mark("vk-tex-prefetch");   // a fatal error here: the end of the run must not join this thread
     plat_mutex_lock(&g_lock);
     while (!g_stop) {
+        if (g_depth.nwait && !g_depth.busy && !g_test.hold_depth) {
+            prepare_depth();
+            continue;
+        }
         int gpu_wait;
         Entry *e = pick(&gpu_wait);
         if (e) prepare_one(e);
@@ -352,6 +421,58 @@ static void start_helpers(void) {   // g_lock held; the first texture queued
         g_threads[g_nthreads++] = t;
     }
     g_c.helpers = g_nthreads;
+}
+
+// doc: docs/dev/reference/vk-formats.md#depth-images
+void vk_tex_prefetch_depth(const NvnTexView *v) {
+    const NvnTexDesc *d = &v->d;
+    if (!__atomic_load_n(&g_on, __ATOMIC_ACQUIRE) ||
+        (d->format != NVN_FORMAT_DEPTH32F && d->format != NVN_FORMAT_DEPTH16) ||
+        d->target != NVN_TEXTURE_TARGET_2D || d->samples > 1 || d->levels != 1 || v->L.layers != 1 ||
+        !v->L.size || !d->width || !d->height || d->width > 256 || d->height > 256) return;
+    plat_mutex_lock(&g_lock);
+    if (!g_stop && g_depth.nwait + g_depth.nready + g_depth.busy < DEPTH_COUNT) {
+        if (!g_nthreads) start_helpers();
+        if (g_nthreads) {
+            g_depth.waiting[g_depth.nwait++] = (Depth){d->format, d->width, d->height, g_presents};
+            g_c.depth_queued++;
+            plat_cond_signal(&g_work);
+        }
+    }
+    plat_mutex_unlock(&g_lock);
+}
+
+static int same_depth(const Depth *d, const VkImageCreateInfo *ci) {
+    return d->width == ci->extent.width && d->height == ci->extent.height && vk_format(d->format)->vk == ci->format;
+}
+
+// On a miss, cancel one matching hint if it has not started. Never wait for an in-flight bind.
+// doc: docs/dev/reference/vk-formats.md#depth-images
+int vk_tex_take_depth(const VkImageCreateInfo *ci, VkImage *image, VkAlloc *memory) {
+    if (!__atomic_load_n(&g_on, __ATOMIC_ACQUIRE) || ci->pNext || ci->flags || ci->imageType != VK_IMAGE_TYPE_2D ||
+        ci->mipLevels != 1 || ci->arrayLayers != 1 || ci->samples != VK_SAMPLE_COUNT_1_BIT || ci->extent.depth != 1 ||
+        ci->tiling != VK_IMAGE_TILING_OPTIMAL || ci->sharingMode != VK_SHARING_MODE_EXCLUSIVE ||
+        ci->initialLayout != VK_IMAGE_LAYOUT_UNDEFINED || ci->extent.width > 256 || ci->extent.height > 256 ||
+        (ci->format != VK_FORMAT_D32_SFLOAT && ci->format != VK_FORMAT_D16_UNORM)) return 0;
+    plat_mutex_lock(&g_lock);
+    for (unsigned i = g_depth.nready; i-- > 0;) {
+        Depth *d = &g_depth.ready[i];
+        if (!same_depth(d, ci) || d->usage != ci->usage) continue;
+        *image = d->image, *memory = d->memory;
+        g_c.depth_taken++, g_c.depth_held -= d->memory.size;
+        *d = g_depth.ready[--g_depth.nready];
+        plat_mutex_unlock(&g_lock);
+        return 1;
+    }
+    for (unsigned i = g_depth.nwait; i-- > 0;)
+        if (same_depth(&g_depth.waiting[i], ci)) {
+            g_depth.waiting[i] = g_depth.waiting[--g_depth.nwait];
+            plat_cond_broadcast(&g_done);
+            break;
+        }
+    g_c.depth_missed++;
+    plat_mutex_unlock(&g_lock);
+    return 0;
 }
 
 // ---- registrations (guest threads)
@@ -498,12 +619,12 @@ void vk_tex_prefetch_job(VkCommandBuffer cb, VkArena *arena, uint64_t seq) {
 }
 
 // The GPU's device-local memory in use above the share of its budget (VK_EXT_memory_budget; never without it).
-static int vram_full(void) {
+static int vram_full(uint32_t permille) {
     uint64_t usage[VK_MAX_MEMORY_HEAPS], budget[VK_MAX_MEMORY_HEAPS], u = 0, b = 0;
     uint32_t n = vk_mem_budget(usage, budget);
     for (uint32_t h = 0; h < n; h++)
         if (g_vk.memp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) u += usage[h], b += budget[h];
-    uint32_t permille = g_test.vram_permille ? g_test.vram_permille : VRAM_PERMILLE;
+    if (!permille) permille = VRAM_PERMILLE;
     return b && u * 1000 > b * permille;
 }
 
@@ -524,9 +645,22 @@ void vk_tex_prefetch_present(void) {
         q_remove(&g_ready, e), free_bytes(e), e->state = E_DONE;
         plat_cond_broadcast(&g_work);
     }
+    // Release a few unused images per present, outside the queue lock.
+    Depth old[4];
+    unsigned nold = 0;
+    uint32_t age = g_test.drop_after ? g_test.drop_after : DEPTH_AGE;
+    for (unsigned i = g_depth.nready; i-- > 0 && nold < 4;) {
+        Depth *d = &g_depth.ready[i];
+        if (g_presents - d->at < age) continue;
+        old[nold++] = *d;
+        g_c.depth_expired++, g_c.depth_held -= d->memory.size;
+        *d = g_depth.ready[--g_depth.nready];
+    }
     int check = g_ready.n != 0;
+    uint32_t permille = g_test.vram_permille;
     plat_mutex_unlock(&g_lock);
-    g_vram_pause = check && vram_full();
+    for (unsigned i = 0; i < nold; i++) release_depth(&old[i]);
+    g_vram_pause = check && vram_full(permille);
     if (g_vram_pause) __atomic_add_fetch(&g_c.vram_paused, 1, __ATOMIC_RELAXED);
 }
 
@@ -575,6 +709,7 @@ static uint64_t cap_for_device(void) {   // dedicated: 1/8 of its memory budget 
 
 void vk_tex_prefetch_start(void) {
     int on = cfg_bool("vk-tex-prefetch");
+    if (on) (void)vk_format(0);   // initialise the format table before any helper can query it
     uint64_t cap = on ? cap_for_device() : 0;
     plat_mutex_lock(&g_lock);
     memset(&g_c, 0, sizeof g_c), memset(&g_test, 0, sizeof g_test);
@@ -619,10 +754,13 @@ void vk_tex_prefetch_stop(void) {
     plat_cond_broadcast(&g_work), plat_cond_broadcast(&g_done);
     plat_mutex_unlock(&g_lock);
     for (unsigned i = 0; i < g_nthreads; i++) plat_thread_join(g_threads[i]);
+    for (unsigned i = 0; i < g_depth.nready; i++) release_depth(&g_depth.ready[i]);
     uint64_t drawn = 0, changed = 0, never = 0;
     if (was_on) vk_tex_prefetched_counts(&drawn, &changed, &never);
     plat_mutex_lock(&g_lock);
     g_nthreads = 0, g_busy = 0;
+    g_depth.nwait = g_depth.nready = g_depth.busy = 0;
+    g_c.depth_held = 0;
     for (uint32_t i = 0; i < g_n; i++) free_bytes(g_idx[i]), free(g_idx[i]);
     free(g_idx), free(g_pools);
     g_idx = NULL, g_n = g_idx_cap = 0, g_pools = NULL, g_npools = g_pools_cap = 0, g_max_size = 0;
@@ -632,6 +770,12 @@ void vk_tex_prefetch_stop(void) {
     VkTexPrefetchCounts c = g_c;
     plat_mutex_unlock(&g_lock);
     if (was_on) log_counts(&c, drawn, changed, never);
+    if (c.depth_queued)
+        rt_log("vk tex prefetch: depth targets: %llu hints, %llu bound, %llu taken, %llu made on demand, "
+               "%llu expired, %llu unavailable, %.2f MiB peak reserve",
+               (unsigned long long)c.depth_queued, (unsigned long long)c.depth_made, (unsigned long long)c.depth_taken,
+               (unsigned long long)c.depth_missed, (unsigned long long)c.depth_expired,
+               (unsigned long long)c.depth_failed, c.depth_peak / 1048576.0);
 }
 
 void vk_tex_prefetch_counts(VkTexPrefetchCounts *out) {
@@ -669,8 +813,9 @@ int vk_tex_prefetch_test_held(uint64_t timeout_ns) {
 int vk_tex_prefetch_idle(uint64_t timeout_ns) {
     uint64_t end = plat_now_ns() + timeout_ns;
     plat_mutex_lock(&g_lock);
-    while ((g_wait.n || g_busy) && plat_now_ns() < end) plat_cond_wait_ns(&g_done, &g_lock, GPU_POLL_NS);
-    int idle = !g_wait.n && !g_busy;
+    while ((g_wait.n || g_busy || g_depth.nwait || g_depth.busy) && plat_now_ns() < end)
+        plat_cond_wait_ns(&g_done, &g_lock, GPU_POLL_NS);
+    int idle = !g_wait.n && !g_busy && !g_depth.nwait && !g_depth.busy;
     plat_mutex_unlock(&g_lock);
     return idle;
 }

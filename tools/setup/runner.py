@@ -9,7 +9,7 @@ doc: docs/dev/reference/setup-steps.md
 
 Usage: python tools/setup/run.py --install FOLDER [--data FOLDER] [--game COPY] [--output text|json|recomplauncher]
          [--force STEP]... [--from STEP] [--status] [--cancel-file PATH] [--jobs N] [--clang PATH] [--kit FOLDER]
-         [--vendor fsr,dlss|none] [--accept-licenses amd,nvidia] [--remove-vendor] [--echo] [--steps FILE]
+         [--vendor fsr,dlss,xess|none] [--accept-licenses amd,nvidia,intel] [--remove-vendor] [--echo] [--steps FILE]
   --install      the installation (its mtf-recomp-install.txt marks it; tools/setup/dev_install.py makes one)
   --data         where everything is written (default: RECOMPLAUNCHER_DATA, else the installation: install-folders.md)
   --game         the player's copy: a .nup or a dump folder (default: the copy the last preparation used)
@@ -40,7 +40,7 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools.setup import frontends, host, plan, registry, state, toolbox
+from tools.setup import frontends, host, plan, registry, state, toolbox, workers
 from tools.setup.codes import (
     EXIT_CANCELLED,
     EXIT_FAILED,
@@ -93,18 +93,20 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--kit")
     ap.add_argument("--echo", action="store_true")
     ap.add_argument("--steps")
-    ap.add_argument("--vendor", action="append", metavar="fsr,dlss|none", default=[],
+    ap.add_argument("--vendor", action="append", metavar="fsr,dlss,xess|none", default=[],
                     help="engines to install after preparation (default: none)")
-    ap.add_argument("--accept-licenses", action="append", metavar="amd,nvidia", default=[],
+    ap.add_argument("--accept-licenses", action="append", metavar="amd,nvidia,intel", default=[],
                     help="vendor licences explicitly accepted for this pin")
     ap.add_argument("--remove-vendor", action="store_true", help="remove verified setup-owned vendor files")
     args = ap.parse_args(argv)
     engines = {item for group in args.vendor for item in group.split(",")}
     licenses = {item for group in args.accept_licenses for item in group.split(",")}
-    if engines - {"fsr", "dlss", "none"} or ("none" in engines and len(engines) > 1):
-        ap.error("--vendor takes fsr, dlss, fsr,dlss or none")
-    if licenses - {"amd", "nvidia"}:
-        ap.error("--accept-licenses takes amd, nvidia or amd,nvidia")
+    from tools.setup.vendor_manifest import ENGINES
+
+    if engines - {*ENGINES, "none"} or ("none" in engines and len(engines) > 1):
+        ap.error("--vendor takes fsr, dlss, xess (comma-separated) or none")
+    if licenses - set(ENGINES.values()):
+        ap.error("--accept-licenses takes amd, nvidia, intel (comma-separated)")
     args.vendor = sorted(engines - {"none"})
     args.accept_licenses = sorted(licenses)
     if args.vendor and args.remove_vendor:
@@ -269,7 +271,9 @@ class Runner:
         env: dict[str, str] = {}
         for t in found.values():
             env |= t.env
-        options = {"jobs": a.jobs or process_cpus(), "steps_module": str(absolute(a.steps)) if a.steps else "",
+        cpus = process_cpus()
+        jobs = workers.cpu_budget(cpus, a.jobs, host.WINDOWS)
+        options = {"cpus": cpus, "jobs": jobs, "steps_module": str(absolute(a.steps)) if a.steps else "",
                    "missing": {n: t.describe() for n, t in found.items() if not t.ok}}  # fmt: skip
         options.update(vendor=a.vendor, accept_licenses=a.accept_licenses, remove_vendor=a.remove_vendor)
         records = {k: v for k, v in st["steps"].items() if k in ids}
@@ -377,7 +381,9 @@ class Runner:
         state.write_atomic(ctx_file, ctx.to_json())
         cmd = [sys.executable, "-X", "utf8", str(CODE_ROOT / "tools" / "setup" / "child.py"), str(ctx_file),
                str(result_file)]  # fmt: skip
-        env = {**os.environ, **ctx.env, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        # Each process already has its own CPU slot. NumPy's BLAS pool would multiply it by the core count.
+        env = {**os.environ, **ctx.env, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+               "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}  # fmt: skip
         proc = host.start(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           cwd=str(CODE_ROOT), env=env)  # fmt: skip
         tail: deque[str] = deque(maxlen=12)

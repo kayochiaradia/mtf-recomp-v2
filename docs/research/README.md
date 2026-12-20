@@ -4,6 +4,11 @@ What was read in other projects: source, commit, licence, and what was done with
 
 | File | Subject |
 |---|---|
+| [rendering-performance-20261217.md](rendering-performance-20261217.md) | Five renderers, measured court entry stalls, pipeline warm-up and remaining graphics work |
+| [court-entry-and-occlusion.md](court-entry-and-occlusion.md) | Current texture indexing, fast linking and ambient occlusion techniques compared with the measured first court visit |
+| [hardware-review.md](hardware-review.md) | Hardware portability, the 42 reports in the other MTF repository, Linux setup and graphics comparisons |
+| [runtime-review.md](runtime-review.md) | Save recovery, replay checks, controller scripts, shader preparation and the court entry timing review |
+| [window-and-input.md](window-and-input.md) | Windows message dispatch, Vulkan presentation and input sampling in the old project, Longshot, MKW and TOTK |
 | `mkw-recomp-runtime.md` | mkw-recomp's runtime (MIT, 6de36c19): what phase 3 took (platform, dispatch, kernel, memory, loader, the CPU variants, since reduced to one level by decision 0016), what changed and why; the facts read in Atmosphère, switchbrew, libnx, nxnative and Ryujinx. |
 | `atmosphere-ro.md` | (phase 4) Atmosphère's ro and fs results (GPL-2.0: behaviour and values only, the licence note), switchbrew, libnx (layouts), mkw-recomp's graphics path (facts). |
 | `mkw-recomp-lifter.md` | mkw-recomp's lifter (MIT, 6de36c19), with its totk-pc-recomp and LAS Recomp origins: what phase 2 took, what changed and why, where its shape was kept. |

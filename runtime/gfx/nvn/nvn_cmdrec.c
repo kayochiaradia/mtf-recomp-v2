@@ -33,7 +33,7 @@ static unsigned number(const char **s) {   // the digits after b/a/d
 static uint64_t words_of(uint64_t bytes) { return (bytes + 7) / 8; }
 
 // ---- recording
-typedef struct { Cpu *c; NvnCmdBuf *cb; int x, v; uint64_t last; const char *proc; } Rec;
+typedef struct { Cpu *c; NvnCmdBuf *cb; int x, v; uint64_t last; const char *proc; int deferred; } Rec;
 
 static uint64_t *put(Rec *r, uint64_t n) { return nvn_cmdbuf_grow(r->cb, n); }
 static void put1(Rec *r, uint64_t v) { *put(r, 1) = r->last = v; }
@@ -73,7 +73,7 @@ static void put_array(Rec *r, unsigned elem, int deferred) {
     int64_t n = (int64_t)r->last;
     if (n < 0 || n > (1 << 24) || (n && !p && !deferred))
         nvn_fail(r->proc, "an array of %lld elements at %p", (long long)n, p);
-    if (deferred) put1(r, (uint64_t)(uintptr_t)p);
+    if (deferred) r->deferred = 1, put1(r, (uint64_t)(uintptr_t)p);
     else put_bytes(r, p, (uint64_t)n * elem);
 }
 
@@ -123,7 +123,7 @@ static void put_arg(Rec *r, const char **s) {
 
 void nvn_cmd_record(Cpu *c, int id) {
     const char *sig = SIGS[id];
-    Rec r = {c, nvn_cmdbuf_of(arg_p(c, 0), NAMES[id]), 1, 0, 0, NAMES[id]};
+    Rec r = {.c = c, .cb = nvn_cmdbuf_of(arg_p(c, 0), NAMES[id]), .x = 1, .proc = NAMES[id]};
     if (!r.cb->recording) nvn_fail(r.proc, "the command buffer is not recording");
     uint64_t start = r.cb->rec_len;
     nvn_cmdbuf_grow(r.cb, 1);
@@ -131,7 +131,10 @@ void nvn_cmd_record(Cpu *c, int id) {
     uint64_t words = (r.cb->rec_len - start) / 8;
     if (words > 0xFFFF) nvn_fail(r.proc, "a record of %llu words", (unsigned long long)words);
     NvnOp *op = (NvnOp *)(r.cb->rec + start);
-    op->proc = (uint16_t)id, op->words = (uint16_t)words, op->flags = 0;
+    // doc: docs/dev/reference/frame-pipeline.md#queues
+    op->proc = (uint16_t)id, op->words = (uint16_t)words, op->flags = r.deferred ? 0 : NVN_OP_RESOLVED;
+    if (r.deferred) r.cb->rec_pending |= NVN_REC_DEFERRED;
+    if (id == NVN_ID_nvnCommandBufferFenceSync) r.cb->rec_pending |= NVN_REC_FENCE;
     r.cb->rec_count++;
     nvn_cmdbuf_account(c, r.cb, words * 8, 0);
 }

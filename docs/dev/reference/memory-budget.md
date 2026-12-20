@@ -51,6 +51,13 @@ private commit and its peak, the private working set, the whole working set and 
 (total, free) and commit (limit, in use). On Windows these are the Task Manager's "Memory" (private working set)
 and "Commit size" columns; on Linux `VmRSS`, `RssAnon` and `VmData`-like sums of `/proc/self/status`.
 
+For an individual Linux range, `plat_mem_usage` counts readable or writable mappings in
+`/proc/self/maps` as committed, matching the full walk's convention. This estimates accessible
+space. It is not a promise of physical memory. The query rounds to host pages and checks only
+those accessible intervals with `mincore` for residency. Untouched pages can therefore count
+toward commit without appearing resident. Reserved, inaccessible pages contribute to neither.
+The full walk also uses `maps` when residency was not requested, and `smaps` when it was.
+
 Three figures must be read together, and a change that only moves bytes from one to another is not a saving:
 private working set (RAM the process alone holds), commit (what it could come to hold) and GPU memory (dedicated
 and shared; shared GPU memory is system RAM).
@@ -174,7 +181,9 @@ The reports go to the log (`mem account`, `cpu account`) and to `<log>-mem.tsv` 
 
 - Self-tests `mem-account` (rows, parts, ranges over memory the test commits and touches, the sum against the
   system's figure, the table file) and `cpu-account` (a thread that burns CPU is listed with its name after it
-  ended; a wait site's counts).
+  ended, plus a wait site's counts). Run the accounting tests before the Vulkan group. Repeated
+  device starts during a full self-test can fill all 512 ended-thread rows. Once full, the last
+  row aggregates subsequent exits and cannot retain the individual name checked here.
 - `tests/test_hw_tools.py`: the flicker test on made-up frames, the measurement tool's medians.
 - A run with `--gpu vulkan`: the end of the log has the tables; "sum of the rows" against "private commit", and per
   heap "the back end holds" against "the driver counts".

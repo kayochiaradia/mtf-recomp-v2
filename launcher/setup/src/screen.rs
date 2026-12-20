@@ -72,7 +72,7 @@ fn offer(ui: &mut Ui, item: &Offer, act: &mut Option<Action>, min_height: f32) -
     let card = card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height((min_height - 28.).max(0.));
-        label(ui, &item.id.to_uppercase(), 19., BALL);
+        label(ui, &item.name, 19., BALL);
         if button(ui, &item.caption, ButtonStyle::Check(item.checked), true).clicked() {
             *act = Some(("toggle", item.id.clone()));
         }
@@ -191,7 +191,7 @@ impl Screen {
                 // The row height is remembered between passes: the first pass measures, the repeat equalises.
                 let key = ui.scope_id().with(("offer-row-height", ui.available_width() as i32, v.lang.as_str()));
                 let known: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.);
-                let tallest = ui.columns(v.offers.len().clamp(1, 2), |columns| {
+                let tallest = ui.columns(v.offers.len().clamp(1, 3), |columns| {
                     let count = columns.len();
                     let mut tallest = 0_f32;
                     for (index, item) in v.offers.iter().enumerate() {

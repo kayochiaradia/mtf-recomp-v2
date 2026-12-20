@@ -40,10 +40,14 @@ static int g_alive;
 static uint64_t g_next_id = FIRST_THREAD_ID;
 
 static unsigned g_spin_ns;   // read once at kernel initialization, before any guest runs
+static int g_spin_handoff;
 static KernWaitStats g_wait_stats;
+static KernGrantSample g_samples[KERN_GRANT_SAMPLES];
+static unsigned g_nsamples, g_samples_dropped;
 static uint64_t g_interval_max_ns;
 static int g_measure_waits;   // set once at kernel init, host threads can already be running
 static int measure_waits(void) { return __atomic_load_n(&g_measure_waits, __ATOMIC_RELAXED); }
+uint64_t kern_wait_clock(void) { return measure_waits() ? plat_now_ns() : 0; }
 const unsigned kern_handover_upper_us[HANDOVER_BUCKETS - 1] = {8, 16, 32, 64, 128, 256, 512, 1000, 2000, 4000};
 
 // doc: docs/dev/reference/threads.md#wait-counters
@@ -73,6 +77,17 @@ int kern_wait_stats_read(KernWaitStats *totals, uint64_t *interval_max_ns) {
 }
 
 void kern_unlock(void) { plat_mutex_unlock(&G); }
+
+// doc: docs/dev/reference/threads.md#wait-counters
+unsigned kern_grant_samples_take(KernGrantSample out[KERN_GRANT_SAMPLES], unsigned *dropped) {
+    plat_mutex_lock(&G);
+    unsigned n = g_nsamples;
+    memcpy(out, g_samples, n * sizeof *out);
+    *dropped = g_samples_dropped;
+    g_nsamples = g_samples_dropped = 0;
+    plat_mutex_unlock(&G);
+    return n;
+}
 RtThread *kern_self(void) { return tls_self; }
 RtThread *kern_thread_of(Cpu *c) { return (RtThread *)c->thread; }
 const KProcessInfo *kern_process(void) { return &g_proc; }
@@ -82,6 +97,7 @@ void kern_init(const KProcessInfo *p) {
     g_proc = *p;
     unsigned spin_us = (unsigned)cfg_int("mutex-spin");
     g_spin_ns = spin_us && plat_has_multiple_cores() ? spin_us * 1000 : 0;
+    g_spin_handoff = cfg_bool("mutex-spin-handoff");
     __atomic_store_n(&g_measure_waits, cfg_bool("wait-stats"), __ATOMIC_RELAXED);
 }
 
@@ -203,6 +219,25 @@ static void record_handover(uint64_t ns) {
     g_wait_stats.histogram[bucket]++;
 }
 
+// A transfer can keep an existing poll alive. Never start a new one here: a sleeping waiter needs its
+// condition signal. The original polling loop owns the deadline, even across several transfers.
+// doc: docs/dev/reference/threads.md#mutex-spin
+void thread_transfer_poll_locked(RtThread *waiter, RtThread *owner) {
+    if (!atomic_load_explicit(&waiter->polling, memory_order_relaxed)) return;
+    // The winner is still in its own poll or returning to G. A sleeping winner needs a host wake first.
+    if (atomic_load_explicit(&owner->polling, memory_order_relaxed) || g_spin_handoff) owner->has_pollers = 1;
+    else atomic_store_explicit(&waiter->polling, 0, memory_order_relaxed);
+}
+
+// A winner already polling is awake even before it gets G back. Treat an arrival the same as
+// a transferred waiter in that interval. Only the optional handoff mode bridges a host wake.
+// doc: docs/dev/reference/threads.md#mutex-spin
+int thread_owner_resuming_locked(const RtThread *owner) {
+    return owner->cur_core < 0 && owner->wait_kind == WK_MUTEX &&
+           atomic_load_explicit(&owner->woken, memory_order_relaxed) && owner->wait_result == R_OK &&
+           (atomic_load_explicit(&owner->polling, memory_order_relaxed) || (g_spin_handoff && !owner->has_pollers));
+}
+
 // The caller has already queued and released its virtual core. Only this waiter's flags leave G.
 // doc: docs/dev/reference/threads.md#mutex-spin
 static uint64_t poll_mutex_locked(RtThread *t, int *expired) {
@@ -230,7 +265,12 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
     int kind = t->wait_kind;   // a condition waiter can be requeued on the mutex during this single sleep
     core_put_locked(t);
     int measuring = measure_waits();
-    int poll = kind == WK_MUTEX && g_spin_ns && t->lock_owner->cur_core >= 0;
+    int poll = 0, resuming = 0;
+    if (kind == WK_MUTEX && g_spin_ns) {
+        RtThread *owner = t->lock_owner;
+        resuming = thread_owner_resuming_locked(owner);
+        poll = owner->cur_core >= 0 || resuming;
+    }
     int expired = 0;
     uint64_t spin_ns = poll ? poll_mutex_locked(t, &expired) : 0;
     int skipped_sleep = poll && atomic_load_explicit(&t->woken, memory_order_relaxed);
@@ -248,7 +288,10 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
     int woke = t->woken;
     if (t->wait_kind == WK_SLEEP) t->n_sleep++;
     else t->n_wait++, t->n_timeout += !woke;
+    // Retaking a core can release G. A timed-out waiter must already be unreachable by a signal or grant.
+    if (!woke && t->wlink) sync_forget_locked(t);
     t->wait_kind = WK_NONE;
+    uint64_t locked = t->unlock_request_ns ? plat_now_ns() : 0;
     core_take_locked(t);
     if (!measuring) return woke;
     uint64_t resumed = plat_now_ns();
@@ -260,8 +303,22 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
         g_wait_stats.spin_ns += spin_ns;
         g_wait_stats.spin_timeouts += expired && !skipped_sleep;
         g_wait_stats.spin_handovers += skipped_sleep && t->wait_result == R_OK;
+        g_wait_stats.resuming_polls += resuming;
+        g_wait_stats.resuming_grants += resuming && skipped_sleep && t->wait_result == R_OK;
     }
     if (t->handover_start_ns) {
+        if (t->unlock_request_ns) {
+            g_wait_stats.unlock_grants++;
+            if ((g_wait_stats.unlock_grants & 63u) == 0) {
+                if (g_nsamples < KERN_GRANT_SAMPLES)
+                    g_samples[g_nsamples++] = (KernGrantSample){t->handover_start_ns, locked, t->key, plat_thread_id()};
+                else g_samples_dropped++;
+            }
+            g_wait_stats.request_to_grant_ns += t->handover_start_ns - t->unlock_request_ns;
+            g_wait_stats.grant_to_lock_ns += locked - t->handover_start_ns;
+            g_wait_stats.lock_to_core_ns += resumed - locked;
+            t->unlock_request_ns = 0;
+        }
         record_handover(resumed - t->handover_start_ns);
         t->handover_start_ns = 0;
     }
@@ -273,7 +330,8 @@ void thread_wake_locked(RtThread *t, uint32_t result) {
     atomic_store_explicit(&t->wait_result, result, memory_order_relaxed);
     atomic_store_explicit(&t->woken, 1, memory_order_release);
     if (t->wait_kind == WK_MUTEX && result == R_OK && measure_waits()) t->handover_start_ns = plat_now_ns();
-    plat_cond_signal(&t->cv);
+    // A polling waiter must reacquire G and check woken before it can enter the condition wait.
+    if (!atomic_load_explicit(&t->polling, memory_order_relaxed)) plat_cond_signal(&t->cv);
 }
 
 void thread_yield(RtThread *t, int kind) {

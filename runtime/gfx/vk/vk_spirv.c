@@ -51,6 +51,7 @@ typedef struct {
 } Sp;
 
 static int push(uint32_t **buf, size_t *n, size_t *cap, const uint32_t *w, size_t count) {
+    if (!count) return 1;
     if (*n + count > *cap) {
         size_t c = *cap ? *cap * 2 : 256;
         while (c < *n + count) c *= 2;
@@ -225,8 +226,10 @@ static int entry_point(const Sp *p, const uint32_t *i, uint32_t len, uint32_t **
     return push(o, no, co, buf, nb);
 }
 
+// doc: docs/dev/reference/vk-pipelines.md#module-variants
 static int emit(Sp *p, const uint32_t *w, size_t n, size_t first_fn, uint32_t **o, size_t *no, size_t *co) {
-    int ok = push(o, no, co, w, 5);
+    if (!push(o, no, co, w, 5)) return 0;
+    int ok = 1;
     (*o)[3] = p->bound;
     int keep_listed = w[1] >= 0x00010400;   // SPIR-V 1.4+: the interface lists every global variable used
     for (size_t k = 5; ok && k < n;) {
@@ -266,6 +269,7 @@ static int emit(Sp *p, const uint32_t *w, size_t n, size_t first_fn, uint32_t **
 
 uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, size_t *out_n, char *why, size_t cap) {
     *out_n = 0;
+    if (cap) why[0] = 0;
     if (n < 5 || w[0] != 0x07230203) return snprintf(why, cap, "not a SPIR-V module"), NULL;
     for (size_t k = 5; k < n;) {
         uint32_t len = w[k] >> 16;
@@ -287,11 +291,16 @@ uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, s
         for (size_t i = 0; i < ids; i++) p.loc[i] = -1;
         scan_types(&p, w, n);
         ok = plan(&p, w, n, c, &first_fn, why, cap) && emit(&p, w, n, first_fn, &o, &no, &co);
-        if (!ok && !why[0]) snprintf(why, cap, "out of memory");
+        if (!ok && cap && !why[0]) snprintf(why, cap, "out of memory");
     }
     free(p.loc), free(p.kind), free(p.newty), free(p.newid), free(p.ptr_sc), free(p.ptr_to), free(p.vec_of);
     free(p.vec_n), free(p.f32), free(p.i32), free(p.arr_of), free(p.arr_len), free(p.cval), free(p.init), free(p.types);
     if (!ok) return free(o), NULL;
+    if (c->fix_position) {
+        uint32_t *m = vk_spirv_fix_position(o, no, c->fix_position, out_n, why, cap);
+        free(o);
+        return m;
+    }
     *out_n = no;
     return o;
 }

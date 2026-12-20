@@ -11,7 +11,7 @@
 //   are copied from the import into the mirror by the GPU, for each pool the job reads through its mirror, so a job
 //   sees the bytes as of its start (vk_pool_sync_used; --vk-mirror-sync job: at its start, vk_pool_sync);
 // - a pool's mirror is made, and filled whole, after the first job that reads it (that job reads the import); with
-//   --vk-mirror-early it is made while that job is recorded and filled just before it runs, so the job reads it too;
+//   --vk-mirror-early it is made during recording and filled before use (only the granules read with sync lazy).
 //   with --vk-mirror-ahead it is made and filled at a present before any job reads it (vk_pool_present);
 // - what the GPU writes (storage stores, copies, fills, uniform updates) goes to the import as before, and the 64 KiB
 //   granules it wrote are read from the import from then on (vk_pool_wrote), so no write-back is needed.
@@ -25,9 +25,10 @@
 // the GPU's). Copies need the host's write tracking.
 //
 // When a pool is imported (--vk-pools-lazy, vk-memory.md#lazy-import): 0 when the game makes it, on the game's thread;
-// 1 (the default) the same, but a pool the CPU cannot access when a command first addresses it as a buffer; 2 as 1,
-// and a pool the CPU can access by a helper thread (vk_pool_import.c) in the order the game made them, or at its
-// first use if that comes first. In 2 the lock is let go around the driver's import: the pool is IMP_BUSY meanwhile,
+// 1 defers GPU-only pools to first buffer use. 2 (default) also imports CPU-accessible pools on a helper thread
+// (vk_pool_import.c) in creation order, or at first use if that comes first. 3 stages eligible pools from the CPU
+// through the job arena until direct access. In 2 and 3 the lock is let go around
+// page preparation and the driver's import. The pool is IMP_BUSY meanwhile,
 // and a first use or a finalize of it waits (g_import_cond) for the end. A pool is imported once, and never used
 // before its import ended.
 #include <stdlib.h>
@@ -39,6 +40,7 @@
 #include "nvn/nvn.h"
 #include "vk_int.h"
 #include "vk_pool_import.h"
+#include "vk_pool_reads.h"
 #include "vk_tex_prefetch.h"
 
 typedef struct {
@@ -48,7 +50,7 @@ typedef struct {
     VkBuffer buf;
     VkDeviceMemory mem;
     uint64_t dead_after;       // finalized: freed once the GPU completed this fence value (0: live)
-    int mstate;                // M_NONE, M_WANTED (read: made at the next job's start), M_ON, M_REFUSED
+    int mstate;                // M_WANTED: requested on read. M_DIRECT: keep reading the import.
     unsigned mirror_jobs;          // --vk-mirror-sync job: submissions left to refresh after a read
     int mirror_ready;              // --vk-mirror-sync job: this submission ran the write-watch check before drawing
     uint64_t read_job;             // --vk-mirror-sync use: the last job that reads the mirror (refreshed for it)
@@ -59,9 +61,11 @@ typedef struct {
     uint64_t *dirty;           // copy mode: a bit per 4 KiB page the CPU wrote and the GPU has not been given
     uint64_t *wb;              // copy mode: per 4 KiB page, the last job that writes it back (pending until done)
     int imp;                   // IMP_DONE, or not imported yet (buf and mem null): IMP_LAZY, IMP_QUEUED, IMP_BUSY
+    int prefault;              // the helper may read one byte per page before calling the driver
     uint64_t id;               // the creation number: with lo, finds the entry again after the lock was let go
-    uint64_t *rg;              // --vk-mirror-sync use: a bit per 64 KiB granule the job being recorded reads through
+    uint64_t *rg;              // sync use or lazy: a bit per 64 KiB granule the job being recorded reads through
                                // the mirror (asked for its written pages after the recording, then cleared)
+    uint64_t *filled;          // lazy: granules copied at least once, stored after rg in the same allocation
     int fill;                  // --vk-mirror-early: made while a job that reads it was recorded; copied whole before
                                // the first job that reads it through the mirror runs (refresh_read)
     int ahead;                 // --vk-mirror-ahead: made at a present, not read through the mirror yet (counts in
@@ -70,11 +74,12 @@ typedef struct {
     uint64_t ahead_wait;       // --vk-mirror-ahead: not looked at again before this present
 } Import;
 
-enum { M_NONE, M_WANTED, M_ON, M_REFUSED };
-// IMP_DONE: imported (or tried: buf null when the driver refused), or a copy. IMP_LAZY: at its first use only (a pool
-// the CPU cannot access). IMP_QUEUED: the helper's, or its first use's if that comes first. IMP_BUSY: being imported
+enum { M_NONE, M_WANTED, M_ON, M_REFUSED, M_DIRECT };
+// IMP_DONE: imported (or tried: buf null when the driver refused), or a copy. IMP_LAZY: at first buffer use only.
+// IMP_QUEUED: the helper's, or its first use's if that comes first. IMP_BUSY: being imported
 // with g_lock let go (vk-pools-lazy 2); never finalized meanwhile (vk_pool_gone waits), so never freed by gc.
-enum { IMP_DONE, IMP_LAZY, IMP_QUEUED, IMP_BUSY };
+// IMP_STAGED: CPU-visible. A read can fill the mirror from staging. A write still needs the real host mapping.
+enum { IMP_DONE, IMP_LAZY, IMP_QUEUED, IMP_BUSY, IMP_STAGED };
 enum { GRAN_SHIFT = 16 };
 enum { POOLS_UNDECIDED = -1, POOLS_IMPORT, POOLS_MIRROR, POOLS_COPY };
 typedef struct { uint8_t *host; uint64_t n; } WbRange;
@@ -94,6 +99,10 @@ static uint64_t g_scan_ns, g_scans, g_sync_jobs, g_copied, g_regions, g_refused,
 //   recording 1.1 ms a frame shorter (vk-memory.md#mirror-refresh).
 enum { SYNC_JOB, SYNC_USE };
 static int g_sync = SYNC_USE;
+static int g_lazy_fill;       // sync lazy: like use, but fill an early mirror one granule at a time
+static int g_direct_uncached;
+static VkReadCache g_read_cache;
+static int g_host_store;   // recording thread: a write might change CPU-visible memory before recording ends
 static uint64_t g_job;         // the replay thread's job count (vk_pool_job_begin)
 static int g_job_use;          // the job being recorded refreshes the mirrors it reads after its recording
 static uint64_t g_reads;       // use: mirrors read, summed over the jobs (the end line: pools a job)
@@ -126,7 +135,7 @@ static uint32_t g_nimp, g_cap;
 static PlatMutex g_lock;        // the table (guest threads add, the replay thread looks up, the helper imports)
 static PlatCond g_import_cond;  // with g_lock: an import with the lock let go ended; a thread waits for one (the hold)
 static VkBuf g_zero;
-static uint64_t g_bytes, g_failed, g_next_id;
+static uint64_t g_failed, g_next_id;
 
 static const VkBufferUsageFlags USAGE =
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
@@ -136,7 +145,7 @@ static const VkBufferUsageFlags USAGE =
 
 // --vk-pools-lazy: a pool the CPU cannot access is imported when a command first addresses it as a buffer, not when
 // it is made. The driver holds every page of an import in RAM; most of such pools are storage of render targets and
-// of textures, which exist as images and are never addressed as buffers. 2: the CPU-accessible ones by the helper.
+// of textures, which exist as images and are never addressed as buffers.
 // doc: docs/dev/reference/vk-memory.md#lazy-import
 static int g_lazy = -1;           // read at the back end's first pool (g_lock)
 static VkPoolImports g_ic;        // the counts (g_lock)
@@ -221,17 +230,20 @@ static void decide(const uint8_t *lo, uint64_t n) {   // g_lock held
     g_last_mode = g_mode;
     const char *sync = cfg_str("vk-mirror-sync");
     g_sync = sync && !strcmp(sync, "job") ? SYNC_JOB : SYNC_USE;
+    g_lazy_fill = sync && !strcmp(sync, "lazy");
     g_early = cfg_bool("vk-mirror-early"), g_early_made = 0;
-    if (sync && *sync && strcmp(sync, "job") && strcmp(sync, "use"))
-        rt_say("vk: --vk-mirror-sync %s is not use or job: use", sync);
+    if (sync && *sync && strcmp(sync, "job") && strcmp(sync, "use") && !g_lazy_fill)
+        rt_say("vk: --vk-mirror-sync %s is not use, lazy or job: use", sync);
     g_unused_limit = g_mirror_budget / 4 < (512ull << 20) ? g_mirror_budget / 4 : (512ull << 20);
     g_ahead_presents = g_ahead_made = g_ahead_used = g_ahead_copied = g_ahead_tail = g_unused_bytes = g_ahead_held = 0;
     __atomic_store_n(&g_ahead, g_mode == POOLS_MIRROR && g_sync == SYNC_USE && cfg_bool("vk-mirror-ahead"),
                      __ATOMIC_RELEASE);
+    g_direct_uncached = !strcmp(want, "auto") && g_sync == SYNC_USE && !g_lazy_fill;
     g_reads = 0;
     if (g_mode == POOLS_MIRROR)
         rt_log("vk pool: pools the GPU reads get a device-local mirror (%s; up to %llu MiB, refreshed %s, "
                "vk-memory.md#mirrors)", why, (unsigned long long)(g_mirror_budget >> 20),
+               g_lazy_fill ? "for the pools each job reads (vk-mirror-sync lazy)" :
                g_sync == SYNC_USE ? "for the pools each job reads (vk-mirror-sync use)"
                                   : "at each job's start for the pools read in the last three (vk-mirror-sync job)");
     else
@@ -281,20 +293,30 @@ static void hold_here(void) {   // g_lock held
     g_held = 0;
 }
 
-// m (IMP_LAZY or IMP_QUEUED, live) imported now, by the helper or at its first use. g_lock held, and held on return;
-// with vk-pools-lazy 2 it is let go around the driver's import (m is IMP_BUSY meanwhile), otherwise kept, as before
+// A live deferred pool is imported by the helper or at first direct use. g_lock held on entry and return.
+// With vk-pools-lazy 2 or 3 it is let go around the driver's import (m is IMP_BUSY meanwhile), otherwise kept
 // (vk-pools-lazy 1 imports at the first use under the lock). m is stale afterwards.
 static void import_now(Import *m, int helper) {
     uint8_t *lo = m->lo;
     uint64_t n = (uint64_t)(m->hi - m->lo), id = m->id, serial = m->serial;
     uint32_t flags = m->flags;
-    int was = m->imp, unlocked = g_lazy == 2;
+    int was = m->imp, unlocked = g_lazy >= 2;
+    int prefault = helper && m->prefault;
     m->imp = IMP_BUSY;
     if (helper && g_hold && serial == g_hold) hold_here();
     if (unlocked) plat_mutex_unlock(&g_lock);
     VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
-    uint64_t t0 = plat_now_ns();
+    uint64_t t0 = plat_now_ns(), prep = 0;
+    if (prefault) {
+        // Fault in committed pages outside the driver. Its 50.7 ms import at the title held up presentation.
+        // Read only, leaving both the game's data and its write tracking intact. IMP_BUSY keeps the pool alive.
+        for (uint64_t off = 0; off < n; off += 4096)
+            (void)__atomic_load_n((const volatile uint8_t *)lo + off, __ATOMIC_RELAXED);
+        uint64_t now = plat_now_ns();
+        prep = now - t0;
+        t0 = now;
+    }
     int ok = import_range(lo, n, &buf, &mem);
     uint64_t dt = plat_now_ns() - t0;
     if (ok) vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)buf, "pool %llu flags %#x", (unsigned long long)serial, flags);
@@ -302,14 +324,18 @@ static void import_now(Import *m, int helper) {
                 (unsigned long long)serial, (unsigned long long)n, flags);
     if (unlocked) plat_mutex_lock(&g_lock);
     Import *e = unlocked ? find_id(lo, id) : m;   // there: an IMP_BUSY entry is never finalized, so never freed
-    e->buf = buf, e->mem = mem, e->imp = IMP_DONE;
-    if (!ok) __atomic_fetch_add(&g_failed, 1, __ATOMIC_RELAXED);
+    // import_range may have created and destroyed a buffer before the driver refused the allocation.
+    if (ok) e->buf = buf, e->mem = mem;
+    else __atomic_fetch_add(&g_failed, 1, __ATOMIC_RELAXED);
+    e->imp = IMP_DONE;
     if (helper) {
+        if (prefault) g_ic.prepared++, g_ic.prep_ns += prep;
         g_ic.helper++, g_ic.helper_bytes += n, g_bg_ns += dt;
         if (dt > g_bg_max) g_bg_max = dt;
     } else {
         g_ic.first++, g_ic.first_bytes += n, g_first_ns += dt;
         if (was == IMP_QUEUED) g_ic.first_queued++, g_first_queued_bytes += n;
+        if (was == IMP_STAGED) g_ic.promoted++, g_ic.promoted_bytes += n;
         if (dt > g_first_max) g_first_max = dt;
     }
     if (unlocked) plat_cond_broadcast(&g_import_cond);
@@ -375,9 +401,18 @@ void vk_pool_made(const GfxPool *p) {
     int copy = g_mode == POOLS_COPY;
     uint64_t n = (uint64_t)(hi - lo);
     // doc: docs/dev/reference/vk-memory.md#lazy-import
-    int imp = copy || !lazy                                       ? IMP_DONE
+    // A texture or shader pool often has no buffer users at all. Even a background host import can
+    // serialize unrelated queue submissions in the driver. Only stage fully owned, write-tracked pages.
+    // doc: docs/dev/reference/vk-memory.md#staging-mirrors
+    int uncached = p->flags == (NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_UNCACHED);
+    // A direct pool cannot benefit from staging. Let the helper fault in and import it before first use.
+    int direct = g_mode == POOLS_MIRROR && g_direct_uncached && uncached;
+    int staged = lazy == 3 && g_mode == POOLS_MIRROR && g_sync == SYNC_USE && g_early &&
+                 !direct && lo == p->mem && hi == p->mem + p->size;
+    int imp = copy || !lazy                                      ? IMP_DONE
               : p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS ? IMP_LAZY
-              : lazy == 2                                      ? IMP_QUEUED
+              : staged                                         ? IMP_STAGED
+              : lazy >= 2                                      ? IMP_QUEUED
                                                                : IMP_DONE;
     if (imp == IMP_DONE && (copy ? !copy_make(lo, n, &own) : !import_range(lo, n, &buf, &mem))) {
         __atomic_fetch_add(&g_failed, 1, __ATOMIC_RELAXED);
@@ -393,6 +428,7 @@ void vk_pool_made(const GfxPool *p) {
     }
     if (buf) vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)buf, "pool %llu flags %#x", (unsigned long long)p->serial, p->flags);
     plat_mutex_lock(&g_lock);
+    vk_reads_changed(&g_read_cache);
     if (g_nimp == g_cap) {
         g_cap = g_cap ? g_cap * 2 : 256;
         g_imp = realloc(g_imp, g_cap * sizeof *g_imp);
@@ -402,12 +438,17 @@ void vk_pool_made(const GfxPool *p) {
     while (i < g_nimp && g_imp[i].lo < lo) i++;
     memmove(&g_imp[i + 1], &g_imp[i], (g_nimp - i) * sizeof *g_imp);
     uint64_t id = ++g_next_id;
+    // The driver can require a wider aligned range. Never touch padding outside the game's pool.
+    int prefault = imp == IMP_QUEUED && lo >= p->mem && hi <= p->mem + p->size && uncached;
+    // A tiny buffer read can otherwise trigger a 256 MiB fill. Keep tracking GPU writes for texture checks.
+    // doc: docs/dev/reference/vk-memory.md#mirrors
     g_imp[i] = (Import){.lo = lo, .hi = hi, .serial = p->serial, .flags = p->flags, .buf = buf, .mem = mem,
-                        .mstate = M_NONE, .mirror = own, .copy = copy, .fresh = copy, .dirty = dirty, .wb = wb,
-                        .imp = imp, .id = id};
+                        .mstate = direct ? M_DIRECT : M_NONE, .mirror = own, .copy = copy, .fresh = copy,
+                        .dirty = dirty, .wb = wb,
+                        .imp = imp, .prefault = prefault, .id = id};
     g_nimp++;
-    g_bytes += n;
     if (imp == IMP_LAZY) g_ic.lazy++, g_ic.lazy_bytes += n;
+    if (imp == IMP_STAGED) g_ic.staged++, g_ic.staged_bytes += n;
     if (imp == IMP_QUEUED) g_ic.queued++, g_ic.queued_bytes += n;
     plat_mutex_unlock(&g_lock);
     if (imp == IMP_QUEUED) vk_pool_bg_add(lo, id);   // after the table has it, with g_lock let go (taken alone)
@@ -425,6 +466,7 @@ void vk_pool_gone(const GfxPool *p) {
         }
         if (m->imp == IMP_QUEUED) g_ic.dropped++;   // never imported: the helper passes it by
         uint64_t f = vk_sync_fence();
+        vk_reads_changed(&g_read_cache);
         m->dead_after = f ? f : 1;
     }
     plat_mutex_unlock(&g_lock);
@@ -440,7 +482,7 @@ void vk_pool_gc(uint64_t completed) {
             free(m->gw), free(m->dirty), free(m->wb), free(m->rg);
             if (m->copy) vk_buf_free(&m->mirror);
             else vkDestroyBuffer(g_vk.dev, m->buf, NULL), vkFreeMemory(g_vk.dev, m->mem, NULL);
-            g_bytes -= (uint64_t)(m->hi - m->lo);
+            vk_reads_changed(&g_read_cache);
             memmove(m, m + 1, (g_nimp - i - 1) * sizeof *m);
             g_nimp--;
         } else {
@@ -476,7 +518,16 @@ static int granules_written(const Import *m, uint64_t off, uint64_t n) {
 // use: the granules of [off, off+n) a command of the job being recorded reads through m's mirror (g_lock held).
 static void mark_read(Import *m, uint64_t off, uint64_t n) {
     uint64_t ngran = ((uint64_t)(m->hi - m->lo) + (1u << GRAN_SHIFT) - 1) >> GRAN_SHIFT;
-    if (!m->rg && !(m->rg = calloc((size_t)(ngran + 63) / 64, 8))) rt_fatal("vk: out of host memory for a mirror's reads");
+    if (!m->rg) {
+        size_t words = (size_t)(ngran + 63) / 64;
+        int partial = g_lazy_fill && m->fill;
+        m->rg = calloc(partial ? 2 * words : words, sizeof *m->rg);
+        if (!m->rg) rt_fatal("vk: out of host memory for a mirror's reads");
+        if (partial) {
+            m->filled = m->rg + words;
+            m->fill = 0;
+        }
+    }
     uint64_t g0 = off >> GRAN_SHIFT, g1 = (off + (n ? n : 1) - 1) >> GRAN_SHIFT;
     if (g1 >= ngran) g1 = ngran - 1;
     for (uint64_t g = g0; g <= g1;) {
@@ -493,7 +544,55 @@ static void pages_room(uint64_t n) {   // g_pages holds the page list of n bytes
     if (!g_pages) rt_fatal("vk: out of host memory for the pool mirrors' page lists");
 }
 
+// A mirror consumes the host's write bits. Keep a generation for each 64 KiB region it found written,
+// shared by all textures over those bytes. Addresses that share a slot can only force an extra hash.
+// All accesses hold g_lock. A failed multi-reservation query may already have reset its first part.
+// doc: docs/dev/reference/vk-backend.md#textures
+enum { RESET_SLOTS = 1 << 16 };
+static uint64_t g_write_seq = 1, g_reset_at[RESET_SLOTS], g_reset_failed;
+
+static int64_t mirror_written(uint64_t addr, uint64_t n) {
+    int64_t count = plat_mem_written(addr, n, g_pages, 1);
+    if (count < 0) g_reset_failed = ++g_write_seq;
+    if (count > 0) {
+        g_write_seq++;
+        for (int64_t i = 0; i < count; i++) g_reset_at[(g_pages[i] >> GRAN_SHIFT) % RESET_SLOTS] = g_write_seq;
+    }
+    return count;
+}
+
+// Check only complete, directly mapped texture storage. GPU stores bypass CPU write tracking.
+int vk_pool_texture_clean(const uint8_t *host, uint64_t n, uint64_t serial, uint64_t *stamp) {
+    uint64_t last = *stamp;
+    *stamp = 0;
+    if (!serial || !n || g_mode != POOLS_MIRROR) return 0;
+    plat_mutex_lock(&g_lock);
+    const Import *m = find(host);
+    int clean = 0;
+    if (m && m->serial == serial && n <= (uint64_t)(m->hi - host) && !granules_written(m, host - m->lo, n)) {
+        uint64_t addr = (uintptr_t)host;
+        *stamp = g_write_seq;
+        clean = last > 0 && last >= g_reset_failed;
+        uint64_t end = (addr + n - 1) >> GRAN_SHIFT;
+        for (uint64_t g = addr >> GRAN_SHIFT; clean && g <= end; g++) clean = g_reset_at[g % RESET_SLOTS] <= last;
+        if (clean) {
+            uint64_t start = addr & ~4095ull, bytes = ((addr + n + 4095) & ~4095ull) - start;
+            pages_room(bytes);
+            clean = plat_mem_written(start, bytes, g_pages, 0) == 0;
+        }
+    }
+    plat_mutex_unlock(&g_lock);
+    return clean;
+}
+
 // read: the binding only reads (a mirror may serve it). g_lock is taken here.
+static void early_mirror(Import *m) {
+    if (m->mstate != M_NONE || !g_early) return;
+    uint64_t bytes = (uint64_t)(m->hi - m->lo);
+    pages_room(bytes);
+    if (mirror_make(m, bytes, 0)) m->fill = 1, g_early_made++;
+}
+
 static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
     uint64_t avail;
     uint8_t *host = gfx_gpu_to_host(gpu, &avail);
@@ -506,35 +605,52 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
         if (next != host + run) break;
         run += a2;
     }
+    if (read && g_job_use && vk_reads_hit(&g_read_cache, host, run, size, out)) return 1;
     plat_mutex_lock(&g_lock);
     Import *m = find(host);
     while (m && m->imp != IMP_DONE) {   // the first command that addresses this pool as a buffer (replay thread)
+        if (read && g_job_use && m->imp == IMP_STAGED && !m->gw) {
+            early_mirror(m);
+            if (m->mstate == M_ON) break;
+        }
         if (m->imp == IMP_BUSY) wait_import(m);   // the helper is importing it: its end awaited, never half of it
         else import_now(m, 0);
         m = find(host);
     }
-    int ok = m && m->buf != VK_NULL_HANDLE;
+    int ok = m && (m->buf || (m->imp == IMP_STAGED && m->mstate == M_ON));
     if (ok) {
         uint64_t to_end = (uint64_t)(m->hi - host);
         *out = (VkSpan){m->buf, (VkDeviceSize)(host - m->lo), host, run < to_end ? run : to_end};
         if (read && g_mode == POOLS_MIRROR) {
             uint64_t n = size && size < out->avail ? size : out->avail;
+            // Check before requesting a mirror. GPU stores live in the import, and some pools (72 MiB
+            // on the clay court) have no other readers. A later disjoint read can still get a mirror.
+            // doc: docs/dev/reference/vk-memory.md#mirrors
+            if (m->mstate == M_DIRECT || granules_written(m, out->off, n)) {
+                plat_mutex_unlock(&g_lock);
+                return 1;
+            }
             if (g_job_use) {   // the mirror is brought up to date for this job after its recording, before it runs
-                if (m->mstate == M_NONE && g_early) {   // made now, filled whole just before the job (vk_pool_sync_used)
-                    pages_room((uint64_t)(m->hi - m->lo));
-                    if (mirror_make(m, (uint64_t)(m->hi - m->lo), 0)) m->fill = 1, g_early_made++;
-                }
-                if (m->mstate == M_ON && !granules_written(m, out->off, n)) {
+                early_mirror(m);
+                if (m->mstate == M_ON) {
                     if (m->ahead) m->ahead = 0, g_unused_bytes -= (uint64_t)(m->hi - m->lo), g_ahead_used++;
                     out->buf = m->mirror.buf;
                     if (m->read_job != g_job) m->read_job = g_job, g_reads++;
                     mark_read(m, out->off, n);
+                    // Keep no pointer into the movable table. A later overlapping import would win find().
+                    // doc: docs/dev/reference/vk-memory.md#mirror-refresh
+                    if (m + 1 == g_imp + g_nimp || m[1].lo >= m->hi) {
+                        uint64_t mask = (1ull << GRAN_SHIFT) - 1;
+                        *vk_read_slot(&g_read_cache, host) = (VkReadSpan){
+                            __atomic_load_n(&g_read_cache.epoch, __ATOMIC_RELAXED), (uintptr_t)m->lo,
+                            (uint64_t)(m->hi - m->lo), out->off & ~mask, (out->off + n + mask) & ~mask, out->buf};
+                    }
                 } else if (m->mstate == M_NONE) {
                     m->mstate = M_WANTED, g_wanted++;
                 }
             } else {
                 m->mirror_jobs = 3;   // a frame can submit geometry, post-processing and display work separately
-                if (m->mirror_ready && !granules_written(m, out->off, n)) out->buf = m->mirror.buf;
+                if (m->mirror_ready) out->buf = m->mirror.buf;
                 else if (m->mstate == M_NONE) m->mstate = M_WANTED, g_wanted++;
             }
         }
@@ -572,15 +688,22 @@ void vk_pool_wrote(uint64_t gpu, uint64_t size) {
     while (size) {   // a virtual pool's pages may lie in several imports
         uint64_t avail;
         uint8_t *host = gfx_gpu_to_host(gpu, &avail);
-        if (!host || !avail) return;
+        if (!host || !avail) {
+            g_host_store = 1;
+            return;
+        }
         uint64_t n = avail < size ? avail : size;
         plat_mutex_lock(&g_lock);
         Import *m = find(host);
+        if (!m || !(m->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) || n > (uint64_t)(m->hi - host))
+            g_host_store = 1;
         if (m) {
+            vk_reads_changed(&g_read_cache);
             uint64_t ngran = ((uint64_t)(m->hi - m->lo) + (1u << GRAN_SHIFT) - 1) >> GRAN_SHIFT;
             if (!m->gw) m->gw = calloc((size_t)(ngran + 7) / 8, 1);
+            if (!m->gw) rt_fatal("vk: out of host memory tracking GPU writes to a pool");
             uint64_t off = (uint64_t)(host - m->lo), end = off + n < (uint64_t)(m->hi - m->lo) ? off + n : (uint64_t)(m->hi - m->lo);
-            for (uint64_t g = off >> GRAN_SHIFT; m->gw && end > off && g <= (end - 1) >> GRAN_SHIFT; g++)
+            for (uint64_t g = off >> GRAN_SHIFT; end > off && g <= (end - 1) >> GRAN_SHIFT; g++)
                 if (!(m->gw[g >> 3] >> (g & 7) & 1)) m->gw[g >> 3] |= (uint8_t)(1u << (g & 7)), g_gpu_granules++;
         }
         plat_mutex_unlock(&g_lock);
@@ -675,7 +798,7 @@ static int mirror_make(Import *m, uint64_t baseline, int ahead) {
     const char *why = NULL;
     // From here on the pages the CPU writes are copied at each job; the host must say which (memory it did not
     // reserve with write tracking cannot).
-    if (plat_mem_written((uint64_t)(uintptr_t)m->lo, baseline, g_pages, 1) < 0) why = "the host does not track its writes";
+    if (mirror_written((uint64_t)(uintptr_t)m->lo, baseline) < 0) why = "the host does not track its writes";
     else if (g_mirror_bytes + n > g_mirror_budget) why = "the mirrors' budget, half the GPU's memory, is used up";
     else if (!vk_buf_make(&m->mirror, n, USAGE, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                           ahead ? "pool mirror, made ahead" : "pool mirror"))
@@ -727,14 +850,32 @@ static void sync_barrier(VkCommandBuffer cb, int after) {
     vkCmdPipelineBarrier2(cb, &di);
 }
 
-// --vk-mirror-ahead: the pool to work on at this present (g_lock held): the one begun, else the oldest the game made
-// that is imported, may hold bytes the GPU reads (the CPU can write it, the GPU can read it, not shader code), has no
-// mirror and is not waiting out a retry. A pool not imported yet is passed by, never imported here.
+// The job retains the staging data until its fence completes. Pack the requested bytes together,
+// preserving mirror offsets. A later direct use permanently switches the source to the import.
+// doc: docs/dev/reference/vk-memory.md#staging-mirrors
+static void copy_to_mirror(VkCommandBuffer cb, VkArena *arena, const Import *m, VkBufferCopy *ranges, uint32_t count) {
+    VkBuffer source = m->buf;
+    if (!source) {
+        VkDeviceSize offset, bytes = 0;
+        for (uint32_t i = 0; i < count; i++) bytes += ranges[i].size;
+        uint8_t *dst = vk_arena_get(arena, bytes, 16, &source, &offset);
+        for (uint32_t i = 0; i < count; i++) {
+            VkBufferCopy *r = &ranges[i];
+            memcpy(dst, m->lo + r->srcOffset, r->size);
+            r->srcOffset = offset;
+            dst += r->size, offset += r->size;
+        }
+    }
+    vkCmdCopyBuffer(cb, source, m->mirror.buf, count, ranges);
+}
+
+// Finish a partial mirror first, then the oldest eligible pool. Never start an import at present.
 static Import *ahead_pick(void) {
     Import *best = NULL;
     for (uint32_t i = 0; i < g_nimp; i++) {
         Import *m = &g_imp[i];
-        if (m->dead_after || m->imp != IMP_DONE || !m->buf || m->copy) continue;
+        if (m->dead_after || m->copy) continue;
+        if (m->imp != IMP_STAGED && (m->imp != IMP_DONE || !m->buf)) continue;
         if (m->mstate == M_ON && m->ahead_off) return m;
         if (m->mstate != M_NONE || m->ahead_wait > g_ahead_presents) continue;
         if (!(m->flags & (NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED)) ||
@@ -768,7 +909,7 @@ static int pool_holds_data(const Import *m) {
 // too. Without the hold the Controls screen had 19 frames over 25 ms (off 14), with it 10; the court's first frame and
 // the 250 MiB made ahead stayed (106 and 104 ms, off 146; one instrumented run each, the timed pairs in the doc).
 // doc: docs/dev/reference/vk-memory.md#mirror-ahead
-void vk_pool_present(VkCommandBuffer cb) {
+void vk_pool_present(VkCommandBuffer cb, VkArena *arena) {
     if (!__atomic_load_n(&g_ahead, __ATOMIC_ACQUIRE)) return;
     int held = vk_pool_bg_pending();   // before g_lock: the helper's lock is taken alone
     plat_mutex_lock(&g_lock);
@@ -795,11 +936,11 @@ void vk_pool_present(VkCommandBuffer cb) {
             m->ahead = 1, g_unused_bytes += size, g_ahead_made++;
         } else {
             pages_room(n);
-            (void)plat_mem_written((uint64_t)(uintptr_t)m->lo + off, n, g_pages, 1);
+            (void)mirror_written((uint64_t)(uintptr_t)m->lo + off, n);
         }
         if (!barrier) sync_barrier(cb, 0), barrier = 1;
         VkBufferCopy r = {off, off, n};
-        vkCmdCopyBuffer(cb, m->buf, m->mirror.buf, 1, &r);
+        copy_to_mirror(cb, arena, m, &r, 1);
         m->ahead_off = off + n < size ? off + n : 0;
         left -= n, g_copied += n, g_ahead_copied += n, g_regions++;
     }
@@ -939,7 +1080,7 @@ static void refresh_range(Import *m, uint64_t a, uint64_t b, uint32_t *k) {
     if (m->ahead_off && b > m->ahead_off) b = m->ahead_off;   // the rest of an unfinished mirror is copied whole
     if (a >= b) return;
     uint64_t lo = (uint64_t)(uintptr_t)m->lo;
-    int64_t got = plat_mem_written(lo + a, b - a, g_pages, 1);
+    int64_t got = mirror_written(lo + a, b - a);
     g_scans++, g_scan_bytes += b - a;
     if (got < 0) add_copy(a, b - a, k);   // the host could not tell this time: all of it
     for (int64_t p = 0; p < got; p++) add_copy(g_pages[p] - lo, 4096, k);
@@ -950,7 +1091,7 @@ static void refresh_range(Import *m, uint64_t a, uint64_t b, uint32_t *k) {
 // costs ~0.5 us plus ~0.8 us a MiB it scans (~1 us more when it finds written pages), so runs 512 KiB apart or closer
 // (RG_JOIN) are asked as one; in the game each call costs 8-20 us (other threads' address-space calls). A granule nobody read keeps its written pages (the host's bits are per page) for
 // the job that reads it.
-static void refresh_read(VkCommandBuffer cb, Import *m, int *copied) {
+static void refresh_read(VkCommandBuffer cb, VkArena *arena, Import *m, int *copied) {
     uint64_t n = (uint64_t)(m->hi - m->lo), ngran = (n + (1u << GRAN_SHIFT) - 1) >> GRAN_SHIFT;
     pages_room(n);
     uint32_t k = 0;
@@ -965,8 +1106,19 @@ static void refresh_read(VkCommandBuffer cb, Import *m, int *copied) {
         uint64_t bits = m->rg[w];
         m->rg[w] = 0;
         while (bits) {
+            uint64_t bit = bits & -bits;
             uint64_t g = w * 64 + (uint64_t)__builtin_ctzll(bits);
             bits &= bits - 1;
+            // doc: docs/dev/reference/vk-memory.md#mirror-refresh
+            // End the previous refresh before the new granule so a joined scan cannot copy it twice.
+            if (m->filled && !(m->filled[w] & bit)) {
+                if (run0 != ~0ull) refresh_range(m, run0 << GRAN_SHIFT, run1 << GRAN_SHIFT, &k);
+                run0 = ~0ull;
+                uint64_t offset = g << GRAN_SHIFT, size = 1ull << GRAN_SHIFT;
+                add_copy(offset, n - offset < size ? n - offset : size, &k);
+                m->filled[w] |= bit;
+                continue;
+            }
             if (run0 != ~0ull && g <= run1 + RG_JOIN) {
                 run1 = g + 1;
                 continue;
@@ -977,13 +1129,13 @@ static void refresh_read(VkCommandBuffer cb, Import *m, int *copied) {
     }
     if (run0 != ~0ull) refresh_range(m, run0 << GRAN_SHIFT, run1 << GRAN_SHIFT < n ? run1 << GRAN_SHIFT : n, &k);
     if (m->ahead_off) {   // --vk-mirror-ahead, not finished when this job reads it: the rest now, whole, as early does
-        (void)plat_mem_written((uint64_t)(uintptr_t)m->lo + m->ahead_off, n - m->ahead_off, g_pages, 1);
+        (void)mirror_written((uint64_t)(uintptr_t)m->lo + m->ahead_off, n - m->ahead_off);
         add_copy(m->ahead_off, n - m->ahead_off, &k);
         g_ahead_tail += n - m->ahead_off, m->ahead_off = 0;
     }
     if (!k) return;
     if (!*copied) sync_barrier(cb, 0), *copied = 1;
-    vkCmdCopyBuffer(cb, m->buf, m->mirror.buf, k, g_cp);
+    copy_to_mirror(cb, arena, m, g_cp, k);
     for (uint32_t c = 0; c < k; c++) g_copied += g_cp[c].size;
     g_regions += k;
 }
@@ -1037,9 +1189,18 @@ void vk_pool_sync(VkCommandBuffer cb, VkArena *arena) {
     g_sync_jobs++, g_scan_ns += plat_now_ns() - t0;
 }
 
+uint64_t vk_pool_read_reuses(void) { return g_read_cache.hits; }
+
+// doc: docs/dev/reference/vk-backend.md#early-submission
+int vk_pool_can_submit(void) {
+    return g_job_use && !g_lazy_fill && !g_host_store;
+}
+
 int vk_pool_job_begin(void) {
+    g_host_store = 0;
     g_job++;
     g_job_use = __atomic_load_n(&g_mode, __ATOMIC_ACQUIRE) == POOLS_MIRROR && g_sync == SYNC_USE;
+    if (g_job_use) vk_reads_changed(&g_read_cache);
     return g_job_use;
 }
 
@@ -1050,7 +1211,7 @@ int vk_pool_job_begin(void) {
 // --vk-mirror-early they were made during the recording, this job reads them, and they are filled whole here). The
 // written pages are asked for here, after the recording: later than the job's start, so the job still sees every
 // write made before it was queued. The barriers are those of the job-start refresh (vk_pool_sync).
-void vk_pool_sync_used(VkCommandBuffer pre) {
+void vk_pool_sync_used(VkCommandBuffer pre, VkArena *arena) {
     if (!g_job_use) return;
     g_job_use = 0;
     uint64_t t0 = plat_now_ns();
@@ -1060,7 +1221,7 @@ void vk_pool_sync_used(VkCommandBuffer pre) {
         Import *m = &g_imp[i];
         // A pool the job reads is refreshed even if the game finalized it during the recording: its buffers stay
         // until the GPU completed this job (the finalize's fence is at least this job's).
-        if (m->mstate == M_ON && m->read_job == g_job) refresh_read(pre, m, &copied);
+        if (m->mstate == M_ON && m->read_job == g_job) refresh_read(pre, arena, m, &copied);
         else if (m->mstate == M_WANTED && !m->dead_after) refresh(pre, m, &copied);
     }
     plat_mutex_unlock(&g_lock);
@@ -1084,7 +1245,12 @@ static void imports_log(void) {
     VkPoolImports c;
     vk_pool_imports(&c);
     g_ic.waiting = c.waiting;
-    uint64_t lazy_first = c.first - c.first_queued, lazy_first_bytes = c.first_bytes - g_first_queued_bytes;
+    uint64_t lazy_first = c.first - c.first_queued - c.promoted;
+    uint64_t lazy_first_bytes = c.first_bytes - g_first_queued_bytes - c.promoted_bytes;
+    if (c.staged)
+        rt_log("vk pool: staged mirrors: %llu CPU-visible pools (%.1f MiB), %llu needed a direct import (%.1f MiB)",
+               (unsigned long long)c.staged, c.staged_bytes / 1048576.0, (unsigned long long)c.promoted,
+               c.promoted_bytes / 1048576.0);
     if (c.lazy)
         rt_log("vk pool: %llu pools the CPU cannot access (%.1f MiB) were not imported when made; %llu of them (%.1f "
                "MiB) were imported when a command first addressed them as buffers",
@@ -1093,12 +1259,15 @@ static void imports_log(void) {
     if (c.first)
         rt_log("vk pool: the imports at a first use took %.1f ms of the threads that first used the pools (in the "
                "game, the replay thread), %.2f ms the longest", g_first_ns / 1e6, g_first_max / 1e6);
+    if (c.prepared)
+        rt_log("vk pool: helper read one byte per page of %llu pools before import in %.2f ms",
+               (unsigned long long)c.prepared, c.prep_ns / 1e6);
     if (c.queued)
-        rt_log("vk pool: background import (vk-pools-lazy 2): %llu pools the CPU can access (%.1f MiB) were given to "
+        rt_log("vk pool: background import (vk-pools-lazy %d): %llu pools the CPU can access (%.1f MiB) were given to "
                "the helper when made; it imported %llu (%.1f MiB) in %.1f ms of the driver's time (%.2f ms the "
                "longest); %llu (%.1f MiB) were imported at their first use before it reached them; %llu were "
                "finalized before either; %llu still waited at the end. %llu waits for an import in progress, %.2f ms "
-               "in all, %.2f ms the longest", (unsigned long long)c.queued, c.queued_bytes / 1048576.0,
+               "in all, %.2f ms the longest", g_lazy, (unsigned long long)c.queued, c.queued_bytes / 1048576.0,
                (unsigned long long)c.helper, c.helper_bytes / 1048576.0, g_bg_ns / 1e6, g_bg_max / 1e6,
                (unsigned long long)c.first_queued, g_first_queued_bytes / 1048576.0, (unsigned long long)c.dropped,
                (unsigned long long)c.waiting, (unsigned long long)c.waits, g_wait_ns / 1e6, c.wait_max_ns / 1e6);
@@ -1106,6 +1275,7 @@ static void imports_log(void) {
 
 void vk_pool_destroy(void) {
     uint32_t mirrored = 0, copies = 0;
+    uint64_t imported = 0;
     plat_mutex_lock(&g_lock);
     g_hold = 0;   // a self-test's hold lifted: the helper ends the import it holds
     plat_cond_broadcast(&g_import_cond);
@@ -1114,6 +1284,7 @@ void vk_pool_destroy(void) {
     imports_log();
     g_lazy = -1, g_next_id = 0;
     for (uint32_t i = 0; i < g_nimp; i++) {
+        if (g_imp[i].mem) imported += (uint64_t)(g_imp[i].hi - g_imp[i].lo);
         if (g_imp[i].mstate == M_ON) vk_buf_free(&g_imp[i].mirror), mirrored++;
         free(g_imp[i].gw), free(g_imp[i].dirty), free(g_imp[i].wb), free(g_imp[i].rg);
         if (g_imp[i].copy) vk_buf_free(&g_imp[i].mirror), copies++;
@@ -1146,6 +1317,10 @@ void vk_pool_destroy(void) {
                g_unused_bytes / 1048576.0);
     __atomic_store_n(&g_ahead, 0, __ATOMIC_RELEASE);
     g_ahead_budget = AHEAD_BYTES, g_unused_bytes = 0;
+    if (g_read_cache.requests)
+        rt_log("vk pool: %llu of %llu read lookups reused a mirror range in the same job",
+               (unsigned long long)g_read_cache.hits, (unsigned long long)g_read_cache.requests);
+    memset(&g_read_cache, 0, sizeof g_read_cache);
     g_job = 0, g_job_use = 0, g_reads = 0, g_scan_bytes = 0;
     free(g_imp);
     free(g_pages), free(g_cp), free(g_wbr);
@@ -1153,7 +1328,7 @@ void vk_pool_destroy(void) {
     g_mirror_bytes = 0, g_mode = POOLS_UNDECIDED;
     g_imp = NULL, g_nimp = g_cap = 0;
     vk_buf_free(&g_zero);
-    rt_log("vk pool: %llu bytes were imported at the end, %llu pools could not be", (unsigned long long)g_bytes,
+    rt_log("vk pool: %llu bytes were imported at the end, %llu pools could not be", (unsigned long long)imported,
            (unsigned long long)g_failed);
-    g_bytes = 0, g_failed = 0;   // the next start's own (self-tests restart the back end)
+    g_failed = 0;   // the next start's own (self-tests restart the back end)
 }

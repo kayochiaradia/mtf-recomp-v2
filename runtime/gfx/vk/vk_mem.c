@@ -18,6 +18,7 @@ typedef struct { VkDeviceSize off, size; } Range;
 typedef struct {
     VkDeviceMemory mem;
     uint32_t type;
+    int buffer;
     void *map;
     VkDeviceSize used;
     Range *free;
@@ -50,8 +51,14 @@ int vk_mem_trim_set(int on) {   // the setting's applier (vk_live.c); -1 only re
 }
 
 int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
-    for (uint32_t i = 0; i < g_vk.memp.memoryTypeCount; i++)
-        if ((bits >> i & 1) && (g_vk.memp.memoryTypes[i].propertyFlags & want) == want) return (int)i;
+    // Ordinary buffers and images cannot use transient or protected heaps. The device feature
+    // chain does not enable deviceCoherentMemoryAMD either, even when the type is advertised.
+    const VkMemoryPropertyFlags excluded = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT |
+        VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+    for (uint32_t i = 0; i < g_vk.memp.memoryTypeCount; i++) {
+        VkMemoryPropertyFlags flags = g_vk.memp.memoryTypes[i].propertyFlags;
+        if ((bits >> i & 1) && !(flags & excluded) && (flags & want) == want) return (int)i;
+    }
     return -1;
 }
 
@@ -69,12 +76,18 @@ static MaRow map_row(uint32_t type) {
 
 static int raw_alloc(VkDeviceSize size, uint32_t type, VkDeviceMemory *mem, void **map) {
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, size, type};
-    if (vkAllocateMemory(g_vk.dev, &ai, NULL, mem) != VK_SUCCESS) return 0;
+    VkDeviceMemory allocated;
+    if (vkAllocateMemory(g_vk.dev, &ai, NULL, &allocated) != VK_SUCCESS) return 0;
     *map = NULL;
     if (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
-        VK_CHECK(vkMapMemory(g_vk.dev, *mem, 0, VK_WHOLE_SIZE, 0, map));
+        if (vkMapMemory(g_vk.dev, allocated, 0, VK_WHOLE_SIZE, 0, map) != VK_SUCCESS) {
+            vkFreeMemory(g_vk.dev, allocated, NULL);
+            *map = NULL;
+            return 0;
+        }
         ma_range(map_row(type), (uint64_t)(uintptr_t)*map, size);
     }
+    *mem = allocated;
     if (local_type(type)) g_device_bytes += size;
     return 1;
 }
@@ -174,31 +187,22 @@ static void block_give(Block *b, VkDeviceSize off, VkDeviceSize size) {
     b->used -= size;
 }
 
-int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, VkAlloc *out, const char *what) {
-    memset(out, 0, sizeof *out);
-    int type = vk_mem_type(reqs->memoryTypeBits, want);
-    if (type < 0) type = vk_mem_type(reqs->memoryTypeBits, want & ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (type < 0) {
-        rt_log("vk mem: no memory type for %s (types %#x, wanted %#x)", what, reqs->memoryTypeBits, want);
-        return 0;
-    }
-    plat_mutex_lock(&g_lock);
+// Linear buffers and optimally tiled images cannot share a granularity page. Keep separate
+// blocks where this matters. An empty block can switch uses without another allocation.
+// doc: docs/dev/reference/vk-memory.md#device-memory
+static int allocate_type(const VkMemoryRequirements *reqs, uint32_t type, int buffer, int existing, VkAlloc *out) {
     int ok = 0;
-    if (reqs->size >= DEDICATED) {
-        void *map;
-        if (raw_alloc(reqs->size, (uint32_t)type, &out->mem, &map)) {
-            out->size = reqs->size, out->map = map, out->block = UINT32_MAX, ok = 1;
-            g_dedicated++;
-        }
-    } else {
+    if (reqs->size < DEDICATED) {
         for (int i = 0; i < g_nblocks && !ok; i++) {
             Block *b = &g_blocks[i];
-            if (b->type != (uint32_t)type || !b->mem) continue;
+            if (!b->mem || b->type != type || (b->used && b->buffer != buffer)) continue;
             if (block_take(b, reqs->size, reqs->alignment ? reqs->alignment : 1, &out->off)) {
+                b->buffer = buffer;
                 out->mem = b->mem, out->size = reqs->size, out->block = (uint32_t)i, ok = 1;
                 out->map = b->map ? (uint8_t *)b->map + out->off : NULL;
             }
         }
+        if (existing) return ok;
         int slot = g_nblocks;   // a slot whose block was given back is used again first
         for (int i = 0; i < g_nblocks; i++)
             if (!g_blocks[i].mem) {
@@ -207,8 +211,8 @@ int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, V
             }
         if (!ok && slot < MAX_BLOCKS) {
             Block *b = &g_blocks[slot];
-            if (raw_alloc(BLOCK, (uint32_t)type, &b->mem, &b->map)) {
-                b->type = (uint32_t)type, b->nfree = 0, b->used = 0;
+            if (raw_alloc(BLOCK, type, &b->mem, &b->map)) {
+                b->type = type, b->buffer = buffer, b->nfree = 0, b->used = 0;
                 room_for_one(b);
                 b->free[0] = (Range){0, BLOCK}, b->nfree = 1;
                 if (slot == g_nblocks) g_nblocks++;
@@ -219,13 +223,53 @@ int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, V
             }
         }
     }
+    // A small resource can still fit when the heap cannot supply a whole 64 MiB block.
+    if (!ok && !existing && raw_alloc(reqs->size, type, &out->mem, &out->map)) {
+        out->size = reqs->size, out->block = UINT32_MAX, ok = 1;
+        g_dedicated++;
+    }
+    return ok;
+}
+
+// Keep the upload arena's explicit local-to-host fallback. Image and GPU-only buffer callers
+// prefer local memory but can use another compatible heap on devices with little VRAM.
+// doc: docs/dev/reference/vk-memory.md#device-memory
+static int allocate(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, int buffer, int existing, VkAlloc *out,
+                    const char *what) {
+    memset(out, 0, sizeof *out);
+    uint32_t bits = reqs->memoryTypeBits;
+    int type = -1, ok = 0;
+    plat_mutex_lock(&g_lock);
+    while (bits) {
+        type = vk_mem_type(bits, want);
+        if (type < 0 && !existing && want == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) type = vk_mem_type(bits, 0);
+        if (type < 0) break;
+        if (allocate_type(reqs, (uint32_t)type, buffer, existing, out)) {
+            ok = 1;
+            break;
+        }
+        bits &= ~(1u << type);
+    }
     plat_mutex_unlock(&g_lock);
-    if (!ok) rt_log("vk mem: out of memory for %s (%llu bytes)", what, (unsigned long long)reqs->size);
+    if (!ok && !existing)
+        rt_log("vk mem: no usable memory for %s (%llu bytes, types %#x, wanted %#x)", what,
+               (unsigned long long)reqs->size, reqs->memoryTypeBits, want);
     if (ok) {   // the account: a row per purpose in the heap of the memory type it landed in
         out->type = (uint32_t)type, out->row = ma_row(heap_of((uint32_t)type), what, NULL);
         ma_add(out->row, (int64_t)out->size);
     }
     return ok;
+}
+
+// All images allocated here have optimal tiling.
+int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, VkAlloc *out, const char *what) {
+    return allocate(reqs, want, 0, 0, out, what);
+}
+
+// A speculative image must never start a new block or spill to a different heap.
+// doc: docs/dev/reference/vk-formats.md#depth-images
+int vk_mem_try_image(const VkMemoryRequirements *reqs, VkAlloc *out) {
+    return allocate(reqs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, 1, out, "texture");
 }
 
 void vk_mem_free(VkAlloc *a) {
@@ -257,10 +301,13 @@ uint64_t vk_mem_device_bytes(void) { return g_device_bytes; }
 int vk_buf_make(VkBuf *b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags want, const char *what) {
     memset(b, 0, sizeof *b);
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, size, usage, VK_SHARING_MODE_EXCLUSIVE};
-    if (vkCreateBuffer(g_vk.dev, &bi, NULL, &b->buf) != VK_SUCCESS) return 0;
+    if (vkCreateBuffer(g_vk.dev, &bi, NULL, &b->buf) != VK_SUCCESS) {
+        b->buf = VK_NULL_HANDLE;
+        return 0;
+    }
     VkMemoryRequirements r;
     vkGetBufferMemoryRequirements(g_vk.dev, b->buf, &r);
-    if (!vk_mem_alloc(&r, want, &b->a, what)) {
+    if (!allocate(&r, want, g_vk.caps.limits.bufferImageGranularity > 1, 0, &b->a, what)) {
         vkDestroyBuffer(g_vk.dev, b->buf, NULL);
         b->buf = VK_NULL_HANDLE;
         return 0;

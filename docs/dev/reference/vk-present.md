@@ -17,15 +17,32 @@ bytes are copied (an sRGB texture's stored values are what the console's display
 8-bit RGBA/BGRA are converted by a blit. With all four frame images waiting to be shown the replay thread waits for
 one (counted at the end: "waited for a free frame image N times").
 
-The present thread waits for each frame's job to complete. On fixed or unknown displays, off and own pacing wait until the front end's
-`display_ns` before screenshots and window presentation. During a timed driver session the presenter prepares
-the blit first and waits for the measured host slot immediately before WSI, outside the queue lock.
+The replay thread reserves a frame image and attaches it to its job. A missing view or an empty crop
+leaves the job without an image. After publishing the completed timeline value and releasing the job
+lock, the completion thread timestamps the reserved image with that publication time and signals
+the presenter. This replaces a wake at submission followed by a separate timeline wait. Only replay
+waits for a free image, on its own condition variable. A release signals it only if it is waiting.
+Shutdown drains both reserved and completed images before freeing them. Overlay repeats skip pending
+images so a repeat cannot take a new picture's place in the queue.
+
+On fixed or unknown displays, off and own pacing wait until the front end's
+`display_ns` before screenshots and window presentation. During a timed driver session the presenter
+acquires an image, waits for the measured host slot outside the queue lock, then records the transfer
+and overlay for the selected picture.
 [Wait ownership and phase](latency.md#which-wait-paces-a-frame).
+
+`vk_present_transfer` compares aspect ratios before integer division, so a single uncovered column
+still counts as a bar. A full-size destination rectangle needs neither a clear nor the barrier ordering
+the clear before the transfer. A partial rectangle retains both. An unscaled transfer between identical
+formats uses a raw image copy, including when centered between bars. Changing RGBA to BGRA still needs
+a blit, with nearest filtering at native size and linear filtering when scaled. The picture and overlay
+still use the same acquisition semaphore, final fence and presentation layout. The swapchain transfer
+counts include repeats. `present-window-size` checks native size, conversion, scaling, bars and a 1×1 window.
 
 What a picture needs, for `slot-phase = follow`'s target: for each paced frame (a display time other than 0) the time
 from the game's present call (its job's enqueue, on the game's thread inside `nvnQueuePresentTexture`) to the moment
-the completion thread published that job as done (`vk_sync_done_ns`, a ring of the last 1,024 values: the present
-thread may come to a frame late, after the slot of the one before). The last 64 are kept; their 95th percentile, once
+the completion thread published that job as done. The image carries that timestamp until release, even
+when presentation runs behind. The last 64 costs are kept. Their 95th percentile, once
 16 are known, is `GfxBackend.present_cost` (`vk_present_cost`), read by the front end at each present. In the frame
 table it is `present_to_done_ms`. Measured in the main menu (2026-12-10, `fixed`, from the analyst's run V-1's
 tables): p50 1.53, p90 4.57, p95 6.39 ms.
@@ -43,7 +60,15 @@ the change, present thread CPU 0.80 ms a frame; after it 9 in 4,676 (`fixed`) an
 
 ### The window
 
-Opened by the present thread on the first frame (`plat_window_open`), titled "mtf-recomp (Vulkan)", at the size
+`--vk-present-queue 1` (`MTF_VK_PRESENT_QUEUE`, default 0) requests a second queue in the graphics
+family for window presentation when available. Device creation retries with one queue if refused.
+The display blit still submits to queue 0. A binary semaphore per swapchain image orders the flip
+on queue 1. Only the presenter uses queue 1. On the shared path the graphics lock also covers
+`vkQueuePresentKHR`. The presenter takes that lock for device idle in both modes.
+See the [timings and limits](../../research/window-and-input.md) before changing the default.
+
+The presenter requests the window on the first frame (`plat_window_open`). On Windows a dedicated
+[window thread](window.md#window-thread) owns it. It is titled "mtf-recomp (Vulkan)", at the size
 `window-size` asks for (Automatic: the picture's size, made smaller to fit the screen; or a size the player chose,
 changed at once from the menu and saved when the player drags the frame: `window.md#the-size`); it can be resized and
 keeps the picture's aspect ratio (black bars, a linear blit when scaled). Never
@@ -111,7 +136,7 @@ panel's range, a variable scanout can follow the handoff. Below the floor, repet
 low-framerate compensation. Above the ceiling, the selected mode can queue, replace or tear. No frame generation
 or above-60 output path exists for this game today, so there is no below-maximum frame limiter.
 
-**Windows.** The window thread uses `MonitorFromWindow` and the GDI source name to match the active display
+**Windows.** The presenter uses `MonitorFromWindow` and the GDI source name to match the active display
 path. It reads the target signal's rational vertical frequency, then the path refresh if the signal is missing.
 If the path cannot be identified uniquely, `EnumDisplaySettingsW` supplies the integer desktop mode when available.
 A move to another monitor or `WM_DISPLAYCHANGE` refreshes the cached answer. A five-second recheck catches
@@ -195,6 +220,62 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
 
 ### Frame statistics
 
+On 2026-12-17, three sequential 126 s Windows runs took the same scripted route to Academy clay
+on an i9-11900K and RTX 5080, driver 621.47. Local tree based on `05d5282`, native 2560×1440,
+SMAA High, FIFO, 164.55 Hz, Reflex auto, mutex polling 50 µs, handover polling off. Each used
+a fresh copy of the same cache, settings and save. The match window was 30 s starting 11.5 s after
+the court viewport warning. Wake counts cover the run and use the CPU account's two queue sites.
+
+| Cumulative changes | Replay wakes without work | Completion wakes without work | Match FPS | Longest match interval (ms) |
+|---|---:|---:|---:|---:|
+| Display timings only | 20,415 | 20,665 | 59.988 | 19.07 |
+| Transfer selection | 19,820 | 19,821 | 59.986 | 19.21 |
+| Separate [queue signals](vk-backend.md#threads) | 0 | 0 | 59.976 | 21.51 |
+
+The last two runs submitted 29,786 and 29,776 jobs. Their combined replay and completion wake counts
+fell from 65,506 to 25,960. The final run issued 7,508 blits with two clears for bars. The two formats
+differed, so raw copies were not exercised on this display. A separate 1024×768 validation run retained
+all 448 clears. The results establish fewer wake-ups and clears, with no demonstrated FPS improvement.
+The earlier 524 ms delay did not recur. A separate 885 ms gap in the first run, before the court, had
+855 ms of accumulated recording and 826 ms of overlapping guest waits. Its final display attempt took
+under 1 ms. This does not identify the cause of the earlier delay.
+
+The [handover polling comparison](threads.md) also illustrates why the two timestamps matter.
+With low latency off and handover polling on, frame 196 in the opening video had an 883.210 ms
+display interval and 0.802 ms of GPU work. The presenter observed completion 881.636 ms after
+recording. From guest enqueue to publication took just 12.586 ms. Since enqueue precedes recording,
+at least 869.049 ms elapsed **after** publication, allowing for rounding. The old trace cannot
+tell what kept the presenter from observing it sooner.
+
+With direct notification the presenter no longer waits on the timeline or looks up a timestamp
+under the submission lock. Two 126 s Academy clay Free Play runs on 2026-12-17 used the same
+settings as above on Windows 11 (i9-11900K, RTX 5080, 621.47, local changes over `05d5282`).
+Percentiles exclude the first picture. Times are in ms.
+
+| Low latency / handover polling | Pictures | Recording to publication p50 / p99 | Publication to observation p50 / p99 | Match FPS | Longest match interval |
+|---|---:|---:|---:|---:|---:|
+| Auto / off | 7,469 | 1.110 / 7.077 | 0.011 / 1.942 | 60.00 | 27.27 |
+| Off / on | 7,492 | 1.090 / 6.756 | 0.011 / 13.229 | 59.99 | 20.34 |
+
+Neither run reproduced the 883 ms interval. This pair cannot establish a fix for an intermittent
+delay or an FPS gain. A separate run with validation produced 5,680 ordered rows. The two intervals
+added up to the old field within 0.002 ms in all three traces.
+
+A later validation run on the same machine, with [direct pool reads](vk-memory.md#mirrors),
+low latency off and the project checks running concurrently, caught another long interval during
+the video. Frame 1197 took 764.23 ms to appear. GPU work took 0.75 ms and the presenter observed
+the picture 761.77 ms after publication. The overlapping `window messages` interval was 763.05 ms,
+followed by 0.17 ms for display and swapchain checks. These durations overlap and must not be added.
+At that revision the former covered the Win32 event pump and cursor update, including time descheduled.
+This locates the delay in that run only. It cannot identify the message or explain the earlier pause.
+
+The [later ahead comparison](vk-memory.md#mirror-ahead) also saw long window pump intervals
+without validation or concurrent builds. With ahead on, frame 280 in the opening video had an
+890.26 ms display interval overlapping 876.71 ms in the pump. During play, frame 5782 had a
+414.07 ms interval overlapping 413.24 ms in the pump and 334.74 ms in a Vulkan queue submission
+on the replay thread. GPU timestamps accounted for 5.62 ms of work on that frame. Neither
+observation distinguishes a blocked window call from a thread that was not scheduled.
+
 - The end-of-run lines: frames shown, screenshots, dropped, present thread CPU; frame times over the run (mean,
   p50/p90/p99/max, frames over 17 ms); GPU work a frame (`vk gputime`: two timestamps around each job's command
   buffer, summed per frame).
@@ -202,7 +283,24 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   time shown, the frame's GPU work, and what the back end did since the previous line: pipelines made and their
   time, MiB of texture uploads, recording time, the game's waits for the GPU, pipelines made ahead (`prewarm`) and
   the replay thread's waits for them (`prewarm_wait_ms`, also in `pipeline_ms`, see `vk-pipelines.md#made-ahead`).
-  The game's present call to GPU completion is `present_to_done_ms` (see `#the-frame`).
+  The game's present call to completion publication is `present_to_done_ms` (see `#the-frame`).
+  For compatibility, `queued_to_done_ms` ends when the presenter observes the completed image.
+  Its two parts are `queued_to_ready_ms` (from recording the picture to completion publication)
+  and `ready_to_observed_ms` (from publication until the presenter observes it). The latter includes
+  time spent presenting older frames. For older tables the guest enqueue precedes recording, so
+  subtracting `present_to_done_ms` from `queued_to_done_ms` gives a lower bound on that second part.
+  The report allows 0.001 ms for independent rounding. Recording and game waits can overlap.
+  Long replay submissions log the queue lock and driver call separately. Long completions log the
+  timeline wait and subsequent completion work. The presenter also reports long window checks and
+  overlay repeats. Each diagnostic uses one game tick as its threshold.
+  The display attempt adds six host durations in milliseconds. `acquire_ms` measures image acquisition,
+  `slot_wait_ms` the provider wait including any picture replacement, and `compose_ms` the transfer,
+  overlay and submission. If composition exceeds one game tick the log splits it into transfer recording,
+  overlay and command buffer finish, submission lock wait and queue submit. `present_lock_ms` measures
+  the separate queue lock wait before presentation, `wsi_ms` the presentation call with provider markers,
+  and `fence_ms` the final wait before reusing the frame image. These appear in `frame_stats.py --hitches`.
+  They exclude window creation and earlier console pacing. They can start before a replacement picture's
+  completion was observed. They do not measure physical scanout. Offscreen frames have zeros.
   Six additional columns describe the timed provider decision.
   `provider_slot_ns` is the chosen absolute host deadline, `slot_phase_ns` is that deadline modulo 16,666,667,
   `slot_slack_ns` is signed time from blit submission readiness to the nominal slot, and `slot_misses` counts
@@ -212,6 +310,8 @@ end's present count, the same as the frame tables' and `--vk-trace`'s.
   since the previous row (they have no row of their own; `--frame-link` has a `slot-replaced` or `slot-expired` row
   for each). Both are zero with the mode off and in a steady stream. `display_ns` remains in the console clock domain. Match the row's
   `frame` to a successful `flip.window_frame` in the frame-link trace to measure actual WSI intervals.
+- `tools/gfx/frame_stats.py` reads newline-terminated records from both tables. During a live run
+  the last line can end mid-field. The next invocation includes that row once the writer finishes it.
 - `tools/gfx/frame_stats.py <log> --scene name:first-last ... --hitches N` prints per scene: fps, frame-time
   p50/p90/p99/max, frames over 17/20/33 ms, GPU work mean and p99, the presenting (guest) thread's CPU time from
   `<log>-frames.tsv`, and the longest gaps with those columns. For runs with kernel counters each hitch also shows
@@ -225,6 +325,11 @@ area/search lookup and neighbourhood blending at the picture resolution before t
 Screenshots include the filter. The settings overlay is drawn afterwards. Selecting a preset switches off the game's FXAA scene filter. Enabling FXAA switches off SMAA. Low, Medium and High use the original SMAA spatial presets.
 The three temporary RGBA8 images take 12 bytes per pixel and are shared in replay queue order. Disabling SMAA or
 changing picture size releases them after their last GPU job. Off is the default.
+
+With `smaa-scene`, the same three passes run on the [recognised scene](vk-backend.md#optional-scene-quality)
+at its own resolution. The present step skips the full-picture pass even on frames without a match, so
+videos and HUD-only frames stay unfiltered. The performance monitor reports the active preset only after
+a successful pass. A live change between the scene draw and present cannot smooth that picture twice.
 
 ## What the console does
 

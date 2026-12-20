@@ -7,6 +7,9 @@
 // which the game's inlined SDK code reads).
 #define NVN_CMDBUF_TAG_OFF 0x48
 
+// Work left for the queue. Ordinary commands are ready to submit as a block.
+enum { NVN_REC_DEFERRED = 1, NVN_REC_FENCE = 2 };
+
 struct NvnCmdBuf {
     NvnHead h;
     uint64_t device, callback, callback_data;
@@ -14,7 +17,7 @@ struct NvnCmdBuf {
     int64_t copy_row_stride, copy_image_stride;
     uint8_t *rec;                       // the recording in progress (records, nvn_cmd.h)
     uint64_t rec_len, rec_cap;
-    uint32_t rec_count;
+    uint32_t rec_count, rec_pending;
     uint64_t cmd_size, cmd_used, cmd_chunks;   // the game's command memory, as the console would fill it
     uint8_t *ctl;                       // the game's control memory
     uint64_t ctl_size, ctl_used;
@@ -24,7 +27,7 @@ struct NvnCmdBuf {
 typedef struct NvnRec {
     uint8_t *ops;
     uint64_t bytes, serial;
-    uint32_t count;
+    uint32_t count, pending;
     const uint8_t *ctl;   // the control memory it was ended in: adding that memory again retires it
     struct NvnRec *page_next;   // the next recording whose ctl hashes to the same page bucket (nvn_cmdbuf.c)
 } NvnRec;

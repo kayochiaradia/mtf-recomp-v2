@@ -7,6 +7,7 @@
 // (docs/dev/reference/window.md): mapped without the focus when asked, the pointer hidden over it when asked; the
 // display is not kept awake here yet.
 #include <X11/Xlib.h>
+#include <X11/XKBlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <dlfcn.h>
@@ -87,7 +88,7 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
     X(XSelectInput) X(XPending) X(XNextEvent) X(XInternAtom) X(XSetWMProtocols) X(XGetWindowAttributes) X(XFlush)      \
     X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)                \
     X(XSendEvent) X(XChangeProperty) X(XCreateBitmapFromData) X(XCreatePixmapCursor) X(XFreePixmap)                    \
-    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor) X(XGetWindowProperty) X(XFree) X(XMoveResizeWindow)
+    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor) X(XGetWindowProperty) X(XFree) X(XMoveResizeWindow) X(XPeekEvent)
 static struct {
     void *lib;
 #define X(f) __typeof__(f) *f;
@@ -113,28 +114,8 @@ static int xlib_load(char *why, size_t cap) {
     return 1;
 }
 
-// ---- the keyboard: which keys are down, from the window's own KeyPress / KeyRelease events (no grab). X11 repeats a
-// held key as a release and a press at the same time; the key reads up for that moment only.
+// ---- the keyboard: the window's own KeyPress / KeyRelease events (no grab).
 // doc: docs/dev/reference/input.md#the-keyboard
-static volatile int g_keys[PLAT_KEY_COUNT];
-
-int plat_key_down(PlatKey k) { return k > PLAT_KEY_NONE && k < PLAT_KEY_COUNT && __atomic_load_n(&g_keys[k], __ATOMIC_RELAXED); }
-static void (*g_key_fn)(void *, PlatKey);
-static void *g_key_ctx;
-void plat_key_observe(void (*fn)(void *ctx, PlatKey k), void *ctx) {
-    __atomic_store_n(&g_key_ctx, ctx, __ATOMIC_RELAXED), __atomic_store_n(&g_key_fn, fn, __ATOMIC_RELEASE);
-}
-
-void plat_key_set(PlatKey k, int down) {
-    if (k <= PLAT_KEY_NONE || k >= PLAT_KEY_COUNT) return;
-    int was = __atomic_exchange_n(&g_keys[k], down != 0, __ATOMIC_RELAXED);
-    void (*fn)(void *, PlatKey) = __atomic_load_n(&g_key_fn, __ATOMIC_ACQUIRE);
-    if (down && !was && fn) fn(__atomic_load_n(&g_key_ctx, __ATOMIC_RELAXED), k);
-}
-void plat_keys_release(void) {
-    for (int k = 0; k < PLAT_KEY_COUNT; k++) __atomic_store_n(&g_keys[k], 0, __ATOMIC_RELAXED);
-}
-
 // An X11 keysym (X11/keysymdef.h) as a PlatKey.
 static PlatKey key_of(KeySym s) {
     if (s >= XK_a && s <= XK_z) return (PlatKey)(PLAT_KEY_A + (s - XK_a));
@@ -217,6 +198,7 @@ struct PlatWindow {
     Window win;
     Atom wm_delete;
     int closed, focused, w, h, fullscreen;
+    int detectable_repeat;
     int cursor_hidden;     // what the pump last applied
     Cursor blank;          // an empty 1x1 cursor, made at the first hide
     int later_w, later_h;  // a size asked for while full screen: given when it leaves (0: none)
@@ -379,6 +361,10 @@ PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t 
     }
     PlatWindow *pw = calloc(1, sizeof *pw);
     pw->dpy = d, pw->w = w, pw->h = h;
+    // Ask only this client to receive repeated presses without synthetic releases (F11 toggles once).
+    __typeof__(XkbSetDetectableAutoRepeat) *detect = plat_lib_sym(xl.lib, "XkbSetDetectableAutoRepeat");
+    Bool supported = False;
+    pw->detectable_repeat = detect && detect(d, True, &supported) && supported;
     pw->win = xl.XCreateSimpleWindow(d, xl.XRootWindow(d, scr), 0, 0, (unsigned)w, (unsigned)h, 0,
                                      xl.XBlackPixel(d, scr), xl.XBlackPixel(d, scr));
     xl.XStoreName(d, pw->win, title);
@@ -415,8 +401,15 @@ int plat_window_pump(PlatWindow *w) {
             if (w->focused) w->focused = 0, __atomic_sub_fetch(&g_focused, 1, __ATOMIC_RELAXED);
             plat_keys_release();
         }
-        else if (e.type == KeyPress || e.type == KeyRelease)
+        else if (e.type == KeyPress || e.type == KeyRelease) {
+            if (!w->detectable_repeat && e.type == KeyRelease && xl.XPending(w->dpy)) {
+                XEvent next;
+                xl.XPeekEvent(w->dpy, &next);
+                if (next.type == KeyPress && next.xkey.keycode == e.xkey.keycode && next.xkey.time == e.xkey.time)
+                    continue;   // legacy servers repeat with a release/press pair
+            }
             plat_key_set(key_of(xl.XLookupKeysym(&e.xkey, 0)), e.type == KeyPress);
+        }
         else if (e.type == ConfigureNotify) {
             int cw = e.xconfigure.width, ch = e.xconfigure.height;
             uint64_t now = plat_now_ns();
@@ -475,7 +468,10 @@ int plat_window_fullscreen(PlatWindow *w, int on) {
 
 void plat_window_close(PlatWindow *w) {
     if (!w) return;
-    if (w->focused) __atomic_sub_fetch(&g_focused, 1, __ATOMIC_RELAXED);
+    if (w->focused) {
+        __atomic_sub_fetch(&g_focused, 1, __ATOMIC_RELAXED);
+        plat_keys_release();
+    }
     __atomic_sub_fetch(&g_windows, 1, __ATOMIC_RELAXED);
     if (w->blank) xl.XFreeCursor(w->dpy, w->blank);
     xl.XDestroyWindow(w->dpy, w->win);

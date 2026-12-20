@@ -66,7 +66,7 @@ typedef struct UiPerfStats {
     float target_ms;               // the pace the colours and the graph's dashed line compare with
     // Breakdown
     float gpu_ms;                  // the mean GPU time of the half second's frames that have one; < 0: none
-    uint32_t shaders_built;        // pipelines built in the graph's 4 s
+    uint32_t pipelines_built;        // pipelines built in the graph's 4 s
     uint32_t left_out;             // draws not drawn in those 4 s
     int counts_known;              // the back end keeps the draw counters (else "Draws left out" shows "-")
     // the graph (every update): the complete columns, oldest first

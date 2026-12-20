@@ -208,6 +208,17 @@ class TableTests(unittest.TestCase):
         self.assertIn("without a list", self.bad(auto, listed))
         self.assertIn("capability?}", self.bad(bee, '{ value = "b", name = "bee", needs = "x" }'))
 
+    def test_launcher_filters_device_choices(self):
+        """The static launcher offers portable choices and projects conditions onto those choices only."""
+        more = ('{ value = "b", name = "bee" }, '
+                '{ value = "c", capability = "gamepad", launcher = false }')
+        source = TABLE.replace('{ value = "b", name = "bee" }', more).replace('is = ["b"]', 'is = ["b", "c"]')
+        t = table.load(source)
+        entries = {r["id"]: r for r in emit.launcher(t, strings_for(t), None)["settings"]}
+        self.assertEqual(len(entries["mode"]["choices"]), 2)
+        self.assertEqual(entries["loud"]["when"], {"mode": '"b"'})
+        self.assertIn("setting.mode.choice.c", emit.c_source(t))
+
     def test_installed_defaults(self):
         """docs/dev/reference/install-folders.md#the-defaults: a '@' default says where it is in an installation."""
         t = table.load(TABLE)
@@ -665,7 +676,9 @@ class RepositoryTests(unittest.TestCase):
         for name in ("low-latency", "low-latency-boost"):
             self.assertEqual((rows[name].page, rows[name].section, rows[name].applies), ("display", "latency", "live"))
         self.assertEqual([c.value for c in rows["low-latency"].choices], ["off", "auto"])
-        self.assertEqual([r.capability for r in rows["low-latency-boost"].rules], ["reflex-boost"])
+        active, supported = rows["low-latency-boost"].rules
+        self.assertEqual((active.setting, active.values), ("low-latency", ["auto"]))
+        self.assertEqual(supported.capability, "reflex-boost")
 
     def test_real_table(self):
         made, errors = gen.outputs(ROOT)

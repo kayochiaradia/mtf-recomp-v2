@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import struct
 import unittest
+from dataclasses import replace
 
 import _sm86
 
@@ -139,6 +140,49 @@ class TranslateTest(unittest.TestCase):
         lines = glsl_of("geometry", [word("exit")], header, Options(gs_input="lines")).glsl
         self.assertIn("layout(lines) in;", lines)
 
+    def test_ldc_is_splits_the_bank_and_offset(self) -> None:
+        # The index names a slot in the high half and a byte within that slot in the low half.
+        # The instruction can write back to that same register.
+        tr = glsl_of("vertex", [
+            word("mov__RI", Rd=2, Sb=0x10008),
+            word("ldc", mode="IS", sz="32", Rd=2, Ra=2, **{"ConstBankAddress(Sa_bank,Sa_offset)": (0, 4)}),
+            word("ast", sz="32", Ra=RZ, Ra_offset=0x70, Rb=2, Rc=RZ),
+            word("exit"),
+        ])  # fmt: skip
+        self.assertIn("r2 = bank_load(0u + (r2 >> 16), (r2 & 65535u) + 4u);", tr.glsl)
+        self.assertIn("case 0u: return cb0w_at(byte_addr >> 2);", tr.glsl)
+        self.assertIn("case 1u: return cb1w_at(byte_addr >> 2);", tr.glsl)
+        self.assertIn("default: return 0u;", tr.glsl)
+        self.assertEqual([b["bank"] for b in tr.builder.bindings if b["kind"] == "bank_words"], [0, 1])
+        self.compiles(tr, "vertex")
+
+    def test_plain_ldc_keeps_the_whole_address(self) -> None:
+        tr = glsl_of("vertex", [
+            word("ldc", sz="32", Rd=4, Ra=3, **{"ConstBankAddress(Sa_bank,Sa_offset)": (5, 0x10)}),
+            word("exit"),
+        ])  # fmt: skip
+        self.assertIn("cb5w_at(uint(int(r3) >> 2) + 4u)", tr.glsl)
+        self.assertNotIn("bank_load", tr.glsl)
+        self.compiles(tr, "vertex")
+
+    def test_multiword_ald_preserves_the_vertex_index(self) -> None:
+        # A single instruction selects one vertex. Its first or second destination may
+        # also supply the index, including when a component contains arbitrary float bits.
+        for stage, header in (("geometry", _sm86.sph("geometry", w3=7 << 24, w4=3)),
+                              ("tess_control", _sm86.sph("tess_control", w2=4 << 24)),
+                              ("tess_eval", _sm86.sph("tess_eval"))):
+            for index in (4, 5):
+                with self.subTest(stage=stage, index=index):
+                    tr = glsl_of(stage, [
+                        word("isberd", io="I", base="MAP", sz="U8", Rd=index, Ra=RZ, Ra_offset=1),
+                        word("ald", io="I", sz="128", Rd=4, Ra=RZ, Ra_offset=0x70, Rb=index),
+                        word("ast", sz="128", Ra=RZ, Ra_offset=0x70, Rb=4, Rc=RZ),
+                        word("exit"),
+                    ], header)  # fmt: skip
+                    reads = [tr.glsl.index(f"r{r} = floatBitsToUint(gl_in[") for r in range(4, 8)]
+                    self.assertEqual(reads[index - 4], max(reads))
+                    self.compiles(tr, stage)
+
     def test_passthrough_geometry_writes_the_layer(self) -> None:
         header = _sm86.sph("geometry", w0=1 << 24)
         tr = glsl_of("geometry", [
@@ -251,6 +295,47 @@ class TranslateTest(unittest.TestCase):
         urc = word("tex_scr_urc_", lodlc="LZ", Rd=4, Rd2=RZ, Ra=0, Rb=RZ, URc=4, paramA="2D", wmsk=1)
         with self.assertRaisesRegex(Unsupported, "texture handle in a register"):
             glsl_of("fragment", [urc, word("exit")], header)
+
+    def test_compute_indexed_texture(self) -> None:
+        # One push word padded to 16 bytes, one UBO and one SSBO precede the combined handles.
+        base = 64
+        index = word("ulea__UIU", URd=3, URa=2, URc=63, scaleU5=3, Sb=base)
+        load = word("uldc_index", sz="32", URd=3, URa=3, **{"ConstBankAddress(Sa_bank,Sa_offset)": (0, 0)})
+        sample = word("tex_scr_urc_", lodlc="LL", Rd=5, Rd2=RZ, Ra=0, Rb=7, URc=3, scr="SCR", paramA="2D", wmsk=8)
+
+        def program(words, count=32, total=320):
+            s = _sm86.shader("compute", [word("s2ur", URd=2, SRa="SR_CTAID.X"), *words, sample, word("exit")])
+            ctl = bytearray(s.control)
+            ctl[0xA9] = 1
+            ctl[0xB1:0xB4] = bytes((1, 1, count))
+            struct.pack_into("<H", ctl, 0xBA, total)
+            s = replace(s, control=bytes(ctl))
+            sph, insns, stop = ProgramDecoder(_sm86.table()).program(s)
+            self.assertIsNone(stop)
+            return translate(sph, insns, s.stage, compute_textures=s.compute_textures)
+
+        tr = program([index, load])
+        handles = [b["handle"] for b in tr.builder.bindings if b["kind"] == "texture"]
+        self.assertEqual(handles, [{"bank": 0, "byte": base + 8 * k} for k in range(32)])
+        self.assertIn("maxPerStageDescriptorSamplers>=32", tr.builder.needs)
+        self.assertIn("case 312u:", tr.glsl)
+        self.assertIn("textureLod(t0_78, vec2(uintBitsToFloat(r0), uintBitsToFloat(r1)), uintBitsToFloat(r7))", tr.glsl)
+        self.assertIn("r5 = floatBitsToUint(tv[3])", tr.glsl)
+        self.compiles(tr, "compute")
+        small = program([index, load], 2, 80)
+        self.assertEqual(len(small.builder.textures), 2)
+        for words, count, total in (([load], 32, 320), ([index, load, index], 32, 320),
+                                    ([index, load], 32, 304), ([index, load], 33, 328)):
+            with self.assertRaisesRegex(Unsupported, "texture handle in a register"):
+                program(words, count, total)
+
+    def test_uniform_address_carry(self) -> None:
+        low = word("ulea__UUU", URd=1, URa=2, URb=1, URc=63, scaleU5=2, UPu=3)
+        high = word("uiadd3_x__UUU", URd=4, URa=63, URb=4, URc=63, UPp=3, UPq=7, X="X", **{"UPq@not": 1})
+        tr = glsl_of("compute", [low, high, word("exit")])
+        self.assertIn("up3 = lk != 0u", tr.glsl)
+        self.assertIn("(up3 ? 1u : 0u)", tr.glsl)
+        self.compiles(tr, "compute")
 
     def test_quad_butterfly_needs_quads_not_warps(self) -> None:
         def shfl(c: int) -> int:

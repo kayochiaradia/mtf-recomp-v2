@@ -60,7 +60,7 @@ def one(key: str) -> tuple[int, float | None, float, float, str]:
     if stop is not None:
         return os.getpid(), load, (t1 - t) * 1000, 0.0, "decode"
     try:
-        translate(sph, insns, shader.stage, shader.compute_shape, shader.c1, Options())
+        translate(sph, insns, shader.stage, shader.compute_shape, shader.c1, Options(), shader.compute_textures)
         outcome = "ok"
     except Unsupported:
         outcome = "translate"

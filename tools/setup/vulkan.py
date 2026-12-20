@@ -59,7 +59,14 @@ def probe() -> dict:
             vk.vkGetPhysicalDeviceProperties(ctypes.c_void_p(devs[i]), props)
             api = int.from_bytes(props.raw[0:4], "little")
             name = props.raw[20:276].split(b"\0", 1)[0].decode("utf-8", "replace")
-            found.append({"name": name, "api": version(api), "ok": api >= API_1_3})
+            # The fixed prefix of VkPhysicalDeviceProperties. Match vk_pipe_cache_load, including the
+            # driver's version and pipelineCacheUUID, so a driver upgrade invalidates only this step.
+            driver = int.from_bytes(props.raw[4:8], "little")
+            vendor = int.from_bytes(props.raw[8:12], "little")
+            device = int.from_bytes(props.raw[12:16], "little")
+            uuid = props.raw[276:292].hex()
+            cache = f"vk-pipelines-{vendor:04x}-{device:04x}-{driver:08x}-{uuid[:16]}.bin"
+            found.append({"name": name, "api": version(api), "ok": api >= API_1_3, "cache": cache, "uuid": uuid})
     finally:
         vk.vkDestroyInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         vk.vkDestroyInstance(inst, None)

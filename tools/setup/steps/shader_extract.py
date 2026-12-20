@@ -25,14 +25,15 @@ class ShaderExtract(Step):
     peak = space = 190 * MB
     inputs = ("romfs", "capture")
     transient = True
-    sources = ("tools/shaders/extract.py", "tools/shaders/memory.py", "tools/survey/cra.py",
-               "tools/survey/shader_census.py", "sm86/front/*.py", "tools/prepare/zstd_index.py")  # fmt: skip
+    sources = ("tools/shaders/extract.py", "tools/shaders/programs.py", "tools/shaders/memory.py",
+               "tools/survey/cra.py", "tools/survey/shader_census.py", "sm86/front/*.py",
+               "tools/prepare/zstd_index.py")  # fmt: skip
 
     def tools(self, ctx: Context) -> tuple[str, ...]:
         return ("numpy",)
 
     def present(self, ctx: Context, record: dict) -> bool:
-        return (ctx.layout.static_shaders / "index.tsv").is_file()
+        return all((ctx.layout.static_shaders / f).is_file() for f in ("index.tsv", "programs.bin"))
 
     def run(self, ctx: Context) -> dict:
         ex = importlib.import_module("tools.shaders.extract")
@@ -44,7 +45,7 @@ class ShaderExtract(Step):
         try:
             index, errors, peak = ex.extract_all(lay.game, lay.static_shaders, jobs, lambda d, t: ctx.progress(
                 done=d, total=t, unit="files", text="Reading the game's shaders"))  # fmt: skip
-        except (ex.cra.CraError, OSError) as e:
+        except (ex.cra.CraError, OSError, ValueError) as e:
             if getattr(e, "errno", None) == 28:
                 raise
             raise SetupError("shaders-extract-failed", f"the game's data cannot be read: {e}") from None

@@ -6,7 +6,7 @@
 #pragma once
 #include <stdint.h>
 
-typedef enum { GFX_UPSCALER_DLSS, GFX_UPSCALER_FSR, GFX_UPSCALER_COUNT } GfxUpscaler;
+typedef enum { GFX_UPSCALER_DLSS, GFX_UPSCALER_FSR, GFX_UPSCALER_XESS, GFX_UPSCALER_COUNT } GfxUpscaler;
 
 typedef enum {
     GFX_UPSCALE_UNCHECKED,   // nothing checks it in this run (no Vulkan back end)
@@ -29,7 +29,9 @@ typedef enum {
 typedef struct {
     GfxUpscaleState state;
     GfxUpscaleWhy why;     // GFX_UPSCALE_REFUSED's
-    int drawing;           // it has drawn a view in this run
+    int drawing;           // the most recent frame carried a successful evaluation
+    int preferred;         // the active GPU maker's candidate for Automatic, still subject to the probe
+    uint32_t render_w, render_h, output_w, output_h;   // active 3D rectangles, zero outside temporal frames
     char version[64];      // the version that runs ("FSR 4.0.2"); "" when the engine tells none
     char model;            // DLSS: the model this run asks for ('k'); 0: the driver's default
 } GfxUpscaleStatus;

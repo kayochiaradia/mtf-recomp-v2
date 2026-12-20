@@ -164,7 +164,7 @@ once, so a vibrating controller stops now (`npad.c` `on_vibration`; RenHDrum's c
 
 What a device plays:
 
-- HD rumble (RenHDrum 0.7.2, Windows): the values as they come (two bands of amplitude and frequency per side), in
+- HD rumble (RenHDrum 0.8.0, Windows): the values as they come (two bands of amplitude and frequency per side), in
   RenHDrum's Switch 2 mode (`rh_set_switch_gen(2)`), on the Pro Controller (USB and Bluetooth), the Switch 2 Pro
   Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list), on one
   controller: player 1's ([HD rumble](#hd-rumble)). `hd-rumble=0` turns it off; so does RenHDrum's own
@@ -266,6 +266,14 @@ RenHDrum lets it go.
 
 ### Gamepads
 
+The SDL worker publishes each reading with the focus session captured before reading the device.
+`GpSamples` keeps the latest axes, motion and battery data plus any button presses and trigger threshold
+crossings seen since the last HID sample. Each rising edge survives until one sample. A held control
+does not delay its release. Disconnect, loss of focus or a different session clears pending and held
+input, even if focus returned between two reads. Connection and power information remain available.
+Taps entirely between SDL polls are invisible. Multiple presses of one button within one HID sample
+coalesce. [Comparison with Longshot, MKW and TOTK](../../research/window-and-input.md).
+
 `pad_sdl.c` opens SDL3 at run time (`SDL3.dll` beside the program, 3.4.22 built by `tools/build/deps.py`; on Linux
 the system's `libSDL3.so.0`, 3.2 or later). Every SDL call is made on a thread of its own, "gamepads": SDL counts the
 thread that initialises it as its main thread, and its start took from 0.03 s to 5.03 s on the test PC (measured,
@@ -280,6 +288,11 @@ that went away (hot-plug), and unread events are dropped every second. Hints set
 only while its window has the keyboard focus (`plat_input_focused`; always in a run without a window): another
 program in front sees nothing pressed in the game. The window opens with the focus unless `--window-focus 0`
 (`window.md#the-focus`).
+
+With no open gamepad the worker waits until the next 50 ms device scan. That scan reads a newly opened
+pad immediately and resumes the 2 ms interval. The keyboard and HID sampler keep their own timing.
+The exit path publishes a stop request and tries to wake the idle worker without blocking on its lock.
+A missed wake is bounded by the next scan. See the [keyboard and virtual pad runs](../../research/window-and-input.md#controller-checks).
 
 Our `SDL3.dll` is SDL's own source built with libusb loaded at run time (plano-14 C2,
 `build.md#third-party-libraries`): it has SDL's Switch 2 driver, which the official Windows DLL lacks. SDL opens the
@@ -393,6 +406,22 @@ connection), `none` (no controller is given that npad), `keyboard`, or an identi
   and is `auto`; two players naming one controller is refused (exit code 2, the message names the two options and says
   to give one of them another controller, `auto` or `none`).
 
+### Session order
+
+The menu reads one copy of the first four seats under the npad lock. Each seat reports its display name,
+eligibility and activity before the menu consumes the sample. A change in the displayed assignments advances
+a generation. `input_move` checks that generation and both seats under the same lock as sampling and removal.
+It stops both vibration channels on the affected pads, moves the device assignments, refreshes the style
+events, player 1 look, motion state and lights, and keeps known identities in the session's choice table.
+Nothing writes the settings store. The normal device arrival path honours these choices on reconnect.
+Indistinguishable devices without a stable identity still depend on discovery order.
+
+The source must be an assigned whole device. An empty destination must be automatic. Disabled players,
+reserved seats with absent owners, a shared keyboard, split or merged halves, unsupported player IDs and
+an active pairing applet are ineligible. The guest swap service retains its own semantics.
+Run `input-session-order` for four devices with the same name, distinct identities, stale selections, rumble,
+lights, one vacancy, replacement attempts, reconnection and the shared memory samples.
+
 ### For a launcher
 
 A launcher lists the controllers, lets the player pick one per player, and starts the game with the choices:
@@ -429,7 +458,7 @@ buttons map, and the side that draws reads it (services read input, never the ot
 | `input_player1_look(InputLook *)`, any thread | `family`: the controller table's row of npad No1's controller, exactly as the table names it (`pad_map.c` `FAMILIES`: `Switch 2 Pro Controller`, `Joy-Con 2 (L)`, `Joy-Con 2 (R)`, `Joy-Con 2 pair`, `Switch Pro Controller`, `Joy-Con (L)`, `Joy-Con (R)`, `Joy-Con pair`, `DualSense`, `DualShock 4`, `DualShock 3`, `Xbox One / Series`, `Xbox 360`, `Steam Deck / Steam Controller`, `Generic gamepad`; `Keyboard` for the keyboard; a pad script is `Switch Pro Controller`, the virtual Pro Controller it is); `NULL` when player 1 has no controller. `half`: 0 the whole controller, 1 or 2 the left or right Joy-Con of a pair the game split. `sideways`: one Joy-Con held sideways (No1 shows JoyLeft or JoyRight). `face`: the `face-buttons` option (`INPUT_FACE_LABEL`, `INPUT_FACE_POSITION`). `generation`: counted up at each change of the others |
 | `input_look_observe(fn, ctx)` | `fn(ctx)` after each change (a controller connecting or leaving, the players reassigned, a pair split or merged), at the end of hid's next sampling round (within 4 ms), on the sampling thread, outside input's locks; it reads the look again and must not block. One call per round however many changes it saw; up to 4 observers |
 | `input_idle_ns()` | How long every controller has been left alone: the sampling rounds' time since a round found a button held or a stick tilted past a quarter on any connected controller (the keyboard's included), read before the menu's hold; `UINT64_MAX` before any was used. Any thread. The desktop's pointer rule reads it (`window.md#the-pointer`) |
-| `input_wait_start_controllers(timeout_ms)` | Waits until the controllers present at the start are known: the gamepads' first scans are done and the choices settled (`#choosing-the-players`: the gamepads found within 1 s of SDL being up), or there are no gamepads to wait for; 1 when they are, 0 at the timeout (polled every 2 ms). For a reader that takes the look once at the start: the button font (`fonts.md#chosen-at-start`), because the game keeps each icon it draws |
+| `input_wait_start_controllers(timeout_ms)` | Waits for the first scans, then also for a reconnect if only an idle keyboard feeds player 1. Using the keyboard ends that grace period. Returns 1 when ready and 0 at timeout, polling every 2 ms. Only the button font uses this wait (`fonts.md#chosen-at-start`). Player assignment settles after the initial scans as before. |
 
 What the icon for each of the game's buttons is follows from the three: the game names its buttons as the Switch's
 (A, B, X, Y, L, R, ZL, ZR, +, -, the sticks and the d-pad), and the player presses the button the mapping gives
@@ -440,6 +469,13 @@ keys are its map (`keyboard-map`), not the face option. Player 1 is No1's contro
 No1 does not change the look.
 
 ### The keyboard
+
+`runtime/platform/plat_keys.c` keeps two bits per key. The UI reads the held bit. The keyboard controller
+consumes the press bit once per sample and maps every binding from the same snapshot. A tap released
+between samples still produces one sample. Auto-repeat produces no new press. X11 requests detectable
+repeat for this client and filters adjacent release/press pairs with matching key and time on older servers.
+Losing focus clears both bits and starts a new input session. The observer handles F1, F10 and F11 on the
+event thread and must return without waiting for the presenter.
 
 The game window's own key messages (`plat_key_down`; no hook, no raw input; every key let go when the window loses
 the focus) as a Pro Controller (`pad_keyboard.c`), keys from one table (`pad_map.c` `KEYBOARD_DEFAULT`) changed by the
@@ -458,7 +494,8 @@ controller disconnected) or names joined by `+`: `A B X Y L R ZL ZR PLUS MINUS L
 `KEY=<name>` (up to 4 a step): a key of the window's keyboard held as if typed (`F1`, `F11`, `ESCAPE`, `ENTER`, `Q`,
 ... as `pad_map.c` names them), through the platform's key state and its key observer, so the settings menu's F1 and
 F11 and the keyboard controller see it. A step holds until the next (its keys are let go when the next step starts);
-`#` starts a comment; times must not go back; a bad line is fatal with its number. Without a script no scripted
+`#` starts a comment. Times must be nondecreasing, finite and fit in unsigned 64-bit nanoseconds. Empty values,
+empty items between separators and extra fields are errors. A bad line stops the run with its number. Without a script no scripted
 controller is connected.
 
 A script drives the settings menu like a player: `PLUS+MINUS` opens it, the d-pad moves, `A` selects or changes, `B`
@@ -481,9 +518,14 @@ Two scripts take the game from the start to the main menu (`docs/dev/game/routes
 While the settings menu is open (`ui.md`) the game gets no controller input. `input_filter_set` installs one filter,
 called on hid's sampling thread for each device's sample before it reaches an npad: the menu's (`ui_main.c`) reads
 the sample (its buttons and left stick: the menu's controls) and keeps it from the game while the menu is open, and
-while a button held when the menu closed is still held (so the B that closed the menu does not reach the game). The
+until the buttons and navigation stick held at close are released (so the B that closed the menu does not reach the game). The
 npad keeps its last state meanwhile; the end of the run counts the samples held ("samples held by the menu"). The
 same filter sees Plus and Minus pressed together, which opens the menu.
+
+The callback and its context change together under the npad lock. Device removal also runs the
+callback under that lock with a neutral disconnected sample. This clears the menu even if a scan
+removes the device between two sampling rounds. A split Joy-Con pair is sampled once, at the
+lower device slot. Splitting or merging clears the old slot if it stops supplying samples.
 
 ### The hid service
 
@@ -536,6 +578,14 @@ applet decides which players stay; the system lights each controller's player nu
 launcher](#for-a-launcher)).
 
 ## How to test it
+
+`npad_test_reset` reformats the existing HID shared memory in both the input and kernel copies.
+This keeps sample counts independent of test order. The game never calls this helper.
+
+- `input-short-presses` checks quick taps, repeat, shared bindings, trigger edges, current sticks and motion,
+  disconnect and losing and regaining focus between polls. The pad readings are synthetic.
+- `input-filter-disconnect` checks removal between samples, a device reporting disconnect, slot reuse,
+  callback replacement and a Joy-Con split and merge that change the sampled slot.
 
 Self-tests (`runtime/tests/test_input.c`), no device needed:
 

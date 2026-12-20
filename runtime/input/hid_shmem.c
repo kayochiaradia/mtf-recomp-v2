@@ -169,6 +169,18 @@ void hid_shmem_npad_hold_type(uint32_t hold) {
     plat_mutex_unlock(&g.lock);
 }
 
+// Reset both copies. A previous controller test may already have filled any of the sample rings.
+// doc: docs/dev/reference/input.md#how-to-test-it
+void hid_shmem_test_reset(void) {
+    plat_mutex_lock(&g.lock);
+    if (g.shm) {
+        memset(g.mem, 0, sizeof g.mem);
+        kern_shmem_write(g.shm, 0, g.mem, sizeof g.mem);
+        format();
+    }
+    plat_mutex_unlock(&g.lock);
+}
+
 void hid_shmem_read(uint32_t off, void *out, uint32_t n) {
     plat_mutex_lock(&g.lock);
     ensure();

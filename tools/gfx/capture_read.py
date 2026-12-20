@@ -108,6 +108,7 @@ def read(path: Path) -> Capture:
     data = path.read_bytes()
     if data[:8] != MAGIC:
         raise CaptureError(f"{path}: not a capture (magic {data[:8]!r})")
+    _need(data, 16, "capture header")
     cap = Capture(version=struct.unpack_from("<I", data, 8)[0])
     if cap.version not in VERSIONS:
         raise CaptureError(f"{path}: version {cap.version}, this reader knows {VERSIONS}")
@@ -124,6 +125,7 @@ def read(path: Path) -> Capture:
         if kind == NAMES:
             _need(body, 4, "NAMES")
             pid, nl, sl = struct.unpack_from("<HBB", body)
+            _need(body, 4 + nl + sl, "NAMES")
             cap.names[pid] = (body[4 : 4 + nl].decode(), body[4 + nl : 4 + nl + sl].decode())
         elif kind == POOL:
             _need(body, 32, "POOL")
@@ -140,7 +142,7 @@ def read(path: Path) -> Capture:
             cap.texviews += 1
             frame.new_objects["texture view"] += 1
         elif kind == SAMPLER:
-            _need(body, 4, "SAMPLER")
+            _need(body, 44, "SAMPLER")
             cap.samplers += 1
             frame.new_objects["sampler"] += 1
         elif kind == SHADER:
@@ -171,6 +173,9 @@ def read(path: Path) -> Capture:
             frame.host_writes += 1
         elif kind == TEXELS:
             _need(body, 48, "TEXELS")
+            _, write, _, _, _, _, height, depth, row, image = struct.unpack_from("<II6iQQ", body)
+            if write and (not row or not image or image * max(0, depth - 1) + row * max(1, height) != len(body) - 48):
+                raise CaptureError("a TEXELS byte count is wrong")
             frame.texels_bytes += len(body) - 48
         elif kind == PRESENT:
             _need(body, 48, "PRESENT")

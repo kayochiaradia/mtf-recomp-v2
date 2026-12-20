@@ -205,10 +205,9 @@ translation read from its pack against its loose files was run once by hand on 2
 
 ## Known problems
 
-- The compute program `2e1f4f9c...` takes its texture handle from a register: its translation fails
-  (`sm86-translator.md#failures`), so its dispatches would be skipped (logged). The game makes it on the route to the
-  main menu but never dispatches it there (0 draws or dispatches skipped, run L94). A binding whose handle comes from
-  a bank of 3 or more (`bindless`, none in the game) is refused.
+- The audience program needs 32 sampled images and samplers in its compute stage, subgroup shuffles and a
+  32-lane warp. See [indexed compute textures](sm86-translator.md#indexed-compute-textures). Devices below these
+  limits still refuse the shader. General bindless handles from a bank of 3 or more remain unsupported.
 - Transform feedback is not translated (`sm86-translator.md#known-problems`).
 
 ## Code files

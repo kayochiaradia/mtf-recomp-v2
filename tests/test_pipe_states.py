@@ -159,6 +159,19 @@ class MergeTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return ps.main(list(args))
 
+    def test_merge_ignores_stale_patch_size_on_triangles(self) -> None:
+        old = bytearray(graphics(2))
+        old[ps.field_at("patch_points")] = 4
+        patch = bytearray(old)
+        patch[ps.field_at("topology_class")] = 10
+        patch[96:160] = b"\x12" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "local.bin", Path(tmp) / "shipped.txt"
+            out.write_text(ps.write_text([ps.seal(old)]), encoding="utf-8")
+            src.write_bytes(key_file([graphics(2), ps.seal(patch), compute(8)]))
+            self.assertEqual(self.run_tool("merge", str(src), "--into", str(out), "--shaders", "none"), 0)
+            self.assertEqual(set(ps.read_list(out)[0]), {graphics(2), ps.seal(patch), compute(8)})
+
     def test_merge_union_sorted_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)

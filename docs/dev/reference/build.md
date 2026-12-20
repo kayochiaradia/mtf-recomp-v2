@@ -95,7 +95,7 @@ the clang, the flags, the configure line, the script's hash) is unchanged.
 
 | Platform | What is needed | What is linked |
 |---|---|---|
-| Windows | bash and perl (on PATH, else Git for Windows' own); nasm 2.16.03 is fetched and hash-checked too (a build tool, not linked) | the pinned libvpx 1.17.0, built for x86-64-v3 |
+| Windows | Bash and Perl on PATH or from Git for Windows. The Bash search skips WSL launchers in WindowsApps and Windows system directories. The configure scripts inherit the selected Bash directory on their own PATH so they can run sed, awk and diff. The build fetches nasm 2.16.03 and checks its hash. | the pinned libvpx 1.17.0, built for x86-64-v3 |
 | Linux with nasm | nasm, bash and perl (make is not used) | the same pinned build |
 | Linux without nasm, and `--target linux` through WSL | the distribution's libvpx development package (`libvpx-dev` on Ubuntu) | the distribution's libvpx through `pkg-config vpx` (WSL Ubuntu 24.04: 1.14.0); the build says so |
 
@@ -107,9 +107,9 @@ same way:
 
 | Library | Pin | Used how |
 |---|---|---|
-| SDL3 (the gamepads) | 3.4.22, the source release (`60311d7e…9427`) | its headers compile `runtime/input/pad_sdl.c` on both targets. On Windows `deps.py` `build_sdl3` builds `SDL3.dll` from it with RenHDrum 0.7.2's three SDL patches (plano-14 C2) with SDL's CMake, Ninja and the project's clang: the official MinGW release's arguments plus `SDL_HIDAPI_LIBUSB=ON`, `SDL_HIDAPI_LIBUSB_SHARED=ON` (the Switch 2 controllers' driver, libusb loaded at run time), about 65 s once, kept in `build/deps/windows-sdl3` while its stamp holds; it stops when the configuration does not load `libusb-1.0.dll` by name, when the DLL imports libusb, or when it has no Switch 2 driver. The DLL is copied beside the executables after each link when missing, older or of another size. On Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
+| SDL3 (the gamepads) | 3.4.22, the source release (`60311d7e…9427`) | its headers compile `runtime/input/pad_sdl.c` on both targets. On Windows `deps.py` `build_sdl3` builds `SDL3.dll` from it with RenHDrum 0.8.0's three SDL patches (plano-14 C2) with SDL's CMake, Ninja and the project's clang: the official MinGW release's arguments plus `SDL_HIDAPI_LIBUSB=ON`, `SDL_HIDAPI_LIBUSB_SHARED=ON` (the Switch 2 controllers' driver, libusb loaded at run time), about 65 s once, kept in `build/deps/windows-sdl3` while its stamp holds; it stops when the configuration does not load `libusb-1.0.dll` by name, when the DLL imports libusb, or when it has no Switch 2 driver. The DLL is copied beside the executables after each link when missing, older or of another size. On Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
 | libusb (Switch 2 controllers) | 1.0.29, the Windows release (`964a3815…1521d`, a 7-Zip archive unpacked by Windows' own `tar.exe`) and the source release (`5977fc95…70a85`) | Windows only: its `libusb.h` and import library build `SDL3.dll`; `libusb-1.0.dll` (unmodified), its licence (`libusb-1.0.LICENSE.txt`) and the source release go beside the executables (LGPL-2.1: `THIRD_PARTY_NOTICES.md`). SDL opens the DLL when its HIDAPI layer starts and runs without it |
-| RenHDrum (HD rumble) | 0.7.2, the tag archive (`81fd00e4…b6622`) and the release's `renhdrum.dll` (`07fc2ca9…7c63d`) | Windows only: its recomp C bridge is compiled into the executables (`-DMTF_RENHDRUM=1`) and `renhdrum.dll` copied beside them; the bridge opens it at run time |
+| RenHDrum (HD rumble) | 0.8.0, the tag archive (`302c6e2b…4e138`) and the release's `renhdrum.dll` (`cbacf4ea…5c7338`) | Windows only: its recomp C bridge is compiled into the executables (`-DMTF_RENHDRUM=1`) and `renhdrum.dll` copied beside them; the bridge opens it at run time |
 
 None needs anything installed on the player's computer (a Switch 2 controller may need a USB driver bound to it:
 `input.md#gamepads`). CMake and Ninja are the project's dev tools (`pyproject.toml`, from PyPI), found on `uv run`'s

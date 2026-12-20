@@ -29,7 +29,22 @@ def _pct(values: list[float], p: float) -> float:
 
 def _read(path: Path) -> list[dict[str, str]]:
     with path.open(encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f, delimiter="\t"))
+        # A running game can flush a partial line, even in the middle of a numeric field.
+        lines = (line for line in f if line.endswith(("\n", "\r")))
+        return list(csv.DictReader(lines, delimiter="\t"))
+
+
+def _completion(row: dict[str, str]) -> str:
+    """The old queued-to-done interval ended when the presenter noticed completion."""
+    if row.get("queued_to_ready_ms") and row.get("ready_to_observed_ms"):
+        return (f", queued to ready {row['queued_to_ready_ms']} ms, "
+                f"ready to presenter {row['ready_to_observed_ms']} ms")
+    if row.get("queued_to_done_ms") and row.get("present_to_done_ms"):
+        # Guest enqueue precedes image recording. Allow for rounding both timestamps to milliseconds.
+        lower = float(row["queued_to_done_ms"]) - float(row["present_to_done_ms"]) - 0.001
+        if lower > 0.001:
+            return f", ready to presenter at least {lower:.3f} ms"
+    return ""
 
 
 def scene_stats(vk: list[dict[str, str]], guest: dict[int, float], lo: int, hi: int) -> dict[str, object]:
@@ -94,10 +109,15 @@ def main(argv: list[str] | None = None) -> int:
             if waits.get("mutex_spin_ms"):
                 mutex += (f", mutex spin {waits['mutex_spin_handovers']} hand-overs without sleep, "
                           f"{waits['mutex_spin_timeouts']} timeouts into sleep, {waits['mutex_spin_ms']} ms polling")
+            display = ""
+            if r.get("wsi_ms"):
+                display = (f", display attempt (ms) acquire {r['acquire_ms']}, slot {r['slot_wait_ms']}, "
+                           f"compose {r['compose_ms']}, present lock {r['present_lock_ms']}, "
+                           f"WSI {r['wsi_ms']}, fence {r['fence_ms']}")
             print(f"  hitch: frame {r['frame']} {gap:.1f} ms after the previous: GPU {float(r['gpu_ms']):.2f} ms, "
                   f"{r.get('pipelines', '?')} pipelines in {r.get('pipeline_ms', '?')} ms, "
                   f"{r.get('upload_mib', '?')} MiB uploaded, recording {r.get('record_ms', '?')} ms, "
-                  f"the game waited {r.get('game_wait_ms', '?')} ms{mutex}")
+                  f"the game waited {r.get('game_wait_ms', '?')} ms{mutex}{_completion(r)}{display}")
     return 0
 
 

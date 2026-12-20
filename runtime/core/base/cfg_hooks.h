@@ -18,6 +18,8 @@ typedef enum {
     CFG_CAP_DESKTOP_WINDOW, // the desktop lets the game size its window: not gamescope (owner: runtime/app/desktop.c)
     CFG_CAP_DLSS,           // DLSS's own probe says it can run here (owner: runtime/gfx/vk, vk_upscale.c)
     CFG_CAP_FSR,            // FSR's own probe says it can run here (owner: runtime/gfx/vk, vk_upscale.c)
+    CFG_CAP_XESS,           // optional Intel XeSS-SR Vulkan runtime
+    CFG_CAP_UPSCALE_AUTO,   // the GPU maker's temporal engine is ready
     CFG_CAP_REFLEX_BOOST,   // Reflex available on the current swapchain
     CFG_CAP_COUNT
 } CfgCapability;

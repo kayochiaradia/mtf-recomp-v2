@@ -1,6 +1,6 @@
 """Read and validate the vendor pins before using them as URLs or local filenames.
 
-Used by tools/setup/run.py --vendor fsr,dlss. Only the packaged manifest supplies download locations.
+Used by tools/setup/run.py --vendor fsr,dlss,xess. Only the packaged manifest supplies download locations.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from pathlib import Path
 from tools.setup.toolbox import CODE_ROOT
 
 MANIFEST = CODE_ROOT / "assets" / "vendor-runtimes.json"
+ENGINES = {"dlss": "nvidia", "fsr": "amd", "xess": "intel"}
 DEVICE_NAMES = {"CON", "NUL", "AUX", "PRN"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
@@ -66,7 +67,7 @@ def read(target: str, path: Path = MANIFEST) -> tuple[set[str], dict]:
         license_file = next((f for f in files if f["name"] == row["license_file"]), None)
         if not license_file or row["license_url"] != urls(row, license_file)[0]:
             raise ValueError("licence URL must identify the pinned licence file")
-        if row["engine"] in rows or (row["engine"], row["vendor"]) not in {("dlss", "nvidia"), ("fsr", "amd")}:
+        if row["engine"] in rows or ENGINES.get(row["engine"]) != row["vendor"] or row["engine"] not in ENGINES:
             raise ValueError("invalid vendor or duplicate engine")
         rows[row["engine"]] = row | {"files": [license_file, *(f for f in files if f != license_file)]}
     return hosts, rows

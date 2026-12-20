@@ -36,6 +36,8 @@ const CODES: &[(&str, &str)] = &[
     ("shaders-extract-failed", "step.shader-extract"),
     ("translate-failed", "step.shader-translate"),
     ("pack-failed", "step.shader-pack"),
+    ("graphics-failed", "step.graphics"),
+    ("graphics-incomplete", "graphics-incomplete"),
     ("finish-failed", "step.finish"),
     ("step-crashed", "check-log"),
     ("cancelled", "cancelled"),

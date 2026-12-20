@@ -161,7 +161,9 @@ the main menu with its first-visit cards, at the game's own 2560x1440. Measured 
 621.47), by `--vk-trace` on the tutorial's frame 2500 and by the end-of-run counters:
 
 - The court is a deferred renderer (nxnative's notes agree: albedo and normals, lighting into R11G11B10F, the
-  atmosphere, bloom, ACES to 8-bit sRGB): no HDR output, nothing for a PC renderer to add.
+  atmosphere, bloom, ACES to 8-bit sRGB). The [2026-12-17 mode checks](../../research/runtime-review.md#optional-scene-effects-across-modes)
+  also found RGBA8 sRGB window textures in practice, Adventure, tournament and doubles. None of those
+  routes supplied native HDR display output.
 - Shadows: the sun's 1024x1024 map (viewport 15,582 x 20,353 at -5,653, -19,329) and three smaller cascades in layers
   1-3 of one 4-layer array, drawn by one passthrough geometry program fanning each caster out by its viewport mask,
   copy k into layer k (`docs/dev/reference/sm86-translator.md#viewport-mask-and-layer`). The court's first frame after
@@ -200,6 +202,8 @@ On the grass Stadium court in Free Play, the 1.1.1 game read `parameter/grass.cb
 `uniform_squeeze_texture`. In a live service sequence the Vulkan trace at frame 6,610 recorded an indirect
 grass draw with tessellation and geometry stages (vertex key starting `143c6493`, fragment `61f2a451`).
 The skipped compute key starting `2e1f4f9c` resolves to `shader/audience/audience_compute.narc`.
+The [December 17 replay](../../research/runtime-review.md#compute-texture-follow-up) ran that shader after
+the translator learned to follow the indexed texture handle and propagate the uniform carry.
 
 The game also loaded footprint parameters and shoe textures. Frames 5,800 and 8,440 were aligned using court
 markings and other stationary features to compare the same area through several points. No persistent bare
@@ -225,6 +229,18 @@ traced with `--vk-trace` on each: 9 decal draws on clay, none on grass, both gra
 What the console shows on grass was not captured.
 
 ## Scene, post-processing and the presentation crop
+
+On 2026-12-14, two Windows Free Play runs on Academy clay used the same docked 2560×1440 serve view.
+Both the FXAA-on and FXAA-off runs sampled 2560×1440 into 2560×1440. Across 450 native-pixel columns
+on the near baseline, the width at half the local green-channel contrast averaged 11.39 pixels with
+FXAA and 11.38 without. The two edges together averaged 0.92 intermediate-brightness pixels per column
+with FXAA and 0.03 without (10–90% of the local contrast). This comparison measures a stationary line.
+
+In a separate route Luigi served and let the opponent score. Consecutive Vulkan screenshots cover the
+score and the medal transition into the replay. At frame 6288 the wide court is behind the medal. At 6298
+and 6304 both cameras are visible, and by 6310 the close camera shows the replay alone. The overlap is
+present in the rendered images before display, in a run using the game's compositor. These observations
+apply to this transition; other cuts and display-side effects were not measured.
 
 On 2026-12-11 the Windows 11 i9-11900K / RTX 5080 PC (NVIDIA 621.47) ran the 1.1.1 tournament serve route
 offscreen with the AVX2 runtime of `bb286ac` and the pipeline list of `67fe53c`. At frame 5,500 the player was
@@ -455,9 +471,9 @@ The binding and state counts are read from the descriptions under `build/sm86/ou
 
 - The tables above `To the main menu` are from before the game's first shader and first frame.
 - `nvnDeviceGetInteger`'s 92 calls are counted, not listed by item.
-- (Phase 5c) Next to the old project's picture of the same tutorial moment, our near grass blades look smeared along
-  the court's depth axis (diagonal streaks) where the old picture has upright tufts. Ruled out: the shell normals
-  (model up, read right), the vertex formats, the samplers (as the game wrote them: anisotropy 1, lod bias 0.6) and a
-  temporal pass (the frame has none: a spatial AA pass). Cause not found.
+- The old tutorial comparison showed the shell without upright tufts. In Free Play a geometry
+  program lost every blade because the [indexed constant load](../reference/sm86-translator.md#indexed-constant-banks)
+  read outside the driver bank and selected no grass material. The [measured draw](../../research/rendering-performance-20261217.md#the-missing-grass-draw)
+  emits upright tufts after retranslation. A matching console capture is still unavailable.
 - The scene is drawn at 2560x1440 here; nxnative's notes give 2048x1152 cropped from a 2560x1440 window there. Not
   compared yet.

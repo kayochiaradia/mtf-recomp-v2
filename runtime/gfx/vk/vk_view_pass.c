@@ -1,9 +1,11 @@
 // Recognise only an unambiguous writer -> sampled post pass -> FXAA -> present chain.
 #include <string.h>
 
+#include "base/cfg.h"
 #include "vk_exec.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
+#include "vk_xess.h"
 #include "vk_view_pass.h"
 
 typedef struct {
@@ -24,18 +26,22 @@ typedef struct {
     void (*join)(void);
     const char *(*status)(void);
     int (*ready)(void);
+    void (*hint)(VkExtent2D output);
 } ProviderEntry;
 
 static const ProviderEntry providers[] = {
     {"copy", &vk_view_copy, 0},
-    {"dlss", &vk_view_dlss, 1, vk_dlss_start, vk_dlss_collect, vk_dlss_join, vk_dlss_status, vk_dlss_ready},
+    {"dlss", &vk_view_dlss, 1, vk_dlss_start, vk_dlss_collect, vk_dlss_join, vk_dlss_status, vk_dlss_ready,
+     vk_dlss_output_hint},
     {"fsr", &vk_view_fsr, 1, vk_fsr_start, vk_fsr_collect, vk_fsr_join, vk_fsr_status, vk_fsr_ready},
+    {"xess", &vk_view_xess, 1, vk_xess_start, vk_xess_collect, vk_xess_join, vk_xess_status, vk_xess_ready},
 };
 static const ProviderEntry *entry;
 static const ViewProvider *selected;
-static int enabled, at_scene;
+static int enabled, at_scene, keep_context, try_prepare;
 static unsigned missing, observed_missing;
-static uint64_t evaluations;
+static uint64_t evaluations, last_size;
+static int evaluated_frame;
 static int supplied;
 static ViewCounts counts;
 static ViewRefusal refusal;
@@ -50,6 +56,7 @@ static unsigned ninsets;
 static ViewRefusal suffix;   // keep observing the window after a HUD draw or a read
 
 int vk_view_observing(void) { return enabled; }
+int vk_view_at_scene(void) { return enabled && at_scene; }
 
 void vk_view_start(const char *setting) {
     __atomic_store_n(&entry, NULL, __ATOMIC_RELEASE);
@@ -64,10 +71,14 @@ void vk_view_start(const char *setting) {
         break;
     }
     enabled = selected != NULL;
+    keep_context = at_scene && cfg_bool("vk-prewarm") && !strcmp(cfg_str("scene-scale"), "100");
+    try_prepare = keep_context && (entry->hint || selected->prepare);
     missing = observed_missing = 0;
     __atomic_store_n(&evaluations, 0, __ATOMIC_RELEASE);
-    supplied = 0;
-    if (!enabled && strcmp(setting, "game")) rt_log("vk: unknown upscaler '%s', using game", setting);
+    __atomic_store_n(&last_size, 0, __ATOMIC_RELEASE);
+    session = (ViewSession){0};
+    supplied = evaluated_frame = 0;
+    if (!enabled && strcmp(setting, "game") && strcmp(setting, "off")) rt_log("vk: unknown upscaler '%s', using game", setting);
     counts = (ViewCounts){0};
     phase = EMPTY, refusal = suffix = VIEW_OK, nviews = ninsets = 0;
 }
@@ -227,6 +238,10 @@ static ViewRefusal prepare_output(ViewSurface window, ViewSurface dst) {
 }
 
 // doc: docs/dev/reference/vk-backend.md#temporal-inputs
+VkFormat vk_view_scene_format(void) {
+    return at_scene && selected->output_format ? selected->output_format() : VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+
 int vk_view_scene_size(VkExtent2D output, VkExtent2D *render) {
     return at_scene && selected->render_size && selected->render_size(output, render);
 }
@@ -236,20 +251,41 @@ int vk_view_scene_size(VkExtent2D output, VkExtent2D *render) {
 int vk_view_scene(VkCommandBuffer cb, const ViewInput *v) {
     if (!at_scene) return 0;
     supplied = 1;
+    try_prepare = 0;
     missing |= vk_view_missing(selected, v);
+    if (keep_context) session.completed = vk_sync_completed();
     if (!vk_view_evaluate(&session, selected, cb, v)) return 0;
     __atomic_add_fetch(&evaluations, 1, __ATOMIC_RELEASE);
+    // A single snapshot for the menu and monitor. All supported extents, including 8K, fit in 16 bits.
+    VkExtent2D r = v->color.rect.extent, o = v->output.rect.extent;
+    uint64_t size = (uint64_t)r.width << 48 | (uint64_t)r.height << 32 | (uint64_t)o.width << 16 | o.height;
+    __atomic_store_n(&last_size, size, __ATOMIC_RELEASE);
+    evaluated_frame = 1;
     return 1;
 }
 
-int vk_view_drawn(const char *name) {
+// doc: docs/dev/reference/vk-backend.md#the-upscaler-row
+int vk_view_last_size(const char *name, VkExtent2D *render, VkExtent2D *output) {
     const ProviderEntry *e = __atomic_load_n(&entry, __ATOMIC_ACQUIRE);
-    return e && !strcmp(e->name, name) && __atomic_load_n(&evaluations, __ATOMIC_ACQUIRE) > 0;
+    uint64_t size = __atomic_load_n(&last_size, __ATOMIC_ACQUIRE);
+    if (!e || strcmp(e->name, name) || !size) return 0;
+    *render = (VkExtent2D){(uint16_t)(size >> 48), (uint16_t)(size >> 32)};
+    *output = (VkExtent2D){(uint16_t)(size >> 16), (uint16_t)size};
+    return 1;
 }
 
 int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window, ViewSurface dst) {
     if (!enabled) return 0;
     if (at_scene) {
+        if (keep_context && window.rect.extent.width) session.window = window.rect.extent;
+        if (try_prepare && window.rect.extent.width && window.rect.extent.height && (entry->hint || entry->ready())) {
+            try_prepare = 0;
+            if (entry->hint) entry->hint(window.rect.extent);
+            else if (vk_view_prepare(&session, selected, window.rect.extent))
+                rt_log("%s: preparing first scene for %ux%u", entry->name, window.rect.extent.width, window.rect.extent.height);
+        }
+        if (!evaluated_frame) __atomic_store_n(&last_size, 0, __ATOMIC_RELEASE);
+        evaluated_frame = 0;
         vk_view_end_frame(&session);
         if (entry->collect) entry->collect(vk_sync_completed());
         phase = EMPTY, refusal = suffix = VIEW_OK, nviews = ninsets = 0;
@@ -280,8 +316,14 @@ void vk_view_stop(void) {
         if (!supplied) missing = observed_missing ? observed_missing : vk_view_missing(selected, &(ViewInput){0});
         if (entry->ready() && !evaluations &&
             (missing & (VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER)) == (VIEW_NEEDS_MOTION | VIEW_NEEDS_JITTER))
-            rt_log("%s: %s, waiting for motion vectors/jitter (stage 4)", entry->name, status);
+            rt_log("%s: %s, no supported 3D scene with motion and jitter", entry->name, status);
         else rt_log("%s: %s, evaluated %llu views", entry->name, status, (unsigned long long)evaluations);
+        if (session.reused)
+            rt_log("%s: reused the full-size context %llu times with a reset", entry->name,
+                   (unsigned long long)session.reused);
+        if (session.pending)
+            rt_log("%s: %llu views kept original during camera initialisation", entry->name,
+                   (unsigned long long)session.pending);
         if (entry->ready()) {
             static const char *const fields[] = {"motion-vector image", "jitter in pixels", "depth convention",
                 "exposure or auto-exposure", "camera identity", "cut/reset flag", "accepted colour domain", "storage output",
@@ -291,6 +333,7 @@ void vk_view_stop(void) {
                 if (missing & (1u << i)) rt_log("%s: missing %s", entry->name, fields[i]);
         }
         vk_view_close(&session);
+        __atomic_store_n(&last_size, 0, __ATOMIC_RELEASE);
         at_scene = enabled = 0;
         selected = NULL;
         return;

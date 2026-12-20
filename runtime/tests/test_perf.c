@@ -172,7 +172,7 @@ static void t_model(Cpu *c) {
     ui_perf_model_update(&m, &FAKE, UI_PERF_DEV, t);
     CHECK(s->shown && s->rate == 50 && near(s->fps, 50.0f));
     CHECK(s->have_ms && near(s->frame_ms, 20.0f) && near(s->low_ms, 52.0f));
-    CHECK(near(s->gpu_ms, 9.0f) && s->shaders_built == 3 && s->counts_known && s->left_out == 0);
+    CHECK(near(s->gpu_ms, 9.0f) && s->pipelines_built == 3 && s->counts_known && s->left_out == 0);
     CHECK(near(s->thread_ms, 6.0f) && near(s->cores, 1.5f));   // the log's: 6 ms of the thread, 30 of the process
     CHECK(!strcmp(s->dev[2], "100") && !strcmp(s->dev[3], "3") && !strcmp(s->dev[4], "20"));
     CHECK(!strcmp(s->dev[6], "50.0 MB/s") && !strcmp(s->dev[10], "0.0 MB"));   // 25 frames' MiB in half a second
@@ -294,7 +294,7 @@ static void widest_stats(UiPerfStats *s) {
                                                         "12345 / 12345", "1234.5 MB/s", "123456", "1234", "12345",
                                                         "1234.5 MB", "", ""};
     s->rate = 144, s->frame_ms = 99.9f, s->low_ms = 999.0f, s->gpu_ms = 99.9f;
-    s->shaders_built = 99999, s->left_out = 99999, s->counts_known = 1;
+    s->pipelines_built = 99999, s->left_out = 99999, s->counts_known = 1;
     for (int i = 0; i < UI_PERF_DEV_LINES; i++) snprintf(s->dev[i], sizeof s->dev[i], "%s", DEV[i]);
     ui_strf(s->dev[0], sizeof s->dev[0], "ui.perf.dev.vram.value", "used", "15.9", "budget", "15.9", NULL);
     ui_strf(s->dev[UI_PERF_DEV_RAM], sizeof s->dev[0], "ui.perf.dev.ram.value", "process", "12.4", "used", "63.9",

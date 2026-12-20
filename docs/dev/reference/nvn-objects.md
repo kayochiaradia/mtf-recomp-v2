@@ -161,6 +161,16 @@ A table sorted by GPU address turns a GPU address back into host memory (`nvn_gp
 pages where the address lies in one); the null back end and the capture read GPU memory through it. Mapped-range flush
 and invalidate (pool and buffer) are no-ops on coherent host memory, after checking the range.
 
+Each reader can keep 128 successful translations. An entry contains a GPU interval, the corresponding
+host base and an epoch. A virtual hit stops at that mapped page even if adjacent pages point to
+contiguous memory. The cache holds no page-table pointer. A range with another start inside it
+uses the locked search. Creation, removal, remapping, unmapping and a packaged write invalidate
+prior entries under the table lock before changing anything. Concurrent lookups can still precede
+a change. The guest owns the bytes for the same lifetime as after an ordinary lookup.
+`gfx-nvn-pools` checks the bounds, reuse on either side of the original address, remapping to another
+physical page and removal. [Doubles profiles](../../research/rendering-performance-20261217.md#measured-overlap-and-cpu-samples)
+explain why repeated lookup matters here.
+
 #### The GPU window
 
 The console's driver gives a pool without CPU access a GPU virtual range from the GPU's memory manager and takes it

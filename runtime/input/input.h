@@ -25,6 +25,20 @@ int input_list_controllers(FILE *out);
 // controller whose identity is id ("keyboard", "script1".., a gamepad's: input.md#controller-identity). A value that
 // is none of these warns and is automatic. 0 when two players name one controller (why says what to do).
 #define INPUT_PLAYERS 4
+
+// Session order. The menu gets a copy and must present its generation when moving a device.
+// doc: docs/dev/reference/input.md#session-order
+typedef struct {
+    char name[128];
+    int occupied, movable, pressed;
+} InputSeat;
+typedef struct {
+    InputSeat seat[INPUT_PLAYERS];
+    uint32_t generation;
+} InputSeats;
+void input_seats(InputSeats *out);
+int input_move(int from, int to, uint32_t generation);   // zero-based, 0 if stale or unavailable
+
 typedef struct {
     int none;
     char id[PAD_ID_MAX];
@@ -54,15 +68,16 @@ int input_look_observe(void (*fn)(void *ctx), void *ctx);
 // How long every controller has been left alone (no button held, no stick tilted past a quarter), in the sampling
 // rounds' time; UINT64_MAX when none was used yet. Any thread. doc: docs/dev/reference/window.md#the-pointer
 uint64_t input_idle_ns(void);
-// Waits until the controllers present at the start are known (the gamepads' first scans are done, or there are no
-// gamepads to wait for), at most timeout_ms; 1 when they are, 0 at the timeout. For a reader that takes the look once
-// at the start (the game draws each icon once).
+// Waits up to timeout_ms for a startup icon choice. After the first scans, an idle keyboard feeding player 1
+// leaves time for a gamepad to reconnect. A mapped key or a controller taking the slot ends the wait.
 int input_wait_start_controllers(unsigned timeout_ms);
 
 // ---- the overlay menu's hold on the controllers (docs/dev/reference/input.md#the-menus-hold): every controller's
 // sample of every sampling round (hid's thread, every 4 ms) goes past one filter, which returns 1 to take it from the
 // game: the game then reads nothing held and the sticks centred from that controller. The filter runs with input's
 // lock held: it must only record what it saw and decide. A scripted controller (a route's) passes too.
+// A slot going away also sends a neutral disconnected sample, possibly on the device removal thread.
+// Replacing the filter waits for the previous callback to finish.
 typedef struct {
     const char *family;   // the controller table's row (PAD_FAMILY_KEYBOARD, PAD_FAMILY_SCRIPT, a gamepad's family)
     int slot;             // which controller (stable while it is connected)

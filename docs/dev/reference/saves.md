@@ -19,9 +19,13 @@ c3/         the last commit: the save's files as of the game's last Commit
 working/    the working copy the game reads and changes
 ```
 
-`save_open` (`runtime/sdk/fs/save_store.c`) makes the folder and an empty `c0` with `current` the first time, then
-removes a crash's leftovers (every folder but the current commit, every file but `current`: an old commit, an old
-working copy, a half-written `current`), and copies the current commit to `working/`. The game's file operations
+`save_open` (`runtime/sdk/fs/save_store.c`) initializes `current` only in an empty folder or one containing just the
+possible first-open leftovers `c0/` and `current.tmp`. On later opens it checks the exact name (c followed by a
+canonical unsigned 32-bit decimal) and the named directory before replacing `working/`. A missing or unreadable
+marker in a populated store stops the mount. The service reports the host error and stops the run, so the game
+cannot create an empty replacement. Once the copy succeeds, cleanup removes other canonical commit directories
+and `current.tmp`. Keep manual backups outside this namespace. Directory enumeration errors abort a copy.
+The game's file operations
 change `working/` only. `Commit` refuses while a file is open for writing (WriteModeFileNotClosed, as the console),
 copies `working/` to `c<N+1>/` with every file flushed to the disk, replaces `current` with `c<N+1>` atomically, then
 removes `c<N>/`. Closing a save without Commit drops the working copy's changes: they are gone at the next open, as on
@@ -89,6 +93,8 @@ setup with a nickname and an icon the person chooses.
 - Self-test `saves-platform-files` (`runtime/tests/test_saves.c`): create, positioned writes past the end, resize,
   flush, rename without replacing, kinds, listing, `plat_file_replace` twice leaves one file.
 - `saves-paths`: the path rules and their results.
+- `saves-reopen` checks damaged and missing markers, a missing commit, recovery after correcting the marker and
+  preservation of a backup directory alongside a healthy save.
 - `saves-store`: files and folders and the misuse results in one save; Commit; a close without Commit dropped; a
   crash's leftovers (an old commit folder, a half-written `current.tmp`) removed at the next open; the committed bytes
   read back; a delete committed.

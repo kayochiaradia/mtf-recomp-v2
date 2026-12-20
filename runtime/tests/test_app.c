@@ -1,5 +1,5 @@
 // Self-tests of the composition root's own rules (runtime/app): the desktop's pointer and keep-awake rules, what the
-// executable's manifest made of the process, the watchdog's hang rule. No window, no game.
+// executable's manifest made of the process, the Win32 window owner and the watchdog's hang rule. No game.
 // doc: docs/dev/reference/window.md#how-to-test-it, docs/dev/reference/build.md#the-watchdog
 #include <stdint.h>
 
@@ -137,7 +137,54 @@ static void t_manifest(Cpu *c) {
     CHECK_EQ(utf8, 1);
 }
 
+#ifdef _WIN32
+static void owner_key(void *ctx, PlatKey k) {
+    if (k == PLAT_KEY_F8) __atomic_store_n((uint32_t *)ctx, plat_thread_id(), __ATOMIC_RELEASE);
+}
+
+// doc: docs/dev/reference/window.md#window-thread
+static void t_window_owner(Cpu *c) {
+    (void)c;
+    char why[256];
+    plat_window_focus_on_open(0);
+    for (int pass = 0; pass < 2; pass++) {
+        PlatWindow *w = plat_window_open("MTF window test", 320, 180, why, sizeof why);
+        CHECK(w != NULL);
+        if (!w) {
+            rt_say("selftest: window-owner: %s", why);
+            break;
+        }
+        int width, height;
+        CHECK(plat_window_pump(w));
+        CHECK(plat_window_resize(w, 352, 198, 1));
+        plat_window_size(w, &width, &height);
+        CHECK(width > 0 && height > 0);
+        CHECK(!plat_window_resized_by_hand(w, &width, &height));
+        uint32_t reporter = 0;
+        plat_key_observe(owner_key, &reporter);
+        CHECK(plat_window_test_messages(w));
+        uint64_t until = plat_now_ns() + 2 * S;
+        // No pumping while awaiting the key. The caller can be busy presenting a picture.
+        while (!__atomic_load_n(&reporter, __ATOMIC_ACQUIRE) && plat_now_ns() < until) plat_sleep_ns(1000000);
+        uint32_t tid = __atomic_load_n(&reporter, __ATOMIC_ACQUIRE);
+        CHECK(tid && tid != plat_thread_id());
+        while (plat_window_pump(w) && plat_now_ns() < until) plat_sleep_ns(1000000);
+        CHECK(!plat_window_pump(w));
+        CHECK(!plat_key_down(PLAT_KEY_F8));
+        plat_key_observe(NULL, NULL);
+        plat_window_close(w);
+        PlatWindowState state;
+        plat_window_state(&state);
+        CHECK(!state.open);
+    }
+    plat_window_focus_on_open(cfg_bool("window-focus"));
+}
+#endif
+
 const SelfTest st_app[] = {
+#ifdef _WIN32
+    {"window-owner", NULL, t_window_owner},
+#endif
     {"window-cursor-rule", NULL, t_cursor_rule},
     {"window-awake-rule", NULL, t_awake_rule},
     {"window-appliers", NULL, t_appliers},

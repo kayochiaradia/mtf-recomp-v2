@@ -9,7 +9,8 @@ Keep the package together so setup can find its interpreter, tools and runtime f
 3. Choose an installation folder. Setup compares free space against the pending steps. An existing marked
    installation offers **Update or repair**.
 4. To install an optional graphics engine, read its licence and tick its box. The engine card lists the
-   files and download size. You can continue with all boxes empty.
+   files and download size. You can continue with all boxes empty. On Windows the optional packages are
+   DLSS, FSR and XeSS. The [graphics menu](graphics.md#upscaling) checks which ones your GPU can run.
 5. Start preparation. **Details** opens the log tail. Cancelling or closing during preparation asks for
    confirmation. Running setup again resumes from the last completed steps.
 6. Select **Play** to launch the installed game or **Open folder** to see its files. On failure,

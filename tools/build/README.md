@@ -13,3 +13,4 @@
 | `deps.py` | (phase 5a3) The third-party libraries at pinned versions, built with the project's clang for x86-64-v3: libvpx 1.17.0 (and nasm 2.16.03 on Windows, a build tool), each archive hash-checked; `build.py` calls it. On Linux without nasm, the distribution's libvpx through pkg-config (`build.md#third-party-libraries`) |
 | `nro_setup.py` | (phase 4) The NRO's part of a game build: find the captured NRO, capture it with one boot of the NRO-less build when it is missing, lift it into its slot (`nro-module.md#setup-order`). |
 | `synth_guest.py` | The self-tests' synthetic guest program: a few AArch64 functions assembled here and lifted by `recomp/gen.py`'s emitter (SVCs, a thread, an event, TLS, direct and indirect calls), so `runtime/tests/test_guest.c` checks lifted code against the kernel without the game. |
+| `renhdrum-bt-pulse.patch` | Preserve sub-packet DualSense impacts in the Windows Bluetooth sender. |

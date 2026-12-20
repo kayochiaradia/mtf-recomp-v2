@@ -372,6 +372,16 @@ def _shader_folders(arg: list[str] | None) -> list[Path] | None:
     return [Path(a) for a in arg] if arg else [DEFAULT_SHADERS]
 
 
+def normalize(rec: bytes) -> bytes:
+    """Match vk_keys_normalize after validation. Only a patch list consumes the tessellation patch size."""
+    patch = field_at("patch_points")
+    if rec[patch] in (0, 3) or rec[field_at("topology_class")] == 10:  # compute, default, or PATCH_LIST
+        return rec
+    body = bytearray(rec)
+    body[patch] = 3
+    return seal(body)
+
+
 def merge(into: Path, lists: list[Path], replace: bool, shaders: list[Path] | None) -> int:
     old: list[bytes] = []
     if into.is_file() and not replace:
@@ -386,7 +396,7 @@ def merge(into: Path, lists: list[Path], replace: bool, shaders: list[Path] | No
         except (OSError, ValueError) as e:
             print(f"pipe_states: the translations: {e} (--shaders none keeps every key)", file=sys.stderr)
             return 2
-    merged = dict.fromkeys(old)
+    merged = dict.fromkeys(map(normalize, old))
     added = refused = dropped = 0
     missing: set[str] = set()
     for path in lists:
@@ -395,7 +405,7 @@ def merge(into: Path, lists: list[Path], replace: bool, shaders: list[Path] | No
             print(f"{path}: {p}")
         refused += sum(p.startswith("record") or p.startswith("line") for p in problems)
         new = 0
-        for rec in records:
+        for rec in map(normalize, records):
             if rec in merged:
                 continue
             why = untranslated(rec, table) if table is not None else None

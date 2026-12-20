@@ -77,6 +77,8 @@ class PackTest(unittest.TestCase):
         data = (folder / "shaders.pack").read_bytes()
         self.assertEqual((n, size, left_out, len(data)), (2, 464, [], 464))
         self.assertEqual(data.hex(), GOLDEN)
+        self.assertEqual(pack.pack(folder, readers=1), (n, size, left_out))
+        self.assertEqual((folder / "shaders.pack").read_bytes(), data)
         self.assertEqual(pack.HEAD.size, 16)
         self.assertEqual(pack.ENTRY.size, 56)
 

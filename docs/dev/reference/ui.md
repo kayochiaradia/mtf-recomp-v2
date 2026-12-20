@@ -37,6 +37,10 @@ a copy's arrays only grow, so a steady menu allocates nothing.
 
 ### The Vulkan overlay
 
+If the vertex, index or staging buffer cannot grow, skip the overlay before starting its rendering
+or acknowledging texture rows. The frame keeps its incoming layout and the next presentation can
+retry. This covers temporary buffer pressure. The initial textures still require device memory.
+
 `runtime/gfx/vk/vk_overlay.c`, recorded by the present thread (`vk_present.c` `show`) after the game's picture is
 blitted into the swapchain image and before the image goes to the display: dynamic rendering onto that image (loaded,
 not cleared), one pipeline with alpha blending, two textures (the atlas as R8, the sheet as RGBA8, sampled
@@ -156,58 +160,60 @@ text until we write ours. Every change applies at once (on the gamepads thread's
 
 ### The upscaling rows
 
-`ui_upscale.c/.h`: what the Graphics tab's Upscaling section shows beyond the table's texts. What the rows do, and why
-all four wait for a restart, is `vk-backend.md#the-upscaler-row`. The menu reads the engines through `gfx_upscale()`
-(`runtime/gfx/backend/gfx_upscale.h`, filled by the Vulkan back end), never through Vulkan, and never waits for them.
+**Graphics > Anti-aliasing and upscaling** places the method and its controls between resolution and scene effects.
+The menu reads the selected adapter through `gfx_upscale()` and the capability hooks in
+[the Vulkan back end](vk-backend.md#the-upscaler-row). Opening the menu never waits for an SDK.
 
-**Upscaler.** Below the chosen value's help, one line per engine, about this run (the value the run started with,
-not a change waiting for a restart). The English lines (Brazilian Portuguese in `assets/strings/pt-BR.json`, same
-keys):
-
-| State | Line |
+| Method | Controls |
 |---|---|
-| Its probe is still running | DLSS: checking whether it can run here… |
-| It can run, another value is chosen | DLSS: can run here (model K). / FSR: can run here (FSR 4.0.2). |
-| Chosen and ready; nothing draws yet | DLSS: chosen and ready (model K), but it does not draw yet in this version: the picture is the game's own. |
-| Chosen and drawing | DLSS: drawing the 3D scene (model K). |
-| Files not installed | FSR: files not installed. The setup program downloads them into the vendor-libs folder beside the game once you accept AMD's licence. |
-| Refused | DLSS: cannot run here: the graphics driver is too old or lacks a part it needs: update the driver. |
-| Not looked for (no Vulkan back end) | DLSS: not checked in this run (the game is not drawing with Vulkan). |
+| Game original | 3D scene resolution, FXAA and SMAA. Scene-only SMAA appears with a nonzero level. |
+| Off | 3D scene resolution. The stored FXAA and SMAA choices are inactive. |
+| Automatic | Mode, using the selected manufacturer's ready engine |
+| NVIDIA DLSS / DLAA | Mode and DLSS model |
+| AMD FSR | Mode and FSR sharpening |
+| Intel XeSS | Mode |
 
-DLSS's version is the model asked for (`dlss-model`), or "the driver's choice of model"; FSR's is AMD's own version
-of the upscaler it verified. A refusal's reason is one of five sentences (its files, the graphics card, the driver,
-the system, "it refused to start (the log says why)"); the technical text stays in the log. When the chosen engine
-cannot run, its line ends with "This run shows the game's own picture; your choice stays saved." The row still names
-that choice (`settings.md#values-a-pc-may-lack`).
+The help pane lists status only for methods offered on this machine. It distinguishes readiness, waiting for a
+recognised scene and actual drawing. The current session supplies that status even when the selection is pending
+a restart. The menu projects a missing preference to Game original without rewriting the file. See
+[values a PC may lack](settings.md#values-a-pc-may-lack). The focus follows row identity when the scale control
+above Method appears or disappears.
 
-**Upscaler quality.** Each value shows the size the 3D scene is drawn at, "Balanced · 1114 × 626", for the engine the
-Upscaler row shows. Once that engine is ready in this run, the size is its own answer for this output (NGX's optimal
-settings callback, AMD's size query), asked once per quality and output. Until then (its probe running, the engine
-refused, not looked for, or another engine running), the size comes from the shares each maker documents:
+Mode reports the 3D resolution for the selected pair of method and output, including an output staged for next
+start. The SDK answer is cached per mode and output. The menu falls back to these estimates when a query has
+no result. The performance overlay reads actual input and output dimensions separately.
 
-| Quality | DLSS | FSR |
-|---|---|---|
-| Native | 1 | 1 |
-| Quality | 1 / 1.5 | 1 / 1.5 |
-| Balanced | 0.58 | 1 / 1.7 |
-| Performance | 1 / 2 | 1 / 2 |
-| Ultra performance | 1 / 3 | 1 / 3 |
+| Mode | DLSS | FSR | XeSS |
+|---|---|---|---|
+| Native | DLAA, 1 | FSR Native AA, 1 | XeSS Native AA, 1 |
+| Quality | 1 / 1.5 | 1 / 1.5 | 1 / 1.7 |
+| Balanced | 0.58 | 1 / 1.7 | 1 / 2 |
+| Performance | 1 / 2 | 1 / 2 | 1 / 2.3 |
+| Ultra performance | 1 / 3 | 1 / 3 | 1 / 3 |
 
-The output is the game's last picture (the `gfx_perf` counters' `in_w` × `in_h`), and before its first picture the
-run's Resolution (`output-lines`: Game original is 2560 × 1440, N lines is N × 16 / 9 by N). Native's help names the
-engine's own mode: DLAA with DLSS, Native AA with FSR.
+The CPU renderer illustrates each native mode and Off in a separate in-memory store. These examples contain
+no game art, settings from the installation or live hardware information. `ui-upscale` tests the choices and
+help lines on synthetic adapters. `ui-appliers` saves and reloads the two stock filters across five starts.
 
 ### The view
 
 `ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
 with the logo, "MTF RECOMP · V2", the title and the breadcrumbs ("Game paused · Display"); the tabs with the prompt
-icons for the previous and next tab; the page's list (sections, rows with their value and arrows, a toggle's pips, a
+icons for the previous and next tab; the page's list (sections, rows with their value and arrows, a labelled switch for each toggle, a
 slider, a link's arrow; the focused row lit with a lime bar; a row under a preset indented by `UI_UNDER_INDENT`); the
 detail pane (the row's name, its help, the chosen value's help, then Chosen, Default and Takes effect: at once, or after
 a restart in amber; "Default" and not "the game's default", since a default may be the PC's better way, AGENTS.md "PC
 first"); the footer's prompts; the questions. It also notes where it drew what the mouse can point at. A row's label and
 its value are drawn inside their columns and cut at the column's edge; `ui-menu-fit` (below) proves that no text of a
 tab is cut in either language.
+
+### Session order
+
+Controls > Players starts with the four live assignments, followed by the existing saved rows. The menu
+reads [the current order](input.md#session-order) every frame. An activity ring identifies the device even
+when names match. Select once for the source, then select a destination. Back cancels the pending move.
+Only the four live rows take focus during this operation. A changed generation cancels it. The offline
+`--ui-render` preview uses four sample names. The runtime always uses the actual assignments.
 
 ### Input
 
@@ -232,14 +238,18 @@ keyboard and mouse, the controller family's icons for a controller (`pl_buttons_
 
 While the menu is open the game gets no controller input: `ui_main.c` installs input's filter
 (`input.md#the-menus-hold`), which reads each controller's sample for the menu and keeps it from the game. A
-controller still holding a button when the menu closes stays held until it is let go, so the B that closed the menu
+controller holding a button or a navigation direction at close stays held until neutral, so the B that closed the menu
 does not reach the game. The keyboard is read from the window's key state, which the game's keyboard controller also
 reads; it is held the same way (it is one of input's devices).
+
+The filter consumes Plus and Minus together while the UI wakes. Both buttons must be on the same device to open or close the menu. A disconnect clears that slot's
+directions, buttons, shortcut history and release guard. Closing the menu publishes its release
+guard and closed state while holding the same lock as the sample callback.
 
 ### The menu's thread
 
 `ui_main.c/.h`. The menu's thread waits on a condition while the menu is closed: nothing of the menu runs per frame.
-F1 (the window's key observer, on the present thread) and Plus with Minus (input's filter, on hid's thread) wake it.
+F1 (the window's key observer) and Plus with Minus (input's filter, on hid's thread) wake it.
 While open it reads the devices, acts, draws the menu into a draw list and hands a copy to the overlay about 60 times
 a second, never waiting for the picture. F11 (also through the key observer) changes the full-screen setting. The
 same thread draws the performance monitor on the same list, alone while the menu is closed and as one line over it
@@ -257,7 +267,9 @@ application whose focus changes: `applet_focus_menu(1)` queues AppletOE message 
 (`services_net_session_active`) opens the menu without that message, as the console keeps such a game running; this
 build has no LAN or online service, so it is never active yet. What the console does for this game:
 [What the console does](#what-the-console-does); what the game does with the message (it stops its match and draws
-black until the focus comes back, measured): [How to test it](#how-to-test-it).
+black until the focus comes back, measured): [How to test it](#how-to-test-it). Out of focus the game's steps run at
+60 whatever `frame-rate-cap` asks (`step_rate_focus`, `frame-pipeline.md#the-match-signal`): it still runs its match
+step behind the menu.
 
 ### The controller applet
 

@@ -145,7 +145,7 @@ static void t_wait_stats(Cpu *c) {
     CHECK(kern_wait_stats_read(&before, &max_ns));
     uint32_t worker = st_thread(c, handover_worker, addr, 44, (int)st_svc(c, 0x10, 0));
     // On one core, seeing W after a yield proves the worker reached its kernel sleep. After each grant the owner
-    // tries to take the mutex again while the grantee still needs that core. Each round forces two sleeps.
+    // tries to take the mutex again while the grantee still needs that core. Each round forces two hand-overs.
     while (!(ld(addr) & W)) st_svc(c, 0x0B, 1, 0);
     for (int i = 0; i < HANDOVER_ROUNDS; i++) {
         unlock(c, addr, tag);
@@ -153,13 +153,20 @@ static void t_wait_stats(Cpu *c) {
     }
     unlock(c, addr, tag);
     CHECK(kern_wait_stats_read(&after, &max_ns));
-    CHECK_EQ(after.sleeps[WK_MUTEX] - before.sleeps[WK_MUTEX], 2 * HANDOVER_ROUNDS);
+    uint64_t slept = after.sleeps[WK_MUTEX] - before.sleeps[WK_MUTEX];
+    CHECK_EQ(slept + after.spin_handovers - before.spin_handovers, 2 * HANDOVER_ROUNDS);
     CHECK_EQ(after.handovers - before.handovers, 2 * HANDOVER_ROUNDS);
     uint64_t hold_ns = ((HandoverJob *)(uintptr_t)addr)->hold_ns;
     CHECK(hold_ns > 0 && max_ns >= hold_ns);
     CHECK(after.handover_max_ns >= max_ns);
     CHECK(after.handover_ns - before.handover_ns >= max_ns);
-    CHECK(after.asleep_ns[WK_MUTEX] - before.asleep_ns[WK_MUTEX] >= after.handover_ns - before.handover_ns);
+    CHECK_EQ(after.unlock_grants - before.unlock_grants, after.handovers - before.handovers);
+    CHECK(after.request_to_grant_ns > before.request_to_grant_ns);
+    CHECK_EQ(after.grant_to_lock_ns - before.grant_to_lock_ns + after.lock_to_core_ns - before.lock_to_core_ns,
+             after.handover_ns - before.handover_ns);
+    if (after.spin_ns == before.spin_ns)
+        CHECK(after.asleep_ns[WK_MUTEX] - before.asleep_ns[WK_MUTEX] >= after.handover_ns - before.handover_ns);
+    else if (slept) CHECK(after.asleep_ns[WK_MUTEX] > before.asleep_ns[WK_MUTEX]);
     uint64_t count = 0;
     for (int i = 0; i < HANDOVER_BUCKETS; i++) count += after.histogram[i] - before.histogram[i];
     CHECK_EQ(count, after.handovers - before.handovers);
@@ -218,8 +225,19 @@ static void t_condvar(Cpu *c) {
     // give the consumer time to block on the condition variable
     for (int i = 0; i < 200 && !*(volatile uint32_t *)(uintptr_t)j->key; i++) st_svc(c, 0x0B, 1, (uint64_t)1000000);
     CHECK_EQ(*(uint32_t *)(uintptr_t)j->key, 1);   // the kernel marks the key while a thread waits on it
+    uint32_t owner = kern_self_handle_value();
+    lock(c, j->mutex, owner);
+    st_svc(c, 0x1D, 2, j->key + 256, (uint64_t)1);   // same bucket, another key
+    CHECK_EQ(ld(j->key), 1);
+    CHECK_EQ(ld(j->mutex), owner);
+    st_svc(c, 0x1D, 2, j->key, (uint64_t)1);
+    CHECK_EQ(ld(j->mutex), owner | W);   // moved from the condition queue to this owner's mutex queue
+    unlock(c, j->mutex, owner);
+    // The predicate is still false, so the consumer waits again. Signal this time with the mutex free.
+    for (int i = 0; i < 200 && !ld(j->key); i++) st_svc(c, 0x0B, 1, (uint64_t)1000000);
+    CHECK_EQ(ld(j->key), 1);
     j->flag = 1;
-    st_svc(c, 0x1D, 2, j->key, (uint64_t)1);       // SignalProcessWideKey: wake one
+    st_svc(c, 0x1D, 2, j->key, (uint64_t)1);
     uint64_t hs = st_alloc(0x1000);
     *(uint32_t *)(uintptr_t)hs = h;
     CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)-1), 0);
@@ -248,6 +266,12 @@ static void arb_waiter(Cpu *c) {
     st_svc(c, 0x0A, 0);
 }
 
+static void arb_timeout(Cpu *c) {
+    ArbJob *j = (ArbJob *)(uintptr_t)c->x[0];
+    j->result = (uint32_t)st_svc(c, 0x34, 4, j->addr, 2, 0, 1000000);
+    st_svc(c, 0x0A, 0);
+}
+
 static void t_arbiter(Cpu *c) {
     uint64_t a = st_alloc(0x1000);
     *(int32_t *)(uintptr_t)a = 5;
@@ -265,6 +289,9 @@ static void t_arbiter(Cpu *c) {
     j->result = 0xffffffff;
     uint32_t h = st_thread(c, arb_waiter, jb, 44, 4);
     st_svc(c, 0x0B, 1, (uint64_t)20000000);   // let it wait
+    // The colliding address has no waiter, so type 2 adds one there.
+    CHECK_EQ(st_svc(c, 0x35, 4, a + 256, (uint64_t)2, (uint64_t)0, (uint64_t)1), R_OK);
+    CHECK_EQ(ld(a + 256), 1);
     // SignalAndIncrementIfEqual with the wrong value: nothing happens
     CHECK_EQ(st_svc(c, 0x35, 4, a, (uint64_t)1, (uint64_t)7, (uint64_t)1), R_INVALID_STATE);
     CHECK_EQ(*(int32_t *)(uintptr_t)a, 5);
@@ -281,6 +308,27 @@ static void t_arbiter(Cpu *c) {
     CHECK_EQ(st_svc(c, 0x35, 4, a, (uint64_t)2, (uint64_t)7, (uint64_t)0), 0);
     CHECK_EQ(*(int32_t *)(uintptr_t)a, 8);
     st_svc(c, 0x16, 1, (uint64_t)h);
+    // Hold the worker's only virtual core past its timeout. The signal must see zero waiters even
+    // though the worker cannot return from its SVC until we join it.
+    j->addr = a + 8;
+    h = st_thread(c, arb_timeout, jb, 44, (int)st_svc(c, 0x10, 0));
+    st_svc(c, 0x0B, 1, 0);
+    uint64_t start = plat_now_ns();
+    for (;;) {
+        kern_lock();
+        RtThread *t = (RtThread *)handle_get_locked(h, KO_THREAD);
+        int expired = t && t->n_timeout && t->wait_kind == WK_NONE;
+        kern_unlock();
+        if (expired) break;
+        if (plat_now_ns() - start > 5000000000ull) rt_fatal("selftest: address wait never timed out");
+        plat_sleep_ns(100000);
+    }
+    CHECK_EQ(st_svc(c, 0x35, 4, j->addr, 2, 0, 1), R_OK);
+    CHECK_EQ(ld(j->addr), 1);
+    *(uint32_t *)(uintptr_t)hs = h;
+    CHECK_EQ(st_svc(c, 0x18, 4, 0, hs, 1, 5000000000ull), R_OK);
+    CHECK_EQ(j->result, R_TIMED_OUT);
+    st_svc(c, 0x16, 1, h);
 }
 
 enum { SPIN_ROUNDS = 12 };
@@ -341,6 +389,90 @@ static int queued(uint32_t handle, int require_sleep) {
         if (plat_now_ns() - start > 5000000000ull) rt_fatal("selftest: mutex-spin waiter failed to queue");
         __builtin_ia32_pause();
     }
+}
+
+static void queue_worker(Cpu *c) {
+    uint64_t addr = c->x[0];
+    SpinMutex *m = (SpinMutex *)(uintptr_t)addr;
+    uint32_t tag = kern_self_handle_value();
+    lock(c, addr, tag);
+    m->order[m->count++] = ld(addr);
+    unlock(c, addr, tag);
+    st_svc(c, 0x0A, 0);
+}
+
+// Transferring one of two mutexes held by the same owner must leave the other queue intact.
+// doc: docs/dev/reference/threads.md#mutexes-and-condition-variables
+static void t_mutex_queues(Cpu *c) {
+    uint64_t a = st_alloc(sizeof(SpinMutex)), b = st_alloc(sizeof(SpinMutex)), slot = st_alloc(4);
+    SpinMutex *first = (SpinMutex *)(uintptr_t)a, *other = (SpinMutex *)(uintptr_t)b;
+    uint32_t owner = kern_self_handle_value(), h[4];
+    lock(c, a, owner);
+    lock(c, b, owner);
+    for (int i = 0; i < 4; i++) {
+        h[i] = st_thread(c, queue_worker, i == 1 ? b : a, 44, i + 1);
+        queued(h[i], 1);
+    }
+    unlock(c, a, owner);
+    for (int i = 0; i < 4; i++)
+        if (i != 1) join_spin_worker(c, h[i], slot);
+    CHECK_EQ(first->count, 3);
+    CHECK_EQ(first->order[0], h[0] | W);
+    CHECK_EQ(first->order[1], h[2] | W);
+    CHECK_EQ(first->order[2], h[3]);
+    CHECK_EQ(ld(b), owner | W);
+    unlock(c, b, owner);
+    join_spin_worker(c, h[1], slot);
+    CHECK_EQ(other->count, 1);
+    CHECK_EQ(other->order[0], h[1]);
+}
+
+// Model a handover with a poll already in flight, without racing the expiry of a real host timer.
+// doc: docs/dev/reference/threads.md#mutex-spin
+static void t_mutex_transfer(Cpu *c) {
+    (void)c;
+    uint64_t addr = st_alloc(4);
+    RtThread owner = {.has_pollers = 1};
+    RtThread first = {.wait_kind = WK_MUTEX, .key = addr, .key_value = 11, .prio = 40, .polling = 1};
+    RtThread second = {.wait_kind = WK_MUTEX, .key = addr, .key_value = 12, .prio = 41, .polling = 1};
+    RtThread asleep = {.wait_kind = WK_MUTEX, .key = addr, .key_value = 13, .prio = 42};
+    owner.mutex_waiters = &asleep;
+    asleep.wlink = &owner.mutex_waiters, asleep.wnext = &second;
+    second.wlink = &asleep.wnext, second.wnext = &first;
+    first.wlink = &second.wnext;
+    first.lock_owner = second.lock_owner = asleep.lock_owner = &owner;
+    CHECK_EQ(sync_arbitrate_unlock(&owner, addr), R_OK);
+    CHECK_EQ(ld(addr), 11 | W);
+    CHECK(first.woken && !owner.mutex_waiters);
+    CHECK(second.lock_owner == &first && asleep.lock_owner == &first);
+    CHECK(!asleep.polling && !asleep.woken && !second.woken);
+    CHECK(second.polling && first.has_pollers);
+    kern_lock();
+    first.cur_core = -1;
+    CHECK(thread_owner_resuming_locked(&first));   // a new arrival while the polling winner returns to G
+    first.woken = 0;
+    CHECK(!thread_owner_resuming_locked(&first));
+    first.woken = 1;
+    first.wait_result = R_INVALID_STATE;
+    CHECK(!thread_owner_resuming_locked(&first));
+    first.wait_result = R_OK;
+    first.wait_kind = WK_NONE;
+    CHECK(!thread_owner_resuming_locked(&first));   // no polling for a thread queued for a virtual core
+    first.wait_kind = WK_MUTEX;
+    sync_owner_off_core_locked(&first);
+    kern_unlock();
+    CHECK(!second.polling && !first.has_pollers);
+    // A sleeping winner takes the optional path. The transfer cannot start a poll on a sleeping waiter.
+    kern_lock();
+    first.polling = 0;
+    CHECK_EQ(thread_owner_resuming_locked(&first), cfg_bool("mutex-spin-handoff"));
+    second.polling = 1;
+    thread_transfer_poll_locked(&second, &first);
+    thread_transfer_poll_locked(&asleep, &first);
+    kern_unlock();
+    CHECK_EQ(second.polling, cfg_bool("mutex-spin-handoff"));
+    CHECK_EQ(first.has_pollers, second.polling);
+    CHECK(!asleep.polling);
 }
 
 // doc: docs/dev/reference/threads.md#mutex-spin
@@ -505,6 +637,7 @@ static void t_owner_gone(Cpu *c) {
 // the thread entries, registered as guest code before the dispatch table is built
 static void setup(void) {
     st_guest_fn("<selftest spin waiter>", spin_worker);
+    st_guest_fn("<selftest queue waiter>", queue_worker);
     st_guest_fn("<selftest occupied core>", hold_core);
     st_guest_fn("<selftest contended core>", contend_on_core);
     st_guest_fn("<selftest seventh thread>", seventh_on_core);
@@ -512,6 +645,7 @@ static void setup(void) {
     st_guest_fn("<selftest hand-over worker>", handover_worker);
     st_guest_fn("<selftest condvar consumer>", cv_consumer);
     st_guest_fn("<selftest arbiter waiter>", arb_waiter);
+    st_guest_fn("<selftest arbiter timeout>", arb_timeout);
     st_guest_fn("<selftest gone owner>", gone_owner);
     st_guest_fn("<selftest gone waiter>", gone_waiter);
 }
@@ -554,9 +688,11 @@ const SelfTest st_sync[] = {
     {"handles-events", setup, t_events},
     {"events-cancel-debug", NULL, t_events_more},
     {"mutex", NULL, t_mutex},
+    {"mutex-queues", NULL, t_mutex_queues},
     {"mutex-owner-gone", NULL, t_owner_gone},
     {"wait-stats", NULL, t_wait_stats},
     {"mutex-spin", NULL, t_mutex_spin},
+    {"mutex-transfer", NULL, t_mutex_transfer},
     {"mutex-spin-cores", NULL, t_spin_cores},
     {"condvar", NULL, t_condvar},
     {"arbiter", NULL, t_arbiter},

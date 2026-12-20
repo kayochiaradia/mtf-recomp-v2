@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from tools.setup.step import MB, Context, Step
 from tools.setup.steps._link import SOURCES, compile_and_link
-from tools.setup.steps._tools import clang_identity, kit_identity
+from tools.setup.steps._tools import clang_identity, kit_identity, same_file
 
 
 class Link(Step):
@@ -30,7 +30,7 @@ class Link(Step):
         return ("clang", "kit")
 
     def present(self, ctx: Context, record: dict) -> bool:
-        return ctx.layout.capture_program.is_file()
+        return same_file(ctx.layout.capture_program, record.get("program"))
 
     def run(self, ctx: Context) -> dict:
         return compile_and_link(ctx, nro=False, exe=ctx.layout.capture_program)

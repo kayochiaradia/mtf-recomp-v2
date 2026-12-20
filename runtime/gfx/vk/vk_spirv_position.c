@@ -1,5 +1,6 @@
-// A pipeline variant of a vertex, tessellation evaluation or geometry module that moves its clip-space position by a
-// correction the back end pushes as a constant. doc: docs/dev/reference/vk-caps.md#viewport-limits
+// Position changes at the last stage before rasterisation. The XY variant takes a pushed viewport
+// correction. The Z variant converts clip depth and needs no push block or particular viewport.
+// doc: docs/dev/reference/vk-caps.md#viewport-limits
 //
 // NVN takes viewports past a Vulkan device's limits; the game's shadow passes zoom part of the sun's view with them
 // (54,391 x 59,492 at the stadium's walk-on, 2026-12-10). Such a viewport is drawn as the render target's
@@ -21,7 +22,8 @@
 enum {
     OP_ENTRY_POINT = 15, OP_TYPE_INT = 21, OP_TYPE_FLOAT = 22, OP_TYPE_VECTOR = 23, OP_TYPE_STRUCT = 30,
     OP_TYPE_POINTER = 32, OP_CONSTANT = 43, OP_FUNCTION = 54, OP_VARIABLE = 59, OP_LOAD = 61, OP_STORE = 62,
-    OP_ACCESS_CHAIN = 65, OP_DECORATE = 71, OP_MEMBER_DECORATE = 72, OP_VECTOR_SHUFFLE = 79, OP_FADD = 129,
+    OP_ACCESS_CHAIN = 65, OP_DECORATE = 71, OP_MEMBER_DECORATE = 72, OP_VECTOR_SHUFFLE = 79,
+    OP_EXTRACT = 81, OP_INSERT = 82, OP_FADD = 129,
     OP_FMUL = 133, OP_EMIT_VERTEX = 218, OP_EMIT_STREAM_VERTEX = 220, OP_RETURN = 253,
 };
 enum { SC_OUTPUT = 3, SC_PUSH_CONSTANT = 9 };
@@ -116,20 +118,13 @@ static uint32_t int_const(Pos *p, Out *decl, uint32_t v) {
     return id;
 }
 
-typedef struct { uint32_t pc_var, ptr_pc_v4, zero, member; } Push;
+typedef struct { uint32_t pc_var, ptr_pc_v4, zero, member, half; } Correction;
 
-// The correction, before the instruction that hands the vertex on: position.xy = xy * k.xy + w * k.zw.
-static void fix_here(Pos *p, Out *o, const Push *u) {
-    uint32_t at = p->out_var;
-    if (!p->plain) {
-        at = p->bound++;
-        uint32_t ac[5] = {5u << 16 | OP_ACCESS_CHAIN, p->ptr_out_v4, at, p->out_var, u->member};
-        put(o, ac, 5);
-    }
-    uint32_t pos = p->bound++, kc = p->bound++, k = p->bound++, xy = p->bound++, ww = p->bound++, kxy = p->bound++;
+// A viewport correction preserves both Z and W.
+static uint32_t move_xy(Pos *p, Out *o, const Correction *u, uint32_t pos) {
+    uint32_t kc = p->bound++, k = p->bound++, xy = p->bound++, ww = p->bound++, kxy = p->bound++;
     uint32_t kzw = p->bound++, m1 = p->bound++, m2 = p->bound++, s = p->bound++, nv = p->bound++;
     const uint32_t code[] = {
-        4u << 16 | OP_LOAD, p->v4, pos, at,
         5u << 16 | OP_ACCESS_CHAIN, u->ptr_pc_v4, kc, u->pc_var, u->zero,
         4u << 16 | OP_LOAD, p->v4, k, kc,
         7u << 16 | OP_VECTOR_SHUFFLE, p->v2, xy, pos, pos, 0, 1,
@@ -140,38 +135,80 @@ static void fix_here(Pos *p, Out *o, const Push *u) {
         5u << 16 | OP_FMUL, p->v2, m2, ww, kzw,
         5u << 16 | OP_FADD, p->v2, s, m1, m2,
         9u << 16 | OP_VECTOR_SHUFFLE, p->v4, nv, s, pos, 0, 1, 4, 5,
-        3u << 16 | OP_STORE, at, nv,
     };
     put(o, code, sizeof code / 4);
+    return nv;
+}
+
+// The console clips against -W..W. Vulkan's default clips against 0..W. Convert Z before the
+// perspective divide, preserving XY, W, the shader's varyings and every user clip distance.
+// doc: docs/dev/reference/vk-caps.md#clip-depth
+static uint32_t move_z(Pos *p, Out *o, const Correction *u, uint32_t pos) {
+    uint32_t z = p->bound++, w = p->bound++, sum = p->bound++, depth = p->bound++, fixed = p->bound++;
+    const uint32_t code[] = {
+        5u << 16 | OP_EXTRACT, p->f32, z, pos, 2,
+        5u << 16 | OP_EXTRACT, p->f32, w, pos, 3,
+        5u << 16 | OP_FADD, p->f32, sum, z, w,
+        5u << 16 | OP_FMUL, p->f32, depth, sum, u->half,
+        6u << 16 | OP_INSERT, p->v4, fixed, depth, pos, 2,
+    };
+    put(o, code, sizeof code / 4);
+    return fixed;
+}
+
+static void fix_here(Pos *p, Out *o, const Correction *u) {
+    uint32_t at = p->out_var;
+    if (!p->plain) {
+        at = p->bound++;
+        uint32_t ac[5] = {5u << 16 | OP_ACCESS_CHAIN, p->ptr_out_v4, at, p->out_var, u->member};
+        put(o, ac, 5);
+    }
+    uint32_t pos = p->bound++;
+    uint32_t load[4] = {4u << 16 | OP_LOAD, p->v4, pos, at};
+    put(o, load, 4);
+    if (u->pc_var) pos = move_xy(p, o, u, pos);
+    if (u->half) pos = move_z(p, o, u, pos);
+    uint32_t store[3] = {3u << 16 | OP_STORE, at, pos};
+    put(o, store, 3);
 }
 
 // Why the module cannot take the correction; NULL when it can.
-static const char *refusal(const Pos *p) {
+static const char *refusal(const Pos *p, unsigned fixes) {
     if (p->entries != 1) return "not exactly one entry point";
     if (p->model != EM_VERTEX && p->model != EM_TESS_EVAL && p->model != EM_GEOMETRY)
         return "not a vertex, tessellation evaluation or geometry program";
     if (!p->first_fn) return "no function";
-    if (p->writes_vpi) return "it writes a viewport index (only viewport 0's correction is pushed)";
+    if ((fixes & VK_POSITION_XY) && p->writes_vpi)
+        return "it writes a viewport index (only viewport 0's correction is pushed)";
     if (!p->f32 || !p->v4) return "no vec4 type";
     if (!p->out_var) return "no position output";
-    if (p->push_consts) return "it has push constants of its own";
+    if ((fixes & VK_POSITION_XY) && p->push_consts) return "it has push constants of its own";
     return NULL;
 }
 
-// The new declarations: the push-constant block and the types it needs. Their ids are taken before anything is
-// written, since the decorations naming the block come first in the module.
-static void declare(Pos *p, Out *decl, Push *u, uint32_t *blk) {
+// Reserve the ids up front so the decorations can name the block. A depth conversion alone only
+// needs 0.5 and a way to access the output position, even with multiple viewports or an existing block.
+static void declare(Pos *p, Out *decl, Correction *u, uint32_t *blk, unsigned fixes) {
+    if (fixes & VK_POSITION_Z) {
+        u->half = p->bound++;
+        uint32_t half[4] = {4u << 16 | OP_CONSTANT, p->f32, u->half, 0x3f000000u};
+        put(decl, half, 4);
+    }
+    if (!p->i32 && (!p->plain || (fixes & VK_POSITION_XY))) {
+        uint32_t t[4] = {4u << 16 | OP_TYPE_INT, p->i32 = p->bound++, 32, 1};
+        put(decl, t, 4);
+    }
+    if (!p->plain) u->member = int_const(p, decl, p->member);
+    if (!p->plain && !p->ptr_out_v4) {
+        uint32_t t[4] = {4u << 16 | OP_TYPE_POINTER, p->ptr_out_v4 = p->bound++, SC_OUTPUT, p->v4};
+        put(decl, t, 4);
+    }
+    if (!(fixes & VK_POSITION_XY)) return;
     if (!p->v2) {
         uint32_t t[4] = {4u << 16 | OP_TYPE_VECTOR, p->v2 = p->bound++, p->f32, 2};
         put(decl, t, 4);
     }
-    if (!p->i32) {
-        uint32_t t[4] = {4u << 16 | OP_TYPE_INT, p->i32 = p->bound++, 32, 1};
-        put(decl, t, 4);
-        p->flags[p->i32] |= F_INT_TYPE;
-    }
     u->zero = int_const(p, decl, 0);
-    u->member = p->plain ? 0 : int_const(p, decl, p->member);
     *blk = p->bound++;
     uint32_t ptr_blk = p->bound++;
     u->ptr_pc_v4 = p->bound++, u->pc_var = p->bound++;
@@ -182,15 +219,13 @@ static void declare(Pos *p, Out *decl, Push *u, uint32_t *blk) {
         4u << 16 | OP_VARIABLE, ptr_blk, u->pc_var, SC_PUSH_CONSTANT,
     };
     put(decl, d, sizeof d / 4);
-    if (!p->plain && !p->ptr_out_v4) {
-        uint32_t t[4] = {4u << 16 | OP_TYPE_POINTER, p->ptr_out_v4 = p->bound++, SC_OUTPUT, p->v4};
-        put(decl, t, 4);
-    }
 }
 
 // doc: docs/dev/reference/vk-caps.md#viewport-limits
-uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, size_t *out_n, char *why, size_t cap) {
+uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, unsigned fixes, size_t *out_n, char *why, size_t cap) {
     *out_n = 0;
+    if (!fixes || (fixes & ~(VK_POSITION_XY | VK_POSITION_Z)))
+        return snprintf(why, cap, "invalid position fix"), NULL;
     if (n < 5 || w[0] != 0x07230203) return snprintf(why, cap, "not a SPIR-V module"), NULL;
     for (size_t k = 5; k < n;) {
         uint32_t len = w[k] >> 16;
@@ -202,12 +237,12 @@ uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, size_t *out_n, char
     p.member_pos = calloc(ids, 4), p.int_val = calloc(ids, 4), p.ptr_to = calloc(ids, 4), p.flags = calloc(ids, 1);
     Out o = {NULL, 0, 0, 1}, decl = {NULL, 0, 0, 1};
     const char *no = !p.member_pos || !p.int_val || !p.ptr_to || !p.flags ? "out of memory" : NULL;
-    if (!no) scan(&p, w, n), no = refusal(&p);
+    if (!no) scan(&p, w, n), no = refusal(&p, fixes);
     int sites = 0;
     if (!no) {
-        Push u;
-        uint32_t blk;
-        declare(&p, &decl, &u, &blk);
+        Correction u = {0};
+        uint32_t blk = 0;
+        declare(&p, &decl, &u, &blk, fixes);
         const uint32_t deco[8] = {3u << 16 | OP_DECORATE, blk, DEC_BLOCK, 5u << 16 | OP_MEMBER_DECORATE, blk, 0,
                                   DEC_OFFSET, 0};
         size_t deco_at = p.annot_end ? p.annot_end : p.first_type ? p.first_type : p.first_fn;
@@ -216,13 +251,13 @@ uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, size_t *out_n, char
         for (size_t k = 5; k < n && o.ok;) {
             uint32_t op = w[k] & 0xffff, len = w[k] >> 16;
             const uint32_t *i = w + k;
-            if (k == deco_at) put(&o, deco, 8);
+            if (blk && k == deco_at) put(&o, deco, 8);
             if (k == p.first_fn) put(&o, decl.o, decl.n), o.ok = o.ok && decl.ok;
             if (op == OP_FUNCTION) fn = i[2];
             int vertex_out = p.model == EM_GEOMETRY ? op == OP_EMIT_VERTEX || op == OP_EMIT_STREAM_VERTEX
                                                     : op == OP_RETURN && fn == p.entry_fn;
             if (vertex_out) fix_here(&p, &o, &u), sites++;
-            if (k == p.entry_at && p.version >= 0x00010400) {   // the interface names the block too
+            if (u.pc_var && k == p.entry_at && p.version >= 0x00010400) {   // the interface names the block too
                 uint32_t head = (len + 1) << 16 | OP_ENTRY_POINT;
                 put(&o, &head, 1), put(&o, i + 1, len - 1), put(&o, &u.pc_var, 1);
             } else {

@@ -49,8 +49,11 @@ uint64_t nvn_now_ns(void);
 #define NVN_GPU_WINDOW_SIZE (64ull << 30)
 // The host memory behind a GPU address and the bytes from there to the end of its pool (0: no pool holds it).
 uint8_t *nvn_gpu_to_host(uint64_t gpu, uint64_t *avail);
+// Successful address reuses on this thread (diagnostics and self-tests).
+uint64_t nvn_gpu_reuses(void);
 // The pool holding a GPU address: its serial, 0 when none.
 uint64_t nvn_gpu_pool(uint64_t gpu);
+uint64_t nvn_gpu_virtual_bytes(uint64_t gpu);
 // The window's bytes in use by live pools, its high-water mark (bytes from its base ever handed out) and how many
 // ranges of finalized pools were handed out again (nvn-objects.md#the-gpu-window).
 void nvn_window_counts(uint64_t *in_use, uint64_t *high_water, uint64_t *reused);

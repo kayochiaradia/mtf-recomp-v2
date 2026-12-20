@@ -11,7 +11,7 @@
 
 #include "vk_int.h"
 
-typedef struct { uint32_t key; VkSampler s; } Entry;
+typedef struct { uint64_t key; VkSampler s; } Entry;
 static Entry *g_tab;
 static uint32_t g_cap, g_n;
 static uint64_t g_approx_wrap, g_border_approx, g_reduction;
@@ -27,7 +27,7 @@ static VkBorderColor nearest_border(const float c[4]) {
     return c[0] + c[1] + c[2] < 1.5f ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
 }
 
-static VkSampler make(uint32_t id, int shadow) {
+static VkSampler make(uint32_t id, int shadow, int boost) {
     const uint8_t *b = gfx_sampler(id);
     if (!b) {   // 0: no sampler bound (a texture slot the draw does not use); else a state never described
         if (id) rt_log("vk sampler: sampler state %u is unknown: a default sampler is used", id);
@@ -52,6 +52,18 @@ static VkSampler make(uint32_t id, int shadow) {
     if (ci.maxLod < ci.minLod) ci.maxLod = ci.minLod;
     ci.mipLodBias = vk_state_lod_bias(f32(b, 8), g_vk.caps.limits.maxSamplerLodBias);
     float aniso = f32(b, 12);
+    // doc: docs/dev/reference/vk-backend.md#optional-scene-quality
+    if (boost && mip && ci.maxLod > 0 && ci.minFilter == VK_FILTER_LINEAR && ci.magFilter == VK_FILTER_LINEAR &&
+        (m[0] == VK_SAMPLER_ADDRESS_MODE_REPEAT || m[0] == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT ||
+         m[1] == VK_SAMPLER_ADDRESS_MODE_REPEAT || m[1] == VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT) &&
+        !vk_state_field(VKS_SMP_REDUCTION, b) && aniso < 4.f) {
+        aniso = 4.f;
+        static int logged;
+        if (!logged) {
+            rt_log("vk sampler: selective anisotropy up to 4x (limit %g)", g_vk.caps.limits.maxSamplerAnisotropy);
+            logged = 1;
+        }
+    }
     if (aniso > 1.0f && g_vk.caps.aniso) {
         ci.anisotropyEnable = VK_TRUE;
         ci.maxAnisotropy = aniso < g_vk.caps.limits.maxSamplerAnisotropy ? aniso : g_vk.caps.limits.maxSamplerAnisotropy;
@@ -84,8 +96,8 @@ static VkSampler make(uint32_t id, int shadow) {
     return s;
 }
 
-VkSampler vk_sampler(uint32_t id, int shadow) {
-    uint32_t key = id << 1 | (shadow != 0);
+VkSampler vk_sampler(uint32_t id, int shadow, int boost) {
+    uint64_t key = (uint64_t)id << 2 | (boost ? 2u : 0u) | (shadow != 0);
     if ((g_n + 1) * 2 > g_cap) {   // grow the open-addressed table
         uint32_t cap = g_cap ? g_cap * 2 : 256;
         Entry *t = calloc(cap, sizeof *t);
@@ -100,7 +112,7 @@ VkSampler vk_sampler(uint32_t id, int shadow) {
     }
     uint32_t j = (key * 0x9E3779B1u) & (g_cap - 1);
     while (g_tab[j].s && g_tab[j].key != key) j = (j + 1) & (g_cap - 1);
-    if (!g_tab[j].s) g_tab[j] = (Entry){key, make(id, shadow)}, g_n++;
+    if (!g_tab[j].s) g_tab[j] = (Entry){key, make(id, shadow, boost)}, g_n++;
     return g_tab[j].s;
 }
 

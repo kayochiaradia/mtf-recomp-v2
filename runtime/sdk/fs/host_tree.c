@@ -8,7 +8,13 @@
 
 #include "platform/platform.h"
 
-#define HOST_PATH 1400
+#define HOST_PATH 2048
+
+// A truncated path could name a different file during cleanup or omit data at commit.
+static int child_path(char *out, const char *parent, const char *name) {
+    int n = snprintf(out, HOST_PATH, "%s/%s", parent, name);
+    return n >= 0 && n < HOST_PATH;
+}
 
 typedef struct {
     const char *from, *to;
@@ -19,8 +25,7 @@ static int remove_entry(void *ctx, const char *name, int is_dir, uint64_t size) 
     (void)size;
     TreeOp *op = ctx;
     char p[HOST_PATH];
-    snprintf(p, sizeof p, "%s/%s", op->from, name);
-    if (!(is_dir ? host_tree_remove(p) : plat_file_delete(p))) op->ok = 0;
+    op->ok = child_path(p, op->from, name) && (is_dir ? host_tree_remove(p) : plat_file_delete(p));
     return op->ok;
 }
 
@@ -55,9 +60,8 @@ static int copy_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
     (void)size;
     TreeOp *op = ctx;
     char a[HOST_PATH], b[HOST_PATH];
-    snprintf(a, sizeof a, "%s/%s", op->from, name);
-    snprintf(b, sizeof b, "%s/%s", op->to, name);
-    if (!(is_dir ? host_tree_copy(a, b) : copy_file(a, b))) op->ok = 0;
+    op->ok = child_path(a, op->from, name) && child_path(b, op->to, name) &&
+             (is_dir ? host_tree_copy(a, b) : copy_file(a, b));
     return op->ok;
 }
 

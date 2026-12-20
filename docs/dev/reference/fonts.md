@@ -225,10 +225,10 @@ title movie), then the title's L and R at 21.1 s and two more at 32.1 s, and it 
 keeps the image (measured with null graphics, pt-BR, 2026-12-07). A family changed after 0.59 s would leave the icons
 drawn so far in the old one, so the family is chosen once, when the shared memory is made, and stays for the run:
 
-1. With `button-glyphs=auto`, `pl_buttons_attach` first waits for the controllers present at the start
-   (`input_wait_start_controllers`: SDL's first scans of the gamepads, or nothing to wait for without gamepads), at
-   most 6 s: SDL's gamepad layer took 0.03 to 5.03 s to start on the test PC and input gives the scans 1 s after it
-   (`input.md#choosing-the-players`). Measured: 0.56 s of wait (SDL up in 0.07 s); none with `--gamepads 0`.
+1. With `button-glyphs=auto`, `pl_buttons_attach` waits up to 8 s for the initial controller choice
+   (`input_wait_start_controllers`). Once SDL's initial scans settle, the idle keyboard feeding player 1
+   leaves the remaining time for a Bluetooth controller. A mapped key confirms the keyboard immediately.
+   With `--gamepads 0` there is no discovery wait (`input.md#choosing-the-players`).
 2. Player 1's controller (`input_player1_look`) gives the family by the table above; a named value of the option is
    used as it is.
 3. The glyph ids are written into the image; the log says `pl: button icons: <family> (<layout>) for player 1's
@@ -366,8 +366,10 @@ left in black and ours on the right in blue. They show the console's drawings: t
 
 - A controller connected after the start does not change the icons until the next start (the game keeps the icons it
   has drawn); the log says so.
-- The start waits up to 6 s for SDL's gamepads with `button-glyphs=auto` on a PC where SDL starts slowly (0.56 s
-  measured on the test PC).
+- With `button-glyphs=auto` the font waits up to 8 s. The initial SDL scan saw zero joysticks at 0.28 s
+  on the owner's Windows machine and the Bluetooth DualSense became player 1 at 6.63 s. An idle keyboard
+  feeding player 1 keeps the discovery window open. A mapped key, an explicitly assigned keyboard, or a
+  physical pad taking the slot allows the choice to finish as soon as the initial scan has settled.
 - Seen in the game: the `nintendo`, `playstation` and `keyboard` sets on the title screen. `xbox`, `xbox360`,
   `dualshock3`, `steam` and `generic` were seen on the specimen sheet only (`docs/tested/README.md#fonts`), and no
   real controller was connected.

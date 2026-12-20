@@ -187,7 +187,7 @@ def keys(folder: Path) -> list[str]:
 CHUNK = 256  # translations whose SPIR-V is in memory at once while the data is written
 
 
-def pack(folder: Path, names: list[str] | None = None) -> tuple[int, int, list[str]]:
+def pack(folder: Path, names: list[str] | None = None, *, readers: int = 8) -> tuple[int, int, list[str]]:
     """Writes folder/shaders.pack; (translations in it, bytes, keys left out with why).
 
     Two passes so that a folder of tens of thousands of translations (the static extraction: 35,045, about half a GiB)
@@ -209,8 +209,11 @@ def pack(folder: Path, names: list[str] | None = None) -> tuple[int, int, list[s
             return None
         return key, spv_size, stage, len(text), rec
 
-    with ThreadPoolExecutor(8) as pool:
-        found = [r for r in pool.map(measure, names if names is not None else keys(folder)) if r]
+    with ThreadPoolExecutor(readers) as pool:
+        ordered = names if names is not None else keys(folder)
+        found = []
+        for at in range(0, len(ordered), CHUNK):
+            found.extend(r for r in pool.map(measure, ordered[at : at + CHUNK]) if r)
     offset = HEAD.size + ENTRY.size * len(found)
     index = []
     for key, spv_size, stage, json_size, rec in found:
@@ -224,7 +227,7 @@ def pack(folder: Path, names: list[str] | None = None) -> tuple[int, int, list[s
         return padded(spv) + padded(r[4])
 
     tmp = folder / (NAME + ".tmp")
-    with tmp.open("wb") as out, ThreadPoolExecutor(8) as pool:
+    with tmp.open("wb") as out, ThreadPoolExecutor(readers) as pool:
         out.write(HEAD.pack(MAGIC, VERSION, len(found)))
         out.write(b"".join(index))
         for at in range(0, len(found), CHUNK):

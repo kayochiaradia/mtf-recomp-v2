@@ -72,18 +72,25 @@ int plat_dir_list(const char *path, PlatDirFn fn, void *ctx) {
     wchar_t *w = wide(pat);
     free(pat);
     WIN32_FIND_DATAW d;
-    HANDLE h = w ? FindFirstFileW(w, &d) : INVALID_HANDLE_VALUE;
+    if (!w) return -1;
+    HANDLE h = FindFirstFileW(w, &d);
+    DWORD error = GetLastError();
     free(w);
-    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    if (h == INVALID_HANDLE_VALUE) return error == ERROR_FILE_NOT_FOUND ? 0 : -1;
     int count = 0;
-    do {
+    BOOL more = TRUE;
+    for (; more; more = FindNextFileW(h, &d)) {
         if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
         char name[MAX_PATH * 3];
-        if (!WideCharToMultiByte(CP_UTF8, 0, d.cFileName, -1, name, sizeof name, NULL, NULL)) continue;
+        if (!WideCharToMultiByte(CP_UTF8, 0, d.cFileName, -1, name, sizeof name, NULL, NULL)) {
+            count = -1;
+            break;
+        }
         count++;
         uint64_t size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow;
         if (!fn(ctx, name, (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, size)) break;
-    } while (FindNextFileW(h, &d));
+    }
+    if (!more && GetLastError() != ERROR_NO_MORE_FILES) count = -1;
     FindClose(h);
     return count;
 }

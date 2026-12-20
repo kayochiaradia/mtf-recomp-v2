@@ -9,12 +9,13 @@
 #include <string.h>
 
 #include "ui_strings.h"
+#include "ui_upscale.h"
 
 #define MS 1000000ull
 #define TEXTS_NS (250 * MS)    // the texts: four times a second
 #define HALF_NS (500 * MS)     // the rate, the frame time, the GPU's time, the Dev lines: the last half second
 #define LOW_NS (10000 * MS)    // the 1% low: the last 10 s
-#define GRAPH_NS (4000 * MS)   // the graph's span: shaders built and draws left out are counted over it
+#define GRAPH_NS (4000 * MS)   // the graph's span: pipelines built and draws left out are counted over it
 #define HOLD 0.75f             // the number moves once the rate is this far from it
 #define GIB 1073741824.0
 #define MIB 1048576.0
@@ -148,7 +149,7 @@ static void rate(UiPerfModel *m, int n, uint64_t now) {
     m->rate_at = end;
 }
 
-// The frame time and the GPU's time over the half second, the 1% low over 10 s, shaders built and draws left out
+// The frame time and the GPU's time over the half second, the 1% low over 10 s, pipelines built and draws left out
 // over 4 s; for the log, the presenting thread's CPU a frame and the process's.
 static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     UiPerfStats *s = &m->s;
@@ -190,7 +191,7 @@ static UiPerfSlot *slot_of(UiPerfModel *m, uint64_t q) {
 }
 
 // The counts at each update (Breakdown and Dev): what grew marks the filling column; their growth over the graph's
-// 4 s is "Shaders built" and "Draws left out".
+// 4 s is "Pipelines built" and "Draws left out".
 static void sample(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
     enum { N = sizeof m->samples / sizeof m->samples[0] };
     GfxPerfCounters c = {0};
@@ -213,7 +214,7 @@ static void sample(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
             break;
         }
     }
-    s->shaders_built = (uint32_t)(pipes - p0), s->left_out = (uint32_t)(skipped - k0);
+    s->pipelines_built = (uint32_t)(pipes - p0), s->left_out = (uint32_t)(skipped - k0);
 }
 
 // The graph's columns: each 62.5 ms slot's slowest frame, the slots counted from the clock's zero; the filling slot
@@ -259,7 +260,7 @@ static void per_frame_line(char *b, size_t n, uint64_t moved, int frames) {
 }
 
 // The footer's render lines in the menu's language (ui.perf.render.*): the game's picture and the window's, the share
-// of the window's width it has, and what made it fit (no upscaler yet: a plain stretch). doc:
+// of the window's width it has, and any temporal scene drawn before the final stretch. doc:
 // docs/dev/reference/perf-monitor.md#what-it-shows
 static void render_lines(UiPerfStats *s, const GfxPerfCounters *c) {
     char w[16], h[16], ow[16], oh[16], share[16];
@@ -271,6 +272,7 @@ static void render_lines(UiPerfStats *s, const GfxPerfCounters *c) {
     else
         ui_strf(s->render[0], sizeof s->render[0], "ui.perf.render.scaled", "w", w, "h", h, "out_w", ow, "out_h", oh,
                 "share", share, NULL);
+    if (ui_upscale_frame(s->render[1], sizeof s->render[1])) return;
     static const char *const levels[] = {"", "setting.smaa.choice.low", "setting.smaa.choice.medium", "setting.smaa.choice.high"};
     char method[64];
     if (c->smaa >= 1 && c->smaa <= 3) snprintf(method, sizeof method, "SMAA %s", ui_str(levels[c->smaa]));

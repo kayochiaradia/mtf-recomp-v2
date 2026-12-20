@@ -19,3 +19,6 @@ void vk_fsr_destroy(FsrContext *ctx);
 int vk_fsr_dispatch(FsrContext *ctx, FfxDispatch *dispatch);
 int vk_fsr_render_size(VkExtent2D output, VkExtent2D *render);
 float vk_fsr_sharpness(void);
+VkFormat vk_fsr_output_format(void);
+int vk_ffx_storage_supported(void);
+PFN_vkVoidFunction VKAPI_CALL vk_ffx_storage_proc(VkDevice dev, const char *name);

@@ -156,13 +156,6 @@ const GfxOverlay *vk_overlay(void) { return &g_overlay; }
 
 // ---- the objects
 
-static VkShaderModule module(const uint32_t *words, size_t bytes) {
-    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, bytes, words};
-    VkShaderModule m = VK_NULL_HANDLE;
-    VK_CHECK(vkCreateShaderModule(g_vk.dev, &ci, NULL, &m));
-    return m;
-}
-
 // A texture image of w x h pixels (bpp 1: coverage, 4: RGBA) with its view; layout undefined until uploaded.
 static void tex_make(OvGpuTex *t, uint32_t w, uint32_t h, uint32_t bpp, const char *what) {
     VkFormat fmt = bpp == 1 ? VK_FORMAT_R8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
@@ -221,7 +214,7 @@ static void make(void) {
     si.magFilter = si.minFilter = VK_FILTER_LINEAR, si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     VK_CHECK(vkCreateSampler(g_vk.dev, &si, NULL, &g.sampler));
-    g.vs = module(OV_VS, sizeof OV_VS), g.fs = module(OV_FS, sizeof OV_FS);
+    g.vs = vk_screen_shader(OV_VS, sizeof OV_VS), g.fs = vk_screen_shader(OV_FS, sizeof OV_FS);
     tex_make(&g.tex[OV_TEX_ATLAS], 1, 1, 1, "atlas placeholder");
     tex_make(&g.tex[OV_TEX_IMAGE], 1, 1, 4, "image placeholder");
     bind_textures();
@@ -231,46 +224,26 @@ static void make(void) {
 static void pipeline(VkFormat fmt) {
     if (g.pipe && g.pipe_fmt == fmt) return;
     if (g.pipe) vkDestroyPipeline(g_vk.dev, g.pipe, NULL);
-    VkPipelineShaderStageCreateInfo st[2] = {
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, g.vs, "main", NULL},
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g.fs, "main", NULL}};
     VkVertexInputBindingDescription vb = {0, sizeof(OvVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription va[3] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
                                                {1, 0, VK_FORMAT_R32G32_SFLOAT, 8},
                                                {2, 0, VK_FORMAT_R8G8B8A8_UNORM, 16}};
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, NULL, 0, 1,
                                                &vb, 3, va};
-    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
-                                                 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_FALSE};
-    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1,
-                                            NULL};
-    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    rs.polygonMode = VK_POLYGON_MODE_FILL, rs.cullMode = VK_CULL_MODE_NONE, rs.lineWidth = 1.0f;
-    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineColorBlendAttachmentState ba = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                                              VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                                              VK_BLEND_OP_ADD, 0xf};
-    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    cb.attachmentCount = 1, cb.pAttachments = &ba;
-    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn};
-    VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt};
-    VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri, 0, 2, st, &vi, &ia, NULL,
-                                       &vp, &rs, &ms, NULL, &cb, &ds, g.layout};
-    VK_CHECK(vkCreateGraphicsPipelines(g_vk.dev, VK_NULL_HANDLE, 1, &ci, NULL, &g.pipe));
+    g.pipe = vk_screen_pipeline(fmt, g.layout, g.vs, g.fs, &vi, VK_TRUE);
     g.pipe_fmt = fmt;
 }
 
 // A host-visible buffer of at least n bytes (made again, larger, when too small).
-static void host_buf(VkBuf *b, VkDeviceSize n, VkBufferUsageFlags usage, const char *what) {
-    if (b->buf && b->size >= n) return;
+static int host_buf(VkBuf *b, VkDeviceSize n, VkBufferUsageFlags usage, const char *what) {
+    if (b->buf && b->size >= n) return 1;
     if (b->buf) vk_buf_free(b);
     VkDeviceSize size = 64 * 1024;
     while (size < n) size *= 2;
     if (!vk_buf_make(b, size, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, what))
-        rt_fatal("vk overlay: no host-visible memory for %s", what);
+        return 0;
     g.allocs++;
+    return 1;
 }
 
 static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to) {
@@ -284,13 +257,13 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 }
 
 // The texture rows the current copy carries, copied to the GPU; the placeholders replaced by the real sizes.
-static void upload(VkCommandBuffer cb) {
+static int upload(VkCommandBuffer cb) {
     OvCopy *c = g.cur;
     VkDeviceSize need = 0;
     for (int t = 0; t < OV_TEXTURES; t++)
         need += (VkDeviceSize)(c->band_y1[t] - c->band_y0[t]) * c->tex_w[t] * c->tex_bpp[t];
-    if (!need) return;
-    host_buf(&g.staging, need, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "overlay uploads");
+    if (!need) return 1;
+    if (!host_buf(&g.staging, need, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "overlay uploads")) return 0;
     VkDeviceSize off = 0;
     int rebind = 0;
     for (int t = 0; t < OV_TEXTURES; t++) {
@@ -314,6 +287,7 @@ static void upload(VkCommandBuffer cb) {
         c->band_y0[t] = c->band_y1[t] = 0;   // uploaded: a re-shown copy does not upload it again
     }
     if (rebind) bind_textures();
+    return 1;
 }
 
 // The placeholders upload() did not replace or fill: cleared once to nothing so they are defined.
@@ -363,8 +337,6 @@ int vk_overlay_visible(void) {
 // The list's draws, recorded inside the rendering of the target (w x h pixels).
 static void draws(VkCommandBuffer cb, uint32_t w, uint32_t h) {
     const OvList *l = &g.cur->list;
-    host_buf(&g.vbuf, (VkDeviceSize)l->nv * sizeof(OvVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, "overlay vertices");
-    host_buf(&g.ibuf, (VkDeviceSize)l->ni * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, "overlay indices");
     memcpy(g.vbuf.a.map, l->v, (size_t)l->nv * sizeof(OvVertex));
     memcpy(g.ibuf.a.map, l->idx, (size_t)l->ni * 4);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.pipe);
@@ -401,7 +373,12 @@ VkImageLayout vk_overlay_record(VkCommandBuffer cb, VkImage img, VkFormat fmt, u
     // the placeholder must not be in this command buffer yet. Cleared before it (until 2026-12-11), its destruction
     // made the rest of the buffer invalid: 23 validation errors in every boot with the performance monitor on.
     // doc: docs/dev/reference/ui.md#the-vulkan-overlay
-    upload(cb);
+    // A temporary host buffer failure skips just this overlay. Leave the texture rows pending
+    // and the frame in its original layout so the next presentation can retry.
+    const OvList *l = &g.cur->list;
+    if (!host_buf(&g.vbuf, (VkDeviceSize)l->nv * sizeof(OvVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, "overlay vertices") ||
+        !host_buf(&g.ibuf, (VkDeviceSize)l->ni * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, "overlay indices") ||
+        !upload(cb)) return layout;
     placeholders(cb);
     barrier(cb, img, layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};

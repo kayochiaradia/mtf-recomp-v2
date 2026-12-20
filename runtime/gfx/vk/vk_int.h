@@ -43,6 +43,8 @@ typedef struct VkCaps {
     int ngx_candidate;                // vendor eligibility only; NGX probes the selected device
     int host_import;                  // VK_EXT_external_memory_host: pools are imported, not copied
     uint32_t max_push_descriptors;    // VK_KHR_push_descriptor, zero when unavailable
+    int fast_link;                    // VK_EXT_graphics_pipeline_library with fast linking
+    int cache_control;                // restore optional libraries without compiling on a cache miss
     uint64_t import_align;            // minImportedHostPointerAlignment
     int depth_clip_control;           // VK_EXT_depth_clip_control: NVN's -1..1 depth without a shader rewrite
     int custom_border;                // VK_EXT_custom_border_color (customBorderColorWithoutFormat)
@@ -57,11 +59,13 @@ typedef struct VkCaps {
     int nv_diag;                      // VK_NV_device_diagnostics_config (used with --vk-serial only)
     int swapchain;                    // VK_KHR_swapchain (with a window)
     int memory_budget;                // VK_EXT_memory_budget: the driver's usage and budget per memory heap
+    int r11_blit_dst;                 // can blit directly to B10G11R11_UFLOAT_PACK32
     int d24s8, x8d24;                 // packed 24-bit depth formats usable as attachments and sampled
     int geometry, tess, float64, int64, int16, aniso, depth_bounds, wide_lines, logic_op, dual_src;
     int bc;                           // textureCompressionBC
     int storage_read_wo_format, storage_write_wo_format;   // shaderStorageImageRead/WriteWithoutFormat (one each)
-    int subgroup_ctl;                 // subgroupSizeControl + computeFullSubgroups
+    int subgroup_ctl, full_subgroups, quad_all_stages;
+    uint32_t max_compute_subgroups;
     uint32_t subgroup_size, subgroup_min, subgroup_max, subgroup_req_stages, subgroup_ops, subgroup_stages;
     int demote, debug_utils, validation;
     int draw_params, output_layer, output_viewport;   // Vulkan 1.1 / 1.2 shader features
@@ -75,6 +79,7 @@ typedef struct VkCtx {
     VkPhysicalDevice pd;
     VkDevice dev;
     VkQueue queue;
+    VkQueue present_queue;   // owned by vk-present if different from queue
     uint32_t qfam;
     VkPhysicalDeviceProperties props;
     VkPhysicalDeviceDriverProperties driver;
@@ -93,12 +98,16 @@ typedef struct {
     int device_index;                 // -1: automatic; else the index in vkEnumeratePhysicalDevices
     int probe_dlss;                   // look for DLSS (NGX's extensions): the game's back end, whatever upscaler chose
     int probe_fsr;                    // request advertised FidelityFX compute features on the optional path, likewise
+    int probe_xess;                   // Intel reports its own Vulkan extensions and features
+    int menu_engines;                 // match the active adapter before probing optional device libraries
 } VkCtxOptions;
 // Creates the instance and the device. 0 with why filled (naming what the GPU or the PC lacks) when it cannot.
 int vk_ctx_init(const VkCtxOptions *o, char *why, unsigned cap);
 void vk_ctx_destroy(void);
-// The capabilities dlss and fsr answered from the engines' probes (vk_upscale.c).
+// Graphics menu capabilities from the active device and asynchronous probes (vk_upscale.c).
 void vk_upscale_settings(void);
+const char *vk_upscale_auto(uint32_t vendor);
+int vk_upscale_allowed(uint32_t vendor, const char *name);
 // The menu's kept size answers of an engine (GfxUpscaler) forgotten: its session stopped, the next one asks afresh.
 void vk_upscale_forget(int engine);
 // Logs the devices of this PC (name, type, API, driver), with the index vk-device takes. Returns their number.
@@ -119,6 +128,8 @@ void vk_caps_log(const VkCaps *caps);
 void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, const char ***ext, uint32_t *n_ext, void **features);
 // 1 when a shader's "needs" entry (sm86-interface.md#needs) holds on this device for a stage (VkShaderStageFlagBits).
 int vk_caps_need(const VkCaps *caps, const char *need, uint32_t stage);
+typedef enum { WARP_UNAVAILABLE, WARP_NATIVE, WARP_PIN_32 } VkWarpMode;
+VkWarpMode vk_caps_warp_mode(const VkCaps *caps, uint32_t stage, const uint32_t workgroup[3]);
 // A compute program's workgroup (its local size and shared bytes) against the device's compute limits: 1 fits, else 0
 // with the reason in why (vk-caps.md#shader-needs).
 int vk_caps_compute_fits(const VkCaps *caps, const uint32_t workgroup[3], uint32_t shared_bytes, char *why, size_t cap);
@@ -134,6 +145,7 @@ typedef struct {
 } VkAlloc;
 // Memory for reqs with the wanted properties (falling back to any allowed type for want_any); 0 when none is left.
 int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, VkAlloc *out, const char *what);
+int vk_mem_try_image(const VkMemoryRequirements *reqs, VkAlloc *out);   // existing device-local space only
 void vk_mem_free(VkAlloc *a);
 int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want);   // -1 none
 uint64_t vk_mem_device_bytes(void);                         // device-local bytes the back end holds
@@ -171,12 +183,14 @@ int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out);
 int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out);   // the same for a binding that only reads (a mirror)
 void vk_pool_wrote(uint64_t gpu, uint64_t size);   // a GPU write recorded there: reads of it use the import from now
 // A present job's start (replay thread): --vk-mirror-ahead's bounded mirror fills (vk-memory.md#mirror-ahead).
-void vk_pool_present(VkCommandBuffer cb);
+void vk_pool_present(VkCommandBuffer cb, VkArena *arena);
 void vk_pool_sync(VkCommandBuffer cb, VkArena *arena);   // a job's start: mirrors or copies brought up to date
 // A submission's recording starts (replay thread): 1 when its mirrors are brought up to date after the recording,
 // in a command buffer submitted before the job's (vk_pool_sync_used; vk-memory.md#mirror-refresh).
 int vk_pool_job_begin(void);
-void vk_pool_sync_used(VkCommandBuffer pre);   // after the recording: the mirrors the job reads, refreshed in pre
+int vk_pool_can_submit(void);   // per-use refresh and no CPU-visible buffer writes so far
+uint64_t vk_pool_read_reuses(void);   // replay thread, accumulated across jobs
+void vk_pool_sync_used(VkCommandBuffer pre, VkArena *arena);   // refresh the mirrors used by the recorded job
 struct VkJob;
 void vk_pool_job_end(VkCommandBuffer cb, struct VkJob *j);   // copy mode: the job's GPU writes back (vk-memory.md#copy-mode)
 // The last run's (self-tests): mode 0 in place, 1 mirrors, 2 copies; bytes copied into mirrors or uploaded to copies;
@@ -192,6 +206,7 @@ uint64_t vk_pool_mirrors_early(void);   // the last run's mirrors made as their 
 void vk_pool_gc(uint64_t completed);   // frees the buffers of finalized pools the GPU no longer uses
 VkBuffer vk_pool_zero(VkDeviceSize *size);   // a buffer of zeros for absent bindings
 uint64_t vk_pool_serial(uint64_t gpu);   // the serial of the live pool whose memory backs gpu; 0 none
+int vk_pool_texture_clean(const uint8_t *host, uint64_t n, uint64_t serial, uint64_t *stamp);
 void vk_pool_account_start(void);         // the memory account's pool rows (memory-budget.md#host-ram)
 int vk_job_records_row(void);             // the account's row of submissions' records (vk_backend.c)
 int vk_pool_flags(uint64_t gpu);    // NVNmemoryPoolFlags of the pool whose memory backs gpu; -1 none
@@ -209,6 +224,7 @@ const VkFmt *vk_format(int nvn);    // every NVN format has an entry (vk UNDEFIN
 const char *vk_format_name(int nvn);
 // The format the device can use for this NVN format as an image (depth fallbacks), and whether it is substituted.
 VkFormat vk_format_image(int nvn, int *substituted);
+VkImageUsageFlags vk_format_usage(VkFormat f, const VkFmt *fmt, int *storage_ok);
 VkFormat vk_format_device(VkFormat table_format, int *substituted);   // the same for a format of the table
 int vk_format_int_kind(VkFormat f);   // 1: an unsigned integer format, 2: a signed one, 0: any other
 VkImageAspectFlags vk_format_aspect(int nvn);
@@ -234,7 +250,10 @@ typedef struct {
     VkFormat format;        // the view's
     VkImageAspectFlags aspect;
     uint32_t width, height, layers, base_level, levels, base_layer;
-    uint8_t samples, depth, stencil, integer, image_3d;
+    VkImageUsageFlags copy_2d;  // usable roles of a single-level, single-layer 2D copy view
+    uint8_t samples, depth, stencil, integer, image_3d, shadow_hd;
+    VkComponentMapping components;
+    VkImageViewType type;
 } VkTexView;
 VkImage vk_tex_blit_image(VkCommandBuffer cb, const VkTexView *v);
 VkImage vk_tex_blit_source(VkCommandBuffer cb, const VkTexView *v, VkImageSubresourceLayers layers,
@@ -248,9 +267,22 @@ const VkTexView *vk_tex_view(uint32_t id, const char *type, const char *what);
 // a frame for textures in CPU-visible pools the GPU never wrote).
 int vk_tex_stale(VkTex *t);
 // Records the upload of t's contents from guest memory (or its first layout change): outside a render pass.
+// A contiguous source is borrowed. For a paged source the caller frees owned after consuming the bytes.
+typedef struct {
+    const uint8_t *data;
+    uint8_t *owned;
+    uint64_t size;
+    int zero;
+} VkTexSource;
+VkTexSource vk_tex_source(uint64_t gpu, uint64_t size, int check_zero);
 void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *arena);
+int vk_tex_first_clear(VkCommandBuffer cb, const VkTexView *view, uint32_t layers);
 int vk_tex_astc_decoded(int nvn_format);          // an ASTC format the device cannot sample: decoded to RGBA8
 void vk_tex_written(VkTex *t);                    // the GPU wrote it: its image holds the texture from now on
+// The light replay's state of t (vk_light_rule.h; replay thread only): what the game drew into it step by step, what
+// the replay left out. Never NULL for a texture.
+struct LightTarget *vk_tex_light(VkTex *t);
+void vk_tex_mark_presented(VkTex *t);             // the window showed it (replay thread): a picture of the window
 void vk_tex_host_write(uint64_t gpu, uint64_t size);   // the host wrote this pool memory (a movie picture)
 void vk_tex_frame(uint64_t seq);                  // a job's recording starts: CPU-visible textures are checked again
 // A GPU write into memory through a buffer (copies, clears, updates) in job seq: textures read from that memory are
@@ -299,7 +331,9 @@ void vk_tex_gc_stats_log(void);
 void vk_tex_gc_destroy(void);       // the end: whatever still waits (the GPU is idle)
 
 // ---- samplers (vk_sampler.c)
-VkSampler vk_sampler(uint32_t id, int depth_compare_ok);
+int vk_texture_af(void);
+int vk_shadow_hd(void);
+VkSampler vk_sampler(uint32_t id, int shadow, int boost);
 void vk_sampler_describe(uint32_t id, char *out, size_t cap);   // the state's fields, for the trace
 void vk_sampler_destroy(void);
 
@@ -327,7 +361,7 @@ typedef struct VkShader {
     int nbind;
     uint32_t inputs_mask;   // generic inputs read (vertex: the attributes)
     uint32_t outputs_mask;  // fragment: targets_mask (4 bits per colour target)
-    int writes_depth, warp32, kills, game_composite;
+    int writes_depth, pin_warp32, kills, game_composite, scene_post;
     int gs_input;           // geometry: 0 points, 1 lines, 4 triangles (the translation's assumption); else -1
     int layer_is_viewport;  // geometry: a viewport mask's copy k goes to layer k as well (sm86-translator.md)
     uint32_t workgroup[3], shared_bytes;
@@ -348,13 +382,12 @@ typedef struct VkShader {
 // outputs to targets that are not set), vertex inputs read as integers (an integer attribute format). init_in: a
 // demoted input starts at (0, 0, 0, 1), as on the console (--vk-unwritten-inputs; 0: undefined, as before).
 // doc: docs/dev/reference/vk-pipelines.md#module-variants
-// fix_position: the stage is the last before the rasteriser of a vp_fix pipeline (VkGfxKey) and moves its position by
-// the correction pushed at offset 0 (vk_spirv_position.c, vk-caps.md#viewport-limits).
+// Position changes apply at the last stage before rasterisation. Only the XY fix needs push constants.
+enum { VK_POSITION_XY = 1, VK_POSITION_Z = 2 };
 typedef struct { uint32_t demote_in, demote_out, uint_in, sint_in, init_in, fix_position; } VkSpirvChange;
 uint32_t *vk_spirv_change(const uint32_t *w, size_t n, const VkSpirvChange *c, size_t *out_n, char *why, size_t cap);
-// The module with its clip-space position moved by a pushed vec4 (a vertex, tessellation evaluation or geometry
-// program); NULL with why when it cannot be (no position output, a viewport index written, push constants of its own).
-uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, size_t *out_n, char *why, size_t cap);
+// Apply one or both position changes at every vertex exit, after the interface changes.
+uint32_t *vk_spirv_fix_position(const uint32_t *w, size_t n, unsigned fixes, size_t *out_n, char *why, size_t cap);
 enum { VK_POSITION_FIX_BYTES = 16 };   // the pushed correction: one vec4 at offset 0
 // The module of s with change c (the shader's own when c changes nothing; made once per change of its translation,
 // under the translation's lock: any thread that makes pipelines).
@@ -419,19 +452,29 @@ typedef struct {
     uint8_t fxaa_off, pad;         // fxaa_off selects the scene sampler in the in-memory pipeline caches
     float point_size;
 } VkGfxKey;
+VkDescriptorType vk_pipe_desc_type(int kind);
+unsigned vk_pipe_position_fixes(const VkGfxKey *k);
+void vk_pipe_integer_attributes(const VkGfxKey *k, const VkShader *vs, VkSpirvChange *c);
+VkPipeline vk_pipe_motion(const VkGfxKey *original, VkShader *vs, VkPipelineLayout layout, VkShaderModule vertex,
+                          VkShaderModule fragment);
 void vk_fxaa_set(int on);
+int vk_aa_disabled(void);
 int vk_fxaa_enabled(void);
 int vk_fxaa_interface(const VkShader *fs);
 void vk_fxaa_sizes(uint32_t width, uint32_t height, uint32_t out_w, uint32_t out_h);
 int vk_fxaa_bypass(const VkGfxKey *key);
+int vk_fxaa_candidate(const VkGfxKey *k, const VkShader *vs, const VkShader *fs);
 VkShaderModule vk_fxaa_scene_module(void);
 typedef struct VkPipe {
+    struct VkMotionEntry *motion;  // first motion request, replay thread only
     VkPipeline pipe;               // NULL: could not be made (why logged once)
     VkPipelineLayout layout;
     VkDescriptorSetLayout set_layout;
     VkShader *stage[5];            // graphics: VS FS GS TCS TES; compute: stage[0]
     uint32_t nwrites;              // descriptors per set
     int push_descriptors;          // this layout uses VK_KHR_push_descriptor
+    int court;                     // recognised court material, if any (vk_court.h)
+    unsigned roles;                // FSHA pass hints, checked against the scene at the draw
     VkShaderStageFlags push;       // a vp_fix pipeline: the stage its viewport correction is pushed to (0: none)
 } VkPipe;
 // The vertex bindings of a draw that carry buffers (bit s: NVN stream s), and the one binding where an attribute
@@ -446,8 +489,8 @@ void vk_state_depth_bounds(const float in[2], float out[2]);
 // The pipeline of a draw state: NULL while one of its shaders is being translated; pipe NULL when it cannot be made.
 VkPipe *vk_pipe_graphics(const VkGfxKey *k);
 VkPipe *vk_pipe_compute(VkShader *cs);
+VkPipeline vk_pipe_post_compute(const VkComputePipelineCreateInfo *info);
 void vk_pipe_cache_load(void);
-void vk_pipe_cache_save(void);
 void vk_pipe_cache_save_to(const char *path);   // the cache's data to another file
 // The replay thread's pipelines: made there, failed, its time on them (making, or waiting for one made ahead).
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded);
@@ -471,23 +514,48 @@ typedef struct VkIface {
 } VkIface;
 
 // ---- the pack of a shader folder (vk_shader_pack.c): <folder>/shaders.pack, written by tools/shaders/pack.py
+typedef struct { uint8_t key[5][32]; uint16_t uint_inputs, roles; } VkProgramRec;
+enum { VK_AO_VOLUME = 1, VK_AO_SOURCE = 2, VK_AO_COMPOSITE = 4, VK_AO_BLUR = 8, VK_AO_WIDE = 16 };
+size_t vk_program_index_open(const char *dirs);
+size_t vk_program_count(void);
+const VkProgramRec *vk_program_record(size_t i);
+unsigned vk_program_roles(VkShader *const st[6]);
+void vk_program_index_close(void);
+void vk_keys_shader_bytes(uint8_t out[32], const char *hex);
+
+// vk_pipe_lib.c: portable stage combinations, optional device-specific library handles.
+int vk_lib_compatible(const VkGfxKey *k);
+VkPipeline vk_lib_prepare(const VkGraphicsPipelineCreateInfo *ci, int *status);
+VkPipeline vk_lib_link(const VkGraphicsPipelineCreateInfo *ci);
+uint64_t vk_lib_count(void);
+uint64_t vk_lib_links(void);
+void vk_lib_destroy(void);
+VkResult vk_pipe_create_cached(const VkGraphicsPipelineCreateInfo *ci, VkPipeline *out);
+// 1 prepared, 0 needs compilation during a cache-only restore, -1 failed.
+int vk_pipe_program(const VkProgramRec *program, VkShader *const st[6], int restore);
+
 typedef struct { uint8_t key[32]; uint8_t stage; } VkPackKey;
 // Reads the pack of each folder of the ';'-separated list (a folder without one, or with one that cannot be used,
 // says why and is read loose). Returns the packs in use.
 int vk_pack_open_all(const char *dirs);
+void vk_pack_hold_indexed(uint64_t budget, const int *stop);
 // Translation key of folder number dir (its place in the list): 1 found (*spv a copy, *iface decoded), 0 not in that
 // folder's pack, -1 found with a record that cannot be read (why says why: the loose files are read).
 int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_bytes, VkIface *iface, char *why, size_t cap);
-size_t vk_pack_keys(VkPackKey **out);   // every key of every pack in use, in the list's order (malloc'd)
+size_t vk_pack_keys(VkPackKey **out);   // every key of each resident pack (malloc'd)
+size_t vk_pack_compute_keys(VkPackKey **out);   // all compute keys, including on-disk indices
 int vk_iface_from_json(VkIface *f, const char *text, size_t n, char *why, size_t cap);   // vk_shader.c: 0 not JSON
 int vk_iface_decode(const uint8_t *rec, size_t n, VkIface *out, char *why, size_t cap);   // one record; 1 whole
 void vk_pack_shutdown(void);            // everything given back, a lazy pack's handle too (the end of the run)
 void vk_pack_lazy_over(uint64_t bytes); // a pack of more bytes than this is read lazily, an entry at a time (self-tests)
-void vk_pack_close_all(void);           // the memory given back; later lookups find none (the loose files are read)
+void vk_pack_close_all(void);           // buffers given back, the indexed reader remains available
 
 // ---- every translation loaded at the start on background threads (vk_shader_preload.c; --vk-shader-preload)
 // doc: docs/dev/reference/vk-shaders.md#loaded-at-the-start
 void vk_shader_preload_start(void);     // the packs read, the threads started (after the device exists)
+uint64_t vk_shader_preload_budget(const PlatProcMem *mem);
+int vk_shader_preload_progress(uint64_t *done, uint64_t *total, uint64_t *refused);
+size_t vk_shader_preload_compute(const VkPackKey **out);
 void vk_shader_preload_stop(void);      // the end: the threads joined, the packs closed, the counts logged
 int vk_prewarm_thread_count(void);      // background threads for loading and making ahead: --vk-prewarm-threads, or by machine
 // The translation of key and stage loaded by the preload (logged in count, not one by one); 1 loaded, 0 refused or none.
@@ -507,6 +575,7 @@ int vk_keys_rec_check(const VkKeyRec *r, char *why, size_t cap);   // 1: a recor
 void vk_keys_rec_make(VkKeyRec *r, const VkGfxKey *k, VkShader *const st[6]);   // st[5] ignored: a graphics pipeline
 void vk_keys_rec_make_compute(VkKeyRec *r, const VkShader *cs);   // a compute pipeline's record
 void vk_keys_rec_seal(VkKeyRec *r);   // its hash made from its bytes (a record built field by field)
+int vk_keys_normalize(VkKeyRec *r);   // after validation, before combining records from older runs
 // A key file's bytes: its whole, valid, distinct records in *out (malloc'd; *bad: those refused). 1 when the file was
 // whole and current; 0 when it must be written again (why says why: another format, cut, a bad or repeated record).
 int vk_keys_parse(const uint8_t *data, size_t size, VkKeyRec **out, size_t *n, uint64_t *bad, char *why, size_t cap);
@@ -568,7 +637,7 @@ void vk_exec_destroy(void);
 // ---- the GPU's time per job and per frame (vk_gputime.c)
 VkQueryPool vk_gputime_pool(void);                            // two timestamps; VK_NULL_HANDLE: not measured
 void vk_gputime_mark(VkCommandBuffer cb, VkQueryPool qp, int end);   // at a job's start (0) and end (1)
-void vk_gputime_done(VkQueryPool qp, const VkJob *job);       // completion thread: the job finished
+void vk_gputime_done(VkQueryPool qp, VkQueryPool tail, const VkJob *job);       // completion thread: the job finished
 float vk_gputime_frame(uint64_t frame);
 uint64_t vk_tex_upload_total(void);                           // bytes uploaded to textures so far
 void vk_tex_counts(uint64_t *images, uint64_t *bytes);         // the images held now and their memory (any thread)
@@ -591,6 +660,7 @@ struct VkJob {
     uint64_t bytes;
     uint32_t count;
     GfxPresent present;            // VKJ_PRESENT
+    struct VkFrameSlot *picture;   // reserved by replay until completion, null for an unusable view
     VkPost *post;                  // what the completion thread writes once the GPU is done (in order)
     uint32_t npost, post_cap;
     VkJob *next;
@@ -603,8 +673,13 @@ struct VkJob {
     int fn_done;
     int fn_posted;                 // VKJ_CALL from vk_sync_post: nobody waits, the replay thread frees the job
     uint64_t t_queued, t_recorded;
+    uint64_t step;                 // VKJ_SUBMIT: the game's step it was submitted in (0: not known, a capture's)
+    int no_picture;                // VKJ_SUBMIT: that step shows no picture (frame-pipeline.md#light-replay)
 };
 void vk_smaa_settings(void);
+int vk_scene_smaa(void);
+int vk_scene_gtao(void);
+void vk_quality_clear(VkImage depth);
 int vk_smaa_level(void);   // off, low, medium, high (0..3)
 void vk_smaa_record(VkCommandBuffer cb, VkJob *job, VkImage frame, VkImageView *view, VkFormat format, uint32_t w, uint32_t h);
 int vk_smaa_active(void);  // preset on the last composed picture, zero when bypassed
@@ -615,10 +690,9 @@ int vk_sync_start(void);
 void vk_sync_enqueue(VkJob *j);    // guest thread, in submission order; the job is freed once completed
 uint64_t vk_sync_fence(void);
 uint64_t vk_sync_completed(void);
+VkCommandBuffer vk_sync_submit_prefix(VkJob *j);   // at a pass boundary, returns a new buffer or NULL
+uint64_t vk_sync_prefixes(void);   // early submissions in the last run
 int vk_sync_wait(uint64_t value, uint64_t timeout_ns);
-// When the completion thread published value as done (plat_now_ns), for one of the last 1,024 values completed; 0
-// otherwise. The present thread's measure of a frame's GPU work done, whenever it gets to the frame.
-uint64_t vk_sync_done_ns(uint64_t value);
 void vk_sync_drain(void);          // everything enqueued is done
 void vk_sync_thread_mark(const char *name);   // the calling thread is one of the back end's own (at its start)
 const char *vk_sync_own_thread(void);         // the calling thread's name if it is one of the back end's, else NULL
@@ -650,10 +724,13 @@ void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb);
 // The 95th percentile of the last 64 paced frames' time from the game's present call to their GPU work done (ns);
 // 0 until 16 are known. GfxBackend.present_cost. doc: docs/dev/reference/vk-present.md#the-frame
 uint64_t vk_present_cost(void);
-void vk_present_after_submit(uint64_t seq);   // the frame's work is queued: the present thread may take it
+void vk_present_ready(struct VkFrameSlot *picture, uint64_t ready_ns);   // completion thread, after publication
 void vk_present_stop(void);
 void vk_present_stats_log(void);
 int vk_present_window_open(void);   // 0 once the user closed the window
+// Positive frame and swapchain extents. Only exact format matches can use a raw copy.
+typedef struct { VkRect2D rect; int bars, copy, scale; } VkPictureTransfer;
+VkPictureTransfer vk_present_transfer(VkExtent2D src, VkExtent2D dst, VkFormat from, VkFormat to);
 // The last picture shown: its size and the size it was scaled to in the window; 0 before the first (any thread).
 void vk_present_sizes(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h);
 // The host display's refresh rate under the window when the swapchain was last made (0: not told) and whether it
@@ -694,6 +771,11 @@ VkPictureWait vk_present_wait(PlatVrr vrr, VkPresentModeKHR mode, int paced, int
 VkPresentModeKHR vk_present_mode_asked(int want);       // the one mode want names; VK_PRESENT_MODE_MAX_ENUM_KHR: auto
 const char *vk_present_mode_name(VkPresentModeKHR m);   // "FIFO", "MAILBOX"...
 const char *vk_present_want_name(int want);              // "auto", "fifo"...
+
+// ---- single-colour host draws (vk_screen.c)
+VkShaderModule vk_screen_shader(const uint32_t *words, size_t bytes);
+VkPipeline vk_screen_pipeline(VkFormat fmt, VkPipelineLayout layout, VkShaderModule vs, VkShaderModule fs,
+                              const VkPipelineVertexInputStateCreateInfo *input, VkBool32 blend);
 
 // ---- the overlay (vk_overlay.c), on the present thread (vk_overlay() itself is in vk_backend.h)
 // The newest list handed to the overlay taken (one atomic load when none came); 1 when it shows something.

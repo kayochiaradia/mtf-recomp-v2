@@ -91,7 +91,7 @@ static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *c
     gfx_host_set(replay_host());
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir,
                     "1-7", dir, "view", "."};
-    cfg.upscalers = 1;   // both engines looked for, as the game does: both refused by the paths below
+    cfg.upscalers = 1;   // probe installed engines as in the game
     const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
     CHECK(be != NULL);
     if (!be) { rt_say("selftest: view replay: %s", why); return 0; }
@@ -111,15 +111,22 @@ static int view_replay(const char *setting, char *dir, size_t cap, ViewCounts *c
 
 static void t_vk_view_replay(Cpu *c) {
     if (st_vk_skipped("gfx-vk-view-replay")) return;
-    char was[32], previous_path[2048], fsr_path[2048], dir[4][1000], path[1100];
+    char was[32], previous_path[2048], fsr_path[2048], dir[5][1000], path[1100];
     snprintf(previous_path, sizeof previous_path, "%s", cfg_str("vk-dlss-path"));
     snprintf(fsr_path, sizeof fsr_path, "%s", cfg_str("vk-fsr-path"));
     cfg_set("vk-fsr-path", "missing-test-directory", "view self-test");
     cfg_set("vk-dlss-path", "missing-test-library", "view self-test");
     snprintf(was, sizeof was, "%s", cfg_str("upscaler"));
-    ViewCounts off, copy, dlss, fsr;
+    cfg_set("upscaler", "game", "view self-test");
+    // With final SMAA enabled the Off pictures deliberately differ. Check the unfiltered attachment
+    // in view_check_present in every case and compare screenshots only for equivalent settings.
+    int final_smaa = vk_smaa_level() && !vk_scene_smaa();
+    ViewCounts off, copy, dlss, fsr, no_aa;
     if (view_replay("game", dir[0], sizeof dir[0], &off) && view_replay("copy", dir[1], sizeof dir[1], &copy) &&
-        view_replay("dlss", dir[2], sizeof dir[2], &dlss) && view_replay("fsr", dir[3], sizeof dir[3], &fsr)) {
+        view_replay("dlss", dir[2], sizeof dir[2], &dlss) && view_replay("fsr", dir[3], sizeof dir[3], &fsr) &&
+        // This fixture marks a composite but never emits UVs. Even with AA disabled it needs its own sampler.
+        view_replay("off", dir[4], sizeof dir[4], &no_aa)) {
+        CHECK_EQ(no_aa.copies, 0);
         CHECK_EQ(fsr.copies, 0);
         CHECK_EQ(dlss.copies, 0);
         CHECK_EQ(off.copies, 0);
@@ -133,7 +140,7 @@ static void t_vk_view_replay(Cpu *c) {
             uint64_t size;
             snprintf(path, sizeof path, "%s/view-f%05d.png", dir[0], f);
             uint8_t *original = plat_file_read(path, &size);
-            for (unsigned k = 1; k < 4; k++) {
+            for (unsigned k = 1; k < (final_smaa ? 4u : 5u); k++) {
                 uint64_t other_size;
                 snprintf(path, sizeof path, "%s/view-f%05d.png", dir[k], f);
                 uint8_t *other = plat_file_read(path, &other_size);
@@ -205,6 +212,46 @@ static int history_eval(void *state, VkCommandBuffer cb, const ViewInput *v) {
     return 1;
 }
 
+// Returning from a short inset can reuse only the complete original camera, always reset.
+// doc: docs/dev/reference/vk-backend.md#the-per-view-contract
+static void returns_to_court(const ViewProvider *provider, ViewInput v) {
+    for (int i = 0; i < 6; i++) {
+        memset(probe, 0, sizeof probe);
+        ViewSession s = {.window = v.output.rect.extent};
+        ViewInput full = v;
+        CHECK(vk_view_evaluate(&s, provider, NULL, &full));
+        vk_view_end_frame(&s);
+        if (i == 0) {
+            ViewInput small = full;
+            small.color.rect.extent = small.depth.rect.extent = small.output.rect.extent = (VkExtent2D){320, 180};
+            small.submission++;
+            CHECK(vk_view_evaluate(&s, provider, NULL, &small));
+        }
+        vk_view_end_frame(&s);
+        CHECK(s.idle.provider == provider);
+        s.completed = i == 2 ? v.submission - 1 : v.submission + 1;
+        if (i == 3) full.depth_direction = VIEW_NEAR_AT_ZERO;
+        if (i == 4) {
+            for (int j = 0; j < VK_VIEW_KEEP_FRAMES; j++) vk_view_end_frame(&s);
+            CHECK_EQ(probe[0].destroyed, 1);
+            CHECK_EQ(probe[0].retired, v.submission);
+        }
+        if (i == 5) full.camera = 2;
+        full.submission += 2;
+        CHECK(vk_view_evaluate(&s, provider, NULL, &full));
+        CHECK_EQ(s.reused, i < 2);
+        CHECK_EQ(probe[0].resets, i < 2);
+        CHECK_EQ(probe[0].made + probe[1].made, i == 1 ? 1 : 2);
+        CHECK(!s.idle.provider);
+        vk_view_end_frame(&s);
+        vk_view_end_frame(&s);
+        vk_view_close(&s);
+        CHECK_EQ(probe[0].destroyed, probe[0].made);
+        CHECK_EQ(probe[1].destroyed, probe[1].made);
+        CHECK_EQ(probe[full.camera - 1].retired, full.submission);
+    }
+}
+
 // doc: docs/dev/reference/vk-backend.md#the-per-view-contract
 static void t_vk_view_history(Cpu *cpu) {
     ViewSession session = {0};
@@ -259,7 +306,9 @@ static void t_vk_view_history(Cpu *cpu) {
     a.cut = VIEW_CUT_UNKNOWN;
     CHECK(!vk_view_evaluate(&session, &provider, NULL, &a));
     CHECK_EQ(probe[0].destroyed, 3);
-    a.camera = 0, a.cut = VIEW_CONTINUOUS;
+    a.cut = VIEW_CONTINUOUS;
+    returns_to_court(&provider, a);
+    a.camera = 0;
     CHECK(!vk_view_supported(&provider, &a));
     CHECK(vk_view_supported(&vk_view_copy, &a));
     a.output.rect.extent.width++;

@@ -89,6 +89,10 @@ static int choose(void) {
             }
             if (selected) {
                 ok = 1;
+                if (major == 3 && minor == 1 && patch == 6 && open_library == vk_ffx_open) {
+                    if (vk_ffx_storage_supported()) device.get_proc = vk_ffx_storage_proc;
+                    else ok = vk_fsr_refuse_as(GFX_UPSCALE_WHY_GPU, "FSR 3.1.6 requires filterable FP32 storage");
+                }
                 if (major == 3) rt_log("fsr: AMD did not list FSR 4 for this device/driver; selecting FSR 3.1");
             } else vk_fsr_refuse_as(GFX_UPSCALE_WHY_GPU, "AMD listed neither FSR 4 nor FSR 3.1 for this device/driver");
         }
@@ -159,7 +163,7 @@ void vk_fsr_probe(FfxLoader loader, int storage_supported) {
     const char *name = cfg_str("upscale-quality");
     for (mode = 0; mode < 5 && strcmp(modes[mode], name); mode++) {}
     if (mode == 5) { rt_log("fsr: unknown upscale-quality '%s', using native (Native AA)", name); mode = 0; }
-    sharpness = (float)cfg_int("upscale-sharpness") / 100.f;
+    sharpness = !strcmp(cfg_str("upscaler"), "auto") ? 0.f : (float)cfg_int("upscale-sharpness") / 100.f;
     publish(PROBING);
     worker = plat_thread_start(probe, NULL, 1 << 20, "fsr-init");
     if (!worker) vk_fsr_refuse("could not start FidelityFX initialisation thread");
@@ -171,6 +175,9 @@ void vk_fsr_device_error(VkResult result) {
 }
 void vk_fsr_start(void) {
     if (__atomic_load_n(&status, __ATOMIC_ACQUIRE) == OFF) vk_fsr_probe(vk_ffx_open, g_vk.caps.fsr_storage);
+}
+VkFormat vk_fsr_output_format(void) {
+    return device.get_proc == vk_ffx_storage_proc ? VK_FORMAT_R32G32B32A32_SFLOAT : VK_FORMAT_R16G16B16A16_SFLOAT;
 }
 float vk_fsr_sharpness(void) { return sharpness; }
 void vk_fsr_join(void) {

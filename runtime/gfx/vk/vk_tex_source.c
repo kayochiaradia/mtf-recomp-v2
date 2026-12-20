@@ -1,0 +1,39 @@
+// A virtual NVN pool can map successive 64 KiB pages to unrelated physical addresses.
+// doc: docs/dev/reference/vk-formats.md#virtual-textures
+#include <stdlib.h>
+#include <string.h>
+
+#include "nvn/nvn_obj.h"
+#include "vk_int.h"
+
+// Check every byte, including the tail. Neither page residency nor the first mapped page proves zero.
+static int zeros(const uint8_t *p, uint64_t n) {
+    return !n || (!p[0] && !memcmp(p, p + 1, n - 1));
+}
+
+// doc: docs/dev/reference/vk-formats.md#virtual-textures
+VkTexSource vk_tex_source(uint64_t gpu, uint64_t size, int check_zero) {
+    uint64_t avail = 0;
+    const uint8_t *src = gfx_gpu_to_host(gpu, &avail);
+    uint64_t span = avail < size ? gfx_gpu_virtual_bytes(gpu) : 0;
+    if (!span) {
+        uint64_t n = avail < size ? avail : size;
+        return (VkTexSource){src, NULL, n, check_zero && src && n == size && zeros(src, n)};
+    }
+    if (size > span) size = span;
+    uint8_t *copy = NULL;
+    for (uint64_t at = 0; at < size;) {
+        if (at) src = gfx_gpu_to_host(gpu + at, &avail);
+        uint64_t n = NVN_SPARSE_PAGE - (gpu + at) % NVN_SPARSE_PAGE;
+        if (n > size - at) n = size - at;
+        uint64_t have = src ? (avail < n ? avail : n) : 0;
+        // Holes and a verified zero prefix need no backing until some bytes must be uploaded.
+        if (!copy && (!check_zero || !zeros(src, have))) {
+            copy = calloc(1, size);
+            if (!copy) rt_fatal("vk tex: no memory for a %llu-byte virtual texture", (unsigned long long)size);
+        }
+        if (copy && have) memcpy(copy + at, src, have);
+        at += n;
+    }
+    return (VkTexSource){copy, copy, size, !copy};
+}

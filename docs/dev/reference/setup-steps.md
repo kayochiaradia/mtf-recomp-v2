@@ -192,12 +192,32 @@ boots without graphics (`--gpu null`).
 | `link-nro` | compile and link the program with the NRO; its cleanup removes `game/code` | generated C, objects | `mtf-recomp-new` | yes |
 | `shader-extract` | every shader by key (`tools/shaders/extract.py`) | `romfs`, the NRO | `game/shaders/work/static` | yes |
 | `shader-translate` | every shader to checked SPIR-V (`tools/shaders/translate_all.py`), workers by `#the-memory-rule` | the extracted shaders | `game/shaders/work/out` | yes |
-| `shader-pack` | the pack (`tools/shaders/pack.py`), renamed into place; its cleanup removes `shaders/work` | the translations | `game/shaders/shaders.pack` | |
+| `shader-pack` | publish the translations and program index, then remove `shaders/work` | the translations and static index | `game/shaders/shaders.pack`, `game/shaders/programs.bin` | |
+| `graphics` | prepare Vulkan pipelines for the selected device | linked program, shader pack, pipeline list | driver cache and preparation counts | |
 | `finish` | rename the new program over the old, remove what is left of the run, write `ready.json` last | everything | `mtf-recomp`, `game/ready.json` | |
 | `vendor` | optional graphics files, after readiness | manifest and vendor receipts | `vendor-libs/` | |
 
 The NVN probe runs before the capture because the capture boot needs the tables. The program without the NRO is a
 transient output: `finish` removes it, and a later run that needs it (the tables or the NRO gone) links it again.
+
+### Graphics preparation
+
+After linking and packing, the runner verifies the linked program and calls it with `--prepare-graphics`.
+The program selects a Vulkan device, reads the shipped draw states and the pack, builds pipelines and
+saves the driver cache. This path opens no game window, save or controller. It needs no vendor downloads.
+The progress records cover the module and pipeline workers. The final `mtf-graphics-result` separates
+shader modules, complete pipelines, motion variants and [stage libraries](vk-pipelines.md#programs-from-the-game).
+A program can share libraries with many other programs.
+
+The disk estimate allows 320 MiB for the retained device cache and 640 MiB during replacement.
+Cache sizes depend on the device and driver. See [the court measurements](../../tested/courts.md#startup-and-first-use).
+
+Setup checks the counts and the saved file's Vulkan header, vendor, device and full pipeline cache UUID.
+The driver version is part of the file name. A different list, driver or missing cache requires another
+graphics step. Playing can grow the file without invalidating it. A missing result or incompatible file
+fails the step. Missing translations, skipped program work or compilation failures produce
+`graphics-incomplete` with counts. On machines without a usable Vulkan device this step can be deferred.
+Run `uv run python tools/setup/run.py --install FOLDER --force graphics` to repeat preparation.
 
 ### Optional vendor downloads
 
@@ -217,8 +237,9 @@ SHA-256 under the install temp directory. A 206 must describe the requested suff
 A 200 restarts from zero. The final read checks the complete SHA-256, including any resumed prefix.
 
 The runner registers `vendor` immediately after `finish`. Default `--vendor none` skips it, including on older
-installations. Select `--vendor fsr,dlss` or a single engine. Repeated selections accumulate. Windows x86-64
-has both rows. Linux x86-64 has DLSS. AMD publishes no Linux Vulkan runtime at its pin. DLSS-G is planned.
+installations. Select `--vendor fsr,dlss,xess` or a subset. Repeated selections accumulate. Windows x86-64
+has all three. Linux x86-64 has DLSS. The optional Intel package supplies `libxess.dll` and
+`LICENSE-Intel-XeSS.txt`. Super resolution and native AA share the same package for each vendor.
 The ready file belongs to game preparation and is already in place when downloads start. No game step reads
 the vendor key. A vendor-only run skips the environment probe and checks install-drive space during transfer.
 A warning leaves game preparation successful (exit 0). Explicit cancellation retains exit 124 and readiness.
@@ -226,11 +247,11 @@ A warning leaves game preparation successful (exit 0). Explicit cancellation ret
 The vendor key includes its code, manifest, platform, requested engines and removal flag. On an otherwise
 current installation, setup checks consent and rehashes every selected file. With preparation pending it
 defers those hashes until after finish. Missing or changed bytes are checked again on the next requested run.
-`--accept-licenses` takes explicitly accepted vendor IDs (amd, nvidia, or both, also repeatable). A refusal
+`--accept-licenses` takes explicitly accepted vendor IDs (`amd`, `nvidia`, `intel`, comma separated or repeated). A refusal
 leaves the vendor untouched. The text and JSON front ends describe the question in [setup events](setup-events.md).
 A persisted acceptance belongs only to the pair (full commit, SHA-256 of the licence).
 
-In `setup-state.json`, `steps.vendor.record` is keyed by `amd` or `nvidia`. Each entry has
+In `setup-state.json`, `steps.vendor.record` is keyed by `amd`, `nvidia` or `intel`. Each entry has
 `accepted: {commit, license_sha256}` and `files: {installed_name: {sha256, owned}}`. The child checkpoints consent
 before fetching under the runner's setup lock. It stages the whole engine before publishing, licence first.
 Before each atomic rename it checkpoints `pending: {name, part, sha256}` with an empty step key. A consumed
@@ -266,16 +287,16 @@ therefore remain available following a refusal or warning.
 
 ### The memory rule
 
-The shader steps start worker processes; on a PC with many processors and little memory, one per processor would
-page. `tools/setup/workers.py`:
+`tools/setup/workers.py` budgets three quarters of the available logical processors, rounded down,
+with at least one slot and at most 61 on Windows. `--jobs` can lower the ceiling. For work that scales
+with memory, keep at least 1.5 GiB and a quarter of available memory free. Divide the remaining bytes
+by the estimate per worker and stay within the CPU budget, always allowing one worker. With no memory
+report use at most four workers. Estimates are 896 MiB for lifting, 384 MiB for compilation,
+1 GiB for extraction and 512 MiB for translation. The historical measurements below used older limits.
 
-`workers = max(1, min(processors, (available memory - 1.5 GiB) // per-worker peak))`
-
-`processors` is what the runner's process may use (`--jobs`, else its affinity), `available memory` what the system
-reports free at the step's start (Windows `GlobalMemoryStatusEx`, Linux `MemAvailable`), and the per-worker peak is
-measured (`#the-measured-table`): each worker reports its own peak working set with its results
-(`tools/shaders/memory.py`), the step records the largest. With fewer workers than processors the step warns
-`memory-low`. The 1.5 GiB keeps the runner, its log and the system usable.
+Pack readers use at most half the CPUs and eight slots, dropping to one below 2 GiB available or when
+unknown. Graphics preparation divides the slots between two Vulkan worker groups and a motion worker.
+Each group gets one to six threads, even on systems with fewer than three slots.
 
 ### Running it
 
@@ -384,8 +405,8 @@ same program (`build.md#the-runtime-kit`). Differences:
 | `--cancel-file PATH` | | stop as soon as this file exists |
 | `--jobs N` | the processors the runner may use | compile jobs and the most shader workers |
 | `--clang`, `--kit` | the installation's | a developer's tools (also `MTF_CLANG`, `MTF_SETUP_KIT`, `MTF_VULKAN_SDK`) |
-| `--vendor` | `none` | wanted engines (`fsr`, `dlss`, or both separated by a comma) |
-| `--accept-licenses` | empty | vendors explicitly accepted in the front end for this pin (`amd`, `nvidia`, or both) |
+| `--vendor` | `none` | wanted engines (`fsr`, `dlss`, `xess`, comma separated) |
+| `--accept-licenses` | empty | vendors explicitly accepted in the front end for this pin (`amd`, `nvidia`, `intel`, comma separated) |
 | `--remove-vendor` | off | with no engines selected, remove matching owned files and forget vendor consent |
 | `--echo` | off | the log to standard error too |
 | `--steps FILE` | `tools/setup/registry.py` | another file's `STEPS` (the tests' made-up steps) |
