@@ -5,7 +5,9 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/mem_wait.h"
 #include "base/result.h"
+#include "boot/code_ahead.h"
 #include "kernel/kernel.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
@@ -483,7 +485,84 @@ static void t_block_fallback(Cpu *c) {
 }
 #endif
 
+// A refused request: tried again while memory is short, at most the time set; any other refusal at once.
+// doc: docs/dev/reference/memory.md#waiting-for-memory
+typedef struct { int short_for, then, calls; } Refusals;
+static int refuse(void *arg) {
+    Refusals *r = arg;
+    return r->calls++ < r->short_for ? MEM_TRY_SHORT : r->then;
+}
+
+static void t_wait(Cpu *c) {
+    (void)c;
+    uint64_t waits = mem_wait_count();
+    mem_wait_set(5);
+    Refusals at_once = {0, MEM_TRY_OK, 0}, other = {0, MEM_TRY_FAILED, 0}, later = {3, MEM_TRY_OK, 0};
+    CHECK_EQ(mem_wait("self-test", 4096, refuse, &at_once), 1);
+    CHECK_EQ(at_once.calls, 1);
+    CHECK_EQ(mem_wait("self-test", 4096, refuse, &other), 0);
+    CHECK_EQ(other.calls, 1);
+    CHECK_EQ(mem_wait_count(), waits);
+    CHECK_EQ(mem_wait("self-test", 4096, refuse, &later), 1);
+    CHECK_EQ(later.calls, 4);
+    CHECK_EQ(mem_wait_count(), waits + 1);
+    Refusals turns = {2, MEM_TRY_FAILED, 0}, never = {1 << 30, MEM_TRY_OK, 0}, off = {1, MEM_TRY_OK, 0};
+    CHECK_EQ(mem_wait("self-test", 4096, refuse, &turns), 0);   // refused for another reason meanwhile: no further try
+    CHECK_EQ(turns.calls, 3);
+    mem_wait_set(1);
+    uint64_t t0 = plat_now_ns();
+    CHECK_EQ(mem_wait("self-test", 4096, refuse, &never), 0);
+    uint64_t spent = plat_now_ns() - t0;
+    CHECK(spent >= 1000000000ull && spent < 3000000000ull);
+    mem_wait_set(0);
+    CHECK_EQ(mem_wait("self-test", 4096, refuse, &off), 0);
+    CHECK_EQ(off.calls, 1);
+    mem_wait_set((int)cfg_int("mem-wait"));
+#ifdef _WIN32
+    uint64_t page = (uint64_t)(uintptr_t)plat_mem_reserve_any(65536);   // an address nobody reserved: not a shortage
+    plat_mem_free((void *)(uintptr_t)page, 65536);
+    CHECK(!plat_mem_commit(page, 4096) && !plat_mem_short());
+#endif
+}
+
+// doc: docs/dev/reference/loader.md#code-read-ahead
+static struct { uint64_t next, calls, refuse_at; } g_ahead;
+static int fake_prefetch(uint64_t addr, uint64_t n) {
+    if (g_ahead.calls++ == g_ahead.refuse_at) return 0;
+    CHECK_EQ(addr, g_ahead.next);   // in order, nothing left out
+    CHECK(n && n <= 4u << 20);
+    g_ahead.next = addr + n;
+    return 1;
+}
+
+static void t_code_ahead(Cpu *c) {
+    (void)c;
+    const uint64_t base = 0x140001000, size = (9u << 20) + 123, gib = 1ull << 30;
+    g_ahead.next = base, g_ahead.calls = 0, g_ahead.refuse_at = 100;
+    CHECK_EQ(code_ahead_read(base, size, fake_prefetch), size);
+    CHECK_EQ(g_ahead.calls, 3);
+    CHECK_EQ(g_ahead.next, base + size);
+    g_ahead.next = base, g_ahead.calls = 0, g_ahead.refuse_at = 1;
+    CHECK_EQ(code_ahead_read(base, size, fake_prefetch), 4u << 20);
+    PlatProcMem m = {0};
+    CHECK(!code_ahead_fits(&m, size));   // the system says nothing of its RAM
+    m.ram_free = 2 * gib + size;
+    CHECK(code_ahead_fits(&m, size));
+    m.ram_free--;
+    CHECK(!code_ahead_fits(&m, size));
+    m.ram_free = size - 1;
+    CHECK(!code_ahead_fits(&m, size));
+    uint64_t code, n, here = (uint64_t)(uintptr_t)t_code_ahead;
+    CHECK(plat_exe_code(&code, &n) && here - code < n);
+    CHECK(plat_mem_prefetch(here, 1));
+    char dir[1024];
+    CHECK_EQ(plat_path_seeks("Z:/a folder that is not there"), 0);
+    if (plat_exe_dir(dir, sizeof dir)) CHECK(plat_path_seeks(dir) == 0 || plat_path_seeks(dir) == 1);
+}
+
 const SelfTest st_memory[] = {
+    {"memory-wait", NULL, t_wait},
+    {"code-ahead", NULL, t_code_ahead},
 #ifdef _WIN32
     {"memory-pool-blocks", NULL, t_pool_blocks},
     {"memory-blocks-twin", NULL, t_blocks_twin},

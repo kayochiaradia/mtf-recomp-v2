@@ -20,6 +20,17 @@ int light_steady(const LightTarget *t, uint64_t step) {
     return t && !t->shown && light_run_before(t, step) >= LIGHT_WINDOW;
 }
 
+// doc: docs/dev/reference/frame-pipeline.md#a-scene-the-game-comes-back-to
+int light_settling(const LightTarget *const *t, int n, uint64_t step) {
+    int steady = 0, growing = 0;
+    for (int i = 0; i < n; i++) {
+        if (!t[i] || t[i]->shown) continue;
+        if (light_steady(t[i], step)) steady = 1;
+        else if (light_run_before(t[i], step)) growing = 1;   // a one-shot target, or one drawn every other step: 0
+    }
+    return steady && growing;
+}
+
 // doc: docs/dev/reference/frame-pipeline.md#light-replay
 int light_leave_draw(const LightTarget *const *t, int n, uint64_t step, int writes_storage, int *mixed) {
     *mixed = 0;

@@ -38,8 +38,9 @@ and signatures, so a reader needs no copy of the table (`gfx-backend.md#capture-
 On the console the driver writes GPU methods into the command memory the game adds, keeps what a handle needs in the
 control memory, and calls the game's memory callback when either runs out (`nvn_cmdbuf.c`). Here commands are recorded
 in host memory, never in the game's; the game's memory is accounted as if they were written there (each record's size
-as command bytes; 16 control bytes per handle and per called handle), so the callback comes when the console's would,
-give or take the record sizes. `GetCommandMemoryUsed`, `GetControlMemoryUsed` and the free-space getters answer from
+as command bytes; 16 control bytes per handle and per called handle), so the callback for control memory comes
+when the console's would. For command memory it comes only when the buffer has none
+([why](threads.md#asking-for-command-memory-only-once)). `GetCommandMemoryUsed`, `GetControlMemoryUsed` and the free-space getters answer from
 that accounting. `EndRecording` returns a handle: the host address of the finished recording. It lives until the game
 adds again the control memory that holds the handle's own 16 control bytes (the console's own lifetime); an unknown
 handle is fatal, and the message says whether and when it was retired (the last 1,024 retired handles are kept, with
@@ -62,11 +63,48 @@ own memory (its size from the driver's `nvnQueueBuilderGetQueueMemorySize`) is t
 
 Recording marks commands whose parameters are already final. Each handle tracks deferred arrays and
 command-buffer fences, including those copied or called from another handle. A single finished stream
-with neither flag can be borrowed under the work lock for the duration of `submit`. Vulkan still copies it
-into its asynchronous job. A ready handle in a longer submission is copied as a block. For a mixed
+without deferred arrays is lent to the back end as it is ([the copies of a recording](#the-copies-of-a-recording)).
+A ready handle in a longer submission is copied as a block. For a mixed
 handle, only records with deferred bytes are expanded and their final partial word is padded with zeros.
 Every submission reads those bytes again. The final sync walk is required only if some handle recorded a
-fence. The value attached to it, waits, ordering and the lifetime of the asynchronous copy are unchanged.
+fence. The value attached to it, waits and ordering do not depend on who holds the bytes.
+
+### The copies of a recording
+
+The way of a record's bytes from the game's call to the replay, and what `nvn-share` (default 1) leaves of it:
+
+| Step | Where, which lock | `nvn-share` 0 | 1 |
+|---|---|---|---|
+| the call's arguments into the command buffer's block | `nvn_cmdrec.c`, none | written | written |
+| `EndRecording` | `nvn_cmdbuf.c` `finish_records`, none | copied out | the block itself goes over from 32 KiB, when at least half full and at most 4 MiB; copied otherwise |
+| `CallCommands`, `CopyCommands` | `nvn_cmdbuf.c` `inline_handles`, none | copied into the caller, once a nesting level | the same |
+| a submission of several handles, or with deferred arrays | `nvn_queue.c` `resolve`, the work lock | copied into one stream | the same, into a block of its own that is then lent |
+| a submission of one finished handle | `nvn_queue.c`, the work lock | read in place | read in place |
+| the back end's job | the back end's `submit`, the work lock | copied | lent, when the back end keeps it |
+
+A recording (`NvnRec`) counts who holds it (`nvn_stream.c`): its handle until the control memory is added again, the
+submission while it runs, and a back end that reads later. `GfxSubmit.owner` names it; `submit` calls
+`gfx_stream_keep` and reads `s.ops` where it is, on any thread, until `gfx_stream_drop`. A back end that ignores the
+owner copies as before: the null and capture back ends read inside `submit` and need neither.
+
+Why the reader never sees changed bytes: only a command buffer writes records, into the block it has. A block that went
+over is no longer the command buffer's; the next record takes another. Nothing in the runtime writes a finished
+recording: deferred arrays are read into a new stream at each submission, not into the recording. Recording again,
+adding the control memory again and `Finalize` take only their own hold; the bytes are freed, or their block used
+again, when the last holder lets go. The same handle submitted several times is one recording held several times.
+
+Calls stay copies. By reference they would put a record into the stream that every reader must follow (the replay, its
+split into parts, the capture, the null back end), and they run on the recording threads, in the step before the
+submission, not between the game's wait and its present.
+
+`nvn-share` 2 also copies the bytes at the first submission and compares them when the same recording is submitted
+again, when the back end has read it (`gfx_stream_check`) and when it lets go; a difference is said in the log with its
+byte.
+
+The end-of-run log has the bytes and times a frame: `nvnQueueSubmitCommands` (calls, records, time, the time waiting
+for its lock, what it copied, what it left the back end to copy), the submissions of 256 KiB or more with the time from
+the end of the game's last sync wait to them, and the recordings (copied out, handed over, copied by calls). It costs
+two or three clock reads a submission and a few atomic additions a recording.
 
 ### Syncs
 
@@ -396,6 +434,22 @@ draws it again. The window counts the game's steps, with a picture or without, n
 - **The window's pictures.** A texture the window presented is never "every step": the game draws it again whole
   before showing it, so its draws and clears in a step without a picture are left out from its first present on.
 
+### A scene the game comes back to
+
+Behind the settings menu the game keeps drawing into the scene's colour and depth, but not into its other targets.
+When the menu closes, the first two still have their 16 steps and the others start from none. Decided target by target,
+a step without a picture then ran the draws into all of them and left out the clears, the lights and the dispatch of
+the two alone: half a scene, whose brightness and results the game read back. The next pictures were dark, without
+direct sunlight, until the 16 steps were over (seen on 2026-12-23 with a picture every 2nd and 3rd step).
+
+So a draw that joins a target drawn every step to one drawn in the step before too, but not yet in 16
+(`light_settling`), makes the replay whole for that step and the next. A one-shot target or one drawn every other step
+does not count, so a match never stays whole. The log's end line counts the jobs (`replayed whole`).
+
+A step replayed whole draws the scene once more before the picture's own step. The scene producer leaves its draws out
+(`vk_scene.c`, `unpictured`): recognised, that first scene ended the frame's view and the picture was shown without
+the upscaler.
+
 ### The end of a frame
 
 What the game's frame function does once its screen byte is set, from `NRO+0x11F9764` on (read in the 1.1.1 NRO), and
@@ -464,7 +518,8 @@ Self-test `step-steady`.
 
 `realtime` only (`runtime/core/base/step_policy.c`): a ladder of levels, each a rate and the steps a picture. With the
 cap at 30 or 60: 60 steps a second and a picture every 1 (30: 2) to 4 steps. With the cap above 60 (`#step-rate`):
-first the cap's rate and each lower rate of the menu above 60, a picture every step, then the levels of 60. The policy
+first the cap's rate and each lower rate of the menu above 60, with finer rates between them, a picture every step,
+then the levels of 60. The policy
 moves along it from each step's busy time: from the clock letting the step go to the next limiter, the clock's wait and
 the game's wait for the display (`AcquireTexture`, until its picture's slot) left out. Counted in, a step with a picture measured 24.6 ms at one picture
 every 2 steps and the policy never came back to 60 on a PC that holds it (run g0). The rules and numbers are
@@ -486,11 +541,20 @@ game's ladder:
   grace period after a rise. When the median exceeds the current budget and the loss exceeds the threshold, go
   straight to the fastest lower rate that fits, stopping at 60 before considering fewer pictures. At 11 ms per
   step, 120 and 96 both cost game time. The `step-ladder` test reaches 90 in 16 steps instead of 120 steps.
+- the menu's rates are up to 25 % apart, so a PC that could do 137 ran at 120. The policy puts rates of its own between
+  them, about 5 % apart (4 to 8 %; under a cap of 164: 160, 152, 144, 138, 132, 126, 120, 115...). They are not in the
+  menu. A move on takes one only when the cost is within 98 % of its period: at a cost equal to the period no time is
+  lost, but the clock's debt is never made up. There are none right above a rate the cap is a whole multiple of (120, 80
+  and 60 under 240, 72 under 144, 60 under 120): without variable refresh a display at the cap's rate shows each picture
+  for the same number of refreshes there, and for one or two in turn at a rate a little faster. The policy does not know
+  whether the refresh is variable, so with it those gaps stay whole too. On made-up costs (400 cases of 3 minutes,
+  2026-12-23) a cap of 164 gave 110.4 pictures a second against 107.0;
 - back a level when the median cycle of the last 2 s fits the level before's (its interval at its rate) with 15 % to
-  spare. The rings keep 120 cycles: above 60 that is the last 120 cycles (1 s at 120), not 2 s;
+  spare. The rings keep 120 cycles: above 60 that is the last 120 cycles (1 s at 120), not 2 s. Above 60 a move back
+  passes over the finer rates to the next one of the menu, or stops at the finer one that fits;
 - the way back goes in one move to the fastest level that was kept 5 s before and fits the same way. When the level
-  returned to does not hold (a move on within 5 s of it), it is forgotten and the next moves back are a level at a
-  time until a level is kept 5 s. At 2 s a level, one second taken by another program left the match below 165 for
+  returned to does not hold (a move on within 5 s of it), it is forgotten and the next moves back are a menu rate at
+  a time until a level is kept 5 s. At 2 s a level, one second taken by another program left the match below 165 for
   over 20 s (2026-12-22, `step-back-at-once`);
 - at 60 with a picture every 3 or 4 steps, also back a level (mkw-recomp's trial of the next faster interval, 8d0df871)
   when the last 60 steps kept their game time (within the 4 %), the cycles fit the level, and a level at least as fast
@@ -576,6 +640,7 @@ the steps, only where 2 was kept before; one hitch not a move on, two are; a sta
 60, 90 and 120, the match signal, the step clock and the display slots at 120), `step-ladder` (the policy's ladder for a
 cap of 120: its levels, holding 120, settling lower under a cost, coming back, a cap changed live),
 `step-back-at-once` (the held rate back in one move), `step-high-caps` (the live table through 240, a sustained 8 ms cost down to 120 and recovery),
+`step-fine-rates` (the policy's rates between the menu's at every cap from 61 to 240, the way back),
 `step-limiter` (the
 limiter's transitions: per-frame feeds nothing, realtime off then on again resets, the policy outside the match fed
 apart, busy without the display wait, a step at another rate not fed, the cap changed while on), `step-default`
@@ -584,7 +649,7 @@ bit), `step-load` (realtime at a cap of 120 through a load outside the match, pa
 policy outside moves, the match's first step and every one after at 120 with every picture)
 (`runtime/tests/test_step.c`); `present-slots-at-n` (`runtime/tests/test_present.c`: the slots at 1/N);
 `light-window`, `light-draws`, `light-dispatch`, `light-scope` (`runtime/tests/test_light.c`: the 16-step window, the
-draws and clears a step without a picture runs, the textures a dispatch may read, the cap set to 30 through the menu's
+draws and clears a step without a picture runs, a scene the game comes back to, the textures a dispatch may read, the cap set to 30 through the menu's
 path and a present ending a step's "no picture", the count starting again from it); `gfx-camera-cut-steps` (`runtime/tests/test_camera_math.c`);
 `DrawSkipSitesTests` in `tests/test_gen.py` (the decision point and the bypass on one build only, a bypass that is
 not the present stretch refused, a point that does not follow a call refused, a bypass leaving at a flag-writing
@@ -692,8 +757,8 @@ Decided:
 
 What counts steps instead of game time runs N/60 times too fast above 60. Each such counter counts game steps instead:
 the generator gives its add or sub of an immediate the alternative "the same with 0" on a step that begins no game
-step (`recomp/versions.py` `STEP_TICK_SITES`, 27 sites), or passes a stretch by on such a step when the count has an
-effect besides itself (`STEP_TICK_BYPASSES`, 2); the manifest counts both. At 60 every step begins a game step and the
+step (`recomp/versions.py` `STEP_TICK_SITES`, 53 sites), or passes a stretch by on such a step when the count has an
+effect besides itself (`STEP_TICK_BYPASSES`, 6); the manifest counts both. At 60 every step begins a game step and the
 game's instruction runs.
 
 | Where | What | Why it is a step counter |
@@ -738,6 +803,94 @@ What still counts steps (not changed):
   found and none is ruled out. Gating them would hand two draws of one step the same number.
 - Whatever the census did not reach (above).
 
+### Movements by the step
+
+The census above looked for whole numbers. On 2026-12-23 the owner saw a player walk too fast before the serve with the
+frame rate unlocked. The walk moves by a speed eased once a step, `v = 0.7 v + stick x 0.000787`, and never reads the
+game-speed float: 28 steps from one end to the other at 60 and at 100 alike, so 1.67 times too fast there. The match's
+code was then read for everything that moves by the step (NRO+0x1041C20 to 0x10E6000). The tables are
+`STEP_PART_SITES` (43), `STEP_REST_SITES` (15), `STEP_HOLD_SITES` (1), `STEP_WHOLE_SITES` (3 calls), `STEP_KIND_SITES` (1) and the rows marked "packet H" of the two tables above.
+
+With w the part of a game step this step is worth:
+
+| Rule in the game, once a step | Given instead | Where |
+|---|---|---|
+| `x += k (target - x)` | k becomes 1 - (1 - k)^w | the camera's follow, the pull into the bounds, colours |
+| `x = k x`, and `x = 0.9 x + a` | k^w, and a (1 - 0.9^w) / 0.1 | a head turned to the ball |
+| `x += a` | a w | fades, the distance pushed back by a strong ball, the HUD's animations, the props of a court |
+| hair and cloth, a step of 1/60 s | the step w long, the root's speed 1/w, the damping k^w | `NRO+0x1144C00` |
+| the walk before the serve | the curve through the game's own points: `rest + (v - rest) 0.7^w`, and the sum of it for the place | `NRO+0x1069680` |
+| `n = int(n + speed)` | the whole speed on a step that begins a game step, and on the first | the steps a player has spent in a state: above 60 it stayed at 0 |
+| a whole amount or a random draw a step | only on a step that begins a game step | the energy drain, a player on fire, the glides to a place, a computer player's chance |
+| a counter of #1 | as `#step-counters` | the computer players' reaction delays and decisions, delayed launches and sounds, the camera's shake |
+
+At 60 every one returns the game's own bits. A computer player's reaction delay counted steps, so above 60 it reacted in
+60/N of its time.
+
+**The ball.** Its step cuts at the ends of game steps and applies drag, gravity and spin only there, so its flight was
+right. Three things at the edges were not:
+
+- After a contact it waits for the end of the game step (`0x1084480`). Above 60 it dropped the rest of its step and
+  then waited the whole of it again: on average a quarter of a game step late at 120. Now the dropped part counts. When
+  the end falls inside a step, the ball goes on at that step's end.
+- The test that ends a ball at rest (181 steps) asked for a pass of 64 64ths, which a step above 60 never has.
+- The countdown that holds the ball (+0x199, 10) ran once a pass.
+
+**The players' run** was right: the game itself computes a whole step and takes the scaled part of it (`0x106EC68`).
+That blend is linear where the exact one is a power: a friction of 0.7 is 0.7225 a game step at 120. It is the game's own
+slow-motion rule and is left alone.
+
+**A strong ball** (Donkey Kong's, and some shots of others) pushes its receiver back and spins the body: timers on the
+player, `+0x2A0` (slide and spin) and `+0x29C` (slide alone), started by `0x1070520`. The turn (45° a game step,
+`0x106DDE0`), the timers, the place and the "hit_by_ball" animation all take the player's speed `+0x390`, so no row is
+needed. Measured on 2026-12-23 against Donkey Kong, four spins at 60 and two at 120 (timer 8): the same turn and timer at
+every game step until the timer ends, then 326° against 340° as the heading eases back, 2° apart six steps later. The
+slide is 2 % longer at 120 during the spin (5.61 against 5.51 times the starting speed), from the friction blend above.
+The animation starts only from a timer of 24; that case was read, not met in a match.
+
+**Below 60** nothing here applies. At 30 the match still runs 60 steps a second and draws every second one (59.8 steps a
+second measured, 1,803 of 3,126 without a picture).
+
+Measured on 2026-12-23 (46e6ec7 plus the working tree, i9-11900K, RTX 5080, one route at 60 and at 120, `per-frame`):
+the walk before the serve takes 28.0 and 35.0 game steps at both, and its place agrees to 0.001 at every fifth game
+step.
+
+#### Whole steps
+
+A court has an object of its own (gimmicks, or the games played behind the court), and so has a special mode; both have
+counters and constant moves of every kind, about 230 by a scan. Instead of a row for each, three calls of the match's
+step run whole, once a game step (`STEP_WHOLE_SITES`): the update of the court's object, of the mode's and of the ball
+feeder. A step that begins no game step passes the call by. On one that does, the call finds the game's own speed float
+and a step worth 64, as at 60. Their objects therefore move 60 times a second at any rate. Pictures of two steps in a
+row at 120 show everything on the court in both.
+
+#### Ordinary matches
+
+The set rate is for ordinary matches only; every other one stays at 60 steps. `step_rate_kind` reads, just before the
+speed float is stored: no Adventure object (`NRO+0x1824B78`), no special-mode object (`0x3E18750`), kind 0x14
+(`0x3E4C500`), a mode of -1 to 3, 0xB, 0xF or 0x10 (`0x3E4C4FC`), and not a mission (bit 15 of `0x3E4C514`). The bosses'
+and trials' clocks are `int(count + speed)`, some with the speed taken off again: above 60 they stand still or run
+backwards (`0xF4C220`, `0xF4FB40`, `0xF7CCE0`, `0xF8FA80`). A mode not known here falls back to 60. The log says which
+it is when that changes. The overworld of Adventure never stores the float and always ran at 60.
+Seen in the story on 2026-12-23 with the cap at 120: the first lesson of the training centre logged `a special match
+(kind 0x1d, mode 0x6, ... adventure, its own object): its steps stay at 60` and was played to its goal.
+
+#### Replays
+
+Between points the game goes back to a kept state and runs the match again from the players' input, kept a step under a
+number from 0 to 4095 (`0x103BB8C`, `0x10DDF7C`). A replay that began in the other half of a game step gave the computer
+player other decisions: at 120 it ended up to 1.02 m from where it had been, in two replays of three. Now each step's
+rate, place in the second and phase are kept under the same number, and the replay runs with them, also when it runs two
+steps in a frame (`0x103A5E8`) and after a pause (`0x103B4E8`, the match step's start). Three replays of
+three at 120, and two of two at 60, then gave the same places for the ball and both players in every step.
+
+#### Left as it is
+
+Not changed: the replay's and the introductions' cameras (`0x10E68E0`, `0x10EA7A8`, `0x10F838C`), two lists of particles
+that run at a constant rate (`0x118356C`), a fade over 10 steps at +0x344 of a player (`0x104D9C0`; a plain gate would flicker at its end), a
+computer player's coin toss a step (`0x10A6BCC`), the push between two players of a pair (`0x106BE80`), the ring of nine
+snapshots at `0x10DE7E8`. Tests: `step-rate`, `tests/test_gen.py`.
+
 ### Pacing above 60
 
 - **The step's pace.** `realtime`: the step clock's period is 1/N in the match (`step_pace_rate`, `#step-clock`).
@@ -753,8 +906,8 @@ What still counts steps (not changed):
   ready, at least one refresh after the last issue. The next one keeps its original deadline. Test
   `present-slot-rate` gives a 30 fps picture a 0.5 ms delay at 60 and 164.55 Hz. The old rule added another
   16.67 ms and expired the next picture. A change of step period also ends eligibility for a pending slot.
-- **`realtime` above 60** (`#policy`): when the PC cannot hold the cap the policy chooses a lower rate from
-  the menu down to 60, then a picture every 2, 3, 4 steps. Recovery tries one faster level at a time.
+- **`realtime` above 60** (`#policy`): when the PC cannot hold the cap the policy chooses a lower rate, one of the menu's or a finer one between them, down to 60, then a picture every 2, 3, 4
+steps. Recovery goes at most to the next menu rate at a time, or at once to a rate that was held.
 
 ### Measured step rate
 
@@ -937,9 +1090,10 @@ compositor.
 
 ## What we do the same and where we differ
 
-- Same: submission order per queue; handle lifetimes; when the memory callback comes (within the record sizes); sync
+- Same: submission order per queue; handle lifetimes; when the callback for control memory comes; sync
   results and timeouts; present intervals and the slot rule (1/60 s slots, 1/N s in a match at N steps a second:
   `#pacing-above-60`); acquire returning a texture only once it is off screen.
+- Different: the callback for command memory comes only without any (`threads.md#asking-for-command-memory-only-once`).
 - Different: one timeline for every queue; a `FenceSync` recorded in a command buffer takes the value of its whole
   submission (signals no earlier than on the console, possibly later); the sync given to `AcquireTexture` is signaled
   when the call returns (the console's may signal later, letting the CPU run a little further ahead); the display is a
@@ -957,6 +1111,7 @@ compositor.
 | `slot-phase` | `MTF_SLOT_PHASE` | `fixed` | where the 60 Hz display slots sit: `fixed` (the console's clock) or `follow` (a target after the game's present, moved 0.25 ms a frame at most); a menu row (Advanced, Pacing), live (`#pacing`) |
 | `game-speed` | `MTF_GAME_SPEED` | `realtime` | `realtime`: the runtime's step clock keeps the steps a second (60, or the cap's rate in a match) and, when the PC falls behind, the match's rate steps down and pictures are left out; `per-frame`: the game's own limiter at the step's rate (the step clock at 30, `#per-frame-at-30`), every picture drawn, slow motion when the PC falls behind; a menu row (Display, Sync), live (`#steps-without-a-picture`) |
 | `frame-rate-cap` | `MTF_FRAME_RATE_CAP` | 60 | 30 or 60: at most one picture every 2 or every step; above 60 (experimental, the values of the row's list): the match at that many steps a second, a picture each (`#step-rate`); a menu row (Display, Sync), live (`#policy`) |
+| `nvn-share` | `MTF_NVN_SHARE` | 1 | finished recordings handed over and lent instead of copied; 0: copied; 2: also compared with a copy (`#the-copies-of-a-recording`) |
 | `frames` | `MTF_FRAMES` | 0 | end the run (exit 0) after this many presented frames; 0: no limit |
 | `seconds` | `MTF_SECONDS` | 0 | end the run (exit 0) at the first present this many seconds after the start; 0: no limit |
 
@@ -969,12 +1124,19 @@ Self-tests (`runtime/tests/test_gfx.c`):
   sync never fenced times out at once; fenced, it is already signaled; `Finish` returns; (phase 5a3) two handles that
   fill a control chunk of 32 bytes stay live when the next chunk is added, and are retired when their own chunk is
   added again.
+- `gfx-nvn-submit-lifetime` (`nvn-share` 1 and 2): a back end that keeps the streams and reads them later. One handle
+  submitted twice is the recording's own bytes; the command buffer records again, calls both recordings, submits two
+  handles together, adds its control memory again (every handle retired), records on and is finalized, and every stream
+  still reads as submitted; the bytes copied and handed over are counted; blocks let go are used again; in mode 2 a
+  byte changed on purpose is found. Then three guest threads record, call a shared recording, submit and give their
+  control memory back 60 times each while another thread reads behind them. `nvn-share` 0 lends nothing.
 - `present-slot-follow` (`runtime/tests/test_present.c`): `follow` on a made-up clock: the target's formula and
   clamps; a game 20 ms ahead of its slot moved 0.25 ms a present for 50 presents and then to the target, no step more
   than 0.25 ms off the period; a game 3 ms later for good moved later the same way; a late present shown a target
   after it; a period late counted as a new phase; a present whose acquire waited kept on the grid; interval 2 and 0;
   and `fixed` against a frozen copy of the rule before `slot-phase` on 20,000 made-up presents (late, very late,
   interval 0, 1 and 2): the same slots and counts.
+- `gfx-nvn-memory-callback`: the callback for command memory comes only when the buffer has none.
 - `gfx-nvn-window`: a texture's storage size; a window of two textures; three acquires hand them out in turn at
   interval 0; `SetPresentInterval(1)` reaches the window's field at +0x28; a present right after the
   previous one is shown exactly one 60 Hz period (16,666,667 ns) later.
@@ -1027,7 +1189,7 @@ Self-tests (`runtime/tests/test_gfx.c`):
 
 ## Code files
 
-`runtime/gfx/nvn/nvn_cmd.h`, `nvn_cmd_sig.inc`, `nvn_cmdrec.c`, `nvn_cmdbuf.c/.h`, `nvn_queue.c`, `nvn_sync.c`,
+`runtime/gfx/nvn/nvn_cmd.h`, `nvn_cmd_sig.inc`, `nvn_cmdrec.c`, `nvn_cmdbuf.c/.h`, `nvn_stream.c/.h` (who holds a recording's bytes), `nvn_queue.c`, `nvn_sync.c`,
 `nvn_window.c`, `nvn_pace.c/.h` (the slots, `slot-phase`, the present after steps without a picture), `nvn_work.h`;
 `runtime/app/frames.c/.h`; `runtime/core/base/draw_skip.c/.h` (each step's picture, where a present ends it),
 `step_settings.c/.h` (game-speed and frame-rate-cap), `step_limiter.c/.h` (the limiter hook and its pure core),

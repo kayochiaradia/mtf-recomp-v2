@@ -103,7 +103,7 @@ images, each a journaled file system whose changes become durable only at Commit
 
 - Self-tests `fs-romfs-map` and (phase 5a2) `fs-data-storage` (`runtime/tests/test_fs.c`: `fsp-srv` 1, 1005 and
   200 on an image of its own, the storage's GetSize and Read with its range and offset errors), `blob-file` and
-  `blob-zidx` (`test_blob.c`),
+  `blob-zidx`, `blob-joined` (`test_blob.c`),
   `saves-paths`, `saves-store`, `saves-fsp-srv` (`test_saves.c`).
 - `tests/test_romfs_prepare.py`, `tests/test_zstd_index.py`.
 

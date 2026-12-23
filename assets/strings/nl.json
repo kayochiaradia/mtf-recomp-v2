@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Knoppictogrammen",
   "setting.button-glyphs.help": "De knoppen die het spel op het scherm toont.",
   "setting.button-glyphs.choice.auto": "Automatisch",
-  "setting.button-glyphs.choice.auto.help": "Die van de controller van speler 1 bij het starten van het spel; die van de Switch bij een Nintendo-controller of als er geen is.",
+  "setting.button-glyphs.choice.auto.help": "Die van de controller of het toetsenbord dat speler 1 gebruikt; die van de Switch bij een Nintendo-controller of als er geen is.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "De knoppen van de Switch, net als op de console, welke controller je ook gebruikt.",
   "setting.button-glyphs.choice.xbox": "Xbox",

@@ -83,12 +83,11 @@ void npad_choose(int player, NpadChoice choice, const char *id);
 // The devices present at the start have been found (the gamepads' first scans): a chosen device not connected is said
 // in the log and its player is automatic until it connects; the automatic controllers seated meanwhile take the lowest
 // free npads again. Once per run; the later calls do nothing.
-void npad_choices_settle(int scanning);   // SDL can still discover a reconnecting controller when scanning
-int npad_start_look_ready(void);   // a startup lookup can commit to the current icon family
+void npad_choices_settle(void);
 
 // ---- player 1's controller, for the button icons (input.c, input_player1_look; input.md#for-button-icons)
 typedef struct {
-    const char *family;   // npad No1's controller's PadDevice.family (NULL: No1 has none)
+    const char *family;   // PadDevice.family of npad No1's controller, or of the feeder used since (NULL: No1 has none)
     int half;             // 0: the whole device; 1, 2: the left, right Joy-Con of a pair the game split
     int sideways;         // No1 shows JoyLeft or JoyRight (one Joy-Con held sideways)
     uint32_t generation;  // counted up at each change of the fields above
@@ -111,6 +110,19 @@ void npad_player1_vibrate(const PadVibration v[2]);
 // tilted on any connected controller (before the menu's hold), UINT64_MAX when none ever was. The desktop's
 // pointer rule reads it (docs/dev/reference/window.md#the-pointer). Any thread.
 uint64_t npad_idle_ns(void);
+
+// ---- a sample when the game reads (the option input-on-read; input.md#a-sample-when-the-game-reads)
+// The generated GetNpadState calls npad_read(its npad id) at its entry while npad_on_read is set, on the game's thread:
+// the gamepads are asked for a reading, bounded (npad_read_source), and a sampling round is made, so the lifted reader
+// that runs next finds it as the newest sample. Other reads within 0.5 ms share that round.
+extern int npad_on_read;            // atomic: the option as the run started
+void npad_read(uint32_t npad_id);
+// What asks a source with a thread of its own (pad_sdl.c) for a reading as of now; NULL: none. Called with no lock of
+// ours held; it must return within a small bound whatever its library does.
+void npad_read_source(void (*ask)(void));
+// npad_read without the source, at now_ns since the run started, for npad index i: 1 when it made a round, 0 when it
+// shares the last one.
+int npad_read_at(uint64_t now_ns, int i);
 
 // ---- sampling
 void npad_start(void);           // the sampling thread (the game run; the self-tests sample by hand)

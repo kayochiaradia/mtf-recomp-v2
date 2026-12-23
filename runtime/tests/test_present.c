@@ -11,6 +11,7 @@
 //                          1/60 s from 120 Hz as before, at 1/120 s only from 240 Hz; a late picture at 120 at 120 Hz
 //                          kept on the game's grid (frame-pipeline.md#pacing-above-60)
 //   present-window-size    the window-size setting's values and the drawable area each asks for (vk_window_size.c)
+//   present-display-events the monitors' events kept, counted and lost in order (plat_display_events.h), and their lines
 // doc: docs/dev/reference/vk-present.md#how-to-test-it
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,7 @@
 #include "base/log.h"
 #include "nvn/nvn_pace.h"
 #include "nvn/nvn_work.h"
+#include "platform/plat_display_events.h"
 #include "platform/platform.h"
 #include "selftest.h"
 #include "vk/vk_backend.h"
@@ -764,6 +766,35 @@ static void t_slot_latency(Cpu *c) {
     sim_print("match 8 ms, 14 ms 1 in 16", "p95", &s, &o);
 }
 
+// A monitor that drops off and comes back, then more events than are kept.
+static void t_display_events(Cpu *c) {
+    (void)c;
+    static PlatDisplayLog l = {.lock = PLAT_MUTEX_INIT};
+    const PlatDisplayEvent drop[] = {{1000500000, PLAT_DISPLAY_REMOVED, 0, 0},
+                                     {3000000000, PLAT_DISPLAY_ARRIVED, 0, 0},
+                                     {3250000000, PLAT_DISPLAY_CHANGED, 2560, 1440}};
+    const char *const lines[] = {"desktop: monitor removed at 1000.500 ms", "desktop: monitor arrived at 3000.000 ms",
+                                 "desktop: display change 2560x1440 at 3250.000 ms"};
+    PlatDisplayEvent e;
+    char line[96];
+    CHECK(!plat_display_nth(&l, 0, &e));   // nothing yet
+    for (uint32_t i = 0; i < N(drop); i++) plat_display_note(&l, drop[i]);
+    for (uint32_t i = 0; i < N(drop); i++) {
+        CHECK(plat_display_nth(&l, i, &e) && e.ns == drop[i].ns && e.kind == drop[i].kind);
+        vk_present_display_event_text(&e, line, sizeof line);
+        CHECK(!strcmp(line, lines[i]));
+    }
+    CHECK(!plat_display_nth(&l, N(drop), &e));   // not happened
+    for (uint32_t i = 0; i < PLAT_DISPLAY_KEPT; i++)
+        plat_display_note(&l, (PlatDisplayEvent){.ns = 4000000000u + i, .kind = PLAT_DISPLAY_CHANGED});
+    CHECK_EQ(l.total, N(drop) + PLAT_DISPLAY_KEPT);
+    CHECK(!plat_display_nth(&l, N(drop) - 1, &e));   // its place was taken
+    CHECK(plat_display_nth(&l, N(drop), &e) && e.ns == 4000000000u);
+    CHECK_EQ(l.count[PLAT_DISPLAY_REMOVED], 1);
+    CHECK_EQ(l.count[PLAT_DISPLAY_ARRIVED], 1);
+    CHECK_EQ(l.count[PLAT_DISPLAY_CHANGED], 1 + PLAT_DISPLAY_KEPT);
+}
+
 // Simulated outputs in the order a running window visits them, including a same-Hz monitor change.
 static void t_present_vrr(Cpu *c) {
     (void)c;
@@ -988,6 +1019,7 @@ static void t_frame_link(Cpu *c) {
 const SelfTest st_present[] = {
     {"present-frame-link", NULL, t_frame_link},
     {"present-vrr", NULL, t_present_vrr},
+    {"present-display-events", NULL, t_display_events},
     {"present-mode", NULL, t_present_mode},
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},

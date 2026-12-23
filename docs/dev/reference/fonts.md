@@ -228,20 +228,34 @@ their drawing, and the keyboard's icons follow `keyboard-map` alone.
 ### Chosen at start
 
 The game draws its first icons 0.59 s into the boot (U+E0B5, E0B6, E0EF, E0F0, while it lays its texts out, before the
-title movie), then the title's L and R at 21.1 s and two more at 32.1 s, and it asks the engine for each glyph once and
-keeps the image (measured with null graphics, pt-BR, 2026-12-07). A family changed after 0.59 s would leave the icons
-drawn so far in the old one, so the family is chosen once, when the shared memory is made, and stays for the run:
+title movie; measured with null graphics, pt-BR, 2026-12-07). The first family is chosen when the shared memory is made:
 
-1. With `button-glyphs=auto`, `pl_buttons_attach` waits up to 8 s for the initial controller choice
-   (`input_wait_start_controllers`). Once SDL's initial scans settle, the idle keyboard feeding player 1
-   leaves the remaining time for a Bluetooth controller. A mapped key confirms the keyboard immediately.
-   With `--gamepads 0` there is no discovery wait (`input.md#choosing-the-players`).
-2. Player 1's controller (`input_player1_look`) gives the family by the table above; a named value of the option is
-   used as it is.
-3. The glyph ids are written into the image; the log says `pl: button icons: <family> (<layout>) for player 1's
-   <controller>, for the whole run`.
-4. With `auto`, a later change of player 1's controller is only logged: `pl: player 1 now holds <controller>; the
-   button icons stay <family> for this run (the next start shows <family>)`.
+1. Player 1's look (`input_player1_look`) gives the family by the table above; a named value of the option is used as it
+   is, for the whole run. Nothing waits for a controller still to connect: the icons change when it does.
+2. The glyph ids are written into the image; the log says `pl: button icons: <family> (<layout>) for player 1's
+   <controller>`.
+
+### Changed while the game runs
+
+With `auto` the icons follow the device in player 1's hands: a controller that connects, then whichever of the
+controller and the keyboard was pressed last (`input.md#for-button-icons`). Three places keep an icon once it was drawn,
+and each has to let go of it:
+
+1. The font. `pl_buttons_refresh` applies the new family to a copy of the font as built and writes it over the shared
+   memory (`kern_shmem_write`).
+2. The game's glyph cache, one for all its texts. NRO+0x11DBF60 runs once a step; when the cache's error (+0x1CEC) is
+   not 0 it makes every text due, waits for the threads that draw glyphs, empties the cache and clears the error: the
+   game's own answer to a full cache. The generated code asks `glyph_cache_full` at the load of that error
+   (`recomp/versions.py` `GLYPH_CACHE_SITES`), which calls `pl_buttons_refresh` and answers "full" once after a change.
+3. The SDK's font engine (iType). `map_char` keeps the glyph of each character in a table a font, so it went on giving
+   the old family's glyph after 1 and 2 (seen on screen, 2026-12-23). `runtime/sdk/override/ov_font.c` takes
+   `map_char` over by name: for U+E000 to E1FF it empties that place, then calls the lifted function. Its cache of glyph
+   images is keyed by character and glyph, so it needs nothing.
+
+Input's observer only sets a flag; the rest is on the game's thread, between steps. Two changes are at least 0.5 s
+apart, so two devices used at once cannot keep the game laying texts out; a change that comes sooner waits. When player
+1's controller leaves, the icons stay until the next device is used. A change is logged: `pl: button icons: now <family>
+(<layout>) for player 1's <controller>`.
 
 ### Rebuild
 
@@ -305,12 +319,13 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
 | 2026-12-08 | null graphics, pt-BR, gamepads on, no controller connected | the start's controllers known after a 0.56 s wait; keyboard icons; the boot went on (644 presents in 12 s) |
 | 2026-12-08 | Vulkan, windowed, pt-BR, `routes/main-menu.txt` on a save with the tutorial done, `--gamepads 0` | the title screen's "Aperte L + R" with our L and R icons (`nintendo`); with `--button-glyphs playstation` L1 and R1; with `keyboard` the Q and O key caps. Screenshots under `build/screens-fonts-v1`, `-v3`, `-v4` (not in git: they show the game) |
 | 2026-12-08 | Vulkan, the same with the five first-visit cards closed, `--button-glyphs playstation`, 63 s | the clean main menu at 57.8 fps; neither the cards nor the main menu show a button prompt |
+| 2026-12-23 | on 46e6ec7 with this change; Vulkan, 3840x2160 pictures, pt-BR, `--gamepads 0`, a pad script that connects during the run: the title screen, and the beginner tutorial's court | "Aperte Q + O" becomes "Aperte L + R" when the pad connects, the keys again after a key, L + R after the stick; "Tab/Esc Terminar" becomes "-/+ Terminar". Every frame around the pad's connection saved (21 and 19 frames): the prompt is in each, none blank |
 
 ## Options
 
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
-| `button-glyphs` | `MTF_BUTTON_GLYPHS` | `auto` | the buttons drawn on screen: `auto` (player 1's controller at the start), `nintendo`, `xbox`, `xbox360`, `playstation`, `dualshock3`, `steam`, `generic`, `keyboard`; another value warns and is `auto` |
+| `button-glyphs` | `MTF_BUTTON_GLYPHS` | `auto` | the buttons drawn on screen: `auto` (the device in player 1's hands), `nintendo`, `xbox`, `xbox360`, `playstation`, `dualshock3`, `steam`, `generic`, `keyboard`; another value warns and is `auto` |
 | `font-dir` | `MTF_FONT_DIR` | `build/fonts` | the folder of the project's set; `fonts/` beside the executable when it has none |
 | `shared-font` | `MTF_SHARED_FONT` | empty | other fonts in place of the set's: a TrueType or OpenType file for every type, `system` (the system's font for every type: Arial on Windows, DejaVu Sans on Linux), or `<type>=<file>` items joined by `;` for those types only; a type 5 that is not the set's `buttons.ttf` shows its own icons, whatever the controller |
 
@@ -324,7 +339,8 @@ i9-11900K, RTX 5080 (NVIDIA 621.47), Windows 11 Pro 10.0.26200; branch `own-font
   and mirror each other, an outline is a band inside the edge, the d-pad's square corners and direction triangle, a
   code point's `fit` makes one variant per glyph and box, the letters grow to their height, E049 to E051 are sticks).
   `tests.test_font_compare`: the comparison tool below on tiny made-up fonts.
-- Self-tests (`runtime/tests/test_services.c`, `test_input.c`): `services-pl` (six made-up fonts in a font folder:
+- Self-tests (`runtime/tests/test_services.c`, `test_input.c`): `services-pl-live` (the keyboard alone, a gamepad
+  connecting, a key, the gamepad again, gone), `services-pl-forget` (the font engine's table), `services-pl` (six made-up fonts in a font folder:
   records, the shared memory, each header and font), `services-pl-parts` (the `shared-font` forms, the layout, a
   made-up font's character map slots and composite rewritten for a family and the keyboard, the families of the
   controller names), `input-look` (the wait for the start's controllers).
@@ -371,12 +387,8 @@ left in black and ours on the right in blue. They show the console's drawings: t
 
 ## Known problems
 
-- A controller connected after the start does not change the icons until the next start (the game keeps the icons it
-  has drawn); the log says so.
-- With `button-glyphs=auto` the font waits up to 8 s. The initial SDL scan saw zero joysticks at 0.28 s
-  on the owner's Windows machine and the Bluetooth DualSense became player 1 at 6.63 s. An idle keyboard
-  feeding player 1 keeps the discovery window open. A mapped key, an explicitly assigned keyboard, or a
-  physical pad taking the slot allows the choice to finish as soon as the initial scan has settled.
+- `gamepad-map` changed in the menu moves the icons at the next change of device or the next start, not at once.
+- The live change was seen between `keyboard` and `nintendo` (a pad script); no real controller was connected.
 - Seen in the game: the `nintendo`, `playstation` and `keyboard` sets on the title screen. `xbox`, `xbox360`,
   `dualshock3`, `steam` and `generic` were seen on the specimen sheet only (`docs/tested/README.md#fonts`), and no
   real controller was connected.
@@ -392,6 +404,6 @@ left in black and ours on the right in blue. They show the console's drawings: t
 ## Code files
 
 `runtime/sdk/services/pl.c`, `pl_fonts.c/.h` (the shared memory), `pl_buttons.c/.h` (the button families);
-`runtime/input/input.h` (`input_player1_look`, `input_wait_start_controllers`); `tools/fonts/` (the set's build,
+`runtime/sdk/override/ov_font.c` (`map_char`); `runtime/input/input.h` (`input_player1_look`, `input_look_observe`); `tools/fonts/` (the set's build,
 `buttons.toml`, the specimen sheet); `tests/test_fonts.py`; `plat_system_font` in
 `runtime/platform/*/plat_*_file.c` (the `system` value).

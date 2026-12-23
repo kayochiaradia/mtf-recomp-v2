@@ -21,6 +21,7 @@
 #include "base/step_settings.h"
 #include "base/frame_link.h"
 #include "base/mem_account.h"
+#include "base/mem_wait.h"
 #include "base/prof.h"
 #include "bench.h"
 #include "base/log.h"
@@ -396,6 +397,7 @@ int mtf_main(int argc, char **argv) {
     plat_window_focus_on_open(cfg_bool("window-focus"));
     if (!plat_power_full()) rt_log("host: the system may slow the game while its window is behind others");
     cpu_priority();
+    mem_wait_set((int)cfg_int("mem-wait"));   // refused memory (memory.md#waiting-for-memory)
     plat_sleep_precise(cfg_bool("precise-wait"));   // the frame-pacing waits (kernel.md#sleeping-until-a-deadline)
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);

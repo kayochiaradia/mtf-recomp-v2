@@ -5,6 +5,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   // also set by tools/build/build.py
 #endif
+#include <errno.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -36,6 +37,13 @@ void plat_mem_release(uint64_t addr, uint64_t n) { munmap((void *)(uintptr_t)add
 
 int plat_mem_commit(uint64_t addr, uint64_t n) {
     return mprotect((void *)(uintptr_t)addr, n, PROT_READ | PROT_WRITE) == 0;
+}
+
+int plat_mem_short(void) { return errno == ENOMEM; }   // strict overcommit, or too many mappings
+
+int plat_mem_prefetch(uint64_t addr, uint64_t n) {
+    uint64_t lo = addr & ~(plat_page_size() - 1);   // madvise takes a page's start
+    return madvise((void *)(uintptr_t)lo, addr + n - lo, MADV_WILLNEED) == 0;
 }
 
 int plat_mem_decommit(uint64_t addr, uint64_t n) {

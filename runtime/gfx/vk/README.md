@@ -14,6 +14,9 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_post.c/.h` | Create scratch images and compute pipelines shared by spatial and temporal passes. |
 | `vk_motion.c/.h` | Prioritise motion variants requested by draws and retain per-device hints. |
 | `vk_objects.c/.h` | Match position banks and draw moving solids at equal depth with the previous frame's vertex data. |
+| `vk_objects_store.c/.h` | Keep the previous frame's position banks in draw order (`docs/dev/reference/vk-backend.md#the-store-in-draw-order`). |
+| `vk_hold.c/.h` | Who holds a job until the GPU ran it (`docs/dev/reference/vk-backend.md#held-jobs`). |
+| `vk_pass_stats.c/.h` | `--vk-pass-stats`: draws, replay time and GPU time by kind of render pass. |
 | `vk_court.c/.h` | Integrate subpixel coverage of recognised court markings in the geometry pass. |
 | `vk_scene_gpu.c` | Prepare GPU inputs and evaluate a view before post-processing. |
 | `vk_screen.c` | Construct single-colour graphics pipelines for the overlay and filtered copies. |

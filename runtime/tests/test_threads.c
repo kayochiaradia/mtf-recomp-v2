@@ -1,9 +1,12 @@
 // Self-tests of threads: create / start / exit, priority and core-mask checks, TLS, the thread handle signalled when
 // it ends, StartThread returning with the thread on the scheduler. doc: docs/dev/reference/threads.md#how-to-test-it
+#include <stdlib.h>
+
 #include "base/cfg.h"
+#include "base/log.h"
 #include "base/result.h"
 #include "hostfn.h"
-#include "kernel/kernel.h"
+#include "kernel/kern_int.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
 #include "selftest.h"
@@ -153,10 +156,78 @@ static void t_start_waits(Cpu *c) {
     cfg_set("thread-start-wait", "1000", "self-test");
 }
 
-static void setup(void) { st_guest_fn("<selftest thread worker>", worker); }
+// SleepThread: never early, on the timer and on the condition wait. While it sleeps a worse thread queued for its core
+// runs there, and a CancelSynchronization of it does not end the sleep: it stays for the next wait. 0, -1 and -2 yield.
+typedef struct { uint32_t handle, result; int ran; } Canceller;
+
+static void canceller(Cpu *c) {
+    Canceller *a = (Canceller *)(uintptr_t)c->x[0];
+    a->result = (uint32_t)st_svc(c, 0x19, 1, (uint64_t)a->handle);
+    a->ran = 1;
+    st_svc(c, 0x0A, 0);
+}
+
+static int cmp_u64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+static uint64_t sleep_late(Cpu *c, uint64_t ns) {
+    uint64_t t0 = plat_now_ns();
+    st_svc(c, 0x0B, 1, ns);
+    uint64_t took = plat_now_ns() - t0;
+    CHECK(took >= ns);
+    return took >= ns ? took - ns : 0;
+}
+
+static void t_sleep_thread(Cpu *c) {
+    RtThread *self = kern_self();
+    int was = thread_sleep_on_timer(1);
+    uint64_t median[2];
+    for (int on = 0; on < 2; on++) {
+        thread_sleep_on_timer(on);
+        uint64_t late[15], sleeps = self->n_sleep;
+        for (int i = 0; i < 15; i++) late[i] = sleep_late(c, 2100000 + (uint64_t)i * 37000);
+        CHECK_EQ(self->n_sleep - sleeps, 15);
+        qsort(late, 15, sizeof *late, cmp_u64);
+        median[on] = late[7];
+        sleep_late(c, 1);
+        sleep_late(c, 100000);
+
+        uint64_t arg = st_alloc(0x1000);
+        Canceller *a = (Canceller *)(uintptr_t)arg;
+        a->handle = kern_self_handle_value();
+        int core = (int)st_svc(c, 0x10, 0);
+        uint32_t h = st_thread(c, canceller, arg, 59, core);
+        CHECK_EQ(a->ran, 0);   // this thread holds the core
+        sleep_late(c, 30000000);
+        CHECK_EQ(a->ran, 1);
+        CHECK_EQ(a->result, 0);
+        CHECK_EQ(st_svc(c, 0x10, 0), core);   // back on its core
+        CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, arg, (uint64_t)0, (uint64_t)1000000), R_CANCELLED);
+        CHECK(ran_and_closed(c, h));
+
+        uint64_t yields = self->n_yield;
+        sleeps = self->n_sleep;
+        for (int64_t kind = 0; kind >= -2; kind--) st_svc(c, 0x0B, 1, (uint64_t)kind);
+        CHECK_EQ(self->n_yield - yields, 3);
+        CHECK_EQ(self->n_sleep, sleeps);
+    }
+    thread_sleep_on_timer(was);
+    // typically 0.4 ms; the condition wait's depends on the system's timer resolution (0.5 to 15 ms) and is only logged
+    CHECK(median[1] < 2000000);
+    rt_log("selftest: sleep-thread: median lateness %.3f ms on the timer, %.3f ms on the condition wait",
+           median[1] / 1e6, median[0] / 1e6);
+}
+
+static void setup(void) {
+    st_guest_fn("<selftest thread worker>", worker);
+    st_guest_fn("<selftest sleep canceller>", canceller);
+}
 
 const SelfTest st_threads[] = {
     {"threads", setup, t_create},
     {"thread-start", NULL, t_start_waits},   // the worker is registered by the setup above
+    {"sleep-thread", NULL, t_sleep_thread},
     {NULL, NULL, NULL},
 };

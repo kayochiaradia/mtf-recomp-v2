@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Значки кнопок",
   "setting.button-glyphs.help": "Кнопки, которые игра показывает на экране.",
   "setting.button-glyphs.choice.auto": "Автоматически",
-  "setting.button-glyphs.choice.auto.help": "Кнопки контроллера игрока 1 на момент запуска игры; кнопки Switch — если это контроллер Nintendo или контроллера нет.",
+  "setting.button-glyphs.choice.auto.help": "Кнопки контроллера или клавиатуры, которыми пользуется игрок 1; кнопки Switch — если это контроллер Nintendo или контроллера нет.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "Кнопки Switch, как на консоли, с любым контроллером.",
   "setting.button-glyphs.choice.xbox": "Xbox",

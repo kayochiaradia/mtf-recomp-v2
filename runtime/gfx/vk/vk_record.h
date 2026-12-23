@@ -15,3 +15,7 @@ void vk_record_end(void);
 void vk_record_hold(VkCommandBuffer cb);
 void vk_record_release(VkCommandBuffer cb);
 uint64_t vk_record_calls(void);            // calls the thread made since vk_record_start (self-tests)
+// Descriptor calls since vk_record_start in small packets; *wrong: those --vk-record-compact 2 found different.
+uint64_t vk_record_small(uint64_t *wrong);
+// The recorder's wait before it sleeps: *word once it is not `seen`, or `seen` after us microseconds (0: 1024 pauses).
+uint64_t vk_record_poll(const uint64_t *word, uint64_t seen, uint32_t us);

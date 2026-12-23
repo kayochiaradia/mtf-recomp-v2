@@ -14,7 +14,8 @@ through it without the game (`replay.md`). `tools/gfx/capture_read.py` reads cap
 The front end owns every NVN object and calls a back end only with plain data: memory pools by serial and GPU address
 (`pool`, alive or finalized), sparse mappings (`map`: a virtual pool's range now shows a physical pool's bytes, or
 nothing), interned texture views and sampler states (`texview`, `sampler`, each once), shaders and programs (`shader`
-once per distinct shader, `program` with its stage mask and shader ids), resolved command streams (`submit`), fences
+once per distinct shader, `program` with its stage mask and shader ids), resolved command streams (`submit`; a back end
+may keep a stream's bytes instead of copying them, `frame-pipeline.md#the-copies-of-a-recording`), fences
 (`fence` returns the value of everything submitted so far, `completed`, `wait`), presents (`present`: the window, the
 frame, the texture view, the crop, the interval, the display slot), CPU texel access (`read_texels`, `write_texels`),
 host writes (`host_write`, phase 5a3: the host itself wrote a range of an NVN memory pool, outside NVN; the back end

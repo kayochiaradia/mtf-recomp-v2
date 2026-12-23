@@ -14,6 +14,8 @@
 //   step-ladder        realtime above 60: the match's rate lowered first (the menu's lower rates, then 60), then the
 //                      pictures every 2 to 4 steps, and back up; the cap changed live (frame-pipeline.md#policy)
 //   step-high-caps     all menu rates through 240 fit the ladder, with a fallback to 120 and recovery
+//   step-fine-rates    the policy's own rates between the menu's: where they are and are not, a cost that fits one of
+//                      them held there, the way back past them, no turning between two under a noisy cost
 //   step-limiter       the limiter's transitions (step_limiter.c): per-frame feeds nothing, realtime on and off and
 //                      on resets, the policy outside the match fed apart, busy without the display wait, a step at
 //                      another rate not fed, the cap changed while on (frame-pipeline.md#step-clock)
@@ -22,6 +24,7 @@
 //   step-load          realtime at a cap of 120 through a load (pauses, a stall, long steps) outside the match: only
 //                      the policy outside moves; the match after it starts at 120 with every picture
 // doc: docs/dev/reference/frame-pipeline.md#how-to-test-steps-without-a-picture
+#include <math.h>
 #include <string.h>
 
 #include "base/step_limiter.h"
@@ -325,6 +328,265 @@ static float scaled(float v) {
     return f;
 }
 
+// The server's walk (step_rate_walk_*) as the game's code runs it, one step of the current worth: 0.7 x the speed + the
+// push, the place held at the end of the line, 0.85 of what was held back off the speed.
+static void walk_step(float *place, float *speed, float push, float end) {
+    uint32_t old, game, at, to, cut;
+    float kept = 0.7f * *speed + push, sum;
+    memcpy(&old, speed, 4);
+    memcpy(&game, &kept, 4);
+    memcpy(&at, place, 4);
+    uint32_t now = step_rate_walk_speed(old, game);
+    float v, x, c;
+    memcpy(&v, &now, 4);
+    sum = *place + v;
+    memcpy(&to, &sum, 4);
+    to = step_rate_walk_place(to, at, old, now);
+    memcpy(&x, &to, 4);
+    *place = x > end ? end : x;
+    c = *place - x;
+    memcpy(&cut, &c, 4);
+    cut = step_rate_walk_cut(cut, old, now);
+    memcpy(&c, &cut, 4);
+    *speed = v + 0.85f * c;
+}
+
+static uint32_t bits_of(float f) {
+    uint32_t b;
+    memcpy(&b, &f, 4);
+    return b;
+}
+
+static float float_of(uint32_t b) {
+    float f;
+    memcpy(&f, &b, 4);
+    return f;
+}
+
+// One contact of the ball, as NRO+0x1081B40 runs it: `at` 64ths after the match's start the ball touches and waits for
+// the end of the game step. Returns the game time, in 64ths, the ball moves again at.
+static int ball_again(int rate, int at) {
+    int t = 0, phase = 0, touched = 0;
+    for (int step = 0; step < 4 * rate; step++) {
+        int worth = step_rate_worth(), left = worth, begins = t;
+        t += worth;
+        if (worth == 64) left = phase >= 1 ? 64 - phase : 64, phase = phase >= 1 ? phase : 0;
+        else if (phase < 0) {
+            left += phase;
+            phase = left < 0 ? left : 0;
+        }
+        while (left >= 1) {
+            int used = phase + left > 63 ? 64 - phase : left, now = begins + worth - left;
+            if (touched) return now;
+            if (now + used >= at) used = at - now, touched = 1;
+            left -= used;
+            int full = used == 64;
+            phase = (phase + used) & 63;
+            if (!touched) continue;
+            uint32_t wait = step_rate_ball_wait(phase || full ? phase ? 64u - (uint32_t)phase : 0u : 64u, (uint32_t)used);
+            phase = (int32_t)step_rate_ball_owed(0u - wait, (uint32_t)left);
+            break;
+        }
+        scaled(1.0f);
+        step_rate_step();
+    }
+    return -1;
+}
+
+static void check_parts(void) {
+    static const int rates[] = {60, 80, 90, 96, 100, 120, 144, 160, 164, 240};
+    float want_ease = 0, want_keep = 0;
+    for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        CHECK(step_rate_set(rates[r]));
+        scaled(1.0f);
+        step_rate_step();
+        float eased = 0, kept = 1, count = 0;
+        int still = 0, held = 10, draws = 0, phase = 0, ones = 0;
+        for (int k = 0; k < rates[r]; k++) {   // a second: 60 game steps
+            uint32_t worth = (uint32_t)step_rate_worth();
+            eased += float_of(step_rate_ease_bits(bits_of(0.05f))) * (1 - eased);
+            kept = kept * float_of(step_rate_keep_bits(bits_of(0.9f))) + float_of(step_rate_push_bits(bits_of(0.02f)));
+            float sum = count + (float)worth / 64.0f;
+            count = (float)(int)float_of(step_rate_count_bits(bits_of(sum), bits_of(count)));
+            ones += count == 1;
+            CHECK(count >= 1);
+            draws += step_rate_chance(5) == 5;
+            for (uint32_t left = worth; left;) {   // the ball's passes
+                uint32_t used = phase + (int)left > 63 ? 64u - (uint32_t)phase : left;
+                CHECK_EQ(step_rate_ball_used(used), 64);
+                CHECK(fabsf(float_of(step_rate_ball_moved(bits_of(0.001f * (float)used), used)) - 0.064f) < 1e-6f);
+                still = (int)step_rate_ball_still((uint32_t)still + 1, (uint32_t)phase, used);
+                if (!step_rate_ball_holds((uint32_t)held, (uint32_t)phase, used) && held) held--;
+                if (still < 10) CHECK_EQ(held, 10 - still);
+                phase = (phase + (int)used) & 63, left -= used;
+            }
+            scaled(1.0f);
+            step_rate_step();
+        }
+        if (!r) want_ease = eased, want_keep = kept;
+        CHECK(fabsf(eased - want_ease) < 1e-4f && fabsf(kept - want_keep) < 1e-4f);
+        CHECK(count >= 60 && count <= 61 && ones >= 1);
+        CHECK_EQ(still, 60);
+        CHECK_EQ(draws, 60);
+        // after a contact the ball moves again at the end of the game step it touched in; when that end falls inside
+        // a step, at that step's end (what is left of a step is dropped)
+        for (int at = 10; at < 640; at += 7) {
+            scaled(1.0f);
+            CHECK(step_rate_set(rates[r]));
+            int again = ball_again(rates[r], at), end = (at + 63) / 64 * 64;
+            CHECK(again >= end && again < end + 64 * 60 / rates[r] + 1);
+        }
+    }
+    CHECK_EQ(step_rate_ball_wait(64, 0), 64);   // a contact as the game step begins
+    CHECK(step_rate_set(STEP_RATE_NOMINAL));
+    step_rate_step();
+    step_rate_step();
+    // 60: what the game computed, bit for bit
+    CHECK_EQ(step_rate_worth(), 64);
+    for (uint32_t b = 0x3c000000u; b < 0x3f800000u; b += 0x123457u) {
+        CHECK(step_rate_ease_bits(b) == b && step_rate_keep_bits(b) == b && step_rate_push_bits(b) == b);
+        CHECK(step_rate_count_bits(b, 0) == b && step_rate_ball_moved(b, 20) == b);
+    }
+    CHECK(step_rate_ball_wait(64, 20) == 64 && step_rate_ball_owed(0u - 44u, 44) == 0u - 44u);
+    CHECK(step_rate_ball_used(20) == 20 && step_rate_ball_still(7, 0, 20) == 7 && !step_rate_ball_holds(5, 0, 20));
+    CHECK_EQ(step_rate_chance(5), 5);
+}
+
+// A match of 200 steps from step number 0, then the last 150 played again from the state of step 50.
+static void check_replay(void) {
+    static const int rates[] = {60, 100, 120, 164};
+    for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        int worth[200], tick[200];
+        CHECK(step_rate_set(rates[r]));
+        step_rate_kind(0, 0, 0x14, 1, 0x3e00, 0);
+        for (int k = 0; k < 200; k++) {
+            if (k == 120) CHECK(step_rate_set(rates[(r + 1) % 4]));   // the rate changes in the middle of the point
+            scaled(1.0f);
+            step_rate_step();
+            CHECK_EQ(step_rate_record((uint32_t)k, 0), k);
+            worth[k] = step_rate_worth(), tick[k] = step_rate_tick();
+        }
+        for (int k = 0; k < 7; k++) scaled(1.0f), step_rate_step();   // the replay begins at any time
+        CHECK_EQ(step_rate_replay(49), 49);
+        scaled(1.0f);   // the state's own store: no step of the match
+        int first = (int)(r & 1);   // the game is paused before the replay's first step
+        for (int k = 50; k < 200; k++) {
+            if (k == 90 || (k == 50 && first))   // a pause: steps without the match, the first one back is decided at 60
+                for (int i = 0; i < 5; i++) {
+                    step_rate_step();
+                    CHECK(i == 0 || step_rate_worth() == 64);
+                }
+            if (k > 150 && k < 170 && k % 2) step_rate_again(0);   // run fast: two steps in this frame
+            else if (k > 50 && k != 90) step_rate_step();
+            step_rate_begin(0);
+            step_rate_kind(0, 0, 0x14, 1, 0x3e00, 1);
+            scaled(1.0f);
+            CHECK_EQ(step_rate_worth(), worth[k]);
+            CHECK_EQ(step_rate_tick(), tick[k]);
+            step_rate_record((uint32_t)k, 1);
+        }
+        // the second step of a fast replay that ended in the first one: no decision is kept, it goes on in time
+        step_rate_record(0, 0);
+        uint32_t at = (uint32_t)step_rate_worth();
+        step_rate_again(0);
+        if (step_rate_now() == 120) {
+            CHECK_EQ(at, 32);
+            CHECK_EQ(step_rate_worth(), 32);
+        }
+        CHECK_EQ(step_rate_replay(199), 199);   // back to where the point ended: no step was kept after it
+        scaled(1.0f);
+        for (int k = 0; k < 130; k++) {
+            step_rate_kind(0, 0, 0x14, 1, 0x3e00, 0);
+            scaled(1.0f);
+            step_rate_step();
+            CHECK_EQ(step_rate_now(), rates[(r + 1) % 4]);
+        }
+        // a replay whose steps the game does not number goes on in time
+        step_rate_replay(100);
+        scaled(1.0f);
+        int ticks = 0;
+        for (int k = 0; k < 240; k++) {
+            step_rate_kind(0, 0, 0x14, 1, 0x3e00, 1);
+            scaled(1.0f);
+            step_rate_step();
+            ticks += step_rate_tick();
+        }
+        CHECK(ticks >= 240 * 60 / 164 - 1);
+        step_rate_kind(0, 0, 0x14, 1, 0x3e00, 0);
+    }
+}
+
+static void check_whole(void) {
+    CHECK(step_rate_set(120));
+    scaled(1.0f);
+    step_rate_step();
+    int ran = 0;
+    for (int k = 0; k < 120; k++) {
+        uint32_t speed = step_rate_scale_bits(bits_of(0.75f)), was = speed;
+        CHECK(speed == bits_of(0.375f));
+        if (!step_rate_whole_begin(&speed)) {
+            ran++;
+            CHECK(speed == bits_of(0.75f) && step_rate_worth() == 64);
+            CHECK(step_rate_seconds_bits(speed) == speed);
+            if (ran == 5) speed = step_rate_scale_bits(bits_of(0.5f));   // the call changes the speed
+        }
+        step_rate_whole_end(&speed);
+        CHECK(speed == (ran == 5 && was != speed ? bits_of(0.25f) : was));
+        CHECK_EQ(step_rate_worth(), 32);
+        speed = bits_of(0.0f);   // a float the game stored elsewhere is left alone
+        if (!step_rate_whole_begin(&speed)) CHECK(speed == bits_of(0.0f));
+        step_rate_whole_end(&speed);
+        CHECK(speed == bits_of(0.0f));
+        step_rate_step();
+    }
+    CHECK_EQ(ran, 60);
+}
+
+static void check_kind(void) {
+    static const struct { uint64_t adventure, special; uint32_t kind, mode, flags; int rate; } k[] = {
+        {0, 0, 0x14, 1, 0x3e00, 120}, {0, 0, 0x14, 0xffffffffu, 0, 120}, {0, 0, 0x14, 0x10, 0, 120},
+        {1, 0, 0x14, 1, 0, 60}, {0, 1, 0x14, 1, 0, 60}, {0, 0, 0x1e, 1, 0, 60}, {0, 0, 0x14, 0x1a, 0, 60},
+        {0, 0, 0x14, 1, 0x8000, 60}, {0, 0, 0x14, 0xfffffffeu, 0, 60}, {0, 0, 0x14, 1, 0, 120}};
+    CHECK(step_rate_set(120));
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        step_rate_kind(k[i].adventure, k[i].special, k[i].kind, k[i].mode, k[i].flags, 0);
+        scaled(1.0f);
+        step_rate_step();
+        CHECK_EQ(step_rate_now(), k[i].rate);
+        CHECK_EQ(step_rate_in_match(), 1);
+    }
+}
+
+static void check_walk(void) {
+    static const int rates[] = {60, 80, 90, 96, 100, 120, 144, 160, 164, 240};
+    float want[3] = {0, 0, 0};
+    for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        CHECK(step_rate_set(rates[r]));
+        scaled(1.0f);
+        step_rate_step();
+        float place = 0, speed = 0, got[3];
+        for (int second = 0; second < 3; second++) {   // the stick held, let go, held against the end of the line
+            float push = second == 1 ? 0.0f : 0.0346f;
+            for (int k = 0; k < rates[r]; k++) {
+                float was = speed, at = place;
+                walk_step(&place, &speed, push, 12.0f);
+                if (rates[r] == 60 && second < 2) {   // the game's own sums, bit for bit
+                    float v = 0.7f * was + push, x = at + v;
+                    CHECK(!memcmp(&v, &speed, 4) && !memcmp(&x, &place, 4));
+                }
+                scaled(1.0f);
+                step_rate_step();
+            }
+            got[second] = place;
+        }
+        if (!r) memcpy(want, got, sizeof want);
+        for (int second = 0; second < 3; second++) CHECK(fabsf(got[second] - want[second]) < 0.001f);
+        CHECK(want[0] > 6.0f && want[0] < 7.0f && want[1] > want[0] && want[2] == 12.0f);
+        CHECK(speed > 0 && speed < 0.1f);   // held at the end: it leans on the line, as at 60
+    }
+    CHECK(step_rate_set(STEP_RATE_NOMINAL));
+}
+
 static void t_rate(Cpu *c) {
     (void)c;
     // a second of steps is worth exactly 3840 64ths (60 game steps) at every rate, each step one of 3840/N's two
@@ -371,6 +633,11 @@ static void t_rate(Cpu *c) {
         CHECK_EQ(step_rate_seconds_bits(0x3c888889u), 0x3c888889u);   // out of the match: the game's 1/60, bit for bit
     }
     CHECK(step_rate_set(STEP_RATE_NOMINAL));
+    check_walk();
+    check_parts();
+    check_replay();
+    check_whole();
+    check_kind();
 
     // the frame number as time: 120 steps at 120 a second move it by 60, a half each, and it never goes back
     CHECK(step_rate_set(120));
@@ -529,10 +796,12 @@ static void t_ladder(Cpu *c) {
     StepPolicy p;
     step_policy_reset(&p, 1);
     step_policy_cap(&p, 120, rates, 5);
-    // the ladder: 120, 96, 90, 80, then 60 with a picture every 1 to 4 steps
-    CHECK_EQ(p.levels, 8);
-    CHECK(p.ladder[0].rate == 120 && p.ladder[1].rate == 96 && p.ladder[3].rate == 80 && p.ladder[4].rate == 60);
-    CHECK(p.ladder[4].iv == 1 && p.ladder[7].iv == STEP_POLICY_MAX);
+    // the ladder: 120, 96, 90 and 80 with finer rates between them, then 60 with a picture every 1 to 4 steps; none
+    // between 80 and 60, half of the cap
+    static const int want[] = {120, 115, 110, 105, 100, 96, 90, 86, 83, 80, 60, 60, 60, 60};
+    CHECK_EQ(p.levels, 14);
+    for (int i = 0; i < 14; i++) CHECK_EQ(p.ladder[i].rate, want[i]);
+    CHECK(p.ladder[10].iv == 1 && p.ladder[13].iv == STEP_POLICY_MAX);
     CHECK(p.rate == 120 && p.iv == 1);
 
     // a PC that steps in 4 ms holds 120
@@ -621,11 +890,13 @@ static void t_high_caps(Cpu *c) {
     StepPolicy p;
     step_policy_reset(&p, 1);
     step_policy_cap(&p, 240, rates, n);
-    CHECK_EQ(p.levels, n + STEP_POLICY_MAX);
     CHECK_EQ(p.rate, 240);
-    for (int i = 0; i < n; i++) CHECK_EQ(p.ladder[i].rate, rates[n - 1 - i]);
-    CHECK_EQ(p.ladder[n].rate, 60);
-    CHECK_EQ(p.ladder[n].iv, 1);
+    int menu = 0;   // every rate of the menu, in order, whatever lies between
+    for (int i = 0; i < p.levels; i++)
+        if (p.ladder[i].rate > 60 && !p.ladder[i].fine) CHECK_EQ(p.ladder[i].rate, rates[n - 1 - menu++]);
+    CHECK_EQ(menu, n);
+    CHECK_EQ(p.ladder[p.levels - 4].rate, 60);
+    CHECK_EQ(p.ladder[p.levels - 4].iv, 1);
     CHECK_EQ(p.ladder[p.levels - 1].iv, 4);
     StepPace pace = {0};
     uint64_t t = 1000 * MS;
@@ -637,6 +908,60 @@ static void t_high_caps(Cpu *c) {
     CHECK_EQ(p.iv, 1);
     ladder_sim(&p, &pace, &t, 6000, 3 * MS);
     CHECK_EQ(p.rate, 240);
+}
+
+// The rates between the menu's (frame-pipeline.md#policy): a PC that can do 130 holds more than 120.
+static void t_fine_rates(Cpu *c) {
+    (void)c;
+    const int *rates;
+    int n = step_settings_rates(&rates);
+    StepPolicy p;
+    // at every cap: falling, within the cap and 60, no step over 8 % but right above a rate the cap is a multiple of,
+    // where there is no finer one
+    for (int cap = 61; cap <= 240; cap++) {
+        step_policy_reset(&p, 1);
+        step_policy_cap(&p, cap, rates, n);
+        CHECK(p.ladder[0].rate == cap && p.levels < STEP_POLICY_LEVELS);
+        for (int i = 1; i <= p.levels - STEP_POLICY_MAX; i++) {
+            int hi = p.ladder[i - 1].rate, lo = p.ladder[i].rate, whole = !p.ladder[i].fine && (cap + 1) % lo <= 1;
+            CHECK(hi > lo && lo >= 60);
+            CHECK(whole ? !p.ladder[i - 1].fine : (hi - lo) * 100 <= 8 * lo);
+        }
+    }
+    // 7.3 ms a step (137 a second) under a cap of 164: past 120 (the menu's), at a rate it holds, in one move
+    step_policy_reset(&p, 1);
+    step_policy_cap(&p, 164, rates, n);
+    StepPace pace = {0};
+    uint64_t t = 1000 * MS;
+    step_pace_next(&pace, t);
+    ladder_sim(&p, &pace, &t, 164 * 6, 4 * MS);
+    ladder_sim(&p, &pace, &t, 60, 7300000);
+    CHECK_EQ(p.rate, 132);
+    CHECK_EQ(p.ups, 1);
+    // a minute of it, each step up to 10 % off: the same rate to the end, no game time given up
+    uint64_t lost = pace.lost;
+    unsigned x = 1;
+    for (int i = 0; i < 132 * 60; i++) {
+        x = x * 1103515245u + 12345u;
+        ladder_sim(&p, &pace, &t, 1, 6570000 + (x >> 8) % 1460000);
+    }
+    CHECK(p.rate == 132 && p.ups == 1 && p.downs == 0);
+    CHECK_EQ(pace.lost, lost);
+    // cheap again: the rate that was kept, in one move past the finer ones
+    ladder_sim(&p, &pace, &t, 132 * 3, 4 * MS);
+    CHECK(p.rate == 164 && p.downs == 1);
+    // never kept anything faster (the cost from the start), then cheap: a rate of the menu at a time
+    step_policy_reset(&p, 1);
+    step_policy_cap(&p, 164, rates, n);
+    ladder_sim(&p, &pace, &t, 1200, 9 * MS);
+    CHECK_EQ(p.rate, 105);
+    for (int i = 0, was = p.rate; i < 164 * 20; i++, was = p.rate) {
+        ladder_sim(&p, &pace, &t, 1, 4 * MS);
+        int jump = 0;
+        for (int r = 0; r < n; r++) jump += rates[r] > was && rates[r] < p.rate;
+        CHECK(jump == 0);
+    }
+    CHECK_EQ(p.rate, 164);
 }
 
 // ---- step-limiter: the limiter's transitions on made-up times (step_limiter_next is pure)
@@ -797,6 +1122,7 @@ const SelfTest st_step[] = {
     {"step-ladder", NULL, t_ladder},
     {"step-back-at-once", NULL, t_back_at_once},
     {"step-high-caps", NULL, t_high_caps},
+    {"step-fine-rates", NULL, t_fine_rates},
     {"step-limiter", NULL, t_limiter},
     {"step-steady", NULL, t_steady},
     {"step-default", NULL, t_default},

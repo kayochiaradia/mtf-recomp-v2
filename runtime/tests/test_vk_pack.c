@@ -1,6 +1,7 @@
 // Self-tests of the shader pack (vk_shader_pack.c), which need no GPU: the file's reader on a pack made by
 // tools/shaders/pack.py, the record's fields, and every way a pack can be wrong or older than its folder.
 //   gfx-vk-shader-pack-lazy  a pack read lazily: only its index held, an entry read at its first use, its loose files checked then
+//   gfx-vk-shader-pack-order  the start's reads in the file's order: sorted, joined, a repeated entry read once
 //   gfx-vk-shader-pack-folder  the first shader folder's pack against its loose files, on a game's translations
 //   gfx-vk-shader-pack  a pack of two translations read back (the same bytes tests/test_shader_pack.py checks the writer
 //                       against), a loose file of another size, a cut pack, a changed header, an index out of order and
@@ -188,7 +189,12 @@ static void t_vk_shader_pack_lazy(Cpu *c) {
     int stop = 1;
     vk_pack_hold_indexed(n, &stop);
     CHECK_EQ(vk_pack_keys(&keys), 0);   // closing the window before staging
+    VkPackKey asked[4] = {0};   // one asked for twice, one the pack lacks
+    key_of(0xab, asked[0].key), key_of(0x11, asked[1].key), key_of(0xab, asked[2].key), key_of(0x22, asked[3].key);
+    CHECK_EQ(vk_pack_read_ahead(asked, 4, &stop), 0);
     stop = 0;
+    CHECK_EQ(vk_pack_read_ahead(asked, 4, &stop), PACK_BYTES - 128);   // both entries, one read, after the 128-byte index
+    CHECK_EQ(vk_pack_read_ahead(asked, 1, &stop), PACK_BYTES - 240);
     vk_pack_hold_indexed(n - 1, &stop);
     CHECK_EQ(vk_pack_keys(&keys), 0);
     vk_pack_hold_indexed(n, &stop);
@@ -372,7 +378,22 @@ static void t_vk_program_index(Cpu *c) {
     free(pair);
 }
 
+// doc: docs/dev/reference/vk-shaders.md#on-a-hard-disk
+static void t_vk_shader_pack_order(Cpu *c) {
+    (void)c;
+    VkPackSpan s[] = {{1, 100, 10}, {0, 900, 50}, {0, 100, 20}, {0, 120, 30}, {0, 100, 20}, {0, 160, 40}, {0, 110, 5}};
+    CHECK_EQ(vk_pack_order(s, 7, 10), 3);
+    CHECK(s[0].dir == 0 && s[0].off == 100 && s[0].n == 100);   // neighbours, a repeat and one inside another: one read
+    CHECK(s[1].dir == 0 && s[1].off == 900 && s[1].n == 50);
+    CHECK(s[2].dir == 1 && s[2].off == 100 && s[2].n == 10);    // another folder's pack is another file
+    VkPackSpan far[] = {{0, 111, 1}, {0, 0, 100}};
+    CHECK_EQ(vk_pack_order(far, 2, 10), 2);   // 11 bytes apart
+    CHECK_EQ(far[0].off, 0);
+    CHECK_EQ(vk_pack_order(far, 0, 10), 0);
+}
+
 const SelfTest st_vk_pack[] = {
+    {"gfx-vk-shader-pack-order", NULL, t_vk_shader_pack_order},
     {"gfx-vk-program-index", NULL, t_vk_program_index},
     {"gfx-vk-shader-pack", NULL, t_vk_shader_pack},
     {"gfx-vk-shader-pack-folder", NULL, t_vk_shader_pack_folder},

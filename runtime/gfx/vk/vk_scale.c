@@ -221,6 +221,16 @@ int vk_scale_inverse(float inv[2], VkExtent2D display, VkExtent2D render) {
     return 1;
 }
 
+// doc: docs/dev/reference/vk-backend.md#texture-detail-in-the-reduced-view
+float vk_scale_bias(VkExtent2D display, VkExtent2D render) {
+    if (!display.width || !render.width || render.width >= display.width) return 0;
+    return log2f((float)render.width / display.width);
+}
+
+float vk_scale_texture_bias(const VkRec *r, const VkTexView *v) {
+    return on_scene(r) && v->levels > 1 && !v->depth && !v->integer ? vk_scale_bias(scale.display, scale.render) : 0;
+}
+
 VkRect2D vk_scale_scissor(const VkRec *r, VkRect2D rect) {
     return on_scene(r) ? vk_scale_rect(rect, scale.display, scale.render) : rect;
 }

@@ -45,6 +45,44 @@ The thread object is signalled when the thread exits (WaitSynchronization on a t
 host thread's resources are freed when the last reference goes; the start block a new host thread reads is owned by
 that thread (it frees it), so a thread that exits at once never leaves its creator reading freed memory.
 
+### SleepThread
+
+`svcSleepThread` with a time gives the virtual core up, releases the kernel lock and sleeps on the host thread's own
+high-resolution timer (`plat_sleep_timer`), then takes the lock and a core again. Nothing ends the sleep sooner, as on
+the console: the thread is in no wait list and in no core's queue, and `CancelSynchronization` leaves its mark for the
+next WaitSynchronization. A process exit ends it with every other thread. 0, -1 and -2 yield at once.
+
+Until 2026-12-23 it was a condition wait, which Windows rounds up to whole milliseconds and to the timer resolution
+some other part of the process may or may not have raised. It stays as `--sleep-timer 0` and where Windows has no
+such timer (before Windows 10 1803); waits with a timeout that can be woken still use it. On Linux both ways are
+absolute waits on the monotonic clock; each runtime thread asks for a timer slack of 1 µs instead of 50.
+
+The approach is totk-pc-recomp's (MIT), without its spin for sleeps up to 1 ms: a spin per sleep, for many threads,
+is processor time the game's other threads want. A stand-alone program in a process that asked for no resolution
+(2026-12-23, i9-11900K, Windows 11, the PC in use; 150 to 400 sleeps each), time past the deadline:
+
+| Asked | Timer, mean / p99 | Condition wait, mean / p99 | Timer 0.5 ms short, then spin: mean, time spun a sleep |
+|---|---|---|---|
+| 1.12 ms | 0.41 / 0.89 ms | 14.5 / 15.5 ms | 0.02 ms, 0.17 ms |
+| 5.17 ms | 0.38 / 0.78 ms | 10.3 / 11.4 ms | 0.01 ms, 0.17 ms |
+| 13.5 ms | 0.35 / 0.85 ms | 2.1 / 3.2 ms | 0.01 ms, 0.20 ms |
+
+In the game something raised the resolution in the measured runs, so the gain there is smaller
+([asked against taken](#measured-and-removed)); it is not measured yet. The end-of-run line `kernel: N SleepThread
+waits ended ... late` gives it.
+
+### The recorder's poll
+
+The Vulkan [recorder thread](vk-backend.md#the-recorder-thread) polls for the next calls before it sleeps. The poll
+lasts `--vk-recorder-poll` microseconds (default 32), the clock read every 32 pauses. It was 1024 pauses, and a pause
+takes from about 10 to 140 cycles depending on the processor: 32 to 36 µs measured on the i9-11900K (about 140
+cycles each), several times less on others. 0 gives the count back. The timed poll is totk-pc-recomp's (MIT, 60 µs).
+
+`--vk-recorder-batch` is how many words of calls are published at a time: 64, or 8192 with fewer than 6 logical
+processors, where the recorder is mostly asleep and each publish wakes it (totk-pc-recomp's figure; not measured here).
+Whatever waits for the recorder publishes everything first, so the size changes no order. The end-of-run lines
+`vk record` count the polls that ended in a sleep and the wake-ups.
+
 ### Virtual cores
 
 Six virtual cores, as the console gives an application (core mask `0x3f` from the NPDM). A thread holds a core while
@@ -442,6 +480,8 @@ for 20 boots of the earlier path, none of which crashed.
 (default 1000 ms: StartThread's bound; 0 returns at once, the earlier behaviour), `thread-start-delay` (development:
 every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, `trace-svc` (`build.md#options`).
 `cpu-priority` (default `focus`): [the process priority](#the-process-priority).
+`sleep-timer` (default 1): [SleepThread](#sleepthread). `vk-recorder-poll` (default 32 µs) and `vk-recorder-batch`
+(default 0, automatic): [the recorder's poll](#the-recorders-poll).
 `wait-stats` (default off) enables the [wait counters](#wait-counters) at kernel startup.
 `mutex-spin` (default 0 µs) sets the [polling budget](#mutex-spin) at the same point. It works independently of
 `wait-stats`. The optional `mutex-spin-handoff` switch (**Poll during mutex handover**) needs a nonzero
@@ -455,6 +495,8 @@ budget. Both settings take effect after restart.
 |---|---|
 | `threads` | create, start, exit, priorities and their limits, core masks and their errors, thread ids, TLS (`TPIDRRO`, the TLR), waiting on a thread's end |
 | `thread-start` | with every new host thread held back 60 ms (`thread-start-delay`): StartThread returns with the thread on the scheduler and after the delay; with `thread-start-wait 0` before it; with a 10 ms bound at the bound, the thread still running later |
+| `sleep-thread` | SleepThread on the timer and on the condition wait: never early, the core lent to a queued thread meanwhile, a cancellation left for the next wait, 0 / -1 / -2 as yields; the median lateness on the timer under 2 ms |
+| `vk-record-poll` | the recorder's poll lasts the time asked for and ends at once on a new head |
 | `mutex` | contended ArbitrateLock/Unlock across threads, hand-over order by priority, the tag and waiters bit |
 | `mutex-owner-gone` | a thread exits holding a mutex; when its last handle is closed the thread blocked on it ends with InvalidState |
 | `wait-stats` | Two threads on one core force eight mutex hand-overs, including a wake delayed by the busy core. Checks sleep totals for all five kinds, hand-over timing, histogram counts and interval resets. |
@@ -584,6 +626,23 @@ Switched one at a time, none of these is the cause:
 | SleepThread rounding | timed sleeps per long frame | about 25, on other threads |
 | Guest memory committed on a fault | commits during the entrance | 1 to 5 ([Memory](memory.md#physical-memory)) |
 
+#### Asking for command memory only once
+
+Since 2026-12-23 a command buffer calls the game's memory callback for command memory only when it has none
+(`nvn_cmdbuf_account`, `runtime/gfx/nvn/nvn_cmdbuf.c`). Until then it called at each full chunk, as the console does,
+although the commands are recorded in host memory and never in the game's. Each call takes the allocator's lock, and
+so does each chunk freed later. The rule is mkw-recomp's (MIT, `runtime/gfx/nvn/api/nvn_api_cmd.c`). The table of
+candidates above missed it because both ports called back equally often.
+
+| Two runs each, the heavy red court, 2026-12-23, `46e6ec7` + working tree | Callback at each full chunk | Only without memory |
+|---|---|---|
+| Mutex sleeps in the load | 106,233 and 108,019 | 7,737 and 6,990 |
+| Frames of 115–141 ms at the court's entry | in both | none in the second run; three long frames in the first, which did not come back |
+
+`GetCommandMemoryUsed` stays at the chunk's size once it is full. The game only subtracts two readings of it around a
+recording and stores the difference; no use of that difference was found in its graphics code. Control memory keeps
+the console's rule, since a handle's lifetime depends on it. Self-test: `gfx-nvn-memory-callback`.
+
 #### Measured and removed
 
 Temporary switches built for these runs, each removed because it did not shorten the long frames:
@@ -610,10 +669,10 @@ kernel lock is taken again after it):
 
 ## Known problems
 
-- The players' entrance has about seven frames of 120 to 160 ms, where the earlier port has 61 to 83 ms: a lock
-  convoy on the game's command-memory allocator, about 15,000 host wake-ups a frame
-  ([Measurements](#the-entrance-convoy-against-the-earlier-port)). Why the earlier port, with the same kernel design
-  and the same guest work, catches more waiters awake is not found.
+- Until 2026-12-23 the players' entrance had about seven frames of 120 to 160 ms: a lock convoy on the game's
+  command-memory allocator. The callbacks that fed it are gone
+  ([one callback](#asking-for-command-memory-only-once)); the first run after the change still had three long frames,
+  cause not found. Why the earlier port catches more waiters awake was not found either.
 - No timer preemption or round-robin among equal priorities; a later phase adds them if a game depends on them.
 - On 2026-12-17 a run with `ipc-yield=0` and the default StartThread wait hit the startup race on core 0
   at 0.326 s. After the [startup IPC change](#creating-and-starting), 12 short boots and a full match route

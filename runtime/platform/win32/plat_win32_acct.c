@@ -102,6 +102,17 @@ int plat_exe_image(uint64_t *base, uint64_t *size) {
     return 1;
 }
 
+int plat_exe_code(uint64_t *base, uint64_t *size) {
+    const char *exe = (const char *)GetModuleHandleW(NULL);
+    const IMAGE_NT_HEADERS *nt = (const void *)(exe + ((const IMAGE_DOS_HEADER *)exe)->e_lfanew);
+    const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    *size = 0;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)   // the largest: the lifted code and the runtime's, .text
+        if ((s[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) && s[i].Misc.VirtualSize > *size)
+            *base = (uint64_t)(uintptr_t)(exe + s[i].VirtualAddress), *size = s[i].Misc.VirtualSize;
+    return *size != 0;
+}
+
 int plat_thread_stack(uint64_t *lo, uint64_t *hi) {
     ULONG_PTR l, h;
     GetCurrentThreadStackLimits(&l, &h);

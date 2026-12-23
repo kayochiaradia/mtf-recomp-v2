@@ -146,7 +146,7 @@ static void slot_image(Slot *s, uint32_t w, uint32_t h, VkFormat fmt) {
     VK_CHECK(vkCreateImage(g_vk.dev, &ci, NULL, &s->img));
     VkMemoryRequirements r;
     vkGetImageMemoryRequirements(g_vk.dev, s->img, &r);
-    if (!vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &s->a, "frame image")) rt_fatal("vk: no memory for a frame");
+    if (!vk_mem_alloc_image(&r, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &s->a, "frame image")) rt_fatal("vk: no memory for a frame");
     VK_CHECK(vkBindImageMemory(g_vk.dev, s->img, s->a.mem, s->a.off));
     s->w = w, s->h = h, s->fmt = fmt;
 }
@@ -914,6 +914,20 @@ static void window_mode(void) {
     window_size();
 }
 
+// Said here and not by the window's thread, which has no part in the log. An event can be seconds old: the driver can
+// hold this thread while a monitor is away. doc: docs/dev/reference/window.md#monitors-that-come-and-go
+static void display_events(void) {
+    static uint32_t said;   // over the whole run, like the platform's count
+    uint32_t total = plat_window_display_events();
+    for (; said != total; said++) {
+        PlatDisplayEvent e;
+        char line[96];
+        if (!plat_window_display_event(said, &e)) continue;   // too many at once: still in the report's counts
+        vk_present_display_event_text(&e, line, sizeof line);
+        rt_log("%s", line);
+    }
+}
+
 // ---- the present thread
 static Slot *next_frame(void) {   // the oldest completed frame, or NULL after 10 ms
     plat_mutex_lock(&g_lock);
@@ -1055,6 +1069,7 @@ static void present_main(void *arg) {
         if (g_win && plat_window_resized_by_hand(g_win, &dw, &dh)) vk_present_window_dragged(dw, dh);
         if (g_win) {
             window_mode();
+            display_events();
             PlatDisplay current = plat_window_display(g_win);
             int remake = __atomic_exchange_n(&g_remake, 0, __ATOMIC_ACQ_REL);
             if (g_swap && (remake || vk_present_display_changed(&g_display, &current))) {

@@ -25,6 +25,7 @@ Layer: above `sdk` and `input`, below `app` (`ARCHITECTURE.md` section 3). The r
 | `nvn_texture.c`, `nvn_layout.c/.h` | Textures and the builder's storage questions; the block-linear layout (ported, `THIRD_PARTY_NOTICES.md`) |
 | `nvn_shader.c` | Programs and shaders: checks, keys, the shader dump |
 | `nvn_cmdbuf.c/.h`, `nvn_cmdrec.c` | Command buffers, their memory accounting and handles; recording and decoding commands by signature |
+| `nvn_stream.c/.h` | Who holds a finished recording's bytes, lending them to the back end, `nvn-share`, the bytes and times of the report |
 | `nvn_wide.c` | What the runtime records in a picture wider than 16:9: the films' black bars and a banner's words (`docs/dev/reference/vi.md#wide-pictures`) |
 | `nvn_queue.c`, `nvn_sync.c`, `nvn_window.c`, `nvn_work.h` | Submitting, fences and syncs, the window's textures and presents, the work lock |
 | `nvn_pace.c`, `nvn_pace.h` | The window's 60 Hz display slots of its presents, placed by the `slot-phase` setting (`frame-pipeline.md#pacing`) |
@@ -227,7 +228,7 @@ tables only and are never held across a wait.
 
 ## How to test
 
-Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
+Self-tests `gfx-nvn-pools`, `gfx-nvn-submit`, `gfx-nvn-submit-lifetime`, `gfx-nvn-memory-callback`, `gfx-nvn-programs`, `gfx-nvn-window`, `gfx-capture`,
 `gfx-sdk-overrides`, `gfx-nvn-procs` (`runtime/tests/test_gfx.c`); `tests/test_gfx_tools.py` for the capture reader
 and the names check; `gfx-nvn-gpu-window` (the window's ranges given out again). Vulkan: `gfx-vk-swizzle`, `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-window-closed`, `gfx-vk-cache-autosave`, `gfx-vk-shader-by-key`, `gfx-vk-view-ids`, `gfx-vk-prewarm`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` (`runtime/tests/test_vk.c`;
 `docs/dev/reference/vk-backend.md#how-to-test-it`), `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`,

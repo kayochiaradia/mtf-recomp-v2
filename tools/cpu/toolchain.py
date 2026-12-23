@@ -68,6 +68,13 @@ def code_opts(spec: str = '') -> dict[str, bool]:
     return out
 
 
+def opt_suffix(opts: dict[str, bool]) -> str:
+    """What a build with options away from their defaults adds to its folders' and program's names: '' for the
+    defaults, else -name for an option turned on, -no-name for one turned off."""
+    return ''.join(f'-{name}' if opts[name] else f'-no-{name}'
+                   for name, (_kind, _what, default) in CODE_OPTS.items() if opts[name] != default)
+
+
 def opt_defines(opts: dict[str, bool]) -> list[str]:
     """-D flags of the 'define' code options (runtime and generated C alike)."""
     return [f'-D{what}={int(opts[name])}' for name, (kind, what, _d) in CODE_OPTS.items() if kind == 'define']

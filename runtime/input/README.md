@@ -26,11 +26,11 @@ Layer: beside `sdk` (`ARCHITECTURE.md` section 3); `hid.c` includes `npad.h` and
 | `pad_sdl.c` | SDL3 loaded at run time on a thread of its own ("gamepads"): hot-plug, readings every 2 ms, rumble and player numbers applied, unknown joysticks' fallback mapping, identities, RenHDrum's HD rumble on one controller, the player options settled once the start's gamepads are found; `--list-controllers`' lines |
 | `pad_script.c` | The scripted Pro Controller: `--pad-script <file>[;<file>...]`, steps by time since the run started (buttons, sticks, motion, OFF) |
 | `pad_keyboard.c` | The keyboard of the game's window as a Pro Controller |
-| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; input's part of the settings (`input_settings`: the players' and keys' checks, npad's applier); the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`, `input_wait_start_controllers`) |
+| `input.c/.h` | The devices of a run, from the options; the player options parsed and checked; input's part of the settings (`input_settings`: the players' and keys' checks, npad's applier); the start of the sampling; `--list-controllers`; player 1's controller for the button icons (`input_player1_look`, `input_look_observe`) |
 
 Self-tests: `input-pad-script`, `input-maps`, `input-hid-shmem`, `input-players`, `input-six-axis`,
 `input-joycons`, `input-stand-in`, `input-families`, `input-rumble`, `input-hd-routing`, `input-hid-service`, `input-choices`,
-`input-session-order`, `input-look`, `input-short-presses`, `input-filter-disconnect` (`runtime/tests/test_input.c`), `input-dsu-packets`, `input-dsu-client`
+`input-session-order`, `input-look`, `input-on-read`, `input-ask`, `input-short-presses`, `input-filter-disconnect` (`runtime/tests/test_input.c`), `input-dsu-packets`, `input-dsu-client`
 (`runtime/tests/test_dsu.c`), `input-switch2-*` (`runtime/tests/test_switch2.c`).
 
 ## Locks and threads
@@ -43,6 +43,9 @@ gamepads thread adds and removes devices (`npad_device_add`, `npad_device_remove
 platform's key state and focus are atomic. The observer lock protects key callback lifetime. The npad
 lock protects the input filter and its context. The UI takes its pad lock inside that filter and
 releases it before waking its thread. An idle SDL wait takes only its own lock.
+With `input-on-read` the game's thread makes rounds too (`npad_read`): it first waits for the gamepads thread, at most
+1 ms and with no lock of ours held (that thread may need `npad.c`'s), then takes `npad.c`'s lock as the
+sampling thread does.
 
 | State | Owner | Read by |
 |---|---|---|
@@ -51,6 +54,7 @@ releases it before waking its thread. An idle SDL wait takes only its own lock.
 | a keyboard key's state | the platform's window (`plat_key_set`) | the sampling thread consumes presses (`plat_keys_sample`), the UI reads held keys (`plat_key_down`) |
 | the window's focus | the platform's window | the gamepads and sampling threads (`plat_input_session`) |
 | the wait for the next scan with no open pads | `pad_sdl.c`, under `idle_lock` alone, no nested locks | the exit path sets the atomic stop request and tries the lock to wake the worker |
+| the readings the game asks for (`GpAsk`) | atomics (`pad_gamepad.c`); `idle_lock` only to wake the worker | the game's thread asks, the gamepads thread answers |
 | SDL and the open gamepads | the gamepads thread (`pad_sdl.c`) | nobody else; `--list-controllers` uses SDL on the main thread instead |
 | a gamepad's last reading, its rumble and player-number requests | `pad_sdl.c`, under its lock | the sampling thread (through the device) |
 | the DSU server's last readings | `pad_dsu.c`, under its lock | the sampling thread (`dsu_motion`) |

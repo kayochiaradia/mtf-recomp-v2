@@ -39,6 +39,22 @@ uncommitted page faults, the fault hook (on the faulting thread) commits the 2 M
 the page is mapped, and the access runs again. An access to a page the books do not map stays a fault (a crash
 report, exit 78).
 
+### Waiting for memory
+
+Windows refuses memory past the commit limit (RAM plus page file) while it makes a page file it manages larger, and on
+some drivers video memory counts towards the same limit. For a moment every request of the process can fail, and the
+same one succeeds a little later. A refused commit therefore waits (`core/base/mem_wait.c`): it is tried again every
+10 ms for at most `--mem-wait` seconds (default 30), then fails exactly as before (the message and exit code 70, or the
+crash report of a first use). Only a refusal for want of memory waits (`plat_mem_short`: `ERROR_COMMITMENT_LIMIT`,
+`ERROR_NOT_ENOUGH_MEMORY`, `ERROR_NO_SYSTEM_RESOURCES`; `ENOMEM` on Linux); any other fails at once. Each wait writes one
+log line when it is over: what was asked for, how long it took, whether it was given, and the PC's commit figures.
+
+It covers every commit of `mem.c`, first uses included (the wait is then in the fault handler of the thread that touched
+the page, and the books are read again at each try), a texture's memory and an upload arena's host memory (`vk_mem.c`,
+which also gives its spare upload chunks back at each try). The caller keeps its locks: during a wait under the books'
+lock the other memory SVCs wait too. The dispatch tables' commit (`cpu/dispatch.c`) and `malloc` do not wait. The method
+is totk-pc-recomp's `oom.c`. Not seen on a real shortage yet: the self-tests refuse requests on purpose.
+
 ### Bounded reservations
 
 On Windows, `--vk-pool-run-break 1` (the default since 2026-12-22) reserves each fixed guest region at start as adjacent private reservations of
@@ -290,6 +306,9 @@ Measured on the boot to the NRO capture: 21 MapPhysicalMemory, 7 MapMemory and 6
 (`#the-fast-check`); books asks the books under their lock every time, as before 2026-12-11. `trace-svc` logs every
 memory SVC (`build.md#options`).
 
+`--mem-wait SECONDS` (`MTF_MEM_WAIT`, 0 to 120, default 30): how long refused memory is asked for again
+(`#waiting-for-memory`); 0 ends the run at once, as before 2026-12-23.
+
 `--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 1, Advanced → GPU memory, read at start): the guest
 regions as 16 MiB host reservations on Windows (`#bounded-reservations`); no effect on Linux.
 [GPU import measurements](vk-memory.md#bounded-host-imports).
@@ -304,6 +323,7 @@ test_memory.c`:
 | `memory-pool-blocks` (Windows; run it with `--vk-pool-run-break 0` and `1`, the gate runs the default, 1) | Three pieces of alias pages mapped 2 MiB at a time: one guest mapping; one committed host run per piece (1) or one run (0); the exact written pages on both sides of both boundaries before and after a reset, and over one boundary; a stack move over two boundaries; a protection refused past a boundary leaves the page before it writable; unmapped pages read zero when mapped again |
 | `memory-blocks-twin` (Windows, whatever the option says) | A region divided by `plat_mem_reserve_blocks` and one reservation of the same size given the same calls: runs end at every boundary on the divided one only; commits, exact written pages (whole, over two boundaries with reset, what the reset left), protections (one refused at an uncommitted page past a boundary, the page before it still writable), zero after a decommit, a file written from and read into one buffer over a boundary, the committed bytes: the same answers on both |
 | `memory-block-fallback` (Windows) | A refused half (32 KiB halves: a reservation starts at a multiple of 64 KiB): the pair reserved whole, still tracked; an address taken in a later pair: the region refused, its owner keeps it, the earlier pieces given back |
+| `memory-wait` | `mem_wait`: done at once, done at the fourth try, refused for another reason (no further try), refused to the end of a 1 s bound, no wait with 0; on Windows a commit at an address nobody reserved is not a shortage |
 | `memory-physical` | MapPhysicalMemory in the alias region (2 MiB at alias + 0x10000000), contents kept, GetInfo 7 used memory, unmap, zero on remap |
 | `memory-heap-query` | QueryMemory: the heap Normal RW where GetInfo puts it, Free past its end, a module's code Code RX, the end of the space Inaccessible |
 | `memory-permission` | SetMemoryPermission and SetMemoryAttribute on module data, the lock, the errors |
@@ -326,5 +346,5 @@ test_memory.c`:
 
 ## Code files
 
-`runtime/core/memory/mem.c`, `mem.h`; `runtime/platform/win32/plat_win32_mem.c`,
+`runtime/core/memory/mem.c`, `mem.h`; `runtime/core/base/mem_wait.c`, `mem_wait.h`; `runtime/platform/win32/plat_win32_mem.c`,
 `runtime/platform/linux/plat_linux_mem.c`; `runtime/tests/test_memory.c`.

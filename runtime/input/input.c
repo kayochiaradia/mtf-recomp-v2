@@ -93,7 +93,7 @@ void input_start(void) {
     } else if (strcmp(kb, "off")) {
         rt_say("input: keyboard=\"%s\" is none of player1, own, off: the keyboard is off", kb);
     }
-    if (!pad_sdl_start()) npad_choices_settle(0);   // no gamepads to wait for
+    if (!pad_sdl_start()) npad_choices_settle();   // no gamepads to wait for
     npad_start();
 }
 
@@ -192,13 +192,3 @@ void input_player1_look(InputLook *out) {
 int input_look_observe(void (*fn)(void *ctx), void *ctx) { return npad_look_observe(fn, ctx); }
 
 uint64_t input_idle_ns(void) { return npad_idle_ns(); }
-
-// The font is chosen once. After discovery an idle keyboard feeder leaves time for Bluetooth to reconnect.
-int input_wait_start_controllers(unsigned timeout_ms) {
-    uint64_t end = plat_now_ns() + (uint64_t)timeout_ms * 1000000u;
-    while (!npad_start_look_ready()) {
-        if (plat_now_ns() >= end) return 0;
-        plat_sleep_ns(2000000u);
-    }
-    return 1;
-}

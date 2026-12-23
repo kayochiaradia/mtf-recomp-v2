@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "ボタンアイコン",
   "setting.button-glyphs.help": "ゲームが画面に表示するボタンの絵柄です。",
   "setting.button-glyphs.choice.auto": "自動",
-  "setting.button-glyphs.choice.auto.help": "ゲーム開始時のプレイヤー1のコントローラーに合わせます。任天堂のコントローラーのときや、コントローラーがないときはSwitchのボタンになります。",
+  "setting.button-glyphs.choice.auto.help": "プレイヤー1が使っているコントローラーやキーボードに合わせます。任天堂のコントローラーのときや、コントローラーがないときはSwitchのボタンになります。",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "どのコントローラーでも、本体と同じSwitchのボタンを表示します。",
   "setting.button-glyphs.choice.xbox": "Xbox",

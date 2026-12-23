@@ -34,6 +34,9 @@ typedef struct {
     // back end may leave out of a step without one (frame-pipeline.md#light-replay). Not in a capture.
     uint64_t step;
     int no_picture;
+    // Who holds s.ops: a back end that reads them after submit returns keeps the owner instead of copying them
+    // (gfx_stream_keep). NULL: the bytes are only there during submit.
+    struct NvnRec *owner;
 } GfxSubmit;
 typedef struct {
     uint64_t window, frame;      // window serial; presents of that window so far
@@ -104,6 +107,12 @@ const NvnTexView *gfx_texview(uint32_t id);
 const uint8_t *gfx_sampler(uint32_t id);
 const GfxShader *gfx_shader(uint64_t id);
 uint64_t gfx_now_ns(void);
+// A submission's records lent to the back end (nvn_stream.c): inside submit, keep holds them; the same bytes stay at
+// s.ops until drop, from any thread, once for each keep. check: nvn-share 2 compares them with the copy made at the
+// submission (when: what has just read them, for the log). doc: docs/dev/reference/frame-pipeline.md#the-copies-of-a-recording
+void gfx_stream_keep(struct NvnRec *owner);
+void gfx_stream_check(const struct NvnRec *owner, const char *when);
+void gfx_stream_drop(struct NvnRec *owner);
 // Who answers these queries: the front end (default), or the replayer of a capture (runtime/gfx/replay), which plays the
 // front end's part without the game. Set before the back end is made; NULL restores the front end.
 typedef struct {

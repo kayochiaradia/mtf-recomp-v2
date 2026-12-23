@@ -68,8 +68,11 @@ Each guest function becomes `void f_<address>(Cpu *c)` over the guest CPU state 
 - **Calls** are C calls; a branch to another function is a tail call (`__attribute__((musttail))`).
 - **Flags** live in function-local variables (`recomp/flags.py`) and **the 6 most used registers** in C locals
   (`recomp/regs.py`); both are written back to the `Cpu` wherever the runtime can look (calls, exits, SVCs).
-- **A loop without calls** gets a compiler barrier on its back-edge, so a load another thread changes is read again
-  on every pass.
+- **A backward branch** gets a compiler barrier, so a load another thread changes is read again on every pass of the
+  loop. Loops with a call get it too: when a pass can jump over the call, clang may reuse the last pass's load on it,
+  and a guest thread then waits on a stale value (a small loop of that shape compiled so with the build's flags). It
+  showed no clear cost in matches (98.9 against 100.7, 105.0 against 107.6 and 129.3 against 118.5 frames per second).
+  A branch that closes a spin wait calls `rt_spin_gate` instead.
 
 ### Jump tables
 

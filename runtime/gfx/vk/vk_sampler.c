@@ -5,6 +5,7 @@
 // in bytes 36..39. A shader samples a depth texture with comparison only through a Shadow sampler type, so the
 // comparison is on exactly when the shader's type says so (Vulkan leaves a comparing sampler on a colour image
 // undefined).
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,7 @@ static VkBorderColor nearest_border(const float c[4]) {
     return c[0] + c[1] + c[2] < 1.5f ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
 }
 
-static VkSampler make(uint32_t id, int shadow, int boost) {
+static VkSampler make(uint32_t id, int shadow, int boost, float bias) {
     const uint8_t *b = gfx_sampler(id);
     if (!b) {   // 0: no sampler bound (a texture slot the draw does not use); else a state never described
         if (id) rt_log("vk sampler: sampler state %u is unknown: a default sampler is used", id);
@@ -50,7 +51,7 @@ static VkSampler make(uint32_t id, int shadow, int boost) {
     ci.minFilter = vk_state_min_filter((int)vk_state_field(VKS_SMP_MIN, b), &ci.mipmapMode, &mip);
     ci.minLod = f32(b, 0), ci.maxLod = mip ? f32(b, 4) : 0.25f;   // 0.25: Vulkan's "no mipmaps" (spec's note)
     if (ci.maxLod < ci.minLod) ci.maxLod = ci.minLod;
-    ci.mipLodBias = vk_state_lod_bias(f32(b, 8), g_vk.caps.limits.maxSamplerLodBias);
+    ci.mipLodBias = vk_state_lod_bias(f32(b, 8) + bias, g_vk.caps.limits.maxSamplerLodBias);
     float aniso = f32(b, 12);
     // doc: docs/dev/reference/vk-backend.md#optional-scene-quality
     if (boost && mip && ci.maxLod > 0 && ci.minFilter == VK_FILTER_LINEAR && ci.magFilter == VK_FILTER_LINEAR &&
@@ -96,8 +97,10 @@ static VkSampler make(uint32_t id, int shadow, int boost) {
     return s;
 }
 
-VkSampler vk_sampler(uint32_t id, int shadow, int boost) {
-    uint64_t key = (uint64_t)id << 2 | (boost ? 2u : 0u) | (shadow != 0);
+VkSampler vk_sampler(uint32_t id, int shadow, int boost, float bias) {
+    // the reduced view's bias in 64ths of a level (vk_scale_bias), one or two values in a run
+    int steps = (int)lroundf(-bias * 64);
+    uint64_t key = (uint64_t)(steps & 0xffff) << 40 | (uint64_t)id << 2 | (boost ? 2u : 0u) | (shadow != 0);
     if ((g_n + 1) * 2 > g_cap) {   // grow the open-addressed table
         uint32_t cap = g_cap ? g_cap * 2 : 256;
         Entry *t = calloc(cap, sizeof *t);
@@ -112,7 +115,7 @@ VkSampler vk_sampler(uint32_t id, int shadow, int boost) {
     }
     uint32_t j = (key * 0x9E3779B1u) & (g_cap - 1);
     while (g_tab[j].s && g_tab[j].key != key) j = (j + 1) & (g_cap - 1);
-    if (!g_tab[j].s) g_tab[j] = (Entry){key, make(id, shadow, boost)}, g_n++;
+    if (!g_tab[j].s) g_tab[j] = (Entry){key, make(id, shadow, boost, (float)-steps / 64)}, g_n++;
     return g_tab[j].s;
 }
 

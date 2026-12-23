@@ -2,6 +2,7 @@
 // not made when the pool was) and vk_pool_copy.c (copy mode, for a driver without host import). Only these include it.
 // g_pool_lock is held for every access to the table unless said. doc: docs/dev/reference/vk-memory.md#pools
 #pragma once
+#include "vk_hold.h"
 #include "vk_int.h"
 
 typedef struct VkWrote { uint64_t from, to; } VkWrote;
@@ -31,7 +32,9 @@ typedef struct {
     uint64_t id;               // the creation number: with lo, finds the entry again after the lock was let go
     uint64_t *rg;              // sync use or lazy: a bit per 64 KiB granule the job being recorded reads through
                                // the mirror (asked for its written pages after the recording, then cleared)
-    uint64_t *filled;          // lazy: granules copied at least once, stored after rg in the same allocation
+    uint64_t *asked;           // granules already brought up to date for job asked_job (after rg, same allocation)
+    uint64_t asked_job;
+    uint64_t *filled;          // lazy: granules copied at least once, stored after asked in the same allocation
     int fill;                  // --vk-mirror-early: made while a job that reads it was recorded; copied whole before
                                // the first job that reads it through the mirror runs (refresh_read)
     int ahead;                 // --vk-mirror-ahead: made at a present, not read through the mirror yet (counts in
@@ -88,7 +91,7 @@ void vk_pool_copy_end(uint32_t copies);   // the end line (copy mode only) and t
 // ---- vk_pool_small.c: small results in copies of ours (vk-backend.md#frame-overlap)
 void vk_pool_small_begin(uint64_t job);   // a job's start, g_pool_lock not held
 int vk_pool_small_use(const uint8_t *host, uint64_t n, VkSpan *out);
-int vk_pool_small_wrote(uint8_t *host, uint64_t n);
+VkHoldWhy vk_pool_small_wrote(uint8_t *host, uint64_t n);   // WHY_NONE: the job need not be held for it
 void vk_pool_small_mixed(const uint8_t *host, uint64_t n);
 void vk_pool_small_up(VkCommandBuffer cb, VkArena *arena);
 void vk_pool_small_drop(const uint8_t *lo, const uint8_t *hi);

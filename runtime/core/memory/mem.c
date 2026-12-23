@@ -16,6 +16,7 @@
 #include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "base/mem_account.h"
+#include "base/mem_wait.h"
 #include "base/result.h"
 #include "dispatch.h"
 #include "platform/platform.h"
@@ -203,10 +204,21 @@ static void must(int ok, const char *what, uint64_t a, uint64_t n) {
     }
 }
 
+// plat_mem_commit, waiting while the host is short of memory. doc: docs/dev/reference/memory.md#waiting-for-memory
+typedef struct { uint64_t a, n; } Commit;
+static int commit_try(void *arg) {
+    const Commit *c = arg;
+    return plat_mem_commit(c->a, c->n) ? MEM_TRY_OK : plat_mem_short() ? MEM_TRY_SHORT : MEM_TRY_FAILED;
+}
+static int commit(uint64_t a, uint64_t n) {
+    Commit c = {a, n};
+    return mem_wait("a commit of the game's memory", n, commit_try, &c);
+}
+
 // ---- modules
 int mem_module_commit(uint64_t base, uint64_t size) {
     if (!inside(base, size, mods_lo, mods_hi - mods_lo) || nmods == MAX_MODULES) return 0;
-    return plat_mem_commit(base, size);
+    return commit(base, size);
 }
 
 void mem_module_seal(const char *name, uint64_t base, uint64_t text_end, uint64_t data_off, uint64_t size,
@@ -442,8 +454,8 @@ static uint32_t page_move(int unmap, int code, uint64_t dst, uint64_t src, uint6
                 goto out;
             }
         // the source may be lazily uncommitted; commit it here, under the lock, where a fault would also be served
-        must(plat_mem_commit(src, n), "moved pages' source", src, n);
-        must(plat_mem_commit(dst, n), "moved pages", dst, n);
+        must(commit(src, n), "moved pages' source", src, n);
+        must(commit(dst, n), "moved pages", dst, n);
         memcpy((void *)(uintptr_t)dst, (const void *)(uintptr_t)src, n);
         lent_set(src, n);
         must(plat_mem_protect(src, n, PLAT_PROT_NONE), "moved pages' source", src, n);
@@ -462,7 +474,7 @@ uint64_t mem_map_main_stack(uint64_t n) {
     n = align_up(n, PAGE);
     uint64_t dst = REGIONS[R_STACK].base + REGIONS[R_STACK].size - n;
     plat_mutex_lock(&g_lock);
-    must(plat_mem_commit(dst, n), "main thread stack", dst, n);
+    must(commit(dst, n), "main thread stack", dst, n);
     stack_maps[nstack_maps++] = (StackMap){dst, 0, n, 0, SM_STACK, 0};
     plat_mutex_unlock(&g_lock);
     return dst + n;
@@ -500,7 +512,7 @@ uint32_t mem_map_shared(uint64_t a, uint64_t n, uint32_t perm, const void *conte
     if (!shm_free(a, n)) r = R_INVALID_CURRENT_MEMORY;
     else if (nshm_maps == MAX_SHM_MAPS) r = R_OUT_OF_RESOURCE;
     if (!r) {
-        must(plat_mem_commit(a, n), "shared memory", a, n);
+        must(commit(a, n), "shared memory", a, n);
         memcpy((void *)(uintptr_t)a, contents, n);
         if (perm != MEM_PERM_RW) must(plat_mem_protect(a, n, PLAT_PROT_READ), "shared memory", a, n);
         shm_maps[nshm_maps++] = (ShmMap){a, n, perm, 0};
@@ -585,7 +597,7 @@ uint32_t mem_transfer_lock(uint64_t a, uint64_t n, uint32_t owner_perm) {
         if (stack_maps[i].src && overlaps(a, n, stack_maps[i].src, stack_maps[i].size)) r = R_INVALID_CURRENT_MEMORY;
     if (!r && nstack_maps == MAX_STACK_MAPS) r = R_OUT_OF_RESOURCE;
     if (!r) {
-        must(plat_mem_commit(a, n), "transfer memory", a, n);   // lazily committed heap pages
+        must(commit(a, n), "transfer memory", a, n);   // lazily committed heap pages
         lent_set(a, n);   // its mapping (SM_TM_MAP) has the same source: covered by this one
         must(plat_mem_protect(a, n, PLAT_PROT_NONE), "transfer memory", a, n);
         stack_maps[nstack_maps++] = (StackMap){0, a, n, MEM_NORMAL, SM_TM_LOCK, 0};
@@ -625,7 +637,7 @@ uint32_t mem_transfer_map(uint64_t dst, uint64_t src, uint64_t n) {
     else if (!shm_free(dst, n)) r = R_INVALID_CURRENT_MEMORY;
     else if (nstack_maps == MAX_STACK_MAPS) r = R_OUT_OF_RESOURCE;
     if (!r) {
-        must(plat_mem_commit(dst, n), "transfer memory mapping", dst, n);
+        must(commit(dst, n), "transfer memory mapping", dst, n);
         must(plat_mem_protect(src, n, PLAT_PROT_RW), "transfer memory", src, n);
         memcpy((void *)(uintptr_t)dst, (const void *)(uintptr_t)src, n);
         must(plat_mem_protect(src, n, PLAT_PROT_NONE), "transfer memory", src, n);
@@ -699,32 +711,37 @@ static void ready_set(uint64_t c, uint64_t gen) {
     if (__atomic_load_n(&g_unmap_gen, __ATOMIC_SEQ_CST) != gen) bit_clear(g_ready, c);
 }
 
-int mem_fault_retry(uint64_t addr) {
+static int fault_commit(void *arg) {   // MEM_TRY_*; the books read again at each attempt: they may change meanwhile
+    uint64_t addr = *(const uint64_t *)arg;
     uint64_t gen = __atomic_load_n(&g_unmap_gen, __ATOMIC_SEQ_CST);
     uint64_t hb = REGIONS[R_HEAP].base, hs = __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE);
     if (addr - hb < hs) {
         uint64_t lo = (addr - hb) & ~(CHUNK - 1), hi = lo + CHUNK < hs ? lo + CHUNK : hs;
         int ok = plat_mem_commit(hb + lo, hi - lo);
-        if (ok && hi - lo == CHUNK) ready_set(lo / CHUNK, gen);   // the heap's chunks come first
-        return ok;
+        if (!ok) return plat_mem_short() ? MEM_TRY_SHORT : MEM_TRY_FAILED;
+        if (hi - lo == CHUNK) ready_set(lo / CHUNK, gen);   // the heap's chunks come first
+        return MEM_TRY_OK;
     }
     uint64_t ab = REGIONS[R_ALIAS].base;
     if (addr - ab < REGIONS[R_ALIAS].size) {
         uint64_t p = (addr - ab) / PAGE;
-        if (!__atomic_load_n(&alias_pages[p], __ATOMIC_ACQUIRE)) return 0;
+        if (!__atomic_load_n(&alias_pages[p], __ATOMIC_ACQUIRE)) return MEM_TRY_FAILED;
         uint64_t c0 = p & ~(CHUNK / PAGE - 1), lo = p, hi = p + 1;
         while (lo > c0 && __atomic_load_n(&alias_pages[lo - 1], __ATOMIC_ACQUIRE)) lo--;
         while (hi < c0 + CHUNK / PAGE && __atomic_load_n(&alias_pages[hi], __ATOMIC_ACQUIRE)) hi++;
         int ok = plat_mem_commit(ab + lo * PAGE, (hi - lo) * PAGE);
+        if (!ok) return plat_mem_short() ? MEM_TRY_SHORT : MEM_TRY_FAILED;
         // ready only when this run holds every mapped page of the chunk (another run would still be uncommitted)
-        int all = ok;
+        int all = 1;
         for (uint64_t q = c0; all && q < c0 + CHUNK / PAGE; q++)
             all = (q >= lo && q < hi) || !__atomic_load_n(&alias_pages[q], __ATOMIC_ACQUIRE);
         if (all) ready_set((HEAP_PAGES + c0) / CHUNK_PAGES, gen);
-        return ok;
+        return MEM_TRY_OK;
     }
-    return 0;
+    return MEM_TRY_FAILED;
 }
+
+int mem_fault_retry(uint64_t addr) { return mem_wait("a first use of the game's memory", CHUNK, fault_commit, &addr); }
 
 // 1: [a, a+n) is heap, mapped alias or module memory the guest may use that way, committed; -1: the books decide.
 static int fast_ok(uint64_t a, uint64_t n, int write) {
@@ -980,7 +997,7 @@ uint64_t mem_kernel_alloc(uint64_t size) {
         }
         a = base + kbump;
         uint64_t c0 = a & ~(PAGE - 1), c1 = align_up(a + size, PAGE);
-        must(plat_mem_commit(c0, c1 - c0), "kernel region", c0, c1 - c0);
+        must(commit(c0, c1 - c0), "kernel region", c0, c1 - c0);
         kbump += size;
     }
     memset((void *)(uintptr_t)a, 0, size);

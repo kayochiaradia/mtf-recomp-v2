@@ -74,12 +74,72 @@ This processor lacks AVX (with the operating system's YMM state), AVX2, BMI1, BM
 (`docs/research/lifter-speed-references.md`) and is on by default only where it measured better (`lifter.md#speed`).
 An option is either LLVM flags for the generated C, probed once per build with the build's own clang command (a clang
 that refuses them compiles without them and the build prints a note), or a macro of `runtime/cpu` set to 1 or 0 for
-the runtime and the generated C alike. A changed option changes the flags hash of the objects it reaches, so they are
-rebuilt.
+the runtime and the generated C alike. A build with an option away from its
+default is a program of its own, named after what changed (`mtf-recomp-no-light-passes.exe`; `--no-pgo` adds `-nopgo` at
+the end), with its own objects and kit: the normal program, its kit and the launcher stay as they were.
 
 | Option | Kind | Default | What it does |
 |---|---|---|---|
 | `light-passes` | LLVM flags | on | `-O1` without LLVM's optional module passes (the inliner, ipsccp, globalopt, function-attrs and others: `LIGHT_PASSES`), mkw-recomp f3ed691; needs LLVM 22 or later. `runtime/cpu/cpu.h`'s helpers are `always_inline` whatever the option, so they stay expanded without the inliner. Measured (`lifter.md#speed`): 0.43 % less code, the 209 generated objects compile in 78.6 s instead of 89.3 s, CPU time the same within the runs' spread |
+
+Tried and removed, 2026-12-23: the generated C at `-O2` with the `Cpu` pointer `restrict` in the generated functions
+(SavageWindRecomp's `GENOPT` and `CPU_OWN`). 11 % fewer loads in six sample files, but no gain in the game: 120.7
+against 122.1, 114.6 against 134.6 and 135.7 against 130.7 frames per second in three matches, with the slowest 1 % of
+frames worse in two of them.
+
+### The profile
+
+(PGO.) The runtime is compiled with an execution profile: how often each function and branch of `runtime/` ran while
+the game was played. clang then lays the hot paths out straight, inlines the hot calls and moves the branches that
+never ran away from them. The profile is `tools/build/runtime.proftext`; while there is none, the build is the plain
+`-O2` one. The way of working is SavageWindRecomp's (MIT), whose runtime measured 17 to 28 % more frames per second
+from it (`tools/pgo/README.md` there); this project's gain is not measured yet.
+
+**What it covers.** Only our own C. Never instrumented, and never compiled with a profile: the generated game code and
+the glue (an installation compiles both, with the flags of `kit.json`), the synthetic guest, RenHDrum's bridge,
+`ui_stb.c`, the self-tests, and `cpucheck.c` (it runs before the CPU is checked). The file holds function names (a
+static function as `file.c:name`), a hash of each one's control flow and counters: no path, nothing of the game.
+`--pgo-merge` refuses to store a file that names a generated function or holds a path.
+
+**Three builds** of the same sources, each with its own objects, kit and program; the generated code, the same in all
+three, is compiled once, in the normal build's object folder:
+
+| Command | Program (`build/bin/avx2/`) | The runtime |
+|---|---|---|
+| `build.py` | `mtf-recomp.exe` | with the stored profile; what an installation and a release get |
+| `build.py --no-pgo` | `mtf-recomp-nopgo.exe` | without it, for comparisons |
+| `build.py --pgo-train` | `mtf-recomp-pgotrain.exe` | instrumented: slower, writes the profile as it ends |
+
+The two variants name themselves in the log (`avx2-nopgo`, `avx2-pgotrain`), and do not touch the normal program, its
+kit (the one `tools/release/make_release.py` packs) or the launcher.
+
+**Making a profile.**
+
+1. `uv run python tools/build/build.py --pgo-train`
+2. Play with `build/bin/avx2/mtf-recomp-pgotrain.exe`, with the settings the game is played with: the menus, whole
+   matches in several modes, the loads between them. End it normally (its window, the game's own exit, `--seconds`,
+   the watchdog). Each run writes `build/pgo/raw/runtime-<process id>.profraw`; a program killed from outside writes
+   nothing. `plat_exit` ends the process without atexit handlers, where clang's profile runtime writes, so in this
+   build it writes the file first (`runtime/platform/plat_profile.h`, `MTF_PGO_TRAIN`).
+3. `uv run python tools/build/build.py --pgo-merge`: merges the runs of the current training program (or the files
+   named after the option) into `tools/build/runtime.proftext`, in place of the old one: SavageWindRecomp measured a
+   merge of an old and a new profile slower than the new one alone.
+4. `uv run python tools/build/build.py`: every object of the runtime is compiled again, because its flags name the
+   profile by its hash (`build/pgo/runtime-<hash>.profdata`, the binary form each build makes with its own LLVM).
+
+**What it does to code the training did not reach.** A function that never ran is left out of the file (`-sparse`) and
+compiled as without a profile, not as cold code: an option, a controller or a GPU maker the training did not use
+loses nothing. A branch that never ran inside a function that did is treated as cold.
+
+**When to train again.** A function whose branches changed since loses its counts and is compiled as without a
+profile; the build says nothing about it (`-Wno-profile-instr-out-of-date`, `-Wno-profile-instr-unprofiled`). Train
+again after work on the hot paths (`runtime/gfx/vk`, `runtime/gfx/nvn`, `runtime/core/kernel`) and before a release.
+`#ifdef MTF_PGO_TRAIN` must not add a branch to a function that is measured: the hash would not match.
+
+The training counters are atomic (`-fprofile-update=atomic`: many threads run this code) and the targets of indirect
+calls are not recorded (they are mostly generated functions). Linux: the same options; Ubuntu's `llvm` package brings
+`llvm-profdata`, without which the build says so and goes on without the profile. Clang 18 there reads the profile
+made on Windows; a function it hashes differently is compiled as without one.
 
 ### Third-party libraries
 
@@ -366,7 +426,10 @@ Build (`tools/build/build.py`):
 | `--jobs N` | logical processors | parallel compiles |
 | `--clean` | off | drop the cached objects and the runtime kit first |
 | `--no-capture` | off | a game build stops after the first build when no NRO was captured yet (`nro-module.md#setup-order`) |
-| `--code-opts NAME=0\|1,...` | the table's defaults | change code options of the generated code ([Code options](#code-options)); a bad entry warns and keeps the default |
+| `--code-opts NAME=0\|1,...` | the table's defaults | change code options of the generated code, as a program named after them ([Code options](#code-options)); a bad entry warns and keeps the default |
+| `--no-pgo` | off | the runtime without its stored profile, as `mtf-recomp-nopgo` ([The profile](#the-profile)) |
+| `--pgo-train` | off | the program that measures a profile, `mtf-recomp-pgotrain` |
+| `--pgo-merge [FILE ...]` | | store the profile those runs wrote (default: `build/pgo/raw/`); builds nothing |
 | `MTF_CLANG` | found | the clang to use |
 
 Runtime (the table `runtime/core/base/cfg_table.toml`, `settings.md#the-table`; each is `--key value`,
@@ -408,7 +471,7 @@ installation the folder options, `gpu` and `vk-translate` take the installation'
 | `audio-capture` | `MTF_AUDIO_CAPTURE` | 0 | seconds of the mixed output to write to `<capture-dir>/<run>.wav` (`audio-sink.md#capture`) |
 | `shared-font` | `MTF_SHARED_FONT` | (none) | other fonts for the console's built-in fonts: one TrueType or OpenType file, `system`, or `<type>=<file>` items; none: the project's set (`fonts.md#options`) |
 | `font-dir` | `MTF_FONT_DIR` | `build/fonts` | the folder of the project's font set; `fonts/` beside the executable when it has none (`fonts.md#install`) |
-| `button-glyphs` | `MTF_BUTTON_GLYPHS` | `auto` | the button icons: player 1's controller at the start, or `nintendo`, `xbox`, `xbox360`, `playstation`, `dualshock3`, `steam`, `generic`, `keyboard` (`fonts.md#button-glyphs`) |
+| `button-glyphs` | `MTF_BUTTON_GLYPHS` | `auto` | the button icons: the device in player 1's hands, or `nintendo`, `xbox`, `xbox360`, `playstation`, `dualshock3`, `steam`, `generic`, `keyboard` (`fonts.md#button-glyphs`) |
 
 ## How to test it
 
@@ -425,6 +488,9 @@ installation the folder options, `gpu` and `vk-translate` take the installation'
   `--keep` leaves the folder.
 - `uv run python -m unittest tests.test_build`: also the kit's description, its archiver's flags and the link-only
   mode's glue header and units, without a compiler.
+- `uv run python -m unittest tests.test_pgo`: the profile's flags per source, its text form and what the merge refuses;
+  with a clang, a small program instrumented, ended by several threads through `plat_exit`, merged and compiled with
+  the result.
 - By hand: `MTF_TEST_CPU_LEVEL=2 build/bin/avx2/mtf-recomp.exe --selftest` prints the refusal and exits 4.
 
 ## Known problems
@@ -453,6 +519,8 @@ installation the folder options, `gpu` and `vk-translate` take the installation'
 - `tools/build/runtime_kit.py`: the runtime kit (the library, its files, `kit.json`, the archiver).
 - `tools/build/link_game.py`: the link-only mode (and the link `build.py` runs); `tools/build/link_check.py`: its
   check with a stand-in game.
+- `tools/build/pgo.py`: the runtime's profile (its flags, the merge); `tools/build/runtime.proftext`: the profile;
+  `runtime/platform/plat_profile.h`: its writing as the training program ends.
 - `tools/build/deps.py`: the pinned third-party libraries (libvpx, and nasm on Windows; SDL3 and RenHDrum).
 - `tools/cpu/toolchain.py`: clang search, the level's flag (`MARCH`), the build's folder name (`BUILD`), the generated
   code's flags.
@@ -460,4 +528,4 @@ installation the folder options, `gpu` and `vk-translate` take the installation'
 - `runtime/app/main.c`: options, log, self-tests or boot; `runtime/app/watchdog.c`: the run limit and the hang rule.
 - `runtime/core/base/folders.c`: a checkout or an installation, and its folders (`install-folders.md`).
 - `runtime/core/base/cfg_table.toml`: the options table (`settings.md`); `cfg.c`: the reads.
-- `tests/test_build.py`.
+- `tests/test_build.py`, `tests/test_pgo.py`.

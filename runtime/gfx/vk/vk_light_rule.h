@@ -24,6 +24,10 @@ uint32_t light_run_before(const LightTarget *t, uint64_t step);
 // Drawn every step: drawn in each of the LIGHT_WINDOW steps before step, and not a picture of the window.
 int light_steady(const LightTarget *t, uint64_t step);
 
+// 1 when a draw of step into t[0..n) joins a target drawn every step to one on its way there (drawn in the step before
+// too, not yet in 16): the game came back to a scene it had left (a pause, a load) whose targets it drew meanwhile only
+// in part. Leaving draws out by target would then leave half a scene, so the steps up to the next are replayed whole.
+int light_settling(const LightTarget *const *t, int n, uint64_t step);
 // A draw of a step without a picture into the targets t[0..n) (light_drawn already called for each in this step), by a
 // program that writes storage (1), does not (0) or is not known yet (-1). 1: leave it out. It runs when the program
 // writes memory beyond its targets, or when a target the window does not show is one the game does not draw every

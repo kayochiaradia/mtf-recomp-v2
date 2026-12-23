@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "按鈕圖示",
   "setting.button-glyphs.help": "遊戲在畫面上顯示的按鈕圖示。",
   "setting.button-glyphs.choice.auto": "自動",
-  "setting.button-glyphs.choice.auto.help": "遊戲啟動時玩家1所用控制器的圖示；使用任天堂控制器或未連接控制器時，顯示Switch的圖示。",
+  "setting.button-glyphs.choice.auto.help": "玩家1正在使用的控制器或鍵盤的圖示；使用任天堂控制器或未連接控制器時，顯示Switch的圖示。",
   "setting.button-glyphs.choice.nintendo": "任天堂",
   "setting.button-glyphs.choice.nintendo.help": "無論使用哪種控制器，都顯示與主機相同的Switch按鈕。",
   "setting.button-glyphs.choice.xbox": "Xbox",

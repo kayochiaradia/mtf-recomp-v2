@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -95,6 +96,17 @@ class CodeOptionTests(unittest.TestCase):
     def test_flag_options_only_when_on(self):
         off = dict.fromkeys(toolchain.CODE_OPTS, False)
         self.assertEqual(toolchain.opt_flags(off, ["clang-that-is-not-run"]), [])
+
+    def test_every_variant_has_its_own_names(self):
+        def names(code="", train=False, off=False):
+            a = Namespace(code_opts=code, pgo_train=train, no_pgo=off)
+            build.name_variant(a)
+            return a.gen_variant, a.variant
+
+        self.assertEqual(names(), ("", ""))
+        self.assertEqual(names("light-passes=1"), ("", ""))   # the default, said aloud
+        self.assertEqual(names(off=True), ("", "-nopgo"))     # the generated code is the normal build's
+        self.assertEqual(names("light-passes=0", train=True), ("-no-light-passes", "-no-light-passes-pgotrain"))
 
 
 class SourceTests(unittest.TestCase):

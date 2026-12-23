@@ -250,7 +250,7 @@ static void program(R *r, const uint8_t *b) {
 }
 
 static int submit(R *r, uint8_t *b, uint32_t n) {
-    GfxSubmit s;
+    GfxSubmit s = {0};   // the step is not known, and the file's bytes have no owner to keep
     uint32_t c[2];
     memcpy(&s.queue, b, 8), memcpy(c, b + 8, 8);
     s.s.ops = b + 16, s.s.bytes = n - 16, s.s.count = c[0];

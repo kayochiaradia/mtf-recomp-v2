@@ -36,9 +36,12 @@ static int enabled(void) {
     return g_on;
 }
 
-VkQueryPool vk_gputime_pool(void) {
+VkQueryPool vk_gputime_pool(void) { return vk_gputime_pool_of(2); }
+double vk_gputime_ms(uint64_t from, uint64_t to) { return (double)((to - from) & g_mask) * g_period / 1e6; }
+
+VkQueryPool vk_gputime_pool_of(uint32_t n) {
     if (!enabled()) return VK_NULL_HANDLE;
-    VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, 2, 0};
+    VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, n, 0};
     VkQueryPool qp = VK_NULL_HANDLE;
     VK_CHECK(vkCreateQueryPool(g_vk.dev, &ci, NULL, &qp));
     return qp;

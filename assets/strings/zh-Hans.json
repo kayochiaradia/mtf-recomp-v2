@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "按钮图标",
   "setting.button-glyphs.help": "游戏在画面上显示的按钮图标。",
   "setting.button-glyphs.choice.auto": "自动",
-  "setting.button-glyphs.choice.auto.help": "游戏启动时玩家 1 所用手柄的图标；使用任天堂手柄或未连接手柄时为 Switch 的图标。",
+  "setting.button-glyphs.choice.auto.help": "玩家 1 正在使用的手柄或键盘的图标；使用任天堂手柄或未连接手柄时为 Switch 的图标。",
   "setting.button-glyphs.choice.nintendo": "任天堂",
   "setting.button-glyphs.choice.nintendo.help": "无论使用什么手柄，都显示与主机相同的 Switch 按钮。",
   "setting.button-glyphs.choice.xbox": "Xbox",

@@ -43,6 +43,7 @@ static struct {
     LightTarget *t[SET_MAX];
 } g_set;
 static uint64_t g_job_count;
+static uint64_t g_settling, g_whole;   // the last step light_settling was true in; jobs replayed whole for it
 static struct { uint64_t serial; int writes; } g_programs[PROGRAM_CACHE];
 
 static void init(void) {
@@ -57,6 +58,7 @@ void vk_light_job(VkRec *r) {
     if (!g_ready) init();
     const VkJob *j = r->job;
     r->light = !g_off && j->step && j->no_picture;
+    if (r->light && g_settling && j->step <= g_settling + 1) r->light = 0, g_whole++;
     g_set.job = ++g_job_count;   // a new job: the window may have shown a texture since (vk_present.c), look again
     g_set.n = -1;
     g_jobs += r->light;
@@ -96,6 +98,7 @@ static void target_set(uint64_t step) {
         light_drawn(t, step);
         g_set.v[g_set.n] = v, g_set.t[g_set.n++] = t;
     }
+    if (light_settling((const LightTarget *const *)g_set.t, g_set.n, step)) g_settling = step;
 }
 
 // doc: docs/dev/reference/frame-pipeline.md#light-replay
@@ -185,10 +188,13 @@ void vk_light_finish(void) {
                (unsigned long long)g_kept_occasional, (unsigned long long)g_mixed, (unsigned long long)g_kept_storage,
                (unsigned long long)g_clears_left, (unsigned long long)g_dispatches_left,
                (unsigned long long)g_dispatches_run);
+    if (g_whole)
+        rt_log("vk light: %llu jobs of steps without a picture replayed whole: the game had just come back to the scene",
+               (unsigned long long)g_whole);
     light_census_finish();
     memset(&g_set, 0, sizeof g_set);
     memset(g_programs, 0, sizeof g_programs);
     g_jobs = g_left = g_kept_occasional = g_kept_storage = g_mixed = g_clears_left = 0;
-    g_dispatches_left = g_dispatches_run = 0;
+    g_dispatches_left = g_dispatches_run = g_settling = g_whole = 0;
     g_ready = g_off = 0;
 }

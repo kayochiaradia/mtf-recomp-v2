@@ -491,6 +491,12 @@ void plat_window_size(PlatWindow *w, int *width, int *height) { *width = w->w, *
 int plat_window_focused(PlatWindow *w) { return w->focused; }
 // Xlib knows its X screen, which can span physical outputs. No per-output scanout query here.
 PlatDisplay plat_window_display(PlatWindow *w) { return (void)w, (PlatDisplay){0}; }
+uint32_t plat_window_display_events(void) { return 0; }
+int plat_window_display_event(uint32_t n, PlatDisplayEvent *out) { return (void)n, (void)out, 0; }
+int plat_window_display_counts(uint32_t count[PLAT_DISPLAY_KINDS]) {
+    for (int i = 0; i < PLAT_DISPLAY_KINDS; i++) count[i] = 0;
+    return 0;
+}
 
 const char *plat_window_vk_extension(void) { return VK_KHR_XLIB_SURFACE_EXTENSION_NAME; }
 

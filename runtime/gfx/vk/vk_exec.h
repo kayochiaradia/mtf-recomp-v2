@@ -67,9 +67,27 @@ typedef struct {
     uint64_t requests, calls;
 } VkRecordedVertices;
 
+// What a draw does not work out again. doc: docs/dev/reference/vk-backend.md#kept-between-draws
+// The handlers of the state commands count the changes of g_st that each kept answer reads, so an equal count means
+// equal state. The counts only grow, over every start of the back end; code that writes g_st itself must count too.
+typedef struct { uint64_t key, view, raster; } VkChanges;
+extern VkChanges g_changes;
+enum { KEEP_OFF, KEEP_ON, KEEP_CHECK };   // CHECK: worked out all the same and compared
+enum { KEEP_PIPELINE, KEEP_VIEWPORTS, KEEP_RASTER, KEEP_TEXTURES, KEEP_N };
+typedef struct { int mode; uint64_t asked, kept, wrong; } VkKeep;
+extern VkKeep g_keep[KEEP_N];
+// Whether a kept answer (found: there is one) is used; counted. In check mode it never is.
+static inline int vk_exec_keep(int what, int found) {
+    VkKeep *k = &g_keep[what];
+    k->asked++, k->kept += found != 0;
+    return found && k->mode == KEEP_ON;
+}
+void vk_exec_keep_wrong(int what);   // check mode: the kept answer was not the new one (the new one is drawn)
+
 typedef struct {
     VkJob *job;
     VkCommandBuffer cb;
+    uint64_t serial;               // of this recording, never used twice (0: none: nothing is kept from it)
     int light;                     // a step without a picture: replayed light (vk_light.c)
     int light_stale;               // such a step: the dispatch's bindings read a texture it leaves as it was
     int light_nout;                // the dispatch's storage images, written (vk_light.c)
@@ -81,6 +99,8 @@ typedef struct {
     int scene_effects;
     int rendering;                 // a dynamic render pass is open
     int targets_dirty;             // the render targets changed since it was opened
+    int skip;                      // --vk-barrier-skip in this job (0 while a frame is traced)
+    int ordered;                   // nothing was recorded since the last full barrier
     uint32_t width, height;        // the open pass's area
     uint32_t layers;               // the open pass's layers (a layered target: a clear covers them all)
     const VkTexView *color[8], *depth;
@@ -89,6 +109,7 @@ typedef struct {
     int have_depth_state;
     VkRecordedRaster recorded_raster;
     int have_raster_state;
+    uint64_t raster_change;        // g_changes.raster when depth, stencil and raster were last recorded for a draw
     VkPipeline bound_graphics;
     VkRecordedVertices vertices;
     VkBuffer index_buffer;
@@ -110,9 +131,23 @@ typedef struct {
     VkRect2D recorded_scissors[16];
     VkViewport vp[16];             // the draw's viewports as the device takes them (vk_viewport.c)
     uint32_t nvp;
+    int have_viewports;            // vp_k is what viewports() worked out last (vk_exec_draw.c)
     float vp_k[16][4];             // per viewport: the clip-space correction (identity inside the limits): the fan-out
                                    // program's binding, viewport 0's the constant a vp_fix pipeline is pushed
 } VkRec;
+
+// Whether a command records work after the last full barrier. doc: docs/dev/reference/vk-backend.md#barriers
+typedef enum {
+    OP_OTHER,      // draws, and every command not listed as one of the others: taken as recording some
+    OP_STATE,      // records nothing
+    OP_ORDERS,     // Barrier and DispatchCompute: their handlers decide
+    OP_TRANSFER,   // copies and clears: those outside a pass end with a full barrier of their own
+} VkOpOrder;
+VkOpOrder vk_exec_op_order(uint32_t proc);
+
+// Full barriers since the back end started: written, left out as repeats.
+typedef struct { uint64_t written, repeated; } VkBarrierCounts;
+void vk_exec_barrier_counts(VkBarrierCounts *out);
 
 void vk_view_record_draw(const VkRec *r, const VkGfxKey *key, const VkPipe *pipe);
 void vk_exec_bind_index(VkRec *r, VkBuffer buffer, VkDeviceSize offset, VkIndexType type);

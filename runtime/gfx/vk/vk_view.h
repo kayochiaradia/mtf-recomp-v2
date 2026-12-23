@@ -101,6 +101,7 @@ typedef struct {
     ViewHistory idle;   // one window-sized context, reusable only after completion and reset
     VkExtent2D window;
     unsigned remaining;
+    int held;           // a view missing from the frame keeps its history (vk_scene_history_held)
     uint64_t completed, reused;
     uint64_t pending;   // views left original while an SDK prepares its history
 } ViewSession;

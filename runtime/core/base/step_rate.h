@@ -40,9 +40,58 @@ uint32_t step_rate_seconds_bits(uint32_t bits);
 // Generated code (STEP_FRAME_SITES): the bits of a count of steps since the start (a float), less what the steps so far
 // were worth less than a game step: the count at 60, the same time with a fraction above it.
 uint32_t step_rate_frame_bits(uint32_t bits);
+// Generated code (recomp/versions.py STEP_PART_SITES, STEP_HOLD_SITES), what the match moves by the step, for the part w of
+// a game step this step is worth; at a whole one each returns what it is given. The bits of a float: a factor k of
+// x += k (target - x); a factor of x = k x; what is added beside a keep of 0.9; the sum old + speed the game cuts to a
+// whole count.
+// doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+uint32_t step_rate_ease_bits(uint32_t k);
+uint32_t step_rate_keep_bits(uint32_t k);
+uint32_t step_rate_push_bits(uint32_t add);
+// What a move over the step is multiplied by to be a speed: the inverse of step_rate_seconds_bits.
+uint32_t step_rate_per_bits(uint32_t bits);
+uint32_t step_rate_count_bits(uint32_t sum, uint32_t old);
+// A draw of 0-99 that acts when low: 99 on a step that begins no game step.
+uint32_t step_rate_chance(uint32_t draw);
+// The ball's: its wait after a contact, minus that wait less what is left of the step; the 64ths and the distance (a
+// float's bits) of a pass as of a whole step, the count of whole steps at rest; whether a pass keeps the hold's count.
+uint32_t step_rate_ball_wait(uint32_t wait, uint32_t used);
+uint32_t step_rate_ball_owed(uint32_t minus_wait, uint32_t left);
+uint32_t step_rate_ball_used(uint32_t used);
+uint32_t step_rate_ball_moved(uint32_t distance, uint32_t used);
+uint32_t step_rate_ball_still(uint32_t count, uint32_t phase, uint32_t used);
+int step_rate_ball_holds(uint32_t count, uint32_t phase, uint32_t used);
+// Generated code (STEP_KIND_SITES), just before the game-speed float is stored: what the match is. Only an ordinary one
+// runs at the set rate; Adventure's battles, its trials, the missions and a mode not known here stay at 60.
+// doc: docs/dev/reference/frame-pipeline.md#ordinary-matches
+void step_rate_kind(uint64_t adventure, uint64_t special, uint32_t kind, uint32_t mode, uint32_t flags,
+                    uint32_t replay);
+// Generated code (STEP_PART_SITES), the game's replays between points. Each step of the match has a number (0 to 4095)
+// its input is kept under: played, this keeps the step's decision with it; replayed, the next step takes the decision
+// kept for its number (also after a pause: step_rate_begin). step_rate_replay: the state went back to that of `number`. Both return the number.
+// doc: docs/dev/reference/frame-pipeline.md#replays
+uint32_t step_rate_record(uint32_t number, uint32_t replay);
+uint32_t step_rate_replay(uint32_t number);
+// A replay runs a second step in this frame: it takes the decision kept for the next number. Returns what it is given.
+uint32_t step_rate_again(uint32_t same);
+// The match step starts: in a replay, after a pause, it takes the decision kept for its number. Returns what it is given.
+uint32_t step_rate_begin(uint32_t same);
+// Generated code (STEP_WHOLE_SITES), around a call that runs whole, once a game step: 1 when this step passes it by.
+// Otherwise, up to the end, `speed` (the game-speed float) is the game's own and this thread's step is worth 64.
+// doc: docs/dev/reference/frame-pipeline.md#whole-steps
+int step_rate_whole_begin(uint32_t *speed);
+void step_rate_whole_end(uint32_t *speed);
+// Generated code (STEP_PART_SITES), the server's walk for a part of a game step: the new speed, from the old one and
+// the game's; the place it moves to, from the game's, the place, the old speed and the new one; what the end of the
+// line cut off the move, as a speed. At a whole game step each returns the game's own bits.
+// doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+uint32_t step_rate_walk_speed(uint32_t old, uint32_t game);
+uint32_t step_rate_walk_place(uint32_t game, uint32_t place, uint32_t old, uint32_t speed);
+uint32_t step_rate_walk_cut(uint32_t cut, uint32_t old, uint32_t speed);
 // The application's focus (sdk/services/applet.c, any thread): out of it (the settings menu standing for HOME, a library
 // applet in front) the game is paused or behind the applet, and its steps run at 60 whatever it stores.
 // doc: docs/dev/reference/frame-pipeline.md#the-match-signal
 void step_rate_focus(int in_focus);
+int step_rate_in_focus(void);
 // The end of the run: steps at 60 and above it, and the switches, in the log.
 void step_rate_finish(void);

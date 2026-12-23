@@ -61,24 +61,24 @@ void vk_pool_small_mixed(const uint8_t *host, uint64_t n) {
         if (g_small[i].page && g_small[i].page < host + n && g_small[i].page + PAGE > host) fail(&g_small[i]);
 }
 
-// g_pool_lock held. The job being recorded writes [host, host + n). 1: the game must wait for this one.
-int vk_pool_small_wrote(uint8_t *host, uint64_t n) {
+// g_pool_lock held. The job being recorded writes [host, host + n). Not WHY_NONE: the game must wait for this one.
+VkHoldWhy vk_pool_small_wrote(uint8_t *host, uint64_t n) {
     if (!inside(host, n)) {
         vk_pool_small_mixed(host, n);
-        return 1;
+        return WHY_WIDE;
     }
     Small *s = find(host);
     for (int i = 0; !s && i < SLOTS && g_small; i++)
         if (!g_small[i].page) s = &g_small[i], memset(s, 0, sizeof *s), s->page = host - ((uintptr_t)host & (PAGE - 1));
-    if (!s) return 1;
-    int late = s->last + PAUSE < g_job;
+    if (!s) return WHY_FULL;
+    VkHoldWhy late = s->last + PAUSE < g_job ? WHY_LATE : WHY_NONE;
     if (s->last != g_job) s->writes++, s->last = g_job;
-    if (!s->on) return 1;
+    if (!s->on) return WHY_NEW;
     for (unsigned i = 0; i < g_nrange; i++)
         if (g_range[i].host == host && g_range[i].n >= n) return late;
     if (g_nrange == RANGES) {   // its result would not come back: in place from here on
         fail(s);
-        return 1;
+        return WHY_FULL;
     }
     g_range[g_nrange].host = host, g_range[g_nrange++].n = (uint32_t)n;
     return late;

@@ -52,8 +52,9 @@ PlatAudio *plat_audio_open(int rate, int channels, char *why, size_t cap) {
     PaChannelMap map = {(uint8_t)channels, {0}};
     static const int six[6] = {POS_FL, POS_FR, POS_FC, POS_LFE, POS_RL, POS_RR};
     for (int i = 0; i < channels && i < 6; i++) map.map[i] = channels == 1 ? POS_MONO : six[i];
-    uint32_t bytes_5ms = (uint32_t)(rate / 200 * channels * 2);
-    PaBufferAttr attr = {(uint32_t)-1, bytes_5ms * 8, (uint32_t)-1, bytes_5ms, (uint32_t)-1};   // ~40 ms queued
+    PlatAudioQueue q = plat_audio_queue(rate);
+    uint32_t frame = (uint32_t)channels * 2;
+    PaBufferAttr attr = {(uint32_t)-1, q.target * frame, q.prebuf * frame, q.minreq * frame, (uint32_t)-1};
     int err = 0;
     void *s = pa.new_(NULL, "mtf-recomp", PA_STREAM_PLAYBACK, NULL, "game", &ss, &map, &attr, &err);
     if (!s) {
@@ -87,10 +88,8 @@ uint64_t plat_audio_played(PlatAudio *a) {
     return queued < a->written ? a->written - queued : 0;
 }
 
-int plat_audio_period(PlatAudio *a) {   // the simple API does not say what the server takes at a time
-    (void)a;
-    return 0;
-}
+// What was asked for: the simple API does not say what the server takes at a time.
+int plat_audio_period(PlatAudio *a) { return (int)plat_audio_queue(a->rate).period; }
 
 int plat_audio_lost(PlatAudio *a) { return __atomic_load_n(&a->failed, __ATOMIC_ACQUIRE); }
 

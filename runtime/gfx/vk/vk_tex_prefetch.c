@@ -366,7 +366,7 @@ static int bind_depth(Depth *d, uint64_t room) {
     d->image = image;
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(g_vk.dev, image, &req);
-    return req.size <= room && vk_mem_try_image(&req, &d->memory) &&
+    return req.size <= room && vk_mem_try_image(&req, d->usage, &d->memory) &&
            vkBindImageMemory(g_vk.dev, image, d->memory.mem, d->memory.off) == VK_SUCCESS;
 }
 

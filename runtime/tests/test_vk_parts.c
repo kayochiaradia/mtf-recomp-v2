@@ -8,6 +8,7 @@
 //   gfx-vk-caps       the capability table's answers on made-up devices: shader needs, a compute workgroup, the
 //                     vertex bindings of a 16-binding device, the sampler and depth bounds a device allows
 //   gfx-vk-retire     objects let go during a job (vk_retire.c): kept until that job completed, never waited for
+//   gfx-vk-op-order   which commands record work after a full barrier (vk_exec.c)
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
 #include <math.h>
 #include <stddef.h>
@@ -16,6 +17,7 @@
 #include <string.h>
 
 #include "nvn/nvn.h"
+#include "nvn/nvn_ids.h"
 #include "selftest.h"
 #include "vk/vk_exec.h"
 #include "vk/vk_int.h"
@@ -992,6 +994,26 @@ static void t_tex_index(Cpu *cpu) {
     free(index.ranges);
 }
 
+// doc: docs/dev/reference/vk-backend.md#barriers
+static void t_vk_op_order(Cpu *cpu) {
+    (void)cpu;
+#define ORDER(n) vk_exec_op_order(NVN_ID_nvnCommandBuffer##n)
+    CHECK_EQ(ORDER(Barrier), OP_ORDERS);
+    CHECK_EQ(ORDER(DispatchCompute), OP_ORDERS);
+    CHECK_EQ(ORDER(BindProgram), OP_STATE);
+    CHECK_EQ(ORDER(BindStorageBuffer), OP_STATE);
+    CHECK_EQ(ORDER(SetRenderTargets), OP_STATE);
+    CHECK_EQ(ORDER(PushDebugGroup), OP_STATE);
+    CHECK_EQ(ORDER(CopyBufferToBuffer), OP_TRANSFER);
+    CHECK_EQ(ORDER(ClearTexture), OP_TRANSFER);
+    CHECK_EQ(ORDER(DrawArrays), OP_OTHER);
+    CHECK_EQ(ORDER(DrawElementsBaseVertex), OP_OTHER);
+    CHECK_EQ(ORDER(FenceSync), OP_STATE);
+    CHECK_EQ(ORDER(DispatchComputeIndirect), OP_OTHER);   // no handler
+    CHECK_EQ(vk_exec_op_order(NVN_ID_COUNT), OP_OTHER);
+#undef ORDER
+}
+
 const SelfTest st_vk_parts[] = {
     {"gfx-vk-tex-index", NULL, t_tex_index},
     {"gfx-vk-scene-quality", NULL, t_scene_quality},
@@ -1002,5 +1024,6 @@ const SelfTest st_vk_parts[] = {
     {"gfx-vk-pipe-states", NULL, t_vk_pipe_states},
     {"gfx-vk-caps", NULL, t_vk_caps},
     {"gfx-vk-retire", NULL, t_vk_retire},
+    {"gfx-vk-op-order", NULL, t_vk_op_order},
     {NULL, NULL, NULL},
 };

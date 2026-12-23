@@ -216,8 +216,8 @@ Per family:
 
 The project's own font set and button icons (decision 0011, `docs/dev/reference/fonts.md`), branch `own-fonts` on main
 8266fea, `avx2`, on the test PC above (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11 Pro 10.0.26200). No gamepad was
-connected in any run, so `button-glyphs=auto` was only seen choosing the keyboard; the other families were forced with
-the option.
+connected in any run: `button-glyphs=auto` was seen choosing the keyboard and, on 2026-12-23, changing during the run
+between the keyboard and the scripted Pro Controller; the other families were forced with the option.
 
 | Set | In the game | On the specimen sheet only |
 |---|---|---|

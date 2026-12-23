@@ -76,6 +76,12 @@ subnet of one of this PC's own interfaces is refused with ENETUNREACH (101) (`on
 interfaces that are up), and every socket is made with a TTL of 1 as a second guard. The console without internet
 cannot reach a Nintendo host; neither can this one, whatever the PC's connection.
 
+A match sends hundreds of datagrams a second to the same few addresses, so for a send-to the system's answer is kept for
+one second for each address (`PlatLinks` in `plat_socket.h`, 16 addresses, `on_link_kept`); a connect or an accept always
+asks. The answer kept is the system's own for that address and not a list of subnets, so the rule is the same on
+Windows, where it is the routing table's. A network that comes or goes is followed within that second; a datagram sent
+in it towards a subnet that has just gone still has a TTL of 1.
+
 | Command | What it does |
 |---|---|
 | 1, 36 `StartMonitoring`, `RegisterClient` | accepted (the process is the only client); 36 answers client id 0 |
@@ -176,6 +182,7 @@ See [Multiplayer](../../user/multiplayer.md).
 | `network-ntc` | the task ends 116-1000 and signals; `Cancel` gives 116-1003; the correction commands |
 | `network-sockets` | a UDP datagram goes from one loopback socket to another; an off-link send answers 101; `Close` twice answers EBADF; an event-fd counter wakes a poll |
 | `network-descriptors` | the descriptor table (bad and closed descriptors, the lowest number reused), errno translation (EADDRINUSE, ENOPROTOOPT, ENETUNREACH, ECONNREFUSED), TCP over loopback with `Accept`, `Send`, `Recv`, `Shutdown`, `Select` and `Poll` |
+| `network-links` | the kept on-link answers: used while young, replaced by a newer one, the oldest making room |
 | `network-resolver` | `GetAddrInfo("localhost")` in both forms; a public name fails with EAI_NONAME |
 | `network-ssl` | a context and a connection created, counted and destroyed; the handshake fails with 123-106 |
 

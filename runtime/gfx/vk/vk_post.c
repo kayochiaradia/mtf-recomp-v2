@@ -79,7 +79,7 @@ int vk_post_target(VkPostImage *surface, VkExtent2D size, VkFormat format, VkIma
     if (vkCreateImage(g_vk.dev, &image, NULL, &surface->img) != VK_SUCCESS) return 0;
     VkMemoryRequirements memory;
     vkGetImageMemoryRequirements(g_vk.dev, surface->img, &memory);
-    return vk_mem_alloc(&memory, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &surface->alloc, "post-process image")
+    return vk_mem_alloc_image(&memory, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &surface->alloc, "post-process image")
         && vkBindImageMemory(g_vk.dev, surface->img, surface->alloc.mem, surface->alloc.off) == VK_SUCCESS
         && make_view(surface->img, format, aspect, &surface->view);
 }

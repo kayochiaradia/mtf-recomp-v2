@@ -35,6 +35,7 @@ no translated shader asks for stay off).
 | graphics-libraries | use complete pipelines when graphics pipeline libraries or fast linking are unavailable |
 | pipeline-cache-control | skip [optional library restoration](vk-pipelines.md#programs-from-the-game) at normal startup. Setup can still compile on fast-link devices |
 | host-import | pools are device copies (`vk-memory.md#copy-mode`) |
+| memory-priority | `VK_EXT_memory_priority`: without it the system chooses what leaves full video memory (`vk-memory.md#priorities`) |
 | memory-budget | `VK_EXT_memory_budget`: without it the memory account shows the heaps' sizes and no driver usage (`memory-budget.md#gpu-memory`) |
 | depth-clip-control | [the last stage converts clip depth](#clip-depth) for draws in the -1..1 mode |
 | custom-border-color | border colours become the closest of transparent black, opaque black, opaque white |

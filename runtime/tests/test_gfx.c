@@ -15,6 +15,8 @@
 #include "nvn/nvn_api.h"
 #include "nvn/nvn_cmdbuf.h"
 #include "nvn/nvn_front.h"
+#include "nvn/nvn_ids.h"
+#include "nvn/nvn_stream.h"
 #include "nvn/nvn_work.h"
 #include "override/overrides.h"
 #include "platform/platform.h"
@@ -24,7 +26,7 @@
 #define H(name) void nvn_h_##name(Cpu *c);
 H(nvnDeviceInitialize) H(nvnMemoryPoolInitialize) H(nvnMemoryPoolFinalize) H(nvnMemoryPoolMap)
 H(nvnMemoryPoolGetBufferAddress) H(nvnMemoryPoolGetFlags) H(nvnMemoryPoolGetSize) H(nvnMemoryPoolMapVirtual)
-H(nvnCommandBufferInitialize) H(nvnCommandBufferAddCommandMemory) H(nvnCommandBufferAddControlMemory)
+H(nvnCommandBufferInitialize) H(nvnCommandBufferFinalize) H(nvnCommandBufferAddCommandMemory) H(nvnCommandBufferAddControlMemory)
 H(nvnCommandBufferBeginRecording) H(nvnCommandBufferEndRecording) H(nvnCommandBufferReportValue)
 H(nvnCommandBufferCallCommands) H(nvnCommandBufferCopyCommands) H(nvnCommandBufferFenceSync)
 H(nvnCommandBufferPushGraphicsConstantsDeferred)
@@ -32,6 +34,8 @@ H(nvnCommandBufferCopyBufferToBuffer) H(nvnQueueInitialize) H(nvnQueueSubmitComm
 H(nvnSyncInitialize) H(nvnQueueFenceSync) H(nvnSyncWait) H(nvnTextureBuilderGetStorageSize) H(nvnTextureInitialize)
 H(nvnWindowInitialize) H(nvnWindowAcquireTexture) H(nvnQueuePresentTexture) H(nvnWindowSetPresentInterval)
 H(nvnProgramInitialize) H(nvnProgramSetShaders)
+H(nvnCommandBufferSetMemoryCallback) H(nvnCommandBufferSetMemoryCallbackData)
+H(nvnCommandBufferGetCommandMemoryUsed) H(nvnCommandBufferGetCommandMemoryFree)
 #undef H
 
 static uint64_t call(Cpu *c, GuestFn fn, const uint64_t *a, int n) {
@@ -259,6 +263,58 @@ static void t_submit(Cpu *c) {
     CHECK(nvn_rec_is_live(h1) && nvn_rec_is_live(h2));
     CALL(c, nvnCommandBufferAddControlMemory, P(cmd2), P(blk), 0x20);
     CHECK(!nvn_rec_is_live(h1) && !nvn_rec_is_live(h2));
+}
+
+// The game's memory callback: command memory is asked for once, by a buffer that has none, and a full chunk asks for no
+// other (nvn_cmdbuf_account); control memory is asked for each time it is full, as on the console.
+static uint64_t g_mem_callback;
+static struct { int cmd, ctl; uint64_t data, need; uint8_t *mem; } g_asked;
+
+static void memory_callback(Cpu *c) {
+    uint64_t cmd = c->x[0], event = c->x[1];
+    g_asked.need = c->x[2], g_asked.data = c->x[3];
+    if (event == NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY) {
+        g_asked.cmd++;
+        CALL(c, nvnCommandBufferAddCommandMemory, cmd, P(g.a), 0, 0x40);
+    } else {
+        g_asked.ctl++;
+        CALL(c, nvnCommandBufferAddControlMemory, cmd, P(g_asked.mem + 0x20 * g_asked.ctl), 0x20);
+    }
+}
+
+static void memory_callback_setup(void) { g_mem_callback = st_guest_fn("selftest_nvn_memory_callback", memory_callback); }
+
+static void t_memory_callback(Cpu *c) {
+    uint8_t *cmd = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    memset(&g_asked, 0, sizeof g_asked);
+    g_asked.mem = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    CHECK_EQ(CALL(c, nvnCommandBufferInitialize, P(cmd), P(g.dev)), 1);
+    CALL(c, nvnCommandBufferSetMemoryCallback, P(cmd), g_mem_callback);
+    CALL(c, nvnCommandBufferSetMemoryCallbackData, P(cmd), 0x5A5A);
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    CHECK_EQ(g_asked.cmd, 0);
+    CALL(c, nvnCommandBufferReportValue, P(cmd), 1, g.agpu + 0x100);
+    CHECK_EQ(g_asked.cmd, 1);                                           // the first record finds no command memory
+    CHECK_EQ(g_asked.data, 0x5A5A);
+    CHECK(g_asked.need > 0);
+    uint64_t used = CALL(c, nvnCommandBufferGetCommandMemoryUsed, P(cmd));
+    CHECK(used > 0 && used < 0x40);
+    CHECK_EQ(CALL(c, nvnCommandBufferGetCommandMemoryFree, P(cmd)), 0x40 - used);
+    for (uint32_t i = 2; i <= 32; i++) CALL(c, nvnCommandBufferReportValue, P(cmd), i, g.agpu + 0x100);
+    CHECK_EQ(g_asked.cmd, 1);                                           // far past the 0x40 bytes: not asked again
+    CHECK_EQ(CALL(c, nvnCommandBufferGetCommandMemoryUsed, P(cmd)), 0x40);
+    CHECK_EQ(CALL(c, nvnCommandBufferGetCommandMemoryFree, P(cmd)), 0);
+    uint64_t h[3];
+    h[0] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    CHECK_EQ(nvn_rec_of(h[0], "self-test")->count, 32);                 // every record is kept
+    for (int i = 1; i < 3; i++) {
+        CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+        CALL(c, nvnCommandBufferReportValue, P(cmd), 1, g.agpu + 0x100);
+        h[i] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    }
+    CHECK_EQ(g_asked.cmd, 1);                                           // nor by later recordings in the full chunk
+    CHECK_EQ(g_asked.ctl, 2);                                           // 32 bytes hold two handles: the third asks
+    for (int i = 0; i < 3; i++) CHECK(nvn_rec_is_live(h[i]));
 }
 
 // A program of one fragment shader: the shader is kept once by its bytes, whichever program or place names it, and
@@ -618,10 +674,211 @@ static void t_replay_records(Cpu *c) {
     }
 }
 
+// ---- the life of a recording's bytes: lent to a back end that reads them later, on its own thread, while the game
+// records again, gives the control memory back and finalizes. doc: docs/dev/reference/frame-pipeline.md#the-copies-of-a-recording
+enum { LENT_RECORDS = 2000, LENT_THREADS = 3, LENT_ROUNDS = 60, LENT_MAX = 256 };   // 48,000 bytes a recording
+static struct {
+    struct NvnRec *owner;
+    NvnStream s;
+} g_lent[LENT_MAX];
+static uint32_t g_nlent;       // written under the work lock
+static uint32_t g_lent_read;   // the reader's
+static uint64_t g_lent_fence;
+static void lent_submit(const GfxSubmit *s) {
+    g_lent_fence++;
+    CHECK(g_nlent < LENT_MAX);
+    if (g_nlent >= LENT_MAX) return;
+    if (s->owner) gfx_stream_keep(s->owner);
+    g_lent[g_nlent].owner = s->owner, g_lent[g_nlent].s = s->s;
+    __atomic_store_n(&g_nlent, g_nlent + 1, __ATOMIC_RELEASE);
+}
+static uint64_t lent_fence(void) { return g_lent_fence; }
+static const GfxBackend g_lender = {.submit = lent_submit, .fence = lent_fence};
+
+// A made-up recording: LENT_RECORDS values from first on.
+static uint64_t lent_record(Cpu *c, uint8_t *cmd, uint32_t first, uint32_t n) {
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+    for (uint32_t i = 0; i < n; i++) CALL(c, nvnCommandBufferReportValue, P(cmd), first + i, g.agpu + 0x100);
+    return CALL(c, nvnCommandBufferEndRecording, P(cmd));
+}
+
+// How many of the stream's records are the run of LENT_RECORDS values it should be made of (each run from its own first).
+static uint32_t lent_good(const NvnStream *s) {
+    const NvnOp *op = (const NvnOp *)s->ops;
+    uint32_t good = 0, first = 0;
+    for (uint32_t i = 0; i < s->count; i++, op = NVN_OP_NEXT(op)) {
+        if (op->proc != NVN_ID_nvnCommandBufferReportValue || op->words != 3) return good;
+        uint32_t v = (uint32_t)NVN_OP_WORDS(op)[0];
+        if (i % LENT_RECORDS == 0) first = v;
+        good += v == first + i % LENT_RECORDS && first % 10000 == 0;
+    }
+    return (const uint8_t *)op == s->ops + s->bytes ? good : 0;
+}
+
+static uint8_t *lent_buffer(Cpu *c, uint8_t *ctl, uint64_t size) {
+    uint8_t *cmd = (uint8_t *)(uintptr_t)st_alloc(0x100);
+    CHECK_EQ(CALL(c, nvnCommandBufferInitialize, P(cmd), P(g.dev)), 1);
+    CALL(c, nvnCommandBufferAddCommandMemory, P(cmd), P(g.a), 0, 0x1000);
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd), P(ctl), size);
+    return cmd;
+}
+
+static void lent_life(Cpu *c, int mode) {
+    NvnStreamCounts n0, n1;
+    nvn_stream_counts(&n0);
+    g_nlent = 0;
+    uint8_t *ctl = (uint8_t *)(uintptr_t)st_alloc(0x1000), *cmd = lent_buffer(c, ctl, 0x800);
+    uint64_t *hs = (uint64_t *)(uintptr_t)st_alloc(0x100);
+    hs[0] = lent_record(c, cmd, 10000, LENT_RECORDS);
+    const uint8_t *ops = nvn_rec_of(hs[0], "self-test")->ops;
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs));
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs));               // the same recording again
+    CHECK_EQ(g_nlent, 2);
+    CHECK(g_lent[0].owner && g_lent[0].owner == g_lent[1].owner);
+    CHECK_EQ(P(g_lent[0].s.ops), P(ops));                                // the recording's own bytes, not a copy
+    hs[1] = lent_record(c, cmd, 20000, LENT_RECORDS);                    // recorded again after the submission
+    CHECK(nvn_rec_of(hs[1], "self-test")->ops != ops);
+    CALL(c, nvnCommandBufferBeginRecording, P(cmd));                     // a call of both, then both in one submission
+    CALL(c, nvnCommandBufferCallCommands, P(cmd), 2, P(hs));
+    hs[2] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs + 2));
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 2, P(hs));
+    hs[3] = lent_record(c, cmd, 30000, 4);                               // a small one is copied out, and lent too
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs + 3));
+    nvn_stream_counts(&n1);
+    CHECK_EQ(n1.submits - n0.submits, 5);
+    CHECK_EQ(n1.joined - n0.joined, 2 * 48000);                          // only the submission of two handles copied
+    CHECK_EQ(n1.left - n0.left, 0);
+    CHECK_EQ(n1.end_copied - n0.end_copied, 4 * 24);
+    CHECK_EQ(n1.end_handed - n0.end_handed, 4 * 48000);
+    CHECK_EQ(n1.calls - n0.calls, 2);
+    CHECK_EQ(n1.called - n0.called, 2 * 48000);
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd), P(ctl), 0x800);    // every handle retired under the reader
+    for (int i = 0; i < 4; i++) CHECK(!nvn_rec_is_live(hs[i]));
+    for (int i = 0; i < 4; i++) hs[i] = lent_record(c, cmd, 40000, LENT_RECORDS);   // blocks taken again meanwhile
+    CALL(c, nvnCommandBufferFinalize, P(cmd));
+    const uint32_t runs[5] = {1, 1, 2, 2, 0}, firsts[5] = {10000, 10000, 10000, 10000, 30000};
+    for (int i = 0; i < 5; i++) {
+        const NvnStream *s = &g_lent[i].s;
+        CHECK_EQ(s->count, runs[i] ? runs[i] * LENT_RECORDS : 4);
+        CHECK_EQ(lent_good(s), s->count);
+        CHECK_EQ(NVN_OP_WORDS((const NvnOp *)s->ops)[0], firsts[i]);
+        gfx_stream_check(g_lent[i].owner, "self-test");
+    }
+    if (mode == 2) {   // a changed byte is found, and only then
+        nvn_stream_counts(&n1);
+        CHECK_EQ(n1.changed - n0.changed, 0);
+        CHECK(n1.checks - n0.checks >= 5);
+        uint8_t *byte = g_lent[2].owner->ops + 100;
+        *byte ^= 1;
+        gfx_stream_check(g_lent[2].owner, "self-test: a byte changed on purpose");
+        *byte ^= 1;
+        nvn_stream_counts(&n1);
+        CHECK_EQ(n1.changed - n0.changed, 1);
+    }
+    for (int i = 0; i < 5; i++) gfx_stream_drop(g_lent[i].owner);
+    uint8_t *cmd2 = lent_buffer(c, ctl, 0x800);                          // retires what is left
+    nvn_stream_counts(&n0);
+    hs[0] = lent_record(c, cmd2, 50000, LENT_RECORDS);
+    hs[1] = lent_record(c, cmd2, 60000, LENT_RECORDS);
+    nvn_stream_counts(&n1);
+    CHECK(n1.blocks_kept > n0.blocks_kept);                              // the blocks let go are used again
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd2), P(ctl), 0x800);
+    CALL(c, nvnCommandBufferFinalize, P(cmd2));
+}
+
+static uint64_t g_shared_handle;
+static void lent_worker(Cpu *c) {   // records, calls the shared recording, submits, and gives the memory back at once
+    uint8_t *ctl = (uint8_t *)(uintptr_t)c->x[0], *cmd = lent_buffer(c, ctl, 0x40);
+    uint64_t *h = (uint64_t *)(void *)(ctl + 0x100);
+    for (uint32_t i = 0; i < LENT_ROUNDS; i++) {
+        CALL(c, nvnCommandBufferAddControlMemory, P(cmd), P(ctl), 0x40);
+        CALL(c, nvnCommandBufferBeginRecording, P(cmd));
+        h[0] = g_shared_handle;
+        CALL(c, nvnCommandBufferCallCommands, P(cmd), 1, P(h));
+        for (uint32_t k = 0; k < LENT_RECORDS; k++)
+            CALL(c, nvnCommandBufferReportValue, P(cmd), (i + 1) * 10000 + k, g.agpu + 0x100);
+        h[0] = CALL(c, nvnCommandBufferEndRecording, P(cmd));
+        CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(h));
+    }
+    CALL(c, nvnCommandBufferAddControlMemory, P(cmd), P(ctl), 0x40);
+    CALL(c, nvnCommandBufferFinalize, P(cmd));
+    st_svc(c, 0x0A, 0);   // ExitThread
+}
+
+static void lent_setup(void) { st_guest_fn("selftest_nvn_lent_worker", lent_worker); }
+
+static void lent_reader(void *arg) {   // the replay: behind the recorders, in submission order
+    (void)arg;
+    for (; g_lent_read < LENT_THREADS * LENT_ROUNDS; g_lent_read++) {
+        for (int ms = 0; __atomic_load_n(&g_nlent, __ATOMIC_ACQUIRE) <= g_lent_read; ms++) {
+            if (ms > 20000) return;   // the test's own count check reports it
+            plat_sleep_ns(1000000);
+        }
+        const NvnStream *s = &g_lent[g_lent_read].s;
+        if (g_lent_read % 8 == 0) plat_sleep_ns(1000000);
+        CHECK_EQ(lent_good(s), 2 * LENT_RECORDS);
+        gfx_stream_check(g_lent[g_lent_read].owner, "self-test");
+        gfx_stream_drop(g_lent[g_lent_read].owner);
+    }
+}
+
+static void lent_threads(Cpu *c) {
+    g_nlent = g_lent_read = 0;
+    uint8_t *ctl = (uint8_t *)(uintptr_t)st_alloc(0x100), *cmd = lent_buffer(c, ctl, 0x100);
+    g_shared_handle = lent_record(c, cmd, 10000, LENT_RECORDS);
+    PlatThread *reader = plat_thread_start(lent_reader, NULL, 0, "selftest-lent");
+    CHECK(reader != NULL);
+    uint32_t t[LENT_THREADS];
+    for (int i = 0; i < LENT_THREADS; i++) t[i] = st_thread(c, lent_worker, st_alloc(0x1000), 44, i + 1);
+    uint64_t hs = st_alloc(0x100);
+    for (int i = 0; i < LENT_THREADS; i++) {
+        *(uint32_t *)(uintptr_t)hs = t[i];
+        CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)-1), 0);
+        st_svc(c, 0x16, 1, (uint64_t)t[i]);
+    }
+    if (reader) plat_thread_join(reader);
+    CHECK_EQ(g_lent_read, LENT_THREADS * LENT_ROUNDS);
+    CALL(c, nvnCommandBufferFinalize, P(cmd));
+}
+
+static void t_submit_lifetime(Cpu *c) {
+    const GfxBackend *saved = gfx_backend();
+    int was = nvn_share_set(1);
+    gfx_backend_set(&g_lender);
+    NvnStreamCounts n0, n1;
+    for (int mode = 1; mode <= 2; mode++) {
+        nvn_share_set(mode);
+        lent_life(c, mode);
+        nvn_stream_counts(&n0);
+        lent_threads(c);
+        nvn_stream_counts(&n1);
+        CHECK_EQ(n1.changed - n0.changed, 0);
+    }
+    // Off: the same stream, nothing lent, every recording copied out.
+    nvn_share_set(0);
+    g_nlent = 0;
+    uint8_t *ctl = (uint8_t *)(uintptr_t)st_alloc(0x100), *cmd = lent_buffer(c, ctl, 0x100);
+    uint64_t *hs = (uint64_t *)(uintptr_t)st_alloc(0x100);
+    nvn_stream_counts(&n0);
+    hs[0] = lent_record(c, cmd, 10000, LENT_RECORDS);
+    CALL(c, nvnQueueSubmitCommands, P(g.queue), 1, P(hs));
+    nvn_stream_counts(&n1);
+    CHECK(g_nlent == 1 && !g_lent[0].owner);
+    CHECK_EQ(lent_good(&g_lent[0].s), LENT_RECORDS);                     // still live: the handle holds it
+    CHECK_EQ(n1.end_copied - n0.end_copied, 48000);
+    CHECK_EQ(n1.left - n0.left, 48000);
+    CALL(c, nvnCommandBufferFinalize, P(cmd));
+    gfx_backend_set(saved);
+    nvn_share_set(was);
+}
+
 const SelfTest st_gfx[] = {
     {"gfx-replay-records", NULL, t_replay_records},
     {"gfx-nvn-pools", NULL, t_pools},
     {"gfx-nvn-submit", NULL, t_submit},
+    {"gfx-nvn-submit-lifetime", lent_setup, t_submit_lifetime},
+    {"gfx-nvn-memory-callback", memory_callback_setup, t_memory_callback},
     {"gfx-nvn-programs", NULL, t_programs},
     {"gfx-nvn-window", NULL, t_window},
     {"gfx-capture", NULL, t_capture},

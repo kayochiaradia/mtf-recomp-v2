@@ -57,6 +57,7 @@ int vk_scene_ao_metrics(const SceneFrame *view, VkImage depth, uint32_t w, uint3
 int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k);
 int vk_scene_dispatch(VkRec *r);           // the same for a dispatch: +1 ends the view before it, -1 a fallback ran
 void vk_scene_evaluate(VkRec *r);          // closes the pass and runs the view's GPU work and its consumer
+int vk_scene_history_held(void);           // the game is out of focus, or just back: a missing view keeps its history
 void vk_scene_present(void);               // the frame's end, at each present
 void vk_scene_retired(VkImage image);      // invalidate only a view using retired storage
 const SceneFrame *vk_scene_frame(void);    // this frame's view (self-tests)

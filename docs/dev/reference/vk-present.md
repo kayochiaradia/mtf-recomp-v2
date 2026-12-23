@@ -285,6 +285,11 @@ without validation or concurrent builds. With ahead on, frame 280 in the opening
 on the replay thread. GPU timestamps accounted for 5.62 ms of work on that frame. Neither
 observation distinguishes a blocked window call from a thread that was not scheduled.
 
+The 883, 764 and 414 ms cases may share one cause: later, on the same PC, the monitor was found to drop off for about
+2 s several times an hour while the driver held the submission and presentation calls, with frames of 360 to 510 ms.
+This is not proven for the older runs, whose logs do not name monitor events. Newer logs do
+([Monitors that come and go](window.md#monitors-that-come-and-go)).
+
 - The end-of-run lines: frames shown, screenshots, dropped, present thread CPU; frame times over the run (mean,
   p50/p90/p99/max, frames over 17 ms); GPU work a frame (`vk gputime`: two timestamps around each job's command
   buffer, summed per frame).
@@ -326,6 +331,10 @@ observation distinguishes a blocked window call from a thread that was not sched
   `<log>-frames.tsv`, and the longest gaps with those columns. For runs with kernel counters each hitch also shows
   mutex sleeps, total and maximum hand-over time, kernel-lock contention, and spin hand-overs, timeouts and elapsed polling time for the matching guest frame.
   See [Wait counters](threads.md#wait-counters).
+  When the log names a monitor removal, the frames from 0.5 s before it to 1 s after the last display change that
+  follows it are marked `display reconnect`, and the longest frame time is also given with and without them. Events
+  up to 10 s apart belong to one removal; an arrival later than that has its own 1.5 s. The mark says that the two
+  coincide, not that the monitor caused the frame.
 
 ### Spatial anti-aliasing
 

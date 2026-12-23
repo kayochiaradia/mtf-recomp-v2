@@ -41,6 +41,9 @@ static uint64_t g_next_id = FIRST_THREAD_ID;
 
 static unsigned g_spin_ns;   // read once at kernel initialization, before any guest runs
 static int g_spin_handoff;
+static int g_sleep_timer = 1;   // sleep-timer: threads.md#sleepthread
+// SleepThread's lateness (its return under G less the deadline), for the run's log. Written under G.
+static struct { uint64_t n, late_ns, max_ns, over_ms; } g_sleeps;
 static KernWaitStats g_wait_stats;
 static KernGrantSample g_samples[KERN_GRANT_SAMPLES];
 static unsigned g_nsamples, g_samples_dropped;
@@ -98,6 +101,7 @@ void kern_init(const KProcessInfo *p) {
     unsigned spin_us = (unsigned)cfg_int("mutex-spin");
     g_spin_ns = spin_us && plat_has_multiple_cores() ? spin_us * 1000 : 0;
     g_spin_handoff = cfg_bool("mutex-spin-handoff");
+    __atomic_store_n(&g_sleep_timer, cfg_bool("sleep-timer"), __ATOMIC_RELAXED);
     __atomic_store_n(&g_measure_waits, cfg_bool("wait-stats"), __ATOMIC_RELAXED);
 }
 
@@ -260,6 +264,25 @@ static uint64_t poll_mutex_locked(RtThread *t, int *expired) {
     return elapsed;
 }
 
+int thread_sleep_on_timer(int on) { return __atomic_exchange_n(&g_sleep_timer, on != 0, __ATOMIC_RELAXED); }
+
+// SleepThread's wait. A thread in it is in no wait list and in no core's queue, so nothing wakes it: it needs no
+// condition variable, and G is free meanwhile. 0: the system has no such timer. doc: threads.md#sleepthread
+static int timer_sleep_locked(uint64_t end) {
+    if (!__atomic_load_n(&g_sleep_timer, __ATOMIC_RELAXED)) return 0;
+    kern_unlock();
+    int slept = plat_sleep_timer(end);
+    plat_mutex_lock(&G);   // not kern_lock: its contention counts leave the end of a wait out, as a condition's
+    return slept;
+}
+
+static void note_sleep(uint64_t late) {
+    g_sleeps.n++;
+    g_sleeps.late_ns += late;
+    g_sleeps.over_ms += late > 1000000;
+    if (late > g_sleeps.max_ns) g_sleeps.max_ns = late;
+}
+
 // doc: docs/dev/reference/threads.md#wait-counters
 int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
     int kind = t->wait_kind;   // a condition waiter can be requeued on the mutex during this single sleep
@@ -282,7 +305,11 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
             continue;
         }
         uint64_t now = plat_now_ns();
-        if (now >= end) break;
+        if (now >= end) {
+            if (kind == WK_SLEEP) note_sleep(now - end);
+            break;
+        }
+        if (kind == WK_SLEEP && timer_sleep_locked(end)) continue;
         plat_cond_wait_ns(&t->cv, &G, end - now);
     }
     int woke = t->woken;
@@ -616,6 +643,10 @@ void kern_set_exit_hook(void (*fn)(int code)) { g_exit_hook = fn; }
 void kern_exit_process(int code, const char *why) {
     plat_mutex_lock(&g_exit_lock);   // the first exit wins; any other thread stops here
     rt_say("kernel: process exit %d: %s", code, why);
+    if (g_sleeps.n)   // read without G, which a thread that ends the process may hold
+        rt_log("kernel: %llu SleepThread waits ended %.3f ms late on average, %.3f ms at worst, %llu over 1 ms "
+               "(sleep-timer %d)", (unsigned long long)g_sleeps.n, g_sleeps.late_ns / 1e6 / (double)g_sleeps.n,
+               g_sleeps.max_ns / 1e6, (unsigned long long)g_sleeps.over_ms, g_sleep_timer);
     if (g_exit_hook) g_exit_hook(code);
     log_flush();
     plat_exit(code);

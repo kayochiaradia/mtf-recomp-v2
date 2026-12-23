@@ -558,11 +558,6 @@ class Emitter:
         def emit(i, line):
             body.append((i, line))
 
-        # Calls up to each instruction: a loop with none needs a compiler barrier on its back-edge (below).
-        calls = [0]
-        for ins in insns:
-            calls.append(calls[-1] + (ins.kind in ('bl', 'blr', 'trap')))
-
         k = None
         for i, ins in enumerate(insns):
             a = entry + 4 * i
@@ -570,6 +565,8 @@ class Emitter:
                 emit(None, f'L_{a:x}:;')
             k = ins.kind
             if i == 0 and entry in self.pad_readers:
+                emit(i, '    if (__builtin_expect(__atomic_load_n(&npad_on_read, __ATOMIC_ACQUIRE), 0)) '
+                        'npad_read(LD32(c->x[1]));')
                 emit(i, '    if (__builtin_expect(__atomic_load_n(&frame_link_latency, __ATOMIC_ACQUIRE), 0)) '
                         'frame_link_input();')
             if trace and i == trace[0]:
@@ -593,10 +590,12 @@ class Emitter:
                 if self.spins.get(a) == ins.target and entry <= ins.target < end:
                     j = f'rt_spin_gate(c, {hx(ins.target)}); {j}'   # a pass of a spin wait
                     self.stats['spin_gates'] += 1
-                elif entry <= ins.target <= a and calls[i] == calls[(ins.target - entry) // 4]:
-                    # A loop without calls: guest loads are plain C loads, so clang may hoist one another thread
-                    # changes out of the loop and leave a jmp to itself (seen in mkw-recomp, MK8DX main+0x27ebb20).
-                    # The barrier makes every pass reload memory, as the guest does.
+                elif entry <= ins.target <= a:
+                    # Guest loads are plain C loads, so clang may take one another thread changes out of a loop and
+                    # leave a jmp to itself (seen in mkw-recomp, MK8DX main+0x27ebb20). A call in the loop does not
+                    # prevent it: a pass that jumps over the call may use the last pass's load. The barrier makes
+                    # every pass read memory again, as the guest does.
+                    # doc: docs/dev/reference/lifter.md#one-function-in-c
                     j = f'__asm__ volatile("" ::: "memory"); {j}'
                     self.stats['loop_barriers'] += 1
                 if site and site.gate:
@@ -1057,7 +1056,13 @@ def main(argv=None):
                 'step_scale_sites': stats['step_scale_sites'],
                 'step_seconds_sites': stats['step_seconds_sites'],
                 'step_frame_sites': stats['step_frame_sites'],
+                'step_part_sites': stats['step_part_sites'],
+                'step_rest_sites': stats['step_rest_sites'],
+                'step_hold_sites': stats['step_hold_sites'],
+                'step_whole_sites': stats['step_whole_sites'],
+                'step_kind_sites': stats['step_kind_sites'],
                 'sound_gain_sites': stats['sound_gain_sites'],
+                'glyph_cache_sites': stats['glyph_cache_sites'],
                 'layer_shape_sites': stats['layer_shape_sites'],
                 'layer_rect_sites': stats['layer_rect_sites'],
                 'layer_side_sites': stats['layer_side_sites'],

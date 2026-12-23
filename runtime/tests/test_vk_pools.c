@@ -388,11 +388,11 @@ static void present(void) { vk_sync_on_replay(present_on_replay, NULL); }
 
 // A job as the replay thread runs one: its read of n bytes of `from` recorded (through the mirror if there is one), its
 // mirrors brought up to date, the GPU copying what it read into `to` (a pool the CPU cannot access).
-typedef struct { const GfxPool *from, *to; uint64_t off, dst, n; } JobCtx;
+typedef struct { const GfxPool *from, *to; uint64_t off, dst, n, job; } JobCtx;   // job 0: one of its own each time
 static void job_on_replay(void *arg) {
     const JobCtx *j = arg;
     VkCommandBuffer cb = vk_sync_one_shot_begin();
-    vk_pool_job_begin(NULL, 0);
+    vk_pool_job_begin(NULL, j->job);
     VkSpan from = {0}, to = {0};
     CHECK(vk_pool_read(j->from->gpu + j->off, j->n, &from) && vk_pool_span(j->to->gpu + j->dst, j->n, &to));
     VkArena arena = {0};
@@ -408,10 +408,32 @@ static void job_on_replay(void *arg) {
 }
 // 1 when `to` holds the bytes `from` holds now (the CPU's latest writes included).
 static int job_reads(const GfxPool *from, uint64_t off, const GfxPool *to, uint64_t dst, uint64_t n) {
-    JobCtx j = {from, to, off, dst, n};
+    JobCtx j = {from, to, off, dst, n, 0};
     memset(to->mem + dst, 0, n);
     vk_sync_on_replay(job_on_replay, &j);
     return !memcmp(to->mem + dst, from->mem + off, n);
+}
+
+// The parts of one job ask once for the pages written in a granule; what is written after that waits for the next job.
+static void check_parts(const GfxPool *p, const GfxPool *out) {
+    JobCtx j = {p, out, 0x28000, 0x5000, 4096, 1ull << 40};
+    memset(p->mem + 0x28000, 0x11, 4096);
+    uint64_t before = copied_now();
+    vk_sync_on_replay(job_on_replay, &j);
+    CHECK_EQ(copied_now() - before, 4096);
+    CHECK_EQ(out->mem[0x5000], 0x11);
+    memset(p->mem + 0x28000, 0x22, 4096), memset(p->mem + 0x18000, 0x33, 4096);
+    vk_sync_on_replay(job_on_replay, &j);                  // a second part: the granule is not asked again
+    CHECK_EQ(copied_now() - before, 4096);
+    CHECK_EQ(out->mem[0x5000], 0x11);
+    j.off = 0x18000;
+    vk_sync_on_replay(job_on_replay, &j);                  // a granule new to the job is
+    CHECK_EQ(copied_now() - before, 8192);
+    CHECK_EQ(out->mem[0x5000], 0x33);
+    j.off = 0x28000, j.job++;
+    vk_sync_on_replay(job_on_replay, &j);                  // the next job finds the write: its page's bit was kept
+    CHECK_EQ(copied_now() - before, 12288);
+    CHECK_EQ(out->mem[0x5000], 0x22);
 }
 
 // A mirror can skip a second lookup only within the granules already registered for this job.
@@ -512,6 +534,7 @@ static void t_ahead_first(Cpu *c) {
     CHECK(job_reads(&blank, 0x10000, &out, 0x4000, 4096));
     CHECK_EQ(copied_now() - before, 0);
     vk_sync_on_replay(read_reuse_on_replay, &blank);
+    check_parts(&blank, &out);
     stop_ahead(be);
 }
 

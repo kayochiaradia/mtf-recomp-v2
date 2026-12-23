@@ -140,6 +140,15 @@ static int change(uint64_t addr, uint64_t n, int op, DWORD prot) {
 }
 
 int plat_mem_commit(uint64_t addr, uint64_t n) { return change(addr, n, COMMIT, 0); }
+// The commit limit is reached (a page file the system manages grows meanwhile), or the kernel is short of memory.
+int plat_mem_short(void) {
+    DWORD e = GetLastError();
+    return e == ERROR_COMMITMENT_LIMIT || e == ERROR_NOT_ENOUGH_MEMORY || e == ERROR_NO_SYSTEM_RESOURCES;
+}
+int plat_mem_prefetch(uint64_t addr, uint64_t n) {
+    WIN32_MEMORY_RANGE_ENTRY r = {(void *)(uintptr_t)addr, (SIZE_T)n};
+    return PrefetchVirtualMemory(GetCurrentProcess(), 1, &r, 0) != 0;
+}
 int plat_mem_decommit(uint64_t addr, uint64_t n) { return change(addr, n, DECOMMIT, 0); }
 
 int plat_mem_protect(uint64_t addr, uint64_t n, int prot) {

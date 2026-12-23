@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Icone dei pulsanti",
   "setting.button-glyphs.help": "I pulsanti che il gioco mostra sullo schermo.",
   "setting.button-glyphs.choice.auto": "Automatico",
-  "setting.button-glyphs.choice.auto.help": "Quelle del controller del giocatore 1 all'avvio del gioco; quelle di Switch con un controller Nintendo o senza controller.",
+  "setting.button-glyphs.choice.auto.help": "Quelle del controller o della tastiera in uso dal giocatore 1; quelle di Switch con un controller Nintendo o senza controller.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "I pulsanti di Switch, come sulla console, qualunque sia il controller.",
   "setting.button-glyphs.choice.xbox": "Xbox",

@@ -161,7 +161,7 @@ The game shows A, B, X and Y on screen. `--face-buttons` (or `MTF_FACE_BUTTONS`)
 Nintendo controllers are the same with either value. The default is `label` because the game names the buttons by
 their letters: you press what you read.
 
-The icons the game draws for its buttons are those of player 1's controller when the game starts, following this
+The icons the game draws for its buttons are those of the controller or keyboard player 1 is using, following this
 choice ([System fonts and button icons](fonts.md#button-icons)).
 
 The rest is where the Switch has it: the triggers are ZL and ZR (a press past half way), the bumpers L and R, start
@@ -176,7 +176,8 @@ the button A had. No button is ever lost, and *Default* puts one back.
 
 - It works at once, for every gamepad, and stays for the next time. A single Joy-Con keeps its usual buttons.
 - The menu itself always answers to the usual buttons, so you can always undo a change.
-- The button icons in the game follow your choice the next time it starts.
+- The button icons in the game follow your choice the next time it starts, or when you switch
+  between the controller and the keyboard.
 - The sticks and the directions they give cannot be moved. The keyboard has its own page.
 
 The same on the command line: `--gamepad-map "A=B,B=A"` (or `MTF_GAMEPAD_MAP`), each `button=button` saying which

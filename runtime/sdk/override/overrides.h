@@ -5,14 +5,17 @@
 
 #include "loader/override.h"
 
-extern const OvrEntry ov_nv_entries[], ov_vi_entries[];
-extern const int ov_nv_count, ov_vi_count;
+extern const OvrEntry ov_nv_entries[], ov_vi_entries[], ov_font_entries[];
+extern const int ov_nv_count, ov_vi_count, ov_font_count;
 
 // Adds every table here to the registry (before the boot).
 void sdk_overrides_register(void);
 void ov_hid_trace_register(void);
 void ov_resolution_layer(const Cpu *c);
 uint32_t ov_resolution_query(const Cpu *c, uint32_t tier);
+
+// The font engine whose state is at `state` forgets the glyph it kept for a button icon (ov_font.c).
+void font_forget_icon(uint64_t state, uint32_t character);
 
 // The 2D of a picture wider than 16:9 (ov_shape.c); called by the generated code.
 // 1: this kind of layer is drawn in the middle 16:9 (fitted: the game's own answer; views: how many it draws)

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "../plat_profile.h"
 #include "../platform.h"
 #include "plat_win32_int.h"
 
@@ -21,11 +22,15 @@ _Static_assert(sizeof(CONDITION_VARIABLE) <= PLAT_SYNC_BYTES, "CONDITION_VARIABL
 struct PlatThread { HANDLE h; };
 typedef struct { PlatThreadFn fn; void *arg; char name[48]; } Start;
 
+// The thread's own high-resolution timer for sleeps (timer_wait), made at its first one, closed when it ends.
+static __thread HANDLE t_timer;
+
 static DWORD WINAPI thread_entry(LPVOID p) {
     Start s = *(Start *)p;
     free(p);
     s.fn(s.arg);
     plat_win32_thread_ended(s.name);   // its CPU time stays in the run's report (plat_threads_list)
+    if (t_timer) CloseHandle(t_timer);
     return 0;
 }
 
@@ -67,6 +72,13 @@ void plat_thread_detach(PlatThread *t) {
 uint32_t plat_thread_id(void) { return GetCurrentThreadId(); }
 void plat_yield(void) { SwitchToThread(); }
 void plat_thread_background(void) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+
+void plat_thread_background_io(void) {
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)) plat_thread_background();
+    // that mode also marks the pages the thread brings in as the first to be dropped: not wanted for a read ahead
+    MEMORY_PRIORITY_INFORMATION m = {MEMORY_PRIORITY_NORMAL};
+    SetThreadInformation(GetCurrentThread(), ThreadMemoryPriority, &m, sizeof m);
+}
 
 int plat_power_full(void) {
     PROCESS_POWER_THROTTLING_STATE s = {
@@ -207,31 +219,45 @@ int plat_local_time(int64_t unix_s, PlatLocalTime *o) {
     return 1;
 }
 
+// Waits ns on the calling thread's timer. 0: this Windows has none (before Windows 10 1803), or the wait failed.
+static int timer_wait(uint64_t ns) {
+    if (!t_timer) t_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)((ns + 99) / 100);   // relative, in 100 ns units
+    return t_timer && SetWaitableTimerEx(t_timer, &due, 0, NULL, NULL, NULL, 0) &&
+           WaitForSingleObject(t_timer, INFINITE) == WAIT_OBJECT_0;
+}
+
+// doc: docs/dev/reference/threads.md#sleepthread
+int plat_sleep_timer(uint64_t deadline) {
+    enum { EARLY_NS = 50000 };   // a timer that fired this little early: less than another wait would be late by
+    uint64_t now = plat_now_ns();
+    if (deadline <= now) return 1;
+    do {
+        if (!timer_wait(deadline - now)) return 0;
+        while ((now = plat_now_ns()) < deadline && deadline - now < EARLY_NS) YieldProcessor();
+    } while (now < deadline);
+    return 1;
+}
+
 void plat_sleep_ns(uint64_t ns) {
     if (!ns) {
         SwitchToThread();
         return;
     }
     uint64_t end = plat_now_ns() + ns;
-    HANDLE t = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    if (t) {
-        LARGE_INTEGER due;
-        due.QuadPart = -(LONGLONG)((ns + 99) / 100);
-        if (SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(t, INFINITE);
-        CloseHandle(t);
-    }
-    while (plat_now_ns() < end) Sleep(ns > 2000000 ? 1 : 0);   // no timer, or it fired early
+    if (plat_sleep_timer(end)) return;
+    while (plat_now_ns() < end) Sleep(ns > 2000000 ? 1 : 0);   // no timer
 }
 
 // doc: docs/dev/reference/kernel.md#sleeping-until-a-deadline
 // A high-resolution waitable timer wakes its waiter a few tens of microseconds after its due time, and up to about
 // half a millisecond under load; the last SPIN_NS before the deadline are spun (YieldProcessor) so the waiter returns
-// within microseconds of it. The timer is the thread's own, made once and kept for the thread's life (making one per
-// wait, as plat_sleep_ns does, costs two system calls a frame). The approach of the old project's sleep_until and
-// totk-pc-recomp's PLAT_WAIT_LATE_NS (a timer to a margin before the deadline, then a spin; read, the code is new).
+// within microseconds of it. The timer is the thread's own (timer_wait). The approach of the old project's
+// sleep_until and totk-pc-recomp's PLAT_WAIT_LATE_NS (a timer to a margin before the deadline, then a
+// spin; read, the code is new).
 enum { SPIN_NS = 500000 };
 static int g_precise = 1;
-static __thread HANDLE t_timer;
 
 void plat_sleep_precise(int on) { __atomic_store_n(&g_precise, on != 0, __ATOMIC_RELAXED); }
 int plat_sleep_is_precise(void) { return __atomic_load_n(&g_precise, __ATOMIC_RELAXED); }
@@ -244,11 +270,8 @@ void plat_sleep_until(uint64_t deadline) {
         return;
     }
     if (deadline - now > SPIN_NS) {
-        if (!t_timer) t_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        LARGE_INTEGER due;
-        due.QuadPart = -(LONGLONG)((deadline - SPIN_NS - now) / 100);   // relative, in 100 ns units
-        if (t_timer && SetWaitableTimerEx(t_timer, &due, 0, NULL, NULL, NULL, 0)) WaitForSingleObject(t_timer, INFINITE);
-        else if (deadline - now > 2000000) Sleep((DWORD)((deadline - now - SPIN_NS) / 1000000));   // no timer
+        if (!timer_wait(deadline - SPIN_NS - now) && deadline - now > 2000000)
+            Sleep((DWORD)((deadline - now - SPIN_NS) / 1000000));   // no timer
     }
     while (plat_now_ns() < deadline) YieldProcessor();
 }
@@ -300,6 +323,7 @@ int plat_random(void *out, size_t n) {
 
 void plat_exit(int code) {
     fflush(NULL);
+    plat_profile_write();   // the training build only (plat_profile.h)
     TerminateProcess(GetCurrentProcess(), (UINT)code);
     _Exit(code);
 }

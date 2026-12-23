@@ -1,4 +1,4 @@
-// The replay thread records a submission's NVN commands in stream order, in one or two parts.
+// The replay thread records a submission's NVN commands in stream order, in one part or several.
 // doc: docs/dev/reference/vk-backend.md#replay
 //
 // One handler per command (a table by procedure id); a command with no handler is logged once by name and has no
@@ -11,10 +11,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "base/cfg.h"
 #include "nvn/nvn.h"
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
+#include "vk_hold.h"
 #include "vk_light.h"
+#include "vk_pass_stats.h"
 #include "vk_scene.h"
 #include "vk_scale.h"
 #include "vk_objects.h"
@@ -22,6 +25,7 @@
 #include "vk_tex_prefetch.h"
 
 VkNvnState g_st;
+VkChanges g_changes;
 int g_depth_minus_one = 0, g_lower_left = 0;
 static int g_ready;               // init() ran for this back end (vk_exec_destroy: the next one runs it again)
 static uint64_t g_compute_skipped, g_compute_shader_skipped;
@@ -33,6 +37,21 @@ static uint64_t g_tess_binds;     // binds of programs with tessellation stages
 static uint32_t g_unimpl[NVN_ID_COUNT];   // uses of each procedure this back end does not implement (logged at the first)
 
 static VkExecHandler g_handlers[NVN_ID_COUNT];
+static uint8_t g_order[NVN_ID_COUNT];     // VkOpOrder
+
+// --vk-barrier-skip. doc: docs/dev/reference/vk-backend.md#barriers
+static int g_skip;
+static VkBarrierCounts g_barriers;
+static VkCommandBuffer g_barrier_cb;      // where the last vk_exec_barrier outside vk_exec_end_pass went
+
+// doc: docs/dev/reference/vk-backend.md#kept-between-draws
+VkKeep g_keep[KEEP_N];
+static uint64_t g_recordings;
+
+void vk_exec_keep_wrong(int what) {
+    static const char *const WHAT[KEEP_N] = {"pipeline", "viewports", "depth or raster state", "texture view"};
+    if (!g_keep[what].wrong++) rt_log("vk exec: the %s kept for a draw is not what the draw needs (first of these)", WHAT[what]);
+}
 
 uint64_t vk_exec_passes(void) { return g_passes; }
 
@@ -59,15 +78,31 @@ void vk_exec_barrier(VkCommandBuffer cb) {
                            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO, NULL, 0, 1, &mb};
     vkCmdPipelineBarrier2(cb, &di);
+    __atomic_fetch_add(&g_barriers.written, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_barrier_cb, cb, __ATOMIC_RELAXED);
 }
 
+static void order(VkRec *r) {
+    vk_exec_barrier(r->cb);
+    r->ordered = 1;
+}
+
+// The object draws flushed here end with a full barrier too. Without draws the flush records at most the first layout
+// change of its own target, which orders itself: what follows is ordered either way.
 void vk_exec_end_pass(VkRec *r) {
     if (!r->rendering) return;
     r->court_next = 0;
     vkCmdEndRendering(r->cb);
-    vk_exec_barrier(r->cb);
+    order(r);
     r->rendering = 0;
     if (vk_scene_on) vk_objects_flush(r);
+    if (vk_pass_stats_on) vk_pass_close(r);
+    __atomic_store_n(&g_barrier_cb, VK_NULL_HANDLE, __ATOMIC_RELAXED);
+}
+
+void vk_exec_barrier_counts(VkBarrierCounts *out) {
+    out->written = __atomic_load_n(&g_barriers.written, __ATOMIC_RELAXED);
+    out->repeated = __atomic_load_n(&g_barriers.repeated, __ATOMIC_RELAXED);
 }
 
 // ---- render passes
@@ -75,6 +110,7 @@ static const VkTexView *target(uint32_t id, const char *what) { return id ? vk_t
 
 int vk_exec_open_pass(VkRec *r) {
     vk_exec_end_pass(r);
+    r->ordered = 0;
     r->targets_dirty = 0;
     uint32_t w = UINT32_MAX, h = UINT32_MAX, layers = UINT32_MAX;
     VkRenderingAttachmentInfo ca[8], za = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, sa = za;
@@ -120,6 +156,7 @@ int vk_exec_open_pass(VkRec *r) {
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, {{0, 0}, {w, h}}, layers ? layers : 1, 0, ncolor, ca,
                           r->depth && r->depth->depth ? &za : NULL, r->depth && r->depth->stencil ? &sa : NULL};
     if (vk_scene_on) vk_scale_rendering(r, &ri, ca, &za, &sa);
+    if (vk_pass_stats_on) vk_pass_open(r, w, h, layers ? layers : 1);
     vkCmdBeginRendering(r->cb, &ri);
     r->rendering = 1, r->width = w, r->height = h, r->layers = ri.layerCount;
     g_passes++;
@@ -134,9 +171,21 @@ static void range_set(VkRange *t, int n, int64_t i, uint64_t a, uint64_t s) {
     if (i >= 0 && i < n) t[i] = (VkRange){a, s};
 }
 
+// n bytes of g_st set, counted when they change something
+static inline void put(void *to, const void *from, size_t n, uint64_t *changes) {
+    if (!memcmp(to, from, n)) return;
+    memcpy(to, from, n);
+    ++*changes;
+}
+#define PUT(field, value, what)                                                                                        \
+    do {                                                                                                               \
+        typeof(field) new_ = (value);                                                                                  \
+        put(&(field), &new_, sizeof new_, &g_changes.what);                                                            \
+    } while (0)
+
 H(h_bind_program) {
     UNUSED;
-    g_st.program = w[0];
+    PUT(g_st.program, w[0], key);
     uint32_t mask;
     uint64_t sh[8];
     if (vk_program_get(g_st.program, &mask, sh) && mask & (1u << 3 | 1u << 4) && !g_tess_binds++)
@@ -180,25 +229,32 @@ H(h_vattr) {
     UNUSED;
     int n = (int32_t)w[0];
     const uint8_t *a = (const uint8_t *)(w + 1);
-    for (int i = 0; i < 16; i++) g_st.vattr[i] = 0;
-    for (int i = 0; i < n && i < 16; i++) memcpy(&g_st.vattr[i], a + 4 * i, 4);
+    uint32_t v[16] = {0};
+    for (int i = 0; i < n && i < 16; i++) memcpy(&v[i], a + 4 * i, 4);
+    put(g_st.vattr, v, sizeof v, &g_changes.key);
 }
 H(h_vstream) {
     UNUSED;
     int n = (int32_t)w[0];
-    for (int i = 0; i < 16; i++) g_st.vstream[i] = 0;
-    for (int i = 0; i < n && i < 16; i++) g_st.vstream[i] = w[1 + i];
+    uint64_t v[16] = {0};
+    for (int i = 0; i < n && i < 16; i++) v[i] = w[1 + i];
+    put(g_st.vstream, v, sizeof v, &g_changes.key);
 }
 H(h_blend) {
     UNUSED;
     uint32_t t = vk_state_field(VKS_BLEND_TARGET, (const uint8_t *)w);
-    memcpy(g_st.blend[t & 7], w, 8);
+    put(g_st.blend[t & 7], w, 8, &g_changes.key);
 }
-H(h_color) { UNUSED; memcpy(&g_st.color, w, 4); }
-H(h_channel) { UNUSED; memcpy(&g_st.channel_mask, w, 4); }
-H(h_ds) { UNUSED; memcpy(g_st.ds, w, 8); }
-H(h_ms) { UNUSED; memcpy(g_st.ms, w, 24); }
-H(h_poly) { UNUSED; memcpy(&g_st.poly, w, 4); }
+H(h_color) { UNUSED; put(&g_st.color, w, 4, &g_changes.key); }
+H(h_channel) { UNUSED; put(&g_st.channel_mask, w, 4, &g_changes.key); }
+H(h_ds) { UNUSED; put(g_st.ds, w, 8, &g_changes.raster); }
+H(h_ms) { UNUSED; put(g_st.ms, w, 24, &g_changes.key); }
+H(h_poly) {
+    UNUSED;
+    uint64_t before = g_changes.key;
+    put(&g_st.poly, w, 4, &g_changes.key);
+    g_changes.raster += g_changes.key != before;
+}
 H(h_targets) {
     UNUSED;
     int n = (int32_t)w[0];
@@ -218,8 +274,9 @@ H(h_viewports) {
     int first = (int32_t)w[0], n = (int32_t)w[1];
     const float *f = (const float *)(w + 2);
     for (int i = 0; i < n; i++)
-        if (first + i >= 0 && first + i < 16) g_st.vp[first + i] = (VkViewport){f[4 * i], f[4 * i + 1], f[4 * i + 2], f[4 * i + 3], 0, 1};
-    if (first + n > g_st.nvp) g_st.nvp = first + n > 16 ? 16 : first + n;
+        if (first + i >= 0 && first + i < 16)
+            PUT(g_st.vp[first + i], ((VkViewport){f[4 * i], f[4 * i + 1], f[4 * i + 2], f[4 * i + 3], 0, 1}), view);
+    if (first + n > g_st.nvp) PUT(g_st.nvp, first + n > 16 ? 16 : first + n, view);
 }
 // SetViewportSwizzles (NV_viewport_swizzle): per viewport, each output component of the clip position taken from
 // +-x, y, z or w. Recorded and traced; a draw under a swizzle other than identity is logged once (not applied yet).
@@ -237,8 +294,9 @@ H(h_vp_swizzles) {
 }
 H(h_viewport) {
     UNUSED;
-    g_st.vp[0] = (VkViewport){(float)(int32_t)w[0], (float)(int32_t)w[1], (float)(int32_t)w[2], (float)(int32_t)w[3], 0, 1};
-    if (!g_st.nvp) g_st.nvp = 1;
+    PUT(g_st.vp[0], ((VkViewport){(float)(int32_t)w[0], (float)(int32_t)w[1], (float)(int32_t)w[2], (float)(int32_t)w[3],
+                                  0, 1}), view);
+    if (!g_st.nvp) PUT(g_st.nvp, 1, view);
 }
 H(h_scissors) {
     UNUSED;
@@ -247,48 +305,66 @@ H(h_scissors) {
     for (int i = 0; i < n; i++)
         if (first + i >= 0 && first + i < 16)
             g_st.sc[first + i] = (VkRect2D){{s[4 * i], s[4 * i + 1]}, {(uint32_t)s[4 * i + 2], (uint32_t)s[4 * i + 3]}};
-    if (first + n > g_st.nsc) g_st.nsc = first + n > 16 ? 16 : first + n;
+    if (first + n > g_st.nsc) PUT(g_st.nsc, first + n > 16 ? 16 : first + n, view);   // a draw has at least as many viewports
 }
 H(h_scissor) {
     UNUSED;
     g_st.sc[0] = (VkRect2D){{(int32_t)w[0], (int32_t)w[1]}, {(uint32_t)w[2], (uint32_t)w[3]}};
-    if (!g_st.nsc) g_st.nsc = 1;
+    if (!g_st.nsc) PUT(g_st.nsc, 1, view);
 }
 H(h_depth_range) {
     UNUSED;
-    for (int i = 0; i < 16; i++) g_st.depth[i][0] = f32w(w[0]), g_st.depth[i][1] = f32w(w[1]);
+    float d[16][2];
+    for (int i = 0; i < 16; i++) d[i][0] = f32w(w[0]), d[i][1] = f32w(w[1]);
+    put(g_st.depth, d, sizeof d, &g_changes.view);
 }
 H(h_depth_ranges) {   // first, count, then (near, far) pairs
     UNUSED;
     int first = (int32_t)w[0], n = (int32_t)w[1];
     const float *f = (const float *)(w + 2);
     for (int i = 0; i < n; i++)
-        if (first + i >= 0 && first + i < 16) g_st.depth[first + i][0] = f[2 * i], g_st.depth[first + i][1] = f[2 * i + 1];
+        if (first + i >= 0 && first + i < 16) put(g_st.depth[first + i], f + 2 * i, 8, &g_changes.view);
 }
-H(h_blend_color) { UNUSED; memcpy(g_st.blend_color, w, 16); }
+H(h_blend_color) { UNUSED; put(g_st.blend_color, w, 16, &g_changes.raster); }
 static void per_face(uint32_t *v, uint64_t face, uint64_t value) {
-    if (face & NVN_FACE_FRONT) v[0] = (uint32_t)value;
-    if (face & NVN_FACE_BACK) v[1] = (uint32_t)value;
+    if (face & NVN_FACE_FRONT) PUT(v[0], (uint32_t)value, raster);
+    if (face & NVN_FACE_BACK) PUT(v[1], (uint32_t)value, raster);
 }
 H(h_stencil_ref) { UNUSED; per_face(g_st.stencil_ref, w[0], w[1]); }
 H(h_stencil_mask) { UNUSED; per_face(g_st.stencil_mask, w[0], w[1]); }
 H(h_stencil_vmask) { UNUSED; per_face(g_st.stencil_vmask, w[0], w[1]); }
-H(h_depth_bounds) { UNUSED; g_st.depth_bounds = (int)(w[0] & 1), g_st.bounds[0] = f32w(w[1]), g_st.bounds[1] = f32w(w[2]); }
-H(h_poly_offset) { UNUSED; g_st.bias[0] = f32w(w[0]), g_st.bias[1] = f32w(w[1]), g_st.bias[2] = f32w(w[2]); }
-H(h_depth_clamp) { UNUSED; g_st.depth_clamp = (int)(w[0] & 1); }
-H(h_discard) { UNUSED; g_st.discard = (int)(w[0] & 1); }
-H(h_sample_mask) { UNUSED; g_st.sample_mask = (uint32_t)w[0]; }
-H(h_point_size) { UNUSED; g_st.point_size = f32w(w[0]); }
-H(h_line_width) { UNUSED; g_st.line_width = f32w(w[0]); }
+H(h_depth_bounds) {
+    UNUSED;
+    float v[2] = {f32w(w[1]), f32w(w[2])};
+    PUT(g_st.depth_bounds, (int)(w[0] & 1), raster);
+    put(g_st.bounds, v, sizeof v, &g_changes.raster);
+}
+H(h_poly_offset) {
+    UNUSED;
+    float v[3] = {f32w(w[0]), f32w(w[1]), f32w(w[2])};
+    put(g_st.bias, v, sizeof v, &g_changes.raster);
+}
+H(h_depth_clamp) { UNUSED; PUT(g_st.depth_clamp, (int)(w[0] & 1), key); }
+H(h_discard) { UNUSED; PUT(g_st.discard, (int)(w[0] & 1), raster); }
+H(h_sample_mask) { UNUSED; PUT(g_st.sample_mask, (uint32_t)w[0], key); }
+H(h_point_size) { UNUSED; PUT(g_st.point_size, f32w(w[0]), key); }
+H(h_line_width) { UNUSED; PUT(g_st.line_width, f32w(w[0]), raster); }
 H(h_alpha_ref) { UNUSED; g_st.alpha_ref = f32w(w[0]); }
-H(h_restart) { UNUSED; g_st.restart = (int)(w[0] & 1), g_st.restart_index = (uint32_t)w[1]; }
-H(h_patch) { UNUSED; g_st.patch_size = (int32_t)w[0]; }
+H(h_restart) { UNUSED; PUT(g_st.restart, (int)(w[0] & 1), raster); g_st.restart_index = (uint32_t)w[1]; }
+H(h_patch) { UNUSED; PUT(g_st.patch_size, (int32_t)w[0], key); }
 H(h_render_enable) { UNUSED; g_st.render_enable = (int)(w[0] & 1); }
 H(h_tex_pool) { UNUSED; g_st.tex_pool = w[0], g_st.tex_count = w[1]; }
 H(h_smp_pool) { UNUSED; g_st.smp_pool = w[0], g_st.smp_count = w[1]; }
 H(h_copy_row) { UNUSED; g_st.copy_row = w[0]; }
 H(h_copy_img) { UNUSED; g_st.copy_img = w[0]; }
-H(h_barrier) { (void)op, (void)w; vk_exec_end_pass(r); vk_exec_barrier(r->cb); }
+// The game's own barrier, whatever its bits: a full one. Closing a pass wrote the same one already.
+// doc: docs/dev/reference/vk-backend.md#barriers
+H(h_barrier) {
+    (void)op, (void)w;
+    vk_exec_end_pass(r);
+    if (r->skip && r->ordered) __atomic_fetch_add(&g_barriers.repeated, 1, __ATOMIC_RELAXED);
+    else order(r);
+}
 H(h_nothing) { UNUSED; }   // debug markers, syncs (one queue, in order), tiled-cache hints, scratch memory
 H(h_conservative) {
     UNUSED;
@@ -317,6 +393,7 @@ H(h_dispatch) {
         return;
     }
     vk_exec_end_pass(r);
+    r->ordered = 0;   // the bind can fill a texture, and the scene's view can end here
     r->light_stale = 0, r->light_nout = 0, r->light_why = NULL;   // vk_light_bound fills them during the bind
     if (!vk_exec_bind(r, p, VK_PIPELINE_BIND_POINT_COMPUTE, g, 0)) {
         g_compute_skipped++;
@@ -338,14 +415,14 @@ H(h_dispatch) {
         vk_gputime_trace_mark(r->cb, label);
     }
     vkCmdDispatch(r->cb, g[0], g[1], g[2]);
-    vk_exec_barrier(r->cb);
+    order(r);
     g_dispatches++;
     vk_exec_note_recent(0, cs->key, NULL, NULL);
     vk_trace_log("dispatch %ux%ux%u: cs %.12s", g[0], g[1], g[2], cs->key);
 }
 
 // ---- the table
-static void init(void) {
+static void table(void) {
     static const struct { int id; VkExecHandler h; } T[] = {
 #define E(n, h) {NVN_ID_nvnCommandBuffer##n, h}
         E(BindProgram, h_bind_program), E(BindUniformBuffer, h_bind_ubo), E(BindUniformBuffers, h_bind_ubos),
@@ -380,8 +457,23 @@ static void init(void) {
         E(ReportCounter, h_xfer), E(ReportValue, h_xfer), E(SignalEvent, h_xfer), E(WaitEvent, h_xfer),
 #undef E
     };
-    for (size_t i = 0; i < sizeof T / sizeof *T; i++) g_handlers[T[i].id] = T[i].h;
-    vk_exec_draw_handlers(g_handlers);
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        VkExecHandler h = T[i].h;
+        g_handlers[T[i].id] = h;
+        g_order[T[i].id] = h == h_barrier || h == h_dispatch ? OP_ORDERS : h == h_xfer ? OP_TRANSFER : OP_STATE;
+    }
+    vk_exec_draw_handlers(g_handlers);   // their order stays OP_OTHER
+}
+
+VkOpOrder vk_exec_op_order(uint32_t proc) {
+    if (!g_handlers[NVN_ID_nvnCommandBufferBarrier]) table();
+    return proc < NVN_ID_COUNT ? (VkOpOrder)g_order[proc] : OP_OTHER;
+}
+
+static void init(void) {
+    table();
+    g_skip = cfg_bool("vk-barrier-skip");
+    memset(&g_barriers, 0, sizeof g_barriers);
     g_st.render_enable = 1, g_st.sample_mask = ~0u, g_st.point_size = 1.0f, g_st.line_width = 1.0f;
     for (int i = 0; i < 16; i++) g_st.depth[i][0] = 0, g_st.depth[i][1] = 1, g_st.vp_swizzle[i] = VP_SWIZZLE_IDENTITY;
     g_st.stencil_mask[0] = g_st.stencil_mask[1] = g_st.stencil_vmask[0] = g_st.stencil_vmask[1] = 0xff;
@@ -394,6 +486,10 @@ static void init(void) {
         memcpy(g_st.blend[t], B, 8);
         g_st.blend[t][0] = (uint8_t)t;
     }
+    static const char *const KEEP[KEEP_N] = {"vk-keep-pipeline", "vk-keep-state", "vk-keep-state", "vk-keep-textures"};
+    for (int i = 0; i < KEEP_N; i++) g_keep[i] = (VkKeep){.mode = (int)cfg_int(KEEP[i])};
+    // Nothing kept holds past this: g_st was written without its counts, and the last start's pipelines are gone.
+    g_changes.key++, g_changes.view++, g_changes.raster++;
     vk_exec_state_init();
 }
 
@@ -405,9 +501,11 @@ static uint64_t draws_skipped(void) {
 
 void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     if (!g_ready) init(), g_ready = 1;
-    VkRec r = {job, cb};
+    VkRec r = {.job = job, .cb = cb, .serial = ++g_recordings};
     vk_light_job(&r);
+    r.skip = g_skip && !vk_trace_active();
     uint32_t every = g_vkcfg.submit_draws, sent = 0;   // draws of the parts already submitted
+    if (vk_pass_stats_on) vk_pass_job(plat_now_ns());
     r.targets_dirty = 1;
     r.observe_views = vk_view_observing();
     r.scene_effects = vk_quality_effects();
@@ -425,9 +523,16 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
         VkExecHandler h = op->proc < NVN_ID_COUNT ? g_handlers[op->proc] : NULL;
         if (!h && r.observe_views) vk_view_refuse(VIEW_SEQUENCE);
         if (vk_light_census) vk_light_op(&r, op, NVN_OP_WORDS(op));
+        VkOpOrder kind = op->proc < NVN_ID_COUNT ? (VkOpOrder)g_order[op->proc] : OP_OTHER;
+        if (kind == OP_TRANSFER) __atomic_store_n(&g_barrier_cb, VK_NULL_HANDLE, __ATOMIC_RELAXED);
+        g_hold_cmd = op->proc;
         if (h) h(&r, op, NVN_OP_WORDS(op));
         else if (op->proc < NVN_ID_COUNT && !g_unimpl[op->proc]++)
             rt_log("vk exec: %s is not implemented in the Vulkan back end: it has no effect", nvn_cmd_name(op->proc));
+        // a transfer's own barrier is the last thing it records
+        if (kind == OP_TRANSFER)
+            r.ordered = !r.rendering && __atomic_load_n(&g_barrier_cb, __ATOMIC_RELAXED) == r.cb;
+        else if (kind == OP_OTHER) r.ordered = 0;
         p += op->words * 8u;
         // Only between guest operations, after a closed pass and all of its motion draws.
         // doc: docs/dev/reference/vk-backend.md#early-submission
@@ -436,6 +541,7 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
             VkCommandBuffer next = vk_sync_submit_prefix(job);
             if (next) {
                 cb = r.cb = next;
+                r.ordered = 0;
                 vk_exec_invalidate_graphics(&r);
                 r.index_buffer = VK_NULL_HANDLE;
             }
@@ -443,6 +549,7 @@ void vk_exec_record(VkJob *job, VkCommandBuffer cb) {
     }
     if (r.observe_views && draws_skipped() != skipped_before) vk_view_refuse(VIEW_SEQUENCE);
     vk_exec_end_pass(&r);
+    if (vk_pass_stats_on) vk_pass_job(0);
     if (r.index_requests) {
         __atomic_fetch_add(&g_index_requests, r.index_requests, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_index_repeated, r.index_repeated, __ATOMIC_RELAXED);
@@ -490,6 +597,17 @@ void vk_exec_stats_log(void) {
            "with tessellation stages", (unsigned long long)c.disabled, (unsigned long long)c.patch_draws,
            (unsigned long long)g_tess_binds);
     vk_indirect_stats_log();
+    VkBarrierCounts b;
+    vk_exec_barrier_counts(&b);
+    rt_log("vk exec: full barriers: %llu written, %llu left out as repeats (vk-barrier-skip %d)",
+           (unsigned long long)b.written, (unsigned long long)b.repeated, g_skip);
+    static const char *const KEEP[KEEP_N] = {"pipelines (vk-keep-pipeline", "viewports (vk-keep-state",
+                                             "depth and raster states (vk-keep-state", "texture views (vk-keep-textures"};
+    for (int i = 0; i < KEEP_N; i++)
+        if (g_keep[i].asked)
+            rt_log("vk exec: kept between draws: %s %d): %llu of %llu%s", KEEP[i], g_keep[i].mode,
+                   (unsigned long long)g_keep[i].kept, (unsigned long long)g_keep[i].asked,
+                   g_keep[i].mode != KEEP_CHECK ? "" : g_keep[i].wrong ? ", SOME WRONG (first logged above)" : ", none wrong");
     rt_log("vk exec: index buffers: %llu of %llu requests repeat the recorded binding",
            (unsigned long long)__atomic_exchange_n(&g_index_repeated, 0, __ATOMIC_RELAXED),
            (unsigned long long)__atomic_exchange_n(&g_index_requests, 0, __ATOMIC_RELAXED));

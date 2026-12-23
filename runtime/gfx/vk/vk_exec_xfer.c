@@ -13,6 +13,7 @@
 #include "nvn/nvn_ids.h"
 #include "vk_exec.h"
 #include "vk_light.h"
+#include "vk_pass_stats.h"
 #include "vk_scene.h"
 #include "vk_temporal.h"
 #include "vk_view_pass.h"
@@ -76,7 +77,7 @@ static void texel_copy(VkRec *r, const NvnOp *op, const uint64_t *w, int to_text
     uint64_t img = g_st.copy_img ? g_st.copy_img : row * bh;
     uint64_t bytes = img * (dp - 1) + row * (bh - 1) + (uint64_t)bw * f->bpb;
     VkSpan s;
-    if (!f->bpb || !vk_pool_span(addr, bytes, &s)) {
+    if (!f->bpb || !(to_texture ? vk_pool_source(addr, bytes, &s) : vk_pool_span(addr, bytes, &s))) {
         vk_exec_once(what, "vk exec: %s: buffer %#llx (%llu bytes) is in no memory pool or the format has no size: "
                      "skipped", what, (unsigned long long)addr, (unsigned long long)bytes);
         return;
@@ -268,9 +269,8 @@ static void clear_color(VkRec *r, const uint64_t *w) {
 }
 
 // ---- buffers
-static int span(VkRec *r, uint64_t addr, uint64_t size, VkSpan *s, const char *what) {
-    (void)r;
-    if (vk_pool_span(addr, size, s) && s->avail >= size) return 1;
+static int span(uint64_t addr, uint64_t size, VkSpan *s, const char *what, int source) {
+    if ((source ? vk_pool_source(addr, size, s) : vk_pool_span(addr, size, s)) && s->avail >= size) return 1;
     vk_exec_once(what, "vk exec: %s at GPU %#llx (%llu bytes) is not in one memory pool: skipped", what,
                  (unsigned long long)addr, (unsigned long long)size);
     return 0;
@@ -278,7 +278,7 @@ static int span(VkRec *r, uint64_t addr, uint64_t size, VkSpan *s, const char *w
 
 static void clear_buffer(VkRec *r, const uint64_t *w) {
     VkSpan s;
-    if (!w[1] || !span(r, w[0], w[1], &s, "ClearBuffer")) return;
+    if (!w[1] || !span(w[0], w[1], &s, "ClearBuffer", 0)) return;
     vk_exec_end_pass(r);
     if (s.off % 4 || w[1] % 4) {
         vk_exec_once("clear align", "vk exec: ClearBuffer not 4-byte aligned: skipped");
@@ -292,8 +292,8 @@ static void clear_buffer(VkRec *r, const uint64_t *w) {
 
 static void copy_buffer(VkRec *r, const uint64_t *w) {
     VkSpan a, b;
-    if (!w[2] || !span(r, w[0], w[2], &a, "CopyBufferToBuffer source") ||
-        !span(r, w[1], w[2], &b, "CopyBufferToBuffer destination"))
+    if (!w[2] || !span(w[0], w[2], &a, "CopyBufferToBuffer source", 1) ||
+        !span(w[1], w[2], &b, "CopyBufferToBuffer destination", 0))
         return;
     vk_exec_end_pass(r);
     VkBufferCopy c = {a.off, b.off, w[2]};
@@ -307,7 +307,7 @@ static void copy_buffer(VkRec *r, const uint64_t *w) {
 static void update_ubo(VkRec *r, const uint64_t *w) {
     uint64_t n = w[3];
     VkSpan s;
-    if (!n || !span(r, w[0] + w[2], n, &s, "UpdateUniformBuffer")) return;
+    if (!n || !span(w[0] + w[2], n, &s, "UpdateUniformBuffer", 0)) return;
     vk_exec_end_pass(r);
     if (s.off % 4 || n % 4 || n > 65536) {   // a copy from the arena instead
         VkBuffer buf;
@@ -325,6 +325,7 @@ static void update_ubo(VkRec *r, const uint64_t *w) {
 
 // ---- reports and events (written by the completion thread)
 static void reports(VkRec *r, const NvnOp *op, const uint64_t *w) {
+    if (vk_pass_stats_on) vk_pass_report();
     if (op->proc == NVN_ID_nvnCommandBufferReportCounter) {
         int counter = (int32_t)w[0];
         if (counter != NVN_COUNTER_TYPE_TIMESTAMP && counter != NVN_COUNTER_TYPE_TIMESTAMP_TOP)

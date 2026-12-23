@@ -8,7 +8,8 @@
 // follow the npad's assignment mode: a pair is one JoyDual player; single assignment splits it, the left Joy-Con
 // staying (JoyLeft) and the right one taking the lowest free npad (JoyRight); MergeSingleJoyAsDualJoy joins two
 // single Joy-Cons again (input.md#joy-cons). The sampling thread asks every device for its state every 4 ms and writes
-// each npad's lifos; the six-axis sensors the application started get a sample every 5 ms.
+// each npad's lifos; the six-axis sensors the application started get a sample every 5 ms. With input-on-read
+// the game's own read makes a round too (npad_read).
 #include "npad.h"
 #include "base/frame_link.h"
 
@@ -32,6 +33,10 @@
 
 #define PERIOD_NS 4000000ull        // npad sampling (input.md#sampling: assumed, not measured on a Switch 2)
 #define SIX_AXIS_NS 5000000ull      // six-axis sampling (nxnative: samples 5 ms apart; not measured here)
+#define READ_SHARE_NS 500000ull     // reads this close to a round made for a read share it (input.md, as below)
+#define READ_STEP_NS 2000000ull     // reads this close belong to one game step: they see the same presses
+#define READ_HOLD_NS 20000000ull    // a press being read stays in the samples this long, or until the next step reads
+#define READ_GAP_NS 100000000ull    // no read for this long: the game is not reading, no press is kept for it
 #define MAX_DEVS 16
 #define PLAYER_NPADS 8              // No1..No8: the npads a controller can be given (Handheld and Other are not)
 
@@ -85,6 +90,18 @@ typedef struct {
     uint64_t vibrations;
 } Dev;
 
+// The presses of one npad between the game's reads (input-on-read): GetNpadState gives the newest sample only, so a tap
+// that comes and goes between two reads is kept in the samples until a read has had it.
+// doc: docs/dev/reference/input.md#a-sample-when-the-game-reads
+typedef struct {
+    uint64_t held;     // the buttons of the last round, as the devices gave them
+    uint64_t kept;     // pressed since the last read: no read has had them
+    uint64_t taken;    // what the step's reads have had: still shown, so a round between npad_read and the lifted
+                       // reader's load, or another read of the same step, does not take them away
+    uint64_t read_ns, step_ns;   // the last read; the first one of its step
+    int reading;       // the game reads this npad (within READ_GAP_NS)
+} Presses;
+
 typedef struct {
     int dev[2];        // [0] its controller (-1: none); [1] a second single Joy-Con merged into it (-1: none)
     int single;        // the Joy-Con assignment mode is Single (0: Dual, the console's default)
@@ -97,6 +114,7 @@ typedef struct {
     uint8_t six_on[6]; // the six-axis sensors the application started (hid_shmem_six_axis_lifo's lifos)
     Motion motion[6];
     uint64_t six_sampling[6], six_last_ns[6];
+    Presses presses;
 } Npad;
 
 static struct {
@@ -118,7 +136,7 @@ static struct {
     } choice[NPAD_CHOICE_PLAYERS];
     uint32_t generation;   // invalidates a pending move when a player changes
     int settled;       // npad_choices_settle ran
-    int scanning, keyboard_used;  // initial icon choice while a Bluetooth pad can still reconnect
+    int hand;          // 1 + the feeder of No1 used last (0: No1's own controller), for the look alone
     NpadLook look;     // player 1's controller as the button icons see it (look_update)
     const PadDevice *p1;   // the device on No1 (look_update)
     uint32_t p1_changes;   // atomic: counted up when p1 changes
@@ -134,6 +152,10 @@ static struct {
     uint64_t withheld;   // samples the filter took from the game
     uint64_t round_ns, used_ns;   // the last round's time; the last round that found a controller in use
     int used;                     // used_ns holds such a round
+    void (*ask)(void);            // atomic: npad_read_source
+    uint64_t read_ns, reads, shared;   // the last round made for a read; how many; the reads that shared one
+    uint64_t last_ns;             // the latest time a round or a read had (input-on-read)
+    uint64_t session;             // the focus session of the last round (input-on-read)
 } g = {.lock = PLAT_MUTEX_INIT};
 
 static void lock(void) {
@@ -287,8 +309,15 @@ static void light_players(void) {
     }
 }
 
-// Player 1's look (npad No1's controller: its family, the Joy-Con it stands for, held sideways), its generation
-// counted up when it changed; the sampling round tells the observers. Under the lock.
+// The device feeds No1, which has a controller of its own.
+static int feeds_no1(int d) {
+    const Dev *v = &g.devs[d];
+    return v->pad && v->how == NPAD_JOIN_PLAYER1 && v->npad == 0 && !v->off && g.np[0].style && g.np[0].dev[0] != d;
+}
+
+// Player 1's look (the controller in player 1's hands: npad No1's, or the feeder used last; its family, the Joy-Con it
+// stands for, held sideways), its generation counted up when it changed; the sampling round tells the observers. Under
+// the lock. doc: docs/dev/reference/input.md#for-button-icons
 static int same_text(const char *a, const char *b) { return a == b || (a && b && !strcmp(a, b)); }
 static void look_update(void) {
     const Npad *n = &g.np[0];
@@ -297,9 +326,10 @@ static void look_update(void) {
         g.p1 = v ? v->pad : NULL;
         __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
     }
+    if (g.hand && feeds_no1(g.hand - 1)) v = &g.devs[g.hand - 1];
     NpadLook now = {.family = v ? v->pad->family : NULL,
                     .half = v && !v->stands_in && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
-                    .sideways = v && !v->stands_in && (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
+                    .sideways = v && is_joy(v) && !v->stands_in && (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
     if (same_text(now.family, g.look.family) && now.half == g.look.half && now.sideways == g.look.sideways) return;
     now.generation = g.look.generation + 1;
     g.look = now;
@@ -314,6 +344,7 @@ static void show(int i, int dev0, int dev1) {
     n->dev[0] = dev0, n->dev[1] = dev0 >= 0 ? dev1 : -1;
     n->style = npad_style(n);
     n->own = dev0 >= 0 && g.devs[dev0].how == NPAD_JOIN_OWN;
+    if (i == 0 && was0 != dev0) g.hand = 0;   // a controller that connects is the one in the player's hands
     if (i == 0) look_update();
     if (n->style) {
         n->touched = 1;
@@ -323,6 +354,7 @@ static void show(int i, int dev0, int dev1) {
     write_identity(i);
     if (was == n->style && was0 == n->dev[0] && was1 == n->dev[1]) return;
     if (i < INPUT_PLAYERS) g.generation++;
+    n->presses = (Presses){0};   // another controller's presses are not this one's
     if (n->event) kern_event_signal(n->event);
     if (!n->style) {
         rt_log("hid: npad %s: no controller", npad_name(i));
@@ -635,6 +667,7 @@ static void on_vibration(void *ctx, const char *key, const char *value) {
 void hid_npad_settings(void) {
     cfg_watch("vibration", on_vibration, NULL);
     __atomic_store_n(&g_vibration, cfg_bool("vibration"), __ATOMIC_RELAXED);
+    __atomic_store_n(&npad_on_read, cfg_bool("input-on-read"), __ATOMIC_RELEASE);
 }
 
 int hid_npad_vibration_on(void) {
@@ -850,13 +883,12 @@ void npad_choose(int player, NpadChoice c, const char *id) {
     plat_mutex_unlock(&g.lock);
 }
 
-void npad_choices_settle(int scanning) {
+void npad_choices_settle(void) {
     lock();
     if (g.settled) {
         plat_mutex_unlock(&g.lock);
         return;
     }
-    g.scanning = scanning;
     g.settled = 1;
     int fell = 0;
     for (int k = 0; k < NPAD_CHOICE_PLAYERS; k++)
@@ -874,16 +906,6 @@ void npad_choices_settle(int scanning) {
         }
     reassign();
     plat_mutex_unlock(&g.lock);
-}
-
-int npad_start_look_ready(void) {
-    lock();
-    int dev = g.np[0].dev[0];
-    int idle_feeder = dev >= 0 && g.devs[dev].how == NPAD_JOIN_PLAYER1 &&
-                      same_text(g.look.family, PAD_FAMILY_KEYBOARD) && !g.keyboard_used;
-    int s = g.settled && !(g.scanning && idle_feeder);
-    plat_mutex_unlock(&g.lock);
-    return s;
 }
 
 // ---- sampling (g.lock held)
@@ -928,6 +950,37 @@ static void entry_state(const Dev *v, PadState *s) {
     if (v->half == HALF_LEFT) s->buttons &= PAD_LEFT_HALF, s->rx = s->ry = 0;
     else s->buttons &= PAD_RIGHT_HALF, s->lx = s->ly = 0;
 }
+
+// ---- a sample when the game reads. doc: docs/dev/reference/input.md#a-sample-when-the-game-reads
+int npad_on_read;
+
+// A round's buttons for the npad, with the presses no read has had yet and those being read. `withheld`: the menu or an
+// applet has the controllers, what was pressed is not the game's.
+static uint64_t presses_round(Presses *p, uint64_t buttons, uint64_t now, int withheld) {
+    uint64_t pressed = buttons & ~p->held;
+    p->held = buttons;
+    if (now - p->read_ns > READ_GAP_NS) p->reading = 0;
+    if (withheld || !p->reading) {
+        p->kept = p->taken = 0;
+        return buttons;
+    }
+    p->kept |= pressed;
+    if (now - p->read_ns > READ_HOLD_NS) p->taken = 0;
+    return buttons | p->kept | p->taken;
+}
+
+// A read begins: a new step lets go what the last one had. 1 when the newest sample still shows such a press.
+static int presses_begin(Presses *p, uint64_t now) {
+    int old = 0;
+    if (!p->reading || now - p->step_ns > READ_STEP_NS) {
+        old = (p->taken & ~p->held) != 0;
+        p->taken = 0, p->step_ns = now;
+    }
+    p->reading = 1, p->read_ns = now;
+    return old;
+}
+
+static void presses_taken(Presses *p) { p->taken |= p->kept, p->kept = 0; }
 
 static uint64_t stick_bits(int32_t x, int32_t y, int shift) {
     uint64_t b = 0;
@@ -985,10 +1038,22 @@ uint64_t npad_idle_ns(void) {
     return idle;
 }
 
-void npad_tick(uint64_t now) {
-    lock();
+// Two threads make rounds and read their clock before the lock: time does not go back for the one that got it second.
+static uint64_t later(uint64_t now) { return now > g.last_ns ? (g.last_ns = now) : g.last_ns; }
+
+// One round, under the lock. six_axis_due 0: a round made for a read, which leaves the motion samples to the sampling
+// thread's rounds, so their number and spacing do not depend on how often the game reads.
+static void sample_round(uint64_t now, int six_axis_due) {
     int trace = FRAME_LINK_ON();
     int changed = 0;
+    int on_read = __atomic_load_n(&npad_on_read, __ATOMIC_ACQUIRE);
+    int withheld = __atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED);
+    if (on_read) {
+        now = later(now);
+        uint64_t session = plat_input_session();
+        withheld |= session != g.session;         // the focus left (and perhaps returned) since the last round
+        g.session = session;
+    }
     for (int d = 0; d < MAX_DEVS; d++) {
         Dev *v = &g.devs[d];
         if (!v->pad) continue;
@@ -1003,15 +1068,18 @@ void npad_tick(uint64_t now) {
             if (trace) v->sample_ns = plat_now_ns();
             stick_circle(&s.lx, &s.ly), stick_circle(&s.rx, &s.ry);
             s.buttons &= ~0xff0000ull;   // the stick directions are hid's
+            int was = v->pressed;
             v->pressed = in_use(&s);
-            if (v->pressed) {
-                g.used_ns = now, g.used = 1;
-                if (s.connected && v->how == NPAD_JOIN_PLAYER1 && v->npad == 0) g.keyboard_used = 1;
+            if (v->pressed) g.used_ns = now, g.used = 1;
+            if (v->pressed && !was) {   // a new press, so that two devices held at once do not trade places every round
+                if (feeds_no1(d)) g.hand = d + 1;
+                else if (g.np[0].dev[0] >= 0 && g.devs[g.np[0].dev[0]].pad == v->pad) g.hand = 0;
+                look_update();
             }
             InputSample f = {v->pad->family, d, s.connected, s.buttons, s.lx, s.ly};
             if (g.filter && s.connected && g.filter(g.filter_ctx, &f)) {   // the menu holds it: nothing for the game
                 s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
-                g.withheld++;
+                g.withheld++, withheld = 1;
             }
             if (v->pad->own_layout) s.buttons = pad_layout_apply(pad_layout_now(), s.buttons);
         }
@@ -1026,7 +1094,7 @@ void npad_tick(uint64_t now) {
         v->last = s;
     }
     if (changed) reassign();
-    int six = now >= g.next_six_ns;
+    int six = six_axis_due && now >= g.next_six_ns;
     if (six) g.next_six_ns = (g.next_six_ns ? g.next_six_ns : now) + SIX_AXIS_NS;
     if (six && g.next_six_ns <= now) g.next_six_ns = now + SIX_AXIS_NS;   // late: no burst of catch-up samples
     hid_shmem_batch(1);   // the round's samples are one run of writes into the game's read-only mapping
@@ -1055,6 +1123,7 @@ void npad_tick(uint64_t now) {
             }
             if (__atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED))   // a library applet in front: nothing for the game
                 s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
+            if (on_read) s.buttons = presses_round(&n->presses, s.buttons, now, withheld);
             s.buttons |= stick_bits(s.lx, s.ly, 0) | stick_bits(s.rx, s.ry, 4);
             ps = &s;
             write_identity(i);   // battery and charging follow the controller
@@ -1077,6 +1146,11 @@ void npad_tick(uint64_t now) {
     hid_shmem_batch(0);
     g.rounds++;
     g.round_ns = now;
+}
+
+void npad_tick(uint64_t now) {
+    lock();
+    sample_round(now, 1);
     // player 1's look changed since the observers were last told: they are called after the lock is let go
     int tell = g.look.generation != g.told ? g.nobservers : 0;
     g.told = g.look.generation;
@@ -1086,6 +1160,32 @@ void npad_tick(uint64_t now) {
     plat_mutex_unlock(&g.lock);
     for (int k = 0; k < tell; k++) fn[k](ctx[k]);
 }
+
+int npad_read_at(uint64_t now, int i) {
+    if (i < 0 || i >= HID_NPADS || __atomic_load_n(&g.applet_hold, __ATOMIC_RELAXED)) return 0;
+    lock();
+    now = later(now);
+    Presses *p = &g.np[i].presses;
+    int old = presses_begin(p, now), made = old || !g.reads || now - g.read_ns >= READ_SHARE_NS;
+    if (made) sample_round(now, 0), g.read_ns = now, g.reads++;
+    else g.shared++;
+    presses_taken(p);   // every round shows the kept ones, so the newest sample has them
+    plat_mutex_unlock(&g.lock);
+    return made;
+}
+
+// On the game's thread, which keeps its core: the wait is the source's bound, and taking the core back could wait for
+// another guest thread with no bound at all.
+void npad_read(uint32_t id) {
+    if (!__atomic_load_n(&npad_on_read, __ATOMIC_ACQUIRE) || !__atomic_load_n(&g.thread, __ATOMIC_ACQUIRE)) return;
+    int i = hid_npad_index(id);
+    if (i < 0) return;
+    void (*ask)(void) = __atomic_load_n(&g.ask, __ATOMIC_ACQUIRE);
+    if (ask) ask();
+    npad_read_at(plat_now_ns() - g.start_ns, i);
+}
+
+void npad_read_source(void (*ask)(void)) { __atomic_store_n(&g.ask, ask, __ATOMIC_RELEASE); }
 
 // Publish the function and its context together under the same lock that protects each call.
 // doc: docs/dev/reference/input.md#the-menus-hold
@@ -1137,8 +1237,9 @@ void npad_start(void) {
     lock();
     if (!g.thread) {
         g.start_ns = plat_now_ns();
-        g.thread = plat_thread_start(sampler, NULL, 0, "hid sampler");
-        if (!g.thread) rt_fatal("hid: cannot start the sampling thread");
+        PlatThread *t = plat_thread_start(sampler, NULL, 0, "hid sampler");
+        __atomic_store_n(&g.thread, t, __ATOMIC_RELEASE);   // npad_read runs from now on
+        if (!t) rt_fatal("hid: cannot start the sampling thread");
     }
     plat_mutex_unlock(&g.lock);
 }
@@ -1148,6 +1249,10 @@ void hid_report(void) {
     lock();
     rt_log("hid: %llu sampling rounds, supported styles %#x, %d supported npad ids, %llu samples held by the menu",
            (unsigned long long)g.rounds, g.styles, g.nids, (unsigned long long)g.withheld);
+    if (__atomic_load_n(&npad_on_read, __ATOMIC_ACQUIRE))
+        rt_log("hid: input-on-read: %llu of the rounds were made for a read of the game, %llu reads shared one%s",
+               (unsigned long long)g.reads, (unsigned long long)g.shared,
+               g.reads ? "" : " (the generated GetNpadState does not call npad_read)");
     for (int i = 0; i < HID_NPADS; i++)
         if (g.np[i].touched)
             rt_log("hid: npad %s: %llu samples, %s", npad_name(i), (unsigned long long)g.np[i].sampling,
@@ -1170,7 +1275,7 @@ void npad_test_reset(void) {
         g.np[i].dev[0] = g.np[i].dev[1] = -1, g.np[i].event = ev;
     }
     memset(g.devs, 0, sizeof g.devs);
-    g.scanning = g.keyboard_used = 0;
+    g.hand = 0;
     g.styles = 0, g.nids = 0, g.ids_set = 0, g.active = 0, g.keep = 0, g.next_six_ns = 0;
     g.generation++;
     memset(g.choice, 0, sizeof g.choice);
@@ -1178,6 +1283,7 @@ void npad_test_reset(void) {
     memset(&g.look, 0, sizeof g.look), g.told = 0, g.nobservers = 0;
     g.p1 = NULL, __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
     g.used = 0, g.used_ns = g.round_ns = 0, g.applet_hold = 0;
+    g.read_ns = g.reads = g.shared = g.last_ns = 0, g.session = plat_input_session();
     plat_mutex_unlock(&g.lock);
 }
 

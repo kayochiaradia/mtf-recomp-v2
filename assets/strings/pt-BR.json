@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Ícones dos botões",
   "setting.button-glyphs.help": "Os botões que o jogo desenha na tela.",
   "setting.button-glyphs.choice.auto": "Automático",
-  "setting.button-glyphs.choice.auto.help": "Os do controle do jogador 1 quando o jogo começa; os do Switch com um controle da Nintendo ou sem controle.",
+  "setting.button-glyphs.choice.auto.help": "Os do controle ou teclado que o jogador 1 está usando; os do Switch com um controle da Nintendo ou sem controle.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "Os botões do Switch, como no console, qualquer que seja o controle.",
   "setting.button-glyphs.choice.xbox": "Xbox",

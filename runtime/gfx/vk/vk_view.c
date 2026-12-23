@@ -243,7 +243,7 @@ void vk_view_end_frame(ViewSession *s) {
         s->remaining = 0;
     }
     for (unsigned i = 0; i < VK_VIEW_LIMIT; i++) {
-        if (!s->views[i].seen) leave(s, &s->views[i]);
+        if (!s->views[i].seen && !s->held) leave(s, &s->views[i]);
         s->views[i].seen = s->views[i].evaluated = 0;
     }
 }

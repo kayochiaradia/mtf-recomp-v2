@@ -24,6 +24,23 @@ gives the device memory held. A block's list of free ranges grows as needed: unt
 a free past that, or an alignment gap past that, was dropped, so those bytes were lost to the block until the end of
 the run (reachable once textures are given back in numbers: `#textures-given-back`).
 
+Every `vkAllocateMemory` of `vk_mem.c` is timed. The end of the run says how many there were, how many were refused, their
+time in all and the worst one, and the same for those made during a match (`step_rate_in_match`), where a slow one is a
+late picture. The pools' host imports are made in `vk_pool.c` and are not in these figures.
+
+### Priorities
+
+When video memory is full the system moves some of it out, a whole `vkAllocateMemory` at a time, and without a hint it can
+be the picture's own targets. With `VK_EXT_memory_priority` (`--vk-mem-priority`, default 1) the memory of images the GPU
+draws into has priority 0.9 and everything else Vulkan's default 0.5; mkw-recomp uses the same values. "Drawn into" is
+the image's usage, a colour or depth attachment, plus the frame and post-process images: an uncompressed texture whose
+format could be a target counts too, a compressed or decoded ASTC one does not. Targets have 64 MiB blocks of their own,
+so up to one more partly used block of each memory type is held. With `VK_EXT_pageable_device_local_memory` an empty
+block changes kind and priority; without it, it serves its own kind only. That extension also lets the driver page device
+memory out instead of refusing an allocation. The priority changes nothing while video memory is not full. The device's
+extensions change with the switch, so a driver may build its pipelines again at the first start after a change. The end
+of the run gives the MiB held at the higher priority. Not measured with full video memory.
+
 ### Upload arenas
 
 Each job has two arenas of host-visible chunks (4 MiB, larger on demand), handed back when the GPU finished the job:
@@ -131,7 +148,9 @@ are asked and when:
   (copied whole). The copies go into a command buffer of their own, submitted before the job's in the same
   `vkQueueSubmit2`, so they run first. Each recording therefore sees every CPU write made before its refresh. With
   [early submission](vk-backend.md#early-submission), every part refreshes separately, including
-  the writes made before the job was queued. A granule no job reads is not asked: the host keeps its written pages (per page) and the next job that
+  the writes made before the job was queued. A granule is asked once a job: a job is one submission of the game's, and
+  the game must not write what a submission reads before it is told of it, so a later part has nothing new to find
+  there. A write that comes anyway keeps its page's bit for the next job. A granule no job reads is not asked: the host keeps its written pages (per page) and the next job that
   reads it copies them.
 - `lazy` (experimental) uses the same read tracking as `use`. For mirrors made during recording by
   `--vk-mirror-early 1`, a second bitset records which granules have had their first copy. A first read
@@ -893,6 +912,9 @@ before 2026-12-08. Mode 2 adds the helper thread (`#lazy-import`). Mode 3 adds `
 `--vk-mem-trim 0|1` (`MTF_VK_MEM_TRIM`, default 1): give empty blocks and idle upload arena chunks back during a
 run (`#giving-memory-back`); 0 keeps everything until the end, as before.
 
+`--vk-mem-priority 0|1` (`MTF_VK_MEM_PRIORITY`, default 1, command line only, read at start): the images drawn into keep
+their place in full video memory (`#priorities`); 0 asks for neither extension, as before 2026-12-23.
+
 `--tex-release 0|1` (`MTF_TEX_RELEASE`, default 1, command line only): give a finalized pool's texture images back and
 its GPU window range out again (`#textures-given-back`); 0 keeps both to the end of the run, as before 2026-12-10.
 
@@ -963,6 +985,10 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   rest. Every block's free ranges and allocations still add up to its size. Three dedicated staging chunks survive
   a burst. After the grace period, the test checks that just one allocation backs their reserve.
 - The live route with `--vk-pools copy` (L92, L93: title, court, main menu right) and the default (M4).
+
+- `vk-mem-times`: the allocation times' sums and which usages count as drawn into. `gfx-vk-mem-holes` also refuses an image
+  three times and takes it at the fourth try (`memory.md#waiting-for-memory`), and checks that a target and a texture never
+  share a block.
 
 ## Known problems
 

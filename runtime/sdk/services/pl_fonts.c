@@ -125,6 +125,15 @@ void pl_fonts_dir(char *out, size_t cap) {
     out[0] = 0;
 }
 
+// The button font again, into the memory the game has mapped (pl_buttons.h PlButtonsWrite).
+static int write_buttons(const uint8_t *font, uint32_t size) {
+    plat_mutex_lock(&g.lock);
+    int made = g.shm != NULL;
+    if (made) kern_shmem_write(g.shm, g.font[5].offset, font, size);
+    plat_mutex_unlock(&g.lock);
+    return made;
+}
+
 static void make_locked(void) {
     if (g.shm) return;
     static char path[PL_FONT_TYPES][PL_FONT_PATH];
@@ -161,7 +170,7 @@ static void make_locked(void) {
     if (own[5]) {
         char map[PL_FONT_PATH + 16];
         snprintf(map, sizeof map, "%s/buttons.map", dir);
-        pl_buttons_attach(img + g.font[5].offset, g.font[5].size, map);
+        pl_buttons_attach(img + g.font[5].offset, g.font[5].size, map, write_buttons);
     } else {
         rt_log("pl: the button icons are those of %s (--shared-font: not the project's buttons.ttf)", path[5]);
     }

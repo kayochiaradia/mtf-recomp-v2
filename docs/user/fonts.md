@@ -12,7 +12,7 @@ The licence texts are in the same folder (`OFL-*.txt`).
 
 ## Button icons
 
-By default the icons are those of the controller player 1 holds when the game starts: an Xbox controller shows LB, RB,
+By default the icons are those of the controller or keyboard player 1 is using: an Xbox controller shows LB, RB,
 LT, RT; a PlayStation controller its shapes, L1, R1, L2, R2; the keyboard its keys (the keys of `--keyboard-map`).
 With a Nintendo controller, or with no controller, they are the Switch's buttons, as on the console.
 
@@ -20,17 +20,15 @@ The face buttons follow the `--face-buttons` option ([Controllers](controllers.m
 default) the game's A is shown as the button printed A on your controller; with `position`, as the button where a Switch
 controller has its A. PlayStation controllers have shapes, so their icons follow the position either way.
 
-The icons are chosen once, when the game starts: the game keeps each icon it has drawn, so changing controllers during
-a run would mix two kinds. Plug the controller in before starting the game; if you change it later, the next start
-shows the new one (the log says so). Automatic icons allow up to eight seconds at startup for a Bluetooth controller
-to reconnect. If you are playing on the keyboard, pressing a mapped key ends the extra wait. An explicitly selected
-icon family skips controller discovery for the font.
+The icons change while you play: connect a controller and they become its buttons, press a key and they become the
+keys, use the controller again and they are back. If the controller disconnects, they stay as they are until you use
+another device.
 
 `--button-glyphs <value>` (or `MTF_BUTTON_GLYPHS`) picks a set instead of following the controller:
 
 | Value | Icons |
 |---|---|
-| `auto` | the default: player 1's controller at the start |
+| `auto` | the default: the controller or keyboard player 1 is using |
 | `nintendo` | the Switch's buttons, as on the console, whatever the controller |
 | `xbox` | Xbox One and Series |
 | `xbox360` | Xbox 360 (Start and Back) |

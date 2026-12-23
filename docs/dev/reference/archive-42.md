@@ -44,7 +44,10 @@ size, and the side file's size. `map.tsv` names the file with kind `zidx` and so
 decoded size, each inside the file it points into, the side file and the source of the sizes the index recorded) and
 opens the package and the side file. A read finds the record holding its first byte by binary search and walks
 records: raw and side bytes with positioned reads (`plat_file_pread`, overlapped on Windows, `pread` on Linux), RLE
-bytes with `memset`. Nothing is shared between reads but the open handles, so any number of guest threads read at
+bytes with `memset`. zstd cut the raw parts into blocks of 8 KiB with a 3-byte header before each, so the records of a
+raw stretch lie 3 bytes apart in the package (939,285 of 948,531 pairs). They are read with one call, up to 1 MiB,
+straight into the caller's buffer, and then moved together over the headers (`read_joined`): until 2026-12-23 a 1 MiB
+read cost about 123 system calls. Nothing is shared between reads but the open handles, so any number of guest threads read at
 once. The RomFS opens the reader at its first read of the file (`romfs.c`, `source()`).
 
 ### Measurements
@@ -63,9 +66,9 @@ Intel Core i9-11900K (8 cores, 16 threads), 64 GB, the `.nup` and `build/` on th
 | `zstd_index.py verify --samples 300` (decodes the frame again, compares random ranges) | all 300 match, 18.8 s |
 | SHA-256 of three ranges, Python (`verify --hash`) and the runtime (`--bench-romfs`) | equal |
 | runtime: opening the image and `42`'s reader | 0.011 s |
-| runtime: 4,000 random reads of 4 KiB to 1 MiB, 1 thread | 2,337 MiB/s |
-| the same, 4 threads at once (4,000 each) | 4,777 MiB/s |
-| runtime: 256 MiB sequential in 1 MiB reads | 2,552 MiB/s |
+| runtime: 4,000 random reads of 4 KiB to 1 MiB, 1 thread | 5,275 MiB/s (2,277 before the joined reads) |
+| the same, 4 threads at once (4,000 each) | 12,300 MiB/s (5,069 before) |
+| runtime: 256 MiB sequential in 1 MiB reads | 5,911 MiB/s (2,418 before) |
 
 With handles opened for synchronous I/O, Windows serialized the threads' reads on the handle: 4 threads read
 1,694 MiB/s against 2,998 MiB/s for 1 (`symptoms.md`); the handles are now overlapped, with a per-thread event.

@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Knopfsymbole",
   "setting.button-glyphs.help": "Die Knöpfe, die das Spiel auf dem Bildschirm zeigt.",
   "setting.button-glyphs.choice.auto": "Automatisch",
-  "setting.button-glyphs.choice.auto.help": "Die des Controllers von Spieler 1 beim Start des Spiels; die der Switch bei einem Nintendo-Controller oder ohne Controller.",
+  "setting.button-glyphs.choice.auto.help": "Die des Geräts, das Spieler 1 gerade benutzt; die der Switch bei einem Nintendo-Controller oder ohne Controller.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "Die Knöpfe der Switch, wie auf der Konsole, egal mit welchem Controller.",
   "setting.button-glyphs.choice.xbox": "Xbox",

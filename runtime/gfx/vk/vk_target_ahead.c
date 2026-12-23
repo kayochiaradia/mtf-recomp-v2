@@ -70,7 +70,7 @@ static int make(Target *t, uint64_t held, uint64_t cap) {
     VkMemoryRequirements r;
     vkGetImageMemoryRequirements(g_vk.dev, t->image, &r);
     return room_for(r.size, held, cap) &&
-           vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t->memory, "texture") &&
+           vk_mem_alloc_image(&r, t->ci.usage, &t->memory, "texture") &&
            vkBindImageMemory(g_vk.dev, t->image, t->memory.mem, t->memory.off) == VK_SUCCESS;
 }
 

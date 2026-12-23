@@ -14,6 +14,7 @@
 #include "base/cfg.h"
 #include "base/log.h"
 #include "base/mem_account.h"
+#include "base/mem_wait.h"
 #include "memory/mem.h"
 #include "nvn/gfx_backend.h"
 #include "nvn/nvn.h"
@@ -1667,6 +1668,18 @@ static void check_idle_staging(void) {
     vk_mem_trim_set(trim);
 }
 
+// The allocation times' sums, and which images count as drawn into. doc: docs/dev/reference/vk-memory.md#priorities
+static void t_vk_mem_times(Cpu *c) {
+    (void)c;
+    VkMemTimes t = {0};
+    vk_mem_time_add(&t, 500, 1, 0), vk_mem_time_add(&t, 200, 0, 1), vk_mem_time_add(&t, 300, 1, 1);
+    CHECK(t.n == 3 && t.failed == 1 && t.ns == 1000 && t.max_ns == 500);
+    CHECK(t.match_n == 2 && t.match_ns == 500 && t.match_max_ns == 300);
+    CHECK_EQ(vk_mem_is_target(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT), 0);
+    CHECK_EQ(vk_mem_is_target(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT), 1);
+    CHECK_EQ(vk_mem_is_target(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT), 1);
+}
+
 static PFN_vkAllocateMemory test_allocate;
 static unsigned denied_blocks;
 static VKAPI_ATTR VkResult VKAPI_CALL deny_large_block(VkDevice dev, const VkMemoryAllocateInfo *info,
@@ -1676,6 +1689,40 @@ static VKAPI_ATTR VkResult VKAPI_CALL deny_large_block(VkDevice dev, const VkMem
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
     return test_allocate(dev, info, callbacks, mem);
+}
+
+static unsigned refusals;
+static VKAPI_ATTR VkResult VKAPI_CALL refuse_first(VkDevice dev, const VkMemoryAllocateInfo *info,
+                                                 const VkAllocationCallbacks *callbacks, VkDeviceMemory *mem) {
+    if (refusals) {
+        refusals--;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return test_allocate(dev, info, callbacks, mem);
+}
+
+// An image refused three times while memory is short is made at the fourth, and a target never shares a texture's block.
+// type: one device-local memory type.
+static void check_waits_and_priorities(uint32_t type) {
+    VkMemoryRequirements big = {17u << 20, 256, 1u << type}, small = {16384, 256, 1u << type};
+    VkAlloc a, b;
+    uint64_t waits = mem_wait_count(), calls = vk_mem_times().n, failed = vk_mem_times().failed;
+    test_allocate = vkAllocateMemory;
+    refusals = 3;
+    vkAllocateMemory = refuse_first;
+    int ok = vk_mem_alloc_image_wait(&big, 0, &a, "self-test image");
+    vkAllocateMemory = test_allocate;
+    CHECK_EQ(ok, cfg_int("mem-wait") != 0);
+    if (ok) {
+        CHECK_EQ(mem_wait_count(), waits + 1);
+        CHECK(vk_mem_times().n == calls + 4 && vk_mem_times().failed == failed + 3);
+        vk_mem_free(&a);
+    }
+    if (!g_vk.caps.memory_priority || !cfg_bool("vk-mem-priority")) return;
+    CHECK(vk_mem_alloc_image(&small, 0, &a, "self-test image"));
+    CHECK(vk_mem_alloc_image(&small, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &b, "self-test image"));
+    CHECK(a.mem != b.mem);
+    vk_mem_free(&a), vk_mem_free(&b);
 }
 
 // The blocks' free lists never drop a range: 1,200 buffers of 16 KiB, every other one freed (600 holes in a block,
@@ -1719,6 +1766,7 @@ static void t_vk_mem_holes(Cpu *c) {
         CHECK(vk_mem_alloc(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &img, "self-test image"));
         CHECK(img.mem != b[0].a.mem);
         vk_mem_free(&img);
+        check_waits_and_priorities(b[0].a.type);
     }
     g_vk.caps.limits.bufferImageGranularity = granularity;
     int most;
@@ -1974,7 +2022,163 @@ static void t_vk_recorder(Cpu *c) {
         replay_case("vk-recorder", small_result_frames, (const uint32_t[3]){0xffff0000u, 0xff00ff00u, 0xff00ffffu});
         CHECK_EQ(vk_record_calls() > 0, on);
     }
+    // descriptors whole, in small packets, and small ones unpacked and compared
+    char small[8];
+    snprintf(small, sizeof small, "%d", (int)cfg_int("vk-record-compact"));
+    for (int mode = 0; mode < 3; mode++) {
+        char value[4];
+        snprintf(value, sizeof value, "%d", mode);
+        cfg_set("vk-record-compact", value, "self-test");
+        replay_case("vk-record-compact", small_result_frames, (const uint32_t[3]){0xffff0000u, 0xff00ff00u, 0xff00ffffu});
+        uint64_t wrong, sets = vk_record_small(&wrong);
+        if (g_vk.caps.max_push_descriptors >= 32 || !mode) CHECK_EQ(sets > 0, mode > 0);
+        CHECK_EQ(wrong, 0);
+    }
+    cfg_set("vk-record-compact", small, "self-test");
+    // the earlier poll, and groups larger than these pictures' calls: only the drain publishes them
+    char poll[16], batch[16];
+    snprintf(poll, sizeof poll, "%d", (int)cfg_int("vk-recorder-poll"));
+    snprintf(batch, sizeof batch, "%d", (int)cfg_int("vk-recorder-batch"));
+    cfg_set("vk-recorder-poll", "0", "self-test");
+    cfg_set("vk-recorder-batch", "65536", "self-test");
+    replay_case("vk-recorder-batch", small_result_frames, (const uint32_t[3]){0xffff0000u, 0xff00ff00u, 0xff00ffffu});
+    CHECK(vk_record_calls() > 0);
+    cfg_set("vk-recorder-poll", poll, "self-test");
+    cfg_set("vk-recorder-batch", batch, "self-test");
     cfg_set("vk-recorder", was, "self-test");
+}
+
+// The same pictures with each --vk-barrier-skip. Every frame has two game barriers, each just after a pass of draws:
+// their second full barrier goes with 1, and that is the only difference in the number written.
+// doc: docs/dev/reference/vk-backend.md#barriers
+static void t_vk_barrier_skip(Cpu *c) {
+    (void)c;
+    if (st_vk_skipped("gfx-vk-barrier-skip")) return;
+    int was = cfg_bool("vk-barrier-skip");
+    VkBarrierCounts n[2];
+    for (int i = 0; i < 2; i++) {
+        cfg_set("vk-barrier-skip", i ? "1" : "0", "self-test");
+        mirror_granule_case();
+        vk_exec_barrier_counts(&n[i]);
+        CHECK_EQ(n[i].repeated, i ? 6 : 0);
+        CHECK_EQ(n[i].written + n[i].repeated, n[0].written);
+    }
+    cfg_set("vk-barrier-skip", was ? "1" : "0", "self-test");
+}
+
+// Pictures of draws in one open pass, where only a change of state between two of them makes the picture right.
+// Frame 1: a viewport of half the width, then the whole one. Frame 2: yellow draws under rasterizer discard and under a
+// closed channel mask, which must leave the green. Frame 3: the attribute moves from a stream of zeros to the strip.
+// doc: docs/dev/reference/vk-backend.md#kept-between-draws
+static void kept_frames(Cap *c) {
+    float quad[4][2] = {{-1, -1}, {0, -1}, {-1, 1}, {0, 1}}, none[4][2] = {{0}};
+    float green[8] = {0, 1, 0, 1}, blue[8] = {0, 0, 1, 1}, yellow[8] = {1, 1, 0, 1};
+    memory(c, VP_VTX, quad, sizeof quad), memory(c, VP_VTX + 0x100, none, sizeof none);
+    memory(c, A + 0x2000, blue, sizeof blue), memory(c, A + 0x2100, green, sizeof green);
+    memory(c, A + 0x2200, yellow, sizeof yellow);
+    static const uint64_t out[3] = {READBACK, READBACK2, READBACK3}, ubo[3] = {A + 0x2000, A + 0x2100, A + 0x2200};
+    const uint64_t attribute = (uint64_t)NVN_FORMAT_RG32F << 21 | 1ull << 6;
+    for (int f = 0; f < 3; f++) {
+        g_nops = g_count = 0;
+        OP(SetTexturePool, A + 0x10000, 16ull);
+        OP(SetSamplerPool, A + 0x11000, 16ull);
+        OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+        OP(SetViewport, 0ull, 0ull, f ? 64ull : 32ull, 64ull);
+        OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+        OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
+        OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+        OP(BindTexture, 1ull, 0ull, 5ull | 3ull << 20);
+        OP(BindVertexAttribState, 1ull, attribute | (f == 2 ? 3 : 0));
+        OP(BindVertexStreamState, 4ull, 8ull, 0ull, 0ull, 8ull);
+        OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
+        OP(BindVertexBuffer, 3ull, VP_VTX + 0x100, (uint64_t)sizeof none);
+        OP(BindUniformBuffer, 1ull, 0ull, ubo[f], 32ull);
+        OP(DrawArrays, 5ull, 0ull, 4ull);
+        if (f == 0) {
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+            OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+        } else if (f == 1) {
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+            OP(BindUniformBuffer, 1ull, 0ull, ubo[2], 32ull);
+            OP(SetRasterizerDiscard, 1ull);
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+            OP(SetRasterizerDiscard, 0ull);
+            OP(BindChannelMaskState, 0ull);
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+            OP(BindChannelMaskState, 0xffffffffull);
+        } else {
+            OP(BindVertexAttribState, 1ull, attribute);
+            OP(DrawArrays, 5ull, 0ull, 4ull);
+        }
+        OP(Barrier, 0ull);
+        OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), out[f], 0ull);
+        submit_present(c, (uint64_t)f + 1);
+    }
+    uint64_t frames = 3;
+    rec(c, 11, &frames, 8, NULL, 0);
+}
+
+static void t_vk_kept(Cpu *c) {
+    (void)c;
+    if (st_vk_skipped("gfx-vk-kept")) return;
+    static const char *const KEY[3] = {"vk-keep-pipeline", "vk-keep-state", "vk-keep-textures"};
+    // Of nine draws. The first of a pass keeps nothing; a view is looked up once a recording. One pipeline less when the
+    // first draw's bind closes the pass to fill the texture.
+    static const uint64_t KEPT[KEEP_N] = {[KEEP_PIPELINE] = 4, [KEEP_VIEWPORTS] = 5, [KEEP_RASTER] = 4,
+                                          [KEEP_TEXTURES] = 6};
+    char was[3][8];
+    int stats = cfg_bool("vk-pass-stats");
+    for (int k = 0; k < 3; k++) snprintf(was[k], sizeof was[k], "%d", (int)cfg_int(KEY[k]));
+    for (int mode = KEEP_OFF; mode <= KEEP_CHECK; mode++) {
+        char value[4];
+        snprintf(value, sizeof value, "%d", mode);
+        for (int k = 0; k < 3; k++) cfg_set(KEY[k], value, "self-test");
+        cfg_set("vk-pass-stats", mode == KEEP_CHECK ? "1" : "0", "self-test");   // its timestamps, under the validation
+        replay_case("vk-kept", kept_frames, (const uint32_t[3]){0xffff0000u, 0xff00ff00u, 0xff00ffffu});
+        for (int i = 0; i < KEEP_N; i++) {
+            CHECK_EQ(g_keep[i].asked, mode ? 9 : 0);
+            uint64_t want = mode ? KEPT[i] : 0;
+            if (i == KEEP_PIPELINE && mode && g_keep[i].kept == want - 1) want--;
+            CHECK_EQ(g_keep[i].kept, want);
+            CHECK_EQ(g_keep[i].wrong, 0);
+        }
+        mirror_granule_case();   // the same draws in parts: a new command buffer has none of the recorded state
+        for (int i = 0; i < KEEP_N; i++) CHECK_EQ(g_keep[i].wrong, 0);
+    }
+    for (int k = 0; k < 3; k++) cfg_set(KEY[k], was[k], "self-test");
+    cfg_set("vk-pass-stats", stats ? "1" : "0", "self-test");
+}
+
+// The recorder's poll, without a device: its length is the time asked for, whatever a pause takes, and a new head
+// ends it at once.
+static void store_later(void *word) {
+    plat_sleep_ns(5000000);
+    __atomic_store_n((uint64_t *)word, 8, __ATOMIC_RELEASE);
+}
+
+static void t_vk_record_poll(Cpu *c) {
+    (void)c;
+    static uint64_t word;
+    word = 7;
+    uint64_t best = UINT64_MAX;   // the shortest of several: the system can take the processor away during any one
+    for (int i = 0; i < 50; i++) {
+        uint64_t t0 = plat_now_ns();
+        CHECK_EQ(vk_record_poll(&word, 7, 200), 7);
+        uint64_t took = plat_now_ns() - t0;
+        CHECK(took >= 200000);
+        if (took < best) best = took;
+    }
+    CHECK(best < 400000);
+    CHECK_EQ(vk_record_poll(&word, 7, 0), 7);
+    uint64_t t0 = plat_now_ns();
+    CHECK_EQ(vk_record_poll(&word, 6, 1000000), 7);   // past it already
+    PlatThread *t = plat_thread_start(store_later, &word, 0, "record poll");
+    CHECK(t != NULL);
+    if (!t) return;
+    CHECK_EQ(vk_record_poll(&word, 7, 2000000), 8);
+    CHECK(plat_now_ns() - t0 < 1000000000ull);
+    plat_thread_join(t);
 }
 
 const SelfTest st_vk[] = {
@@ -1984,6 +2188,9 @@ const SelfTest st_vk[] = {
     {"gfx-vk-replay-mirror-sync", NULL, t_vk_replay_mirror_sync},
     {"gfx-vk-replay-pools-lazy", NULL, t_vk_replay_pools_lazy},
     {"gfx-vk-recorder", NULL, t_vk_recorder},
+    {"gfx-vk-barrier-skip", NULL, t_vk_barrier_skip},
+    {"gfx-vk-kept", NULL, t_vk_kept},
+    {"vk-record-poll", NULL, t_vk_record_poll},
     {"gfx-vk-import", NULL, t_vk_import},
     {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},
@@ -1993,5 +2200,6 @@ const SelfTest st_vk[] = {
     {"gfx-vk-viewport-fix", NULL, t_vk_viewport_fix},
     {"gfx-vk-tex-release", NULL, t_vk_tex_release},
     {"gfx-vk-mem-holes", NULL, t_vk_mem_holes},
+    {"vk-mem-times", NULL, t_vk_mem_times},
     {NULL, NULL, NULL},
 };

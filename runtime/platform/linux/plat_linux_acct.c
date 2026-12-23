@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include <dirent.h>
+#include <link.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +124,25 @@ int plat_exe_image(uint64_t *base, uint64_t *size) {
     extern char __executable_start, _end;   // the linker's: the first and the past-the-last byte of the image
     *base = (uint64_t)(uintptr_t)&__executable_start, *size = (uint64_t)(&_end - &__executable_start);
     return 1;
+}
+
+typedef struct { uint64_t base, size; } Code;
+static int code_of(struct dl_phdr_info *info, size_t n, void *arg) {   // the first object listed is the program
+    (void)n;
+    Code *c = arg;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *p = &info->dlpi_phdr[i];
+        if (p->p_type == PT_LOAD && (p->p_flags & PF_X) && p->p_filesz > c->size)
+            c->base = info->dlpi_addr + p->p_vaddr, c->size = p->p_filesz;
+    }
+    return 1;
+}
+
+int plat_exe_code(uint64_t *base, uint64_t *size) {
+    Code c = {0, 0};
+    dl_iterate_phdr(code_of, &c);
+    *base = c.base, *size = c.size;
+    return c.size != 0;
 }
 
 int plat_thread_stack(uint64_t *lo, uint64_t *hi) {

@@ -27,6 +27,33 @@ typedef struct {
 void gp_samples_publish(GpSamples *s, const GpReading *r, uint64_t session);
 void gp_samples_read(GpSamples *s, GpReading *out, uint64_t session);
 
+// ---- a reading on request (input-on-read; input.md#a-sample-when-the-game-reads): the game's thread asks the thread
+// that owns the library and waits a bounded time for its answer. Every field atomic; no lock is held while waiting.
+#define GP_ASK_SHARE_NS 500000ull    // a reading this young answers without asking
+#define GP_ASK_WAIT_NS 1000000ull    // the longest wait
+typedef struct {
+    uint64_t want, have;   // readings asked for, and the last one answered
+    uint64_t at_ns;        // when the last answered reading began (plat_now_ns; 0: none)
+    uint64_t late_ns;      // since when an ask has gone unanswered (0: it answers): nobody waits meanwhile
+} GpAsk;
+// 1 when a reading begun at the call or at most GP_ASK_SHARE_NS before it is published; 0 when it did not come in
+// GP_ASK_WAIT_NS, or an earlier ask is still unanswered (returns at once). wake: rouses the library's thread.
+int gp_ask(GpAsk *a, void (*wake)(void));
+int gp_ask_waits(const GpAsk *a);   // an ask is unanswered
+// The library's thread published the readings it began at at_ns, having seen `want` before it began. Returns for how
+// long asks went unanswered, 0 when none was given up.
+uint64_t gp_answer(GpAsk *a, uint64_t want, uint64_t at_ns);
+
+// ---- the library's slow calls (input.md#slow-sdl-calls): which are worth a line of the log. One thread.
+#define GP_SLOW_NS 3000000ull        // longer than the 2 ms between two readings: one was late
+#define GP_SLOW_EVERY_NS 1000000000ull
+typedef struct {
+    struct { const char *call; uint64_t said_ns; uint32_t unsaid; } row[48];   // call: a string constant
+} GpSlow;
+// A call that took `took` ended at now_ns: 1 when it is to be said (slow, and the first of its name in a second), with
+// how many slow ones of that name were not said since the last line.
+int gp_slow(GpSlow *s, const char *call, uint64_t took, uint64_t now_ns, uint32_t *unsaid);
+
 // The source behind a gamepad device. Every call comes from the sampling thread with npad.c's lock held (a source may
 // take a lock of its own inside: lock order npad.c's, then the source's), except hd, which comes from hid's IPC
 // threads with npad.c's lock held: it must be safe on any thread and take no lock of input/.

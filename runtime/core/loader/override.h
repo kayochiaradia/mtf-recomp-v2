@@ -1,5 +1,6 @@
 // The SDK-override registry (ARCHITECTURE.md section 4): host functions that replace an SDK name for every module,
-// only where the SDK's own lifted code cannot run on a PC (the GPU driver, the display). Each entry says why and which
+// only where the SDK's own lifted code cannot run on a PC (the GPU driver, the display) or the host adds a step around
+// it (the font engine). Each entry says why and which
 // self-test checks it. doc: docs/dev/reference/loader.md#sdk-overrides
 //
 // The areas that own an override (sdk/override, gfx/nvn) add their tables before the boot; the boot binds them when

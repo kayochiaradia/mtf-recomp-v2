@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "base/log.h"
+#include "code_ahead.h"
 #include "hostfn.h"
 #include "kernel/kernel.h"
 #include "loader/module.h"
@@ -103,6 +104,7 @@ static void guest_main(Cpu *c) {
     uint64_t handle = c->x[1], start = 0;
     for (int i = 0; i < g_nmods && !start; i++) start = ldr_symbol(&g_mods[i], SYM_INIT_START);
     if (!start) rt_fatal("boot: no module defines %s", SYM_INIT_START);
+    code_ahead_start();   // the modules and the shaders are read by now
     rt_log("boot: main thread enters nn::init::Start (handle %#llx)", (unsigned long long)handle);
     rt_call(c, start, 5, handle, (uint64_t)0, g_cb[0], g_cb[1], g_cb[2]);
     rt_say("boot: nn::init::Start returned");

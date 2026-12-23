@@ -27,6 +27,7 @@
 #include "base/mem_account.h"
 #include "memory/mem.h"
 #include "nvn/nvn.h"
+#include "vk_hold.h"
 #include "vk_int.h"
 #include "vk_pool_import.h"
 #include "vk_pool_int.h"
@@ -56,7 +57,9 @@ static int g_direct_uncached;
 static VkReadCache g_read_cache;
 static VkArena *g_banks;       // the part being recorded copies small reads there (snapshot)
 static uint64_t g_job;         // the replay thread's job count (vk_pool_job_begin)
-static uint64_t g_snaps, g_snap_bytes;   // --vk-frame-overlap: small reads copied when recorded (snapshot)
+static uint64_t g_job_seq;     // the job whose parts are being recorded: one submission of the game's
+static uint64_t g_asked_skips; // granules an earlier part of the same job had already asked for
+static uint64_t g_snaps, g_snap_bytes, g_snap_again;   // --vk-frame-overlap: small reads copied when recorded (snapshot)
 static int g_overlap;          // --vk-frame-overlap: mirrors are filled from copies made at the recording
 static unsigned g_holds;       // VK_HOLD_* of the job being recorded (replay thread)
 static int g_job_use;          // the job being recorded refreshes the mirrors it reads after its recording
@@ -168,7 +171,7 @@ static void decide(const uint8_t *lo, uint64_t n) {   // g_pool_lock held
     g_lazy_fill = sync && !strcmp(sync, "lazy");
     g_early = cfg_bool("vk-mirror-early"), g_early_made = 0;
     g_overlap = cfg_bool("vk-frame-overlap");
-    g_snaps = g_snap_bytes = 0;
+    g_snaps = g_snap_bytes = g_snap_again = 0;
     if (sync && *sync && strcmp(sync, "job") && strcmp(sync, "use") && !g_lazy_fill)
         rt_say("vk: --vk-mirror-sync %s is not use, lazy or job: use", sync);
     g_unused_limit = g_mirror_budget / 4 < (512ull << 20) ? g_mirror_budget / 4 : (512ull << 20);
@@ -380,10 +383,11 @@ static void mark_read(Import *m, uint64_t off, uint64_t n) {
     if (!m->rg) {
         size_t words = (size_t)(ngran + 63) / 64;
         int partial = g_lazy_fill && m->fill;
-        m->rg = calloc(partial ? 2 * words : words, sizeof *m->rg);
+        m->rg = calloc(partial ? 3 * words : 2 * words, sizeof *m->rg);
         if (!m->rg) rt_fatal("vk: out of host memory for a mirror's reads");
+        m->asked = m->rg + words, m->asked_job = 0;
         if (partial) {
-            m->filled = m->rg + words;
+            m->filled = m->rg + 2 * words;
             m->fill = 0;
         }
     }
@@ -484,8 +488,7 @@ static void early_mirror(Import *m) {
 // doc: docs/dev/reference/vk-backend.md#frame-overlap
 enum { SNAP_MAX = 64 << 10, SNAP_SLOTS = 512 };
 static struct { uint64_t job; const uint8_t *host; uint64_t n; VkBuffer buf; VkDeviceSize off; } g_snap[SNAP_SLOTS];
-static int snapshot(const Import *m, VkSpan *out, uint64_t n) {   // g_pool_lock held
-    if (!g_overlap || !g_banks || !n || n > SNAP_MAX || bytes_written(m, out->off, n)) return 0;
+static int snap(VkSpan *out, uint64_t n) {   // g_pool_lock held
     uintptr_t key = (uintptr_t)out->host;
     unsigned i = (unsigned)((key >> 4 ^ key >> 13) % SNAP_SLOTS);
     if (g_snap[i].job != g_job || g_snap[i].host != out->host || g_snap[i].n < n) {
@@ -493,12 +496,24 @@ static int snapshot(const Import *m, VkSpan *out, uint64_t n) {   // g_pool_lock
         void *p = vk_arena_get(g_banks, n, 256, &g_snap[i].buf, &g_snap[i].off);
         memcpy(p, out->host, n);
         g_snaps++, g_snap_bytes += n;
-    }
+    } else g_snap_again++;
     out->buf = g_snap[i].buf, out->off = g_snap[i].off, out->avail = n;
     return 1;
 }
 
-static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
+static int snapshot(const Import *m, VkSpan *out, uint64_t n) {   // g_pool_lock held
+    return g_overlap && g_banks && n && n <= SNAP_MAX && !bytes_written(m, out->off, n) && snap(out, n);
+}
+
+// Who made the job wait, for the run's report. doc: docs/dev/reference/vk-backend.md#held-jobs
+static void hold(unsigned kind, VkHoldWhy why, const Import *m, uint64_t off, uint64_t n) {
+    g_holds |= kind;
+    vk_hold_note(why, &(VkHoldAt){m->lo, (uint64_t)(m->hi - m->lo), off, n, m->flags});
+}
+
+enum { SPAN_WRITE, SPAN_READ, SPAN_SOURCE };   // SOURCE: a copy command reads it (never through a mirror)
+static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int use) {
+    int read = use == SPAN_READ;
     uint64_t avail;
     uint8_t *host = gfx_gpu_to_host(gpu, &avail);
     if (!host) return 0;
@@ -535,8 +550,11 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
             // doc: docs/dev/reference/vk-memory.md#mirrors
             if (m->mstate == M_DIRECT || granules_written(m, out->off, n)) {
                 if (!g_job_use || !(snapshot(m, out, n) || vk_pool_small_use(host, n, out))) {
-                    if (ours) g_holds |= VK_HOLD_READ;
-                    if (bytes_written(m, out->off, n)) vk_pool_small_mixed(host, n);
+                    int wrote = bytes_written(m, out->off, n);
+                    if (ours && !g_job_use) g_holds |= VK_HOLD_READ;   // every job is held in these modes
+                    else if (ours)
+                        hold(VK_HOLD_READ, wrote ? WHY_GPU_WROTE : n > SNAP_MAX ? WHY_LARGE : WHY_NO_MIRROR, m, out->off, n);
+                    if (wrote) vk_pool_small_mixed(host, n);
                 }
                 plat_mutex_unlock(&g_pool_lock);
                 return 1;
@@ -567,13 +585,17 @@ static int span_of(uint64_t gpu, uint64_t size, VkSpan *out, int read) {
         }
     }
     if (ok && !read && g_job_use && vk_pool_small_use(host, size, out)) ours = 0;
-    if (ours) g_holds |= read ? VK_HOLD_READ : VK_HOLD_WRITE;
+    // a write's reason is noted by vk_pool_wrote, which follows it
+    if (ours && g_job_use && use != SPAN_WRITE)
+        hold(VK_HOLD_READ, use == SPAN_SOURCE ? WHY_SOURCE : WHY_NO_MIRROR, m, (uint64_t)(host - m->lo), size);
+    else if (ours) g_holds |= use == SPAN_WRITE ? VK_HOLD_WRITE : VK_HOLD_READ;
     plat_mutex_unlock(&g_pool_lock);
     return ok;
 }
 
-int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, 0); }
-int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, 1); }
+int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, SPAN_WRITE); }
+int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, SPAN_READ); }
+int vk_pool_source(uint64_t gpu, uint64_t size, VkSpan *out) { return span_of(gpu, size, out, SPAN_SOURCE); }
 
 // doc: docs/dev/reference/vk-backend.md#frame-overlap
 unsigned vk_pool_holds(void) {
@@ -611,8 +633,9 @@ void vk_pool_wrote(uint64_t gpu, uint64_t size) {
             if (!m->gw) rt_fatal("vk: out of host memory tracking GPU writes to a pool");
             uint64_t off = (uint64_t)(host - m->lo), end = off + n < (uint64_t)(m->hi - m->lo) ? off + n : (uint64_t)(m->hi - m->lo);
             add_wrote(m, off, end);
-            if (g_job_use && g_overlap && vk_pool_small_wrote(host, end > off ? end - off : 0) && !(m->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS))
-                g_holds |= VK_HOLD_WRITE;
+            VkHoldWhy why = g_job_use && g_overlap ? vk_pool_small_wrote(host, end > off ? end - off : 0) : WHY_NONE;
+            if (why && !(m->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS))
+                hold(VK_HOLD_WRITE, why, m, off, end > off ? end - off : 0);
             for (uint64_t g = off >> GRAN_SHIFT; end > off && g <= (end - 1) >> GRAN_SHIFT; g++)
                 if (!(m->gw[g >> 3] >> (g & 7) & 1)) m->gw[g >> 3] |= (uint8_t)(1u << (g & 7)), g_gpu_granules++;
         }
@@ -772,7 +795,7 @@ static void copy_to_mirror(VkCommandBuffer cb, VkArena *arena, const Import *m, 
     // --vk-frame-overlap: copied now, so the game may write these pages again while the GPU still has the frame before
     // to finish. A first fill of a large pool stays the GPU's copy, and the game waits for that one.
     int stage = !source || (g_overlap && bytes <= OVERLAP_STAGE_MAX);
-    if (!stage) g_holds |= VK_HOLD_FILL;
+    if (!stage) hold(VK_HOLD_FILL, WHY_FILL, m, 0, bytes);
     if (stage) {
         uint8_t *dst = vk_arena_get(arena, bytes, 16, &source, &offset);
         for (uint32_t i = 0; i < count; i++) {
@@ -903,10 +926,20 @@ static void refresh_read(VkCommandBuffer cb, VkArena *arena, Import *m, int *cop
         if (m->rg) memset(m->rg, 0, (size_t)(ngran + 63) / 64 * 8);
         add_copy(0, n, &k);
     }
+    // The game waits for the whole job before it writes this memory again: what one part of the job asked for, the
+    // next parts need not (vk-memory.md#mirror-refresh).
+    if (m->rg && (!g_job_seq || m->asked_job != g_job_seq)) {   // 0: not a job of the queue
+        memset(m->asked, 0, (size_t)(ngran + 63) / 64 * 8);
+        m->asked_job = g_job_seq;
+    }
     uint64_t run0 = ~0ull, run1 = 0;   // the run being joined: granules [run0, run1)
     for (uint64_t w = 0; m->rg && w < (ngran + 63) / 64; w++) {
         uint64_t bits = m->rg[w];
+        if (!bits) continue;
         m->rg[w] = 0;
+        g_asked_skips += (unsigned)__builtin_popcountll(bits & m->asked[w]);
+        bits &= ~m->asked[w];
+        m->asked[w] |= bits;
         while (bits) {
             uint64_t bit = bits & -bits;
             uint64_t g = w * 64 + (uint64_t)__builtin_ctzll(bits);
@@ -958,7 +991,8 @@ static int refresh(VkCommandBuffer cb, Import *m, int *copied) {
     (void)lo;
     if (!k) return 1;
     if (!*copied) vk_pool_barrier(cb, 0), *copied = 1;
-    g_holds |= VK_HOLD_FILL;
+    if (g_sync == SYNC_USE) hold(VK_HOLD_FILL, WHY_FILL, m, 0, n);
+    else g_holds |= VK_HOLD_FILL;
     vkCmdCopyBuffer(cb, m->buf, m->mirror.buf, k, g_cp);
     for (uint32_t c = 0; c < k; c++) g_copied += g_cp[c].size;
     g_regions += k;
@@ -1001,6 +1035,7 @@ int vk_pool_can_submit(void) {
 
 int vk_pool_job_begin(VkArena *banks, uint64_t job) {
     g_banks = banks;
+    g_job_seq = job;
     g_job++;
     g_job_use = __atomic_load_n(&g_pool_mode, __ATOMIC_ACQUIRE) == POOLS_MIRROR && g_sync == SYNC_USE;
     if (g_job_use && g_overlap) vk_pool_small_begin(job);
@@ -1056,12 +1091,16 @@ void vk_pool_destroy(void) {
     for (uint32_t i = 0; i < g_pool_nimp; i++) {
         if (g_pool_imp[i].mem) imported += (uint64_t)(g_pool_imp[i].hi - g_pool_imp[i].lo);
         if (g_pool_imp[i].mstate == M_ON) vk_buf_free(&g_pool_imp[i].mirror), mirrored++;
-        free(g_pool_imp[i].gw), free(g_pool_imp[i].dirty), free(g_pool_imp[i].wb), free(g_pool_imp[i].rg);
+        free(g_pool_imp[i].gw), free(g_pool_imp[i].wrote), free(g_pool_imp[i].dirty), free(g_pool_imp[i].wb), free(g_pool_imp[i].rg);
         if (g_pool_imp[i].copy) vk_buf_free(&g_pool_imp[i].mirror), copies++;
         else vkDestroyBuffer(g_vk.dev, g_pool_imp[i].buf, NULL), vkFreeMemory(g_vk.dev, g_pool_imp[i].mem, NULL);
     }
     vk_pool_copy_end(copies);
     vk_pool_small_destroy();
+    if (g_asked_skips)
+        rt_log("vk pool: %llu granules were already up to date for an earlier part of the same job",
+               (unsigned long long)g_asked_skips);
+    g_asked_skips = 0, g_job_seq = 0;
     if (g_pool_mode == POOLS_MIRROR)
         rt_log("vk pool: mirrors at the end: %u pools, %.1f MiB (%llu pools refused); %llu jobs brought them up to date "
                "in %.1f ms (%.3f ms a job; %llu scans of written pages), copying %.1f MiB in %llu ranges; %llu "
@@ -1075,8 +1114,8 @@ void vk_pool_destroy(void) {
                g_sync == SYNC_USE && g_sync_jobs ? (double)g_reads / (double)g_sync_jobs : 0.0,
                g_sync_jobs ? g_scan_bytes / 1048576.0 / (double)g_sync_jobs : 0.0, (unsigned long long)g_early_made);
     if (g_snaps)
-        rt_log("vk pool: %llu small reads copied when recorded (vk-frame-overlap), %.1f MiB", (unsigned long long)g_snaps,
-               g_snap_bytes / 1048576.0);
+        rt_log("vk pool: %llu small reads copied when recorded (vk-frame-overlap), %.1f MiB; %llu more took a copy "
+               "already made", (unsigned long long)g_snaps, g_snap_bytes / 1048576.0, (unsigned long long)g_snap_again);
     if (g_ahead)
         rt_log("vk pool: mirrors made ahead (vk-mirror-ahead): %llu at %llu presents (%llu held: the import helper "
                "had work), %.1f MiB copied then; %llu read through the mirror, %.1f MiB of the rest copied whole at a "

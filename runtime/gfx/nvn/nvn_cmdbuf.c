@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "nvn_ids.h"
+#include "nvn_stream.h"
 
 FAMILY_DEFINE(nvn_fam_cmdbuf, "command buffer", 0x44434e4eu, NVN_CMDBUF_TAG_OFF, NvnCmdBuf);
 
@@ -72,10 +73,11 @@ static uint64_t rec_slot(uint64_t handle) {   // g_rec_lock held; g_rec_cap when
     return g_rec_cap;
 }
 
-const NvnRec *nvn_rec_of(uint64_t handle, const char *proc) {
+static NvnRec *rec_find(uint64_t handle, const char *proc, int hold) {
     plat_mutex_lock(&g_rec_lock);
     uint64_t j = rec_slot(handle);
     NvnRec *r = j < g_rec_cap ? g_recs[j] : NULL;
+    if (r && hold) nvn_rec_hold(r);
     char was[200] = "never a handle, or retired before the last 1024";
     if (!r)
         for (uint64_t k = g_retired_n; k-- > (g_retired_n > RETIRED ? g_retired_n - RETIRED : 0);)
@@ -89,6 +91,8 @@ const NvnRec *nvn_rec_of(uint64_t handle, const char *proc) {
     if (!r) nvn_fail(proc, "command handle %#llx is not a live recording (%s)", (unsigned long long)handle, was);
     return r;
 }
+const NvnRec *nvn_rec_of(uint64_t handle, const char *proc) { return rec_find(handle, proc, 0); }
+NvnRec *nvn_rec_take(uint64_t handle, const char *proc) { return rec_find(handle, proc, 1); }
 
 int nvn_rec_is_live(uint64_t handle) {
     plat_mutex_lock(&g_rec_lock);
@@ -111,8 +115,7 @@ static void retire_bucket(uint32_t b, const uint8_t *ctl, uint64_t size) {
         uint64_t k = g_retired_n++ % RETIRED;
         g_retired[k].handle = (uint64_t)(uintptr_t)r, g_retired[k].ctl = r->ctl, g_retired[k].base = ctl;
         g_retired[k].size = size, g_retired[k].ns = plat_now_ns();
-        free(r->ops);
-        free(r);
+        nvn_rec_drop(r);   // its bytes stay while a submission still reads them
     }
 }
 
@@ -158,7 +161,7 @@ NVN_HOST(nvnCommandBufferInitialize) {
 
 NVN_HOST(nvnCommandBufferFinalize) {
     NvnCmdBuf *cb = nvn_cmdbuf_of(arg_p(c, 0), "nvnCommandBufferFinalize");
-    free(cb->rec);
+    nvn_block_give(cb->rec, cb->rec_cap);
     nvn_obj_free(&nvn_fam_cmdbuf, arg_p(c, 0), "nvnCommandBufferFinalize");
 }
 
@@ -215,21 +218,46 @@ static void out_of_memory(Cpu *c, NvnCmdBuf *cb, int event, uint64_t need) {
     cb->in_callback = 0;
 }
 
+// Command memory is asked for only when the buffer has none: the records live in host memory, so a full chunk needs no
+// other. The console asks at each full chunk, and every answer takes the lock of the game's allocator (six recording
+// workers queued on it at a court's entry). The rule is
+// mkw-recomp's (runtime/gfx/nvn/api/nvn_api_cmd.c, MIT, THIRD_PARTY_NOTICES.md). Control memory keeps the console's
+// rule: a handle lives until its 16 bytes there are added again.
+// doc: docs/dev/reference/threads.md#asking-for-command-memory-only-once
 void nvn_cmdbuf_account(Cpu *c, NvnCmdBuf *cb, uint64_t cmd_bytes, uint64_t ctl_bytes) {
-    if (cmd_bytes && cb->cmd_used + cmd_bytes > cb->cmd_size)
+    if (cmd_bytes && !cb->cmd_size)
         out_of_memory(c, cb, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY, cmd_bytes);
     if (ctl_bytes && cb->ctl_used + ctl_bytes > cb->ctl_size)
         out_of_memory(c, cb, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_CONTROL_MEMORY, ctl_bytes);
     cb->cmd_used += cmd_bytes, cb->ctl_used += ctl_bytes;
-    if (cb->cmd_used > cb->cmd_size) cb->cmd_used = cb->cmd_size;   // the callback added nothing: the console's
-    if (cb->ctl_used > cb->ctl_size) cb->ctl_used = cb->ctl_size;   // driver would also stop counting here
+    if (cb->cmd_used > cb->cmd_size) cb->cmd_used = cb->cmd_size;   // a full chunk stays full: Used and Free hold
+    if (cb->ctl_used > cb->ctl_size) cb->ctl_used = cb->ctl_size;   // the callback added nothing: counting stops
 }
 
 NVN_HOST(nvnCommandBufferBeginRecording) {
     CB("nvnCommandBufferBeginRecording");
     if (cb->recording) nvn_fail("nvnCommandBufferBeginRecording", "already recording");
-    cb->recording = 1, cb->rec_len = 0, cb->rec_count = 0, cb->rec_pending = 0;
+    cb->recording = 1, cb->rec_len = 0, cb->rec_count = 0, cb->rec_pending = 0, cb->calls = cb->called = 0;
     publish(cb);
+}
+
+// The records leave the command buffer: a large recording takes the block they were written into and the buffer takes
+// another at its next record, the others are copied out (one that left most of its block empty: a smaller one is next).
+// doc: docs/dev/reference/frame-pipeline.md#the-copies-of-a-recording
+static NvnRec *finish_records(NvnCmdBuf *cb) {
+    if (nvn_share_mode() && nvn_block_fits(cb->rec_len, cb->rec_cap)) {
+        nvn_stream_ended(0, cb->rec_len, cb->calls, cb->called);
+        NvnRec *r = nvn_rec_make(cb->rec, cb->rec_cap, cb->rec_len, cb->rec_count);
+        cb->rec_want = cb->rec_cap, cb->rec = NULL, cb->rec_cap = 0;
+        return r;
+    }
+    nvn_stream_ended(cb->rec_len, 0, cb->calls, cb->called);
+    uint8_t *ops = NULL;
+    if (cb->rec_len && !(ops = malloc(cb->rec_len))) rt_fatal("nvn: out of host memory for a recording");
+    if (cb->rec_len) memcpy(ops, cb->rec, cb->rec_len);
+    uint64_t tight = nvn_share_mode() ? nvn_block_tight(cb->rec_len, cb->rec_cap) : 0;
+    if (tight) nvn_block_give(cb->rec, cb->rec_cap), cb->rec = NULL, cb->rec_cap = 0, cb->rec_want = tight;
+    return nvn_rec_make(ops, 0, cb->rec_len, cb->rec_count);
 }
 
 // NVNcommandHandle nvnCommandBufferEndRecording(NVNcommandBuffer *cmd)
@@ -237,13 +265,10 @@ NVN_HOST(nvnCommandBufferEndRecording) {
     CB("nvnCommandBufferEndRecording");
     if (!cb->recording) nvn_fail("nvnCommandBufferEndRecording", "not recording");
     nvn_cmdbuf_account(c, cb, 0, CTL_PER_HANDLE);
-    NvnRec *r = calloc(1, sizeof *r);
-    if (!r || (cb->rec_len && !(r->ops = malloc(cb->rec_len)))) rt_fatal("nvn: out of host memory for a recording");
-    if (cb->rec_len) memcpy(r->ops, cb->rec, cb->rec_len);
+    NvnRec *r = finish_records(cb);
     // the handle's 16 control bytes are the last counted: they start 16 bytes before the cursor (the cursor itself is
     // the next chunk's first byte when they fill the chunk, and that chunk added again must not retire this handle)
-    r->bytes = cb->rec_len, r->count = cb->rec_count, r->serial = nvn_serial_next();
-    r->pending = cb->rec_pending;
+    r->serial = nvn_serial_next(), r->pending = cb->rec_pending;
     r->ctl = cb->ctl + (cb->ctl_used >= CTL_PER_HANDLE ? cb->ctl_used - CTL_PER_HANDLE : 0);
     plat_mutex_lock(&g_rec_lock);
     rec_insert(r);
@@ -254,20 +279,21 @@ NVN_HOST(nvnCommandBufferEndRecording) {
 }
 
 // ---- appending records
-uint64_t *nvn_cmdbuf_grow(NvnCmdBuf *cb, uint64_t words) {
+static uint64_t *room(NvnCmdBuf *cb, uint64_t words) {   // not zeroed
     uint64_t need = cb->rec_len + words * 8;
     if (need > cb->rec_cap) {
-        uint64_t cap = cb->rec_cap ? cb->rec_cap : 4096;
+        uint64_t cap = cb->rec_cap ? cb->rec_cap : cb->rec_want ? cb->rec_want : NVN_BLOCK_MIN;
         while (cap < need) cap *= 2;
-        uint8_t *p = realloc(cb->rec, cap);
+        uint8_t *p = cb->rec ? realloc(cb->rec, cap) : nvn_block_take(cap);
         if (!p) rt_fatal("nvn: out of host memory for a recording of %llu bytes", (unsigned long long)need);
         cb->rec = p, cb->rec_cap = cap;
     }
     uint64_t *w = (uint64_t *)(cb->rec + cb->rec_len);
-    memset(w, 0, words * 8);
     cb->rec_len = need;
     return w;
 }
+
+uint64_t *nvn_cmdbuf_grow(NvnCmdBuf *cb, uint64_t words) { return memset(room(cb, words), 0, words * 8); }
 
 // void nvnCommandBuffer{Call,Copy}Commands(NVNcommandBuffer *cmd, int count, const NVNcommandHandle *handles): the
 // handles' records go into this recording; the console jumps to them (Call) or copies them (Copy), and either way
@@ -283,8 +309,8 @@ static void inline_handles(Cpu *c, int copy) {
         const NvnRec *r = nvn_rec_of(h[i], proc);
         nvn_cmdbuf_account(c, cb, copy ? r->bytes : 0, CTL_PER_HANDLE);
         if (!r->bytes) continue;
-        uint64_t *w = nvn_cmdbuf_grow(cb, r->bytes / 8);
-        memcpy(w, r->ops, r->bytes);
+        memcpy(room(cb, r->bytes / 8), r->ops, r->bytes);
+        cb->calls++, cb->called += r->bytes;
         cb->rec_count += r->count;
         cb->rec_pending |= r->pending;
     }

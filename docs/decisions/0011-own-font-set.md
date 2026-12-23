@@ -55,8 +55,13 @@ start (SDL's gamepads start later than 0.59 s: 0.03 to 5.03 s measured); a later
 Writing the glyph ids before the game maps the fonts also avoids depending on whether the font engine reads the
 character map at each lookup.
 
+## Changed while the game runs (2026-12-23)
+
+This replaces the start-time choice above. The game has a way to drop its glyph images (what it does when its glyph
+cache is full), so with `auto` the icons now follow the device in player 1's hands, and the wait at the start is gone
+(`fonts.md#changed-while-the-game-runs`).
+
 ## What would make us revisit it
 
-- A way to make the game drop its glyph images (then a live change could be offered).
 - A real controller of a family showing icons that do not match its buttons (`docs/tested/README.md#fonts`).
 - The console's text metrics mattering for a layout (a system string wrapping differently from the console).

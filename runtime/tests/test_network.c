@@ -594,8 +594,27 @@ static void lan_request(Cpu *c) {
     ipc_object_unref(ngc);
 }
 
+// The kept on-link answers: young ones only, one row an address, the oldest replaced.
+static void links(Cpu *c) {
+    (void)c;
+    PlatLinks l = {0};
+    const uint64_t T = 5 * PLAT_LINK_AGE_NS;
+    CHECK_EQ(plat_links_find(&l, 0, T), -1);
+    plat_links_keep(&l, 0xc0a80002, 1, T), plat_links_keep(&l, 0x08080808, 0, T);
+    CHECK_EQ(plat_links_find(&l, 0xc0a80002, T + PLAT_LINK_AGE_NS - 1), 1);
+    CHECK_EQ(plat_links_find(&l, 0x08080808, T), 0);
+    CHECK_EQ(plat_links_find(&l, 0xc0a80003, T), -1);
+    CHECK_EQ(plat_links_find(&l, 0xc0a80002, T + PLAT_LINK_AGE_NS), -1);
+    plat_links_keep(&l, 0xc0a80002, 0, T + PLAT_LINK_AGE_NS);   // the network went away
+    CHECK_EQ(plat_links_find(&l, 0xc0a80002, T + PLAT_LINK_AGE_NS), 0);
+    for (uint32_t i = 0; i < 15; i++) plat_links_keep(&l, 0xc0a80100 + i, 1, T + PLAT_LINK_AGE_NS);
+    CHECK_EQ(plat_links_find(&l, 0x08080808, T + 1), -1);       // the oldest made room
+    CHECK_EQ(plat_links_find(&l, 0xc0a80002, T + PLAT_LINK_AGE_NS), 0);
+    CHECK_EQ(plat_links_find(&l, 0xc0a8010e, T + PLAT_LINK_AGE_NS), 1);
+}
+
 const SelfTest st_network[] = {
     {"network-ldn", NULL, local_play}, {"network-lan", NULL, lan_request},
     {"network-nifm",NULL,nifm}, {"network-ntc",NULL,ntc}, {"network-sockets",NULL,sockets}, {"network-descriptors",NULL,descriptors},
-    {"network-resolver",NULL,resolver}, {"network-ssl",NULL,ssl}, {NULL,NULL,NULL},
+    {"network-links",NULL,links}, {"network-resolver",NULL,resolver}, {"network-ssl",NULL,ssl}, {NULL,NULL,NULL},
 };

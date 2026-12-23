@@ -105,6 +105,15 @@ void vk_exec_dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
         memcpy(r->recorded_scissors, sc, sc_bytes);
         r->scissor_count = nsc;
     }
+    // doc: docs/dev/reference/vk-backend.md#kept-between-draws
+    // Not after another pass recorded a raster state of its own (vk_exec_raster) or a pipeline without these states.
+    VkKeep *keep = &g_keep[KEEP_RASTER];
+    int found = keep->mode && r->raster_change == g_changes.raster && r->have_depth_state && r->have_raster_state &&
+                r->recorded_raster.topology == topo;
+    if (keep->mode && vk_exec_keep(KEEP_RASTER, found)) return;
+    VkRecordedDepth depth_was;
+    VkRecordedRaster raster_was;
+    if (found) depth_was = r->recorded_depth, raster_was = r->recorded_raster;
     depth_state(r);
     // All game pipelines declare these fields dynamic. A new VkRec emits them on its first draw.
     VkRecordedRaster raster = {.poly = g_st.poly, .topology = topo, .discard = g_st.discard,
@@ -112,9 +121,13 @@ void vk_exec_dynamic_state(VkRec *r, VkPrimitiveTopology topo) {
     memcpy(raster.bias, g_st.bias, sizeof raster.bias);
     memcpy(raster.blend_color, g_st.blend_color, sizeof raster.blend_color);
     vk_exec_raster(r, raster);
+    r->raster_change = g_changes.raster;
+    if (found && (memcmp(&depth_was, &r->recorded_depth, sizeof depth_was) ||
+                  memcmp(&raster_was, &r->recorded_raster, sizeof raster_was))) vk_exec_keep_wrong(KEEP_RASTER);
 }
 
 void vk_exec_raster(VkRec *r, VkRecordedRaster raster) {
+    r->raster_change = 0;
     VkCommandBuffer cb = r->cb;
     VkPrimitiveTopology topo = raster.topology;
     const VkRecordedRaster *old = &r->recorded_raster;

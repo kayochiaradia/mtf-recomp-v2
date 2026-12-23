@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/step_rate.h"
 #include "nvn/gfx_backend.h"
 #include "nvn/nvn.h"
 #include "selftest.h"
@@ -334,6 +335,50 @@ static void recognition(Cpu *c) {
         CHECK_EQ(seen.last.cut, VIEW_FIRST_AFTER_CUT);
         CHECK_EQ(frame(&s, 0), expect);
     }
+    // Behind the settings menu the game draws no scene, for as long as the menu is open, and a few pictures more once
+    // the focus is back. The history survives: the first view after it goes on from the last camera.
+    step_rate_focus(0);
+    for (int i = 0; i < 300; i++) vk_scene_present();
+    CHECK(vk_scene_history_held());
+    CHECK(!vk_scene_present_resolved());
+    step_rate_focus(1);
+    for (int i = 0; i < 5; i++) vk_scene_present();
+    CHECK(vk_scene_history_held());
+    calls = seen.calls;
+    frame(&s, 0);   // the composite chain is learned again
+    CHECK_EQ(seen.calls, calls);
+    CHECK_EQ(frame(&s, 0), expect);
+    CHECK_EQ(seen.last.cut, VIEW_CONTINUOUS);
+    CHECK(seen.last.previous != NULL);
+    CHECK(!vk_scene_history_held());
+    // The camera moved meanwhile: a cut like any other. No scene for 60 pictures after the menu: a new history.
+    step_rate_focus(0);
+    vk_scene_present();
+    step_rate_focus(1);
+    pose(eye, 0);
+    frame(&s, 0);
+    frame(&s, 0);
+    CHECK_EQ(seen.last.cut, VIEW_FIRST_AFTER_CUT);
+    step_rate_focus(0);
+    vk_scene_present();
+    step_rate_focus(1);
+    for (int i = 0; i < 61; i++) vk_scene_present();
+    CHECK(!vk_scene_history_held());
+    frame(&s, 0);
+    CHECK_EQ(frame(&s, 0), 0);
+    CHECK_EQ(seen.last.cut, VIEW_FIRST_AFTER_CUT);
+    CHECK_EQ(frame(&s, 0), expect);
+    // A step without a picture replayed whole before the picture's: its draws are not the frame's view.
+    VkJob whole = {.step = 7, .no_picture = 1};
+    s.r.job = &whole;
+    calls = seen.calls;
+    vk_scene_clear(s.S.image, 1);
+    CHECK_EQ(draw(&s, &s.camera, CAMERA, &s.G, &s.S, 1, 1, NULL, NULL), 0);
+    CHECK_EQ(draw(&s, &s.final, 0, &s.Win, NULL, 0, 0, &s.T, NULL), 0);
+    s.r.job = NULL;
+    CHECK_EQ(frame(&s, 0), expect);
+    CHECK_EQ(seen.calls, calls + 1);
+    CHECK_EQ(seen.last.cut, VIEW_CONTINUOUS);
     // A background composite followed by a character preview with the old depth target is not a court.
     uint64_t before = vk_scene_counts().views;
     draw(&s, &s.final, 0, &s.Win, NULL, 0, 0, &s.T, NULL);
@@ -566,6 +611,11 @@ static void scale_maths(Cpu *c) {
     float near[2] = {1.0f / 2560 * (1 + 4e-6f), 1.0f / 1440}, far[2] = {1.0f / 2560 * (1 + 3e-5f), 1.0f / 1440};
     CHECK(vk_scale_inverse(near, out, in) && near[0] == 1.0f / 1707);
     CHECK(!vk_scale_inverse(far, out, in) && far[0] == 1.0f / 2560 * (1 + 3e-5f));
+    // a texture's level is lowered by what the view was reduced by; nothing at the output size, above it or without one
+    CHECK_EQ(lroundf(vk_scale_bias(out, (VkExtent2D){1280, 720}) * 1000), -1000);
+    CHECK_EQ(lroundf(vk_scale_bias(out, in) * 1000), -585);
+    CHECK(vk_scale_bias(out, out) == 0 && vk_scale_bias(in, out) == 0);
+    CHECK(vk_scale_bias((VkExtent2D){0, 0}, in) == 0 && vk_scale_bias(out, (VkExtent2D){0, 0}) == 0);
 }
 
 const SelfTest st_vk_scene[] = {{"gfx-vk-scene-recognition", NULL, recognition},

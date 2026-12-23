@@ -7,6 +7,8 @@
 
 #include "base/cfg.h"
 #include "base/mem_account.h"
+#include "base/mem_wait.h"
+#include "base/step_rate.h"
 #include "vk_int.h"
 
 enum { BLOCK = 64u << 20, DEDICATED = 16u << 20, MAX_BLOCKS = 256 };
@@ -19,6 +21,7 @@ typedef struct {
     VkDeviceMemory mem;
     uint32_t type;
     int buffer;
+    int target;   // it holds images the GPU draws into (#priorities)
     void *map;
     VkDeviceSize used;
     Range *free;
@@ -62,6 +65,34 @@ int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
     return -1;
 }
 
+// --vk-mem-priority: the driver is told which memory to keep when video memory is full. A priority belongs to a whole
+// vkAllocateMemory, so the images the GPU draws into have blocks of their own.
+// Adapted from mkw-recomp runtime/gfx/vk/mem/vk_mem_prio.c @ f2789d61f00ec2027caf1dab62d76b7c084173da (MIT, Copyright
+// (c) 2026 Adrià): its values, 0.9 for the blocks of render targets and Vulkan's default 0.5 for the rest, and the change
+// of an existing block through the pageable extension. Changed: our allocator instead of VMA's pools, no thread that
+// lowers unused textures. doc: docs/dev/reference/vk-memory.md#priorities
+#define PRIORITY_TARGET 0.9f
+#define PRIORITY_NORMAL 0.5f
+static int g_priority;       // the device was made with it (vk_mem_account_start)
+static uint64_t g_target_bytes, g_target_max;   // held at the higher priority; g_lock
+static VkMemTimes g_times;   // written under g_lock
+static VkResult g_refusal;   // the last vkAllocateMemory that failed; g_lock
+
+int vk_mem_is_target(VkImageUsageFlags usage) {
+    return (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+}
+
+void vk_mem_time_add(VkMemTimes *t, uint64_t ns, int ok, int in_match) {
+    t->n++, t->failed += !ok, t->ns += ns;
+    if (ns > t->max_ns) t->max_ns = ns;
+    if (!in_match) return;
+    t->match_n++, t->match_ns += ns;
+    if (ns > t->match_max_ns) t->match_max_ns = ns;
+}
+
+// Without the lock: the end of a run after an error under it asks too, and a figure a call out of date does no harm.
+VkMemTimes vk_mem_times(void) { return g_times; }
+
 static int local_type(uint32_t type) {
     return (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
 }
@@ -74,13 +105,27 @@ static MaRow map_row(uint32_t type) {
                                             : "Vulkan memory mapped: host memory (staging, arenas)", NULL);
 }
 
-static int raw_alloc(VkDeviceSize size, uint32_t type, VkDeviceMemory *mem, void **map) {
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, size, type};
+static void target_bytes(int64_t n) {   // g_lock held
+    g_target_bytes += (uint64_t)n;
+    if (g_target_bytes > g_target_max) g_target_max = g_target_bytes;
+}
+
+static int raw_alloc(VkDeviceSize size, uint32_t type, int target, VkDeviceMemory *mem, void **map) {
+    VkMemoryPriorityAllocateInfoEXT pi = {VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT, NULL,
+                                          target ? PRIORITY_TARGET : PRIORITY_NORMAL};
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, g_priority ? &pi : NULL, size, type};
     VkDeviceMemory allocated;
-    if (vkAllocateMemory(g_vk.dev, &ai, NULL, &allocated) != VK_SUCCESS) return 0;
+    uint64_t t0 = plat_now_ns();
+    VkResult r = vkAllocateMemory(g_vk.dev, &ai, NULL, &allocated);
+    vk_mem_time_add(&g_times, plat_now_ns() - t0, r == VK_SUCCESS, step_rate_in_match());
+    if (r != VK_SUCCESS) {
+        g_refusal = r;
+        return 0;
+    }
     *map = NULL;
     if (g_vk.memp.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
-        if (vkMapMemory(g_vk.dev, allocated, 0, VK_WHOLE_SIZE, 0, map) != VK_SUCCESS) {
+        if ((r = vkMapMemory(g_vk.dev, allocated, 0, VK_WHOLE_SIZE, 0, map)) != VK_SUCCESS) {
+            g_refusal = r;
             vkFreeMemory(g_vk.dev, allocated, NULL);
             *map = NULL;
             return 0;
@@ -89,10 +134,12 @@ static int raw_alloc(VkDeviceSize size, uint32_t type, VkDeviceMemory *mem, void
     }
     *mem = allocated;
     if (local_type(type)) g_device_bytes += size;
+    if (target) target_bytes((int64_t)size);
     return 1;
 }
 
-static void raw_free(VkDeviceMemory mem, VkDeviceSize size, uint32_t type, void *map) {
+static void raw_free(VkDeviceMemory mem, VkDeviceSize size, uint32_t type, int target, void *map) {
+    if (target) target_bytes(-(int64_t)size);
     if (map) ma_range_gone((uint64_t)(uintptr_t)map);
     vkFreeMemory(g_vk.dev, mem, NULL);
     if (local_type(type)) g_device_bytes -= size;
@@ -134,6 +181,8 @@ static int account_heaps(MaHeap *out, int cap) {
 void vk_mem_account_start(void) {
     ma_probe(account_probe);
     ma_heaps(account_heaps);
+    g_priority = g_vk.caps.memory_priority && cfg_bool("vk-mem-priority");
+    memset(&g_times, 0, sizeof g_times);
 }
 
 static void room_for_one(Block *b) {   // g_lock held: the free list can take one more range
@@ -190,14 +239,31 @@ static void block_give(Block *b, VkDeviceSize off, VkDeviceSize size) {
 // Linear buffers and optimally tiled images cannot share a granularity page. Keep separate
 // blocks where this matters. An empty block can switch uses without another allocation.
 // doc: docs/dev/reference/vk-memory.md#device-memory
-static int allocate_type(const VkMemoryRequirements *reqs, uint32_t type, int buffer, int existing, VkAlloc *out) {
+// Whether an allocation of this kind may go into b. An empty block changes kind; its priority changes with it, where
+// the device can do that.
+static int block_suits(Block *b, uint32_t type, int buffer, int target) {
+    if (!b->mem || b->type != type) return 0;
+    if (b->used) return b->buffer == buffer && b->target == target;
+    return b->target == target || (g_vk.caps.memory_pageable && vkSetDeviceMemoryPriorityEXT);
+}
+
+static void block_becomes(Block *b, int buffer, int target) {
+    b->buffer = buffer;
+    if (b->target == target) return;
+    vkSetDeviceMemoryPriorityEXT(g_vk.dev, b->mem, target ? PRIORITY_TARGET : PRIORITY_NORMAL);
+    target_bytes(target ? BLOCK : -(int64_t)BLOCK);
+    b->target = target;
+}
+
+static int allocate_type(const VkMemoryRequirements *reqs, uint32_t type, int buffer, int target, int existing,
+                         VkAlloc *out) {
     int ok = 0;
     if (reqs->size < DEDICATED) {
         for (int i = 0; i < g_nblocks && !ok; i++) {
             Block *b = &g_blocks[i];
-            if (!b->mem || b->type != type || (b->used && b->buffer != buffer)) continue;
+            if (!block_suits(b, type, buffer, target)) continue;
             if (block_take(b, reqs->size, reqs->alignment ? reqs->alignment : 1, &out->off)) {
-                b->buffer = buffer;
+                block_becomes(b, buffer, target);
                 out->mem = b->mem, out->size = reqs->size, out->block = (uint32_t)i, ok = 1;
                 out->map = b->map ? (uint8_t *)b->map + out->off : NULL;
             }
@@ -211,8 +277,8 @@ static int allocate_type(const VkMemoryRequirements *reqs, uint32_t type, int bu
             }
         if (!ok && slot < MAX_BLOCKS) {
             Block *b = &g_blocks[slot];
-            if (raw_alloc(BLOCK, type, &b->mem, &b->map)) {
-                b->type = type, b->buffer = buffer, b->nfree = 0, b->used = 0;
+            if (raw_alloc(BLOCK, type, target, &b->mem, &b->map)) {
+                b->type = type, b->buffer = buffer, b->target = target, b->nfree = 0, b->used = 0;
                 room_for_one(b);
                 b->free[0] = (Range){0, BLOCK}, b->nfree = 1;
                 if (slot == g_nblocks) g_nblocks++;
@@ -224,8 +290,8 @@ static int allocate_type(const VkMemoryRequirements *reqs, uint32_t type, int bu
         }
     }
     // A small resource can still fit when the heap cannot supply a whole 64 MiB block.
-    if (!ok && !existing && raw_alloc(reqs->size, type, &out->mem, &out->map)) {
-        out->size = reqs->size, out->block = UINT32_MAX, ok = 1;
+    if (!ok && !existing && raw_alloc(reqs->size, type, target, &out->mem, &out->map)) {
+        out->target = target, out->size = reqs->size, out->block = UINT32_MAX, ok = 1;
         g_dedicated++;
     }
     return ok;
@@ -234,42 +300,68 @@ static int allocate_type(const VkMemoryRequirements *reqs, uint32_t type, int bu
 // Keep the upload arena's explicit local-to-host fallback. Image and GPU-only buffer callers
 // prefer local memory but can use another compatible heap on devices with little VRAM.
 // doc: docs/dev/reference/vk-memory.md#device-memory
-static int allocate(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, int buffer, int existing, VkAlloc *out,
-                    const char *what) {
+// MEM_TRY_*: a refusal is MEM_TRY_SHORT when the driver's last answer was that memory ran out.
+enum { NEW = 0, EXISTING = 1, QUIET = 2 };   // QUIET: a refusal is not logged (the caller tries again)
+static int allocate(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, int buffer, int target, int how,
+                    VkAlloc *out, const char *what) {
     memset(out, 0, sizeof *out);
     uint32_t bits = reqs->memoryTypeBits;
-    int type = -1, ok = 0;
+    int type = -1, ok = 0, existing = how & EXISTING;
+    target = target && g_priority;
     plat_mutex_lock(&g_lock);
+    g_refusal = VK_SUCCESS;
     while (bits) {
         type = vk_mem_type(bits, want);
         if (type < 0 && !existing && want == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) type = vk_mem_type(bits, 0);
         if (type < 0) break;
-        if (allocate_type(reqs, (uint32_t)type, buffer, existing, out)) {
+        if (allocate_type(reqs, (uint32_t)type, buffer, target, existing, out)) {
             ok = 1;
             break;
         }
         bits &= ~(1u << type);
     }
+    VkResult refusal = g_refusal;
     plat_mutex_unlock(&g_lock);
-    if (!ok && !existing)
+    if (!ok && !how)
         rt_log("vk mem: no usable memory for %s (%llu bytes, types %#x, wanted %#x)", what,
                (unsigned long long)reqs->size, reqs->memoryTypeBits, want);
     if (ok) {   // the account: a row per purpose in the heap of the memory type it landed in
         out->type = (uint32_t)type, out->row = ma_row(heap_of((uint32_t)type), what, NULL);
         ma_add(out->row, (int64_t)out->size);
+        return MEM_TRY_OK;
     }
-    return ok;
+    return refusal == VK_ERROR_OUT_OF_HOST_MEMORY || refusal == VK_ERROR_OUT_OF_DEVICE_MEMORY ? MEM_TRY_SHORT
+                                                                                              : MEM_TRY_FAILED;
 }
 
 // All images allocated here have optimal tiling.
 int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, VkAlloc *out, const char *what) {
-    return allocate(reqs, want, 0, 0, out, what);
+    return allocate(reqs, want, 0, 0, NEW, out, what) == MEM_TRY_OK;
+}
+
+int vk_mem_alloc_image(const VkMemoryRequirements *reqs, VkImageUsageFlags usage, VkAlloc *out, const char *what) {
+    return allocate(reqs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, vk_mem_is_target(usage), NEW, out, what) == MEM_TRY_OK;
+}
+
+static void spare_free(void);
+typedef struct { const VkMemoryRequirements *reqs; int target, tries; VkAlloc *out; const char *what; } ImageTry;
+static int image_try(void *arg) {
+    ImageTry *t = arg;
+    if (t->tries++) spare_free();   // what the back end can do without; the GPU's finished jobs add to it meanwhile
+    return allocate(t->reqs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, t->target, QUIET, t->out, t->what);
+}
+
+// doc: docs/dev/reference/memory.md#waiting-for-memory
+int vk_mem_alloc_image_wait(const VkMemoryRequirements *reqs, VkImageUsageFlags usage, VkAlloc *out, const char *what) {
+    ImageTry t = {reqs, vk_mem_is_target(usage), 0, out, what};
+    return mem_wait(what, reqs->size, image_try, &t);
 }
 
 // A speculative image must never start a new block or spill to a different heap.
 // doc: docs/dev/reference/vk-formats.md#depth-images
-int vk_mem_try_image(const VkMemoryRequirements *reqs, VkAlloc *out) {
-    return allocate(reqs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, 1, out, "texture");
+int vk_mem_try_image(const VkMemoryRequirements *reqs, VkImageUsageFlags usage, VkAlloc *out) {
+    return allocate(reqs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, vk_mem_is_target(usage), EXISTING, out, "texture") ==
+           MEM_TRY_OK;
 }
 
 void vk_mem_free(VkAlloc *a) {
@@ -277,16 +369,17 @@ void vk_mem_free(VkAlloc *a) {
     ma_add(a->row, -(int64_t)a->size);
     plat_mutex_lock(&g_lock);
     if (a->block == UINT32_MAX) {
-        raw_free(a->mem, a->size, a->type, a->map);
+        raw_free(a->mem, a->size, a->type, a->target, a->map);
     } else {
         Block *b = &g_blocks[a->block];
         block_give(b, a->off, a->size);
         if (!b->used && trim_on()) {   // empty: given back, unless it is the type's only empty block (kept for the next use)
             int other_empty = 0;
             for (int i = 0; i < g_nblocks; i++)
-                other_empty |= &g_blocks[i] != b && g_blocks[i].mem && g_blocks[i].type == b->type && !g_blocks[i].used;
+                other_empty |= &g_blocks[i] != b && g_blocks[i].mem && g_blocks[i].type == b->type && !g_blocks[i].used &&
+                               (g_blocks[i].target == b->target || g_vk.caps.memory_pageable);
             if (other_empty) {
-                raw_free(b->mem, BLOCK, b->type, b->map);
+                raw_free(b->mem, BLOCK, b->type, b->target, b->map);
                 b->mem = VK_NULL_HANDLE, b->map = NULL, b->nfree = 0;
                 g_blocks_freed++;
             }
@@ -298,24 +391,31 @@ void vk_mem_free(VkAlloc *a) {
 
 uint64_t vk_mem_device_bytes(void) { return g_device_bytes; }
 
-int vk_buf_make(VkBuf *b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags want, const char *what) {
+static int buf_make(VkBuf *b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags want, int how,
+                    const char *what) {   // MEM_TRY_*
     memset(b, 0, sizeof *b);
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, size, usage, VK_SHARING_MODE_EXCLUSIVE};
-    if (vkCreateBuffer(g_vk.dev, &bi, NULL, &b->buf) != VK_SUCCESS) {
+    VkResult made = vkCreateBuffer(g_vk.dev, &bi, NULL, &b->buf);
+    if (made != VK_SUCCESS) {
         b->buf = VK_NULL_HANDLE;
-        return 0;
+        return made == VK_ERROR_OUT_OF_HOST_MEMORY || made == VK_ERROR_OUT_OF_DEVICE_MEMORY ? MEM_TRY_SHORT : MEM_TRY_FAILED;
     }
     VkMemoryRequirements r;
     vkGetBufferMemoryRequirements(g_vk.dev, b->buf, &r);
-    if (!allocate(&r, want, g_vk.caps.limits.bufferImageGranularity > 1, 0, &b->a, what)) {
+    int got = allocate(&r, want, g_vk.caps.limits.bufferImageGranularity > 1, 0, how, &b->a, what);
+    if (got != MEM_TRY_OK) {
         vkDestroyBuffer(g_vk.dev, b->buf, NULL);
         b->buf = VK_NULL_HANDLE;
-        return 0;
+        return got;
     }
     VK_CHECK(vkBindBufferMemory(g_vk.dev, b->buf, b->a.mem, b->a.off));
     b->size = size;
     vk_name(VK_OBJECT_TYPE_BUFFER, (uint64_t)b->buf, "%s", what);
-    return 1;
+    return MEM_TRY_OK;
+}
+
+int vk_buf_make(VkBuf *b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags want, const char *what) {
+    return buf_make(b, size, usage, want, NEW, what) == MEM_TRY_OK;
 }
 
 void vk_buf_free(VkBuf *b) {
@@ -335,6 +435,27 @@ struct VkArenaChunk {
 static VkArenaChunk *g_spare;   // chunks handed back, for any arena (lock: g_lock)
 static int g_local_full;          // the device-local host-visible memory ran out: chunks in host memory from then on
 static uint64_t g_chunks_local, g_chunks_host;
+
+static void spare_free(void) {   // every spare chunk, whatever its age: memory is short
+    plat_mutex_lock(&g_lock);
+    VkArenaChunk *gone = g_spare;
+    g_spare = NULL;
+    plat_mutex_unlock(&g_lock);
+    while (gone) {
+        VkArenaChunk *c = gone;
+        gone = c->next;
+        vk_buf_free(&c->b);
+        free(c);
+        g_chunks_trimmed++;
+    }
+}
+
+typedef struct { VkBuf *b; VkDeviceSize size; VkBufferUsageFlags use; VkMemoryPropertyFlags want; int tries; } ChunkTry;
+static int chunk_try(void *arg) {
+    ChunkTry *t = arg;
+    if (t->tries++) spare_free();
+    return buf_make(t->b, t->size, t->use, t->want, QUIET, "upload arena");
+}
 
 // The GPU reads a chunk's banks once per draw that binds them, so the chunk goes where the GPU reads fastest and the
 // CPU can still write: device-local host-visible memory (the BAR window of a discrete GPU, any memory of an integrated
@@ -357,7 +478,8 @@ static void chunk_make(VkArenaChunk *c, VkDeviceSize size, int banks) {
         rt_log("vk mem: device-local host-visible memory is full: upload arenas go to host memory from now on (the GPU "
                "reads banks more slowly; docs/dev/reference/vk-memory.md#upload-arenas)");
     }
-    if (!vk_buf_make(&c->b, size, use, host, "upload arena") || !c->b.a.map)
+    ChunkTry t = {&c->b, size, use, host, 0};
+    if (!mem_wait("upload arena", size, chunk_try, &t) || !c->b.a.map)
         rt_fatal("vk: no host-visible memory for an upload arena of %llu bytes: close other programs that use the GPU "
                  "and start again", (unsigned long long)size);
     g_chunks_host++;
@@ -442,11 +564,11 @@ void vk_mem_destroy(void) {
         free(c);
     }
     for (int i = 0; i < g_nblocks; i++) {
-        if (g_blocks[i].mem) raw_free(g_blocks[i].mem, BLOCK, g_blocks[i].type, g_blocks[i].map);
+        if (g_blocks[i].mem) raw_free(g_blocks[i].mem, BLOCK, g_blocks[i].type, g_blocks[i].target, g_blocks[i].map);
         free(g_blocks[i].free);
         memset(&g_blocks[i], 0, sizeof g_blocks[i]);
     }
-    g_nblocks = 0, g_device_bytes = 0;
+    g_nblocks = 0, g_device_bytes = 0, g_priority = 0, g_target_bytes = 0, g_target_max = 0;
 }
 
 // Every block's free ranges and its allocations add up to the block, in order, none touching the next (self-test
@@ -473,6 +595,15 @@ int vk_mem_consistent(int *most) {
 void vk_mem_stats_log(void) {
     rt_log("vk mem: %.1f MiB of device-local memory held (%llu allocations of their own, the rest in 64 MiB blocks)",
            g_device_bytes / 1048576.0, (unsigned long long)g_dedicated);
+    VkMemTimes t = vk_mem_times();
+    rt_log("vk mem: vkAllocateMemory: %llu calls (%llu refused), %.1f ms in all, worst %.2f ms; in a match %llu calls, "
+           "%.1f ms, worst %.2f ms (the pools' imports not included)", (unsigned long long)t.n,
+           (unsigned long long)t.failed, t.ns / 1e6, t.max_ns / 1e6, (unsigned long long)t.match_n, t.match_ns / 1e6,
+           t.match_max_ns / 1e6);
+    if (g_priority)
+        rt_log("vk mem: priorities: %.1f MiB at %.1f for the images drawn into (most %.1f), the rest at %.1f%s",
+               g_target_bytes / 1048576.0, PRIORITY_TARGET, g_target_max / 1048576.0, PRIORITY_NORMAL,
+               g_vk.caps.memory_pageable ? "" : " (fixed when allocated: no pageable memory)");
     rt_log("vk mem: upload arena chunks: %llu in device-local host-visible memory, %llu in host memory",
            (unsigned long long)g_chunks_local, (unsigned long long)g_chunks_host);
     rt_log("vk mem: given back during the run: %llu upload arena chunks idle for 10 s, %llu empty 64 MiB blocks%s",

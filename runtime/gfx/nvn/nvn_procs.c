@@ -18,6 +18,7 @@
 #include "loader/override.h"
 #include "nvn_front.h"
 #include "nvn_ids.h"
+#include "nvn_stream.h"
 #include "nvn_work.h"
 
 #define NVN_NPROCS NVN_ID_COUNT
@@ -208,6 +209,7 @@ void nvn_front_report(void) {
     nvn_notes_report();
     nvn_shader_report();
     nvn_window_report();
+    nvn_stream_report();
     rt_log("nvn: %u texture views and %u sampler states interned", nvn_texdesc_count(), nvn_samplerdesc_count());
     uint64_t w_used, w_high, w_reused;
     nvn_window_counts(&w_used, &w_high, &w_reused);

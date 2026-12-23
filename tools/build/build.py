@@ -27,8 +27,15 @@ A game build for Windows ends with the launcher, build/MTF Recomp.exe, the progr
 (tools/build/launcher_exe.py: Rust, the toolchain launcher/rust-toolchain.toml pins; docs/dev/reference/launcher.md);
 --launcher-only builds the launcher and the separate setup program without building the game.
 
+The runtime (never the generated C) is compiled with its stored execution profile, tools/build/runtime.proftext, when
+there is one (tools/build/pgo.py, docs/dev/reference/build.md#the-profile). --pgo-train builds the program that
+measures one (mtf-recomp-pgotrain.exe), --pgo-merge stores what its runs wrote, --no-pgo builds the same code without
+the profile for a comparison (mtf-recomp-nopgo.exe). Both programs have their own runtime objects and kit and leave the
+normal build's program, kit and launcher alone.
+
 Usage: uv run python tools/build/build.py [--no-game] [--version 1.1.1] [--target windows|linux] [--jobs N] [--clean]
-                                          [--no-capture] [--code-opts NAME=0|1,...]
+                                          [--no-capture] [--code-opts NAME=0|1,...] [--pgo-train | --no-pgo]
+       uv run python tools/build/build.py --pgo-merge [FILE.profraw ...]
        uv run python tools/build/build.py --launcher-only
 --target linux builds in WSL (Ubuntu's clang): the runtime and the self-tests (--no-game) only.
 """
@@ -51,9 +58,10 @@ import deps  # noqa: E402
 import launcher_exe  # noqa: E402
 import link_game  # noqa: E402
 import nro_setup  # noqa: E402
+import pgo  # noqa: E402
 import runtime_kit  # noqa: E402
 from objects import WSL_DISTRO, Builder, win_to_wsl  # noqa: E402,F401  (Builder, win_to_wsl: also the tests')
-from toolchain import BUILD, MARCH, NO_CLANG, code_opts, find_clang, opt_defines, opt_flags  # noqa: E402
+from toolchain import BUILD, MARCH, NO_CLANG, code_opts, find_clang, opt_defines, opt_flags, opt_suffix  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tools" / "fonts"))
 from build_fonts import main as fonts_main  # noqa: E402
@@ -187,6 +195,7 @@ class Flags:
     defs: list[str]          # the runtime's macros (the build's name, the version, the target, the code options)
     inc: list[str]           # the runtime's -I folders
     rt: list[str]            # a runtime source's flags
+    prof: list[str]          # and those of the profile, for the sources that have one (pgo.profiled)
     gen: list[str]           # the generated C's flags without -I (the synthetic guest adds inc)
     glue: list[str]          # the game glue's flags without -I and GAME_VERSION (link_game.py adds them)
     vpx_cflags: list[str]
@@ -198,7 +207,8 @@ class Flags:
 
 
 def build_flags(args, b: Builder, obj: Path) -> Flags:
-    """The build's flags; deps.DepsError when a pinned library cannot be had."""
+    """The build's flags; deps.DepsError when a pinned library cannot be had, pgo.PgoError when the
+    stored profile cannot be read."""
     gen = ROOT / "build" / "generated" / args.version
     inc = [f"-I{b.path(ROOT / i)}" for i in INCLUDES] + [f"-I{b.path(obj / 'glue')}"]
     if not args.no_game:
@@ -212,10 +222,12 @@ def build_flags(args, b: Builder, obj: Path) -> Flags:
         defs += ["-D_GNU_SOURCE", "-fPIC", "-Wno-bitwise-instead-of-logical"]
     # the code options (tools/cpu/toolchain.py CODE_OPTS): macros for the runtime and the generated C alike, LLVM flags
     # for the generated C only
-    opts = code_opts(args.code_opts)
+    opts = args.opts
     defs += opt_defines(opts)
     gen_flags = [*COMMON, *GEN_FLAGS, *opt_flags(opts, b.cmd([])), *opt_defines(opts), MARCH]
     glue = [*COMMON, *RUNTIME_FLAGS, MARCH, *(d for d in defs if not d.startswith("-DGAME_VERSION="))]
+    # the comparison and training builds name themselves in the log (the glue, shared with the normal build, does not)
+    defs[0] = f'-DMTF_BUILD="{BUILD}{args.variant}"'
     rt = [*COMMON, *RUNTIME_FLAGS, MARCH, *defs, *inc]
     # libvpx, for the VP9 decoder behind nn::codec (decision 0009): built from its pinned release when needed
     vpx_cflags, vpx_libs = deps.link_flags(args.target, b.clang, args.jobs, b.via_wsl)
@@ -235,7 +247,8 @@ def build_flags(args, b: Builder, obj: Path) -> Flags:
         rt = [*rt, f"-I{b.path(brand_dir)}"]
     # the menu's texts, from assets/strings (runtime/ui/ui_strings.c)
     rt = [*rt, f"-I{b.path(strings_c.write(ROOT / 'build' / 'gen-ui').parent)}"]
-    return Flags(defs, inc, rt, gen_flags, glue, vpx_cflags, vpx_libs, hd, hd_flags, runtime_files, brand_dir)
+    prof = pgo.train_flags(b) if args.pgo_train else [] if args.no_pgo else pgo.use_flags(b)
+    return Flags(defs, inc, rt, prof, gen_flags, glue, vpx_cflags, vpx_libs, hd, hd_flags, runtime_files, brand_dir)
 
 
 def runtime_units(args, b: Builder, f: Flags, obj: Path) -> tuple[list[link_game.Unit], link_game.Unit]:
@@ -253,6 +266,8 @@ def runtime_units(args, b: Builder, f: Flags, obj: Path) -> tuple[list[link_game
             flags = [*f.rt, *f.hd_flags]
         elif src.name == "ui_stb.c":   # third-party code: its warnings are not ours
             flags = [*f.rt, "-w"]
+        if pgo.profiled(src.relative_to(ROOT / "runtime").as_posix()):
+            flags = [*flags, *f.prof]
         if src.name == "game_none.c":
             none = (src, o, flags)
         elif src.name not in GLUES:   # game_glue.c is link_game.py's (game_units)
@@ -265,7 +280,7 @@ def runtime_units(args, b: Builder, f: Flags, obj: Path) -> tuple[list[link_game
     return lib, none
 
 
-def build_kit(args, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit.Kit, dict[str, Path]]:
+def build_kit(args, b: Builder, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit.Kit, dict[str, Path]]:
     """The kit's description and the files it copies ({name in the kit: file}): libvpx when it is a file of the
     build, the icon and manifest's object."""
     files = {Path(x).name: Path(x) for x in f.vpx_libs if not x.startswith("-")}
@@ -281,6 +296,8 @@ def build_kit(args, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit
         # The guest regions sit at fixed addresses below 1 TiB (docs/decisions/0001-guest-address-equals-host-
         # address.md); with high-entropy ASLR Windows spreads heaps and thread stacks over that same terabyte.
         link[0:0] = ["-fuse-ld=lld", "-Wl,--disable-high-entropy-va"]
+    if args.pgo_train:   # compiler-rt's profile runtime
+        link.append(pgo.link_flag(b))
     objects = []
     if res:
         files[runtime_kit.RESOURCES] = res
@@ -295,7 +312,10 @@ def build_kit(args, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit
 def build_one(args, clang: str) -> tuple[bool, float, str]:
     t0 = time.perf_counter()
     tag = f"{args.target}-{BUILD}" + ("-nogame" if args.no_game else "")
-    obj, kit_dir = ROOT / "build" / "obj" / tag, ROOT / "build" / "lib" / tag
+    # the generated C and the glue have the same flags with the runtime's profile, without it and while it is measured:
+    # compiled once, in the folder of their own options (the normal build's, with none)
+    game_obj = ROOT / "build" / "obj" / (tag + args.gen_variant)
+    obj, kit_dir = ROOT / "build" / "obj" / (tag + args.variant), ROOT / "build" / "lib" / (tag + args.variant)
     for d in (obj, kit_dir) if args.clean else ():
         if d.is_dir():
             shutil.rmtree(d)
@@ -307,13 +327,13 @@ def build_one(args, clang: str) -> tuple[bool, float, str]:
 
     try:
         f = build_flags(args, b, obj)
-    except deps.DepsError as e:
+    except (deps.DepsError, pgo.PgoError) as e:
         return failed(str(e))
     lib, none = runtime_units(args, b, f, obj)
     res = icon_resource(clang, f.brand_dir, obj) if f.brand_dir and args.target == "windows" else None
-    kit, files = build_kit(args, f, res, kit_dir)
+    kit, files = build_kit(args, b, f, res, kit_dir)
     gen = ROOT / "build" / "generated" / args.version
-    glue = [none] if args.no_game else link_game.game_units(b, kit, ROOT, gen, args.version, obj)
+    glue = [none] if args.no_game else link_game.game_units(b, kit, ROOT, gen, args.version, game_obj)
     b.run([*lib, *glue])
     if b.errors:
         return failed("\nerror: ".join(b.errors))
@@ -328,7 +348,8 @@ def build_one(args, clang: str) -> tuple[bool, float, str]:
     if lack:
         return failed(f"the runtime kit lacks {', '.join(lack)}, which the game glue or the generated C includes: add "
                       "it to SOURCES in tools/build/runtime_kit.py (docs/dev/reference/build.md#the-runtime-kit)")
-    name = ("mtf-recomp" if not args.no_game else "mtf-recomp-selftest") + (".exe" if args.target == "windows" else "")
+    name = ("mtf-recomp" if not args.no_game else "mtf-recomp-selftest") + args.variant
+    name += ".exe" if args.target == "windows" else ""
     out_dir = ROOT / "build" / "bin" / (BUILD if args.target == "windows" else f"linux-{BUILD}")
     exe = out_dir / name
     err = link_game.link(b, kit, [u[1] for u in glue], exe, obj / "link.rsp")
@@ -347,6 +368,15 @@ def build_one(args, clang: str) -> tuple[bool, float, str]:
     return True, dt, str(exe)
 
 
+def name_variant(args) -> None:
+    """What this build's options add to its names, so no variant replaces another: gen_variant to the folder of the
+    generated code's objects, variant to the runtime's objects, the kit and the program. Also the code options
+    themselves, opts."""
+    args.opts = code_opts(args.code_opts)
+    args.gen_variant = opt_suffix(args.opts)
+    args.variant = args.gen_variant + pgo.suffix(args.pgo_train, args.no_pgo)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--no-game", action="store_true", help="the runtime and its self-tests only (no generated C)")
@@ -355,13 +385,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--clean", action="store_true", help="drop the cached objects and the runtime kit first")
     ap.add_argument("--code-opts", default="", metavar="NAME=0|1,...",
-                    help="code options of the generated code, changed from their defaults (docs/dev/reference/build.md"
-                         "#code-options)")
+                    help="code options of the generated code, changed from their defaults: a program of its own, named "
+                         "after them (docs/dev/reference/build.md#code-options)")
     ap.add_argument("--no-capture", action="store_true",
                     help="do not boot the game to capture a missing NRO (build without it)")
     ap.add_argument("--launcher-only", action="store_true",
                     help=f"build {LAUNCHER} and {launcher_exe.SETUP_NAME} for the host")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--pgo-train", action="store_true",
+                     help="the program that measures the runtime's profile, mtf-recomp-pgotrain (docs/dev/reference/"
+                          "build.md#the-profile)")
+    how.add_argument("--pgo-merge", nargs="*", type=Path, metavar="FILE",
+                     help="store the profile the training program's runs wrote (default: every run of build/pgo/raw); "
+                          "builds nothing")
+    how.add_argument("--no-pgo", action="store_true", help="without the stored profile, as mtf-recomp-nopgo")
     args = ap.parse_args(argv)
+    name_variant(args)
+    if args.pgo_merge is not None:
+        return pgo_merge(args.pgo_merge)
     if args.launcher_only:
         return 0 if launcher(find_clang()) else 1
     clang = find_clang() if args.target == "windows" or os.name != "nt" else "clang"
@@ -377,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if fonts_main(["--jobs", str(min(4, args.jobs))]) != 0:   # the game's (pl:u) and the menu's
         return 1
+    if args.pgo_train:   # the build's own boots (the NVN probe, the NRO capture) are not play: not in build/pgo/raw
+        os.environ["LLVM_PROFILE_FILE"] = str(pgo.WORK / "setup-%p.profraw")
     ok, _, exe = build_one(args, clang)
     windows_game = ok and not args.no_game and args.target == "windows"
     if windows_game and not nvn_tables(Path(exe), args.version):   # the capture's boot reads them
@@ -386,10 +429,28 @@ def main(argv: list[str] | None = None) -> int:
         if not nro_setup.capture(Path(exe), args.version, CAPTURE_TIMEOUT) or not regenerate(args.version):
             return 1
         ok = build_one(args, clang)[0]
-    # a game build ends with the program the player starts it with (the self-test build has no use for it)
-    if ok and not args.no_game and not via_wsl:
+    # a game build ends with the program the player starts it with (the self-test build has no use for it, and the
+    # launcher starts the normal program, not a variant)
+    if ok and not args.no_game and not via_wsl and not args.variant:
         ok = launcher(clang)
     return 0 if ok else 1
+
+
+def pgo_merge(files: list[Path]) -> int:
+    """The stored profile from the training runs' files (tools/build/pgo.py), with this system's clang."""
+    clang = find_clang()
+    if not clang:
+        print(f"build: {NO_CLANG}", file=sys.stderr)
+        return 2
+    target = "windows" if os.name == "nt" else "linux"
+    program = ROOT / "build" / "bin" / (BUILD if os.name == "nt" else f"linux-{BUILD}") / (
+        f"mtf-recomp{pgo.TRAIN}" + (".exe" if os.name == "nt" else ""))  # fmt: skip
+    try:
+        pgo.merge(Builder(clang, target, pgo.WORK, 1), files or pgo.raw_files(program))
+    except pgo.PgoError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def launcher(clang: str | None) -> bool:

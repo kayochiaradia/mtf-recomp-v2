@@ -99,6 +99,18 @@ static void t_draws(Cpu *c) {
     CHECK(!light_leave_clear(&hud, 41));
     CHECK(!light_leave_clear(&alt, 41));
     CHECK(!light_leave_clear(NULL, 41));
+    // Back from the settings menu, over which the game drew only into the first target: until the others have their 16
+    // steps, half the scene's draws would be left out and half run. Not for a one-shot target or an every-other-step
+    // one, which would keep the steps whole for good.
+    LightTarget back = drawn(38, 41);
+    const LightTarget *scene[] = {&steady, &back}, *with_alt[] = {&steady, &alt}, *window[] = {&shown, &back};
+    CHECK_EQ(light_settling(scene, 2, 41), 1);
+    CHECK_EQ(light_settling(scene + 1, 1, 41), 0);   // all of them new: nothing is left out
+    CHECK_EQ(light_settling(only_steady, 1, 41), 0);
+    CHECK_EQ(light_settling(with_alt, 2, 41), 0);
+    CHECK_EQ(light_settling(window, 2, 41), 0);
+    back = drawn(25, 41);
+    CHECK_EQ(light_settling(scene, 2, 41), 0);   // its 16 steps are over
 }
 
 // ---- light-dispatch

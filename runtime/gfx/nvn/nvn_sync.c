@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "gfx_backend.h"
+#include "nvn_stream.h"
 #include "nvn_work.h"
 
 static PlatMutex g_lock;   // the fenced/fence fields, and the waiters' condition
@@ -102,5 +103,6 @@ NVN_HOST(nvnSyncWait) {
     }
     plat_mutex_unlock(&g_lock);
     NVN_WAIT_END();
+    if (result == NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED) nvn_stream_waited();
     ret_x(c, (uint64_t)result);
 }

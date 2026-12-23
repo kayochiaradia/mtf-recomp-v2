@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "버튼 아이콘",
   "setting.button-glyphs.help": "게임이 화면에 표시하는 버튼 모양입니다.",
   "setting.button-glyphs.choice.auto": "자동",
-  "setting.button-glyphs.choice.auto.help": "게임을 시작할 때 플레이어 1이 쓰는 컨트롤러의 버튼입니다. Nintendo 컨트롤러이거나 컨트롤러가 없으면 Switch의 버튼입니다.",
+  "setting.button-glyphs.choice.auto.help": "플레이어 1이 지금 쓰는 컨트롤러나 키보드의 버튼입니다. Nintendo 컨트롤러이거나 컨트롤러가 없으면 Switch의 버튼입니다.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "컨트롤러와 관계없이 본체와 같은 Switch의 버튼입니다.",
   "setting.button-glyphs.choice.xbox": "Xbox",

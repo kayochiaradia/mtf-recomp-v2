@@ -82,6 +82,26 @@ seconds, because the menu asks each frame and one monitor's modes are hundreds o
 RandR 1.5's (`libXrandr.so.2`, opened when used). The launcher offers what the game's last run found
 (`settings.md#the-facts-file`).
 
+## Monitors that come and go
+
+A monitor can drop off the PC for a moment (its link lost, its power saving) and come back. The graphics driver can
+hold `vkQueueSubmit2` and `vkQueuePresentKHR` meanwhile, so the game shows one frame of hundreds of milliseconds. On
+Windows the window's thread registers for the monitors' device messages (`RegisterDeviceNotificationW`,
+`GUID_DEVINTERFACE_MONITOR`) and keeps the last 64 events with the time each message was handled
+(`runtime/platform/plat_display_events.h`): `WM_DEVICECHANGE` for a removal and an arrival, `WM_DISPLAYCHANGE` for
+another display mode, which also comes when the player or exclusive full screen changes it. The present thread logs
+them at its next pass:
+
+- `desktop: monitor removed at 1000.500 ms`
+- `desktop: monitor arrived at 3000.000 ms`
+- `desktop: display change 2560x1440 at 3250.000 ms`
+
+The time is the event's, on the clock of `shown_ms` in `<log>-vk-frames.tsv`; the line's own time in brackets is when
+the present thread got to it, which can be later. Windows can deliver a message late too, so the driver's wait can
+begin before the time of the removal. The last `desktop:` line of the run has the counts, of every monitor of the PC,
+not only the game's. Linux reports none, and that line says so. `tools/gfx/frame_stats.py` marks the frames around a
+removal (`vk-present.md#frame-statistics`).
+
 ## The full-screen mode
 
 `fullscreen-mode` is `borderless` (the default: the desktop's mode, the window over it) or `WxH@Hz`, one of the
@@ -222,6 +242,8 @@ Self-tests (`runtime/tests/test_app.c`, no window, no game):
 
 - `window-cursor-rule`: `desktop_cursor_rule` at 2 s and 2.5 s still, a controller used after and before the mouse
   moved, the option off, the window behind, the menu open;
+- `present-display-events` (`runtime/tests/test_present.c`): the monitors' events kept, counted and dropped in order,
+  and their log lines (not the Windows messages themselves);
 - `window-awake-rule`: `desktop_awake_rule` with the option, the focus and the minimized window;
 - `display-choice`: the mode and monitor values, the nearest rate, the menu's modes and their order.
 - `window-appliers`: the menu's change of each row, and Restore, reach the copies the thread reads; `settings-next-start`
@@ -265,7 +287,8 @@ beforehand: it takes the keyboard from whoever uses the PC) and `../../tested/se
 `runtime/app/desktop.c`, `desktop.h` (the rules, their thread, the two rows' appliers, the `keep-awake` and
 `desktop-window` capabilities); `runtime/platform/platform.h` (`plat_window_focus_on_open`, `plat_window_state`,
 `plat_cursor_hide`, `plat_display_awake`, `plat_manifest_in_effect`, `plat_window_work_area`, `plat_window_resize`,
-`plat_window_resized_by_hand`, `plat_window_sizable`), `win32/plat_win32_window.c`, `linux/plat_linux_window.c`; the
+`plat_window_resized_by_hand`, `plat_window_sizable`, `plat_window_display_events`), `plat_display_events.h`,
+`win32/plat_win32_window.c`, `linux/plat_linux_window.c`; the
 monitors: `win32/plat_win32_display.c/.h`, `runtime/gfx/vk/vk_display_choice.c`; the
 size: `runtime/gfx/vk/vk_window_size.c` (its values, check and list) and `vk_present.c` (its applier, `window_size`, the
 drag's save);

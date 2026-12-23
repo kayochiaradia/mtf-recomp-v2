@@ -1,6 +1,7 @@
 // Synthetic record-time bank slices. Run mtf-recomp-selftest --selftest=gfx-object-history.
 #include "selftest.h"
 #include "temporal/object_history.h"
+#include "vk/vk_objects_store.h"
 #include <string.h>
 
 static void put_byte(ObjectHistory *h, const ObjectKey *key, uint8_t value) {
@@ -312,4 +313,149 @@ static void history(Cpu *cpu) {
     bone_palettes();
 }
 
-const SelfTest st_object_history[] = {{"gfx-object-history", NULL, history}, {NULL, NULL, NULL}};
+// The store in draw order beside the history, on frames of draws that mostly repeat: the same bytes, the same misses.
+// doc: docs/dev/reference/vk-backend.md#the-store-in-draw-order
+enum { STORE_MESHES = 40, STORE_DRAWS = 160 };
+static uint32_t g_random;
+static uint32_t roll(uint32_t n) {
+    g_random = g_random * 1664525u + 1013904223u;
+    return (g_random >> 8) % n;
+}
+
+static ObjectKey store_mesh(unsigned i) {   // neighbours differ in one field
+    return (ObjectKey){.program = 100 + i / 8, .index = 0x1000 * (i / 4 % 2), .family = i / 2 % 2, .count = 30 + i % 2,
+                       .streams = 5, .vertex = {0x100, 0, 0x200}};
+}
+
+typedef struct { size_t matched, missed, moved, differ; } StoreSeen;
+
+// One draw of a mesh into both: some or all of its banks, then the queries vk_objects.c makes.
+static void store_draw(ObjectHistory *h, ObjectStore *s, unsigned mesh, unsigned ordinal, unsigned frame, StoreSeen *seen) {
+    ObjectKey key = store_mesh(mesh), full = key;
+    full.ordinal = ordinal;
+    CHECK(object_store_draw(s, &key));
+    unsigned first = roll(100) ? 16 : 32, banks = roll(50) ? 3 : 1 + roll(2), size = 48 + 16 * (mesh % 3);
+    int still = mesh % 4 == 0;
+    for (unsigned b = 5; b < 5 + banks; b++) {
+        uint8_t bytes[96];
+        memset(bytes, (int)(b == 5 ? frame : still ? mesh : mesh + ordinal + frame), sizeof bytes);
+        if (b == 5 && mesh == 7) bytes[3] ^= 1;   // a second camera
+        int kept = object_history_put(h, &full, b, first, bytes, size) == OH_MATCH;
+        CHECK_EQ(object_store_put(s, b, first, bytes, size, b == 5), kept);
+    }
+    for (unsigned b = 5; b < 8; b++) {
+        bool a = true, c = true;
+        const uint8_t *x = object_history_previous(h, &full, b, &a), *y = object_store_previous(s, b, &c);
+        seen->differ += !x != !y || a != c || (x && memcmp(x, y, size));
+        seen->matched += x != NULL, seen->missed += !x, seen->moved += a;
+    }
+}
+
+static void store_frames(size_t budget, StoreSeen *seen) {
+    ObjectHistory *h = object_history_create(budget);
+    ObjectStore *s = object_store_create(budget);
+    uint8_t order[STORE_DRAWS];
+    CHECK(h && s);
+    for (unsigned i = 0; i < STORE_DRAWS; i++) order[i] = (uint8_t)(i / 2 % STORE_MESHES);   // pairs, twice a frame
+    for (unsigned frame = 1; h && s && frame <= 400; frame++) {
+        unsigned ordinal[STORE_MESHES] = {0};
+        bool cut = !roll(20);
+        if (!roll(25)) frame++;   // a frame without a solid
+        CHECK_EQ(object_store_begin_frame(s, frame, cut), object_history_begin_frame(h, frame, cut));
+        for (unsigned n = roll(4); n; n--) {
+            unsigned i = roll(STORE_DRAWS), j = roll(STORE_DRAWS);
+            uint8_t was = order[i];
+            order[i] = order[j], order[j] = was;
+        }
+        if (!roll(5)) order[roll(STORE_DRAWS)] = (uint8_t)roll(STORE_MESHES);
+        unsigned from = roll(10) ? 0 : roll(STORE_DRAWS);   // the first draws missing in some frames
+        for (unsigned i = from; i < STORE_DRAWS; i++) store_draw(h, s, order[i], ordinal[order[i]]++, frame, seen);
+        ObjectHistoryStats a = object_history_stats(h);
+        ObjectStoreStats b = object_store_stats(s);
+        CHECK(a.objects == b.objects && a.bytes == b.bytes && a.refused_budget == b.refused_budget);
+        if (roll(30)) CHECK_EQ(object_store_end_frame(s), object_history_end_frame(h));   // else abandoned
+    }
+    object_history_destroy(h);
+    object_store_destroy(s);
+}
+
+static void store_caps(void) {
+    ObjectStore *s = object_store_create(OBJECT_HISTORY_BYTES);
+    uint8_t byte = 1;
+    CHECK(!object_store_create(0) && !object_store_create(OBJECT_HISTORY_BYTES + 1));
+    CHECK(s);
+    if (!s) return;
+    for (unsigned frame = 1; frame <= 3; frame++) {
+        unsigned drawn = 0, kept = 0, matched = 0;
+        CHECK(object_store_begin_frame(s, frame, false));
+        for (unsigned i = 0; i < 4200; i++) {   // more meshes than the store and the ordinal table take
+            ObjectKey key = {.program = i};
+            if (!object_store_draw(s, &key)) {
+                CHECK(!object_store_put(s, 6, 0, &byte, 1, false) && !object_store_previous(s, 6, NULL));
+                continue;
+            }
+            drawn++;
+            if (frame == 3 && i == 100) break;
+            kept += object_store_put(s, 6, 0, &byte, 1, false);
+            matched += object_store_previous(s, 6, NULL) != NULL;
+        }
+        CHECK_EQ(drawn, frame == 3 ? 101 : 4096);
+        CHECK_EQ(kept, frame == 3 ? 100 : OBJECT_HISTORY_LIMIT);
+        CHECK_EQ(matched, frame == 1 ? 0 : kept);
+        CHECK(object_store_end_frame(s));
+        CHECK(!object_store_end_frame(s));
+    }
+    ObjectKey invalid = {.streams = 0x10000};
+    CHECK(!object_store_draw(s, &invalid));   // no frame open
+    CHECK(object_store_begin_frame(s, 4, false));
+    CHECK(!object_store_draw(s, &invalid));
+    object_store_destroy(s);
+}
+
+// One camera for every draw: its old bytes are one slice, and the draws are found in order.
+static void store_shares(void) {
+    ObjectStore *s = object_store_create(OBJECT_HISTORY_BYTES);
+    uint8_t camera[64], pose[48];
+    CHECK(s);
+    if (!s) return;
+    for (unsigned frame = 1; frame <= 2; frame++) {
+        const uint8_t *first = NULL;
+        CHECK(object_store_begin_frame(s, frame, false));
+        memset(camera, (int)frame, sizeof camera);
+        for (unsigned i = 0; i < STORE_MESHES; i++) {
+            ObjectKey key = store_mesh(i);
+            memset(pose, (int)i, sizeof pose);
+            CHECK(object_store_draw(s, &key));
+            CHECK(object_store_put(s, 5, 0, camera, sizeof camera, true));
+            CHECK(object_store_put(s, 6, 0, pose, sizeof pose, false));
+            const uint8_t *old = object_store_previous(s, 5, NULL), *was = object_store_previous(s, 6, NULL);
+            if (frame == 1) CHECK(!old && !was);
+            else CHECK(old && old[0] == 1 && old[63] == 1 && was && was[0] == i && was[47] == i);
+            if (!i) first = old;
+            CHECK(old == first);
+        }
+        CHECK(object_store_end_frame(s));
+    }
+    ObjectStoreStats stats = object_store_stats(s);
+    CHECK_EQ(stats.shared, 2 * (STORE_MESHES - 1));
+    CHECK_EQ(stats.predicted, STORE_MESHES);
+    CHECK_EQ(stats.bytes, STORE_MESHES * (sizeof camera + sizeof pose));
+    object_store_destroy(s);
+}
+
+static void store(Cpu *cpu) {
+    (void)cpu;
+    StoreSeen seen = {0}, small = {0};
+    g_random = 12;
+    store_frames(OBJECT_HISTORY_BYTES, &seen);
+    store_frames(STORE_DRAWS * 150, &small);   // too small for most frames
+    CHECK_EQ(seen.differ, 0);
+    CHECK_EQ(small.differ, 0);
+    CHECK(seen.matched > 1000 && seen.missed > 1000 && seen.moved > 1000);
+    CHECK(small.missed > seen.missed);
+    store_caps();
+    store_shares();
+}
+
+const SelfTest st_object_history[] = {
+    {"gfx-object-history", NULL, history}, {"gfx-object-store", NULL, store}, {NULL, NULL, NULL}};

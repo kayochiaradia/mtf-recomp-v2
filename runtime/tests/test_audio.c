@@ -492,6 +492,20 @@ static void t_aud(Cpu *c) {
     st_svc(c, SVC_CLOSE, 1, g_fake.event);
 }
 
+// The buffer asked of PulseAudio against what the ADSP keeps queued: playback starts, and a write has room.
+static void t_pulse_queue(Cpu *c) {
+    (void)c;
+    PlatAudioQueue q = plat_audio_queue(48000);
+    CHECK_EQ(q.period, 480);   // 10 ms
+    KeepSink k = {.ch = 2};
+    AudioSink s = {&KEEP_OPS, &k, 48000, 2, 2 * (int)q.period};   // sink_device.c: two periods
+    uint32_t keep = (uint32_t)adsp_test_sink(&s, LAYOUT_STEREO);
+    CHECK(q.prebuf > 0 && q.prebuf <= keep);
+    CHECK(keep >= q.period + 240);        // one period and a block
+    CHECK(q.target >= keep + 240);        // the frame written on top of them does not wait
+    CHECK(q.minreq < q.target);
+}
+
 const SelfTest st_audio[] = {
     {"audio-layout", NULL, t_layout},
     {"audio-volume", NULL, t_volume},
@@ -500,6 +514,7 @@ const SelfTest st_audio[] = {
     {"audio-null-sink", NULL, t_null_sink},
     {"audio-follow-sink", NULL, t_follow_sink},
     {"audio-adsp", NULL, t_adsp},
+    {"audio-pulse-queue", NULL, t_pulse_queue},
     {"audio-transfer-memory", tm_setup, t_transfer_memory},
     {"audio-auddmg", NULL, t_auddmg},
     {"audio-aud", aud_setup, t_aud},

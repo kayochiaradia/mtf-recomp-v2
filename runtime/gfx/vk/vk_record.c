@@ -14,7 +14,10 @@
 #include "vk_int.h"
 #include "vk_record.h"
 
-enum { RING = 1 << 19, PACKET_MAX = RING / 8, PUBLISH = 64, SPIN = 1024 };   // words, but SPIN: polls before a sleep
+enum { RING = 1 << 19, PACKET_MAX = RING / 8 };   // words
+// Words waiting before they are published, and the same on a PC with few logical processors: there the recorder is
+// mostly asleep when a group goes out, so each costs a wake-up (after totk-pc-recomp's vk_rec.c, MIT).
+enum { PUBLISH = 64, PUBLISH_FEW = 8192, FEW_CPUS = 6 };
 
 static struct {
 #define G(f)
@@ -38,7 +41,11 @@ static _Alignas(64) uint64_t tail;      // words the recorder is done with
 static _Alignas(64) VkCommandBuffer owned;   // the buffer whose calls are queued; other threads only compare it
 static VkCommandBuffer target;          // the buffer the queued calls go to; written while the recorder is idle
 static uint64_t put, seen_tail;         // producer: words written; the tail it last read
-static uint64_t calls, drains, drain_ns, full;   // producer: the run's counts
+static uint64_t calls, drains, drain_ns, full, wakes;   // producer: the run's counts
+static uint64_t publish_every = PUBLISH;
+static int compact;                     // --vk-record-compact, read when the thread starts
+static uint64_t compact_sets, compact_wrong;
+static struct { _Alignas(64) uint32_t poll_us; uint64_t sleeps; } own;   // the recorder's: a line of its own
 static PlatThread *thread;
 static PlatMutex lock;                  // sleeping, live and stop with their condition
 static PlatCond wake;
@@ -51,6 +58,7 @@ static void wake_up(void) {
     plat_mutex_lock(&lock);
     plat_cond_signal(&wake);
     plat_mutex_unlock(&lock);
+    wakes++;
 }
 
 static void publish(void) {
@@ -103,7 +111,7 @@ static void *packet(uint32_t op, size_t bytes) {
 }
 
 static void packed(void) {
-    if (put - __atomic_load_n(&head, __ATOMIC_RELAXED) >= PUBLISH) publish();
+    if (put - __atomic_load_n(&head, __ATOMIC_RELAXED) >= publish_every) publish();
 }
 
 #define A8(bytes) (((size_t)(bytes) + 7) & ~(size_t)7)
@@ -397,8 +405,75 @@ typedef struct {
     uint32_t set, n;
     VkWriteDescriptorSet *w;
 } P_vkCmdPushDescriptorSetKHR;
+
+// The same call with 32 bytes a descriptor instead of 88: only what a descriptor of a push set can differ in. The
+// recorder writes the VkWriteDescriptorSet structures again, in memory of its own that stays in its cache.
+// doc: docs/dev/reference/vk-backend.md#small-descriptor-packets
+enum { SMALL_MAX = 128, SMALL_SET = 1u << 31 };
+typedef struct {
+    uint32_t binding, type;
+    union { VkDescriptorBufferInfo buffer; VkDescriptorImageInfo image; } info;
+} SmallWrite;
+_Static_assert(sizeof(SmallWrite) == 32, "a descriptor in four words");
+
+static int is_buffer(uint32_t type) {
+    return type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+}
+static int is_image(uint32_t type) {
+    return type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+}
+
+static int fits_small(uint32_t n, const VkWriteDescriptorSet *w) {
+    int bad = !n || n > SMALL_MAX;
+    for (uint32_t i = 0; i < n && !bad; i++)
+        bad = w[i].pNext || w[i].dstArrayElement || w[i].descriptorCount != 1 ||
+              !(is_buffer(w[i].descriptorType) ? w[i].pBufferInfo != NULL
+                                               : is_image(w[i].descriptorType) && w[i].pImageInfo);
+    return !bad;
+}
+
+static void small_write(SmallWrite *to, const VkWriteDescriptorSet *w) {
+    to->binding = w->dstBinding, to->type = (uint32_t)w->descriptorType;
+    if (is_buffer(to->type)) to->info.buffer = *w->pBufferInfo;
+    else to->info.image = *w->pImageInfo;
+}
+
+static VkWriteDescriptorSet full_write(const SmallWrite *s) {
+    int buffer = is_buffer(s->type);
+    return (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = s->binding,
+        .descriptorCount = 1, .descriptorType = (VkDescriptorType)s->type,
+        .pBufferInfo = buffer ? &s->info.buffer : NULL, .pImageInfo = buffer ? NULL : &s->info.image};
+}
+
+// Check mode: whether the recorder will make the call it was given.
+static int same_write(const VkWriteDescriptorSet *a, const VkWriteDescriptorSet *b) {
+    if (a->sType != b->sType || a->pNext != b->pNext || a->dstBinding != b->dstBinding ||
+        a->dstArrayElement != b->dstArrayElement || a->descriptorCount != b->descriptorCount ||
+        a->descriptorType != b->descriptorType) return 0;
+    if (is_buffer(a->descriptorType)) {
+        const VkDescriptorBufferInfo *x = a->pBufferInfo, *y = b->pBufferInfo;
+        return y && x->buffer == y->buffer && x->offset == y->offset && x->range == y->range;
+    }
+    const VkDescriptorImageInfo *x = a->pImageInfo, *y = b->pImageInfo;
+    return y && x->sampler == y->sampler && x->imageView == y->imageView && x->imageLayout == y->imageLayout;
+}
+
 static VKAPI_ATTR void VKAPI_CALL put_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBindPoint point,
         VkPipelineLayout layout, uint32_t set, uint32_t n, const VkWriteDescriptorSet *w) {
+    if (compact && cb == __atomic_load_n(&owned, __ATOMIC_RELAXED) && fits_small(n, w)) {
+        P_vkCmdPushDescriptorSetKHR *p = packet(OP_vkCmdPushDescriptorSetKHR, sizeof *p + sizeof(SmallWrite) * n);
+        *p = (P_vkCmdPushDescriptorSetKHR){point, layout, set, n | SMALL_SET, NULL};
+        SmallWrite *s = (SmallWrite *)(p + 1);
+        for (uint32_t i = 0; i < n; i++) small_write(&s[i], &w[i]);
+        compact_sets++;
+        for (uint32_t i = 0; compact == 2 && i < n; i++) {
+            VkWriteDescriptorSet again = full_write(&s[i]);
+            if (!same_write(&w[i], &again) && !compact_wrong++)
+                rt_log("vk record: a small descriptor packet differs from its call (binding %u)", w[i].dstBinding);
+        }
+        packed();
+        return;
+    }
     size_t bytes = sizeof(P_vkCmdPushDescriptorSetKHR) + sizeof *w * n;
     int chained = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -425,6 +500,14 @@ static VKAPI_ATTR void VKAPI_CALL put_vkCmdPushDescriptorSetKHR(VkCommandBuffer 
 }
 static void run_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, void *v) {
     P_vkCmdPushDescriptorSetKHR *p = v;
+    if (p->n & SMALL_SET) {
+        static VkWriteDescriptorSet w[SMALL_MAX];   // the recorder thread's alone
+        const SmallWrite *s = (const SmallWrite *)(p + 1);
+        uint32_t n = p->n & ~SMALL_SET;
+        for (uint32_t i = 0; i < n; i++) w[i] = full_write(&s[i]);
+        real.vkCmdPushDescriptorSetKHR(cb, p->point, p->layout, p->set, n, w);
+        return;
+    }
     real.vkCmdPushDescriptorSetKHR(cb, p->point, p->layout, p->set, p->n, p->w);
 }
 
@@ -454,13 +537,23 @@ static void done_to(uint64_t t) {
     __atomic_store_n(&tail, t, __ATOMIC_RELEASE);
 }
 
+// Timed because a pause takes from about 10 to 140 cycles depending on the processor. Adapted from totk-pc-recomp
+// runtime/vk_rec.c rec_main (MIT, Copyright (c) 2026 Valiantsin Dzerakh). doc: threads.md#the-recorders-poll
+uint64_t vk_record_poll(const uint64_t *word, uint64_t seen, uint32_t us) {
+    uint64_t v = __atomic_load_n(word, __ATOMIC_ACQUIRE), start = us && v == seen ? plat_now_ns() : 0;
+    for (uint32_t i = 1; v == seen; i++) {
+        __builtin_ia32_pause();
+        v = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+        if (us ? !(i & 31) && plat_now_ns() - start >= us * 1000ull : i >= 1024) break;
+    }
+    return v;
+}
+
 static uint64_t next_head(uint64_t t) {   // the head once it is past t; t when the thread must end
     for (int end = 0; !end;) {
-        uint64_t h;
-        for (int i = 0; i < SPIN; i++) {
-            if ((h = __atomic_load_n(&head, __ATOMIC_ACQUIRE)) != t) return h;
-            __builtin_ia32_pause();
-        }
+        uint64_t h = vk_record_poll(&head, t, own.poll_us);
+        if (h != t) return h;
+        own.sleeps++;
         plat_mutex_lock(&lock);
         __atomic_store_n(&sleeping, 1, __ATOMIC_SEQ_CST);
         while ((h = __atomic_load_n(&head, __ATOMIC_SEQ_CST)) == t && !stop && !live) plat_cond_wait(&wake, &lock);
@@ -523,10 +616,19 @@ void vk_record_release(VkCommandBuffer cb) {
 
 uint64_t vk_record_calls(void) { return calls; }
 
+uint64_t vk_record_small(uint64_t *wrong) {
+    *wrong = compact_wrong;
+    return compact_sets;
+}
+
 int vk_record_start(void) {
-    head = tail = put = seen_tail = 0, calls = drains = drain_ns = full = 0;
+    head = tail = put = seen_tail = 0, calls = drains = drain_ns = full = wakes = 0;
     sleeping = live = stop = 0, owned = target = VK_NULL_HANDLE;
+    compact_sets = compact_wrong = 0, compact = (int)cfg_int("vk-record-compact");
     if (!cfg_bool("vk-recorder")) return 1;
+    own.poll_us = (uint32_t)cfg_int("vk-recorder-poll"), own.sleeps = 0;
+    publish_every = (uint64_t)cfg_int("vk-recorder-batch");
+    if (!publish_every) publish_every = plat_cpu_count() < FEW_CPUS ? PUBLISH_FEW : PUBLISH;
     thread = plat_thread_start(record_main, NULL, 1 << 20, "vk-record");
     if (!thread) return 0;
 #define G(f)
@@ -569,4 +671,9 @@ void vk_record_stop(void) {
     rt_log("vk record: %llu calls made by the recorder thread; the replay waited for it %llu times, %.1f ms in all, "
            "and for room %llu times", (unsigned long long)calls, (unsigned long long)drains, drain_ns / 1e6,
            (unsigned long long)full);
+    rt_log("vk record: polls of %u us (0: 1024 pauses), %llu went to sleep; calls published every %llu words, %llu "
+           "times to a sleeping recorder", own.poll_us, (unsigned long long)own.sleeps,
+           (unsigned long long)publish_every, (unsigned long long)wakes);
+    rt_log("vk record: %llu descriptor calls in small packets, %llu wrong%s", (unsigned long long)compact_sets,
+           (unsigned long long)compact_wrong, compact == 2 ? "" : " (not compared)");
 }

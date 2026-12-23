@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include "../platform.h"
@@ -196,6 +197,22 @@ int plat_exe_dir(char *out, size_t cap) {
     char *s = strrchr(out, '/');
     if (s) *s = 0;
     return 1;
+}
+
+int plat_path_seeks(const char *path) {
+    struct stat s;
+    if (stat(path, &s)) return 0;
+    static const char *const AT[] = {"queue", "../queue"};   // a whole disk; a partition of one
+    for (int i = 0; i < 2; i++) {
+        char at[96];
+        snprintf(at, sizeof at, "/sys/dev/block/%u:%u/%s/rotational", major(s.st_dev), minor(s.st_dev), AT[i]);
+        FILE *f = fopen(at, "r");
+        if (!f) continue;
+        int c = fgetc(f);
+        fclose(f);
+        return c == '1';
+    }
+    return 0;
 }
 
 int plat_system_font(char *out, size_t cap) {

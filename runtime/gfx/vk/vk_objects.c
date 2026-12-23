@@ -3,16 +3,18 @@
 // doc: docs/dev/reference/vk-backend.md#object-history
 #include <stdlib.h>
 #include <string.h>
+#include "base/cfg.h"
 #include "temporal/object_history.h"
 #include "vk_motion.h"
 #include "vk_objects.h"
+#include "vk_objects_store.h"
 #include "vk_post.h"
 #include "vk_retire.h"
 #include "vk_scene.h"
 #include "vk_scale.h"
 #include "vk_view_pass.h"
 
-enum { MAX_SOLIDS = 1536, ORDINALS = 4096, BANK_LIMIT = 65536 };
+enum { MAX_SOLIDS = 1536, ORDINALS = 4096, BANK_LIMIT = 65536, CAMERA_BANK = 5 };
 typedef struct {
     const VkMotionProgram *variant;
     VkDescriptorSet set;
@@ -27,8 +29,14 @@ typedef struct {
     Draw draw;
 } Solid;
 
+typedef struct { uint32_t first, end; const uint8_t *previous; } Interval;
+
 static struct {
-    ObjectHistory *history;
+    int mode;                   // --vk-object-store: KEEP_*, one more than its value (0: not read yet)
+    ObjectHistory *history;     // KEEP_OFF and KEEP_CHECK
+    ObjectStore *store;         // KEEP_ON and KEEP_CHECK
+    uint64_t compared, wrong, camera_kept;
+    struct { Interval bytes; uint64_t job, frame; VkDescriptorBufferInfo info; } camera;   // its last upload
     int waiting;
     uint64_t pending;
     uint64_t pipelines, viewports, scissors, pushes, vertex_calls, vertex_runs;
@@ -50,6 +58,11 @@ static const VkWriteDescriptorSet *source(unsigned binding) {
     return &objects.bindings[binding];
 }
 
+static int store_mode(void) {
+    if (!objects.mode) objects.mode = 1 + (int)cfg_int("vk-object-store");
+    return objects.mode - 1;
+}
+
 // The pointed-to descriptors belong to the current draw. Copy the writes before the push-descriptor
 // differential compacts them. The descriptor set made in vk_objects_draw is then independent of the next draw.
 void vk_objects_bind(const VkPipe *p, const VkWriteDescriptorSet *bindings, unsigned count) {
@@ -57,6 +70,8 @@ void vk_objects_bind(const VkPipe *p, const VkWriteDescriptorSet *bindings, unsi
     const VkShader *vs = p->stage[0];
     if ((!vk_view_at_scene() && !vk_scene_debug()) || !vs || vs->nbind < 1 || vs->nbind > VK_STAGE_BINDINGS ||
         (unsigned)vs->nbind > count || !vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds)) return;
+    // vk_objects_draw refuses these whatever they bind: the shadow cascades have a geometry stage.
+    if ((p->stage[2] || p->stage[3] || p->stage[4]) && store_mode() != KEEP_OFF) return;
     for (int i = 0; i < vs->nbind; i++) {
         unsigned id = bindings[i].dstBinding;
         if (id >= VK_STAGE_BINDINGS || id != vs->bind[i].binding) return;
@@ -67,18 +82,23 @@ void vk_objects_bind(const VkPipe *p, const VkWriteDescriptorSet *bindings, unsi
 
 static uint64_t mix(uint64_t x, uint64_t y) { return (x ^ y) * UINT64_C(1099511628211); }
 
-static int identify(const VkGfxKey *k, const Draw *d, uint32_t streams, ObjectKey *key) {
+static ObjectKey mesh_key(const VkGfxKey *k, const Draw *d, uint32_t streams) {
     uint64_t pass = k->depth_fmt;
     for (int i = 0; i < 8; i++) pass = mix(pass, k->color_fmt[i]);
     pass = mix(pass, ((uint64_t)d->first << 32) | (uint32_t)d->base_vertex);
-    *key = (ObjectKey){.streams = streams, .program = g_st.program, .index = d->index_addr,
+    ObjectKey key = {.streams = streams, .program = g_st.program, .index = d->index_addr,
         .family = mix(pass, d->base_instance), .count = d->count, .instances = d->instances, .mode = d->mode};
+    for (unsigned m = streams & 0xffff; m; m &= m - 1) {
+        int i = __builtin_ctz(m);
+        key.vertex[i] = g_st.vb[i].addr;
+    }
+    return key;
+}
+
+// The draw's number among those of its mesh in this frame. The store counts it itself.
+static int number(ObjectKey *key) {
     uint64_t h = mix(key->index, key->program);
-    for (int i = 0; i < 16; i++)
-        if ((key->streams >> i) & 1) {
-            key->vertex[i] = g_st.vb[i].addr;
-            h = mix(h, key->vertex[i]);
-        }
+    for (unsigned m = key->streams & 0xffff; m; m &= m - 1) h = mix(h, key->vertex[__builtin_ctz(m)]);
     unsigned slot = (unsigned)(h ^ (h >> 17)) % ORDINALS;
     for (unsigned n = 0; n < ORDINALS; n++, slot = (slot + 1) % ORDINALS) {
         if (!objects.ordinal[slot].count) objects.ordinal[slot].key = *key;
@@ -89,10 +109,10 @@ static int identify(const VkGfxKey *k, const Draw *d, uint32_t streams, ObjectKe
     return 0;
 }
 
-typedef struct { uint32_t first, end; const uint8_t *previous; } Interval;
-
+// The draw's position banks kept for the next frame, and last frame's in ranges. -1 without all of them, else whether
+// an object bank moved. store: in objects.store, for the draw it was told of; else in objects.history under key.
 // doc: docs/dev/reference/vk-backend.md#object-history
-static int snapshot(const VkMotionProgram *v, const ObjectKey *key, Interval ranges[32]) {
+static int snapshot(const VkMotionProgram *v, const ObjectKey *key, Interval ranges[32], bool store) {
     static uint8_t scratch[BANK_LIMIT];
     unsigned banks = v->banks;
     const VkPositionFacts *f = &v->facts;
@@ -102,25 +122,70 @@ static int snapshot(const VkMotionProgram *v, const ObjectKey *key, Interval ran
         VkRange r = g_st.ubo[0][b - 3];
         int whole = (f->whole >> b) & 1;
         uint64_t lo = whole ? 0 : f->first[b], hi = whole ? r.size : f->end[b];
-        if (hi > BANK_LIMIT || hi > r.size || lo >= hi) return 0;
+        if (hi > BANK_LIMIT || hi > r.size || lo >= hi) return -1;
         size_t n = (size_t)(hi - lo);
         const uint8_t *bytes = vk_scene_bank(b, (uint32_t)lo, scratch, &n);
-        if (n != hi - lo ||
-            object_history_put(objects.history, key, b, (uint32_t)lo, bytes, n) != OH_MATCH) return 0;
-        ranges[b] = (Interval){(uint32_t)lo, (uint32_t)hi};
+        if (n != hi - lo) return -1;
+        if (store ? !object_store_put(objects.store, b, (uint32_t)lo, bytes, n, b == CAMERA_BANK)
+                  : object_history_put(objects.history, key, b, (uint32_t)lo, bytes, n) != OH_MATCH) return -1;
+        ranges[b] = (Interval){(uint32_t)lo, (uint32_t)hi, NULL};
     }
     bool changed = false;
     banks = v->banks;
     while (banks) {
         unsigned b = (unsigned)__builtin_ctz(banks);
         banks &= banks - 1;
-        Interval *s = &ranges[b];
         // Camera motion alone is reconstructed from depth. Compare object banks only until one moves.
-        s->previous = object_history_previous(objects.history, key, b, b != 5 && !changed ? &changed : NULL);
-        if (!s->previous) return 0;
+        bool *compare = b != CAMERA_BANK && !changed ? &changed : NULL;
+        ranges[b].previous = store ? object_store_previous(objects.store, b, compare)
+                                   : object_history_previous(objects.history, key, b, compare);
+        if (!ranges[b].previous) return -1;
     }
-    objects.paired++;
     return changed;
+}
+
+static bool same_ranges(unsigned banks, const Interval a[32], const Interval b[32]) {
+    for (; banks; banks &= banks - 1) {
+        const Interval *x = &a[__builtin_ctz(banks)], *y = &b[__builtin_ctz(banks)];
+        if (x->first != y->first || x->end != y->end || memcmp(x->previous, y->previous, x->end - x->first)) return false;
+    }
+    return true;
+}
+
+// doc: docs/dev/reference/vk-backend.md#the-store-in-draw-order
+static int history_of(const VkMotionProgram *v, ObjectKey *key, Interval ranges[32]) {
+    int mode = store_mode(), result = -1;
+    if (mode != KEEP_OFF && object_store_draw(objects.store, key)) result = snapshot(v, key, ranges, true);
+    if (mode == KEEP_ON) return result;
+    if (mode == KEEP_OFF) return number(key) ? snapshot(v, key, ranges, false) : -1;
+    Interval old[32] = {0};
+    int answer = number(key) ? snapshot(v, key, old, false) : -1;
+    objects.compared++;
+    if (answer == result && (answer < 0 || same_ranges(v->banks, ranges, old))) return answer;
+    if (!objects.wrong++) rt_log("vk motion: the object store gave another answer than the object history");
+    memcpy(ranges, old, sizeof old);
+    return answer;
+}
+
+// Last frame's bytes of a bank where the previous-position variant reads them. With the store the camera's are one
+// slice for all the draws that had them, uploaded once a job.
+static VkDescriptorBufferInfo upload(VkRec *r, unsigned bank, const Interval *s, VkDeviceSize alignment) {
+    int camera = bank == CAMERA_BANK && store_mode() != KEEP_OFF;
+    if (camera && objects.camera.info.buffer && objects.camera.job == r->job->seq &&
+        objects.camera.frame == objects.frame && !memcmp(&objects.camera.bytes, s, sizeof *s)) {
+        objects.camera_kept++;
+        return objects.camera.info;
+    }
+    VkDescriptorBufferInfo info = {.range = (s->end + 15u) & ~15u};
+    uint8_t *dst = vk_arena_get(r->job->arena, info.range, alignment, &info.buffer, &info.offset);
+    memset(dst, 0, s->first);
+    memcpy(dst + s->first, s->previous, s->end - s->first);
+    memset(dst + s->end, 0, (size_t)info.range - s->end);
+    if (camera) {
+        objects.camera.bytes = *s, objects.camera.info = info;
+        objects.camera.job = r->job->seq, objects.camera.frame = objects.frame;
+    }
+    return info;
 }
 
 static VkDescriptorSet descriptors(VkRec *r, const VkMotionProgram *v, const Interval ranges[32]) {
@@ -140,12 +205,7 @@ static VkDescriptorSet descriptors(VkRec *r, const VkMotionProgram *v, const Int
         const VkPreviousBinding *b = &v->previous[i];
         const Interval *s = &ranges[b->bank];
         VkDescriptorBufferInfo *info = &buffers[b->bank];
-        if (!info->buffer) {
-            info->range = (s->end + 15u) & ~15u;
-            uint8_t *dst = vk_arena_get(r->job->arena, info->range, alignment, &info->buffer, &info->offset);
-            memset(dst, 0, (size_t)info->range);
-            memcpy(dst + s->first, s->previous, s->end - s->first);
-        }
+        if (!info->buffer) *info = upload(r, b->bank, s, alignment);
         writes[n] = *source(b->source_binding);
         writes[n].dstSet = set;
         writes[n].dstBinding = b->binding;
@@ -155,6 +215,20 @@ static VkDescriptorSet descriptors(VkRec *r, const VkMotionProgram *v, const Int
     return set;
 }
 
+// What the setting asks for, made at the first solid and begun at a frame's first one.
+static int open_history(bool cut) {
+    if (objects.open) return 1;
+    int mode = store_mode();
+    if (mode != KEEP_ON && !objects.history && !(objects.history = object_history_create(OBJECT_HISTORY_BYTES))) return 0;
+    if (mode != KEEP_OFF && !objects.store && !(objects.store = object_store_create(OBJECT_HISTORY_BYTES))) return 0;
+    if (objects.store) object_store_begin_frame(objects.store, objects.frame, cut);
+    if (objects.history) {
+        object_history_begin_frame(objects.history, objects.frame, cut);
+        memset(objects.ordinal, 0, sizeof objects.ordinal);
+    }
+    return objects.open = 1;
+}
+
 void vk_objects_draw(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
     const SceneFrame *f = vk_scene_frame();
     if (p != objects.bound || f->phase != SCENE_OPEN || !f->render.width || !r->depth ||
@@ -162,19 +236,15 @@ void vk_objects_draw(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
         !vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds) || p->stage[2] || p->stage[3] || p->stage[4] ||
         d->ind || !d->count || k->vp_fix || k->samples > 1 || !r->nvp || r->layers != 1 ||
         g_st.discard || (p->stage[1] && p->stage[1]->writes_depth)) return;
-    if (!objects.history) objects.history = object_history_create(OBJECT_HISTORY_BYTES);
-    if (!objects.history) return;
-    if (!objects.open) {
-        objects.open = object_history_begin_frame(objects.history, objects.frame, !f->jittered);
-        if (!objects.open) return;
-        memset(objects.ordinal, 0, sizeof objects.ordinal);
-    }
+    if (!open_history(!f->jittered)) return;
     objects.eligible++;
     const VkMotionProgram *v = vk_motion_for_draw(p, k, &objects.waiting);
     if (!v || !v->banks) return;
-    ObjectKey key;
+    ObjectKey key = mesh_key(k, d, p->streams);
     Interval ranges[32];
-    if (!identify(k, d, p->streams, &key) || !snapshot(v, &key, ranges) || !f->jittered) return;
+    int moved = history_of(v, &key, ranges);
+    objects.paired += moved >= 0;
+    if (moved <= 0 || !f->jittered) return;
     objects.moving++;
     if (objects.queued == MAX_SOLIDS) {
         objects.unsupported++;
@@ -304,10 +374,18 @@ void vk_objects_present(void) {
     if (objects.waiting) objects.pending++;
     objects.waiting = 0;
     if (objects.open) {
-        ObjectHistoryStats stats = object_history_stats(objects.history);
-        if (objects.peak < stats.bytes) objects.peak = stats.bytes;
-        if (objects.peak_objects < stats.objects) objects.peak_objects = stats.objects;
-        objects.budget += stats.refused_budget;
+        size_t bytes, count, refused;
+        if (objects.store) {
+            ObjectStoreStats stats = object_store_stats(objects.store);
+            bytes = stats.bytes, count = stats.objects, refused = stats.refused_budget;
+        } else {
+            ObjectHistoryStats stats = object_history_stats(objects.history);
+            bytes = stats.bytes, count = stats.objects, refused = stats.refused_budget;
+        }
+        if (objects.peak < bytes) objects.peak = bytes;
+        if (objects.peak_objects < count) objects.peak_objects = count;
+        objects.budget += refused;
+        object_store_end_frame(objects.store);
         object_history_end_frame(objects.history);
     }
     objects.open = objects.valid = 0;
@@ -316,7 +394,7 @@ void vk_objects_present(void) {
 }
 
 void vk_objects_stop(void) {
-    if (objects.history) {
+    if (objects.history || objects.store) {
         rt_log("vk motion: %llu solids, %llu paired, %llu moving, %llu drawn in %llu batches, %llu unavailable, "
                "%llu dropped, %zu peak bytes, %zu peak objects, %zu over budget", (unsigned long long)objects.eligible,
                (unsigned long long)objects.paired, (unsigned long long)objects.moving,
@@ -329,6 +407,16 @@ void vk_objects_stop(void) {
                (unsigned long long)objects.viewports, (unsigned long long)objects.scissors,
                (unsigned long long)objects.pushes, (unsigned long long)objects.vertex_calls,
                (unsigned long long)objects.vertex_runs);
+        if (objects.store) {
+            ObjectStoreStats stats = object_store_stats(objects.store);
+            rt_log("vk motion: object store: %llu draws of %llu meshes, %llu meshes found in draw order, %llu slices "
+                   "shared, %llu camera uploads saved; %llu draws compared, %llu wrong",
+                   (unsigned long long)stats.draws, (unsigned long long)stats.meshes,
+                   (unsigned long long)stats.predicted, (unsigned long long)stats.shared,
+                   (unsigned long long)objects.camera_kept, (unsigned long long)objects.compared,
+                   (unsigned long long)objects.wrong);
+        }
+        object_store_destroy(objects.store);
         object_history_destroy(objects.history);
     }
     if (objects.pixels.img) release_pixels();

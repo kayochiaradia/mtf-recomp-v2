@@ -163,6 +163,17 @@ module, about 1.4 GiB together, and a match used 693 of them. A cold disk was no
 Without a pack in use nothing is preloaded (the log says so): to learn the loose files' stages their JSON would have
 to be read, which is the cost this removes; `tools/shaders/pack.py --dir <folder>` makes the pack.
 
+### On a hard disk
+
+The listed pipelines' translations lie all over the 655 MiB pack (its order is the keys'), and by key each is a seek of
+about 10 ms on a hard disk whose cache is empty. When the pack's drive reports a seek penalty (`plat_path_seeks`:
+`IOCTL_STORAGE_QUERY_PROPERTY` on Windows, `queue/rotational` on Linux; a drive that does not say counts as none), the
+first `vk-prewarm` worker reads the listed entries once in the file's order, those at most 512 KiB apart in one read,
+before any worker asks for one. The bytes are dropped: the system's file cache serves the reads by key that follow, which
+are the same as ever, with the same checks and the same pipelines in the same order. `--vk-shader-disk-order auto|on|off`
+(default auto). On an SSD nothing changes. After SavageWindRecomp's `cache_pack.c`, which reads its whole pack.
+The gain on a hard disk is not measured.
+
 ### A shader not translated yet
 
 `--vk-translate` decides: 0 skips its draws (logged); 1 (the default on a development PC) writes the shader's bytes
@@ -188,7 +199,13 @@ read and every translation loaded at the start on background threads; 0: neither
 files at its first use, as before 2026-12-11; menu: Advanced, Shaders). `tools/shaders/translate_all.py --pack
 auto|yes|no` (default auto: the pack of any folder, and after a run over some keys only when the folder has one).
 
+`--vk-shader-disk-order auto|on|off` (`#on-a-hard-disk`).
+
 ## How to test it
+
+`gfx-vk-shader-pack-order` (no GPU): the reads sorted, neighbours joined, a repeated entry read once, two packs apart;
+`gfx-vk-shader-pack-lazy` also reads the golden pack's entries ahead and counts the bytes.
+
 
 The self-test `gfx-vk-replay` loads its own two shaders through this path (their interface files are written by
 the test); the live route's end line counts loaded, translated and missing shaders. `gfx-vk-shader-by-key`

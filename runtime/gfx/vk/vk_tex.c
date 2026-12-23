@@ -218,7 +218,7 @@ static int larger_cascades(VkTex *t, VkImageCreateInfo ci, VkMemoryRequirements 
     ci.extent.width = ci.extent.height = 2048;
     if (vkCreateImage(g_vk.dev, &ci, NULL, &t->image) != VK_SUCCESS) return 0;
     vkGetImageMemoryRequirements(g_vk.dev, t->image, req);
-    if (!vk_mem_alloc(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t->a, "texture") ||
+    if (!vk_mem_alloc_image(req, ci.usage, &t->a, "texture") ||
         vkBindImageMemory(g_vk.dev, t->image, t->a.mem, t->a.off) != VK_SUCCESS) {
         vkDestroyImage(g_vk.dev, t->image, NULL);
         vk_mem_free(&t->a);
@@ -306,7 +306,8 @@ static VkTex *make_tex(const NvnTexView *v, const char *what) {
     }
     if (!bound) {
         vkGetImageMemoryRequirements(g_vk.dev, t->image, &r);
-        if (!vk_mem_alloc(&r, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &t->a, "texture"))
+        // ASTC decoded to RGBA8 could be drawn into and never is: a texture's priority
+        if (!vk_mem_alloc_image_wait(&r, t->astc ? 0 : ci.usage, &t->a, "texture"))
             rt_fatal("vk: out of GPU memory for a %ux%u %s texture (%llu MiB in use): lower other programs' GPU use",
                      t->w, t->h, vk_format_name(v->d.format), (unsigned long long)(vk_mem_device_bytes() >> 20));
         VK_CHECK(vkBindImageMemory(g_vk.dev, t->image, t->a.mem, t->a.off));
@@ -952,6 +953,8 @@ void vk_tex_prefetched_counts(uint64_t *drawn, uint64_t *changed, uint64_t *neve
 void vk_tex_written(VkTex *t) {
     if (t) t->gpu_written = 1, t->dirty_lo = t->dirty_hi = 0;
 }
+
+int vk_tex_is_written(const VkTex *t) { return t && t->gpu_written; }
 
 // doc: docs/dev/reference/frame-pipeline.md#light-replay
 LightTarget *vk_tex_light(VkTex *t) { return t ? &t->light : NULL; }

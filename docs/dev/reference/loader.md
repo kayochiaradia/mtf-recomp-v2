@@ -58,7 +58,8 @@ self-tests use them for their guest-side workers.
 ### SDK overrides
 
 The few SDK names whose lifted code cannot run on a PC, because they drive hardware or a system the runtime replaces
-(decision 0003; the graphics driver and the display, decision 0007), are taken over by host functions
+(decision 0003; the graphics driver and the display, decision 0007), or because the host adds a step around the lifted
+function and then calls it (`ov_hid_trace.c`; `ov_font.c`, the font engine's `map_char`), are taken over by host functions
 (`runtime/core/loader/override.c`). Each area adds a table of `{symbol, host function, why, test}` before the boot
 (`runtime/sdk/override/overrides.c` for `nv::` and `nn::vi`, `runtime/gfx/nvn/nvn_procs.c` for `nvnBootstrapLoader`);
 an area that hands host functions out at run time instead of binding them by name (the NVN procedures) adds a
@@ -112,6 +113,17 @@ No other runtime file includes generated headers.
    callback, which runs each module's DT_INIT in load order (`rt_call`).
 7. From here the game's own code runs: `docs/dev/game/boot.md` has the measured sequence to the NRO capture.
 
+### Code read ahead
+
+The program holds about 100 MiB of code, almost all of it lifted, and the system reads it from the disk page by page as
+each function first runs, on the thread that runs it. As the main thread enters `nn::init::Start` (the modules, the
+shader packs and the listed pipelines are read by then) a thread `code-ahead` asks for the code section in file order,
+4 MiB at a time: `PrefetchVirtualMemory` on Windows, `madvise(MADV_WILLNEED)` on Linux (which only starts the reads, so
+the time logged there is not the reading's). The thread has background disk priority, so the game's own reads go first.
+The pages go to the system's file cache, which gives them up when memory is needed. It does nothing when less than the
+code's size and 2 GiB of RAM are free. The log says how many MiB and how long. `--code-ahead 0` turns it off. After
+SavageWindRecomp's `gamelib.c`. The gain is not measured: a PC that ran the game lately has the code in memory already.
+
 ## What the console does
 
 The loader process (`ldr`) maps the NSOs with the permissions their segments ask for and starts the process at rtld,
@@ -149,6 +161,9 @@ beyond the run-to-run spread (the cost is the cache miss on the table entry, whi
 
 ## How to test it
 
+`code-ahead` (`runtime/tests/test_memory.c`): the pieces cover the code once and in order, a refused piece ends it, the
+free-RAM rule at its edge, and the code section found holds the test's own address.
+
 - The self-test `synthetic-guest` (`runtime/tests/test_guest.c`): a tiny guest module assembled by
   `tools/build/synth_guest.py`, linked with its own generated function table, that goes through `rt_dispatch`,
   host functions, threads and events.
@@ -176,5 +191,5 @@ in WSL Ubuntu 24.04, clang 18.1.3, 10/12/2026, both variants, both pass; there `
 
 ## Code files
 
-`runtime/cpu/dispatch.c`, `runtime/tests/test_dispatch.c`; `runtime/core/loader/nso.c`, `link.c`, `npdm.c`, `module.h`, `npdm.h`, `override.c/.h`; `runtime/sdk/override/`; `runtime/core/boot/boot.c`, `boot.h`,
+`runtime/cpu/dispatch.c`, `runtime/tests/test_dispatch.c`; `runtime/core/loader/nso.c`, `link.c`, `npdm.c`, `module.h`, `npdm.h`, `override.c/.h`; `runtime/sdk/override/`; `runtime/core/boot/code_ahead.c`, `code_ahead.h`; `runtime/core/boot/boot.c`, `boot.h`,
 `game.h`, `game_glue.c`, `game_none.c`; `runtime/cpu/dispatch.c`, `dispatch.h`, `hostfn.c`, `hostfn.h`.

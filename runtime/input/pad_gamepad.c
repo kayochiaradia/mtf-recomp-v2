@@ -17,6 +17,7 @@
 
 #include "base/log.h"
 #include "dispatch.h"
+#include "platform/platform.h"
 #include "rumble.h"
 
 // SDL polls twice per HID interval. Keep rising edges until HID sees them once. Holding a button
@@ -50,6 +51,53 @@ void gp_samples_read(GpSamples *s, GpReading *out, uint64_t session) {
     if (s->rt && out->raw.rt <= GP_TRIGGER_PRESS) out->raw.rt = s->rt;
     s->pressed = 0;
     s->lt = s->rt = 0;
+}
+
+// The idea of asking the gamepads' thread at the game's read, sharing a young sample and letting nobody wait again
+// until a late thread answers is mkw-recomp's (runtime/input/input.c @ f2789d61, MIT: THIRD_PARTY_NOTICES.md); our code.
+// doc: docs/dev/reference/input.md#a-sample-when-the-game-reads
+#define ASK_SPIN_NS 200000ull    // the usual answer comes in well under this: no sleep, whose end can be 0.5 ms late
+#define ASK_SLEEP_NS 100000ull
+int gp_ask(GpAsk *a, void (*wake)(void)) {
+    uint64_t t0 = plat_now_ns(), at = __atomic_load_n(&a->at_ns, __ATOMIC_ACQUIRE);
+    if (at && t0 < at + GP_ASK_SHARE_NS) return 1;
+    uint64_t want = __atomic_add_fetch(&a->want, 1, __ATOMIC_ACQ_REL);
+    if (wake) wake();
+    if (__atomic_load_n(&a->late_ns, __ATOMIC_ACQUIRE)) return 0;
+    while (__atomic_load_n(&a->have, __ATOMIC_ACQUIRE) < want) {
+        uint64_t spent = plat_now_ns() - t0;
+        if (spent >= GP_ASK_WAIT_NS) {
+            // an answer that comes between the look and this store leaves it set until the next answer, 2 ms later
+            __atomic_store_n(&a->late_ns, t0, __ATOMIC_RELEASE);
+            return 0;
+        }
+        if (spent < ASK_SPIN_NS) __builtin_ia32_pause();
+        else plat_sleep_ns(ASK_SLEEP_NS);
+    }
+    return 1;
+}
+
+int gp_ask_waits(const GpAsk *a) {
+    return __atomic_load_n(&a->have, __ATOMIC_ACQUIRE) < __atomic_load_n(&a->want, __ATOMIC_ACQUIRE);
+}
+
+uint64_t gp_answer(GpAsk *a, uint64_t want, uint64_t at_ns) {
+    __atomic_store_n(&a->at_ns, at_ns, __ATOMIC_RELEASE);
+    __atomic_store_n(&a->have, want, __ATOMIC_RELEASE);
+    uint64_t late = __atomic_exchange_n(&a->late_ns, 0, __ATOMIC_ACQ_REL);
+    return late ? plat_now_ns() - late : 0;
+}
+
+int gp_slow(GpSlow *s, const char *call, uint64_t took, uint64_t now, uint32_t *unsaid) {
+    if (took < GP_SLOW_NS) return 0;
+    size_t i = 0, n = sizeof s->row / sizeof *s->row;
+    while (i < n - 1 && s->row[i].call && strcmp(s->row[i].call, call)) i++;   // the last row: every other name
+    int first = !s->row[i].call;
+    s->row[i].call = call;
+    if (!first && now - s->row[i].said_ns < GP_SLOW_EVERY_NS) return s->row[i].unsaid++, 0;
+    *unsaid = s->row[i].unsaid;
+    s->row[i].unsaid = 0, s->row[i].said_ns = now;
+    return 1;
 }
 
 typedef struct {

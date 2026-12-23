@@ -27,10 +27,12 @@
 //   "2 periods" read literally, which would hide a PC that slowed to 35 ms steps for 20 s of slow motion.
 // Above 60 (packet G, frame-pipeline.md#step-rate) the same rules walk a longer ladder: the cap's rate, each lower rate
 // of the menu, 60, then the pictures every 2 to 4 steps; a level's period is its rate's, its cycle the iv steps of its
-// interval. Above 60 a sustained overload can spend the full 60-step loss budget early. Try the fastest
-// lower rate that fits the measured cost, stopping at 60 before considering steps without a picture. The way back goes
-// at once to the fastest level that was kept 5 s and fits: a second taken by another program cost over 20 s below 165,
-// at 2 s a level. If it does not hold, the next climbs are a level at a time until a level is kept again.
+// interval. The menu's rates are up to 25 % apart, so finer ones lie between them (fill); a move back goes to the next
+// menu rate, or to the finer one below it that fits. Above 60 a sustained overload can spend the full 60-step loss
+// budget early. Try the fastest lower rate that fits the measured cost, stopping at 60 before considering steps without
+// a picture. The way back goes at once to the fastest level that was kept 5 s and fits: a second taken by another
+// program cost over 20 s below 165, at 2 s a level. If it does not hold, the next climbs are a menu rate at a time until
+// a level is kept again.
 #include "step_policy.h"
 
 #include <string.h>
@@ -48,6 +50,8 @@
 #define STALL_MAX_NS 20000000000ull
 #define LOSS_STEP_SHARE 0.75   // one step's part of the owed share, at most
 #define HELD_S 5
+#define FINE_PCT 5             // the finer rates between two of the menu's: about this far apart
+#define FINE_MARGIN 0.98       // on to one of them only when the cost is within this part of its period
 #define GRACE_DIV 2            // after a step down, 1/GRACE_DIV of a second not judged
 
 static uint64_t median_last(const uint64_t *ring, unsigned n, unsigned head, unsigned k) {
@@ -80,21 +84,33 @@ static void moved(StepPolicy *p, int level) {   // a new level: its own second o
 
 static uint64_t period(int rate) { return 1000000000ull / (uint64_t)rate; }
 
+// The finer rates between hi and lo, evenly spaced. None right above a rate the cap is a whole multiple of (120 under
+// 240): at such a cap a display without variable refresh shows each picture for the same number of refreshes there, and
+// for one or two in turn at a rate a little faster. Within 1 of a multiple: a display's 143.86 Hz arrives as 143.
+// doc: docs/dev/reference/frame-pipeline.md#policy
+static void fill(StepPolicy *p, int cap, int hi, int lo) {
+    if ((cap + 1) % lo <= 1) return;
+    int parts = ((hi - lo) * 100 / FINE_PCT + lo / 2) / lo;
+    for (int i = parts - 1; i > 0 && p->levels < STEP_POLICY_LEVELS - STEP_POLICY_MAX; i--)
+        p->ladder[p->levels++] = (StepLevel){lo + (hi - lo) * i / parts, 1, 1};
+}
+
 // The ladder for a cap: the cap and the rates between it and 60, fastest first, then 60 at the floor's interval to 4.
 static void build(StepPolicy *p, int cap, const int *rates, int n) {
     p->levels = 0;
     int top = cap + 1;
-    if (cap > 60) p->ladder[p->levels++] = (StepLevel){top = cap, 1};   // a display's limit is not in the list
+    if (cap > 60) p->ladder[p->levels++] = (StepLevel){top = cap, 1, 0};   // a display's limit is not in the list
     for (;;) {   // the next rate below top, among those above 60
         int next = 0;
         for (int i = 0; i < n; i++)
             if (rates[i] > 60 && rates[i] < top && rates[i] > next) next = rates[i];
+        if (cap > 60) fill(p, cap, top, next ? next : 60);
         if (!next || p->levels >= STEP_POLICY_LEVELS - STEP_POLICY_MAX) break;
-        p->ladder[p->levels++] = (StepLevel){next, 1};
+        p->ladder[p->levels++] = (StepLevel){next, 1, 0};
         top = next;
     }
     p->floor = cap <= 30 ? 2 : 1;
-    for (int iv = p->floor; iv <= STEP_POLICY_MAX; iv++) p->ladder[p->levels++] = (StepLevel){60, iv};
+    for (int iv = p->floor; iv <= STEP_POLICY_MAX; iv++) p->ladder[p->levels++] = (StepLevel){60, iv, 0};
 }
 
 void step_policy_reset(StepPolicy *p, int floor) {
@@ -108,7 +124,7 @@ void step_policy_floor(StepPolicy *p, int floor) { step_policy_cap(p, floor >= 2
 
 // doc: docs/dev/reference/frame-pipeline.md#policy
 void step_policy_cap(StepPolicy *p, int cap, const int *rates, int n) {
-    StepLevel was = p->levels ? p->ladder[p->level] : (StepLevel){60, 1};
+    StepLevel was = p->levels ? p->ladder[p->level] : (StepLevel){60, 1, 0};
     // A policy at the top of its ladder (the PC held the old cap, or nothing measured yet) starts at the new cap's top,
     // as the policy at 60 starts at a picture every step: a raised cap is tried at once and the rules step it down if
     // the PC cannot hold it (from 60 the ladder's climb took 2 s a level, 8 s to 120: run t240). A policy
@@ -201,7 +217,9 @@ int step_policy_step(StepPolicy *p, uint64_t busy, uint64_t real, int pictured) 
         if (undid) p->back = 0;
         p->downed = 0, p->ups++;
         int next = p->level + 1;
-        while (p->ladder[next].rate > 60 && now > budget(p, next)) next++;
+        // A menu rate as soon as the cost is within its period, a finer one with 2 % to spare: at a cost equal to the
+        // period no time is lost, but the clock's debt is never made up either.
+        while (p->ladder[next].rate > 60 && now > budget(p, next) * (p->ladder[next].fine ? FINE_MARGIN : 1.0)) next++;
         moved(p, next);
         p->hold = p->hold_s * (unsigned)p->rate;
         return p->iv;
@@ -209,7 +227,10 @@ int step_policy_step(StepPolicy *p, uint64_t busy, uint64_t real, int pictured) 
     if (p->level > 0 && !p->hold && p->since >= DOWN_S * second) {
         unsigned pictures = DOWN_S * second / (unsigned)p->iv;
         int to = p->level - 1, fits_faster = fits_level(p, to, pictures);
-        while (fits_faster && to > 0 && p->back && budget(p, to - 1) >= p->back && fits_level(p, to - 1, pictures)) to--;
+        // on through the finer rates to the next one of the menu, and past it only as far as a level that was kept
+        while (fits_faster && to > 0 && (p->ladder[to].fine || (p->back && budget(p, to - 1) >= p->back)) &&
+               fits_level(p, to - 1, pictures))
+            to--;
         int trial = p->rate == 60 && p->iv > 2 && kept && p->fits && p->held && p->held <= budget(p, p->level - 1);
         if (fits_faster || trial) {
             p->downed = 1, p->since_down = 0, p->downs++;

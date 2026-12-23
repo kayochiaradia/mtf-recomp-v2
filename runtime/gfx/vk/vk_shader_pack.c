@@ -395,6 +395,66 @@ static size_t collect_keys(VkPackKey **out, int compute) {
     return *out ? k : 0;
 }
 
+// ---- the translations a start needs, in the file's order. doc: docs/dev/reference/vk-shaders.md#on-a-hard-disk
+// After SavageWindRecomp runtime/nvn/vulkan/cache_pack.c (cache_pack_read_ahead) @
+// a1dbf05a6cf2c54882dba41ea5572589e33629c6 (MIT, Copyright (c) 2026 Revivedx and the Savage Wind Recomp contributors):
+// the pack read in file order through a buffer when it is on a drive with a seek penalty, nothing kept. Changed: only the
+// entries the start asks for (its pack is read whole; ours is 655 MiB, of which a start uses a tenth).
+static int by_place(const void *a, const void *b) {
+    const VkPackSpan *x = a, *y = b;
+    if (x->dir != y->dir) return x->dir < y->dir ? -1 : 1;
+    return x->off < y->off ? -1 : x->off > y->off;
+}
+
+size_t vk_pack_order(VkPackSpan *s, size_t n, uint64_t gap) {
+    if (!n) return 0;
+    qsort(s, n, sizeof *s, by_place);
+    size_t k = 0;
+    for (size_t i = 1; i < n; i++) {
+        uint64_t end = s[k].off + s[k].n;
+        if (s[i].dir != s[k].dir || s[i].off > end + gap) s[++k] = s[i];
+        else if (s[i].off + s[i].n > end) s[k].n = s[i].off + s[i].n - s[k].off;
+    }
+    return k + 1;
+}
+
+int vk_pack_on_hard_disk(void) {
+    int seeks = 0;
+    plat_mutex_lock(&g_lock);
+    for (int i = 0; i < g_np; i++) seeks |= g_pack[i].file && plat_path_seeks(g_pack[i].dir);
+    plat_mutex_unlock(&g_lock);
+    return seeks;
+}
+
+uint64_t vk_pack_read_ahead(const VkPackKey *keys, size_t n, const int *stop) {
+    enum { PIECE = 4 << 20, GAP = 512 << 10 };   // reading 512 KiB on takes a hard disk less than a seek
+    VkPackSpan *s = malloc((n ? n : 1) * sizeof *s);
+    uint8_t *buf = malloc(PIECE);
+    size_t k = 0;
+    uint64_t done = 0;
+    plat_mutex_lock(&g_lock);
+    for (size_t i = 0; s && i < n; i++)
+        for (int d = 0; d < g_np; d++) {   // the first folder that has it serves it (vk_shader.c)
+            const uint8_t *e = in_use(&g_pack[d]) ? find(&g_pack[d], keys[i].key) : NULL;
+            if (!e) continue;
+            if (g_pack[d].file && !g_pack[d].buf)
+                s[k++] = (VkPackSpan){(uint32_t)d, rd64(e + 32), pad8(rd32(e + 40)) + pad8(rd32(e + 44))};
+            break;
+        }
+    plat_mutex_unlock(&g_lock);
+    k = s && buf ? vk_pack_order(s, k, GAP) : 0;
+    for (size_t i = 0; i < k; i++)   // the handles stay open to vk_pack_shutdown, after the threads that read
+        for (uint64_t at = 0, part; at < s[i].n; at += part) {
+            part = s[i].n - at < PIECE ? s[i].n - at : PIECE;
+            if (__atomic_load_n(stop, __ATOMIC_ACQUIRE) ||
+                plat_file_pread(g_pack[s[i].dir].file, buf, part, s[i].off + at) != (int64_t)part) goto out;
+            done += part;
+        }
+out:
+    free(s), free(buf);
+    return done;
+}
+
 size_t vk_pack_keys(VkPackKey **out) { return collect_keys(out, 0); }
 size_t vk_pack_compute_keys(VkPackKey **out) { return collect_keys(out, 1); }
 

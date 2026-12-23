@@ -405,6 +405,24 @@ max = 86400
 help = "write the memory account to the log every this many seconds, besides the one at the end of a run; 0: only at the end (memory-budget.md)"
 
 [[option]]
+key = "mem-wait"
+env = "MTF_MEM_WAIT"
+type = "int"
+default = "30"
+min = 0
+max = 120
+help = "seconds a refused request for memory is tried again before the run ends: Windows refuses memory while it makes its page file larger (0: ends at once) (memory.md#waiting-for-memory)"
+
+[[option]]
+key = "code-ahead"
+env = "MTF_CODE_AHEAD"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "read the program's own code from the disk ahead of its first use, on a background thread once the game starts, with 2 GiB of RAM to spare (0: as each function first runs) (loader.md#code-read-ahead)"
+
+[[option]]
 key = "mem-check"
 env = "MTF_MEM_CHECK"
 type = "str"
@@ -445,6 +463,15 @@ default = "-1"
 min = -1
 max = 63
 help = "the GPU to draw with: its number in --vk-devices' list; -1: automatic (a discrete GPU first)"
+
+[[option]]
+key = "vk-mem-priority"
+env = "MTF_VK_MEM_PRIORITY"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "tell the driver to keep the images the GPU draws into in video memory before the textures when it is full, on the drivers that can (0: the system chooses) (vk-memory.md#priorities)"
 
 [[option]]
 key = "vk-mem-trim"
@@ -708,6 +735,15 @@ default = "fixed"
 help = "where the 60 Hz display slots sit: fixed (the console's clock, the first present's phase: a frame late by less than a period takes the next slot, the picture before shown two periods) or follow (each present moves its slot at most 0.25 ms toward the present plus what a picture needs, the back end's recent present-to-GPU-done 95th percentile plus 2 ms, 2 to 8 ms; a late frame is shown that long after its present and becomes the phase) (frame-pipeline.md#pacing)"
 
 [[option]]
+key = "nvn-share"
+env = "MTF_NVN_SHARE"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "finished command recordings are handed over and lent to the back end instead of copied (0: copied, as before; 2: also compared with a copy when they are read and let go) (frame-pipeline.md#the-copies-of-a-recording)"
+
+[[option]]
 key = "shots"
 env = "MTF_SHOTS"
 type = "str"
@@ -874,6 +910,51 @@ max = 1000000
 help = "hand the GPU what is recorded so far at the first pass boundary after this many draws, so it draws while the rest is recorded (0: a whole submission at once, vk-backend.md#early-submission)"
 
 [[option]]
+key = "vk-barrier-skip"
+env = "MTF_VK_BARRIER_SKIP"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "leave out a full memory barrier that repeats the one just written (0: every one is written) (vk-backend.md#barriers)"
+
+[[option]]
+key = "vk-keep-pipeline"
+env = "MTF_VK_KEEP_PIPELINE"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "a draw takes the last draw's pipeline while no state in its key changed (0: looked up every draw, 2: looked up and compared, vk-backend.md#kept-between-draws)"
+
+[[option]]
+key = "vk-keep-state"
+env = "MTF_VK_KEEP_STATE"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "a draw takes the last draw's viewports, depth, stencil and raster state while the game changed none (0: worked out every draw, 2: worked out and compared, vk-backend.md#kept-between-draws)"
+
+[[option]]
+key = "vk-keep-textures"
+env = "MTF_VK_KEEP_TEXTURES"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "a texture's view is looked up once a recording (0: at every use, 2: at every use and compared, vk-backend.md#kept-between-draws)"
+
+[[option]]
+key = "vk-object-store"
+env = "MTF_VK_OBJECT_STORE"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "the moving objects' last frame is kept in draw order (0: in the object history's hash table, 2: in both, compared, vk-backend.md#the-store-in-draw-order)"
+
+[[option]]
 key = "vk-recorder"
 env = "MTF_VK_RECORDER"
 type = "bool"
@@ -881,6 +962,33 @@ default = "1"
 min = 0
 max = 1
 help = "a thread of its own makes the Vulkan calls the replay records (0: the replay thread makes them, vk-backend.md#the-recorder-thread)"
+
+[[option]]
+key = "vk-recorder-poll"
+env = "MTF_VK_RECORDER_POLL"
+type = "int"
+default = "32"
+min = 0
+max = 1000
+help = "microseconds the recorder thread polls for the next calls before it sleeps (0: 1024 pauses, whose length differs between processors) (threads.md#the-recorders-poll)"
+
+[[option]]
+key = "vk-recorder-batch"
+env = "MTF_VK_RECORDER_BATCH"
+type = "int"
+default = "0"
+min = 0
+max = 65536
+help = "words of recorded calls handed to the recorder thread at a time (0: 64, or 8192 with fewer than 6 logical processors) (threads.md#the-recorders-poll)"
+
+[[option]]
+key = "vk-record-compact"
+env = "MTF_VK_RECORD_COMPACT"
+type = "int"
+default = "1"
+min = 0
+max = 2
+help = "descriptors reach the recorder thread in small packets (0: as whole Vulkan structures, 2: small, unpacked again and compared, vk-backend.md#small-descriptor-packets)"
 
 [[option]]
 key = "vk-mirror-sync"
@@ -915,6 +1023,15 @@ default = "1"
 min = 0
 max = 1
 help = "let the game start its next picture while the GPU draws this one, once this one no longer uses the game's memory (0: wait for the GPU each time, vk-backend.md#frame-overlap)"
+
+[[option]]
+key = "vk-pass-stats"
+env = "MTF_VK_PASS_STATS"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "measure the draws, replay time and GPU time of each kind of render pass for the end of the log (vk-backend.md#time-per-kind-of-pass)"
 
 [[option]]
 key = "vk-pool-run-break"
@@ -1024,6 +1141,13 @@ max = 1
 help = "read the translated shader packs, small ones whole before the game starts and the big one a shader at a time (0: read only loose files as needed, vk-shaders.md#loaded-at-the-start)"
 
 [[option]]
+key = "vk-shader-disk-order"
+env = "MTF_VK_SHADER_DISK_ORDER"
+type = "str"
+default = "auto"
+help = "read the shaders a start needs from the big pack in the file's order first: auto (when the pack is on a hard disk), on or off (vk-shaders.md#on-a-hard-disk)"
+
+[[option]]
 key = "vk-program-libraries"
 env = "MTF_VK_PROGRAM_LIBRARIES"
 type = "bool"
@@ -1079,6 +1203,15 @@ env = "MTF_LAN_PEER"
 type = "str"
 default = "auto"
 help = "send discovery directly to this IPv4 address on the same subnet (default: broadcast)"
+
+[[option]]
+key = "input-on-read"
+env = "MTF_INPUT_ON_READ"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "the game's read of a controller asks for a new sample and waits up to 1 ms for it (0: the newest of the 4 ms rounds) (input.md#a-sample-when-the-game-reads)"
 
 [[option]]
 key = "pad-script"
@@ -1419,6 +1552,15 @@ default = "0"
 min = 0
 max = 1
 help = "allow polling even while a sleeping mutex owner resumes, within mutex-spin (threads.md#mutex-spin)"
+
+[[option]]
+key = "sleep-timer"
+env = "MTF_SLEEP_TIMER"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "the game's SleepThread on the thread's own high-resolution timer (0: a condition wait, which Windows rounds up to whole milliseconds and to its timer resolution) (threads.md#sleepthread)"
 
 [[option]]
 key = "vk-present-queue"

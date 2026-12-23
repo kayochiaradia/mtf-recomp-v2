@@ -75,6 +75,47 @@ its attributes; the others get idle entries. Hid sets the stick-direction bits i
 and holds a stick inside its circle (a device whose axes each reach full tilt keeps its direction at the rim). A late
 host does not burst catch-up samples. The 4 ms period is not measured on a Switch 2 ([Known problems](#known-problems)).
 
+### A sample when the game reads
+
+`input-on-read` (off by default: not measured in the game yet). The gamepads are read every 2 ms and hid's rounds are
+4 ms apart, two timers that know nothing of the game: when its step reads the controller, the newest sample holds a
+state 0 to 6 ms old. With the option, the read itself makes the sample:
+
+1. The generated `nn::hid::GetNpadState` calls `npad_read` with its npad id at its entry, on the game's thread.
+   (The call is to be `recomp/gen.py`'s, beside the latency mark. Until the program is generated with it, the option
+   changes nothing the game sees, and the log says so at exit.)
+2. `npad_read` asks the gamepads thread for a reading (`gp_ask`): the thread's 2 ms wait ends, it calls
+   `SDL_UpdateGamepads`, reads every open gamepad and answers. The scan for new devices comes after the answer.
+3. `npad_read_at` makes a sampling round under npad's lock, and the lifted reader takes that sample as the newest.
+
+**The wait** is 1 ms at most, polled for 0.2 ms and then slept in 0.1 ms turns (a sleep's own lateness, about 0.4 ms on
+Windows, comes on top). SDL's round is far shorter than that, and a step has 6 ms at 165 steps a second; waiting longer
+would cost the frame more than the age of the sample costs the player. A thread that has not answered in 1 ms is
+stuck in SDL or not scheduled: from then on no read waits until it answers, so a stalled SDL costs the game one
+millisecond once, and the log says for how long it was not read. No lock of ours is held while waiting, and the guest
+thread keeps its virtual core, as for a millisecond of computing: taking a core back has no bound.
+
+**Shared rounds.** A reading or a round made for a read less than 0.5 ms ago serves the next read: four players read in
+one step cost one. The keyboard, pad scripts, the DSU server and Switch 2 controllers over Bluetooth have nothing to
+wait for: the round takes their latest state as every round does.
+
+**Sampling numbers** stay consecutive: both kinds of round count under the same lock, and time never goes back between
+them. **Motion samples** come from the 4 ms rounds only, every 5 ms as before.
+
+**Presses.** `GetNpadState` gives the newest sample only, so a tap that comes and goes between two reads would be
+overwritten; more rounds make that more likely, not less. `npad.c` (`Presses`) keeps, for each npad:
+
+| Bits | Set | Cleared |
+|---|---|---|
+| `kept` | a button that a round finds pressed and the round before did not | by a read of that npad, which has them in its sample |
+| `taken` | by that read | by the first read of the next step (2 ms or more after the first of this one), or 20 ms after the last read |
+
+A sample shows the buttons held, `kept` and `taken`. So a press is in every sample until its own player's read has had
+it, stays for the other reads of the same step, and is gone in the next step's. A read of player 1 does not use up
+player 2's press. An npad not read for 100 ms keeps nothing. Presses made while the menu or an applet has the
+controllers, over a change of the window's focus or on a controller that left are dropped. What is not kept: a button
+let go and pressed again between two reads reads as held.
+
 ### Players
 
 What the console's hid does for an application (`npad.c`): the application sets the styles it supports (this game:
@@ -324,6 +365,16 @@ pad immediately and resumes the 2 ms interval. The keyboard and HID sampler keep
 The exit path publishes a stop request and tries to wake the idle worker without blocking on its lock.
 A missed wake is bounded by the next scan. See the [keyboard and virtual pad runs](../../research/window-and-input.md#controller-checks).
 
+#### Slow SDL calls
+
+Every SDL call of `pad_sdl.c` is timed (`SD`), and so are the calls into RenHDrum, which calls SDL (`TIMED`). One of
+3 ms or more, longer than the time between two readings, is a line of the log: `input: slow: SDL_UpdateGamepads took
+41.3 ms`, once a second for each name, the next line counting those in between. SDL's start is one line by step:
+`input: SDL's start by step:` with the milliseconds of the library, the events, the joysticks, the gamepads, the
+mappings file when there is one, RenHDrum and the device list. The three layers are started one after the other to be
+timed apart, in the order `SDL_InitSubSystem(SDL_INIT_GAMEPAD)` starts them itself; `joysticks` is where the drivers
+look for devices. The lines only tell: no driver was turned off.
+
 Our `SDL3.dll` is SDL's own source built with libusb loaded at run time (plano-14 C2,
 `build.md#third-party-libraries`): it has SDL's Switch 2 driver, which the official Windows DLL lacks. SDL opens the
 Switch 2 Pro Controller, Joy-Con 2 and the Switch 2 GameCube controller (and the GameCube adapter) through
@@ -498,18 +549,21 @@ buttons map, and the side that draws reads it (services read input, never the ot
 
 | Call | What it gives |
 |---|---|
-| `input_player1_look(InputLook *)`, any thread | `family`: the controller table's row of npad No1's controller, exactly as the table names it (`pad_map.c` `FAMILIES`: `Switch 2 Pro Controller`, `Joy-Con 2 (L)`, `Joy-Con 2 (R)`, `Joy-Con 2 pair`, `Switch Pro Controller`, `Joy-Con (L)`, `Joy-Con (R)`, `Joy-Con pair`, `DualSense`, `DualShock 4`, `DualShock 3`, `Xbox One / Series`, `Xbox 360`, `Steam Deck / Steam Controller`, `Generic gamepad`; `Keyboard` for the keyboard; a pad script is `Switch Pro Controller`, the virtual Pro Controller it is); `NULL` when player 1 has no controller. `half`: 0 the whole controller, 1 or 2 the left or right Joy-Con of a pair the game split. `sideways`: one Joy-Con held sideways (No1 shows JoyLeft or JoyRight). `face`: the `face-buttons` option (`INPUT_FACE_LABEL`, `INPUT_FACE_POSITION`). `generation`: counted up at each change of the others |
-| `input_look_observe(fn, ctx)` | `fn(ctx)` after each change (a controller connecting or leaving, the players reassigned, a pair split or merged), at the end of hid's next sampling round (within 4 ms), on the sampling thread, outside input's locks; it reads the look again and must not block. One call per round however many changes it saw; up to 4 observers |
+| `input_player1_look(InputLook *)`, any thread | `family`: the controller table's row of the device in player 1's hands (npad No1's controller, or the keyboard feeding it once it was used last), exactly as the table names it (`pad_map.c` `FAMILIES`: `Switch 2 Pro Controller`, `Joy-Con 2 (L)`, `Joy-Con 2 (R)`, `Joy-Con 2 pair`, `Switch Pro Controller`, `Joy-Con (L)`, `Joy-Con (R)`, `Joy-Con pair`, `DualSense`, `DualShock 4`, `DualShock 3`, `Xbox One / Series`, `Xbox 360`, `Steam Deck / Steam Controller`, `Generic gamepad`; `Keyboard` for the keyboard; a pad script is `Switch Pro Controller`, the virtual Pro Controller it is); `NULL` when player 1 has no controller. `half`: 0 the whole controller, 1 or 2 the left or right Joy-Con of a pair the game split. `sideways`: one Joy-Con held sideways (No1 shows JoyLeft or JoyRight). `face`: the `face-buttons` option (`INPUT_FACE_LABEL`, `INPUT_FACE_POSITION`). `generation`: counted up at each change of the others |
+| `input_look_observe(fn, ctx)` | `fn(ctx)` after each change (a controller connecting or leaving, the hands going from the gamepad to the keyboard or back, the players reassigned, a pair split or merged), at the end of hid's next sampling round (within 4 ms), on the sampling thread, outside input's locks; it reads the look again and must not block. One call per round however many changes it saw; up to 4 observers |
 | `input_idle_ns()` | How long every controller has been left alone: the sampling rounds' time since a round found a button held or a stick tilted past a quarter on any connected controller (the keyboard's included), read before the menu's hold; `UINT64_MAX` before any was used. Any thread. The desktop's pointer rule reads it (`window.md#the-pointer`) |
-| `input_wait_start_controllers(timeout_ms)` | Waits for the first scans, then also for a reconnect if only an idle keyboard feeds player 1. Using the keyboard ends that grace period. Returns 1 when ready and 0 at timeout, polling every 2 ms. Only the button font uses this wait (`fonts.md#chosen-at-start`). Player assignment settles after the initial scans as before. |
 
 What the icon for each of the game's buttons is follows from the three: the game names its buttons as the Switch's
 (A, B, X, Y, L, R, ZL, ZR, +, -, the sticks and the d-pad), and the player presses the button the mapping gives
 ([Face buttons](../../user/controllers.md#face-buttons)): with `label`, the button printed with that letter (an
 Xbox pad's A, at the bottom; PlayStation pads, with shapes, by position); with `position`, the button where the Switch
 has it (the game's A is an Xbox pad's B, on the right). Nintendo controllers are the same either way. The keyboard's
-keys are its map (`keyboard-map`), not the face option. Player 1 is No1's controller: a keyboard feeding a gamepad on
-No1 does not change the look.
+keys are its map (`keyboard-map`), not the face option.
+
+A keyboard feeding a gamepad on No1 takes the look at a new press of one of its keys, and the gamepad takes it back at a
+new press or tilt of its own (`npad.c`, `feeds_no1`). A button that stays held is no new press, so two devices held at
+once do not trade places. A controller that comes to No1 has the look from the start. Only the look follows the hands:
+No1's controller, its rumble, motion and player lights do not change.
 
 ### The keyboard
 
@@ -606,6 +660,7 @@ applet decides which players stay; the system lights each controller's player nu
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
 | `pad-script` | `MTF_PAD_SCRIPT` | (none) | `;`-separated scripts, one Pro Controller each, players 1, 2... |
+| `input-on-read` | `MTF_INPUT_ON_READ` | `0` | the game's read of a controller makes a new sample, waiting up to 1 ms for the gamepads ([A sample when the game reads](#a-sample-when-the-game-reads)); read as the run starts |
 | `keyboard` | `MTF_KEYBOARD` | `player1` | the keyboard: feeds player 1, `own` (a player of its own) or `off` |
 | `keyboard-map` | `MTF_KEYBOARD_MAP` | `default` | the keys: `button=key[/key]` changes joined by `,` |
 | `hid-batch` | `MTF_HID_BATCH` | `1` | a sampling round is written into the game's read-only shared memory as one run: the pages' protection changes once a round (0: twice per write, as before; `kernel.md#shared-memory`) |
@@ -693,8 +748,12 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   feeding player 1.
 - `input-look`: the scripted controller's family is a row of the table and the keyboard's is not a gamepad row; the
   face option as read; then player 1's look and its observer: no controller, the keyboard alone, a DualSense
-  connecting (one call; none in a round without a change), leaving (the keyboard again), a Joy-Con pair, split by the
+  connecting (one call; none in a round without a change), a key and the DualSense in turn, leaving (the keyboard again), a Joy-Con pair, split by the
   game (its left Joy-Con, sideways) and merged, everything gone (one call for two changes in one round).
+- `input-on-read`: rounds made for reads: the state as of the read, a read just after sharing it, consecutive numbers,
+  two players' taps between two reads each there for its own player and once, an applet's hold, the motion samples' rate.
+- `input-ask`: the wait for the gamepads thread: answered, a young reading, no answer (the bound, then no wait until an
+  answer); which slow calls are said.
 - `input-hid-service`: every `IHidServer` command through `st_call`, the assignment modes with their device type
   (refused without one), 133's answer, then DisconnectNpad; `friend:u` 0 (`services.md#friendu`).
 
@@ -715,6 +774,7 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 - Assumption: the sampling period of 4 ms (not measured on a Switch 2); six-axis samples 5 ms apart (nxnative's,
   not measured here).
 - Assumption: a controller without the sensor answers six-axis samples with IsConnected clear and zeros.
+- `input-on-read` has not run in the game: neither its effect on the latency nor its cost is measured.
 - Assumption: the stick-direction bits at half of a stick's travel (the console's threshold was not read).
 - Assumption: which of 2202-0601 and 2202-0602 MergeSingleJoyAsDualJoy answers in each case; JoyDual's dual battery,
   charging and powered fields.

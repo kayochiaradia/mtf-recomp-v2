@@ -2,6 +2,7 @@
 // FIFO is the default. Automatic and unavailable modes prefer FIFO on a variable display,
 // or MAILBOX, FIFO_RELAXED, FIFO in that order on a fixed or unknown display.
 // doc: docs/dev/reference/vk-present.md#variable-refresh
+#include <stdio.h>
 #include <string.h>
 
 #include "base/latency.h"
@@ -19,6 +20,13 @@ PlatVrr vk_vrr_parse(const char *value) {
 int vk_present_display_changed(const PlatDisplay *a, const PlatDisplay *b) {
     return a->vrr != b->vrr || a->refresh_mhz != b->refresh_mhz || a->min_mhz != b->min_mhz ||
            a->max_mhz != b->max_mhz || strcmp(a->name, b->name);
+}
+
+void vk_present_display_event_text(const PlatDisplayEvent *e, char *out, size_t cap) {
+    char what[48] = "monitor removed";
+    if (e->kind == PLAT_DISPLAY_ARRIVED) snprintf(what, sizeof what, "monitor arrived");
+    else if (e->kind == PLAT_DISPLAY_CHANGED) snprintf(what, sizeof what, "display change %dx%d", e->width, e->height);
+    snprintf(out, cap, "desktop: %s at %.3f ms", what, e->ns / 1e6);   // shown_ms's clock in <log>-vk-frames.tsv
 }
 
 // doc: docs/dev/reference/vk-present.md#variable-refresh

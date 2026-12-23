@@ -106,6 +106,23 @@ static int on_link(const struct sockaddr_in *a) {
     return found;
 }
 
+// on_link for a datagram: the system is asked once a second for each address, not at every packet.
+static int on_link_kept(const struct sockaddr_in *a) {
+    static PlatMutex lock = PLAT_MUTEX_INIT;   // a leaf, not held while the system is asked
+    static PlatLinks links;
+    uint32_t ip = ntohl(a->sin_addr.s_addr);
+    uint64_t now = plat_now_ns();
+    plat_mutex_lock(&lock);
+    int ok = plat_links_find(&links, ip, now);
+    plat_mutex_unlock(&lock);
+    if (ok >= 0) return ok;
+    ok = on_link(a);
+    plat_mutex_lock(&lock);
+    plat_links_keep(&links, ip, ok, now);
+    plat_mutex_unlock(&lock);
+    return ok;
+}
+
 static struct sockaddr_in address(const PlatEndpoint *a) {
     struct sockaddr_in v = {.sin_family = AF_INET};
     memcpy(&v.sin_port, a->port, 2);
@@ -161,7 +178,7 @@ int plat_socket_send(PlatSocket s, const void *data, int n, unsigned flags, cons
     int f = message_flags(flags) | SEND_FLAGS;
     if (!to) return checked(send(NATIVE(s), data, n, f));
     struct sockaddr_in v = address(to);
-    if (!on_link(&v)) return -101;
+    if (!on_link_kept(&v)) return -101;
     return checked(sendto(NATIVE(s), data, n, f, (struct sockaddr *)&v, sizeof v));
 }
 int plat_socket_recv(PlatSocket s, void *data, int n, unsigned flags, PlatEndpoint *from) {

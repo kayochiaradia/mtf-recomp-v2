@@ -97,6 +97,7 @@ void thread_exit_self(void) __attribute__((noreturn));
 // Sleeps the calling thread (G held) until t->woken or the timeout (ns; <0 forever). Leaves and retakes its core.
 // Returns 1 when woken, 0 on timeout.
 int thread_sleep_locked(RtThread *t, int64_t timeout_ns);
+int thread_sleep_on_timer(int on);                                 // sets sleep-timer; what it was (self-tests)
 void thread_wake_locked(RtThread *t, uint32_t result);
 void thread_transfer_poll_locked(RtThread *waiter, RtThread *owner);
 int thread_owner_resuming_locked(const RtThread *owner);

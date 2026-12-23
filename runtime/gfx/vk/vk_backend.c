@@ -84,11 +84,14 @@ static void be_program(const GfxProgram *p, int alive) {
 static void be_submit(const GfxSubmit *s) {
     if (!enter()) return;
     VkJob *j = calloc(1, sizeof *j);
-    if (j) j->ops = malloc(s->s.bytes ? s->s.bytes : 1);
-    if (!j || !j->ops) rt_fatal("vk: out of host memory for a submission of %llu bytes", (unsigned long long)s->s.bytes);
+    uint8_t *copy = NULL;   // only when the front end cannot lend the bytes
+    if (j && !s->owner && (copy = malloc(s->s.bytes ? s->s.bytes : 1)) && s->s.bytes) memcpy(copy, s->s.ops, s->s.bytes);
+    if (!j || (!s->owner && !copy))
+        rt_fatal("vk: out of host memory for a submission of %llu bytes", (unsigned long long)s->s.bytes);
     j->kind = VKJ_SUBMIT, j->bytes = s->s.bytes, j->count = s->s.count;
     j->step = s->step, j->no_picture = s->no_picture;   // frame-pipeline.md#light-replay
-    memcpy(j->ops, s->s.ops, s->s.bytes);
+    if (s->owner) gfx_stream_keep(s->owner);
+    j->ops_owner = s->owner, j->ops = s->owner ? s->s.ops : copy;
     ma_add(vk_job_records_row(), (int64_t)j->bytes);
     g_submits++, g_bytes += s->s.bytes;
     vk_sync_enqueue(j);

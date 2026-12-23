@@ -279,6 +279,10 @@ static void t_vk_view_history(Cpu *cpu) {
     CHECK(vk_view_evaluate(&session, &provider, NULL, &a));
     CHECK(vk_view_evaluate(&session, &provider, NULL, &b));
     vk_view_end_frame(&session);
+    session.held = 1;   // behind the settings menu: neither view is drawn, both histories stay
+    for (int i = 0; i < 2 * VK_VIEW_KEEP_FRAMES; i++) vk_view_end_frame(&session);
+    session.held = 0;
+    CHECK_EQ(probe[0].destroyed + probe[1].destroyed, 0);
     b.submission = a.submission = 8;
     a.cut = VIEW_FIRST_AFTER_CUT;
     CHECK(vk_view_evaluate(&session, &provider, NULL, &b));

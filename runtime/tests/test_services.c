@@ -12,6 +12,9 @@
 #include "platform/platform.h"
 #include "selftest.h"
 #include "memory/mem.h"
+#include "override/overrides.h"
+#include "input/npad.h"
+#include "input/pad.h"
 #include "input/pad_map.h"
 #include "services/pl_buttons.h"
 #include "services/pl_fonts.h"
@@ -674,6 +677,92 @@ static void t_pl_parts(Cpu *c) {
     CHECK(!strcmp(pl_buttons_family_of("Some new pad"), "generic"));
 }
 
+// The button icons while the game runs (docs/dev/reference/fonts.md#changed-while-the-game-runs): the game starts with
+// the keyboard alone, a gamepad connects, the keyboard is used, the gamepad again, then leaves.
+static uint8_t g_live_font[TF_SIZE];
+static int g_live_writes, g_live_refuse;
+static int live_write(const uint8_t *font, uint32_t size) {
+    if (g_live_refuse || size != TF_SIZE) return 0;
+    memcpy(g_live_font, font, size);
+    return ++g_live_writes;
+}
+static void live_sample(PadDevice *d, uint64_t since_start_ns, PadState *out) {
+    (void)since_start_ns;
+    *out = *(const PadState *)d->state;
+}
+static int live_a(void) { return g_live_font[TF_CMAP + 12 + 33]; }   // the glyph the game's A shows
+
+static void t_pl_live(Cpu *c) {
+    (void)c;
+    enum { KEY_L = 20, XBOX_A = 7 };
+    const uint64_t s = 1000000000u;
+    static const char MAP[] = "mtfr-buttons 1\nfont 256 0\nfamily xbox label E000=7\nkeycap L 20 21\nkeyfn E000 A\n";
+    char dir[1100], path[1200];
+    CHECK(st_folder("live-icons", dir, sizeof dir) && plat_mkdir_p(dir));
+    snprintf(path, sizeof path, "%s/buttons.map", dir);
+    CHECK(plat_file_write(path, MAP, sizeof MAP - 1));
+    static const uint32_t IDS[] = {0, 1};
+    npad_test_reset();
+    hid_npad_set_styles(0x1f), hid_npad_set_ids(IDS, 2), hid_npad_activate();
+    PadState keys = {.connected = 1}, buttons = {.connected = 1};
+    PadDevice kb = {.name = "keyboard", .family = PAD_FAMILY_KEYBOARD, .sample = live_sample, .state = &keys};
+    PadDevice pad = {.name = "gamepad", .family = "Xbox One / Series", .sample = live_sample, .state = &buttons};
+    npad_device_add(&kb, NPAD_JOIN_PLAYER1);
+    npad_tick(0);
+    cfg_set("button-glyphs", "auto", "self-tests");
+    test_font(g_live_font);
+    g_live_writes = 0, g_live_refuse = 0;
+    pl_buttons_attach(g_live_font, TF_SIZE, path, live_write);
+    CHECK_EQ(live_a(), KEY_L);
+    CHECK(!pl_buttons_refresh(s) && !g_live_writes);   // nothing changed since: the game draws nothing again
+    npad_device_add(&pad, NPAD_JOIN_OWN);
+    npad_tick(1);
+    g_live_refuse = 1;   // no shared memory yet: asked again at the next step
+    CHECK(!pl_buttons_refresh(2 * s));
+    g_live_refuse = 0;
+    CHECK(pl_buttons_refresh(2 * s) && g_live_writes == 1);
+    CHECK_EQ(live_a(), XBOX_A);
+    CHECK(!pl_buttons_refresh(3 * s) && g_live_writes == 1);
+    keys.buttons = PAD_A;
+    npad_tick(2);
+    CHECK(!pl_buttons_refresh(2 * s + s / 4));   // too soon after the last change: it waits, it is not lost
+    CHECK(pl_buttons_refresh(3 * s) && live_a() == KEY_L);
+    buttons.buttons = PAD_B;
+    npad_tick(3);
+    CHECK(pl_buttons_refresh(4 * s) && live_a() == XBOX_A);
+    npad_device_remove(&pad);   // no controller: the icons stay until the next one
+    npad_tick(4);
+    CHECK(!pl_buttons_refresh(5 * s) && live_a() == XBOX_A);
+    npad_device_remove(&kb);
+    npad_test_reset();
+}
+
+// The font engine's own table of glyphs by character: an icon's place is emptied in every font, a letter's is kept.
+static void t_font_forget(Cpu *c) {
+    (void)c;
+    enum { MASK = 0x3FF };
+    uint16_t glyphs[2][MASK + 1][2] = {{{0}}};
+    uint64_t loaded[2][8] = {{0}}, sub[3][8] = {{0}}, set[8] = {0}, state[8] = {0};
+    uint8_t fonts[3 * 0x18] = {0};
+    uint32_t icon = 0xE0E0u * 0x41A7u & MASK, letter = 'A' * 0x41A7u & MASK;
+    for (int f = 0; f < 3; f++) {   // the third font is not loaded yet
+        uint64_t at = (uint64_t)(uintptr_t)sub[f];
+        memcpy(fonts + f * 0x18, &at, 8);
+        if (f == 2) break;
+        loaded[f][0x28 / 8] = (uint64_t)(uintptr_t)glyphs[f], loaded[f][0x30 / 8] = MASK;
+        sub[f][0x38 / 8] = (uint64_t)(uintptr_t)loaded[f];
+        glyphs[f][icon][0] = 0xE0E0, glyphs[f][icon][1] = 7;
+        glyphs[f][letter][0] = 'A', glyphs[f][letter][1] = 9;
+    }
+    set[0x20 / 8] = 3;
+    state[0x10 / 8] = (uint64_t)(uintptr_t)set, state[0x20 / 8] = (uint64_t)(uintptr_t)fonts;
+    font_forget_icon((uint64_t)(uintptr_t)state, 'A');
+    font_forget_icon((uint64_t)(uintptr_t)state, 0xE0E1);   // another icon's place
+    CHECK(glyphs[0][letter][1] == 9 && glyphs[0][icon][1] == 7);
+    font_forget_icon((uint64_t)(uintptr_t)state, 0xE0E0);
+    for (int f = 0; f < 2; f++) CHECK(!glyphs[f][icon][0] && !glyphs[f][icon][1] && glyphs[f][letter][1] == 9);
+}
+
 // pl:u: the built-in fonts' shared memory, made from six font files of the test's own in a font folder (sfnt headers
 // and some bytes; type 5 the made-up font above with its glyph map): the record of a type, the shared memory's handle
 // and size, the header before each font and the font's bytes.
@@ -750,5 +839,7 @@ const SelfTest st_services[] = {
     {"services-language", NULL, t_settings_language},
     {"services-pl", NULL, t_pl},
     {"services-pl-parts", NULL, t_pl_parts},
+    {"services-pl-live", NULL, t_pl_live},
+    {"services-pl-forget", NULL, t_font_forget},
     {NULL, NULL, NULL},
 };

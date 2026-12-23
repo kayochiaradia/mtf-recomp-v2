@@ -13,6 +13,7 @@
 #include "gfx_backend.h"
 #include "nvn_cmdbuf.h"
 #include "nvn_ids.h"
+#include "nvn_stream.h"
 #include "nvn_work.h"
 
 struct NvnQueue {
@@ -58,9 +59,10 @@ typedef struct { uint8_t *p; uint64_t len, cap; uint32_t count; } Buf;
 static uint64_t *buf_grow(Buf *b, uint64_t words) {
     uint64_t need = b->len + words * 8;
     if (need > b->cap) {
-        uint64_t cap = b->cap ? b->cap : 1 << 16;
+        uint64_t cap = b->cap ? b->cap : NVN_BLOCK_MIN;
         while (cap < need) cap *= 2;
-        if (!(b->p = realloc(b->p, cap))) rt_fatal("nvn: out of host memory for a submission");
+        if (!b->p) b->p = nvn_block_take(cap);
+        else if (!(b->p = realloc(b->p, cap))) rt_fatal("nvn: out of host memory for a submission");
         b->cap = cap;
     }
     uint64_t *w = (uint64_t *)(b->p + b->len);
@@ -117,12 +119,12 @@ static void resolve(Buf *b, const NvnRec *r) {
 }
 
 // The syncs a submission fences (CommandBufferFenceSync) get the value of the whole submission.
-static void fence_syncs(const Buf *b, uint64_t value) {
-    for (const uint8_t *p = b->p, *end = b->p + b->len; p < end;) {
+static void fence_syncs(const NvnStream *s, uint64_t value) {
+    for (const uint8_t *p = s->ops, *end = s->ops + s->bytes; p < end;) {
         const NvnOp *op = (const NvnOp *)p;
         if (op->proc == NVN_ID_nvnCommandBufferFenceSync) {
-            NvnSync *s = nvn_sync_by_serial(NVN_OP_WORDS(op)[0]);
-            if (s) nvn_sync_fence(s, value);
+            NvnSync *y = nvn_sync_by_serial(NVN_OP_WORDS(op)[0]);
+            if (y) nvn_sync_fence(y, value);
         }
         p += op->words * 8u;
     }
@@ -130,31 +132,52 @@ static void fence_syncs(const Buf *b, uint64_t value) {
 
 // void nvnQueueSubmitCommands(NVNqueue *queue, int count, const NVNcommandHandle *handles)
 NVN_HOST(nvnQueueSubmitCommands) {
-    static Buf b;   // under the work lock
+    static Buf kept;   // nvn-share 0: one buffer for every submission, under the work lock
+    uint64_t start = plat_now_ns();
     NvnQueue *q = queue_of(arg_p(c, 0), "nvnQueueSubmitCommands");
     int n = nvn_arg_i32(c, 1);
     const uint64_t *h = arg_p(c, 2);
     if (n < 0 || (n && !h)) nvn_fail("nvnQueueSubmitCommands", "%d handles at %p", n, (const void *)h);
     nvn_work_lock();
+    uint64_t locked = plat_now_ns();
+    int share = nvn_share_mode();
+    Buf b = share ? (Buf){0} : kept;
     b.len = 0, b.count = 0;
     uint32_t pending = 0;
+    NvnRec *whole = NULL;   // the submission's records in one recording, held here until the end
+    if (share && n > 1) {   // the joined records' block at its size at once; only deferred arrays can make it grow
+        uint64_t total = 0;
+        for (int i = 0; i < n; i++) total += nvn_rec_of(h[i], "nvnQueueSubmitCommands")->bytes;
+        buf_grow(&b, total / 8), b.len = 0;
+    }
     // The step it belongs to: the back end may leave out of a step without a picture what the next one draws again.
     // doc: docs/dev/reference/frame-pipeline.md#light-replay
     GfxSubmit s = {.queue = q->h.serial, .step = draw_skip_step(), .no_picture = draw_skip_now() != 0};
     for (int i = 0; i < n; i++) {
-        const NvnRec *r = nvn_rec_of(h[i], "nvnQueueSubmitCommands");
+        NvnRec *r = nvn_rec_take(h[i], "nvnQueueSubmitCommands");
         pending |= r->pending;
-        // The large court submission is a single handle. Lend the finished bytes only during submit.
-        // The asynchronous back end still makes its own copy. No handle pointer survives that call.
+        // The large court submission is a single handle: its own bytes go to the back end.
         // doc: docs/dev/reference/frame-pipeline.md#queues
-        if (n == 1 && !pending && r->bytes) s.s = (NvnStream){r->ops, r->bytes, r->count};
-        else resolve(&b, r);
+        if (n == 1 && r->bytes && !(r->pending & NVN_REC_DEFERRED)) whole = r;
+        else resolve(&b, r), nvn_rec_drop(r);
     }
-    if (!s.s.ops) s.s = (NvnStream){b.p, b.len, b.count};
+    uint64_t joined = b.len;
+    if (!share) kept = b;
+    else if (b.len) whole = nvn_rec_make(b.p, b.cap, b.len, b.count);   // a block of its own: lent like a recording
+    s.s = whole ? (NvnStream){whole->ops, whole->bytes, whole->count} : (NvnStream){b.p, b.len, b.count};
+    if (share && whole) {
+        if (share == 2) nvn_rec_watch(whole);
+        s.owner = whole;
+    }
     const GfxBackend *be = gfx_backend();
+    uint64_t keeps = nvn_stream_kept();
     be->submit(&s);
-    if (pending & NVN_REC_FENCE) fence_syncs(&b, be->fence());
+    int held = nvn_stream_kept() != keeps;
+    if (pending & NVN_REC_FENCE) fence_syncs(&s.s, be->fence());
     q->submits++, q->records += s.s.count, q->bytes += s.s.bytes;
+    uint64_t bytes = s.s.bytes;
+    if (whole) nvn_rec_drop(whole);   // s.s is gone with it unless the back end kept it
+    nvn_stream_submitted(&(NvnSubmitted){start, locked, bytes, joined, held});
     nvn_work_unlock();
 }
 

@@ -13,8 +13,11 @@
 #include "base/cfg.h"
 #include "base/cpu_account.h"
 #include "base/mem_account.h"
+#include "nvn/nvn_ids.h"
 #include "nvn/nvn_pace.h"
+#include "vk_hold.h"
 #include "vk_latency.h"
+#include "vk_pass_stats.h"
 #include "vk_record.h"
 #include "vk_retire.h"
 
@@ -301,6 +304,7 @@ uint64_t vk_sync_prefixes(void) { return prefixes; }
 // doc: docs/dev/reference/vk-backend.md#early-submission
 static void submit_part(VkJob *j, int last) {
     Part *p = &j->slot->part[j->slot->parts - 1];
+    g_hold_cmd = NVN_ID_COUNT;
     if (p->refresh) {
         vk_pool_sync_used(p->pre, j->arena);
         VK_CHECK(vkEndCommandBuffer(p->pre));
@@ -341,13 +345,16 @@ static void run_job(VkJob *j) {
     if (j->kind == VKJ_SUBMIT) {
         vk_record_begin(cb);
         vk_exec_record(j, cb);
+        if (j->ops_owner) gfx_stream_check(j->ops_owner, "replayed");
     } else if (j->kind == VKJ_PRESENT) {
         vk_pool_present(cb, j->arena);
         vk_present_record(&j->present, j, cb);
+        if (vk_pass_stats_on) vk_pass_frame();
     }
     if (j->kind == VKJ_SUBMIT) vk_pool_job_end(s->part[s->parts - 1].cb, j), vk_pool_small_end(s->part[s->parts - 1].cb, j);
     submit_part(j, 1);
     j->hold = vk_pool_holds();
+    vk_hold_job();
     if (j->kind == VKJ_PRESENT && !j->link.uncertain) latency_mark(j->link.latency, LAT_SUBMIT_END, j->link.frame);
     if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "replay-end", .link = j->link,
         .ns = plat_now_ns(), .job = j->seq});
@@ -546,6 +553,7 @@ static void completion_main(void *arg) {
         uint64_t signalled = plat_now_ns();
         g_wait_ns += signalled - t0;
         finish_posts(j);
+        if (j->passes) vk_pass_done(j);
         VkQueryPool qp[PARTS];
         for (int i = 0; i < j->slot->parts; i++) qp[i] = j->slot->part[i].qp;
         vk_gputime_done(qp, j->slot->parts, j);
@@ -572,7 +580,9 @@ static void completion_main(void *arg) {
             rt_log("vk sync: job %llu timeline wait %.2f ms, completion work %.2f ms",
                    (unsigned long long)j->seq, (signalled - t0) / 1e6, (ready - signalled) / 1e6);
         if (j->kind == VKJ_SUBMIT) ma_add(vk_job_records_row(), -(int64_t)j->bytes);
-        free(j->ops), free(j->post), free(j);
+        if (j->ops_owner) gfx_stream_drop(j->ops_owner);
+        else free((void *)j->ops);
+        free(j->post), free(j);
         plat_mutex_lock(&g_lock);
     }
     plat_mutex_unlock(&g_lock);
@@ -591,6 +601,7 @@ int vk_sync_start(void) {
     VkSemaphoreTypeCreateInfo ti = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, NULL, VK_SEMAPHORE_TYPE_TIMELINE, 0};
     VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ti};
     VK_CHECK(vkCreateSemaphore(g_vk.dev, &ci, NULL, &g_timeline));
+    vk_hold_start(), vk_pass_start();
     if (!vk_record_start()) return 0;
     g_replay = plat_thread_start(replay_main, NULL, 4 << 20, "vk-replay");
     g_completion = plat_thread_start(completion_main, NULL, 1 << 20, "vk-complete");
@@ -638,6 +649,7 @@ void vk_sync_stop(void) {
            "%llu, a first fill %llu, the pool mode %llu", g_overlap ? "on" : "off", (unsigned long long)g_ahead,
            (unsigned long long)g_held[0], (unsigned long long)g_held[1], (unsigned long long)g_held[2],
            (unsigned long long)g_held[3]);
+    vk_hold_log(), vk_pass_log();
     rt_log("vk sync: the game's threads waited for the GPU %llu times, %.1f ms in all (longest %.1f ms); %llu calls "
            "on the replay thread (texel reads and writes) took %.1f ms", (unsigned long long)g_guest_waits,
            g_guest_wait_ns / 1e6, g_guest_wait_max / 1e6, (unsigned long long)g_calls, g_call_ns / 1e6);

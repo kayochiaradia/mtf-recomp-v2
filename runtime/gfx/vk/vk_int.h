@@ -59,6 +59,8 @@ typedef struct VkCaps {
     int nv_diag;                      // VK_NV_device_diagnostics_config (used with --vk-serial only)
     int swapchain;                    // VK_KHR_swapchain (with a window)
     int memory_budget;                // VK_EXT_memory_budget: the driver's usage and budget per memory heap
+    int memory_priority;              // VK_EXT_memory_priority: a block says how long it stays in full video memory
+    int memory_pageable;              // ... and VK_EXT_pageable_device_local_memory: it can say otherwise later
     int r11_blit_dst;                 // can blit directly to B10G11R11_UFLOAT_PACK32
     int d24s8, x8d24;                 // packed 24-bit depth formats usable as attachments and sampled
     int depth_blit;                   // the scene's depth format (d24s8's choice) blits both ways (vk_scale.c)
@@ -142,11 +144,23 @@ typedef struct {
     void *map;
     uint32_t block;
     uint32_t type;   // its memory type
+    int target;      // of its own at the render targets' priority (vk-memory.md#priorities)
     int row;         // its row of the memory account (base/mem_account.h)
 } VkAlloc;
 // Memory for reqs with the wanted properties (falling back to any allowed type for want_any); 0 when none is left.
 int vk_mem_alloc(const VkMemoryRequirements *reqs, VkMemoryPropertyFlags want, VkAlloc *out, const char *what);
-int vk_mem_try_image(const VkMemoryRequirements *reqs, VkAlloc *out);   // existing device-local space only
+// Device-local memory for an image made with usage: one the GPU draws into gets a block that keeps its place when video
+// memory is full (vk-memory.md#priorities).
+int vk_mem_alloc_image(const VkMemoryRequirements *reqs, VkImageUsageFlags usage, VkAlloc *out, const char *what);
+// The same, waiting while the system is short of memory (--mem-wait) and giving spare upload memory back meanwhile.
+int vk_mem_alloc_image_wait(const VkMemoryRequirements *reqs, VkImageUsageFlags usage, VkAlloc *out, const char *what);
+// Existing device-local space only, never a new block.
+int vk_mem_try_image(const VkMemoryRequirements *reqs, VkImageUsageFlags usage, VkAlloc *out);
+int vk_mem_is_target(VkImageUsageFlags usage);   // 1: a colour or depth attachment
+// What the driver's vkAllocateMemory calls cost (vk-memory.md#device-memory), those during a match also apart.
+typedef struct { uint64_t n, failed, ns, max_ns, match_n, match_ns, match_max_ns; } VkMemTimes;
+void vk_mem_time_add(VkMemTimes *t, uint64_t ns, int ok, int in_match);
+VkMemTimes vk_mem_times(void);   // the run's so far
 void vk_mem_free(VkAlloc *a);
 int vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want);   // -1 none
 uint64_t vk_mem_device_bytes(void);                         // device-local bytes the back end holds
@@ -186,6 +200,7 @@ void vk_pool_mapped(const GfxMap *m);
 int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out);
 int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out);   // the same for a binding that only reads (a mirror)
 uint64_t vk_pool_small_results(void);   // those of the last run that came back
+int vk_pool_source(uint64_t gpu, uint64_t size, VkSpan *out);   // the source of a copy command: not written
 unsigned vk_pool_holds(void);   // VK_HOLD_* of the job just recorded, and cleared (replay thread)
 void vk_pool_wrote(uint64_t gpu, uint64_t size);   // a GPU write recorded there: reads of it use the import from now
 // A present job's start (replay thread): --vk-mirror-ahead's bounded mirror fills (vk-memory.md#mirror-ahead).
@@ -287,6 +302,7 @@ VkTexSource vk_tex_source(uint64_t gpu, uint64_t size, int check_zero);
 void vk_tex_prepare(VkCommandBuffer cb, VkTex *t, VkArena *arena);
 int vk_tex_first_clear(VkCommandBuffer cb, const VkTexView *view, uint32_t layers);
 int vk_tex_astc_decoded(int nvn_format);          // an ASTC format the device cannot sample: decoded to RGBA8
+int vk_tex_is_written(const VkTex *t);
 void vk_tex_written(VkTex *t);                    // the GPU wrote it: its image holds the texture from now on
 // The light replay's state of t (vk_light_rule.h; replay thread only): what the game drew into it step by step, what
 // the replay left out. Never NULL for a texture.
@@ -342,7 +358,7 @@ void vk_tex_gc_destroy(void);       // the end: whatever still waits (the GPU is
 // ---- samplers (vk_sampler.c)
 int vk_texture_af(void);
 int vk_shadow_hd(void);
-VkSampler vk_sampler(uint32_t id, int shadow, int boost);
+VkSampler vk_sampler(uint32_t id, int shadow, int boost, float bias);   // bias: added to the state's own
 void vk_sampler_describe(uint32_t id, char *out, size_t cap);   // the state's fields, for the trace
 void vk_sampler_destroy(void);
 
@@ -560,6 +576,15 @@ void vk_pack_hold_indexed(uint64_t budget, const int *stop);
 // folder's pack, -1 found with a record that cannot be read (why says why: the loose files are read).
 int vk_pack_get(int dir, const uint8_t key[32], uint8_t **spv, uint64_t *spv_bytes, VkIface *iface, char *why, size_t cap);
 size_t vk_pack_keys(VkPackKey **out);   // every key of each resident pack (malloc'd)
+// Bytes [off, off + n) of folder dir's pack. vk_pack_order: sorted by place, the ones at most gap bytes apart joined;
+// returns how many are left.
+typedef struct { uint32_t dir; uint64_t off, n; } VkPackSpan;
+size_t vk_pack_order(VkPackSpan *s, size_t n, uint64_t gap);
+// Reads the translations of keys that an indexed pack holds once, in the file's order, so that the system has them in
+// memory when each is asked for by key. Nothing is kept here. Returns the bytes read.
+// doc: docs/dev/reference/vk-shaders.md#on-a-hard-disk
+uint64_t vk_pack_read_ahead(const VkPackKey *keys, size_t n, const int *stop);
+int vk_pack_on_hard_disk(void);   // 1: an indexed pack in use is on a drive with a seek penalty
 size_t vk_pack_compute_keys(VkPackKey **out);   // all compute keys, including on-disk indices
 int vk_iface_from_json(VkIface *f, const char *text, size_t n, char *why, size_t cap);   // vk_shader.c: 0 not JSON
 int vk_iface_decode(const uint8_t *rec, size_t n, VkIface *out, char *why, size_t cap);   // one record; 1 whole
@@ -673,7 +698,8 @@ struct VkJob {
     FrameLink link;                // frozen at enqueue, including every command-buffer part
     int kind;
     uint64_t seq;                  // the timeline value it signals
-    uint8_t *ops;                  // VKJ_SUBMIT: the resolved stream (owned)
+    const uint8_t *ops;            // VKJ_SUBMIT: the resolved stream: ours to free, or lent by ops_owner
+    struct NvnRec *ops_owner;      // gfx_stream_keep's, let go at completion (frame-pipeline.md#the-copies-of-a-recording)
     uint64_t bytes;
     uint32_t count;
     GfxPresent present;            // VKJ_PRESENT
@@ -682,6 +708,7 @@ struct VkJob {
     uint32_t npost, post_cap;
     unsigned hold;                 // VK_HOLD_*: why the game must wait for the GPU, not only for the recording
     int posted;                    // its posts are written (vk_sync.c release_ahead)
+    struct VkPassLog *passes;      // vk-pass-stats (vk_pass_stats.c)
     VkJob *next;
     struct Slot *slot;             // the command buffer, descriptor pools and arena the recording uses
     VkArena *arena;                // staging: uploads and copies (host memory)
@@ -726,6 +753,8 @@ void vk_sync_on_replay(void (*fn)(void *), void *ctx);
 // before any job queued after it is recorded. fn owns ctx.
 void vk_sync_post(void (*fn)(void *), void *ctx);
 uint64_t vk_sync_submitted(void);   // the last job submitted (in a posted function: the last one queued before it)
+VkQueryPool vk_gputime_pool_of(uint32_t n);        // n timestamps; null where the queue has none
+double vk_gputime_ms(uint64_t from, uint64_t to);   // between two of them
 VkCommandBuffer vk_sync_one_shot_begin(void);   // replay thread (or inside vk_sync_on_replay) only
 void vk_sync_one_shot_end(VkCommandBuffer cb);  // submits and waits
 extern PlatMutex g_qlock;          // the VkQueue
@@ -804,6 +833,8 @@ void vk_display_wanted(char *display, size_t cap, PlatMode *mode, int *move);
 // surface lacks falls back to auto's choice for the resolved display.
 VkPresentModeKHR vk_present_mode_pick(int want, PlatVrr vrr, const VkPresentModeKHR *offered, uint32_t n, const char **why);
 int vk_present_display_changed(const PlatDisplay *a, const PlatDisplay *b);
+// The log's line for a monitor event; tools/gfx/frame_stats.py reads it. doc: docs/dev/reference/vk-present.md#frame-statistics
+void vk_present_display_event_text(const PlatDisplayEvent *e, char *out, size_t cap);
 PlatVrr vk_vrr_parse(const char *value);
 PlatVrr vk_vrr_resolve(PlatVrr declaration, PlatVrr detected);
 typedef enum { VK_WAIT_CONSOLE, VK_WAIT_PROVIDER, VK_WAIT_READY } VkPictureWait;

@@ -43,14 +43,45 @@ static uint64_t find(const ZBlob *z, uint64_t off) {
     return lo;
 }
 
+#define JOIN_GAP 64             // a zstd raw block follows the one before after its 3-byte header
+#define JOIN_MAX (1u << 20)     // a joined read's bytes: what a core's cache holds until they are moved together
+
+// The raw records from record i on that lie one after the other in the source, read with one call: `at` bytes into
+// record i, at most n bytes with the headers between them. They are read into out, then moved together over the
+// headers. Returns the decoded bytes, 0 when the read failed; *next is the record to go on at.
+// doc: docs/dev/reference/archive-42.md#reading
+static uint64_t read_joined(const ZBlob *z, uint64_t i, uint64_t at, uint8_t *out, uint64_t n, uint64_t *next) {
+    uint64_t from = z->rec[i].loc + at, cap = n < JOIN_MAX ? n : JOIN_MAX, end = z->rec[i].loc + z->rec[i].size;
+    uint64_t last = i;
+    while (last + 1 < z->n && z->rec[last + 1].kind == K_RAW && z->rec[last + 1].loc >= end &&
+           z->rec[last + 1].loc - end <= JOIN_GAP && z->rec[last + 1].loc - from < cap) {
+        last++;
+        end = z->rec[last].loc + z->rec[last].size;
+    }
+    uint64_t span = end - from < cap ? end - from : cap;
+    if (plat_file_pread(z->src, out, span, from) != (int64_t)span) return 0;
+    uint64_t done = z->rec[i].size - at < span ? z->rec[i].size - at : span;
+    for (uint64_t k = i + 1; k <= last; k++) {
+        uint64_t in = z->rec[k].loc - from, take = z->rec[k].size < span - in ? z->rec[k].size : span - in;
+        memmove(out + done, out + in, take);
+        done += take;
+    }
+    // a record read in part: the walk goes on inside it
+    *next = z->rec[last].off + z->rec[last].size == z->rec[i].off + at + done ? last + 1 : last;
+    return done;
+}
+
 static int zidx_read(BlobReader *b, uint64_t off, void *dst, uint64_t n) {
     ZBlob *z = (ZBlob *)b;
     uint8_t *out = dst;
-    for (uint64_t i = find(z, off); n; i++) {
+    for (uint64_t i = find(z, off), next; n; i = next) {
         const Rec *r = &z->rec[i];
         uint64_t at = off - r->off, take = r->size - at < n ? r->size - at : n;
+        next = i + 1;
         if (r->kind == K_RLE) memset(out, (int)r->loc, take);
-        else if (plat_file_pread(r->kind == K_RAW ? z->src : z->side, out, take, r->loc + at) != (int64_t)take) return 0;
+        else if (r->kind == K_RAW) take = read_joined(z, i, at, out, n, &next);
+        else if (plat_file_pread(z->side, out, take, r->loc + at) != (int64_t)take) return 0;
+        if (!take) return 0;
         out += take;
         off += take;
         n -= take;

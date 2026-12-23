@@ -418,7 +418,7 @@ Default: Automatic. Takes effect the next time the game starts. In `settings.tom
 
 | Choice | What it does |
 |---|---|
-| Automatic | Those of player 1's controller when the game starts; the Switch's with a Nintendo controller or none. |
+| Automatic | Those of the controller or keyboard player 1 is using; the Switch's with a Nintendo controller or none. |
 | Nintendo | The Switch's buttons, as on the console, whatever the controller. |
 | Xbox | Xbox One and Series controllers. |
 | Xbox 360 | Xbox 360 controllers, with Start and Back. |

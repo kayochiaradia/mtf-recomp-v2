@@ -37,8 +37,11 @@ right).
   frame (1.6 ms the longest).
 - Linux: PulseAudio's simple API, loaded at run time with `dlopen` (PipeWire serves it too), so the runtime needs no
   audio library to build or start; played frames are those written minus the latency the server reports. The
-  stream asks for 40 ms of target length and 5 ms requests. The device's channel count and the server's pass are not
-  asked (0: `auto` gives stereo, the ADSP's own 20 ms queue).
+  stream asks (`plat_audio_queue`) to start playing with 10 ms queued, for a target of 30 ms and for requests of
+  5 ms. The start has to be said: PulseAudio's own choice is about the whole target, and with 40 ms asked and only 20 ms kept
+  queued by the ADSP the stream could wait for its start forever. The ADSP is told a period of 10 ms, so it keeps 20 ms
+  queued ahead of the next frame (25 ms with it), one server period and a block with room to spare, and the target has
+  room for all of it, so a write does not block. The device's channel count is not asked (`auto` gives stereo).
 
 ### A device that goes away
 
@@ -80,7 +83,8 @@ whose DMA clock paces the frames.
 
 ## How to test it
 
-`audio-null-sink`, `audio-follow-sink` (a made-up device unplugged, replaced, frozen and plugged in) and `audio-wav`
+`audio-null-sink`, `audio-follow-sink` (a made-up device unplugged, replaced, frozen and plugged in), `audio-pulse-queue`
+(what is asked of PulseAudio against what the ADSP keeps queued) and `audio-wav`
 (`runtime/tests/test_audio.c`). The device back ends are checked by running the game
 with `--audio device` and reading the log line `audio: device sink, 48000 Hz, N channels`.
 
@@ -95,6 +99,8 @@ with `--audio device` and reading the log line `audio: device sink, 48000 Hz, N 
 - An underrun is counted when the device's buffer is empty as the next frame arrives. With WASAPI the engine may
   still hold the frames it took on its last pass, so a counted underrun is not always an audible gap; the one at the
   start (the engine takes the first frame before the second is written) is counted in every run.
+- Linux: the 10 ms period is what is asked for. The simple API does not say what the server gave, so a device with a
+  longer one (a Bluetooth headset) may still run dry.
 - Linux reports no device channel count, so `auto` is stereo there.
 
 ## Code files

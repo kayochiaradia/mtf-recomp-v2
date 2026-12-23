@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Icônes des boutons",
   "setting.button-glyphs.help": "Les boutons que le jeu affiche à l’écran.",
   "setting.button-glyphs.choice.auto": "Automatique",
-  "setting.button-glyphs.choice.auto.help": "Ceux de la manette du joueur 1 au lancement du jeu ; ceux de la Switch avec une manette Nintendo ou sans manette.",
+  "setting.button-glyphs.choice.auto.help": "Ceux de la manette ou du clavier que le joueur 1 utilise ; ceux de la Switch avec une manette Nintendo ou sans manette.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "Les boutons de la Switch, comme sur la console, quelle que soit la manette.",
   "setting.button-glyphs.choice.xbox": "Xbox",

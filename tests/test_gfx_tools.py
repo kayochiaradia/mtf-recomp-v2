@@ -362,6 +362,31 @@ class FrameStatsTest(unittest.TestCase):
                     else:
                         self.assertNotIn("mutex spin", out.getvalue())
 
+    def test_display_reconnect(self) -> None:
+        removed, arrived = "desktop: monitor removed at {:.3f} ms\n", "desktop: monitor arrived at {:.3f} ms\n"
+        change = "[  1.000000] T1     desktop: display change 2560x1440 at {:.3f} ms\n"
+        self.assertEqual(frame_stats.reconnects(change.format(5000)), [])
+        log = removed.format(10000) + arrived.format(12000) + change.format(12500) + change.format(30000)
+        self.assertEqual(frame_stats.reconnects(log), [(9500.0, 13500.0)])
+        late = removed.format(10000) + arrived.format(60000) + change.format(60100)
+        self.assertEqual(frame_stats.reconnects(late), [(9500.0, 11000.0), (59500.0, 61100.0)])
+        spans = [(1000.0, 2000.0)]
+        for shown, gap, inside in [(999.0, 17.0, False), (1001.0, 17.0, True), (2100.0, 400.0, True),
+                                   (2100.0, 17.0, False)]:
+            self.assertEqual(frame_stats._reconnect({"shown_ms": str(shown)}, gap, spans), inside)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.tables(Path(tmp))
+            rows = frame_stats._read(Path(tmp) / "run-vk-frames.tsv")
+            at = next(float(r["shown_ms"]) for r in rows if r["frame"] == "130")
+            for when, marked in [(at + 400, True), (at + 100000, False)]:
+                with self.subTest(marked=marked):
+                    path.write_text(removed.format(when), encoding="utf-8")
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(frame_stats.main([str(path), "--hitches", "1"]), 0)
+                    self.assertEqual("ms, display reconnect\n" in out.getvalue(), marked)
+                    self.assertEqual("max 40.00 ms with them, 16.67 ms without" in out.getvalue(), marked)
+
     def test_missing_table(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(frame_stats.main([str(Path(tmp) / "none.log")]), 2)

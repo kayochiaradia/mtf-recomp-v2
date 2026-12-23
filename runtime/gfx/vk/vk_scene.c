@@ -10,6 +10,7 @@
 
 #include "base/cfg.h"
 #include "base/log.h"
+#include "base/step_rate.h"
 #include "vk_position_inputs.h"
 #include "vk_scene.h"
 #include "vk_scale.h"
@@ -20,7 +21,8 @@ int vk_scene_on;
 static int debug, track_camera;
 int vk_scene_debug(void) { return debug; }
 
-enum { SAMPLES = 32, WRITTEN = 512, READS = 6, FACTS = 256, VP_BYTES = 64, BLOCK_BYTES = 0x400, SCAN_BYTES = 0x400 };
+enum { SAMPLES = 32, WRITTEN = 512, READS = 6, FACTS = 256, VP_BYTES = 64, BLOCK_BYTES = 0x400, SCAN_BYTES = 0x400,
+       HOLD_PRESENTS = 60 };
 typedef struct { VkImage image, depth, reads[READS]; VkImageView view; VkFormat format; unsigned nreads; } Written;
 typedef struct ShaderFacts { struct ShaderFacts *next; const VkShader *shader; VkPositionFacts facts; } ShaderFacts;
 
@@ -30,6 +32,8 @@ static uint64_t first_abandoned, last_abandoned;
 static int consumer, frame_evaluated, frame_camera;   // this frame: taken by a consumer, had a camera
 static int previous_evaluated, previous_camera;      // the previous frame's
 static int have_older;
+static int hold_left;      // presents the history still survives without a view once the focus is back
+static int missed;         // the last present had no evaluated view (the history can be held through it)
 static TemporalCamera older, previous;
 static uint64_t previous_step;   // the game's step of previous (0: not known)
 static ViewSurface previous_color, previous_depth;
@@ -69,16 +73,17 @@ void vk_scene_start(void) {
     counts = (SceneCounts){0};
     first_abandoned = last_abandoned = 0;
     have_older = previous_evaluated = previous_camera = 0, phase_index = 0, previous_step = 0;
+    hold_left = missed = 0;
     learned_depth = learned_color = VK_NULL_HANDLE;
-    vk_scene_bind();   // court markings can read a model bank even when the scene consumer is off
     frame_reset();
+    vk_scene_bind();   // court markings can read a model bank even when the scene consumer is off
     if (!vk_scene_on) return;
     rt_log("vk scene: temporal inputs from the scene camera; consumer: %s", debug ? s : vk_view_at_scene() ? "the upscaler"
            : "none (recognition and checks only)");
 }
 
 int vk_scene_resolved(void) { return vk_scene_on && frame_evaluated; }
-int vk_scene_present_resolved(void) { return vk_scene_on && previous_evaluated; }
+int vk_scene_present_resolved(void) { return vk_scene_on && previous_evaluated && !missed; }
 void vk_scene_test_consumer(int present) { consumer = present; }
 void vk_scene_test_gpu(int (*fn)(VkRec *r, const SceneEval *e)) { gpu = fn ? fn : vk_scene_gpu_evaluate; }
 const SceneFrame *vk_scene_frame(void) { return &fr; }
@@ -420,9 +425,15 @@ static int restore(VkRec *r) {
     return 1;
 }
 
+// A step without a picture that is replayed whole draws the scene once more before the picture's own: it is not the
+// picture's view. Recognising it would end the frame's view before the picture's step begins, and that step would then
+// be shown without its reconstruction.
+static int unpictured(const VkRec *r) { return r->job && r->job->no_picture; }
+
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
     if (restore(r)) return -1;   // the view has ended: this draw is not the scene's
+    if (unpictured(r)) return 0;
     int on_depth = r->depth && learned_depth && r->depth->image == learned_depth, ends = 0;
     int writes = vk_state_field(VKS_DS_DEPTH_TEST, g_st.ds) && vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds);
     // Selection portraits and HUD elements can reuse the depth image after the background composite.
@@ -446,7 +457,7 @@ int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
 
 int vk_scene_dispatch(VkRec *r) {
     if (restore(r)) return -1;   // the view has ended: nothing to evaluate, the caller's bindings are gone
-    if (fr.phase != SCENE_OPEN || !sampled(learned_color)) return 0;
+    if (unpictured(r) || fr.phase != SCENE_OPEN || !sampled(learned_color)) return 0;
     fr.phase = SCENE_ENDED;
     return 1;
 }
@@ -487,6 +498,13 @@ void vk_scene_evaluate(VkRec *r) {
     if (ok) phase_index = cut ? 0 : fr.phase_index + 1;   // the phase moves on only after a taken frame
 }
 
+// Out of focus (the settings menu, which stands for HOME) the game draws black and its match stands still: the picture
+// it comes back to is the one it left. Its history is kept for as long as that lasts and for the few pictures the game
+// still takes to draw the scene again; the first view after it passes the same tests against the last camera and
+// surfaces as any other.
+// doc: docs/dev/reference/vk-backend.md#the-history-behind-the-menu
+int vk_scene_history_held(void) { return !step_rate_in_focus() || hold_left > 0; }
+
 void vk_scene_present(void) {
     int next = track_camera || vk_scene_gtao();
     if (!vk_scene_on) {
@@ -497,8 +515,14 @@ void vk_scene_present(void) {
     vk_scale_present();
     vk_objects_present();
     if (fr.phase == SCENE_OPEN) abandon("present");
-    if (!frame_evaluated) previous_evaluated = have_older = 0;
-    if (!frame_camera) previous_camera = 0;
+    if (!step_rate_in_focus()) hold_left = HOLD_PRESENTS;
+    else if (frame_evaluated) hold_left = 0;
+    else if (hold_left) hold_left--;
+    missed = !frame_evaluated;
+    if (!vk_scene_history_held()) {
+        if (!frame_evaluated) previous_evaluated = have_older = 0;
+        if (!frame_camera) previous_camera = 0;
+    }
     if (next && chain_state == 1) learned_depth = chain_depth, learned_color = chain_color;
     else {
         counts.unlearned += learned_depth != VK_NULL_HANDLE;

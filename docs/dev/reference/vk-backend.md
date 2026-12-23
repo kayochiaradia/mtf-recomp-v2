@@ -80,6 +80,14 @@ same pictures with it on and off. The end line `vk record` counts the calls and 
 adapted from mkw-recomp (MIT). Times: [the match at a high frame
 rate](../../research/match-frame-rate-20261222.md#the-recorder-thread).
 
+#### Small descriptor packets
+
+The replay pushes descriptors for almost every draw. As whole `VkWriteDescriptorSet` structures each takes 88 bytes of the
+ring, and the ring is larger than a core's cache. `--vk-record-compact 1` (the default) queues 32: the binding, the type
+and the buffer or image. The recorder writes the structures again before the call. 0 queues them whole. 2 also unpacks each
+packet at once and compares it with the call. An array of descriptors, a `pNext`, another type or more than 128 writes
+goes whole. The end line counts the small ones. `gfx-vk-recorder` runs the three modes. The gain is not measured yet.
+
 ### Early submission
 
 One large recording can delay the start of the GPU's work until much of the frame has passed.
@@ -108,6 +116,9 @@ for the machine, route and timing limits, and
 [the match at a high frame rate](../../research/match-frame-rate-20261222.md) for the threshold. Only measured on the
 Windows RTX PC; AMD, Intel and Linux are not tested.
 
+Parts spread over the whole job (a small first one, then 500 us of recording each, up to 32) were tried on 2026-12-23 and
+removed: no gain in frame rate in a match (RTX 5080, NVIDIA 621.47).
+
 ### Frame overlap
 
 The game waits for a fence before it uses a picture's memory again. While that fence means "the GPU is done", the game
@@ -117,7 +128,8 @@ reached once the job is recorded and submitted and no longer needs the game's ow
 - What a job reads through a mirror is copied to staging when it is recorded (up to 8 MiB a refresh; a larger first
   fill holds the job).
 - A small read that no mirror serves (up to 64 KiB) is copied to the job's bank arena (`snapshot` in `vk_pool.c`).
-  The pool keeps the exact byte ranges the GPU wrote: a read beside them can be copied, a read of them cannot.
+  The pool keeps the exact byte ranges the GPU wrote: a read beside them can be copied, a read of them
+  uses the game's memory ("Held jobs").
 - Small results the GPU writes for the CPU live in copies (`vk_pool_small.c`, below).
 
 Everything else sets a `VK_HOLD_*` reason on the job, and the game waits for the GPU as it did. The game never gets more
@@ -144,6 +156,82 @@ Without write tracking (Linux) and in the `import` and `copy` pool modes, jobs a
 `vk sync: frame overlap` counts the released jobs and the reasons of the others. `gfx-vk-replay-mirror-sync` replays 48
 pictures whose colour is such a result, with CPU writes beside it.
 
+### Held jobs
+
+A held job makes the game wait for all of its GPU work. The end lines `vk hold:` say who holds: the NVN command, the pool,
+the bytes, why, and in how many jobs. Reasons that are not a problem: a movie's frames (`CopyBufferToTexture` from the
+decoder's pool, hundreds of KiB), and a page's first 30 jobs.
+
+Tried and removed: letting a held job go once its last part that uses the game's memory in place ran, instead of all of
+it. In a match (RTX 5080, NVIDIA 621.47, 2026-12-23) that part ended 0.019 ms before the job on average, and was the job's
+last part in 1,488 of 1,518 held jobs. There is nothing to gain.
+
+Tried and removed: copying, when the draw is recorded, up to 128 KiB of bytes the GPU wrote once every job that writes them
+was done (`--vk-copy-written`). The copies were right: 0 of 4,799 differed from the game's memory. But in a match (the same
+PC and driver, 2026-12-23) only 90 jobs were held by nothing else, of 2,336 held by a read and 1,594 by a write: a job that
+reads such bytes almost always writes some too, and a write in place holds it whatever it reads. Copying a job's reads
+is worth trying again only once its writes no longer hold it.
+
+#### Why the writes still hold
+
+A small write holds until its page has been steady for 30 jobs, and one that crosses a page always does. Neither can be
+let go earlier without showing the game older data. Once the job is let go the game may read the bytes, and the GPU has
+not produced them. Whether it does read them cannot be known without closing the page, which lost the GPU (above).
+Knowing the page's other bytes does not help: they are not the ones that are late. The 30 jobs do not prove it either:
+they are where this back end accepts a result one picture late, and a scene's first result is where the game is most
+likely to look.
+
+### Time per kind of pass
+
+`--vk-pass-stats 1` (default 0) adds the end lines `vk passes:`, one for each set of render targets (count, depth, layers and
+size): passes, draws, replay time from the pass's opening to its close, and GPU time. Depth only with several layers is the
+shadow cascades. For passes without colour a second line counts the reports and events recorded while one is open or
+between two of them, and the bindings of textures the GPU wrote. Its two timestamps per pass wait for the work before
+them, as the full barrier between passes does, but they are not free: do not compare frame rates with it on. A pass
+over the 256th of a submission has no GPU time.
+
+For passes with a depth target and 16 draws or more on average a line gives the draws of a frame's first pass of the
+kind, second, and so on (the eighth place holds all later ones), and the part of the frame's draws in its largest: a pass is
+recorded by one thread, so that part bounds what recording a kind on several threads could save
+(`#recording-a-submission-in-pieces-measured-not-built`).
+
+### Recording a submission in pieces: measured, not built
+
+A second replay thread could record some of the heavy render passes (a depth target, 64 draws or more) while the first
+goes on. On 2026-12-23 such passes were recorded as pieces that knew nothing of what came before, each with its own command
+buffer, memory and copy of the state, all by the same thread, to learn what cutting costs. The code was removed: the
+gain left is not worth 1,000 to 1,500 lines and a second thread in the object history and the scene's view.
+
+A match, RTX 5080, NVIDIA 621.47, 2026-12-23, one pair of runs:
+
+| What | Value |
+|---|---|
+| scene passes a frame, with and without pieces | 5.1 |
+| a piece | 428.6 draws; 3.36 pieces a cut submission, 88 % of the draws |
+| recording a frame | 6.41 to 6.70 ms: cutting costs 0.29 ms |
+| a draw of the scene, the driver's calls left to the recorder thread | 1.66 us |
+| the same on a thread that makes them itself | 2.18 us |
+| a draw of the shadow cascades, both ways | 0.66 and 0.94 us |
+
+The worker would have no recorder thread, so its draws cost the second price. Estimated from these, not measured:
+
+| Work shared | One thread | With a worker |
+|---|---|---|
+| the scene's 2nd to 5th pass (the 4th has 57 % of the draws) | 2.47 ms | 1.58 ms |
+| the cascades and the two 640x360 passes, only if they are adjacent in the frame (not checked) | 1.01 ms | 0.62 ms |
+
+Less the 0.29 ms of cutting, 0.6 to 1.0 ms a frame remain, before waking the thread, joining, locks and the
+processor time taken from the game's threads. The replay must also wait for the worker where the scene's view ends.
+
+What would change the answer:
+
+- the view's evaluation recorded after the pieces are joined, so the replay goes on without waiting: up to 2.3 ms;
+- recording, and not the GPU (6.05 ms a frame in that match), limiting the frame rate by a wide margin;
+- the scene's draws spread evenly over its passes, or a draw much dearer to record.
+
+A cut must fall only where a pass opens anyway. Commands without a handler (`ResetCounter`, `SetRenderEnableConditional`) do
+not close a pass: cutting there made 26 passes of the 5 and recording 1.2 ms slower.
+
 ### Replay
 
 `vk_exec.c` turns a job's NVN commands, in stream order, into Vulkan commands: one handler per command (a
@@ -151,7 +239,8 @@ table by procedure id; the draws' handlers are `vk_exec_draw.c`'s, the state a d
 replay state, which persists across submissions as the console's GPU state does. A draw turns the state into a
 pipeline key (`vk-pipelines.md`), a descriptor set and dynamic state, opening a render pass on the current targets
 when none is open. A pass closes when the targets change, at a barrier, before a transfer outside it and at the end
-of the job, each time with a full memory barrier: coarse ordering that is always correct. At the start of each job
+of the job, each time with a full memory barrier: coarse ordering that is always correct (`#barriers` for the ones left
+out). At the start of each job
 the pools' mirrors or copies are brought up to date (`vk-memory.md#mirrors`).
 
 The draw checks for an open pass before pipeline lookup and again after binding, since a texture upload can
@@ -159,6 +248,49 @@ close it. The two checks and attachment clears inline the same condition. An act
 targets continues immediately. Only a closed pass or dirty targets enter `vk_exec_open_pass`, which
 allocates the attachment descriptions on the stack. The [comparison](../../research/pool-mirrors-old-and-totk.md#longshot-on-pc)
 records the draw and pass counts.
+
+### Kept between draws
+
+Many draws change little of the state the last one used. Three answers are kept instead of worked out again:
+
+| Option | Kept | Until |
+|---|---|---|
+| `--vk-keep-pipeline` | the pipeline key and the pipeline | a state in the key changes, or another pass opens |
+| `--vk-keep-state` | the viewports, with their correction; that depth, stencil and raster state are recorded | one of them changes, the target's size changes, or another pass recorded its own |
+| `--vk-keep-textures` | the view of a texture id for a shader's type | the recording ends |
+
+Each takes 0 (off), 1 (the default) or 2: worked out all the same and compared, and the new answer drawn. The end lines
+`vk exec: kept between draws` give the answers kept of those asked and, with 2, whether any was wrong.
+
+The handlers of the state commands compare what they are given with the replay's state and count real changes
+(`g_changes`), so binding the same state again keeps everything. Code that writes a counted field elsewhere must
+count it. What the game does not set is asked at each draw: the viewport correction and FXAA for the pipeline, the target's size and
+the shadow scale for the viewports. The scene's scale and jitter change `VkRec.vp` after `viewports`, so a draw that
+keeps the viewports starts from the copy made before them. A pipeline that is missing or failed is not kept.
+
+Not kept: the scissors (the scene's scale can begin inside a pass and tells nobody), and the lookup of a texture's pool
+entry, which the game may rewrite. Every use of a texture still goes through the staleness check and the scene's notes.
+
+The idea of a texture memo and of a mode that checks every hit is mkw-recomp's (`MKW_TEX_MEMO`); the code is ours. The
+gain is not measured yet. `gfx-vk-kept` replays draws whose picture is wrong if a change goes unnoticed, in the three modes.
+
+### Barriers
+
+Every barrier of the replay is the same full one: all writes before it, seen by all accesses after it. With
+`--vk-barrier-skip 1` (the default) a barrier of the game is left out when nothing was recorded since the last one, which
+most often closed a pass or followed a transfer. 0 writes them all, as a traced frame always does.
+
+It is right by the Vulkan specification, on any device. The barrier already written takes every earlier command and write
+in its first scope and every later command and access in its second. A repeat with no command between them has the same
+two scopes, so it adds no dependency.
+
+In a match (RTX 5080, NVIDIA 621.47, 2026-12-23) 317,320 barriers were left out and 415,660 written, without a gain in frame
+rate. Leaving out the barrier between two dispatches in a row as well (25,861 more) gained none either and was removed: only the
+game's own barriers could show that it is safe.
+
+A command that is not listed as state in `vk_exec.c` `table` counts as recording work. Do not mark one `OP_STATE` unless it
+records nothing. The end line `vk exec: full barriers` counts the barriers written (by the whole back end) and left out.
+`gfx-vk-op-order` checks the classes without a GPU, `gfx-vk-barrier-skip` the pictures and the counts with 0 and 1.
 
 ### State
 
@@ -399,6 +531,22 @@ split-screen cameras still need capture and validation. Camera motion is tested 
 The decision used when selecting the jitter and the one used for reprojection share the same rule.
 An already jittered pass keeps its offset if the camera is discovered after its first draw.
 
+#### The history behind the menu
+
+With the settings menu open the game is out of focus: it draws black and its match stands still (`ui.md#pause`). A
+present without a view normally ends the history, so closing the menu used to start DLSS, FSR and XeSS again from one
+picture, and the fine detail took about two seconds to come back. Out of focus, and for 60 presents after the focus
+returns or until the first view, `vk_scene_history_held` keeps the last camera, the scene surfaces and the provider's
+context (`ViewSession.held`). The first view after it passes the same tests as any other: a camera that moved, other
+surfaces, another size or a setting changed in the menu still start a new history. The context's memory stays in use
+while the menu is open, as it is in play. The first picture back is shown without the provider, because the composite
+chain is learned from the picture before.
+
+Measured on 2026-12-23 (court of the tutorial, 2560 x 1440 at native size, 60 fps, RTX 5080; mean absolute Laplacian
+of a patch of near grass; before the menu, about 0.2 s after closing, 1 s, 2 s): DLSS 34, 30, 33, 34 before the change
+and 34, 34, 34, 34 after it; FSR 43, 32, 41, 43 before and 43, 43, 43, 43 after. With the upscaler off it is 48 in every
+picture. XeSS shares the path and was not run.
+
 #### Rendering at the requested resolution
 
 `vk_scale.c` accepts the known four colour attachments, a cleared depth target, a decoded scene camera and a
@@ -429,6 +577,28 @@ without the feature was found or run (review of 2026-12-20, finding 4).
 The monitor reads the most recent successful pair of render and output dimensions. Frames without a temporal
 result use the stock path. Its filters are suppressed on evaluated scenes so FXAA or SMAA cannot soften the
 temporal result again.
+
+### Texture detail in the reduced view
+
+The GPU picks a texture's mip level from the size of a pixel, so a view drawn at 1707x960 reads the levels of 960p and
+no upscaler can bring back what they lack. `vk_scale_texture_bias` lowers the level by log2(render / output width) for
+the draws into the reduced view, on colour textures with mipmaps; `vk_sampler` adds it to the sampler state's own
+bias and keeps one VkSampler per value. Outside the reduced view, and at native quality, it is 0.
+
+Measured on the same patch of near grass at 2560x1440 (mean absolute Laplacian; 47.7 without any filter), 2026-12-23:
+
+| Quality | Without the bias | log2(ratio) | log2(ratio) - 1 |
+|---|---|---|---|
+| DLSS native (DLAA) | 34.2 | - | - |
+| DLSS Quality | 13.0 | 33.5 | 56.5 |
+| DLSS Performance | 10.5 | 30.8 | 48.0 |
+| FSR native | 43.7 | - | - |
+| FSR Quality | 14.1 | 31.1 | 40.5 |
+| FSR Performance | 9.6 | 21.4 | 25.8 |
+
+NVIDIA and AMD recommend log2(ratio) - 1; NVIDIA's guide (3.5) gives log2(ratio) as the upper limit and asks for the
+clarity of the native picture. The extra level drew a grid pattern into this game's grass and doubled its flicker, so
+the runtime uses log2(ratio).
 
 ### Camera mathematics
 
@@ -874,6 +1044,28 @@ size change, two views, cut in one view, duplicates, exact keys, abandoned frame
 objects with a flat high-water mark); `uv run python -m unittest tests.test_temporal_facts` for `--identity`.
 
 **Code.** `runtime/gfx/temporal/object_history.c/.h`; the measurement is `tools/gfx/temporal_facts.py --identity`.
+
+### The store in draw order
+
+`--vk-object-store` selects who keeps those bytes for `vk_objects.c`: 0 the object history above, 1 (the default)
+`vk_objects_store.c`, 2 both, compared at every draw. The answers are the same: the same key, ordinal, limits, cuts and
+frame gaps. Only the order in memory differs. The history puts each 176-byte key in a random slot of a table, twice a
+draw, and `vk_objects.c` does it a third time to count ordinals.
+
+- A generation is filled front to back: the keys of the meshes, the objects, their banks and bytes. Only the table of
+  4-byte slots is cleared at a frame's start.
+- A mesh (the key without the ordinal) is stored once. Its draws are a list by ordinal, and the store counts the ordinal.
+- The mesh is looked for first right after the last one found in the previous frame, then in the table. Its next draws
+  follow its list and compare no key.
+- The camera bank has the same bytes for most draws. They are kept once, and `vk_objects.c` uploads the previous
+  frame's once a job. The budget still counts every slice, so it refuses the same draws.
+- `vk_objects_bind` leaves out draws with a geometry or tessellation stage, which `vk_objects_draw` refuses anyway.
+  The shadow cascades are such draws: they never reach the history.
+
+With 2 a difference is logged once and counted in the end line `vk motion: object store`, and the history's answer is
+drawn. That line also gives the meshes found in draw order, the slices shared and the uploads saved. The gain is not
+measured yet. `gfx-object-store` plays the same 400 frames into both: reordered, new and missing draws, cuts, skipped and
+abandoned frames, missing banks, full budgets.
 
 ### FidelityFX Vulkan
 
@@ -1510,7 +1702,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
 - Memory: the console's GPU reads the CPU's bytes directly; here pools are imported host memory, with device-local
   mirrors on a discrete GPU, or device copies when the driver cannot import (`vk-memory.md`), measured on the court:
   ~21 ms of GPU work a frame read in place over PCIe, ~2 ms with mirrors.
-- Ordering: a full memory barrier wherever a pass ends: correct, coarser than the console.
+- Ordering: a full memory barrier wherever a pass ends: correct, coarser than the console. Between dispatches only where
+  the game asks (`#barriers`).
 - Pipelines earlier runs listed are made on background threads at the start, before their draws
   (`vk-pipelines.md#made-ahead`); the others on the replay thread on first use: with the list the practice route's
   replay thread spent 7-15 ms on pipelines, 186-381 ms without it and with an empty cache (2026-12-08).
@@ -1569,12 +1762,13 @@ and events are written by the GPU as it reaches them; the display shows a presen
   camera from the c5 draw and not the crowd, the host's negative viewport height, no jitter without a consumer or in
   the consumer's first frame, then exactly the crowd, camera, geometry and transparent draws jittered (never the shadow,
   the rectangle, the full-screen pass, post-processing or the HUD), the phase sequence, a small move continuous and a
-  turn a cut, a valid camera without clip control and each refusal (no clear, no c5 writer, a retired texture)
+  turn a cut, a history kept behind the menu, a step without a picture left out of the view, a valid camera without
+  clip control and each refusal (no clear, no c5 writer, a retired texture)
   keeping the picture.
 - The reduced view's arithmetic without a GPU: `gfx-vk-scale-maths` (`runtime/tests/test_vk_scene.c`): a scissor of
   the output in the render's pixels (the whole output the whole render, past the edges clamped, each edge to the
   nearest pixel, a 64-bit right edge, neighbours still touching, the same size unchanged) and the camera's reciprocal
-  size (the display's becomes the render's, within 1e-5; another's stays). `gfx-vk-scale-camera`: a view is taken with
+  size (the display's becomes the render's, within 1e-5; another's stays), and the texture bias. `gfx-vk-scale-camera`: a view is taken with
   its camera known or still to come, refused with an unusable one, another layout or nothing to reduce.
 - A replay of a 600-frame capture (`replay.md`).
 - The live route to the main menu (`docs/dev/game/routes/main-menu-vk.txt`, about 80 s):

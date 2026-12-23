@@ -107,6 +107,58 @@ static void t_blob_zidx(Cpu *c) {
     blob_close(b);
 }
 
+// Raw records with 3 bytes between them, as zstd stores them, and where a joined read must end: one right behind the
+// other, one 200 bytes on, one before the one it follows, an RLE one between.
+static void t_blob_joined(Cpu *c) {
+    (void)c;
+    enum { N = 60, STEP = 700 };
+    char dir[1100], src[1200], side[1200], idx[1200];
+    CHECK(st_folder("blob-joined", dir, sizeof dir));
+    CHECK(plat_mkdir_p(dir));
+    snprintf(src, sizeof src, "%s/source.bin", dir);
+    snprintf(side, sizeof side, "%s/42.side", dir);
+    snprintf(idx, sizeof idx, "%s/42.zidx", dir);
+    static uint8_t s[N * STEP * 2 + 4096], want[N * STEP], got[N * STEP + 16], f[0x48 + N * 24 + 4 + 1200];
+    for (size_t i = 0; i < sizeof s; i++) s[i] = (uint8_t)(i * 7 + (i >> 8) * 13);
+    uint64_t size = 0, loc = 40000;
+    for (int i = 0; i < N; i++) {
+        uint32_t n = i % 9 == 4 ? 1 : 100 + (uint32_t)(i * 37 % 600), kind = i % 17 == 16;
+        loc += i % 11 == 10 ? 200 : i % 7 == 6 ? 0 : 3;
+        if (i == 40) loc = 5;
+        uint64_t at = kind ? 0xa5 : loc;
+        if (kind) memset(want + size, 0xa5, n);
+        else memcpy(want + size, s + loc, n);
+        put64(f + 0x48 + i * 24, size), put64(f + 0x48 + i * 24 + 8, at);
+        put64(f + 0x48 + i * 24 + 16, n | (uint64_t)kind << 32);
+        size += n;
+        if (!kind) loc += n;
+    }
+    uint32_t len = (uint32_t)strlen(src);
+    memcpy(f, "MTFZIDX1", 8);
+    put64(f + 8, 1 | 24ull << 32), put64(f + 0x18, sizeof s), put64(f + 0x20, size), put64(f + 0x28, N);
+    put64(f + 0x30, 1), put64(f + 0x38, sizeof s), put64(f + 0x40, 0x48 + N * 24);
+    memcpy(f + 0x48 + N * 24, &len, 4);
+    memcpy(f + 0x48 + N * 24 + 4, src, len);
+    CHECK(plat_file_write(src, s, sizeof s) && plat_file_write(side, s, 1));
+    CHECK(plat_file_write(idx, f, 0x48 + N * 24 + 4 + len));
+    BlobReader *b = blob_zidx(idx);
+    CHECK(b != NULL);
+    if (!b) return;
+    int bad = 0, over = 0;
+    for (unsigned i = 0; i < 20000; i++) {
+        uint64_t off = i * 7919ull % size, n = 1 + i * 104729ull % (i & 1 ? 900 : size);
+        if (n > size - off) n = size - off;
+        memset(got + n, 0xee, 16);
+        bad += !blob_read(b, off, got, n) || memcmp(got, want + off, n);
+        for (int k = 0; k < 16; k++) over += got[n + k] != 0xee;
+    }
+    CHECK_EQ(blob_read(b, 0, got, size), 1);
+    CHECK(!memcmp(got, want, size));
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(over, 0);   // nothing past what was asked for
+    blob_close(b);
+}
+
 static void t_blob_file(Cpu *c) {
     (void)c;
     char dir[1100], path[1200];
@@ -130,5 +182,6 @@ static void t_blob_file(Cpu *c) {
 const SelfTest st_blob[] = {
     {"blob-file", NULL, t_blob_file},
     {"blob-zidx", NULL, t_blob_zidx},
+    {"blob-joined", NULL, t_blob_joined},
     {NULL, NULL, NULL},
 };

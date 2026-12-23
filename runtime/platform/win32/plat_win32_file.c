@@ -3,6 +3,7 @@
 // (MIT, Copyright (c) 2026 Adrià): wide-character paths converted at the boundary, positioned reads.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winioctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -249,6 +250,29 @@ int plat_system_font(char *out, size_t cap) {
         if (k > 0 && (size_t)k < cap && plat_file_exists(out)) return 1;
     }
     return 0;
+}
+
+// Adapted from SavageWindRecomp runtime/nvn/vulkan/cache_pack.c (cache_pack_on_hard_drive) @
+// a1dbf05a6cf2c54882dba41ea5572589e33629c6 (MIT, Copyright (c) 2026 Revivedx and the Savage Wind Recomp contributors):
+// the volume opened with no access, which needs no rights, and asked for its seek penalty. Changed: UTF-8 paths, and
+// the volume by its own name, so that one mounted in a folder is found too.
+int plat_path_seeks(const char *path) {
+    wchar_t full[MAX_PATH * 2], root[MAX_PATH * 2], volume[64];
+    wchar_t *w = wide(path);
+    DWORD n = w ? GetFullPathNameW(w, MAX_PATH * 2, full, NULL) : 0;
+    free(w);
+    if (!n || n >= MAX_PATH * 2 || !GetVolumePathNameW(full, root, MAX_PATH * 2) ||
+        !GetVolumeNameForVolumeMountPointW(root, volume, 64)) return 0;   // a network folder has none
+    size_t len = wcslen(volume);
+    if (len && volume[len - 1] == L'\\') volume[len - 1] = 0;   // with it the name is the root folder, not the volume
+    HANDLE h = CreateFileW(volume, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    STORAGE_PROPERTY_QUERY q = {.PropertyId = StorageDeviceSeekPenaltyProperty, .QueryType = PropertyStandardQuery};
+    DEVICE_SEEK_PENALTY_DESCRIPTOR d = {0};
+    DWORD got = 0;
+    int ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &d, sizeof d, &got, NULL) && got >= sizeof d;
+    CloseHandle(h);
+    return ok && d.IncursSeekPenalty;
 }
 
 int plat_exe_path(char *out, size_t cap) {

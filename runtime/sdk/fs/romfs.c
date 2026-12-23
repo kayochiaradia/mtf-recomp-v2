@@ -129,7 +129,9 @@ static BlobReader *source(Piece *p) {
 }
 
 int romfs_read(uint64_t off, void *dst, uint64_t n) {
-    memset(dst, 0, n);
+    int whole = 0;   // a piece holds all of it: no byte is left to be 0
+    for (int i = 0; i < g_n && !whole; i++) whole = off >= g_p[i].off && off + n <= g_p[i].off + g_p[i].size;
+    if (!whole) memset(dst, 0, n);
     for (int i = 0; i < g_n; i++) {
         Piece *p = &g_p[i];
         uint64_t lo = off > p->off ? off : p->off;

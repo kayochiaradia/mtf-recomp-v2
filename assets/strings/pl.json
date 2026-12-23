@@ -300,7 +300,7 @@
   "setting.button-glyphs.label": "Ikony przycisków",
   "setting.button-glyphs.help": "Przyciski, które gra wyświetla na ekranie.",
   "setting.button-glyphs.choice.auto": "Automatycznie",
-  "setting.button-glyphs.choice.auto.help": "Ikony kontrolera gracza 1 w chwili uruchomienia gry; ikony konsoli Switch przy kontrolerze Nintendo lub bez kontrolera.",
+  "setting.button-glyphs.choice.auto.help": "Ikony kontrolera lub klawiatury, których używa gracz 1; ikony konsoli Switch przy kontrolerze Nintendo lub bez kontrolera.",
   "setting.button-glyphs.choice.nintendo": "Nintendo",
   "setting.button-glyphs.choice.nintendo.help": "Przyciski konsoli Switch, jak w oryginale, niezależnie od kontrolera.",
   "setting.button-glyphs.choice.xbox": "Xbox",

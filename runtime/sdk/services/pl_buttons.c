@@ -4,9 +4,9 @@
 // Nintendo controllers connect to it). What we do: the project's buttons.ttf draws them by default, and the
 // button-glyphs option (auto by default) shows instead the buttons of the controller in player 1's hands, by function:
 // the game's A is drawn as the button that does A's job (the face-buttons option says which). The font is rewritten
-// in the shared memory's image before the game maps it, never the game's memory; the game sees a font whose character
-// map points elsewhere. The game draws its first icons 0.59 s into the boot and keeps each one it has drawn
-// (measured, docs/research/own-fonts.md), so the family is chosen once, at the start.
+// in the shared memory the runtime serves, never the game's memory; the game sees a font whose character map points
+// elsewhere. The game keeps each icon it has drawn, so when player 1 takes another controller during the run the font is
+// rewritten and the game's own glyph cache reset is asked for (glyph_cache_full).
 #include "pl_buttons.h"
 
 #include <stdio.h>
@@ -290,28 +290,67 @@ void pl_buttons_layout(uint8_t *font, uint32_t size, const PlButtonMap *m, PadLa
         }
 }
 
-// ---- the family of the run
+// ---- the family shown now
 
-// The longest wait for the controllers present at the start: SDL's gamepad layer took up to 5.03 s to start on the
-// test PC. A Bluetooth DualSense appeared 6.63 s after boot despite an empty initial scan at 0.28 s.
-enum { START_WAIT_MS = 8000 };
+// The least time between two families: a change makes the game draw every text again (glyph_cache_full).
+enum { CHANGE_NS = 500000000 };
 
-// Chosen once in pl_buttons_attach, before the observer below is registered (npad.c's lock orders the two); read
-// only afterwards.
-static const char *g_family;
+// Written by pl_buttons_attach before the observer below is registered; then only the game's step reads and writes it
+// (pl_buttons_refresh), but `stale`, which hid's sampling thread sets.
+static struct {
+    const PlButtonMap *map;
+    uint8_t *pristine, *work;   // the font as built, and as shown
+    uint32_t size;
+    PlButtonsWrite write;
+    const char *keys[MAP_TARGETS];
+    const char *family;         // shown; NULL until the first one
+    int position;
+    int stale;                  // atomic: player 1's look changed since it was last read
+    uint64_t changed_ns;        // the last change
+} g;
 
-// Player 1's controller changed during the run: the icons stay (the game keeps each icon it has drawn: a change would
-// mix two families on screen); the log says what the next start shows. On hid's sampling thread; does not block.
+// g.work = the family's glyphs. 0 when it could not be: the Nintendo ones.
+static int draw_family(const char *family, int position) {
+    char why[256];
+    int ok = pl_buttons_apply(g.work, g.pristine, g.size, g.map, family, position, g.keys, why, sizeof why);
+    if (!ok) rt_say("pl: button icons: %s; the Nintendo ones are shown", why);
+    else if (strcmp(family, "keyboard")) pl_buttons_layout(g.work, g.size, g.map, pad_layout_now());
+    g.family = family, g.position = position;
+    return ok;
+}
+
+// On hid's sampling thread; does not block.
 static void on_look(void *ctx) {
     (void)ctx;
-    static const char *told;   // only the sampling thread runs this
-    InputLook l;
-    input_player1_look(&l);
-    const char *now = pl_buttons_family_of(l.family);
-    if (!strcmp(now, told ? told : g_family)) return;
-    told = now;
-    rt_log("pl: player 1 now holds %s; the button icons stay %s for this run (the next start shows %s)",
-           l.family ? l.family : "no controller", g_family, now);
+    __atomic_store_n(&g.stale, 1, __ATOMIC_RELEASE);
+}
+
+int pl_buttons_refresh(uint64_t now_ns) {
+    if (!__atomic_load_n(&g.stale, __ATOMIC_ACQUIRE) || (g.changed_ns && now_ns - g.changed_ns < CHANGE_NS)) return 0;
+    __atomic_store_n(&g.stale, 0, __ATOMIC_SEQ_CST);   // before the look is read: a later change sets it again
+    InputLook look;
+    input_player1_look(&look);
+    if (!look.family) return 0;   // no controller for now: the icons wait for the next one
+    const char *family = pl_buttons_family_of(look.family);
+    int position = look.face == INPUT_FACE_POSITION;
+    if (!strcmp(family, g.family) && position == g.position) return 0;
+    draw_family(family, position);
+    if (!g.write(g.work, g.size)) {   // the game has not been given the fonts yet
+        __atomic_store_n(&g.stale, 1, __ATOMIC_RELEASE);
+        g.family = "";
+        return 0;
+    }
+    g.changed_ns = now_ns;
+    rt_log("pl: button icons: now %s (%s) for player 1's %s", family, position ? "by position" : "by label",
+           look.family);
+    return 1;
+}
+
+// The game's step reads whether its glyph cache is full (recomp/versions.py GLYPH_CACHE_SITES). Full, it waits for the
+// threads that draw glyphs, empties the cache and lays every text out again: what a new set of icons needs.
+// doc: docs/dev/reference/fonts.md#changed-while-the-game-runs
+uint32_t glyph_cache_full(uint32_t full) {
+    return pl_buttons_refresh(plat_now_ns()) && !full ? 1 : full;
 }
 
 static int known_family(const char *opt) {
@@ -322,7 +361,7 @@ static int known_family(const char *opt) {
 }
 
 // doc: docs/dev/reference/fonts.md#chosen-at-start
-void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path) {
+void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path, PlButtonsWrite write) {
     char why[256];
     uint64_t n = 0;
     char *text = (char *)plat_file_read(map_path, &n);
@@ -343,34 +382,23 @@ void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path) {
         opt = "auto";
     }
     int follow = !strcmp(opt, "auto");
-    if (follow) {
-        uint64_t t0 = plat_now_ns();
-        int known = input_wait_start_controllers(START_WAIT_MS);
-        double s = (double)(plat_now_ns() - t0) / 1e9;
-        if (known) rt_log("pl: button icons: the controllers present at the start known after %.2f s", s);
-        else rt_say("pl: button icons: controller discovery timed out after %.1f s; the icons follow the controller "
-                    "player 1 has now", s);
-    }
+    KeyMap km;
+    if (!pad_map_keyboard(cfg_str("keyboard-map"), &km, why, sizeof why)) pad_map_keyboard("default", &km, why, sizeof why);
+    for (int t = 0; t < MAP_TARGETS; t++) g.keys[t] = km.keys[t][0] ? pad_map_key_name(km.keys[t][0]) : NULL;
+    g.map = &map, g.size = size, g.write = write;
+    g.pristine = malloc(size), g.work = malloc(size);   // kept for the run: 100 KB each
+    if (!g.pristine || !g.work) rt_fatal("pl: out of memory for the button icons");
+    memcpy(g.pristine, font, size);
     InputLook look;
     input_player1_look(&look);
     const char *family = follow ? pl_buttons_family_of(look.family) : opt;
     int position = look.face == INPUT_FACE_POSITION;
-    KeyMap km;
-    if (!pad_map_keyboard(cfg_str("keyboard-map"), &km, why, sizeof why)) pad_map_keyboard("default", &km, why, sizeof why);
-    const char *keys[MAP_TARGETS];
-    for (int t = 0; t < MAP_TARGETS; t++) keys[t] = km.keys[t][0] ? pad_map_key_name(km.keys[t][0]) : NULL;
-    uint8_t *pristine = malloc(size);
-    if (!pristine) rt_fatal("pl: out of memory for the button icons");
-    memcpy(pristine, font, size);
-    if (!pl_buttons_apply(font, pristine, size, &map, family, position, keys, why, sizeof why)) {
-        rt_say("pl: button icons: %s; the Nintendo ones are shown", why);
-        family = "nintendo";
-    }
-    free(pristine);
-    if (strcmp(family, "keyboard")) pl_buttons_layout(font, size, &map, pad_layout_now());
-    g_family = family;
-    rt_log("pl: button icons: %s (%s) for player 1's %s, for the whole run", family,
-           position ? "by position" : "by label", look.family ? look.family : "no controller");
-    if (follow && !input_look_observe(on_look, NULL))
-        rt_log("pl: a later change of player 1's controller is not logged (input has no room for another observer)");
+    if (!draw_family(family, position)) family = "nintendo";
+    memcpy(font, g.work, size);
+    rt_log("pl: button icons: %s (%s) for player 1's %s%s", family, position ? "by position" : "by label",
+           look.family ? look.family : "no controller", follow ? "" : ", chosen for the whole run");
+    if (!follow) return;
+    if (!input_look_observe(on_look, NULL))
+        rt_say("pl: the button icons stay these for the run (input has no room for another observer)");
+    __atomic_store_n(&g.stale, 1, __ATOMIC_RELEASE);   // a change between the look above and the observer
 }

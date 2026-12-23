@@ -158,8 +158,38 @@ static VkViewport game_viewport(const VkRec *r, uint32_t i) {
     return v;
 }
 
+// What viewports() worked out last and all it read. Its result in r->vp is changed by the scene's scale and jitter,
+// so a draw that keeps it starts from this copy. doc: docs/dev/reference/vk-backend.md#kept-between-draws
+static struct {
+    uint64_t change;
+    uint32_t width, height, fixn, used, nvp;
+    int on, shadow_hd, lower_left, kept, fixed;
+    const char *vs, *gs;           // read only where a viewport was kept inside the limits: the log line names them
+    VkViewport vp[16];
+    float vp_k[16][4];             // check mode only
+} g_view;
+
+static int same_view(const VkRec *r, uint32_t fixn, uint32_t used, int on, int shadow_hd, const char *vs, const char *gs) {
+    return r->have_viewports && g_view.change == g_changes.view && g_view.width == r->width &&
+           g_view.height == r->height && g_view.fixn == fixn && g_view.used == used && g_view.on == on &&
+           g_view.shadow_hd == shadow_hd && g_view.lower_left == g_lower_left &&
+           (!g_view.kept || (g_view.vs == vs && g_view.gs == gs));
+}
+
+static void note_view(int fixed, int kept, uint32_t fixn) {
+    if (fixed) vp_note(fixn > 1 ? &g_vp_fanout : &g_vp_pushed);
+    if (kept) vp_note(&g_vp_kept);
+}
+
 static void viewports(VkRec *r, uint32_t fixn, uint32_t used, const char *vs, const char *gs) {
-    int on = vk_viewport_fix_set(-1);
+    int on = vk_viewport_fix_set(-1), shadow_hd = r->depth && r->depth->shadow_hd, mode = g_keep[KEEP_VIEWPORTS].mode;
+    int found = mode && same_view(r, fixn, used, on, shadow_hd, vs, gs);
+    if (mode && vk_exec_keep(KEEP_VIEWPORTS, found)) {
+        r->nvp = g_view.nvp;
+        for (uint32_t i = 0; i < g_view.nvp; i++) r->vp[i] = g_view.vp[i];
+        note_view(g_view.fixed, g_view.kept, fixn);
+        return;
+    }
     VkVpLimits lim = vp_limits();
     uint32_t nvp = g_st.nvp ? (uint32_t)g_st.nvp : 1, nsc = g_st.nsc ? (uint32_t)g_st.nsc : 1;
     if (!g_vk.caps.feat.multiViewport) nvp = nsc = 1;
@@ -180,6 +210,12 @@ static void viewports(VkRec *r, uint32_t fixn, uint32_t used, const char *vs, co
         if (corrected) fixed = 1;
         else if (!vk_viewport_clamp(v, &lim) || i >= used) continue;
         else kept = 1;
+        // Every draw of a shadow pass can come here: the text is made once for a pair of programs (their names live
+        // as long as the shaders).
+        static struct { const char *vs, *gs; int corrected; } said[64];
+        unsigned slot = (unsigned)(((uintptr_t)vs >> 4) ^ ((uintptr_t)gs >> 9)) % 64;
+        if (said[slot].vs == vs && said[slot].gs == gs && said[slot].corrected == corrected) continue;
+        said[slot].vs = vs, said[slot].gs = gs, said[slot].corrected = corrected;
         char what[24];
         snprintf(what, sizeof what, "vp %.8s %.8s", vs, gs);
         vk_exec_once(corrected ? "viewport fix" : what, "vk exec: viewport %u (%g,%g %gx%g) past this device's limits "
@@ -189,8 +225,18 @@ static void viewports(VkRec *r, uint32_t fixn, uint32_t used, const char *vs, co
                      "fans out by its viewport mask" : "corrected in the program's last stage, pushed", vs, gs);
     }
     r->nvp = nvp;
-    if (fixed) vp_note(fixn > 1 ? &g_vp_fanout : &g_vp_pushed);
-    if (kept) vp_note(&g_vp_kept);
+    note_view(fixed, kept, fixn);
+    if (!mode) return;
+    if (found && (g_view.nvp != nvp || g_view.fixed != fixed || g_view.kept != kept ||
+                  memcmp(g_view.vp, r->vp, nvp * sizeof *r->vp) || memcmp(g_view.vp_k, r->vp_k, sizeof r->vp_k)))
+        vk_exec_keep_wrong(KEEP_VIEWPORTS);
+    g_view.change = g_changes.view, g_view.width = r->width, g_view.height = r->height;
+    g_view.fixn = fixn, g_view.used = used, g_view.nvp = nvp;
+    g_view.on = on, g_view.shadow_hd = shadow_hd, g_view.lower_left = g_lower_left;
+    g_view.kept = kept, g_view.fixed = fixed, g_view.vs = vs, g_view.gs = gs;
+    memcpy(g_view.vp, r->vp, nvp * sizeof *r->vp);
+    if (mode == KEEP_CHECK) memcpy(g_view.vp_k, r->vp_k, sizeof r->vp_k);
+    r->have_viewports = 1;
 }
 
 // doc: docs/dev/reference/vk-caps.md#viewport-limits
@@ -218,6 +264,31 @@ static VkPipe *draw_pipe(VkGfxKey *k, const VkRec *r) {
         } else vk_exec_once("FXAA off", "vk exec: FXAA off, sampling the scene before HUD composition");
     }
     if (p && !p->pipe && k->vp_fix) k->vp_fix = 0, p = vk_pipe_graphics(k);
+    return p;
+}
+
+// The draw's pipeline and its key (*key, good until the next call). While no state in the key changed and the pass is
+// the one the last draw was in, that draw's are used again; what is not guest state (the viewport correction, FXAA) is
+// asked each time. doc: docs/dev/reference/vk-backend.md#kept-between-draws
+static VkPipe *draw_pipeline(VkRec *r, VkPrimitiveTopology topo, const VkGfxKey **key) {
+    static VkGfxKey k;
+    static struct { VkPipe *p; uint64_t change, pass; VkPrimitiveTopology topo; int minus_one; } last;
+    int mode = g_keep[KEEP_PIPELINE].mode;
+    VkPipe *was = NULL;
+    *key = &k;
+    if (mode) {
+        if (last.p && last.change == g_changes.key && last.pass == vk_exec_passes() && last.topo == topo &&
+            last.minus_one == g_depth_minus_one && k.vp_fix == pushed_fix(&k, r) && k.fxaa_off == vk_fxaa_bypass(&k))
+            was = last.p;
+        if (vk_exec_keep(KEEP_PIPELINE, was != NULL)) return was;
+    }
+    VkGfxKey before;
+    if (was) before = k;
+    VkShader *vs = NULL;
+    VkPipe *p = make_key(&k, r, topo, &vs) ? draw_pipe(&k, r) : NULL;
+    if (was && (was != p || memcmp(&before, &k, sizeof k))) vk_exec_keep_wrong(KEEP_PIPELINE);
+    last.p = p && p->pipe ? p : NULL;
+    last.change = g_changes.key, last.pass = vk_exec_passes(), last.topo = topo, last.minus_one = g_depth_minus_one;
     return p;
 }
 
@@ -313,7 +384,7 @@ static void draw_notes(const VkRec *r, const Draw *d, const VkPipe *p, const VkG
 
 // The draw's viewports, its descriptors, the scene producer told, the quality pass's variant, the pipeline bound in
 // an open pass. The pipeline to draw with; NULL: not drawn (counted).
-static VkPipe *draw_bound(VkRec *r, VkPipe *p, VkGfxKey *k, const Draw *d) {
+static VkPipe *draw_bound(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
     uint32_t fixn = has_viewport_fix(p->stage[2]) ? 16 : k->vp_fix ? 1 : 0, used = p->stage[2] ? 16 : 1;
     viewports(r, fixn, used, p->stage[0] ? p->stage[0]->key : "-",
               p->stage[2] ? p->stage[2]->key : "-");   // before binding: the fan-out program reads r->vp_k
@@ -390,16 +461,15 @@ static void draw(VkRec *r, Draw *d) {
     VkIndPlan ind = {0};
     VkPrimitiveTopology topo;
     if (!draw_wanted(r, d, &ind, &topo)) return;
-    VkGfxKey k;
-    VkShader *vs = NULL;
-    VkPipe *p = make_key(&k, r, topo, &vs) ? draw_pipe(&k, r) : NULL;
+    const VkGfxKey *k;
+    VkPipe *p = draw_pipeline(r, topo, &k);
     if (!p || !p->pipe || vk_exec_skipped_shader(p)) {
         vk_exec_trace_no_pipeline(p);
         g_skipped++;
         return;
     }
-    draw_notes(r, d, p, &k);
-    if (!(p = draw_bound(r, p, &k, d))) return;
+    draw_notes(r, d, p, k);
+    if (!(p = draw_bound(r, p, k, d))) return;
     if (!d->ind && !indices(r, d, &topo)) {   // an indirect draw binds its indices as it records
         vk_trace_log("draw of program %#llx: indices unusable: skipped", (unsigned long long)g_st.program);
         g_skipped++;
@@ -408,11 +478,11 @@ static void draw(VkRec *r, Draw *d) {
     vk_exec_dynamic_state(r, topo);
     vk_exec_bind_vertices(r, p->streams);
     uint32_t inst = d->instances ? d->instances : 1;
-    if (!draw_command(r, p, &k, d, &ind, inst, topo)) return;
-    draw_observed(r, p, &k, d, inst);
+    if (!draw_command(r, p, k, d, &ind, inst, topo)) return;
+    draw_observed(r, p, k, d, inst);
     g_draws++;
     r->draws++;   // completed draws in this job, used to choose the early submission boundary
-    vk_exec_note_recent(g_st.program, p->stage[0] ? p->stage[0]->key : NULL, p->stage[1] ? p->stage[1]->key : NULL, &k);
+    vk_exec_note_recent(g_st.program, p->stage[0] ? p->stage[0]->key : NULL, p->stage[1] ? p->stage[1]->key : NULL, k);
     if (vk_trace_active()) vk_exec_trace_draw(r, d, p, topo, g_draws), vk_trace_pixel(r, g_draws, p->stage[0], p->stage[1]);
 }
 

@@ -13,6 +13,7 @@
 // only says in the log when the window has it.
 #include "desktop.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "base/cfg.h"
@@ -176,11 +177,16 @@ void desktop_start(void) {
 
 void desktop_report(void) {
     uint64_t open = d.open_total + (d.open ? plat_now_ns() - d.opened_ns : 0);
+    uint32_t n[PLAT_DISPLAY_KINDS];
+    char monitors[96] = "monitors that go away are not reported on this system";
+    if (plat_window_display_counts(n))
+        snprintf(monitors, sizeof monitors, "monitor removed %u times, arrived %u, display changes %u",
+                 n[PLAT_DISPLAY_REMOVED], n[PLAT_DISPLAY_ARRIVED], n[PLAT_DISPLAY_CHANGED]);
     rt_log("desktop: the window was open %.1f s; pointer hidden %llu times by a controller and %llu by the mouse "
            "resting (shown again %llu by a movement, %llu by the menu, the focus or the setting); display kept awake "
-           "%.1f s%s; the window took the focus %llu times and lost it %llu",
+           "%.1f s%s; the window took the focus %llu times and lost it %llu; %s",
            open / 1e9, (unsigned long long)d.hides_pad, (unsigned long long)d.hides_still,
            (unsigned long long)d.shown_moved, (unsigned long long)d.shown_rule, d.awake_ns / 1e9,
            plat_display_awake_supported() ? "" : " (not done on this system)", (unsigned long long)d.focus_taken,
-           (unsigned long long)d.focus_lost);
+           (unsigned long long)d.focus_lost, monitors);
 }

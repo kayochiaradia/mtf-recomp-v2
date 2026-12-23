@@ -105,6 +105,10 @@ extern int frame_link_enabled, frame_link_latency;
 #define RT_FRAME_LINK_ON() __builtin_expect(__atomic_load_n(&frame_link_enabled, __ATOMIC_ACQUIRE) || \
                                             __atomic_load_n(&frame_link_latency, __ATOMIC_ACQUIRE), 0)
 void frame_link_input(void);
+// The game's read of a pad asks for a fresh sample first (input-on-read).
+// doc: docs/dev/reference/input.md
+extern int npad_on_read;
+void npad_read(uint32_t npad_id);
 void frame_link_step(void);
 void frame_link_draw(void);
 void frame_link_skip(void);

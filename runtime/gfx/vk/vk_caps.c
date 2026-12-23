@@ -27,6 +27,8 @@ typedef struct {
     VkPhysicalDeviceRobustness2FeaturesEXT robust2;
     VkPhysicalDeviceIndexTypeUint8FeaturesEXT u8;
     VkPhysicalDeviceFaultFeaturesEXT fault;
+    VkPhysicalDeviceMemoryPriorityFeaturesEXT priority;
+    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable;
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix;
     VkPhysicalDeviceShaderFloat8FeaturesEXT fp8;
     VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives;
@@ -76,6 +78,9 @@ static void probe_read(VkPhysicalDevice pd, Probe *p) {
     LINK(robust2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)
     LINK(u8, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES_EXT, VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME)
     LINK(fault, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)
+    LINK(priority, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT, VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME)
+    LINK(pageable, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT,
+         VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME)
     LINK(nvdiag, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DIAGNOSTICS_CONFIG_FEATURES_NV,
          VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME)
     LINK(f13, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, NULL)
@@ -192,6 +197,12 @@ T(t_fault) {
 }
 T(t_nvdiag) { (void)pd; return c->nv_diag = p->nvdiag.diagnosticsConfig; }
 T(t_budget) { (void)pd; return c->memory_budget = has_ext(p, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME); }
+// doc: docs/dev/reference/vk-memory.md#priorities
+T(t_priority) {
+    (void)pd;
+    c->memory_pageable = p->priority.memoryPriority && p->pageable.pageableDeviceLocalMemory;
+    return c->memory_priority = p->priority.memoryPriority;
+}
 T(t_swapchain) { (void)pd; return c->swapchain = has_ext(p, VK_KHR_SWAPCHAIN_EXTENSION_NAME); }
 T(t_r11_blit) {
     (void)p;
@@ -283,6 +294,8 @@ static const Row ROWS[] = {
     {"memory-budget", "VK_EXT_memory_budget (the driver's usage and budget per memory heap)",
      "the memory account shows what the back end holds without the driver's own count; budgets are the heaps' sizes",
      'O', t_budget},
+    {"memory-priority", "VK_EXT_memory_priority (which device memory stays in video memory when it is full)",
+     "the system chooses what leaves video memory when it is full", 'O', t_priority},
     {"r11-blit-dst", "R11G11B10F as a blit destination",
      "draw filtered 2D copies into the packed colour view", 'O', t_r11_blit},
     {"d24s8", "D24_UNORM_S8_UINT as depth attachment and sampled",
@@ -353,7 +366,8 @@ void vk_caps_log(const VkCaps *c) {
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
         {"fsr-matrix", c->fsr_matrix}, {"fsr-matrix-fp8", c->fsr_matrix_fp8}, {"fsr-derivatives", c->fsr_derivatives},
         {"fsr-storage", c->fsr_storage},
-        {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"depth-blit", c->depth_blit}, {"geometry-shader", c->geometry},
+        {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget},
+        {"memory-priority", c->memory_priority}, {"d24s8", c->d24s8}, {"depth-blit", c->depth_blit}, {"geometry-shader", c->geometry},
         {"r11-blit-dst", c->r11_blit_dst}, {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
         {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines},
@@ -396,7 +410,9 @@ static VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR g_derivatives;
 static VkPhysicalDevicePresentIdFeaturesKHR g_ids;
 static VkPhysicalDeviceAntiLagFeaturesAMD g_anti;
 static VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT g_libraries;
-static const char *g_ext[24];
+static VkPhysicalDeviceMemoryPriorityFeaturesEXT g_priority;
+static VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT g_pageable;
+static const char *g_ext[32];
 
 void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, const char ***ext, uint32_t *n_ext, void **features) {
     Probe p;
@@ -480,6 +496,18 @@ void vk_caps_device_setup(VkPhysicalDevice pd, const VkCaps *caps, int fsr, cons
         LINK(g_u8)
     }
     if (caps->memory_budget) g_ext[n++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+    if (caps->memory_priority && cfg_bool("vk-mem-priority")) {
+        g_ext[n++] = VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME;
+        g_priority = (VkPhysicalDeviceMemoryPriorityFeaturesEXT){
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT, NULL, VK_TRUE};
+        LINK(g_priority)
+        if (caps->memory_pageable) {
+            g_ext[n++] = VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME;
+            g_pageable = (VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT){
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT, NULL, VK_TRUE};
+            LINK(g_pageable)
+        }
+    }
     if (caps->device_fault) {
         g_ext[n++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
         g_fault = (VkPhysicalDeviceFaultFeaturesEXT){VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT, NULL, VK_TRUE,

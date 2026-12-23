@@ -33,6 +33,7 @@ from versions import (
     BANNER_TEXT_SITES,
     DRAW_SKIP_SITES,
     FRAME_LIMITERS,
+    GLYPH_CACHE_SITES,
     HUD_WIDTH_SITES,
     LAYER_RECT_SITES,
     LAYER_SHAPE_SITES,
@@ -42,15 +43,21 @@ from versions import (
     SCENE_SCALE_GATES,
     SOUND_GAIN_SITES,
     STEP_FRAME_SITES,
+    STEP_HOLD_SITES,
+    STEP_KIND_SITES,
+    STEP_PART_SITES,
+    STEP_REST_SITES,
     STEP_SCALE_SITES,
     STEP_SECONDS_SITES,
     STEP_TICK_BYPASSES,
     STEP_TICK_SITES,
+    STEP_WHOLE_SITES,
 )
 
 ADD_SUB_IMM = (0x1F800000, 0x11000000)   # (mask, value): add, adds, sub, subs of an immediate, 32 or 64 bits
 CSET = (0xFFFF0FE0, 0x1A9F07E0)           # (mask, value): cset wN, any condition
 FMUL_S = (0xFFE0FC00, 0x1E200800)         # (mask, value): fmul sD, sN, sM
+LDR_W = 0xFFC00000, 0xB9400000         # ldr wD, [xN, #imm]
 CSEL_W = 0xFFE00C00, 0x1A800000        # csel wD, wN, wM, cond
 FMOV_SW = 0xFFFFFC00, 0x1E270000       # fmov sD, wN
 SCVTF_S = 0xFFFFFC00, 0x5E21D800       # scvtf sD, sN
@@ -174,6 +181,41 @@ def _step_frame(m, row):
         m.take('STEP_FRAME_SITES', a)
 
 
+def _step_part(m, row):
+    for off, word, kind, result in row:
+        a = m.at('STEP_PART_SITES', off)
+        w = m.mod.word(a)
+        if w != word:
+            raise PatchError(f'STEP_PART_SITES: {off:#x} is {w:08x}, not {word:08x}')
+        if kind not in STEP_PARTS or not 0 <= result < 31:
+            raise PatchError(f'STEP_PART_SITES: {off:#x}: no kind {kind} for register {result}')
+        m.take('STEP_PART_SITES', a)
+
+
+def _step_hold(m, row):
+    leave, rejoin = (m.at('STEP_HOLD_SITES', off) for off in row)
+    m.bypass('STEP_HOLD_SITES', leave, rejoin)
+
+
+def _step_whole(m, row):
+    speed, calls = row
+    if speed % 4:
+        raise PatchError(f'STEP_WHOLE_SITES: {speed:#x} is not an aligned float')
+    for leave, done in calls:
+        a, b = m.at('STEP_WHOLE_SITES', leave), m.at('STEP_WHOLE_SITES', done)
+        m.bypass('STEP_WHOLE_SITES', a, b)
+        if m.mod.lift(b - 4).kind not in ('bl', 'blr'):
+            raise PatchError(f'STEP_WHOLE_SITES: {done:#x} does not follow a call')
+        m.take('STEP_WHOLE_SITES', b)
+
+
+def _step_kind(m, row):
+    a = m.at('STEP_KIND_SITES', row[0])
+    if m.mod.lift(a).kind != 'op':
+        raise PatchError(f'STEP_KIND_SITES: {row[0]:#x} is not a plain instruction')
+    m.take('STEP_KIND_SITES', a)
+
+
 def _sound_gain(m, row):
     for off, reg, number in row:
         a = m.at('SOUND_GAIN_SITES', off)
@@ -183,6 +225,15 @@ def _sound_gain(m, row):
         if not 0 <= reg < 31 or number % 4:
             raise PatchError(f'SOUND_GAIN_SITES: x{reg} + {number:#x} is not where a sound keeps its number')
         m.take('SOUND_GAIN_SITES', a)
+
+
+def _glyph_cache(m, row):
+    off, result = row
+    a = m.at('GLYPH_CACHE_SITES', off)
+    w = m.mod.word(a)
+    if w & LDR_W[0] != LDR_W[1] or w & 31 != result or result == 31:
+        raise PatchError(f'GLYPH_CACHE_SITES: {off:#x} is not a load of the cache\'s error to w{result} ({w:08x})')
+    m.take('GLYPH_CACHE_SITES', a)
 
 
 def _layer_shape(m, row):
@@ -262,15 +313,19 @@ def _banner_text(m, row):
     m.take('BANNER_TEXT_SITES', m.at('BANNER_TEXT_SITES', off + 4))
 
 
-def _tick_sites(m, row):
+def _tick_sites(m, row, table='STEP_TICK_SITES'):
     for off in row:
-        a = m.at('STEP_TICK_SITES', off)
+        a = m.at(table, off)
         w = m.mod.word(a)
         rd, rn, imm, shifted = w & 31, (w >> 5) & 31, (w >> 10) & 0xFFF, (w >> 22) & 1
         # a counter's step: #1, unshifted, on a general register (31 would be SP, or a cmp/cmn)
         if w & ADD_SUB_IMM[0] != ADD_SUB_IMM[1] or imm != 1 or shifted or rd == 31 or rn == 31:
-            raise PatchError(f'STEP_TICK_SITES: {off:#x} is not an add or sub of #1 on a register ({w:08x})')
-        m.take('STEP_TICK_SITES', a)
+            raise PatchError(f'{table}: {off:#x} is not an add or sub of #1 on a register ({w:08x})')
+        m.take(table, a)
+
+
+def _rest_sites(m, row):
+    _tick_sites(m, row, 'STEP_REST_SITES')
 
 
 def _tick_bypasses(m, row):
@@ -350,6 +405,82 @@ def _step_frame_emit(mod, row):
     return _step_seconds_emit(mod, row, 'step_rate_frame_bits')
 
 
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+# kind of STEP_PART_SITES: (the register file of the result, the runtime's function, its arguments); {r} is the result's
+# register. The player or the ball is in x19: its old speed at +0x20, the ball's phase at +0x40, the 64ths of its pass
+# at +0x41; x23 is what is left of the ball's step.
+_OLD, _PHASE, _USED = ('LD32(c->x[19] + 0x20ull)', '(uint32_t)LD8(c->x[19] + 0x40ull)',
+                       '(uint32_t)LD8(c->x[19] + 0x41ull)')
+STEP_PARTS = {
+    'ease': ('v', 'step_rate_ease_bits', ('VS32({r})',)),
+    'ease4': ('v4', 'step_rate_ease_bits', ('VS32({r})',)),
+    'keep': ('v', 'step_rate_keep_bits', ('VS32({r})',)),
+    'push': ('v', 'step_rate_push_bits', ('VS32({r})',)),
+    'per4': ('v4', 'step_rate_per_bits', ('VS32({r})',)),
+    'part': ('v', 'step_rate_seconds_bits', ('VS32({r})',)),
+    'count': ('v', 'step_rate_count_bits', ('VS32({r})', 'VS32(1)')),
+    'chance': ('x', 'step_rate_chance', ('(uint32_t)c->x[{r}]',)),
+    'record': ('x', 'step_rate_record', ('(uint32_t)c->x[{r}]', '(uint32_t)c->x[9]')),
+    'replay': ('x', 'step_rate_replay', ('(uint32_t)c->x[{r}]',)),
+    'again': ('x', 'step_rate_again', ('(uint32_t)c->x[{r}]',)),
+    'begin': ('x', 'step_rate_begin', ('(uint32_t)c->x[{r}]',)),
+    'walk-speed': ('v', 'step_rate_walk_speed', (_OLD, 'VS32({r})')),
+    'walk-place': ('v', 'step_rate_walk_place', ('VS32({r})', 'VS32(0)', _OLD, 'VS32(1)')),
+    'walk-cut': ('v', 'step_rate_walk_cut', ('VS32({r})', _OLD, 'VS32(1)')),
+    'ball-wait': ('x', 'step_rate_ball_wait', ('(uint32_t)c->x[{r}]', _USED)),
+    'ball-owed': ('x', 'step_rate_ball_owed', ('(uint32_t)c->x[{r}]', '(uint32_t)c->x[23]')),
+    'ball-used': ('x', 'step_rate_ball_used', ('(uint32_t)c->x[{r}]',)),
+    'ball-moved': ('v', 'step_rate_ball_moved', ('VS32({r})', _USED)),
+    'ball-still': ('x', 'step_rate_ball_still', ('(uint32_t)c->x[{r}]', _PHASE, _USED)),
+}
+
+
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+# The instruction, then its result for a part of a game step.
+def _step_part_emit(mod, row):
+    for off, _, kind, r in row:
+        regs_, name, args = STEP_PARTS[kind]
+        call = f'{name}({", ".join(a.format(r=r) for a in args)})'
+        out = (f'{{ uint32_t k = {call}; VW(vu32, 1, {r}, (vu32){{}} + k); }}' if regs_ == 'v4' else
+               f'c->{regs_}[{r}] = {call};')
+
+        proto = f'{name}({", ".join(["uint32_t"] * len(args))})'
+
+        def store(code, out=out, proto=proto):
+            return f'{code} {{ extern uint32_t {proto}; {out} }}'
+        yield mod.base + off, Site(store=store)
+
+
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+# A pass of the ball's step that ends no game step passes by the hold's countdown while it runs.
+def _step_hold_emit(mod, row):
+    leave, rejoin = (mod.base + off for off in row)
+    yield leave, Site(rejoin=rejoin, before=lambda spill: (
+        '    { extern int step_rate_ball_holds(uint32_t, uint32_t, uint32_t); if (step_rate_ball_holds('
+        f'(uint32_t)LD8(c->x[19] + 0x199ull), {_PHASE}, {_USED})) {{ goto L_{rejoin:x}; }} }}'))
+
+
+# doc: docs/dev/reference/frame-pipeline.md#whole-steps
+def _step_whole_emit(mod, row):
+    speed = hx(mod.base + row[0])
+    for leave, done in row[1]:
+        r = mod.base + done
+        yield mod.base + leave, Site(rejoin=r, before=lambda spill, r=r: (
+            '    { extern int step_rate_whole_begin(uint32_t *); '
+            f'if (step_rate_whole_begin((uint32_t *)(uintptr_t){speed})) {{ goto L_{r:x}; }} }}'))
+        yield r, Site(before=lambda spill: ('    { extern void step_rate_whole_end(uint32_t *); '
+                                            f'step_rate_whole_end((uint32_t *)(uintptr_t){speed}); }}'))
+
+
+# doc: docs/dev/reference/frame-pipeline.md#ordinary-matches
+def _step_kind_emit(mod, row):
+    adventure, special, kind, mode, flags_, replay = (hx(mod.base + off) for off in row[1:])
+    yield mod.base + row[0], Site(before=lambda spill: (
+        '    { extern void step_rate_kind(uint64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t); '
+        'step_rate_kind('
+        f'LD64({adventure}), LD64({special}), LD32({kind}), LD32({mode}), LD16({flags_}), LD8({replay})); }}'))
+
+
 # doc: docs/dev/reference/audio.md#sound-groups
 # The volume loaded for a sound times the gain of the group its number is in.
 def _sound_gain_emit(mod, row):
@@ -358,6 +489,15 @@ def _sound_gain_emit(mod, row):
             return ('{ extern uint32_t sound_group_gain_bits(uint32_t, uint32_t); '
                     + FLOAT_LOAD.sub(rf'\1sound_group_gain_bits(\2, LD32(c->x[{reg}] + {hx(number)}))', code) + ' }')
         yield mod.base + off, Site(store=store)
+
+
+# doc: docs/dev/reference/fonts.md#changed-while-the-game-runs
+# The glyph cache's error, then the runtime's answer: full after a change of the button icons.
+def _glyph_cache_emit(mod, row):
+    off, result = row
+    yield mod.base + off, Site(store=lambda code: (
+        f'{code} {{ extern uint32_t glyph_cache_full(uint32_t); c->x[{result}] = '
+        f'glyph_cache_full((uint32_t)c->x[{result}]); }}'))
 
 
 # doc: docs/dev/reference/vi.md#wide-pictures
@@ -447,6 +587,18 @@ def _tick_sites_emit(mod, row):
         yield a, Site(words=(mod.word(a) & ~(0x1FFF << 10),), wrap=_tick_wrap)
 
 
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+# The same for a counter whose resting value acts: there the game's instruction runs on every step.
+def _rest_sites_emit(mod, row):
+    for off in row:
+        a = mod.base + off
+        w = mod.word(a)
+        live = f'(int32_t)c->x[{(w >> 5) & 31}] {">" if w >> 30 & 1 else ">="} 0'
+        yield a, Site(words=(w & ~(0x1FFF << 10),), wrap=lambda repl, orig, live=live: (
+            f'    {{ extern int rt_step_tick; if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED) && {live}) '
+            f'{{ {repl} }} else {{ {orig} }} }}'))
+
+
 # doc: docs/dev/reference/frame-pipeline.md#step-counters
 # A stretch of step-counting code a step that begins no game step passes by.
 def _tick_bypasses_emit(mod, row):
@@ -469,7 +621,14 @@ TABLES = (
     ('STEP_SCALE_SITES', STEP_SCALE_SITES, _step_scale, 'step_scale_sites', len, _step_scale_emit),
     ('STEP_SECONDS_SITES', STEP_SECONDS_SITES, _step_seconds, 'step_seconds_sites', len, _step_seconds_emit),
     ('STEP_FRAME_SITES', STEP_FRAME_SITES, _step_frame, 'step_frame_sites', len, _step_frame_emit),
+    ('STEP_PART_SITES', STEP_PART_SITES, _step_part, 'step_part_sites', len, _step_part_emit),
+    ('STEP_REST_SITES', STEP_REST_SITES, _rest_sites, 'step_rest_sites', len, _rest_sites_emit),
+    ('STEP_HOLD_SITES', STEP_HOLD_SITES, _step_hold, 'step_hold_sites', lambda row: 1, _step_hold_emit),
+    ('STEP_WHOLE_SITES', STEP_WHOLE_SITES, _step_whole, 'step_whole_sites', lambda row: 2 * len(row[1]),
+     _step_whole_emit),
+    ('STEP_KIND_SITES', STEP_KIND_SITES, _step_kind, 'step_kind_sites', lambda row: 1, _step_kind_emit),
     ('SOUND_GAIN_SITES', SOUND_GAIN_SITES, _sound_gain, 'sound_gain_sites', len, _sound_gain_emit),
+    ('GLYPH_CACHE_SITES', GLYPH_CACHE_SITES, _glyph_cache, 'glyph_cache_sites', lambda row: 1, _glyph_cache_emit),
     ('LAYER_SHAPE_SITES', LAYER_SHAPE_SITES, _layer_shape, 'layer_shape_sites',
      lambda row: 2 * len(row), _layer_shape_emit),
     ('LAYER_RECT_SITES', LAYER_RECT_SITES, _layer_rect, 'layer_rect_sites', len, _layer_rect_emit),

@@ -1397,7 +1397,7 @@ static void t_choices(Cpu *c) {
     // automatic: the order of connection (the console's)
     npad_test_reset();
     app_setup();
-    npad_choices_settle(0);
+    npad_choices_settle();
     npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
     CHECK(on_npad(0, "pad A") && on_npad(1, "pad B"));
     npad_device_remove(d[0]), npad_device_remove(d[1]);
@@ -1409,7 +1409,7 @@ static void t_choices(Cpu *c) {
     npad_device_add(d[0], NPAD_JOIN_OWN);
     CHECK(on_npad(1, "pad A") && hid_npad_style(0) == 0);
     npad_device_add(d[3], NPAD_JOIN_OWN);
-    npad_choices_settle(0);
+    npad_choices_settle();
     CHECK(on_npad(0, "pad X") && on_npad(1, "pad A"));
     CHECK_EQ(tp[3].player, 1);
     CHECK_EQ(tp[0].player, 2);
@@ -1436,7 +1436,7 @@ static void t_choices(Cpu *c) {
     npad_choose(2, NPAD_CHOICE_DEVICE, IDS[4]);
     npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
     CHECK(on_npad(0, "pad A") && on_npad(2, "pad B") && hid_npad_style(1) == 0);
-    npad_choices_settle(0);
+    npad_choices_settle();
     CHECK(on_npad(0, "pad A") && on_npad(1, "pad B") && hid_npad_style(2) == 0);
     // pad Z connects later: its npad is held, so it takes the next free one; from then on No2 is kept for it
     npad_device_add(d[4], NPAD_JOIN_OWN);
@@ -1457,7 +1457,7 @@ static void t_choices(Cpu *c) {
     PadDevice *kb = test_pad("keys", &kt);
     snprintf(kb->id, sizeof kb->id, "keyboard");
     npad_device_add(kb, NPAD_JOIN_OWN);   // input_start adds the keyboard before the gamepads are found
-    npad_choices_settle(0);
+    npad_choices_settle();
     npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
     CHECK(on_npad(2, "keys") && on_npad(0, "pad A") && on_npad(3, "pad B") && hid_npad_style(1) == 0);
     npad_device_remove(kb), npad_device_remove(d[0]), npad_device_remove(d[1]);
@@ -1466,7 +1466,7 @@ static void t_choices(Cpu *c) {
     npad_test_reset();
     app_setup();
     npad_choose(1, NPAD_CHOICE_NONE, NULL);
-    npad_choices_settle(0);
+    npad_choices_settle();
     npad_device_add(kb, NPAD_JOIN_PLAYER1);
     CHECK_EQ(hid_npad_style(0), 0);
     npad_device_add(d[0], NPAD_JOIN_OWN);
@@ -1519,9 +1519,7 @@ static void t_look(Cpu *c) {
     PadDevice *kbd = pad_keyboard_new("default");
     npad_device_add(kbd, NPAD_JOIN_PLAYER1);
     npad_tick(0);
-    CHECK_EQ(input_wait_start_controllers(0), 0);
-    npad_choices_settle(1);
-    CHECK_EQ(input_wait_start_controllers(5), 0);   // only the idle feeder after the first SDL scans
+    npad_choices_settle();
     CHECK_EQ(calls, 1);
     CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
     input_player1_look(&l);
@@ -1534,20 +1532,34 @@ static void t_look(Cpu *c) {
     PadDevice *d = pad_gamepad_new(&ds->d, &src, GP_FACE_LABEL);
     npad_device_add(d, NPAD_JOIN_OWN);
     npad_tick(4 * MS);
-    CHECK_EQ(input_wait_start_controllers(0), 1);   // the late physical pad is now the first player
     CHECK_EQ(calls, 2);
     CHECK(look_is("DualSense", 0, 0));
     npad_tick(8 * MS);
     CHECK_EQ(calls, 2);
+    // the look follows the hands: a key shows the keyboard while the DualSense stays No1's controller, held keys and a
+    // round without a new press change nothing, the pad's next press shows the pad
+    plat_key_set(PLAT_KEY_ENTER, 1);
+    npad_tick(9 * MS);
+    CHECK_EQ(calls, 3);
+    CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0) && npad_player1_device() == d);
+    sy.r.raw.buttons = 1u << GP_SOUTH;
+    npad_tick(10 * MS);   // both held: the last one pressed
+    npad_tick(10 * MS + MS / 2);
+    CHECK_EQ(calls, 4);
+    CHECK(look_is("DualSense", 0, 0));
+    plat_keys_release();
+    sy.r.raw.buttons = 0;
+    npad_tick(11 * MS);
+    CHECK_EQ(calls, 4);
     // it goes: no controller on No1 (the game asks for one), then a key makes the keyboard player 1 again
     npad_device_remove(d);
     npad_tick(12 * MS);
-    CHECK_EQ(calls, 3);
+    CHECK_EQ(calls, 5);
     CHECK(look_is(NULL, 0, 0));
     plat_key_set(PLAT_KEY_ENTER, 1);
     npad_tick(14 * MS);
     plat_keys_release();
-    CHECK_EQ(calls, 4);
+    CHECK_EQ(calls, 6);
     CHECK(look_is(PAD_FAMILY_KEYBOARD, 0, 0));
     // a Joy-Con pair: player 1; the game splits it (its left Joy-Con, sideways), then merges it again
     GpSource ps = {.ctx = &sp, .read = sy_read, .rumble = sy_rumble, .lights = sy_lights};
@@ -1562,33 +1574,12 @@ static void t_look(Cpu *c) {
     CHECK_EQ(hid_npad_merge(0, to), 0);
     npad_tick(24 * MS);
     CHECK(look_is("Joy-Con pair", 0, 0));
-    CHECK_EQ(calls, 7);
+    CHECK_EQ(calls, 9);
     npad_device_remove(jp), npad_device_remove(kbd);
     npad_tick(28 * MS);
     CHECK(look_is(NULL, 0, 0));
-    CHECK_EQ(calls, 8);
-    CHECK_EQ(input_wait_start_controllers(0), 1);
+    CHECK_EQ(calls, 10);
     npad_test_reset();
-    TestPad keys;
-    PadDevice *feeder = test_pad("keyboard feeder", &keys);
-    feeder->family = PAD_FAMILY_KEYBOARD;
-    app_setup();
-    npad_device_add(feeder, NPAD_JOIN_PLAYER1);
-    npad_choices_settle(1);
-    npad_tick(0);
-    CHECK_EQ(input_wait_start_controllers(0), 0);
-    keys.s.buttons = PAD_A;
-    npad_tick(4 * MS);
-    keys.s.buttons = 0;
-    npad_tick(8 * MS);
-    CHECK_EQ(input_wait_start_controllers(0), 1);   // even a released mapped key identifies the keyboard
-    npad_test_reset();
-    app_setup();
-    npad_device_add(feeder, NPAD_JOIN_PLAYER1);
-    npad_choices_settle(0);   // SDL disabled or unavailable
-    CHECK_EQ(input_wait_start_controllers(0), 1);
-    npad_test_reset();
-    free(feeder);
     pad_gamepad_free(d), pad_gamepad_free(jp);
     free(kbd->state), free(kbd);
     free(script->state), free(script);
@@ -1848,6 +1839,137 @@ static void t_order(Cpu *c) {
     npad_test_reset();
 }
 
+// input-on-read: rounds made for the game's reads between the 4 ms ones. Times in ms from 1000.
+static uint64_t sampling_of(int i) {
+    Common e;
+    return newest(i, 0x28, &e) ? e.sampling : 0;
+}
+static uint64_t buttons_of(int i) {
+    Common e;
+    return newest(i, 0x28, &e) ? e.buttons : UINT64_MAX;
+}
+static void t_on_read(Cpu *c) {
+    (void)c;
+    int was = npad_on_read;
+    npad_test_reset();
+    npad_on_read = 1;
+    TestPad a, b;
+    PadDevice *d[2] = {test_pad("pad 1", &a), test_pad("pad 2", &b)};
+    npad_device_add(d[0], NPAD_JOIN_OWN), npad_device_add(d[1], NPAD_JOIN_OWN);
+    app_setup();
+    const uint64_t T = 1000 * MS;
+    // a game that never reads: a tap lives one round, as without the option
+    a.s.buttons = PAD_A;
+    npad_tick(T);
+    a.s.buttons = 0;
+    npad_tick(T + 4 * MS);
+    CHECK_EQ(buttons_of(0), 0);
+    // the read sees what the device has now, in the next sample; a read just after shares it
+    uint64_t n = sampling_of(0);
+    a.s.buttons = PAD_B;
+    CHECK_EQ(npad_read_at(T + 5 * MS, 0), 1);
+    CHECK_EQ(buttons_of(0), PAD_B);
+    CHECK_EQ(sampling_of(0), n + 1);
+    CHECK_EQ(npad_read_at(T + 5 * MS + MS / 4, 1), 0);
+    CHECK_EQ(sampling_of(0), n + 1);
+    CHECK_EQ(sampling_of(1), n + 1);
+    a.s.buttons = 0;
+    npad_tick(T + 8 * MS);
+    CHECK_EQ(sampling_of(0), n + 2);
+    CHECK_EQ(npad_read_at(T + 21 * MS, 0), 1);
+    CHECK_EQ(npad_read_at(T + 21 * MS, 1), 0);
+    CHECK_EQ(buttons_of(0), 0);
+    // taps of both players between two reads: rounds pass, each is there for its own player's read, once
+    a.s.buttons = PAD_A, b.s.buttons = PAD_X;
+    npad_tick(T + 24 * MS);
+    a.s.buttons = b.s.buttons = 0;
+    npad_tick(T + 28 * MS), npad_tick(T + 32 * MS);
+    CHECK_EQ(npad_read_at(T + 37 * MS, 0), 1);
+    CHECK_EQ(buttons_of(0), PAD_A);
+    npad_tick(T + 37 * MS + MS / 8);             // a round before the lifted reader loads the sample
+    CHECK_EQ(buttons_of(0), PAD_A);
+    CHECK_EQ(npad_read_at(T + 38 * MS, 0), 1);   // the same step reads again
+    CHECK_EQ(buttons_of(0), PAD_A);
+    CHECK_EQ(npad_read_at(T + 38 * MS, 1), 0);
+    CHECK_EQ(buttons_of(1), PAD_X);
+    CHECK_EQ(npad_read_at(T + 54 * MS, 0), 1);   // the next step
+    CHECK_EQ(buttons_of(0), 0);
+    CHECK_EQ(npad_read_at(T + 54 * MS + MS / 8, 1), 1);   // sharing would show player 2's tap a second time
+    CHECK_EQ(buttons_of(1), 0);
+    // a clock read before another thread's round does not take time back
+    npad_tick(T + 60 * MS);
+    n = sampling_of(0);
+    CHECK_EQ(npad_read_at(T + 59 * MS, 0), 1);
+    CHECK_EQ(sampling_of(0), n + 1);
+    // held by an applet: nothing is kept for later, and a read makes no round
+    a.s.buttons = PAD_A;
+    npad_applet_hold(1);
+    npad_tick(T + 64 * MS);
+    CHECK_EQ(npad_read_at(T + 65 * MS, 0), 0);
+    a.s.buttons = 0;
+    npad_tick(T + 68 * MS);
+    npad_applet_hold(0);
+    CHECK_EQ(npad_read_at(T + 70 * MS, 0), 1);
+    CHECK_EQ(buttons_of(0), 0);
+    // the motion samples stay with the sampling rounds: one every 5 ms, whatever the reads
+    a.s.motion_valid = 1, a.s.motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0}};
+    hid_npad_six_axis(0x00000003u, 1);
+    SixAxisState s;
+    npad_tick(T + 100 * MS);
+    CHECK(newest_six(0, 0x1758, &s));
+    int64_t first = s.sampling;
+    for (uint64_t k = 1; k <= 20; k++) {
+        CHECK_EQ(npad_read_at(T + (100 + 5 * k) * MS - 2 * MS, 0), 1);
+        npad_tick(T + (100 + 5 * k) * MS);
+    }
+    CHECK(newest_six(0, 0x1758, &s) && s.sampling == first + 20 && s.delta_ns == 5 * (int64_t)MS);
+    npad_device_remove(d[0]), npad_device_remove(d[1]);
+    npad_test_reset();
+    npad_on_read = was;
+    free(d[0]), free(d[1]);
+}
+
+// The bounded wait for the gamepads' thread, and which slow calls the log says.
+static GpAsk g_ask;
+static int g_wakes;
+static void ask_answer(void) { g_wakes++, gp_answer(&g_ask, g_ask.want, plat_now_ns()); }
+static void ask_ignore(void) { g_wakes++; }
+static void t_ask(Cpu *c) {
+    (void)c;
+    g_ask = (GpAsk){0}, g_wakes = 0;
+    CHECK(gp_ask(&g_ask, ask_answer) && g_wakes == 1 && !gp_ask_waits(&g_ask));
+    g_ask.at_ns = plat_now_ns() + 1000 * MS;   // a reading that stays young
+    CHECK(gp_ask(&g_ask, ask_answer) && g_wakes == 1);
+    // no answer: one wait of the bound, then none until the thread answers
+    g_ask.at_ns = 0;
+    uint64_t t0 = plat_now_ns();
+    CHECK(!gp_ask(&g_ask, ask_ignore));
+    CHECK(plat_now_ns() - t0 >= GP_ASK_WAIT_NS);
+    CHECK(gp_ask_waits(&g_ask) && g_ask.late_ns);
+    uint64_t late = g_ask.late_ns;
+    CHECK(!gp_ask(&g_ask, ask_ignore) && g_ask.late_ns == late && g_wakes == 3);
+    CHECK(gp_answer(&g_ask, g_ask.want, plat_now_ns()) >= GP_ASK_WAIT_NS);
+    CHECK(!g_ask.late_ns && !gp_ask_waits(&g_ask));
+    CHECK_EQ(gp_answer(&g_ask, g_ask.want, plat_now_ns()), 0);
+
+    static GpSlow slow;
+    static const char *const NAMES[2] = {"one", "two"};
+    uint32_t unsaid = 9;
+    slow = (GpSlow){0};
+    CHECK(!gp_slow(&slow, NAMES[0], GP_SLOW_NS - 1, 5000 * MS, &unsaid));
+    CHECK(gp_slow(&slow, NAMES[0], GP_SLOW_NS, 5000 * MS, &unsaid) && unsaid == 0);
+    CHECK(!gp_slow(&slow, NAMES[0], GP_SLOW_NS, 5001 * MS, &unsaid));
+    CHECK(!gp_slow(&slow, NAMES[0], GP_SLOW_NS, 5999 * MS, &unsaid));
+    CHECK(gp_slow(&slow, NAMES[1], GP_SLOW_NS, 5999 * MS, &unsaid) && unsaid == 0);
+    CHECK(gp_slow(&slow, NAMES[0], GP_SLOW_NS, 6000 * MS, &unsaid) && unsaid == 2);
+    char many[60][4];
+    for (int i = 0; i < 60; i++) {   // more names than rows: the last row is everyone else's
+        snprintf(many[i], sizeof many[i], "n%d", i);
+        gp_slow(&slow, many[i], GP_SLOW_NS, 7000 * MS, &unsaid);
+    }
+    CHECK(gp_slow(&slow, NAMES[0], GP_SLOW_NS, 7500 * MS, &unsaid) && unsaid == 0);
+}
+
 const SelfTest st_input[] = {
     {"input-session-order", NULL, t_order},
     {"input-filter-disconnect", NULL, t_filter_disconnect},
@@ -1867,5 +1989,7 @@ const SelfTest st_input[] = {
     {"input-hid-service", NULL, t_hid_service},
     {"input-choices", NULL, t_choices},
     {"input-look", NULL, t_look},
+    {"input-on-read", NULL, t_on_read},
+    {"input-ask", NULL, t_ask},
     {NULL, NULL, NULL},
 };

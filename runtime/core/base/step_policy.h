@@ -1,15 +1,16 @@
 // game-speed = realtime: how many steps of the game go by for each picture (1: 60 pictures a second, 2: 30, 3: 20,
 // 4: 15), from what the steps cost; with a frame-rate cap above 60, first the match's steps a second (the cap's, then
-// each lower rate of the menu, then 60) before the pictures every 2 to 4 steps. Pure: the caller gives each step's
-// times.
+// each lower rate of the menu with finer ones between them, then 60) before the pictures every 2 to 4 steps. Pure: the
+// caller gives each step's times.
 // doc: docs/dev/reference/frame-pipeline.md#policy
 #pragma once
 #include <stdint.h>
 
-enum { STEP_POLICY_MAX = 4, STEP_POLICY_HIST = 120, STEP_POLICY_LEVELS = 16 };
+enum { STEP_POLICY_MAX = 4, STEP_POLICY_HIST = 120, STEP_POLICY_LEVELS = 56 };
 
 typedef struct {
     int rate, iv;   // the match's steps a second (60 elsewhere), one picture every iv steps
+    int fine;       // a rate of the policy's own between two of the menu's
 } StepLevel;
 
 typedef struct {
@@ -41,8 +42,8 @@ void step_policy_reset(StepPolicy *p, int floor);
 // The cap changed: the interval at least the new floor, the history kept.
 void step_policy_floor(StepPolicy *p, int floor);
 // The cap changed to cap pictures a second (30, 60 or a rate above 60; rates: the menu's rates above 60, any order):
-// the ladder from the cap down. The level stays where the new ladder still has it; one faster than the new cap's comes
-// down to it at once. The history kept.
+// the ladder from the cap down, those rates with finer ones between them. The level stays where the new ladder still has
+// it, or goes to the next slower one; one faster than the new cap's comes down to it at once. The history kept.
 void step_policy_cap(StepPolicy *p, int cap, const int *rates, int n);
 // A step ended. busy: its work (ns, the clock's wait left out); real: its time since the step before ended (busy and
 // the wait); pictured: it showed a picture. Only steps run at the level's rate count (the caller feeds the steps outside

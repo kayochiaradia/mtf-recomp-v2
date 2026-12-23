@@ -131,6 +131,107 @@ STEP_SCALE_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": (0x1018FD4, 0x10
 STEP_SECONDS_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": ((0x11EB1D4, 9), (0x11EB798, 9))}
 
 
+# What in the match moves by the step and is no counter of #1 (packet H, read in the code on 2026-12-23): above 60 steps
+# a second it ran N/60 times too fast, or never moved. At each site the runtime gives the instruction's result for the
+# part of a game step this step is worth, w: 'ease' a factor of x += k (target - x), 1 - (1 - k)^w ('ease4' in four
+# lanes); 'keep' one of x = k x, k^w; 'push' what is added beside a keep of 0.9; 'part' an amount a step, x w; 'count'
+# int(n + speed), once a game step; 'chance' a draw out of 100, once a game step; the walk's and the ball's own beside
+# them. At 60 each gives the game's own bits. Offsets in the 1.1.1 NRO (numbers): (the instruction, its word, the kind,
+# the result's register).
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+STEP_PART_SITES: dict[str, tuple[tuple[int, int, str, int], ...]] = {"250a510a934129cb38e930c9a29082b697fd76c4": (
+    # the server's walk along the line before the toss (NRO+0x1069680): the speed becomes 0.7 x itself + the stick x
+    # 0.000787, the place moves by it, and 0.85 of what the end of the line cut comes off the speed (the old one is at
+    # +0x20 of the player, x19)
+    (0x10698FC, 0x1F020461, 'walk-speed', 1),
+    (0x1069918, 0x1E202823, 'walk-place', 3),
+    (0x1069994, 0x1E233800, 'walk-cut', 0),
+    # the pull of a player into the court's bounds: place += 0.05 x (bound - place)
+    (0x106F46C, 0x4E040D02, 'ease4', 2),
+    # the steps a player has spent in a state (+0x78) and a scene object's (+0xB8), and the frame of a ball's
+    # pattern: int(count + the game-speed float), which never moves for a part of a step
+    (0x106A150, 0x1E212800, 'count', 0),
+    (0x10590EC, 0x1E212800, 'count', 0),
+    (0x1085AA4, 0x1E212800, 'count', 0),
+    # the distance a strong ball pushed a player back (+0xF8, added to while +0x29C or +0x2A0 runs)
+    (0x106DD70, 0x1E21C021, 'part', 1),
+    # the match camera's follow: one factor for its place, direction and field of view, where its ten ways join; its
+    # colours
+    (0x10445FC, 0xAD408EC2, 'ease', 1),
+    (0x1045BF0, 0x1E27036D, 'ease', 13),
+    # a player's head turned to the ball: 0.9 x the angle + a tenth of the new one
+    (0x104F770, 0x1E270102, 'keep', 2),
+    (0x104F7F8, 0x1E21BC00, 'push', 0),
+    (0x104F7FC, 0x1E270101, 'keep', 1),
+    (0x104BE00, 0x1E203901, 'keep', 9),
+    (0x104BEAC, 0x1E21BC00, 'push', 0),
+    (0x104BEB0, 0x1E270101, 'keep', 1),
+    (0x1050278, 0x1E270102, 'keep', 2),
+    (0x1050508, 0x1E270102, 'keep', 2),
+    # fades by a tenth a step, and one character's own animation (its rate eased, its frame)
+    (0x104C480, 0x1E270101, 'part', 1),
+    (0x104C4DC, 0x1E270101, 'part', 1),
+    (0x105317C, 0x1E270161, 'part', 1),
+    (0x1050CD8, 0x1E270121, 'part', 1),
+    (0x104F554, 0x1E270123, 'ease', 3),
+    (0x104F598, 0x2D5206A0, 'part', 0),
+    # the wait of the ball after a contact (NRO+0x1081B40): to the end of the game step it touched in, less what is left
+    # of this step, which is dropped too
+    (0x1084480, 0x1A8B03E9, 'ball-wait', 9),
+    (0x1084494, 0x4B0903E8, 'ball-owed', 8),
+    # the ball at rest (181 game steps still end it), in the ball's step and in the special modes' (NRO+0xE495D0): asked
+    # of whole steps only, so never; the used 64ths, the distance, the count
+    (0x10841F4, 0x39410508, 'ball-used', 8),
+    (0x1084218, 0x1E21C021, 'ball-moved', 1),
+    (0x108425C, 0x11000508, 'ball-still', 8),
+    # every animation of the HUD's layouts but those that take the game speed (NRO+0x11CE260), and the player of the
+    # simple animations of a court's props (0xC75D6C)
+    (0x11CE2C4, 0x1E2E1008, 'part', 8),
+    (0xC75E70, 0x1E2E1001, 'part', 1),
+    (0xC75E9C, 0x1E2E1001, 'part', 1),
+    # hair and cloth (NRO+0x1144C00, two shapes of it): the length of a step, the speed of the root (its move x 60, in
+    # four lanes) and what a part of the step keeps of a speed
+    (0x1145CD8, 0x1E270101, 'part', 1),
+    (0x1146798, 0x1E270101, 'part', 1),
+    (0x1145C90, 0x4E040D06, 'per4', 6),
+    (0x1146750, 0x4E040D22, 'per4', 2),
+    (0x1145F54, 0x1E227821, 'keep', 1),
+    (0x11469F4, 0x1E227821, 'keep', 1),
+    # the replay between points runs the match again from a kept state: the number of each step it keeps, and the number
+    # it goes back to; the second of two steps a frame when a replay runs fast (0x103A560)
+    # and the match step's start, for the first step after a pause
+    (0x103A5E8, 0x2A1303E0, 'again', 0),
+    (0x103B4E8, 0x2A0003F3, 'begin', 19),
+    (0x103BB8C, 0xB9004148, 'record', 8),
+    (0x10DDF7C, 0xB900414B, 'replay', 11),
+    # a computer player's chance, a step, of a move
+    (0x10BB394, 0x1B0BA549, 'chance', 9),
+)}
+
+
+# Counters whose resting value does something: a sub of #1 below 1 (0 - 1 is the branch that leaves), an add of #1 below
+# 0 (-1 + 1 is the start). Like STEP_TICK_SITES, but at rest the game's instruction runs on every step.
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+STEP_REST_SITES: dict[str, tuple[int, ...]] = {"250a510a934129cb38e930c9a29082b697fd76c4": (
+    # NRO+0x104A040, the match's delayed sounds
+    0x104A058, 0x104A0A4, 0x104A0F0, 0x104A13C,
+    # motion controls (+0xAB5 of a player); the computer players' holds
+    0x1061584, 0x10BA1D0, 0x10D4888, 0x10BAE54,
+    # the steps of four effects a player wears, by which they are placed (+0xC)
+    0x109A110, 0x109B714, 0x109AE10, 0x109C33C,
+    # two counts of the HUD: one acts at 0, one starts again from -1
+    0x111861C, 0x1118EE8,
+    # the wait before a game's first serve (0x17995D8, 165 game steps)
+    0x103CCAC,
+)}
+
+
+# The countdown that holds the ball (+0x199, 10 game steps) runs once a pass of the ball's step: a pass that does not
+# end a game step leaves at the first offset for the second. Offsets in the 1.1.1 NRO (numbers).
+# doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+STEP_HOLD_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": (0x1081CD8, 0x1084088)}
+
+
 # The frame number the shaders take as time (read there, and in the shaders): NRO+0x11D0B50 fills the constants every
 # material shares, and +0xF0 is the count of frames as a float. Plants and cloth sway by the sine of 0.0356 x that
 # number and the point's place, so at N steps a second they swayed N/60 times too fast. This is the `scvtf s10, s0`
@@ -147,6 +248,15 @@ STEP_FRAME_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": ((0x11D0C1C, 10)
 # the sound's group. Offsets in the 1.1.1 NRO (numbers): (the load, the sound's register, the number's offset in it).
 # doc: docs/dev/reference/audio.md#sound-groups
 SOUND_GAIN_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": ((0x3079C, 19, 0x118),)}
+
+
+# The glyph cache of the game's texts (read there: nn::font's texture cache, one for the game, kept by the object that
+# lays texts out): NRO+0x11DBF60 runs once a step, and when the cache's error (+0x1CEC: 1 no node, 2 no line, 3 no room
+# left) is not 0 it makes every text due, waits for the threads that draw glyphs, empties the cache and clears the
+# error, so all of it is drawn again. This is its load of the error (`ldr w8, [x20, #0x1cec]`): the runtime answers
+# "full" after it changed the button icons in the font. Offset in the 1.1.1 NRO (number): (the load, its register).
+# doc: docs/dev/reference/fonts.md#changed-while-the-game-runs
+GLYPH_CACHE_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": (0x11DBFAC, 8)}
 
 
 # Which drawn layers keep the game's 16:9 in the middle of a wider picture (read in the function that draws a material's
@@ -248,6 +358,14 @@ STEP_TICK_SITES: dict[str, tuple[int, ...]] = {"250a510a934129cb38e930c9a29082b6
     0x1063E38, 0x1064258, 0x1064448, 0x10646AC,
     # NRO+0x11FA2E0, the game's wait of N steps (398 callers): its loop counts down once a game step
     0x11FA35C,
+    # packet H: a player's delayed launch +0x1A0, serve +0x1DE, +0x28C, +0x37E and +0xAB4 (motion controls), the
+    # camera's shake, the last of the match's delayed sounds
+    0x106A8E8, 0x1069B78, 0x1068A50, 0x1068A68, 0x1061958, 0x10457E0, 0x104A18C,
+    # the computer players: two reaction delays (+0x9C against the level's), and the counts of their decisions
+    0x10C356C, 0x10CF63C, 0x10A61B4, 0x10A6468, 0x10A66A4, 0x10D6188, 0x10BAF0C, 0x10BB2A4,
+    # the HUD's counts: how long a message stays, when the next one comes
+    0x1105A04, 0x1105A14, 0x1105AEC, 0x1105B3C, 0x1105B50, 0x1105B98, 0x1105BB8, 0x1118630, 0x1118DE8, 0x1118E7C,
+    0x103C2C8,   # the same wait as STEP_REST_SITES' 0x103CCAC, while it is above 60
 )}
 STEP_TICK_BYPASSES: dict[str, tuple[tuple[int, int], ...]] = {"250a510a934129cb38e930c9a29082b697fd76c4": (
     # NRO+0x1018B20, the game's own slow motion (its speed byte's ramp: -8 a step under a countdown, -1 a step down to
@@ -258,7 +376,29 @@ STEP_TICK_BYPASSES: dict[str, tuple[tuple[int, int], ...]] = {"250a510a934129cb3
     # lasts its 44 frames); past the frame's +1 and the call made at frame 5 (which would come twice), to the reload of
     # the frame for the end test and the picture
     (0x1016534, 0x1016574),
+    # packet H: a player's energy drained by a fixed whole amount a step; the heading of a player on fire, eased or
+    # drawn at random; the two glides to a place (0.1 of the way a step, with events at counted steps)
+    (0x107A588, 0x107A5F4), (0x106DF3C, 0x106E098), (0x106EE84, 0x106F164), (0x106F194, 0x106F26C),
 )}
+
+
+# Calls of the match's step that run whole, once a game step (packet H): the updates of the ball feeder (NRO+0x1019240),
+# of a special mode's object and of the court's (their virtual +0x28). A court has balls, players and gimmicks of
+# its own with counters and constant moves of every kind (the games played behind the court of 0xE35380 give their
+# ball 64 64ths a step whatever the game speed). On a step that begins no game step the call is passed by; on one that
+# does, it finds the game's own speed float and a step worth 64. Offsets in the 1.1.1 NRO: the float, then (from, to)
+# of each call.
+# doc: docs/dev/reference/frame-pipeline.md#whole-steps
+STEP_WHOLE_SITES: dict[str, tuple[int, tuple[tuple[int, int], ...]]] = {"250a510a934129cb38e930c9a29082b697fd76c4": (
+    0x17995D4, ((0x103B828, 0x103B830), (0x103B848, 0x103B854), (0x10F1F24, 0x10F1F40)))}
+
+
+# The match the step rate may raise: read just before the game-speed float is stored. Offsets in the 1.1.1 NRO: the
+# instruction; the pointers to Adventure's object and to a special mode's; the match's kind, its mode's number and its
+# flags (step_rate_kind has the values); whether a replay runs.
+# doc: docs/dev/reference/frame-pipeline.md#ordinary-matches
+STEP_KIND_SITES = {"250a510a934129cb38e930c9a29082b697fd76c4": (
+    0x1018FD0, 0x1824B78, 0x3E18750, 0x3E4C500, 0x3E4C4FC, 0x3E4C514, 0x3E4B805)}
 
 
 def marked_loops(module_build_id: str) -> tuple[MarkedLoop, ...]:

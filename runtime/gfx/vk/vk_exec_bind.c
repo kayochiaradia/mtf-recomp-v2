@@ -24,6 +24,7 @@
 #include "vk_scene.h"
 #include "vk_scale.h"
 #include "vk_objects.h"
+#include "vk_pass_stats.h"
 #include "vk_temporal.h"
 #include "vk_view_pass.h"
 
@@ -259,6 +260,26 @@ static const uint8_t *pool_entry(uint64_t pool, uint64_t count, uint32_t id, uin
     return m == magic || (magic2 && m == magic2) ? e : NULL;
 }
 
+// The view of a texture id for a binding's type, asked of vk_tex.c once a recording: its lock, and a search by the
+// type's name. Images leave its tables only between recordings (vk_tex_gc.c), so a view found stays until this one ends.
+// doc: docs/dev/reference/vk-backend.md#kept-between-draws
+static const VkTexView *view_of(const VkRec *r, uint32_t id, const VkBinding *b) {
+    enum { SLOTS = 512 };
+    static struct { uint64_t recording; const VkBinding *b; const VkTexView *v; uint32_t id; } kept[SLOTS];
+    const char *what = b->kind == VKB_IMAGE ? "image" : "texture";
+    int mode = g_keep[KEEP_TEXTURES].mode, slot = id % SLOTS;
+    if (!mode || !r->serial) return vk_tex_view(id, b->type, what);
+    // the recording first: a binding of an earlier start of the back end is never read
+    int found = kept[slot].recording == r->serial && kept[slot].id == id &&
+                (kept[slot].b == b || !strcmp(kept[slot].b->type, b->type));
+    if (vk_exec_keep(KEEP_TEXTURES, found)) return kept[slot].v;
+    const VkTexView *v = vk_tex_view(id, b->type, what);
+    if (found && kept[slot].v != v) vk_exec_keep_wrong(KEEP_TEXTURES);
+    kept[slot].recording = v ? r->serial : 0;   // none: asked again, as vk_tex.c may have it later
+    kept[slot].b = b, kept[slot].v = v, kept[slot].id = id;
+    return v;
+}
+
 static void add_image(Binds *B, const VkBinding *b, VkDescriptorType t, const VkTexView *v, VkSampler smp) {
     uint32_t i = B->n++;
     VkImageView view = vk_scene_on && t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ? vk_scale_sample(v) : v->view;
@@ -293,7 +314,7 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
     const VkTexView *v = NULL;
     if (pool_entry(g_st.tex_pool, g_st.tex_count, tid, image ? NVN_DESC_IMAGE : NVN_DESC_TEXTURE,
                    image ? NVN_DESC_TEXTURE : 0, &view))
-        v = vk_tex_view(view, b->type, image ? "image" : "texture");
+        v = view_of(r, view, b);
     else if (h)
         unregistered(s, b, h, image);
     if (r->observe_views) {
@@ -310,6 +331,7 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
     if (vk_light_census && v && !(image && b->written) && (stage != 5 || !r->light)) vk_light_read(r, v);
     if (vk_temporal_active && !image) vk_temporal_sample(v);
     if (vk_scene_on && !image) vk_scene_sample(v);
+    if (vk_pass_stats_on && v && r->rendering) vk_pass_sample(v);
     if (s->game_composite && v && r->color[0]) vk_fxaa_sizes(v->width, v->height, r->color[0]->width, r->color[0]->height);
     vk_trace_note(v ? view : 0, image ? "image" : "sampled");
     vk_trace_log("  %.12s binding %u (%s): handle %#x -> view %u%s", s->key, b->binding, b->type, h, v ? view : 0,
@@ -320,8 +342,8 @@ static void bind_texture(VkRec *r, Binds *B, const VkShader *s, const VkBinding 
     int boost = v->levels > 1 && !b->shadow && !v->depth && !v->integer && g_vk.caps.aniso &&
                 vk_texture_af() && !strcmp(b->type, "sampler2D");
     if (pool_entry(g_st.smp_pool, g_st.smp_count, sid, NVN_DESC_SAMPLER, 0, &sdesc))
-        smp = vk_sampler(sdesc, b->shadow, boost);
-    else smp = vk_sampler(0, b->shadow, 0);   // state 0: unknown, the default sampler (logged by vk_sampler)
+        smp = vk_sampler(sdesc, b->shadow, boost, vk_scene_on && !b->shadow ? vk_scale_texture_bias(r, v) : 0);
+    else smp = vk_sampler(0, b->shadow, 0, 0);   // state 0: unknown, the default sampler (logged by vk_sampler)
     if (vk_trace_active()) {
         char d[160];
         vk_sampler_describe(sdesc, d, sizeof d);
@@ -377,7 +399,7 @@ static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance) {
     static Binds B;
     if (vk_temporal_active) vk_temporal_bind();
-    if (vk_scene_on) vk_scene_bind();
+    vk_scene_bind();   // court markings read a model bank even when no one asks for the scene's camera
     B.n = B.nprep = B.nwritten = 0;
     B.base_instance = base_instance;
     B.c0_made = bp == VK_PIPELINE_BIND_POINT_COMPUTE;

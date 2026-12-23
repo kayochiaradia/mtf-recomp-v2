@@ -22,6 +22,8 @@ void plat_yield(void);                      // gives the rest of the time slice 
 // The calling thread runs below normal priority from now on: background work (a cache saved, pipelines made ahead)
 // that must not take a core from the game's threads when they want it.
 void plat_thread_background(void);
+// The calling thread below normal priority for the processor and last in line for the disk, to its end.
+void plat_thread_background_io(void);
 // The system's power saving leaves this process alone from now on: Windows runs one whose window is behind others at a
 // low clock and on its slow cores, and widens its timers when the window is hidden. 0: refused (an old Windows).
 int plat_power_full(void);
@@ -76,6 +78,10 @@ typedef struct {
 int plat_zone_name(char out[36]);   // IANA location name if known
 int plat_local_time(int64_t unix_s, PlatLocalTime *out);
 void plat_sleep_ns(uint64_t ns);            // returns no earlier than ns later
+// Sleeps to plat_now_ns() == deadline on the calling thread's own high-resolution timer, with no spin: never early,
+// late by what the system's timer is (Windows: about 0.4 ms whatever the system's timer resolution; Linux: tens of
+// microseconds). Nothing ends it sooner. 0: the system has no such timer, the time may not have passed.
+int plat_sleep_timer(uint64_t deadline);
 // Returns at plat_now_ns() == deadline, or as soon after as the system allows: the frame-pacing waits (the present
 // thread's display slot, the window's buffer slot). Precise (the default): one high-resolution timer per thread, made
 // at its first wait and kept, up to a short margin before the deadline, then a spin to it; not precise
@@ -113,6 +119,7 @@ void plat_mem_walk(PlatMemWalkFn fn, void *ctx, int want_resident);
 // The committed and the resident bytes of [addr, addr+n). 0 when the system cannot say.
 int plat_mem_usage(uint64_t addr, uint64_t n, uint64_t *committed, uint64_t *resident);
 int plat_exe_image(uint64_t *base, uint64_t *size);         // the running program's own image; 0 when unknown
+int plat_exe_code(uint64_t *base, uint64_t *size);          // the code inside that image; 0 when unknown
 int plat_thread_stack(uint64_t *lo, uint64_t *hi);          // the calling thread's whole stack reservation
 // Every thread of the process and the CPU time it used (user and kernel), threads the runtime did not start included
 // (a driver's, the system's); a thread started with plat_thread_start that has ended is listed with alive 0. Returns
@@ -165,6 +172,7 @@ typedef struct { uint64_t split, fallbacks; } PlatMemBlocks;
 int plat_mem_reserve_blocks(uint64_t addr, uint64_t n, uint64_t chunk, PlatMemBlocks *counts);
 void plat_mem_release(uint64_t addr, uint64_t n);   // gives a whole reservation back
 int plat_mem_commit(uint64_t addr, uint64_t n);     // read-write pages inside a reservation; 1 on success
+int plat_mem_short(void);   // right after a refused commit, on its thread: 1 when memory was short, 0: another reason
 int plat_mem_decommit(uint64_t addr, uint64_t n);   // pages dropped and inaccessible again; 1 on success
 int plat_mem_protect(uint64_t addr, uint64_t n, int prot);   // committed pages only; 1 on success
 void *plat_mem_alloc(size_t n);             // host pages anywhere, read-write and zeroed (NULL on failure)
@@ -175,6 +183,8 @@ void *plat_mem_reserve_any(size_t n);
 // on): their addresses in pages[] (room for n / 4096). The count; -1 when this host does not track writes.
 int64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, int reset);
 void plat_mem_free(void *p, size_t n);
+// Asks for the file-backed pages of [addr, addr+n) to be read into RAM now (Windows: returns when they are). 1 when asked.
+int plat_mem_prefetch(uint64_t addr, uint64_t n);
 
 // ---- faults. The hook runs on the faulting thread for an access violation at `addr` (any thread, guest or host
 // code); it returns 1 when it made the access valid (the access is retried), 0 to report the fault as a crash.
@@ -226,6 +236,7 @@ typedef int (*PlatDirFn)(void *ctx, const char *name, int is_dir, uint64_t size)
 int plat_dir_list(const char *path, PlatDirFn fn, void *ctx);
 int plat_mkdir_p(const char *path);                                 // every missing directory of path; 1 on success
 int plat_exe_dir(char *out, size_t cap);                            // folder of the running executable, no separator
+int plat_path_seeks(const char *path);   // 1 when path is on a hard disk (reads out of order cost seeks); 0: no, unknown
 // A TrueType font the host system has for Latin text (Windows: Arial in the Fonts folder; Linux: DejaVu Sans where
 // the common distributions put it). 1 with its path in out, 0 when none is there. doc: docs/dev/reference/fonts.md
 int plat_system_font(char *out, size_t cap);
@@ -241,6 +252,15 @@ int plat_audio_device_channels(void);       // the default device's own channel 
 int plat_audio_write(PlatAudio *a, const int16_t *frames, int n);   // queues up to n frames; returns how many
 uint64_t plat_audio_played(PlatAudio *a);   // frames the device has taken off its buffer since the open
 int plat_audio_period(PlatAudio *a);         // frames the device takes off its buffer at a time; 0 when unknown
+// The buffer asked of PulseAudio, in frames at `rate`. Left to itself the server starts playing at about the whole
+// target, more than the ADSP keeps queued: the stream could wait for its start forever. So the start is said, at one
+// period, and the ADSP is told that period and keeps two (sink_device.c).
+typedef struct { uint32_t period, prebuf, minreq, target; } PlatAudioQueue;
+static inline PlatAudioQueue plat_audio_queue(int rate) {
+    uint32_t ms5 = (uint32_t)rate / 200;
+    // The target has room for the ADSP's two periods and the block it adds, so a write does not block (20 + 5 ms).
+    return (PlatAudioQueue){.period = 2 * ms5, .prebuf = 2 * ms5, .minreq = ms5, .target = 6 * ms5};
+}
 // 1 when the device is gone or the system's default output is another one now (Linux: the server moves streams by
 // itself; 1 when it stopped taking frames). From any thread. doc: docs/dev/reference/audio-sink.md
 int plat_audio_lost(PlatAudio *a);
@@ -288,6 +308,19 @@ typedef struct {
     PlatVrr vrr;
 } PlatDisplay;
 PlatDisplay plat_window_display(PlatWindow *w);
+// ---- monitors that went away or came back, and changes of the desktop's display mode, as the window's thread was told
+// of them (Windows; elsewhere none is reported). From any thread.
+// doc: docs/dev/reference/window.md#monitors-that-come-and-go
+typedef enum { PLAT_DISPLAY_REMOVED, PLAT_DISPLAY_ARRIVED, PLAT_DISPLAY_CHANGED, PLAT_DISPLAY_KINDS } PlatDisplayKind;
+typedef struct {
+    uint64_t ns;           // plat_now_ns when the message was handled
+    PlatDisplayKind kind;
+    int width, height;     // a change's: the size the message gives
+} PlatDisplayEvent;
+uint32_t plat_window_display_events(void);   // how many so far: one atomic load
+int plat_window_display_event(uint32_t n, PlatDisplayEvent *out);   // the n-th, from 0; 0 when no longer kept
+// How many of each kind. 0 when the system does not tell of monitors that go away and come back.
+int plat_window_display_counts(uint32_t count[PLAT_DISPLAY_KINDS]);
 // The Vulkan surface of the window: the instance extension it needs ("VK_KHR_win32_surface"), and the surface made
 // with it (instance: a VkInstance, get_proc: its vkGetInstanceProcAddr; *surface: a VkSurfaceKHR). 1 on success.
 const char *plat_window_vk_extension(void);

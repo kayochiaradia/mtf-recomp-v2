@@ -12,14 +12,46 @@ frames, fps, frame-time p50/p90/p99/max, frames over 17, 20 and
 
 Run: uv run python tools/gfx/frame_stats.py build/logs/<run>.log --scene title:900-1500 --scene court:2700-3300
      [--hitches 10]
+
+When the log names monitor removals, the frames around each (from 0.5 s before it to 1 s after its last display change)
+are marked "display reconnect", and the longest frame time is also given with and without them.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import re
 import sys
 from pathlib import Path
+
+# runtime/gfx/vk/vk_present_mode.c, vk_present_display_event_text; the times are on shown_ms's clock.
+_EVENT = re.compile(r"desktop: (monitor removed|monitor arrived|display change \d+x\d+) at (\d+\.\d+) ms")
+BEFORE_MS, AFTER_MS = 500.0, 1000.0
+SAME_MS = 10000.0  # an event this long after the one before no longer belongs to the same removal
+
+
+def reconnects(log: str) -> list[tuple[float, float]]:
+    """The times (ms) around each monitor removal in a log: from BEFORE_MS before it to AFTER_MS after the last event
+    that follows it. An arrival long after its removal has a span of its own; a display change alone (a mode the player
+    chose) has none."""
+    spans: list[tuple[float, float]] = []
+    last = None  # the open span's last event
+    for what, at in sorted(((m[1], float(m[2])) for m in _EVENT.finditer(log)), key=lambda e: e[1]):
+        if last is not None and at - last <= SAME_MS:
+            spans[-1] = (spans[-1][0], at + AFTER_MS)
+        elif what.startswith("monitor"):
+            spans.append((at - BEFORE_MS, at + AFTER_MS))
+        else:
+            continue
+        last = at
+    return spans
+
+
+def _reconnect(row: dict[str, str], gap: float, spans: list[tuple[float, float]]) -> bool:
+    """Whether the time between the row's picture and the one before it touches one of the spans."""
+    end = float(row["shown_ms"])
+    return any(end >= lo and end - gap <= hi for lo, hi in spans)
 
 
 def _pct(values: list[float], p: float) -> float:
@@ -70,6 +102,7 @@ def scene_stats(vk: list[dict[str, str]], guest: dict[int, float], lo: int, hi: 
         "gpu_p99": _pct(gpu, 0.99),
         "cpu_mean": sum(cpu) / len(cpu) if cpu else -1.0,
         "hitches": hitches,
+        "gaps": [(g, rows[i + 1]) for i, g in enumerate(gaps)],
     }
 
 
@@ -90,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     guest_rows = {int(r["frame"]): r for r in _read(guest_path)} if guest_path.exists() else {}
     guest = {frame: float(r["thread_cpu_ms"]) for frame, r in guest_rows.items()}
+    spans = reconnects(a.log.read_text(encoding="utf-8", errors="replace")) if a.log.exists() else []
     scenes = a.scene or [f"all:{vk[0]['frame']}-{vk[-1]['frame']}"]
     for sc in scenes:
         name, _, rng = sc.partition(":")
@@ -99,6 +133,11 @@ def main(argv: list[str] | None = None) -> int:
               f"p90 {s['p90']:.2f} p99 {s['p99']:.2f} max {s['max']:.2f} ms; over 17/20/33 ms: {s['over17']}/"
               f"{s['over20']}/{s['over33']}; GPU work mean {s['gpu_mean']:.2f} p99 {s['gpu_p99']:.2f} ms; presenting "
               f"thread CPU {s['cpu_mean']:.2f} ms")
+        marked = [_reconnect(r, g, spans) for g, r in s["gaps"]]  # type: ignore[union-attr]
+        if any(marked):
+            other = max((g for (g, _), m in zip(s["gaps"], marked, strict=True) if not m), default=0.0)  # type: ignore
+            print(f"  display reconnect: {sum(marked)} frames near a monitor removal; max {s['max']:.2f} ms with them, "
+                  f"{other:.2f} ms without")
         for gap, r in s["hitches"][: a.hitches]:  # type: ignore[index]
             waits = guest_rows.get(int(r["frame"]), {})
             mutex = ""
@@ -117,7 +156,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  hitch: frame {r['frame']} {gap:.1f} ms after the previous: GPU {float(r['gpu_ms']):.2f} ms, "
                   f"{r.get('pipelines', '?')} pipelines in {r.get('pipeline_ms', '?')} ms, "
                   f"{r.get('upload_mib', '?')} MiB uploaded, recording {r.get('record_ms', '?')} ms, "
-                  f"the game waited {r.get('game_wait_ms', '?')} ms{mutex}{_completion(r)}{display}")
+                  f"the game waited {r.get('game_wait_ms', '?')} ms{mutex}{_completion(r)}{display}"
+                  f"{', display reconnect' if _reconnect(r, gap, spans) else ''}")
     return 0
 
 

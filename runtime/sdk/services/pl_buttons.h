@@ -1,8 +1,8 @@
 // The button icons of the built-in font type 5 (the project's buttons.ttf) as the controller player 1 holds: the
 // font carries a glyph set per controller family and buttons.map says which glyph each code point shows for each;
 // choosing a family rewrites the font's character map in place (and, for the keyboard, the keys of its four-key
-// glyphs). The family is chosen once, when the shared memory is made, and stays for the run: the game draws its first
-// icons 0.59 s into the boot and keeps each glyph it has drawn (measured), so a later change would mix two families.
+// glyphs). The family is chosen when the shared memory is made and again whenever player 1 takes another controller; the
+// game keeps each glyph it has drawn, so it is then made to draw its texts again (glyph_cache_full).
 // doc: docs/dev/reference/fonts.md#button-glyphs
 #pragma once
 #include <stddef.h>
@@ -49,7 +49,13 @@ int pl_buttons_apply(uint8_t *font, const uint8_t *pristine, uint32_t size, cons
 void pl_buttons_layout(uint8_t *font, uint32_t size, const PlButtonMap *m, PadLayout layout);
 
 // The set's buttons.ttf at font (size bytes, in the shared memory's image before the game maps it) with its map file:
-// picks the family (the button-glyphs option; auto: player 1's controller, after waiting at most 6 s for the
-// controllers present at the start) and applies it to font. Logs what it does and, with auto, a later change of player
-// 1's controller; a map that cannot be read leaves the Nintendo glyphs.
-void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path);
+// picks the family (the button-glyphs option; auto: the controller in player 1's hands) and applies it to font. With
+// auto, a later change goes through write. A map that cannot be read leaves the Nintendo glyphs.
+// write: the font's bytes into the shared memory the game has mapped; 0 while there is none.
+typedef int (*PlButtonsWrite)(const uint8_t *font, uint32_t size);
+void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path, PlButtonsWrite write);
+// Once a step, on the game's thread: 1 when the icons were changed for the controller now in player 1's hands.
+int pl_buttons_refresh(uint64_t now_ns);
+// The error the game read from its glyph cache, or "full" after a change of the icons: called by the game's generated
+// code (recomp/versions.py GLYPH_CACHE_SITES).
+uint32_t glyph_cache_full(uint32_t full);

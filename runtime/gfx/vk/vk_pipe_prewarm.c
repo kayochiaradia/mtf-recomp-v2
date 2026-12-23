@@ -219,9 +219,41 @@ static void programs(void) {
     }
 }
 
+// --vk-shader-disk-order: on a hard disk the listed pipelines' shaders, which lie all over the pack, are read once in
+// the file's order by the first worker, before any worker asks for one.
+// doc: docs/dev/reference/vk-shaders.md#on-a-hard-disk
+enum { ORDER_NONE, ORDER_WANTED, ORDER_READING };
+static int g_order;   // atomic
+
+static int order_wanted(void) {
+    const char *v = cfg_str("vk-shader-disk-order");
+    return !strcmp(v, "on") || (strcmp(v, "off") && vk_pack_on_hard_disk());
+}
+
+static void read_in_order(void) {
+    int want = ORDER_WANTED;
+    if (!__atomic_compare_exchange_n(&g_order, &want, ORDER_READING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&g_order, __ATOMIC_ACQUIRE) != ORDER_NONE && !__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE))
+            plat_sleep_ns(2000000);
+        return;
+    }
+    uint64_t t0 = plat_now_ns(), bytes = 0;
+    VkPackKey *keys = malloc((g_n ? g_n : 1) * 6 * sizeof *keys);
+    size_t n = 0;
+    for (size_t i = 0; keys && i < g_n; i++)
+        for (int s = 0; s < 6; s++)
+            if (any(g_list[i].key[s], 32)) memcpy(keys[n].key, g_list[i].key[s], 32), keys[n++].stage = (uint8_t)s;
+    if (keys) bytes = vk_pack_read_ahead(keys, n, &g_stop);
+    free(keys);
+    rt_log("vk prewarm: the listed shaders read in the pack's order: %.1f MiB in %.0f ms (vk-shader-disk-order %s)",
+           bytes / 1048576.0, (plat_now_ns() - t0) / 1e6, cfg_str("vk-shader-disk-order"));
+    __atomic_store_n(&g_order, ORDER_NONE, __ATOMIC_RELEASE);
+}
+
 static void worker(void *arg) {
     (void)arg;
     plat_thread_background();
+    read_in_order();
     for (;;) {
         if (__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) break;
         size_t i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED);
@@ -322,6 +354,7 @@ void vk_prewarm_start(void) {
     if (g_n && (!g_list || !g_shipped)) return;
     if (!g_n && !g_programs) return;
     if (g_programs) rt_log("vk prewarm: %zu program combinations for graphics libraries", g_programs);
+    g_order = g_n && order_wanted() ? ORDER_WANTED : ORDER_NONE;
     int want = vk_prewarm_thread_count();
     g_t0 = plat_now_ns();
     g_running = want;

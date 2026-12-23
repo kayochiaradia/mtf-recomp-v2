@@ -404,6 +404,31 @@ class StepTickTests(unittest.TestCase):
         self.assertIn("c->x[0] = x0;", second(body))
 
 
+class LoopBarrierTests(unittest.TestCase):
+    # head: ldr w8, [x0]; tbnz w8, #0, end; lsr x1, x1, #1; tbz x1, #2, on; bl f_10020; on: b head; end: ret; nop; ret
+    WAIT = (0xB9400008, 0x370000A8, 0xD341FC21, 0x36100041, 0x94000004, 0x17FFFFFB, 0xD65F03C0, 0xD503201F, 0xD65F03C0)
+
+    @unittest.skipUnless(toolchain.find_clang(), toolchain.NO_CLANG)
+    def test_a_wait_whose_call_is_not_always_reached_reads_memory_every_pass(self):
+        mod = Module("wait", lift_diff.SyntheticExecutable(list(self.WAIT)), 0x10000)
+        emitter = gen.Emitter(mod, {mod.lo, mod.lo + 32})
+        text = gen.chunk_text("wait", 0, emitter, [(mod.lo, mod.lo + 32)])
+        self.assertEqual(emitter.stats["loop_barriers"], 1)
+        self.assertIn('__asm__ volatile("" ::: "memory"); goto L_10000;', text)
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "wait.c"
+            src.write_text(text, encoding="utf-8")
+            clang = toolchain.find_clang()
+            flags = toolchain.opt_flags(toolchain.code_opts(), [clang])
+            r = subprocess.run([clang, *toolchain.GEN_FLAGS, *flags, "-S", "-emit-llvm", "-o", "-",
+                                f"-I{toolchain.RUNTIME_INCLUDE}", str(src)], capture_output=True, text=True,
+                               check=False)  # fmt: skip
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        body = r.stdout[r.stdout.index("@f_10000("):]
+        body = body[:body.index("\n}")]
+        self.assertEqual(body.count("asm sideeffect"), 1)
+
+
 class FrameLinkSitesTests(unittest.TestCase):
     def test_reader_mark_survives_live_enable_without_an_import_wrapper(self):
         exe = lift_diff.SyntheticExecutable([0xD65F03C0, 0xD65F03C0])
@@ -414,6 +439,8 @@ class FrameLinkSitesTests(unittest.TestCase):
         other, _ = emitter.function(mod.lo + 4, mod.lo + 8)
         self.assertIn('frame_link_input();', '\n'.join(marked))
         self.assertNotIn('frame_link_input();', '\n'.join(other))
+        self.assertIn('npad_read(LD32(x1));', '\n'.join(marked))
+        self.assertNotIn('npad_read(', '\n'.join(other))
 
     def test_counted_loop_and_draw_edge(self):
         # A made-up function with a prologue, poll at its loop head, a guard, a picture and a back-edge.
@@ -508,12 +535,17 @@ class GenTests(unittest.TestCase):
     # and ldr s1, [x8] (a sound's volume). From 0x62C the sites of a wide picture: cset w23 and the call that draws a
     # layer, ldr s0, [x8] (its rectangle), csel w27 (its view), ldr s0, [x8] (the 2D's width), fmul s1, s0, s9 (a
     # pane's), the call that draws a text, the jump to the film player and its way out (the 1/60 of
-    # a step), fmov s9, w8 (that constant) and scvtf s10, s0 (the frame number).
+    # a step), fmov s9, w8 (that constant) and scvtf s10, s0 (the frame number), ldr w8, [x20, #0x1cec]
+    # (the glyph cache's error); from 0x664 what moves by the step: the three of the server's walk, dup v2.4s (an
+    # ease), fadd s0 (a count), csel w9 (the ball's wait), add and subs w9 of #1 (counters at rest) and
+    # the ball's hold; at 0x690 a call that runs whole and, past it, a nop where the match's kind is read.
     SITE_CODE = _fake.words(
         0xA9BF7BFD, 0x910003FD, 0x94000006, 0xB9400008, 0x54000040, 0x11000508, 0xD65F03C0, 0x00000000,
         0xD503201F, 0xBD000100, 0xBD400101, 0x1A9F07F7, 0xD63F0100, 0xD503201F, 0xBD400100, 0x1A9F013B,
         0xBD400100, 0x1E290801, 0xD63F0100, 0xD503201F, 0x14000001, 0x72A79108, 0x1E270109, 0x5E21D80A,
-        0xD65F03C0,
+        0xB95CEE88, 0x1F020461, 0x1E202823, 0x1E233800, 0x4E040D02,
+        0x1E212800, 0x1A8B03E9, 0x11000529, 0x71000529, 0x39C66669, 0xD503201F, 0xD65F03C0,
+        0xF9400008, 0xD63F0100, 0xF9400320, 0xD503201F, 0xD65F03C0,
     )
     SITE_ROWS = {"SCENE_SCALE_GATES": (0x610, 0x618), "DRAW_SKIP_SITES": (0x60C, (0x604, 0x60C)),
                  "FRAME_LIMITERS": (0x620, 0x2008), "STEP_SCALE_SITES": (0x624,),
@@ -522,7 +554,13 @@ class GenTests(unittest.TestCase):
                  "LAYER_SHAPE_SITES": ((0x62C, 23, 19, 0x290, 0x634, 0x1008, 0x20),), "LAYER_RECT_SITES": ((0x638, 1),),
                  "LAYER_SIDE_SITES": ((0x63C, 27),), "HUD_WIDTH_SITES": (0x640,),
                  "PANE_SCALE_SITES": ((0x644, 1, 9, 8),), "STEP_SECONDS_SITES": ((0x658, 9),),
-                 "STEP_FRAME_SITES": ((0x65C, 10),),
+                 "STEP_FRAME_SITES": ((0x65C, 10),), "GLYPH_CACHE_SITES": (0x660, 8),
+                 "STEP_PART_SITES": ((0x664, 0x1F020461, "walk-speed", 1), (0x668, 0x1E202823, "walk-place", 3),
+                                     (0x66C, 0x1E233800, "walk-cut", 0), (0x670, 0x4E040D02, "ease4", 2),
+                                     (0x674, 0x1E212800, "count", 0), (0x678, 0x1A8B03E9, "ball-wait", 9)),
+                 "STEP_REST_SITES": (0x67C, 0x680), "STEP_HOLD_SITES": (0x684, 0x688),
+                 "STEP_WHOLE_SITES": (0x2008, ((0x690, 0x698),)),
+                 "STEP_KIND_SITES": (0x69C, 0x2010, 0x2018, 0x2020, 0x2024, 0x2028, 0x202C),
                  "BANNER_TEXT_SITES": (0x648, 20, 0xD0), "MOVIE_DRAW_SITES": ((0x650,), (1, 0xD0), 0x654)}
 
     def site_run(self, rows, *extra):
@@ -551,8 +589,10 @@ class GenTests(unittest.TestCase):
                                              "step_tick_bypasses", "layer_shape_sites", "layer_rect_sites",
                                              "layer_side_sites", "hud_width_sites", "pane_scale_sites",
                                              "banner_text_sites", "movie_draw_sites",
-                                             "step_seconds_sites", "step_frame_sites")],
-                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1])
+                                             "step_seconds_sites", "step_frame_sites", "glyph_cache_sites",
+                                             "step_part_sites", "step_rest_sites", "step_hold_sites",
+                                             "step_whole_sites", "step_kind_sites")],
+                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 6, 2, 1, 2, 1])
         self.compile_all()   # the snippets of every kind of site, with the compile check's flags
 
     def test_site_refusals_stop_before_anything_is_written(self):
@@ -569,6 +609,11 @@ class GenTests(unittest.TestCase):
                 ("LAYER_SIDE_SITES", ((0x62C, 23),), "is not a csel of w23"),
                 ("HUD_WIDTH_SITES", (0x624,), "is not a load of the picture's width"),
                 ("PANE_SCALE_SITES", ((0x640, 1, 9, 8),), "is not s1 = a float times s9"),
+                ("GLYPH_CACHE_SITES", (0x660, 9), "is not a load of the cache's error to w9"),
+                ("STEP_PART_SITES", ((0x668, 0x1F020461, "walk-speed", 1),), "is 1e202823, not 1f020461"),
+                ("STEP_PART_SITES", ((0x664, 0x1F020461, "walk", 1),), "no kind walk for register 1"),
+                ("STEP_WHOLE_SITES", (0x2008, ((0x690, 0x69C),)), "does not follow a call"),
+                ("STEP_REST_SITES", (0x678,), "is not an add or sub of #1"),
                 ("BANNER_TEXT_SITES", (0x650, 20, 0xD0), "is not a call with its command buffer"),
                 ("MOVIE_DRAW_SITES", ((0x648,), (1, 0xD0), 0x654), "is not a jump to the player"))
         for rows, said in ((lacking, "no FRAME_LIMITERS row"), (bad, "does not follow a call"),

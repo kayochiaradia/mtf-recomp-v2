@@ -5,6 +5,7 @@
 #include "vk_exec.h"
 #include "vk_dlss.h"
 #include "vk_fsr.h"
+#include "vk_scene.h"
 #include "vk_xess.h"
 #include "vk_view_pass.h"
 
@@ -286,6 +287,7 @@ int vk_view_present(VkCommandBuffer cb, uint64_t submission, ViewSurface window,
         }
         if (!evaluated_frame) __atomic_store_n(&last_size, 0, __ATOMIC_RELEASE);
         evaluated_frame = 0;
+        session.held = vk_scene_history_held();
         vk_view_end_frame(&session);
         if (entry->collect) entry->collect(vk_sync_completed());
         phase = EMPTY, refusal = suffix = VIEW_OK, nviews = ninsets = 0;

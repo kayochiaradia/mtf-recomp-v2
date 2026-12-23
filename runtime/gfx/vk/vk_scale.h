@@ -11,6 +11,7 @@ void vk_scale_rendering(VkRec *r, VkRenderingInfo *info, VkRenderingAttachmentIn
 void vk_scale_viewports(VkRec *r);
 VkRect2D vk_scale_scissor(const VkRec *r, VkRect2D rect);
 VkImageView vk_scale_sample(const VkTexView *v);
+float vk_scale_texture_bias(const VkRec *r, const VkTexView *v);   // 0 outside the reduced view
 VkImageView vk_scale_depth(VkImageView original);
 VkImageView vk_scale_light(VkImageView original);
 int vk_scale_output(ViewSurface *out);   // light attachment for a spatial resolve on failure
@@ -26,3 +27,5 @@ VkRect2D vk_scale_rect(VkRect2D rect, VkExtent2D from, VkExtent2D to);
 // A stored reciprocal size (1/width, 1/height) of the display becomes the render's: 1, or 0 when it is not the
 // display's (within 1e-5 of 1 a component) and stays as it is.
 int vk_scale_inverse(float inv[2], VkExtent2D display, VkExtent2D render);
+// What a mipmapped texture's level is lowered by in the reduced view, so that it keeps the detail of the output size.
+float vk_scale_bias(VkExtent2D display, VkExtent2D render);

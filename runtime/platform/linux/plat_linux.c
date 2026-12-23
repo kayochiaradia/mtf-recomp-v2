@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -18,6 +19,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include "../plat_profile.h"
 #include "../platform.h"
 #include "plat_linux_int.h"
 
@@ -33,6 +35,9 @@ typedef struct { PlatThreadFn fn; void *arg; char name[48]; } Start;
 static void *thread_entry(void *p) {
     Start s = *(Start *)p;
     free(p);
+    // The kernel may end a thread's timed waits this many ns late, to wake several together: 50 us unless set. As
+    // mkw-recomp's plat_timer_1ms (linux_sync.c, MIT), here per thread; refused, the waits are only later.
+    prctl(PR_SET_TIMERSLACK, 1000ul, 0, 0, 0);
     s.fn(s.arg);
     plat_linux_thread_ended(s.name);   // its CPU time stays in the run's report (plat_threads_list)
     return NULL;
@@ -81,6 +86,10 @@ uint32_t plat_thread_id(void) { return (uint32_t)syscall(SYS_gettid); }
 void plat_yield(void) { sched_yield(); }
 // Linux's nice value is per thread (a task): 10 is below the process's default 0, as Windows' BELOW_NORMAL.
 void plat_thread_background(void) { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); }
+void plat_thread_background_io(void) {
+    plat_thread_background();
+    syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
+}
 // Linux does not slow a process for its window.
 int plat_power_full(void) { return 1; }
 // A nice value under 0 needs a privilege an ordinary user does not have, so nothing is asked for.
@@ -171,17 +180,17 @@ uint64_t plat_unix_time_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
+// doc: docs/dev/reference/threads.md#sleepthread
+int plat_sleep_timer(uint64_t deadline) {
+    struct timespec ts = {(time_t)(deadline / 1000000000ull), (long)(deadline % 1000000000ull)};
+    int r;
+    while ((r = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL)) == EINTR) {}
+    return r == 0;
+}
+
 void plat_sleep_ns(uint64_t ns) {
-    if (!ns) {
-        sched_yield();
-        return;
-    }
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + ns;
-    ts.tv_sec = (time_t)(t / 1000000000ull);
-    ts.tv_nsec = (long)(t % 1000000000ull);
-    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+    if (!ns) sched_yield();
+    else plat_sleep_timer(plat_now_ns() + ns);
 }
 
 // doc: docs/dev/reference/kernel.md#sleeping-until-a-deadline
@@ -202,9 +211,7 @@ void plat_sleep_until(uint64_t deadline) {
         return;
     }
     if (deadline - now > SPIN_NS) {
-        uint64_t at = deadline - SPIN_NS;
-        struct timespec ts = {(time_t)(at / 1000000000ull), (long)(at % 1000000000ull)};
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+        plat_sleep_timer(deadline - SPIN_NS);
     }
     while (plat_now_ns() < deadline) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -320,6 +327,7 @@ int plat_random(void *out, size_t n) {
 
 void plat_exit(int code) {
     fflush(NULL);
+    plat_profile_write();   // the training build only (plat_profile.h)
     _exit(code);
 }
 

@@ -147,8 +147,7 @@ includes an OS header.
 
 ### Sleeping until a deadline
 
-`plat_sleep_ns(ns)` returns no earlier than `ns` later: on Windows a high-resolution waitable timer made for that one
-wait, then 1 ms sleeps if it fired early; it wakes 0.05 to 1 ms late (median 0.32 ms in `present-precise-wait`).
+`plat_sleep_ns(ns)` returns no earlier than `ns` later: on Windows the thread's high-resolution waitable timer, then 1 ms sleeps if it fired early; it wakes 0.05 to 1 ms late (median 0.32 ms in `present-precise-wait`).
 The two frame-pacing waits, the present thread's wait for a picture's display slot (`vk-present.md#the-frame`) and
 `AcquireTexture`'s wait for a texture (`frame-pipeline.md#pacing`), use `plat_sleep_until(deadline)` instead, on
 `plat_now_ns`'s clock. With `precise-wait = 1` (the default) it sleeps on one high-resolution timer per thread, made at

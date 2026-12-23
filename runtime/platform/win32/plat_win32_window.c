@@ -10,6 +10,7 @@
 // the process per-monitor DPI aware), and keeps the display awake for the thread that asks.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dbt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,7 @@
 #include <vulkan/vulkan.h>
 
 #include "plat_win32_display.h"
+#include "platform/plat_display_events.h"
 #include "platform/platform.h"
 
 #ifndef WM_DPICHANGED   // winuser.h names it from WINVER 0x0601 on
@@ -186,9 +188,41 @@ static void mouse_message(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     plat_mouse_set(x, y, 1, b, 0);
 }
 
+// ---- the monitors that go away and come back. doc: docs/dev/reference/window.md#monitors-that-come-and-go
+static PlatDisplayLog g_displays = {.lock = PLAT_MUTEX_INIT};
+static volatile LONG g_displays_told;   // a window was registered for them
+// GUID_DEVINTERFACE_MONITOR (ntddvdeo.h), written out: no import library holds it here
+static const GUID MONITOR_INTERFACE = {0xe6f07b5f, 0xee97, 0x4a90, {0xb0, 0x76, 0x33, 0xf5, 0x7b, 0xf4, 0xea, 0xa7}};
+
+uint32_t plat_window_display_events(void) { return __atomic_load_n(&g_displays.total, __ATOMIC_ACQUIRE); }
+int plat_window_display_event(uint32_t n, PlatDisplayEvent *out) { return plat_display_nth(&g_displays, n, out); }
+int plat_window_display_counts(uint32_t count[PLAT_DISPLAY_KINDS]) {
+    for (int i = 0; i < PLAT_DISPLAY_KINDS; i++) count[i] = __atomic_load_n(&g_displays.count[i], __ATOMIC_RELAXED);
+    return InterlockedCompareExchange(&g_displays_told, 0, 0) != 0;
+}
+
+static HDEVNOTIFY monitors_follow(HWND h) {
+    DEV_BROADCAST_DEVICEINTERFACE_W f = {.dbcc_size = sizeof f, .dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE,
+                                         .dbcc_classguid = MONITOR_INTERFACE};
+    HDEVNOTIFY n = RegisterDeviceNotificationW(h, &f, DEVICE_NOTIFY_WINDOW_HANDLE);
+    if (n) InterlockedExchange(&g_displays_told, 1);
+    return n;
+}
+
+static void monitor_message(WPARAM event, LPARAM lp) {
+    if (event != DBT_DEVICEREMOVECOMPLETE && event != DBT_DEVICEARRIVAL) return;   // the others carry no device
+    const DEV_BROADCAST_DEVICEINTERFACE_W *d = (const DEV_BROADCAST_DEVICEINTERFACE_W *)lp;
+    if (!d || d->dbcc_devicetype != DBT_DEVTYP_DEVICEINTERFACE ||
+        memcmp(&d->dbcc_classguid, &MONITOR_INTERFACE, sizeof(GUID)))
+        return;
+    PlatDisplayKind kind = event == DBT_DEVICEARRIVAL ? PLAT_DISPLAY_ARRIVED : PLAT_DISPLAY_REMOVED;
+    plat_display_note(&g_displays, (PlatDisplayEvent){.ns = plat_now_ns(), .kind = kind});
+}
+
 // ---- the window
 struct PlatWindow {
     HWND hwnd;
+    HDEVNOTIFY monitors;         // the registration for monitor messages (NULL: refused)
     PlatThread *owner;
     HANDLE stop;
     volatile LONG display_dirty, cursor_pending;
@@ -388,7 +422,12 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_WINDOWPOSCHANGED:
         if (w) InterlockedOr(&w->display_dirty, 2);
         break;
+    case WM_DEVICECHANGE:
+        monitor_message(wp, lp);
+        break;
     case WM_DISPLAYCHANGE:
+        plat_display_note(&g_displays, (PlatDisplayEvent){.ns = plat_now_ns(), .kind = PLAT_DISPLAY_CHANGED,
+                                                          .width = LOWORD(lp), .height = HIWORD(lp)});
         if (w) InterlockedOr(&w->display_dirty, 1);
         if (w && w->fullscreen) PostMessageW(h, WIN_COVER, 0, 0);   // the monitor has another size now
         break;
@@ -501,6 +540,7 @@ static PlatWindow *open_on_owner(const char *title, int w, int h, char *why, siz
         return NULL;
     }
     SetWindowLongPtrW(pw->hwnd, GWLP_USERDATA, (LONG_PTR)pw);
+    pw->monitors = monitors_follow(pw->hwnd);
     HMONITOR on = win32_monitor(g_open_on);
     MONITORINFO mi = {.cbSize = sizeof mi};
     if (on && GetMonitorInfoW(on, &mi))
@@ -751,6 +791,7 @@ static void window_main(void *arg) {
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);
     if (focus_note(w, 0)) plat_keys_release();
     InterlockedDecrement(&g_windows);
+    if (w->monitors) UnregisterDeviceNotification(w->monitors);
     DestroyWindow(w->hwnd);
 }
 

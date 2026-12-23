@@ -82,6 +82,24 @@ static struct {
 #undef X
 } sdl;
 
+// Every SDL call goes through SD(function, arguments...), which times it: SDL can hold this thread for seconds (listing
+// devices, a driver that does not answer), and the log then says which call and for how long, once a second for each.
+// TIMED does the same for the calls into RenHDrum's bridge, which call SDL. The clock costs some 50 ns a call.
+// doc: docs/dev/reference/input.md#slow-sdl-calls
+typedef struct { const char *what; uint64_t t0; } Timed;
+static void timed_end(Timed *t) {
+    static GpSlow slow;   // SDL's one thread: "gamepads", or --list-controllers' main thread
+    uint64_t now = plat_now_ns();
+    uint32_t unsaid = 0;
+    if (now - t->t0 < GP_SLOW_NS || !gp_slow(&slow, t->what, now - t->t0, now, &unsaid)) return;
+    char more[48] = "";
+    if (unsaid) snprintf(more, sizeof more, " (%u more since the last line)", unsaid);
+    rt_log("input: slow: %s took %.1f ms%s", t->what, (double)(now - t->t0) / 1e6, more);
+}
+#define TIMED(name, ...) \
+    ({ __attribute__((cleanup(timed_end))) Timed timed_ = {name, plat_now_ns()}; __VA_ARGS__; })
+#define SD(f, ...) TIMED(#f, sdl.f(__VA_ARGS__))
+
 // One gamepad SDL has open: made, read and closed by the gamepads thread; the fields under g.lock are what hid's
 // sampler takes and asks (the device's GpSource calls, made with npad.c's lock held: lock order npad, then this).
 typedef struct Slot {
@@ -122,6 +140,8 @@ static struct {
         char id[PAD_ID_MAX], name[96];
     } listed[MAX_OPEN];
     int nlisted;
+    GpAsk ask;    // input-on-read: the game's reads ask for a reading (src_ask), this thread answers
+    int open;     // atomic: a gamepad is open, there is something to ask for
 } g = {.lock = PLAT_MUTEX_INIT};
 
 #define POLL_NS 2000000ull       // SDL is read every 2 ms (hid samples every 4)
@@ -141,7 +161,7 @@ void hos_log(const char *fmt, ...) {
     rt_log("%s", buf);
 }
 int64_t hos_now_ns(void) { return (int64_t)plat_now_ns(); }
-int hos_sdl_init(uint32_t subsystems) { return sdl.SDL_InitSubSystem(subsystems) ? 1 : 0; }
+int hos_sdl_init(uint32_t subsystems) { return SD(SDL_InitSubSystem, subsystems) ? 1 : 0; }
 
 static void hd_vibrate(void *ctx, int side, const PadVibration *v) {
     (void)ctx;
@@ -224,17 +244,17 @@ static void start_page(void) {
 #endif
 
 // ---- a gamepad's readings
-static int16_t axis(SDL_Gamepad *p, SDL_GamepadAxis a) { return sdl.SDL_GetGamepadAxis(p, a); }
+static int16_t axis(SDL_Gamepad *p, SDL_GamepadAxis a) { return SD(SDL_GetGamepadAxis, p, a); }
 static int32_t up(int16_t v) { return v == -32768 ? 32767 : -v; }   // SDL's y axes grow downward
 
 static void read_sensor(SDL_Gamepad *p, SDL_SensorType accel, SDL_SensorType gyro, int k, GpReading *r) {
-    if (sdl.SDL_GetGamepadSensorData(p, accel, r->accel[k], 3) && sdl.SDL_GetGamepadSensorData(p, gyro, r->gyro[k], 3))
+    if (SD(SDL_GetGamepadSensorData, p, accel, r->accel[k], 3) && SD(SDL_GetGamepadSensorData, p, gyro, r->gyro[k], 3))
         r->motion_valid |= 1 << k;
 }
 
 static int battery_percent(SDL_Gamepad *p, int *charging) {
     int percent = -1;
-    SDL_PowerState ps = sdl.SDL_GetGamepadPowerInfo(p, &percent);
+    SDL_PowerState ps = SD(SDL_GetGamepadPowerInfo, p, &percent);
     if (charging) *charging = ps == SDL_POWERSTATE_CHARGING;
     return ps == SDL_POWERSTATE_ON_BATTERY || ps == SDL_POWERSTATE_CHARGING || ps == SDL_POWERSTATE_CHARGED ? percent
                                                                                                            : -1;
@@ -244,13 +264,13 @@ static int battery_percent(SDL_Gamepad *p, int *charging) {
 static void read_now(Slot *s, GpReading *r) {
     SDL_Gamepad *p = s->pad;
     *r = (GpReading){.battery_percent = -1};
-    r->connected = sdl.SDL_GamepadConnected(p);
+    r->connected = SD(SDL_GamepadConnected, p);
     if (!r->connected) return;
     r->battery_percent = battery_percent(p, &r->charging);
-    r->wired = sdl.SDL_GetGamepadConnectionState(p) == SDL_JOYSTICK_CONNECTION_WIRED;
+    r->wired = SD(SDL_GetGamepadConnectionState, p) == SDL_JOYSTICK_CONNECTION_WIRED;
     if (!plat_input_focused()) return;   // another program has the focus: nothing held, nothing turning
     for (int b = 0; b < GP_BUTTONS; b++)
-        if (sdl.SDL_GetGamepadButton(p, (SDL_GamepadButton)b)) r->raw.buttons |= 1u << b;
+        if (SD(SDL_GetGamepadButton, p, (SDL_GamepadButton)b)) r->raw.buttons |= 1u << b;
     r->raw.lx = axis(p, SDL_GAMEPAD_AXIS_LEFTX), r->raw.ly = up(axis(p, SDL_GAMEPAD_AXIS_LEFTY));
     r->raw.rx = axis(p, SDL_GAMEPAD_AXIS_RIGHTX), r->raw.ry = up(axis(p, SDL_GAMEPAD_AXIS_RIGHTY));
     r->raw.lt = axis(p, SDL_GAMEPAD_AXIS_LEFT_TRIGGER), r->raw.rt = axis(p, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
@@ -297,14 +317,35 @@ static void poll_slot(Slot *s) {
     uint32_t ms = s->rumble_ms;
     s->rumble_new = s->player_new = 0;
     plat_mutex_unlock(&g.lock);
-    if (rumble) sdl.SDL_RumbleGamepad(s->pad, low, high, ms);
-    if (lights) sdl.SDL_SetGamepadPlayerIndex(s->pad, player - 1);
+    if (rumble) SD(SDL_RumbleGamepad, s->pad, low, high, ms);
+    if (lights) SD(SDL_SetGamepadPlayerIndex, s->pad, player - 1);
+}
+
+// npad.c's ask, on the game's thread (input-on-read): a reading of every gamepad as of now, within gp_ask's bound. No
+// SDL call is made here and no lock is held that this file's thread keeps across one.
+static void ask_wake(void) {
+    plat_mutex_lock(&g.idle_lock);
+    plat_cond_signal(&g.idle);
+    plat_mutex_unlock(&g.idle_lock);
+}
+static void src_ask(void) {
+    if (__atomic_load_n(&g.open, __ATOMIC_ACQUIRE)) gp_ask(&g.ask, ask_wake);
+}
+
+// Every open gamepad's round, SDL's state having been brought up to date at now for the asks up to `want`.
+static void poll_slots(uint64_t want, uint64_t now) {
+    for (Slot *s = g.slots; s; s = s->next) poll_slot(s);
+    uint64_t late = gp_answer(&g.ask, want, now);
+    static int said;
+    if (late && said++ < 64)
+        rt_log("input: the gamepads were not read for %.1f ms after the game asked: it went on with the last reading",
+               (double)late / 1e6);
 }
 
 // ---- what a gamepad is
 static int enable_sensors(SDL_Gamepad *p, SDL_SensorType accel, SDL_SensorType gyro) {
-    return sdl.SDL_GamepadHasSensor(p, accel) && sdl.SDL_GamepadHasSensor(p, gyro) &&
-           sdl.SDL_SetGamepadSensorEnabled(p, accel, true) && sdl.SDL_SetGamepadSensorEnabled(p, gyro, true);
+    return SD(SDL_GamepadHasSensor, p, accel) && SD(SDL_GamepadHasSensor, p, gyro) &&
+           SD(SDL_SetGamepadSensorEnabled, p, accel, true) && SD(SDL_SetGamepadSensorEnabled, p, gyro, true);
 }
 
 static char label_letter(SDL_GamepadButtonLabel l) {
@@ -315,25 +356,25 @@ static char label_letter(SDL_GamepadButtonLabel l) {
 // An open gamepad as SDL reports it: its description (sensors enabled where it has an accelerometer and a gyro both; a
 // Joy-Con pair's each Joy-Con's) and its row of the controller table.
 static const GpFamily *describe(SDL_Gamepad *p, GpDesc *d) {
-    SDL_GamepadType type = sdl.SDL_GetGamepadType(p);
-    *d = (GpDesc){.name = sdl.SDL_GetGamepadName(p), .vendor = sdl.SDL_GetGamepadVendor(p),
-                  .product = sdl.SDL_GetGamepadProduct(p),
+    SDL_GamepadType type = SD(SDL_GetGamepadType, p);
+    *d = (GpDesc){.name = SD(SDL_GetGamepadName, p), .vendor = SD(SDL_GetGamepadVendor, p),
+                  .product = SD(SDL_GetGamepadProduct, p),
                   .type = type > SDL_GAMEPAD_TYPE_UNKNOWN && type < SDL_GAMEPAD_TYPE_COUNT ? (GpType)type
                                                                                            : GP_TYPE_UNKNOWN};
-    for (int b = 0; b < 4; b++) d->labels[b] = label_letter(sdl.SDL_GetGamepadButtonLabel(p, (SDL_GamepadButton)b));
+    for (int b = 0; b < 4; b++) d->labels[b] = label_letter(SD(SDL_GetGamepadButtonLabel, p, (SDL_GamepadButton)b));
     const GpFamily *f = pad_map_family_of(d);
     if (f->kind == PAD_KIND_JOY_PAIR && enable_sensors(p, SDL_SENSOR_ACCEL_L, SDL_SENSOR_GYRO_L) &&
         enable_sensors(p, SDL_SENSOR_ACCEL_R, SDL_SENSOR_GYRO_R))
         d->sensors = 2;
     else if (enable_sensors(p, SDL_SENSOR_ACCEL, SDL_SENSOR_GYRO))
         d->sensors = 1;
-    SDL_PropertiesID props = sdl.SDL_GetGamepadProperties(p);
-    d->rumble = sdl.SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
-    d->player_lights = sdl.SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_PLAYER_LED_BOOLEAN, false) ||
-                       sdl.SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
+    SDL_PropertiesID props = SD(SDL_GetGamepadProperties, p);
+    d->rumble = SD(SDL_GetBooleanProperty, props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+    d->player_lights = SD(SDL_GetBooleanProperty, props, SDL_PROP_GAMEPAD_CAP_PLAYER_LED_BOOLEAN, false) ||
+                       SD(SDL_GetBooleanProperty, props, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
     // Steam Input's virtual gamepad (a Steam handle) and SDL's own virtual joysticks stand for a real controller.
     // SDL 3.4.22 already shows only one of the two (docs/research/controls-plano-14.md): this keeps RenHDrum off it.
-    d->stand_in = sdl.SDL_GetGamepadSteamHandle(p) != 0 || sdl.SDL_IsJoystickVirtual(sdl.SDL_GetGamepadID(p));
+    d->stand_in = SD(SDL_GetGamepadSteamHandle, p) != 0 || SD(SDL_IsJoystickVirtual, SD(SDL_GetGamepadID, p));
     return f;
 }
 
@@ -341,7 +382,7 @@ static const GpFamily *describe(SDL_Gamepad *p, GpDesc *d) {
 // rank no controller in `taken` has; the same identity twice (one controller listed twice, through two connections)
 // gets ".2", ".3"..
 static void identify(SDL_Gamepad *p, const GpDesc *d, char taken[][PAD_ID_MAX], int ntaken, char *out, size_t cap) {
-    const char *serial = sdl.SDL_GetGamepadSerial(p), *path = sdl.SDL_GetGamepadPath(p);
+    const char *serial = SD(SDL_GetGamepadSerial, p), *path = SD(SDL_GetGamepadPath, p);
     int ranked = !(serial && serial[0]) && !pad_map_path_stable(path);
     char base[PAD_ID_MAX];
     pad_map_identity(d->vendor, d->product, serial, path, 1, base, sizeof base);
@@ -370,8 +411,8 @@ static int was_failed(SDL_JoystickID id) {
 static void say_unopened(SDL_JoystickID id) {
     // the console's answer for a controller that cannot be used: it is not connected
     rt_say("input: %s (%04x:%04x) cannot be opened (%s): it is not a controller for the game",
-           sdl.SDL_GetJoystickNameForID(id) ? sdl.SDL_GetJoystickNameForID(id) : "a gamepad",
-           sdl.SDL_GetJoystickVendorForID(id), sdl.SDL_GetJoystickProductForID(id), sdl.SDL_GetError());
+           SD(SDL_GetJoystickNameForID, id) ? SD(SDL_GetJoystickNameForID, id) : "a gamepad",
+           SD(SDL_GetJoystickVendorForID, id), SD(SDL_GetJoystickProductForID, id), SD(SDL_GetError));
 }
 
 // ---- the settings' view of the gamepads: is one connected, which ones (docs/dev/reference/settings.md#appliers-and-
@@ -420,7 +461,7 @@ static int list_controllers(void *ctx, int i, char *value, size_t vcap, char *na
 }
 
 static void open_gamepad(SDL_JoystickID id) {
-    SDL_Gamepad *p = sdl.SDL_OpenGamepad(id);
+    SDL_Gamepad *p = SD(SDL_OpenGamepad, id);
     if (!p) {
         say_unopened(id);
         if (g.nfailed < MAX_TRIED) g.failed[g.nfailed++] = id;
@@ -463,7 +504,7 @@ static void close_slot(Slot *s) {
     npad_device_remove(s->dev);   // hid's sampler no longer calls it once this returns
     listed_remove(s);
     if (s->hd) pad_hd_remove(s->dev);   // RenHDrum lets it go if it played it
-    sdl.SDL_CloseGamepad(s->pad);
+    SD(SDL_CloseGamepad, s->pad);
     pad_gamepad_free(s->dev);
     free(s);
 }
@@ -472,47 +513,47 @@ static void close_slot(Slot *s) {
 // player can put a corrected line in the gamepad-mappings file.
 static void map_unknown_joysticks(void) {
     int n = 0;
-    SDL_JoystickID *ids = sdl.SDL_GetJoysticks(&n);
+    SDL_JoystickID *ids = SD(SDL_GetJoysticks, &n);
     for (int i = 0; ids && i < n; i++) {
-        if (sdl.SDL_IsGamepad(ids[i]) || sdl.SDL_IsJoystickVirtual(ids[i])) continue;
+        if (SD(SDL_IsGamepad, ids[i]) || SD(SDL_IsJoystickVirtual, ids[i])) continue;
         char guid[40];
-        sdl.SDL_GUIDToString(sdl.SDL_GetJoystickGUIDForID(ids[i]), guid, sizeof guid);
+        SD(SDL_GUIDToString, SD(SDL_GetJoystickGUIDForID, ids[i]), guid, sizeof guid);
         int seen = 0;
         for (int k = 0; k < g.ntried && !seen; k++) seen = !strcmp(g.tried[k], guid);
         if (seen || g.ntried == MAX_TRIED) continue;
         snprintf(g.tried[g.ntried++], sizeof g.tried[0], "%s", guid);
-        SDL_Joystick *j = sdl.SDL_OpenJoystick(ids[i]);
+        SDL_Joystick *j = SD(SDL_OpenJoystick, ids[i]);
         if (!j) continue;
-        int nb = sdl.SDL_GetNumJoystickButtons(j), na = sdl.SDL_GetNumJoystickAxes(j),
-            nh = sdl.SDL_GetNumJoystickHats(j);
-        sdl.SDL_CloseJoystick(j);
-        const char *name = sdl.SDL_GetJoystickNameForID(ids[i]);
+        int nb = SD(SDL_GetNumJoystickButtons, j), na = SD(SDL_GetNumJoystickAxes, j),
+            nh = SD(SDL_GetNumJoystickHats, j);
+        SD(SDL_CloseJoystick, j);
+        const char *name = SD(SDL_GetJoystickNameForID, ids[i]);
         char m[512];
         if (!pad_map_fallback(guid, name ? name : "joystick", nb, na, nh, m, sizeof m)) {
             rt_log("input: %s (%s): %d buttons, %d axes: not a gamepad, left alone", name ? name : "a joystick", guid,
                    nb, na);
             continue;
         }
-        if (sdl.SDL_AddGamepadMapping(m) < 0) {
-            rt_say("input: the fallback mapping of %s was refused (%s)", guid, sdl.SDL_GetError());
+        if (SD(SDL_AddGamepadMapping, m) < 0) {
+            rt_say("input: the fallback mapping of %s was refused (%s)", guid, SD(SDL_GetError));
             continue;
         }
         rt_say("input: %s has no mapping in SDL's database: it gets the fallback one; if its buttons are wrong, put a "
                "corrected copy of this line in the gamepad-mappings file (docs/user/controllers.md#other-gamepads): %s",
                name ? name : "a joystick", m);
     }
-    sdl.SDL_free(ids);
+    SD(SDL_free, ids);
 }
 
 static void scan(void) {
     map_unknown_joysticks();
     int n = 0;
-    SDL_JoystickID *ids = sdl.SDL_GetGamepads(&n);
+    SDL_JoystickID *ids = SD(SDL_GetGamepads, &n);
     for (Slot **pp = &g.slots; *pp;) {   // gone: no longer listed, or listed but disconnected
         Slot *s = *pp;
         int listed = 0;
         for (int i = 0; ids && i < n && !listed; i++) listed = ids[i] == s->id;
-        if (listed && sdl.SDL_GamepadConnected(s->pad)) {
+        if (listed && SD(SDL_GamepadConnected, s->pad)) {
             pp = &s->next;
             continue;
         }
@@ -524,25 +565,38 @@ static void scan(void) {
         for (Slot *s = g.slots; s; s = s->next) open |= s->id == ids[i], count++;
         if (!open && !was_failed(ids[i]) && count < MAX_OPEN) open_gamepad(ids[i]);
     }
-    sdl.SDL_free(ids);
+    SD(SDL_free, ids);
 }
 
 static void list_joysticks(void) {
     int n = 0;
-    SDL_JoystickID *ids = sdl.SDL_GetJoysticks(&n);
+    SDL_JoystickID *ids = SD(SDL_GetJoysticks, &n);
     rt_log("input: SDL sees %d joystick%s", n, n == 1 ? "" : "s");
     for (int i = 0; ids && i < n; i++) {
         char guid[40];
-        sdl.SDL_GUIDToString(sdl.SDL_GetJoystickGUIDForID(ids[i]), guid, sizeof guid);
-        const char *name = sdl.SDL_GetJoystickNameForID(ids[i]);
-        rt_log("input:   %s, %04x:%04x, GUID %s%s%s", name ? name : "(no name)", sdl.SDL_GetJoystickVendorForID(ids[i]),
-               sdl.SDL_GetJoystickProductForID(ids[i]), guid, sdl.SDL_IsGamepad(ids[i]) ? ", a gamepad" : ", no mapping",
-               sdl.SDL_IsJoystickVirtual(ids[i]) ? ", virtual" : "");
+        SD(SDL_GUIDToString, SD(SDL_GetJoystickGUIDForID, ids[i]), guid, sizeof guid);
+        const char *name = SD(SDL_GetJoystickNameForID, ids[i]);
+        rt_log("input:   %s, %04x:%04x, GUID %s%s%s", name ? name : "(no name)", SD(SDL_GetJoystickVendorForID, ids[i]),
+               SD(SDL_GetJoystickProductForID, ids[i]), guid,
+               SD(SDL_IsGamepad, ids[i]) ? ", a gamepad" : ", no mapping",
+               SD(SDL_IsJoystickVirtual, ids[i]) ? ", virtual" : "");
     }
-    sdl.SDL_free(ids);
+    SD(SDL_free, ids);
 }
 
 // ---- start
+// The time of each step of SDL's start, for one line of the log: it took 5.1 s in 4 of 11 runs and nothing said where.
+static struct { char text[400]; uint64_t last; } up_steps;
+static void up_step(const char *name) {
+    uint64_t now = plat_now_ns();
+    if (name) {
+        size_t n = strlen(up_steps.text);
+        snprintf(up_steps.text + n, sizeof up_steps.text - n, "%s%s %.1f ms", n ? ", " : "", name,
+                 (double)(now - up_steps.last) / 1e6);
+    }
+    up_steps.last = now;
+}
+
 static int load(char *why, size_t cap) {
 #ifdef _WIN32
     char path[1024];
@@ -557,7 +611,7 @@ static int load(char *why, size_t cap) {
     if (!(sdl.f = (__typeof__(f) *)plat_lib_sym(sdl.lib, #f))) return snprintf(why, cap, "%s has no %s", path, #f), 0;
     SDL_FNS(X)
 #undef X
-    int v = sdl.SDL_GetVersion();
+    int v = SD(SDL_GetVersion);
     if (SDL_VERSIONNUM_MAJOR(v) != 3 || SDL_VERSIONNUM_MINOR(v) < 2)
         return snprintf(why, cap, "%s is SDL %d.%d.%d, 3.2 or later is needed", path, SDL_VERSIONNUM_MAJOR(v),
                         SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v)), 0;
@@ -566,29 +620,38 @@ static int load(char *why, size_t cap) {
 
 // SDL3 loaded and its gamepad layer up (on the calling thread, which SDL takes as its main thread); 0 and why not.
 static int init_sdl(char *why, size_t cap) {
+    up_step(NULL);
     if (!load(why, cap)) return 0;
+    up_step("library");
     // A single Joy-Con reports in its own upright frame, as a console's does (the game turns it for the way it is
     // held); a left and a right Joy-Con together are one controller, as on the console in the dual assignment mode.
-    sdl.SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS, "1");
-    sdl.SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_COMBINE_JOY_CONS, "1");
+    SD(SDL_SetHint, SDL_HINT_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS, "1");
+    SD(SDL_SetHint, SDL_HINT_JOYSTICK_HIDAPI_COMBINE_JOY_CONS, "1");
     // A DualShock 3 on Windows reads through Sony's sixaxis.sys when the player has it (or DsHidMini's mode that
     // copies it); SDL leaves that off by default. Nothing is installed by the game.
-    sdl.SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, "1");
+    SD(SDL_SetHint, SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, "1");
     // Sensors at their full rate where the controller has a richer report for them (DualShock 4, DualSense)
-    sdl.SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
+    SD(SDL_SetHint, SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
     uint64_t t0 = plat_now_ns();
-    if (!sdl.SDL_InitSubSystem(SDL_INIT_GAMEPAD))
-        return snprintf(why, cap, "SDL's gamepad layer did not start: %s", sdl.SDL_GetError()), 0;
-    sdl.SDL_SetGamepadEventsEnabled(false);   // state is read directly; nothing would pump the events
-    sdl.SDL_SetJoystickEventsEnabled(false);
-    int v = sdl.SDL_GetVersion();
+    // The gamepad layer starts the two below it itself (SDL_InitSubSystem, SDL 3.4.22); one at a time and in its own
+    // order they are timed apart. The joystick layer is where the drivers look for devices.
+    int ok = SD(SDL_InitSubSystem, SDL_INIT_EVENTS);
+    up_step("events");
+    if (ok) ok = SD(SDL_InitSubSystem, SDL_INIT_JOYSTICK), up_step("joysticks");
+    if (ok) ok = SD(SDL_InitSubSystem, SDL_INIT_GAMEPAD), up_step("gamepads");
+    if (!ok)
+        return snprintf(why, cap, "SDL's gamepad layer did not start: %s", SD(SDL_GetError)), 0;
+    SD(SDL_SetGamepadEventsEnabled, false);   // state is read directly; nothing would pump the events
+    SD(SDL_SetJoystickEventsEnabled, false);
+    int v = SD(SDL_GetVersion);
     rt_log("input: SDL %d.%d.%d's gamepad layer is up (%.2f s to start)", SDL_VERSIONNUM_MAJOR(v),
            SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v), (double)(plat_now_ns() - t0) / 1e9);
     const char *maps = cfg_str("gamepad-mappings");
     if (maps[0]) {
-        int n = sdl.SDL_AddGamepadMappingsFromFile(maps);
-        if (n < 0) rt_say("input: the gamepad-mappings file %s was not read (%s)", maps, sdl.SDL_GetError());
+        int n = SD(SDL_AddGamepadMappingsFromFile, maps);
+        if (n < 0) rt_say("input: the gamepad-mappings file %s was not read (%s)", maps, SD(SDL_GetError));
         else rt_log("input: %d gamepad mappings from %s", n, maps);
+        up_step("mappings file");
     }
     return 1;
 }
@@ -601,7 +664,7 @@ static void load_renhdrum(int listing) {
 #if MTF_RENHDRUM
     rh_set_switch_gen(2);   // a Switch 2 game (RenHDrum's nx2 mode)
     rh_set_enabled(listing || pad_hd_on());
-    int up = rh_load();
+    int up = TIMED("RenHDrum's load", rh_load());
     __atomic_store_n(&g.rh_loaded, up, __ATOMIC_RELEASE);
     if (!up) rt_say("input: HD rumble is off (renhdrum.dll did not load): controllers rumble plainly");
     else if (!listing) {
@@ -619,12 +682,16 @@ static void start(void) {
     g.state = -1;
     if (!init_sdl(why, sizeof why)) {
         rt_say("input: no gamepads (%s): the keyboard and the pad scripts are the controllers", why);
+        if (up_steps.text[0]) rt_log("input: SDL's start by step: %s", up_steps.text);
         return;
     }
     load_renhdrum(0);
+    up_step("RenHDrum");
     g.state = 1;
     g.up_ns = plat_now_ns();
     list_joysticks();
+    up_step("device list");
+    rt_log("input: SDL's start by step: %s", up_steps.text);
 }
 
 // At exit, on this thread (SDL's gamepads are this thread's): every motor stops; RenHDrum shuts down (a neutral packet
@@ -635,7 +702,7 @@ static void start(void) {
 // rh_shutdown first). The slots stay allocated: hid's sampler may still read their last readings (no SDL call).
 // doc: docs/dev/reference/input.md#at-exit
 static void quiet(void) {
-    for (Slot *s = g.slots; s; s = s->next) sdl.SDL_RumbleGamepad(s->pad, 0, 0, 0);
+    for (Slot *s = g.slots; s; s = s->next) SD(SDL_RumbleGamepad, s->pad, 0, 0, 0);
     pad_hd_page_stop();
     pad_hd_stop();   // the controller RenHDrum plays goes back to its motors (still: the game's values stop here)
 #if MTF_RENHDRUM
@@ -643,7 +710,7 @@ static void quiet(void) {
 #endif
     int n = 0;
     for (Slot *s = g.slots; s; s = s->next, n++) {
-        sdl.SDL_CloseGamepad(s->pad);
+        SD(SDL_CloseGamepad, s->pad);
         s->pad = NULL;
     }
     g.closed = n;
@@ -653,6 +720,16 @@ static void quiet(void) {
 // run the old 2 ms timer woke 5970 times without a device. Keep the same discovery deadline.
 // doc: docs/dev/reference/input.md#gamepads
 static void wait_next_poll(uint64_t start) {
+    if (g.slots && __atomic_load_n(&npad_on_read, __ATOMIC_ACQUIRE)) {
+        // The same 2 ms, cut short by a read of the game. Windows ends a timed wait on a condition at a tick of the
+        // system's timer, 1 ms while SDL is up (it asks for that: SDL_InitTicks).
+        plat_mutex_lock(&g.idle_lock);
+        for (uint64_t now; !gp_ask_waits(&g.ask) && !__atomic_load_n(&g.stop, __ATOMIC_ACQUIRE) &&
+                           (now = plat_now_ns()) < start + POLL_NS;)
+            plat_cond_wait_ns(&g.idle, &g.idle_lock, start + POLL_NS - now);
+        plat_mutex_unlock(&g.idle_lock);
+        return;
+    }
     if (g.slots) {
         uint64_t spent = plat_now_ns() - start;
         if (spent < POLL_NS) plat_sleep_ns(POLL_NS - spent);
@@ -669,26 +746,32 @@ static void gamepads_thread(void *arg) {
     (void)arg;
     start();
     if (g.state < 0) {
-        npad_choices_settle(0);   // no gamepads: a player option naming one falls back now
+        npad_choices_settle();   // no gamepads: a player option naming one falls back now
         __atomic_store_n(&g.done, 1, __ATOMIC_RELEASE);
         return;
     }
+    const int on_read = __atomic_load_n(&npad_on_read, __ATOMIC_ACQUIRE);
+    if (on_read) npad_read_source(src_ask);
     while (!__atomic_load_n(&g.stop, __ATOMIC_ACQUIRE)) {
+        uint64_t want = __atomic_load_n(&g.ask.want, __ATOMIC_ACQUIRE);   // before the reading that answers them
         uint64_t now = plat_now_ns();
-        sdl.SDL_UpdateGamepads();
+        SD(SDL_UpdateGamepads);
+        if (on_read) poll_slots(want, now);   // a read waits for this and not for the scan
         if (now >= g.next_scan_ns) {
             scan();
             g.next_scan_ns = now + SCAN_NS;
             if (!g.settled && now >= g.up_ns + SETTLE_NS) {   // the gamepads present at the start are found
-                npad_choices_settle(1);
+                npad_choices_settle();
                 g.settled = 1;
             }
         }
-        for (Slot *s = g.slots; s; s = s->next) poll_slot(s);
-        pad_hd_update();   // RenHDrum follows player 1's controller
-        pad_hd_page_pump(now);   // HD rumble's page: the menu's changes, the test vibration
+        if (!on_read) poll_slots(want, now);
+        __atomic_store_n(&g.open, g.slots != NULL, __ATOMIC_RELEASE);
+        TIMED("pad_hd_update (RenHDrum)", pad_hd_update());   // RenHDrum follows player 1's controller
+        // HD rumble's page: the menu's changes, the test vibration
+        TIMED("pad_hd_page_pump (RenHDrum)", pad_hd_page_pump(now));
         if (now >= g.next_flush_ns) {
-            sdl.SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+            SD(SDL_FlushEvents, SDL_EVENT_FIRST, SDL_EVENT_LAST);
             g.next_flush_ns = now + FLUSH_NS;
         }
         wait_next_poll(now);
@@ -696,6 +779,8 @@ static void gamepads_thread(void *arg) {
         if (!site) site = ca_site("gamepads: SDL read 2 ms, idle scan 50 ms");
         ca_wake(site, g.slots != NULL);
     }
+    npad_read_source(NULL);
+    __atomic_store_n(&g.open, 0, __ATOMIC_RELEASE);
     quiet();
     __atomic_store_n(&g.done, 1, __ATOMIC_RELEASE);
 }
@@ -759,20 +844,20 @@ void pad_sdl_list(FILE *out) {
         return;
     }
     for (uint64_t end = plat_now_ns() + SETTLE_NS; plat_now_ns() < end;) {   // as at a run's start
-        sdl.SDL_UpdateGamepads();
+        SD(SDL_UpdateGamepads);
         map_unknown_joysticks();
         plat_sleep_ns(10000000);
     }
     load_renhdrum(1);
     int n = 0;
-    SDL_JoystickID *ids = sdl.SDL_GetGamepads(&n);
+    SDL_JoystickID *ids = SD(SDL_GetGamepads, &n);
     SDL_Gamepad *pads[MAX_OPEN];
     GpDesc desc[MAX_OPEN];
     const GpFamily *fam[MAX_OPEN];
     char taken[MAX_OPEN][PAD_ID_MAX];
     int np = 0;
     for (int i = 0; ids && i < n && np < MAX_OPEN; i++) {
-        SDL_Gamepad *p = sdl.SDL_OpenGamepad(ids[i]);
+        SDL_Gamepad *p = SD(SDL_OpenGamepad, ids[i]);
         if (!p) {
             say_unopened(ids[i]);
             continue;
@@ -781,9 +866,9 @@ void pad_sdl_list(FILE *out) {
         identify(p, &desc[np], taken, np, taken[np], PAD_ID_MAX);
         pads[np++] = p;
     }
-    sdl.SDL_free(ids);
+    SD(SDL_free, ids);
     for (uint64_t end = plat_now_ns() + 250000000ull; plat_now_ns() < end;) {   // battery reports come in
-        sdl.SDL_UpdateGamepads();
+        SD(SDL_UpdateGamepads);
         plat_sleep_ns(10000000);
     }
     for (int i = 0; i < np; i++) {
@@ -802,13 +887,13 @@ void pad_sdl_list(FILE *out) {
         int pct = battery_percent(p, NULL);
         if (pct >= 0) snprintf(battery, sizeof battery, "%d", pct);
         else snprintf(battery, sizeof battery, "unknown");
-        SDL_JoystickConnectionState cs = sdl.SDL_GetGamepadConnectionState(p);
+        SDL_JoystickConnectionState cs = SD(SDL_GetGamepadConnectionState, p);
         fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", taken[i], fam[i]->family, name, desc[i].sensors ? "yes" : "no",
                 vib, battery,
                 cs == SDL_JOYSTICK_CONNECTION_WIRED ? "wired" : cs == SDL_JOYSTICK_CONNECTION_WIRELESS ? "wireless"
                                                                                                         : "unknown");
     }
-    for (int i = 0; i < np; i++) sdl.SDL_CloseGamepad(pads[i]);
+    for (int i = 0; i < np; i++) SD(SDL_CloseGamepad, pads[i]);
 #if MTF_RENHDRUM
     if (g.rh_loaded) rh_shutdown();
 #endif

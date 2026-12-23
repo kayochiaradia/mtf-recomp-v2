@@ -51,7 +51,8 @@ int input_parse_players(const char *const values[INPUT_PLAYERS], InputChoice out
 // doc: docs/dev/reference/input.md#for-button-icons
 typedef enum { INPUT_FACE_LABEL, INPUT_FACE_POSITION } InputFace;   // the face-buttons option
 typedef struct {
-    // The controller table's row of npad No1's controller, exactly as the table names it (pad_map.c FAMILIES:
+    // The controller in player 1's hands: npad No1's, or the keyboard feeding it while the keyboard was used last.
+    // The controller table's row, exactly as the table names it (pad_map.c FAMILIES:
     // "DualSense", "Xbox One / Series", "Joy-Con pair"...; PAD_FAMILY_KEYBOARD; a scripted controller is
     // PAD_FAMILY_SCRIPT). Static storage. NULL: player 1 has no controller.
     const char *family;
@@ -61,16 +62,13 @@ typedef struct {
     uint32_t generation;  // counted up at each change of the fields above
 } InputLook;
 void input_player1_look(InputLook *out);   // any thread
-// fn(ctx) runs after each change of player 1's look (a controller connecting or leaving, the players reassigned, a
-// pair split or merged), within 4 ms, on hid's sampling thread and outside input's locks: it reads the look with
+// fn(ctx) runs after each change of player 1's look (a controller connecting or leaving, the player's hands going from
+// the gamepad to the keyboard or back, the players reassigned, a pair split or merged), within 4 ms, on hid's sampling thread and outside input's locks: it reads the look with
 // input_player1_look and must not block. Up to 4 observers; 0 when full.
 int input_look_observe(void (*fn)(void *ctx), void *ctx);
 // How long every controller has been left alone (no button held, no stick tilted past a quarter), in the sampling
 // rounds' time; UINT64_MAX when none was used yet. Any thread. doc: docs/dev/reference/window.md#the-pointer
 uint64_t input_idle_ns(void);
-// Waits up to timeout_ms for a startup icon choice. After the first scans, an idle keyboard feeding player 1
-// leaves time for a gamepad to reconnect. A mapped key or a controller taking the slot ends the wait.
-int input_wait_start_controllers(unsigned timeout_ms);
 
 // ---- the overlay menu's hold on the controllers (docs/dev/reference/input.md#the-menus-hold): every controller's
 // sample of every sampling round (hid's thread, every 4 ms) goes past one filter, which returns 1 to take it from the
