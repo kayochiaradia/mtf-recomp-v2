@@ -16,8 +16,9 @@
 #include "dispatch.h"
 #include "host_tree.h"
 #include "platform/platform.h"
+#include "save_backup.h"
 
-#define HOST_PATH (1100 + sizeof "/working" + SAVE_PATH_MAX)
+#define HOST_PATH (1100 + sizeof "/working-9" + SAVE_PATH_MAX)
 
 struct SaveFile {
     SaveFs *s;
@@ -30,7 +31,11 @@ struct SaveFile {
 struct SaveFs {
     PlatMutex lock;
     char dir[1100];
+    char work[12];     // the working copy's folder: "working", or "working-<n>" beside one that cannot be deleted
     unsigned commit;   // N of c<N>, the last commit
+    char backup[1100], session[32];   // where its copies go ("" for none), and the name of this run's
+    int backup_failed;
+    PlatFile *held;    // <dir>.lock, this process's alone while the save is open (NULL: the host would not give one)
     SaveFile *open;    // the files open now
     SaveFs *next;      // the saves open now
 };
@@ -40,14 +45,10 @@ static PlatMutex g_open_lock = PLAT_MUTEX_INIT;
 
 // ---- host folders
 static void host(const SaveFs *s, const char *path, char *out) {
-    snprintf(out, HOST_PATH, "%s/working%s", s->dir, path);
+    snprintf(out, HOST_PATH, "%s/%s%s", s->dir, s->work, path);
 }
 
 // ---- the save
-typedef struct {
-    const SaveFs *s;
-    int ok;
-} Sweep;
 // Only names written by commit() are journal entries. Check all bytes, including any embedded NUL.
 // doc: docs/dev/reference/saves.md#the-store-on-the-host
 static int commit_number(const char *t, size_t n, unsigned *out) {
@@ -62,15 +63,38 @@ static int commit_number(const char *t, size_t n, unsigned *out) {
     return 1;
 }
 
+// Only the names make_working() writes: a player's own "working copy" beside them is not ours to delete.
+static int working_name(const char *n) {
+    return !strcmp(n, "working") || (!strncmp(n, "working-", 8) && n[8] >= '1' && n[8] <= '9' && !n[9]);
+}
+
+// What another run left behind goes; what the host will not delete stays, since nothing reads it.
 static int sweep_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
     (void)size;
-    Sweep *w = ctx;
+    const SaveFs *s = ctx;
     char p[HOST_PATH];
     unsigned id;
-    if (is_dir ? !commit_number(name, strlen(name), &id) || id == w->s->commit : strcmp(name, "current.tmp")) return 1;
-    snprintf(p, sizeof p, "%s/%s", w->s->dir, name);
-    w->ok = is_dir ? host_tree_remove(p) : plat_file_delete(p);
-    return w->ok;
+    int old = is_dir ? commit_number(name, strlen(name), &id) && id != s->commit : !strcmp(name, "current.tmp");
+    if (is_dir && working_name(name) && strcmp(name, s->work)) old = 1;
+    if (!old) return 1;
+    snprintf(p, sizeof p, "%s/%s", s->dir, name);
+    if (!(is_dir ? host_tree_remove(p) : plat_file_delete(p)))
+        rt_log("save: %s is left over and cannot be deleted: it stays there, unused", p);
+    return 1;
+}
+
+// The working copy, made again from the last commit. The one an earlier run left can refuse to go (made while the game
+// ran as administrator, or held by an antivirus): this run then works beside it. The idea is mkw-recomp's (MIT, a6859ab).
+// doc: docs/dev/reference/saves.md#the-store-on-the-host
+static int make_working(SaveFs *s, const char *from) {
+    char work[HOST_PATH];
+    for (int i = 0; i < 10; i++) {
+        if (i) snprintf(s->work, sizeof s->work, "working-%d", i);
+        else snprintf(s->work, sizeof s->work, "working");
+        host(s, "", work);
+        if (!plat_path_kind(work) || host_tree_remove(work)) return host_tree_copy(from, work);
+    }
+    return 0;
 }
 
 // An interrupted first open can only leave c0 and the temporary marker.
@@ -102,6 +126,21 @@ static int read_current(SaveFs *s) {
     return ok;
 }
 
+// The lock that keeps a second copy of the game off the save. One that is closing (the game started again at once)
+// lets go within the wait. A folder where no lock can be made is no reason to refuse the save. 0: another has it.
+// doc: docs/dev/reference/saves.md#one-game-at-a-time
+static int hold(SaveFs *s) {
+    char lock[HOST_PATH];
+    snprintf(lock, sizeof lock, "%s.lock", s->dir);
+    int taken = 0;
+    for (int i = 0; i < 30; i++) {
+        s->held = plat_file_lock(lock, &taken);
+        if (s->held || !taken) return 1;
+        plat_sleep_ns(100000000);
+    }
+    return 0;
+}
+
 uint32_t save_open(const char *dir, SaveFs **out) {
     *out = NULL;
     if (strlen(dir) >= sizeof ((SaveFs *)0)->dir) return R_FS_TOO_LONG_PATH;
@@ -115,16 +154,19 @@ uint32_t save_open(const char *dir, SaveFs **out) {
     SaveFs *s = calloc(1, sizeof *s);
     if (!s) rt_fatal("save: out of host memory");
     snprintf(s->dir, sizeof s->dir, "%s", dir);
-    char cur[HOST_PATH], work[HOST_PATH];
-    Sweep w = {s, 1};
-    int ok = plat_mkdir_p(dir) && read_current(s);
+    char cur[HOST_PATH];
+    int ok = plat_mkdir_p(dir);
+    if (ok && !hold(s)) {
+        free(s);
+        plat_mutex_unlock(&g_open_lock);
+        return SAVE_IN_USE;
+    }
+    ok = ok && read_current(s);
     snprintf(cur, sizeof cur, "%s/c%u", dir, s->commit);
-    snprintf(work, sizeof work, "%s/working", dir);
     if (ok) ok = plat_path_kind(cur) == 2;
-    if (ok && plat_path_kind(work) == 2) ok = host_tree_remove(work);
-    if (ok) ok = host_tree_copy(cur, work);
-    if (ok) ok = plat_dir_list(dir, sweep_entry, &w) >= 0 && w.ok;
+    if (ok) ok = make_working(s, cur) && plat_dir_list(dir, sweep_entry, s) >= 0;
     if (!ok) {
+        plat_file_close(s->held);
         free(s);
         plat_mutex_unlock(&g_open_lock);
         return R_FS_TARGET_NOT_FOUND;
@@ -135,6 +177,24 @@ uint32_t save_open(const char *dir, SaveFs **out) {
     rt_log("save: %s open at commit %u", dir, s->commit);
     *out = s;
     return 0;
+}
+
+// A copy that cannot be made never stops the game: the save itself is safe. Said once.
+static void back_up(SaveFs *s, const char *commit) {
+    if (!*s->backup || save_backup(s->backup, commit, s->session) || s->backup_failed) return;
+    s->backup_failed = 1;
+    rt_say("save: no backup could be written to %s (disk full, or no permission?); the save itself is fine", s->backup);
+}
+
+// doc: docs/dev/reference/saves.md#backups
+void save_keep_backups(SaveFs *s, const char *dir) {
+    char cur[HOST_PATH];
+    plat_mutex_lock(&s->lock);
+    snprintf(s->backup, sizeof s->backup, "%s", strlen(dir) < sizeof s->backup ? dir : "");
+    snprintf(cur, sizeof cur, "%s/c%u", s->dir, s->commit);
+    back_up(s, cur);
+    s->session[0] = 0;   // the state the run began with keeps its own copy
+    plat_mutex_unlock(&s->lock);
 }
 
 void save_close(SaveFs *s) {
@@ -148,6 +208,7 @@ void save_close(SaveFs *s) {
         }
     }
     plat_mutex_unlock(&g_open_lock);
+    plat_file_close(s->held);
     free(s);
 }
 
@@ -160,16 +221,21 @@ static uint32_t commit(SaveFs *s) {
         }
     }
     char work[HOST_PATH], next[HOST_PATH], old[HOST_PATH], cur[HOST_PATH], name[16];
-    snprintf(work, sizeof work, "%s/working", s->dir);
-    snprintf(next, sizeof next, "%s/c%u", s->dir, s->commit + 1);
+    host(s, "", work);
+    unsigned id = s->commit + 1;   // past a folder of that name that will not go: its files must not join the save's
+    int ok = 0;
+    for (; !ok && id - s->commit < 10; id += !ok) {
+        snprintf(next, sizeof next, "%s/c%u", s->dir, id);
+        ok = !plat_path_kind(next) || host_tree_remove(next);
+    }
     snprintf(old, sizeof old, "%s/c%u", s->dir, s->commit);
     snprintf(cur, sizeof cur, "%s/current", s->dir);
-    snprintf(name, sizeof name, "c%u", s->commit + 1);
-    if (plat_path_kind(next) == 2) host_tree_remove(next);
-    int ok = host_tree_copy(work, next) && plat_file_replace(cur, name, strlen(name));
+    snprintf(name, sizeof name, "c%u", id);
+    ok = ok && host_tree_copy(work, next) && plat_file_replace(cur, name, strlen(name));
     if (ok) {
-        s->commit++;
+        s->commit = id;
         host_tree_remove(old);   // the new commit is durable: a leftover here is swept at the next open
+        back_up(s, next);
     }
     plat_mutex_unlock(&s->lock);
     if (!ok) rt_fatal("save: the commit of %s could not be written (disk full?)", s->dir);

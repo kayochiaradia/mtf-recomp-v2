@@ -28,7 +28,7 @@
 #define MAX_STORAGE_SIZE 0x100000ull   // CreateStorage's largest (an assumption; this game's largest is 0x430)
 #define PARAMS_SIZE 0x20               // accessor 90's input
 
-static const LibAppletKind *const KINDS[] = {&APPLET_CONTROLLER};
+static const LibAppletKind *const KINDS[] = {&APPLET_CONTROLLER, &APPLET_ERROR, &APPLET_ERROR_SYSTEM};
 
 struct LibApplet {
     const LibAppletKind *kind;

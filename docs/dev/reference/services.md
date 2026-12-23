@@ -198,7 +198,7 @@ result 0. Any other mode, or a storage of another size, ends the run naming it (
 | 2 `ListAllUsers` (C buffer) | the user, then zero ids up to the buffer's size (at most 8, `UserCountMax`) |
 | 5 `GetProfile(uid)` | an `IProfile`: 0 `Get` (the 0x80-byte UserData, zero: a Mii icon, id 0, and the 0x38-byte ProfileBase), 1 `GetBase` (the ProfileBase), (phase 5a3) 10 `GetImageSize` (u32) and 11 `LoadImage` (as much of the image as the B buffer holds, and its whole size as a u32: `nn::account::LoadProfileImage` reads it as the size); the image is `saves.md#the-users-profile-image`; an unknown user is 124-100 |
 | 100, 140, 160 `InitializeApplicationInfo(V0, -, V2)` | needs the process id sent with the request (else InvalidHandle); the console learns the application from it |
-| 101 `GetBaasAccountManagerForApplication(uid)` | an `IManagerForApplication` (no command reached yet); an unknown user is 124-100 |
+| 101 `GetBaasAccountManagerForApplication(uid)` | an `IManagerForApplication` whose command 0 returns 124-200 for the unlinked user, which the SDK converts to false; an unknown user is 124-100 |
 | 150 `IsUserAccountSwitchLocked` | 0: the control data's default (a `.nup` carries none) |
 
 A null or short argument is 124-20.
@@ -337,10 +337,8 @@ through `ntc`, which answers that no network time is available (`network.md#netw
 the very result of an unset network clock (switchbrew names the code, not the situation), and the order of the two
 checks in the SDK's own reader.
 
-Not answered (no way yet to give the console's value): `ITimeZoneService` 0 `GetDeviceLocationName`, 3
-`LoadLocationNameList`, 6 `GetDeviceLocationNameAndUpdatedTime` and 201 `ToPosixTime`. The computer gives an offset
-and an abbreviation, not the IANA name of its zone, so the name the console would give cannot be made without
-inventing one.
+`ITimeZoneService` 0 `GetDeviceLocationName` returns 36 bytes with the PC's IANA name. Windows uses its ICU
+mapping and Linux uses TZ or the zoneinfo symlink. The fallback is Etc/UTC. Commands 3, 6 and 201 remain open.
 
 ### The time shared memory
 
@@ -446,7 +444,9 @@ them; `auddmg:u` answers the server's device question. `audio.md#audu`, `audio.m
 
 ### nifm:u, ntc, bsd:u, sfdnsres, ssl
 
-(Batch E, stage 1.) The network: a console with no internet, and real sockets for the game's own loopback and LAN traffic. `network.md`.
+[Network services](network.md) includes the `ldn:u` and `ngc:u` interfaces and the local-only LAN request.
+The error viewer (applet 0xe or 0x0100000e) reads the startup result and displays its code in the controller
+overlay until A or B. Custom text and recovery actions are outside this viewer.
 
 ### Services not implemented yet
 
@@ -545,8 +545,8 @@ test_ipc.c`:
   console.
 - Commands 320 and 321 are answered enabled without the title's control data.
 - The steady clock counts from the process start, and the network clock is never set.
-- `IManagerForApplication` has no commands yet, `ITimeZoneService` only 101; the first other one reached stops the
-  run naming it. `GetProgramTotalActiveTime` and the time zone name commands are not answered (`#appletoe`, `#the-network-clock`).
+- `IManagerForApplication` implements only the availability check. `ITimeZoneService` implements 0 and 101.
+  `GetProgramTotalActiveTime` remains open.
 - On Windows the time zone's name is the UTC offset (`+03`), not the console's abbreviation.
 - `nfp:user`: assumptions are the answer of ListDevices with no controller (2115-0064), the wrong-state result for the commands that read a tag, and Unavailable for a handle that names no device; none is measured on a console.
 - Assumption: the game is launched with a preselected user (it opens its user only with `TryOpenPreselectedUser`).

@@ -2,6 +2,7 @@
 // doc: docs/dev/reference/frame-pipeline.md#frame-link
 #include "overrides.h"
 #include "base/draw_skip.h"
+#include "base/pad_trace.h"
 #include "base/frame_link.h"
 #include "boot/boot.h"
 #include "dispatch.h"
@@ -24,7 +25,7 @@ static void read_state(Cpu *c, int style) {
     GuestFn lifted = rt_dispatch_lookup(c->pc);
     if (!lifted) rt_fatal("frame-link: controller reader missing from dispatch table");
     lifted(c);
-    draw_skip_pad_read((void *)(uintptr_t)out, style, pad);   // the diagnostic's count, record or replay by step
+    pad_trace_read((void *)(uintptr_t)out, style, pad, draw_skip_step());   // the diagnostic's record or replay
     if (FRAME_LINK_ON()) frame_link_read(pad, 1u << style, LD64(out), LD64(out + 8), plat_now_ns());
 }
 

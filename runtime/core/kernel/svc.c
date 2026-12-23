@@ -85,6 +85,7 @@ static void svc_create_thread(Cpu *c, RtThread *t) {
         kern_lock();
         r = handle_add_locked(&n->obj, &h);
         if (!r) n->self_handle = h;
+        n->cpu->fpcr = c->fpcr;   // Horizon gives a thread its creator's FPCR (threads.md#creating-and-starting)
         kern_unlock();
         kern_obj_unref(&n->obj);   // the handle holds it now (or nothing does, on failure)
     }

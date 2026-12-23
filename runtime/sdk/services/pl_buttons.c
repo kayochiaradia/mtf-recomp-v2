@@ -259,6 +259,37 @@ no_slot:
     return snprintf(why, cap, "the font has no glyph id slot for a code point of buttons.map: rebuild the fonts"), 0;
 }
 
+// The code point showing `source` in the style of entry i (target's): the same place among the source's when both have
+// as many, else the nearest one (the styles lie together: U+E0A0..E0A7, U+E0E0..E0E7). -1: it has none.
+static int entry_like(const PlButtonMap *m, int i, const char *source) {
+    int place = 0, count = 0, others = 0, same = -1, near = -1;
+    for (int k = 0; k < m->nfn; k++)
+        if (!strcmp(m->fn[k].target, m->fn[i].target)) place += k < i, count++;
+    for (int k = 0; k < m->nfn; k++) {
+        if (strcmp(m->fn[k].target, source)) continue;
+        if (others++ == place) same = k;
+        if (near < 0 || abs(m->fn[k].cp - m->fn[i].cp) < abs(m->fn[near].cp - m->fn[i].cp)) near = k;
+    }
+    return others == count ? same : near;
+}
+
+// doc: docs/dev/reference/fonts.md#a-players-own-layout
+void pl_buttons_layout(uint8_t *font, uint32_t size, const PlButtonMap *m, PadLayout layout) {
+    uint16_t was[PLB_KEYFN];
+    uint32_t at[PLB_KEYFN];
+    for (int i = 0; i < m->nfn; i++) {
+        at[i] = pl_buttons_slot(font, size, m->fn[i].cp);
+        was[i] = at[i] ? (uint16_t)be16(font + at[i]) : 0;
+    }
+    for (int i = 0; i < m->nfn; i++)
+        for (int t = 0; t < PAD_BUTTON_COUNT; t++) {
+            int source = pad_layout_source(layout, t);
+            if (source == t || strcmp(m->fn[i].target, pad_map_target_name(t))) continue;
+            int k = entry_like(m, i, pad_map_target_name(source));
+            if (k >= 0 && at[i] && at[k]) put16(font + at[i], was[k]);
+        }
+}
+
 // ---- the family of the run
 
 // The longest wait for the controllers present at the start: SDL's gamepad layer took up to 5.03 s to start on the
@@ -336,6 +367,7 @@ void pl_buttons_attach(uint8_t *font, uint32_t size, const char *map_path) {
         family = "nintendo";
     }
     free(pristine);
+    if (strcmp(family, "keyboard")) pl_buttons_layout(font, size, &map, pad_layout_now());
     g_family = family;
     rt_log("pl: button icons: %s (%s) for player 1's %s, for the whole run", family,
            position ? "by position" : "by label", look.family ? look.family : "no controller");

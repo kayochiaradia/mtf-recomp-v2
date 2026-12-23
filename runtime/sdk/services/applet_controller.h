@@ -8,6 +8,7 @@
 #define CONTROLLER_APPLET_EXPLAIN 0x81   // the game's text per player: UTF-8, NUL-terminated in this many bytes
 
 typedef enum {
+    APPLET_ERROR_VIEW = 2,
     CONTROLLER_APPLET_SUPPORT = 0,      // ShowControllerSupport: the players and their controllers
     CONTROLLER_APPLET_STRAP_GUIDE = 1,  // ShowControllerStrapGuide: how to put the straps on the Joy-Cons
 } ControllerAppletScreen;
@@ -15,6 +16,7 @@ typedef enum {
 typedef struct {
     int active;                 // the applet is in front
     ControllerAppletScreen screen;
+    uint32_t error_code;
     int min, max, single, take_over;   // the game's request, as the applet reads it
     int count, can_confirm;     // players on No1..No<max>; A would confirm now
     uint32_t present;           // bit i: npad No<i+1> holds a controller

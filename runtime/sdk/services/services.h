@@ -11,6 +11,8 @@ IpcObject *sm_root(void);
 
 IpcObject *bsd_u_new(void);
 IpcObject *nifm_u_new(void);
+IpcObject *ldn_u_new(void);
+IpcObject *ngc_u_new(void);
 IpcObject *ntc_new(void);
 IpcObject *sfdnsres_new(void);
 IpcObject *ssl_new(void);
@@ -72,8 +74,7 @@ int applet_focus_handling(uint8_t mode[3], uint8_t *suspending);
 // unlocked it (UnlockExit, its answer), 0 after ns.
 int applet_exit_request(void);
 int applet_exit_wait(uint64_t ns);
-// 1 while the game plays a local wireless (LAN) or online session: this build answers no ldn or nifm service, so a
-// session never starts (always 0). The settings menu opens without taking the focus then, as the console's HOME menu
+// A LAN or local wireless session is active. The settings menu opens without taking focus so the host
 // keeps a session's game running. doc: docs/dev/reference/ui.md#pause
 int services_net_session_active(void);
 IpcObject *hid_new(void);       // hid.c

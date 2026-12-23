@@ -28,6 +28,8 @@ void lib_applet_push_out(LibApplet *a, const void *data, uint64_t size);   // a 
 int lib_applet_exit_requested(LibApplet *a);
 
 // The applets this host has (one file each).
+extern const LibAppletKind APPLET_ERROR, APPLET_ERROR_SYSTEM;
+void applet_show_error(LibApplet *a, uint32_t result);
 extern const LibAppletKind APPLET_CONTROLLER;   // applet_controller.c: the controller applet (hid's)
 
 // IApplicationProxy 11 GetLibraryAppletCreator's object.

@@ -108,7 +108,11 @@ static void t_account(Cpu *c) {
     }
     CHECK_EQ(st_call(acc, 101, &rq, &rs), 0);   // GetBaasAccountManagerForApplication
     CHECK_EQ(rs.nobjects, 1);
-    if (rs.nobjects) ipc_object_unref(rs.objects[0]);
+    if (rs.nobjects) {
+        IpcResponse status;
+        CHECK_EQ(st_call(rs.objects[0], 0, &rq, &status), R_ACCOUNT(200));
+        ipc_object_unref(rs.objects[0]);
+    }
     ipc_object_unref(acc);
 }
 
@@ -458,6 +462,10 @@ static int64_t days_from_civil(int64_t y, int m, int d) {
 // ITimeZoneService 101 ToCalendarTimeWithMyRule in the computer's zone: the calendar time read as UTC is the posix
 // time plus the zone's offset, whatever zone this computer is in; the layout is 8 + 0x18 bytes.
 static void time_zone_checks(IpcObject *tz) {
+    IpcResponse location;
+    CHECK_EQ(st_call(tz, 0, &(IpcRequest){0}, &location), 0);
+    CHECK_EQ(location.out_size, 36);
+    CHECK(location.out[0] && !location.out[35]);
     static const int64_t times[] = {1796634976, 1700000000, 1751328000};   // Dec 2026, Nov 2023, July 2025
     for (int i = 0; i < 3; i++) {
         IpcRequest rq = {.in = (const uint8_t *)&times[i], .in_size = 8};
@@ -652,6 +660,15 @@ static void t_pl_parts(Cpu *c) {
     CHECK(pl_buttons_apply(work, ttf, TF_SIZE, &m, "nintendo", 0, keys, why, sizeof why));
     CHECK(!memcmp(work, ttf, TF_SIZE));
     CHECK(!pl_buttons_apply(work, ttf, TF_SIZE, &m, "steam", 0, keys, why, sizeof why) && !memcmp(work, ttf, TF_SIZE));
+    // the player's own layout: A and B traded show each other's icon; a button without its own code point keeps it
+    CHECK(pl_buttons_parse("mtfr-buttons 1\nfont 256 0\nkeyfn E000 A\nkeyfn E001 B\nkeyfn E002 ZL\n", &m, why, sizeof why));
+    memcpy(work, ttf, TF_SIZE);
+    uint8_t a0 = work[TF_CMAP + 12 + 33], b0 = work[TF_CMAP + 12 + 35], z0 = work[TF_CMAP + 12 + 37];
+    pl_buttons_layout(work, TF_SIZE, &m, pad_layout_bind(PAD_LAYOUT_USUAL, 0, 1));
+    CHECK(a0 != b0 && work[TF_CMAP + 12 + 33] == b0 && work[TF_CMAP + 12 + 35] == a0 && work[TF_CMAP + 12 + 37] == z0);
+    memcpy(work, ttf, TF_SIZE);
+    pl_buttons_layout(work, TF_SIZE, &m, pad_layout_bind(PAD_LAYOUT_USUAL, 0, 2));   // X has no icon in this map
+    CHECK(!memcmp(work, ttf, TF_SIZE));
     CHECK(!strcmp(pl_buttons_family_of(NULL), "nintendo") && !strcmp(pl_buttons_family_of("DualSense"), "playstation"));
     CHECK(!strcmp(pl_buttons_family_of("Xbox 360"), "xbox360") && !strcmp(pl_buttons_family_of("Keyboard"), "keyboard"));
     CHECK(!strcmp(pl_buttons_family_of("Some new pad"), "generic"));

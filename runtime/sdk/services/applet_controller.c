@@ -195,4 +195,14 @@ static uint32_t run(LibApplet *a) {
     return 0;
 }
 
+// The error viewer shares the controller overlay, input and watchdog suspension.
+void applet_show_error(LibApplet *a, uint32_t result) {
+    ControllerAppletView v = {.screen = APPLET_ERROR_VIEW, .max = CONTROLLER_APPLET_PLAYERS, .error_code = result};
+    npad_applet_hold(1);
+    answer(a, &v);
+    v.active = 0;
+    publish(&v);
+    npad_applet_hold(0);
+}
+
 const LibAppletKind APPLET_CONTROLLER = {0x0100000cu, "controller applet", run};

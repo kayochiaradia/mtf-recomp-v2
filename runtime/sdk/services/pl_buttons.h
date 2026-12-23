@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "input/pad_buttons.h"
+
 enum { PLB_FAMILIES = 16, PLB_PAIRS = 512, PLB_KEYS = 80, PLB_KEYFN = 160, PLB_CLUSTERS = 64, PLB_NAME = 16 };
 
 // buttons.map, read (tools/fonts/button_font.py writes it, tools/fonts/glyph_map.py is its Python twin)
@@ -41,6 +43,10 @@ const char *pl_buttons_family_of(const char *look_family);
 // the map or a slot is missing (font is then pristine).
 int pl_buttons_apply(uint8_t *font, const uint8_t *pristine, uint32_t size, const PlButtonMap *m, const char *family,
                      int position, const char *const *keys, char *why, size_t cap);
+
+// The icons follow the player's own button layout (pad_buttons.h): the game's button shows the icon of the pad's
+// button that presses it. After pl_buttons_apply with a gamepad's family.
+void pl_buttons_layout(uint8_t *font, uint32_t size, const PlButtonMap *m, PadLayout layout);
 
 // The set's buttons.ttf at font (size bytes, in the shared memory's image before the game maps it) with its map file:
 // picks the family (the button-glyphs option; auto: player 1's controller, after waiting at most 6 s for the

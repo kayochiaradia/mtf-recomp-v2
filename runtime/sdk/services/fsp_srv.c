@@ -134,7 +134,14 @@ static void fsp_open_save_data_file_system(IpcObject *self, const IpcRequest *rq
     SaveFs *s;
     kern_core_leave();
     rs->result = save_open(dir, &s);
+    if (!rs->result && *cfg_str("save-backup-dir")) {
+        char keep[1200];
+        snprintf(keep, sizeof keep, "%s/%016llX/account-%s", cfg_str("save-backup-dir"), (unsigned long long)own, uid);
+        save_keep_backups(s, keep);
+    }
     kern_core_enter();
+    if (rs->result == SAVE_IN_USE)
+        rt_fatal("save: %s is open in another copy of the game. Close that one first.", dir);
     if (rs->result && rs->result != R_FS_TARGET_LOCKED)
         rt_fatal("save: cannot prepare %s on the host. Check current and its commit folder before retrying.", dir);
     if (!rs->result) ipc_object_return(rs, fsp_save_fs_new(s));

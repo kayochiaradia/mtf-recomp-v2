@@ -1,0 +1,37 @@
+# Two players in Free Play, split screen: this file on the first controller, split-screen-player-2-vk.txt on the second.
+# From a save past the tutorial: the match starts near 68 s, and + opens the pause at 82 s.
+0.1 -
+20 A
+20.15 -
+30 A
+30.15 -
+38 DOWN
+38.15 -
+40 A
+40.15 -
+44 A
+44.15 -
+47 A
+47.15 -
+50 A
+50.15 -
+53 A
+53.15 -
+56 A
+56.15 -
+59 A
+59.15 -
+62 A
+62.15 -
+65 A
+65.15 -
+68 A
+68.15 -
+71 A
+71.15 -
+74 A
+74.15 -
+77 A
+77.15 -
+82 PLUS
+82.15 -

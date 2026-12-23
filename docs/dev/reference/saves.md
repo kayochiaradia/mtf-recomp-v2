@@ -23,8 +23,10 @@ working/    the working copy the game reads and changes
 possible first-open leftovers `c0/` and `current.tmp`. On later opens it checks the exact name (c followed by a
 canonical unsigned 32-bit decimal) and the named directory before replacing `working/`. A missing or unreadable
 marker in a populated store stops the mount. The service reports the host error and stops the run, so the game
-cannot create an empty replacement. Once the copy succeeds, cleanup removes other canonical commit directories
-and `current.tmp`. Keep manual backups outside this namespace. Directory enumeration errors abort a copy.
+cannot create an empty replacement. Once the copy succeeds, cleanup removes other canonical commit directories,
+older working copies and `current.tmp`. A leftover the host will not delete (made while the game ran as administrator,
+held by an antivirus) stays, with a line in the log, and is not used: the run works in `working-1/` to `working-9/`
+instead of `working/`, and `Commit` takes the next number whose folder is free. Keep manual backups outside this namespace. Directory enumeration errors abort a copy.
 The game's file operations
 change `working/` only. `Commit` refuses while a file is open for writing (WriteModeFileNotClosed, as the console),
 copies `working/` to `c<N+1>/` with every file flushed to the disk, replaces `current` with `c<N+1>` atomically, then
@@ -34,6 +36,55 @@ so two guest threads creating one file get one success and one PathAlreadyExists
 removed by `host_tree.c`. (plano-10) The commits under way, of every save, are counted (`save_commit_wait`): closing
 the window waits for one to end, within its 3 s (`window.md#closing`); cut anyway, the save keeps its last whole
 commit.
+
+### One game at a time
+
+While a save is open, the process holds `<save-dir>/<program id>/account-<user id>.lock` (`plat_file_lock`: on Windows
+a file shared with nobody that goes with its handle, on Linux `flock`), so it is let go however the process ends. A
+second copy of the game waits up to 3 s, for one that is still closing, then stops with a message and touches nothing.
+Two copies on one store would each remove the other's commits. A folder where no lock file can be made is used
+without one.
+
+### Backups
+
+`--save-backup-dir` (empty: none) names a folder outside `save-dir` where each save keeps its last 10 states
+(`runtime/sdk/fs/save_backup.c`), as `<save-backup-dir>/<program id>/account-<user id>/<local time>/`, for example
+`2026-12-22_09-10-11`. The commits already survive a cut run; a backup is for the save's own folder being deleted.
+
+- When a save opens, its last commit is copied unless the newest copy holds the same bytes. That state is never
+  replaced afterwards.
+- The run's commits share one more copy, replaced at each commit. A copy is made whole under a `.tmp` name first.
+- Past 10 copies the oldest goes. Folders with any other name are the player's own and stay.
+- An empty save is not copied. A copy that fails is reported once and the game goes on: the save itself is safe.
+
+An installation keeps them in `{data}/save-backups`, beside the saves. In a checkout the launcher passes
+`<root>/save-backups`, outside `build/` (`launcher.md#what-it-passes`). To restore one, close the game and copy the
+files of the chosen state over those of the commit folder that `current` names. That a port should keep the saves
+its commits replace is mkw-recomp's idea (its `fs_host.c`); the code is our own.
+
+### A save from elsewhere
+
+The launcher's **Import a save** asks for a folder (`launcher/core/src/save_import.rs`). It finds `save400.dat`, the
+one file of this game's save, in it or up to eight folders below, as Eden, Ryujinx, JKSV and the ports made from
+mkw-recomp keep it, and inside the `.zip` files there (`zip.rs`: the archive's list, then that one file, checked by
+its sum; not encrypted, split or 64-bit archives). The newest counts; for an archive, the archive's own date. In a store of this project the commit that `current` names counts, never
+`working/`; `save-tx`, those ports' working copy, is skipped.
+
+1. The player's last commit is copied to `<save-backup-dir>/<program id>/account-<user id>/before-import-<n>/`. The
+   game's own backups never remove it, because its name is no date.
+2. The new file is written as the next commit, and `current` names it in one step. The game removes the old commit at
+   its next start.
+3. Before the game's first run there is no user: a profile is written as `account_store.c` writes it.
+
+A folder without a save, one with only the player's own, and a store the game would refuse change nothing. The button
+is off while the game runs. An empty file is not a save; the rest of the contents is not checked, because the file is
+encrypted by the game.
+
+The file does not belong to a user. A save made by the old project under another user id opened at the main menu with
+its progress; random bytes of the same size started the tutorial, as a new save does (2026-12-22, 45822aa plus the
+working tree). A file taken from a console or an emulator: not tested.
+
+What it does follows mkw-recomp's `tools/prepare/saves.py` (MIT, 2e0e9939); the code is ours.
 
 ### Atomic writes
 
@@ -87,6 +138,7 @@ setup with a nickname and an icon the person chooses.
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
 | `save-dir` | `MTF_SAVE_DIR` | `build/save` | the folder of the saves and of the user account |
+| `save-backup-dir` | `MTF_SAVE_BACKUP_DIR` | none (an installation: `{data}/save-backups`) | the folder of the saves' last 10 states ([Backups](#backups)) |
 
 ## How to test it
 
@@ -95,6 +147,8 @@ setup with a nickname and an icon the person chooses.
 - `saves-paths`: the path rules and their results.
 - `saves-reopen` checks damaged and missing markers, a missing commit, recovery after correcting the marker and
   preservation of a backup directory alongside a healthy save.
+- `saves-backups`: no copy of an empty or unchanged save, one per run that changed it, the player's own folder kept,
+  the oldest deleted past 10.
 - `saves-store`: files and folders and the misuse results in one save; Commit; a close without Commit dropped; a
   crash's leftovers (an old commit folder, a half-written `current.tmp`) removed at the next open; the committed bytes
   read back; a delete committed.
@@ -105,6 +159,7 @@ setup with a nickname and an icon the person chooses.
   of entries, GetEntryCount, a bad path, and the save found again after a close, where this page says it is.
 - `services-account` (`test_services.c`): the user and its profile file; (phase 5a3) the profile image's size and
   bytes through `IProfile` 10 and 11, a short buffer, and `account/image.jpg` written when missing.
+- Importing: `cargo test` in `launcher/` (`save_import.rs`): the layouts, the newest, the copy first, the refusals.
 - Linux: the same self-tests in WSL Ubuntu 24.04 (`build.md#known-problems`).
 
 ## Known problems
@@ -115,10 +170,9 @@ setup with a nickname and an icon the person chooses.
 - The profile image is a plain blue square unless the player supplies `account/image.jpg`; that the console's images
   are baseline 256x256 JPEGs is nxnative's fact, not measured here.
 - Each Commit copies the whole save; fine for small saves, measured on none yet (the boot's save is empty).
-- A save is not locked against another process of this host using the same `save-dir`.
 
 ## Code files
 
-`runtime/sdk/fs/save_store.c/.h`, `host_tree.c/.h`, `fs_results.h`; `runtime/sdk/services/fsp_srv.c`, `fsp_fs.c`,
+`runtime/sdk/fs/save_store.c/.h`, `save_backup.c/.h`, `host_tree.c/.h`, `fs_results.h`; `runtime/sdk/services/fsp_srv.c`, `fsp_fs.c`,
 `account_store.c`; `runtime/platform/platform.h`, `win32/plat_win32_file.c`, `win32/plat_win32_dir.c`,
-`linux/plat_linux_file.c`, `linux/plat_linux_dir.c`; `runtime/tests/test_saves.c`, `test_services.c`.
+`linux/plat_linux_file.c`, `linux/plat_linux_dir.c`; `launcher/core/src/save_import.rs`, `zip.rs`; `runtime/tests/test_saves.c`, `test_services.c`.

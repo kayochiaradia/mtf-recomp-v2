@@ -10,6 +10,7 @@
 #include "base/log.h"
 #include "blob.h"
 #include "kernel/kernel.h"
+#include "mods.h"
 #include "platform/platform.h"
 
 #define MAX_PIECES 64
@@ -25,6 +26,8 @@ typedef struct {
 static Piece g_p[MAX_PIECES];
 static int g_n;
 static uint64_t g_size;
+static uint64_t g_more;           // the bytes the mods' files take after the image, as the end of `42` (mods.h)
+static uint64_t g_size42_at, g_size42;   // where the tables hold the size of `42`, and what is read there with mods
 static char g_dir[600];
 static PlatMutex g_lock = PLAT_MUTEX_INIT;
 
@@ -38,6 +41,27 @@ static int field(char **s, char *out, size_t cap) {
     return 1;
 }
 
+// Makes `42` end after the mods' files. Its entry in the RomFS's file table: {u32 parent, sibling; u64 offset, size; u32
+// next, name's length; name}, the entries one after another, each a multiple of 4 bytes long.
+static void add_mods(void) {
+    uint64_t head[10], file_at, size42;
+    g_more = g_size42_at = 0;
+    if (!romfs_locate("42", &file_at, &size42) || !romfs_read(0, head, sizeof head)) return;
+    uint64_t table = head[7], end = table + head[8], at = (g_size + 0xffff) & ~0xffffull;   // the header's file table
+    if (head[0] != sizeof head || end < table || end > g_size) return;
+    uint64_t more = mods_open(at, file_at);
+    for (uint64_t e = table; more && e + 32 <= end;) {
+        uint32_t name_len;
+        char name[4] = "";
+        if (!romfs_read(e + 28, &name_len, 4) || !romfs_read(e + 32, name, 3)) return;
+        if (name_len == 2 && !strcmp(name, "42")) {
+            g_size42_at = e + 16, g_size42 = at + more - file_at, g_more = at + more - g_size;
+            return;
+        }
+        e += 32 + (((uint64_t)name_len + 3) & ~3ull);
+    }
+}
+
 int romfs_open(const char *dir) {
     char path[700];
     snprintf(g_dir, sizeof g_dir, "%s", dir);
@@ -47,6 +71,10 @@ int romfs_open(const char *dir) {
     if (!text) {
         rt_say("romfs: cannot read %s (run tools/prepare/romfs.py)", path);
         return 0;
+    }
+    for (int i = 0; i < MAX_PIECES; i++) {   // the readers of an image opened before
+        if (g_p[i].blob) blob_close(g_p[i].blob);
+        g_p[i].blob = NULL;
     }
     g_n = 0;
     for (char *line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
@@ -72,10 +100,11 @@ int romfs_open(const char *dir) {
     }
     free(text);
     rt_log("romfs: image of %#llx bytes in %d pieces from %s", (unsigned long long)g_size, g_n, dir);
+    if (g_size && g_n) add_mods();
     return g_size && g_n;
 }
 
-uint64_t romfs_size(void) { return g_size; }
+uint64_t romfs_size(void) { return g_size + g_more; }
 
 // The piece's bytes: meta and side pieces are files of the romfs folder, package and file pieces ranges of the copy,
 // a zidx piece a file stored as one zstd frame, read through its block index (blob_zidx.c).
@@ -117,7 +146,10 @@ int romfs_read(uint64_t off, void *dst, uint64_t n) {
             return 0;
         }
     }
-    return 1;
+    for (uint64_t i = 0; g_size42_at && i < 8; i++)
+        if (g_size42_at + i >= off && g_size42_at + i < off + n)
+            ((uint8_t *)dst)[g_size42_at + i - off] = (uint8_t)(g_size42 >> 8 * i);
+    return !g_more || mods_read(off, dst, n);
 }
 
 int romfs_locate(const char *path, uint64_t *off, uint64_t *size) {

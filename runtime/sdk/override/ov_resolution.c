@@ -6,6 +6,7 @@
 #include "overrides.h"
 #include "base/cfg.h"
 #include "base/log.h"
+#include "base/picture_shape.h"
 #include "boot/boot.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
@@ -62,10 +63,13 @@ void ov_resolution_layer(const Cpu *c) {
     // Match the display-mode choice in the per-frame controller too. A focus loss
     // otherwise forces its minimum scale even at 100%. Keep the original policy in Game.
     __atomic_store_n(&rt_scene_scale_fixed, !automatic, __ATOMIC_RELEASE);
-    if (!h && automatic) return;
+    const char *shape = cfg_choice("aspect-ratio");
+    int wide = picture_shape_width(shape, 1440) != 2560;
+    if (!h && automatic && !wide) return;
     if (!mem_guest_ok(size, 8, 1)) rt_fatal("video: renderer dimensions are inaccessible");
     VideoMode mode;
-    mode.width = h ? h * 16 / 9 : LD32(size);
+    if (!h && wide) h = LD32(size + 4);   // the game's own height, the shape asked for
+    mode.width = h ? picture_shape_width(shape, h) : LD32(size);
     mode.height = h ? h : LD32(size + 4);
     mode.automatic = automatic;
     mode.scale_word = video_word(m, VIDEO_111.scale);
@@ -79,6 +83,7 @@ void ov_resolution_layer(const Cpu *c) {
         ST32(size, mode.width);
         ST32(size + 4, h);
     }
+    picture_shape_output(mode.width, mode.height);
     plat_mutex_lock(&g_mode_lock);
     g_video = mode;
     __atomic_store_n(&g_query_lr, m->base + VIDEO_111.query_lr, __ATOMIC_RELEASE);

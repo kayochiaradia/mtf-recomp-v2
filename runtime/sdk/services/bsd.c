@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <string.h>
 #include "bsd_io.h"
+#include "lan.h"
 #include "memory/mem.h"
 
 void bsd_reply(IpcResponse *s, int ret) {
@@ -44,6 +45,7 @@ static void create(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
 
 // doc: docs/dev/reference/network.md#local-sockets
 int bsd_transfer(BsdFd *d, int send, void *data, int size, int flags, PlatEndpoint *peer) {
+    if (send && peer) lan_route(peer, 0);
     if (flags & ~(1 | 2 | 0x80 | 0x20000)) return -95; // OOB, PEEK, DONTWAIT, NOSIGNAL
     for (;;) {
         if (atomic_load(&d->closed)) return -9;
@@ -97,7 +99,10 @@ static int address_command(BsdFd *d, const IpcRequest *q, IpcResponse *s, unsign
     if (q->cmd == 13 || q->cmd == 14) {
         int r = read_address(ipc_in_buffer(q, 0), &addr);
         if (r) return r;
-        if (q->cmd == 13) return plat_socket_bind(d->socket, &addr.address);
+        if (q->cmd == 13) {
+            lan_route(&addr.address, 1);
+            return plat_socket_bind(d->socket, &addr.address);
+        }
         r = plat_socket_connect(d->socket, &addr.address);
         if (r != -115 || atomic_load(&d->nonblock)) return r;
         r = bsd_wait(d, 4);

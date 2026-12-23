@@ -44,6 +44,9 @@ static void cmd_register_client(IpcObject *self, const IpcRequest *rq, IpcRespon
 
 static void cmd_get_service_handle(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {
     SmState *st = self->state;
+    // TIPC has a fixed response layout even on errors. sdk+0x161e94 reads the result at word 4.
+    rs->nmove = 1;
+    rs->move[0] = 0;
     char name[9] = {0};
     if (!ipc_in(rq, name, 0, 8)) {
         rs->result = R_SM_INVALID_SERVICE_NAME;
@@ -71,6 +74,7 @@ static void cmd_get_service_handle(IpcObject *self, const IpcRequest *rq, IpcRes
         kern_exit_process(79, "an unimplemented service was reached");
     }
     rt_log("sm: GetServiceHandle \"%s\"", name);
+    rs->nmove = 0;
     ipc_object_return(rs, root);
 }
 

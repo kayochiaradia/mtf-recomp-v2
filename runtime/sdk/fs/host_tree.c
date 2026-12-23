@@ -1,10 +1,11 @@
-// Host folder trees: copying one (every file flushed to the disk), emptying one, removing one. The save data store's
+// Host folder trees: copying one (every file flushed to the disk), comparing two, emptying one, removing one. The save data store's
 // journal is made of these (save_store.c). doc: docs/dev/reference/saves.md#the-store-on-the-host
 // Written for mtf-recomp-v2.
 #include "host_tree.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "platform/platform.h"
 
@@ -68,4 +69,39 @@ static int copy_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
 int host_tree_copy(const char *from, const char *to) {
     TreeOp op = {from, to, 1};
     return plat_dir_create(to) && plat_dir_list(from, copy_entry, &op) >= 0 && op.ok;
+}
+
+static int same_file(const char *a, const char *b) {
+    uint64_t na = 0, nb = 0;
+    uint8_t *x = plat_file_read(a, &na), *y = plat_file_read(b, &nb);
+    int same = x && y && na == nb && !memcmp(x, y, (size_t)na);
+    free(x), free(y);
+    return same;
+}
+
+typedef struct {
+    const char *a, *b;
+    int ok, n;
+} EqualOp;
+
+static int equal_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
+    (void)size;
+    EqualOp *op = ctx;
+    char a[HOST_PATH], b[HOST_PATH];
+    op->n++;
+    op->ok = child_path(a, op->a, name) && child_path(b, op->b, name) && plat_path_kind(b) == (is_dir ? 2 : 1) &&
+             (is_dir ? host_tree_equal(a, b) : same_file(a, b));
+    return op->ok;
+}
+
+static int count_entry(void *ctx, const char *name, int is_dir, uint64_t size) {
+    (void)name, (void)is_dir, (void)size;
+    ++*(int *)ctx;
+    return 1;
+}
+
+int host_tree_equal(const char *a, const char *b) {
+    EqualOp op = {a, b, 1, 0};
+    int n = 0;
+    return plat_dir_list(a, equal_entry, &op) >= 0 && op.ok && plat_dir_list(b, count_entry, &n) >= 0 && n == op.n;
 }

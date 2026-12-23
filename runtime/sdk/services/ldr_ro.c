@@ -14,6 +14,7 @@
 #include "base/log.h"
 #include "base/result.h"
 #include "base/sha256.h"
+#include "fs/mods.h"
 #include "fs/romfs.h"
 #include "boot/boot.h"
 #include "memory/mem.h"
@@ -162,6 +163,7 @@ static void ro_map_manual_load_module_memory(IpcObject *self, const IpcRequest *
     if (slot < 0)
         rt_fatal("ldr:ro: the game handed an NRO with SHA-256 %s; this build lifted %s. Build again: setup captures "
                  "and lifts the game's NRO (tools/build/build.py)", hex, lifted);
+    mods_apply((uint8_t *)(uintptr_t)a[1], a[2]);   // checked above; still the game's own copy
     uint64_t base = boot_map_nro(slot, a[1], a[2], a[3], a[4]);
     if (!base) rt_fatal("ldr:ro: the NRO could not be mapped into its slot (the log says why)");
     st->loaded = 1;

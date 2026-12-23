@@ -65,9 +65,13 @@ static const IpcCommand PROFILE_CMDS[] = {
 static const IpcInterface PROFILE = {"nn::account::profile::IProfile", PROFILE_CMDS, COUNT(PROFILE_CMDS), 0, 0, NULL};
 
 // ---- IManagerForApplication (the user's network service account, through BaaS). This user has no Nintendo Account
-// linked: a console offline since setup. Only the commands the boot reaches are in the table.
-static const IpcCommand MANAGER_CMDS[] = {{0, NULL, NULL}};
-static const IpcInterface MANAGER = {"nn::account::baas::IManagerForApplication", MANAGER_CMDS, 0, 0, 0, NULL};
+// linked: a console offline since setup.
+static void account_available(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
+    // The SDK maps this result to success and false (sdk+0x189d10).
+    s->result = R_ACCOUNT(200);
+}
+static const IpcCommand MANAGER_CMDS[] = {{0, "CheckAvailability", account_available}};
+static const IpcInterface MANAGER = {"nn::account::baas::IManagerForApplication", MANAGER_CMDS, COUNT(MANAGER_CMDS), 0, 0, NULL};
 
 // ---- IAccountServiceForApplication
 static void acc_get_user_count(IpcObject *self, const IpcRequest *rq, IpcResponse *rs) {

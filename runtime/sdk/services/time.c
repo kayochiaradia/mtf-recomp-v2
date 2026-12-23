@@ -102,7 +102,14 @@ static void tz_to_calendar_time_with_my_rule(IpcObject *self, const IpcRequest *
     IPC_OUT(rs, out);
 }
 
+static void tz_location(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
+    char location[36] = {0};
+    if (!plat_zone_name(location)) memcpy(location, "Etc/UTC", 8);
+    IPC_OUT(s, location);
+}
+
 static const IpcCommand TZ_CMDS[] = {
+    {0, "GetDeviceLocationName", tz_location},
     {101, "ToCalendarTimeWithMyRule", tz_to_calendar_time_with_my_rule},
 };
 static const IpcInterface TZ = {"nn::timesrv::detail::service::ITimeZoneService", TZ_CMDS, COUNT(TZ_CMDS), 0, 0,

@@ -58,7 +58,18 @@ void rt_udf(Cpu *c, uint64_t pc) {
 }
 
 // A host fault that the memory books could not turn into a lazy commit (platform.h's crash hook).
+// doc: docs/dev/reference/kernel.md#crash-reports
 void kern_fault_crash(const PlatFault *f) {
+    static uint64_t reporting;   // atomic: the host thread whose report is being written
+    uint64_t none = 0, self = plat_thread_id();
+    if (!__atomic_compare_exchange_n(&reporting, &none, self, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        rt_say("crash: %s, a second fault %#x at host pc %#llx, address %#llx",
+               none == self ? "inside the report" : "meanwhile", f->os_code, (unsigned long long)f->pc,
+               (unsigned long long)f->addr);
+        if (none != self) plat_sleep_ns(10000000000ull);   // the first report ends the process, unless it hangs
+        log_flush();
+        plat_exit(78);
+    }
     RtThread *t = kern_self();
     rt_say("crash: host fault %#x at host pc %#llx, address %#llx (%s), thread %s", f->os_code,
            (unsigned long long)f->pc, (unsigned long long)f->addr, f->write ? "write" : "read",

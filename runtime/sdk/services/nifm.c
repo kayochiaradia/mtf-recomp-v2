@@ -1,10 +1,13 @@
-// Internet requests on a console with no configured network. The LAN sockets have their own lifetime.
+// Foreground LAN requests on a local-only adapter. No DNS servers or internet gateway.
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "memory/mem.h"
 #include "services.h"
+#include "lan.h"
+
+static atomic_int accepted;
 
 #define NO_INTERNET R_MODULE(110, 300)
 
@@ -13,12 +16,23 @@ typedef struct {
     uint8_t profile[16], confirmation;
     uint16_t sustainable;
     int32_t preset;
+    int active;
+    Lan lan;
     uint32_t result;
     PlatMutex lock;
 } Request;
 
+static void set_active(Request *r, int active) {
+    int delta = active - r->active;
+    if (!delta) return;
+    r->active = active;
+    atomic_fetch_add(&accepted, delta);
+    lan_session(&r->lan, delta);
+}
+
 static void release_request(IpcObject *o) {
     Request *r = o->state;
+    set_active(r, 0);
     kern_obj_unref(r->changed);
     if (r->finished) kern_obj_unref(r->finished);
     free(r);
@@ -45,15 +59,20 @@ static void change_request(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
     plat_mutex_lock(&r->lock);
     if (q->cmd == 1) s->result = r->result;
     else {
-        r->result = q->cmd == 4 ? NO_INTERNET : 0;
+        // Observed for the LAN menu. Requests without this confirmation option remain offline.
+        set_active(r, q->cmd == 4 && r->preset == 2 && r->confirmation == 1 && lan_select(&r->lan));
+        r->result = q->cmd == 4 && !r->active ? NO_INTERNET : 0;
         kern_event_signal(r->changed);
         kern_event_signal(r->finished);
     }
     plat_mutex_unlock(&r->lock);
 }
 
-static void free_state(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
-    uint32_t state = 1; // Free after rejection, with the reason in GetResult
+static void request_state(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
+    Request *r = o->state;
+    plat_mutex_lock(&r->lock);
+    uint32_t state = r->active ? 3 : 1;
+    plat_mutex_unlock(&r->lock);
     IPC_OUT(s, state);
 }
 
@@ -98,7 +117,7 @@ static void false_value(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
 }
 
 static const IpcCommand REQUEST_CMDS[] = {
-    {0, "GetRequestState", free_state}, {1, "GetResult", change_request},
+    {0, "GetRequestState", request_state}, {1, "GetResult", change_request},
     {2, "GetSystemEventReadableHandles", events}, {3, "Cancel", change_request},
     {4, "Submit", change_request}, {9, "SetNetworkProfileId", configure},
     {11, "SetConnectionConfirmationOption", configure}, {14, "SetSustainable", configure},
@@ -140,11 +159,23 @@ static void client_id(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
 
 static void no_connection(IpcObject *o, const IpcRequest *q, IpcResponse *s) { s->result = NO_INTERNET; }
 
+static void connection(IpcObject *o, const IpcRequest *q, IpcResponse *s) {
+    uint8_t active = atomic_load(&accepted) > 0;
+    if (q->cmd >= 21) { IPC_OUT(s, active); return; }
+    Lan lan;
+    if (!active || !lan_select(&lan)) { s->result = NO_INTERNET; return; }
+    uint8_t config[22] = {0};
+    lan_bytes(config + 1, lan.ip);
+    lan_bytes(config + 5, lan.mask);
+    if (q->cmd == 12) ipc_out(s, config + 1, 4);
+    else IPC_OUT(s, config);
+}
+
 static const IpcCommand GENERAL_CMDS[] = {
     {1, "GetClientId", client_id}, {2, "CreateScanRequest", create_request}, {4, "CreateRequest", create_request},
     {5, "GetCurrentNetworkProfile", no_connection}, {6, "EnumerateNetworkInterfaces", zero_word},
-    {10, "RemoveNetworkProfile", no_connection}, {12, "GetCurrentIpAddress", no_connection}, {15, "GetCurrentIpConfigInfo", no_connection},
-    {21, "IsAnyInternetRequestAccepted", false_value}, {22, "IsAnyForegroundRequestAccepted", false_value},
+    {10, "RemoveNetworkProfile", no_connection}, {12, "GetCurrentIpAddress", connection}, {15, "GetCurrentIpConfigInfo", connection},
+    {21, "IsAnyInternetRequestAccepted", connection}, {22, "IsAnyForegroundRequestAccepted", connection},
     {101, "GetCurrentNetworkProfileForPlatform", no_connection},
 };
 static const IpcInterface GENERAL = {"nn::nifm::detail::IGeneralService", GENERAL_CMDS, COUNT(GENERAL_CMDS), 0, 0, NULL};

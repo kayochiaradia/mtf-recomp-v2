@@ -115,6 +115,11 @@ and where it was called, `x0..x29`, `sp`, `tpidr` and `tpidrro`, the link regist
 module-relative names (`sdk+0x180d18`; 24 frames at most, each checked readable before it is followed), then every guest
 thread's state.
 
+One report at a time: a host fault on another thread meanwhile writes one line and waits for the first report, which
+ends the process (at most 10 s, in case it hangs). A fault inside the report itself writes its line and ends the
+process at once. Before, the second fault could end the process with the first report half written. The behaviour is
+that of mkw-recomp's commit e81c92a8 (itself from totk-pc-recomp a091a60); the code is our own.
+
 ### Log
 
 One log per run in `build/logs/`, one line per event, flushed per line:
@@ -133,7 +138,8 @@ When the process ends, the exit hook writes: the exit code; every SVC reached wi
 
 `runtime/platform/platform.h` is the only header that knows the operating system: threads (with a large reserved stack;
 a background priority, below normal, for work such as the pipeline cache's saves), locks (exclusive, and shared/exclusive
-for the pipeline cache) and condition variables, the monotonic clock and sleeps, fixed-address memory reservations and commits, a fault
+for the pipeline cache) and condition variables, the opt-out from Windows' power saving for background windows
+(`plat_power_full`, as mkw-recomp and totk-pc-recomp do), the monotonic clock and sleeps, fixed-address memory reservations and commits, a fault
 hook, UTF-8 files, the process (its id, cryptographic random bytes, an exit that ends every thread). Windows (`win32/`):
 SRW locks, QPC, a high-resolution waitable timer for sleeps, a vectored exception handler. Linux (`linux/`): pthreads,
 `CLOCK_MONOTONIC`, `mmap` with `MAP_FIXED_NOREPLACE`, a SIGSEGV handler on an alternate stack. Nothing above `platform/`

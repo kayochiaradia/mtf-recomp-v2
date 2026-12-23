@@ -17,7 +17,11 @@ typedef struct SaveFile SaveFile;
 // The save in folder dir (made, empty, when missing; a crash's leftovers cleaned): its last commit becomes the
 // working copy. TargetLocked while already open. The service treats TargetNotFound (cannot prepare the store)
 // and TooLongPath as host failures so the game cannot replace an unreadable save with an empty one.
+// SAVE_IN_USE while another process of this PC has it open (<dir>.lock), after a wait for one that is closing.
+#define SAVE_IN_USE 0xffffffffu   // no result of the console's: the service stops the run
 uint32_t save_open(const char *dir, SaveFs **out);
+// Keeps copies of this save in folder dir from now on: of the commit it opened with, and of this run's last one.
+void save_keep_backups(SaveFs *s, const char *dir);
 void save_close(SaveFs *s);   // the working copy's changes since the last commit are dropped, as on the console
 uint32_t save_commit(SaveFs *s);
 // Commits under way, of every save: closing the window waits for them (docs/dev/reference/window.md#closing).
