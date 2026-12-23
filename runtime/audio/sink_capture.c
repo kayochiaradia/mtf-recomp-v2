@@ -75,7 +75,7 @@ static void cap_close(void *self) {
     free(c);
 }
 
-static const AudioSinkOps CAPTURE_OPS = {"capture", cap_write, cap_played, cap_close};
+static const AudioSinkOps CAPTURE_OPS = {"capture", cap_write, cap_played, cap_close, NULL};
 
 AudioSink *sink_capture_wrap(AudioSink *inner, const char *path, uint64_t max_frames) {
     FILE *f = fopen(path, "wb");

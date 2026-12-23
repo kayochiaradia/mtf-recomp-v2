@@ -9,6 +9,9 @@
 #include "audio/adsp.h"
 #include "audio/layout.h"
 #include "audio/sink.h"
+#include "audio/sound_group.h"
+#include "audio/volume.h"
+#include "base/cfg.h"
 #include "base/result.h"
 #include "kernel/kernel.h"
 #include "platform/platform.h"
@@ -47,6 +50,58 @@ static void t_layout(Cpu *c) {
     CHECK_EQ((uint16_t)mono[1], (uint16_t)(int16_t)((-40000 + 7) / 2));
     layout_convert(st, 2, wide, 6, 2);    // 2 to 6: the front pair, the rest silent
     CHECK(wide[0] == 100 && wide[1] == 301 && wide[2] == 0 && wide[5] == 0 && wide[6] == -32768 && wide[7] == 7);
+}
+
+// ---- the player's volume
+static void t_volume(Cpu *c) {
+    (void)c;
+    CHECK(volume_wanted(100, 0, 1, 0) == 1 && volume_wanted(100, 1, 1, 1) == 1);
+    CHECK(volume_wanted(100, 1, 1, 0) == 0);    // another window is active
+    CHECK(volume_wanted(100, 1, 0, 0) == 1);    // a run with no window is not in the background
+    CHECK(volume_wanted(0, 0, 1, 1) == 0 && volume_wanted(50, 0, 1, 1) == 0.25f && volume_wanted(900, 0, 1, 1) == 1);
+    int16_t pcm[480], full[480];
+    for (int i = 0; i < 480; i++) full[i] = pcm[i] = (int16_t)(i % 2 ? 32767 : -32768);
+    float gain = 1;
+    volume_apply(pcm, 2, 240, &gain, 1);
+    CHECK(!memcmp(pcm, full, sizeof pcm) && gain == 1);
+    volume_apply(pcm, 2, 240, &gain, 0);        // down over the frame, no step larger than one 240th, silent at its end
+    CHECK(pcm[1] > 32500 && pcm[479] == 0 && gain == 0);
+    for (int i = 3; i < 480; i += 2) CHECK(pcm[i] <= pcm[i - 2] && pcm[i - 2] - pcm[i] < 140);
+    memcpy(pcm, full, sizeof pcm);
+    volume_apply(pcm, 2, 240, &gain, 0);
+    for (int i = 0; i < 480; i++) CHECK_EQ(pcm[i], 0);
+}
+
+// ---- the sounds' groups
+static float group_gain(float volume, uint32_t id) {
+    uint32_t bits;
+    memcpy(&bits, &volume, 4);
+    bits = sound_group_gain_bits(bits, id);
+    memcpy(&volume, &bits, 4);
+    return volume;
+}
+
+static void t_groups(Cpu *c) {
+    (void)c;
+    int seen[SOUND_GROUPS] = {0};
+    uint32_t first[SOUND_GROUPS] = {0};
+    for (uint32_t i = 0; i < 0x2000; i++) {
+        SoundGroup s = sound_group_of(0x01000000 | i);
+        if (!seen[s]++) first[s] = 0x01000000 | i;
+    }
+    for (int s = 0; s < SOUND_GROUPS; s++) CHECK(seen[s] > 0);
+    CHECK_EQ(sound_group_of(0x01000000), SOUND_MUSIC);       // the title's theme is the archive's first sound
+    CHECK_EQ(sound_group_of(0xffffffff), SOUND_EFFECTS);     // a sound that ended
+    CHECK_EQ(sound_group_of(0x02000000), SOUND_EFFECTS);     // a number of another kind of item
+    CHECK(group_gain(0.75f, first[SOUND_MUSIC]) == 0.75f);
+    cfg_set("volume-music", "50", "test");
+    CHECK(group_gain(0.5f, first[SOUND_MUSIC]) == 0.125f && group_gain(0.5f, first[SOUND_BALL]) == 0.5f);
+    cfg_set("only-ball-sounds", "1", "test");
+    for (int s = 0; s < SOUND_GROUPS; s++) CHECK(group_gain(1, first[s]) == (s == SOUND_BALL ? 1.0f : 0.0f));
+    cfg_set("only-ball-sounds", "0", "test");
+    CHECK(group_gain(1, first[SOUND_MUSIC]) == 0.25f);       // the player's own levels come back
+    cfg_set("volume-music", "100", "test");
+    CHECK(group_gain(1, first[SOUND_MUSIC]) == 1);
 }
 
 // ---- WAV header and the capture sink
@@ -103,6 +158,81 @@ static void t_null_sink(Cpu *c) {
     sink_close(s);
 }
 
+// ---- the sink that follows the device: a device made here that can be unplugged, frozen and plugged in again
+static struct { int plugged, frozen, lost, opens, closes; uint64_t taken; } f_dev;   // atomics
+typedef struct { uint64_t written; int dead; } FakeDev;
+static int fake_get(int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static void fake_set(int *p, int v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+static int fake_write(void *self, const int16_t *f, int n) {
+    (void)f;
+    FakeDev *d = self;
+    if (!fake_get(&f_dev.plugged)) d->dead = 1;
+    if (d->dead) return 0;   // what WASAPI does: the device is invalid from then on
+    d->written += (uint64_t)n;
+    __atomic_add_fetch(&f_dev.taken, (uint64_t)n, __ATOMIC_RELAXED);
+    return n;
+}
+static uint64_t fake_played(void *self) { return fake_get(&f_dev.frozen) ? 0 : ((FakeDev *)self)->written; }
+static void fake_close(void *self) {
+    __atomic_add_fetch(&f_dev.closes, 1, __ATOMIC_RELAXED);
+    free(self);
+}
+static int fake_lost(void *self) { return (void)self, __atomic_exchange_n(&f_dev.lost, 0, __ATOMIC_ACQ_REL); }
+static const AudioSinkOps FAKE_OPS = {"fake", fake_write, fake_played, fake_close, fake_lost};
+static AudioSink *fake_open(int rate, int channels, char *why, uint64_t cap) {
+    if (!fake_get(&f_dev.plugged)) return snprintf(why, cap, "unplugged"), NULL;
+    __atomic_add_fetch(&f_dev.opens, 1, __ATOMIC_RELAXED);
+    AudioSink *s = calloc(1, sizeof *s);
+    *s = (AudioSink){&FAKE_OPS, calloc(1, sizeof(FakeDev)), rate, channels, 960};
+    return s;
+}
+// Writes a frame every 5 ms or so, never past 720 frames ahead (as the ADSP), for at most ns or until n opens.
+static int follow_run(AudioSink *s, uint64_t *written, uint64_t ns, int opens) {
+    static const int16_t z[480];
+    uint64_t t0 = plat_now_ns(), last = 0;
+    while (plat_now_ns() - t0 < ns && fake_get(&f_dev.opens) < opens) {
+        uint64_t p = s->ops->played(s->self);
+        CHECK(p >= last && p <= *written);   // the ADSP paces itself on it: it never goes back or past what was written
+        last = p;
+        if (*written - p <= 720) *written += (uint64_t)s->ops->write(s->self, z, 240);
+        plat_sleep_ns(1000000);
+    }
+    return fake_get(&f_dev.opens) >= opens;
+}
+
+static void t_follow_sink(Cpu *c) {
+    (void)c;
+    const uint64_t RETRY = 20000000, LONG = 3000000000ull;
+    char why[64] = "";
+    memset(&f_dev, 0, sizeof f_dev);
+    AudioSink *s = sink_follow_new(fake_open, 48000, 2, RETRY, why, sizeof why);   // no device at the start
+    CHECK(!strcmp(why, "unplugged"));
+    uint64_t written = 0;
+    follow_run(s, &written, 100000000, 1);
+    CHECK(written >= 2400 && written <= 24000);   // the null clock's pace: about 4,800 frames in 100 ms
+    fake_set(&f_dev.plugged, 1);
+    CHECK(follow_run(s, &written, LONG, 1));   // plugged in while the game runs: found
+    follow_run(s, &written, 50000000, 9);
+    CHECK(f_dev.taken > 0);
+
+    fake_set(&f_dev.plugged, 0);   // unplugged: the clock goes on, at its own pace
+    uint64_t before = written;
+    follow_run(s, &written, 100000000, 9);
+    CHECK(written - before >= 2400 && written - before <= 24000);
+    fake_set(&f_dev.plugged, 1);
+    CHECK(follow_run(s, &written, LONG, 2));
+
+    fake_set(&f_dev.lost, 1);   // another device became the default one
+    CHECK(follow_run(s, &written, LONG, 3));
+
+    follow_run(s, &written, 50000000, 9);
+    fake_set(&f_dev.frozen, 1);   // it takes frames and plays none: given up after a second
+    CHECK(follow_run(s, &written, LONG, 4));
+    fake_set(&f_dev.frozen, 0);
+    sink_close(s);
+    CHECK_EQ(f_dev.closes, f_dev.opens);
+}
+
 // ---- the ADSP: a command list made here, its DeviceSink output read back from a sink that keeps it
 typedef struct { int16_t frames[240 * 6]; int n, ch; } KeepSink;
 static int keep_write(void *self, const int16_t *f, int n) {
@@ -113,7 +243,7 @@ static int keep_write(void *self, const int16_t *f, int n) {
 }
 static uint64_t keep_played(void *self) { return 0; }
 static void keep_close(void *self) { (void)self; }
-static const AudioSinkOps KEEP_OPS = {"keep", keep_write, keep_played, keep_close};
+static const AudioSinkOps KEEP_OPS = {"keep", keep_write, keep_played, keep_close, NULL};
 
 static uint64_t put_cmd(uint64_t at, uint8_t type, uint16_t size, int enabled) {
     memset((void *)(uintptr_t)at, 0, size);
@@ -364,8 +494,11 @@ static void t_aud(Cpu *c) {
 
 const SelfTest st_audio[] = {
     {"audio-layout", NULL, t_layout},
+    {"audio-volume", NULL, t_volume},
+    {"audio-groups", NULL, t_groups},
     {"audio-wav", NULL, t_wav},
     {"audio-null-sink", NULL, t_null_sink},
+    {"audio-follow-sink", NULL, t_follow_sink},
     {"audio-adsp", NULL, t_adsp},
     {"audio-transfer-memory", tm_setup, t_transfer_memory},
     {"audio-auddmg", NULL, t_auddmg},

@@ -28,7 +28,7 @@ static uint64_t null_played(void *self) {
 
 static void null_close(void *self) { free(self); }
 
-static const AudioSinkOps NULL_OPS = {"null", null_write, null_played, null_close};
+static const AudioSinkOps NULL_OPS = {"null", null_write, null_played, null_close, NULL};
 
 AudioSink *sink_null_new(int rate, int channels) {
     AudioSink *s = calloc(1, sizeof *s);

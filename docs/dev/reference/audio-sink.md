@@ -17,7 +17,7 @@ frame from the options (`audio`, `audio-output`, `audio-capture`).
 
 `sink_null.c`. No device: the host's monotonic clock "plays" 48 frames a millisecond. When the writer falls behind,
 the clock waits for it (as a device that ran dry starts again from silence), so `played` never passes `written`.
-Chosen by `--audio null`, and when no device opens (the reason is said once and the game runs on).
+Chosen by `--audio null`, and while no device opens (the reason is said once and the game runs on).
 
 ### Device
 
@@ -39,6 +39,23 @@ right).
   audio library to build or start; played frames are those written minus the latency the server reports. The
   stream asks for 40 ms of target length and 5 ms requests. The device's channel count and the server's pass are not
   asked (0: `auto` gives stereo, the ADSP's own 20 ms queue).
+
+### A device that goes away
+
+`sink_follow.c` wraps the device sink. The ADSP waits for the frames the sink has played, so a device that vanished took
+the game's audio clock with it: writes fail, "played" equals "written", the renderer runs with nothing to wait for, and
+the sound stayed off until the game was started again. Now:
+
+| What happens | What the sink does |
+|---|---|
+| The device refuses a frame (unplugged: WASAPI's `DEVICE_INVALIDATED`, a PulseAudio write error) | The null sink's clock from that frame on |
+| Frames are queued and none is played for a second | The same: the device is given up |
+| No device, now or at the start | The default device is tried every 2 s, on a thread of its own |
+| Another device becomes Windows' default (looked at every 2 s) | It is opened, and takes over when it is ready |
+
+Frames the old device had queued count as played, so the count never goes back. The channel count stays the one chosen
+at the start: Windows converts it. On Linux the sound server moves a stream to the new default by itself. dkb-pc-recomp
+also reopens a frozen output; that was the idea, the code is ours.
 
 ### Capture
 
@@ -63,11 +80,13 @@ whose DMA clock paces the frames.
 
 ## How to test it
 
-`audio-null-sink` and `audio-wav` (`runtime/tests/test_audio.c`). The device back ends are checked by running the game
+`audio-null-sink`, `audio-follow-sink` (a made-up device unplugged, replaced, frozen and plugged in) and `audio-wav`
+(`runtime/tests/test_audio.c`). The device back ends are checked by running the game
 with `--audio device` and reading the log line `audio: device sink, 48000 Hz, N channels`.
 
 ## Known problems
 
+- Following the device was tested with a made-up device only: no real one was unplugged, and Linux was not tried.
 - Not verified by ear: the WASAPI back end has run 30 s of the title movie with its sound (phase 5a3, 1 underrun at
   the start), but nobody listened; the WAV capture of the same stretch has sound (from 1.44 s into the file, peak
   -13.5 dBFS, `audio.md`). The PulseAudio back end was built for Linux and never opened on a machine with a
@@ -80,5 +99,6 @@ with `--audio device` and reading the log line `audio: device sink, 48000 Hz, N 
 
 ## Code files
 
-`runtime/audio/sink.h`, `sink_null.c` (also `sink_close`), `sink_device.c`, `sink_capture.c`;
+`runtime/audio/sink.h`, `sink_null.c` (also `sink_close`), `sink_device.c`, `sink_follow.c`,
+`sink_capture.c`;
 `runtime/platform/win32/plat_win32_audio.c`, `runtime/platform/linux/plat_linux_audio.c`.

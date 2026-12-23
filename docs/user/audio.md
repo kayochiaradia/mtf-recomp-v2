@@ -1,6 +1,17 @@
 # Sound
 
-The game's sound plays on your PC's default output device (the one Windows or your Linux desktop is set to).
+The game's sound plays on your PC's default output device (the one Windows or your Linux desktop is set to). Plug in
+headphones, unplug them or choose another device while you play, and the sound follows within a few seconds.
+
+## Volume
+
+**Sound > Volume** sets how loud the whole game is on this PC. **Mute in the background** silences the game while another window is active.
+
+## Only the ball and the racket
+
+**Sound > Only ball and racket** plays the hits and the bounces and silences the rest. To choose for yourself, leave it
+off and set each volume: music, ball and racket, effects (footsteps, special shots, menus), character voices, umpire and
+Talking Flower, crowd. Every change is heard at once, during a match too.
 
 ## Speaker layout
 
@@ -20,7 +31,7 @@ for a surround setup.
 ## No sound
 
 `--audio null` runs without sound and keeps the game's timing. If your PC has no output device, the game runs this
-way by itself and says why once.
+way by itself, says why once, and plays the sound as soon as there is a device.
 
 ## Recording the sound
 

@@ -27,6 +27,7 @@
 #include "loader/override.h"
 #include "memory/mem.h"
 #include "platform/platform.h"
+#include "volume.h"
 
 #define RATE 48000
 #define PERIOD 240            // 5 ms at 48 kHz: one renderer frame
@@ -68,7 +69,8 @@ static uint64_t rd64(uint64_t a) { return *(const uint64_t *)(uintptr_t)a; }
 // ---- the sink
 static void set_keep(const AudioSink *sink) {
     g.keep = (QUEUE_PERIODS - 1) * PERIOD;
-    if ((uint64_t)sink->queue > g.keep) g.keep = (uint64_t)sink->queue;
+    uint64_t queue = (uint64_t)__atomic_load_n(&sink->queue, __ATOMIC_RELAXED);
+    if (queue > g.keep) g.keep = queue;
 }
 
 static void sink_open(void) {
@@ -77,10 +79,8 @@ static void sink_open(void) {
     g.out_ch = layout_channels(g.layout, dev_ch);
     char why[256] = "";
     if (!strcmp(cfg_str("audio"), "device")) g.sink = sink_device_new(RATE, g.out_ch, why, sizeof why);
-    if (!g.sink) {
-        if (why[0]) rt_say("audio: no sound: %s (the game runs on with the null sink)", why);
-        g.sink = sink_null_new(RATE, g.out_ch);
-    }
+    if (why[0]) rt_say("audio: no sound: %s (the game runs on without it, and looks for a device every 2 s)", why);
+    if (!g.sink) g.sink = sink_null_new(RATE, g.out_ch);
     long long secs = cfg_int("audio-capture");
     if (secs > 0) {
         char run[512], path[1200];
@@ -108,6 +108,7 @@ static void output_frame(void) {
         g.mix_ch = 2;
     }
     layout_convert(g.mix, g.mix_ch, out, g.out_ch, PERIOD);
+    volume_frame(out, g.out_ch, PERIOD);
     if (g.written && g.sink->ops->played(g.sink->self) >= g.written && g.underruns++ < 8)
         rt_log("audio: underrun: the output played everything before frame %llu was ready",
                (unsigned long long)(g.written / PERIOD));
@@ -252,10 +253,11 @@ static void dsp_signal(Cpu *c) {
 static void dsp_wait(Cpu *c) {
     (void)c;
     kern_core_leave();
-    const uint64_t keep = g.keep;
     for (;;) {
         plat_mutex_lock(&g.sink_lock);
         uint64_t played = g.sink ? g.sink->ops->played(g.sink->self) : g.written;   // closed: nothing to wait for
+        if (g.sink) set_keep(g.sink);   // another device may need more
+        const uint64_t keep = g.keep;
         plat_mutex_unlock(&g.sink_lock);
         if (g.written <= played + keep) break;
         uint64_t ahead = g.written - played - keep;

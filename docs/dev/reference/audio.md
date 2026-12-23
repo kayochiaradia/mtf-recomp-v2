@@ -96,6 +96,42 @@ the conversion to the output is:
 The console's `GetActiveChannelCount` answer is the server's (it asks its own state); the game has not asked it in
 the measured run.
 
+### Volume
+
+`volume` (0 to 100) and `background-mute` act on the 16-bit samples between the speaker layout and the sink
+(`runtime/audio/volume.c`), so the game's mix is untouched. The gain is the square of
+the setting, closer to how loudness is heard. It moves linearly over one 5 ms frame, so neither the slider nor a change
+of window clicks. At 100 the samples pass bit for bit. With `background-mute` on, the gain is 0 while the game's window is
+open without the keyboard focus; the renderer and its pacing go on. A WAV capture records what the device gets.
+
+### Sound groups
+
+The game's sounds belong to six groups with a volume each: music, ball and racket, effects, voices, umpire (with the
+talking flower) and crowd. `only-ball-sounds` silences every group but the ball's.
+
+The game plays sounds with `nn::atk`, linked into the NRO. Its sound archive (`snd/-oco-.bfsar`, 7,532 sounds) gives
+each sound a number and a sound player: 53 of them, among them music, umpire, ball, ball bounce, feet and one for each
+character. `NRO+0x306E0` works out the volume of each playing sound every audio frame: its own volume, times its
+player's, times its fades. The generator rewrites that function's load of the player's volume
+(`recomp/versions.py` `SOUND_GAIN_SITES`) to multiply it by the group's gain (`sound_group_gain_bits`,
+`runtime/audio/sound_group.c`). So a change reaches sounds that are already playing, and what the game does to its own
+volumes still works.
+
+Number to group is `runtime/audio/sound_groups_table.h`, runs of numbers written by `tools/survey/sound_groups.py` from
+the player's copy: the sound player decides, with these exceptions by name:
+
+- applause, cheers and boos are the crowd's although most use the menus' player;
+- the fever rackets' own hits count as the racket's;
+- the movies' soundtracks are effects, not music: each holds the whole sound of its scene;
+- four character voices that use the music's player are voices.
+
+The game's console version has no such setting; at 100 with `only-ball-sounds` off the load gives the game's own bits.
+Measured on the captured mix of the tutorial (2026-12-22, two runs of 80 s with the same buttons): with
+`only-ball-sounds` the mix is silent until the first serve and between rallies, and sounds at the hits and bounces;
+without it, music plays throughout.
+
+`uv run python tools/survey/sound_groups.py --check` compares the table with the archive.
+
 ## What the console does
 
 The audio system module serves `aud:u` and `auddmg:u`, renders every 5 ms on the ADSP within a time budget (commands
@@ -117,6 +153,10 @@ downmixing to the output's channels as the system settings say.
 |---|---|---|---|
 | `audio` | `MTF_AUDIO` | `device` | `device`: the default output device; `null`: no sound, the console's timing kept |
 | `audio-output` | `MTF_AUDIO_OUTPUT` | `auto` | speaker layout: `auto`, `stereo`, `5.1` or `mono` |
+| `volume` | `MTF_VOLUME` | 100 | the whole game's sound in percent (`#volume`), live |
+| `only-ball-sounds` | `MTF_ONLY_BALL_SOUNDS` | 0 | only the ball and the racket are heard (`#sound-groups`), live |
+| `volume-music`, `-ball`, `-effects`, `-voices`, `-umpire`, `-crowd` | `MTF_VOLUME_MUSIC`... | 100 | each group's sound in percent (`#sound-groups`), live |
+| `background-mute` | `MTF_BACKGROUND_MUTE` | 0 | no sound while another window is active, live |
 | `audio-capture` | `MTF_AUDIO_CAPTURE` | 0 | seconds of the mixed output to write to `<capture-dir>/<run>.wav` |
 
 ## How to test it
@@ -126,6 +166,9 @@ downmixing to the output's channels as the system settings say.
 ### Self-tests
 
 - `audio-layout`: every conversion with exact values, clamping, the option's names.
+- `audio-volume`: the gain for each setting and window state, 100 bit for bit, the ramp to silence with no step past 1/240.
+- `audio-groups`: every group has sounds, unknown numbers are effects, each setting reaches its own group only,
+  `only-ball-sounds` and back.
 - `audio-wav`: the WAV header's 44 bytes; a capture written through the capture sink, cut at its frame limit.
 - `audio-null-sink`: the null sink's clock waits for the writer and plays 480 frames in 10 ms.
 - `audio-adsp`: a command list made in the test: a `DeviceSink` of buffers 7 and 2 to a stereo sink (a value past
@@ -155,5 +198,6 @@ report (`audio: N frames rendered ..., underruns, ADSP time`).
 
 ## Code files
 
-`runtime/sdk/services/aud.c`, `aud_server.c/.h`, `auddmg.c`; `runtime/audio/adsp.c/.h`, `layout.c/.h`;
+`runtime/sdk/services/aud.c`, `aud_server.c/.h`, `auddmg.c`; `runtime/audio/adsp.c/.h`, `layout.c/.h`, `volume.c/.h`, `sound_group.c/.h`,
+`sound_groups_table.h`; `tools/survey/sound_groups.py`;
 `runtime/core/kernel/kern_transfer.c`; `runtime/tests/test_audio.c`.
