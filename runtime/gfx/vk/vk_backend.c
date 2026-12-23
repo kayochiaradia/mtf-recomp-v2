@@ -20,6 +20,7 @@
 #include "vk_temporal.h"
 #include "nvn/nvn.h"
 #include "vk_int.h"
+#include "vk_target_ahead.h"
 #include "vk_tex_prefetch.h"
 
 enum { FINISH_WAIT_S = 10 };
@@ -83,10 +84,10 @@ static void be_program(const GfxProgram *p, int alive) {
 static void be_submit(const GfxSubmit *s) {
     if (!enter()) return;
     VkJob *j = calloc(1, sizeof *j);
+    if (j) j->ops = malloc(s->s.bytes ? s->s.bytes : 1);
+    if (!j || !j->ops) rt_fatal("vk: out of host memory for a submission of %llu bytes", (unsigned long long)s->s.bytes);
     j->kind = VKJ_SUBMIT, j->bytes = s->s.bytes, j->count = s->s.count;
     j->step = s->step, j->no_picture = s->no_picture;   // frame-pipeline.md#light-replay
-    j->ops = malloc(s->s.bytes ? s->s.bytes : 1);
-    if (!j || !j->ops) rt_fatal("vk: out of host memory for a submission of %llu bytes", (unsigned long long)s->s.bytes);
     memcpy(j->ops, s->s.ops, s->s.bytes);
     ma_add(vk_job_records_row(), (int64_t)j->bytes);
     g_submits++, g_bytes += s->s.bytes;
@@ -96,6 +97,8 @@ static void be_submit(const GfxSubmit *s) {
 
 static uint64_t be_fence(void) { return vk_sync_fence(); }
 static uint64_t be_completed(void) { return vk_sync_completed(); }
+static uint64_t be_released(void) { return vk_sync_released(); }
+static int be_wait_released(uint64_t value, uint64_t timeout_ns) { return vk_sync_wait_released(value, timeout_ns); }
 static int be_wait(uint64_t value, uint64_t timeout_ns) { return vk_sync_wait(value, timeout_ns); }
 
 static void be_present(const GfxPresent *p) {
@@ -167,6 +170,7 @@ static void be_finish(void) {
     vk_prewarm_stop();   // no more hints before the motion compiler drains its in-flight job
     vk_motion_stop();
     vk_scene_stop();
+    vk_target_ahead_stop();
     vk_tex_prefetch_stop();   // after the replay thread: it makes images from the prepared contents
     stats_log();
     vk_overlay_destroy();
@@ -210,7 +214,7 @@ static const GfxBackend g_be = {
     .device = be_device, .pool = be_pool, .map = be_map, .texview = be_texview,
     .texture_registered = be_texture_registered, .sampler = be_sampler,
     .shader = be_shader, .program = be_program, .submit = be_submit, .fence = be_fence, .completed = be_completed,
-    .wait = be_wait, .present = be_present, .read_texels = be_read_texels, .write_texels = be_write_texels,
+    .wait = be_wait, .released = be_released, .wait_released = be_wait_released, .present = be_present, .read_texels = be_read_texels, .write_texels = be_write_texels,
     .host_write = be_host_write, .finish = be_finish, .present_cost = vk_present_cost,
 };
 
@@ -249,6 +253,7 @@ const GfxBackend *vk_backend_make(const VkConfig *cfg, char *why, unsigned cap) 
 
     vk_tex_gc_start();
     vk_tex_prefetch_start();
+    vk_target_ahead_start();
     // NVN's own defaults (a device's modes start at zero: lower-left origin, depth -1..1) until the front end, or a
     // capture's DEVICE record, says what the game set; a version-1 capture has none.
     be_device(&(GfxDevice){0, NVN_DEPTH_MODE_NEAR_IS_MINUS_W, NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT});

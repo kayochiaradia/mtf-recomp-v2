@@ -130,7 +130,7 @@ are asked and when:
   plus ~0.8 us a MiB scanned, measured on an i9-11900K), and the mirrors requested during the recording are made there
   (copied whole). The copies go into a command buffer of their own, submitted before the job's in the same
   `vkQueueSubmit2`, so they run first. Each recording therefore sees every CPU write made before its refresh. With
-  [early submission](vk-backend.md#early-submission), both parts refresh separately, including
+  [early submission](vk-backend.md#early-submission), every part refreshes separately, including
   the writes made before the job was queued. A granule no job reads is not asked: the host keeps its written pages (per page) and the next job that
   reads it copies them.
 - `lazy` (experimental) uses the same read tracking as `use`. For mirrors made during recording by
@@ -429,6 +429,11 @@ the pool is made, at every value):
 | 2 (the default) | as 1 | by the helper thread `vk-pool-import`, in the order the game made them; at its first use if that comes first |
 | 3 | as 1 | [stage read-only data](#staging-mirrors) where possible, otherwise use the helper |
 
+One exception to the first column, with 2 and 3 and `vk-pool-run-break 1`: a pool with exactly `CPU_NO_ACCESS | GPU_CACHED | COMPRESSIBLE`
+(`0xa1`) goes to the helper when made. On the way to a stadium match (2026-12-22) one pool of 271 without CPU access
+had these flags, 64 MiB made at the start, and it was the only one of them a command addressed as a buffer: imported at
+that first use it took 13.45 ms of the replay thread in the court's first frame.
+
 An earlier version's `vk-pools-lazy = true` reads as 1 and `false` as 0 (`settings.md#old-types`).
 
 Before page preparation, five 32 s Windows runs on 2026-12-17 on the i9-11900K and RTX 5080 (621.47, native 1440p,
@@ -525,7 +530,7 @@ replay thread:
 - `vk_pool_made` records the pool, `IMP_QUEUED`, and gives the helper a ticket (where the import starts, and the
   pool's creation number: the table moves its entries, and a pool may be finalized and its address used again).
 - The helper (`vk_pool_import.c`, one thread, below normal priority, started at the first ticket) takes the tickets
-  in order and imports one pool at a time. Around the driver's import `vk_pool.c` lets its lock go: the pool is
+  in order and imports one pool at a time. Around the driver's import `vk_pool_lazy.c` lets the table's lock go: the pool is
   `IMP_BUSY` meanwhile, and the guest threads that make pools, the completion thread's collection and the replay
   thread's other lookups go on.
 - A command that addresses a pool not imported yet imports it then, as 1 does (the replay thread). One that addresses
@@ -614,7 +619,7 @@ They cover sparse rewrites, partial fills, direct access, and GPU readback for a
 
 ### Bounded host imports
 
-On Windows, the optional `vk-pool-run-break` layout ends a driver's address query at the next private reservation
+On Windows, the `vk-pool-run-break` layout (the default since 2026-12-22) ends a driver's address query at the next private reservation
 boundary, at most 16 MiB away (`memory.md#bounded-reservations` gives the layout and why 16 MiB). The driver
 receives the same aligned pointer, byte count and host pages, including for a pool larger than one reservation.
 Vulkan requires the pointer and byte count to respect `minImportedHostPointerAlignment`
@@ -718,6 +723,20 @@ earlier enabled pair). During the entrance there were six guest intervals over 1
 four with it disabled. The earlier GPU saving did not repeat consistently enough to enable this option
 in the tested player's settings.
 
+**The default, 2026-12-22.** Same PC and driver, the route to a stadium match without a window, other settings at
+their defaults, two rotated runs an arm, the same cache. "Early buffers" is the [`0xa1` pool](#lazy-import) given to
+the helper. Intervals are between shown pictures, guest presents 1500-2850 (menus to the first points).
+
+| Host reservations | Early buffers | Driver time importing | Longest first-use import | Intervals over 25 ms |
+|---|---|---:|---:|---:|
+| Whole | no | 2,180 / 1,563 ms | 15.55 / 13.04 ms | 8 / 11 |
+| Whole | yes | 5,027 / 2,398 ms | 3.88 / 6.56 ms | 34 / 16 |
+| 16 MiB | yes | 303 / 266 ms | 0.46 / 0.13 ms | 7 / 10 |
+
+So the division is on by default and the early import depends on it: pages committed at the start lengthen every later
+walk of a whole reservation. The court's first picture still took 98 and 162 ms (112 and 159 before): most of it is
+other work. `vk-mirror-ahead 1` on top gave 52 and 134 ms, too uneven to change its default.
+
 **Court acceptance procedure.** With a game build of this change in the equipped checkout, run the same
 Academy clay Free Play route, full screen at 2560×1440, FIFO. Alternate three quiet pairs with the settings below,
 giving each run a fresh name. Replace `VALUE` with 0 or 1 and `NAME` with its run name.
@@ -794,6 +813,23 @@ A capture (`gfx-backend.md#capture-files`) writes a finalized pool's pages and t
 so a replay sees the new pool's bytes at a reused address. Replay a capture with the setting it was made with: with
 `--tex-release 0` a replay keeps the old image for a texture at a reused address.
 
+### Objects let go during a job
+
+The replay thread's own scratch images (the scene copy and the GTAO mask of `vk_smaa.c`, SMAA's three work targets,
+the reduced scene targets and their aliases of `vk_scale.c`, the temporal inputs and packed depth of
+`vk_scene_gpu.c`, the object vectors of `vk_objects.c`) are made again when their size changes and let go when their
+effect is switched off. The GPU may still be running the job that last used them, or the replay thread may still be
+recording it. `vk_retire.c` keeps each one with that job's timeline value and destroys it on the completion thread
+once that job completed (`vk_retire_collect`, after `vk_tex_gc`); one no job used, or used by a job already
+collected for, goes at once. The end of the back end (`vk_sync_stop`, the GPU idle) destroys what is left, and what
+is let go after it goes at once.
+
+Before 2026-12-20 each of the five modules waited for its last job on the replay thread (`vk_sync_wait` without a
+timeout) and then destroyed: five copies of one wait, and a stall of recording at every change of render size
+(upscaler quality, window size) until the GPU caught up. The shape is mkw-recomp's deferred destruction
+(`runtime/gfx/vk/mem/vk_mem_upload.c`, `vk_defer_*`, MIT; `THIRD_PARTY_NOTICES.md`): our code, one kind of entry (a
+call) carrying the image, buffer and view cases. The self-test `gfx-vk-retire` checks the order without a GPU.
+
 ### The rule for a pool's host pages
 
 A pool's host pages are the game's memory: the back end holds no second copy that is the truth, except a mirror
@@ -836,7 +872,7 @@ GPU wrote is in memory when its work is done. NVN pools are ranges of it with ca
 
 `--vk-pools auto|import|mirror|copy` (`MTF_VK_POOLS`).
 
-`--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 0, Advanced → GPU memory, restart required) selects
+`--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 1, Advanced → GPU memory, restart required) selects
 the Windows reservation layout for guest-backed pools. [Bound and measurements](#bounded-host-imports).
 
 `--vk-mirror-sync use|lazy|job` (`MTF_VK_MIRROR_SYNC`, default `use`) selects which mirrors are brought up to date
@@ -873,6 +909,9 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
   A third pass runs both with `use` and `--vk-mirror-early 1`: the same pictures, frame 1 drawn through a mirror made
   during its recording, and early mirrors counted (none in the first two passes). A fourth adds `--vk-mirror-ahead 1`:
   the same pictures. A fifth checks both captures with `lazy` and early mirrors.
+- `gfx-vk-pools-read-cache` (no GPU): the repeated-read cache of one recording (`vk_pool_reads.h`): a read inside the
+  marked range hits with the run asked, a size up to the range's end hits, a size past it or 0 (the whole run) misses,
+  an address before the range, at its end or outside the pool misses, an epoch moved by a pool change misses.
 - `gfx-vk-pools-written-first` marks a GPU store, reads across its boundary and within its granule,
   then reads a disjoint granule. Only the disjoint read requests a mirror. Reading the first range
   again after changing the import still returns its current bytes, with early allocation on and off.
@@ -960,10 +999,14 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_mem.c` | device memory blocks, buffers, upload arenas |
-| `runtime/gfx/vk/vk_pool.c` | pools: import (and when: `#lazy-import`), mirrors and their refresh, mirrors made ahead (`#mirror-ahead`), copy mode |
+| `runtime/gfx/vk/vk_pool.c`, `vk_pool_int.h` | pools: the table, import, mirrors and their refresh, mirrors made ahead (`#mirror-ahead`) |
+| `runtime/gfx/vk/vk_pool_lazy.c` | imports not made when the pool was (`#lazy-import`): at a first use, by the helper, the waits, the counts and end lines |
+| `runtime/gfx/vk/vk_pool_copy.c` | copy mode (`#copy-mode`): each pool's own buffer, uploads of written pages, write-backs |
 | `runtime/gfx/vk/vk_pool_import.c`, `vk_pool_import.h` | `--vk-pools-lazy 2`: the helper thread and its queue; whether it has work (`vk_pool_bg_pending`, `#mirror-ahead`'s hold) |
 | `runtime/gfx/vk/vk_sync.c` | the command buffer of a job's mirror copies, submitted before the job's; a present job's start calls `vk_pool_present` |
 | `runtime/gfx/vk/vk_tex_gc.c` | textures given back with their pools: the live pools, the posted release, the images waiting for the GPU |
+| `runtime/gfx/vk/vk_retire.c`, `vk_retire.h` | objects the replay thread lets go during a job, destroyed once that job completed (`#objects-let-go-during-a-job`) |
 | `runtime/platform/win32/plat_win32_mem.c`, `runtime/platform/linux/plat_linux_mem.c` | `plat_mem_written` |
 | `runtime/tests/test_vk.c` | `gfx-vk-replay`, `gfx-vk-replay-mirror-sync`, `gfx-vk-replay-pools-lazy`, `gfx-vk-import`, `gfx-vk-tex-release`, `gfx-vk-mem-holes` |
-| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-held`, `-ahead-off`, `-lazy-fill` |
+| `runtime/tests/test_vk_parts.c` | `gfx-vk-retire` |
+| `runtime/tests/test_vk_pools.c` | `gfx-vk-pools-queue`, `-busy`, `-threads`, `-restart`, `-same-bytes`, `-ahead-first`, `-ahead-budget`, `-ahead-freed`, `-ahead-early`, `-ahead-lazy`, `-ahead-held`, `-ahead-off`, `-lazy-fill`; `gfx-vk-never-written` ([virtual textures](vk-formats.md#virtual-textures)) |

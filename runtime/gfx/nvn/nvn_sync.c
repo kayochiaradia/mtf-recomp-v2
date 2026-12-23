@@ -71,7 +71,7 @@ NVN_HOST(nvnSyncWait) {
     uint64_t timeout = arg_x(c, 1), start = plat_now_ns();
     const GfxBackend *b = gfx_backend();
     plat_mutex_lock(&g_lock);
-    if (s->fenced && b->completed() >= s->fence) {
+    if (s->fenced && b->released() >= s->fence) {
         plat_mutex_unlock(&g_lock);
         ret_x(c, NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED);
         return;
@@ -90,7 +90,7 @@ NVN_HOST(nvnSyncWait) {
         if (s->fenced) {
             uint64_t v = s->fence;
             plat_mutex_unlock(&g_lock);
-            int ok = b->wait(v, left);
+            int ok = b->wait_released(v, left);
             plat_mutex_lock(&g_lock);
             if (ok) {
                 result = NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED;

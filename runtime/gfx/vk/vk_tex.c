@@ -38,6 +38,7 @@
 #include "vk_view_pass.h"
 #include "vk_scene.h"
 #include "vk_tex_index.h"
+#include "vk_target_ahead.h"
 #include "vk_tex_prefetch.h"
 
 enum { CHUNK = VK_TEX_HASH_CHUNK, MAX_VIEWS = 6, ASTC_STRIP_BLOCKS = 4096 };
@@ -133,13 +134,17 @@ static IdEntry *id_entry(uint32_t id, int make) {
     return g_pages[p] ? &g_pages[p][id % ID_PAGE] : NULL;
 }
 
+static VkTex *find_storage(const NvnTexView *v);
+
 void vk_tex_note_view(uint32_t id, const NvnTexView *v) {
     plat_mutex_lock(&g_lock);
     IdEntry *e = id_entry(id, 1);
     if (e) e->desc = *v, e->known = 1;
+    int stored = vk_format(v->d.format)->flags & VKF_DEPTH ? find_storage(v) != NULL : 0;
     plat_mutex_unlock(&g_lock);
     if (!e) rt_fatal("vk tex: no memory for texture view %u", id);
-    vk_tex_prefetch_depth(v);
+    vk_tex_prefetch_depth(v, stored);
+    vk_target_ahead_note(v, stored);
 }
 
 // ---- the shape of an image for a texture
@@ -227,31 +232,12 @@ static int larger_cascades(VkTex *t, VkImageCreateInfo ci, VkMemoryRequirements 
     return 1;
 }
 
-static VkTex *make_tex(const NvnTexView *v, const char *what) {
-    VkTex *t = calloc(1, sizeof *t);
-    shape(t, v);
-    const VkFmt *fmt = vk_format(v->d.format);
-    int sub = 0;
-    t->format = vk_format_image(v->d.format, &sub);
-    if (vk_tex_astc_decoded(v->d.format)) {   // doc: docs/dev/reference/vk-backend.md#textures
-        t->format = fmt->flags & VKF_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-        t->astc = 1;
-    }
-    t->aspect = vk_format_aspect(v->d.format);
-    // doc: docs/dev/reference/vk-backend.md#textures
-    // Cube-compatible: any square storage of 6 or more layers (a cube view may read a 2D array texture in NVN).
-    t->cube = t->type == VK_IMAGE_TYPE_2D && t->w == t->h && t->layers >= 6;
-    t->fresh = 1;
-    int pf = vk_pool_flags(v->gpu);
-    t->pool_serial = vk_pool_serial(v->gpu), t->used_frame = g_frame;
-    t->cpu_visible = pf >= 0 && !(pf & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
-    t->skip_upload = (fmt->flags & (VKF_DEPTH | VKF_STENCIL)) || t->samples > 1 || !fmt->bpb;
-    if (t->format == VK_FORMAT_UNDEFINED || v->d.target == NVN_TEXTURE_TARGET_BUFFER) {
-        rt_log("vk tex: %s: texture format %s (%#x) target %d at %#llx has no Vulkan image here", what,
-               vk_format_name(v->d.format), v->d.format, v->d.target, (unsigned long long)v->gpu);
-        free(t);
-        return NULL;
-    }
+// doc: docs/dev/reference/vk-backend.md#textures
+// Cube-compatible: any square storage of 6 or more layers (a cube view may read a 2D array texture in NVN).
+static int is_cube(const VkTex *t) { return t->type == VK_IMAGE_TYPE_2D && t->w == t->h && t->layers >= 6; }
+
+// The image of a storage whose shape and format t has: any thread, no object made.
+static VkImageCreateInfo image_info(const VkTex *t, const NvnTexView *v, const VkFmt *fmt) {
     int storage_ok;
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.flags = (t->cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) |
@@ -269,9 +255,48 @@ static VkTex *make_tex(const NvnTexView *v, const char *what) {
             ci.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT, ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     }
     if (t->samples > 1) ci.usage &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT;
+    return ci;
+}
+
+// The description make_tex would give v's image (vk_target_ahead.c); 0: v has none.
+int vk_tex_image_info(const NvnTexView *v, VkImageCreateInfo *ci) {
+    VkTex t = {0};
+    int sub;
+    shape(&t, v);
+    t.format = vk_format_image(v->d.format, &sub);
+    t.cube = is_cube(&t);
+    if (t.format == VK_FORMAT_UNDEFINED || vk_tex_astc_decoded(v->d.format)) return 0;
+    *ci = image_info(&t, v, vk_format(v->d.format));
+    return 1;
+}
+
+static VkTex *make_tex(const NvnTexView *v, const char *what) {
+    VkTex *t = calloc(1, sizeof *t);
+    shape(t, v);
+    const VkFmt *fmt = vk_format(v->d.format);
+    int sub = 0;
+    t->format = vk_format_image(v->d.format, &sub);
+    if (vk_tex_astc_decoded(v->d.format)) {   // doc: docs/dev/reference/vk-backend.md#textures
+        t->format = fmt->flags & VKF_SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        t->astc = 1;
+    }
+    t->aspect = vk_format_aspect(v->d.format);
+    t->cube = is_cube(t);
+    t->fresh = 1;
+    int pf = vk_pool_flags(v->gpu);
+    t->pool_serial = vk_pool_serial(v->gpu), t->used_frame = g_frame;
+    t->cpu_visible = pf >= 0 && !(pf & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
+    t->skip_upload = (fmt->flags & (VKF_DEPTH | VKF_STENCIL)) || t->samples > 1 || !fmt->bpb;
+    if (t->format == VK_FORMAT_UNDEFINED || v->d.target == NVN_TEXTURE_TARGET_BUFFER) {
+        rt_log("vk tex: %s: texture format %s (%#x) target %d at %#llx has no Vulkan image here", what,
+               vk_format_name(v->d.format), v->d.format, v->d.target, (unsigned long long)v->gpu);
+        free(t);
+        return NULL;
+    }
+    VkImageCreateInfo ci = image_info(t, v, fmt);
     VkMemoryRequirements r;
     int bound = larger_cascades(t, ci, &r);
-    if (!bound && (fmt->flags & VKF_DEPTH) && vk_tex_take_depth(&ci, &t->image, &t->a))
+    if (!bound && (fmt->flags & VKF_DEPTH) && (vk_tex_take_depth(&ci, &t->image, &t->a) || vk_target_ahead_take(&ci, &t->image, &t->a)))
         bound = 1, r.size = t->a.size;
     if (!bound && (!(ci.usage & VK_IMAGE_USAGE_SAMPLED_BIT) || vkCreateImage(g_vk.dev, &ci, NULL, &t->image) != VK_SUCCESS)) {
         rt_log("vk tex: %s: the device cannot make a %ux%ux%u %s image (%u levels, %u layers, %u samples)", what, t->w,
@@ -499,7 +524,7 @@ static inline uint64_t mix_word(uint64_t h, uint64_t word) {
     return h ^ (h >> 32);
 }
 
-static uint64_t hash64(const uint8_t *p, uint64_t n) {
+uint64_t vk_hash64(const uint8_t *p, uint64_t n) {
     uint64_t h = 0x9E3779B97F4A7C15ull ^ n;
     uint64_t i = 0;
     if (n >= 64) {
@@ -524,7 +549,7 @@ uint32_t vk_tex_hash_chunks(const uint8_t *mem, uint64_t n, uint64_t *out) {   /
     uint32_t chunks = (uint32_t)((n + CHUNK - 1) / CHUNK);
     for (uint32_t c = 0; c < chunks; c++) {
         uint64_t lo = (uint64_t)c * CHUNK;
-        out[c] = hash64(mem + lo, n - lo < CHUNK ? n - lo : CHUNK);
+        out[c] = vk_hash64(mem + lo, n - lo < CHUNK ? n - lo : CHUNK);
     }
     return chunks;
 }
@@ -549,7 +574,7 @@ static int hash_source(VkTex *t, const uint8_t *mem, uint64_t avail) {
     int changed = 0;
     for (uint32_t c = 0; c < t->nchunks && c < chunks; c++) {
         uint64_t lo = (uint64_t)c * CHUNK, len = n - lo < CHUNK ? n - lo : CHUNK;
-        uint64_t h = hash64(mem + lo, len);
+        uint64_t h = vk_hash64(mem + lo, len);
         if (h != t->chunk_hash[c]) {
             if (!changed || lo < t->dirty_lo) t->dirty_lo = lo;
             if (lo + len > t->dirty_hi) t->dirty_hi = lo + len;

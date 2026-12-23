@@ -74,9 +74,13 @@ uint64_t vk_shader_preload_budget(const PlatProcMem *mem) {
 static void lead(void *arg) {
     (void)arg;
     plat_thread_background();
-    PlatProcMem mem = {0};
-    plat_process_memory_ex(&mem);
-    vk_pack_hold_indexed(vk_shader_preload_budget(&mem), &g_stop);
+    // Setup alone loads the big pack whole: it makes every program's parts. A start used 2,893 of its 35,045
+    // translations and kept two copies of each (ours and the driver's module); they are read by key instead.
+    if (g_vkcfg.prepare_only) {
+        PlatProcMem mem = {0};
+        plat_process_memory_ex(&mem);
+        vk_pack_hold_indexed(vk_shader_preload_budget(&mem), &g_stop);
+    }
     g_n = vk_pack_keys(&g_keys);
     __atomic_store_n(&g_total, g_n, __ATOMIC_RELEASE);
     if (g_n && !__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) {

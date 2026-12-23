@@ -71,7 +71,10 @@ static int g_saved;
 static PlatRwLock g_cache_use;
 static PlatMutex g_save_lock;            // one save at a time
 static uint64_t g_last_new_ns;           // when the last pipeline was made (plat_now_ns)
-static size_t g_cache_bytes;             // the cache's size as last read from the file or written to it
+static size_t g_cache_bytes;             // the cache's size and content as last read from the file or written to it
+static uint64_t g_cache_hash;
+// Creations the driver says its cache did not hold (or does not say), and those the last write covers.
+static uint64_t g_missed, g_missed_written;
 
 // CRC32C selects an in-memory bucket. Both tables compare the complete key before returning a pipeline.
 // doc: docs/dev/reference/vk-pipelines.md#dynamic-state-and-the-key
@@ -164,9 +167,21 @@ static VkPipelineShaderStageCreateInfo stage_info(VkShader *s, VkShaderModule m,
     return i;
 }
 
+static void count_miss(VkResult r, const VkPipelineCreationFeedback *f) {
+    const VkFlags hit = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT |
+                        VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT;
+    if (r == VK_SUCCESS && (f->flags & hit) != hit) __atomic_add_fetch(&g_missed, 1, __ATOMIC_RELAXED);
+}
+
 static VkResult cached_compute(const VkComputePipelineCreateInfo *info, VkPipeline *out) {
+    VkPipelineCreationFeedback f = {0};
+    VkPipelineCreationFeedbackCreateInfo fi = {VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, info->pNext, &f,
+                                               0, NULL};
+    VkComputePipelineCreateInfo ci = *info;
+    ci.pNext = &fi;
     plat_rw_lock_shared(&g_cache_use);
-    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, info, NULL, out);
+    VkResult r = vkCreateComputePipelines(g_vk.dev, g_cache, 1, &ci, NULL, out);
+    count_miss(r, &f);
     plat_rw_unlock_shared(&g_cache_use);
     return r;
 }
@@ -293,8 +308,14 @@ static VkPipelineVertexInputStateCreateInfo vertex_input(const VkGfxKey *k, cons
 }
 
 VkResult vk_pipe_create_cached(const VkGraphicsPipelineCreateInfo *ci, VkPipeline *out) {
+    VkPipelineCreationFeedback f = {0};
+    VkPipelineCreationFeedbackCreateInfo fi = {VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, ci->pNext, &f,
+                                               0, NULL};
+    VkGraphicsPipelineCreateInfo with = *ci;
+    with.pNext = &fi;
     plat_rw_lock_shared(&g_cache_use);
-    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, ci, NULL, out);
+    VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_cache, 1, &with, NULL, out);
+    count_miss(r, &f);
     plat_rw_unlock_shared(&g_cache_use);
     if (r == VK_SUCCESS && (ci->flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)) cache_added();
     return r;
@@ -387,7 +408,7 @@ static VkPipeline make_graphics(const VkGfxKey *k, VkShader *const st[6], VkPipe
     }
     VkPipeline pipe = VK_NULL_HANDLE;
     uint64_t t0 = plat_now_ns();
-    if (!ahead && !replacement && g_vk.caps.fast_link && vk_lib_compatible(k) && vk_lib_count())
+    if (!ahead && !replacement && g_vk.caps.fast_link && vk_lib_compatible(k) && vk_lib_usable())
         pipe = vk_lib_link(&ci);
     VkResult r = pipe ? VK_SUCCESS : vk_pipe_create_cached(&ci, &pipe);
     if (scene) vkDestroyShaderModule(g_vk.dev, scene, NULL);
@@ -522,6 +543,8 @@ VkPipe *vk_pipe_graphics(const VkGfxKey *k) {
     if (!st[0]) return &e->p;
     LayoutEntry *l = layout_for(st, push_stage(k, st));
     fill_pipe(&e->p, l, st);
+    // doc: docs/dev/reference/vk-backend.md#banks-and-descriptors
+    e->p.streams = vk_state_used_streams(k);
     e->p.court = vk_court_program(k, st[0], st[1]);
     e->p.roles = vk_program_roles(st);
     if (e->p.court && !cfg_bool("court-lines")) e->p.court = 0;
@@ -620,6 +643,8 @@ void vk_pipe_cache_load(void) {
     }
     g_cache_loaded = data ? n : 0;
     g_cache_bytes = (size_t)g_cache_loaded;
+    g_cache_hash = g_cache_bytes ? vk_hash64(data, g_cache_bytes) : 0;
+    g_missed = g_missed_written = 0;
     rt_log("vk pipe: pipeline cache %s: %llu bytes read", g_cache_path, (unsigned long long)g_cache_loaded);
     free(data);
     g_waits = g_wait_ns = g_wait_max = g_used = 0;
@@ -638,10 +663,23 @@ void vk_pipe_cache_save_to(const char *path) {
     free(data);
 }
 
-// One save of the cache to its file. At the end of the run (during 0) it queues for g_cache_use and always writes;
+// The size alone does not say the cache is unchanged: AMD's 26.11.2 gave the same size at every save while every start
+// built the same pipelines again (mkw-recomp #1121).
+int vk_pipe_cache_must_write(size_t n, size_t old_n, uint64_t hash, uint64_t old_hash) {
+    return n != old_n || hash != old_hash;
+}
+
+uint64_t vk_pipe_cache_misses(void) { return __atomic_load_n(&g_missed, __ATOMIC_RELAXED); }
+
+void vk_pipe_cache_test_add(void) {
+    __atomic_add_fetch(&g_missed, 1, __ATOMIC_RELAXED);
+    cache_added();
+}
+
+// One save of the cache to its file. At the end of the run (during 0) it queues for g_cache_use;
 // during the run it only tries for it, for about 2 s (a queued exclusive request on an SRW lock holds back new shared
-// ones: the replay thread's next pipeline would wait for it), then puts the save off, and writes only when the data
-// grew since the last write (the size, as mkw-recomp's cache_written). Only the copy holds g_cache_use; the file is
+// ones: the replay thread's next pipeline would wait for it), then puts the save off. A cache of the same size whose
+// creations were all hits is not even copied; after a miss its content is compared with the file's. Only the copy holds g_cache_use; the file is
 // written after (plat_file_replace: a torn write never replaces the last whole file). 1: written or nothing new.
 // doc: docs/dev/reference/vk-pipelines.md#saved-during-the-run
 static uint64_t g_saves, g_save_put_off;
@@ -667,7 +705,8 @@ static int cache_save(int during) {
     size_t n = 0;
     uint8_t *data = NULL;
     int ok = vkGetPipelineCacheData(g_vk.dev, g_cache, &n, NULL) == VK_SUCCESS && n;
-    if (ok && during && n == g_cache_bytes) {   // nothing new in it
+    uint64_t missed = __atomic_load_n(&g_missed, __ATOMIC_RELAXED), hash = 0;   // nothing is being made: g_cache_use
+    if (ok && n == g_cache_bytes && missed == g_missed_written) {   // nothing new in it
         plat_rw_unlock(&g_cache_use);
         plat_mutex_unlock(&g_save_lock);
         return 1;
@@ -675,11 +714,19 @@ static int cache_save(int during) {
     if (ok) ok = (data = malloc(n)) && vkGetPipelineCacheData(g_vk.dev, g_cache, &n, data) == VK_SUCCESS;
     plat_rw_unlock(&g_cache_use);
     uint64_t t2 = plat_now_ns();
+    if (ok) hash = vk_hash64(data, n);
+    if (ok && !vk_pipe_cache_must_write(n, g_cache_bytes, hash, g_cache_hash)) {
+        g_missed_written = missed;
+        rt_log("vk pipe: pipeline cache not written: the file already holds these %zu bytes", n);
+        free(data);
+        plat_mutex_unlock(&g_save_lock);
+        return 1;
+    }
     if (ok) {
         plat_mkdir_p(g_vkcfg.cache_dir);
         ok = plat_file_replace(g_cache_path, data, n);
     }
-    if (ok) g_cache_bytes = n, g_saves += (uint64_t)during;
+    if (ok) g_cache_bytes = n, g_cache_hash = hash, g_missed_written = missed, g_saves += (uint64_t)during;
     if (!ok) rt_log("vk pipe: the pipeline cache could not be written to %s", g_cache_path);
     else if (during)
         rt_log("vk pipe: pipeline cache saved during the run: %zu bytes, %llu pipelines made so far; the copy held "

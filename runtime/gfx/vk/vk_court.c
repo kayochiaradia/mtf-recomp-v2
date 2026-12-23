@@ -8,14 +8,18 @@
 #include "vk_court.h"
 #include "vk_objects.h"
 
-// Only these combinations in the shipped pipeline list. Exclude the RGB-only variants themselves.
+// Only these combinations in the shipped pipeline list. Exclude the RGB-only variants themselves. The game's depth is
+// D24S8; a device without it holds it as D32F_S8 (vk_format_device, the capability table's d24s8 row), and the key
+// carries the device's format.
 int vk_court_program(const VkGfxKey *k, const VkShader *vs, const VkShader *fs) {
     static const uint32_t colors[8] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_SNORM,
                                        VK_FORMAT_B10G11R11_UFLOAT_PACK32, VK_FORMAT_R8G8B8A8_UNORM};
+    int substituted;
+    VkFormat depth = vk_format_device(VK_FORMAT_D24_UNORM_S8_UINT, &substituted);
     if (!vs || !fs || k->shader[2] || k->shader[3] || k->shader[4] || fs->writes_depth || k->vp_fix ||
         k->samples != 1 || k->sample_mask != 1 || k->topology_class != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST ||
         k->polygon_mode != NVN_POLYGON_MODE_FILL || k->blend_enable || k->logic_op != NVN_LOGIC_OP_COPY ||
-        k->channel_mask != UINT32_MAX || k->a2c || k->color_int || k->depth_fmt != VK_FORMAT_D24_UNORM_S8_UINT ||
+        k->channel_mask != UINT32_MAX || k->a2c || k->color_int || k->depth_fmt != (uint32_t)depth ||
         k->stencil_fmt != k->depth_fmt || memcmp(k->color_fmt, colors, sizeof colors)) return 0;
     if (!strcmp(vs->key, "c56e6fdc940a2bee77ec92224883ad63c8db4a3a51d38e801fdba493e08a47fa")) {
         if (!strcmp(fs->key, "c3c90137250b3ba5092525b3e8f4d38c16e5d7adf771835c9bf6197f7cdc1dcb")) return COURT_STRIPE;
@@ -87,6 +91,9 @@ static VkPipeline variant(const VkPipe *p, const VkGfxKey *key, int rgb) {
 
 // The ground and the stripe can differ in height by a small fraction of one pixel's slope.
 // Never let a shifted sample change the surface used for lighting, motion, masks or subsequent depth tests.
+// The constant -1 is one unit of the depth format: 2^-24 for D24, and for D32F (a device without D24S8) 2^-24 too at
+// depths from 0.5 to 1, where the court lies with LESS and a far clear of 1; nearer it is half that or less, and the
+// slope term carries the offset.
 static void begin_samples(VkRec *r, float slope) {
     VkCommandBuffer cb = r->cb;
     vkCmdSetScissorWithCount(cb, 1, r->recorded_scissors);

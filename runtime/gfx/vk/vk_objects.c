@@ -7,6 +7,7 @@
 #include "vk_motion.h"
 #include "vk_objects.h"
 #include "vk_post.h"
+#include "vk_retire.h"
 #include "vk_scene.h"
 #include "vk_scale.h"
 #include "vk_view_pass.h"
@@ -66,11 +67,11 @@ void vk_objects_bind(const VkPipe *p, const VkWriteDescriptorSet *bindings, unsi
 
 static uint64_t mix(uint64_t x, uint64_t y) { return (x ^ y) * UINT64_C(1099511628211); }
 
-static int identify(const VkGfxKey *k, const Draw *d, ObjectKey *key) {
+static int identify(const VkGfxKey *k, const Draw *d, uint32_t streams, ObjectKey *key) {
     uint64_t pass = k->depth_fmt;
     for (int i = 0; i < 8; i++) pass = mix(pass, k->color_fmt[i]);
     pass = mix(pass, ((uint64_t)d->first << 32) | (uint32_t)d->base_vertex);
-    *key = (ObjectKey){.streams = vk_state_used_streams(k), .program = g_st.program, .index = d->index_addr,
+    *key = (ObjectKey){.streams = streams, .program = g_st.program, .index = d->index_addr,
         .family = mix(pass, d->base_instance), .count = d->count, .instances = d->instances, .mode = d->mode};
     uint64_t h = mix(key->index, key->program);
     for (int i = 0; i < 16; i++)
@@ -173,7 +174,7 @@ void vk_objects_draw(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
     if (!v || !v->banks) return;
     ObjectKey key;
     Interval ranges[32];
-    if (!identify(k, d, &key) || !snapshot(v, &key, ranges) || !f->jittered) return;
+    if (!identify(k, d, p->streams, &key) || !snapshot(v, &key, ranges) || !f->jittered) return;
     objects.moving++;
     if (objects.queued == MAX_SOLIDS) {
         objects.unsupported++;
@@ -193,8 +194,7 @@ void vk_objects_draw(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d) {
 }
 
 static void release_pixels(void) {
-    if (objects.last_job) vk_sync_wait(objects.last_job, UINT64_MAX);
-    vk_post_free(&objects.pixels);
+    vk_retire_image(&objects.pixels, objects.last_job);   // destroyed once that job completed (vk_retire.c)
     objects.extent = (VkExtent2D){0};
     objects.last_job = 0;
     objects.valid = 0;

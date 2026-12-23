@@ -145,7 +145,7 @@ read of about 18 KB from one file instead of two reads in a 70,000-file folder.
 
 `vk_shader_preload.c` (`--vk-shader-preload 1`, the default) reads the packs when the device exists and starts
 background threads (below normal priority, the count of the prewarm's: `--vk-prewarm-threads`, else half the logical
-processors less one, 1 to 6) that take the packs' keys in turn and load each translation by key
+processors less one, 1 to 6) that take the keys of the packs held in memory in turn and load each translation by key
 (`vk_shader_preload_one`, the loader of `#translations-and-front-end-shaders`). Plano 15 measured 88 loads of 7 to 9 ms
 each on the replay thread in a play session, half a frame each; with the preload a draw finds its shader loaded. A
 draw that needs a translation no thread has reached loads it itself; one being loaded is waited for, never loaded
@@ -153,6 +153,12 @@ twice. The preload logs how many it loaded, refused and how long it took; a refu
 counted. The end of the run logs how many translations were loaded at first use, by the pipelines made ahead and by
 the preload, each with its time (`vk shader: translation loads: ...`). `--vk-shader-preload 0` restores the earlier
 behaviour exactly: no pack read, every translation read from its loose files at its first use.
+
+The static pack is held and loaded whole only by Setup (`--prepare-graphics`), which makes every program's parts, and
+only when `vk_shader_preload_budget` finds the memory. A start reads from it by key, the listed pipelines' shaders on
+the prewarm's threads and a new draw's on the draw thread (2026-12-22, warm file cache: 332 of them in 23.9 ms, the
+longest 0.3). From 17 to 22 December a start loaded all 35,045: a translation is kept twice, our words and the driver's
+module, about 1.4 GiB together, and a match used 693 of them. A cold disk was not measured.
 
 Without a pack in use nothing is preloaded (the log says so): to learn the loose files' stages their JSON would have
 to be read, which is the cost this removes; `tools/shaders/pack.py --dir <folder>` makes the pack.

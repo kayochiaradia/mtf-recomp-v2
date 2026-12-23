@@ -1,5 +1,5 @@
 // The helper thread that imports the game's CPU-accessible pools in the background (--vk-pools-lazy 2), and what
-// vk_pool.c gives it and the self-tests. doc: docs/dev/reference/vk-memory.md#lazy-import
+// vk_pool_lazy.c gives it and the self-tests. doc: docs/dev/reference/vk-memory.md#lazy-import
 #pragma once
 #include <stdint.h>
 
@@ -16,7 +16,7 @@ int vk_pool_bg_idle(uint64_t timeout_ns);
 // vk-memory.md#mirror-ahead). Called without vk_pool.c's lock; does not wait.
 int vk_pool_bg_pending(void);
 
-// ---- vk_pool.c
+// ---- vk_pool_lazy.c
 // The helper's work for one ticket: the pool imported if it still waits for the helper (not finalized, not imported
 // at a first use meanwhile). Takes vk_pool.c's lock and lets it go around the driver's import.
 void vk_pool_bg_import(const uint8_t *lo, uint64_t id);

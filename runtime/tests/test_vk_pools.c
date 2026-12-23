@@ -1,10 +1,11 @@
-// The pools' imports that are not made when the pool is (--vk-pools-lazy, vk_pool.c and vk_pool_import.c), without
-// the game: pools of the test's own memory given to a running back end, with a host whose GPU addresses are the host's
+// The pools' imports that are not made when the pool is (--vk-pools-lazy, vk_pool_lazy.c and vk_pool_import.c),
+// without the game: pools of the test's own memory given to a running back end, with a host whose GPU addresses are the host's
 // (as a CPU-visible pool's are in the game). The helper's place in an import is made certain by a hold (the helper
 // stops after it claimed a given pool until a thread waits for it), never by a sleep.
 // The mirrors made ahead (--vk-mirror-ahead) are tested here too, on the replay thread by hand: a present's fill is
 // vk_pool_present in a command buffer of the test's, a job's reads and refresh are vk_pool_job_begin, vk_pool_read and
-// vk_pool_sync_used in another, each awaited, so no wait is a sleep or a race.
+// vk_pool_sync_used in another, each awaited, so no wait is a sleep or a race. The read cache of one recording
+// (vk_pool_reads.h) is pure and tested without a GPU (gfx-vk-pools-read-cache).
 // doc: docs/dev/reference/vk-memory.md#lazy-import, docs/dev/reference/vk-memory.md#mirror-ahead
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
 #include "vk/vk_pool_import.h"
+#include "vk/vk_pool_reads.h"
 
 enum { NMEM = 64, POOL = 256 << 10 };
 static const uint64_t SECOND = 1000000000ull;
@@ -180,6 +182,13 @@ static void t_queue(Cpu *c) {
     CHECK(gpu_copies(&src, 0x2000, &dst, 0x1000));
     CHECK(gpu_copies(&dst, 0x1000, &out, 0));
     CHECK_EQ(counts().first, n.first);
+    GfxPool buffers = pool_new(908, GPU_ONLY | NVN_MEMORY_POOL_FLAGS_COMPRESSIBLE, 8);   // the game's GPU buffers
+    n = counts();
+    vk_pool_made(&buffers);
+    CHECK(vk_pool_bg_idle(10 * SECOND));
+    CHECK_EQ(counts().helper, n.helper + 1);
+    CHECK(gpu_copies(&buffers, 0x2000, &out, 0));
+    CHECK_EQ(counts().first, n.first);           // imported before a command needed it
     vk_pool_gc(UINT64_MAX);        // the finalized ones freed (their buffers null or the helper's)
     stop(be);
 }
@@ -383,7 +392,7 @@ typedef struct { const GfxPool *from, *to; uint64_t off, dst, n; } JobCtx;
 static void job_on_replay(void *arg) {
     const JobCtx *j = arg;
     VkCommandBuffer cb = vk_sync_one_shot_begin();
-    vk_pool_job_begin();
+    vk_pool_job_begin(NULL, 0);
     VkSpan from = {0}, to = {0};
     CHECK(vk_pool_read(j->from->gpu + j->off, j->n, &from) && vk_pool_span(j->to->gpu + j->dst, j->n, &to));
     VkArena arena = {0};
@@ -412,7 +421,7 @@ static void read_reuse_on_replay(void *arg) {
     VkSpan first, again, direct;
     for (int pass = 0; pass < 2; pass++) {
         VkCommandBuffer cb = vk_sync_one_shot_begin();
-        CHECK(vk_pool_job_begin());
+        CHECK(vk_pool_job_begin(NULL, 0));
         uint64_t before = vk_pool_read_reuses();
         CHECK(vk_pool_span(p->gpu, 16, &direct));
         CHECK(vk_pool_read(p->gpu + 32, 16, &first));
@@ -430,7 +439,7 @@ static void read_reuse_on_replay(void *arg) {
         CHECK(vk_pool_can_submit());
         if (pass) {
             vk_pool_wrote(p->gpu + 24, 4);
-            CHECK(!vk_pool_can_submit());
+            CHECK(vk_pool_can_submit());   // a write in place does not keep the job whole
             CHECK(vk_pool_read(p->gpu + 8, 8, &again));
             CHECK(again.buf == direct.buf);   // same granule, no longer safe in the mirror
             CHECK_EQ(vk_pool_read_reuses(), before + 1);
@@ -821,7 +830,101 @@ static void t_staged(Cpu *c) {
     stop_ahead(be);
 }
 
+// ---- gfx-vk-pools-read-cache: a repeated read of a mirror range in one recording (vk_pool_reads.h), no GPU
+static void t_read_cache(Cpu *c) {
+    (void)c;
+    static VkReadCache cache;
+    memset(&cache, 0, sizeof cache);
+    static uint8_t pool[1 << 20];
+    const VkBuffer mirror = (VkBuffer)(uintptr_t)0x1234;
+    uint8_t *host = pool + 0x30000;
+    // the pool's mirror range [0x20000, 0x40000) marked by a read in this recording
+    *vk_read_slot(&cache, host) = (VkReadSpan){cache.epoch, (uintptr_t)pool, sizeof pool, 0x20000, 0x40000, mirror};
+    VkSpan out = {0};
+    CHECK(vk_reads_hit(&cache, host, 0x100, 0x80, &out));
+    CHECK(out.buf == mirror && out.off == 0x30000 && out.host == host && out.avail == 0x100);   // the run asked
+    // a size that ends at the marked range's end: a hit, the run the pool's bytes up to the run asked
+    CHECK(vk_reads_hit(&cache, host, 1 << 20, 0x10000, &out) && out.avail == sizeof pool - 0x30000);
+    // a size past the marked range, or 0 (the whole run): not a hit (the caller marks those bytes)
+    CHECK(!vk_reads_hit(&cache, host, 1 << 20, 0x10001, &out));
+    CHECK(!vk_reads_hit(&cache, host, 1 << 20, 0, &out));
+    // an address before the marked range, at its end, and one outside the pool (the offset wraps): not a hit
+    uint8_t *before = pool + 0x1f000, *after = pool + 0x40000;
+    static uint8_t elsewhere[16];
+    *vk_read_slot(&cache, before) = (VkReadSpan){cache.epoch, (uintptr_t)pool, sizeof pool, 0x20000, 0x40000, mirror};
+    CHECK(!vk_reads_hit(&cache, before, 0x100, 0x80, &out));
+    *vk_read_slot(&cache, after) = (VkReadSpan){cache.epoch, (uintptr_t)pool, sizeof pool, 0x20000, 0x40000, mirror};
+    CHECK(!vk_reads_hit(&cache, after, 0x100, 0x80, &out));
+    *vk_read_slot(&cache, elsewhere) = (VkReadSpan){cache.epoch, (uintptr_t)pool, sizeof pool, 0, sizeof pool, mirror};
+    CHECK(!vk_reads_hit(&cache, elsewhere, 1, 1, &out));
+    // a pool change (or a new recording) moves the epoch: an entry made before it misses
+    *vk_read_slot(&cache, host) = (VkReadSpan){cache.epoch, (uintptr_t)pool, sizeof pool, 0x20000, 0x40000, mirror};
+    vk_reads_changed(&cache);
+    CHECK(!vk_reads_hit(&cache, host, 0x100, 0x80, &out));
+    CHECK_EQ(cache.hits, 2u);
+    CHECK_EQ(cache.requests, 8u);
+    CHECK(out.buf == mirror && out.off == 0x30000);   // a miss leaves out as it was
+}
+
+// ---- a new image's bytes all zero (it is cleared, not uploaded): any one byte set, in the vector part or the tail,
+// makes it an upload (vk-formats.md#virtual-textures)
+static void t_zero_source(Cpu *c) {
+    (void)c;
+    enum { N = 0x1000 + 77 };
+    uint8_t *mem = plat_mem_alloc(POOL);
+    CHECK(mem != NULL);
+    if (!mem) return;
+    g_mem[g_nmem++] = (Mem){mem, mem, POOL, POOL};
+    gfx_host_set(&HOST);
+    uint64_t gpu = (uint64_t)(uintptr_t)mem + 3;   // not aligned
+    CHECK(vk_tex_source(gpu, N, 1).zero);
+    CHECK(!vk_tex_source(gpu, N, 0).zero);
+    static const int AT[] = {0, 1, 255, 256, 0x800, 0xfff, 0x1000, N - 1};
+    for (size_t i = 0; i < sizeof AT / sizeof *AT; i++) {
+        mem[3 + AT[i]] = 0x80;
+        CHECK(!vk_tex_source(gpu, N, 1).zero);
+        mem[3 + AT[i]] = 0;
+    }
+    mem[2] = mem[3 + N] = 1;                       // its neighbours are not its own
+    CHECK(vk_tex_source(gpu, N, 1).zero);
+    gfx_host_set(NULL);
+    pools_free();
+}
+
+// ---- memory nobody wrote is known to be zero without reading it; the CPU's write, a GPU store and a mirror's reset of
+// the tracking each end that, also for a later pool in the same memory (vk-formats.md#virtual-textures)
+static void t_never_written(Cpu *c) {
+    (void)c;
+    const char *name = "gfx-vk-never-written";
+    const GfxBackend *be = start_ahead(name, 2, 1, 0);
+    if (!be) return;
+    GfxPool a = pool_make(991, GPU_ONLY, 0, 0), b = pool_make(992, VISIBLE, 0, 0), dst = pool_new(993, GPU_ONLY, 5);
+    vk_pool_made(&a), vk_pool_made(&b), vk_pool_made(&dst);
+    if (!mirrored(be, name)) return;
+    // (an import marks its pages written, so with vk-pools-lazy 0 the answer is always "not known")
+    CHECK(vk_pool_never_written(a.mem, POOL));
+    CHECK(vk_tex_source(a.gpu, POOL, 1).zero);
+    a.mem[4096 + 7] = 1;
+    CHECK(!vk_pool_never_written(a.mem, POOL));
+    CHECK(!vk_pool_never_written(a.mem + 8191, 1));
+    CHECK(vk_pool_never_written(a.mem + 8192, POOL - 8192));
+    CHECK(!vk_tex_source(a.gpu, POOL, 1).zero);
+    vk_pool_wrote(a.gpu + 2 * 65536, 4);
+    CHECK(!vk_pool_never_written(a.mem + 2 * 65536 + 4096, 4096));
+    CHECK(vk_pool_never_written(a.mem + 3 * 65536, 65536));
+    b.mem[65536] = 1;
+    CHECK(job_reads(&b, 65536, &dst, 0, 16));   // the mirror takes the write and resets the tracking
+    CHECK(!vk_pool_never_written(b.mem + 65536, 65536));
+    vk_pool_gone(&a), vk_pool_gc(UINT64_MAX);
+    a.serial = 994, vk_pool_made(&a);
+    CHECK(!vk_pool_never_written(a.mem + 2 * 65536, 65536));
+    stop_ahead(be);
+}
+
 const SelfTest st_vk_pools[] = {
+    {"gfx-vk-never-written", NULL, t_never_written},
+    {"gfx-vk-zero-source", NULL, t_zero_source},
+    {"gfx-vk-pools-read-cache", NULL, t_read_cache},
     {"gfx-vk-pools-staged", NULL, t_staged},
     {"gfx-vk-pools-written-first", NULL, t_written_first},
     {"gfx-vk-pools-direct", NULL, t_direct},

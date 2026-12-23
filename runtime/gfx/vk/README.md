@@ -19,14 +19,19 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_screen.c` | Construct single-colour graphics pipelines for the overlay and filtered copies. |
 | `vk_blit.c` | Convert a 2D colour rectangle through its views on GPUs without a packed R11G11B10F blit destination. |
 | `vk_temporal.c/.h` | Record the replay thread's per-draw temporal census in the run log folder. |
-| `vk_light.c/.h` | (plano-31) The light replay of steps without a picture: the rule applied to the replay's draws, clears and dispatches, the run's counts, and the census `MTF_DIAG_LIGHT_LOG` (`docs/dev/reference/frame-pipeline.md#light-replay`). |
-| `vk_light_rule.c/.h` | (plano-31) The light replay's rule, pure for the self-tests: which targets the game draws every step (the 16 steps before), which draws and clears of a step without a picture run, which textures a dispatch may read (`docs/dev/reference/frame-pipeline.md#the-16-step-window`). |
+| `vk_light.c/.h` | The light replay of steps without a picture: the rule applied to the replay's draws, clears and dispatches, and the run's counts (`docs/dev/reference/frame-pipeline.md#light-replay`). |
+| `vk_light_census.c/.h` | The light replay's census, a diagnostic (`MTF_DIAG_LIGHT_LOG`): a row a step of its commands, what was left out and kept, the programs and textures named once (`docs/dev/reference/frame-pipeline.md#diagnostics-of-steps-without-a-picture`). |
+| `vk_light_rule.c/.h` | The light replay's rule, pure for the self-tests: which targets the game draws every step (the 16 steps before), which draws and clears of a step without a picture run, which textures a dispatch may read (`docs/dev/reference/frame-pipeline.md#the-16-step-window`). |
 | `vk_position_inputs.c/.h` | Find all possible vertex Position sources through SSA, memory, calls and control flow. |
 | `vk_position_module.c/.h` | Index the SPIR-V interface and resolve direct access-chain byte layouts. |
 | `vk_position_exact.c` | Compute the comparison masks for a single provable path through the vertex shader. |
 | `vk_spirv_prev.c/.h` | Rewrite a translated vertex module to emit a second clip position using caller-selected previous banks. |
 | `vk_vendor_lib.c/.h` | Find a vendor's files together in the installed layout. |
 | `vk_present_slot.c/.h` | The provider display grid (held phase, bound, misses), the newest-completed choice and the cost percentiles, on the host clock. |
+| `vk_present_shot.c/.h` | Screenshots of what is shown: the frames chosen, the copy to the CPU and the PNG. |
+| `vk_framegen.c/.h` | Make pictures between the game's last two by optical flow (`docs/dev/reference/vk-framegen.md`); its programs are in `framegen/`. |
+| `vk_fg_fit.c/.h` | Whether the GPU has time for the pictures `framegen` = `auto` makes, pure for the self-tests. |
+| `vk_fg_pace.c/.h` | How many pictures frame generation shows per game frame and when, pure for the self-tests. |
 | `vk_latency.c/.h`, `vk_reflex.c`, `vk_anti_lag.c` | Driver latency providers (Reflex, Anti-Lag 2), submit and present ids; the interface is `base/latency.h` (`docs/dev/reference/latency.md`). |
 | `vk_xess.c/.h` | Query Intel XeSS-SR requirements and input sizes. |
 | `vk_xess_internal.h` | Specify the optional XeSS Vulkan call boundary. |

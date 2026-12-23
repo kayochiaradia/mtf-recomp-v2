@@ -1,6 +1,7 @@
 // The scene producer (plano-28 lot B) on synthetic frames shaped like the game's, without a GPU: the composite chain
 // learned, the view opened and ended, the camera taken by the c5 rule or refused with its reason, each draw's jitter
-// class, the phase sequence and the cuts. doc: docs/dev/reference/vk-backend.md#how-to-test-it
+// class, the phase sequence and the cuts; the reduced view's scissors and camera size (vk_scale.c, gfx-vk-scale-maths).
+// doc: docs/dev/reference/vk-backend.md#how-to-test-it
 #include <math.h>
 #include <string.h>
 
@@ -12,6 +13,7 @@
 #include "vk/vk_scene.h"
 #include "vk/vk_objects.h"
 #include "vk/vk_court.h"
+#include "vk/vk_scale.h"
 
 enum { W = 400, H = 200 };
 enum { CAMERA = 0, CROWD = 0x400, RECT = 0x800, HUD = 0xc00, SHADOW = 0x1000, BANKS = 0x1400 };
@@ -368,7 +370,17 @@ static void court_lines(Cpu *c) {
                   .depth_fmt = VK_FORMAT_D24_UNORM_S8_UINT, .stencil_fmt = VK_FORMAT_D24_UNORM_S8_UINT,
                   .samples = 1, .sample_mask = 1, .topology_class = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                   .polygon_mode = NVN_POLYGON_MODE_FILL, .channel_mask = UINT32_MAX, .logic_op = NVN_LOGIC_OP_COPY};
+    int had_d24s8 = g_vk.caps.d24s8;
+    g_vk.caps.d24s8 = 1;
     CHECK_EQ(vk_court_program(&k, &vs, &fs), COURT_STRIPE);
+    // A device without D24S8 makes the game's depth D32F_S8 (vk_format_device): the same pipeline, the same markings.
+    g_vk.caps.d24s8 = 0;
+    CHECK_EQ(vk_court_program(&k, &vs, &fs), 0);
+    k.depth_fmt = k.stencil_fmt = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    CHECK_EQ(vk_court_program(&k, &vs, &fs), COURT_STRIPE);
+    g_vk.caps.d24s8 = 1;
+    CHECK_EQ(vk_court_program(&k, &vs, &fs), 0);   // with D24S8 on the device, D32F is not the game's depth
+    k.depth_fmt = k.stencil_fmt = VK_FORMAT_D24_UNORM_S8_UINT;
     fs.key[63] = 'a';
     CHECK_EQ(vk_court_program(&k, &vs, &fs), 0);
     strcpy(fs.key, "8386419e0da0f4ec0b5635789e3b45bccac1c0a2f897be7e9d6e0090633fdcfe");
@@ -442,6 +454,7 @@ static void court_lines(Cpu *c) {
         }
         CHECK(fabs(sum_x) < 0.001 && fabs(sum_y) < 0.001);
     }
+    g_vk.caps.d24s8 = had_d24s8;
 }
 
 // doc: docs/dev/reference/vk-backend.md#optional-scene-quality
@@ -481,6 +494,82 @@ static void ao_camera(Cpu *cpu) {
     CHECK(!vk_scene_ao_metrics(&view, depth, 2560, 1440, metrics));
 }
 
+// ---- gfx-vk-scale-camera: which views may be drawn at a reduced size. The crowd comes before any draw that reads c5,
+// so a view without a camera yet is taken; one whose camera is known to be unusable is not. No GPU
+static void t_scale_camera(Cpu *c) {
+    (void)c;
+    VkTexView v[5];
+    memset(v, 0, sizeof v);
+    static VkRec r;
+    memset(&r, 0, sizeof r);
+    for (int i = 0; i < 5; i++) {
+        v[i].image = (VkImage)(uintptr_t)(0x100 + i);
+        v[i].width = 2560, v[i].height = 1440, v[i].layers = 1, v[i].samples = 1;
+        if (i < 4) r.color[i] = &v[i];
+    }
+    r.depth = &v[4];
+    SceneFrame f = {.cleared = 1, .render = {1707, 960}, .camera_state = SCENE_NO_C5_WRITER};
+    f.color.image = v[2].image, f.color.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    f.color.rect.extent = (VkExtent2D){2560, 1440};
+    CHECK(vk_scale_compatible(&r, &f));
+    f.camera_state = SCENE_CAMERA_OK;
+    CHECK(vk_scale_compatible(&r, &f));
+    f.camera_state = SCENE_NOT_PERSPECTIVE;
+    CHECK(!vk_scale_compatible(&r, &f));
+    f.camera_state = SCENE_NO_C5_WRITER, f.render = f.color.rect.extent;   // nothing to reduce
+    CHECK(!vk_scale_compatible(&r, &f));
+    f.render = (VkExtent2D){1707, 960}, v[1].width = 1280;                 // another layout
+    CHECK(!vk_scale_compatible(&r, &f));
+}
+
+// ---- gfx-vk-scale-maths: the reduced view's arithmetic (vk_scale_rect, vk_scale_inverse), no GPU
+static void scale_maths(Cpu *c) {
+    (void)c;
+    const VkExtent2D out = {2560, 1440}, in = {1707, 960};   // an upscaler's 2/3 at 1440p
+    // the whole output is the whole render, and so is a rectangle past its edges on every side
+    VkRect2D r = vk_scale_rect((VkRect2D){{0, 0}, {2560, 1440}}, out, in);
+    CHECK(r.offset.x == 0 && r.offset.y == 0 && r.extent.width == 1707 && r.extent.height == 960);
+    r = vk_scale_rect((VkRect2D){{-100, -5}, {4000, 3000}}, out, in);
+    CHECK(r.offset.x == 0 && r.offset.y == 0 && r.extent.width == 1707 && r.extent.height == 960);
+    // each edge to the nearest pixel: 1280 is 853.5, rounded up; 1279 is 852.8
+    r = vk_scale_rect((VkRect2D){{1280, 1279}, {1, 1}}, out, in);
+    CHECK(r.offset.x == 854 && r.offset.y == 853 && r.extent.width == 0 && r.extent.height == 0);
+    // an offset near INT32_MAX with a huge extent: the right edge summed in 64 bits, clamped at the render's edge
+    r = vk_scale_rect((VkRect2D){{INT32_MAX - 10, 0}, {UINT32_MAX, 10}}, out, in);
+    CHECK(r.offset.x == 1707 && r.extent.width == 0 && r.extent.height == 7);
+    // neighbours stay neighbours: rows of 37-pixel rectangles cover the render with no gap and no overlap
+    int gaps = 0;
+    int32_t end = 0;
+    for (int32_t x = 0; x < 2560; x += 37) {
+        VkRect2D s = vk_scale_rect((VkRect2D){{x, 0}, {37, 1440}}, out, in);
+        gaps += s.offset.x != end;
+        end = s.offset.x + (int32_t)s.extent.width;
+    }
+    CHECK_EQ(gaps, 0);
+    CHECK_EQ(end, 1707);
+    // the same size both ways: every rectangle inside it unchanged
+    int same = 1;
+    for (int32_t k = 0; k < 2000; k++) {
+        VkRect2D a = {{k * 7 % 2500, k * 13 % 1400}, {(uint32_t)(k % 60), (uint32_t)(k % 40)}}, b = vk_scale_rect(a, out, out);
+        same &= a.offset.x == b.offset.x && a.offset.y == b.offset.y && a.extent.width == b.extent.width &&
+                a.extent.height == b.extent.height;
+    }
+    CHECK(same);
+    // the camera's reciprocal size: the display's becomes the render's; another's (a shadow map, the HUD) stays
+    float inv[2] = {1.0f / 2560, 1.0f / 1440};
+    CHECK(vk_scale_inverse(inv, out, in));
+    CHECK(inv[0] == 1.0f / 1707 && inv[1] == 1.0f / 960);
+    float other[2] = {1.0f / 1024, 1.0f / 1440};
+    CHECK(!vk_scale_inverse(other, out, in));
+    CHECK(other[0] == 1.0f / 1024 && other[1] == 1.0f / 1440);
+    // within 1e-5 of the display's (a value the game computed in another order) taken; 3e-5 off refused
+    float near[2] = {1.0f / 2560 * (1 + 4e-6f), 1.0f / 1440}, far[2] = {1.0f / 2560 * (1 + 3e-5f), 1.0f / 1440};
+    CHECK(vk_scale_inverse(near, out, in) && near[0] == 1.0f / 1707);
+    CHECK(!vk_scale_inverse(far, out, in) && far[0] == 1.0f / 2560 * (1 + 3e-5f));
+}
+
 const SelfTest st_vk_scene[] = {{"gfx-vk-scene-recognition", NULL, recognition},
+                                {"gfx-vk-scale-camera", NULL, t_scale_camera},
+    {"gfx-vk-scale-maths", NULL, scale_maths},
                                 {"gfx-vk-ao-camera", NULL, ao_camera},
                                 {"gfx-vk-court-lines", NULL, court_lines}, {NULL, NULL, NULL}};

@@ -1,4 +1,5 @@
-// The light replay's rule (vk_light_rule.h). Measured on qGrass in plano-31 investigation D and packet E.
+// The light replay's rule (vk_light_rule.h). Measured on qGrass in investigation D and packet E
+// (frame-pipeline.md#runs-of-steps-without-a-picture).
 // doc: docs/dev/reference/frame-pipeline.md#light-replay
 #include "vk_light_rule.h"
 

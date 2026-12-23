@@ -21,4 +21,7 @@ int vk_fsr_render_size(VkExtent2D output, VkExtent2D *render);
 float vk_fsr_sharpness(void);
 VkFormat vk_fsr_output_format(void);
 int vk_ffx_storage_supported(void);
+// The format FSR 3.1.6 gets for a storage image of format f: 32-bit float components for the 8- and 16-bit ones it
+// binds as storage, f itself otherwise (vk_ffx_storage.c; self-tested, gfx-vk-fsr-storage-format).
+VkFormat vk_ffx_storage_wide(VkFormat f);
 PFN_vkVoidFunction VKAPI_CALL vk_ffx_storage_proc(VkDevice dev, const char *name);

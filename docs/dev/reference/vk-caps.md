@@ -48,6 +48,7 @@ no translated shader asks for stay off).
 | swapchain | off-screen only |
 | r11-blit-dst | Filter the source 2D colour view and draw into the R11G11B10F attachment when the packed format lacks `BLIT_DST`. See [transfers](vk-backend.md#transfers-reports-and-events). |
 | d24s8 | `D32_SFLOAT_S8_UINT` (depth values keep their meaning; depth bias steps differ) |
+| depth-blit | (the d24s8 row's format without `BLIT_SRC` and `BLIT_DST`) what the player gets: with an upscaler's quality below native the scene is the game's own picture, at the output size and without the upscaler's jitter (its anti-aliasing and its speed-up are lost); native quality is unaffected. The reduced view's depth is restored into the game's by a blit (`vk_scale.c` `vk_scale_finish`), and the refusal is logged once (`vk scene: depth format N cannot be restored after scaling`). No shader fallback: no driver lacking the feature was found or run, so the refusal stays (`vk-backend.md#rendering-at-the-requested-resolution`; `docs/tested`: not tested) |
 | geometry-shader, tessellation | draws whose program has those stages are skipped (logged) |
 | float64, int64, int16 | shaders that need them are refused (logged by key) |
 | anisotropy, depth-bounds, logic-op, dual-source-blend, wide-lines | off, COPY, SRC instead of SRC1, 1-pixel lines (logged) |
@@ -245,8 +246,8 @@ clamp instead of the correction (above).
 | `runtime/gfx/vk/vk_state.c` | NVN state as Vulkan's, with the default vertex binding, the sampler's LOD bias and the depth bounds held inside the device's limits |
 | `runtime/gfx/vk/vk_exec_bind.c` | the uniform range cut and its log |
 | `runtime/gfx/vk/vk_ctx.c` | device choice, `--vk-devices` |
-| `runtime/gfx/vk/vk_viewport.c` | a viewport past the limits: the target's extent and the correction (`vk_exec.c` `viewports` applies it) |
-| `runtime/gfx/vk/vk_spirv_position.c` | the position variant: the pushed correction in the last stage before the rasteriser (`vk_exec.c` `pushed_fix` asks for it) |
+| `runtime/gfx/vk/vk_viewport.c` | a viewport past the limits: the target's extent and the correction (`vk_exec_draw.c` `viewports` applies it) |
+| `runtime/gfx/vk/vk_spirv_position.c` | the position variant: the pushed correction in the last stage before the rasteriser (`vk_exec_draw.c` `pushed_fix` asks for it) |
 
 ### NGX super sampling
 

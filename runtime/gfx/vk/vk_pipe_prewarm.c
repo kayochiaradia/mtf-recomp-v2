@@ -178,7 +178,7 @@ static void make_one(const VkKeyRec *r, int shipped) {
     }
 }
 
-// Use the game's real stage combinations after the exact states, never their Cartesian product.
+// Setup only. Use the game's real stage combinations after the exact states, never their Cartesian product.
 // Wait for the pack once per worker to avoid competing with its bulk read. Recheck memory in batches
 // as driver allocations grow. The full pipeline code remains available on unsupported devices.
 // doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
@@ -197,7 +197,7 @@ static int make_program(const VkProgramRec *r) {
         hex(r->key[i], key);
         if (!(st[i] = vk_shader_by_key(key, i)) || !st[i]->module) return -1;
     }
-    return vk_pipe_program(r, st, !g_vkcfg.prepare_only);
+    return vk_pipe_program(r, st, 0);
 }
 
 static void programs(void) {
@@ -306,10 +306,12 @@ void vk_prewarm_start(void) {
     g_scene_made = g_scene_failed = g_processed = 0;
     g_program_done = g_program_failed = g_program_skipped = g_next_program = 0;
     g_limited = 0;
-    // Only Setup compiles speculative shader combinations. A new driver or an incomplete cache
-    // must not turn ordinary startup into a second installation. Exact pipelines still run first.
+    // Only Setup makes the parts of every shader combination. A start makes the listed pipelines alone, and a draw
+    // outside the list restores its two parts from the cache Setup filled (vk_pipe_lib.c).
+    // doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
     int libraries = g_vk.caps.fast_link && cfg_bool("vk-program-libraries") && cfg_bool("vk-shader-preload");
-    g_programs = libraries && (g_vkcfg.prepare_only || g_vk.caps.cache_control) ? vk_program_count() : 0;
+    g_programs = libraries && g_vkcfg.prepare_only ? vk_program_count() : 0;
+    vk_lib_restore(libraries && !g_vkcfg.prepare_only && g_vk.caps.cache_control && vk_program_count());
     if (libraries && !g_vkcfg.prepare_only && !g_vk.caps.cache_control)
         rt_log("vk prewarm: cache-only library restore unavailable, using complete pipelines");
     g_own = g_from_shipped = g_in_both = g_from_pack = g_shipped_read = 0;
@@ -319,8 +321,7 @@ void vk_prewarm_start(void) {
     if (g_from_pack) rt_log("vk prewarm: %zu additional compute pipelines from the shader pack", g_from_pack);
     if (g_n && (!g_list || !g_shipped)) return;
     if (!g_n && !g_programs) return;
-    if (g_programs) rt_log("vk prewarm: %zu program combinations for graphics libraries (%s)", g_programs,
-                           g_vkcfg.prepare_only ? "setup" : "cache only");
+    if (g_programs) rt_log("vk prewarm: %zu program combinations for graphics libraries", g_programs);
     int want = vk_prewarm_thread_count();
     g_t0 = plat_now_ns();
     g_running = want;
@@ -371,8 +372,7 @@ void vk_prewarm_stop(void) {
     if (g_programs)
         rt_log("vk prewarm: %llu/%zu programs processed, %llu failed, %llu skipped%s",
                (unsigned long long)g_program_done, g_programs, (unsigned long long)g_program_failed,
-               (unsigned long long)g_program_skipped, g_limited ? " (pack or memory limit)" :
-               g_program_skipped && !g_vkcfg.prepare_only ? " (device or cache miss, run Setup to refresh)" : "");
+               (unsigned long long)g_program_skipped, g_limited ? " (pack or memory limit)" : "");
     g_programs = 0;
     if (g_n) {
         uint64_t waits, wait_ns, wait_max, used, end = g_end_ns ? g_end_ns : plat_now_ns();

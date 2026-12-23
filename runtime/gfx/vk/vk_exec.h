@@ -1,5 +1,7 @@
-// The replay's own state, shared by vk_exec.c (the stream, draws, render passes), vk_exec_bind.c (banks and
-// descriptors) and vk_exec_xfer.c (copies, clears, reports). Replay thread only. doc: docs/dev/reference/vk-backend.md#replay
+// The replay's own state, shared by vk_exec.c (the stream, state commands, render passes, dispatches), vk_exec_draw.c
+// (draws), vk_exec_state.c (dynamic state and vertex/index bindings as recorded), vk_exec_bind.c (banks and
+// descriptors), vk_exec_xfer.c (copies, clears, reports) and vk_exec_trace.c (diagnostics of draws). Replay thread
+// only. doc: docs/dev/reference/vk-backend.md#replay
 #pragma once
 #include "vk_int.h"
 
@@ -118,7 +120,8 @@ void vk_exec_bind_index(VkRec *r, VkBuffer buffer, VkDeviceSize offset, VkIndexT
 extern VkNvnState g_st;
 VkRect2D vk_exec_scissor(const VkRec *r, VkRect2D rect);
 void vk_quality_draw(VkRec *r, int composite);
-int vk_quality_gtao(void);
+int vk_quality_gtao(void);      // the frame's choice (vk_smaa.c), read at its first use
+int vk_quality_effects(void);   // GTAO or SMAA before the interface in this frame
 VkPipe *vk_quality_pass(VkRec *r, VkPipe *p, const VkGfxKey *key);
 extern int g_depth_minus_one, g_lower_left;
 
@@ -135,10 +138,20 @@ static inline int vk_exec_begin_pass(VkRec *r) {
 // vk_exec_bind.c: the descriptor set of a draw or dispatch (textures prepared first, outside the pass). 0: skipped.
 int vk_exec_bind(VkRec *r, VkPipe *p, VkPipelineBindPoint bp, const uint32_t groups[3], uint32_t base_instance);
 
-// vk_exec_xfer.c
+// vk_exec_state.c: what a draw emits only when the command buffer does not have it yet
+void vk_exec_state_init(void);      // the default vertex attribute's buffer (the back end's first job)
+void vk_exec_state_destroy(void);
+void vk_exec_dynamic_state(VkRec *r, VkPrimitiveTopology topo);   // scissors, viewports (r->vp), depth, raster
 void vk_exec_raster(VkRec *r, VkRecordedRaster raster);
+void vk_exec_bind_vertices(VkRec *r, uint32_t used);          // the streams the draw's vertex program reads
 uint32_t vk_exec_restore_slots(VkRecordedVertices *to, const VkRecordedVertices *from, uint32_t slots);
 void vk_exec_vertex_slots(VkRec *r, uint32_t changed);
+
+// vk_exec.c
+typedef void (*VkExecHandler)(VkRec *r, const NvnOp *op, const uint64_t *w);   // a command's handler
+uint64_t vk_exec_passes(void);      // render passes opened so far
+
+// vk_exec_xfer.c
 void vk_exec_invalidate_graphics(VkRec *r);
 int vk_blit_r11(VkRec *r, const VkTexView *src, const VkTexView *dst, const VkImageBlit *b, VkFilter filter);
 void vk_blit_destroy(void);
@@ -178,3 +191,16 @@ void vk_indirect_plan(const Draw *d, const VkCaps *c, VkIndPlan *out);
 int vk_indirect_check(const Draw *d, VkIndPlan *pl);   // logs a refusal once and counts it; 0: not drawn
 int vk_indirect_record(VkRec *r, const Draw *d, const VkIndPlan *pl);   // indices bound, commands recorded; 0: none
 void vk_indirect_stats_log(void);
+
+// vk_exec_draw.c: the draw commands. Counts: replay thread writes, any thread reads (relaxed).
+typedef struct { uint64_t draws, skipped, disabled, patch_draws, tess_draws; } VkExecDrawCounts;
+void vk_exec_draw_counts(VkExecDrawCounts *out);
+void vk_exec_draw_handlers(VkExecHandler *table);   // the draw commands' entries of the table by procedure id
+void vk_exec_viewport_log(void);   // the end of the run: draws whose viewport was past the device's limits
+
+// vk_exec_trace.c: --vk-trace, --vk-serial, --vk-skip
+void vk_exec_recent_reset(void);   // a job's start
+void vk_exec_note_recent(uint64_t program, const char *a, const char *b, const VkGfxKey *key);
+int vk_exec_skipped_shader(const VkPipe *p);   // 1: a --vk-skip shader (logged once)
+void vk_exec_trace_no_pipeline(const VkPipe *p);
+void vk_exec_trace_draw(const VkRec *r, const Draw *d, const VkPipe *p, VkPrimitiveTopology topo, uint64_t number);

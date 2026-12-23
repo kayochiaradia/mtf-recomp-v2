@@ -7,6 +7,7 @@
 //   gfx-vk-pipe-states  the shipped pipeline list's text (vk_pipe_states.c)
 //   gfx-vk-caps       the capability table's answers on made-up devices: shader needs, a compute workgroup, the
 //                     vertex bindings of a 16-binding device, the sampler and depth bounds a device allows
+//   gfx-vk-retire     objects let go during a job (vk_retire.c): kept until that job completed, never waited for
 // doc: docs/dev/reference/vk-pipelines.md#how-to-test-it
 #include <math.h>
 #include <stddef.h>
@@ -19,6 +20,7 @@
 #include "vk/vk_exec.h"
 #include "vk/vk_int.h"
 #include "vk/vk_motion.h"
+#include "vk/vk_retire.h"
 #include "vk/vk_tex_index.h"
 
 // Two modules compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
@@ -908,6 +910,45 @@ static void t_scene_quality(Cpu *c) {
     CHECK(!p.extent.width && !p.extent.height);
 }
 
+// Objects let go while a job may still use them: destroyed at once when no job or a completed one used them, else
+// when the completion thread reaches that job, the one being recorded included; nothing waits for the GPU. Before
+// 2026-12-20 each module waited for its last job on the replay thread instead (five copies of that wait).
+// doc: docs/dev/reference/vk-memory.md#objects-let-go-during-a-job
+static unsigned g_retired[4];
+static void note_retired(void *arg) { g_retired[(uintptr_t)arg]++; }
+static void t_vk_retire(Cpu *c) {
+    (void)c;
+    vk_retire_restart();
+    memset(g_retired, 0, sizeof g_retired);
+    vk_retire_call(note_retired, (void *)0, 0);   // used by no job
+    CHECK_EQ(g_retired[0], 1u);
+    vk_retire_call(note_retired, (void *)1, 5);   // the job being recorded: kept, not waited for
+    vk_retire_call(note_retired, (void *)2, 7);
+    CHECK_EQ(g_retired[1], 0u);
+    CHECK_EQ(vk_retire_pending(), 2u);
+    vk_retire_collect(4);
+    CHECK_EQ(g_retired[1], 0u);
+    vk_retire_collect(5);
+    CHECK_EQ(g_retired[1], 1u);
+    CHECK_EQ(g_retired[2], 0u);
+    CHECK_EQ(vk_retire_pending(), 1u);
+    vk_retire_call(note_retired, (void *)3, 5);   // a job already collected for
+    CHECK_EQ(g_retired[3], 1u);
+    for (int i = 0; i < 100; i++) vk_retire_call(note_retired, (void *)2, 6 + (unsigned)i % 3);   // past one batch
+    vk_retire_collect(7);
+    CHECK_EQ(g_retired[2], 68u);   // job 7's first one, then 34 of job 6 and 33 of job 7
+    CHECK_EQ(vk_retire_pending(), 33u);   // job 8's
+    vk_retire_collect(UINT64_MAX);   // the end of a back end: the GPU idle
+    CHECK_EQ(g_retired[2], 101u);
+    CHECK_EQ(vk_retire_pending(), 0u);
+    vk_retire_call(note_retired, (void *)3, 1000);   // let go after the end: at once
+    CHECK_EQ(g_retired[3], 2u);
+    VkPostImage none = {0};
+    vk_retire_image(&none, 9);   // nothing to destroy: nothing kept
+    CHECK_EQ(vk_retire_pending(), 0u);
+    vk_retire_restart();
+}
+
 // Compare every range to an independent scan through a mix of nested and equal-start allocations.
 // doc: docs/dev/reference/vk-backend.md#texture-addresses
 static void t_tex_index(Cpu *cpu) {
@@ -960,5 +1001,6 @@ const SelfTest st_vk_parts[] = {
     {"gfx-vk-pipe-keys", NULL, t_vk_pipe_keys},
     {"gfx-vk-pipe-states", NULL, t_vk_pipe_states},
     {"gfx-vk-caps", NULL, t_vk_caps},
+    {"gfx-vk-retire", NULL, t_vk_retire},
     {NULL, NULL, NULL},
 };

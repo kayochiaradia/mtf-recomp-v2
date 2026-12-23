@@ -357,14 +357,20 @@ static int bind_stage(VkRec *r, Binds *B, const VkShader *s, int stage) {
 // A texture the draw reads that is also an attachment of the open pass (a feedback loop): logged once per shader.
 static void note_feedback(const VkRec *r, const VkPipe *p, const Binds *B) {
     if (!r->rendering) return;
+    // vk_exec_begin_pass refreshed the targets for this draw. Slots beyond nrt are always empty.
+    // doc: docs/dev/reference/vk-backend.md#banks-and-descriptors
     for (uint32_t i = 0; i < B->nprep; i++) {
         const VkTex *t = B->prep[i];
-        int depth = r->depth && r->depth->tex == t, colour = 0;
-        for (int k = 0; k < 8; k++) colour |= r->color[k] && r->color[k]->tex == t;
-        if (!depth && !colour) continue;
+        int depth = r->depth && r->depth->tex == t;
+        if (!depth) {
+            int k = 0;
+            while (k < g_st.nrt && (!r->color[k] || r->color[k]->tex != t)) k++;
+            if (k == g_st.nrt) continue;
+        }
         const char *fs = p->stage[1] ? p->stage[1]->key : "-";
         vk_exec_once(fs, "vk exec: fs %.16s reads its own %s attachment (a feedback loop)", fs,
                      depth ? "depth/stencil" : "colour");
+        return;   // every other match in this draw has the same fragment shader and log key
     }
 }
 

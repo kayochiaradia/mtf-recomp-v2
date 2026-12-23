@@ -7,8 +7,18 @@
 #include "vk_int.h"
 
 // Check every byte, including the tail. Neither page residency nor the first mapped page proves zero.
+// Runs on the replay thread over whole render targets: 256 bytes at a time, which the compiler turns into vectors.
 static int zeros(const uint8_t *p, uint64_t n) {
-    return !n || (!p[0] && !memcmp(p, p + 1, n - 1));
+    if (n >= 4096 && vk_pool_never_written(p, n)) return 1;
+    uint64_t i = 0, any = 0;
+    for (; i + 256 <= n; i += 256) {
+        uint64_t w[32];
+        memcpy(w, p + i, sizeof w);
+        for (int j = 0; j < 32; j++) any |= w[j];
+        if (any) return 0;
+    }
+    for (; i < n; i++) any |= p[i];
+    return !any;
 }
 
 // doc: docs/dev/reference/vk-formats.md#virtual-textures

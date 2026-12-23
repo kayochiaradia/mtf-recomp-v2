@@ -379,14 +379,15 @@ static void prepare_depth(void) {
     uint32_t permille = g_test.vram_permille;
     g_depth.busy = 1;
     plat_mutex_unlock(&g_lock);
-    int ok = room && !vram_full(permille) && bind_depth(&d, room);
+    int full = room && vram_full(permille);
+    int ok = room && !full && bind_depth(&d, room);
     if (!ok) release_depth(&d);
     plat_mutex_lock(&g_lock);
     if (ok) {
         g_depth.ready[g_depth.nready++] = d;
         g_c.depth_made++, g_c.depth_held += d.memory.size;
         if (g_c.depth_held > g_c.depth_peak) g_c.depth_peak = g_c.depth_held;
-    } else g_c.depth_failed++;
+    } else g_c.depth_failed++, g_c.depth_no_room += !room, g_c.depth_no_vram += full;
     g_depth.busy = 0;
     plat_cond_broadcast(&g_done);
 }
@@ -424,7 +425,7 @@ static void start_helpers(void) {   // g_lock held; the first texture queued
 }
 
 // doc: docs/dev/reference/vk-formats.md#depth-images
-void vk_tex_prefetch_depth(const NvnTexView *v) {
+void vk_tex_prefetch_depth(const NvnTexView *v, int stored) {
     const NvnTexDesc *d = &v->d;
     if (!__atomic_load_n(&g_on, __ATOMIC_ACQUIRE) ||
         (d->format != NVN_FORMAT_DEPTH32F && d->format != NVN_FORMAT_DEPTH16) ||
@@ -435,7 +436,7 @@ void vk_tex_prefetch_depth(const NvnTexView *v) {
         if (!g_nthreads) start_helpers();
         if (g_nthreads) {
             g_depth.waiting[g_depth.nwait++] = (Depth){d->format, d->width, d->height, g_presents};
-            g_c.depth_queued++;
+            g_c.depth_queued++, g_c.depth_stored += stored != 0;
             plat_cond_signal(&g_work);
         }
     }
@@ -772,10 +773,12 @@ void vk_tex_prefetch_stop(void) {
     if (was_on) log_counts(&c, drawn, changed, never);
     if (c.depth_queued)
         rt_log("vk tex prefetch: depth targets: %llu hints, %llu bound, %llu taken, %llu made on demand, "
-               "%llu expired, %llu unavailable, %.2f MiB peak reserve",
+               "%llu expired, %llu unavailable (%llu over the reserve's cap, %llu past the GPU's memory budget), "
+               "%.2f MiB peak reserve; %llu hints for a storage that already had an image",
                (unsigned long long)c.depth_queued, (unsigned long long)c.depth_made, (unsigned long long)c.depth_taken,
                (unsigned long long)c.depth_missed, (unsigned long long)c.depth_expired,
-               (unsigned long long)c.depth_failed, c.depth_peak / 1048576.0);
+               (unsigned long long)c.depth_failed, (unsigned long long)c.depth_no_room,
+               (unsigned long long)c.depth_no_vram, c.depth_peak / 1048576.0, (unsigned long long)c.depth_stored);
 }
 
 void vk_tex_prefetch_counts(VkTexPrefetchCounts *out) {

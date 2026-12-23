@@ -203,6 +203,12 @@ T(t_d24s8) {
     c->x8d24 = fmt_ok(pd, VK_FORMAT_X8_D24_UNORM_PACK32, need);
     return c->d24s8 = fmt_ok(pd, VK_FORMAT_D24_UNORM_S8_UINT, need);
 }
+// The game's scene depth (D24S8, or the D32F_S8 the d24s8 row falls back to) restored from a reduced view by a blit.
+T(t_depth_blit) {
+    (void)p;
+    VkFormat depth = c->d24s8 ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+    return c->depth_blit = fmt_ok(pd, depth, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+}
 T(t_geometry) { (void)pd; return c->geometry = p->f.features.geometryShader; }
 T(t_tess) { (void)pd; return c->tess = p->f.features.tessellationShader; }
 T(t_float64) { (void)pd; return c->float64 = p->f.features.shaderFloat64; }
@@ -281,6 +287,9 @@ static const Row ROWS[] = {
      "draw filtered 2D copies into the packed colour view", 'O', t_r11_blit},
     {"d24s8", "D24_UNORM_S8_UINT as depth attachment and sampled",
      "D32_SFLOAT_S8_UINT (depth values keep their meaning; depth bias steps differ)", 'O', t_d24s8},
+    {"depth-blit", "the scene's depth format (the d24s8 row's) as a blit source and destination",
+     "an upscaler's quality below native gives the scene as the game draws it, at the output size and without the "
+     "upscaler's jitter (the reduced view's depth would be restored by a blit); native is unaffected", 'O', t_depth_blit},
     {"geometry-shader", "geometryShader", "draws whose program has a geometry stage are skipped (logged)", 'O',
      t_geometry},
     {"tessellation", "tessellationShader", "draws whose program has tessellation stages are skipped (logged)", 'O',
@@ -344,7 +353,7 @@ void vk_caps_log(const VkCaps *c) {
         {"device-fault", c->device_fault}, {"nv-diagnostics", c->nv_diag},
         {"fsr-matrix", c->fsr_matrix}, {"fsr-matrix-fp8", c->fsr_matrix_fp8}, {"fsr-derivatives", c->fsr_derivatives},
         {"fsr-storage", c->fsr_storage},
-        {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"geometry-shader", c->geometry},
+        {"ngx-candidate", c->ngx_candidate}, {"swapchain", c->swapchain}, {"memory-budget", c->memory_budget}, {"d24s8", c->d24s8}, {"depth-blit", c->depth_blit}, {"geometry-shader", c->geometry},
         {"r11-blit-dst", c->r11_blit_dst}, {"tessellation", c->tess}, {"float64", c->float64}, {"int64", c->int64}, {"int16", c->int16},
         {"anisotropy", c->aniso}, {"depth-bounds", c->depth_bounds}, {"logic-op", c->logic_op},
         {"dual-source-blend", c->dual_src}, {"wide-lines", c->wide_lines},

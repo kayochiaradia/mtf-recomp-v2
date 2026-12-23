@@ -61,6 +61,7 @@ typedef struct VkCaps {
     int memory_budget;                // VK_EXT_memory_budget: the driver's usage and budget per memory heap
     int r11_blit_dst;                 // can blit directly to B10G11R11_UFLOAT_PACK32
     int d24s8, x8d24;                 // packed 24-bit depth formats usable as attachments and sampled
+    int depth_blit;                   // the scene's depth format (d24s8's choice) blits both ways (vk_scale.c)
     int geometry, tess, float64, int64, int16, aniso, depth_bounds, wide_lines, logic_op, dual_src;
     int bc;                           // textureCompressionBC
     int storage_read_wo_format, storage_write_wo_format;   // shaderStorageImageRead/WriteWithoutFormat (one each)
@@ -173,6 +174,9 @@ void vk_arena_reset(VkArena *a, uint64_t now);   // the GPU is done with this ar
 void vk_arena_free(VkArena *a);
 
 // ---- pools (vk_pool.c): guest memory as buffers
+// What keeps a recorded job on the game's own memory until the GPU has run it (0: nothing does, its bytes are copied).
+// doc: docs/dev/reference/vk-backend.md#frame-overlap
+enum { VK_HOLD_READ = 1, VK_HOLD_WRITE = 2, VK_HOLD_FILL = 4, VK_HOLD_MODE = 8, VK_HOLD_KINDS = 4 };
 typedef struct { VkBuffer buf; VkDeviceSize off; uint8_t *host; uint64_t avail; } VkSpan;
 void vk_pool_made(const GfxPool *p);
 void vk_pool_gone(const GfxPool *p);
@@ -181,18 +185,22 @@ void vk_pool_mapped(const GfxMap *m);
 // no pool holds it (the caller logs and uses the zero buffer).
 int vk_pool_span(uint64_t gpu, uint64_t size, VkSpan *out);
 int vk_pool_read(uint64_t gpu, uint64_t size, VkSpan *out);   // the same for a binding that only reads (a mirror)
+uint64_t vk_pool_small_results(void);   // those of the last run that came back
+unsigned vk_pool_holds(void);   // VK_HOLD_* of the job just recorded, and cleared (replay thread)
 void vk_pool_wrote(uint64_t gpu, uint64_t size);   // a GPU write recorded there: reads of it use the import from now
 // A present job's start (replay thread): --vk-mirror-ahead's bounded mirror fills (vk-memory.md#mirror-ahead).
 void vk_pool_present(VkCommandBuffer cb, VkArena *arena);
 void vk_pool_sync(VkCommandBuffer cb, VkArena *arena);   // a job's start: mirrors or copies brought up to date
 // A submission's recording starts (replay thread): 1 when its mirrors are brought up to date after the recording,
 // in a command buffer submitted before the job's (vk_pool_sync_used; vk-memory.md#mirror-refresh).
-int vk_pool_job_begin(void);
+int vk_pool_job_begin(VkArena *banks, uint64_t job);
 int vk_pool_can_submit(void);   // per-use refresh and no CPU-visible buffer writes so far
 uint64_t vk_pool_read_reuses(void);   // replay thread, accumulated across jobs
 void vk_pool_sync_used(VkCommandBuffer pre, VkArena *arena);   // refresh the mirrors used by the recorded job
 struct VkJob;
 void vk_pool_job_end(VkCommandBuffer cb, struct VkJob *j);   // copy mode: the job's GPU writes back (vk-memory.md#copy-mode)
+void vk_pool_small_end(VkCommandBuffer cb, struct VkJob *j);   // a job's end: its small results to staging (vk_pool_small.c)
+void vk_pool_small_back(uint8_t *host, const uint8_t *from, uint32_t n, uint64_t job);   // completion thread
 // The last run's (self-tests): mode 0 in place, 1 mirrors, 2 copies; bytes copied into mirrors or uploaded to copies;
 // bytes written back (copies).
 void vk_pool_counts(int *mode, uint64_t *mirrors_made, uint64_t *bytes_copied, uint64_t *bytes_back);
@@ -206,6 +214,7 @@ uint64_t vk_pool_mirrors_early(void);   // the last run's mirrors made as their 
 void vk_pool_gc(uint64_t completed);   // frees the buffers of finalized pools the GPU no longer uses
 VkBuffer vk_pool_zero(VkDeviceSize *size);   // a buffer of zeros for absent bindings
 uint64_t vk_pool_serial(uint64_t gpu);   // the serial of the live pool whose memory backs gpu; 0 none
+int vk_pool_never_written(const uint8_t *host, uint64_t n);   // 1: nobody wrote these bytes, so they are zero; 0: not known
 int vk_pool_texture_clean(const uint8_t *host, uint64_t n, uint64_t serial, uint64_t *stamp);
 void vk_pool_account_start(void);         // the memory account's pool rows (memory-budget.md#host-ram)
 int vk_job_records_row(void);             // the account's row of submissions' records (vk_backend.c)
@@ -472,6 +481,7 @@ typedef struct VkPipe {
     VkDescriptorSetLayout set_layout;
     VkShader *stage[5];            // graphics: VS FS GS TCS TES; compute: stage[0]
     uint32_t nwrites;              // descriptors per set
+    uint32_t streams;              // vertex streams read by this graphics pipeline, from its immutable key
     int push_descriptors;          // this layout uses VK_KHR_push_descriptor
     int court;                     // recognised court material, if any (vk_court.h)
     unsigned roles;                // FSHA pass hints, checked against the scene at the draw
@@ -495,6 +505,11 @@ void vk_pipe_cache_save_to(const char *path);   // the cache's data to another f
 // The replay thread's pipelines: made there, failed, its time on them (making, or waiting for one made ahead).
 void vk_pipe_stats(uint64_t *made, uint64_t *failed, uint64_t *ns, uint64_t *max_ns, uint64_t *cache_loaded);
 void vk_pipe_destroy(void);
+int vk_tex_image_info(const NvnTexView *v, VkImageCreateInfo *ci);   // the image v's storage gets (vk_tex.c); 0: none
+uint64_t vk_hash64(const uint8_t *p, uint64_t n);   // a content hash (vk_tex.c)
+int vk_pipe_cache_must_write(size_t n, size_t old_n, uint64_t hash, uint64_t old_hash);   // 1: other bytes than the file's
+void vk_pipe_cache_test_add(void);        // self-tests: one creation the driver's cache did not hold
+uint64_t vk_pipe_cache_misses(void);      // creations of this run the driver's cache did not hold
 void vk_pipe_saver_quiet(uint64_t ns);   // self-tests: the saver's quiet time (default 5 s)
 uint64_t vk_pipe_saves(void);            // saves of the cache during the run, by the saver
 enum { VK_STAGE_BINDINGS = 64 };   // bindings a stage may have in the pipeline's set (its own, renumbered)
@@ -527,6 +542,8 @@ void vk_keys_shader_bytes(uint8_t out[32], const char *hex);
 int vk_lib_compatible(const VkGfxKey *k);
 VkPipeline vk_lib_prepare(const VkGraphicsPipelineCreateInfo *ci, int *status);
 VkPipeline vk_lib_link(const VkGraphicsPipelineCreateInfo *ci);
+void vk_lib_restore(int on);   // new draws take their parts from the driver's cache (before the first draw)
+int vk_lib_usable(void);       // vk_lib_link may find parts
 uint64_t vk_lib_count(void);
 uint64_t vk_lib_links(void);
 void vk_lib_destroy(void);
@@ -637,7 +654,7 @@ void vk_exec_destroy(void);
 // ---- the GPU's time per job and per frame (vk_gputime.c)
 VkQueryPool vk_gputime_pool(void);                            // two timestamps; VK_NULL_HANDLE: not measured
 void vk_gputime_mark(VkCommandBuffer cb, VkQueryPool qp, int end);   // at a job's start (0) and end (1)
-void vk_gputime_done(VkQueryPool qp, VkQueryPool tail, const VkJob *job);       // completion thread: the job finished
+void vk_gputime_done(const VkQueryPool *qp, int parts, const VkJob *job);      // completion thread: the job finished
 float vk_gputime_frame(uint64_t frame);
 uint64_t vk_tex_upload_total(void);                           // bytes uploaded to textures so far
 void vk_tex_counts(uint64_t *images, uint64_t *bytes);         // the images held now and their memory (any thread)
@@ -648,7 +665,7 @@ void vk_gputime_trace_mark(VkCommandBuffer cb, const char *label);   // --vk-tra
 
 // ---- jobs and threads (vk_sync.c)
 enum { VKJ_SUBMIT = 1, VKJ_PRESENT, VKJ_CALL };
-enum { VKP_TIMESTAMP = 1, VKP_U32, VKP_ADD32, VKP_COPYBACK };   // COPYBACK: gpu is a host pointer, value the staging
+enum { VKP_TIMESTAMP = 1, VKP_U32, VKP_ADD32, VKP_COPYBACK, VKP_RESULT };   // the last two: gpu is a host pointer, value the staging
 typedef struct VkPost { uint64_t gpu; uint32_t kind, size; uint64_t value; } VkPost;   // CPU work after completion
 struct Slot;
 struct VkJob {
@@ -663,6 +680,8 @@ struct VkJob {
     struct VkFrameSlot *picture;   // reserved by replay until completion, null for an unusable view
     VkPost *post;                  // what the completion thread writes once the GPU is done (in order)
     uint32_t npost, post_cap;
+    unsigned hold;                 // VK_HOLD_*: why the game must wait for the GPU, not only for the recording
+    int posted;                    // its posts are written (vk_sync.c release_ahead)
     VkJob *next;
     struct Slot *slot;             // the command buffer, descriptor pools and arena the recording uses
     VkArena *arena;                // staging: uploads and copies (host memory)
@@ -680,6 +699,7 @@ void vk_smaa_settings(void);
 int vk_scene_smaa(void);
 int vk_scene_gtao(void);
 void vk_quality_clear(VkImage depth);
+void vk_quality_frame_end(void);   // after a frame's picture: its next use reads the settings again
 int vk_smaa_level(void);   // off, low, medium, high (0..3)
 void vk_smaa_record(VkCommandBuffer cb, VkJob *job, VkImage frame, VkImageView *view, VkFormat format, uint32_t w, uint32_t h);
 int vk_smaa_active(void);  // preset on the last composed picture, zero when bypassed
@@ -693,6 +713,9 @@ uint64_t vk_sync_completed(void);
 VkCommandBuffer vk_sync_submit_prefix(VkJob *j);   // at a pass boundary, returns a new buffer or NULL
 uint64_t vk_sync_prefixes(void);   // early submissions in the last run
 int vk_sync_wait(uint64_t value, uint64_t timeout_ns);
+// The same for the game's own fences: the last job whose game memory is free again, at most a frame ahead of the GPU.
+uint64_t vk_sync_released(void);
+int vk_sync_wait_released(uint64_t value, uint64_t timeout_ns);
 void vk_sync_drain(void);          // everything enqueued is done
 void vk_sync_thread_mark(const char *name);   // the calling thread is one of the back end's own (at its start)
 const char *vk_sync_own_thread(void);         // the calling thread's name if it is one of the back end's, else NULL
@@ -758,6 +781,23 @@ void vk_present_window_wanted(char *size, size_t cap, int *pending);
 // A size the player dragged the window to, saved as the setting through the menu's interface (the present thread,
 // at the end of a drag; the self-tests). 1 when the setting changed.
 int vk_present_window_dragged(int width, int height);
+
+// ---- the monitor and the full-screen mode (vk_display_choice.c). doc: docs/dev/reference/window.md#the-monitor
+// A fullscreen-mode value read: borderless (*out all 0) or "WxH@Hz" in range; 0 for anything else.
+int vk_display_mode_parse(const char *v, PlatMode *out);
+// The mode of that size in a monitor's list with the nearest rate; 0 when it lists none of that size.
+int vk_display_mode_pick(const PlatMode *have, int n, PlatMode want, PlatMode *out);
+// The monitor a display value names, by name (any case) or by its number from 1; -1: none, or auto.
+int vk_display_pick(const PlatMonitor *have, int n, const char *want);
+// The modes the menu offers of a monitor's list: 16:9 or the desktop's own size, 720 lines or more; largest first.
+int vk_display_modes_shown(const PlatMode *have, int n, int desk_w, int desk_h, PlatMode *out, int cap);
+int vk_display_chosen(const char *want, PlatMonitor *out);   // the monitor a value names on this PC now; 0: none
+void vk_display_on(const char *id);   // the monitor the window is on (the present thread): whose modes are listed
+void vk_display_hooks(void);          // the checks, lists and capabilities registered (vk_present_settings)
+void vk_display_start(void);          // the run's values read (vk_present_init)
+// What the two settings ask of the present thread; move: whether the window is still to be moved (asking takes the
+// request, NULL leaves it).
+void vk_display_wanted(char *display, size_t cap, PlatMode *mode, int *move);
 
 // ---- the present mode (vk_present_mode.c). doc: docs/dev/reference/vk-present.md#present-mode
 // The mode for want (VkPmWant) from the n modes the surface offers, and why, for the log: a mode asked for that the

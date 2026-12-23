@@ -31,6 +31,8 @@ static Entry *table[BUCKETS];
 static PlatMutex lock;
 static PlatCond ready;
 static uint64_t pre_count, frag_count, errors, hits, misses, link_errors, link_ns, link_max;
+static uint64_t restored, restore_misses, restore_ns, restore_max;   // the replay thread's
+static int restoring;   // a new draw takes its parts from the driver's cache (set before the first draw)
 
 // The samples, polygon mode, clip range and point size observed across the court, tower and tournament runs.
 // Variants outside this set always take the full pipeline path.
@@ -160,9 +162,32 @@ VkPipeline vk_lib_prepare(const VkGraphicsPipelineCreateInfo *ci, int *status) {
     return lookup(ci, FRAG, status) ? pre : VK_NULL_HANDLE;
 }
 
+void vk_lib_restore(int on) { restoring = on; }
+
+int vk_lib_usable(void) { return restoring || vk_lib_count(); }
+
+// The two parts of a new draw. Setup left every program's parts in the driver's cache; restoring all 42,256 at each
+// start took 5 s and 1.4 GiB of RAM for draws that never came. Now a draw restores its own two, and never compiles
+// one here: a part the cache lacks leaves the draw to the complete pipeline, and is not asked for again.
+// doc: docs/dev/reference/vk-pipelines.md#programs-from-the-game
+static int draw_parts(const VkGraphicsPipelineCreateInfo *ci, VkPipeline parts[2]) {
+    if (!restoring) return (parts[0] = lookup(ci, PRE, NULL)) && (parts[1] = lookup(ci, FRAG, NULL));
+    VkGraphicsPipelineCreateInfo cached = *ci;
+    cached.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    int status = 1;
+    uint64_t start = plat_now_ns();
+    int found = (parts[0] = lookup(&cached, PRE, &status)) && (parts[1] = lookup(&cached, FRAG, &status));
+    uint64_t elapsed = plat_now_ns() - start;
+    restore_ns += elapsed;
+    if (elapsed > restore_max) restore_max = elapsed;
+    if (found) restored++;
+    else restore_misses++;
+    return found;
+}
+
 VkPipeline vk_lib_link(const VkGraphicsPipelineCreateInfo *ci) {
-    VkPipeline parts[2] = {lookup(ci, PRE, NULL), lookup(ci, FRAG, NULL)};
-    if (!parts[0] || !parts[1]) {
+    VkPipeline parts[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    if (!draw_parts(ci, parts)) {
         misses++;
         return VK_NULL_HANDLE;
     }
@@ -195,6 +220,10 @@ void vk_lib_destroy(void) {
                "%.2f ms longest), %llu unmatched, %llu link failures", (unsigned long long)pre_count,
                (unsigned long long)frag_count, (unsigned long long)errors, (unsigned long long)hits,
                link_ns / 1e6, link_max / 1e6, (unsigned long long)misses, (unsigned long long)link_errors);
+    if (restored || restore_misses)
+        rt_log("vk libraries: new draws took both parts from the driver's cache %llu times, %llu lacked one (%.2f ms "
+               "total, %.2f ms longest)", (unsigned long long)restored, (unsigned long long)restore_misses,
+               restore_ns / 1e6, restore_max / 1e6);
     for (unsigned i = 0; i < BUCKETS; i++)
         while (table[i]) {
             Entry *e = table[i];
@@ -203,4 +232,5 @@ void vk_lib_destroy(void) {
             free(e);
         }
     pre_count = frag_count = errors = hits = misses = link_errors = link_ns = link_max = 0;
+    restored = restore_misses = restore_ns = restore_max = 0, restoring = 0;
 }

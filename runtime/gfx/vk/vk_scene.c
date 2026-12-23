@@ -46,7 +46,12 @@ static uint8_t scene_vp[VP_BYTES];             // the camera's view-projection r
 static ShaderFacts *facts_cache[FACTS];
 static int (*gpu)(VkRec *r, const SceneEval *e) = vk_scene_gpu_evaluate;
 
+// A reduced view that a retired image ended between two jobs: its colour and depth go back to the game's images at the
+// next draw or dispatch, the first point with a command buffer (vk_scene_retired). Replay thread only.
+static int restore_due;
+
 static void frame_reset(void) {
+    restore_due = 0;
     fr = (SceneFrame){.camera_state = SCENE_NO_C5_WRITER};
     memset(written, 0, sizeof written);
     chain_state = 0, chain_depth = chain_color = VK_NULL_HANDLE;
@@ -141,6 +146,14 @@ void vk_scene_retired(VkImage image) {
     }
     if (image != learned_depth && image != learned_color && image != chain_depth && image != chain_color) return;
     if (fr.phase == SCENE_OPEN) abandon("retired");
+    // A reduced view must not stay active with nothing to publish it: later draws on the scene depth would go on
+    // into the reduced images and the composite read the game's, which hold only their clear. When the retired
+    // image is one the view stands in for, there is nothing to restore into (it is being destroyed): the view just
+    // stops; otherwise its pictures go back at the next draw or dispatch (review of 2026-12-20, finding 5).
+    if (fr.phase == SCENE_OPEN && fr.scaled) {
+        if (vk_scale_original(image)) vk_scale_present(), fr.scaled = 0;
+        else restore_due = 1;
+    }
     if (fr.phase != SCENE_ENDED) fr.phase = SCENE_ENDED;   // its images may be gone: nothing more in this frame
     chain_state = -1;
 }
@@ -261,7 +274,9 @@ static int perspective(const float m[16]) {
 
 // 1 when the position reads a projective matrix: a 64-byte window, on a 16-byte step inside a bank's read interval
 // (the bound range's first 1 KiB for an indexed read), whose fourth row is not (0, 0, 0, 1). *scene: one equals the
-// camera's view-projection (c5's, and the crowd's c13: docs/dev/game/rendering.md#court-camera-block).
+// camera's view-projection (c5's, and the crowd's c13: docs/dev/game/rendering.md#court-camera-block). Banks 3 to 17:
+// g_st.ubo holds up to 20, but no program of the game names a constant bank above 16 (census of the 35,045 translated
+// static programs, every stage, 2026-12-20), so the scan stops where vk_motion.c's variants stop.
 static int projected(const VkPositionFacts *f, int *scene) {
     static uint8_t scratch[SCAN_BYTES];
     int found = 0;
@@ -396,8 +411,18 @@ static void scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
         vk_viewport_jitter(&r->vp[i], fr.jitter.viewport, g_vk.caps.limits.viewportBoundsRange);
 }
 
+// 1: the reduced view ended by a retired image was restored now (the caller's bindings are gone).
+static int restore(VkRec *r) {
+    if (!restore_due) return 0;
+    restore_due = 0;
+    if (!fr.scaled) return 0;
+    vk_scene_gpu_fallback(r, &fr);
+    return 1;
+}
+
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
+    if (restore(r)) return -1;   // the view has ended: this draw is not the scene's
     int on_depth = r->depth && learned_depth && r->depth->image == learned_depth, ends = 0;
     int writes = vk_state_field(VKS_DS_DEPTH_TEST, g_st.ds) && vk_state_field(VKS_DS_DEPTH_WRITE, g_st.ds);
     // Selection portraits and HUD elements can reuse the depth image after the background composite.
@@ -420,7 +445,7 @@ int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k) {
 }
 
 int vk_scene_dispatch(VkRec *r) {
-    (void)r;
+    if (restore(r)) return -1;   // the view has ended: nothing to evaluate, the caller's bindings are gone
     if (fr.phase != SCENE_OPEN || !sampled(learned_color)) return 0;
     fr.phase = SCENE_ENDED;
     return 1;
@@ -439,7 +464,10 @@ static uint64_t camera_token(ViewFamily family, unsigned index) { return ((uint6
 void vk_scene_evaluate(VkRec *r) {
     if (fr.camera_state == SCENE_CAMERA_OK && !fr.color.image) fr.camera_state = SCENE_NO_COLOR;
     counts.camera[fr.camera_state]++;
-    if (fr.camera_state != SCENE_CAMERA_OK) return;   // no camera: no vectors, no consumer, no jitter next frame
+    if (fr.camera_state != SCENE_CAMERA_OK) {   // no camera: no vectors, no consumer, no jitter next frame
+        vk_scene_gpu_fallback(r, &fr);          // a reduced view begun before the camera was known goes back
+        return;
+    }
     int changed = !same_surface(&previous_color, &fr.color) || !same_surface(&previous_depth, &fr.depth);
     // a camera cut: no previous camera, or a jump or new surfaces (the vectors are zero); a new history also when the
     // consumer did not take the frame before

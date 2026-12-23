@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 #include "vk_post.h"
+#include "vk_retire.h"
 #include "vk_scale.h"
 
 enum { LIGHT = 2, DEPTH = 4, TARGETS = 5, VIEWS = 12 };
@@ -30,12 +31,12 @@ static struct {
     int active;
 } scale;
 
+// The last job that used the targets goes on with them; they are destroyed once it completed (vk_retire.c).
 static void release(void) {
-    if (scale.job) vk_sync_wait(scale.job, UINT64_MAX);
     for (int i = 0; i < TARGETS; i++) {
         Target *t = &scale.targets[i];
-        for (unsigned j = 0; j < t->count; j++) vkDestroyImageView(g_vk.dev, t->alias[j].view, NULL);
-        vk_post_free(&t->image);
+        for (unsigned j = 0; j < t->count; j++) vk_retire_view(&t->alias[j].view, scale.job);
+        vk_retire_image(&t->image, scale.job);
     }
     memset(scale.targets, 0, sizeof scale.targets);
     scale.render = (VkExtent2D){0};
@@ -50,8 +51,10 @@ static int allocate(VkRec *r, const SceneFrame *f, const VkTexView **views) {
     VkFormatProperties props;
     vkGetPhysicalDeviceFormatProperties(g_vk.pd, views[DEPTH]->format, &props);
     VkFormatFeatureFlags blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
-    if ((props.optimalTilingFeatures & blit) != blit) {
-        vk_exec_once("scaled depth", "vk scene: depth cannot be restored after scaling on this device");
+    if ((props.optimalTilingFeatures & blit) != blit) {   // the capability table's depth-blit row (vk-caps.md)
+        vk_exec_once("scaled depth", "vk scene: depth format %d cannot be restored after scaling on this device "
+                     "(no blit, capability row depth-blit): with the upscaler's quality below native the scene is the "
+                     "game's own, at the output size and without jitter", (int)views[DEPTH]->format);
         return 0;
     }
     release();
@@ -80,7 +83,8 @@ static int allocate(VkRec *r, const SceneFrame *f, const VkTexView **views) {
 
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
 int vk_scale_compatible(const VkRec *r, const SceneFrame *f) {
-    if (f->camera_state != SCENE_CAMERA_OK || !f->color.image ||
+    // The crowd is drawn before anything that reads c5: its frames get their camera some draws later, as at native size.
+    if ((f->camera_state != SCENE_CAMERA_OK && f->camera_state != SCENE_NO_C5_WRITER) || !f->color.image ||
         f->color.format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 || !f->cleared || !f->render.width ||
         f->color.rect.offset.x || f->color.rect.offset.y || r->color[4] || !r->color[LIGHT] ||
         r->color[LIGHT]->image != f->color.image) return 0;
@@ -167,10 +171,7 @@ int vk_scale_camera(const VkRec *r, const VkBinding *b, VkRange range, uint8_t d
     if (!src || available < range.size) return 0;
     float inv[2];
     memcpy(inv, src + at, sizeof inv);
-    if (!(fabsf(inv[0] * scale.display.width - 1) < 1e-5f && fabsf(inv[1] * scale.display.height - 1) < 1e-5f))
-        return 0;
-    inv[0] = 1.0f / scale.render.width;
-    inv[1] = 1.0f / scale.render.height;
+    if (!vk_scale_inverse(inv, scale.display, scale.render)) return 0;
     memcpy(data, src, (size_t)range.size);
     memcpy(data + at, inv, sizeof inv);
     return 1;
@@ -207,13 +208,21 @@ static int32_t edge(int64_t coord, uint32_t from, uint32_t to) {
     return (int32_t)((coord * to + from / 2) / from);
 }
 
-VkRect2D vk_scale_scissor(const VkRec *r, VkRect2D rect) {
-    if (!on_scene(r)) return rect;
-    int32_t x = edge(rect.offset.x, scale.display.width, scale.render.width);
-    int32_t y = edge(rect.offset.y, scale.display.height, scale.render.height);
-    int32_t x1 = edge((int64_t)rect.offset.x + rect.extent.width, scale.display.width, scale.render.width);
-    int32_t y1 = edge((int64_t)rect.offset.y + rect.extent.height, scale.display.height, scale.render.height);
+VkRect2D vk_scale_rect(VkRect2D rect, VkExtent2D from, VkExtent2D to) {
+    int32_t x = edge(rect.offset.x, from.width, to.width), y = edge(rect.offset.y, from.height, to.height);
+    int32_t x1 = edge((int64_t)rect.offset.x + rect.extent.width, from.width, to.width);
+    int32_t y1 = edge((int64_t)rect.offset.y + rect.extent.height, from.height, to.height);
     return (VkRect2D){{x, y}, {(uint32_t)(x1 - x), (uint32_t)(y1 - y)}};
+}
+
+int vk_scale_inverse(float inv[2], VkExtent2D display, VkExtent2D render) {
+    if (!(fabsf(inv[0] * display.width - 1) < 1e-5f && fabsf(inv[1] * display.height - 1) < 1e-5f)) return 0;
+    inv[0] = 1.0f / render.width, inv[1] = 1.0f / render.height;
+    return 1;
+}
+
+VkRect2D vk_scale_scissor(const VkRec *r, VkRect2D rect) {
+    return on_scene(r) ? vk_scale_rect(rect, scale.display, scale.render) : rect;
 }
 
 // doc: docs/dev/reference/vk-backend.md#the-scene-producer
@@ -243,6 +252,12 @@ void vk_scale_finish(VkRec *r, const SceneFrame *f) {
 }
 
 void vk_scale_present(void) { scale.active = 0; }
+
+int vk_scale_original(VkImage image) {
+    for (int i = 0; scale.active && image && i < TARGETS; i++)
+        if (scale.targets[i].original == image) return 1;
+    return 0;
+}
 void vk_scale_stop(void) {
     if (scale.scaled) rt_log("vk scene: %llu reduced views, %llu draws at render resolution",
                              (unsigned long long)scale.scaled, (unsigned long long)scale.draws);

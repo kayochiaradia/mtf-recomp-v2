@@ -19,6 +19,10 @@ typedef struct {
     int fxaa;                                      // game FXAA enabled in settings
     char display[128];                             // current output, mode refresh, VRR decision and present mode
     int smaa;                                      // SMAA preset on the composed frame (0..3)
+    uint32_t framegen;                             // pictures shown per game frame by frame generation (0: none made)
+    uint64_t record_ns;                            // the replay thread's work: the game's calls made the GPU's
+    uint64_t game_wait_ns;                         // the game's threads waiting for the GPU
+    uint64_t shown_ns, shown;                      // pictures' time from the game's present to the display's, and how many
 } GfxPerfCounters;
 
 typedef struct GfxPerf {

@@ -27,6 +27,7 @@ typedef struct {
     // up); the sum of the moves (negative: earlier)
     uint64_t moved_earlier, moved_later, held;
     int64_t moved_ns;
+    uint64_t after_skip;   // presents placed by nvn_pace_after_skip (each after steps without a picture)
     // One display period: 0 is NVN_PERIOD_NS (60 Hz); the window sets the step rate's before each present (a match at
     // N steps a second shows N pictures a second, frame-pipeline.md#pacing-above-60)
     uint64_t period;

@@ -57,12 +57,14 @@ static int ticks(VkQueryPool qp, uint64_t *total) {
     return 1;
 }
 
-// Sum both parts of a job, excluding any idle interval while the CPU records the rest.
+// Sum the parts of a job, excluding any idle interval while the CPU records the rest.
 // doc: docs/dev/reference/vk-backend.md#early-submission
-void vk_gputime_done(VkQueryPool qp, VkQueryPool tail, const VkJob *job) {
+void vk_gputime_done(const VkQueryPool *qp, int parts, const VkJob *job) {
     uint64_t present = job->kind == VKJ_PRESENT ? job->present.frame + 1 : 0;
     uint64_t total = 0;
-    if (qp && ticks(qp, &total) && (!tail || ticks(tail, &total))) {
+    int read = 0;
+    while (read < parts && qp[read] && ticks(qp[read], &total)) read++;
+    if (read == parts) {
         uint64_t ns = (uint64_t)((double)total * g_period);
         if (FRAME_LINK_ON()) frame_link_event((FrameLinkEvent){.event = "gpu", .link = job->link,
             .ns = plat_now_ns(), .job = job->seq, .gpu_ns = ns});
@@ -107,6 +109,7 @@ static int perf_counters(GfxPerfCounters *c) {
     vk_pool_counts(&mode, &mirrors, &copied, &c->write_back_bytes);
     vk_present_sizes(&c->in_w, &c->in_h, &c->out_w, &c->out_h);
     vk_present_pace(c);
+    vk_sync_counters(&c->record_ns, &c->game_wait_ns);
     return 1;
 }
 

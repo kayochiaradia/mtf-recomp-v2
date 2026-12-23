@@ -32,7 +32,7 @@ typedef struct {
     // Look for all upscaling engines, whatever the upscaler setting chose (the game: the menu offers an engine once
     // its own probe answers, vk-backend.md#the-upscaler-row); 0: only the chosen one (the self-tests' back ends).
     int upscalers;
-    uint32_t first_submit_draws;   // 0 keeps the whole recording together
+    uint32_t submit_draws;     // draws after which a recording goes to the GPU at the next pass boundary; 0 whole
     int prepare_only;              // Setup: no game, window, optional vendor libraries or player preferences
 } VkConfig;
 
@@ -52,6 +52,7 @@ int vk_backend_prepared(VkPreparation *p);
 const char *vk_backend_saved_cache(void);
 // Show the app's progress overlay in the game's window before boot. False if the user closed it.
 int vk_backend_prepare_window(int active);
+uint64_t vk_backend_prepare_shown(void);   // pictures of the preparation presented so far
 // The devices of this PC with the index --vk-device takes (logged and printed). Returns their number, -1 without Vulkan.
 int vk_backend_list_devices(char *why, unsigned cap);
 // Errors and warnings the validation layer reported in this process so far (--vk-validation).

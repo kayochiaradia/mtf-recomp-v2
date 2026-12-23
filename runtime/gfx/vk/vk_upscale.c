@@ -16,8 +16,8 @@
 
 static const struct {
     const char *name;
-    uint32_t vendor;
-    int cross_vendor;   // FSR is offered wherever its own probe succeeds
+    uint32_t vendor;    // the maker whose engine `auto` picks and the menu marks preferred
+    int cross_vendor;   // offered wherever its own probe succeeds: FSR and XeSS check the device themselves
     CfgCapability capability;
     int (*ready)(void);
     void (*status)(GfxUpscaleStatus *);
@@ -25,7 +25,7 @@ static const struct {
 } engines[GFX_UPSCALER_COUNT] = {
     [GFX_UPSCALER_DLSS] = {"dlss", 0x10de, 0, CFG_CAP_DLSS, vk_dlss_ready, vk_dlss_upscale_status, vk_dlss_mode_size},
     [GFX_UPSCALER_FSR] = {"fsr", 0x1002, 1, CFG_CAP_FSR, vk_fsr_ready, vk_fsr_upscale_status, vk_fsr_mode_size},
-    [GFX_UPSCALER_XESS] = {"xess", 0x8086, 0, CFG_CAP_XESS, vk_xess_ready, vk_xess_upscale_status, vk_xess_mode_size},
+    [GFX_UPSCALER_XESS] = {"xess", 0x8086, 1, CFG_CAP_XESS, vk_xess_ready, vk_xess_upscale_status, vk_xess_mode_size},
 };
 
 // Pick the manufacturer before any asynchronous probe answers. A refusal keeps the game's own rendering.
@@ -36,8 +36,9 @@ const char *vk_upscale_auto(uint32_t vendor) {
     return "game";
 }
 
-// Menu eligibility is narrower than a library's device support. The diagnostic replay can exercise a
-// supported SDK on another brand without adding that selection to the player's menu.
+// Which engines the menu probes and offers on this maker's GPU. FSR and XeSS decide by their own probe (the SDK's
+// required extensions and features, its size query): capability, not maker. DLSS stays NVIDIA's: NGX is part of
+// NVIDIA's driver. The diagnostic replay can still ask for any engine.
 // doc: docs/dev/reference/vk-backend.md#the-upscaler-row
 int vk_upscale_allowed(uint32_t vendor, const char *name) {
     for (int i = 0; i < GFX_UPSCALER_COUNT; i++)

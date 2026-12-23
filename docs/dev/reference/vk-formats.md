@@ -68,6 +68,15 @@ including the last partially occupied page. A zero prefix needs no temporary buf
 byte selects the regular upload. Compressed data, including ASTC decoded to RGBA8, keeps its byte path.
 Page residency never establishes that a texture is empty.
 
+Most of these bytes were never written by anybody, and reading them makes the system hand out every page first.
+`vk_pool_never_written` answers without reading: the pages the system hands out are zero, and they still are when the
+CPU's write tracking (`plat_mem_written`) holds no write to them, that tracking was never reset there (a mirror resets
+it), and no GPU store reached them in the whole run (`mark_gpu_ever`, by 64 KiB granule, kept when the pool is
+finalized). Anything else is "not known" and the bytes are read as above: a host that does not track writes (Linux),
+pools read as copies, or a pool that was imported, whose pages count as written. Measured on the court's first picture
+(2026-12-22, RTX 5080, six runs alternated): 34, 58 and 63 ms of recording with it, 47, 64 and 68 ms without. Self-test:
+`gfx-vk-never-written`.
+
 Run `gfx-vk-virtual-textures` with Vulkan validation. It compares disjoint and continuous storage byte
 for byte after GPU readback, including holes, swapped pages, the final byte, multiple layers and mips,
 zero contents and 512 KiB of encoded blocks. Cases 7 and 8 use a 128 x 128 RGBA8 sRGB target with its
@@ -93,8 +102,34 @@ same format and dimensions, if present. Ordinary creation proceeds without waiti
 
 When hints were queued, the end-of-run `vk tex prefetch: depth targets` line reports hints queued, images
 bound ahead, images taken, eligible misses made on demand, unused images expired, preparations unavailable
-and peak reserve in MiB. Run `gfx-vk-prefetch-depth` with Vulkan validation to check eligibility, misses,
-exact reuse, the memory cap, expiry and release at shutdown.
+(of them: the reserve's byte cap was used up; the device-local heaps were past 70 % of the driver's budget,
+which another program on the GPU lowers; the rest the driver or `vk_mem_try_image` refused), peak reserve in
+MiB, and hints whose storage already had an image (a hint its own storage will not take; a view of a storage
+made earlier). Run `gfx-vk-prefetch-depth` with Vulkan validation to check eligibility, misses (another
+size, format or usage counted as one; two layers or levels, samples, linear tiling, a flag or a chained structure
+refused before the reserve is looked at, the ready image left in it), exact reuse, the memory cap, expiry and
+release at shutdown.
+
+### Large depth targets
+
+A court's first picture makes its shadow maps: one of 7168 x 7168 with 4 levels (274 MB), two of 3584 x 3584 and a few
+smaller. Making and binding that much new GPU memory on the replay thread waits for the system's paging. The game
+describes those textures about 20 ms before that picture, and `vk_target_ahead.c` makes the empty images in between on
+its own thread, `vk-target-ahead`.
+
+- What: a 2D depth texture of one layer, larger than 256 in either direction (the smaller ones are the reserve's above),
+  whose storage has no image yet. Another view of the same texture adds nothing. No contents are read.
+- The image is described by `vk_tex_image_info`, the code `make_tex` uses, and taken only by a request equal in every
+  field. One being made is waited for (made twice, it would take its memory twice). One not begun is left to the replay
+  thread and dropped from the list.
+- Memory: at most 1/16 of the largest device-local heap waits in the list, and nothing is made that would take the
+  heaps past 70 % of the driver's budget. An image nobody took in 120 presents is given back, one a present.
+- `--vk-tex-prefetch 0` turns it off with the rest. The end line is `vk targets ahead:`.
+
+Measured (2026-12-22, RTX 5080, NVIDIA 621.47, the court's first picture, three runs each, alternated): recording that
+frame took 30, 47 and 50 ms with it and 60, 60 and 104 ms without; all 11 targets were ready in time and none was
+wasted (at most 358 MiB held). The spread within each group follows the GPU's own time for that frame (19 or about
+50 ms). Self-test: `gfx-vk-target-ahead`.
 
 At court entry on 2026-12-19 (RTX 5080, i9-11900K), one step created 132 small depth images in Tournament
 and 127 in Free Play. Binding took about 17 ms. Batching the Vulkan calls did not reduce that time.

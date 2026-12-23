@@ -29,6 +29,7 @@
 #include "vk/vk_int.h"
 #include "vk/vk_exec.h"
 #include "vk/vk_pool_import.h"
+#include "vk/vk_record.h"
 #include "test_vk_view.h"
 
 // The shaders, compiled from this GLSL with glslangValidator -V --target-env vulkan1.3 (Vulkan SDK 1.4.363):
@@ -1038,6 +1039,13 @@ static void t_vk_cache_autosave(Cpu *c) {
         free(data);
         plat_sleep_ns(1500000000ull);   // three of the saver's rounds with nothing new
         CHECK_EQ(vk_pipe_saves(), 1);
+        CHECK(vk_pipe_cache_misses() > 0);   // the empty cache held none of them
+        vk_pipe_cache_test_add();       // a miss the cache's bytes do not show: compared, not written again
+        plat_sleep_ns(1500000000ull);
+        CHECK_EQ(vk_pipe_saves(), 1);
+        CHECK(!vk_pipe_cache_must_write(64, 64, 7, 7));
+        CHECK(vk_pipe_cache_must_write(64, 64, 7, 8));   // other bytes of the same size (AMD) are written
+        CHECK(vk_pipe_cache_must_write(65, 64, 7, 7));
         be->finish();
         gfx_host_set(NULL);
     }
@@ -1270,6 +1278,16 @@ static void link_program(VkShader *vs, VkShader *fs) {
         VkPipe *p = vk_pipe_graphics(&k);
         CHECK(p && p->pipe);
         CHECK_EQ(vk_lib_links(), ++links);
+    }
+    if (g_vk.caps.cache_control) {   // a start holds no part: the draw takes its two from the driver's cache
+        vk_lib_destroy();
+        CHECK(!vk_lib_usable());
+        vk_lib_restore(1);
+        k.channel_mask = 5;
+        VkPipe *restored = vk_pipe_graphics(&k);
+        CHECK(restored && restored->pipe);
+        CHECK(vk_lib_links() == (vk_lib_count() == 2));   // a driver may keep nothing: then the complete pipeline
+        links = vk_lib_links();
     }
     k.point_size = 2.0f;
     CHECK(!vk_lib_compatible(&k));
@@ -1735,10 +1753,13 @@ static void mirror_granule_frames(Cap *c) {
         OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
         OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
         OP(BindProgram, (uint64_t)PROGRAM, 3ull);
-        OP(BindVertexAttribState, 1ull, (uint64_t)((uint32_t)NVN_FORMAT_RG32F << 21 | 1u << 6));
-        OP(BindVertexStreamState, 1ull, 8ull);
-        OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
-        // A CPU-visible buffer write in the middle frame must hold the entire job together.
+        // Switch between two pipeline keys using the same program. Revisit the sparse stream
+        // after a draw using slot zero. Each half must bind the stream even after a split.
+        uint64_t stream = f == 1 ? 0 : 3;
+        OP(BindVertexAttribState, 1ull, ((uint64_t)NVN_FORMAT_RG32F << 21) | (1ull << 6) | stream);
+        OP(BindVertexStreamState, 4ull, 8ull, 0ull, 0ull, 8ull);
+        OP(BindVertexBuffer, stream, VP_VTX, (uint64_t)sizeof quad);
+        // A GPU write to CPU-visible memory in the middle frame, read by the part submitted after it.
         if (f == 1) OP(CopyBufferToBuffer, A + 0x2000, UBO_GPU, 32ull, 0ull);
         OP(BindUniformBuffer, 1ull, 0ull, ubo[f], 32ull);
         // Both strips depend on identical guest bindings across a potential early submission.
@@ -1755,21 +1776,61 @@ static void mirror_granule_frames(Cap *c) {
     rec(c, 11, &frames, 8, NULL, 0);
 }
 
-static void mirror_granule_case(void) {
+// 48 pictures, each with the colour the GPU copied into a small uniform block just before (one page the CPU also writes
+// beside it, each time), but the last, whose colour the CPU writes. Once the page is steady its results live in a copy
+// (vk_pool_small.c): each picture still has its own colour, and the page ends with what was written last.
+// doc: docs/dev/reference/vk-backend.md#frame-overlap
+#define SMALL (A + 0x62000)
+enum { SMALL_FRAMES = 48 };
+static const float SMALL_COLOUR[3][8] = {{0, 0, 1, 1}, {0, 1, 0, 1}, {1, 1, 0, 1}};   // blue, green, yellow
+static void small_result_frames(Cap *c) {
+    float quad[4][2] = {{-1, -1}, {0, -1}, {-1, 1}, {0, 1}};
+    memory(c, VP_VTX, quad, sizeof quad);
+    for (uint32_t f = 0; f < SMALL_FRAMES; f++) {
+        static const uint64_t out[3] = {READBACK, READBACK2, READBACK3};
+        int last = f == SMALL_FRAMES - 1;
+        memory(c, last ? SMALL : A + 0x2000, SMALL_COLOUR[f % 3], sizeof SMALL_COLOUR[0]);
+        memory(c, SMALL + 0x80, &f, sizeof f);
+        g_nops = g_count = 0;
+        OP(SetTexturePool, A + 0x10000, 16ull);
+        OP(SetSamplerPool, A + 0x11000, 16ull);
+        OP(SetRenderTargets, 1ull, (uint64_t)RT_VIEW, 0ull);
+        OP(SetViewport, 0ull, 0ull, 64ull, 64ull);
+        OP(SetScissor, 0ull, 0ull, 64ull, 64ull);
+        OP(ClearTexture, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), f2(1, 0), f2(0, 1), 15ull);   // red
+        OP(BindProgram, (uint64_t)PROGRAM, 3ull);
+        OP(BindVertexAttribState, 1ull, ((uint64_t)NVN_FORMAT_RG32F << 21) | (1ull << 6));
+        OP(BindVertexStreamState, 1ull, 8ull);
+        OP(BindVertexBuffer, 0ull, VP_VTX, (uint64_t)sizeof quad);
+        if (!last) OP(CopyBufferToBuffer, A + 0x2000, SMALL, 32ull, 0ull);
+        OP(Barrier, 0ull);
+        OP(BindUniformBuffer, 1ull, 0ull, SMALL, 32ull);
+        OP(DrawArrays, 5ull, 0ull, 4ull);
+        OP(Barrier, 0ull);
+        OP(CopyTextureToBuffer, (uint64_t)RT_VIEW, i2(0, 0), i2(0, 64), i2(64, 1), out[f % 3], 0ull);
+        submit_present(c, (uint64_t)f + 1);
+    }
+    uint64_t frames = SMALL_FRAMES;
+    rec(c, 11, &frames, 8, NULL, 0);
+}
+
+// One of the captures above replayed with every pass boundary a submission: want[k] is the drawn half's colour in
+// readback k, the other half the clear's red.
+static void replay_case(const char *name, void (*frames)(Cap *), const uint32_t want[3]) {
     if (st_vk_skipped("gfx-vk-replay-mirror-sync")) return;
     char why[512], dir[1000], path[1100];
-    CHECK(st_folder("vk-mirror-granules", dir, sizeof dir));
+    CHECK(st_folder(name, dir, sizeof dir));
     CHECK(plat_mkdir_p(dir));
     CHECK(write_shader(dir, 0xa1, VS_SPV, sizeof VS_SPV / 4, VS_JSON));
     CHECK(write_shader(dir, 0xb2, FS_SPV, sizeof FS_SPV / 4, FS_JSON));
     CHECK(write_shader(dir, 0xc3, FS_SPV, sizeof FS_SPV / 4, FS1_JSON));
-    snprintf(path, sizeof path, "%s/granules.nvncap", dir);
-    CHECK(write_capture_with(path, mirror_granule_frames));
+    snprintf(path, sizeof path, "%s/case.nvncap", dir);
+    CHECK(write_capture_with(path, frames));
     gfx_host_set(replay_host());
     VkConfig cfg = {cfg_bool("vk-validation"), (int)cfg_int("vk-device"), 0, 0, dir, dir, 0, dir, "", dir,
                     "granules", ".", NULL, 0};
     cfg.pools = cfg_str("vk-pools");
-    cfg.first_submit_draws = 1;
+    cfg.submit_draws = 1;
     const GfxBackend *be = vk_backend_make(&cfg, why, sizeof why);
     CHECK(be != NULL);
     if (!be) {
@@ -1782,7 +1843,6 @@ static void mirror_granule_case(void) {
     ReplayStats st;
     CHECK_EQ(replay_run(path, be, &o, &st, why, sizeof why), 0);
     static const uint64_t out[3] = {READBACK, READBACK2, READBACK3};
-    static const uint32_t want[3] = {0xffff0000u, 0xff00ff00u, 0xff00ffffu};   // blue, green, yellow
     for (int f = 0; f < 3; f++) {
         uint64_t avail;
         const uint8_t *img = replay_host()->gpu_to_host(out[f], &avail);
@@ -1795,6 +1855,26 @@ static void mirror_granule_case(void) {
     }
     if (cfg.validation) CHECK_EQ(vk_backend_validation_count() - validation_before, 0);
     gfx_host_set(NULL);
+}
+
+static void mirror_granule_case(void) {
+    static const uint32_t want[3] = {0xffff0000u, 0xff00ff00u, 0xff00ffffu};   // blue, green, yellow
+    replay_case("vk-mirror-granules", mirror_granule_frames, want);
+}
+
+static void small_result_case(int copies) {
+    static const uint32_t want[3] = {0xffff0000u, 0xff00ff00u, 0xff00ffffu};
+    replay_case("vk-small-results", small_result_frames, want);
+    if (st_vk_skipped("gfx-vk-replay-mirror-sync")) return;
+    uint64_t avail;
+    const uint8_t *page = replay_host()->gpu_to_host(SMALL, &avail);
+    uint32_t beside = 0;
+    CHECK(page && avail >= 0x84);
+    if (!page || avail < 0x84) return;
+    memcpy(&beside, page + 0x80, 4);
+    CHECK_EQ(beside, SMALL_FRAMES - 1);
+    CHECK(!memcmp(page, SMALL_COLOUR[(SMALL_FRAMES - 1) % 3], 16));
+    CHECK_EQ(vk_pool_small_results() > 0, copies);
 }
 
 // The synthetic capture with mirrors forced, once for each --vk-mirror-sync and once more for use with
@@ -1821,7 +1901,10 @@ static void t_vk_replay_mirror_sync(Cpu *c) {
         // the early ones were made (with write tracking: mirrors at all); none without the switch
         if (mode == 1) CHECK(i >= 2 ? vk_pool_mirrors_early() > 0 : vk_pool_mirrors_early() == 0);
         mirror_granule_case();
-        CHECK_EQ(vk_sync_prefixes(), (mode == 1 && !strcmp(modes[i], "use")) ? 2 : 0);
+        // two barriers a frame, each after a draw: every one a submission, but where a job's refresh is whole
+        int use = mode == 1 && !strcmp(modes[i], "use");
+        CHECK_EQ(vk_sync_prefixes(), mode == 0 || use ? 6 : 0);
+        small_result_case(mode == 1 && strcmp(modes[i], "job") && cfg_bool("vk-frame-overlap"));
     }
     cfg_set("vk-pools", pools, "self-test"), cfg_set("vk-mirror-sync", sync, "self-test");
     cfg_set("vk-mirror-early", early, "self-test"), cfg_set("vk-mirror-ahead", ahead, "self-test");
@@ -1877,12 +1960,30 @@ static void t_vk_replay_pools_lazy(Cpu *c) {
     cfg_set("vk-pools-lazy", was, "self-test");
 }
 
+// The same pictures with the recorder thread and without it, and the thread made the calls only when it is on.
+// doc: docs/dev/reference/vk-backend.md#the-recorder-thread
+static void t_vk_recorder(Cpu *c) {
+    (void)c;
+    if (st_vk_skipped("gfx-vk-recorder")) return;
+    char was[8];
+    snprintf(was, sizeof was, "%d", cfg_bool("vk-recorder"));
+    for (int on = 0; on < 2; on++) {
+        cfg_set("vk-recorder", on ? "1" : "0", "self-test");
+        mirror_granule_case();
+        CHECK_EQ(vk_record_calls() > 0, on);
+        replay_case("vk-recorder", small_result_frames, (const uint32_t[3]){0xffff0000u, 0xff00ff00u, 0xff00ffffu});
+        CHECK_EQ(vk_record_calls() > 0, on);
+    }
+    cfg_set("vk-recorder", was, "self-test");
+}
+
 const SelfTest st_vk[] = {
     {"gfx-vk-astc-upload", NULL, t_vk_astc_upload},
     {"gfx-vk-swizzle", NULL, t_vk_swizzle},
     {"gfx-vk-replay", NULL, t_vk_replay},
     {"gfx-vk-replay-mirror-sync", NULL, t_vk_replay_mirror_sync},
     {"gfx-vk-replay-pools-lazy", NULL, t_vk_replay_pools_lazy},
+    {"gfx-vk-recorder", NULL, t_vk_recorder},
     {"gfx-vk-import", NULL, t_vk_import},
     {"gfx-vk-window-closed", NULL, t_vk_window_closed},
     {"gfx-vk-cache-autosave", NULL, t_vk_cache_autosave},

@@ -7,6 +7,7 @@
 #include "selftest.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_fsr.h"
+#include "vk/vk_fsr_internal.h"
 #include "vk/vk_view_pass.h"
 
 typedef struct { unsigned serial; FfxCreate *desc; } History;
@@ -414,6 +415,31 @@ static void t_real(Cpu *cpu) {
     vk_view_stop();
     vk_ctx_destroy();
 }
+// ---- gfx-vk-fsr-storage-format: FSR 3.1.6's storage images in 32-bit float components (vk_ffx_storage.c)
+static void t_storage_format(Cpu *cpu) {
+    (void)cpu;
+    static const VkFormat pairs[][2] = {
+        {VK_FORMAT_R8_UNORM, VK_FORMAT_R32_SFLOAT},
+        {VK_FORMAT_R16_SFLOAT, VK_FORMAT_R32_SFLOAT},
+        {VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R32G32_SFLOAT},
+        {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32G32B32A32_SFLOAT},
+        {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT},
+        // already 32-bit floats, or formats FSR does not bind as storage: as they are
+        {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_SFLOAT},
+        {VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_SFLOAT},
+        {VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT},
+        {VK_FORMAT_R32_UINT, VK_FORMAT_R32_UINT},
+        {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB},
+        {VK_FORMAT_B10G11R11_UFLOAT_PACK32, VK_FORMAT_B10G11R11_UFLOAT_PACK32},
+        {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT},
+        {VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED},
+    };
+    for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) CHECK_EQ(vk_ffx_storage_wide(pairs[i][0]), pairs[i][1]);
+}
+
 const SelfTest st_vk_fsr[] = {
-    {"gfx-vk-fsr", NULL, t_fake}, {"gfx-vk-fsr-real", NULL, t_real}, {NULL, NULL, NULL},
+    {"gfx-vk-fsr", NULL, t_fake},
+    {"gfx-vk-fsr-real", NULL, t_real},
+    {"gfx-vk-fsr-storage-format", NULL, t_storage_format},
+    {NULL, NULL, NULL},
 };

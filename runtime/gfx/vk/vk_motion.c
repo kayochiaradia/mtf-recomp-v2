@@ -35,7 +35,8 @@ static int analyse(VkMotionProgram *v) {
     const VkShader *vs = v->vs;
     if (vs->nbind < 1 || vs->nbind > VK_STAGE_BINDINGS) return 0;
     v->facts = vk_position_inputs(vs);
-    // Banks 0..2 describe the draw itself. A c5-only writer moves with the camera.
+    // Banks 0..2 describe the draw itself. A c5-only writer moves with the camera. Banks from 18 are refused: no
+    // program of the game names one above 16 (vk_scene.c projected, the same bound).
     unsigned banks = v->facts.may.banks & ~7u;
     if (v->facts.may.reason != POS_OK || v->facts.resources || (banks >> 18) || !banks ||
         vs->outputs_generic == UINT32_MAX) return 0;

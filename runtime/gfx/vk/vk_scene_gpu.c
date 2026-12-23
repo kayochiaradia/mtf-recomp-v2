@@ -5,6 +5,7 @@
 #include "platform/platform.h"
 #include "vk_post.h"
 #include "vk_objects.h"
+#include "vk_retire.h"
 #include "vk_scene.h"
 #include "vk_scale.h"
 #include "vk_view_pass.h"
@@ -61,13 +62,14 @@ int vk_scene_gpu_prepare(void) {
     return vectors.program != VK_NULL_HANDLE;
 }
 
+// The last job that used the targets goes on with them; they are destroyed once it completed (vk_retire.c).
 static void release(void) {
-    if (targets.submission) vk_sync_wait(targets.submission, UINT64_MAX);
-    vk_post_free(&targets.color);
-    vk_post_free(&targets.motion);
-    vk_post_free(&targets.depth);
-    vk_post_free(&targets.output);
-    vk_buf_free(&targets.packed);
+    uint64_t job = targets.submission;
+    vk_retire_image(&targets.color, job);
+    vk_retire_image(&targets.motion, job);
+    vk_retire_image(&targets.depth, job);
+    vk_retire_image(&targets.output, job);
+    vk_retire_buffer(&targets.packed, job);
     targets = (Targets){0};
 }
 

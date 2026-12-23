@@ -18,6 +18,7 @@
 #include "selftest.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
+#include "vk/vk_target_ahead.h"
 #include "vk/vk_tex_prefetch.h"
 
 enum { NMEM = 16, POOL = 8 << 20, SLOT = 512 << 10, NVIEW = 64 };   // 16 slots a pool
@@ -159,7 +160,7 @@ static void job(const GfxBackend *be) {
     CHECK(be->wait(be->fence(), 10 * SECOND));
 }
 
-static void present_run(void *arg) { (void)arg, vk_tex_prefetch_present(); }
+static void present_run(void *arg) { (void)arg, vk_tex_prefetch_present(), vk_target_ahead_present(); }
 static void present(void) { vk_sync_on_replay(present_run, NULL); }   // the budget's next present, nothing shown
 
 // Bytes of a level as its image holds them (decoded ASTC: RGBA8 texels; else the blocks).
@@ -748,6 +749,32 @@ static void t_depth(Cpu *c) {
     VkTexPrefetchCounts ready = counts();
     CHECK_EQ(ready.depth_made, 1);
     CHECK(ready.depth_held > 0 && ready.depth_held == ready.depth_peak);
+    // Images the ready one does not fit are made the ordinary way and leave it in the reserve: another size, format
+    // or usage (counted as misses), and a shape the reserve never holds (two layers or levels, samples, linear
+    // tiling, a flag, a chained structure: refused before the reserve is looked at)
+    const VkFmt *df = vk_format(NVN_FORMAT_DEPTH32F);
+    int storage;
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D, ci.format = df->vk, ci.extent = (VkExtent3D){128, 128, 1};
+    ci.mipLevels = ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.usage = vk_format_usage(df->vk, df, &storage);
+    VkImageFormatListCreateInfo list = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+    VkImageCreateInfo bad[9];
+    for (int i = 0; i < 9; i++) bad[i] = ci;
+    bad[0].extent.width = 64, bad[1].format = VK_FORMAT_D16_UNORM, bad[2].usage &= ~VK_IMAGE_USAGE_SAMPLED_BIT;
+    bad[3].arrayLayers = 2, bad[4].mipLevels = 2, bad[5].samples = VK_SAMPLE_COUNT_4_BIT;
+    bad[6].tiling = VK_IMAGE_TILING_LINEAR, bad[7].flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, bad[8].pNext = &list;
+    uint64_t missed = counts().depth_missed;
+    int taken = 0;
+    for (int i = 0; i < 9; i++) {
+        VkImage image = VK_NULL_HANDLE;
+        VkAlloc memory = {0};
+        taken += vk_tex_take_depth(&bad[i], &image, &memory) || image != VK_NULL_HANDLE;
+    }
+    CHECK_EQ(taken, 0);
+    CHECK_EQ(counts().depth_missed, missed + 3);
+    CHECK_EQ(counts().depth_taken, 0);
+    CHECK_EQ(counts().depth_held, ready.depth_held);
     t.hold_depth = 1;
     vk_tex_prefetch_test_set(&t);
     describe(be, 3, &other);
@@ -762,19 +789,19 @@ static void t_depth(Cpu *c) {
 
     t.hold_depth = 0, t.cap = 1;   // no room, ordinary creation remains available
     vk_tex_prefetch_test_set(&t);
-    vk_tex_prefetch_depth(&a);
+    vk_tex_prefetch_depth(&a, 0);
     CHECK(vk_tex_prefetch_idle(10 * SECOND));
     CHECK_EQ(counts().depth_failed, 1);
     t.cap = 0;
     vk_tex_prefetch_test_set(&t);
-    vk_tex_prefetch_depth(&a);
+    vk_tex_prefetch_depth(&a, 0);
     CHECK(vk_tex_prefetch_idle(10 * SECOND));
     present(), present();
     CHECK_EQ(counts().depth_expired, 0);
     present();
     CHECK_EQ(counts().depth_expired, 1);
     CHECK_EQ(counts().depth_held, 0);
-    vk_tex_prefetch_depth(&a);   // a ready image at shutdown belongs to the reserve
+    vk_tex_prefetch_depth(&a, 0);   // a ready image at shutdown belongs to the reserve
     CHECK(vk_tex_prefetch_idle(10 * SECOND));
     CHECK(counts().depth_held > 0);
     CHECK_EQ(vk_backend_validation_count(), messages);
@@ -783,7 +810,87 @@ static void t_depth(Cpu *c) {
     CHECK_EQ(vk_backend_validation_count(), messages);
 }
 
+// ---- large depth targets made ahead (vk_target_ahead.c): only the exact image is taken, once; another view of the same
+// texture adds none; one described and not begun is left to the replay thread; the cap, the expiry, the shutdown
+static VkTargetAhead ahead(void) {
+    VkTargetAhead a;
+    vk_target_ahead_counts(&a);
+    return a;
+}
+
+static int take_one(const NvnTexView *v, int spoil) {   // spoil: ask for an image with another usage
+    VkImageCreateInfo ci;
+    VkImage image = VK_NULL_HANDLE;
+    VkAlloc memory = {0};
+    CHECK(vk_tex_image_info(v, &ci));
+    if (spoil) ci.usage &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (!vk_target_ahead_take(&ci, &image, &memory)) return 0;
+    CHECK(image != VK_NULL_HANDLE && memory.mem != VK_NULL_HANDLE);
+    vkDestroyImage(g_vk.dev, image, NULL);
+    vk_mem_free(&memory);
+    return 1;
+}
+
+static void t_target_ahead(Cpu *c) {
+    (void)c;
+    const GfxBackend *be = start("gfx-vk-target-ahead", 1, 2);
+    if (!be) return;
+    uint64_t messages = vk_backend_validation_count();
+    GfxPool p = pool_new(974, GPU_ONLY, 1);
+    be->pool(&p, 1);
+    vk_target_ahead_test(0, 64 << 20, 3);
+    NvnTexView big = tex_at(&p, 0, NVN_FORMAT_DEPTH16, 512, 256, 1, 3), wide = tex_at(&p, 4, NVN_FORMAT_DEPTH24, 272, 256, 1, 1);
+    NvnTexView small = tex_at(&p, 6, NVN_FORMAT_DEPTH16, 256, 256, 1, 1);
+    NvnTexView layers = tex_at(&p, 7, NVN_FORMAT_DEPTH16, 272, 256, 2, 1), colour = tex_at(&p, 9, NVN_FORMAT_RGBA8, 272, 256, 1, 1);
+    describe(be, 1, &big), describe(be, 2, &big), describe(be, 3, &small), describe(be, 4, &layers), describe(be, 5, &colour);
+    vk_target_ahead_note(&wide, 1);   // it has an image already
+    CHECK(vk_target_ahead_idle(10 * SECOND));
+    CHECK_EQ(ahead().noted, 1);
+    CHECK_EQ(ahead().made, 1);
+    CHECK(ahead().held > 0);
+    CHECK(!take_one(&big, 1));
+    CHECK(!take_one(&wide, 0));
+    CHECK(take_one(&big, 0));
+    CHECK(!take_one(&big, 0));
+    CHECK_EQ(ahead().taken, 1);
+    CHECK_EQ(ahead().held, 0);
+
+    vk_target_ahead_note(&big, 0);   // taken by the texture's own first use
+    CHECK(vk_target_ahead_idle(10 * SECOND));
+    uint64_t n;
+    uint8_t *bytes = read_image(1, &n);
+    CHECK(bytes && n);
+    free(bytes);
+    CHECK_EQ(ahead().taken, 2);
+
+    vk_target_ahead_test(1, 64 << 20, 3);   // the helper has not begun: made by the user, and not again after
+    vk_target_ahead_note(&wide, 0);
+    CHECK(!take_one(&wide, 0));
+    vk_target_ahead_test(0, 1, 3);
+    CHECK(vk_target_ahead_idle(10 * SECOND));
+    CHECK_EQ(ahead().late, 1);
+    CHECK_EQ(ahead().made, 2);
+    vk_target_ahead_note(&wide, 0);   // over the cap
+    CHECK(vk_target_ahead_idle(10 * SECOND));
+    CHECK_EQ(ahead().refused, 1);
+    vk_target_ahead_test(0, 64 << 20, 3);
+    vk_target_ahead_note(&wide, 0);
+    CHECK(vk_target_ahead_idle(10 * SECOND));
+    present(), present();
+    CHECK_EQ(ahead().expired, 0);
+    present();
+    CHECK_EQ(ahead().expired, 1);
+    CHECK_EQ(ahead().held, 0);
+    vk_target_ahead_note(&wide, 0);   // ready at the end: given back by the stop
+    CHECK(vk_target_ahead_idle(10 * SECOND));
+    vk_target_ahead_test(0, 0, 0);
+    stop(be);
+    CHECK_EQ(ahead().held, 0);
+    CHECK_EQ(vk_backend_validation_count(), messages);
+}
+
 const SelfTest st_vk_prefetch[] = {
+    {"gfx-vk-target-ahead", NULL, t_target_ahead},
     {"gfx-vk-prefetch-depth", NULL, t_depth},
     {"gfx-vk-first-clear", NULL, t_first_clear},
     {"gfx-vk-virtual-textures", NULL, t_paged},

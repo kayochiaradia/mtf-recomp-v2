@@ -97,8 +97,8 @@ variables also leave the entry point's interface list.
 ### The pipeline cache
 
 The driver's `VkPipelineCache`, read at the start from `<vk-cache-dir>/vk-pipelines-<vendor>-<device>-<driver>-<uuid>.bin`
-(one file per device and driver; the driver checks its own header too) and written at the end of the run (replacing
-the file whole). The log names the file and the bytes read and written. A closed window ends the run on a thread of its
+(one file per device and driver; the driver checks its own header too) and written at the end of the run when its
+content changed (replacing the file whole). The log names the file and the bytes read and written. A closed window ends the run on a thread of its
 own so that this write happens (`vk-backend.md#the-end-of-a-run`).
 
 ### Saved during the run
@@ -114,11 +114,16 @@ twice a second. A save:
 - only tries for the lock (2 ms steps, about 2 s), because a queued exclusive request on an SRW lock holds back new
   shared ones and the replay thread's next pipeline would wait for the save; when pipelines kept being made it puts the
   save off to its next round (logged, counted at the end);
-- writes nothing when the data has the size of the last write or of the file read at the start (nothing new);
+- writes nothing when nothing is new: a cache of the size of the last write (or of the file read at the start) whose
+  creations since then were all hits is not even copied. The driver says hit or miss for each creation
+  (`VkPipelineCreationFeedback`; one it says nothing about counts as a miss). After a miss at the same size the content
+  is copied and its hash compared with the file's (`vk_pipe_cache_must_write`). The size alone is not enough: AMD's
+  26.11.2 driver reported one size at every save while each start built the same pipelines again (mkw-recomp #1121);
 - writes the file after letting the lock go, with `plat_file_replace` (a write cut short never replaces the last whole
   file).
 
-The end of the run stops the saver first, then writes as before (queuing for the lock). Each save is logged with the
+The end of the run stops the saver first, then saves by the same rule (queuing for the lock): until 2026-12-22 it wrote
+the whole file again at every exit. Each save is logged with the
 time the copy held pipeline making and the write's time; the end of the run counts the saves and those put off.
 
 Measured (2026-12-08, i9-11900K, RTX 5080, NVIDIA 621.47, 2560x1440 window, the practice route from an empty save,
@@ -237,6 +242,15 @@ down the device before entering the game. No extra game present or capture is ge
 watchdog timeout still covers preparation. The hang timer starts at the first real game frame.
 See [the warm and cold comparisons](../../tested/courts.md#startup-and-first-use).
 
+#### The progress bar
+
+`runtime/app/prepare.c`. At a start the listed and motion pipelines have 85 of the bar and the translations of a small
+pack (a developer's folder) 15; a part the run lacks gives its share to the other. Setup, which also makes the program
+combinations, goes by the count. The bar glides to its value at the display's pace, never goes back,
+and stays below 100 until everything is over. Then the full bar is drawn, and the wait ends once the presenter has
+shown it (at most 0.5 s); that picture stays on the window until the game's first one. A wait under 0.35 s opens no
+window of its own. Tests: `prepare-percent`, `prepare-glide`.
+
 The end of the run logs the list's size, how many were made ahead and how long that took from the start, how many
 failed, were skipped or made by their draw first, and how many draws took one made ahead or waited for one.
 `<log>-vk-frames.tsv` gains `prewarm` (pipelines made ahead since the previous line) and `prewarm_wait_ms` (the replay
@@ -283,15 +297,31 @@ pre-raster patch size. Workers preparing the same part wait for its owner. Prepa
 shader preload and respects the pack and available memory limits. Logs count program attempts,
 skips and failures separately from successful unique library handles.
 
-Normal startup restores these parts only when the device offers `pipelineCreationCacheControl`.
-It requests `VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT` for each part. A cache
-miss counts as a skip and does not start another compile. Setup can refill the cache. Known complete
-pipelines are still made ahead on every device. The startup wait includes both sets of workers.
+A start makes none of these parts and restores none. A draw outside the lists restores its own two from the driver's
+cache Setup filled (`vk_lib_restore`, `draw_parts`), on devices that offer `pipelineCreationCacheControl`:
+`VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT` keeps a part the cache lacks from being compiled there; the
+draw then makes its complete pipeline, and that part is not asked for again. Only an installed copy's Setup fills the
+cache, so in a developer's folder every such draw takes the complete path.
+
+Until 2026-12-22 each start restored every part. Measured that day on an installed copy (i9-11900K, 64 GB, RTX 5080,
+NVIDIA 621.47, 2560x1440 display, window 2405x1353, the practice route for 45 s, one run each, the cache put back to
+Setup's before each run):
+
+| | every part at the start | a draw's own two |
+|---|---|---|
+| startup wait | 6.4 s | 0.69 s |
+| private working set at the end | 5,980 MiB | 3,281 MiB |
+| the same with every draw new (`--vk-prewarm-shipped 0`): draws linked | 257 of 283 | 257 of 283 |
+| their pipelines' time on the replay thread, all / the longest | 11.2 / 1.4 ms | 172 / 3.8 ms |
+| the court's first frame, with 247 of them in it | 59 ms | 213 ms |
+
+The last row is the price: a scene none of the lists knows pays about 0.6 ms a pipeline, once (this PC's list has them
+from then on). With the shipped list no draw of the route was new.
 
 A new draw can link matching parts to its own vertex input and fragment output. This path requires
 single-sample fill, mask 1, point size 1, the -1 to 1 depth range, no depth clamp, alpha-to-coverage,
 viewport correction or replacement shader. Every dynamic state must have a known owner. A missing
-part, a part still in progress, an incompatible state or a failed link takes the complete pipeline path.
+part, an incompatible state or a failed link takes the complete pipeline path.
 An unseen draw can therefore still cost time at first use.
 
 ### The shipped list

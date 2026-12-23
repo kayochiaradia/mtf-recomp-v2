@@ -81,6 +81,10 @@ typedef struct GfxBackend {
     uint64_t (*fence)(void);                         // a value reached once everything submitted so far is done
     uint64_t (*completed)(void);                     // the highest value reached
     int (*wait)(uint64_t value, uint64_t timeout_ns);   // 1 reached, 0 timed out
+    // The game's syncs: the same values, reached once the work no longer uses the game's memory (its bytes copied, its
+    // writes there done), which may be before the GPU has drawn it. doc: docs/dev/reference/vk-backend.md#frame-overlap
+    uint64_t (*released)(void);
+    int (*wait_released)(uint64_t value, uint64_t timeout_ns);
     void (*present)(const GfxPresent *p);
     void (*read_texels)(const GfxTexels *t);
     void (*write_texels)(const GfxTexels *t);

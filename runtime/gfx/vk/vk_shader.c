@@ -562,7 +562,7 @@ struct VkModVariant { VkSpirvChange c; VkShaderModule m; };
 
 // A new module variant of translation s (its variant lock held): the interface's changes (vk_spirv.c), then the
 // position's (vk_spirv_position.c). A variant that cannot be made is the shader's own module, or VK_NULL_HANDLE when the
-// position had to move. A draw that needed XY can try again inside the viewport limits (vk_exec.c).
+// position had to move. A draw that needed XY can try again inside the viewport limits (vk_exec_draw.c).
 static VkShaderModule make_variant(VkShader *s, const VkSpirvChange *c) {
     struct VkModVariant *v = realloc(s->var, (size_t)(s->nvar + 1) * sizeof *v);
     if (!v) return c->fix_position ? VK_NULL_HANDLE : s->module;

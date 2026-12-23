@@ -133,8 +133,8 @@ An offered explicit FIFO, MAILBOX or IMMEDIATE always wins. A FIFO-only surface 
 The game targets 60 distinct pictures/s and paces itself. The NVN texture-release schedule and present intervals
 still pace a producer that runs ahead. Only the host copy handed to Vulkan uses the table above. Within the
 panel's range, a variable scanout can follow the handoff. Below the floor, repetition depends on the output's
-low-framerate compensation. Above the ceiling, the selected mode can queue, replace or tear. No frame generation
-or above-60 output path exists for this game today, so there is no below-maximum frame limiter.
+low-framerate compensation. Above the ceiling, the selected mode can queue, replace or tear. Frame generation
+(`vk-framegen.md`) picks a factor whose rate fits the display, so there is no below-maximum frame limiter.
 
 **Windows.** The presenter uses `MonitorFromWindow` and the GDI source name to match the active display
 path. It reads the target signal's rational vertical frequency, then the path refresh if the signal is missing.
@@ -204,19 +204,28 @@ uv run python tools/gfx/hw_measure.py --route serve --label fifo --exe build/bin
 uv run python tools/gfx/pacing.py --group fifo=build/hw/fifo-serve/run1,build/hw/fifo-serve/run2 --group auto=...
 ```
 
+### A swapchain refused
+
+The driver can refuse a swapchain or its images for a moment (a display mode change, another program's exclusive
+screen). `swapchain_refused` logs it once, drops the old chain and lets the next picture try again; after five seconds
+of refusals, or with the device lost, the run ends with the error as before. The surface's formats are read whole
+(`surface_format`): a list longer than the buffer answers `VK_INCOMPLETE`, which used to end the game. Tested
+2026-12-22 with five refusals put in by hand: the window opened at the sixth try, 0.43 s after the first.
+
 ### Full screen
 
 The `fullscreen` setting, and F11 (which changes the setting through the menu: the same applier), makes the window
-borderless over the whole monitor it is on, and back to the window it was (`plat_window_fullscreen`): never an
-exclusive mode, so the desktop's resolution and refresh rate stay. The present thread changes the window's mode
+borderless over the whole monitor it is on, and back to the window it was (`plat_window_fullscreen`). The desktop's
+resolution and refresh rate stay, unless `fullscreen-mode` names a mode (`window.md#the-full-screen-mode`). The present thread changes the window's mode
 (`window_mode`, before the next picture: it owns the window) and logs "the window is full screen (borderless, on its
-monitor)" or "a window again"; the swapchain is then made again at the new size. `--fullscreen 1` starts so.
+monitor)", "(exclusive, 2560x1440 at 120 Hz)" or "a window again"; the swapchain is then made again at the new size. `--fullscreen 1` starts so.
 
 ### Screenshots
 
 `--shots "120,300"`, `"100-200"` or `"100-600/100"`: those frame numbers are read back after their job and written
 as `<shot-dir>/<run>-fNNNNN.png` (RGB, alpha dropped: the display shows colour only). The frame number is the front
-end's present count, the same as the frame tables' and `--vk-trace`'s.
+end's present count, the same as the frame tables' and `--vk-trace`'s. The pictures frame generation made before a
+frame are saved beside it as `-fNNNNN-g<k>.png` (`vk-framegen.md`).
 
 ### Frame statistics
 
@@ -302,8 +311,8 @@ observation distinguishes a blocked window call from a thread that was not sched
   They exclude window creation and earlier console pacing. They can start before a replacement picture's
   completion was observed. They do not measure physical scanout. Offscreen frames have zeros.
   Six additional columns describe the timed provider decision.
-  `provider_slot_ns` is the chosen absolute host deadline, `slot_phase_ns` is that deadline modulo 16,666,667,
-  `slot_slack_ns` is signed time from blit submission readiness to the nominal slot, and `slot_misses` counts
+  `provider_slot_ns` is the chosen absolute host deadline, `slot_phase_ns` is that deadline modulo the frame's
+  period (16,666,667; 1/N s in a match at N steps a second), `slot_slack_ns` is signed time from blit submission readiness to the nominal slot, and `slot_misses` counts
   missed pictures since the grid reset. A materially late WSI call records its negative slack instead. All four
   are zero without a provider decision. `slot_replaced` is the number of older pictures this row's picture took the
   slot from (a newer picture was done at the slot); `slot_expired` the pictures that had no slot inside their bound
@@ -339,7 +348,7 @@ The display scans out the presented texture at the next 60 Hz vertical blank aft
 ## What we do the same and where we differ
 
 - Same: the picture is the game's own texture at its own size (2560x1440 here), raw bytes, shown at the console's
-  display times. No upscaler, no resolution override, no HDR, no frame generation, no tone mapping.
+  display times. No upscaler, no resolution override, no HDR, no tone mapping; frame generation is off by default.
 - The window scales the picture to its own size (linear) when the two differ; screenshots are the picture itself.
 - The waits for the display slots wake on the deadline (`precise-wait`, default on, within microseconds) where the
   old waits woke 0.05 to 1 ms late; `--precise-wait 0` is the old way. Measured: `#measured`.
@@ -456,6 +465,9 @@ Self-tests without a GPU or a window (`runtime/tests/test_present.c`, `--selftes
   lateness 0.001 ms precise, 0.321 ms the old way).
 - `present-slots`: the window's 60 Hz slots on a made-up clock: on time, early, late by less than a period (the next
   slot, the picture before held two periods), late by a period or more (a new phase), interval 2 and 0.
+- `present-slots-at-n`: the same at a match's rate above 60 (80 to 240 pictures a second): the console's rule at 1/N
+  present for present, `follow`'s slide of 0.25 ms at most a present, a period changed between two presents, and 1/96
+  s's whole-nanosecond step (3.8 us a minute on time, `frame-pipeline.md#pacing-above-60`).
 - `present-slot-follow`: `slot-phase = follow` on a made-up clock, and `fixed` bit for bit against the rule before it
   (`frame-pipeline.md#how-to-test-it`).
 - `present-provider-slots`, `present-slot-latency`, `present-slot-recovery`: simulated cost changes, hold-off, jitter,
@@ -467,7 +479,7 @@ The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 r
 
 ## Known problems
 
-- No exclusive full-screen mode, no window position saved (its size is: `window.md#the-size`), no output scaling
+- No window position saved (its size is: `window.md#the-size`), no output scaling
   choice: phase 6's present chain (`ARCHITECTURE.md` section 6) is not written.
 - The window's close button ends the run (after the game's answer, `window.md#closing`); there is no pause.
 
@@ -476,10 +488,13 @@ The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 r
 | File | Contents |
 |---|---|
 | `runtime/gfx/vk/vk_present_slot.c/.h` | The provider display deadlines, phase adjustment and miss accounting |
-| `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, screenshots, the frame table |
+| `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, the frame table |
+| `runtime/gfx/vk/vk_present_shot.c/.h` | screenshots: which frames, the copy to the CPU, the PNG |
+| `runtime/gfx/vk/vk_framegen.c/.h`, `vk_fg_pace.c/.h` | pictures between the game's and their times (`vk-framegen.md`) |
 | `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (`slot-phase`: the console's clock or following the game's present) and the texture's wait (`frame-pipeline.md#pacing`) |
 | `runtime/platform/platform.h` and the `plat_*` files | `plat_sleep_until`, the precise wait (`kernel.md#sleeping-until-a-deadline`) |
 | `runtime/gfx/vk/vk_present_mode.c` | the `present-mode` setting: its values, the mode picked from what a surface offers, and why |
+| `runtime/gfx/vk/vk_display_choice.c` | the `display` and `fullscreen-mode` settings (`window.md#the-monitor`) |
 | `runtime/gfx/vk/vk_window_size.c` | the `window-size` setting: its values, the drawable area it asks for, its check and its list (`window.md#the-size`) |
 | `runtime/tests/test_present.c` | the present self-tests (`#how-to-test-it`) |
 | `tools/gfx/pacing.py` | the frame-pacing figures of route runs (`#frame-pacing`) |

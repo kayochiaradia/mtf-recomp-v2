@@ -140,8 +140,7 @@ NVN_HOST(nvnQueueSubmitCommands) {
     uint32_t pending = 0;
     // The step it belongs to: the back end may leave out of a step without a picture what the next one draws again.
     // doc: docs/dev/reference/frame-pipeline.md#light-replay
-    GfxSubmit s = {.queue = q->h.serial, .step = draw_skip_step(),
-                   .no_picture = __atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE) != 0};
+    GfxSubmit s = {.queue = q->h.serial, .step = draw_skip_step(), .no_picture = draw_skip_now() != 0};
     for (int i = 0; i < n; i++) {
         const NvnRec *r = nvn_rec_of(h[i], "nvnQueueSubmitCommands");
         pending |= r->pending;

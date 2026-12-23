@@ -20,6 +20,7 @@
 
 #include "base/draw_skip.h"
 #include "base/latency.h"
+#include "base/step_limiter.h"
 #include "base/step_rate.h"
 #include "gfx_backend.h"
 #include "nvn_pace.h"
@@ -142,7 +143,7 @@ NVN_HOST(nvnWindowAcquireTexture) {
         NVN_WAIT_BEGIN();
         uint64_t t0 = plat_now_ns();
         plat_sleep_until(t0 + (at - now));   // precise-wait: kernel.md#sleeping-until-a-deadline
-        draw_skip_display_wait(plat_now_ns() - t0);   // the display's pace, not the step's work (frame-pipeline.md#policy)
+        step_limiter_display_wait(plat_now_ns() - t0);   // the display's pace, not the step's work (frame-pipeline.md#policy)
         NVN_WAIT_END();
     }
     w->next = (i + 1) % active;
@@ -192,10 +193,10 @@ static void report_one(void *rec, void *ctx) {
     (void)ctx;
     const NvnWindow *w = rec;
     const NvnPace *p = &w->pace;
-    rt_log("nvn: window %llu: %llu presents, %llu a little late (%s), %llu a period late or more (new phase)",
-           (unsigned long long)w->h.serial, (unsigned long long)w->frames, (unsigned long long)p->late,
-           nvn_pace_mode() == NVN_SLOT_FOLLOW ? "shown a target after the present" : "next slot",
-           (unsigned long long)p->phase_restarts);
+    rt_log("nvn: window %llu: %llu presents, %llu a little late (%s), %llu a period late or more (new phase), %llu "
+           "placed after steps without a picture", (unsigned long long)w->h.serial, (unsigned long long)w->frames,
+           (unsigned long long)p->late, nvn_pace_mode() == NVN_SLOT_FOLLOW ? "shown a target after the present" : "next slot",
+           (unsigned long long)p->phase_restarts, (unsigned long long)p->after_skip);
     if (p->moved_earlier || p->moved_later || p->held)
         rt_log("nvn: window %llu: slot-phase follow moved %llu slots earlier and %llu later (%+.2f ms in all), kept %llu on "
                "the grid (the game waited for their texture)", (unsigned long long)w->h.serial,

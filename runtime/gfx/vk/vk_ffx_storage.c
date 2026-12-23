@@ -15,7 +15,8 @@ static Image *owned;
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static unsigned made;
 
-static VkFormat wide(VkFormat f) {
+// doc: docs/dev/reference/vk-backend.md#fidelityfx-vulkan
+VkFormat vk_ffx_storage_wide(VkFormat f) {
     switch (f) {
     case VK_FORMAT_R8_UNORM:
     case VK_FORMAT_R16_SFLOAT: return VK_FORMAT_R32_SFLOAT;
@@ -29,7 +30,7 @@ static VkFormat wide(VkFormat f) {
 static VkResult VKAPI_CALL storage_create(VkDevice dev, const VkImageCreateInfo *info,
                                            const VkAllocationCallbacks *allocator, VkImage *out) {
     VkImageCreateInfo desc = *info;
-    if (desc.usage & VK_IMAGE_USAGE_STORAGE_BIT) desc.format = wide(desc.format);
+    if (desc.usage & VK_IMAGE_USAGE_STORAGE_BIT) desc.format = vk_ffx_storage_wide(desc.format);
     if (desc.format == info->format) return vkCreateImage(dev, info, allocator, out);
     Image *entry = malloc(sizeof *entry);
     if (!entry) return VK_ERROR_OUT_OF_HOST_MEMORY;

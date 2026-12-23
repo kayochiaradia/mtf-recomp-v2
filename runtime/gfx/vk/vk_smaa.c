@@ -5,6 +5,7 @@
 #include "base/cfg_hooks.h"
 #include "vk_exec.h"
 #include "vk_post.h"
+#include "vk_retire.h"
 #include "vk_scene.h"
 #include "smaa/AreaTex.h"
 #include "smaa/SearchTex.h"
@@ -33,14 +34,28 @@ static struct {
     uint64_t last_job;
     int attempted, applied;
 } scene;
-// The replay thread owns this choice for the whole frame, including all submissions before present.
+// The replay thread owns this state for the whole frame, including all submissions before present.
 static struct {
-    int sampled, enabled, native;
+    int native;
     VkPipe *stencil;
     VkGfxKey key;
     uint64_t volumes, replaced, applied, sources, composites, wide, shared, projected;
 } occlusion;
 static int wanted, active, before_ui, gtao;
+// The frame's choice of effects: read at its first use and kept to its picture (vk_quality_frame_end), so that the
+// scene composite and the present of one frame agree when the menu changes a setting between them. Replay thread only.
+// doc: docs/dev/reference/vk-backend.md#optional-scene-quality
+static struct { int sampled, gtao, level, early; } chosen;
+
+static void choose(void) {
+    if (chosen.sampled) return;
+    chosen.gtao = __atomic_load_n(&gtao, __ATOMIC_RELAXED);
+    chosen.level = vk_smaa_level();
+    chosen.early = chosen.level && __atomic_load_n(&before_ui, __ATOMIC_RELAXED);
+    chosen.sampled = 1;
+}
+
+void vk_quality_frame_end(void) { chosen.sampled = 0; }
 
 static void toggle(void *ctx, const char *key, const char *value) {
     (void)key;
@@ -118,9 +133,9 @@ static int programs(int level) {
     return 0;
 }
 
+// The job that last used the targets may be the one being recorded: they go when it completes, never waited for.
 static void release_work(void) {
-    if (smaa.last_job) vk_sync_wait(smaa.last_job, UINT64_MAX);
-    for (int i = 0; i < PASSES; i++) vk_post_free(&smaa.work[i]);
+    for (int i = 0; i < PASSES; i++) vk_retire_image(&smaa.work[i], smaa.last_job);
     smaa.width = smaa.height = 0;
     smaa.last_job = 0;
 }
@@ -233,9 +248,8 @@ static int smooth(VkCommandBuffer cb, VkJob *job, VkImage frame, VkImageView *vi
 }
 
 static void release_scene(void) {
-    if (scene.last_job) vk_sync_wait(scene.last_job, UINT64_MAX);
-    vk_post_free(&scene.source);
-    vk_post_free(&scene.mask);
+    vk_retire_image(&scene.source, scene.last_job);
+    vk_retire_image(&scene.mask, scene.last_job);
     scene.width = scene.height = 0;
     scene.last_job = 0;
 }
@@ -289,7 +303,6 @@ static int prepare_scene(VkRec *r, int *ao) {
 
 // doc: docs/dev/reference/vk-backend.md#optional-scene-quality
 void vk_quality_clear(VkImage depth) {
-    if (!depth) occlusion.sampled = 0;
     if (!depth || scene.depth == depth) {
         scene.zt = 0;
         occlusion.stencil = NULL;
@@ -298,11 +311,13 @@ void vk_quality_clear(VkImage depth) {
 }
 
 int vk_quality_gtao(void) {
-    if (!occlusion.sampled) {
-        occlusion.enabled = vk_scene_gtao();
-        occlusion.sampled = 1;
-    }
-    return occlusion.enabled;
+    choose();
+    return chosen.gtao;
+}
+
+int vk_quality_effects(void) {
+    choose();
+    return chosen.gtao || chosen.early;
 }
 
 static const VkTexView *scene_depth(uint32_t width, uint32_t height) {
@@ -379,7 +394,8 @@ void vk_quality_draw(VkRec *r, int composite) {
     VkRect2D sc = r->recorded_scissors[0];
     if (sc.offset.x || sc.offset.y || sc.extent.width < w || sc.extent.height < h || r->color[1] ||
         !r->post_input || (c->format != VK_FORMAT_R8G8B8A8_UNORM && c->format != VK_FORMAT_R8G8B8A8_SRGB)) return;
-    int level = !vk_scene_resolved() && vk_scene_smaa() ? vk_smaa_level() : 0;
+    choose();
+    int level = !vk_scene_resolved() && chosen.early ? chosen.level : 0;
     const VkTexView *depth = NULL;
     if (vk_quality_gtao() && !occlusion.native && r->post_input == scene.color && (!z || z->image == scene.depth))
         depth = scene_depth(w, h);
@@ -415,18 +431,18 @@ void vk_quality_draw(VkRec *r, int composite) {
     vk_exec_barrier(cb);
 }
 
-void vk_smaa_record(VkCommandBuffer cb, VkJob *job, VkImage frame, VkImageView *view, VkFormat format, uint32_t w, uint32_t h) {
-    int level = vk_scene_present_resolved() ? 0 : vk_smaa_level(), early = vk_scene_smaa();
-    if (!vk_scene_gtao() && scene.width) {
+// doc: docs/dev/reference/vk-present.md#spatial-anti-aliasing
+void vk_smaa_record(VkCommandBuffer cb, VkJob *job, VkImage picture, VkImageView *view, VkFormat format, uint32_t w,
+                    uint32_t h) {
+    choose();
+    int level = vk_scene_present_resolved() ? 0 : chosen.level, early = chosen.early;
+    if (!chosen.gtao && scene.width) {
         if (!early) release_scene();
-        else if (scene.mask.img) {
-            vk_sync_wait(scene.last_job, UINT64_MAX);
-            vk_post_free(&scene.mask);
-        }
+        else vk_retire_image(&scene.mask, scene.last_job);
     }
-    if (!vk_smaa_level() && smaa.width) release_work();
+    if (!chosen.level && smaa.width) release_work();
     if (!scene.applied) {
-        if (level && !early) smooth(cb, job, frame, view, format, w, h, level);
+        if (level && !early) smooth(cb, job, picture, view, format, w, h, level);
         else __atomic_store_n(&active, OFF, __ATOMIC_RELAXED);
     }
     scene.applied = 0;
@@ -443,6 +459,7 @@ void vk_smaa_stop(void) {
         rt_log("vk scene: GTAO used the matching projection for %llu of %llu composites",
                (unsigned long long)occlusion.projected, (unsigned long long)occlusion.applied);
     memset(&occlusion, 0, sizeof occlusion);
+    chosen.sampled = 0;
     release_scene();
     vkDestroyPipeline(g_vk.dev, scene.filter, NULL);
     vkDestroyPipeline(g_vk.dev, scene.ao, NULL);

@@ -144,9 +144,11 @@ static void synthetic(Cpu *cpu) {
     CHECK(!strcmp(vk_upscale_auto(0x1002), "fsr"));
     CHECK(!strcmp(vk_upscale_auto(0x8086), "xess"));
     CHECK(!strcmp(vk_upscale_auto(0), "game"));
-    CHECK(!vk_upscale_allowed(0x10de, "xess") && !vk_upscale_allowed(0x8086, "dlss"));
+    // FSR and XeSS are offered on any GPU whose probe of the vendor's own library succeeds (capability, not maker:
+    // AGENTS.md "Every GPU"); DLSS's NGX runs on NVIDIA's driver only. vk-backend.md#the-upscaler-row
+    CHECK(vk_upscale_allowed(0x10de, "xess") && !vk_upscale_allowed(0x8086, "dlss"));
     CHECK(vk_upscale_allowed(0x10de, "dlss") && vk_upscale_allowed(0x8086, "xess"));
-    CHECK(vk_upscale_allowed(0x1002, "fsr") && !vk_upscale_allowed(0x1002, "xess"));
+    CHECK(vk_upscale_allowed(0x1002, "fsr") && vk_upscale_allowed(0x1002, "xess"));
     CHECK(vk_upscale_allowed(0x10de, "fsr") && vk_upscale_allowed(0x8086, "fsr"));
 
     const char *names[] = {"native", "quality", "balanced", "performance", "ultra-performance"};

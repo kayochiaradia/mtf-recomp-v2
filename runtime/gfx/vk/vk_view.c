@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "vk_record.h"
 #include "vk_view.h"
 
 ViewSurface vk_view_surface(const VkTexView *v, VkRect2D rect) {
@@ -207,7 +208,10 @@ static int evaluate(ViewSession *s, ViewHistory *h, const ViewProvider *p, VkCom
     if (reset) p->reset(h->state);
     if (p->pending && p->pending(h->state)) { s->pending++; h->seen = 1; return 0; }
     h->last_submission = v->submission;
-    if (p->evaluate(h->state, cb, v)) {
+    vk_record_hold(cb);   // the provider records with entry points of its own
+    int ok = p->evaluate(h->state, cb, v);
+    vk_record_release(cb);
+    if (ok) {
         h->seen = h->evaluated = 1;
         return 1;
     }

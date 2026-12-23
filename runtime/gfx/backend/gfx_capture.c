@@ -337,6 +337,8 @@ static void c_write_texels(const GfxTexels *t) { texels(t, 1), g_in->write_texel
 static uint64_t c_fence(void) { return g_in->fence(); }
 static uint64_t c_completed(void) { return g_in->completed(); }
 static int c_wait(uint64_t v, uint64_t t) { return g_in->wait(v, t); }
+static uint64_t c_released(void) { return g_in->released(); }
+static int c_wait_released(uint64_t v, uint64_t t) { return g_in->wait_released(v, t); }
 static uint64_t c_present_cost(void) { return g_in->present_cost ? g_in->present_cost() : 0; }
 
 static void c_finish(void) {
@@ -351,7 +353,8 @@ static GfxBackend g_cap = {
     .name = "capture",
     .device = c_device, .pool = c_pool, .map = c_map, .texview = c_texview, .texture_registered = c_texture_registered,
     .sampler = c_sampler, .shader = c_shader, .program = c_program,
-    .submit = c_submit, .fence = c_fence, .completed = c_completed, .wait = c_wait, .present = c_present,
+    .submit = c_submit, .fence = c_fence, .completed = c_completed, .wait = c_wait,
+    .released = c_released, .wait_released = c_wait_released, .present = c_present,
     .read_texels = c_read_texels, .write_texels = c_write_texels, .host_write = c_host_write, .finish = c_finish,
     .present_cost = c_present_cost,
 };

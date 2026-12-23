@@ -55,7 +55,7 @@ int vk_scene_ao_metrics(const SceneFrame *view, VkImage depth, uint32_t w, uint3
 // After bindings, before the pass: +1 to evaluate before this reader, -1 if a scaled fallback ran.
 // Both require rebinding. Inside the view this can also jitter the viewport.
 int vk_scene_draw(VkRec *r, const VkPipe *p, const VkGfxKey *k);
-int vk_scene_dispatch(VkRec *r);           // the same for a dispatch: 1 ends the view before it
+int vk_scene_dispatch(VkRec *r);           // the same for a dispatch: +1 ends the view before it, -1 a fallback ran
 void vk_scene_evaluate(VkRec *r);          // closes the pass and runs the view's GPU work and its consumer
 void vk_scene_present(void);               // the frame's end, at each present
 void vk_scene_retired(VkImage image);      // invalidate only a view using retired storage

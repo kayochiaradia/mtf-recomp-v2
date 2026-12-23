@@ -68,6 +68,7 @@ uint64_t nvn_pace_follow(NvnPace *p, uint64_t now, int interval, uint64_t target
 
 // doc: docs/dev/reference/frame-pipeline.md#pacing-after-steps-without-a-picture
 uint64_t nvn_pace_after_skip(NvnPace *p, uint64_t now, int interval, uint64_t target) {
+    p->after_skip++;
     if (!interval) return p->phase = now;
     if (!p->phase) return p->phase = now + target;
     uint64_t want = p->phase + (uint64_t)interval * period(p);

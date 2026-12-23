@@ -15,8 +15,9 @@ void vk_tex_prefetch_stop(void);
 // Guest threads (the front end's calls, through vk_backend.c).
 void vk_tex_prefetch_registered(uint32_t id, const NvnTexView *v);   // nvnTexturePoolRegisterTexture
 // A new view can announce a small depth target before its first use. A helper binds an empty image.
-// The replay thread takes ownership only if its ordinary creation parameters match exactly.
-void vk_tex_prefetch_depth(const NvnTexView *v);
+// The replay thread takes ownership only if its ordinary creation parameters match exactly. stored: the view's storage
+// already has an image (counted: a hint its own storage will not take).
+void vk_tex_prefetch_depth(const NvnTexView *v, int stored);
 int vk_tex_take_depth(const VkImageCreateInfo *ci, VkImage *image, VkAlloc *memory);
 // A pool made (noted) or finalized: its textures leave the queue; a thread reading its memory for one (a helper, or
 // the replay thread making an image ahead) is waited for, so the game frees nothing that is being read. Textures in
@@ -49,7 +50,8 @@ typedef struct {
     uint64_t cap_waits, vram_paused, budget_stops;    // helper waits at the cap; presents paused (VRAM); budget ends
     uint64_t pool_waits, pool_wait_ns;                // finalizes that waited for a reader
     uint64_t helpers;                                 // helper threads started
-    uint64_t depth_queued, depth_made, depth_taken, depth_missed, depth_expired, depth_failed;
+    uint64_t depth_queued, depth_made, depth_taken, depth_missed, depth_expired, depth_failed, depth_stored;
+    uint64_t depth_no_room, depth_no_vram;   // of depth_failed: the reserve's cap was used up; past the GPU's budget
     uint64_t depth_held, depth_peak;
 } VkTexPrefetchCounts;
 void vk_tex_prefetch_counts(VkTexPrefetchCounts *out);
