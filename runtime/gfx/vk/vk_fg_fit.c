@@ -196,6 +196,7 @@ int vk_fg_fit_step(VkFgFit *f, double real, double asked, double gen, int two) {
         } else if (f->n * asked >= TRIAL_MS) {
             enter(f, ST_HOLD, f->level);
             f->held_from = f->clock;
+            if (iv <= f->off_iv) f->off_iv = 0;   // they fit here, so also in the longer interval they were given up at
             f->next = f->level < VK_FG_FIT_FULL ? f->clock + f->wait : 0;
         }
         break;

@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "自動",
   "setting.present-mode.choice.auto.help": "使用 VRR 時，自動模式會選擇 FIFO。固定更新率下：顯示卡驅動程式支援時為「開啟，最新畫面」；否則為「開啟」，但延遲送達的畫面會立即顯示；再不支援則為「開啟」。",
   "setting.framegen.label": "畫格生成",
-  "setting.framegen.help": "在遊戲畫面之間顯示生成的畫面，讓高更新率螢幕上的動作更流暢。操作會略有延遲，移動中的細小部分可能會模糊。適用於任何顯示卡。",
+  "setting.framegen.help": "在遊戲畫面之間顯示生成的畫面，讓高更新率螢幕上的動作更流暢。操作會略有延遲，移動中的細小部分可能會模糊。適用於任何顯示卡。高於 60 時，比賽最多以螢幕更新率的一半執行，為生成的畫面留出空間。",
   "setting.framegen.choice.auto.help": "依螢幕更新率能容納的數量使用，最多 4x。",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

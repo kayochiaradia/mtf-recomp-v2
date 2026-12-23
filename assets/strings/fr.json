@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automatique",
   "setting.present-mode.choice.auto.help": "Avec le VRR, le mode automatique utilise FIFO. À fréquence fixe : « Activé, dernière image » si votre pilote graphique le propose ; sinon « Activé », avec affichage immédiat d’une image en retard ; sinon « Activé ».",
   "setting.framegen.label": "Génération d’images",
-  "setting.framegen.help": "Affiche des images créées entre celles du jeu pour un mouvement plus fluide sur les écrans rapides. Ajoute un léger délai aux commandes, et les petits détails peuvent devenir flous en mouvement. Fonctionne avec toutes les cartes graphiques.",
+  "setting.framegen.help": "Affiche des images créées entre celles du jeu pour un mouvement plus fluide sur les écrans rapides. Ajoute un léger délai aux commandes, et les petits détails peuvent devenir flous en mouvement. Fonctionne avec toutes les cartes graphiques. Au-delà de 60, le match tourne au plus à la moitié de la fréquence de l’écran pour leur laisser la place.",
   "setting.framegen.choice.auto.help": "Utilise autant d’images que la fréquence de l’écran le permet, jusqu’à 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

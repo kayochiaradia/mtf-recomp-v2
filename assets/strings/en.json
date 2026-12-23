@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automatic",
   "setting.present-mode.choice.auto.help": "With VRR, Automatic uses FIFO. At fixed refresh: On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On.",
   "setting.framegen.label": "Frame generation",
-  "setting.framegen.help": "Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card.",
+  "setting.framegen.help": "Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs at half the display's rate or less to leave room for them.",
   "setting.framegen.choice.auto.help": "Uses as many pictures as fit the display's refresh rate, up to 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

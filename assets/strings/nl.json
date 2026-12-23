@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automatisch",
   "setting.present-mode.choice.auto.help": "Met VRR gebruikt Automatisch FIFO. Bij een vaste verversingssnelheid: Aan, nieuwste beeld als de driver van je videokaart dat biedt; anders Aan, waarbij een te laat beeld meteen wordt getoond; anders Aan.",
   "setting.framegen.label": "Beeldgeneratie",
-  "setting.framegen.help": "Toont extra beelden tussen de beelden van het spel, voor vloeiendere beweging op snelle schermen. De besturing reageert iets later en kleine details kunnen in beweging vervagen. Werkt met elke grafische kaart.",
+  "setting.framegen.help": "Toont extra beelden tussen de beelden van het spel, voor vloeiendere beweging op snelle schermen. De besturing reageert iets later en kleine details kunnen in beweging vervagen. Werkt met elke grafische kaart. Boven 60 draait de wedstrijd op hoogstens de helft van de schermfrequentie, zodat ze erbij passen.",
   "setting.framegen.choice.auto.help": "Gebruikt zoveel beelden als bij de verversingssnelheid van het scherm passen, tot 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

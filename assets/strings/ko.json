@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "자동",
   "setting.present-mode.choice.auto.help": "VRR 사용 시 자동 모드는 FIFO를 사용합니다. 고정 주사율일 때: 그래픽 드라이버가 지원하면 '켬, 최신 프레임', 아니면 늦은 프레임을 즉시 표시하는 '켬', 그것도 아니면 '켬'을 사용합니다.",
   "setting.framegen.label": "프레임 생성",
-  "setting.framegen.help": "게임 프레임 사이에 만든 화면을 표시하여 빠른 디스플레이에서 움직임을 더 부드럽게 합니다. 조작 반응이 조금 늦어지고, 움직이는 작은 부분이 흐려질 수 있습니다. 모든 그래픽 카드에서 작동합니다.",
+  "setting.framegen.help": "게임 프레임 사이에 만든 화면을 표시하여 빠른 디스플레이에서 움직임을 더 부드럽게 합니다. 조작 반응이 조금 늦어지고, 움직이는 작은 부분이 흐려질 수 있습니다. 모든 그래픽 카드에서 작동합니다. 60을 넘으면 만든 이미지를 넣을 수 있도록 경기는 화면 주사율의 절반 이하로 실행됩니다.",
   "setting.framegen.choice.auto.help": "화면 주사율에 맞는 만큼 사용하며 최대 4x입니다.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

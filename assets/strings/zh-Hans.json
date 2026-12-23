@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "自动",
   "setting.present-mode.choice.auto.help": "使用 VRR 时，自动模式会选择 FIFO。固定刷新率下：显卡驱动程序支持时为“开启，最新画面”；否则为“开启”，并立即显示迟到的画面；再不支持则为“开启”。",
   "setting.framegen.label": "帧生成",
-  "setting.framegen.help": "在游戏画面之间显示生成的画面，让高刷新率屏幕上的动作更流畅。操作会略有延迟，移动中的细小部分可能会模糊。适用于任何显卡。",
+  "setting.framegen.help": "在游戏画面之间显示生成的画面，让高刷新率屏幕上的动作更流畅。操作会略有延迟，移动中的细小部分可能会模糊。适用于任何显卡。高于 60 时，比赛最多以屏幕刷新率的一半运行，为生成的画面留出空间。",
   "setting.framegen.choice.auto.help": "按屏幕刷新率能容纳的数量使用，最多 4x。",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

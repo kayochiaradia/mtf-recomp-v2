@@ -31,9 +31,22 @@ frame on the GPU. The overlay is drawn on each after the generation: the menu an
 `framegen` = `auto`, 2, 3 or 4 is the most pictures per game frame, the game's included. What is shown is at most what
 the display's refresh rate holds at the game's rate (2 % over, so 60 on 119.88 Hz counts as 2) and what the swapchain has
 images for (`vk_fg_factor`). A lower number applies at once. A higher one waits for 30 frames that all allow it, so a
-game near the limit does not switch on and off. The game's rate is the median of its last five present intervals.
+game near the limit does not switch on and off. The game's rate is the median of its last five present intervals, and no
+faster than the one it was asked for (`vk_fg_steady`): at 82 on 164.55 Hz a median 2 % early would leave no room, and
+most of a match went by without made pictures (2026-12-23).
 When the display cannot hold a second picture (60 on 60 Hz, 85 on 164.55 Hz) none is made and nothing is spent.
 With an unknown refresh rate `auto` is 2.
+
+### The game's rate
+
+A made picture needs a refresh of its own. A match at the display's rate leaves none, so with a high `frame-rate-cap`
+frame generation did nothing in matches and said nothing (2026-12-23: cap 165 on 164.55 Hz, 110 to 164 fps, pictures
+made only where the game ran at 60). So while it is on, the match runs at most at the display's rate over the factor
+(`step_settings_framegen`, `step_settings_share`): 82 on 164.55 Hz, 120 on 240 Hz with `auto` or 2, 80 with 3, 60 with 4.
+`auto` counts as 2 here, the most real pictures that still leave room; it makes more where the game is slower. The rate
+is never under 60: a factor that does not fit there gives way to the next lower one (3 and 4 on 164.55 Hz: 2, at 82).
+A display that has no room even at 60 (100 Hz), a GPU without what the generator needs, and a cap of 60 or 30 change
+nothing. The present thread tells `step_settings.c` at each picture, so a change in the menu applies at once.
 
 ### When the GPU has no time
 
@@ -117,8 +130,7 @@ At 60 making a picture took 0.78 ms (median, 95 % within 1.10 ms). Not measured:
 - Text and thin outlines that slide over the court (a message box coming in) get ragged edges in the made pictures.
 - A small fast object (the ball at the net) that moves further than its own size over a detailed background can blur or
   flicker in the made pictures: the search has one vector per 16x16 pixels.
-- At rates the display holds less than twice (85 on 164.55 Hz) nothing is made. Capping the game (`frame-rate-cap` 80
-  or below there) lets 2x fit.
+- With it on, the match takes half the display's steps a second or fewer: the controls answer later than at the full rate.
 
 ## Code files
 

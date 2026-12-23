@@ -66,17 +66,18 @@ Default: On. Takes effect at once. In `settings.toml`: `present-mode`.
 | Automatic | With VRR, Automatic uses FIFO. At fixed refresh: On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
 
 **Frame generation** Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little
-delay to the controls, and small details can blur while they move. Works on any graphics card.
+delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs
+at half the display's rate or less to leave room for them.
 
 Default: Off. Takes effect at once. In `settings.toml`: `framegen`.
 
 | Choice | What it does |
 |---|---|
-| Off | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
+| Off | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs at half the display's rate or less to leave room for them. |
 | Automatic | Uses as many pictures as fit the display's refresh rate, up to 4x. |
-| 2x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
-| 3x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
-| 4x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
+| 2x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs at half the display's rate or less to leave room for them. |
+| 3x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs at half the display's rate or less to leave room for them. |
+| 4x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs at half the display's rate or less to leave room for them. |
 
 **Display with VRR** Automatic keeps fixed-display timing when the system cannot confirm VRR. Choose Yes if VRR is
 active on this display.

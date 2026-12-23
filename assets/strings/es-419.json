@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automática",
   "setting.present-mode.choice.auto.help": "Con VRR, Automático usa FIFO. Con frecuencia fija: Activada con el cuadro más reciente si el controlador gráfico lo admite; si no, activada mostrando de inmediato los cuadros que llegan tarde; si tampoco, activada.",
   "setting.framegen.label": "Generación de cuadros",
-  "setting.framegen.help": "Muestra imágenes creadas entre los cuadros del juego para que el movimiento sea más fluido en pantallas rápidas. Agrega un pequeño retraso a los controles y los detalles pequeños pueden verse borrosos en movimiento. Funciona con cualquier tarjeta gráfica.",
+  "setting.framegen.help": "Muestra imágenes creadas entre los cuadros del juego para que el movimiento sea más fluido en pantallas rápidas. Agrega un pequeño retraso a los controles y los detalles pequeños pueden verse borrosos en movimiento. Funciona con cualquier tarjeta gráfica. Por encima de 60, el partido va como máximo a la mitad de la frecuencia de la pantalla para dejarles espacio.",
   "setting.framegen.choice.auto.help": "Usa tantas imágenes como permita la frecuencia de la pantalla, hasta 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

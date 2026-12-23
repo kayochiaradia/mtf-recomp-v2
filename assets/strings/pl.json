@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automatycznie",
   "setting.present-mode.choice.auto.help": "Przy aktywnym VRR tryb automatyczny używa FIFO. Przy stałym odświeżaniu: Włączona, najnowsza klatka, jeśli sterownik karty graficznej oferuje ten tryb; w przeciwnym razie Włączona z natychmiastowym wyświetlaniem spóźnionej klatki; w ostateczności Włączona.",
   "setting.framegen.label": "Generowanie klatek",
-  "setting.framegen.help": "Wyświetla obrazy utworzone między klatkami gry, aby ruch na szybkich ekranach był płynniejszy. Nieco opóźnia sterowanie, a drobne szczegóły mogą się rozmywać w ruchu. Działa z każdą kartą graficzną.",
+  "setting.framegen.help": "Wyświetla obrazy utworzone między klatkami gry, aby ruch na szybkich ekranach był płynniejszy. Nieco opóźnia sterowanie, a drobne szczegóły mogą się rozmywać w ruchu. Działa z każdą kartą graficzną. Powyżej 60 mecz działa najwyżej z połową częstotliwości ekranu, aby się zmieściły.",
   "setting.framegen.choice.auto.help": "Używa tylu obrazów, na ile pozwala częstotliwość odświeżania ekranu, maksymalnie 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automatico",
   "setting.present-mode.choice.auto.help": "Con VRR la modalità automatica usa FIFO. Con frequenza fissa: Attivato, più recente, se il driver video lo offre; altrimenti Attivato, con un'immagine in ritardo mostrata subito; altrimenti Attivato.",
   "setting.framegen.label": "Generazione di fotogrammi",
-  "setting.framegen.help": "Mostra immagini create tra i fotogrammi del gioco per un movimento più fluido sugli schermi veloci. Aggiunge un leggero ritardo ai comandi e i piccoli dettagli possono risultare sfocati in movimento. Funziona con qualsiasi scheda grafica.",
+  "setting.framegen.help": "Mostra immagini create tra i fotogrammi del gioco per un movimento più fluido sugli schermi veloci. Aggiunge un leggero ritardo ai comandi e i piccoli dettagli possono risultare sfocati in movimento. Funziona con qualsiasi scheda grafica. Oltre 60, la partita va al massimo a metà della frequenza dello schermo per lasciare loro spazio.",
   "setting.framegen.choice.auto.help": "Usa tutte le immagini consentite dalla frequenza dello schermo, fino a 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

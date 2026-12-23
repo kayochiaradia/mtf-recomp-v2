@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "自動",
   "setting.present-mode.choice.auto.help": "VRR 使用時は自動で FIFO を使います。固定周期の場合：グラフィックドライバーが対応していれば「ON・最新フレーム」になります。対応していなければ、遅れたフレームだけはすぐに表示するON、それも使えなければ「ON」になります。",
   "setting.framegen.label": "フレーム生成",
-  "setting.framegen.help": "ゲームのフレームの間に作成した画像を表示し、高速な画面で動きをなめらかにします。操作の反応がわずかに遅れ、動いている細かい部分がぼやけることがあります。どのグラフィックカードでも使えます。",
+  "setting.framegen.help": "ゲームのフレームの間に作成した画像を表示し、高速な画面で動きをなめらかにします。操作の反応がわずかに遅れ、動いている細かい部分がぼやけることがあります。どのグラフィックカードでも使えます。60を超える設定では、生成画像の分を空けるため、試合は画面のリフレッシュレートの半分以下で動きます。",
   "setting.framegen.choice.auto.help": "画面のリフレッシュレートに収まる枚数を使います（最大4x）。",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

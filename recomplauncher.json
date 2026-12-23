@@ -221,7 +221,7 @@
       "id": "framegen",
       "label": "Frame generation",
       "group": "Display",
-      "help": "Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card.",
+      "help": "Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs at half the display's rate or less to leave room for them.",
       "choices": [
         {
           "label": "Off",

@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automático",
   "setting.present-mode.choice.auto.help": "Com VRR, o modo automático usa FIFO. Com taxa de atualização fixa: Ligado, última imagem, quando o driver de vídeo oferece; senão Ligado, com uma imagem atrasada mostrada na hora; senão Ligado.",
   "setting.framegen.label": "Geração de quadros",
-  "setting.framegen.help": "Mostra imagens criadas entre os quadros do jogo, para um movimento mais fluido em telas rápidas. Acrescenta um pequeno atraso aos controles, e detalhes pequenos podem borrar em movimento. Funciona em qualquer placa de vídeo.",
+  "setting.framegen.help": "Mostra imagens criadas entre os quadros do jogo, para um movimento mais fluido em telas rápidas. Acrescenta um pequeno atraso aos controles, e detalhes pequenos podem borrar em movimento. Funciona em qualquer placa de vídeo. Acima de 60, a partida roda no máximo à metade da taxa da tela, para sobrar espaço para elas.",
   "setting.framegen.choice.auto.help": "Usa quantas imagens couberem na taxa de atualização da tela, até 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

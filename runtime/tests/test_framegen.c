@@ -47,6 +47,15 @@ static void t_rate(Cpu *c) {
         for (int k = 0; k < 40; k++) n = vk_fg_factor(&r, rows[i].want, interval, rows[i].mhz, rows[i].room);
         CHECK_EQ(n, rows[i].n);
     }
+    // 82 a second on 164.55 Hz has two refreshes with 2 % to spare: pictures presented 3 % early keep them
+    VkFgRate steady = {0};
+    unsigned least = VK_FG_MAX;
+    for (int k = 0; k < 400; k++) {
+        unsigned n = vk_fg_factor(&steady, 2, vk_fg_steady(k / 7 % 2 ? 11830000 : 12300000, 12195122), 164550, 4);
+        if (k > 40 && n < least) least = n;
+    }
+    CHECK_EQ(least, 2);
+    CHECK_EQ(vk_fg_steady(0, 12195122), 0);
     // 80 and 85 a second on 164.55 Hz by turns: 2x fits only the first, and it is not switched on and off
     VkFgRate r = {0};
     unsigned changes = 0, was = 1;
@@ -133,6 +142,16 @@ static void t_fit(Cpu *c) {
     VkFgFit f;                                         // one hitch is not the generation's
     vk_fg_fit_reset(&f);
     for (int i = 0; i < 600; i++) CHECK_EQ(vk_fg_fit_step(&f, i == 300 ? 80 : 16.67, 16.67, 3, 1), VK_FG_FIT_FULL);
+    // A load that ends during the test is blamed on them at 60. Once they held at 82, a match that goes to 60 for a
+    // moment and back keeps them.
+    vk_fg_fit_reset(&f);
+    for (int i = 0; i < 400 && f.level != VK_FG_FIT_OFF; i++) vk_fg_fit_step(&f, 30, 16.67, 3, 0);
+    CHECK_EQ(f.level, VK_FG_FIT_OFF);
+    for (int i = 0; i < 40; i++) vk_fg_fit_step(&f, 16.67, 16.67, 0, 0);
+    for (int i = 0; i < 1000; i++) vk_fg_fit_step(&f, 12.2, 12.2, 1, 0);
+    CHECK_EQ(f.level, VK_FG_FIT_FULL);
+    for (int i = 0; i < 40; i++) CHECK_EQ(vk_fg_fit_step(&f, 16.67, 16.67, 1, 0), VK_FG_FIT_FULL);
+    for (int i = 0; i < 40; i++) CHECK_EQ(vk_fg_fit_step(&f, 12.2, 12.2, 1, 0), VK_FG_FIT_FULL);
 }
 
 // ---- on the GPU

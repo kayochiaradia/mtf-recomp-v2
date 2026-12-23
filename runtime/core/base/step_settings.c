@@ -19,6 +19,7 @@ static int g_realtime = -1, g_cap = -1;
 static int g_session;   // atomic: step_settings_session
 static int g_away;      // atomic: background-30
 static int g_display;   // atomic: whole pictures a second the display shows with V-Sync (0: no limit)
+static int g_shared;    // atomic: the same with room for made pictures beside each of the game's (0: none are made)
 
 static int speed_setting(void) { return !strcmp(cfg_choice("game-speed"), "realtime"); }
 static int cap_setting(void) { return atoi(cfg_choice("frame-rate-cap")); }
@@ -35,6 +36,7 @@ int step_settings_cap(void) {
     int c = __atomic_load_n(&g_cap, __ATOMIC_RELAXED);
     if (c < 0) __atomic_store_n(&g_cap, c = cap_setting(), __ATOMIC_RELAXED);
     c = step_settings_limited(c, __atomic_load_n(&g_display, __ATOMIC_RELAXED));
+    c = step_settings_limited(c, __atomic_load_n(&g_shared, __ATOMIC_RELAXED));
     if (c > 60 && __atomic_load_n(&g_session, __ATOMIC_RELAXED)) c = 60;
     if (!__atomic_load_n(&g_away, __ATOMIC_RELAXED)) return c;
     PlatWindowState w = {0};
@@ -63,6 +65,25 @@ void step_settings_display(uint32_t refresh_mhz) {
     if (now != step_settings_limited(cap, was))
         rt_log("frame-rate-cap %d: the match at %d steps a second (%s)", cap, now,
                now < cap ? "what this display shows with V-Sync" : "nothing here limits it");
+}
+
+// doc: docs/dev/reference/vk-framegen.md#the-games-rate
+int step_settings_share(uint32_t refresh_mhz, int pictures) {
+    for (int n = pictures; n > 1; n--)   // 2 % over, as vk_fg_factor: 60 on 119.88 Hz has two refreshes
+        if ((uint64_t)refresh_mhz * 102 / 100 >= 60000ull * (uint64_t)n) {
+            int hz = (int)(refresh_mhz / 1000 / (uint32_t)n);
+            return hz > 60 ? hz : 60;
+        }
+    return 0;
+}
+
+// doc: docs/dev/reference/vk-framegen.md#the-games-rate
+void step_settings_framegen(uint32_t refresh_mhz, int pictures) {
+    int hz = step_settings_share(refresh_mhz, pictures), was = __atomic_exchange_n(&g_shared, hz, __ATOMIC_RELAXED);
+    int cap = __atomic_load_n(&g_cap, __ATOMIC_RELAXED);
+    if (hz == was || cap <= 60) return;
+    if (hz) rt_log("frame-rate-cap %d: the match at most at %d steps a second (room for frame generation's pictures)", cap, hz);
+    else rt_log("frame-rate-cap %d: frame generation no longer limits it", cap);
 }
 
 // Read once, by the limiter's thread (the game's main thread).

@@ -13,6 +13,7 @@ typedef struct { VkImage img; VkFormat fmt; uint32_t w, h; } VkFgPicture;   // i
 unsigned vk_framegen_record(VkCommandBuffer cb, const VkFgPicture *game, unsigned factor);
 int vk_framegen_cut(void);                   // after the wait: the two pictures are not one motion; show the game's alone
 VkFgPicture vk_framegen_made(unsigned k);    // k = 0.. in the order they are shown
+int vk_framegen_unable(void);                // the GPU lacks something or memory: none will be made
 void vk_framegen_reset(void);                // the next picture starts a new pair (frames missing, a replay, off)
 void vk_framegen_stop(void);                 // nothing of it is in flight
 void vk_framegen_stats_log(void);

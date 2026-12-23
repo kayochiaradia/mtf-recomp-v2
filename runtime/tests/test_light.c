@@ -197,6 +197,19 @@ static void t_scope(Cpu *c) {
     CHECK_EQ(step_settings_cap(), 60);
     step_settings_display(0);
     CHECK_EQ(step_settings_cap(), 240);
+    // Frame generation leaves its pictures refreshes: a whole part of the display's rate, never under 60.
+    CHECK_EQ(step_settings_share(164550, 2), 82);
+    CHECK_EQ(step_settings_share(164550, 4), 82);   // three do not fit at 60: the two that do
+    CHECK_EQ(step_settings_share(240000, 3), 80);
+    CHECK_EQ(step_settings_share(240000, 4), 60);
+    CHECK_EQ(step_settings_share(119880, 2), 60);
+    CHECK_EQ(step_settings_share(100000, 4), 0);    // no room at 60: the game keeps its own rate
+    CHECK_EQ(step_settings_share(0, 4), 0);
+    CHECK_EQ(step_settings_share(240000, 0), 0);
+    step_settings_framegen(164550, 2);
+    CHECK_EQ(step_settings_cap(), 82);
+    step_settings_framegen(164550, 0);
+    CHECK_EQ(step_settings_cap(), 240);
     // background-30: a cap of 30 while a window is open without the focus, nothing else
     CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "background-30"), "1", why, sizeof why), CFG_SET_DONE);
     CHECK_EQ(step_settings_cap(), 240);   // no window here

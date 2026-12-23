@@ -662,6 +662,11 @@ typedef struct {
 // The pictures of one game frame in the order they are shown: the made ones, then the game's.
 typedef struct { Slot picture[VK_FG_MAX]; uint32_t image[VK_FG_MAX]; unsigned n; uint64_t step; } Group;
 
+// The time between two pictures the game was asked for.
+static uint64_t asked_ns(const Slot *s) {
+    return (s->period_ns ? s->period_ns : NVN_PERIOD_NS) * (uint64_t)(s->interval > 1 ? s->interval : 1);
+}
+
 // auto's factor for this frame: at most full, less while the GPU has no time for the made pictures.
 // doc: docs/dev/reference/vk-framegen.md#when-the-gpu-has-no-time
 static unsigned factor_fits(const Slot *s, unsigned full) {
@@ -671,7 +676,7 @@ static unsigned factor_fits(const Slot *s, unsigned full) {
         vk_fg_fit_gap(&g_fg_fit.rule);
         return full;
     }
-    double asked = (double)(s->period_ns ? s->period_ns : NVN_PERIOD_NS) * (s->interval > 1 ? s->interval : 1) / 1e6;
+    double asked = (double)asked_ns(s) / 1e6;
     int was = g_fg_fit.rule.level, now = vk_fg_fit_step(&g_fg_fit.rule, real / 1e6, asked, g_fg_fit.gen_ms, full > 2);
     if (now != was)
         rt_log("vk framegen: auto makes %s (%s; the game's frame %.2f ms of %.2f, %.2f without, making them %.2f ms)",
@@ -681,10 +686,20 @@ static unsigned factor_fits(const Slot *s, unsigned full) {
     return now == VK_FG_FIT_OFF ? 1 : now == VK_FG_FIT_TWO ? 2 : full;
 }
 
+// The match's rate leaves the made pictures their refreshes: the game's own come first in vk_fg_factor, and at the
+// display's rate none would ever be made. auto asks for one between two of the game's; more come where the game is slower.
+// doc: docs/dev/reference/vk-framegen.md#the-games-rate
+static void framegen_room(int want) {
+    int pictures = want == VK_FG_AUTO ? 2 : want;
+    if (pictures > (int)g_fg_room) pictures = (int)g_fg_room;
+    step_settings_framegen(g_display.refresh_mhz, vk_framegen_unable() ? 0 : pictures);
+}
+
 // The pictures between the frame before and this one, made and waited for. doc: docs/dev/reference/vk-framegen.md
 static void generate(const Slot *s, Group *g, ShowTimes *times) {
     int want = __atomic_load_n(&g_fg_want, __ATOMIC_ACQUIRE);
-    uint64_t interval = want && !s->replay ? vk_fg_interval(&g_fg_interval, s->t_presented) : 0;
+    framegen_room(want);
+    uint64_t interval = want && !s->replay ? vk_fg_steady(vk_fg_interval(&g_fg_interval, s->t_presented), asked_ns(s)) : 0;
     unsigned factor = vk_fg_factor(&g_fg_rate, want, interval, g_display.refresh_mhz, g_fg_room);
     if (want == VK_FG_AUTO) factor = factor_fits(s, factor);
     g->n = 1;

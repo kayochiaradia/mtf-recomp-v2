@@ -85,7 +85,7 @@
   "setting.present-mode.choice.auto": "Automatisch",
   "setting.present-mode.choice.auto.help": "Mit VRR verwendet die Automatik FIFO. Bei fester Bildwiederholrate: „An, neuestes Bild“, wenn dein Grafiktreiber es anbietet; sonst „An“, wobei ein verspätetes Bild sofort gezeigt wird; sonst „An“.",
   "setting.framegen.label": "Bildgenerierung",
-  "setting.framegen.help": "Zeigt zusätzliche Bilder zwischen den Bildern des Spiels, damit Bewegungen auf schnellen Bildschirmen flüssiger wirken. Die Steuerung reagiert dadurch etwas später, und kleine Details können in Bewegung verschwimmen. Funktioniert mit jeder Grafikkarte.",
+  "setting.framegen.help": "Zeigt zusätzliche Bilder zwischen den Bildern des Spiels, damit Bewegungen auf schnellen Bildschirmen flüssiger wirken. Die Steuerung reagiert dadurch etwas später, und kleine Details können in Bewegung verschwimmen. Funktioniert mit jeder Grafikkarte. Über 60 läuft das Match höchstens mit der halben Bildwiederholrate, damit sie Platz haben.",
   "setting.framegen.choice.auto.help": "Nutzt so viele Bilder, wie zur Bildwiederholrate des Bildschirms passen, höchstens 4x.",
   "setting.framegen.choice.2": "2x",
   "setting.framegen.choice.3": "3x",

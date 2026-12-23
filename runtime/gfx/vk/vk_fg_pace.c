@@ -36,6 +36,9 @@ uint64_t vk_fg_interval(VkFgInterval *i, uint64_t t) {
     return sorted[n / 2];
 }
 
+// doc: docs/dev/reference/vk-framegen.md#the-games-rate
+uint64_t vk_fg_steady(uint64_t interval, uint64_t asked) { return interval && interval < asked ? asked : interval; }
+
 uint64_t vk_fg_last_step(const VkFgInterval *i) {
     return i->count ? i->step[(i->count - 1) % (sizeof i->step / sizeof *i->step)] : 0;
 }

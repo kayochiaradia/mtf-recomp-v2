@@ -42,6 +42,9 @@ faster than the game. It works on any graphics card and with any upscaling metho
 - **Automatic** makes as many pictures as fit your display: 2x for a game at 60 on a 120 to 165 Hz display.
 - **2x**, **3x** and **4x** set the most. Fewer are made when the display cannot show them, and none on a 60 Hz display
   with the game at 60.
+- Made pictures need room on the display. With a **frame rate cap** above 60 the match then runs at most at half your
+  display's rate: 82 on a 165 Hz display, shown as 164. If your PC holds the full rate on its own, leave frame
+  generation off: real pictures answer faster and look cleaner.
 - The controls answer a little later (about 8 ms at 60 with 2x), and small fast things such as the ball can blur.
 - The performance monitor keeps showing the game's own rate, with the factor beside it: **60 FPS ×2** is 120 on screen.
 

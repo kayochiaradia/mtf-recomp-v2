@@ -238,6 +238,8 @@ VkFgPicture vk_framegen_made(unsigned k) {
     return (VkFgPicture){fg.made[k].img, VK_FORMAT_R8G8B8A8_UNORM, fg.w, fg.h};
 }
 
+int vk_framegen_unable(void) { return (fg.tried && !fg.ready) || fg.failed_w; }
+
 void vk_framegen_reset(void) { fg.have_last = 0; }
 
 void vk_framegen_stop(void) {

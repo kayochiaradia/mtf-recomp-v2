@@ -14,6 +14,8 @@ typedef struct {
 // The game's frame interval after a frame presented at t (the median of the last five), 0 until three are known. A gap
 // over 100 ms (loading, pause) or a clock that went back starts over.
 uint64_t vk_fg_interval(VkFgInterval *i, uint64_t t);
+// That interval, at least the one the game was asked for: a few pictures early are not a faster game. 0 stays 0.
+uint64_t vk_fg_steady(uint64_t interval, uint64_t asked);
 uint64_t vk_fg_last_step(const VkFgInterval *i);   // the last interval itself, 0 after a start over
 
 typedef struct { unsigned now, held; } VkFgRate;
