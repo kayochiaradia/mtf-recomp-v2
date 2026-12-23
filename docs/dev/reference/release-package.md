@@ -7,14 +7,14 @@ or the Vulkan SDK can install the game. `tools/release/make_release.py` assemble
 
 ```
 uv run python tools/build/build.py
-uv run python tools/release/make_release.py --zip      # build/release/MTF Recomp and its .zip
+uv run python tools/release/make_release.py --zip      # build/release/MTF Recomp Setup and its .zip
 ```
 
 ## What it holds
 
 | In the package | From | Trimmed to |
 |---|---|---|
-| `MTF-Setup.exe`, `MTF Recomp.exe`, `SDL3.dll` and the optional DLLs, `kit/`, `fonts/`, `brand/`, `pipeline-states.txt` | `build/` | what [setup installs](setup-program.md#package-layout) |
+| `MTF-Setup.exe`, `files/MTF Recomp.exe`, `SDL3.dll` and the optional DLLs, `kit/`, `fonts/`, `brand/`, `pipeline-states.txt` | `build/` | what [setup installs](setup-program.md#package-layout) |
 | `recomp/`, `sm86/`, `tools/setup`, `prepare`, `build`, `shaders`, `survey`, `gfx`, `assets/vendor-runtimes.json` | the files git lists | code, tables and licences |
 | `tools/python/` | the CPython `uv` runs, with numpy | no tests, Tk, IDLE, pip |
 | `tools/llvm/` | llvm-mingw | clang and lld for x86-64 Windows C: no C++ headers, no other target |
@@ -22,6 +22,9 @@ uv run python tools/release/make_release.py --zip      # build/release/MTF Recom
 | `recomplauncher.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | the checkout | |
 
 Each third-party tool goes with its own licence file.
+
+`MTF-Setup.exe` is the one program at the top. The launcher waits in `files/` and appears at the top of an installation,
+which in turn has no setup program: a package with both looked like an installed game with a leftover installer.
 
 ## What it never holds
 

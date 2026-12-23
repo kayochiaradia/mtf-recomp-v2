@@ -6,6 +6,7 @@ import ast
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools.release import make_release as mr
 
@@ -36,6 +37,13 @@ class Package(unittest.TestCase):
                     if last in ours and last not in have or not known:
                         lacking.add(f"{name}: {module}")
         self.assertEqual(lacking, set())
+
+    def test_setup_is_the_only_program_a_player_sees(self):
+        nothing = mock.patch.object(mr, "sources", return_value=([], []))
+        with nothing, mock.patch.object(Path, "exists", return_value=True):
+            names = [name for _, name in mr.program_items()]
+        self.assertEqual([n for n in names if n.endswith(".exe") and "/" not in n], [mr.SETUP])
+        self.assertIn(f"files/{mr.LAUNCHER}", names)
 
     def test_a_file_of_the_game_is_refused(self):
         mr.refuse_game_files([(Path("a"), "kit/kit.json")])

@@ -1,7 +1,8 @@
 # Installing MTF Recomp
 
 Open **MTF-Setup.exe** on Windows or **mtf-setup** on Linux from the extracted release.
-Keep the package together so setup can find its interpreter, tools and runtime files.
+Keep the package together so setup can find its interpreter, tools and runtime files. The game goes to a folder of its
+own, without the setup program: once installed you can delete the package, and extract it again to update or repair.
 
 1. The first page has everything. Setup looks for your decrypted copy of the game in your Downloads, Desktop, Documents
    and Games folders and at the top of each drive, and checks it. If it finds none, drop your `.nup` file or the dump

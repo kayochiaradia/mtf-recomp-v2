@@ -8,7 +8,7 @@ ignored) and the build outputs named below one by one.
 doc: docs/dev/reference/release-package.md
 
 Usage: uv run python tools/release/make_release.py [--out FOLDER] [--zip] [--clang PATH]
-  --out    the package's folder, new or empty (default build/release/MTF Recomp)
+  --out    the package's folder, new or empty (default build/release/MTF Recomp Setup)
   --zip    also FOLDER.zip beside it
   --clang  llvm-mingw's clang (default: the one tools/build/build.py uses)
 Before it: uv run python tools/build/build.py (the kit, the DLLs, the launcher and the setup program).
@@ -39,9 +39,11 @@ from tools.setup.dev_install import sources  # noqa: E402
 CODE = ("recomp", "sm86", "tools/setup", "tools/prepare", "tools/build", "tools/shaders",
         "tools/survey", "tools/gfx", "assets/vendor-runtimes.json")  # fmt: skip
 # Checks and builds only a developer runs, some with packages a player's Python lacks (tests/test_release.py).
-DEVELOPER = {f"tools/build/{n}.py" for n in ("build", "deps", "link_check", "launcher_exe")} | {
+DEVELOPER = {f"tools/build/{n}.py" for n in ("build", "deps", "link_check", "launcher_exe", "pgo")} | {
     f"tools/survey/{n}.py" for n in ("imports", "nvn_driver", "nvn_probe_check", "sf_proxies", "surface")}  # fmt: skip
 CODE_SUFFIXES = {".py", ".json", ".toml", ".tsv", ".txt", ".bin", ".xz", ".gz", ".csv", ".glsl", ".def", ".ver"}
+# The launcher waits in files/ (launcher/setup/src/payload.rs `FILES`): at the top the package would look installed.
+SETUP, LAUNCHER = "MTF-Setup.exe", "MTF Recomp.exe"
 DOCUMENTS = ("LICENSE", "THIRD_PARTY_NOTICES.md", "recomplauncher.json")
 # CPython: the standard library without what no step imports.
 PYTHON_SKIP = {"test", "idlelib", "tkinter", "turtledemo", "ensurepip", "site-packages", "__pycache__", "venv",
@@ -80,7 +82,8 @@ def code_items() -> Items:
 
 def program_items() -> Items:
     items, missing = sources("windows")
-    items += [(ROOT / "build" / n, n) for n in ("MTF Recomp.exe", "MTF-Setup.exe", "brand")]
+    items += [(ROOT / "build" / n, n) for n in (SETUP, "brand")]
+    items.append((ROOT / "build" / LAUNCHER, f"files/{LAUNCHER}"))
     items += [(ROOT / n, n) for n in DOCUMENTS]
     missing += [f"{p} (tools/build/build.py makes it)" for p, _ in items if not p.exists() and str(p) not in
                 " ".join(missing)]  # fmt: skip
@@ -194,7 +197,7 @@ def zip_folder(dest: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--out", type=Path, default=ROOT / "build" / "release" / "MTF Recomp")
+    ap.add_argument("--out", type=Path, default=ROOT / "build" / "release" / "MTF Recomp Setup")
     ap.add_argument("--zip", action="store_true")
     ap.add_argument("--clang")
     a = ap.parse_args(argv)

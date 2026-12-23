@@ -22,7 +22,9 @@ impl Package {
         fs::create_dir(p.join("kit")).unwrap();
         fs::create_dir(p.join("fonts")).unwrap();
         fs::create_dir(p.join("brand")).unwrap();
-        for name in [payload::LAUNCHER, "pipeline-states.txt", "SDL3.dll"] {
+        fs::create_dir(p.join("files")).unwrap();
+        fs::write(p.join("files").join(payload::LAUNCHER), "launcher").unwrap();
+        for name in ["pipeline-states.txt", "SDL3.dll"] {
             fs::write(p.join(name), name).unwrap();
         }
         fs::copy(env!("CARGO_BIN_EXE_mtf-setup"), p.join("setup-bin")).unwrap();
@@ -101,12 +103,42 @@ fn prepare_restores_the_launchers_execute_bit() {
     let p = Package::new();
     let dest = p.0.join("dest");
     let launcher = dest.join(payload::LAUNCHER);
-    fs::set_permissions(p.0.join(payload::LAUNCHER), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(p.0.join("files").join(payload::LAUNCHER), fs::Permissions::from_mode(0o755)).unwrap();
     let run = || p.cmd().args(["--prepare", "--install"]).arg(&dest).output().unwrap();
     assert!(run().status.success());
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(run().status.success());
     assert_ne!(fs::metadata(launcher).unwrap().permissions().mode() & 0o100, 0);
+}
+
+/// The launcher shows up only where the game is installed, and the setup program is not copied there.
+#[test]
+fn an_installation_has_the_launcher_and_no_setup_program() {
+    let p = Package::new();
+    let dest = p.0.join("dest");
+    assert!(p.cmd().args(["--prepare", "--install"]).arg(&dest).output().unwrap().status.success());
+    let mut names: Vec<_> =
+        fs::read_dir(&dest).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    let mut expected = [
+        ".mtf-setup.lock",
+        payload::LAUNCHER,
+        "SDL3.dll",
+        "brand",
+        "fonts",
+        "kit",
+        INSTALL_MARKER,
+        "pipeline-states.txt",
+        "recompdata",
+    ];
+    expected.sort_unstable();
+    if cfg!(windows) {
+        assert_eq!(names, expected);
+    }
+    assert!(!p.0.join(payload::LAUNCHER).exists());
+    // a RecompLauncher prepares the game in the package's own folder and starts the launcher at its top
+    assert!(p.cmd().arg("--prepare").output().unwrap().status.success());
+    assert_eq!(fs::read_to_string(p.0.join(payload::LAUNCHER)).unwrap(), "launcher");
 }
 
 #[test]

@@ -6,16 +6,26 @@ use mtf_launcher_core::install::INSTALL_MARKER;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 pub const LAUNCHER: &str = if cfg!(windows) { "MTF Recomp.exe" } else { "mtf-launcher" };
 const LOCK: &str = ".mtf-setup.lock";
+/// Where the package keeps the launcher: at its top it would look like an installed game beside the setup program.
+const FILES: &str = "files";
 
 pub fn claim(dest: &Path) -> Result<File, Failure> {
     fs::create_dir_all(dest)?;
-    let f = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dest.join(LOCK))?;
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 2;
+        options.attributes(FILE_ATTRIBUTE_HIDDEN); // on Linux the dot hides it
+    }
+    let f = options.open(dest.join(LOCK))?;
     match f.try_lock() {
         Ok(()) => Ok(f),
         Err(fs::TryLockError::WouldBlock) => Err(Failure::new("in-use", dest.display(), 123)),
@@ -99,16 +109,31 @@ fn copy_file(src: &Path, dst: &Path, permissions: fs::Permissions, stop: &Atomic
     Ok(())
 }
 
-pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failure> {
-    copying(stop)?;
-    let marker = dest.join(INSTALL_MARKER);
-    let same = root.canonicalize()? == dest.canonicalize()?;
-    if !same && !marker.is_file() {
+/// Refuses a folder with someone else's files: a destination is new, empty (but for the lock) or an installation.
+pub fn check(dest: &Path) -> Result<(), Failure> {
+    if dest.is_dir() && !dest.join(INSTALL_MARKER).is_file() {
         for entry in fs::read_dir(dest)? {
             if entry?.file_name() != LOCK {
                 return Err(Failure::new("nonempty", dest.display(), 111));
             }
         }
+    }
+    Ok(())
+}
+
+/// A payload file's place in the package; a checkout's build folder has the launcher at its top.
+fn source(root: &Path, name: &str) -> PathBuf {
+    let kept = root.join(FILES).join(name);
+    if name == LAUNCHER && kept.is_file() { kept } else { root.join(name) }
+}
+
+/// Copies the payload. `dest` may be the package itself: a RecompLauncher prepares the game where it unpacked it.
+pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failure> {
+    copying(stop)?;
+    let marker = dest.join(INSTALL_MARKER);
+    let same = root.canonicalize()? == dest.canonicalize()?;
+    if !same {
+        check(dest)?;
     }
     let mut files = vec![LAUNCHER, "kit", "fonts", "brand", "pipeline-states.txt"];
     if cfg!(windows) {
@@ -120,7 +145,7 @@ pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failur
         }
     }
     for name in &files {
-        if !root.join(name).exists() {
+        if !source(root, name).exists() {
             return Err(Failure::new("tool-missing", root.join(name).display(), 111));
         }
     }
@@ -128,7 +153,7 @@ pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failur
         // A destination inside one of the payload's own folders is refused before anything is written to it.
         let into = dest.canonicalize()?;
         for name in &files {
-            if into.starts_with(root.join(name).canonicalize()?) {
+            if into.starts_with(source(root, name).canonicalize()?) {
                 return Err(Failure::new("nonempty", dest.display(), 111));
             }
         }
@@ -136,9 +161,10 @@ pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failur
     if !marker.is_file() {
         File::create_new(&marker)?;
     }
-    if !same {
-        for name in files {
-            copy(&root.join(name), &dest.join(name), stop)?;
+    for name in files {
+        let from = source(root, name);
+        if !same || from != root.join(name) {
+            copy(&from, &dest.join(name), stop)?;
         }
     }
     Ok(())

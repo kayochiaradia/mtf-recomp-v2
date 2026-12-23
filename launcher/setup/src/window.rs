@@ -133,6 +133,14 @@ struct Window {
 }
 impl Window {
     fn work(&mut self, w: Work) {
+        // told on the first page, before the lock is written there; the package's own folder is one of those refused
+        if w == Work::Location
+            && let Err(error) = payload::check(&self.opts.install)
+        {
+            self.m.begin(w);
+            self.m.finish(Err(error));
+            return;
+        }
         if matches!(w, Work::Location | Work::Install) && self.location_lock.is_none() {
             match payload::claim(&self.opts.install) {
                 Ok(lock) => self.location_lock = Some(lock),
@@ -475,6 +483,13 @@ emit('done',result='ok',exit=0)
             clipboard: None,
         };
         w.work(Work::Welcome);
+        settle(&mut w, &rx);
+        let dest = w.opts.install.clone();
+        w.action("location", root.display().to_string()).unwrap();
+        settle(&mut w, &rx);
+        assert_eq!(w.m.location.issue.as_deref(), Some("nonempty"), "the package's own folder is no installation");
+        assert!(!w.m.ready() && w.m.page == Page::Prepare);
+        w.action("location", dest.display().to_string()).unwrap();
         settle(&mut w, &rx);
         assert!(w.m.ready(), "the copy and the folder are checked without a click");
         assert_eq!(w.opts.game.as_deref(), Some(Path::new("verified.nup")));

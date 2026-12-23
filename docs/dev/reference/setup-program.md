@@ -6,6 +6,8 @@ MTF-Setup prepares one x86-64-v3 installation. The launcher starts the installed
 
 ## Package layout
 
+The launcher is in `files/` ([why](release-package.md#what-it-holds)); a checkout has it beside setup in `build/`.
+
 Linux setup recognises both LunarG's `libshaderc_shared.so.1` and Ubuntu's `libshaderc.so.1`.
 The preflight accepts the same two validators as the translator, the shared SPIRV-Tools
 library or the `spirv-val` program. The compiler remains required. Test with
@@ -63,7 +65,10 @@ checkpoint, then terminates its tree.
 `--prepare` relays bytes directly to stdout and flushes each read, including partial lines. Scratch files go under the data folder.
 An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
 
-`--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts, brand pictures and runtime files under a per-install lock. The destination must be empty (but for that lock) or carry the install marker, and must not lie inside one of the package's own folders; otherwise exit 111 (`nonempty`) before anything is written to it, the marker included. The compiler and Vulkan tools come from the package beside setup. Identical destination files keep their timestamps. Window cancellation also interrupts payload comparison and copying between blocks.
+`--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts, brand pictures and runtime files under a per-install lock. The destination must be empty (but for that lock) or carry the install marker, and must not lie inside one of the package's own folders; otherwise exit 111 (`nonempty`) before anything is written to it, the marker included. The setup program itself is not
+copied: repairing or updating is done from the package. Only `--prepare` without `--install` may use the package's own
+folder, as RecompLauncher does; the window refuses it on the first page like any folder with other files. The lock file
+(`.mtf-setup.lock`) stays, hidden. The compiler and Vulkan tools come from the package beside setup. Identical destination files keep their timestamps. Window cancellation also interrupts payload comparison and copying between blocks.
 
 ## The window
 
