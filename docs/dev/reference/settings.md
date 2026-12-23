@@ -285,6 +285,16 @@ and one on the row's default (a PC without the capability gets the default). In 
 omits choices and rules marked `launcher = false`, including engine-specific names. Its portable choices are
 Game original, Off and Automatic. The game performs the final check on the selected Vulkan device.
 
+### The facts file
+
+The launcher shows the same rows without opening a graphics driver, so the game leaves it what it found:
+`pc-facts.tsv` beside `settings.toml`, written 5 s after the window opens (`cfg_facts.c`, called by
+`runtime/app/desktop.c`), when every module has answered its capability. Tab-separated lines: `facts 1` (the format),
+`capability <name> <0|1>` for each capability of the table, `gpus <value> <name>` for each graphics card,
+and the same with `displays` and `display-modes`. The launcher
+ignores a file of another format, goes by the installed upscaler libraries while there is none, and treats `gamepad` as always there: one may be connected at any time. It is
+information, not a setting: deleting it only makes the launcher offer less until the next run.
+
 ### When a row is shown
 
 All of a row's `visible` rules must hold. A setting rule reads the other setting's shown value (a waiting change
@@ -386,7 +396,7 @@ that reason; the texts say which value is the console's.
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
 | `config-dir` | `MTF_CONFIG_DIR` | `build/config` | the folder of `settings.toml` (with `RECOMPLAUNCHER_DATA`: above) |
-| `game-speed` | `MTF_GAME_SPEED` | `per-frame` | Display / Sync. Draw every picture (`per-frame`: the console's rule at the step's rate) or keep match speed when drawing falls behind (`realtime`: above 60 the match's rate steps down first, then pictures are left out). |
+| `game-speed` | `MTF_GAME_SPEED` | `realtime` | Display / Sync. Draw every picture (`per-frame`: the console's rule at the step's rate) or keep match speed when drawing falls behind (`realtime`: above 60 the match's rate steps down first, then pictures are left out). |
 | `frame-rate-cap` | `MTF_FRAME_RATE_CAP` | `60` | Display / Sync. Limit the game to 30 or 60 drawn pictures per second, or (experimental) run a match at a rate above 60 from the row's list, a picture each step (`frame-pipeline.md#step-rate`). |
 
 Every option, with its `--help` line, is in `cfg_table.toml`; the player settings are in `docs/user/settings.md`.
@@ -453,7 +463,7 @@ What each setting's proof is, and what is not proven yet: `docs/tested/settings.
 ## Code files
 
 `runtime/core/base/cfg_table.toml` (the table), `cfg_table.h`, `cfg_table.c` (generated), `cfg_hooks.h`,
-`cfg_file.c/.h` (the TOML subset), `cfg_store.c/.h` (layers, the file, hooks), `cfg_menu.c/.h` (the menu's
+`cfg_file.c/.h` (the TOML subset), `cfg_store.c/.h` (layers, the file, hooks), `cfg_facts.c/.h` (what the PC has, for the launcher), `cfg_menu.c/.h` (the menu's
 interface), `cfg.c/.h` (the run's store and the reads every module makes); `runtime/input/npad.c`, `input.c` and
 `runtime/core/kernel/kern_ipc.c` (appliers and checks); `tools/settings/` (the generator); `assets/strings/`;
 `runtime/tests/test_settings.c`, `tests/test_settings.py`; the languages: `assets/strings/languages.tsv`,

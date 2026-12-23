@@ -127,6 +127,23 @@ void plat_file_close(PlatFile *f) {
     free(f);
 }
 
+PlatFile *plat_file_lock(const char *path, int *taken) {
+    *taken = 0;
+    wchar_t *w = wide(path);
+    PlatFile *f = w ? malloc(sizeof *f) : NULL;
+    if (f) {
+        // shared with nobody; gone with its handle, so nothing is left beside the save
+        f->h = CreateFileW(w, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        if (f->h == INVALID_HANDLE_VALUE) {
+            *taken = GetLastError() == ERROR_SHARING_VIOLATION;
+            free(f);
+            f = NULL;
+        }
+    }
+    free(w);
+    return f;
+}
+
 uint8_t *plat_file_read(const char *path, uint64_t *size) {
     PlatFile *f = plat_file_open(path);
     if (!f) return NULL;

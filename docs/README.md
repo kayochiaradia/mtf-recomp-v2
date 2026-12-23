@@ -8,7 +8,7 @@ from it; counts measured on it are fine.
 | `coverage.tsv` | One row per name the game uses (symbol, kind, namespace, state, where, test, note); `kind` is `import` (the names the game imports, generated and merged by `tools/coverage/make.py`), `svc` (the kernel's SVCs), `ipc` (a service command the host answers: `<interface>#<command id>`, the port name as namespace), later `nvn`. Checked by `tools/gate.py`. |
 | `system-surface.tsv` | One row per command the SDK's clients can send on the services the game may open (service, interface, command, name, request, game, host): whether the game's imports lead to it and whether this host answers it. Written by `tools/survey/surface.py`; the gate keeps `name` and `host` true (`dev/reference/system-surface.md`). |
 | `dev/` | For developers: `setup.md` (from nothing to the boot on this machine), `developing.md` (the everyday loop: build, self-tests, run, measure, debug), `symptoms.md` (fixed bugs: what was seen, first check, cause, fix), `reference/` (one page per subject) and `game/` (what was learnt about the game, as facts). |
-| `dev/reference/launcher.md` | (launcher stage 1) `MTF Recomp.exe`, the program the player double-clicks, in Rust (`launcher/`): the two layouts, the processor, what it passes, one instance and the job object, what the game reports, the messages, building and testing. |
+| `dev/reference/launcher.md` | `MTF Recomp.exe`, the program the player double-clicks, in Rust (`launcher/`): its window with the game's settings, the two layouts, the processor, what it passes, one instance and the job object, what the game reports, the messages, building and testing. |
 | `dev/reference/lifter.md` | The lifter (AArch64 to C): discovery, instruction classes, memory order, pointer authentication, MTE, system registers, traps, spin waits; the coverage tool, the differential test, the compile check. |
 | `dev/reference/layout.md` | Module bases, the NSO and NRO kinds behind one loader, the NRO slot, lifting one module alone, the generated-file marker. |
 | `dev/reference/build.md` | (phase 3) The build, the one CPU level (x86-64-v3, decision 0016) and the start-up check, 64-bit Windows 10/11 only, running and exit codes, options, build times. |
@@ -22,12 +22,14 @@ from it; counts measured on it are fine.
 | `dev/reference/nro-module.md` | (phase 4) The NRO lifted and mapped at run time: setup order, its hash, mapping, the host's rtld, RoModule. |
 | `dev/reference/fs.md` | (phase 4) Blob readers, the RomFS image, save file systems, fs results. |
 | `dev/reference/archive-42.md` | (phase 4) The archive `42` read through a block index and a side file; measurements. |
+| `dev/reference/mods.md` | The player's mods: loose files over the ones inside `42`; the archive's table and scrambling, how the game is pointed at them, the launcher's page. |
 | `dev/reference/saves.md` | (phase 4) Saves as host folders with atomic commits; the user account. |
 | `dev/reference/nvn-objects.md` | (phase 5a) The NVN2 front end: object model, procedure kinds and the driver survey, device information, memory pools, descriptors, textures, programs. |
 | `dev/reference/frame-pipeline.md` | (phase 5a) Recorded commands, command buffers, queues, syncs, presenting at 60 Hz, measuring a run. |
 | `dev/reference/gfx-backend.md` | (phase 5a) The back-end interface, the null back end, capture files and their reader. |
 | `dev/reference/vi.md` | (phase 5a) `nv::` and `nn::vi` as SDK overrides: the graphics system's start, the display and its layers. |
 | `dev/reference/input.md` | (phase 5a) hid: shared memory, sampling, devices, pad scripts, the service. |
+| `dev/reference/switch2-bluetooth.md` | Switch 2 controllers over Bluetooth LE: the protocol, the session, the transport on Windows and Linux, how to test. |
 | `dev/reference/audio.md` | (phase 5a2) `aud:u` served by the SDK's own renderer server on the system process, what it leaves out, `auddmg:u`, the ADSP at `nn::audio::dsp`, the speaker layout. |
 | `dev/reference/audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
 | `dev/reference/amiibo.md` | (phase 10) `nfp:user`'s tag source, the amiibo dump, the per-figure record, presenting a virtual amiibo. |

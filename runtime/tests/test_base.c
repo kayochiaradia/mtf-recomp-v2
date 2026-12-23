@@ -102,6 +102,7 @@ static void rw_holder(void *arg) {
 
 static void t_rwlock(Cpu *c) {
     (void)c;
+    CHECK(plat_power_full());
     static PlatRwLock l;   // zero: ready
     plat_rw_lock_shared(&l);
     CHECK(!plat_rw_trylock(&l));

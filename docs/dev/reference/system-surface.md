@@ -159,6 +159,9 @@ host without Nintendo's servers should give, service by service.
 
 ## What we do the same and where we differ
 
+For the current host status use [the live table](../../system-surface.tsv). The network services including
+`ldn:u` and `ngc:u` have since been registered. See [local multiplayer](network.md#local-play).
+
 As of the survey of 2026-12-07 (main at `8266fea`), for the services the NPDM allows:
 
 | Service | Interfaces | Commands | `yes` | `indirect` | `open` | Answered | Missing that the game leads to |

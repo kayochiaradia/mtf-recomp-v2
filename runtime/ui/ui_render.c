@@ -248,7 +248,7 @@ int ui_render_pages(const char *dir, char *why, size_t cap) {
             ui_menu_act(&m, (UiAct){UI_ACT_TAB, t, 0}, 0);
         }
     }
-    static const char *const LINKED[][2] = {{"controls", "players"}, {"controls", "keys"}, {"game", "amiibo"},
+    static const char *const LINKED[][2] = {{"controls", "players"}, {"controls", "keys"}, {"controls", "pad-buttons"}, {"game", "amiibo"},
                                             {"interface", "about"}};
     for (unsigned i = 0; i < sizeof LINKED / sizeof LINKED[0]; i++) {
         for (int t = 0; t < m.ntabs; t++)

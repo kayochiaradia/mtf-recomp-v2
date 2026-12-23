@@ -20,6 +20,9 @@ then enters the guest entry with `x0 = arg` and `sp = stack_top`. Thread ids sta
 guest thread that returns from its entry function ends the process (exit 71): on the console it would run into the
 SDK's own exit path, which never returns.
 
+The new thread starts with its creator's FPCR (rounding, flush to zero, default NaN), as Horizon's CreateThread gives
+it (mkw-recomp's commit 18c377b4 names the kernel's CloneFpuStatus); the test `threads` checks it with FZ set.
+
 During game startup, `boot_game` asks the kernel to release the calling thread's virtual core during IPC.
 One unpacker needs the same core as the main thread to read its startup record before that record is reused.
 The first successful NRO mapping ends this rule. Subsequent requests follow the player's `ipc-yield` value.
@@ -379,6 +382,20 @@ the application's cores. Its threads share the one host process with the game, s
 `nn::os` and heap state through the SDK's code (the console keeps them apart); what the transfer memory checks need
 (another process than the owner) is kept.
 
+### The process priority
+
+Windows gives a core to the highest priority thread that is ready. With other programs keeping every core busy at the
+same priority as the game, each of the game's threads waits its turn, and a picture needs several of them one after
+the other. While the game's window has the keyboard focus the whole process runs above normal
+(`ABOVE_NORMAL_PRIORITY_CLASS`), and at normal as soon as the focus leaves (`plat_priority_policy`, in
+`plat_win32_window.c` beside the focus's count). Raising only the threads that draw gained about half as much: the
+game's own threads still waited (`../../research/match-frame-rate-20261222.md#every-core-busy`). A class the player
+set (Task Manager, a shortcut) is left alone. `cpu-priority`: `focus` (default), `normal`, `always` (measurements in a
+window without the focus). Not done: high or real-time, which can starve the system's own input and sound threads.
+
+On Linux an ordinary user cannot go above normal (a nice value under 0 needs a privilege), so nothing is asked for.
+Self-test: `cpu-priority` (a window given and taken the focus).
+
 ## What the console does
 
 Horizon schedules each core by priority with round-robin among equals, preempts on a timer and on wake-ups, and
@@ -424,6 +441,7 @@ for 20 boots of the earlier path, none of which crashed.
 `ipc-yield` (default 1, 0 keeps the core through requests after unpacking), `thread-start-wait`
 (default 1000 ms: StartThread's bound; 0 returns at once, the earlier behaviour), `thread-start-delay` (development:
 every new host thread sleeps this many ms first, default 0), `timeout`, `hang`, `trace-svc` (`build.md#options`).
+`cpu-priority` (default `focus`): [the process priority](#the-process-priority).
 `wait-stats` (default off) enables the [wait counters](#wait-counters) at kernel startup.
 `mutex-spin` (default 0 µs) sets the [polling budget](#mutex-spin) at the same point. It works independently of
 `wait-stats`. The optional `mutex-spin-handoff` switch (**Poll during mutex handover**) needs a nonzero

@@ -8,6 +8,7 @@
 #include <mstcpip.h>
 #include <mswsock.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef SIO_UDP_CONNRESET
@@ -70,6 +71,31 @@ int plat_socket_open(int type, int protocol, PlatSocket *out) {
 void plat_socket_close(PlatSocket s) { closesocket(NATIVE(s)); }
 
 // doc: docs/dev/reference/network.md#local-sockets
+int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
+    ULONG size = 0;
+    if (GetAdaptersInfo(NULL, &size) != ERROR_BUFFER_OVERFLOW) return 0;
+    IP_ADAPTER_INFO *list = malloc(size);
+    if (!list) return 0;
+    int best = 0;
+    if (GetAdaptersInfo(list, &size) == NO_ERROR) {
+        for (IP_ADAPTER_INFO *i = list; i; i = i->Next) {
+            int score = strcmp(i->GatewayList.IpAddress.String, "0.0.0.0") ? 2 : 1;
+            for (IP_ADDR_STRING *a = &i->IpAddressList; a; a = a->Next) {
+                IN_ADDR addr, net;
+                if (InetPtonA(AF_INET, a->IpAddress.String, &addr) != 1 ||
+                    InetPtonA(AF_INET, a->IpMask.String, &net) != 1 || !net.s_addr) continue;
+                uint32_t local = ntohl(addr.s_addr);
+                if (!local || local >> 24 == 127 || (preferred && local != preferred) || score <= best) continue;
+                *ip = local;
+                *mask = ntohl(net.s_addr);
+                best = score;
+            }
+        }
+    }
+    free(list);
+    return best != 0;
+}
+
 // The only addresses a game socket may reach: loopback, broadcast, and what the routing table says is on a link of this
 // PC (a direct route that is not the default one). Everything else is "network unreachable", as on a console with no
 // internet; no packet of the game reaches a host beyond the LAN.
@@ -163,7 +189,7 @@ int plat_socket_poll(PlatSocket s, int events, int ms) {
 }
 int plat_socket_option(PlatSocket s, int set, int level, int name, int *value) {
     static const struct { int guest, host; } options[] = {
-        {4, SO_REUSEADDR}, {8, SO_KEEPALIVE}, {0x20, SO_BROADCAST}, {0x1001, SO_SNDBUF},
+        {0x200, SO_REUSEADDR}, {4, SO_REUSEADDR}, {8, SO_KEEPALIVE}, {0x20, SO_BROADCAST}, {0x1001, SO_SNDBUF},
         {0x1002, SO_RCVBUF}, {0x1007, SO_ERROR}, {0x1008, SO_TYPE},
     };
     int opt = -1;

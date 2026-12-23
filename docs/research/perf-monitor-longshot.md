@@ -76,14 +76,14 @@ each element of Longshot's counter as its source sets it, and whether v2's match
 
 | Element | Longshot | v2 |
 |---|---|---|
-| Legend rows | 6 points under the graph, 16 points each: Game, Renderer, "Waiting on", then indented 10 points Game's main thread, Render thread, GPU fence, GPU present, then Pacing | matches; the values show "-" (not measured: below) |
+| Legend rows | 6 points under the graph, 16 points each: Game, Renderer, "Waiting on", then indented 10 points Game's main thread, Render thread, GPU fence, GPU present, then Pacing | differs (2026-12-22): four rows, Renderer, GPU time, Game waits for GPU, Game to display, the ones v2 measures (below) |
 | Dots | 6-point squares, radius 2 points, the parts' colours #60a0e8, #a0c8f5, #386cc4, #a884e6, #e8483c, #f69682, #787878 | matches |
 | Names and values | names 12 points in the soft colour, 1 point lower; values 13 points, right-aligned | matches |
 | Render thread lane | a "Render thread" heading and its parts, only when the renderer has a render thread measured | matches: not drawn (not measured: below) |
-| GPU | a "GPU" heading (#ffffffc8), "in parallel" right in the dim colour; "GPU time  X ms  N%" (N: the GPU's time of the frame time, at most 100) | matches |
+| GPU | a "GPU" heading (#ffffffc8), "in parallel" right in the dim colour; "GPU time  X ms  N%" (N: the GPU's time of the frame time, at most 100) | differs: a row of the parts, without the heading |
 | Shaders built, Draws left out | a rule (#ffffff28, 3 points down, 6 points of room), then the two in halves (the left value 8 points short of the middle), red when above 0, dim at 0, over 4 s | matches |
 | Translations | the legend translated (pt-BR: Jogo, Renderizador, Aguardando, Thread principal do jogo, ...) | matches, the same Portuguese words |
-| Dev grid | a rule; VRAM a row of its own; then pairs: Textures and Uploads, Draws and Dispatches, Passes and Skipped, Slot waits and Submits, Write-backs and Pipelines; a line too wide for a half (past half the graph less 8 points; back at 0.85 of it) takes a whole row | matches |
+| Dev grid | a rule; VRAM a row of its own; then pairs: Textures and Uploads, Draws and Dispatches, Passes and Skipped, Slot waits and Submits, Write-backs and Pipelines; a line too wide for a half (past half the graph less 8 points; back at 0.85 of it) takes a whole row | differs: no Slot waits and Submits |
 | Dev formats | VRAM "X of Y GB" (GiB, what the process uses of the driver's budget, red when over); Textures "N, X GB"; Draws, Dispatches, Passes, Skipped a frame; Uploads "X MB/s"; Pipelines the total; Slot waits, Submits "X.XX ms"; Write-backs "X MB" a frame; "-" at a first reading or after 2 s away; Skipped red when not 0 | matches |
 | The PC's RAM and CPU | none | differs: two rows of their own under VRAM (where Longshot puts its "NR VRAM" row), the owner's later requirement that the monitor show the PC's own memory and processor: "RAM  X GB, PC Y of Z GB" and "CPU  N% of M logical CPUs" (`../dev/reference/perf-monitor.md#the-sources`) |
 | Footer | at Dev: the version, the CPU, the GPU, the driver, then the render lines; 12 points in the soft colour at the corner's edge; lines dropped when the column is taller than the window | matches |
@@ -131,7 +131,8 @@ Linux "not available") with its own row, and a difference from Longshot's layout
 
 ## What v2 does not measure, and what it would take
 
-Each shows "-" in its place, as Longshot shows a figure it does not have.
+Until 2026-12-22 each showed "-" in its place, as Longshot shows a figure it does not have: eleven texts that never
+changed. They are gone, and the parts v2 measured already for its frame table took their place. What is left:
 
 - **The frame's parts** (Game, Renderer, the four waits, Pacing): each present would need the frame's time split by
   where it went: the game thread's own work, the back end's recording, the game thread's waits by kind (on its other

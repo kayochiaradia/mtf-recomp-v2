@@ -20,15 +20,20 @@ typedef enum {
     CFG_CAP_FSR,            // FSR's own probe says it can run here (owner: runtime/gfx/vk, vk_upscale.c)
     CFG_CAP_XESS,           // optional Intel XeSS-SR Vulkan runtime
     CFG_CAP_UPSCALE_AUTO,   // the GPU maker's temporal engine is ready
+    CFG_CAP_SEVERAL_DISPLAYS,   // more than one monitor is on (runtime/gfx/vk, vk_display_choice.c)
+    CFG_CAP_DISPLAY_MODES,  // full screen can change the monitor's mode: Windows (the same)
     CFG_CAP_REFLEX_BOOST,   // Reflex available on the current swapchain
     CFG_CAP_COUNT
 } CfgCapability;
+extern const char *const CFG_CAPABILITY_NAMES[CFG_CAP_COUNT];   // the table's names, in this order (cfg_table.c)
 
 // Lists of values only this PC knows, offered after a row's own choices (cfg_table.toml's [[list]]).
 typedef enum {
     CFG_LIST_GPUS,          // the GPUs that can draw the game: value their number, name the device's (runtime/gfx/vk)
     CFG_LIST_CONTROLLERS,   // the controllers connected: value their identity, name the device's (runtime/input)
     CFG_LIST_WINDOW_SIZE_NOW, // the window's size when it is none of the row's (a drag's): "WxH" (runtime/gfx/vk)
+    CFG_LIST_DISPLAYS,      // the monitors on: value and name the maker's name (runtime/gfx/vk, vk_display_choice.c)
+    CFG_LIST_DISPLAY_MODES, // the modes of the monitor the game is on: "WxH@Hz" (the same)
     CFG_LIST_COUNT
 } CfgList;
 

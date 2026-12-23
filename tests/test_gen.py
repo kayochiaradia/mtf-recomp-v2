@@ -14,6 +14,7 @@ import _fake
 import gen
 import jumptables
 import layout
+import versions
 from _load import load
 from module import Module
 
@@ -94,7 +95,7 @@ class SceneScaleTests(unittest.TestCase):
     def test_full_scale_uses_the_existing_exit_on_one_build(self):
         from unittest.mock import patch
 
-        with patch.dict(gen.SCENE_SCALE_GATES, {"test-video": (0, 8)}):
+        with patch.dict(versions.SCENE_SCALE_GATES, {"test-video": (0, 8)}):
             body, count = self.emit("test-video")
             other, unmarked = self.emit("another")
         self.assertEqual((count, unmarked), (1, 0))
@@ -106,7 +107,7 @@ class SceneScaleTests(unittest.TestCase):
     def test_mismatch_refuses_the_scale_gate(self):
         from unittest.mock import patch
 
-        with patch.dict(gen.SCENE_SCALE_GATES, {"test-video": (0, 8)}):
+        with patch.dict(versions.SCENE_SCALE_GATES, {"test-video": (0, 8)}):
             for bad in [dict(branch=0x54000020), dict(branch=0x14000002), dict(target=0xD503201F)]:
                 with self.subTest(bad=bad), self.assertRaises(gen.patches.PatchError):
                     self.emit("test-video", **bad)
@@ -123,33 +124,48 @@ class DrawSkipSitesTests(unittest.TestCase):
         exe = lift_diff.SyntheticExecutable(words)
         exe.build_id = build_id
         mod = Module("skip", exe, 0x10000)
-        with patch.dict(gen.DRAW_SKIP_SITES, {"test-skip": sites}):
-            emitter = gen.Emitter(mod, {mod.lo})
+        with patch.dict(versions.DRAW_SKIP_SITES, {"test-skip": sites}):
+            emitter = gen.Emitter(mod, {mod.lo, mod.lo + 4 * len(words)})   # another function after the words
             body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
         return "\n".join(body), emitter.stats["draw_skip_sites"]
 
-    # nop (the point); mov x1, #2 (where the step leaves); bl +4 (the acquire); nop (where it comes back); ret
-    WORDS = [0xD503201F, 0xD2800041, 0x94000001, 0xD503201F, 0xD65F03C0]
+    # bl +4 (the wait for the jobs); nop (the point); mov x1, #2 (where the step leaves); bl +4 (the acquire); nop
+    # (where it comes back); ret
+    WORDS = [0x94000001, 0xD503201F, 0xD2800041, 0x94000001, 0xD503201F, 0xD65F03C0]
 
     def test_point_and_bypass_on_one_build_only(self):
-        body, count = self.emit("test-skip", self.WORDS, (0, (4, 12)))
-        other, unmarked = self.emit("another", self.WORDS, (0, (4, 12)))
+        body, count = self.emit("test-skip", self.WORDS, (4, (8, 16)))
+        other, unmarked = self.emit("another", self.WORDS, (4, (8, 16)))
         self.assertEqual((count, unmarked), (2, 0))
         self.assertIn("draw_skip_point();", body)
-        test = "if (__atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE)) { goto L_1000c; }"
+        test = "if (__atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE)) { goto L_10010; }"
         self.assertIn(test, body)
-        self.assertIn("L_1000c:;", body)
+        self.assertIn("L_10010:;", body)
         self.assertLess(body.index(test), body.index("0x2ull"))            # the step leaves before the instruction
-        self.assertLess(body.index("0x2ull"), body.index("L_1000c:;"))     # and comes back after the call
+        self.assertLess(body.index("0x2ull"), body.index("L_10010:;"))     # and comes back after the call
         self.assertNotIn("draw_skip", other)
-        self.assertNotIn("L_1000c", other)
+        self.assertNotIn("L_10010", other)
 
     def test_a_bypass_that_is_not_the_present_stretch_is_refused(self):
         # comes back where no call ends; leaves at a branch; comes back before it leaves; comes back outside
-        branch = [0xD503201F, 0x14000001, 0x94000001, 0xD503201F, 0xD65F03C0]
-        for words, bypass in [(self.WORDS, (4, 8)), (branch, (4, 12)), (self.WORDS, (12, 4)), (self.WORDS, (4, 20))]:
+        branch = [0xD503201F, 0xD503201F, 0x14000001, 0x94000001, 0xD503201F, 0xD65F03C0]
+        for words, bypass in [(self.WORDS, (8, 12)), (branch, (8, 16)), (self.WORDS, (16, 8)), (self.WORDS, (8, 24))]:
             with self.subTest(bypass=bypass), self.assertRaises(gen.patches.PatchError):
                 self.emit("test-skip", words, (None, bypass))
+
+    def test_a_point_that_does_not_follow_a_call_is_refused(self):
+        # off by one instruction either way from the instruction after the wait's call
+        for point in (0, 8):
+            with self.subTest(point=point), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-skip", self.WORDS, (point, None))
+
+    def test_a_bypass_that_leaves_where_the_flags_are_written_is_refused(self):
+        # subs w9, w9, #1 (leaves); bl +4; nop (comes back); b.eq: on the bypass path the b.eq would read flags the
+        # subs never wrote (the plans take the edge as leaving after it). The same for a call of the runtime (svc).
+        for leave in (0x71000529, 0xD4000001):
+            words = [leave, 0x94000001, 0xD503201F, 0x54000040, 0xD503201F, 0xD65F03C0]
+            with self.subTest(leave=hex(leave)), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-skip", words, (None, (0, 8)))
 
     def test_the_registers_plan_sees_the_bypass(self):
         # mov x0, #1; nop (leaves); bl +4; bl +4 (comes back): without the edge the first call's spill would be taken
@@ -169,32 +185,30 @@ class DrawSkipSitesTests(unittest.TestCase):
 
         exe = lift_diff.SyntheticExecutable([0xD503201F, 0xD65F03C0])
         exe.build_id = "test-skip"
+        exe.data, exe.bss_size = (0x1000, 0x10), 0x100   # the module's data, past its code
         mod = Module("skip", exe, 0x10000)
         # (the function, the int it reads its steps a second from: the runtime sets it to the step's rate)
-        with patch.dict(gen.FRAME_LIMITERS, {"test-skip": (0, 0x40)}):
+        with patch.dict(versions.FRAME_LIMITERS, {"test-skip": (0, 0x1008)}):
             emitter = gen.Emitter(mod, {mod.lo})
             body, _ = emitter.function(mod.lo, mod.lo + 8)
             self.assertEqual(emitter.stats["frame_limiters"], 1)
             text = "\n".join(body)
-            self.assertIn("if (frame_limiter_step((void *)(uintptr_t)0x10040ull)) {", text)
+            self.assertIn("if (frame_limiter_step((void *)(uintptr_t)0x11008ull)) {", text)
             self.assertLess(text.index("frame_limiter_step"), text.index("/* hint */"))
-        with patch.dict(gen.FRAME_LIMITERS, {"test-skip": (4, 0x40)}), self.assertRaises(gen.patches.PatchError):
-            gen.Emitter(mod, {mod.lo}).function(mod.lo, mod.lo + 8)
-
-    def test_the_limiter_of_1_1_1_and_its_rate(self):
-        from versions import FRAME_LIMITERS
-
-        self.assertEqual(FRAME_LIMITERS["250a510a934129cb38e930c9a29082b697fd76c4"], (0x1261AB8, 0x1799A90))
+        # not a function start; the int in the code, past the data and its bss, or not aligned
+        for row in ((4, 0x1008), (0, 0x40), (0, 0x1110), (0, 0x1006)):
+            with self.subTest(row=row), patch.dict(versions.FRAME_LIMITERS, {"test-skip": row}), \
+                    self.assertRaises(gen.patches.PatchError):
+                gen.Emitter(mod, {mod.lo})
 
     def test_only_the_present_stretch_is_passed_by(self):
         # A step without a picture leaves after the frame index advanced (0x11F9764-0x11F9780) and comes back for the
         # pools' swap (0x11D0F14, called at 0x11F98E0), the deferred queue and the window-index flip: left out with
-        # the present, the swap gave the HUD's digits another draw's data (plano-31, investigation F). The submits
-        # stay the game's: a step that did not submit lost its glyph uploads (plano-31, run r9 against r11).
-        from versions import DRAW_SKIP_SITES
+        # the present, the swap gave the HUD's digits another draw's data (docs/dev/reference/frame-pipeline.md
+        # #steps-without-a-picture). The submits stay the game's: a step that did not submit lost its glyph uploads.
+        from versions import DRAW_SKIP_SITES, VERSIONS
 
-        point, (leave, rejoin) = DRAW_SKIP_SITES["250a510a934129cb38e930c9a29082b697fd76c4"]
-        self.assertEqual((point, leave, rejoin), (0x11F8748, 0x11F9784, 0x11F98D4))
+        _point, (leave, rejoin) = DRAW_SKIP_SITES[VERSIONS[0].nro_build_id]
         self.assertLess(0x11F9780, leave)     # the frame index's store runs
         self.assertLess(rejoin, 0x11F98E0)    # the swap's call runs
 
@@ -210,7 +224,7 @@ class StepScaleSitesTests(unittest.TestCase):
         exe = lift_diff.SyntheticExecutable(words)
         exe.build_id = build_id
         mod = Module("scale", exe, 0x10000)
-        with patch.dict(gen.STEP_SCALE_SITES, {"test-scale": sites}):
+        with patch.dict(versions.STEP_SCALE_SITES, {"test-scale": sites}):
             emitter = gen.Emitter(mod, {mod.lo})
             body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
         return "\n".join(body), emitter.stats["step_scale_sites"]
@@ -229,11 +243,67 @@ class StepScaleSitesTests(unittest.TestCase):
             with self.subTest(word=hex(word)), self.assertRaises(gen.patches.PatchError):
                 self.emit("test-scale", [word, 0xD65F03C0], (0,))
 
-    def test_the_two_stores_of_1_1_1(self):
-        # NRO+0x1018FD4 (the match step's own) and NRO+0x10DE3C0; the camera's test of the speed byte stays the game's.
-        from versions import STEP_SCALE_SITES
 
-        self.assertEqual(STEP_SCALE_SITES["250a510a934129cb38e930c9a29082b697fd76c4"], (0x1018FD4, 0x10DE3C0))
+
+class StepSecondsTests(unittest.TestCase):
+    """The 1/60 s a step is worth in the scenery's code (recomp/versions.py STEP_SECONDS_SITES;
+    docs/dev/reference/frame-pipeline.md#step-counters)."""
+
+    @staticmethod
+    def emit(words):
+        from unittest.mock import patch
+
+        exe = lift_diff.SyntheticExecutable(words)
+        exe.build_id = "test-seconds"
+        mod = Module("seconds", exe, 0x10000)
+        with patch.dict(versions.STEP_SECONDS_SITES, {"test-seconds": ((8, 9),)}):
+            emitter = gen.Emitter(mod, {mod.lo})
+            body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
+        return "\n".join(body), emitter.stats["step_seconds_sites"]
+
+    def test_the_constant_is_scaled(self):
+        # mov w8, #0x8889; movk w8, #0x3c88, lsl #16; fmov s9, w8; ret
+        body, count = self.emit([0x52911128, 0x72A79108, 0x1E270109, 0xD65F03C0])
+        self.assertEqual(count, 1)
+        self.assertIn("c->v[9] = step_rate_seconds_bits(VS32(9));", body)
+
+    def test_another_register_or_constant_is_refused(self):
+        for words in ([0x52911128, 0x72A79108, 0x1E270108, 0xD65F03C0],    # fmov s8
+                      [0x52911128, 0x72A7F008, 0x1E270109, 0xD65F03C0]):   # movk w8, #0x3f80: 1.0-like
+            with self.subTest(words=words), self.assertRaises(gen.patches.PatchError):
+                self.emit(words)
+
+
+class StepFrameTests(unittest.TestCase):
+    """The frame number the shaders take as time (recomp/versions.py STEP_FRAME_SITES)."""
+
+    def test_the_converted_count_is_the_runtimes(self):
+        from unittest.mock import patch
+
+        for word, good in ((0x5E21D80A, True), (0x5E21D809, False), (0x1E22000A, False)):   # s10; s9; from w0
+            exe = lift_diff.SyntheticExecutable([word, 0xD65F03C0])
+            exe.build_id = "test-frame"
+            mod = Module("frame", exe, 0x10000)
+            with self.subTest(word=hex(word)), patch.dict(versions.STEP_FRAME_SITES, {"test-frame": ((0, 10),)}):
+                if good:
+                    body, _ = gen.Emitter(mod, {mod.lo}).function(mod.lo, mod.lo + 8)
+                    self.assertIn("c->v[10] = step_rate_frame_bits(VS32(10));", "\n".join(body))
+                else:
+                    with self.assertRaises(gen.patches.PatchError):
+                        gen.Emitter(mod, {mod.lo})
+
+
+class SoundGainTests(unittest.TestCase):
+    """The volume the game loads for a sound times its group's gain (recomp/versions.py SOUND_GAIN_SITES;
+    docs/dev/reference/audio.md#sound-groups)."""
+
+    def test_the_rewritten_load(self):
+        class Mod:
+            base = 0x1000
+        ((a, site),) = gen.sites._sound_gain_emit(Mod, ((0x10, 19, 0x118),))
+        self.assertEqual(a, 0x1010)
+        out = site.store("{ uint64_t ea = c->x[8] + 0x4cull; c->v[1] = LD32(ea); }")
+        self.assertIn("c->v[1] = sound_group_gain_bits(LD32(ea), LD32(c->x[19] + 0x118ull));", out)
 
 
 class StepTickTests(unittest.TestCase):
@@ -247,9 +317,9 @@ class StepTickTests(unittest.TestCase):
         exe = lift_diff.SyntheticExecutable(words)
         exe.build_id = build_id
         mod = Module("tick", exe, 0x10000)
-        with patch.dict(gen.STEP_TICK_SITES, {"test-tick": sites}), \
-                patch.dict(gen.STEP_TICK_BYPASSES, {"test-tick": bypasses}):
-            emitter = gen.Emitter(mod, {mod.lo})
+        with patch.dict(versions.STEP_TICK_SITES, {"test-tick": sites}), \
+                patch.dict(versions.STEP_TICK_BYPASSES, {"test-tick": bypasses}):
+            emitter = gen.Emitter(mod, {mod.lo, mod.lo + 4 * len(words)})   # another function after the words
             body, _ = emitter.function(mod.lo, mod.lo + 4 * len(words))
         return "\n".join(body), emitter.stats
 
@@ -273,6 +343,14 @@ class StepTickTests(unittest.TestCase):
         for site in (0, 8, 16):   # ldr, str, ret
             with self.subTest(site=site), self.assertRaises(gen.patches.PatchError):
                 self.emit("test-tick", self.WORDS, (site,))
+        # an add or sub that is no counter's step: the stack's (sub sp, sp, #16; add x29, sp, #16), a cmp w0, #1, a
+        # step of 2, a shifted #1
+        for word in (0xD10043FF, 0x910043FD, 0x7100041F, 0x11000908, 0x11400508):
+            with self.subTest(word=hex(word)), self.assertRaises(gen.patches.PatchError):
+                self.emit("test-tick", [word, 0xD65F03C0], (0,))
+        # an offset past the code: refused by name, not an IndexError
+        with self.assertRaises(gen.patches.PatchError):
+            self.emit("test-tick", self.WORDS, (0x10000,))
 
     def test_a_bypass_leaves_at_a_plain_instruction_for_further_on(self):
         body, stats = self.emit("test-tick", self.WORDS, (), ((4, 12),))
@@ -280,9 +358,40 @@ class StepTickTests(unittest.TestCase):
         test = "if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED)) { goto L_1000c; }"
         self.assertIn(test, body)
         self.assertIn("L_1000c:;", body)
-        for bad in ((12, 4), (4, 24), (16, 20)):   # back, past the function, at a ret
+        # back, past the function, at a ret, at the subs (it writes the flags), at a step counter
+        for bad in ((12, 4), (4, 24), (16, 20), (12, 16)):
             with self.subTest(bad=bad), self.assertRaises(gen.patches.PatchError):
                 self.emit("test-tick", self.WORDS, (), (bad,))
+        with self.assertRaises(gen.patches.PatchError):
+            self.emit("test-tick", self.WORDS, (4,), ((4, 12),))
+
+    def test_one_instruction_is_a_site_of_one_table(self):
+        from unittest.mock import patch
+
+        # bl +4; nop (the draw skip's point); add w8, w8, #1 (its leave); bl +4; nop (where it comes back); ret: the
+        # leave also a step counter, or also a tick bypass's leave
+        words = [0x94000001, 0xD503201F, 0x11000508, 0x94000001, 0xD503201F, 0xD65F03C0]
+        for ticks, bypasses in (((8,), ()), ((), ((8, 16),))):
+            with self.subTest(ticks=ticks, bypasses=bypasses), \
+                    patch.dict(versions.DRAW_SKIP_SITES, {"test-tick": (4, (8, 16))}), \
+                    self.assertRaises(gen.patches.PatchError):
+                self.emit("test-tick", words, ticks, bypasses)
+        with patch.dict(versions.DRAW_SKIP_SITES, {"test-tick": (4, (8, 16))}):
+            self.emit("test-tick", words)   # alone it is a site
+
+    def test_a_site_the_patch_table_replaces_is_refused(self):
+        from unittest.mock import patch
+
+        exe = lift_diff.SyntheticExecutable(self.WORDS)
+        exe.build_id = "test-tick"
+        mod = Module("tick", exe, 0x10000)
+        patched = {mod.lo + 4: (0, [0xD503201F])}   # the patch table replaces the sub
+        for sites, bypasses in (((4,), ()), ((), ((4, 12),))):   # a step counter there; a bypass leaving there
+            with self.subTest(sites=sites, bypasses=bypasses), \
+                    patch.dict(versions.STEP_TICK_SITES, {"test-tick": sites}), \
+                    patch.dict(versions.STEP_TICK_BYPASSES, {"test-tick": bypasses}), \
+                    self.assertRaises(gen.patches.PatchError):
+                gen.Emitter(mod, {mod.lo}, patched)
 
     def test_the_registers_plan_sees_a_bypass(self):
         # mov x0, #1; nop (leaves); bl +4; bl +4 (comes back): as for the draw skip's bypass
@@ -383,12 +492,102 @@ class GenTests(unittest.TestCase):
         self.assertEqual(self.gen("--exefs", str(self.exefs)), 0)
         nro = Path(self.tmp.name) / "game.nro"
         nro.write_bytes(_fake.make_nro(_fake.SDK_ID, code=CODE, code_at=0x600))
-        self.assertEqual(self.gen("--module", str(nro), "--name", "nro0"), 0)
+        # the NRO of no supported version: refused, its sites would be missing without a word; --no-sites lifts it
+        self.assertEqual(self.gen("--module", str(nro), "--name", "nro0"), 1)
+        self.assertFalse((self.out / "nro0").exists())
+        self.assertEqual(self.gen("--module", str(nro), "--name", "nro0", "--no-sites"), 0)
         slot = {e.name: e for e in layout.read(self.out)}["nro0"]
         m = self.manifest("nro0")
         self.assertEqual((m["kind"], m["base"], m["function_count"]), ("nro", hex(slot.base), 2))
         self.assertEqual(self.gen("--module", str(self.exefs / "main"), "--name", "nro0"), 1)   # an NSO in it
         self.assertEqual(self.gen("--module", str(nro), "--name", "extra"), 1)                  # no --base
+
+    # The NRO of the site tests at 0x600: foo with a stp (a tick bypass leaves there for the bl's return), mov x29, sp
+    # (the draw skip leaves there for the same), the call, ldr (the draw skip's point), b.eq to the ret (the scene scale
+    # test), add w8, w8, #1 (a step counter); bar_ at 0x620 (the frame limiter) with str s0, [x8] (a game-speed store)
+    # and ldr s1, [x8] (a sound's volume). From 0x62C the sites of a wide picture: cset w23 and the call that draws a
+    # layer, ldr s0, [x8] (its rectangle), csel w27 (its view), ldr s0, [x8] (the 2D's width), fmul s1, s0, s9 (a
+    # pane's), the call that draws a text, the jump to the film player and its way out (the 1/60 of
+    # a step), fmov s9, w8 (that constant) and scvtf s10, s0 (the frame number).
+    SITE_CODE = _fake.words(
+        0xA9BF7BFD, 0x910003FD, 0x94000006, 0xB9400008, 0x54000040, 0x11000508, 0xD65F03C0, 0x00000000,
+        0xD503201F, 0xBD000100, 0xBD400101, 0x1A9F07F7, 0xD63F0100, 0xD503201F, 0xBD400100, 0x1A9F013B,
+        0xBD400100, 0x1E290801, 0xD63F0100, 0xD503201F, 0x14000001, 0x72A79108, 0x1E270109, 0x5E21D80A,
+        0xD65F03C0,
+    )
+    SITE_ROWS = {"SCENE_SCALE_GATES": (0x610, 0x618), "DRAW_SKIP_SITES": (0x60C, (0x604, 0x60C)),
+                 "FRAME_LIMITERS": (0x620, 0x2008), "STEP_SCALE_SITES": (0x624,),
+                 "SOUND_GAIN_SITES": ((0x628, 19, 0x118),), "STEP_TICK_SITES": (0x614,),
+                 "STEP_TICK_BYPASSES": ((0x600, 0x60C),),
+                 "LAYER_SHAPE_SITES": ((0x62C, 23, 19, 0x290, 0x634, 0x1008, 0x20),), "LAYER_RECT_SITES": ((0x638, 1),),
+                 "LAYER_SIDE_SITES": ((0x63C, 27),), "HUD_WIDTH_SITES": (0x640,),
+                 "PANE_SCALE_SITES": ((0x644, 1, 9, 8),), "STEP_SECONDS_SITES": ((0x658, 9),),
+                 "STEP_FRAME_SITES": ((0x65C, 10),),
+                 "BANNER_TEXT_SITES": (0x648, 20, 0xD0), "MOVIE_DRAW_SITES": ((0x650,), (1, 0xD0), 0x654)}
+
+    def site_run(self, rows, *extra):
+        """gen.main on an NRO whose build id is a supported version's, with these rows of the site tables."""
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        nro_id = bytes.fromhex("5e" * 20)
+        nro = Path(self.tmp.name) / "sites.nro"
+        nro.write_bytes(_fake.make_nro(nro_id, code=self.SITE_CODE, code_at=0x600))
+        version = versions.Version(*[getattr(_fake.TEST_VERSION, f) for f in
+                                     ("name", "number", "title_id", "main_build_id", "sdk_build_id",
+                                      "romfs_archive_size")], nro_id.hex())
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(gen, "VERSIONS", (version,)))
+            for name, row in rows.items():
+                stack.enter_context(patch.dict(getattr(versions, name), {nro_id.hex(): row}))
+            return self.gen("--module", str(nro), "--name", "nro0", *extra)
+
+    def test_every_site_of_a_supported_nro_emitted_and_compiled(self):
+        self.assertEqual(self.gen("--exefs", str(self.exefs)), 0)
+        self.assertEqual(self.site_run(self.SITE_ROWS), 0)
+        stats = self.manifest("nro0")["stats"]
+        self.assertEqual([stats[k] for k in ("scene_scale_gates", "draw_skip_sites", "frame_limiters",
+                                             "step_scale_sites", "sound_gain_sites", "step_tick_sites",
+                                             "step_tick_bypasses", "layer_shape_sites", "layer_rect_sites",
+                                             "layer_side_sites", "hud_width_sites", "pane_scale_sites",
+                                             "banner_text_sites", "movie_draw_sites",
+                                             "step_seconds_sites", "step_frame_sites")],
+                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1])
+        self.compile_all()   # the snippets of every kind of site, with the compile check's flags
+
+    def test_site_refusals_stop_before_anything_is_written(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        self.assertEqual(self.gen("--exefs", str(self.exefs)), 0)
+        # a table without the version's row; a row that is no site of its kind (the point not after a call)
+        lacking = {k: v for k, v in self.SITE_ROWS.items() if k != "FRAME_LIMITERS"}
+        bad = {**self.SITE_ROWS, "DRAW_SKIP_SITES": (0x610, None)}
+        wide = (("LAYER_SHAPE_SITES", ((0x628, 23, 19, 0x290, 0x634, 0x1008, 0x20),), "is not a cset of w23"),
+                ("LAYER_RECT_SITES", ((0x644, 1),), "is not a load of a view's rectangle"),
+                ("LAYER_SIDE_SITES", ((0x62C, 23),), "is not a csel of w23"),
+                ("HUD_WIDTH_SITES", (0x624,), "is not a load of the picture's width"),
+                ("PANE_SCALE_SITES", ((0x640, 1, 9, 8),), "is not s1 = a float times s9"),
+                ("BANNER_TEXT_SITES", (0x650, 20, 0xD0), "is not a call with its command buffer"),
+                ("MOVIE_DRAW_SITES", ((0x648,), (1, 0xD0), 0x654), "is not a jump to the player"))
+        for rows, said in ((lacking, "no FRAME_LIMITERS row"), (bad, "does not follow a call"),
+                           *(({**self.SITE_ROWS, name: row}, said) for name, row, said in wide)):
+            err = io.StringIO()
+            with self.subTest(said=said), contextlib.redirect_stderr(err):
+                self.assertEqual(self.site_run(rows), 1)
+                self.assertIn(said, err.getvalue())
+                self.assertFalse(list(self.out.glob("nro0/*.c")))
+        # the emitted count against the rows' (a generator fault the rows' checks cannot see)
+        real = gen.sites.expected
+        with patch.object(gen.sites, "expected", lambda b: {**real(b), "frame_limiters": 2}), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.site_run(self.SITE_ROWS), 1)
+        self.assertFalse((self.out / "nro0" / "manifest.json").exists())
+
+    def test_every_supported_nro_has_its_rows(self):
+        for v in versions.VERSIONS:
+            self.assertEqual(gen.sites.missing(gen.sites.rows(v.nro_build_id)), [], v.name)
 
     def test_tools_on_the_same_module(self):
         mod = Module("main", self.exefs / "main", layout.FIRST_BASE)

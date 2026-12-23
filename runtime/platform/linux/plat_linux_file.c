@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -77,6 +78,21 @@ void plat_file_close(PlatFile *f) {
     if (!f) return;
     close(f->fd);
     free(f);
+}
+
+PlatFile *plat_file_lock(const char *path, int *taken) {
+    *taken = 0;
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return NULL;
+    PlatFile *f = malloc(sizeof *f);
+    if (!f || flock(fd, LOCK_EX | LOCK_NB)) {
+        *taken = f && errno == EWOULDBLOCK;
+        close(fd);
+        free(f);
+        return NULL;
+    }
+    f->fd = fd;   // the file stays: removing it would let a third process lock a new one beside this
+    return f;
 }
 
 uint8_t *plat_file_read(const char *path, uint64_t *size) {

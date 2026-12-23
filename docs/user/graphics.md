@@ -11,7 +11,7 @@ With **Game original** or **Off**, the 3D scene uses the full output by default.
 row lets you keep **100%** or use the game's own scale. At 100% the scene stays at full resolution
 when you close the PC menu. At the game's scale it can get smaller under load or when the game loses
 focus, then recover over several frames. With a temporal method, **Mode** sets the scene size.
-There is no frame generation.
+Frame generation is off until you turn it on.
 
 The game runs in a window
 you can resize; the picture keeps its shape (black bars around it). The window opens as large as the picture, or as
@@ -22,6 +22,28 @@ captures your mouse or keyboard. While you play, the mouse pointer hides over th
 controller or leave the mouse still for 2.5 s (moving it brings it back), and on Windows the screen does not dim or go
 to sleep while the game's window is in front: the menu's Display tab, While you play, turns either off. Closing the
 window ends the game.
+
+## Frame rate
+
+In **Display > Sync**, set **Game speed** to **Real time** and **Game frame rate cap** to **120** to let a
+match run above 60 fps. Higher caps go up to **240**. At 120 fps the PC has 8.33 ms per picture, and at
+240 fps it has 4.17 ms. With V-Sync the monitor also limits how many pictures you see. The game lowers
+the rate when the PC falls behind and raises it again when there is room. The cap is a maximum. Menus, loading and pause stay at or below 60. Rates above 60 are experimental.
+
+At **30** the match still takes 60 steps per second and shows one picture every two steps. Motion updates
+about every 33 ms instead of every 17 ms at 60. The cap leaves resolution and anti-aliasing settings alone.
+For smoother motion, try **60** or higher. See [the display options](settings.md).
+
+## Frame generation
+
+**Display > Sync > Frame generation** shows pictures made between the game's own, so motion looks smoother on a display
+faster than the game. It works on any graphics card and with any upscaling method, and changes while you play.
+
+- **Automatic** makes as many pictures as fit your display: 2x for a game at 60 on a 120 to 165 Hz display.
+- **2x**, **3x** and **4x** set the most. Fewer are made when the display cannot show them, and none on a 60 Hz display
+  with the game at 60.
+- The controls answer a little later (about 8 ms at 60 with 2x), and small fast things such as the ball can blur.
+- The performance monitor keeps showing the game's own rate, with the factor beside it: **60 FPS ×2** is 120 on screen.
 
 ## Upscaling
 
@@ -54,7 +76,7 @@ sharpening apply on the next start. You can keep playing and restart later.
 | --- | --- | --- | --- |
 | NVIDIA DLSS / DLAA | NVIDIA | [DLAA](../images/menu-dlaa.png) | DLSS model, driver choice by default |
 | AMD FSR | Compatible AMD, NVIDIA and Intel GPUs | [FSR Native AA](../images/menu-fsr-native.png) | FSR sharpening, 0 to 100 % |
-| Intel XeSS | Intel | [XeSS Native AA](../images/menu-xess-native.png) | None |
+| Intel XeSS | Any GPU where XeSS's own check succeeds (tested on Intel's SDK with an NVIDIA GPU only; AMD and Intel GPUs not tested) | [XeSS Native AA](../images/menu-xess-native.png) | None |
 
 **Mode** starts at native AA. Quality, Balanced, Performance and Ultra performance render the 3D scene with
 progressively fewer pixels. Check the size beside the mode. The score and menus stay at output resolution.
@@ -110,6 +132,7 @@ have no 3D depth of their own. Results can vary by camera and scene.
 | `--slot-phase follow` | Picture timing, Follow the game: the 60 Hz turns move, at most a quarter of a millisecond a frame, to just after the game sends each picture, so a ready picture waits less; not yet measured on a monitor that is on, so not the default |
 | `--precise-wait 1` (default) | the game's waits between frames end on time (a timer kept for the purpose, then a short busy wait), at the cost of a little processor time; it made frames more evenly spaced when measured with mailbox, and that was not shown with FIFO |
 | `--precise-wait 0` | the waits the console build used: they end up to a millisecond late |
+| `--cpu-priority focus` (default), `normal`, `always` | the game goes ahead of other programs for the processor while you are playing it, never, or also in the background (Windows) |
 | `--vsync 1` / `--vsync 0` | the old name of the above: `1` is `fifo`, `0` is `mailbox` (a settings file with `vsync` keeps working and is rewritten with `present-mode`) |
 | `--upscaler game` (default), `off`, `auto`, `dlss`, `fsr`, `xess` | Method, with `--upscale-quality`, `--dlss-model` and `--upscale-sharpness` its other rows. `--upscaler copy` is a diagnostic (a 1:1 copy of each view). The old name `--vk-view-provider` still works (`off` is `game`) |
 | `--vk-devices` | lists your Vulkan GPUs and says whether each can run the game, and why not |
@@ -137,5 +160,3 @@ have no 3D depth of their own. Results can vary by camera and scene.
 
 - The practice court's grass may look flatter than on the console: the game's tessellated grass is never drawn
   there, and why is not known yet.
-- No exclusive full-screen mode: full screen is a borderless window over the whole monitor (the display's mode is
-  never changed).

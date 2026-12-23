@@ -144,6 +144,12 @@ def blobs(root: str, entries: list[tuple[str, str]]) -> Iterator[tuple[str, byte
 
 def scan(root: str, staged_only: bool) -> dict[str, list[str]]:
     """Map path -> reasons for every refused file."""
+    # Outside a work tree `git diff` runs as `--no-index`, which has no `--cached`: its error named an option, not the
+    # cause. Both modes now say the same, true thing.
+    r = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=root, capture_output=True, text=True,
+                       check=False)  # fmt: skip
+    if r.returncode != 0 or r.stdout.strip() != "true":
+        raise RuntimeError(f"{root} is not a git work tree")
     bad: dict[str, list[str]] = {}
     entries = index_entries(root, staged_only)
     for name, head, size in blobs(root, entries):

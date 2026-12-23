@@ -375,6 +375,25 @@ static void t_controller(Cpu *c) {
     answer(c, h, acc, &count, &sel, &res);
     CHECK_EQ(res, 0);
     dom_close(c, h, acc), st_svc(c, 0x16, 1, (uint64_t)ev);
+    // The system and application error viewers share the same foreground and dismissal behavior.
+    for (int i = 0; i < 2; i++) {
+        uint32_t create[] = {i ? 0x0100000e : 0xe, 0, 1, 0};
+        acc = dom(c, h, CREATOR, 3, create, sizeof create, NULL, 0, NOBUF, NOBUF)[8];
+        CALL(c, h, acc, 0);
+        ev = ((uint32_t *)(uintptr_t)c->tpidrro)[3];
+        uint32_t common[8] = {1, 32}, error[5] = {0, 0, 0, 0, R_MODULE(110, 300)};
+        push(c, h, acc, (uint8_t *)common, sizeof common);
+        push(c, h, acc, (uint8_t *)error, sizeof error);
+        CHECK_EQ(CALL(c, h, acc, 10)[6], 0);
+        CHECK(wait_active());
+        run_ms(60);
+        applet_controller_view(&v);
+        CHECK(v.screen == APPLET_ERROR_VIEW && v.error_code == error[4]);
+        press(&p[0], PAD_A);
+        CHECK(wait_end(c, ev));
+        dom_close(c, h, acc);
+        st_svc(c, 0x16, 1, (uint64_t)ev);
+    }
     pads_gone(d, 1);
     CHECK_EQ(st_svc(c, 0x16, 1, (uint64_t)h), 0);
 }

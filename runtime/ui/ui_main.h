@@ -22,7 +22,7 @@ int ui_size_percent(void);   // the menu size the menu-size applier set: 85, 100
 UiPerfMode ui_perf_mode(void);       // the monitor's mode and corner its appliers set (the self-tests)
 UiPerfCorner ui_perf_corner(void);
 // Before the menu starts, the main thread is the sole overlay producer.
-int ui_preparing(const GfxOverlay *overlay, unsigned percent);
+int ui_preparing(const GfxOverlay *overlay, float percent);
 // Starts the menu over the overlay of the run (gfx_overlay.h); 0 (said in the log) when there is no overlay to draw
 // on (null graphics, no window) or the fonts cannot be read.
 int ui_start(const UiStart *s);

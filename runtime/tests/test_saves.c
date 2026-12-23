@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "fs/save_backup.h"
 #include "fs/save_store.h"
 #include "kernel/kernel.h"
 #include "platform/platform.h"
@@ -162,6 +163,10 @@ static void t_save_store(Cpu *c) {
     CHECK_EQ(save_open(dir, &s), 0);
     if (!s) return;
     CHECK_EQ(save_open(dir, &again), R_FS_TARGET_LOCKED);   // mounted once
+    int taken = 0;
+    snprintf(stray, sizeof stray, "%s.lock", dir);   // another process: refused while this one has the save open
+    CHECK(!plat_file_lock(stray, &taken));
+    CHECK_EQ(taken, 1);
     save_files(s);
     CHECK_EQ(save_commit(s), 0);
     CHECK_EQ(save_create_file(s, "/uncommitted", 1), 0);
@@ -193,6 +198,15 @@ static void t_save_store(Cpu *c) {
     save_close(s);
     CHECK_EQ(save_open(dir, &s), 0);
     CHECK_EQ(save_entry_type(s, "/g", &type), R_FS_PATH_NOT_FOUND);
+    save_close(s);
+    // and this one is refused while another has it, with nothing of the save touched
+    snprintf(stray, sizeof stray, "%s.lock", dir);
+    PlatFile *other = plat_file_lock(stray, &taken);
+    CHECK(other != NULL);
+    CHECK_EQ(save_open(dir, &s), SAVE_IN_USE);
+    CHECK(s == NULL);
+    plat_file_close(other);
+    CHECK_EQ(save_open(dir, &s), 0);
     save_close(s);
 }
 
@@ -396,7 +410,122 @@ static void t_commit_wait(Cpu *c) {
     CHECK_EQ(save_commit_wait(0), 1);
 }
 
+// ---- backups (saves.md#backups): one copy per run that changed the save, none of an empty or unchanged one, the
+// player's own folders kept, the oldest ones deleted past the limit
+static void put(SaveFs *s, const char *text) {
+    SaveFile *f = NULL;
+    uint32_t type;
+    if (save_entry_type(s, "/a.bin", &type)) CHECK_EQ(save_create_file(s, "/a.bin", 4), 0);
+    CHECK_EQ(save_file_open(s, "/a.bin", SAVE_OPEN_WRITE, &f), 0);
+    if (!f) return;
+    CHECK_EQ(save_file_write(f, 0, text, 4, 1), 0);
+    save_file_close(f);
+    CHECK_EQ(save_commit(s), 0);
+}
+
+static int newest_cb(void *ctx, const char *name, int is_dir, uint64_t size) {
+    (void)size;
+    char *best = ctx;
+    if (is_dir && name[0] == '2' && strcmp(name, best) > 0) snprintf(best, 64, "%s", name);
+    return 1;
+}
+
+static int newest_is(const char *dir, const char *text) {
+    char name[64] = "", p[1400];
+    plat_dir_list(dir, newest_cb, name);
+    snprintf(p, sizeof p, "%s/%s/a.bin", dir, name);
+    uint64_t n = 0;
+    char *t = (char *)plat_file_read(p, &n);
+    int same = t && n == 4 && !memcmp(t, text, 4);
+    free(t);
+    return same;
+}
+
+static void t_backups(Cpu *c) {
+    (void)c;
+    char dir[1100], keep[1200], own[1300];
+    CHECK(st_folder("save-backups", dir, sizeof dir));
+    snprintf(keep, sizeof keep, "%s/keep", dir);
+    snprintf(own, sizeof own, "%s/keep/my copy", dir);
+    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "/save");
+    SaveFs *s = NULL;
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (!s) return;
+    save_keep_backups(s, keep);
+    CHECK_EQ(plat_path_kind(keep), 0);   // an empty save: nothing to keep
+    put(s, "one1");
+    CHECK_EQ(entries(keep), 1);
+    put(s, "two2");                      // the same run: its copy is replaced
+    CHECK_EQ(entries(keep), 1);
+    CHECK(newest_is(keep, "two2"));
+    CHECK(plat_dir_create(own));
+    for (int i = 0; i < SAVE_BACKUPS + 3; i++) {
+        char text[8];
+        snprintf(text, sizeof text, "r%03d", i);
+        save_close(s), s = NULL;
+        CHECK_EQ(save_open(dir, &s), 0);
+        if (!s) return;
+        save_keep_backups(s, keep);      // as the last run left it: no copy more
+        if (!i) CHECK_EQ(entries(keep), 2);
+        plat_sleep_ns(110000000ull);     // names go by the second; ten of them share at most "-2" to "-9"
+        put(s, text);
+    }
+    CHECK_EQ(entries(keep), SAVE_BACKUPS + 1);
+    CHECK_EQ(plat_path_kind(own), 2);
+    save_close(s);
+}
+
+#ifdef _WIN32
+// A leftover the host will not delete (a file open without FILE_SHARE_DELETE, as fopen's are) is worked beside, never
+// mixed with the save's own files, and goes once it can.
+static void t_save_leftover(Cpu *c) {
+    (void)c;
+    char dir[1100], path[1200];
+    CHECK(st_folder("save-leftover", dir, sizeof dir));
+    SaveFs *s = NULL;
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (!s) return;
+    CHECK_EQ(save_create_file(s, "/keep", 4), 0);
+    CHECK_EQ(save_commit(s), 0);
+    CHECK_EQ(save_create_file(s, "/dropped", 4), 0);
+    save_close(s);
+    snprintf(path, sizeof path, "%s/working/dropped", dir);
+    FILE *held = fopen(path, "rb");
+    snprintf(path, sizeof path, "%s/c2", dir);
+    CHECK(held && plat_dir_create(path));
+    char mine[1200];
+    snprintf(mine, sizeof mine, "%s/working copy", dir);
+    CHECK(plat_dir_create(mine));
+    snprintf(path, sizeof path, "%s/c2/stale", dir);
+    CHECK(plat_file_write(path, "x", 1));
+    FILE *stale = fopen(path, "rb");
+    CHECK_EQ(save_open(dir, &s), 0);
+    if (s) {
+        uint32_t type = 0;
+        CHECK_EQ(save_entry_type(s, "/keep", &type), 0);
+        CHECK(save_entry_type(s, "/dropped", &type) != 0);
+        CHECK_EQ(save_create_file(s, "/new", 4), 0);
+        CHECK_EQ(save_commit(s), 0);
+        save_close(s);
+    }
+    snprintf(path, sizeof path, "%s/c3/new", dir);   // past the c2 that would not go
+    CHECK_EQ(plat_path_kind(path), 1);
+    snprintf(path, sizeof path, "%s/c3/stale", dir);
+    CHECK_EQ(plat_path_kind(path), 0);
+    if (held) fclose(held);
+    if (stale) fclose(stale);
+    CHECK_EQ(save_open(dir, &s), 0);
+    save_close(s);
+    CHECK_EQ(plat_path_kind(mine), 2);   // a player's own folder is left alone
+    CHECK_EQ(entries(dir), 4);           // current, c3, working and it
+}
+#endif
+
 const SelfTest st_saves[] = {
+#ifdef _WIN32
+    {"saves-leftover", NULL, t_save_leftover},
+#endif
+    {"saves-backups", NULL, t_backups},
     {"saves-platform-files", NULL, t_plat_files},
     {"saves-paths", NULL, t_save_paths},
     {"saves-store", NULL, t_save_store},

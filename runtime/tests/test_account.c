@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "base/cpu_account.h"
+#include "base/cpu_load.h"
 #include "base/log.h"
 #include "base/mem_account.h"
 #include "kernel/kernel.h"
@@ -89,8 +90,8 @@ static void t_mem_account(Cpu *c) {
 static volatile uint64_t g_spin;
 static void burn(void *arg) {
     (void)arg;
-    uint64_t end = plat_now_ns() + 150000000ull;   // 150 ms of CPU
-    while (plat_now_ns() < end) g_spin++;
+    uint64_t end = plat_thread_cpu_ns() + 150000000ull;   // 150 ms of CPU, not of the clock: a busy PC runs others too
+    while (plat_thread_cpu_ns() < end) g_spin++;
 }
 
 static void t_cpu_account(Cpu *c) {
@@ -131,8 +132,51 @@ static void t_cpu_account(Cpu *c) {
     ca_report();
 }
 
+// ---- the load line
+static void t_cpu_load(Cpu *c) {
+    (void)c;
+    const uint64_t S = 1000000000ull;
+    PlatThreadInfo before[] = {{.id = 1, .alive = 1, .run_ns = 5 * S, .name = "replay"},
+                               {.id = 2, .alive = 0, .run_ns = 9 * S, .name = "old"}};
+    PlatThreadInfo after[] = {{.id = 1, .alive = 1, .run_ns = 50 * S, .name = "replay"},
+                              {.id = 2, .alive = 1, .run_ns = 6 * S, .name = "job"},    // an id used again
+                              {.id = 3, .alive = 1, .run_ns = 6 * S, .name = "job"},
+                              {.id = 4, .alive = 1, .user_ns = 3 * S, .kernel_ns = 0, .name = ""},
+                              {.id = 5, .alive = 1, .run_ns = S / 10, .name = "idle"}};
+    CpuLoadSample a = {before, 2, 100 * S, 10 * S, 1000 * S, 2000 * S};
+    CpuLoadSample b = {after, 5, 160 * S, 106 * S, 1240 * S, 2480 * S};   // 60 s of 8 processors, half of it busy
+    char line[600];
+    cpu_load_line(line, sizeof line, &a, &b, 8, 4.8);
+    CHECK(!strcmp(line, "cpu: 60 s: the PC 50% busy: this game 20%, other programs 30% (of 8 processors); core clock "
+                        "4.80 GHz; 5 threads, the busiest in % of one processor: replay 75%, job 20% (2), "
+                        "(not the runtime's) 5%"));
+    b.total_ns = a.total_ns;   // the system's load unknown
+    cpu_load_line(line, sizeof line, &a, &b, 8, 0);
+    CHECK(!strncmp(line, "cpu: 60 s: this game 20% (of 8 processors); 5 threads", 53));
+    char small[40];
+    memset(small, 'x', sizeof small);
+    cpu_load_line(small, 30, &a, &b, 8, 0);   // cut, never past its end
+    CHECK(strlen(small) < 30 && small[30] == 'x');
+
+    static PlatThreadInfo many[200];   // the game has more thread names than a short list holds: the last one counts
+    for (int i = 0; i < 200; i++) {
+        many[i] = (PlatThreadInfo){.id = (uint32_t)i + 10, .alive = 1, .run_ns = i == 199 ? 30 * S : 0};
+        snprintf(many[i].name, sizeof many[i].name, "guest-%d", i);
+    }
+    b.threads = many, b.n = 200;
+    cpu_load_line(line, sizeof line, &a, &b, 8, 0);
+    CHECK(strstr(line, "guest-199 50%") != NULL);
+
+    uint64_t b0 = 0, t0 = 0, b1 = 0, t1 = 0;   // the system's own counts move, and busy is a part of all
+    CHECK(plat_machine_cpu_ns(&b0, &t0));
+    plat_sleep_ns(100000000);
+    CHECK(plat_machine_cpu_ns(&b1, &t1));
+    CHECK(t1 > t0 && b1 >= b0 && b1 - b0 <= t1 - t0);
+}
+
 const SelfTest st_account[] = {
     {"mem-account", NULL, t_mem_account},
     {"cpu-account", NULL, t_cpu_account},
+    {"cpu-load", NULL, t_cpu_load},
     {NULL, NULL, NULL},
 };

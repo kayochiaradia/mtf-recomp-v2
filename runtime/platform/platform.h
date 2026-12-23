@@ -22,6 +22,16 @@ void plat_yield(void);                      // gives the rest of the time slice 
 // The calling thread runs below normal priority from now on: background work (a cache saved, pipelines made ahead)
 // that must not take a core from the game's threads when they want it.
 void plat_thread_background(void);
+// The system's power saving leaves this process alone from now on: Windows runs one whose window is behind others at a
+// low clock and on its slow cores, and widens its timers when the window is hidden. 0: refused (an old Windows).
+int plat_power_full(void);
+// When this process runs above normal priority: never, while its window has the keyboard focus, or always. Other
+// programs that keep every core busy then give way to the game the player is in. It never lowers or replaces a priority
+// the player gave the process. 0: the system keeps normal (Linux gives an ordinary user none above it).
+// doc: docs/dev/reference/threads.md#the-process-priority
+typedef enum { PLAT_PRIORITY_NORMAL, PLAT_PRIORITY_FOCUS, PLAT_PRIORITY_ALWAYS } PlatPriority;
+int plat_priority_policy(PlatPriority when);
+int plat_priority_raised(void);             // the process runs above normal now
 int plat_has_multiple_cores(void);          // two physical cores available to this process, including affinity
 uint32_t plat_cpu_count(void);              // logical processors of the host
 // The host processor's name as the system gives it (Windows: the registry's ProcessorNameString, what Task Manager
@@ -63,6 +73,7 @@ typedef struct {
     int32_t utc_offset;                            // seconds east of UTC
     char zone[8];   // abbreviation ("CET"); "-03" style where the system has none (Windows: always)
 } PlatLocalTime;
+int plat_zone_name(char out[36]);   // IANA location name if known
 int plat_local_time(int64_t unix_s, PlatLocalTime *out);
 void plat_sleep_ns(uint64_t ns);            // returns no earlier than ns later
 // Returns at plat_now_ns() == deadline, or as soon after as the system allows: the frame-pacing waits (the present
@@ -78,6 +89,8 @@ uint64_t plat_thread_cpu_ns(void);          // CPU time (user + kernel) the call
 // QueryThreadCycleTime, 15.6 ms ticks otherwise; Linux: the thread clock, already precise). For short intervals.
 uint64_t plat_thread_run_ns(void);
 uint64_t plat_process_cpu_ns(void);         // the same for the whole process
+// The whole PC's CPU time since it started, every processor summed: not idle, and in all. 0 when the system does not say.
+int plat_machine_cpu_ns(uint64_t *busy, uint64_t *total);
 // The process's memory: bytes in use now (private commit on Windows, resident on Linux) and its peak.
 void plat_process_memory(uint64_t *now, uint64_t *peak);
 
@@ -198,6 +211,9 @@ PlatFile *plat_file_open_rw(const char *path);                      // an existi
 int64_t plat_file_pwrite(PlatFile *f, const void *buf, uint64_t n, uint64_t off);   // bytes written, -1 error
 int plat_file_set_size(PlatFile *f, uint64_t n);                    // grows with zeros or cuts
 int plat_file_flush(PlatFile *f);                                   // to the disk
+// The file at path, made when missing, held by this handle alone: no other process gets it until it is closed or this
+// process ends, however it ends. NULL when it could not be had; *taken: because another holds it.
+PlatFile *plat_file_lock(const char *path, int *taken);
 int plat_file_create(const char *path, uint64_t size);              // a new file of size zero bytes; 0 if it exists
 int plat_file_delete(const char *path);
 int plat_dir_create(const char *path);                              // one new folder; 0 if it exists
@@ -225,6 +241,9 @@ int plat_audio_device_channels(void);       // the default device's own channel 
 int plat_audio_write(PlatAudio *a, const int16_t *frames, int n);   // queues up to n frames; returns how many
 uint64_t plat_audio_played(PlatAudio *a);   // frames the device has taken off its buffer since the open
 int plat_audio_period(PlatAudio *a);         // frames the device takes off its buffer at a time; 0 when unknown
+// 1 when the device is gone or the system's default output is another one now (Linux: the server moves streams by
+// itself; 1 when it stopped taking frames). From any thread. doc: docs/dev/reference/audio-sink.md
+int plat_audio_lost(PlatAudio *a);
 void plat_audio_close(PlatAudio *a);
 
 // ---- shared libraries (the Vulkan loader, the X11 client library): NULL when the system has none
@@ -240,14 +259,24 @@ void plat_lib_close(void *lib);
 // the keyboard and never changes display settings; it takes the focus when it opens only when asked
 // (plat_window_focus_on_open); it goes full screen (borderless, over its monitor) only when asked. The presenter
 // polls for close. Win32 dispatches on its own thread, X11 on the caller.
+// ---- the monitors, from any thread. doc: docs/dev/reference/window.md#the-monitor
+typedef struct { char id[64], name[64]; int width, height; } PlatMonitor;   // id: the system's; name: its maker's
+typedef struct { int width, height, hz; } PlatMode;                         // width 0: the desktop's own mode
+int plat_monitor_list(PlatMonitor *out, int cap);   // the monitors on, in the system's order; how many (at most cap)
+int plat_monitor_modes_supported(void);             // 1 where full screen can change a monitor's mode (Windows)
+int plat_monitor_modes(const char *id, PlatMode *out, int cap);   // the modes a monitor lists ("": the first), in its order
 // doc: docs/dev/reference/window.md#window-thread
 typedef struct PlatWindow PlatWindow;
+// The monitor windows opened from now on are put on, by a PlatMonitor's id ("": where the system puts them). Also the
+// one plat_window_work_area(NULL) answers for. On the thread that opens them.
+void plat_window_open_on(const char *monitor);
 // A window whose drawable area is w x h pixels (smaller when the screen's work area is), with title. NULL when the
 // system has no display (why says so).
 PlatWindow *plat_window_open(const char *title, int w, int h, char *why, size_t cap);
 int plat_window_pump(PlatWindow *w);        // polls events and cursor state, 0 once the user closed it
 #ifdef _WIN32
 int plat_window_test_messages(PlatWindow *w);   // window-owner self-test: F8, focus loss, close
+int plat_window_test_focus(PlatWindow *w, int focused);   // cpu-priority self-test: the focus comes or goes
 #endif
 void plat_window_size(PlatWindow *w, int *width, int *height);   // the drawable area now
 int plat_window_focused(PlatWindow *w);     // 1 while it has the keyboard focus (input reads only then)
@@ -264,9 +293,14 @@ PlatDisplay plat_window_display(PlatWindow *w);
 const char *plat_window_vk_extension(void);
 int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64_t *surface, char *why, size_t cap);
 void plat_window_close(PlatWindow *w);
-// Full screen: the window without its frame covering the monitor it is on (the display mode unchanged), or back to
-// the frame and place it had. On the thread that opened it. 1 on success.
-int plat_window_fullscreen(PlatWindow *w, int on);
+// Full screen: the window without its frame covering the monitor it is on, or back to the frame and place it had.
+// mode: the display mode the monitor takes meanwhile (exclusive full screen; width 0: none, borderless). While
+// another program is in front the desktop has its own mode back and the window is minimized. On the thread that opened
+// it. 1 when done; 0 when the monitor refused the mode (the window is then borderless).
+int plat_window_fullscreen(PlatWindow *w, int on, PlatMode mode);
+// The window moved to a monitor (a PlatMonitor's id), centred at the size it has, or covering it in full screen.
+// On the thread that opened it. 1 when done or already there; 0 when that monitor is not there.
+int plat_window_to_monitor(PlatWindow *w, const char *monitor);
 // ---- the window's size (the window-size setting). doc: docs/dev/reference/window.md#the-size
 // The largest drawable area a framed window can have on the monitor w is on (NULL: the monitor a new window opens on),
 // in pixels: the monitor's work area (without the taskbar) less the window's frame at that monitor's scale. 1 when

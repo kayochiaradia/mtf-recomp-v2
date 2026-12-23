@@ -183,6 +183,24 @@ static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) 
     } else s->low_ms = -1.0f;
 }
 
+// The frame's parts (Breakdown and up), every half second: the renderer's recording and the game's waits for the GPU by
+// the frames presented since the last reading, and the mean time a picture took to the display. The recording and the
+// GPU work of a frame overlap: they are not a sum. doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+static void parts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
+    if (m->parts_at && now >= m->parts_at && now - m->parts_at < HALF_NS) return;
+    UiPerfStats *s = &m->s;
+    GfxPerfCounters c = {0}, *l = &m->parts_last;
+    int known = src->counters(&c), again = m->parts_at && now >= m->parts_at && now - m->parts_at <= 2000 * MS;
+    int frames = known && again ? frames_since(m, n, m->parts_at, now) : 0;
+    s->render_ms = s->wait_ms = s->shown_ms = -1.0f;
+    if (frames > 0) {
+        s->render_ms = (float)((double)(c.record_ns - l->record_ns) / 1e6 / frames);
+        s->wait_ms = (float)((double)(c.game_wait_ns - l->game_wait_ns) / 1e6 / frames);
+        if (c.shown > l->shown) s->shown_ms = (float)((double)(c.shown_ns - l->shown_ns) / 1e6 / (double)(c.shown - l->shown));
+    }
+    *l = c, m->parts_at = now;
+}
+
 // A slot's entry, emptied when it held an older slot's.
 static UiPerfSlot *slot_of(UiPerfModel *m, uint64_t q) {
     UiPerfSlot *d = &m->slots[q % UI_PERF_KEEP];
@@ -320,11 +338,9 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     if (known && secs > 0) snprintf(t[6], sizeof t[6], "%.1f MB/s", (double)(c.upload_bytes - l->upload_bytes) / MIB / secs);
     else snprintf(t[6], sizeof t[6], "-");
     snprintf(t[7], sizeof t[7], "%llu", (unsigned long long)src->pipelines());
-    snprintf(t[8], sizeof t[8], "-");   // slot waits and submits: v2 does not time them (perf-monitor.md)
-    snprintf(t[9], sizeof t[9], "-");
     if (known && frames > 0)
-        snprintf(t[10], sizeof t[10], "%.1f MB", (double)(c.write_back_bytes - l->write_back_bytes) / MIB / frames);
-    else snprintf(t[10], sizeof t[10], "-");
+        snprintf(t[UI_PERF_DEV_WRITES], sizeof t[0], "%.1f MB", (double)(c.write_back_bytes - l->write_back_bytes) / MIB / frames);
+    else snprintf(t[UI_PERF_DEV_WRITES], sizeof t[0], "-");
     uint64_t proc = 0, used_ram = 0, total = 0, cpu_ns = src->process_cpu_ns();
     if (src->ram(&proc, &used_ram, &total) && total)   // the PC's: this process's private RAM, the PC's in use of its total
         ui_strf(t[UI_PERF_DEV_RAM], sizeof t[0], "ui.perf.dev.ram.value", "process", gb(a, sizeof a, (double)proc),
@@ -339,7 +355,10 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     m->dev_cpu_ns = cpu_ns;
     s->render[0][0] = s->render[1][0] = 0;
     if (known && c.in_w && c.in_h && c.out_w && c.out_h) render_lines(s, &c);
-    snprintf(s->display, sizeof s->display, "%s", c.display);
+    const char *vrr = strstr(c.display, "  VRR ");   // one line did not fit the column (2026-12-22: cut at "F...")
+    int cut = vrr ? (int)(vrr - c.display) : (int)strlen(c.display);
+    snprintf(s->display[0], sizeof s->display[0], "%.*s", cut, c.display);
+    snprintf(s->display[1], sizeof s->display[1], "%s", vrr ? vrr + 2 : "");
     *l = c;
     m->dev_at = now, m->have_dev = 1;
 }
@@ -347,12 +366,14 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
 void ui_perf_model_update(UiPerfModel *m, const UiPerfSource *src, UiPerfMode mode, uint64_t now) {
     if (mode <= UI_PERF_OFF || mode >= UI_PERF_MODES) return;
     int n = src->frames(m->frames, PERF_FRAMES);
-    GfxPerfCounters c = {0};   // Longshot's target: the game's rate, or the PC display's with V-Sync when slower
-    float hz = src->counters(&c) && c.vsync && c.refresh_hz && (float)c.refresh_hz < UI_PERF_GAME_HZ ? (float)c.refresh_hz
-                                                                                                    : UI_PERF_GAME_HZ;
+    GfxPerfCounters c = {0};   // Longshot's target: the rate asked for, or the PC display's with V-Sync when slower
+    int pace = src->pace();
+    float hz = pace > 0 ? (float)pace : UI_PERF_GAME_HZ;
+    if (src->counters(&c) && c.vsync && c.refresh_hz && (float)c.refresh_hz < hz) hz = (float)c.refresh_hz;
     m->s.target_ms = 1000.0f / hz;
+    m->s.framegen = c.framegen;
     rate(m, n, now);
-    if (mode >= UI_PERF_BREAKDOWN) sample(m, src, now);
+    if (mode >= UI_PERF_BREAKDOWN) sample(m, src, now), parts(m, src, n, now);
     if (mode >= UI_PERF_GRAPH) graph(m, n, now);
     if (!m->have_texts || now - m->texts_at >= TEXTS_NS) {
         texts(m, src, n, now);

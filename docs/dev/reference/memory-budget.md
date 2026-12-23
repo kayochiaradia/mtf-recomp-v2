@@ -102,6 +102,15 @@ A waiting loop declares itself (`ca_site`) and reports each wake-up with whether
 the replay and completion threads' queue waits, the present thread's 10 ms poll, the hid sampler, the gamepad
 reader, the audio DSP's wait.
 
+### The load line
+
+`core/base/cpu_load.c`, every 60 s of a run, in the log: `cpu: 60 s: the PC 45% busy: this game 30%, other programs 15%
+(of 16 processors); core clock 4.80 GHz; 180 threads, the busiest in % of one processor: ...`. A frame rate that falls
+with the minutes has three causes the other lines cannot tell apart: another program took the processors, threads of
+ours pile up, or the processor lowered its clock (heat, battery). The PC's load is `GetSystemTimes` on Windows and
+`/proc/stat` on Linux; the clock is measured by a chain of multiplications for 5 ms. The thread sleeps in between.
+Every thread name counts (mkw-recomp keeps 64; this game runs 159 threads under about 120 names).
+
 ### How to measure
 
 `tools/gfx/hw_measure.py --route menu|practice|freeplay|tournament --label <name>` runs a route three times from
@@ -203,6 +212,7 @@ The reports go to the log (`mem account`, `cpu account`) and to `<log>-mem.tsv` 
 |---|---|
 | `runtime/core/base/mem_account.c`, `.h` | rows, ranges, probes, the report and its table file |
 | `runtime/core/base/cpu_account.c`, `.h` | threads' CPU time, wait sites, the report |
+| `runtime/core/base/cpu_load.c`, `.h` | the load line, once a minute |
 | `runtime/platform/win32/plat_win32_acct.c`, `runtime/platform/linux/plat_linux_acct.c` | the system's figures, the walk of committed regions, pages in RAM, thread times |
 | `runtime/gfx/vk/vk_mem.c`, `vk_tex.c`, `vk_pool.c` | the GPU rows and probes |
 | `tools/gfx/hw_measure.py`, `tools/gfx/flicker.py` | the measurement runs; the flicker test |

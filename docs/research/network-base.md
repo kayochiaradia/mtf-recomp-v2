@@ -18,3 +18,17 @@ came of it. Nothing was copied from any project: every file of this change is wr
   `EnumerateNetworkInterfaces`: the sources give 110-300 for "no connection" and no more.
 - The content of the three input storages `GetAppletInfo` writes: layout from switchbrew, values from what the SDK's
   reader consumes.
+
+## Local sessions, 2026-12-21
+
+| Source | Revision and licence | Observation |
+|---|---|---|
+| MarioTennisFeverRecomp, `ov_ldn.c`, `ov_net.c` and `ov_socket.c` | cf470a7a, MIT, facts only | Local Play can use the guest socket stack without an accepted NIFM request. The older implementation used virtual addresses and SDK overrides. |
+| MarioKart8DeluxeRecomp, `runtime/ov_ldn.c` and `tests/ldn_check.py` | 1c2f403d, GPL-3.0-or-later, facts only | Real IPv4 addresses in room nodes and two peers on separate loopback addresses. The PC protocol here is independent of that project's wire format. |
+| mkw-recomp-src and OrbitalsRecomp | d8d47c8e and f522f861, MIT | No matching local room service to reuse. |
+| Longshot | da6bec94, GPL, facts only | No room implementation used here. |
+| [libnx](https://github.com/switchbrew/libnx/tree/846b36ed45ee65afaafc683edc77cb115b58c689/nx/source/services) and corresponding headers | 846b36ed, ISC, API facts only | LDN command inputs, state numbers, network info offsets and filter flags. NIFM state 3 and the 22-byte IPv4 settings reply. |
+| [NGC](https://switchbrew.org/wiki/NGC_services) and [error viewer](https://switchbrew.org/wiki/Error_Applet) | Switchbrew wiki, accessed 2026-12-21 | Name check command names and error viewer input. |
+| Local SDK and two isolated application profiles | 1.1.1, local only | The availability check maps an account result to false, and the SM client reads its result after the move handle even on denial. LAN submits preset 2 with confirmation 1. Local Play sets the advertisement before creating a network. |
+
+No reference code was incorporated. See [Local Play](../dev/reference/network.md#local-play).

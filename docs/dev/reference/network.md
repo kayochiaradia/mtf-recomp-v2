@@ -1,11 +1,10 @@
-# Network services (nifm, ntc, bsd, sfdnsres, ssl)
+# Network services and local multiplayer
 
 ## What it is
 
-The five services a game uses to reach a network: `nifm:u` (the connection manager: requests for the internet),
+The network services include `nifm:u` (the connection manager: requests for the internet),
 `ntc` (the network clock's time-server task), `bsd:u` (BSD sockets), `sfdnsres` (name resolution) and `ssl` (TLS
-contexts and connections). Stage 1 of the plan's batch E: **a console with no internet**, plus **real sockets for
-the game's own loopback and LAN traffic**. No Nintendo server is contacted or imitated, and no TLS library is linked.
+contexts and connections). Local Play uses `ldn:u` for room membership. The game exchanges data over real local sockets. No Nintendo server is contacted or imitated, and no TLS library is linked.
 
 ## How it works
 
@@ -15,7 +14,9 @@ command table in `runtime/sdk/services/`; only the socket calls go to the operat
 
 | Service | Files | What answers |
 |---|---|---|
-| `nifm:u` | `nifm.c` | the console without a configured network: see [Internet requests](#internet-requests) |
+| `nifm:u` | `nifm.c` | local-only foreground requests, see [Internet requests](#internet-requests) |
+| `ldn:u` | `ldn.c`, `lan.c/.h` | [Local Play](#local-play) |
+| `ngc:u` | `ngc.c` | no installed system word list, version zero and no matches |
 | `ntc` | `ntc.c` | the network clock never set: see [Network clock](#network-clock) |
 | `bsd:u` | `bsd.c` (the IPC adapter), `bsd_fd.c/.h` (the descriptor table), `bsd_poll.c` (Select, Poll), `bsd_mmsg.c` (RecvMMsg, SendMMsg), `bsd_io.h` | host sockets, loopback and LAN only: [Local sockets](#local-sockets) |
 | `sfdnsres` | `sfdnsres.c` | Localhost and numeric IPv4 lookups. Command 1, the private DNS server address query, is open. [Name resolution](#name-resolution) |
@@ -24,18 +25,39 @@ command table in `runtime/sdk/services/`; only the socket calls go to the operat
 ### Internet requests
 
 `nifm:u` 4 and 5 (`IStaticService`) give an `IGeneralService`; its command 4 gives an `IRequest`, command 2 an
-`IScanRequest`. A request that is submitted ends refused: `IRequest` 4 `Submit` sets the result to **110-300** and
+`IScanRequest`. For a rejected request, `IRequest` 4 `Submit` sets the result to **110-300** and
 signals both events of command 2; 1 `GetResult` then answers 110-300; 0 `GetRequestState` is 1 (free, the state a
 request enters when its connection is not made: switchbrew); 3 `Cancel` signals the events and clears the result
 (a cancelled request has no error). `IRequest` 9, 11 and 14 (profile id, connection confirmation option,
 sustainable) keep what they were given and answer success; 21 `GetAppletInfo` writes the error applet's input storages
 (AppletId 0xe, mode 0, the result in the error viewer's startup parameter) so the error applet of the console can show
-the result. `IGeneralService` 21 and 22 (`IsAnyInternetRequestAccepted`, `IsAnyForegroundRequestAccepted`) are false;
+the result. Without an accepted request `IGeneralService` 21 and 22 are false,
 5, 10, 12, 15 and 101 (the current profile, remove a profile, the current IP address and configuration) answer 110-300
 as a console that has no connection; 6 (`EnumerateNetworkInterfaces`) answers 0 interfaces. `IScanRequest` 0 `Submit`
 signals its event and finds no access point; 1 `IsProcessing` is false.
 
-`services_net_session_active` (the pause rule of the menu: `services.h`) is 0: no request is ever accepted.
+LAN Play submits preset 2 with confirmation option 1. With a local IPv4 interface this request becomes
+available (state 3) and signals both events. Commands 21 and 22 track accepted requests. Commands 12 and 15
+then supply the IPv4 address and subnet in network byte order with no gateway or DNS. Cancel and close release
+the session. An accepted request or a connected Local Play room keeps the simulation running under the menu.
+The SDK probes bsd:s and bsd:a before bsd:u. Even on denial, the TIPC reply needs its empty moved handle slot
+before the result or the client reads the wrong word and aborts.
+
+### Local Play
+
+The user service keeps its own access point or station state and readable event. SetAdvertiseData can precede
+CreateNetwork. A host listens on UDP 11452, a station scans from an ephemeral port with two 90 ms windows.
+The 32-byte header carries a format identifier, kind, random request token and session. A join carries one
+64-byte node. A reply carries a bounded 0x480-byte SDK room. The first node is the host. Addresses in these
+records are numeric host order. Payloads from outside the subnet or with invalid sizes, addresses or node
+counts are dropped. A worker signals changes even while the guest waits. Half-second updates refresh the
+roster and six seconds without a heartbeat removes a peer. The game runs its own match sockets on the same
+subnet. Loopback instances bind distinct addresses. The game uses SO_REUSEPORT (Winsock SO_REUSEADDR).
+
+This PC protocol is for trusted private networks. It has no link encryption or passphrase authentication.
+It never transmits the SDK passphrase. Private rooms are filtered by session. The protocol selector is recorded
+but both settings use the same PC packets. Console wireless, internet matchmaking and GameShare are outside
+this implementation.
 
 ### Network clock
 
@@ -60,7 +82,7 @@ cannot reach a Nintendo host; neither can this one, whatever the PC's connection
 | 2 `Socket` | AF_INET (2) stream (TCP) or datagram (UDP) with the matching or default protocol; other families, types and protocols answer EAFNOSUPPORT (97), ESOCKTNOSUPPORT (94), EPROTONOSUPPORT (93); `SOCK_NONBLOCK` (0x20000000) is kept |
 | 8, 9, 10, 11, 24, 25 `Recv`, `RecvFrom`, `Send`, `SendTo`, `Write`, `Read` | blocking sockets wait (the descriptor is polled every 16 ms) and non-blocking ones answer EAGAIN (11); flags `MSG_OOB`, `MSG_PEEK`, `MSG_DONTWAIT` (0x80) and `MSG_NOSIGNAL` (0x20000) are honoured, any other answers EOPNOTSUPP (95) |
 | 12, 13, 14, 15, 16, 18, 22 | `Accept`, `Bind`, `Connect`, `GetPeerName`, `GetSockName`, `Listen`, `Shutdown`; a non-blocking connect answers EINPROGRESS (115) and the result is read with `GetSockOpt SO_ERROR` |
-| 17, 21, 20 | `GetSockOpt`, `SetSockOpt` (SO_REUSEADDR, SO_KEEPALIVE, SO_BROADCAST, SO_SNDBUF, SO_RCVBUF, SO_ERROR, SO_TYPE, TCP_NODELAY; other options ENOPROTOOPT (92)), `Fcntl` (F_GETFL, F_SETFL with O_NONBLOCK 0x800) |
+| 17, 21, 20 | `GetSockOpt`, `SetSockOpt` (SO_REUSEADDR, SO_REUSEPORT, SO_KEEPALIVE, SO_BROADCAST, SO_SNDBUF, SO_RCVBUF, SO_ERROR, SO_TYPE, TCP_NODELAY; other options ENOPROTOOPT (92)), `Fcntl` (F_GETFL, F_SETFL with O_NONBLOCK 0x800) |
 | 5, 6 `Select`, `Poll` | wait on sockets and event counters alike; a closed descriptor polls POLLNVAL (32) |
 | 26 `Close` | frees the descriptor; one already closed answers EBADF (9) |
 | 29, 30 `RecvMMsg`, `SendMMsg` | the packed form: address, iovecs, ancillary data and the result length inline in one buffer; ancillary data in a send answers EOPNOTSUPP |
@@ -135,8 +157,8 @@ this change.
 
 ## Options
 
-None. The services have no setting: the offline answer is the behaviour of this stage. A later stage (a real network
-mode) would be a setting that is off by default.
+`--lan-ip` selects the adapter and `--lan-peer` selects the discovery destination. Both default to auto.
+See [Multiplayer](../../user/multiplayer.md).
 
 ## How to test it
 
@@ -145,6 +167,8 @@ mode) would be a setting that is off by default.
 
 | Test | Checks |
 |---|---|
+| `network-ldn` | host and station through IPC on separate loopback addresses, scan filters, advertisements, version, rejection, join, change history and leave |
+| `network-lan` | foreground request, current IP, cancellation, off-subnet refusal and name checks |
 | `network-nifm` | a request submitted ends in 110-300, signals its event and reports state 1; `GetResult`, `Cancel`, `GetAppletInfo`; the general service's false answers and 110-300 answers; a scan request signals and finds nothing; the event outlives the request object |
 | `network-ntc` | the task ends 116-1000 and signals; `Cancel` gives 116-1003; the correction commands |
 | `network-sockets` | a UDP datagram goes from one loopback socket to another; an off-link send answers 101; `Close` twice answers EBADF; an event-fd counter wakes a poll |
@@ -169,7 +193,7 @@ mode) would be a setting that is off by default.
 
 ## Code files
 
-`runtime/sdk/services/nifm.c`, `ntc.c`, `bsd.c`, `bsd_fd.c/.h`, `bsd_io.h`, `bsd_poll.c`, `bsd_mmsg.c`, `sfdnsres.c`,
+`runtime/sdk/services/nifm.c`, `ldn.c`, `lan.c/.h`, `ngc.c`, `ntc.c`, `bsd.c`, `bsd_fd.c/.h`, `bsd_io.h`, `bsd_poll.c`, `bsd_mmsg.c`, `sfdnsres.c`,
 `ssl.c`, `ssl_connection.c`, `ssl_internal.h`; `runtime/platform/plat_socket.h`, `plat_socket_errno.h`,
 `win32/plat_win32_socket.c`, `linux/plat_linux_socket.c`; `runtime/core/kernel/kern_object.c` (`kern_handle_pair`);
 `runtime/tests/test_network.c`. Research: `docs/research/network-base.md`.

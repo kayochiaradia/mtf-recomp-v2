@@ -12,10 +12,28 @@ A command-line option or an environment variable (`mtf-recomp --help`) wins over
 
 ### Window
 
-**Full screen** Fills the monitor the window is on, without a frame. Off shows the game in a window. F11 switches at any
-time.
+**Full screen** Fills the monitor the window is on. Off shows the game in a window. F11 switches at any time.
 
 Default: Off. Takes effect at once. In `settings.toml`: `fullscreen`.
+
+**Full-screen mode** How full screen uses the monitor. A resolution with a refresh rate is exclusive full screen: the
+monitor switches to it while you play and goes back when you leave the game or open another program.
+
+Default: Borderless. Takes effect at once. In `settings.toml`: `fullscreen-mode`. Shown when: Full screen is On; the
+game can change the monitor's mode on this system. The menu also lists the monitor's own modes.
+
+| Choice | What it does |
+|---|---|
+| Borderless | Keeps the desktop's resolution and refresh rate. Switching to another program is instant. |
+
+**Monitor** The monitor the game opens on.
+
+Default: Automatic. Takes effect at once. In `settings.toml`: `display`. Shown when: more than one monitor is connected.
+The menu also lists each monitor that is on.
+
+| Choice | What it does |
+|---|---|
+| Automatic | The monitor the system chooses. |
 
 **Window size** The size of the game's window, in pixels. It does not change how sharp the game is drawn: that is
 Resolution, in Graphics.
@@ -47,6 +65,19 @@ Default: On. Takes effect at once. In `settings.toml`: `present-mode`.
 | Off, can tear | Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear. |
 | Automatic | With VRR, Automatic uses FIFO. At fixed refresh: On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
 
+**Frame generation** Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little
+delay to the controls, and small details can blur while they move. Works on any graphics card.
+
+Default: Off. Takes effect at once. In `settings.toml`: `framegen`.
+
+| Choice | What it does |
+|---|---|
+| Off | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
+| Automatic | Uses as many pictures as fit the display's refresh rate, up to 4x. |
+| 2x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
+| 3x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
+| 4x | Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card. |
+
 **Display with VRR** Automatic keeps fixed-display timing when the system cannot confirm VRR. Choose Yes if VRR is
 active on this display.
 
@@ -60,7 +91,7 @@ Default: Automatic. Takes effect at once. In `settings.toml`: `vrr`.
 
 **Game speed** What the game does when the PC cannot keep up with the frame rate cap.
 
-Default: Per frame. Takes effect at once. In `settings.toml`: `game-speed`.
+Default: Real time. Takes effect at once. In `settings.toml`: `game-speed`.
 
 | Choice | What it does |
 |---|---|
@@ -75,10 +106,23 @@ Default: 60. Takes effect at once. In `settings.toml`: `frame-rate-cap`.
 |---|---|
 | 30 | A picture every second step: the match keeps its normal speed with half the pictures. |
 | 60 | A picture every step, as on the console. |
-| 80 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
-| 90 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
-| 96 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
-| 120 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 72 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 80 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 90 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 96 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 100 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 120 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 144 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 160 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 165 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 180 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 192 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+| 240 | Experimental. In a match the game takes this many steps a second, each a shorter slice of time, and draws a picture for each: smoother motion at the same speed. With V-Sync, never more than the monitor shows. Menus, pause and loading stay at 60. Parts of the game that count steps rather than time may still run at the wrong pace; if something looks off, go back to 60. |
+
+**30 pictures per second in the background** Draws at most 30 pictures per second while another window is active, so the
+graphics card works less. The game keeps its speed.
+
+Default: Off. Takes effect at once. In `settings.toml`: `background-30`.
 
 ### Latency
 
@@ -123,6 +167,18 @@ more than one graphics card that can run the game. The menu also lists each GPU 
 ## Graphics
 
 ### Resolution
+
+**Aspect ratio** The shape of the picture. A wider one shows more of the court on both sides; menus and scores stay in
+the middle, and films keep black bars. Choose Resolution for the number of lines.
+
+Default: Game original (16:9). Takes effect the next time the game starts. In `settings.toml`: `aspect-ratio`.
+
+| Choice | What it does |
+|---|---|
+| Game original (16:9) | The shape the game was made for. |
+| Automatic | As wide as your monitor. On a 16:9 monitor nothing changes. |
+| 21:9 | For ultrawide monitors. 1440 lines give 3440 × 1440. Heavier on the graphics card. |
+| 32:9 | For super ultrawide monitors. 1440 lines give 5120 × 1440: twice the pixels of 16:9. |
 
 **Resolution** The size the game draws its picture at, before it is fitted to the window or the screen.
 
@@ -235,6 +291,46 @@ Default: Off. Takes effect at once. In `settings.toml`: `gtao`.
 
 ## Sound
 
+### Volume
+
+**Volume** How loud the game plays on this PC.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume`.
+
+**Mute in the background** Silences the game while another window is active. The game keeps running.
+
+Default: Off. Takes effect at once. In `settings.toml`: `background-mute`.
+
+### What you hear
+
+**Only ball and racket** Plays only the hits and bounces of the ball. Everything else goes silent.
+
+Default: Off. Takes effect at once. In `settings.toml`: `only-ball-sounds`.
+
+**Music** The music of menus and courts.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume-music`. Shown when: Only ball and racket is Off.
+
+**Ball and racket** Racket hits and the ball's bounces.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume-ball`.
+
+**Effects** Footsteps, special shots, court hazards, menus and cutscenes.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume-effects`. Shown when: Only ball and racket is Off.
+
+**Character voices** What the characters say and shout.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume-voices`. Shown when: Only ball and racket is Off.
+
+**Umpire and Talking Flower** The calls of the score and the comments.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume-umpire`. Shown when: Only ball and racket is Off.
+
+**Crowd** Applause, cheers and the court's ambience.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `volume-crowd`. Shown when: Only ball and racket is Off.
+
 ### Speakers
 
 **Speakers** How many channels the game's sound is played on. The game mixes for 5.1 surround, as on the console, and
@@ -255,6 +351,12 @@ Default: Automatic. Takes effect the next time the game starts. In `settings.tom
 
 **Players** Which controller is each player. By default, as on the console, the first controller to connect is player 1,
 the next player 2.
+
+**Switch 2 controllers by Bluetooth** Finds a Pro Controller 2 or Joy-Con 2 without a cable. The first time, hold the
+controller's Sync button until its lights run; after that any of its buttons connects it. Leave this off without one:
+looking for them uses the same Bluetooth as other controllers.
+
+Default: Off. Takes effect at once. In `settings.toml`: `switch2-bluetooth`.
 
 ### Keyboard
 
@@ -284,6 +386,31 @@ gamepad is connected.
 |---|---|
 | By letter | You press the button printed with the letter the game shows (on an Xbox pad, A is at the bottom). PlayStation pads go by position. |
 | By position | The buttons sit where the Switch has them: right is A, bottom is B, top is X, left is Y. |
+
+**Buttons** Which button of a gamepad presses each button of the game. For every gamepad.
+
+Default: Standard. Takes effect at once. In `settings.toml`: `gamepad-map`. Shown when: a gamepad is connected.
+
+**Stick dead zone** How far a stick must move before the game notices. Raise it if a character walks alone, lower it for
+a quicker response.
+
+Default: Automatic. Takes effect at once. In `settings.toml`: `stick-deadzone`. Shown when: a gamepad is connected.
+
+| Choice | What it does |
+|---|---|
+| Automatic | Follows your controller: Xbox sticks need more room at the centre than the others. |
+| 0% | 0% of the stick's travel counts as centred. |
+| 5% | 5% of the stick's travel counts as centred. |
+| 10% | 10% of the stick's travel counts as centred. |
+| 15% | 15% of the stick's travel counts as centred. |
+| 20% | 20% of the stick's travel counts as centred. |
+| 25% | 25% of the stick's travel counts as centred. |
+| 30% | 30% of the stick's travel counts as centred. |
+
+**Motion from another device** For a controller without a gyro, such as an Xbox one: takes the motion of a phone app or
+of a program such as DS4Windows or BetterJoy (DSU, or "Cemuhook", servers). A controller with its own gyro keeps it.
+
+Default: Off. Takes effect at once. In `settings.toml`: `dsu-motion`.
 
 **Button icons** The buttons the game draws on screen.
 
@@ -416,8 +543,8 @@ Default: Off. Takes effect at once. In `settings.toml`: `perf-monitor`.
 | Off | Nothing over the game. The default. |
 | FPS | The frame rate: frames shown a second over the last half second. |
 | Frame time | And the frame time, with its 1% low: the mean time of the slowest 1% of frames of the last 10 seconds. |
-| Graph | And a graph of the last 4 seconds' frame times, with a dashed line at the game's 60 frames a second. |
-| Breakdown | And the graphics card's time per frame, the pipelines built and the draws left out in the last 4 seconds (red dots mark them in the graph). The frame's parts show - : this game does not measure them. |
+| Graph | And a graph of the last 4 seconds' frame times, with a dashed line at the rate the game aims for: the frame rate cap in a match, 60 elsewhere. |
+| Breakdown | And the graphics card's time per frame, the pipelines built and the draws left out in the last 4 seconds (red dots mark them in the graph). Also each frame's time in the renderer, the game's waits for the graphics card and the time a picture takes to reach the display. Amber: what holds the frame rate. |
 | Dev | And, for debugging, the renderer's own numbers (video memory, textures, draws, dispatches and render passes a frame, draws skipped, texture uploads, pipelines built) and the version, processor, graphics card, driver and render size. |
 
 **Monitor position** The corner of the window the monitor sits in. While this menu is open it shows its frame rate and
@@ -498,9 +625,9 @@ frame and uses extra graphics memory.
 Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-mirror-ahead`.
 
 **Shorten pool imports** On Windows, reserve game memory in smaller blocks so the graphics driver can import it faster
-during loading. Off by default.
+during loading.
 
-Default: Off. Takes effect the next time the game starts. In `settings.toml`: `vk-pool-run-break`.
+Default: On. Takes effect the next time the game starts. In `settings.toml`: `vk-pool-run-break`.
 
 **Give GPU memory back** Graphics memory the game no longer uses goes back to your PC while you play; this is the
 default. Off keeps it until the game closes: for comparing.

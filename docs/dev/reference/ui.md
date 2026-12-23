@@ -129,7 +129,8 @@ saying a restart is pending.
 ### The pages
 
 `ui_pages.c/.h`, the pages the menu fills itself: the keyboard's keys (one row per button, from `keyboard-map`;
-select, then press the key: Esc cancels), amiibo (the files of the amiibo folder: select holds one to the reader,
+select, then press the key: Esc cancels), a gamepad's buttons (one row per button of the game, from `gamepad-map`;
+select, then press the pad's button: the two trade places, at once; Esc cancels, `input.md#a-players-own-layout`), amiibo (the files of the amiibo folder: select holds one to the reader,
 again takes it away, `nfc.md`) and About (the version and build, the GPU and its driver, the save folder, the settings
 file, the licences: `THIRD_PARTY_NOTICES.md`).
 
@@ -263,9 +264,8 @@ up ([The controller applet](#the-controller-applet)).
 On the console HOME takes the game out of focus. Opening the menu does what the console's applet manager tells an
 application whose focus changes: `applet_focus_menu(1)` queues AppletOE message 15 (FocusStateChanged) and
 `GetCurrentFocusState` then answers 3 (Background); closing queues it again with the focus underneath: 1 (InFocus), or
-2 while the controller applet is in front (`services.md#library-applets`). A LAN or online session
-(`services_net_session_active`) opens the menu without that message, as the console keeps such a game running; this
-build has no LAN or online service, so it is never active yet. What the console does for this game:
+2 while the controller applet is in front (`services.md#library-applets`). A LAN request or a connected Local Play room
+(`services_net_session_active`) opens the menu without that message so that the other players can continue. What the console does for this game:
 [What the console does](#what-the-console-does); what the game does with the message (it stops its match and draws
 black until the focus comes back, measured): [How to test it](#how-to-test-it). Out of focus the game's steps run at
 60 whatever `frame-rate-cap` asks (`step_rate_focus`, `frame-pipeline.md#the-match-signal`): it still runs its match
@@ -392,6 +392,7 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   haptics switch and a future row in the core's English); Haptics switched off through
   the page's queue (Strength hidden) and put back with X; the advanced rows and the reset (Custom, then
   Recommended); the texts in Brazilian Portuguese.
+- `ui-pad-buttons`: the gamepad's buttons page: a button chosen by pressing it, a cancel, Default.
 - `ui-input`: each key, button and click to its action; a held direction's repeat; Plus with Minus closing; the
   prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.
 - `ui-applet-screen`: the controller applet's screen as `--ui-render` draws it: opaque over the backdrop (a corner

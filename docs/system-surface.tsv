@@ -35,7 +35,7 @@ acc:u0	nn::account::baas::IGuestLoginRequest	14		type 6, in 0x0, C3, domain	open
 acc:u0	nn::account::baas::IGuestLoginRequest	15		type 6, in 0x0, B1, domain	open	missing: no command
 acc:u0	nn::account::baas::IGuestLoginRequest	16		type 6, in 0x0, B1, domain	open	missing: no command
 acc:u0	nn::account::baas::IGuestLoginRequest	21		type 6, in 0x0, B1, domain	open	missing: no command
-acc:u0	nn::account::baas::IManagerForApplication	0		type 6, in 0x0, domain	yes	missing: no command
+acc:u0	nn::account::baas::IManagerForApplication	0	CheckAvailability	type 6, in 0x0, domain	yes	tested
 acc:u0	nn::account::baas::IManagerForApplication	1		type 6, in 0x0, domain	yes	missing: no command
 acc:u0	nn::account::baas::IManagerForApplication	2		type 6, in 0x0, domain	yes	missing: no command
 acc:u0	nn::account::baas::IManagerForApplication	3		type 6, in 0x0, B1, domain	yes	missing: no command
@@ -1338,48 +1338,48 @@ irs	nn::irsensor::IIrSensorServer	316		type 6, in 0x38, 1 copy, pid	no	missing: 
 irs	nn::irsensor::IIrSensorServer	317		type 6, in 0x18, pid	no	missing: no service
 irs	nn::irsensor::IIrSensorServer	318		type 6, in 0x10, pid	no	missing: no service
 irs	nn::irsensor::IIrSensorServer	319		type 6, in 0x10, pid	no	missing: no service
-ldn:u	nn::ldn::detail::IClientProcessMonitor	0		type 6, in 0x8, pid, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	0		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	1		type 6, in 0x0, C3, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	2		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	3		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	4		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	5		type 6, in 0x0, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	100		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	101		type 6, in 0x0, C4, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	102		type 6, in 0x68, B1, C3, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	103		type 6, in 0x68, B1, C3, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	104		type 6, in 0x4, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	105		type 6, in 0x4, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	106		type 6, in 0x4, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	200		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	201		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	202		type 6, in 0x98, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	203		type 6, in 0xb8, X1, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	204		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	205		type 6, in 0x4, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	206		type 6, in 0x0, X1, A1, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	207		type 6, in 0x1, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	208		type 6, in 0x6, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	209		type 6, in 0x0, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	300		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	301		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	302		type 6, in 0x7c, X1, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	303		type 6, in 0xc0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	304		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	400		type 6, in 0x8, pid, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	401		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	402		type 6, in 0x10, pid, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	403		type 6, in 0x4, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	500		type 6, in 0x80, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	501		type 6, in 0x0, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	502		type 6, in 0x14, X1, A1, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	503		type 6, in 0x4, B1, C3, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	505		type 6, in 0x2, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	600		type 6, in 0x2, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserLocalCommunicationService	601		type 6, in 0x0, domain	open	missing: no service
-ldn:u	nn::ldn::detail::IUserServiceCreator	0		type 6, in 0x0, domain	yes	missing: no service
-ldn:u	nn::ldn::detail::IUserServiceCreator	1		type 6, in 0x0, domain	yes	missing: no service
+ldn:u	nn::ldn::detail::IClientProcessMonitor	0	RegisterClient	type 6, in 0x8, pid, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	0	GetState	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	1	GetNetworkInfo	type 6, in 0x0, C3, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	2	GetIpv4Address	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	3	GetDisconnectReason	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	4	GetSecurityParameter	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	5	GetNetworkConfig	type 6, in 0x0, domain	open	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	100	AttachStateChangeEvent	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	101	GetNetworkInfoLatestUpdate	type 6, in 0x0, C4, domain	open	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	102	Scan	type 6, in 0x68, B1, C3, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	103	ScanPrivate	type 6, in 0x68, B1, C3, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	104		type 6, in 0x4, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	105		type 6, in 0x4, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	106	SetProtocol	type 6, in 0x4, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	200	OpenAccessPoint	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	201	CloseAccessPoint	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	202	CreateNetwork	type 6, in 0x98, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	203	CreateNetworkPrivate	type 6, in 0xb8, X1, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	204	DestroyNetwork	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	205	Reject	type 6, in 0x4, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	206	SetAdvertiseData	type 6, in 0x0, X1, A1, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	207	SetStationAcceptPolicy	type 6, in 0x1, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	208	AddAcceptFilterEntry	type 6, in 0x6, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	209	ClearAcceptFilter	type 6, in 0x0, domain	open	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	300	OpenStation	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	301	CloseStation	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	302	Connect	type 6, in 0x7c, X1, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	303	ConnectPrivate	type 6, in 0xc0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	304	Disconnect	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	400	Initialize	type 6, in 0x8, pid, domain	open	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	401	Finalize	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	402	InitializeWithVersion	type 6, in 0x10, pid, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	403		type 6, in 0x4, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	500		type 6, in 0x80, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	501		type 6, in 0x0, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	502		type 6, in 0x14, X1, A1, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	503		type 6, in 0x4, B1, C3, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	505		type 6, in 0x2, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	600		type 6, in 0x2, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserLocalCommunicationService	601		type 6, in 0x0, domain	open	missing: no command
+ldn:u	nn::ldn::detail::IUserServiceCreator	0	CreateUserLocalCommunicationService	type 6, in 0x0, domain	yes	tested
+ldn:u	nn::ldn::detail::IUserServiceCreator	1	CreateClientProcessMonitor	type 6, in 0x0, domain	yes	tested
 lm	nn::lm::ILogService	0	OpenLogger	type 6, in 0x8, pid, domain	indirect	tested
 lm	nn::lm::ILogger	0	Log	type 6, in 0x0, X1, A1, domain	indirect	answered
 lm	nn::lm::ILogger	1	SetDestination	type 6, in 0x4, domain	open	tested
@@ -1466,10 +1466,10 @@ nfp:user	nn::nfp::detail::IUser	301	GetExtendedApplicationAreaInfo	type 6, in 0x
 nfp:user	nn::nfp::detail::IUser	302	GetExtendedApplicationArea	type 6, in 0x8, B1, domain	open	tested
 nfp:user	nn::nfp::detail::IUser	303	SetExtendedApplicationArea	type 6, in 0x8, A1, domain	open	tested
 nfp:user	nn::nfp::detail::IUserManager	0	CreateUserInterface	type 6, in 0x0, domain	yes	tested
-ngc:u	nn::ngc::detail::IService	0		type 6, in 0x0	yes	missing: no service
-ngc:u	nn::ngc::detail::IService	1		type 6, in 0x18, A1	yes	missing: no service
-ngc:u	nn::ngc::detail::IService	2		type 6, in 0x18, A1, B1	yes	missing: no service
-ngc:u	nn::ngc::detail::IService	3		type 6, in 0x0	open	missing: no service
+ngc:u	nn::ngc::detail::IService	0	GetContentVersion	type 6, in 0x0	yes	tested
+ngc:u	nn::ngc::detail::IService	1	Check	type 6, in 0x18, A1	yes	tested
+ngc:u	nn::ngc::detail::IService	2	Mask	type 6, in 0x18, A1, B1	yes	tested
+ngc:u	nn::ngc::detail::IService	3		type 6, in 0x0	open	missing: no command
 nifm:u	nn::nifm::detail::IGeneralService	1	GetClientId	type 6, in 0x0, C3, domain	yes	tested
 nifm:u	nn::nifm::detail::IGeneralService	2	CreateScanRequest	type 6, in 0x0, domain	yes	tested
 nifm:u	nn::nifm::detail::IGeneralService	4	CreateRequest	type 6, in 0x4, domain	yes	tested
@@ -2055,7 +2055,7 @@ time:u	nn::timesrv::detail::service::ISystemClock	1		type 6, in 0x8, domain	open
 time:u	nn::timesrv::detail::service::ISystemClock	2	GetSystemClockContext	type 6, in 0x0, domain	open	tested
 time:u	nn::timesrv::detail::service::ISystemClock	3		type 6, in 0x20, domain	yes	missing: no command
 time:u	nn::timesrv::detail::service::ISystemClock	4		type 6, in 0x0, domain	open	missing: no command
-time:u	nn::timesrv::detail::service::ITimeZoneService	0		type 6, in 0x0, domain	yes	missing: no command
+time:u	nn::timesrv::detail::service::ITimeZoneService	0	GetDeviceLocationName	type 6, in 0x0, domain	yes	tested
 time:u	nn::timesrv::detail::service::ITimeZoneService	1		type 6, in 0x24, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::ITimeZoneService	2		type 6, in 0x0, domain	open	missing: no command
 time:u	nn::timesrv::detail::service::ITimeZoneService	3		type 6, in 0x4, B1, domain	yes	missing: no command

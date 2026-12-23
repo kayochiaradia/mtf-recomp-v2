@@ -1,6 +1,6 @@
 # 0014. The launcher is a Rust program in `launcher/`, built into `build/MTF Recomp.exe`
 
-Status: accepted (2026-12-09, stage 1 of the launcher). Adds "Rust (the launcher)" to AGENTS.md; no change to
+Status: accepted (2026-12-09, stage 1 of the launcher; stage 2, the window, is [0019](0019-launcher-window.md)). Adds "Rust (the launcher)" to AGENTS.md; no change to
 ARCHITECTURE.md's rules, which the launcher follows (a pure core, one platform seam).
 
 ## Question

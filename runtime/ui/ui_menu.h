@@ -20,6 +20,7 @@ typedef enum {
     UI_ACT_RESTORE_TAB,  // Y: every row of the tab to the game's defaults (asked first)
     UI_ACT_PAGE_UP, UI_ACT_PAGE_DOWN,
     UI_ACT_KEY,          // a key pressed while one is captured for the keyboard's keys: arg its PlatKey
+    UI_ACT_BUTTON,       // a gamepad's button pressed while one is captured: arg its target (pad_buttons.h)
     UI_ACT_POINT,        // the mouse over item arg: it takes the focus
     UI_ACT_CLICK,        // a click on item arg: arg2 -1 / +1 on a value's arrows, 0 elsewhere
     UI_ACT_TAB,          // a click on tab arg
@@ -40,6 +41,7 @@ typedef enum {
     UI_IT_SECTION,   // index: a CfgSection (its title)
     UI_IT_ROW,       // index: a CfgRow
     UI_IT_KEY,       // index: a target of the keyboard's keys (pad_map.h MAP_*)
+    UI_IT_BUTTON,    // index: one of the game's buttons on the gamepad's page (pad_buttons.h)
     UI_IT_AMIIBO,    // index: -1 "take it away", else the amiibo folder's dump
     UI_IT_FACT,      // index: a fact of the About page (UiFact)
     UI_IT_HD,        // index: HD rumble's page: one of RenHDrum's options shown, or a UI_HD_* item (ui_hd.h)
@@ -60,9 +62,9 @@ typedef struct {
     char cpu[64];   // the processor's name (the performance monitor's Dev footer)
 } UiAbout;
 
-typedef enum { UI_DLG_NONE, UI_DLG_RESTORE, UI_DLG_RESTART, UI_DLG_KEY } UiDialog;
+typedef enum { UI_DLG_NONE, UI_DLG_RESTORE, UI_DLG_RESTART, UI_DLG_KEY, UI_DLG_BUTTON } UiDialog;
 
-typedef enum { UI_PAGE_TABLE, UI_PAGE_KEYS, UI_PAGE_AMIIBO, UI_PAGE_ABOUT, UI_PAGE_HD } UiPageKind;
+typedef enum { UI_PAGE_TABLE, UI_PAGE_KEYS, UI_PAGE_BUTTONS, UI_PAGE_AMIIBO, UI_PAGE_ABOUT, UI_PAGE_HD } UiPageKind;
 
 #define UI_MAX_ITEMS 160
 #define UI_DEPTH 4
@@ -94,7 +96,7 @@ typedef struct UiMenu {
     int nitems;
     UiDialog dialog;
     int answer;                      // the dialog's focused answer (0 the first)
-    int capture;                     // UI_DLG_KEY: the target whose key is taken
+    int capture;                     // UI_DLG_KEY, UI_DLG_BUTTON: the target whose key or button is taken
     int restart_later;               // "Later" was answered in this opening
     int want_close, want_restart;    // the menu asks its owner to close it, to start the game again
     int follow;                      // the list scrolls to keep the focus in view (not after the wheel)
@@ -136,6 +138,8 @@ void ui_menu_value_help(UiMenu *m, int row, char *out, size_t cap);
 void ui_menu_default_text(UiMenu *m, int row, char *out, size_t cap);
 // The keys of a keyboard target, as names joined by " / " (pad_map_key_name), and whether they are the defaults.
 int ui_menu_key_names(UiMenu *m, int target, char *out, size_t cap);
+// The gamepad's button that presses target, as its name in the menu's language; 1 when it is the usual one.
+int ui_menu_button_name(UiMenu *m, int target, char *out, size_t cap);
 // The amiibo folder's dump `i`: its file name and model text; NULL past the end. ui_menu_amiibo_held: the file held.
 const char *ui_menu_amiibo(const UiMenu *m, int i, char *model, size_t cap);
 const char *ui_menu_amiibo_held(const UiMenu *m);

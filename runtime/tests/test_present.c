@@ -5,6 +5,11 @@
 //   present-slots          the window's 60 Hz slots on a made-up clock, the console's late rule (nvn_pace.c)
 //   present-slot-follow    slot-phase = follow on a made-up clock: the bounded slide, the late present re-phased, the
 //                          30 fps interval, the slot kept on the grid when the game waited; fixed unchanged bit for bit
+//   present-slots-at-n     the slots at a match's rate above 60 (a period of 1/N s): the console's rule and follow's
+//                          slide as at 60, a period that changes between presents, 1/96 s's rounding (nvn_pace.c)
+//   present-slot-rate      the catch-up path by display refreshes only with two or more per picture: at
+//                          1/60 s from 120 Hz as before, at 1/120 s only from 240 Hz; a late picture at 120 at 120 Hz
+//                          kept on the game's grid (frame-pipeline.md#pacing-above-60)
 //   present-window-size    the window-size setting's values and the drawable area each asks for (vk_window_size.c)
 // doc: docs/dev/reference/vk-present.md#how-to-test-it
 #include <stdio.h>
@@ -292,6 +297,92 @@ static void t_follow(Cpu *c) {
     CHECK_EQ(b.moved_earlier + b.moved_later + b.held, 0);
 }
 
+// ---- present-slots-at-n: the slots at N pictures a second (frame-pipeline.md#pacing-above-60)
+
+// The console's rule (slot_before) with any period.
+static uint64_t slot_at(NvnPace *p, uint64_t now, int interval, uint64_t per) {
+    if (!interval) return p->phase = now;
+    uint64_t want = p->phase + (uint64_t)interval * per;
+    if (!p->phase || now >= want + per) {
+        if (p->phase) p->phase_restarts++;
+        return p->phase = now;
+    }
+    if (now <= want) return p->phase = want;
+    p->late++;
+    return p->phase = want + per;
+}
+
+static void t_slots_at_n(Cpu *c) {
+    (void)c;
+    static const int rates[] = {80, 90, 96, 120, 144, 240};
+    const uint64_t t0 = 1000 * MS, target = 3 * MS;
+    for (size_t r = 0; r < sizeof rates / sizeof rates[0]; r++) {
+        const uint64_t per = 1000000000ull / (uint64_t)rates[r];
+        // fixed: early takes its slot one 1/N after the last; late by less than 1/N the slot after; by 1/N or more
+        // a new phase; interval 2 two of them
+        NvnPace p = {.period = per};
+        CHECK_EQ(nvn_pace_slot(&p, t0, 1), t0);
+        CHECK_EQ(nvn_pace_slot(&p, t0 + MS / 4, 1), t0 + per);
+        CHECK_EQ(nvn_pace_slot(&p, t0 + per + per / 2, 1), t0 + 2 * per);
+        CHECK_EQ(nvn_pace_slot(&p, t0 + 3 * per + per / 2, 1), t0 + 4 * per);
+        CHECK_EQ(p.late, 1);
+        CHECK_EQ(nvn_pace_slot(&p, t0 + 6 * per + 1, 1), t0 + 6 * per + 1);
+        CHECK_EQ(p.phase_restarts, 1);
+        CHECK_EQ(nvn_pace_slot(&p, t0 + 6 * per + 2, 2), t0 + 8 * per + 1);
+        // the rule at 1/N is the console's at 1/N, present for present, through every branch
+        NvnPace a = {.period = per}, b = {0};
+        uint64_t now = 500 * MS, seed = 777 + r;
+        int same = 1;
+        for (int k = 0; k < 5000; k++) {
+            seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+            uint64_t x = seed >> 20;
+            int interval = x % 97 == 0 ? 0 : x % 13 == 0 ? 2 : 1;
+            uint64_t extra = x % 7 == 0 ? (x >> 4) % (3 * per) : (x >> 4) % (per / 8);
+            now += (uint64_t)interval * per + extra + (interval ? 0 : MS) - per / 16;
+            same &= slot_at(&b, now, interval, per) == nvn_pace_slot(&a, now, interval);
+        }
+        CHECK(same);
+        CHECK(a.late == b.late && a.phase_restarts == b.phase_restarts && a.late > 10 && a.phase_restarts > 10);
+        // follow: a slot 2 ms past the target slides back by 0.25 ms a present at most, whatever the period, and
+        // settles a target after the game's present; no step between slots more than 0.25 ms off 1/N
+        NvnPace f = {.period = per};
+        uint64_t game = t0, prev = nvn_pace_follow(&f, game, 1, target, 0) + 2 * MS;
+        CHECK_EQ(prev, game + target + 2 * MS);
+        f.phase = prev;
+        int off = 0;
+        for (int k = 0; k < 400; k++) {
+            game += per;
+            uint64_t s = nvn_pace_follow(&f, game, 1, target, 0);
+            int64_t step = (int64_t)(s - prev) - (int64_t)per;
+            off += step < -NVN_FOLLOW_STEP_NS || step > NVN_FOLLOW_STEP_NS;
+            prev = s;
+        }
+        CHECK_EQ(off, 0);
+        CHECK(prev - game + 20000 >= target && prev - game <= target + 20000);
+        CHECK_EQ(f.late + f.phase_restarts + f.held, 0);
+        // late by half a period: a target after the present, the phase from there
+        uint64_t late_at = f.phase + per + per / 2;
+        CHECK_EQ(nvn_pace_follow(&f, late_at, 1, target, 0), late_at + target);
+        CHECK_EQ(f.late, 1);
+    }
+    // the period changes between two presents (the match starts): the next slot is one new period after the last
+    NvnPace p = {0};
+    CHECK_EQ(nvn_pace_slot(&p, t0, 1), t0);
+    CHECK_EQ(nvn_pace_slot(&p, t0 + MS, 1), t0 + P);
+    p.period = 1000000000ull / 120;
+    CHECK_EQ(nvn_pace_slot(&p, t0 + P + MS, 1), t0 + P + 1000000000ull / 120);
+    p.period = 0;   // back to 60
+    CHECK_EQ(nvn_pace_slot(&p, t0 + P + 9 * MS, 1), t0 + 2 * P + 1000000000ull / 120);
+    // 1/96 s is 10416666.67 ns: the slots step a whole 10416666 ns, 64 ns a second short of the display's 96 Hz;
+    // a minute on time drifts 3.8 us, far inside a slot's margin
+    NvnPace q = {.period = 1000000000ull / 96};
+    uint64_t s = nvn_pace_slot(&q, t0, 1);
+    for (int k = 1; k <= 96 * 60; k++) s = nvn_pace_slot(&q, t0 + (uint64_t)k * 1000000000ull / 96 - MS, 1);
+    CHECK_EQ(s, t0 + 96 * 60 * (1000000000ull / 96));
+    CHECK(t0 + 60000000000ull - s < 4000);
+    CHECK_EQ(q.late + q.phase_restarts, 0);
+}
+
 // A 60 Hz producer, GPU readiness on a host clock, console deadlines on an independent clock.
 static void t_provider_slots(Cpu *c) {
     (void)c;
@@ -382,6 +473,90 @@ static void t_provider_slots(Cpu *c) {
     vk_present_slot_issued(&g, slot);
     call += P;
     CHECK_EQ(vk_present_slot(&g, 4, 17, 1, hz_milli, call, call + cost, cost), call + cost + margin);
+}
+
+// At high rates partial refresh headroom can absorb a small miss. Equal or slower displays stay on the grid.
+static void t_slot_rate(Cpu *c) {
+    (void)c;
+    static const struct {
+        uint64_t period;
+        uint32_t mhz;
+        int refresh;
+    } cases[] = {
+        {0, 120000, 1},          {0, 119880, 0},        {0, 60000, 0},         {0, 165000, 1},   // 1/60 s, as before
+        {8333333, 0, 0},         {8333333, 100000, 0},  {8333333, 122000, 0},
+        {8333333, 120000, 0},    {8333333, 144000, 1},  {8333333, 240000, 1},                    // 120 a second
+        {11111111, 144000, 1},   {11111111, 165000, 1}, {12500000, 165000, 1},                   // 90 and 80
+    };
+    const uint64_t cost = 3 * MS;
+    for (uint32_t i = 0; i < N(cases); i++) {
+        VkPresentSlot g = {.period_ns = cases[i].period};
+        uint64_t call = 1000 * MS;
+        vk_present_slot(&g, 1, 17, 1, cases[i].mhz, call, call + cost, cost);
+        CHECK_EQ(g.refresh_ns != 0, cases[i].refresh);
+    }
+    // A 120 fps sequence on a 164.55 Hz display has 2.26 ms of headroom each picture.
+    // A 1 ms miss can use that time without moving the next picture or discarding it.
+    VkPresentSlot fast = {.period_ns = 8333333};
+    uint64_t start_fast = 1000 * MS;
+    uint64_t first_fast = vk_present_slot(&fast, 1, 17, 1, 164550, start_fast, start_fast + cost, cost);
+    vk_present_slot_issued(&fast, first_fast);
+    for (unsigned i = 1; i <= 16; i++) {
+        uint64_t call_fast = start_fast + i * fast.period_ns;
+        uint64_t target = first_fast + i * fast.period_ns;
+        uint64_t ready = (i & 1) ? target + MS : call_fast + cost;
+        uint64_t next = vk_present_slot(&fast, 1, 17, 1, 164550, call_fast, ready, cost);
+        CHECK_EQ(next, (i & 1) ? ready : target);
+        vk_present_slot_issued(&fast, next);
+    }
+    CHECK_EQ(fast.misses, 8);
+    // 30 fps on a 60 or 165 Hz display. A picture ready just 0.5 ms late used to wait another 16.7 ms,
+    // then the next picture expired. Keep the original phase and recover on the very next picture.
+    const uint32_t displays[] = {60000, 164550};
+    for (uint32_t i = 0; i < N(displays); i++) {
+        VkPresentSlot grid = {0};
+        uint64_t start = 1000 * MS;
+        uint64_t first = vk_present_slot(&grid, 1, 17, 2, displays[i], start, start + cost, cost);
+        vk_present_slot_issued(&grid, first);
+        uint64_t late = first + 2 * P + MS / 2;
+        CHECK_EQ(vk_present_slot(&grid, 1, 17, 2, displays[i], start + 2 * P, late, cost), late);
+        vk_present_slot_issued(&grid, late);
+        CHECK_EQ(vk_present_slot(&grid, 1, 17, 2, displays[i], start + 4 * P, start + 4 * P + cost, cost),
+                 first + 4 * P);
+        CHECK_EQ(grid.misses, 1);
+        // The call moves 17 ms later once. Issue as soon as ready without adding the margin all over again.
+        uint64_t moved = start + 6 * P + 17 * MS;
+        CHECK_EQ(vk_present_slot(&grid, 1, 17, 2, displays[i], moved, moved + cost, cost), moved + cost);
+        vk_present_slot_issued(&grid, moved + cost);
+        uint64_t back = start + 8 * P;
+        CHECK_EQ(vk_present_slot(&grid, 1, 17, 2, displays[i], back, back + cost, cost),
+                 first + 8 * P + NVN_FOLLOW_STEP_NS);
+        vk_present_slot(&grid, 1, 17, 2, 0, start + 10 * P, start + 10 * P + cost, cost);
+        CHECK_EQ(grid.refresh_ns, 0);
+    }
+    // 120 a second at 120 Hz: a picture ready a third of a period late waits for the grid's next point, not one refresh
+    // after the last issue
+    const uint64_t period = 8333333;
+    VkPresentSlot g = {.period_ns = period};
+    uint64_t call = 1000 * MS, slot = 0;
+    for (int i = 0; i < 32; i++, call += period) {
+        slot = vk_present_slot(&g, 1, 17, 1, 120000, call, call + cost, cost);
+        vk_present_slot_issued(&g, slot);
+    }
+    uint64_t nominal = g.nominal_ns + period, late = nominal + period / 3;
+    slot = vk_present_slot(&g, 1, 17, 1, 120000, call, late, cost);
+    CHECK_EQ(slot, nominal + period);
+    CHECK_EQ(g.misses, 1);
+
+    // fps21mkw: a cap of 240 on a 165 Hz display, each picture ready in 12 ms. The second
+    // grid point is already past and the third is out of bounds. Never starve the display.
+    g = (VkPresentSlot){.period_ns = 4166667};
+    for (int i = 0; i < 16; i++, call += 12 * MS) {
+        late = call + 12 * MS;
+        slot = vk_present_slot(&g, 1, 17, 1, 164550, call, late, 12 * MS);
+        CHECK_EQ(slot, late);
+        vk_present_slot_issued(&g, slot);
+    }
 }
 
 // ---- the whole present thread on a made-up clock: pick the oldest submitted picture, wait for its work, decide its
@@ -816,9 +991,11 @@ const SelfTest st_present[] = {
     {"present-mode", NULL, t_present_mode},
     {"present-precise-wait", NULL, t_precise_wait},
     {"present-slots", NULL, t_slots},
+    {"present-slots-at-n", NULL, t_slots_at_n},
     {"present-slot-latency", NULL, t_slot_latency},
     {"present-slot-recovery", NULL, t_slot_recovery},
     {"present-provider-slots", NULL, t_provider_slots},
+    {"present-slot-rate", NULL, t_slot_rate},
     {"present-slot-follow", NULL, t_follow},
     {"present-window-size", NULL, t_window_size},
     {NULL, NULL, NULL},

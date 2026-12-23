@@ -7,7 +7,7 @@ checks those anchors exist.
 
 | File | Subject |
 |---|---|
-| `launcher.md` | (launcher stage 1) `MTF Recomp.exe` in Rust: finding the game in a checkout or an installation, the processor, what it passes, the one instance and the job object, what the game reports, the messages, building and testing it. |
+| `launcher.md` | `MTF Recomp.exe` in Rust: its window with Play and the settings, finding the game in a checkout or an installation, the processor, what it passes, the one instance and the job object, what the game reports, the messages, building and testing it. |
 | `lifter.md` | The AArch64-to-C lifter and its checks (coverage, differential test, compile check, spin waits). |
 | `network.md` | (batch E stage 1) `nifm:u`, `ntc`, `bsd:u`, `sfdnsres` and `ssl`: a console with no internet, real sockets for loopback and the LAN only, name resolution of `localhost`, ssl contexts without a session; the result codes and which are unverified. |
 | `layout.md` | Module bases, module kinds (NSO, NRO), the NRO slot, lifting one module alone, the generated-file marker. |
@@ -28,12 +28,14 @@ checks those anchors exist.
 | `nro-module.md` | (phase 4) The NRO as a module: setup order, the lifted module and its hash, mapping, the host's rtld, RoModule. |
 | `fs.md` | (phase 4) File systems: blob readers, the RomFS image, save file systems, fs results. |
 | `archive-42.md` | (phase 4) The archive `42`: the zstd frame, the block index and side file, reading, measurements. |
+| `mods.md` | The player's mods: loose files over the ones inside `42`; the archive's table and scrambling, how the game is pointed at them, the launcher's page. |
 | `saves.md` | (phase 4) Saves and the user account: the store on the host, atomic writes, the user. |
 | `nvn-objects.md` | (phase 5a) The NVN2 front end's objects: the object model, the procedure kinds and the driver survey, device and device information, memory pools and sparse mapping, descriptors, textures and their storage, programs. |
 | `frame-pipeline.md` | (phase 5a) Recorded commands, command buffers and handles, queues, syncs, the window's 60 Hz pacing, measuring a run. |
 | `gfx-backend.md` | (phase 5a) The back-end interface, the null back end and what it changes, capture files and their reader. |
 | `vi.md` | (phase 5a) The graphics system's start (`nv::`) and the display (`nn::vi`), as SDK overrides. |
 | `input.md` | (phase 5a) hid: the shared memory, sampling, what each device shows, pad scripts, the service's commands. |
+| `switch2-bluetooth.md` | Switch 2 controllers over Bluetooth LE: the protocol, the session, the transport on Windows and Linux, how to test. |
 | `audio.md` | (phase 5a2) aud:u and the SDK's own renderer server, what it leaves out, auddmg:u, the ADSP, the speaker layout. |
 | `audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
 | `fonts.md` | (phase 5a2) pl:u and the built-in fonts: the commands, the shared memory, the project's own font set (decision 0011), the button icons of player 1's controller chosen at the start, the build. |
@@ -54,6 +56,8 @@ checks those anchors exist.
 | `vk-formats.md` | (phase 5c) NVN formats as Vulkan's, ASTC on the CPU, the block-linear order. |
 | `latency.md` | Low latency: Reflex, Anti-Lag 2 or own pacing behind one interface; where each marker and the sleep sit, what yields to what, off untouched, live change, tests. |
 | `vk-present.md` | (phase 5c) Presenting: frame images, the window, the present mode (FIFO by default), frame pacing, screenshots, frame statistics; frame times measured; (plano-7 M3) the present mode and full screen changed while the game runs. |
+| `vk-framegen.md` | Frame generation by optical flow on any GPU: the search and synthesis, how many pictures and when each is shown, cuts, split screen, what it costs. |
 | `window.md` | (plano-10) The window on the desktop: opening in front (`window-focus`), the pointer hidden (`cursor-hide`), the display kept awake (`keep-awake`), the executable's manifest (per-monitor DPI, UTF-8). |
 | `replay.md` | (phase 5c) Replaying a capture without the game; the `gfx-vk-replay` self-test; a 600-frame replay measured. |
 - [setup-program.md](setup-program.md) describes the interactive installer and headless entry points.
+- [release-package.md](release-package.md) describes the package a player installs from and how it is assembled.

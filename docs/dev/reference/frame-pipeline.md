@@ -292,21 +292,26 @@ The owner is `runtime/core/base/frame_link.c/.h`. The hooks are in `recomp/gen.p
 ## Steps without a picture
 
 The game steps 60 times a second whatever the PC draws: its physics, timers and animations count steps, not time
-(`notes/plano-31-fps-dinamico.md` sections 1-2). A step without a picture runs the step whole and shows nothing.
+(run r5: the game's limiter at 30 steps a second played the match at half speed, score for score at the same step as
+at 60). A step without a picture runs the step whole and shows nothing. The runs this section names (r2, g0, packet
+G...) are listed with their machine and numbers in `#runs-of-steps-without-a-picture`.
 
 - **Where each step is decided.** The generator calls `draw_skip_point` at `NRO+0x11F8748` of the game's frame
   function (`recomp/versions.py` `DRAW_SKIP_SITES`), after the wait for the previous step's submit jobs and before
   this step's. A step without a picture sets `rt_draw_skip`, and at the frame's end the generated code takes it from
   `0x11F9784` straight to `0x11F98D4`: past the present and what belongs to it (`#the-end-of-a-frame`). Everything
   else runs, the submissions included: skipping them (the game's own path at its four submit tests) lost the glyph
-  uploads made in such a step, and menu text lost letters (plano-31 r9 against r11). The generator refuses a bypass
+  uploads made in such a step, and menu text lost letters (run r9 against r11). The generator refuses a bypass
   that does not start at a plain instruction and come back right after a call (the acquire's), gives the edge to the
-  plans of the flags and of the registers kept in locals, and the manifest must count 2 sites.
+  plans of the flags and of the registers kept in locals, and the manifest must count 2 sites; it refuses a bypass
+  that leaves at an instruction writing the flags ([site tables](lifter.md#site-tables)).
 - **How many.** One picture every `interval` steps (`runtime/core/base/draw_skip.c`). `game-speed = per-frame` (the
-  default): the interval is the frame-rate cap's (60: 1, 30: 2) and the game's own limiter paces the steps (slow
-  motion when the PC falls behind, as on the console). `game-speed = realtime`: the runtime's step clock replaces the
+  console's way): the interval is the frame-rate cap's (60: 1, 30: 2) and the game's own limiter paces the steps (slow
+  motion when the PC falls behind, as on the console). `game-speed = realtime` (the default since 2026-12-22, the owner's
+  decision: a slow PC loses pictures, not the match's speed; Longshot's default too): the runtime's step clock replaces the
   game's limiter (`#step-clock`) and the policy (`#policy`) moves the interval between the cap's and 4. Both settings
-  apply live.
+  apply live (`runtime/core/base/step_settings.c`: read as the table checks them; a value it does not list, from the
+  command line or an environment variable, warns and reads as the default).
 - **Counts.** The end of the run logs `steps: N, M without a picture, K ended by a present`: K steps whose "no
   picture" a present ended (`#the-scope-of-no-picture`).
 
@@ -318,7 +323,7 @@ costs the GPU almost nothing. It is on whenever a step has no picture, whatever 
 `runtime/gfx/vk/vk_light_rule.c` (pure, self-tested), applied to the replay's commands by `vk_light.c`; submissions
 carry their step and whether it shows a picture (`GfxSubmit.step`, `.no_picture`, set in `nvn_queue.c`).
 
-What a step's commands hold besides its picture (measured, plano-31 investigation D):
+What a step's commands hold besides its picture (measured, investigation D):
 
 - the game records a step's commands on worker threads after the step's first two submissions, so the two large
   submissions that follow a decision carry what the step before recorded;
@@ -417,29 +422,43 @@ every 2nd step: 12,666 of 12,666 context passes after such a step, none after a 
 the swap running). The GPU reads the game's memory when it runs a job, not when the job is submitted
 (`vk-memory.md#mirror-refresh`), so that step's job could read the next step's data. A picture drawn every step hid
 it: the next picture draws the same things again from a buffer nobody wrote over. What such a step draws once into a
-texture did not: the HUD's score digits came out flat, smaller and cut (`docs/dev/symptoms.md`; plano-31, "Registro
-da investigação F").
+texture did not: the HUD's score digits came out flat, smaller and cut (`docs/dev/symptoms.md`; investigation F).
 
 ### The scope of no picture
 
 The stage load presents about 47 pictures inside one step through a loop of its own, which passes neither the decision
 point nor the bypass. A present in a step without a picture ends that step's "no picture" (`draw_skip_presented`,
 `rt_draw_skip` cleared): what is submitted after it is replayed whole, the loop's next pictures are drawn, and the
-step counts as a step with a picture for the policy. Only the loop's first picture can miss draws the replay left out
-before it.
+step counts as a step with a picture for the policy, for the log's count and for the next decision (the steps without a
+picture count again from it). A step's second present on follows a picture: `draw_skip_unpictured_before` is 0 for it,
+so the loop's pictures take the chosen pacing, not the one after steps without a picture. Before 2026-12-20 the step
+still counted as one without (review of 2026-12-20, finding 9). Only the loop's first picture can miss draws the replay
+left out before it.
 
 ### Step clock
 
 `game-speed = realtime`: the game's frame limiter (`NRO+0x1261AB8`, `recomp/versions.py` `FRAME_LIMITERS`) returns at
-its entry and `frame_limiter_step` paces the step instead (`runtime/core/base/step_pace.c`). The game's limiter
+its entry and `frame_limiter_step` paces the step instead (`runtime/core/base/step_limiter.c`: the clock of
+`step_pace.c` and the policies of `step_policy.c`, driven by a pure `step_limiter_next` the self-test `step-limiter`
+runs on made-up times). The game's limiter
 forgives under one period of lateness and loses the rest (run r10: 52.4 steps a second with a 22 ms picture every
 other step). The step clock keeps absolute due times 1/60 s apart (1/N in a match at N steps a second, `#step-rate`;
 a change of rate starts the due times again from the last step): a late step lets the next ones run without waiting
-until they are due again, up to 4 periods behind (Longshot's floor of 15 pictures a second, the number only); past
+until they are due again, up to 66.7 ms behind (4 periods of 60 Hz at every rate, 8 steps at 120: Longshot's floor of
+15 pictures a second, the number only); past
 that the time is given up, as the game gives it up. A step 250 ms after the one before (a load, a held window) starts
 the clock again. Its wait gives the core up as the game's `SleepThread` does. `per-frame` leaves the game's limiter as
-it is; its state (last tick, kept fraction) is the game's own, and coming back from `realtime` it finds itself late
-once and starts over.
+it is, except with a cap of 30 (below); its state (last tick, kept fraction) is the game's own, and coming back from
+the step clock it finds itself late once and starts over.
+
+### Per-frame at 30
+
+With `frame-rate-cap = 30` and `per-frame` the step clock paces the steps without the policies (`steady_next` in
+`step_limiter.c`): every picture asked for is drawn. The game's limiter times each step from the one before, so the
+step that waits for its picture's slot moved the next ones and the pictures came 25 to 48 ms apart. With the clock:
+33.3 ms, 33.7 at the 99th percentile ([measurements](../../research/match-frame-rate-20261222.md)). A step may come up
+to one picture (2 periods) late and be made up. Past that the time is lost and the game slows, as `per-frame` says.
+Self-test `step-steady`.
 
 ### Policy
 
@@ -448,22 +467,55 @@ cap at 30 or 60: 60 steps a second and a picture every 1 (30: 2) to 4 steps. Wit
 first the cap's rate and each lower rate of the menu above 60, a picture every step, then the levels of 60. The policy
 moves along it from each step's busy time: from the clock letting the step go to the next limiter, the clock's wait and
 the game's wait for the display (`AcquireTexture`, until its picture's slot) left out. Counted in, a step with a picture measured 24.6 ms at one picture
-every 2 steps and the policy never came back to 60 on a PC that holds it (plano-31 run g0). The rules and numbers are
-mkw-recomp's `fps_auto.c` (MIT, `THIRD_PARTY_NOTICES.md`) on this game's ladder:
+every 2 steps and the policy never came back to 60 on a PC that holds it (run g0). The rules and numbers are
+mkw-recomp's `fps_auto.c` (MIT, `THIRD_PARTY_NOTICES.md`, with its fixes 8ca3cf09, 8d0df871 and 86a6e6e8) on this
+game's ladder:
 
-- on to the next level (fewer pictures) when game time is being lost (the last 60 steps took more than 4 % past their
+- at 60 steps a second, on to the next level when game time is being lost (the last 60 steps took more than 4 % past their
   game time) and the median cycle of the last 8 pictures (a step with a picture and the steps without) is past its
   periods at the level's rate (mkw-recomp's 8 % margin left a 14 ms made-up cost in slow motion: 18.1 ms steps, 54.6 a
-  second);
+  second). One step counts at most 3/4 of that 4 % past its period (30 ms at 60, mkw-recomp's cap of 8ca3cf09), so a
+  single hitch under the stall bound does not move it, two in the 60 steps do;
+- at 30, once there are 120 steps at that level, require at least 30 of the most recent 60 pairs of steps
+  to exceed 33.33 ms before dropping to 20. Use elapsed times including waits, after treating isolated stalls
+  as on time and before clipping the loss per step. The pairs span two seconds of game time. A 64-bit history
+  starts fresh at each level change. This adapts mkw-recomp #1260 to two steps per picture. In
+  `step-policy-rules`, eight slow pictures after 90 steady ones stay at 30 and sustained overload reaches 20.
+- above 60 the same loss threshold (4 % of 60 periods) can trigger after 16 samples, twice the length of the
+  median window. A single hitch still contributes at most three quarters of the threshold. Keep the half-second
+  grace period after a rise. When the median exceeds the current budget and the loss exceeds the threshold, go
+  straight to the fastest lower rate that fits, stopping at 60 before considering fewer pictures. At 11 ms per
+  step, 120 and 96 both cost game time. The `step-ladder` test reaches 90 in 16 steps instead of 120 steps.
 - back a level when the median cycle of the last 2 s fits the level before's (its interval at its rate) with 15 % to
-  spare; at 60 with a picture every 3 or 4 steps also after a second in which the clock owed nothing;
+  spare. The rings keep 120 cycles: above 60 that is the last 120 cycles (1 s at 120), not 2 s;
+- the way back goes in one move to the fastest level that was kept 5 s before and fits the same way. When the level
+  returned to does not hold (a move on within 5 s of it), it is forgotten and the next moves back are a level at a
+  time until a level is kept 5 s. At 2 s a level, one second taken by another program left the match below 165 for
+  over 20 s (2026-12-22, `step-back-at-once`);
+- at 60 with a picture every 3 or 4 steps, also back a level (mkw-recomp's trial of the next faster interval, 8d0df871)
+  when the last 60 steps kept their game time (within the 4 %), the cycles fit the level, and a level at least as fast
+  as the one tried was kept 5 s since the policy started: where the CPU's clock follows its load, a slower interval
+  makes every step slower and the median would never fit the faster one again (mkw-recomp #655). If the faster level
+  does not hold, the move on comes within its first seconds and the wait before the next try doubles (below). Before
+  2026-12-20 this rule asked for a second in which the clock owed nothing, which never came once the display paces the
+  steps (the debt sits at about 3 periods, `#known-problems`; review of 2026-12-20, finding 4);
+- after a move back, the new level's first half second is not judged (mkw-recomp 86a6e6e8: the CPU's clock ramps up
+  from the slower level's idle);
 - after a move on, none back for 5 s; a move on within 5 s of one back doubles that wait, up to 60 s (the seconds
   counted in steps of the level's rate);
-- above 60, the steps at 60 outside the match are not fed to the policy: they say nothing of what the match costs;
+- the steps outside the match (menus, cut-scenes, loads, results) have a policy of their own: 60 steps a second and a
+  picture every 1 (cap 30: 2) to 4 steps, the same rules. A step is the match's when `step_rate_in_match` says so
+  (`#the-match-signal`). The match's policy is fed only by match steps at its level's rate. Before 2026-12-20 one
+  policy took both: above 60 it saw no step outside the match and left every picture in, however slow (review of
+  2026-12-20, finding 1), and at 30 or 60 a load's long steps carried their level into the match (mkw-recomp's
+  `fps_auto_cap`, 8ca3cf09, keeps its controller at 30 outside a race for that reason; here the two policies do it);
 - a new cap (the start, or the row changed live) puts a policy at the top of its ladder at the new ladder's top (from
   60 the climb took 2 s a level, 8 s to 120: run t240); a policy lower down keeps its level, the PC being behind;
 - a stall (a step past 133 ms, twice what 4 steps hold: a shader built, a load) after steps that fit does not count,
-  up to 20 s of them;
+  up to 20 s of them; its time stands for one period of the level's rate;
+- turned off and on again, the decision starts from where the policies start (a picture every step, the cap's rate)
+  until the clock's first step sets them (before 2026-12-20 it read the last turn's values for one step: review of
+  2026-12-20, finding 8);
 - never fewer steps per picture than the cap's (`frame-rate-cap = 30`: at least 2).
 
 The thresholds are starting points: tuning them needs a quiet machine (`#known-problems`).
@@ -473,7 +525,7 @@ The thresholds are starting points: tuning them needs a quiet machine (`#known-p
 A present that follows steps without a picture is placed by `nvn_pace_after_skip` (`runtime/gfx/nvn/nvn_pace.c`) in
 either `slot-phase`: on time, its slot on the grid; late, a target after the present (follow's target), the phase from
 then on. The fixed rule would hold a late picture to the slot after, and the step would cost a whole period more
-(plano-31 r2). The grid is the game's present interval: the game itself asks for 2 about 1 to 2 s after pictures come
+(run r2). The grid is the game's present interval: the game itself asks for 2 about 1 to 2 s after pictures come
 every 2 steps, 3 at every 3, and 1 again after the policy comes back (the log's `nvn: window: present interval`);
 until then a present after skipped steps is late on the old grid and shown a target after it.
 
@@ -486,8 +538,9 @@ projection); `vk_scene.c` passes the steps between its evaluations, 1 for a gap 
 
 ### Diagnostics of steps without a picture
 
-Environment variables, read once (`runtime/core/base/draw_skip_diag.c`, `runtime/gfx/vk/vk_light.c`); not rows of the
-settings table: the made-up cost sleeps inside the game's present and the forced pattern overrides the policy. They
+Environment variables, read once (`runtime/core/base/draw_skip_diag.c`; the watched bytes and the dump in
+`guest_watch.c`, the pad record and replay in `pad_trace.c`; `runtime/gfx/vk/vk_light.c` and its census in
+`vk_light_census.c`); not rows of the settings table: the made-up cost sleeps inside the game's present and the forced pattern overrides the policy. They
 are what packets E and G kept for the next developer: the forced pattern and the made-up cost make steps without a
 picture on any PC, the step log, the watched bytes and the dump are the base of the step counters' census
 (`#step-counters`), the pad record and replay make two runs take the same input by step, the flips change a setting
@@ -501,6 +554,9 @@ game's limiter's rate itself.
 | `MTF_DIAG_DRAW_SKIP_PHASE=N` | the pattern moved by N steps |
 | `MTF_DIAG_DRAW_SKIP_FROM=N` | the pattern, the cost, the forced interval and the flips from step N on |
 | `MTF_DIAG_DRAW_COST_MS=X` | every present sleeps X ms more (a PC slower to draw a picture, without a busy machine) |
+| `MTF_DIAG_DRAW_COST_UNTIL=N` | the made-up cost ends at step N (the PC fast again: the policy must come back) |
+| `MTF_DIAG_DRAW_COST_OUTSIDE=1` | the made-up cost only on steps outside the match (a heavy introduction or results screen: the policy outside the match acts, the match's keeps its level) |
+| `MTF_DIAG_HITCH=S:MS[:E],...` | one present at step S (or the first after it) sleeps MS ms more, again every E steps when E is given: single slow steps, not a slower PC |
 | `MTF_DIAG_STEP_LOG=path` | a row a step: host ns, picture, interval, the clock's debt, the step before's busy time as the policy saw it, pad reads (with `--frame-link 1`), the step's worth in 64ths of a 1/60 s step (`#step-rate`), watched bytes, the game's presents before the step, the step's rate, whether it is in the match (`#the-match-signal`) and the game steps it begins (`rt_step_tick`) |
 | `MTF_DIAG_WATCH=item,...` | guest bytes written to the step log, at most 4,096 in all; an item is `hexaddr[>hexoff...]:len`, each `>` reading the 64-bit pointer so far and adding the offset; an address not mapped writes `-` |
 | `MTF_DIAG_DUMP=path;lo-hi;item,...` | the same items in binary, a record a step from step lo to hi (u64 step, then per item a mapped byte and its bytes): a census of the game's counters |
@@ -508,23 +564,38 @@ game's limiter's rate itself.
 | `MTF_DIAG_PAD_RECORD=path`, `MTF_DIAG_PAD_REPLAY=path` | the pad states by step and order, recorded or given back (with `--frame-link 1`) |
 | `MTF_DIAG_SPEED_FLIP=N` | from step `_FROM`, every N steps, `game-speed` turned to its other value through the menu's own path (saved, applied live) |
 | `MTF_DIAG_CAP_FLIP=N[:V]` | the same for `frame-rate-cap`, between 60 and V (default 30; a value above 60 from the row's list: the match's rate) |
+| `MTF_DIAG_SET=S:row=value,...` | at step S the settings row set to value through the menu's own path (any row: GTAO, SMAA, the upscaler and its quality, the window's size), each once, in step order; the log says `set`, `already` or why not |
 | `MTF_DIAG_LIGHT=0` | steps without a picture replayed whole: the first check of a picture wrong only with fewer pictures (`#light-replay`) |
 | `MTF_DIAG_LIGHT_LOG=path` | the light replay's census: a row a step (jobs, draws and what was left out or kept, clears, dispatches, uploads, copies and those out of a stale texture, reports, reads by draws that ran of a texture whose last write was left out, the first 32 targets drawn, each with its steps in a row before, its draws and those left out); the log names once each compute program, each texture copied into a buffer, each program and texture for which a dispatch was left out, and each texture such a draw read |
 
 ### How to test steps without a picture
 
-Self-tests: `step-clock`, `step-policy`, `step-after-skip`, `step-rate`, `step-match` (the game steps a step begins at
+Self-tests: `step-clock`, `step-clock-rate` (a change of rate while the clock is behind: the new grid from the late
+step, the debt neither carried across nor counted as lost), `step-policy`, `step-policy-rules` (back from 3 on kept game time with the display pacing
+the steps, only where 2 was kept before; one hitch not a move on, two are; a stall at 120), `step-after-skip`, `step-rate`, `step-match` (the game steps a step begins at
 60, 90 and 120, the match signal, the step clock and the display slots at 120), `step-ladder` (the policy's ladder for a
-cap of 120: its levels, holding 120, settling lower under a cost, coming back, a cap changed live)
-(`runtime/tests/test_step.c`);
+cap of 120: its levels, holding 120, settling lower under a cost, coming back, a cap changed live),
+`step-back-at-once` (the held rate back in one move), `step-high-caps` (the live table through 240, a sustained 8 ms cost down to 120 and recovery),
+`step-limiter` (the
+limiter's transitions: per-frame feeds nothing, realtime off then on again resets, the policy outside the match fed
+apart, busy without the display wait, a step at another rate not fed, the cap changed while on), `step-default`
+(per-frame over 100,000 steps of menus and matches: no wait, no move, one game step a step, the game's floats bit for
+bit), `step-load` (realtime at a cap of 120 through a load outside the match, pauses and a stall included: only the
+policy outside moves, the match's first step and every one after at 120 with every picture)
+(`runtime/tests/test_step.c`); `present-slots-at-n` (`runtime/tests/test_present.c`: the slots at 1/N);
 `light-window`, `light-draws`, `light-dispatch`, `light-scope` (`runtime/tests/test_light.c`: the 16-step window, the
 draws and clears a step without a picture runs, the textures a dispatch may read, the cap set to 30 through the menu's
-path and a present ending a step's "no picture"); `gfx-camera-cut-steps` (`runtime/tests/test_camera_math.c`);
+path and a present ending a step's "no picture", the count starting again from it); `gfx-camera-cut-steps` (`runtime/tests/test_camera_math.c`);
 `DrawSkipSitesTests` in `tests/test_gen.py` (the decision point and the bypass on one build only, a bypass that is
-not the present stretch refused, the registers' plan seeing the bypass, the frame index and the pools' swap outside
-it, the frame limiter returning at its entry and given its rate's int); `StepScaleSitesTests` (the float's two
-stores scaled, a site that is no float store refused); `StepTickTests` (a counter moved by 0 on a step that begins no
-game step, a site that is no add or sub refused, a bypass's leave and rejoin rules, the registers' plan seeing it).
+not the present stretch refused, a point that does not follow a call refused, a bypass leaving at a flag-writing
+instruction or a runtime call refused, the registers' plan seeing the bypass, the frame index and the pools' swap
+outside it, the frame limiter returning at its entry and given its rate's int, a limiter or rate outside its place
+refused); `StepScaleSitesTests` (the float's two stores scaled, a site that is no float store refused);
+`StepTickTests` (a counter moved by 0 on a step that begins no game step, a site that is no add or sub of an
+unshifted #1 refused, a bypass's leave and rejoin rules, the registers' plan seeing it, one instruction a site of one
+table only); `GenTests` (every kind of site emitted through `gen.main` for a supported NRO and compiled, a missing
+row or a bad row refused before any C, the emitted counts checked, every supported NRO with a row in every table).
+The checks themselves: [lifter.md](lifter.md#site-tables).
 
 In the game (qGrass with the pad states of a recorded run given back by step): a picture every second step from step
 1 with `MTF_DIAG_DRAW_SKIP=2` and the shots of the racket choice, the players' introduction and the match (all letters
@@ -533,13 +604,13 @@ corners, the first thing to look at after a change to `DRAW_SKIP_SITES`); `MTF_G
 per real second; `MTF_DIAG_SPEED_FLIP=600` with the cost for the live switch both ways.
 
 Measured 19/12 (the owner's PC while busy with other work: RTX 5080, driver 621.47, Windows 11; commit 05d5282 plus
-the uncommitted tree; plano-31 log), from step 1500, 73.7 s of match: no cost 59.99 steps a second and 60.0 pictures;
+the uncommitted tree; packet A), from step 1500, 73.7 s of match: no cost 59.99 steps a second and 60.0 pictures;
 14 ms 59.98 and 30.3; 22 ms 59.96 and 20.3 (`per-frame` with 14 ms: 54.6 steps a second). One pad read every step,
 with a picture or not. With 14 ms, 2,100 pictures from 30 s all 2 periods apart.
 
 ### Step rate
 
-`frame-rate-cap` above 60 (experimental, plano-31 packet G): in a match the game runs N steps a second, N the cap, each
+`frame-rate-cap` above 60 (experimental, packet G): in a match the game runs N steps a second, N the cap, each
 step draws a picture and is worth 60/N of a game step, so the match keeps its speed in real time with more pictures.
 Everything else (the title, the menus, the movies, the loads, the pause, the scenes between games) stays at 60 steps a
 second worth one game step each (`#the-match-signal`). Below 60 this is not used: 30 is steps without a picture
@@ -556,10 +627,34 @@ second worth one game step each (`#the-match-signal`). Below 60 this is not used
   constant 42 would run the match 1.6 % slow. At 60 the float is stored bit for bit.
 - **Game steps.** A step begins a game step when its span of game time (in 64ths, from the running sum) holds a
   multiple of 64: `rt_step_tick` is then 1, else 0. At 60 it is 1 every step; at 120 1 and 0 in turn; at 90 1, 1, 0.
-  What the game counts in steps counts these instead (`#step-counters`). The running sum starts again at each change of
-  rate, so the first step at a new rate begins a game step.
+  What the game counts in steps counts these instead (`#step-counters`). The running sum is kept at a change of rate,
+  so game time goes on without a jump: the first step at a new rate begins a game step only when its span holds a
+  multiple of 64, and a second sums to exactly 3840 from the change on (the step's index in the second starts again
+  there). Rates below 60 are refused: such a step would begin two game steps, which a counter's `#1` or `#0` cannot
+  count (`step-match`, `step-rate`).
 - **The cap's values.** 30 and 60 as before; above 60 the values the menu lists (`frame-rate-cap`'s row in
-  `cfg_table.toml`, the one list `draw_skip.c` and the policy read): those measured to hold (`#measured-step-rate`).
+  `cfg_table.toml`, the one list `step_settings.c` and the policy read). The maximum selectable rate is 240.
+  Rates above 60 are experimental targets. The PC may sustain a lower rate (`#measured-step-rate`).
+
+### The display's limit
+
+With V-Sync (FIFO, variable refresh included) every picture waits for a refresh of its own, so a match cannot take more
+steps a second than the display has refreshes. A cap above that made each step worth 60/N of a rate never reached: with
+`per-frame`, a cap of 240 on a 164.55 Hz display ran the match at 69 % of its speed, and finished pictures queued for
+the display. `vk_present.c` tells `step_settings.c` the display's rate with each swapchain (`step_settings_display`) and
+the match runs at most at its whole part, 164 here and never under 60. The whole part and not the nearest: a step a second
+fewer than the refreshes keeps the queue empty, at the price of one picture shown twice every second or two. MAILBOX
+and IMMEDIATE have no such limit. The setting keeps the player's value; the log says the rate used. With `realtime` the
+limit is the top of the policy's ladder (`#policy`). Tests: `light-scope`, `step-policy`. Measured:
+[the match's frame rate](../../research/match-frame-rate-20261222.md#a-cap-above-the-display).
+
+
+### In the background
+
+`background-30` (off by default) makes the cap 30 while the game's window is open and another has the focus: a picture
+every second step, the game's speed as before; a cap above 60 comes back with the focus. The setting changes nothing
+else, so a match with others goes on. The idea is mkw-recomp's and Longshot's limit in the background. Off, because a
+player who watches the game beside another window would see it drop. Test: `light-scope`.
 
 ### The match signal
 
@@ -597,7 +692,7 @@ game's instruction runs.
 | Where | What | Why it is a step counter |
 |---|---|---|
 | `NRO+0x10187E0` (6) | the match state's step counts +0x300 and +0x910, countdowns +0xF78, +0xA40 and +0xFF0, the count +0x10F8 | the census: twice a game step at 120 |
-| `NRO+0x104C0E0` (5) | each player's +0x118, the serve swing's countdown +0x100 (130 at the toss, the swing at 92), +0x2E4, +0x2E6 | the census; the serve at 30 never connected (plano-31 packet C) |
+| `NRO+0x104C0E0` (5) | each player's +0x118, the serve swing's countdown +0x100 (130 at the toss, the swing at 92), +0x2E4, +0x2E6 | the census; the serve at 30 never connected (packet C) |
 | `NRO+0x103B37C` (1) | the steps in the current phase (`NRO+0x3E2A168`) | the match machine's code |
 | `NRO+0x103BF60` (10) | the phases' own counts and countdowns (phase 6 to 39, 7 to 179, 8 and 11: `NRO+0x3E2A158` up and `NRO+0x17995E0` down) | the match machine's code |
 | `NRO+0x1063BC0` (4) | the match step's countdown +0x1044 and the ramp +0x1046 it starts (read as `min(1, v/60)` and `v/30`), each player's +0x7E (to 999) | twice a game step at 120 (+0x1046); the code (+0x7E) |
@@ -605,13 +700,28 @@ game's instruction runs.
 | bypass `0x1018B50` to `0x1018FA8` | the game's slow motion: its speed byte's ramp (-8 a step under a countdown, -1 a step to 28, then 20, +1 a step back) | the ramp took the same steps at any rate |
 | bypass `0x1016534` to `0x1016574` | the wipe between points (`NRO+0x10164F4`): the frame of its animation, +1 a step, and the call made at frame 5 | phase 10 took 44 steps at any rate |
 
+The scenery counts steps outside the match's state, where the census did not look. Two more tables cover what was
+found on 2026-12-22, after the owner saw the clouds' shadows cross the court too fast at 165:
+
+| Where | What | What the runtime gives |
+|---|---|---|
+| `NRO+0x11EB1A0` and `0x11EB760` (`STEP_SECONDS_SITES`, 2) | two pairs of texture offsets moved by speed x 1/60 a step: the shadows of the clouds | 1/60 times the step's worth (`step_rate_seconds_bits`) |
+| `NRO+0x11D0B50` (`STEP_FRAME_SITES`, 1) | the count of frames, +0xF0 of the constants all materials share; vertex shaders sway by the sine of 0.0356 x it | the count in game steps, with its fraction (`step_rate_frame_bits`) |
+
+At 60 both are the game's own bits. Measured in the tournament match, the game's 0.02 a second for the second offset:
+2.21 times that before (two copies of the game running, about 130 steps a second), 0.999 after, over 12 s at 164.
+Reading the memory of a run twice and comparing rates found the second one: a float that grew by 164 a second at 165 and
+by 60 at 60.
+
 The census and its reach: a static list of the read, add or sub of 1, write of one field (1,078 sites in the game's
 code, 155 reachable by direct calls from the match machine); a dump of the match's static block (its state, the four
 players) and the two balls every step of a match at 60 and at 120, the integer fields that move by 1 a step and twice as
 often per game step at 120; the phases' lengths in game time. 36 float fields move 1.0 a step at 60 and 0.5 at 120:
 timers summed from the game-speed float, already right. Not covered: objects on the heap (the camera, effects, the HUD,
 sound), counters written through another register than they were read with (the wipe's frame was found by its
-phase's length, not by the list), code reached through virtual calls.
+phase's length, not by the list), code reached through virtual calls. The 1/60 of a second is written in 86 places of the game's code; the two above add
+it once a step, the rest that were read turn a count of steps into seconds. If the count they read is one a step, what
+they drive still runs fast: none was seen, and not all were followed.
 
 What still counts steps (not changed):
 
@@ -629,14 +739,20 @@ What still counts steps (not changed):
   second and, as on the console, the match slows when the PC falls behind.
 - **The display.** The 60 Hz slots (`#pacing`) and the presentation's grid (`vk-present.md`) take the step's period:
   `NvnPace.period` and `GfxPresent.period_ns`, 1/N in the match. The game asks for interval 1 in a match; a present
-  interval of 2 or more (the policy's steps without a picture) counts the same periods.
-- **`realtime` above 60** (`#policy`): when the PC cannot hold the cap the policy steps down to the next lower rate of
-  the menu, then 60, then a picture every 2, 3, 4 steps, and back up by the same ladder.
+  interval of 2 or more (the policy's steps without a picture) counts the same periods. The presentation's catch-up by
+  display refreshes (`latency.md#which-wait-paces-a-frame`, rule 2) needs two refreshes per picture at 60 steps/s.
+  At 30 fps a picture covers two steps, so even 60 Hz suffices. At higher step rates a single refresh must fit
+  with 0.25 ms to spare ([measurements](#partial-refresh-headroom)). A late picture can go when
+  ready, at least one refresh after the last issue. The next one keeps its original deadline. Test
+  `present-slot-rate` gives a 30 fps picture a 0.5 ms delay at 60 and 164.55 Hz. The old rule added another
+  16.67 ms and expired the next picture. A change of step period also ends eligibility for a pending slot.
+- **`realtime` above 60** (`#policy`): when the PC cannot hold the cap the policy chooses a lower rate from
+  the menu down to 60, then a picture every 2, 3, 4 steps. Recovery tries one faster level at a time.
 
 ### Measured step rate
 
 Measured 19/12 (the owner's PC while busy with other work: i9-11900K, RTX 5080, driver 621.47, Windows 11; commit
-05d5282 plus the uncommitted tree; plano-31, "Registro do pacote G"). qGrass with a recorded pad, `--window 0`,
+05d5282 plus the uncommitted tree; packet G). qGrass with a recorded pad, `--window 0`,
 `per-frame`, the cap turned from 60 to N through the menu's path at step 2400, 98 s of match each:
 
 | N | steps a second | game steps a second |
@@ -647,7 +763,7 @@ Measured 19/12 (the owner's PC while busy with other work: i9-11900K, RTX 5080, 
 | 120 | 117.75 | 58.9 |
 | 144, 160, 165, 192, 240 | 115.2 to 131.8 | 33.0 to 49.0 |
 
-80, 90, 96 and 120 are the menu's values. Above 120 the main thread took 7.6 to 8.7 ms a step on this busy PC (the
+On 19/12 the menu offered 80, 90, 96 and 120 above 60. Above 120 the main thread took 7.6 to 8.7 ms a step on this busy PC (the
 step times' median 8.4 to 8.7 ms at 120 and 144, not held to display slots), so those rates did not hold; no fault at
 any rate. `realtime` with the cap at 120 and 7 ms more a picture settled at 80 (79.97 steps and 60.0 game steps a
 second); with the cap at 240 it climbed to 144 and stayed between 96 and 120, game time held (204 ms given up in 145
@@ -655,6 +771,156 @@ s). At 120 against 60: phase 10 44.0 game steps (60: 44), phase 11 46.5 to 47 (4
 the game's slow motion 54 game steps in 8 of 11 windows and 56 in 3, 891 to 978 ms (54 in each, 883 to 886 ms); the
 human serve's toss 16 to 20 game steps after the press (18 to 22) and its hit 26 after the toss (25). One toss of
 about 23 by the second player (the CPU) fell at 120 (none in the runs at 60): not explained.
+
+### Frame delivery at 30 and above 60
+
+2026-12-21, 45822aa plus the working tree, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47. qGrass, recorded
+pad, 2560 × 1440 native DLSS, GTAO, 1280 × 720 window, FIFO, 164.55 Hz, low latency automatic, VRR unknown.
+The menu path set 30 at step 2400 and raised the cap at 3600. Step 2401 through 3600 covers 600 pictures.
+The table counts actual presenter rows and differences of `shown_ms` in `-vk-frames.tsv`. These times include
+host waits. They do not measure scan-out. The runs used the same input, but system load and game events can vary.
+
+| Run | Speed at 30 | Pictures delivered | Expired | Median gap (ms) | Longest gap (ms) |
+|---|---|---:|---:|---:|---:|
+| fps21base, before | realtime | 595 | 5 | 33.34 | 62.44 |
+| fps21fix | realtime | 600 | 0 | 33.34 | 41.83 |
+| fps21per | per-frame | 600 | 0 | 33.34 | 36.42 |
+| fps21high, before limiting the phase change | realtime | 600 | 0 | 33.34 | 50.31 |
+| fps21mkw | realtime | 600 | 0 | 33.34 | 43.69 |
+| fps21late | realtime | 600 | 0 | 33.34 | 47.76 |
+| fps21idle | realtime | 600 | 0 | 33.34 | 44.64 |
+
+In fps21high the 50.31 ms gap was followed by 15.58 ms. The frame arrived late and the provider added
+its usual reserve again. On displays with at least two refreshes per picture, a target less than one picture interval late
+now shifts the multi-step picture schedule by at most 0.25 ms. The actual issue still waits for GPU completion.
+At step 3600 the menu accepted 240. After 16 steps the policy selected 80, then tried 90 as costs changed.
+
+In fps21mkw with the longer 30 fps history and shorter diagnostic scan, the 99th percentile gap at 30 was
+35.32 ms. After changing the cap to 240, 11 consecutive pictures expired (177.48 ms gap) before the policy
+fell to 72. With a cost estimate capped at 4.17 ms and 2 ms of margin, a 12 ms completion has missed the
+targets at 6.17 and 10.33 ms. The third at 14.50 ms exceeds the bound of 14.33 ms. In `present-slot-rate`
+all 16 such frames expired before the fix. All 16 now get a slot at readiness. The exception applies above 60
+only after a whole interval of lateness and still respects the previous slot's spacing.
+
+In the repeat fps21late, the 99th percentile gap at 30 was 34.56 ms, with two gaps above 40 ms. The game
+ran 60.06 steps/s. After switching to 240, the first 16 steps at 240 had no expiry. The policy selected
+72 and later varied from 60 to 96. The whole high-cap window had 2636 deliveries in 2644 steps (76.6 fps),
+eight isolated expiries, a longest gap of 35.43 ms and 59.4 equivalent game steps/s. This includes the
+initial adjustment. The same input does not guarantee the same system load or rate sequence. Over the run
+all 4438 recognised views were evaluated and the replay reported zero skipped graphics or compute commands.
+
+In fps21idle the owner had closed another game. GPU utilisation sampled before launch was 1%.
+The same executable and quality settings gave 30.02 fps at 30 (99th percentile gap 35.75 ms).
+All subsequent steps remained in the match. The cap changed from 30 to 120 at step 3600 and to 240 at 6600.
+
+| Steps | Cap | Shown fps | Equivalent game steps/s | Expired / replaced | Median GPU work (ms) | Median recording (ms) | Median present to completion (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 3601–6600 | 120 | 78.10 | 59.54 | 3 / 1 | 5.00 | 5.97 | 9.99 |
+| 6601–8820 | 240 | 75.68 | 59.35 | 20 / 1 | 4.99 | 5.80 | 9.93 |
+
+The policy tried 120 for 16 steps and then selected 72. At the second change the policy was below its cap,
+so it kept the current level and later tried up to 96. The different scenes and rate histories preclude
+attributing the difference between rows to the cap. Closing the other game alone did not yield steady 120.
+All 6794 recognised views were evaluated.
+
+The upscaler evaluated all 5080 recognised views in fps21fix, and all 3794 in fps21per across all rates.
+This checks the path, not perceived sharpness. At a cap of 120 in fps21fix, steps 4097–4789 averaged 118.6
+pictures/s with median GPU work 4.39 ms and game GPU waits 0.00 ms. At steps 5270–5344 those numbers were
+106.5, 4.60 and 5.39. The median from the game's present to completion rose from 7.40 to 8.64 ms.
+For each frame subtract `queued_to_ready_ms` from `present_to_done_ms`. The median time from the game’s call to
+the recording timestamp in `record_present` rose from 3.13 to 4.38 ms. From there to completion it rose from
+4.05 to 4.15 ms. The replay thread's recording counter per shown picture rose from 3.67 to 4.55 ms.
+The waits overlap other work. The first place to profile further is the CPU work before that timestamp.
+The windows have different lengths and workloads. They do not isolate a particular function or hardware limit.
+
+In fps21perf at a fixed 120 target (`per-frame`), low latency alternated between auto and off every 1200 steps.
+At steps 2402–3599, 3602–4799, 4802–5999 and 6002–6481 the medians of GPU work were 5.32, 4.61, 4.92 and
+5.36 ms, and the corresponding times from the game's present to completion were 10.84, 15.62, 9.48 and
+11.05 ms (lower middle samples). Both settings missed the budget. Workloads differed between windows.
+
+A separate run before the longer 30 fps check, fps21final, had substantial concurrent CPU load (32 Zig
+processes observed). At step 3033 the policy went to 20 and later to 15. It delivered 479 pictures in
+the 1200 steps. The automatic policy changed the number of pictures requested. Treat this run separately
+from a comparison of the presenter's delivery rate.
+
+### Partial refresh headroom
+
+2026-12-21, Windows 11, i9-11900K, RTX 5080, NVIDIA 621.47, 45822aa plus working tree. Same qGrass
+recording, automatic latency, 164.55 Hz FIFO window at 1280 × 720, 2560 × 1440 native DLSS, GTAO,
+HD shadows, anisotropic filtering and court lines. The presenter timestamps include host waits.
+Test `present-slot-rate` alternates 1 ms late and on-time completions at 120 fps for 16 pictures.
+At 164.55 Hz each late picture can use the 2.26 ms before the following one needs a full refresh.
+At 120, 122, 100 Hz or unknown refresh, keep the grid for this rate. Tests also cover 30 and 60.
+
+For a controlled overload the menu selected 120 at step 2100 in `per-frame`. Compare the next 2100
+steps, all with pictures. This deliberately slows simulation below its intended speed. The counts
+refer to the pictures that reached the presenter, excluding expiries and replacements. The two timing
+columns at the right use the interval from the game's present call to GPU completion publication.
+
+| Run | Early submit after draws | Steps/s | Shown/s | Expired | Gaps >16.7 ms | Gap p99 ms | Completion p50 / p95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| p22a, before | 1500 | 94.09 | 75.18 | 421 | 453 | 23.53 | 10.08 / 11.66 |
+| p22b, before | 600 | 89.64 | 74.57 | 352 | 426 | 23.30 | 10.10 / 11.55 |
+| p22c, after | 1500 | 84.49 | 84.49 | 0 | 3 | 14.53 | 10.45 / 12.28 |
+
+With 600 draws, 4003 jobs split over the run, versus one in p22a. Earlier submission failed to
+improve throughput here. Keep 1500. In p22c shorter gaps came from using more of the pictures
+already computed. Simulation throughput was lower. These runs do not establish a CPU speedup.
+To isolate the scheduling decision, feed the same recorded `queue-picture` and `gpu` timestamps
+from each frame-link table to `vk_present_cost_sample` and `vk_present_slot`. Use the first 100
+steps (2001–2100) to warm the cost estimate. For the next 2100, use the 120 fps period and record
+each nonzero slot as issued exactly on time. Select the old grid with a 120 Hz refresh argument
+(the previous 164.55 Hz rule also set `refresh_ns` to zero), then the recovery path at 164.55 Hz.
+There is no swapchain, replacement or host scheduling delay in this calculation. The grid expired
+420, 351 and 298 pictures for p22a, p22b and p22c. Recovery expired zero for all three. In the first
+trace the 99th percentile scheduled gap fell from 23.10 to 13.31 ms.
+
+The real-time policy is measured separately below.
+
+In `realtime`, the same route switched from 60 to 240 at step 2100. Compare from step 2101 to
+the last complete step before shutdown. These are two live samples. Different game events, system load
+and decisions by the automatic controller can change the result. Rates are presenter deliveries per
+second. Simulation is expressed in equivalent 60 Hz steps per second. Gaps are measured in `shown_ms`.
+The 99th percentile uses the nearest sample at zero-based index `round(0.99 * (count - 1))`.
+
+| Run | Seconds | Shown / requested | Shown/s | Simulation | Gaps >20 ms | Gap p95 / p99 / max ms |
+|---|---:|---:|---:|---:|---:|---:|
+| p22rt0, before | 44.53 | 3512 / 3522 | 78.84 | 59.52 | 11 | 16.66 / 16.87 / 24.50 |
+| p22rt1, after | 44.58 | 3830 / 3830 | 85.88 | 59.61 | 5 | 12.63 / 13.94 / 27.35 |
+
+The new run spent most of the window at 80 and 90. It still had a single longer peak.
+There were no expired or replaced pictures in the measured window. The totals for the entire process
+also include startup, when both runs had replacements. The same 2100-step slice as the fixed-rate test
+gave 80.93 and 89.02 deliveries/s, with 4 and 0 expiries respectively.
+
+To check rendering independently, replay the same local `gplayCap` capture for 1800 frames without a window
+or overlay, with the same graphics settings, and compare frames 1300 through 1800 every 50 frames.
+In p22q0 and p22q1 all 11 PNG files matched byte for byte. Each run recorded 906,943 draws, 5,252
+dispatches, 66 early submissions, no skipped graphics or compute commands, 472 views evaluated by DLSS,
+473 GTAO composites and all 50,954 moving objects drawn. This checks sampled pictures, not every court or
+graphics provider. See [vertex binding](vk-backend.md#banks-and-descriptors) and
+[early submission](vk-backend.md#early-submission).
+
+### Runs of steps without a picture
+
+The runs this section names. All on the owner's PC while it was busy with other work (i9-11900K, RTX 5080, NVIDIA
+driver 621.47, Windows 11, a 2560x1440 display at 164.55 Hz), the 1.1.1 game, qGrass (a doubles match on grass)
+unless said, the pad states of a recorded run given back by step, the upscaler off for pictures. Only counts, steps a
+second, game time against real time and pictures are compared between runs; frame times are not. The step logs, shots
+and logs stay with the developer (they hold the game's pictures).
+
+| Run | Date, tree | What it showed |
+|---|---|---|
+| r1, r2, r10 | 19/12, 05d5282 | the game's own limiter: 14 ms more a picture, 53.0 steps a second (slow motion, never recovered); with the game's own skip every 2nd step 55.9 (58 at first, 53 at the end: the fixed slot rule cost a whole period at times); 22 ms with the skip and no slot wait, 52.4 |
+| r5, r7 | 19/12, 05d5282 | the limiter's rate at 30: 30.0 steps a second, the score at the same step as at 60 (half speed); at 120 with a picture every 2nd step 119.6 (double speed): the match counts steps |
+| r9, r11 | 19/12, 05d5282 | the game's skip from step 1 (no submission): letters missing in the menus (59.2 steps a second); submitting every step and passing only the present and the index swap: all text there (60) |
+| packet A, g0, e14 | 19/12, 05d5282 + tree | the step clock and the policy: no cost 59.99 steps a second and 60.0 pictures, 14 ms 59.98 and 30.3, 22 ms 59.96 and 20.3 (`#how-to-test-steps-without-a-picture`); g0, the display wait counted in the busy time: 24.6 ms a step with a picture, 3.9 without, the whole match at a picture every 2 without a cost; e14, mkw-recomp's 8 % margin: 14 ms more, 54.6 steps a second |
+| packet C | 19/12, 05d5282 + tree | below 60 by the limiter's rate the match does not keep its speed; at 30 the human serve never connected (the serve swing's countdown counts steps, `#step-counters`) |
+| investigation D | 19/12, 05d5282 + tree | what a step carries besides its picture (`#light-replay`); the game's own skip loses glyph uploads (the speech bubble's letters, the speed display blank); with the light replay's rule (runs d2, d3: a picture every 2nd, 3rd step) 59.95 to 60.0 steps a second, 30.0 and 20.0 pictures, one pad read each step, a step without a picture's submission 0.161 and 0.271 ms of GPU against 0.993 and 1.378 ms for the others of the same run, 4.02 M and 5.36 M draws left out, all letters, the big screen and the score digits right; e1 (`realtime`, 14 ms more): 60.0 steps a second, 0.169 against 0.912 ms |
+| packet E | 19/12, 05d5282 + tree | the light replay on five courts; the score digits lost their outline with fewer pictures (not the light replay: investigation F) |
+| investigation F | 19/12, 05d5282 + tree | the cause of the flat digits: the transient pools' swap passed by (`#the-end-of-a-frame`); after the fix, frames the detector flagged a picture every 2nd / 3rd step / `realtime` with a made-up cost, before and after: grass 23/3, 4/3, 6/8; clay 8/1, 5/5, 5/4; night 21/4, 26/4, 3/3; Waluigi Pinball 45/6, 4/6, 41 (18 ms)/3; Tournament 8/3, 12/3, 31/4 (every one after the fix a menu, scenery or a whole digit fading, by eye in zoomed crops; the runs with a picture every step flag 1 to 5); 59.7 to 60.0 steps a second with validation off, the no-picture job 0.08 to 0.46 ms of GPU against 0.87 to 2.17 ms |
+| packet G | 19/12, 05d5282 + tree | the match above 60 (`#measured-step-rate`); t240: from 60 the ladder climbed 2 s a level, 8 s to 120 |
+| verification of 2026-12-20 | 20/12, 45822aa + the review's tree | `#measured-after-the-review-of-2026-12-20` |
 
 ## What the console does
 
@@ -665,8 +931,8 @@ compositor.
 ## What we do the same and where we differ
 
 - Same: submission order per queue; handle lifetimes; when the memory callback comes (within the record sizes); sync
-  results and timeouts; present intervals and the 60 Hz slot rule; acquire returning a texture only once it is off
-  screen.
+  results and timeouts; present intervals and the slot rule (1/60 s slots, 1/N s in a match at N steps a second:
+  `#pacing-above-60`); acquire returning a texture only once it is off screen.
 - Different: one timeline for every queue; a `FenceSync` recorded in a command buffer takes the value of its whole
   submission (signals no earlier than on the console, possibly later); the sync given to `AcquireTexture` is signaled
   when the call returns (the console's may signal later, letting the CPU run a little further ahead); the display is a
@@ -682,7 +948,7 @@ compositor.
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
 | `slot-phase` | `MTF_SLOT_PHASE` | `fixed` | where the 60 Hz display slots sit: `fixed` (the console's clock) or `follow` (a target after the game's present, moved 0.25 ms a frame at most); a menu row (Advanced, Pacing), live (`#pacing`) |
-| `game-speed` | `MTF_GAME_SPEED` | `per-frame` | `realtime`: the runtime's step clock keeps the steps a second (60, or the cap's rate in a match) and, when the PC falls behind, the match's rate steps down and pictures are left out; `per-frame`: the game's own limiter at the step's rate, every picture drawn, slow motion when the PC falls behind; a menu row (Display, Sync), live (`#steps-without-a-picture`) |
+| `game-speed` | `MTF_GAME_SPEED` | `realtime` | `realtime`: the runtime's step clock keeps the steps a second (60, or the cap's rate in a match) and, when the PC falls behind, the match's rate steps down and pictures are left out; `per-frame`: the game's own limiter at the step's rate (the step clock at 30, `#per-frame-at-30`), every picture drawn, slow motion when the PC falls behind; a menu row (Display, Sync), live (`#steps-without-a-picture`) |
 | `frame-rate-cap` | `MTF_FRAME_RATE_CAP` | 60 | 30 or 60: at most one picture every 2 or every step; above 60 (experimental, the values of the row's list): the match at that many steps a second, a picture each (`#step-rate`); a menu row (Display, Sync), live (`#policy`) |
 | `frames` | `MTF_FRAMES` | 0 | end the run (exit 0) after this many presented frames; 0: no limit |
 | `seconds` | `MTF_SECONDS` | 0 | end the run (exit 0) at the first present this many seconds after the start; 0: no limit |
@@ -716,7 +982,7 @@ Self-tests (`runtime/tests/test_gfx.c`):
   in the movie and the loads. In the main menu (50 to 120 s, from `<log>-frames.tsv`): 4,200 frames, 60.00 a second,
   every one shown 16.67 ms after the one before (none late); presents 24.12 ms apart at most
   (`docs/dev/game/boot.md#phase-5a3-to-the-main-menu`). Why the late slots at the loads are late was not measured.
-- The 60 Hz clock is fixed: a TV at another refresh rate is not modelled.
+- The game's 60 Hz is the console's: a TV at another refresh rate is not modelled outside a match above 60.
 - `follow` keeps a slot on the grid when the game's acquire of its texture waited. If the game's own clock left its
   presents more than a period before their slots for good (every acquire waiting), `follow` would stay on that phase
   as `fixed` does, until a late present re-phases it. Not seen in the measured runs (their "kept on the grid" counts:
@@ -734,8 +1000,8 @@ Self-tests (`runtime/tests/test_gfx.c`):
   step now, by the same rule and not because a run needed them (the swap alone cured the digits). After the fix, on
   grass, clay, the night court, Waluigi Pinball and the Tournament with a picture every 2nd and 3rd step and with
   `game-speed = realtime` and a made-up cost, 18 runs: every frame the detector flagged is a menu, scenery or a whole
-  digit fading in (as in the runs with a picture every step, which flag 1 to 5); plano-31, "Registro da investigação
-  F", has the table.
+  digit fading in (as in the runs with a picture every step, which flag 1 to 5); the counts are in
+  `#runs-of-steps-without-a-picture`.
 - The light replay's limits (`#light-replay`): a copy out of a stale texture, a buffer written by a dispatch left
   out, the first picture of the stage load's loop. None showed in the runs, which do not prove their absence.
 - Not run with steps without a picture: split screen (no route reaches it), the Adventure and its cutscenes, the
@@ -743,7 +1009,9 @@ Self-tests (`runtime/tests/test_gfx.c`):
 - The step clock's debt sits at about 3 periods once the display paces the steps (60 steps a second, mean debt 46 ms:
   the game waits for its picture's slot, not for the clock), which leaves about a period to absorb a slow step before
   game time is given up. The policy's thresholds, the cost of a failed step down, sound at 30 pictures, VRR and the
-  upscalers at 30 are not judged: they need a quiet machine.
+  upscalers at 30 are not judged: they need a quiet machine. The rules changed on 2026-12-20 (a policy outside the
+  match, the step down from 3 or 4 on kept game time, one step's part of the lost time capped) were checked on made-up
+  step times only (`step-policy-rules`), not in the game.
 - Above 60 (`#step-rate`): what the census did not reach may still count steps (objects on the heap: the camera,
   effects, the HUD, sound); the two random generators draw twice a game step at 120; phase 11 lasts 0.5 to 1 game
   step longer at 120 (8 to 17 ms); one toss fell at 120 in about 23 (not explained); rates above 120, sound, frame
@@ -754,9 +1022,12 @@ Self-tests (`runtime/tests/test_gfx.c`):
 
 `runtime/gfx/nvn/nvn_cmd.h`, `nvn_cmd_sig.inc`, `nvn_cmdrec.c`, `nvn_cmdbuf.c/.h`, `nvn_queue.c`, `nvn_sync.c`,
 `nvn_window.c`, `nvn_pace.c/.h` (the slots, `slot-phase`, the present after steps without a picture), `nvn_work.h`;
-`runtime/app/frames.c/.h`; `runtime/core/base/draw_skip.c/.h` (each step's picture, the settings, the limiter hook),
+`runtime/app/frames.c/.h`; `runtime/core/base/draw_skip.c/.h` (each step's picture, where a present ends it),
+`step_settings.c/.h` (game-speed and frame-rate-cap), `step_limiter.c/.h` (the limiter hook and its pure core),
 `step_pace.c/.h` (the step clock), `step_policy.c/.h` (the interval), `draw_skip_diag.c/.h` (the diagnostic),
-`step_rate.c/.h` (the step rate, the match signal, the game steps a step begins); `runtime/gfx/vk/vk_light_rule.c/.h` (the light replay's rule),
-`vk_light.c/.h` (the rule on the replay's commands, its census); `recomp/versions.py`
-(`DRAW_SKIP_SITES`, `FRAME_LIMITERS`, `STEP_SCALE_SITES`, `STEP_TICK_SITES`, `STEP_TICK_BYPASSES`); `runtime/tests/test_gfx.c`, `runtime/tests/test_present.c`,
+`guest_watch.c/.h` and `pad_trace.c/.h` (its watched bytes and pad record), `step_rate.c/.h` (the step rate, the match
+signal, the game steps a step begins); `runtime/gfx/vk/vk_light_rule.c/.h` (the light replay's rule), `vk_light.c/.h`
+(the rule on the replay's commands), `vk_light_census.c/.h` (its census); `recomp/versions.py` (`DRAW_SKIP_SITES`,
+`FRAME_LIMITERS`, `STEP_SCALE_SITES`, `STEP_TICK_SITES`, `STEP_TICK_BYPASSES`) and `recomp/sites.py` (their checks and
+what each row emits); `runtime/tests/test_gfx.c`, `runtime/tests/test_present.c`,
 `runtime/tests/test_step.c`, `runtime/tests/test_light.c`.

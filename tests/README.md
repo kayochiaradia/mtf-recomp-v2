@@ -7,10 +7,13 @@ only; no game files.
 |---|---|
 | `test_frame_link.py` | Synthetic multi-controller TSV with missed reads, skipped draws, uncertain ownership, repeats and failed flips. |
 | `test_frame_passes.py` | Synthetic trace with a shadow, overlapping viewport, two colour views of the same storage, masked writes, copies, skipped draws and compute bindings. |
+| `fake_bluez.py` | Not a unit test: a made-up BlueZ with a Pro Controller 2 for the Linux Bluetooth transport (`docs/dev/reference/switch2-bluetooth.md#how-to-test-it`) |
 | `_load.py` | Helper that loads a tool script by path (registered in `sys.modules`, as an import would) |
 | `_fake.py` | Builders of made-up game files: tiny NSOs (raw and lz4) and NROs, optionally holding given instruction words, an npdm, a game folder; puts `recomp/` and `tools/prepare/` on the path |
+| `test_sound_groups.py` | `tools/survey/sound_groups.py` on a made-up sound archive |
 | `test_check_content.py` | `tools/git/check_content.py` |
 | `test_coverage_make.py` | `tools/coverage/make.py` (merge, kinds, migration of a table without `kind`) |
+| `test_release.py` | `tools/release/make_release.py`: the steps' code comes whole from git's list, and a file of the game's types is refused |
 | `test_launcher.py` | `tools/build/launcher_exe.py`: the pinned Rust toolchain found by path, the build and gate commands, the version (the launcher's Rust tests run in the gate's launcher step) |
 | `test_gate.py` | the coverage check and the `doc:` reference check of `tools/gate.py` |
 | `test_nup.py` | `tools/prepare/nup.py`: base only, base + update, zstd entries, hash mismatch, truncated or damaged packages, CLI |

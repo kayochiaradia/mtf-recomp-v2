@@ -8,6 +8,7 @@
 
 #include "app/desktop.h"
 #include "base/cfg.h"
+#include "base/cfg_facts.h"
 #include "base/cfg_file.h"
 #include "base/cfg_menu.h"
 #include "base/cfg_store.h"
@@ -1124,6 +1125,45 @@ static void t_values_a_pc_may_lack(Cpu *c) {
     cfg_store_free(cmd);
 }
 
+static int two_gpus(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
+    (void)ctx;
+    if (i > 1) return 0;
+    snprintf(value, vcap, "%d", i * 2), snprintf(name, ncap, i ? "Card\tB" : "Card A");
+    return 1;
+}
+
+// The launcher's facts: every capability by its name, the cards, beside the settings file; nothing without one.
+static void t_facts(Cpu *c) {
+    (void)c;
+    char path[1200], facts[1200];
+    path_of("facts", path, sizeof path);
+    CHECK(plat_mkdir_p(path));
+    path_of("facts/settings.toml", path, sizeof path);
+    path_of("facts/" CFG_FACTS_FILE, facts, sizeof facts);
+    CfgStore *s, *was = start_with(path, &s);
+    g_dlss = 1, g_fsr = 0;
+    cfg_store_capability(s, CFG_CAP_DLSS, cap_dlss, NULL);
+    cfg_store_capability(s, CFG_CAP_FSR, cap_fsr, NULL);
+    cfg_store_list(s, CFG_LIST_GPUS, two_gpus, NULL);
+    CHECK(cfg_facts_save(s));
+    char *text = read_file(facts);
+    CHECK(!strncmp(text, "facts\t1\n", 8));
+    CHECK(strstr(text, "\ncapability\tdlss\t1\n") && strstr(text, "\ncapability\tfsr\t0\n"));
+    CHECK(strstr(text, "\ncapability\txess\t0\n") != NULL);   // no hook: absent
+    CHECK(strstr(text, "\ngpus\t0\tCard A\ngpus\t2\tCard B\n") != NULL);
+    free(text);
+    g_dlss = 0;
+    CHECK(cfg_facts_save(s));
+    text = read_file(facts);
+    CHECK(strstr(text, "\ncapability\tdlss\t0\n") != NULL);
+    free(text);
+    back_to(was);
+    CfgSources none = {0};
+    CfgStore *bare = cfg_store_new(&CFG_TABLE, &none);
+    CHECK(!cfg_facts_save(bare));
+    cfg_store_free(bare);
+}
+
 const SelfTest st_settings[] = {
     {"settings-toml", NULL, t_toml},
     {"settings-precedence", NULL, t_precedence},
@@ -1148,5 +1188,6 @@ const SelfTest st_settings[] = {
     {"settings-next-start", NULL, t_next_start},
     {"settings-aa-exclusive", NULL, t_aa_exclusive},
     {"settings-values-a-pc-may-lack", NULL, t_values_a_pc_may_lack},
+    {"settings-facts", NULL, t_facts},
     {NULL, NULL, NULL},
 };

@@ -54,6 +54,14 @@ name = "upscale-auto"
 owner = "runtime/gfx/vk"
 
 [[capability]]
+name = "several-displays"
+owner = "runtime/gfx/vk"
+
+[[capability]]
+name = "display-modes"
+owner = "runtime/gfx/vk"
+
+[[capability]]
 name = "reflex-boost"
 owner = "runtime/gfx/vk"
 
@@ -69,6 +77,14 @@ owner = "runtime/input"
 
 [[list]]
 name = "window-size-now"
+owner = "runtime/gfx/vk"
+
+[[list]]
+name = "displays"
+owner = "runtime/gfx/vk"
+
+[[list]]
+name = "display-modes"
 owner = "runtime/gfx/vk"
 
 # ---- pages: the tabs in order, then the pages links open
@@ -88,7 +104,7 @@ sections = ["resolution", "aa", "quality"]
 [[page]]
 id = "sound"
 tab = true
-sections = ["speakers"]
+sections = ["volume", "groups", "speakers"]
 
 [[page]]
 id = "controls"
@@ -120,6 +136,11 @@ sections = [""]
 # The keyboard's keys, one row per button: drawn from the keyboard-map setting by the menu (plano-7 M3).
 [[page]]
 id = "keys"
+sections = []
+
+# A gamepad's buttons, one row per button of the game: drawn from the gamepad-map setting by the menu.
+[[page]]
+id = "pad-buttons"
 sections = []
 
 # The amiibo folder's dumps, hold one to the reader, take it away: nfc_list, nfc_present, nfc_remove (plano-7 M3).
@@ -181,6 +202,31 @@ type = "str"
 default = "@build/save"
 help = "the console's own storage: the user account (account/) and the game's save data (saves.md)"
 installed = "{data}/save"
+
+[[option]]
+key = "mods"
+env = "MTF_MODS"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "use the player's mods: folders of files that stand in for the game's (docs/user/mods.md)"
+
+[[option]]
+key = "mods-dir"
+env = "MTF_MODS_DIR"
+type = "str"
+default = "@build/mods"
+help = "where the mods are, a folder each; off.txt in it names those not to use"
+installed = "{data}/mods"
+
+[[option]]
+key = "save-backup-dir"
+env = "MTF_SAVE_BACKUP_DIR"
+type = "str"
+default = ""
+help = "keep the last 10 states of the save in this folder, one for each run that changed it (empty: none; saves.md#backups)"
+installed = "{data}/save-backups"
 
 [[option]]
 key = "config-dir"
@@ -444,11 +490,18 @@ default = "docked"
 help = "the console profile reported to the game: docked (boost) or handheld (normal)"
 
 [[option]]
+key = "aspect-ratio"
+env = "MTF_ASPECT_RATIO"
+type = "str"
+default = "game"
+help = "the picture's shape: game (16:9), auto (the monitor's, when wider), 21x9 (3440x1440) or 32x9"
+
+[[option]]
 key = "output-lines"
 env = "MTF_OUTPUT_LINES"
 type = "str"
 default = "game"
-help = "native 16:9 rendering height: game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320"
+help = "native rendering height (aspect-ratio gives the width): game, 720, 900, 1080, 1440, 1800, 2160, 2880 or 4320"
 
 # The default is 100, not the game's choice: on a TV both give the whole Resolution today, and 100 % stays the default
 # when "game" becomes the console's 80 % there (plano-23 decision 5, owner 11/12); in handheld mode the game's choice
@@ -519,7 +572,21 @@ type = "bool"
 default = "0"
 min = 0
 max = 1
-help = "the window without its frame over its whole monitor (borderless full screen; F11 switches)"
+help = "the window without its frame over its whole monitor (F11 switches; fullscreen-mode says how)"
+
+[[option]]
+key = "fullscreen-mode"
+env = "MTF_FULLSCREEN_MODE"
+type = "str"
+default = "borderless"
+help = "full screen: borderless (the desktop's mode) or WxH@Hz, as 1920x1080@120: the monitor takes that mode while the game is in front (Windows; window.md#the-full-screen-mode)"
+
+[[option]]
+key = "display"
+env = "MTF_DISPLAY"
+type = "str"
+default = "auto"
+help = "the monitor the window opens on: auto (the system's choice), a monitor's name as the menu lists it, or its number from 1 (window.md#the-monitor)"
 
 [[option]]
 key = "window-size"
@@ -563,6 +630,13 @@ default = "fifo"
 help = "how a finished picture reaches the screen; the game keeps its 60 Hz pace in every mode: auto (fifo for VRR, otherwise mailbox where the driver offers it, else fifo-relaxed, else fifo), fifo (V-Sync: waits for the monitor's refresh), mailbox (the newest picture at each refresh: no tearing, no queue) or immediate (at once: may tear); in a replay, immediate plays as fast as the back end goes (vk-present.md#present-mode)"
 
 [[option]]
+key = "framegen"
+env = "MTF_FRAMEGEN"
+type = "str"
+default = "off"
+help = "pictures made between the game's own: off, auto (as many as fit the display), 2, 3 or 4 per game frame"
+
+[[option]]
 key = "vrr"
 env = "MTF_VRR"
 type = "str"
@@ -573,7 +647,7 @@ help = "whether the display uses variable refresh: auto (unknown keeps fixed-dis
 key = "game-speed"
 env = "MTF_GAME_SPEED"
 type = "str"
-default = "per-frame"
+default = "realtime"
 help = "match speed when drawing falls behind: realtime keeps normal speed, per-frame draws every picture"
 
 [[option]]
@@ -582,8 +656,17 @@ env = "MTF_FRAME_RATE_CAP"
 type = "int"
 default = "60"
 min = 30
-max = 120
-help = "maximum pictures the game draws per second: 30, 60, or a rate above 60 the match runs at (experimental: 80, 90, 96 or 120)"
+max = 240
+help = "maximum pictures the game draws per second: 30, 60, or a rate above 60 the match runs at (experimental; the menu lists them)"
+
+[[option]]
+key = "background-30"
+env = "MTF_BACKGROUND_30"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "at most 30 pictures per second while the game's window is not the active one (frame-pipeline.md#in-the-background)"
 
 [[option]]
 key = "low-latency"
@@ -609,6 +692,13 @@ default = "1"
 min = 0
 max = 1
 help = "the frame-pacing waits (the present thread's display slot, the window's texture) on one high-resolution timer per thread to just before the deadline, then a short spin (0: a timer made per wait, then 1 ms sleeps: the old waits) (kernel.md#sleeping-until-a-deadline)"
+
+[[option]]
+key = "cpu-priority"
+env = "MTF_CPU_PRIORITY"
+type = "str"
+default = "focus"
+help = "the game's priority over other programs for the processor (Windows): focus (above normal while its window has the keyboard focus), normal (never), always (for measurements in a window without the focus) (threads.md#the-process-priority)"
 
 [[option]]
 key = "slot-phase"
@@ -775,13 +865,22 @@ default = "auto"
 help = "how the GPU reads the game's memory pools: auto (a device-local mirror on a discrete GPU, in place otherwise; copies when the driver cannot import host memory), import (in place), mirror, or copy (vk-memory.md#copy-mode)"
 
 [[option]]
-key = "vk-first-submit-draws"
-env = "MTF_VK_FIRST_SUBMIT_DRAWS"
+key = "vk-submit-draws"
+env = "MTF_VK_SUBMIT_DRAWS"
 type = "int"
-default = "1500"
+default = "60"
 min = 0
 max = 1000000
-help = "let the GPU start a long recording at a pass boundary after this many draws when pool updates permit it (0 keeps the entire submission together)"
+help = "hand the GPU what is recorded so far at the first pass boundary after this many draws, so it draws while the rest is recorded (0: a whole submission at once, vk-backend.md#early-submission)"
+
+[[option]]
+key = "vk-recorder"
+env = "MTF_VK_RECORDER"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "a thread of its own makes the Vulkan calls the replay records (0: the replay thread makes them, vk-backend.md#the-recorder-thread)"
 
 [[option]]
 key = "vk-mirror-sync"
@@ -809,10 +908,19 @@ max = 1
 help = "fill pool mirrors a little at each present before a draw needs them (vk-mirror-sync use or lazy, vk-memory.md#mirror-ahead)"
 
 [[option]]
+key = "vk-frame-overlap"
+env = "MTF_VK_FRAME_OVERLAP"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "let the game start its next picture while the GPU draws this one, once this one no longer uses the game's memory (0: wait for the GPU each time, vk-backend.md#frame-overlap)"
+
+[[option]]
 key = "vk-pool-run-break"
 env = "MTF_VK_POOL_RUN_BREAK"
 type = "bool"
-default = "0"
+default = "1"
 min = 0
 max = 1
 help = "reserve guest memory as adjacent 16 MiB host reservations on Windows to shorten GPU pool imports (memory.md#bounded-reservations)"
@@ -913,7 +1021,7 @@ type = "bool"
 default = "1"
 min = 0
 max = 1
-help = "load translated shader packs before starting the game when available memory permits, using indexed reads for larger packs on a tight budget (0: read only loose files as needed, vk-shaders.md#loaded-at-the-start)"
+help = "read the translated shader packs, small ones whole before the game starts and the big one a shader at a time (0: read only loose files as needed, vk-shaders.md#loaded-at-the-start)"
 
 [[option]]
 key = "vk-program-libraries"
@@ -957,6 +1065,20 @@ env = "MTF_REPLAY"
 type = "str"
 default = ""
 help = "play a capture file through the Vulkan back end, without the game (replay.md); --frames limits it"
+
+[[option]]
+key = "lan-ip"
+env = "MTF_LAN_IP"
+type = "str"
+default = "auto"
+help = "local IPv4 interface for LAN and Local Play: auto, off, or an address on this PC"
+
+[[option]]
+key = "lan-peer"
+env = "MTF_LAN_PEER"
+type = "str"
+default = "auto"
+help = "send discovery directly to this IPv4 address on the same subnet (default: broadcast)"
 
 [[option]]
 key = "pad-script"
@@ -1013,11 +1135,50 @@ max = 1
 help = "the computer's gamepads (through SDL3) as controllers, each a player as it connects (docs/user/controllers.md)"
 
 [[option]]
+key = "switch2-bluetooth"
+env = "MTF_SWITCH2_BLUETOOTH"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "Switch 2 controllers (Pro Controller 2, Joy-Con 2) by Bluetooth: looks for them while the game runs (docs/user/controllers.md#switch-2-controllers-by-bluetooth)"
+
+[[option]]
 key = "face-buttons"
 env = "MTF_FACE_BUTTONS"
 type = "str"
 default = "label"
 help = "a gamepad's A, B, X, Y: label (the button printed with that letter; shapes by position) or position (where the Switch has it) (docs/user/controllers.md#face-buttons)"
+
+[[option]]
+key = "gamepad-map"
+env = "MTF_GAMEPAD_MAP"
+type = "str"
+default = "default"
+help = "the gamepads' buttons: default, or swaps as button=button pairs joined by ',', e.g. \"A=B,B=A\" (docs/user/controllers.md#your-own-buttons)"
+
+[[option]]
+key = "stick-deadzone"
+env = "MTF_STICK_DEADZONE"
+type = "str"
+default = "auto"
+help = "the share of a gamepad stick's travel that counts as centred, in percent, or auto: 10, and for Xbox controllers 24 (left) and 26.5 (right) (input.md#gamepads)"
+
+[[option]]
+key = "dsu-motion"
+env = "MTF_DSU_MOTION"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "motion for a controller without a gyro, read from the DSU server dsu-server names (docs/user/controllers.md#motion-from-another-device)"
+
+[[option]]
+key = "dsu-server"
+env = "MTF_DSU_SERVER"
+type = "str"
+default = "127.0.0.1:26760"
+help = "the DSU server dsu-motion reads: an IPv4 address of this PC or its network, with an optional port (docs/user/controllers.md#motion-from-another-device)"
 
 [[option]]
 key = "gamepad-mappings"
@@ -1094,6 +1255,87 @@ env = "MTF_AUDIO_OUTPUT"
 type = "str"
 default = "auto"
 help = "speaker layout: auto (the device's), stereo, 5.1 or mono (docs/user/audio.md)"
+
+[[option]]
+key = "volume"
+env = "MTF_VOLUME"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the game's sound in percent (audio.md#volume); 100: as the game mixes it, 0: silent"
+
+[[option]]
+key = "only-ball-sounds"
+env = "MTF_ONLY_BALL_SOUNDS"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "only the ball and the racket are heard (audio.md#sound-groups)"
+
+[[option]]
+key = "volume-music"
+env = "MTF_VOLUME_MUSIC"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the game's music, in percent of the game's own mix (audio.md#sound-groups)"
+
+[[option]]
+key = "volume-ball"
+env = "MTF_VOLUME_BALL"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the ball and the racket: hits and bounces, in percent of the game's own mix (audio.md#sound-groups)"
+
+[[option]]
+key = "volume-effects"
+env = "MTF_VOLUME_EFFECTS"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the other effects, steps and menus, in percent of the game's own mix (audio.md#sound-groups)"
+
+[[option]]
+key = "volume-voices"
+env = "MTF_VOLUME_VOICES"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the characters' voices, in percent of the game's own mix (audio.md#sound-groups)"
+
+[[option]]
+key = "volume-umpire"
+env = "MTF_VOLUME_UMPIRE"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the umpire and the talking flower, in percent of the game's own mix (audio.md#sound-groups)"
+
+[[option]]
+key = "volume-crowd"
+env = "MTF_VOLUME_CROWD"
+type = "int"
+default = "100"
+min = 0
+max = 100
+help = "the crowd and the court's ambience, in percent of the game's own mix (audio.md#sound-groups)"
+
+[[option]]
+key = "background-mute"
+env = "MTF_BACKGROUND_MUTE"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "no sound while the game's window is not the active one"
 
 [[option]]
 key = "audio-capture"
@@ -1241,6 +1483,28 @@ section = "window"
 kind = "toggle"
 applies = "live"
 
+# The monitor's own modes, as it lists them (Windows only: an X11 mode would stay after a crash).
+[[row]]
+setting = "fullscreen-mode"
+page = "display"
+section = "window"
+kind = "choice"
+applies = "live"
+choices = [{ value = "borderless" }]
+list = "display-modes"
+visible = [{ setting = "fullscreen", is = ["1"] }, { capability = "display-modes" }]
+
+# By the monitor's name, so it is still the right one after another is plugged in.
+[[row]]
+setting = "display"
+page = "display"
+section = "window"
+kind = "choice"
+applies = "live"
+choices = [{ value = "auto" }]
+list = "displays"
+visible = [{ capability = "several-displays" }]
+
 # A size the player drags the window to is not one of these: the list shows it (vk_present.c). Hidden in full screen
 # and where the desktop sizes the window itself (gamescope). The value is checked by vk_present.c (WxH in range).
 [[row]]
@@ -1261,6 +1525,20 @@ section = "sync"
 kind = "choice"
 applies = "live"
 choices = [{ value = "fifo" }, { value = "mailbox" }, { value = "immediate" }, { value = "auto" }]
+
+[[row]]
+setting = "framegen"
+page = "display"
+section = "sync"
+kind = "choice"
+applies = "live"
+choices = [
+  { value = "off", label = "value.off", help = "setting.framegen.help" },
+  { value = "auto", label = "setting.present-mode.choice.auto" },
+  { value = "2", help = "setting.framegen.help" },
+  { value = "3", help = "setting.framegen.help" },
+  { value = "4", help = "setting.framegen.help" },
+]
 
 [[row]]
 setting = "vrr"
@@ -1287,11 +1565,26 @@ applies = "live"
 choices = [
     { value = "30" },
     { value = "60" },
+    { value = "72", help = "setting.frame-rate-cap.help-above-60" },
     { value = "80", help = "setting.frame-rate-cap.help-above-60" },
     { value = "90", help = "setting.frame-rate-cap.help-above-60" },
     { value = "96", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "100", help = "setting.frame-rate-cap.help-above-60" },
     { value = "120", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "144", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "160", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "165", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "180", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "192", help = "setting.frame-rate-cap.help-above-60" },
+    { value = "240", help = "setting.frame-rate-cap.help-above-60" },
 ]
+
+[[row]]
+setting = "background-30"
+page = "display"
+section = "sync"
+kind = "toggle"
+applies = "live"
 
 [[row]]
 setting = "low-latency"
@@ -1338,6 +1631,15 @@ launcher = false   # the GPUs are known only to the game
 
 # 1440 is no row value: the game's own size is 2560x1440, so it was the same picture as "game" (plano-23 finding C).
 # The row is strict, so a --output-lines 1440 is read as game with a warning (cfg_choice): the same picture.
+# 16:9 stays the default: the match's cameras and every menu were made for it.
+[[row]]
+setting = "aspect-ratio"
+page = "graphics"
+section = "resolution"
+kind = "choice"
+applies = "restart"
+choices = [{ value = "game" }, { value = "auto" }, { value = "21x9" }, { value = "32x9" }]
+
 [[row]]
 setting = "output-lines"
 page = "graphics"
@@ -1458,6 +1760,102 @@ kind = "toggle"
 applies = "live"
 
 [[row]]
+setting = "volume"
+page = "sound"
+section = "volume"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+
+[[row]]
+setting = "background-mute"
+page = "sound"
+section = "volume"
+kind = "toggle"
+applies = "live"
+
+[[row]]
+setting = "only-ball-sounds"
+page = "sound"
+section = "groups"
+kind = "toggle"
+applies = "live"
+
+[[row]]
+setting = "volume-music"
+page = "sound"
+section = "groups"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+visible = [{ setting = "only-ball-sounds", is = ["0"] }]
+
+[[row]]
+setting = "volume-ball"
+page = "sound"
+section = "groups"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+
+[[row]]
+setting = "volume-effects"
+page = "sound"
+section = "groups"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+visible = [{ setting = "only-ball-sounds", is = ["0"] }]
+
+[[row]]
+setting = "volume-voices"
+page = "sound"
+section = "groups"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+visible = [{ setting = "only-ball-sounds", is = ["0"] }]
+
+[[row]]
+setting = "volume-umpire"
+page = "sound"
+section = "groups"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+visible = [{ setting = "only-ball-sounds", is = ["0"] }]
+
+[[row]]
+setting = "volume-crowd"
+page = "sound"
+section = "groups"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 100
+step = 5
+unit = "unit.percent"
+visible = [{ setting = "only-ball-sounds", is = ["0"] }]
+
+[[row]]
 setting = "audio-output"
 page = "sound"
 section = "speakers"
@@ -1471,6 +1869,13 @@ page = "controls"
 section = "players"
 kind = "link"
 opens = "players"
+
+[[row]]
+setting = "switch2-bluetooth"
+page = "controls"
+section = "players"
+kind = "toggle"
+applies = "live"
 
 [[row]]
 setting = "keyboard"
@@ -1498,6 +1903,32 @@ kind = "choice"
 applies = "restart"
 choices = [{ value = "label" }, { value = "position" }]
 visible = [{ capability = "gamepad" }]
+
+[[row]]
+setting = "gamepad-map"
+page = "controls"
+section = "buttons"
+kind = "link"
+opens = "pad-buttons"
+applies = "live"
+visible = [{ capability = "gamepad" }]
+launcher = false   # one value for every button, chosen by pressing it: the game's menu only
+
+[[row]]
+setting = "stick-deadzone"
+page = "controls"
+section = "buttons"
+kind = "choice"
+applies = "live"
+choices = [{ value = "auto" }, { value = "0" }, { value = "5" }, { value = "10" }, { value = "15" }, { value = "20" }, { value = "25" }, { value = "30" }]
+visible = [{ capability = "gamepad" }]
+
+[[row]]
+setting = "dsu-motion"
+page = "controls"
+section = "buttons"
+kind = "toggle"
+applies = "live"
 
 [[row]]
 setting = "button-glyphs"

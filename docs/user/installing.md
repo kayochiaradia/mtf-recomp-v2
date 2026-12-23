@@ -3,17 +3,18 @@
 Open **MTF-Setup.exe** on Windows or **mtf-setup** on Linux from the extracted release.
 Keep the package together so setup can find its interpreter, tools and runtime files.
 
-1. Select your language. Welcome estimates the time and space needed for a fresh installation.
-2. Drop or choose your decrypted `.nup` or the dump folder containing `exefs` and `romfs`. Setup checks the copy
-   as soon as you select it. Keep it in that location after installation.
-3. Choose an installation folder. Setup compares free space against the pending steps. An existing marked
+1. The first page has everything. Setup looks for your decrypted copy of the game in your Downloads, Desktop, Documents
+   and Games folders and at the top of each drive, and checks it. If it finds none, drop your `.nup` file or the dump
+   folder with `exefs` and `romfs` on the window, or choose it. Keep it in that location after installation.
+2. Choose another installation folder if you want. Setup compares its free space with what is needed. An existing
    installation offers **Update or repair**.
+3. Leave ticked the shortcuts you want, on the desktop and in the Start menu. The language is at the bottom left.
 4. To install an optional graphics engine, read its licence and tick its box. The engine card lists the
    files and download size. You can continue with all boxes empty. On Windows the optional packages are
    DLSS, FSR and XeSS. The [graphics menu](graphics.md#upscaling) checks which ones your GPU can run.
 5. Start preparation. **Details** opens the log tail. Cancelling or closing during preparation asks for
    confirmation. Running setup again resumes from the last completed steps.
-6. Select **Play** to launch the installed game or **Open folder** to see its files. On failure,
+6. Select **Play** to open [the launcher](launcher.md) or **Open folder** to see its files. On failure,
    use **Copy details** to copy the reason and log path. **Retry** starts from the reported step.
 
 RecompLauncher runs the same preparation from the portable package in headless mode.
@@ -25,8 +26,9 @@ the full 1280 by 800 view. The game is never opened to produce these images.
 
 | Screen | English | Português (Brasil) |
 |---|---|---|
-| Welcome and language | [![Welcome and language, en](../images/setup/en-welcome.png)](../images/setup/en-welcome.png) | [![Welcome and language, pt-BR](../images/setup/pt-BR-welcome.png)](../images/setup/pt-BR-welcome.png) |
-| Verified copy | [![Verified copy, en](../images/setup/en-copy-ok.png)](../images/setup/en-copy-ok.png) | [![Verified copy, pt-BR](../images/setup/pt-BR-copy-ok.png)](../images/setup/pt-BR-copy-ok.png) |
+| First page | [![Welcome and language, en](../images/setup/en-welcome.png)](../images/setup/en-welcome.png) | [![Welcome and language, pt-BR](../images/setup/pt-BR-welcome.png)](../images/setup/pt-BR-welcome.png) |
+| Looking for the copy | [![Looking for the copy, en](../images/setup/en-searching.png)](../images/setup/en-searching.png) | [![Looking for the copy, pt-BR](../images/setup/pt-BR-searching.png)](../images/setup/pt-BR-searching.png) |
+| Copy found and verified | [![Verified copy, en](../images/setup/en-copy-ok.png)](../images/setup/en-copy-ok.png) | [![Verified copy, pt-BR](../images/setup/pt-BR-copy-ok.png)](../images/setup/pt-BR-copy-ok.png) |
 | Copy missing | [![Copy missing, en](../images/setup/en-copy-not-found.png)](../images/setup/en-copy-not-found.png) | [![Copy missing, pt-BR](../images/setup/pt-BR-copy-not-found.png)](../images/setup/pt-BR-copy-not-found.png) |
 | Encrypted copy | [![Encrypted copy, en](../images/setup/en-copy-encrypted.png)](../images/setup/en-copy-encrypted.png) | [![Encrypted copy, pt-BR](../images/setup/pt-BR-copy-encrypted.png)](../images/setup/pt-BR-copy-encrypted.png) |
 | Different game | [![Different game, en](../images/setup/en-copy-wrong-game.png)](../images/setup/en-copy-wrong-game.png) | [![Different game, pt-BR](../images/setup/pt-BR-copy-wrong-game.png)](../images/setup/pt-BR-copy-wrong-game.png) |
@@ -45,7 +47,7 @@ the full 1280 by 800 view. The game is never opened to produce these images.
 
 ### More languages
 
-| Language | Welcome | Preparing | Stopped |
+| Language | First page | Preparing | Stopped |
 |---|---|---|---|
 | 日本語 | [![日本語, welcome](../images/setup/ja-welcome.png)](../images/setup/ja-welcome.png) | [![日本語, progress](../images/setup/ja-progress.png)](../images/setup/ja-progress.png) | [![日本語, failed](../images/setup/ja-failed.png)](../images/setup/ja-failed.png) |
 | Русский | [![Русский, welcome](../images/setup/ru-welcome.png)](../images/setup/ru-welcome.png) | [![Русский, progress](../images/setup/ru-progress.png)](../images/setup/ru-progress.png) | [![Русский, failed](../images/setup/ru-failed.png)](../images/setup/ru-failed.png) |

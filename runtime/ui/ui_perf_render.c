@@ -70,7 +70,8 @@ static int f_counters(GfxPerfCounters *c) {
     uint64_t k = 0;
     while (k < (uint64_t)g_nf && g_f[k].at_ns <= g_now) k++;
     *c = (GfxPerfCounters){3662 * k, 83 * k, 941 * k, 0, 73, 239495168ull, 1800000ull + 7000 * k, 0,
-                           1920, 1080, 1920, 1080, 144, 1, 0, 1, "Display 1  144.00 Hz  VRR auto -> unknown  FIFO", 0};
+                           1920, 1080, 1920, 1080, 144, 1, 0, 1, "Display 1  144.00 Hz  VRR auto -> unknown  FIFO", 0, 0,
+                           6100000ull * k, 300000ull * k, 21400000ull * k, k};
     return 1;
 }
 
@@ -87,7 +88,9 @@ static int f_ram(uint64_t *process, uint64_t *used, uint64_t *total) {
 static uint64_t f_cpu_ns(void) { return g_now / 10 * 16; }
 static uint32_t f_cpus(void) { return 16; }
 
-static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_counters, f_vram, f_ram, f_cpu_ns, f_cpus};
+static int f_pace(void) { return 60; }
+
+static const UiPerfSource FIXED = {f_frames, f_gpu, f_pipes, f_counters, f_vram, f_ram, f_cpu_ns, f_cpus, f_pace};
 
 void ui_perf_fixed_stats(UiPerfStats *s, UiPerfMode mode) {
     memset(s, 0, sizeof *s);

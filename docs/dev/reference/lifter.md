@@ -17,7 +17,7 @@ time; a later phase captures it as a file and the same generator lifts it into a
 1. **Place** the modules ([layout.md](layout.md#guest-addresses)): each gets a fixed guest base; guest address =
    host address.
 2. **Load** each module through one interface (`recomp/executable.py`: NSO or NRO, chosen by magic).
-3. **Discover** function starts (below).
+3. **Discover** function starts (below), then **check the sites** (below) before a worker starts.
 4. **Emit** C for every function, in parallel worker processes, into chunks of about 3 MB
    (`<module>_NNNN.c`), plus `<module>_table.c` (address -> function pointer) and `manifest.json` (counts, every trap
    site, the setjmp owners, the functions with registers in locals).
@@ -28,6 +28,36 @@ Seeds come from the module itself (`recomp/module.py` `seed_sources`): the `.eh_
 `FUNC` symbols, `R_AARCH64_RELATIVE` relocation targets that land in `.text`, and `DT_INIT` / `DT_FINI`. Then every
 `BL` target, every code address materialised by `ADR` or `ADRP`+`ADD`, and, to a fixpoint, every target of a branch
 that leaves the function it is in. A function ends where the next one starts.
+
+### Site tables
+
+`recomp/versions.py` keys by build id the places where the generator emits something other than the game's own
+instruction: the scene-scale test, the draw-skip point and bypass, the frame limiter and its rate int, the game-speed
+stores, the step counters and their bypasses ([frame-pipeline.md](frame-pipeline.md#steps-without-a-picture)).
+`recomp/sites.py` checks every row of a module in the driver, after discovery and before the worker pool, so a bad row
+stops the run with its table and offset before any C is written:
+
+- each offset lies in `.text` and decodes to the form its table needs (a `b.cond` to a `ret` for the scene-scale test,
+  `add`/`sub` of an unshifted `#1` on a general register for a step counter, one 32-bit float store for a game-speed
+  store; the decision point follows a call, the present bypass comes back after one);
+- no instruction is a site of two tables, nor a site and a patch-table address;
+- a bypass leaves and comes back inside one function, forward, and leaves at a plain instruction that writes no flags
+  and does not call the runtime (`regs.ESCAPE`): the flag and register plans take the bypass edge as leaving after that
+  instruction, so a flag it writes would be read on the bypass path without having been written;
+- the frame limiter is a function start and its rate is an aligned int of the module's `.data` or `.bss`.
+
+An NRO lifted into the layout's NRO slot must be a supported version's (`Version.nro_build_id`) with a row in every
+table: otherwise its frame-rate and scene-scale sites would be left out without a word. `--no-sites` lifts such an NRO
+anyway (a survey). After the workers, the emitted count of each kind must equal the rows' (`sites.expected`); a
+difference is a generator fault the row checks cannot see, and the run stops before the module's table and manifest.
+
+What a row emits is in `recomp/sites.py` too: each table's emit function turns a row into `Site`s, one per instruction
+(`sites.emitted`), and the Emitter of `recomp/gen.py` has one path for all of them: a line of C before the instruction
+(the decision point, the bypasses' `goto`, the frame limiter's return), the instruction's C rewritten (the game-speed
+stores), a conditional branch's condition rewritten (the scene-scale test), or an alternative word under a switch (the
+step counters); a bypass's rejoin is a label and an edge of the flag and register plans. A new kind of site is a table
+in `recomp/versions.py`, a row of `sites.TABLES`, its check and its emit function. Moving the emits there (2026-12-20)
+left the generated C of 1.1.1 byte for byte the same.
 
 ### One function in C
 
@@ -239,6 +269,7 @@ calls that never return and between functions.
 | `--reg-locals N` | 6 | registers per function kept in C locals |
 | `--no-callee-saved-trust` | off | reload X19-X29 and SP after every call (to tell a broken callee from a generator bug) |
 | `--limit N` | all | emit only the first N functions of each module |
+| `--no-sites` | off | lift an NRO of no supported version without the site tables ([site tables](#site-tables)) |
 
 ## How to test it
 
@@ -314,6 +345,7 @@ emits `rt_spin_gate(c, head)` on each back-edge.
 | `recomp/branches.py` | direct branch targets |
 | `recomp/module.py` | one module: words, seeds, lift cache |
 | `recomp/patches.py` | the patch table (`spin`, `site`, `set`) |
+| `recomp/sites.py` | the site tables' checks ([site tables](#site-tables)) |
 | `runtime/cpu/cpu.h`, `simd.h`, `simd_fp.h`, `dispatch.h` | the C the generated code includes |
 | `tools/cpu/lift_coverage.py`, `lift_diff.py`, `compile_check.py`, `spin_waits.py` | the checks above |
 | `tools/cpu/insn_class.py`, `modules_cli.py`, `toolchain.py` | their shared parts |

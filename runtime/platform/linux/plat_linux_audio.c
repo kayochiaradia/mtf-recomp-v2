@@ -26,7 +26,7 @@ static struct {
     void (*free_)(void *s);
 } pa;
 
-struct PlatAudio { void *s; int channels, rate; uint64_t written; };
+struct PlatAudio { void *s; int channels, rate; uint64_t written; int failed; };   // failed: atomic
 
 static int load(char *why, size_t cap) {
     if (!pa.tried) {
@@ -66,13 +66,16 @@ PlatAudio *plat_audio_open(int rate, int channels, char *why, size_t cap) {
         snprintf(why, cap, "no host memory");
         return NULL;
     }
-    *a = (PlatAudio){s, channels, rate, 0};
+    *a = (PlatAudio){s, channels, rate, 0, 0};
     return a;
 }
 
 int plat_audio_write(PlatAudio *a, const int16_t *frames, int n) {
     int err = 0;
-    if (pa.write(a->s, frames, (size_t)n * (size_t)a->channels * 2, &err) < 0) return 0;
+    if (pa.write(a->s, frames, (size_t)n * (size_t)a->channels * 2, &err) < 0) {
+        __atomic_store_n(&a->failed, 1, __ATOMIC_RELEASE);
+        return 0;
+    }
     a->written += (uint64_t)n;
     return n;
 }
@@ -88,6 +91,8 @@ int plat_audio_period(PlatAudio *a) {   // the simple API does not say what the 
     (void)a;
     return 0;
 }
+
+int plat_audio_lost(PlatAudio *a) { return __atomic_load_n(&a->failed, __ATOMIC_ACQUIRE); }
 
 void plat_audio_close(PlatAudio *a) {
     if (!a) return;

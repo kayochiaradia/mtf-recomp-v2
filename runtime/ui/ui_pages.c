@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "input/pad_buttons.h"
 #include "input/pad_map.h"
 #include "nfc/nfc.h"
 #include "ui_strings.h"
@@ -69,6 +70,35 @@ void ui_pages_key_set(UiMenu *m, int target, int key, uint64_t now) {
     if (key > PLAT_KEY_NONE && key < PLAT_KEY_COUNT)
         n += (size_t)snprintf(out + n, sizeof out - n, "%s%s=%s", n ? "," : "", name, pad_map_key_name((PlatKey)key));
     ui_menu_set(m, cfg_menu_row(m->store, "keyboard-map"), n ? out : "default", now);
+}
+
+// ---- a gamepad's buttons
+void ui_pages_buttons(UiMenu *m) {
+    for (int t = 0; t < PAD_BUTTON_COUNT; t++) push(m, UI_IT_BUTTON, t);
+}
+
+static PadLayout layout_shown(UiMenu *m) {
+    CfgRowState st;
+    char why[256];
+    PadLayout l;
+    cfg_menu_row_state(m->store, cfg_menu_row(m->store, "gamepad-map"), &st);
+    pad_layout_parse(st.value[0] ? st.value : "default", &l, why, sizeof why);   // the usual one when it does not parse
+    return l;
+}
+
+int ui_menu_button_name(UiMenu *m, int target, char *out, size_t cap) {
+    int source = pad_layout_source(layout_shown(m), target);
+    char key[32];
+    snprintf(key, sizeof key, "ui.target.%s", pad_map_target_name(source));
+    snprintf(out, cap, "%s", ui_str(key));
+    return source == target;
+}
+
+void ui_pages_button_set(UiMenu *m, int target, int source, uint64_t now) {
+    if (source < 0 || source >= PAD_BUTTON_COUNT) return;
+    char text[256];
+    pad_layout_text(pad_layout_bind(layout_shown(m), target, source), text, sizeof text);
+    ui_menu_set(m, cfg_menu_row(m->store, "gamepad-map"), text, now);
 }
 
 // ---- amiibo

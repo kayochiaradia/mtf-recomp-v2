@@ -23,6 +23,7 @@ Run: `uv run python recomp/gen.py --exefs build/game/1.1.1/exefs --jobs 12` (eve
 | `nro.py` | NRO loader on top of `nso.py`'s MOD0 code. `uv run python recomp/nro.py FILE...` prints a summary. |
 | `layout.py` | Chooses every module's guest base and the NRO slot, places one module alone, writes `layout.json`/`layout.h`, holds the generated-file marker. |
 | `patches.py` | Reads the patch table (`set`, `site`, `spin` lines) and checks it against a module. |
-| `versions.py` | Supported builds, verified loop and scene-scale sites, and `detect(exefs)`, which returns the version or names the build id found. |
+| `sites.py` | Checks every row of the site tables of `versions.py` against its module before the workers start: the instruction's form, inside `.text`, one table per instruction, bypasses that write no flags. |
+| `versions.py` | Supported builds (with the NRO each loads), verified loop, scene-scale and frame-rate sites, and `detect(exefs)`, which returns the version or names the build id found. |
 | `LICENSE.mkw-recomp` | Licence of mkw-recomp (MIT), the source of the files above that say so. |
 | `LICENSE.totk-pc-recomp` | Licence of totk-pc-recomp (MIT), mkw-recomp's source for the lifter, `simd_c.py` and `runtime/cpu/`. |

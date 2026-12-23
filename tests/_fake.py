@@ -120,7 +120,8 @@ def make_npdm(title_id: int = TITLE) -> bytes:
 # A one-build table used by the tests that cannot afford an 8 GB archive: the real build ids, a small `42`.
 TEST_ARCHIVE_SIZE = 5000
 TEST_VERSION = versions.Version(
-    "1.1.1", UPDATE_VERSION, "0400D4201C6EA000", MAIN_ID.hex(), SDK_ID.hex(), TEST_ARCHIVE_SIZE
+    "1.1.1", UPDATE_VERSION, "0400D4201C6EA000", MAIN_ID.hex(), SDK_ID.hex(), TEST_ARCHIVE_SIZE,
+    versions.VERSIONS[0].nro_build_id,
 )
 
 

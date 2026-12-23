@@ -55,6 +55,25 @@ int plat_socket_open(int type, int protocol, PlatSocket *out) {
 void plat_socket_close(PlatSocket s) { close(NATIVE(s)); }
 
 // doc: docs/dev/reference/network.md#local-sockets
+int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list)) return 0;
+    int found = 0;
+    for (struct ifaddrs *i = list; i; i = i->ifa_next) {
+        if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET ||
+            !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
+        uint32_t local = ntohl(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
+        uint32_t net = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
+        if (!net || !local || (preferred && local != preferred)) continue;
+        *ip = local;
+        *mask = net;
+        found = 1;
+        break;
+    }
+    freeifaddrs(list);
+    return found;
+}
+
 // The only addresses a game socket may reach: loopback, broadcast, and the subnets of this PC's own interfaces that
 // are up. Everything else is "network unreachable", as on a console with no internet.
 static int on_link(const struct sockaddr_in *a) {
@@ -155,7 +174,7 @@ int plat_socket_poll(PlatSocket s, int events, int ms) {
 }
 int plat_socket_option(PlatSocket s, int set, int level, int name, int *value) {
     static const struct { int guest, host; } options[] = {
-        {4, SO_REUSEADDR}, {8, SO_KEEPALIVE}, {0x20, SO_BROADCAST}, {0x1001, SO_SNDBUF},
+        {0x200, SO_REUSEPORT}, {4, SO_REUSEADDR}, {8, SO_KEEPALIVE}, {0x20, SO_BROADCAST}, {0x1001, SO_SNDBUF},
         {0x1002, SO_RCVBUF}, {0x1007, SO_ERROR}, {0x1008, SO_TYPE},
     };
     int opt = -1;

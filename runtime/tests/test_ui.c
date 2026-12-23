@@ -209,6 +209,8 @@ static void t_menu(Cpu *c) {
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "graphics"));
     act(&m, UI_ACT_TAB_NEXT, 0);                               // Sound
     CHECK(!strcmp(cfg_store_table(s)->pages[ui_menu_page(&m)].id, "sound"));
+    CHECK_EQ(focused_row(&m), cfg_menu_row(s, "volume"));      // its first row, live
+    while (focused_row(&m) != cfg_menu_row(s, "audio-output") && m.level[0].focus < m.nitems - 1) act(&m, UI_ACT_DOWN, 0);
     act(&m, UI_ACT_RIGHT, 0);                                  // audio-output: a restart row
     CHECK_EQ(ui_menu_restart_count(&m), 1);
     act(&m, UI_ACT_BACK, 0);
@@ -940,6 +942,20 @@ static void t_input(Cpu *c) {
     CHECK(acts_of(&in, &m, &d, 2600000000ull, a) == 1 && a[0].kind == UI_ACT_KEY && a[0].arg == PLAT_KEY_G);
     d.key[PLAT_KEY_G] = 0;
     m.dialog = UI_DLG_NONE;
+    // the button dialog: any button of a pad is the answer, A and B too; no direction moves, Esc cancels
+    d.pad[3] = (UiPad){0, 0, 0, 1, "xbox"};
+    acts_of(&in, &m, &d, 2610000000ull, a);
+    m.dialog = UI_DLG_BUTTON;
+    d.pad[3].buttons = PAD_B;
+    CHECK(acts_of(&in, &m, &d, 2620000000ull, a) == 1 && a[0].kind == UI_ACT_BUTTON && a[0].arg == 1);
+    d.pad[3].buttons = PAD_DOWN;
+    CHECK(acts_of(&in, &m, &d, 2630000000ull, a) == 1 && a[0].kind == UI_ACT_BUTTON && a[0].arg == 15);
+    d.pad[3].buttons = 0, d.key[PLAT_KEY_G] = 1;
+    CHECK_EQ(acts_of(&in, &m, &d, 2640000000ull, a), 0);
+    d.key[PLAT_KEY_G] = 0, d.key[PLAT_KEY_ESCAPE] = 1;
+    CHECK(acts_of(&in, &m, &d, 2650000000ull, a) == 1 && a[0].kind == UI_ACT_BACK);
+    d.key[PLAT_KEY_ESCAPE] = 0;
+    m.dialog = UI_DLG_NONE;
     // the mouse: virtual units from pixels through the list's mapping; a click on a value's right arrow steps it
     m.hits[0] = (UiHit){100, 100, 400, 46, UI_HIT_ITEM, 5};
     m.hits[1] = (UiHit){460, 100, 30, 46, UI_HIT_RIGHT, 5};
@@ -950,6 +966,43 @@ static void t_input(Cpu *c) {
     CHECK(a[0].kind == UI_ACT_CLICK && a[0].arg == 5 && a[0].arg2 == 1);
     d.mouse.buttons = 0, d.mouse.wheel = -1;
     CHECK(acts_of(&in, &m, &d, 2800000000ull, a) == 1 && a[0].kind == UI_ACT_SCROLL && a[0].arg == -1);
+}
+
+// ---- the gamepad's buttons page: a button chosen by pressing it, swapped with the one that had it, live and saved in
+// gamepad-map; Default puts one back; a cancel changes nothing
+static void t_pad_buttons(Cpu *c) {
+    (void)c;
+    CfgStore *s = fresh_store();
+    for (int k = 0; k < CFG_CAP_COUNT; k++) cfg_store_capability(s, (CfgCapability)k, has_all, NULL);
+    UiMenu m = {0};
+    ui_menu_init(&m, s);
+    int page = -1;
+    for (int p = 0; p < CFG_TABLE.npages; p++)
+        if (!strcmp(CFG_TABLE.pages[p].id, "pad-buttons")) page = p;
+    CHECK(page >= 0);
+    m.level[m.depth++] = (UiLevel){page, -1, 0};
+    ui_menu_refresh(&m, 1);
+    CHECK_EQ(ui_menu_page_kind(&m), UI_PAGE_BUTTONS);
+    CHECK_EQ(m.nitems, 16);
+    int row = cfg_menu_row(s, "gamepad-map");
+    CfgRowState st;
+    char name[96];
+    CHECK(ui_menu_button_name(&m, 0, name, sizeof name) && !strcmp(name, ui_str("ui.target.A")));
+    ui_menu_act(&m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 1);   // the first item: A
+    CHECK(m.dialog == UI_DLG_BUTTON && m.capture == 0);
+    ui_menu_act(&m, (UiAct){UI_ACT_BACK, 0, 0}, 1);
+    cfg_menu_row_state(s, row, &st);
+    CHECK(!m.dialog && !strcmp(st.value, "default"));
+    ui_menu_act(&m, (UiAct){UI_ACT_ACCEPT, 0, 0}, 1);
+    ui_menu_act(&m, (UiAct){UI_ACT_BUTTON, 8, 0}, 1);   // ZL
+    cfg_menu_row_state(s, row, &st);
+    CHECK(!m.dialog && !strcmp(st.value, "A=ZL,ZL=A") && !st.pending_restart);
+    CHECK(!ui_menu_button_name(&m, 8, name, sizeof name) && !strcmp(name, ui_str("ui.target.A")));
+    ui_menu_act(&m, (UiAct){UI_ACT_DEFAULT, 0, 0}, 1);
+    cfg_menu_row_state(s, row, &st);
+    CHECK(!strcmp(st.value, "default"));
+    ui_menu_free(&m);
+    cfg_store_free(s);
 }
 
 // ---- the mailbox: the producer never waits; the consumer takes the newest copy once
@@ -1433,6 +1486,7 @@ const SelfTest st_ui[] = {
     {"ui-hd-page", NULL, t_hd_page},
     {"ui-applet-screen", NULL, t_applet_screen},
     {"ui-input", NULL, t_input},
+    {"ui-pad-buttons", NULL, t_pad_buttons},
     {"ui-mailbox", NULL, t_mailbox},
     {"ui-appliers", NULL, t_appliers},
     {NULL, NULL, NULL},

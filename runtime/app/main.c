@@ -11,10 +11,14 @@
 #endif
 
 #include "audio/adsp.h"
+#include "audio/sound_group.h"
+#include "audio/volume.h"
 #include "base/cfg.h"
 #include "base/cpu_account.h"
+#include "base/cpu_load.h"
 #include "base/folders.h"
 #include "base/draw_skip.h"
+#include "base/step_settings.h"
 #include "base/frame_link.h"
 #include "base/mem_account.h"
 #include "base/prof.h"
@@ -26,6 +30,7 @@
 #include "watchdog.h"
 #include "fnprof.h"
 #include "frames.h"
+#include "prepare.h"
 #include "fs/save_store.h"
 #include "backend/gfx_backends.h"
 #include "backend/gfx_overlay.h"
@@ -98,7 +103,7 @@ static void on_fatal(const char *msg) {
     kern_exit_process(70, "fatal runtime error");
 }
 
-static int on_fault_retry(const PlatFault *f) { return mem_fault_retry(f->addr); }
+static int on_fault_retry(const PlatFault *f) {  return mem_fault_retry(f->addr); }
 
 static void write_calls(void) {
     FnProfEntry *e;
@@ -198,71 +203,11 @@ static const GfxBackend *make_vulkan(const char *run, int prepare_only) {
                   dump, (int)cfg_int("vk-translate"), cfg_str("vk-cache-dir"), cfg_str("shots"), cfg_str("shot-dir"),
                   run, g_folders.root, on_window_closed, (uint64_t)cfg_int("vk-trace"), cfg_bool("vk-serial"),
                   cfg_str("vk-skip"), cfg_str("vk-trace-pixel"), cfg_str("vk-pools"), cfg_bool("fullscreen"), !prepare_only,
-                  (uint32_t)cfg_int("vk-first-submit-draws"), prepare_only};
+                  (uint32_t)cfg_int("vk-submit-draws"), prepare_only};
     char why[512];
     const GfxBackend *b = vk_backend_make(&c, why, sizeof why);
     if (!b) rt_say("--gpu vulkan: %s", why);
     return b;
-}
-
-// The game's input, elapsed time and first present all start after the device's list is ready.
-// Leave the window with the presenter: closing it cancels boot without opening a save.
-// doc: docs/dev/reference/vk-pipelines.md#made-ahead
-static int prepare_graphics(VkPreparation *result) {
-    if (!cfg_bool("vk-prewarm") && !cfg_bool("vk-shader-preload")) return 1;
-    VkPreparation p;
-    uint64_t begin = plat_now_ns(), next = begin + 350000000, report = begin + 1000000000;
-    int window = cfg_bool("window"), visible = 0;
-    unsigned percent = 0;
-    while (!vk_backend_prepared(&p)) {
-        uint64_t now = plat_now_ns();
-        if (now >= next) {
-            uint64_t total = p.listed + p.motion_total + p.programs;
-            uint64_t done = p.processed + p.motion_done + p.programs_done;
-            unsigned progress = total ? (unsigned)(100 * done / total) : 100;
-            if (p.shaders_total) {
-                unsigned shaders = (unsigned)(100 * p.shaders_done / p.shaders_total);
-                if (progress > shaders) progress = shaders;
-            } else if (p.loading || !total) progress = 0;
-            if (progress > percent) percent = progress < 100 ? progress : 99;
-            if (window) {
-                window = ui_preparing(vk_overlay(), percent);
-                if (window) {
-                    visible = 1;
-                    if (!vk_backend_prepare_window(1)) break;
-                }
-            }
-            if (now >= report) {
-                if (result) rt_say("mtf-graphics-progress %u", percent);
-                rt_log("vk prewarm: %u%%, %llu/%llu listed, %llu/%llu motion, %llu/%llu pack jobs, %llu/%llu programs",
-                       percent,
-                       (unsigned long long)p.processed, (unsigned long long)p.listed,
-                       (unsigned long long)p.motion_done, (unsigned long long)p.motion_total,
-                       (unsigned long long)p.shaders_done, (unsigned long long)p.shaders_total,
-                       (unsigned long long)p.programs_done, (unsigned long long)p.programs);
-                report = now + 1000000000;
-            }
-            next = now + 50000000;
-        }
-        plat_sleep_ns(5000000);
-    }
-    if (visible) {
-        int open = vk_backend_prepare_window(0);
-        vk_overlay()->show(NULL);
-        if (!open) {
-            rt_log("vk prewarm: window closed, cancelling startup");
-            return 0;
-        }
-    }
-    if (result) *result = p;
-    rt_log("vk prewarm: startup wait %.1f ms, processed %llu/%llu listed, %llu/%llu motion, %llu/%llu pack jobs "
-           "and %llu/%llu programs (%llu skipped, %llu failed)",
-           (plat_now_ns() - begin) / 1e6, (unsigned long long)p.processed, (unsigned long long)p.listed,
-           (unsigned long long)p.motion_done, (unsigned long long)p.motion_total,
-           (unsigned long long)p.shaders_done, (unsigned long long)p.shaders_total,
-           (unsigned long long)p.programs_done, (unsigned long long)p.programs,
-           (unsigned long long)p.programs_skipped, (unsigned long long)p.programs_failed);
-    return 1;
 }
 
 // The installer's child uses the same Vulkan device selection, shaders and cache as boot. This path
@@ -339,6 +284,16 @@ static void start_menu(int argc, char **argv, const char *game_version) {
     ui_start(&s);
 }
 
+// doc: docs/dev/reference/threads.md#the-process-priority
+static void cpu_priority(void) {
+    const char *v = cfg_str("cpu-priority");
+    PlatPriority when = !strcmp(v, "normal") ? PLAT_PRIORITY_NORMAL
+                        : !strcmp(v, "always") ? PLAT_PRIORITY_ALWAYS : PLAT_PRIORITY_FOCUS;
+    if (when == PLAT_PRIORITY_FOCUS && strcmp(v, "focus"))
+        rt_log("host: cpu-priority: \"%s\" is not focus, normal or always: focus", v);
+    if (!plat_priority_policy(when)) rt_log("host: cpu-priority %s: the system keeps this process at normal", v);
+}
+
 static void usage(void) {
     printf("usage: mtf-recomp [--selftest[=NAME]] [--OPTION VALUE ...]\n"
            "  Boots Mario Tennis Fever from build/game/<version> (tools/prepare/extract.py and setup.py prepare it).\n"
@@ -413,11 +368,13 @@ int mtf_main(int argc, char **argv) {
     input_settings();
     kern_ipc_settings();
     nvn_pace_settings();
-    draw_skip_settings();
+    step_settings_watch();
     vk_present_settings();
     vk_live_settings();
     ui_settings();
     desktop_settings();
+    volume_settings();
+    sound_group_settings();
     // The player's settings file, once its warnings can go to the log; the self-tests never read the developer's
     // own (their stores are their own). doc: docs/dev/reference/settings.md#where-the-file-is
     if (prepare) {
@@ -437,6 +394,8 @@ int mtf_main(int argc, char **argv) {
                utf8 ? "UTF-8" : "NOT UTF-8");
     // A window opened from now on takes the focus or not (window.md#the-focus): the player's yes, automated runs' no
     plat_window_focus_on_open(cfg_bool("window-focus"));
+    if (!plat_power_full()) rt_log("host: the system may slow the game while its window is behind others");
+    cpu_priority();
     plat_sleep_precise(cfg_bool("precise-wait"));   // the frame-pacing waits (kernel.md#sleeping-until-a-deadline)
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
@@ -566,5 +525,6 @@ int mtf_main(int argc, char **argv) {
     prof_namer(kern_thread_label);
     prof_start();   // docs/dev/reference/profiler.md
     ma_start((int)cfg_int("mem-report"));
+    cpu_load_start();
     boot_game(g, game_dir);
 }

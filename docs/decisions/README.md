@@ -24,3 +24,4 @@ choice, what was measured, and what would make us revisit it. A new note takes t
 | `0016-one-cpu-level.md` | One CPU level, x86-64-v3, on Windows and Linux, as Longshot: the `noavx2` (x86-64-v2) variant and the software `fma` removed; a processor without AVX2 is told that no build runs on it (start-up check, exit 4; the launcher's message). The owner's decision of 2026-12-11. |
 | `0017-setup-window.md` | The original setup window, superseded after review. |
 | `0018-software-setup-window.md` | egui with CPU rasterization and native bitmap presentation for setup. |
+| `0019-launcher-window.md` | `MTF Recomp.exe` opens a window with Play and the game's settings, in the setup's window technology; the game stays a separate process; `--play` skips it. |

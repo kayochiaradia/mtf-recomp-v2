@@ -18,10 +18,9 @@ int step_rate_advance(int rate, uint32_t k);
 // [acc, acc + worth). Pure.
 int step_rate_ticks(uint32_t acc, int worth);
 // The steps a second the match runs at from now on (STEP_RATE_NOMINAL: the game's own 1/60 s steps, nothing scaled).
-// Out of 1-3840 it is refused (0 returned, nothing changed); 1 when set. Any thread; it takes effect at the next step.
+// Out of 60-3840 it is refused (0 returned, nothing changed): below 60 a step would begin two game steps. 1 when set.
+// Any thread; it takes effect at the next step.
 int step_rate_set(int rate);
-// That rate (what step_rate_set last took).
-int step_rate_get(void);
 // A step's decision (the game's main thread, once a step): in the match (its game-speed float stored since the last
 // decision) the step runs at the set rate, elsewhere at 60; its worth and rt_step_tick are fixed for the whole step.
 void step_rate_step(void);
@@ -35,6 +34,12 @@ int step_rate_tick(void);
 // Generated code (recomp/versions.py STEP_SCALE_SITES): the bits of the game-speed float the game stores, scaled by
 // the current step's worth (returned unchanged at 64/64); each call is the match signal for the next decision.
 uint32_t step_rate_scale_bits(uint32_t bits);
+// Generated code (recomp/versions.py STEP_SECONDS_SITES): the bits of a step's length in seconds, scaled the same way.
+// No match signal: the scenery moves in every scene.
+uint32_t step_rate_seconds_bits(uint32_t bits);
+// Generated code (STEP_FRAME_SITES): the bits of a count of steps since the start (a float), less what the steps so far
+// were worth less than a game step: the count at 60, the same time with a fraction above it.
+uint32_t step_rate_frame_bits(uint32_t bits);
 // The application's focus (sdk/services/applet.c, any thread): out of it (the settings menu standing for HOME, a library
 // applet in front) the game is paused or behind the applet, and its steps run at 60 whatever it stores.
 // doc: docs/dev/reference/frame-pipeline.md#the-match-signal

@@ -80,6 +80,10 @@ static void keys(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct
                 push(out, n, cap, k == PLAT_KEY_ESCAPE ? UI_ACT_BACK : UI_ACT_KEY, k, 0);
         return;
     }
+    if (m->dialog == UI_DLG_BUTTON) {   // a gamepad's button is asked for: the keyboard only cancels
+        if (PRESS(PLAT_KEY_ESCAPE)) push(out, n, cap, UI_ACT_BACK, 0, 0);
+        return;
+    }
     int shift = now->key[PLAT_KEY_LSHIFT] || now->key[PLAT_KEY_RSHIFT];
     if (PRESS(PLAT_KEY_ENTER) || PRESS(PLAT_KEY_SPACE)) push(out, n, cap, UI_ACT_ACCEPT, 0, 0);
     if (PRESS(PLAT_KEY_ESCAPE)) push(out, n, cap, UI_ACT_BACK, 0, 0);
@@ -89,6 +93,18 @@ static void keys(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct
     if (PRESS(PLAT_KEY_Q) || (PRESS(PLAT_KEY_TAB) && shift)) push(out, n, cap, UI_ACT_TAB_PREV, 0, 0);
     if (PRESS(PLAT_KEY_E) || (PRESS(PLAT_KEY_TAB) && !shift)) push(out, n, cap, UI_ACT_TAB_NEXT, 0, 0);
 #undef PRESS
+}
+
+// The first gamepad button pressed is the answer, whichever it is (the keyboard's own controller is not a gamepad).
+static void captured(const UiInput *in, const UiDevices *now, UiAct *out, int *n, int cap) {
+    for (int i = 0; i < UI_PADS; i++) {
+        const UiPad *p = &now->pad[i], *was = &in->last.pad[i];
+        if (!p->connected || (p->family && !strcmp(p->family, PAD_FAMILY_KEYBOARD))) continue;
+        uint64_t down = p->buttons & ~(was->connected ? was->buttons : 0) & 0xffff;
+        if (!down) continue;
+        push(out, n, cap, UI_ACT_BUTTON, __builtin_ctzll(down), 0);
+        return;
+    }
 }
 
 static void pads(const UiInput *in, const UiMenu *m, const UiDevices *now, UiAct *out, int *n, int cap) {
@@ -166,8 +182,9 @@ int ui_input_frame(UiInput *in, const UiMenu *m, const UiDevices *now, uint64_t 
     if (!in->started) ui_input_reset(in, now);
     note_used(in, now);
     keys(in, m, now, out, &n, cap);
-    pads(in, m, now, out, &n, cap);
-    if (m->dialog != UI_DLG_KEY) directions(in, now, now_ns, out, &n, cap);
+    if (m->dialog == UI_DLG_BUTTON) captured(in, now, out, &n, cap);
+    else pads(in, m, now, out, &n, cap);
+    if (m->dialog != UI_DLG_KEY && m->dialog != UI_DLG_BUTTON) directions(in, now, now_ns, out, &n, cap);
     mouse(in, m, now, out, &n, cap);
     in->last = *now;
     in->last.mouse.wheel = 0;

@@ -22,6 +22,7 @@ typedef struct {
     uint64_t real[60];                        // the last second's real step times (ns), since the interval changed
     unsigned nreal, hreal;
     uint64_t real_sum;
+    uint64_t first_ns, misses30;   // interval 2 only: first step of a pair, then one bit per pair (last 60)
     unsigned since;                           // steps at this interval
     unsigned hold;                            // steps before a step down may come (after a step up)
     unsigned hold_s;                          // that hold: 5 s, doubled up to 60 s when an up undoes a recent down
@@ -29,7 +30,9 @@ typedef struct {
     int downed;
     int fits;                                 // the steps before fitted their interval (a long one after them is a stall)
     uint64_t stall_ns;                        // time in stalls since the steps last fitted
-    unsigned clear;                           // steps in a row the clock owed nothing (below 30: a step down)
+    uint64_t held;                            // the shortest cycle budget (ns) a level kept 5 s since the reset (0: none)
+    uint64_t back;                            // the same, forgotten when a level tried again did not hold: how far one
+                                              // step down may go
     uint64_t ups, downs, stalls;              // the run's counts (the log)
 } StepPolicy;
 
@@ -42,7 +45,6 @@ void step_policy_floor(StepPolicy *p, int floor);
 // down to it at once. The history kept.
 void step_policy_cap(StepPolicy *p, int cap, const int *rates, int n);
 // A step ended. busy: its work (ns, the clock's wait left out); real: its time since the step before ended (busy and
-// the wait); pictured: it showed a picture; debt: what the step clock owes after it (step_pace.h). Only steps run at
-// the level's rate count (the caller leaves out the steps at 60 outside a match while the level is above 60). Returns
-// the interval from the next step on (p->rate: the rate).
-int step_policy_step(StepPolicy *p, uint64_t busy, uint64_t real, int pictured, uint64_t debt);
+// the wait); pictured: it showed a picture. Only steps run at the level's rate count (the caller feeds the steps outside
+// the match to a policy of their own). Returns the interval from the next step on (p->rate: the rate).
+int step_policy_step(StepPolicy *p, uint64_t busy, uint64_t real, int pictured);

@@ -218,6 +218,13 @@ The face layout is the `face-buttons` option (`../../user/controllers.md#face-bu
 the button printed A, with `position` the button where a Switch controller has A. Sticks, stick clicks and the d-pad have
 one drawing for every gamepad family.
 
+### A player's own layout
+
+With `gamepad-map` ([input.md](input.md#a-players-own-layout)) the game's A may be the pad's ZL. `pl_buttons_layout` then
+gives each code point of a moved button the glyph the pad's button has in the same style: the same place in the list
+when both buttons have as many code points, else the nearest one (the styles lie together). The clusters of four keep
+their drawing, and the keyboard's icons follow `keyboard-map` alone.
+
 ### Chosen at start
 
 The game draws its first icons 0.59 s into the boot (U+E0B5, E0B6, E0EF, E0F0, while it lays its texts out, before the

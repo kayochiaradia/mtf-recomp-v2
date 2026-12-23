@@ -19,7 +19,8 @@ int ui_menu_page(const UiMenu *m) { return m->level[m->depth - 1].page; }
 
 UiPageKind ui_menu_page_kind(const UiMenu *m) {
     const char *id = table(m)->pages[ui_menu_page(m)].id;
-    return !strcmp(id, "keys") ? UI_PAGE_KEYS : !strcmp(id, "amiibo") ? UI_PAGE_AMIIBO :
+    return !strcmp(id, "keys") ? UI_PAGE_KEYS : !strcmp(id, "pad-buttons") ? UI_PAGE_BUTTONS :
+           !strcmp(id, "amiibo") ? UI_PAGE_AMIIBO :
            !strcmp(id, "about") ? UI_PAGE_ABOUT : !strcmp(id, "hd-rumble") ? UI_PAGE_HD : UI_PAGE_TABLE;
 }
 
@@ -93,6 +94,7 @@ void ui_menu_refresh(UiMenu *m, uint64_t now_ns) {
     } else m->moving = 0;
     switch (ui_menu_page_kind(m)) {
     case UI_PAGE_KEYS: ui_pages_keys(m); break;
+    case UI_PAGE_BUTTONS: ui_pages_buttons(m); break;
     case UI_PAGE_AMIIBO: ui_pages_amiibo(m); break;
     case UI_PAGE_ABOUT: ui_pages_about(m); break;
     case UI_PAGE_HD: ui_hd_items(m); break;
@@ -342,6 +344,7 @@ static void accept(UiMenu *m, int item, int dir, uint64_t now) {
         }
     } else if (it.kind == UI_IT_ROW) change(m, it.index, dir, now);
     else if (it.kind == UI_IT_KEY) m->dialog = UI_DLG_KEY, m->capture = it.index;
+    else if (it.kind == UI_IT_BUTTON) m->dialog = UI_DLG_BUTTON, m->capture = it.index;
     else if (it.kind == UI_IT_AMIIBO) ui_pages_amiibo_hold(m, it.index, now);
     else if (it.kind == UI_IT_HD) ui_hd_change(m, it.index, dir, now);
 }
@@ -352,15 +355,18 @@ static void to_default(UiMenu *m, int item, uint64_t now) {
         m->changes += (uint32_t)cfg_menu_restore(m->store, CFG_RESTORE_ROW, it.index);
     } else if (it.kind == UI_IT_KEY) {
         ui_pages_key_set(m, it.index, -1, now);
+    } else if (it.kind == UI_IT_BUTTON) {
+        ui_pages_button_set(m, it.index, it.index, now);
     } else if (it.kind == UI_IT_HD) {
         ui_hd_default(m, it.index, now);
     }
 }
 
 static void dialog_act(UiMenu *m, UiAct a, uint64_t now) {
-    if (m->dialog == UI_DLG_KEY) {
+    if (m->dialog == UI_DLG_KEY || m->dialog == UI_DLG_BUTTON) {
         if (a.kind == UI_ACT_KEY) ui_pages_key_set(m, m->capture, a.arg, now);
-        if (a.kind == UI_ACT_KEY || a.kind == UI_ACT_BACK || a.kind == UI_ACT_ANSWER || a.kind == UI_ACT_CLOSE)
+        if (a.kind == UI_ACT_BUTTON) ui_pages_button_set(m, m->capture, a.arg, now);
+        if (a.kind == UI_ACT_KEY || a.kind == UI_ACT_BUTTON || a.kind == UI_ACT_BACK || a.kind == UI_ACT_ANSWER || a.kind == UI_ACT_CLOSE)
             m->dialog = UI_DLG_NONE;
         return;
     }

@@ -79,6 +79,32 @@ With `--vk-trace N` or `--vk-trace-shots 1`, the layer log records the game's di
 The layer log says "video: renderer output WxH, scene scale game" (or "100%"; before stage 3a "automatic"). The
 Vulkan log reports the source and target dimensions actually used by the scene composite.
 
+## Wide pictures
+
+`aspect-ratio` (Graphics tab, Resolution; the next start) draws the game in a picture wider than the console's 16:9:
+`21x9` is 43:18 (3440 x 1440), `32x9` 32:9, `auto` the shape of the monitor the game opens on, never narrower than 16:9
+nor wider than 32:9 (`runtime/core/base/picture_shape.c`). `game`, the default, changes nothing: every answer below is
+the game's own. The number of lines stays `output-lines`; the width is a multiple of 8.
+
+The renderer's size is written as for [another resolution](#native-render-resolution). The game works out its cameras'
+aspect from it, so the 3D scene shows more at both sides, the height the same. Its 2D was made for 16:9, and most of it
+stretches or lands elsewhere. What the generated code asks the runtime (offsets of the 1.1.1 NRO; rows and checks in
+`recomp/versions.py` and `recomp/sites.py`, answers in `runtime/sdk/override/ov_shape.c`):
+
+| Rows | Where | What changes in a wide picture |
+|---|---|---|
+| `LAYER_SHAPE_SITES` | the function that draws a layer of the 2D, +0x11DA0C0 | The game already fits the match's 2D in the middle 16:9. The menus, pause and messages (kind 0x101) and split screen's scores (0x102) are fitted too. |
+| `LAYER_RECT_SITES`, `LAYER_SIDE_SITES` | the same function | The game fits a layer in a player's view: in split screen the left half. The two kinds above belong to both players, so they get the whole picture, and their 3D models and backdrops are drawn for neither view alone. |
+| `HUD_WIDTH_SITES` | 44 places that turn a point of the court into one of the 2D | Names, prompts and marks follow the player: the sum uses the width of the middle 16:9. |
+| `PANE_SCALE_SITES` | +0x11D9760, the 3D models inside the 2D | Their distance from the centre and their width are scaled to the middle 16:9 (the talking flower). |
+| `MOVIE_DRAW_SITES` | the two full-screen films' jumps to the player | The film is drawn in the middle 16:9 between black bars (`runtime/gfx/nvn/nvn_wide.c`). The small films of the menus have another caller and stay as they are. |
+| `BANNER_TEXT_SITES` | +0x87360, a text of the 2D | A banner (kind 0x2D, the racket's name in the introduction) keeps its strip from edge to edge; only its words are drawn in the middle 16:9. |
+
+The pictures on the stadium's screens (kind 0x107) are left alone: fitted, they go black. With four views the game draws
+a fitted layer another way, and the shared layers are left as the game has them.
+
+The idea of a wide option is mkw-recomp's; none of its code is here, the two games' 2D having nothing in common.
+
 ## What the console does
 
 `nv::InitializeGraphics` boots the graphics system (GSV, `nvsrv`); `nn::vi` opens a session to the display service,
@@ -103,14 +129,23 @@ uses to queue the window's textures.
 - Self-test `gfx-sdk-overrides` (`runtime/tests/test_gfx.c`): the allocator and `InitializeGraphics(NULL, 0)` accepted,
   `InitCheck` after it; `vi` initialized, the display opened, `QueryDisplayBufferMaxResolution` 2 at 1440 lines and
   `0x272` with nothing written for another display; a layer and its native window; destroy, close, finalize.
+- Self-test `wide-picture` (`runtime/tests/test_app.c`): the widths of each `aspect-ratio` value, and each answer of
+  `ov_shape.c` in a 16:9 and a 32:9 picture. `tests/test_gen.py` emits and compiles every row's code and refuses rows
+  that are not what they say.
+- A wide picture in the game: `routes/tournament-vk.txt`, and the two `split-screen-player-*-vk.txt` for two players,
+  in 16:9 and with `--aspect-ratio 21x9`, comparing pictures of the same frames. Checked 2026-12-22 on Windows, RTX
+  5080: [what was seen](../../tested/settings.md#a-picture-wider-than-169).
 - Self-test `gfx-nvn-procs`: every `nv::` and `nn::vi` entry is in the override registry.
 
 ## Known problems
 
 - The fatal paths (called twice, NULL allocator, a stale layer) end the run and are not exercised by a self-test.
 - Assumption: the tier numbers of `BufferMaxResolution` (nxnative); not seen on a console here.
+- A wide picture was not seen on a real ultrawide monitor, in Adventure's films, with four players or in the console's
+  own applets. The words of a banner other than the racket's name, if one exists, were not looked for.
 - The console profile is selected at startup. Physical docking during play is not modelled.
 
 ## Code files
 
-`runtime/sdk/override/ov_resolution.c`, `ov_nv.c`, `ov_vi.c`, `overrides.c/.h`; `runtime/tests/test_gfx.c`.
+`runtime/sdk/override/ov_resolution.c`, `ov_shape.c`, `ov_nv.c`, `ov_vi.c`, `overrides.c/.h`; `runtime/core/base/picture_shape.c/.h`;
+`runtime/gfx/nvn/nvn_wide.c`; `runtime/tests/test_gfx.c`, `test_app.c`.

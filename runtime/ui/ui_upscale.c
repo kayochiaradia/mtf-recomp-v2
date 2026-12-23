@@ -9,6 +9,7 @@
 
 #include "backend/gfx_perf.h"
 #include "backend/gfx_upscale.h"
+#include "base/picture_shape.h"
 #include "ui_strings.h"
 
 static const char *const ENGINE[GFX_UPSCALER_COUNT] = {"dlss", "fsr", "xess"};   // the upscaler setting's values
@@ -73,16 +74,17 @@ int ui_upscale_render_size(const char *engine, const char *quality, uint32_t out
 
 void ui_upscale_output(UiMenu *m, uint32_t *w, uint32_t *h) {
     GfxPerfCounters c = {0};
-    CfgRowState output;
+    CfgRowState output, shape;
     cfg_menu_row_state(m->store, cfg_menu_row(m->store, "output-lines"), &output);
-    if (!output.pending_restart && gfx_perf()->counters(&c) && c.in_w && c.in_h) {
+    cfg_menu_row_state(m->store, cfg_menu_row(m->store, "aspect-ratio"), &shape);
+    if (!output.pending_restart && !shape.pending_restart && gfx_perf()->counters(&c) && c.in_w && c.in_h) {
         *w = c.in_w, *h = c.in_h;
         return;
     }
     char *end;
-    long lines = strtol(output.value, &end, 10);   // a number of lines, 16:9; or game
+    long lines = strtol(output.value, &end, 10);   // a number of lines, or game
     if (*end || lines < 1 || lines > 8640) lines = GAME_LINES;
-    *h = (uint32_t)lines, *w = (uint32_t)(lines * 16 / 9);
+    *h = (uint32_t)lines, *w = picture_shape_width(shape.value, (uint32_t)lines);
 }
 
 const char *ui_upscale_native_name(UiMenu *m) {

@@ -1,6 +1,8 @@
 # Everything generated from the player's game copy lives here; nothing of the game is ever versioned. Anchored at the
 # root: an unanchored `build/` also hid tools/build/ from git and from ruff.
 /build/
+# Copies of the player's save, outside build/ so that a clean build cannot delete them (saves.md#backups).
+/save-backups/
 # Private working notes (plans, measurements).
 notes/
 .venv/

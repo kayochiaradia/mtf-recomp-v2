@@ -4,6 +4,8 @@ What was read in other projects: source, commit, licence, and what was done with
 
 | File | Subject |
 |---|---|
+| [match-frame-rate-20261222.md](match-frame-rate-20261222.md) | The match at 30, 60 and above: what limited it, before and after, what was left out |
+| [reference-updates-20261222.md](reference-updates-20261222.md) | Five renderers' changes from 12 to 22 December: what was taken, refused and left open |
 | [rendering-performance-20261217.md](rendering-performance-20261217.md) | Five renderers, measured court entry stalls, pipeline warm-up and remaining graphics work |
 | [court-entry-and-occlusion.md](court-entry-and-occlusion.md) | Current texture indexing, fast linking and ambient occlusion techniques compared with the measured first court visit |
 | [hardware-review.md](hardware-review.md) | Hardware portability, the 42 reports in the other MTF repository, Linux setup and graphics comparisons |
@@ -38,6 +40,7 @@ What was read in other projects: source, commit, licence, and what was done with
 | `fidelityfx-vulkan.md` | AMD 2.4.0 descriptor checks, version selection, library provenance and synthetic-test evidence. |
 | `setup-software-painter.md` | Desktop presentation and CPU painter sources for the setup window. |
 | `vulkan-latency.md` | Vulkan driver pacing contracts and the earlier Reflex measurement. |
+| `fps-auto-and-deferred-destruction.md` | mkw-recomp (MIT): `fps_auto.c` (8bd338a and the fixes 8ca3cf09, 8d0df871, 86a6e6e8) and `vk_mem_upload.c`'s `vk_defer_*` (97364a25): rule by rule what the policy of `game-speed = realtime` and `vk_retire.c` took, what differs and why, what was not taken. |
 
 ### SMAA on the presented picture
 

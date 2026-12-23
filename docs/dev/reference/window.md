@@ -11,6 +11,8 @@ screen) is `vk-present.md#the-window`; closing it asks the game to close first (
 | `window-focus` | `1` | none (command line, `MTF_WINDOW_FOCUS`) | the window opens in front with the keyboard focus; `0` behind what has the focus (automated runs) |
 | `cursor-hide` | `1` | Display, While you play, "Hide mouse pointer" | the pointer hides over the picture when a controller is used or the mouse rests 2.5 s |
 | `keep-awake` | `1` | Display, While you play, "Keep screen awake" (Windows only) | the display does not dim or sleep while the window is in front |
+| `display` | `auto` | Display, Window, "Monitor" (with more than one) | the monitor the window opens on (`#the-monitor`) |
+| `fullscreen-mode` | `borderless` | Display, Window, "Full-screen mode" (in full screen, Windows) | the desktop's mode, or one of the monitor's (`#the-full-screen-mode`) |
 | `window-size` | `auto` | Display, Window, "Window size" (not in full screen, not under gamescope) | the window's drawable area: the picture's size made smaller to fit the screen, or a size in pixels (`#the-size`) |
 
 `cursor-hide` and `keep-awake` apply at once (their appliers, `runtime/app/desktop.c`); `window-size` too (its applier,
@@ -64,7 +66,40 @@ frame follows the scale); Automatic takes Windows' proposal, which keeps it as l
 
 The capability `desktop-window` (`desktop.c`, `plat_window_sizable`) is 0 under gamescope (the Steam Deck's Game Mode:
 `GAMESCOPE_WAYLAND_DISPLAY` set, or `XDG_CURRENT_DESKTOP` naming it), which sizes every window itself: the row is
-hidden there. The window's place and its monitor are not remembered (plano-23 stage 6).
+hidden there. The window's place is not remembered.
+
+## The monitor
+
+`display` is `auto` (the system's choice) or a monitor by the name its maker gave it, as the menu lists it; a number
+counts the monitors from 1 (`--display 2`). The name is saved, not the number, because Windows numbers the monitors
+again when one is plugged in; two of the same model get a number in the system's order. A name that is not there now is
+taken as `auto`. The window opens on that monitor and a change in the menu moves it there, in full screen too. The row
+shows with more than one monitor on (the capability `several-displays`).
+
+`vk_display_choice.c` holds the values, the checks and the menu's lists. It looks at the monitors at most every two
+seconds, because the menu asks each frame and one monitor's modes are hundreds of system calls. The platform side is
+`plat_monitor_list`, `plat_monitor_modes`, `plat_window_open_on` and `plat_window_to_monitor`. On Linux the monitors are
+RandR 1.5's (`libXrandr.so.2`, opened when used). The launcher offers what the game's last run found
+(`settings.md#the-facts-file`).
+
+## The full-screen mode
+
+`fullscreen-mode` is `borderless` (the default: the desktop's mode, the window over it) or `WxH@Hz`, one of the
+monitor's modes: exclusive full screen. The menu lists the 16:9 modes and the desktop's own size, from 720 lines up. The
+rate nearest to the one asked is taken; a size the monitor does not list, or a mode it refuses, gives borderless and a
+line in the log.
+
+The mode is set with `CDS_FULLSCREEN` (`plat_win32_display.c`), which Windows undoes when the process ends, even killed.
+While another program is in front the desktop has its own mode and the game is in the taskbar (`app_active`); it takes
+the mode again when the player comes back. The mode change is what is exclusive here: whether the driver then shows the
+pictures without the compositor is its own choice (`VK_EXT_full_screen_exclusive` is not used).
+
+Windows only (the capability `display-modes`). An X11 mode change lasts after the program that made it, so a crash
+would leave the desktop in it, and Wayland has none.
+
+Checked on 2026-12-22 (Windows 11, RTX 5080, NVIDIA 621.47, one ASUS VG32VQ1B at 2560 x 1440, 165 Hz): 2560 x 1440 at
+120 and 1920 x 1080 at 144 taken, the desktop's mode back when minimized, closed and killed, the game's again on
+return. Not tested: two monitors, AMD, Intel, and the Linux monitor choice (it only compiles).
 
 ## The focus
 
@@ -188,6 +223,7 @@ Self-tests (`runtime/tests/test_app.c`, no window, no game):
 - `window-cursor-rule`: `desktop_cursor_rule` at 2 s and 2.5 s still, a controller used after and before the mouse
   moved, the option off, the window behind, the menu open;
 - `window-awake-rule`: `desktop_awake_rule` with the option, the focus and the minimized window;
+- `display-choice`: the mode and monitor values, the nearest rate, the menu's modes and their order.
 - `window-appliers`: the menu's change of each row, and Restore, reach the copies the thread reads; `settings-next-start`
   finds them changed at the next start; the `desktop-window` capability is the platform's answer, the `window-size`
   row shown with it and hidden in full screen;
@@ -230,6 +266,7 @@ beforehand: it takes the keyboard from whoever uses the PC) and `../../tested/se
 `desktop-window` capabilities); `runtime/platform/platform.h` (`plat_window_focus_on_open`, `plat_window_state`,
 `plat_cursor_hide`, `plat_display_awake`, `plat_manifest_in_effect`, `plat_window_work_area`, `plat_window_resize`,
 `plat_window_resized_by_hand`, `plat_window_sizable`), `win32/plat_win32_window.c`, `linux/plat_linux_window.c`; the
+monitors: `win32/plat_win32_display.c/.h`, `runtime/gfx/vk/vk_display_choice.c`; the
 size: `runtime/gfx/vk/vk_window_size.c` (its values, check and list) and `vk_present.c` (its applier, `window_size`, the
 drag's save);
 `runtime/input/npad.c` (`npad_idle_ns`, behind `input_idle_ns`); `tools/brand/mtf-recomp.manifest`, `make_icon.py`;

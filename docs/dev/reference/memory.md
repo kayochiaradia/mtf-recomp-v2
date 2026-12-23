@@ -41,7 +41,7 @@ report, exit 78).
 
 ### Bounded reservations
 
-On Windows, `--vk-pool-run-break 1` reserves each fixed guest region at start as adjacent private reservations of
+On Windows, `--vk-pool-run-break 1` (the default since 2026-12-22) reserves each fixed guest region at start as adjacent private reservations of
 16 MiB (`MEM_RUN_BREAK_PIECE`, `mem.h`) at the region's own addresses, made in pairs, before any guest page is
 committed; a tail shorter than a piece is one reservation. Windows ends the run `VirtualQuery` reports at an
 allocation boundary even when the pages on both sides are committed read-write, so a query of a committed guest
@@ -61,7 +61,7 @@ page committed in the regions, then with commits like the game's (6 GiB of alias
 
 | Piece | Reservations | Set-up | `VirtualQuery` walk | Exit, nothing committed | Exit, the game's commits |
 |---|---:|---:|---:|---:|---:|
-| one per region (the default) | 7 | 0.3 ms | 12,770 µs (the 2 GiB run) | 9 ms (7-92) | 62 ms (47-150) |
+| one per region (`--vk-pool-run-break 0`) | 7 | 0.3 ms | 12,770 µs (the 2 GiB run) | 9 ms (7-92) | 62 ms (47-150) |
 | 2 MiB | about 71,200 | 49 ms | 19 µs | 32.2 s (23.9-36.1 s) | 295 ms (267-675) |
 | 16 MiB | about 8,900 | 8 ms | 151 µs | 400 ms (332-582) | 72 ms (69-210) |
 | 32 MiB | about 4,450 | 5 ms | 291 µs | 107 ms (98-207) | 66 ms (56-174) |
@@ -290,7 +290,7 @@ Measured on the boot to the NRO capture: 21 MapPhysicalMemory, 7 MapMemory and 6
 (`#the-fast-check`); books asks the books under their lock every time, as before 2026-12-11. `trace-svc` logs every
 memory SVC (`build.md#options`).
 
-`--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 0, Advanced → GPU memory, read at start): the guest
+`--vk-pool-run-break 0|1` (`MTF_VK_POOL_RUN_BREAK`, default 1, Advanced → GPU memory, read at start): the guest
 regions as 16 MiB host reservations on Windows (`#bounded-reservations`); no effect on Linux.
 [GPU import measurements](vk-memory.md#bounded-host-imports).
 
@@ -301,7 +301,7 @@ test_memory.c`:
 
 | Test | Checks |
 |---|---|
-| `memory-pool-blocks` (Windows; run it with `--vk-pool-run-break 0` and `1`, the gate runs 0) | Three pieces of alias pages mapped 2 MiB at a time: one guest mapping; one committed host run per piece (1) or one run (0); the exact written pages on both sides of both boundaries before and after a reset, and over one boundary; a stack move over two boundaries; a protection refused past a boundary leaves the page before it writable; unmapped pages read zero when mapped again |
+| `memory-pool-blocks` (Windows; run it with `--vk-pool-run-break 0` and `1`, the gate runs the default, 1) | Three pieces of alias pages mapped 2 MiB at a time: one guest mapping; one committed host run per piece (1) or one run (0); the exact written pages on both sides of both boundaries before and after a reset, and over one boundary; a stack move over two boundaries; a protection refused past a boundary leaves the page before it writable; unmapped pages read zero when mapped again |
 | `memory-blocks-twin` (Windows, whatever the option says) | A region divided by `plat_mem_reserve_blocks` and one reservation of the same size given the same calls: runs end at every boundary on the divided one only; commits, exact written pages (whole, over two boundaries with reset, what the reset left), protections (one refused at an uncommitted page past a boundary, the page before it still writable), zero after a decommit, a file written from and read into one buffer over a boundary, the committed bytes: the same answers on both |
 | `memory-block-fallback` (Windows) | A refused half (32 KiB halves: a reservation starts at a multiple of 64 KiB): the pair reserved whole, still tracked; an address taken in a later pair: the region refused, its owner keeps it, the earlier pieces given back |
 | `memory-physical` | MapPhysicalMemory in the alias region (2 MiB at alias + 0x10000000), contents kept, GetInfo 7 used memory, unmap, zero on remap |
@@ -321,7 +321,7 @@ test_memory.c`:
 - The pool size is not measured on a console.
 - `--vk-pool-run-break 1` (Windows): process exit costs more with more reservations (with 16 MiB pieces 10 ms more
   after the game's commits, 0.4 s for a run that never used a region, `#bounded-reservations`); a host-memory import
-  over a boundary is tested on NVIDIA 621.47 only; the gain in the game is not measured yet
+  over a boundary is tested on NVIDIA 621.47 only; the gain in the game is measured on that driver only
   (`vk-memory.md#bounded-host-imports`).
 
 ## Code files

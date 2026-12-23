@@ -14,6 +14,7 @@
 #include "input/npad.h"
 #include "input/pad_gamepad.h"
 #include "input/pad_hd.h"
+#include "input/pad_buttons.h"
 #include "input/pad_hd_page.h"
 #include "input/pad_map.h"
 #include "input/rumble.h"
@@ -97,6 +98,46 @@ static void app_setup(void) {
     hid_npad_set_styles(0x1f);
     hid_npad_set_ids(IDS, 5);
     hid_npad_activate();
+}
+
+// A mode for one Joy-Con only (Modo realista sets the styles to JoyLeft and JoyRight): a gamepad with a motion sensor
+// stands in for a right Joy-Con, either stick and the d-pad on its stick; one without a sensor stays out, as on the
+// console; back in the other modes it is the whole controller again.
+static void t_stand_in(Cpu *c) {
+    (void)c;
+    npad_test_reset();
+    TestPad tp, tx;
+    PadDevice *xbox = test_pad("no sensor", &tx), *pad = test_pad("gamepad", &tp);
+    xbox->sensors = 0;
+    npad_device_add(xbox, NPAD_JOIN_OWN), npad_device_add(pad, NPAD_JOIN_OWN);
+    app_setup();
+    CHECK(hid_npad_style(0) == 1 && hid_npad_style(1) == 1);   // both FullKey
+    hid_npad_set_styles(0x18);
+    uint32_t to;
+    hid_npad_joy_single(0, 0, &to), hid_npad_joy_single(1, 0, &to);
+    int i = hid_npad_style(0) ? 0 : 1;
+    CHECK_EQ(hid_npad_style((uint32_t)i), 16);          // JoyRight
+    CHECK_EQ(hid_npad_style((uint32_t)!i), 0);
+    CHECK_EQ(sh32(NPAD(i) + 0x4188), 0x20);             // the device type
+    tp.s.buttons = PAD_A | PAD_L | PAD_MINUS, tp.s.lx = PAD_STICK_MAX;
+    tp.s.motion_valid = 1, tp.s.motion[0] = (PadMotion){{0, 0, -1}, {0, 0, 0.5f}};
+    hid_npad_six_axis(0x00010007u | (uint32_t)i << 8, 1);   // the handle the game starts for a right Joy-Con
+    npad_tick(0);
+    Common e;
+    CHECK(newest(i, 0xd68, &e));
+    CHECK_EQ(e.buttons, PAD_A | PAD_R | PAD_PLUS | 1ull << 22);   // the stick right
+    CHECK(e.rx == PAD_STICK_MAX && e.lx == 0);
+    SixAxisState six;
+    CHECK(newest_six(i, 0x3a80, &six) && six.gyro[2] == 0.5f && six.attributes == 1);
+    tp.s.buttons = PAD_UP, tp.s.lx = 0;
+    npad_tick(4 * MS);
+    CHECK(newest(i, 0xd68, &e) && e.ry == PAD_STICK_MAX && e.buttons == 1ull << 21);
+    hid_npad_set_styles(0x1f);
+    CHECK(hid_npad_style(0) == 1 && hid_npad_style(1) == 1);
+    npad_tick(8 * MS);
+    CHECK(newest(i, 0x28, &e) && e.buttons == PAD_UP);
+    npad_device_remove(pad), npad_device_remove(xbox);
+    free(pad), free(xbox);
 }
 
 // ---- the pad script
@@ -204,6 +245,22 @@ static void t_maps(Cpu *c) {
     raw = (GpRaw){.buttons = 1u << GP_RIGHT_PADDLE1};
     pad_map_gamepad(&pro, PAD_KIND_JOY_RIGHT, GP_FACE_LABEL, &raw, &s);
     CHECK_EQ(s.buttons, PAD_RIGHT_SR);
+    raw = (GpRaw){.lx = 7000, .rx = 8600};   // an Xbox stick resting off centre: inside Microsoft's dead zones
+    pad_map_gamepad(&xbox, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK(s.lx == 0 && s.rx == 0);
+    pad_map_gamepad(&ps, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK(s.lx > 3000 && s.rx > 5000);
+    GpDesc steam = xbox;
+    steam.stand_in = 1;                      // Steam already applied its own
+    pad_map_gamepad(&steam, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK(s.lx > 3000);
+    pad_map_set_dead_zone(30);               // the player's value, for every gamepad
+    pad_map_gamepad(&ps, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK(s.lx == 0 && s.rx == 0);
+    pad_map_set_dead_zone(0);
+    pad_map_gamepad(&xbox, PAD_KIND_FULL, GP_FACE_LABEL, &raw, &s);
+    CHECK(s.lx > 6900 && s.lx < 7100);
+    pad_map_set_dead_zone(-1);
     raw = (GpRaw){.lx = 2000, .ly = -2000, .rx = 32767, .ry = 0};   // inside the dead zone (8.6 %); full right
     pad_map_gamepad(&ps, PAD_KIND_FULL, GP_FACE_POSITION, &raw, &s);
     CHECK_EQ(s.lx, 0);
@@ -451,7 +508,12 @@ static void t_six_axis(Cpu *c) {
     npad_tick(203 * 5 * MS);
     CHECK(newest_six(0, 0x1758, &s) && s.sampling == 202);
     CHECK_EQ(hid_shmem_six_axis_lifo(5, 1), 3);      // JoyDual right
-    CHECK_EQ(hid_shmem_six_axis_lifo(3, 1), -1);     // a Pro Controller has one sensor
+    // the game's own handles: 0x00020003, 0x00022004, 0x00000006, 0x00010007 (input.md#six-axis-sensors)
+    CHECK_EQ(hid_shmem_six_axis_lifo(3, 2), 0);
+    CHECK_EQ(hid_shmem_six_axis_lifo(4, 2), 1);
+    CHECK_EQ(hid_shmem_six_axis_lifo(6, 0), 4);
+    CHECK_EQ(hid_shmem_six_axis_lifo(7, 1), 5);
+    CHECK_EQ(hid_shmem_six_axis_lifo(3, 3), -1);
     npad_device_remove(d);
     // a controller without the sensor (an Xbox pad, the keyboard): the samples keep coming, numbered, IsConnected
     // clear and nothing measured
@@ -1677,6 +1739,59 @@ static void t_filter_disconnect(Cpu *c) {
 }
 
 // doc: docs/dev/reference/input.md#session-order
+// ---- the player's own layout: swaps only, its text, and a gamepad through npad: the menu reads the usual buttons
+static uint64_t npad1_buttons(void) {
+    Common e;
+    newest(0, 0x28, &e);
+    return e.buttons;
+}
+static void t_layout(Cpu *c) {
+    (void)c;
+    enum { A = 0, B = 1, X = 2, ZL = 8 };
+    PadLayout l = pad_layout_bind(PAD_LAYOUT_USUAL, A, B);
+    CHECK(pad_layout_source(l, A) == B && pad_layout_source(l, B) == A && pad_layout_source(l, X) == X);
+    CHECK_EQ(pad_layout_apply(l, PAD_A | PAD_ZL | PAD_LEFT_SL), PAD_B | PAD_ZL | PAD_LEFT_SL);
+    l = pad_layout_bind(l, A, ZL);   // A on ZL; ZL takes the button A had, B's
+    CHECK_EQ(pad_layout_apply(l, PAD_ZL), PAD_A);
+    CHECK_EQ(pad_layout_apply(l, PAD_B), PAD_ZL);
+    CHECK_EQ(pad_layout_apply(l, PAD_A), PAD_B);
+    CHECK_EQ(pad_layout_bind(l, A, ZL), l);
+    CHECK_EQ(pad_layout_apply(l, 0xffff), 0xffff);   // every button still presses one
+    char text[256], why[256];
+    PadLayout back = 0;
+    pad_layout_text(l, text, sizeof text);
+    CHECK(!strcmp(text, "A=ZL,B=A,ZL=B"));
+    CHECK(pad_layout_parse(text, &back, why, sizeof why) && back == l);
+    pad_layout_text(PAD_LAYOUT_USUAL, text, sizeof text);
+    CHECK(!strcmp(text, "default"));
+    CHECK(pad_layout_parse("default", &back, why, sizeof why) && back == PAD_LAYOUT_USUAL);
+    static const char *const BAD[] = {"A=B", "A=NOPE,B=A", "LS_UP=A", "A", "A=B,B=A,X=Y"};
+    for (int k = 0; k < (int)(sizeof BAD / sizeof *BAD); k++) {
+        why[0] = 0;
+        CHECK(!pad_layout_parse(BAD[k], &back, why, sizeof why) && back == PAD_LAYOUT_USUAL && why[0]);
+    }
+
+    npad_test_reset();
+    app_setup();
+    const FamilyCase *pro = family_case("Switch Pro Controller");
+    Synth sy = {.r = {.connected = 1, .raw = {.buttons = 1u << GP_EAST}}};
+    PadDevice *d = pad_gamepad_new(&pro->d, &(GpSource){.ctx = &sy, .read = sy_read}, GP_FACE_POSITION);
+    npad_device_add(d, NPAD_JOIN_OWN);
+    npad_tick(0);
+    CHECK_EQ(npad1_buttons() & 0xffff, PAD_A);
+    pad_layout_set(pad_layout_bind(PAD_LAYOUT_USUAL, A, B));
+    npad_tick(4 * MS);
+    CHECK_EQ(npad1_buttons() & 0xffff, PAD_B);
+    FilterLog seen = {0};
+    input_filter_set(record_filter, &seen);
+    npad_tick(8 * MS);
+    CHECK_EQ(seen.last.buttons & 0xffff, PAD_A);   // what the menu gets
+    input_filter_set(NULL, NULL);
+    pad_layout_set(PAD_LAYOUT_USUAL);
+    npad_test_reset();
+    pad_gamepad_free(d);
+}
+
 static void t_order(Cpu *c) {
     (void)c;
     npad_test_reset();
@@ -1739,10 +1854,12 @@ const SelfTest st_input[] = {
     {"input-short-presses", NULL, t_short_presses},
     {"input-pad-script", NULL, t_pad_script},
     {"input-maps", NULL, t_maps},
+    {"input-layout", NULL, t_layout},
     {"input-hid-shmem", NULL, t_hid_shmem},
     {"input-players", NULL, t_players},
     {"input-six-axis", NULL, t_six_axis},
     {"input-joycons", NULL, t_joycons},
+    {"input-stand-in", NULL, t_stand_in},
     {"input-families", NULL, t_families},
     {"input-rumble", NULL, t_rumble},
     {"input-hd-routing", NULL, t_hd_routing},

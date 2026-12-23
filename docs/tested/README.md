@@ -320,8 +320,22 @@ The next launch read all three from the isolated settings file and the composite
 - AMD and Intel GPUs (discrete and integrated), on any driver: nothing on the default path is NVIDIA-only (the
   capability table tests features, not vendors: `docs/dev/reference/vk-caps.md`), but no run proves it.
 - A driver without `VK_EXT_external_memory_host`: the copy mode was run by forcing it on NVIDIA.
+- A driver whose depth format lacks `BLIT_SRC` and `BLIT_DST` (the capability row `depth-blit` "no"): there an
+  upscaler's quality below native renders the scene at the output size (`vk-caps.md`, row `depth-blit`); only the
+  RTX 5080's "yes" was seen.
 - A GPU whose subgroups cannot be 32 lanes running the game (llvmpipe has 8 lanes; it ran the self-tests only).
 - Steam Deck, macOS (MoltenVK), ARM PCs.
 - Linux running the game; Linux with a hardware GPU.
 - The settings menu with a real controller (Plus and Minus, the prompts' icons, the hold), and on a PC with two GPUs
   (the GPU list): the runs drove it with a pad script and the keyboard.
+
+## Mode sweep, 2026-12-22
+
+Windows 11, i9-11900K and RTX 5080 (621.47), Mario Tennis Fever 1.1.1, one scripted Pro Controller, pt-BR. Screens
+were looked at, one run each.
+
+- Missions (the tower) and Trial games (the ring shot): from the main menu into their matches; the pictures look right.
+- Realistic mode: before, it stopped at the controller applet, and no swing reached the game. After, with
+  `realistic-swing-vk.txt`: the applet, the rules, the match, a serve, a rally, a lost point and the replay.
+- Not tested: Realistic mode with a real DualSense, Pro Controller, Joy-Con or DSU server, held by a person; night and
+  snow courts.

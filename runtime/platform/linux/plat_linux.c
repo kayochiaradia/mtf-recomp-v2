@@ -81,6 +81,11 @@ uint32_t plat_thread_id(void) { return (uint32_t)syscall(SYS_gettid); }
 void plat_yield(void) { sched_yield(); }
 // Linux's nice value is per thread (a task): 10 is below the process's default 0, as Windows' BELOW_NORMAL.
 void plat_thread_background(void) { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); }
+// Linux does not slow a process for its window.
+int plat_power_full(void) { return 1; }
+// A nice value under 0 needs a privilege an ordinary user does not have, so nothing is asked for.
+int plat_priority_policy(PlatPriority when) { return when == PLAT_PRIORITY_NORMAL; }
+int plat_priority_raised(void) { return 0; }
 
 uint32_t plat_cpu_count(void) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
@@ -262,6 +267,23 @@ static void local_time_fields(const struct tm *tm, PlatLocalTime *o) {
     o->dst = tm->tm_isdst > 0;
 }
 
+int plat_zone_name(char out[36]) {
+    const char *name = getenv("TZ");
+    char path[512];
+    if (!name || !*name) {
+        ssize_t n = readlink("/etc/localtime", path, sizeof path - 1);
+        if (n <= 0) return 0;
+        path[n] = 0;
+        name = path;
+    }
+    if (*name == ':') name++;
+    const char *start = strstr(name, "zoneinfo/");
+    if (start) name = start + 9;
+    if (*name == '/' || !*name || strlen(name) >= 36) return 0;
+    memcpy(out, name, strlen(name) + 1);
+    return 1;
+}
+
 int plat_local_time(int64_t unix_s, PlatLocalTime *o) {
     time_t t = (time_t)unix_s;
     struct tm tm;
@@ -310,6 +332,22 @@ static uint64_t clock_ns(clockid_t id) {
 uint64_t plat_thread_cpu_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
 uint64_t plat_thread_run_ns(void) { return clock_ns(CLOCK_THREAD_CPUTIME_ID); }
 uint64_t plat_process_cpu_ns(void) { return clock_ns(CLOCK_PROCESS_CPUTIME_ID); }
+
+int plat_machine_cpu_ns(uint64_t *busy, uint64_t *total) {   // the first line of /proc/stat, in clock ticks
+    FILE *f = fopen("/proc/stat", "r");
+    if (!f) return 0;
+    unsigned long long v[8] = {0};   // user nice system idle iowait irq softirq steal
+    int n = fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6],
+                   &v[7]);
+    fclose(f);
+    long hz = sysconf(_SC_CLK_TCK);
+    if (n < 4 || hz <= 0) return 0;
+    uint64_t all = 0;
+    for (int i = 0; i < 8; i++) all += v[i];
+    *total = all * (1000000000ull / (uint64_t)hz);
+    *busy = (all - v[3] - v[4]) * (1000000000ull / (uint64_t)hz);
+    return 1;
+}
 
 void plat_process_memory(uint64_t *now, uint64_t *peak) {   // VmRSS and VmHWM of /proc/self/status
     *now = *peak = 0;

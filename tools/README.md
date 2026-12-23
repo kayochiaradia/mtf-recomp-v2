@@ -17,4 +17,5 @@
 | `perf/` | `prof_report.py`: names what the sampling profiler (`--prof`) saw: top functions per thread, and per slow frame what every thread did (`docs/dev/reference/profiler.md`) |
 | `settings/` | (plano-7 M1) `gen.py`: from `runtime/core/base/cfg_table.toml`, the runtime's C table, `docs/user/settings.md` and `recomplauncher.json`'s settings; checks the table, the strings of `assets/strings/` and the hooks' enums (`--check`, gate step 14) |
 | `prepare/` | (phase 1) reading the player's copy: `.nup` reader, game source check, ExeFS extraction; (phase 3) the RomFS map (`romfs.py`) |
+| `release/` | (installer I4) `make_release.py`: assembles the package a player installs from (`docs/dev/reference/release-package.md`) |
 | `setup/` | (installer I3) The step runner: prepares the game in an installation from the player's copy (steps with keys and resume, one JSON event stream, the RecompLauncher's lines); `dev_install.py` assembles an installation folder from a checkout's build (`docs/dev/reference/setup-steps.md`) |

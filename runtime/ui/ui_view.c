@@ -26,7 +26,7 @@ static UiStyle style(float size, UiWeight w, float track, int upper, uint32_t rg
 // The same theme and text atlas as the settings menu. The view is fully opaque: the game
 // has not supplied a picture yet. Return the space left between label and value for the fit test.
 // doc: docs/dev/reference/ui.md#the-view
-float ui_view_preparing(UiList *l, unsigned percent) {
+float ui_view_preparing(UiList *l, float percent) {
     if (percent > 100) percent = 100;
     UiRect screen = ui_screen(l);
     ui_rect_vgrad(l, screen, UI_HEX(0x121720, 255), UI_HEX(0x080a0e, 255));
@@ -37,12 +37,12 @@ float ui_view_preparing(UiList *l, unsigned percent) {
     UiStyle heading = style(35, UI_SEMIBOLD, 0, 0, UI_C_TEXT);
     UiStyle value = style(35, UI_BOLD, 0, 0, UI_C_BALL);
     char number[12];
-    snprintf(number, sizeof number, "%u%%", percent);
+    snprintf(number, sizeof number, "%u%%", (unsigned)percent);
     float right = 1320 - ui_text_width(l, number, &value);
     float left = 600 + ui_text(l, 600, 632, ui_str("ui.preparing"), &heading);
     ui_text(l, right, 632, number, &value);
     ui_round_rect(l, (UiRect){600, 666, 720, 9}, 4, UI_C_TRACK);
-    float filled = 720.0f * (float)percent / 100;
+    float filled = 720.0f * percent / 100;
     if (filled > 0) ui_round_rect(l, (UiRect){600, 666, filled, 9}, 4, UI_C_BALL);
     ui_circle(l, 600 + filled, 670.5f, 8, UI_C_BALL);
     return right - left;
@@ -353,11 +353,12 @@ static void row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
     else value_arrows(l, m, v, i, text, focus);
 }
 
-// A keyboard key's row: the button and the keys that press it, as key caps.
+// A row of the keyboard's keys or of a gamepad's buttons: the game's button, and what presses it.
 static void key_row(UiList *l, UiMenu *m, UiRect r, int i, int focus) {
     char label[96], keys[128];
     snprintf(label, sizeof label, "ui.target.%s", pad_map_target_name(m->items[i].index));
-    int def = ui_menu_key_names(m, m->items[i].index, keys, sizeof keys);
+    int def = m->items[i].kind == UI_IT_BUTTON ? ui_menu_button_name(m, m->items[i].index, keys, sizeof keys) :
+                                                 ui_menu_key_names(m, m->items[i].index, keys, sizeof keys);
     UiRect v = row_frame(l, m, r, i, focus);
     row_name(l, r, ui_str(label), !def, 0, focus);
     ui_clip(l, v);
@@ -437,6 +438,7 @@ static void list(UiList *l, UiMenu *m, const Layout *L) {
         case UI_IT_SEAT: seat_row(l, m, r, i, i == focus); break;
         case UI_IT_SECTION: section(l, m, L, i, r.y); break;
         case UI_IT_ROW: row(l, m, r, i, i == focus); break;
+        case UI_IT_BUTTON:
         case UI_IT_KEY: key_row(l, m, r, i, i == focus); break;
         case UI_IT_AMIIBO: amiibo_row(l, m, r, i, i == focus); break;
         case UI_IT_HD: hd_row(l, m, r, i, i == focus); break;
@@ -558,6 +560,13 @@ static void detail(UiList *l, UiMenu *m, const Layout *L) {
         snprintf(f[0].value, sizeof f[0].value, "%s", keys);
         snprintf(f[1].value, sizeof f[1].value, "%s", ui_str("ui.applies.restart"));
         facts(l, L, f, 2);
+    } else if (it.kind == UI_IT_BUTTON) {
+        char label[96];
+        snprintf(label, sizeof label, "ui.target.%s", pad_map_target_name(it.index));
+        detail_text(l, L, ui_str(label), ui_str("ui.pad-buttons.help"), NULL);
+        Fact f[1] = {{ui_str("ui.fact.applies"), "", 0}};
+        snprintf(f[0].value, sizeof f[0].value, "%s", ui_str("ui.applies.live"));
+        facts(l, L, f, 1);
     } else if (it.kind == UI_IT_AMIIBO) {
         detail_text(l, L, ui_str(it.index < 0 ? "ui.amiibo.remove" : "ui.amiibo.hold"), ui_str("ui.amiibo.help"),
                     NULL);
@@ -595,7 +604,7 @@ static void footer(UiList *l, UiMenu *m, const Layout *L, const UiViewOptions *o
     x = prompt(l, x, cy, 0, ui_str("ui.prompt.select"), o);
     x = prompt(l, x, cy, 1, ui_str(m->depth > 1 ? "ui.prompt.back" : "ui.prompt.close"), o);
     int focus = m->level[m->depth - 1].focus;
-    if ((k == UI_PAGE_TABLE || k == UI_PAGE_KEYS) && focus >= 0 && m->items[focus].kind != UI_IT_SEAT)
+    if ((k == UI_PAGE_TABLE || k == UI_PAGE_KEYS || k == UI_PAGE_BUTTONS) && focus >= 0 && m->items[focus].kind != UI_IT_SEAT)
         x = prompt(l, x, cy, 2, ui_str("ui.prompt.default"), o);
     if (k == UI_PAGE_TABLE && m->depth == 1) x = prompt(l, x, cy, 3, ui_str("ui.prompt.restore"), o);
     UiStyle st = style(UI_FOOT_SIZE, UI_BOLD, UI_FOOT_TRACK, 1, UI_C_AMBER);
@@ -626,7 +635,7 @@ static void dialog(UiList *l, UiMenu *m, const Layout *L) {
         ans[0] = ui_str("ui.dialog.restart.now"), ans[1] = ui_str("ui.dialog.restart.later");
     } else {
         snprintf(target, sizeof target, "ui.target.%s", pad_map_target_name(m->capture));
-        title = ui_str(target), body = ui_str("ui.dialog.key.body");
+        title = ui_str(target), body = ui_str(m->dialog == UI_DLG_KEY ? "ui.dialog.key.body" : "ui.dialog.button.body");
     }
     UiStyle h2 = style(UI_H2_SIZE, UI_EXTRABOLD, UI_H2_TRACK, 1, UI_C_TEXT);
     UiStyle p = style(UI_P_SIZE, UI_REGULAR, 0, 0, UI_C_PARA);

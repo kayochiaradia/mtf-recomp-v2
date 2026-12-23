@@ -121,7 +121,8 @@ static int ff_smaa;
 static int ff_counters(GfxPerfCounters *c) {
     uint64_t k = (uint64_t)ff_count();
     *c = (GfxPerfCounters){100 * k, 3 * k, 20 * k, k / 400, 50, 3ull << 30, k << 20, 0, 1920, 1080, 2560, 1440,
-                           g_fhz, 1, k, !ff_smaa, "Display 2  164.55 Hz  VRR on -> on  FIFO", ff_smaa};
+                           g_fhz, 1, k, !ff_smaa, "Display 2  164.55 Hz  VRR on -> on  FIFO", ff_smaa, 0,
+                           g_fnow / 4, g_fnow / 50, k * 9 * MS, k};   // the renderer a quarter of the time
     return 1;
 }
 static int ff_vram(uint64_t *used, uint64_t *budget) {
@@ -134,7 +135,9 @@ static int ff_ram(uint64_t *process, uint64_t *used, uint64_t *total) {
 }
 static uint64_t ff_cpu_ns(void) { return g_fnow / 8 * 3; }   // 3/8 of a processor of 12: 3 %
 static uint32_t ff_cpus(void) { return 12; }
-static const UiPerfSource FAKE = {ff_frames, ff_gpu, ff_pipes, ff_counters, ff_vram, ff_ram, ff_cpu_ns, ff_cpus};
+static int g_fpace = 60;
+static int ff_pace(void) { return g_fpace; }
+static const UiPerfSource FAKE = {ff_frames, ff_gpu, ff_pipes, ff_counters, ff_vram, ff_ram, ff_cpu_ns, ff_cpus, ff_pace};
 
 static int near(float a, float b) { return fabsf(a - b) < 0.01f; }
 
@@ -161,10 +164,11 @@ static void t_model(Cpu *c) {
     CHECK(near(s->low_ms, 52.0f));   // 491 frames in 10 s: the slowest 5 (one of 100 ms, four of 40) a mean of 52
     CHECK(!strcmp(s->dev[2], "-") && !strcmp(s->dev[6], "-"));   // Dev's first reading: no stretch yet
     CHECK(!strcmp(s->dev[0], "9.0 of 8.0 GB") && s->vram_over && !strcmp(s->dev[1], "50, 3.0 GB"));
-    CHECK(!strcmp(s->dev[7], "10") && !strcmp(s->dev[8], "-") && !strcmp(s->dev[9], "-"));   // slot waits, submits
+    CHECK(!strcmp(s->dev[7], "10"));
+    CHECK(s->render_ms < 0 && s->wait_ms < 0 && s->shown_ms < 0);   // the parts: no stretch yet either
     CHECK(!strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 of 64.0 GB") && !strcmp(s->dev[UI_PERF_DEV_CPU], "-"));
     CHECK(near(s->target_ms, UI_PERF_TARGET_MS));   // a 144 Hz display: the game's own 60
-    CHECK(!strcmp(s->display, "Display 2  164.55 Hz  VRR on -> on  FIFO"));
+    CHECK(!strcmp(s->display[0], "Display 2  164.55 Hz") && !strcmp(s->display[1], "VRR on -> on  FIFO"));
     CHECK(!strcmp(s->render[0], "Resolution 1920x1080 to 2560x1440 (75%)"));
     CHECK(!strcmp(s->render[1], "Upscaling: off (stretched), AA: FXAA"));
     // B: half a second later, 25 frames came: 50 a second; three pipelines were built
@@ -175,8 +179,10 @@ static void t_model(Cpu *c) {
     CHECK(near(s->gpu_ms, 9.0f) && s->pipelines_built == 3 && s->counts_known && s->left_out == 0);
     CHECK(near(s->thread_ms, 6.0f) && near(s->cores, 1.5f));   // the log's: 6 ms of the thread, 30 of the process
     CHECK(!strcmp(s->dev[2], "100") && !strcmp(s->dev[3], "3") && !strcmp(s->dev[4], "20"));
-    CHECK(!strcmp(s->dev[6], "50.0 MB/s") && !strcmp(s->dev[10], "0.0 MB"));   // 25 frames' MiB in half a second
+    CHECK(!strcmp(s->dev[6], "50.0 MB/s") && !strcmp(s->dev[UI_PERF_DEV_WRITES], "0.0 MB"));   // 25 frames' MiB in half a second
     CHECK(!strcmp(s->dev[5], "0 / 1"));
+    // the parts a frame, 25 frames in the half second: 125 ms of recording, 10 of waits; each shown 9 ms after
+    CHECK(near(s->render_ms, 5.0f) && near(s->wait_ms, 0.4f) && near(s->shown_ms, 9.0f));
     CHECK(!strcmp(s->dev[UI_PERF_DEV_CPU], "3% of 12 logical CPUs"));   // 3/8 of a processor's time of 12
     // the graph: 67 complete columns, the newest 1.8 slots old, each a slot's slowest frame; two of 40 ms, spikes
     CHECK_EQ(s->ncols, UI_PERF_KEEP - 1);
@@ -208,7 +214,16 @@ static void t_model(Cpu *c) {
     g_fhz = 50;   // a 50 Hz display with V-Sync: its period is the target (Longshot's rule)
     ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
     CHECK(near(s->target_ms, 20.0f));
-    g_fhz = 144;
+    g_fhz = 165, g_fpace = 165;   // a match at a cap of 165: that rate is the target, not the console's 60
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
+    CHECK(near(s->target_ms, 1000.0f / 165));
+    g_fhz = 144;                  // a slower display with V-Sync: the display's
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
+    CHECK(near(s->target_ms, 1000.0f / 144));
+    g_fpace = 30;                 // a cap of 30 kept is on pace
+    ui_perf_model_update(&m, &FAKE, UI_PERF_FRAMETIME, t);
+    CHECK(near(s->target_ms, 1000.0f / 30));
+    g_fpace = 60;
     ui_perf_model_free(&m);
     ff_smaa = 3;
     // the same readings as A and B on a new model, in the menu's other language
@@ -291,9 +306,10 @@ static int texts_apart(const UiList *l, const UiPerfText *t, int n, const char *
 // a 46-character processor name, a slow frame.
 static void widest_stats(UiPerfStats *s) {
     static const char *const DEV[UI_PERF_DEV_LINES] = {"", "12345, 12.3 GB", "123456", "12345", "12345",
-                                                        "12345 / 12345", "1234.5 MB/s", "123456", "1234", "12345",
+                                                        "12345 / 12345", "1234.5 MB/s", "123456",
                                                         "1234.5 MB", "", ""};
     s->rate = 144, s->frame_ms = 99.9f, s->low_ms = 999.0f, s->gpu_ms = 99.9f;
+    s->render_ms = s->wait_ms = s->shown_ms = 99.9f;
     s->pipelines_built = 99999, s->left_out = 99999, s->counts_known = 1;
     for (int i = 0; i < UI_PERF_DEV_LINES; i++) snprintf(s->dev[i], sizeof s->dev[i], "%s", DEV[i]);
     ui_strf(s->dev[0], sizeof s->dev[0], "ui.perf.dev.vram.value", "used", "15.9", "budget", "15.9", NULL);

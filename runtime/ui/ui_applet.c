@@ -138,7 +138,7 @@ static void footer(UiList *l, UiRect s, const ControllerAppletView *v, const UiA
     float x0 = s.x + UI_PAD_X, x1 = s.x + s.w - UI_PAD_X;
     float foot_y = s.y + s.h - UI_FOOT_BOTTOM - UI_KEY - UI_FOOT_TOP, cy = foot_y + UI_FOOT_TOP + UI_KEY * 0.5f;
     ui_rect(l, (UiRect){x0, foot_y, x1 - x0, 1}, UI_C_LINE);
-    if (v->screen == CONTROLLER_APPLET_STRAP_GUIDE) {
+    if (v->screen != CONTROLLER_APPLET_SUPPORT) {
         prompt(l, x0, cy, 0, ui_str("ui.applet.close"), p, 0);
         return;
     }
@@ -191,7 +191,13 @@ static void strap_guide(UiList *l, UiRect s) {
 
 void ui_applet_draw(UiList *l, const ControllerAppletView *v, const UiAppletPrompts *p) {
     UiRect s = ui_screen(l);
-    if (v->screen == CONTROLLER_APPLET_STRAP_GUIDE) {
+    if (v->screen == APPLET_ERROR_VIEW) {
+        backdrop(l, s);
+        strap_header(l, s, ui_str("ui.applet.error"));
+        char code[32];
+        snprintf(code, sizeof code, "%04u-%04u", 2000 + (v->error_code & 511), (v->error_code >> 9) & 8191);
+        centred(l, s.x + s.w * 0.5f, s.y + s.h * 0.5f, code, 52, UI_C_TEXT);
+    } else if (v->screen == CONTROLLER_APPLET_STRAP_GUIDE) {
         backdrop(l, s);
         strap_header(l, s, ui_str("ui.applet.strap.title"));
         strap_guide(l, s);

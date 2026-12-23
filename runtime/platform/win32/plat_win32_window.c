@@ -1,8 +1,9 @@
 // Windows: shared libraries, child processes and the picture's window. doc: docs/dev/reference/vk-present.md#the-window
 //
-// The window is a plain Win32 top-level window: no raw input, no mouse capture or clipping and no display mode change,
-// so it never takes anything away from other programs; it reports whether it has the keyboard focus, the keys pressed
-// in it and the mouse over it. Full screen is the window without its frame over its monitor (borderless), when asked.
+// The window is a plain Win32 top-level window: no raw input, no mouse capture or clipping, so it
+// never takes anything away from other programs; it reports whether it has the keyboard focus, the keys pressed
+// in it and the mouse over it. Full screen is the window without its frame over its monitor (borderless), when asked,
+// or that with the monitor in a display mode of its own while the game is in front (exclusive; plat_win32_display.c).
 // It shows the program's icon (resource 1, tools/brand). Its messages are pumped by the thread that opened it (the
 // dedicated window thread). The desktop's side of it (docs/dev/reference/window.md): it opens in front with
 // the focus when asked, hides the pointer over its picture when asked, follows a monitor's scale (the manifest makes
@@ -17,6 +18,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
+#include "plat_win32_display.h"
 #include "platform/platform.h"
 
 #ifndef WM_DPICHANGED   // winuser.h names it from WINVER 0x0601 on
@@ -197,6 +199,9 @@ struct PlatWindow {
     uint64_t display_checked;
     volatile LONG closed, focused;
     int fullscreen;
+    PlatMode mode;               // exclusive full screen's (width 0: borderless)
+    WCHAR mode_device[CCHDEVICENAME];   // the monitor in that mode now ("": none, or the game is behind)
+    const char *to_monitor;      // plat_window_to_monitor's argument, for the length of its message
     volatile LONG cursor_hidden;
     WINDOWPLACEMENT placement;   // the framed window's, while full screen
     int fixed;                   // the size is the player's: kept in pixels across a change of scale (plat_window_resize)
@@ -209,6 +214,40 @@ static volatile LONG g_focus_on_open, g_minimized;
 
 int plat_input_focused(void) {
     return !InterlockedCompareExchange(&g_windows, 0, 0) || InterlockedCompareExchange(&g_focused, 0, 0) > 0;
+}
+
+// ---- the process's priority, by the focus. doc: docs/dev/reference/threads.md#the-process-priority
+static volatile LONG g_priority;   // PlatPriority
+static SRWLOCK g_priority_lock = SRWLOCK_INIT;   // the state read and the class set as one: the last caller sets the newest
+
+static int priority_apply(void) {
+    int ok = 1;
+    AcquireSRWLockExclusive(&g_priority_lock);
+    LONG when = InterlockedCompareExchange(&g_priority, 0, 0);
+    int up = when == PLAT_PRIORITY_ALWAYS ||
+             (when == PLAT_PRIORITY_FOCUS && InterlockedCompareExchange(&g_focused, 0, 0) > 0);
+    DWORD want = up ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS, now = GetPriorityClass(GetCurrentProcess());
+    // another class (high, idle) is the player's choice, in Task Manager or a shortcut: left as it is
+    if (now != want && (now == NORMAL_PRIORITY_CLASS || now == ABOVE_NORMAL_PRIORITY_CLASS))
+        ok = SetPriorityClass(GetCurrentProcess(), want) != 0;
+    ReleaseSRWLockExclusive(&g_priority_lock);
+    return ok;
+}
+
+int plat_priority_policy(PlatPriority when) {
+    InterlockedExchange(&g_priority, (LONG)when);
+    return priority_apply();
+}
+
+int plat_priority_raised(void) { return GetPriorityClass(GetCurrentProcess()) == ABOVE_NORMAL_PRIORITY_CLASS; }
+
+// The window's focus came or went; counted once however often the system says so.
+static int focus_note(PlatWindow *w, int focused) {
+    if (InterlockedExchange(&w->focused, focused) == focused) return 0;
+    if (focused) InterlockedIncrement(&g_focused);
+    else InterlockedDecrement(&g_focused);
+    priority_apply();
+    return 1;
 }
 
 void plat_window_focus_on_open(int focus) { InterlockedExchange(&g_focus_on_open, focus != 0); }
@@ -247,9 +286,13 @@ static void frame_extra(UINT dpi, int *fw, int *fh) {
     *fw = r.right - r.left - 1000, *fh = r.bottom - r.top - 1000;
 }
 
-// The work area of h's monitor (NULL: the primary's) and the frame's extra size there.
+static char g_open_on[64];   // the opening thread's, read by the window's thread while that one waits for it
+void plat_window_open_on(const char *monitor) { snprintf(g_open_on, sizeof g_open_on, "%s", monitor ? monitor : ""); }
+
+// The work area of h's monitor (NULL: the one a window opens on) and the frame's extra size there.
 static int work_of(HWND h, RECT *work, int *fw, int *fh) {
-    HMONITOR mon = h ? MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR mon = h ? MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) : win32_monitor(g_open_on);
+    if (!mon) mon = MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi = {.cbSize = sizeof mi};
     if (!GetMonitorInfoW(mon, &mi)) return 0;
     *work = mi.rcWork;
@@ -304,13 +347,22 @@ int plat_window_resized_by_hand(PlatWindow *w, int *width, int *height) {
 int plat_window_sizable(void) { return 1; }
 
 // Only explicit settings changes need the new dimensions before returning. No pointers cross the message queue.
-enum { WIN_AUTO = WM_APP + 1, WIN_FIXED, WIN_FULLSCREEN, WIN_CURSOR };
-static int fullscreen_on_owner(PlatWindow *w, int on);
+enum { WIN_AUTO = WM_APP + 1, WIN_FIXED, WIN_FULLSCREEN, WIN_CURSOR, WIN_MONITOR, WIN_COVER };
+static int fullscreen_on_owner(PlatWindow *w, int on, PlatMode mode);
+static int to_monitor_on_owner(PlatWindow *w, const char *monitor);
+static void app_active(PlatWindow *w, int active);
+static int cover(PlatWindow *w);
 int plat_window_resize(PlatWindow *w, int width, int height, int fixed) {
     return w && SendMessageW(w->hwnd, fixed ? WIN_FIXED : WIN_AUTO, width, height) != 0;
 }
-int plat_window_fullscreen(PlatWindow *w, int on) {
-    return w && SendMessageW(w->hwnd, WIN_FULLSCREEN, !!on, 0) != 0;
+int plat_window_fullscreen(PlatWindow *w, int on, PlatMode mode) {
+    LPARAM packed = (LPARAM)mode.width << 32 | (LPARAM)mode.height << 16 | mode.hz;
+    return w && SendMessageW(w->hwnd, WIN_FULLSCREEN, !!on, packed) != 0;
+}
+int plat_window_to_monitor(PlatWindow *w, const char *monitor) {
+    if (!w) return 0;
+    w->to_monitor = monitor;
+    return SendMessageW(w->hwnd, WIN_MONITOR, 0, 0) != 0;
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -318,7 +370,15 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WIN_FIXED:
     case WIN_AUTO: return w && resize_on_owner(w, (int)wp, (int)lp, m == WIN_FIXED);
-    case WIN_FULLSCREEN: return w && fullscreen_on_owner(w, !!wp);
+    case WIN_FULLSCREEN:
+        return w && fullscreen_on_owner(w, !!wp, (PlatMode){(int)(lp >> 32), (int)(lp >> 16 & 0xffff), (int)(lp & 0xffff)});
+    case WIN_MONITOR: return w && to_monitor_on_owner(w, w->to_monitor);
+    case WIN_COVER:
+        if (w && w->fullscreen && !IsIconic(h)) cover(w);
+        return 0;
+    case WM_ACTIVATEAPP:
+        if (w) app_active(w, wp != 0);
+        break;
     case WIN_CURSOR:
         if (w) {
             InterlockedExchange(&w->cursor_pending, 0);
@@ -330,6 +390,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         break;
     case WM_DISPLAYCHANGE:
         if (w) InterlockedOr(&w->display_dirty, 1);
+        if (w && w->fullscreen) PostMessageW(h, WIN_COVER, 0, 0);   // the monitor has another size now
         break;
     case WM_CLOSE:   // the user asked: reported by plat_window_pump, the owner closes it
         if (w) InterlockedExchange(&w->closed, 1);
@@ -369,10 +430,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             InterlockedExchange(&g_minimized, wp == SIZE_MINIMIZED);
         break;
     case WM_SETFOCUS:
-        if (w && !InterlockedExchange(&w->focused, 1)) InterlockedIncrement(&g_focused);
+        if (w) focus_note(w, 1);
         break;
     case WM_KILLFOCUS:
-        if (w && InterlockedExchange(&w->focused, 0)) InterlockedDecrement(&g_focused);
+        if (w) focus_note(w, 0);
         plat_keys_release();   // the key-up of a key held while the focus left goes to the other program
         break;
     case WM_KEYDOWN:
@@ -440,6 +501,10 @@ static PlatWindow *open_on_owner(const char *title, int w, int h, char *why, siz
         return NULL;
     }
     SetWindowLongPtrW(pw->hwnd, GWLP_USERDATA, (LONG_PTR)pw);
+    HMONITOR on = win32_monitor(g_open_on);
+    MONITORINFO mi = {.cbSize = sizeof mi};
+    if (on && GetMonitorInfoW(on, &mi))
+        SetWindowPos(pw->hwnd, NULL, mi.rcWork.left, mi.rcWork.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     place(pw->hwnd, w, h);
     InterlockedIncrement(&g_windows);
     // doc: docs/dev/reference/window.md#the-focus
@@ -541,17 +606,54 @@ int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64
     return 1;
 }
 
-static int fullscreen_on_owner(PlatWindow *w, int on) {
-    if (!w || !!on == w->fullscreen) return 1;
+// ---- full screen (the window's thread). doc: docs/dev/reference/window.md#the-full-screen-mode
+static void mode_release(PlatWindow *w) {
+    if (!w->mode_device[0]) return;
+    WCHAR device[CCHDEVICENAME];
+    wcscpy(device, w->mode_device);
+    w->mode_device[0] = 0;   // first: the reset sends this window its messages before it returns
+    win32_mode_reset(device);
+}
+
+// The frameless window over its whole monitor, that one in the mode asked for. 0 when it refused the mode.
+static int cover(PlatWindow *w) {
+    HMONITOR mon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST);
+    int ok = 1;
+    if (w->mode.width && !w->mode_device[0] && !(ok = win32_mode_set(mon, w->mode, w->mode_device)))
+        w->mode = (PlatMode){0};
+    MONITORINFO mi = {.cbSize = sizeof mi};   // after the change: its size is the mode's
+    if (!GetMonitorInfoW(mon, &mi)) return 0;
+    const RECT *r = &mi.rcMonitor;
+    SetWindowPos(w->hwnd, HWND_TOP, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                 SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    return ok;
+}
+
+// Another program came to the front, or the game came back: in exclusive full screen the desktop gets its own mode
+// and the window goes to the taskbar until the player returns.
+static void app_active(PlatWindow *w, int active) {
+    if (!w->fullscreen || !w->mode.width) return;
+    if (!active && w->mode_device[0]) {
+        mode_release(w);
+        ShowWindow(w->hwnd, SW_SHOWMINNOACTIVE);
+    } else if (active && !w->mode_device[0]) {
+        if (IsIconic(w->hwnd)) ShowWindow(w->hwnd, SW_RESTORE);
+        PostMessageW(w->hwnd, WIN_COVER, 0, 0);   // once the activation is over
+    }
+}
+
+static int fullscreen_on_owner(PlatWindow *w, int on, PlatMode mode) {
+    if (!on) mode = (PlatMode){0};
+    if (!!on == w->fullscreen && !memcmp(&mode, &w->mode, sizeof mode)) return 1;
+    mode_release(w);
+    w->mode = mode;
+    if (on && w->fullscreen) return cover(w);   // another mode
     if (on) {
-        MONITORINFO mi = {.cbSize = sizeof mi};
         w->placement.length = sizeof w->placement;
-        if (!GetWindowPlacement(w->hwnd, &w->placement) ||
-            !GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &mi))
-            return 0;
+        if (!GetWindowPlacement(w->hwnd, &w->placement)) return 0;
         SetWindowLongPtrW(w->hwnd, GWL_STYLE, (GetWindowLongPtrW(w->hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
-        SetWindowPos(w->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        w->fullscreen = 1;
+        return cover(w);
     } else {
         SetWindowLongPtrW(w->hwnd, GWL_STYLE, (GetWindowLongPtrW(w->hwnd, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW);
         SetWindowPlacement(w->hwnd, &w->placement);
@@ -560,7 +662,24 @@ static int fullscreen_on_owner(PlatWindow *w, int on) {
         if (w->later_w) place(w->hwnd, w->later_w, w->later_h);   // a size chosen meanwhile
         w->later_w = w->later_h = 0;
     }
-    w->fullscreen = !!on;
+    w->fullscreen = 0;
+    return 1;
+}
+
+static int to_monitor_on_owner(PlatWindow *w, const char *monitor) {
+    HMONITOR to = win32_monitor(monitor);
+    if (!to) return 0;
+    if (to == MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST)) return 1;
+    PlatMode mode = w->mode;
+    int full = w->fullscreen, width, height;
+    if (full) fullscreen_on_owner(w, 0, mode);
+    if (IsZoomed(w->hwnd)) ShowWindow(w->hwnd, SW_RESTORE);
+    client_size(w->hwnd, &width, &height);
+    MONITORINFO mi = {.cbSize = sizeof mi};
+    if (!GetMonitorInfoW(to, &mi)) return 0;
+    SetWindowPos(w->hwnd, NULL, mi.rcWork.left, mi.rcWork.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    place(w->hwnd, width, height);
+    if (full) fullscreen_on_owner(w, 1, mode);
     return 1;
 }
 
@@ -628,11 +747,9 @@ static void window_main(void *arg) {
             }
         }
     }
+    mode_release(w);
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);
-    if (InterlockedExchange(&w->focused, 0)) {
-        InterlockedDecrement(&g_focused);
-        plat_keys_release();
-    }
+    if (focus_note(w, 0)) plat_keys_release();
     InterlockedDecrement(&g_windows);
     DestroyWindow(w->hwnd);
 }
@@ -659,6 +776,10 @@ void plat_window_close(PlatWindow *w) {
     plat_thread_join(w->owner);
     CloseHandle(w->stop);
     free(w);
+}
+
+int plat_window_test_focus(PlatWindow *w, int focused) {
+    return PostMessageW(w->hwnd, focused ? WM_SETFOCUS : WM_KILLFOCUS, 0, 0) != 0;
 }
 
 int plat_window_test_messages(PlatWindow *w) {

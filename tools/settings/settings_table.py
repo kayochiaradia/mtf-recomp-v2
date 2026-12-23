@@ -417,6 +417,12 @@ def _row(d: dict, n: int, pages: dict[str, Page], opts: dict[str, Option], error
         if o.default not in [c.value for c in row.choices]:
             errors.append(f"{what}: the default {o.default!r} (what the console does) is not one of the choices")
     row.strict = row.kind == "choice" and not row.list_name
+    if o is not None and o.type == "int" and row.strict and row.choices:
+        # the row's choices are the one list of the values (review of 2026-12-20): the range follows them
+        values = [int(c.value) for c in row.choices if c.value.lstrip("-").isdigit()]
+        if values and (o.min, o.max) != (min(values), max(values)):
+            errors.append(f"{what}: {o.key}'s min and max ({o.min} to {o.max}) are not its choices' "
+                          f"({min(values)} to {max(values)})")
     if row.kind == "slider":
         row.lo, row.hi, row.step = (_int(d.get(k), f"{what}: {k}", errors) for k in ("lo", "hi", "step"))
         row.unit = d.get("unit", "")

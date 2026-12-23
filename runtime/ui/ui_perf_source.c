@@ -3,6 +3,8 @@
 
 #include "backend/gfx_perf.h"
 #include "base/mem_account.h"
+#include "base/step_rate.h"
+#include "base/step_settings.h"
 #include "platform/platform.h"
 
 static int frames(PerfFrame *out, int cap) { return perf_frames_copy(out, cap); }
@@ -20,8 +22,15 @@ static int ram(uint64_t *process, uint64_t *used, uint64_t *total) {
     return m.ram_total != 0;
 }
 
+// Pictures a second the game is asked for now: the frame rate cap's in a match (realtime may run it at fewer: the monitor
+// says so by its colours), at most 60 elsewhere, where the game keeps its own steps.
+static int pace(void) {
+    int cap = step_settings_cap();
+    return cap < STEP_RATE_NOMINAL || step_rate_in_match() ? cap : STEP_RATE_NOMINAL;
+}
+
 const UiPerfSource *ui_perf_source(void) {
     static const UiPerfSource s = {frames,          gpu_ms, pipelines, counters, ma_gpu_memory, ram,
-                                   plat_process_cpu_ns, plat_cpu_count};
+                                   plat_process_cpu_ns, plat_cpu_count, pace};
     return &s;
 }

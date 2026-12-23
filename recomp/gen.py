@@ -52,6 +52,7 @@ import os
 import re
 import sys
 import time
+from bisect import bisect_left
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
@@ -69,16 +70,12 @@ import layout as layout_mod  # noqa: E402
 import nso  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
+import sites  # noqa: E402
 from layout import GENERATED_MARKER, LayoutError  # noqa: E402
 from lifter import hx  # noqa: E402
 from module import Module  # noqa: E402
 from versions import (  # noqa: E402
-    DRAW_SKIP_SITES,
-    FRAME_LIMITERS,
-    SCENE_SCALE_GATES,
-    STEP_SCALE_SITES,
-    STEP_TICK_BYPASSES,
-    STEP_TICK_SITES,
+    VERSIONS,
     VersionError,
     detect,
     marked_loops,
@@ -320,10 +317,13 @@ def partition(est, max_fns, max_bytes, big_fn):
 class Emitter:
     """C for the functions of one module. starts is the set of every function start of the module."""
 
-    def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None):
+    def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, rows=None):
+        """rows: the module's rows of the site tables (recomp/sites.py rows; None: those of its build id)."""
         self.mod = mod
         self.starts = starts
         self.patched = dict(patched or {})   # {address: (set index, [replacement words])} (recomp/patches.py)
+        rows = sites.rows(getattr(mod.exe, 'build_id', '')) if rows is None else rows
+        sites.check(mod, starts, self.patched, rows)   # every row checked (recomp/sites.py)
         self.spins = spins or {}       # {spin wait back-edge: its head} (recomp/patches.py `spin`)
         self.reg_locals = reg_locals   # recomp/regs.py: registers per function in C locals
         self.kept = regs.CALLEE_SAVED if callee_saved else frozenset()   # not reloaded after a call
@@ -331,31 +331,13 @@ class Emitter:
         # Import wrappers are fixed at boot. Mark the lifted reader itself for a session enabled live.
         self.pad_readers = {mod.base + value for name, info, shndx, value, _ in mod.exe.syms
                             if shndx and (info & 15) == 2 and name.startswith('_ZN2nn3hid12GetNpadStateE')}
-        self.scale_gate = SCENE_SCALE_GATES.get(getattr(mod.exe, 'build_id', ''))
-        # Draw skip (recomp/versions.py DRAW_SKIP_SITES): where a step's choice is made, and the stretch of the
-        # frame's end a step without a picture passes by (where it leaves, where it comes back).
-        point, bypass = DRAW_SKIP_SITES.get(getattr(mod.exe, 'build_id', ''), (None, None))
-        self.skip_point = None if point is None else mod.base + point
-        self.skip_bypass = None if bypass is None else (mod.base + bypass[0], mod.base + bypass[1])
-        limiter = FRAME_LIMITERS.get(getattr(mod.exe, 'build_id', ''))
-        self.limiter = None if limiter is None else mod.base + limiter[0]
-        self.limiter_rate = None if limiter is None else mod.base + limiter[1]
-        self.step_scale = frozenset(mod.base + s for s in STEP_SCALE_SITES.get(getattr(mod.exe, 'build_id', ''), ()))
-        # Step counters of the match (recomp/versions.py STEP_TICK_SITES): an add or sub of an immediate that counts a
-        # step; on a step that begins no game step (above 60 steps a second) the same instruction with immediate 0.
-        # doc: docs/dev/reference/frame-pipeline.md#step-counters
-        for off in STEP_TICK_SITES.get(getattr(mod.exe, 'build_id', ''), ()):
-            a = mod.base + off
-            w = mod.word(a)
-            if w & 0x1F800000 != 0x11000000 or not (w >> 10) & 0xFFF:
-                raise patches.PatchError(f'{a:#x}: a step counter must be an add or sub of an immediate ({w:08x})')
-            if a in self.patched:
-                raise patches.PatchError(f'{a:#x}: a step counter that is also a patched site')
-            self.patched[a] = ('tick', [w & ~(0x1FFF << 10)])   # imm12 and its shift cleared: #0
-        # The same for a stretch of step-counting code: on a step that begins no game step, from the first instruction
-        # straight to the second (recomp/versions.py STEP_TICK_BYPASSES).
-        self.tick_bypass = {mod.base + leave: mod.base + rejoin
-                            for leave, rejoin in STEP_TICK_BYPASSES.get(getattr(mod.exe, 'build_id', ''), ())}
+        # The site tables' rows (recomp/sites.py): what is emitted at which instruction, one site at most each. A site
+        # with an alternative word is patched like a row of the patch table, under its own switch (Site.wrap).
+        self.sites = sites.emitted(mod, rows)
+        self.site_at = sorted(self.sites)
+        for a, s in self.sites.items():
+            if s.words:
+                self.patched[a] = (s, list(s.words))
         self.uses_patches = False
         self.stats = Counter()
         self.unsupported = Counter()
@@ -466,40 +448,14 @@ class Emitter:
         mod, starts = self.mod, self.starts
         insns = [mod.lift(a) for a in range(entry, end, 4)]
         labels, tables = self.scan(insns, entry, end)
-        # A step without a picture goes from one instruction of the frame's end straight to a later one (recomp/
-        # versions.py DRAW_SKIP_SITES): past the present and the acquire of the next window texture, the call that ends
-        # just before the second.
-        # doc: docs/dev/reference/frame-pipeline.md#steps-without-a-picture
-        skip_leave = skip_rejoin = None
-        if self.skip_bypass and entry <= self.skip_bypass[0] < end:
-            skip_leave, skip_rejoin = self.skip_bypass
-            if (not skip_leave < skip_rejoin < end or insns[(skip_leave - entry) // 4].kind != 'op'
-                    or insns[(skip_rejoin - entry) // 4 - 1].kind != 'bl'):
-                raise patches.PatchError(f'{skip_leave:#x}: expected the present stretch of the frame\'s end, from a '
-                                         f'plain instruction to the one after the call at {skip_rejoin - 4:#x}')
-            labels.add(skip_rejoin)
-        # Tick bypasses inside this function (recomp/versions.py STEP_TICK_BYPASSES): leave at a plain instruction,
-        # come back further on in the same function.
-        # doc: docs/dev/reference/frame-pipeline.md#step-counters
-        tick_leave = {}
-        for leave, rejoin in self.tick_bypass.items():
-            if entry <= leave < end:
-                if not leave < rejoin < end or insns[(leave - entry) // 4].kind != 'op' or leave in self.patched:
-                    raise patches.PatchError(f'{leave:#x}: a tick bypass must leave at a plain instruction and come '
-                                             f'back further on in its function ({rejoin:#x})')
-                tick_leave[leave] = rejoin
-                labels.add(rejoin)
-        # Keep the original test and both paths. Only the full-resolution choice may take
-        # the existing exit early. Never redirect a different instruction after an update.
-        # doc: docs/dev/reference/vi.md#native-render-resolution
-        scale_test = None
-        if self.scale_gate and entry <= mod.base + self.scale_gate[0] < end:
-            scale_test, leave = (mod.base + offset for offset in self.scale_gate)
-            check = insns[(scale_test - entry) // 4]
-            if (check.kind != 'bcond' or check.target != leave or not scale_test < leave < end
-                    or insns[(leave - entry) // 4].kind != 'ret'):
-                raise patches.PatchError(f'{scale_test:#x}: expected the scene scale test and its early return')
-            self.stats['scene_scale_gates'] += 1
+        # The sites in this function (recomp/sites.py; every row's shape was checked once for the module). A bypass
+        # leaves at a plain instruction for a later one of the same function under a run-time switch: its rejoin is
+        # a label, and an edge of the flags' and the registers' plans. picture: the function holds the bypass of a
+        # step without a picture.
+        here = {a: self.sites[a] for a in self.site_at[bisect_left(self.site_at, entry):bisect_left(self.site_at, end)]}
+        bypasses = [(a, s.rejoin) for a, s in here.items() if s.rejoin is not None]
+        labels.update(rejoin for _, rejoin in bypasses)
+        picture = any(s.picture for s in here.values())
         trace = frame_link_sites(mod, entry, end, insns, lambda: self.flow(insns, entry, end, tables))
         if trace:
             self.stats['frame_link_loops'] += 1
@@ -518,12 +474,8 @@ class Emitter:
         local = not all_labels
         spill, reload, reload_call = (regs.SPILL, regs.RELOAD, regs.RELOAD_CALL) if local else ('', '', '')
         succ = self.flow(insns, entry, end, tables) if local else None
-        if local and skip_leave is not None:
-            # the flags' and the registers' plans see the edge
-            succ[(skip_leave - entry) // 4].append((skip_rejoin - entry) // 4)
-        if local:
-            for leave, rejoin in tick_leave.items():
-                succ[(leave - entry) // 4].append((rejoin - entry) // 4)
+        for leave, rejoin in bypasses if local else ():
+            succ[(leave - entry) // 4].append((rejoin - entry) // 4)   # the flags' and the registers' plans see it
         fp = self.flag_plan(insns, entry, end, tables, succ) if local else None
         if fp and fp.used:
             self.stats['local_flag_functions'] += 1
@@ -580,8 +532,8 @@ class Emitter:
             return f'{spill}{code}{reload}' if regs.ESCAPE.search(code) else code
 
         def patch(i, ins, a):
-            """if (switch) { replacement } else { original } for a patched site (recomp/patches.py); a step counter's
-            switch is a step that begins no game step (STEP_TICK_SITES)."""
+            """if (switch) { replacement } else { original } for a patched site (recomp/patches.py); a site with an
+            alternative word (recomp/sites.py) wraps the two its own way."""
             k, words = self.patched[a]
             if ins.kind not in ('op', 'bl'):
                 raise patches.PatchError(f'{a:#x}: patched instruction is a {ins.kind}')
@@ -594,11 +546,9 @@ class Emitter:
                 else:
                     raise patches.PatchError(f'{a:#x}: replacement word {w:08x} is a {r.kind}')
             orig = op(i, ins.code) if ins.kind == 'op' else call(ins.target, a)
-            if k == 'tick':
-                # doc: docs/dev/reference/frame-pipeline.md#step-counters
-                self.stats['step_tick_sites'] += 1
-                return (f'    {{ extern int rt_step_tick; if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED)) '
-                        f'{{ {" ".join(repl)} }} else {{ {orig} }} }}')
+            if isinstance(k, sites.Site):
+                self.stats[k.stat] += 1
+                return k.wrap(" ".join(repl), orig)
             self.uses_patches = True
             self.stats['patched_sites'] += 1
             return f'    if (rt_patch_on[{k}]) {{ {" ".join(repl)} }} else {{ {orig} }}'
@@ -624,37 +574,14 @@ class Emitter:
                         'frame_link_input();')
             if trace and i == trace[0]:
                 emit(i, '    if (RT_FRAME_LINK_ON()) frame_link_step();')
-            if a == self.limiter:
-                # doc: docs/dev/reference/frame-pipeline.md#step-clock
-                if i:
-                    raise patches.PatchError(f'{a:#x}: the frame limiter is not a function start')
-                emit(i, '    { extern int frame_limiter_step(void *); '
-                        f'if (frame_limiter_step((void *)(uintptr_t){hx(self.limiter_rate)})) {{ {spill}return; }} }}')
-                self.stats['frame_limiters'] += 1
-            if a == self.skip_point:
-                emit(i, '    { extern void draw_skip_point(void); draw_skip_point(); }')
-                self.stats['draw_skip_sites'] += 1
-            if a in tick_leave:
-                # A step that begins no game step passes the step-counting stretch by.
-                # doc: docs/dev/reference/frame-pipeline.md#step-counters
-                emit(i, '    { extern int rt_step_tick; '
-                        f'if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED)) {{ goto L_{tick_leave[a]:x}; }} }}')
-                self.stats['step_tick_bypasses'] += 1
-            if a == skip_leave:
-                # A step without a picture: recorded and submitted as a frame, never presented.
-                # doc: docs/dev/reference/frame-pipeline.md#steps-without-a-picture
-                emit(i, '    { extern int rt_draw_skip; '
-                        f'if (__atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE)) {{ goto L_{skip_rejoin:x}; }} }}')
-                self.stats['draw_skip_sites'] += 1
+            site = here.get(a)   # recomp/sites.py: a line before the instruction, or its C rewritten
+            if site and site.before:
+                emit(i, site.before(spill))
+                self.stats[site.stat] += 1
             code = ins.code
-            if a in self.step_scale:
-                # The game-speed float stored times what a step is worth at the current step rate.
-                # doc: docs/dev/reference/frame-pipeline.md#step-rate
-                if k != 'op' or a in self.patched or len(re.findall(r'ST32\(ea, VS32\(\d+\)\)', code or '')) != 1:
-                    raise patches.PatchError(f'{a:#x}: expected the store of the game-speed float (str sN, [xM])')
-                code = ('{ extern uint32_t step_rate_scale_bits(uint32_t); '
-                        + re.sub(r'ST32\(ea, (VS32\(\d+\))\)', r'ST32(ea, step_rate_scale_bits(\1))', code) + ' }')
-                self.stats['step_scale_sites'] += 1
+            if site and site.store:
+                code = site.store(code)
+                self.stats[site.stat] += 1
             if a in self.patched:
                 emit(i, patch(i, ins, a))
             elif k == 'op':
@@ -672,13 +599,13 @@ class Emitter:
                     # The barrier makes every pass reload memory, as the guest does.
                     j = f'__asm__ volatile("" ::: "memory"); {j}'
                     self.stats['loop_barriers'] += 1
-                if a == scale_test:
-                    emit(i, '    if (__atomic_load_n(&rt_scene_scale_fixed, __ATOMIC_ACQUIRE) || '
-                         f'({fx(i, ins.cond)})) {{ {j} }}')
+                if site and site.gate:
+                    emit(i, f'    if ({site.gate(fx(i, ins.cond))}) {{ {j} }}')
+                    self.stats[site.stat] += 1
                 elif trace and i == trace[1]:
                     # The game's draw edge of a step without a picture is a skip for the frame link: no picture id.
                     drawn = 'frame_link_draw();'
-                    if skip_leave is not None:
+                    if picture:
                         drawn = ('{ extern int rt_draw_skip; if (__atomic_load_n(&rt_draw_skip, __ATOMIC_ACQUIRE)) '
                                  'frame_link_skip(); else frame_link_draw(); }')
                     on_taken, on_fall = (drawn, 'frame_link_skip();') if trace[2] else ('frame_link_skip();', drawn)
@@ -802,11 +729,12 @@ def _retry(fn, *args):
 _W = {}  # worker state: 'mods' {name: (path, base)}, 'starts' {name: sorted array}, 'emitters' {name: Emitter}
 
 
-def _worker_init(mods, starts, table, opts):
+def _worker_init(mods, starts, table, opts, rows):
     _W['mods'] = mods
     _W['starts'] = starts
     _W['patches'] = table
     _W['opts'] = opts   # Emitter keyword arguments
+    _W['rows'] = rows   # {module: its rows of the site tables}, as the driver checked them
     _W['emitters'] = {}
 
 
@@ -817,7 +745,8 @@ def _emitter(name):
         mod = Module(name, path, base)
         e = _W['emitters'][name] = Emitter(mod, set(_W['starts'][name].tolist()),
                                            _W['patches'].for_module(name, base),
-                                           spins=_W['patches'].spins_for(name, base), **_W['opts'])
+                                           spins=_W['patches'].spins_for(name, base), rows=_W['rows'][name],
+                                           **_W['opts'])
     return e
 
 
@@ -889,6 +818,9 @@ def parse_args(argv=None):
     ap.add_argument('--modules', default='', help='--exefs: comma-separated; default: every module of the ExeFS')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--limit', type=int, default=0, help='emit only the first N functions of each module')
+    ap.add_argument('--no-sites', action='store_true',
+                    help='lift an NRO of no supported version without the site tables of recomp/versions.py (a '
+                         'survey: its frame-rate and scene-scale sites left out); without it such an NRO is refused')
     ap.add_argument('--chunk-fns', type=int, default=3000, help='functions per chunk at most')
     ap.add_argument('--chunk-bytes', type=int, default=3000000, help='estimated bytes of C per chunk')
     ap.add_argument('--big-fn', type=int, default=300000,
@@ -947,6 +879,20 @@ def plan_modules(args):
     return [(entry, args.module)], existing, fresh, version
 
 
+def nro_rows(build_id):
+    """An NRO lifted into the layout's NRO slot is a supported version's, with a row in every site table: otherwise
+    its frame-rate and scene-scale sites would be left out without a word (PatchError saying what to add)."""
+    known = {v.nro_build_id: v for v in VERSIONS}
+    if build_id not in known:
+        names = ', '.join(f'{v.name} {v.nro_build_id}' for v in VERSIONS)
+        raise patches.PatchError(f'NRO build id {build_id} is not the NRO of a supported version ({names}): add the '
+                                 'version and its sites to recomp/versions.py, or lift it with --no-sites')
+    lacking = sites.missing(sites.rows(build_id))
+    if lacking:
+        raise patches.PatchError(f'recomp/versions.py has no {", ".join(lacking)} row for the NRO of '
+                                 f'{known[build_id].name} ({build_id}): add them')
+
+
 def main(argv=None):
     args = parse_args(argv)
     opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust}
@@ -978,12 +924,20 @@ def main(argv=None):
         mod = Module(name, path, base)
         try:
             patches.check(table, mod, name)
+            if entry.kind == 'nro' and not args.no_sites:
+                nro_rows(mod.exe.build_id)
+            rows = sites.rows(mod.exe.build_id)
         except patches.PatchError as e:
-            print(f'gen: {e}', file=sys.stderr)
+            print(f'gen: {name}: {e}', file=sys.stderr)
             return 1
         starts, dstats = discover(mod)
         est = estimate_sizes(mod, starts)
         abs_starts = mod.lo + starts * 4
+        try:   # every site row, before a worker writes anything (recomp/sites.py)
+            sites.check(mod, set(abs_starts.tolist()), table.for_module(name, base), rows)
+        except patches.PatchError as e:
+            print(f'gen: {name}: {e}', file=sys.stderr)
+            return 1
         n = len(starts) if not args.limit else min(args.limit, len(starts))
         ends = np.append(abs_starts[1:], mod.hi)
         chunks = partition(est[:n], args.chunk_fns, args.chunk_bytes, args.big_fn)
@@ -997,7 +951,8 @@ def main(argv=None):
         # the input file's SHA-256: for an NRO it is what nn::ro is handed at run time, which the runtime compares
         # with the module it was built with (docs/dev/reference/nro-module.md#the-lifted-module-and-its-hash)
         sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        info[name] = {'entry': entry, 'build_id': mod.exe.build_id, 'sha256': sha, 'lo': mod.lo, 'hi': mod.hi,
+        info[name] = {'entry': entry, 'build_id': mod.exe.build_id, 'rows': rows, 'sha256': sha, 'lo': mod.lo,
+                      'hi': mod.hi,
                       'emitted': abs_starts[:n].tolist(), 'chunks': len(chunks), 'discover': dstats,
                       'discover_seconds': time.perf_counter() - t, 'moddir': moddir}
         print(f'{name}: {mod.kind} at {base:#x}, {dstats["functions"]} functions ({dstats["seeds"]} seeds, '
@@ -1014,7 +969,8 @@ def main(argv=None):
     # chunk forever (mkw-recomp #506); the executor raises BrokenProcessPool and the run fails with its error.
     ctx = mp.get_context('spawn')
     with ProcessPoolExecutor(max(1, args.jobs), mp_context=ctx, initializer=_worker_init,
-                             initargs=(paths, starts_abs, table, opts)) as pool:
+                             initargs=(paths, starts_abs, table, opts,
+                                       {name: d['rows'] for name, d in info.items()})) as pool:
         futures = [pool.submit(_emit_chunk, t) for _, t in tasks]
         try:
             for i, r in enumerate(f.result() for f in as_completed(futures)):
@@ -1032,6 +988,11 @@ def main(argv=None):
             print(f'gen: a worker process ended without its result (killed, out of memory or crashed; {done} of '
                   f'{len(tasks)} chunks done): {e}', file=sys.stderr)
             return 1
+        except patches.PatchError as e:   # a refusal inside a worker: the same line as the driver's own
+            for f in futures:
+                f.cancel()
+            print(f'gen: {e}', file=sys.stderr)
+            return 1
 
     for name, d in info.items():
         rs = sorted(results[name], key=lambda r: r['number'])
@@ -1041,24 +1002,12 @@ def main(argv=None):
         for r in rs:
             stats.update(r['stats'])
             unsupported.update(r['unsupported'])
-        if not args.limit and stats['scene_scale_gates'] != int(d['build_id'] in SCENE_SCALE_GATES):
-            print(f'{name}: the scene scale check is missing or ambiguous', file=sys.stderr)
-            return 1
-        if not args.limit and stats['frame_limiters'] != int(d['build_id'] in FRAME_LIMITERS):
-            print(f'{name}: the frame limiter (recomp/versions.py FRAME_LIMITERS) was not found', file=sys.stderr)
-            return 1
-        skip_point, skip_bypass = DRAW_SKIP_SITES.get(d['build_id'], (None, None))
-        if not args.limit and stats['draw_skip_sites'] != (skip_point is not None) + (skip_bypass is not None):
-            print(f'{name}: a draw-skip site (recomp/versions.py DRAW_SKIP_SITES) was not found', file=sys.stderr)
-            return 1
-        if not args.limit and stats['step_scale_sites'] != len(STEP_SCALE_SITES.get(d['build_id'], ())):
-            print(f'{name}: a game-speed store (recomp/versions.py STEP_SCALE_SITES) was not found', file=sys.stderr)
-            return 1
-        if not args.limit and (stats['step_tick_sites'] != len(STEP_TICK_SITES.get(d['build_id'], ())) or
-                               stats['step_tick_bypasses'] != len(STEP_TICK_BYPASSES.get(d['build_id'], ()))):
-            print(f'{name}: a step counter (recomp/versions.py STEP_TICK_SITES, STEP_TICK_BYPASSES) was not found',
-                  file=sys.stderr)
-            return 1
+        # Every checked row emitted where it is (recomp/sites.py): a difference is the generator's fault.
+        for stat, want in ({} if args.limit else sites.expected(d['rows'])).items():
+            if stats[stat] != want:
+                print(f'gen: {name}: {stats[stat]} {stat} emitted, recomp/versions.py has {want}: a generator fault '
+                      '(the rows passed recomp/sites.py); nothing was written beside the chunks', file=sys.stderr)
+                return 1
         if not args.limit and stats['frame_link_loops'] != len(marked_loops(d['build_id'])):
             print(f'{name}: frame-link loop could not be identified; check the counted pass and draw edge '
                   'before using this trace for latency measurements', file=sys.stderr)
@@ -1106,6 +1055,16 @@ def main(argv=None):
                 'draw_skip_sites': stats['draw_skip_sites'],
                 'frame_limiters': stats['frame_limiters'],
                 'step_scale_sites': stats['step_scale_sites'],
+                'step_seconds_sites': stats['step_seconds_sites'],
+                'step_frame_sites': stats['step_frame_sites'],
+                'sound_gain_sites': stats['sound_gain_sites'],
+                'layer_shape_sites': stats['layer_shape_sites'],
+                'layer_rect_sites': stats['layer_rect_sites'],
+                'layer_side_sites': stats['layer_side_sites'],
+                'hud_width_sites': stats['hud_width_sites'],
+                'pane_scale_sites': stats['pane_scale_sites'],
+                'movie_draw_sites': stats['movie_draw_sites'],
+                'banner_text_sites': stats['banner_text_sites'],
                 'step_tick_sites': stats['step_tick_sites'],
                 'step_tick_bypasses': stats['step_tick_bypasses'],
                 'unsupported': stats['unsupported'],

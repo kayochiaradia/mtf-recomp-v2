@@ -88,7 +88,8 @@ int plat_process_run(const char *const *argv, const char *cwd, char *out, size_t
     X(XSelectInput) X(XPending) X(XNextEvent) X(XInternAtom) X(XSetWMProtocols) X(XGetWindowAttributes) X(XFlush)      \
     X(XDefaultScreen) X(XRootWindow) X(XDisplayWidth) X(XDisplayHeight) X(XBlackPixel) X(XLookupKeysym)                \
     X(XSendEvent) X(XChangeProperty) X(XCreateBitmapFromData) X(XCreatePixmapCursor) X(XFreePixmap)                    \
-    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor) X(XGetWindowProperty) X(XFree) X(XMoveResizeWindow) X(XPeekEvent)
+    X(XDefineCursor) X(XUndefineCursor) X(XFreeCursor) X(XGetWindowProperty) X(XFree) X(XMoveResizeWindow) X(XPeekEvent) \
+    X(XGetAtomName)
 static struct {
     void *lib;
 #define X(f) __typeof__(f) *f;
@@ -275,12 +276,71 @@ static int prop_longs(Display *d, Window win, const char *name, Atom type, long 
     return k;
 }
 
+// ---- the monitors: RandR 1.5's, from libXrandr.so.2 (its header is not needed to build: this is its public struct).
+// A change of mode would outlive a crash of the game here (X11 has no "for this process only"), so there is none.
+// doc: docs/dev/reference/window.md#the-monitor
+typedef struct {
+    Atom name;
+    Bool primary, automatic;
+    int noutput, x, y, width, height, mwidth, mheight;
+    XID *outputs;
+} RandrMonitor;
+typedef RandrMonitor *(*RandrGet)(Display *, Window, Bool, int *);
+typedef void (*RandrFree)(RandrMonitor *);
+typedef struct { PlatMonitor m; int x, y; } Placed;
+
+static int monitors_of(Display *d, Placed *out, int cap) {
+    static void *lib;
+    if (!lib && !(lib = plat_lib_open("libXrandr.so.2"))) return 0;
+    RandrGet get = (RandrGet)plat_lib_sym(lib, "XRRGetMonitors");
+    RandrFree release = (RandrFree)plat_lib_sym(lib, "XRRFreeMonitors");
+    int n = 0, k = 0;
+    RandrMonitor *all = get && release ? get(d, xl.XRootWindow(d, xl.XDefaultScreen(d)), True, &n) : NULL;
+    for (int i = 0; all && i < n && k < cap; i++) {
+        char *name = xl.XGetAtomName(d, all[i].name);
+        Placed *p = &out[k++];
+        *p = (Placed){.m = {.width = all[i].width, .height = all[i].height}, .x = all[i].x, .y = all[i].y};
+        snprintf(p->m.id, sizeof p->m.id, "%s", name ? name : "");
+        snprintf(p->m.name, sizeof p->m.name, "%s", name ? name : "");
+        if (name) xl.XFree(name);
+    }
+    if (all) release(all);
+    return k;
+}
+
+int plat_monitor_list(PlatMonitor *out, int cap) {
+    char why[128];
+    Display *d = xlib_load(why, sizeof why) ? xl.XOpenDisplay(NULL) : NULL;
+    Placed all[16];
+    int n = d ? monitors_of(d, all, 16) : 0;
+    if (d) xl.XCloseDisplay(d);
+    if (n > cap) n = cap;
+    for (int i = 0; i < n; i++) out[i] = all[i].m;
+    return n;
+}
+
+int plat_monitor_modes_supported(void) { return 0; }
+int plat_monitor_modes(const char *id, PlatMode *out, int cap) { return (void)id, (void)out, (void)cap, 0; }
+
+static char g_open_on[64];   // the monitor windows go on ("": the window manager's choice)
+void plat_window_open_on(const char *monitor) { snprintf(g_open_on, sizeof g_open_on, "%s", monitor ? monitor : ""); }
+
+static int monitor_at(Display *d, const char *id, Placed *out) {
+    Placed all[16];
+    int n = id && id[0] ? monitors_of(d, all, 16) : 0;
+    for (int i = 0; i < n; i++)
+        if (!strcmp(all[i].m.id, id)) return *out = all[i], 1;
+    return 0;
+}
+
 // The desktop's work area (EWMH _NET_WORKAREA of the first desktop; else the screen) and the frame the window manager
 // puts around w (_NET_FRAME_EXTENTS: left, right, top, bottom; none known before it is mapped).
 static void work_of(Display *d, Window w, long area[4], long frame[4]) {
     int scr = xl.XDefaultScreen(d);
     if (prop_longs(d, xl.XRootWindow(d, scr), "_NET_WORKAREA", XA_CARDINAL, area, 4) < 4 || area[2] <= 0 || area[3] <= 0)
         area[0] = area[1] = 0, area[2] = xl.XDisplayWidth(d, scr), area[3] = xl.XDisplayHeight(d, scr);
+    Placed on;   // X11 has no work area of one monitor: the chosen one's whole rectangle
+    if (monitor_at(d, g_open_on, &on)) area[0] = on.x, area[1] = on.y, area[2] = on.m.width, area[3] = on.m.height;
     frame[0] = frame[1] = frame[2] = frame[3] = 0;
     if (w) prop_longs(d, w, "_NET_FRAME_EXTENTS", XA_CARDINAL, frame, 4);
 }
@@ -448,7 +508,8 @@ int plat_window_vk_surface(PlatWindow *w, void *instance, void *get_proc, uint64
     *surface = (uint64_t)s;
     return 1;
 }
-int plat_window_fullscreen(PlatWindow *w, int on) {
+int plat_window_fullscreen(PlatWindow *w, int on, PlatMode mode) {
+    (void)mode;   // never asked for here: plat_monitor_modes_supported
     if (!w || !!on == w->fullscreen) return 1;
     XEvent e = {0};   // the window manager's _NET_WM_STATE request (EWMH): 1 add, 0 remove
     e.xclient.type = ClientMessage, e.xclient.window = w->win, e.xclient.format = 32;
@@ -463,6 +524,17 @@ int plat_window_fullscreen(PlatWindow *w, int on) {
     w->moved = 0, w->quiet_ns = plat_now_ns() + 1000000000ull;   // the sizes of the change are the window manager's
     if (!on && w->later_w) place(w, w->later_w, w->later_h);       // a size chosen meanwhile
     w->later_w = w->later_h = 0;
+    return 1;
+}
+
+int plat_window_to_monitor(PlatWindow *w, const char *monitor) {
+    Placed on;
+    if (!w || !monitor_at(w->dpy, monitor, &on)) return 0;
+    plat_window_open_on(monitor);
+    int full = w->fullscreen;
+    if (full) plat_window_fullscreen(w, 0, (PlatMode){0});
+    place(w, w->w, w->h);
+    if (full) plat_window_fullscreen(w, 1, (PlatMode){0});
     return 1;
 }
 

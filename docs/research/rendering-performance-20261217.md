@@ -498,7 +498,7 @@ F adds [early submission](../dev/reference/vk-backend.md#early-submission) to E.
 can hand the first completed passes to the GPU while it records the rest. This addresses a dependency
 between two stages of each picture. Only the last submission signals completion. Each part gets its own
 mirror refresh and timestamps. An early part cannot contain an outstanding CPU-visible store.
-The opt-out is `--vk-first-submit-draws 0`.
+The opt-out is `--vk-submit-draws 0` (named `--vk-first-submit-draws` then).
 
 Same introduction, time source and +25 to +250 interval as above. Change only the threshold, using
 the same F binary and warming inputs each time. The GPU column sums execution of both parts.

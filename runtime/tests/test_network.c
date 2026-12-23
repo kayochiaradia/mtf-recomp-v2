@@ -1,6 +1,7 @@
 // Network IPC tests use a synthetic process and ephemeral loopback ports.
 #include <string.h>
 #include "selftest.h"
+#include "base/cfg.h"
 #include "services/services.h"
 
 static IpcObject *child(IpcObject *parent, int cmd, IpcRequest *q) {
@@ -382,7 +383,197 @@ static void ssl(Cpu *c) {
     CHECK_EQ(word(&s,0),0);
     ipc_object_unref(root);
 }
+// Exercise both ends through IPC, using two loopback addresses and no external interfaces.
+static void private_room(IpcObject *host, IpcObject *guest, uint64_t ptr) {
+    uint8_t args[192] = {0};
+    IpcRequest q = {.in = args, .in_size = sizeof args, .nx = 1, .nb = 1};
+    IpcResponse s;
+    CHECK_EQ(st_call(host, 200, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 300, &q, &s), 0);
+    q.x[0] = (IpcBuf){ptr, 97};
+    args[84] = 77;
+    args[170] = 3;
+    CHECK_EQ(st_call(host, 203, &q, &s), R_MODULE(203, 96));
+    q.x[0].size = 12;
+    const uint8_t entry[12] = {2, 0, 0, 127, 2, 1, 127, 0, 0, 2};
+    memcpy((void *)(uintptr_t)ptr, entry, sizeof entry);
+    CHECK_EQ(st_call(host, 203, &q, &s), 0);
+    q.b[0] = (IpcBuf){ptr, 0x480};
+    CHECK_EQ(st_call(guest, 102, &q, &s), 0);
+    CHECK_EQ(s.out[0], 0);
+    args[24] = 77;
+    args[100] = 2;
+    CHECK_EQ(st_call(guest, 103, &q, &s), 0);
+    CHECK_EQ(s.out[0], 1);
+    args[100] = 0;
+    args[170] = 0; // ConnectPrivate places the config eight bytes later than CreateNetworkPrivate.
+    args[178] = 3;
+    CHECK_EQ(st_call(guest, 303, &q, &s), 0);
+    memcpy(args, entry + 4, 6);
+    CHECK_EQ(st_call(host, 208, &q, &s), 0);
+    CHECK_EQ(st_call(host, 209, &q, &s), 0);
+    memcpy(args, entry, 4);
+    CHECK_EQ(st_call(host, 205, &q, &s), 0);
+    for (int i = 0; i < 100; i++) {
+        plat_sleep_ns(10000000);
+        st_call(guest, 0, &q, &s);
+        if (word(&s, 0) == 4) break;
+    }
+    CHECK_EQ(word(&s, 0), 4);
+    CHECK_EQ(st_call(guest, 3, &q, &s), 0);
+    CHECK_EQ(word(&s, 0), 5);
+    CHECK_EQ(st_call(host, 201, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 301, &q, &s), 0);
+}
+
+static void local_play(Cpu *c) {
+    const char *ip = cfg_str("lan-ip"), *peer = cfg_str("lan-peer");
+    uint64_t ptr = st_alloc(0x2000);
+    uint8_t *data = (void *)(uintptr_t)ptr;
+    uint8_t args[192] = {0};
+    IpcRequest q = {.in = args, .in_size = sizeof args, .send_pid = 1};
+    IpcResponse s;
+    IpcObject *root = ipc_service_open("ldn:u");
+    CHECK(root != NULL);
+    if (!root) return;
+    IpcObject *monitor = child(root, 1, &q);
+    CHECK_EQ(st_call(monitor, 0, &q, &s), 0);
+    ipc_object_unref(monitor);
+    IpcObject *host = child(root, 0, &q), *guest = child(root, 0, &q);
+    ipc_object_unref(root);
+    cfg_set("lan-ip", "127.0.0.1", "selftest");
+    cfg_set("lan-peer", "127.0.0.2", "selftest");
+    CHECK_EQ(st_call(host, 402, &q, &s), 0);
+    CHECK_EQ(st_call(host, 106, &q, &s), 0);
+    CHECK_EQ(st_call(host, 100, &q, &s), 0);
+    CHECK_EQ(s.ncopy, 1);
+    uint32_t h = s.copy[0];
+    CHECK_EQ(st_call(host, 200, &q, &s), 0);
+    CHECK_EQ(wait_event(c, h), 0);
+    st_svc(c, 0x16, 1, h);
+    CHECK_EQ(st_call(host, 202, &q, &s), R_MODULE(203, 96));
+    q.nx = 1;
+    q.x[0] = (IpcBuf){ptr, 385};
+    CHECK_EQ(st_call(host, 206, &q, &s), R_MODULE(203, 96));
+    memcpy(data, "room", 4);
+    q.x[0].size = 4;
+    CHECK_EQ(st_call(host, 206, &q, &s), 0);
+    args[138] = 4;
+    args[120] = 42;
+    args[140] = 9;
+    memcpy(args + 68, "player", 6);
+    CHECK_EQ(st_call(host, 202, &q, &s), 0);
+    CHECK(services_net_session_active());
+    CHECK_EQ(st_call(host, 2, &q, &s), 0);
+    CHECK_EQ(word(&s, 0), 0x7f000001);
+    CHECK_EQ(st_call(host, 5, &q, &s), 0);
+    CHECK_EQ(s.out[18], 4);
+    CHECK_EQ(st_call(host, 4, &q, &s), 0);
+    CHECK_EQ(s.out_size, 32);
+    cfg_set("lan-ip", "127.0.0.2", "selftest");
+    cfg_set("lan-peer", "127.0.0.1", "selftest");
+    CHECK_EQ(st_call(guest, 400, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 300, &q, &s), 0);
+    memset(args, 0, sizeof args);
+    args[100] = 1;
+    args[8] = 41;
+    q.nb = 1;
+    q.b[0] = (IpcBuf){ptr, 0x480};
+    CHECK_EQ(st_call(guest, 102, &q, &s), 0);
+    CHECK_EQ(s.out[0], 0);
+    args[8] = 42;
+    CHECK_EQ(st_call(guest, 102, &q, &s), 0);
+    CHECK_EQ(s.out[0], 1);
+    CHECK_EQ(data[103], 1);
+    CHECK(!memcmp(data + 620, "room", 4));
+    memset(args, 0, sizeof args);
+    q.x[0].size = 0x480;
+    CHECK_EQ(st_call(guest, 302, &q, &s), R_MODULE(203, 113));
+    args[116] = 9;
+    args[0] = 1;
+    CHECK_EQ(st_call(host, 207, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 302, &q, &s), R_MODULE(203, 67));
+    args[0] = 0;
+    CHECK_EQ(st_call(host, 207, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 302, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 0, &q, &s), 0);
+    CHECK_EQ(word(&s, 0), 5);
+    q.nb = 2;
+    q.b[1] = (IpcBuf){ptr + 0x480, 64};
+    CHECK_EQ(st_call(host, 101, &q, &s), 0);
+    CHECK_EQ(data[103], 2);
+    CHECK_EQ(data[0x488], 1);
+    CHECK_EQ(st_call(host, 101, &q, &s), 0);
+    CHECK_EQ(data[0x488], 0);
+    CHECK_EQ(st_call(guest, 304, &q, &s), 0);
+    for (int i = 0; i < 100 && data[103] != 1; i++) {
+        plat_sleep_ns(10000000);
+        st_call(host, 1, &q, &s);
+    }
+    CHECK_EQ(data[103], 1);
+    CHECK_EQ(st_call(host, 204, &q, &s), 0);
+    CHECK_EQ(st_call(host, 201, &q, &s), 0);
+    CHECK_EQ(st_call(guest, 301, &q, &s), 0);
+    private_room(host, guest, ptr);
+    CHECK_EQ(st_call(guest, 401, &q, &s), 0);
+    ipc_object_unref(guest);
+    ipc_object_unref(host);
+    CHECK(!services_net_session_active());
+    cfg_set("lan-ip", ip, "selftest");
+    cfg_set("lan-peer", peer, "selftest");
+}
+
+static void lan_request(Cpu *c) {
+    const char *ip = cfg_str("lan-ip"), *peer = cfg_str("lan-peer");
+    cfg_set("lan-ip", "127.0.0.1", "selftest");
+    cfg_set("lan-peer", "127.0.0.2", "selftest");
+    IpcObject *root = ipc_service_open("nifm:u");
+    uint32_t args[6] = {2};
+    IpcRequest q = {.in = (uint8_t *)args, .in_size = sizeof args, .send_pid = 1};
+    IpcResponse s;
+    IpcObject *general = child(root, 5, &q);
+    IpcObject *req = child(general, 4, &q);
+    args[0] = 1;
+    CHECK_EQ(st_call(req, 11, &q, &s), 0);
+    CHECK_EQ(st_call(req, 4, &q, &s), 0);
+    CHECK_EQ(st_call(req, 4, &q, &s), 0);
+    CHECK_EQ(st_call(req, 0, &q, &s), 0);
+    CHECK_EQ(word(&s, 0), 3);
+    CHECK_EQ(st_call(general, 22, &q, &s), 0);
+    CHECK_EQ(s.out[0], 1);
+    CHECK_EQ(st_call(general, 12, &q, &s), 0);
+    CHECK_EQ(word(&s, 0), 0x0100007f);
+    CHECK_EQ(st_call(general, 15, &q, &s), 0);
+    CHECK_EQ(s.out_size, 22);
+    CHECK_EQ(s.out[1], 127);
+    CHECK_EQ(s.out[5], 255);
+    CHECK_EQ(st_call(req, 3, &q, &s), 0);
+    CHECK(!services_net_session_active());
+    cfg_set("lan-peer", "192.0.2.1", "selftest");
+    CHECK_EQ(st_call(req, 4, &q, &s), 0);
+    CHECK_EQ(st_call(req, 1, &q, &s), R_MODULE(110, 300));
+    ipc_object_unref(req);
+    ipc_object_unref(general);
+    ipc_object_unref(root);
+    cfg_set("lan-ip", ip, "selftest");
+    cfg_set("lan-peer", peer, "selftest");
+
+    IpcObject *ngc = ipc_service_open("ngc:u");
+    CHECK_EQ(st_call(ngc, 0, &q, &s), 0);
+    CHECK_EQ(word(&s, 0), 0);
+    uint64_t addr = st_alloc(32);
+    memcpy((void *)(uintptr_t)addr, "Guest", 6);
+    q.a[0] = (IpcBuf){addr, 6};
+    q.b[0] = (IpcBuf){addr+16, 6};
+    q.na = q.nb = 1;
+    CHECK_EQ(st_call(ngc, 1, &q, &s), 0);
+    CHECK_EQ(st_call(ngc, 2, &q, &s), 0);
+    CHECK(!memcmp((void *)(uintptr_t)(addr+16), "Guest", 6));
+    ipc_object_unref(ngc);
+}
+
 const SelfTest st_network[] = {
+    {"network-ldn", NULL, local_play}, {"network-lan", NULL, lan_request},
     {"network-nifm",NULL,nifm}, {"network-ntc",NULL,ntc}, {"network-sockets",NULL,sockets}, {"network-descriptors",NULL,descriptors},
     {"network-resolver",NULL,resolver}, {"network-ssl",NULL,ssl}, {NULL,NULL,NULL},
 };

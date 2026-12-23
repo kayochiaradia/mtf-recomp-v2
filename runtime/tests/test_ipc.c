@@ -67,6 +67,15 @@ static void t_ipc(Cpu *c) {
     CHECK_EQ((w[2] >> 5) & 15, 1);
     uint32_t svc = w[3];
     CHECK_EQ(w[4], 0);                  // the result
+    // An invalid name still gets the fixed move slot. The SDK reads the error after that slot.
+    w = msg(c);
+    w[0] = 17;
+    w[1] = 2;
+    w[2] = w[3] = 0;
+    CHECK_EQ(st_svc(c, 0x21, 1, (uint64_t)sm), 0);
+    CHECK_EQ(w[2], 0x20);
+    CHECK_EQ(w[3], 0);
+    CHECK_EQ(w[4], 0x15 | 6 << 9);
     // CMIF request (type 4): Add(2, 3)
     w = msg(c);
     w[0] = 4;

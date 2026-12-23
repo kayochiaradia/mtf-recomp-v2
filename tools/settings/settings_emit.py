@@ -103,6 +103,8 @@ def c_source(t: Table) -> str:
                    f"{len(a.values)},\n     {c_str(a.help)}}},\n")
     if not t.aliases:
         out.append("    {0},\n")
+    names = ", ".join(c_str(c) for c in t.capabilities)
+    out.append(f"}};\n\nconst char *const CFG_CAPABILITY_NAMES[CFG_CAP_COUNT] = {{\n    {names},\n")
     naliases = "COUNT(ALIASES)" if t.aliases else "0"
     out.append("};\n\n#define COUNT(a) ((int)(sizeof(a) / sizeof(a)[0]))\n"
                "const CfgTable CFG_TABLE = {OPTIONS, COUNT(OPTIONS), ROWS, COUNT(ROWS), PAGES, COUNT(PAGES), "
@@ -290,6 +292,10 @@ def _user_row(r: Row, t: Table, en: dict[str, str]) -> str:
         facts.append(f"Shown when: {shown}.")
     if r.list_name == "gpus":
         facts.append("The menu also lists each GPU of this PC.")
+    if r.list_name == "displays":
+        facts.append("The menu also lists each monitor that is on.")
+    if r.list_name == "display-modes":
+        facts.append("The menu also lists the monitor's own modes.")
     if r.list_name == "controllers":
         facts.append("The menu also lists each controller connected.")
     if r.list_name == "window-size-now":

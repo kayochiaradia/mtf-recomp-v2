@@ -39,6 +39,9 @@
     "program": [
       "MTF Recomp.exe",
       "mtf-launcher"
+    ],
+    "args": [
+      "--play"
     ]
   },
   "saves": [
@@ -73,7 +76,7 @@
       "id": "fullscreen",
       "label": "Full screen",
       "group": "Display",
-      "help": "Fills the monitor the window is on, without a frame. Off shows the game in a window. F11 switches at any time.",
+      "help": "Fills the monitor the window is on. Off shows the game in a window. F11 switches at any time.",
       "choices": [
         {
           "label": "On",
@@ -90,6 +93,43 @@
       ],
       "defaults": {
         "fullscreen": "false"
+      }
+    },
+    {
+      "id": "fullscreen-mode",
+      "label": "Full-screen mode",
+      "group": "Display",
+      "help": "How full screen uses the monitor. A resolution with a refresh rate is exclusive full screen: the monitor switches to it while you play and goes back when you leave the game or open another program.",
+      "when": {
+        "fullscreen": "true"
+      },
+      "choices": [
+        {
+          "label": "Borderless",
+          "set": {
+            "fullscreen-mode": "\"borderless\""
+          }
+        }
+      ],
+      "defaults": {
+        "fullscreen-mode": "\"borderless\""
+      }
+    },
+    {
+      "id": "display",
+      "label": "Monitor",
+      "group": "Display",
+      "help": "The monitor the game opens on.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "display": "\"auto\""
+          }
+        }
+      ],
+      "defaults": {
+        "display": "\"auto\""
       }
     },
     {
@@ -178,6 +218,47 @@
       }
     },
     {
+      "id": "framegen",
+      "label": "Frame generation",
+      "group": "Display",
+      "help": "Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little delay to the controls, and small details can blur while they move. Works on any graphics card.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "framegen": "\"off\""
+          }
+        },
+        {
+          "label": "Automatic",
+          "set": {
+            "framegen": "\"auto\""
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "framegen": "\"2\""
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "framegen": "\"3\""
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "framegen": "\"4\""
+          }
+        }
+      ],
+      "defaults": {
+        "framegen": "\"off\""
+      }
+    },
+    {
       "id": "vrr",
       "label": "Display with VRR",
       "group": "Display",
@@ -226,7 +307,7 @@
         }
       ],
       "defaults": {
-        "game-speed": "\"per-frame\""
+        "game-speed": "\"realtime\""
       }
     },
     {
@@ -248,6 +329,12 @@
           }
         },
         {
+          "label": "72",
+          "set": {
+            "frame-rate-cap": "72"
+          }
+        },
+        {
           "label": "80",
           "set": {
             "frame-rate-cap": "80"
@@ -266,14 +353,79 @@
           }
         },
         {
+          "label": "100",
+          "set": {
+            "frame-rate-cap": "100"
+          }
+        },
+        {
           "label": "120",
           "set": {
             "frame-rate-cap": "120"
+          }
+        },
+        {
+          "label": "144",
+          "set": {
+            "frame-rate-cap": "144"
+          }
+        },
+        {
+          "label": "160",
+          "set": {
+            "frame-rate-cap": "160"
+          }
+        },
+        {
+          "label": "165",
+          "set": {
+            "frame-rate-cap": "165"
+          }
+        },
+        {
+          "label": "180",
+          "set": {
+            "frame-rate-cap": "180"
+          }
+        },
+        {
+          "label": "192",
+          "set": {
+            "frame-rate-cap": "192"
+          }
+        },
+        {
+          "label": "240",
+          "set": {
+            "frame-rate-cap": "240"
           }
         }
       ],
       "defaults": {
         "frame-rate-cap": "60"
+      }
+    },
+    {
+      "id": "background-30",
+      "label": "30 pictures per second in the background",
+      "group": "Display",
+      "help": "Draws at most 30 pictures per second while another window is active, so the graphics card works less. The game keeps its speed.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "background-30": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "background-30": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "background-30": "false"
       }
     },
     {
@@ -343,6 +495,41 @@
       ],
       "defaults": {
         "keep-awake": "true"
+      }
+    },
+    {
+      "id": "aspect-ratio",
+      "label": "Aspect ratio",
+      "group": "Graphics",
+      "help": "The shape of the picture. A wider one shows more of the court on both sides; menus and scores stay in the middle, and films keep black bars. Choose Resolution for the number of lines.",
+      "choices": [
+        {
+          "label": "Game original (16:9)",
+          "set": {
+            "aspect-ratio": "\"game\""
+          }
+        },
+        {
+          "label": "Automatic",
+          "set": {
+            "aspect-ratio": "\"auto\""
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "aspect-ratio": "\"21x9\""
+          }
+        },
+        {
+          "label": "32:9",
+          "set": {
+            "aspect-ratio": "\"32x9\""
+          }
+        }
+      ],
+      "defaults": {
+        "aspect-ratio": "\"game\""
       }
     },
     {
@@ -660,6 +847,52 @@
       }
     },
     {
+      "id": "background-mute",
+      "label": "Mute in the background",
+      "group": "Sound",
+      "help": "Silences the game while another window is active. The game keeps running.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "background-mute": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "background-mute": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "background-mute": "false"
+      }
+    },
+    {
+      "id": "only-ball-sounds",
+      "label": "Only ball and racket",
+      "group": "Sound",
+      "help": "Plays only the hits and bounces of the ball. Everything else goes silent.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "only-ball-sounds": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "only-ball-sounds": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "only-ball-sounds": "false"
+      }
+    },
+    {
       "id": "audio-output",
       "label": "Speakers",
       "group": "Sound",
@@ -692,6 +925,29 @@
       ],
       "defaults": {
         "audio-output": "\"auto\""
+      }
+    },
+    {
+      "id": "switch2-bluetooth",
+      "label": "Switch 2 controllers by Bluetooth",
+      "group": "Controls",
+      "help": "Finds a Pro Controller 2 or Joy-Con 2 without a cable. The first time, hold the controller's Sync button until its lights run; after that any of its buttons connects it. Leave this off without one: looking for them uses the same Bluetooth as other controllers.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "switch2-bluetooth": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "switch2-bluetooth": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "switch2-bluetooth": "false"
       }
     },
     {
@@ -744,6 +1000,88 @@
       ],
       "defaults": {
         "face-buttons": "\"label\""
+      }
+    },
+    {
+      "id": "stick-deadzone",
+      "label": "Stick dead zone",
+      "group": "Controls",
+      "help": "How far a stick must move before the game notices. Raise it if a character walks alone, lower it for a quicker response.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "stick-deadzone": "\"auto\""
+          }
+        },
+        {
+          "label": "0%",
+          "set": {
+            "stick-deadzone": "\"0\""
+          }
+        },
+        {
+          "label": "5%",
+          "set": {
+            "stick-deadzone": "\"5\""
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "stick-deadzone": "\"10\""
+          }
+        },
+        {
+          "label": "15%",
+          "set": {
+            "stick-deadzone": "\"15\""
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "stick-deadzone": "\"20\""
+          }
+        },
+        {
+          "label": "25%",
+          "set": {
+            "stick-deadzone": "\"25\""
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "stick-deadzone": "\"30\""
+          }
+        }
+      ],
+      "defaults": {
+        "stick-deadzone": "\"auto\""
+      }
+    },
+    {
+      "id": "dsu-motion",
+      "label": "Motion from another device",
+      "group": "Controls",
+      "help": "For a controller without a gyro, such as an Xbox one: takes the motion of a phone app or of a program such as DS4Windows or BetterJoy (DSU, or \"Cemuhook\", servers). A controller with its own gyro keeps it.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "dsu-motion": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "dsu-motion": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "dsu-motion": "false"
       }
     },
     {
@@ -1180,7 +1518,7 @@
       "id": "vk-pool-run-break",
       "label": "Shorten pool imports",
       "group": "Advanced",
-      "help": "On Windows, reserve game memory in smaller blocks so the graphics driver can import it faster during loading. Off by default.",
+      "help": "On Windows, reserve game memory in smaller blocks so the graphics driver can import it faster during loading.",
       "advanced": true,
       "choices": [
         {
@@ -1197,7 +1535,7 @@
         }
       ],
       "defaults": {
-        "vk-pool-run-break": "false"
+        "vk-pool-run-break": "true"
       }
     },
     {

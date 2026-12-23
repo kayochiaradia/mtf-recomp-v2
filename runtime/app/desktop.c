@@ -16,6 +16,7 @@
 #include <stdlib.h>
 
 #include "base/cfg.h"
+#include "base/cfg_facts.h"
 #include "base/cfg_hooks.h"
 #include "base/log.h"
 #include "input/input.h"
@@ -23,6 +24,7 @@
 #include "ui/ui_main.h"
 
 #define TICK_NS 250000000ull
+#define FACTS_NS 5000000000ull   // the window open this long: the engines' probes have answered
 #define LOGGED 12   // pointer and focus changes logged one by one; the rest are counted for the report
 
 // ---- the rules. doc: docs/dev/reference/window.md#the-pointer
@@ -76,7 +78,7 @@ void desktop_options(int *cursor_hide, int *keep_awake) {
 
 // ---- the thread's own state (the report reads it at exit, when the thread no longer matters)
 static struct {
-    int open, focused, hidden, awake, logged, said_unsupported;
+    int open, focused, hidden, awake, logged, said_unsupported, facts_saved;
     uint64_t opened_ns, open_total, last_ns;
     uint64_t hides_pad, hides_still, shown_moved, shown_rule, focus_taken, focus_lost, awake_ns;
 } d;
@@ -151,6 +153,7 @@ static void tick(uint64_t now) {
     focus(&w);
     pointer(&w, now);
     awake(&w, now);
+    if (!d.facts_saved && now - d.opened_ns >= FACTS_NS) d.facts_saved = 1, cfg_facts_save(cfg_main());
     d.last_ns = now;
 }
 

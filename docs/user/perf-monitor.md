@@ -25,8 +25,8 @@ While the settings menu is open the monitor shows only its top lines, at the top
 |---|---|
 | FPS | the frames per second |
 | Frame time | also the time of a frame and the "1% low" (the slowest 1% of the last 10 seconds' frames); the number turns amber or red when the game runs below its pace |
-| Graph | also the last four seconds of frame times; the dashed line is the game's pace (16.7 ms), a red dot a hitch |
-| Breakdown | also the graphics card's time per frame, pipelines built and draws left out in the last four seconds |
+| Graph | also the last four seconds of frame times; the dashed line is the pace the game aims for, a red dot a hitch |
+| Breakdown | also where a frame's time goes (renderer, graphics card, waits, time to the display), pipelines built and draws left out in the last four seconds |
 | Dev | also video memory, your PC's memory and processor use, the renderer's counts, and the version, processor, graphics card, driver and picture size |
 
 | FPS | Frame time | Graph |
@@ -39,8 +39,13 @@ While the settings menu is open the monitor shows only its top lines, at the top
 
 ## Reading it
 
-- The game aims at 60 frames a second. A steady 60 with a flat graph is the game as it should be. With V-Sync on and
-  a display slower than 60 Hz, the pace is the display's.
+- The colours and the dashed line follow the pace the game aims for: in a match your **frame rate cap**, in the menus
+  and films 60. With V-Sync on and a slower display, the pace is the display's.
+- **Renderer** and **GPU time** are each frame's work on the processor and on the graphics card, with their share of the
+  frame. Amber means that one is what holds the frame rate: for the graphics card, a lower picture size or upscaling
+  helps. When neither is amber and the rate is below the pace, the game's own work on the processor is the limit.
+- **Game waits for GPU** is time the game stood still for the graphics card. **Game to display** is how long a picture
+  takes from the game to your screen; your screen's own delay comes on top.
 - A red dot marks a late frame. Breakdown and Dev also mark intervals when the renderer had to build a pipeline
   or leave out a draw. **Pipelines built** counts new combinations of shaders and drawing settings made during
   rendering in the last four seconds. A shader translated at installation can be part of many such combinations.
@@ -50,7 +55,7 @@ While the settings menu is open the monitor shows only its top lines, at the top
   in use, of its total (Task Manager's "In use" is a little lower: it leaves out memory waiting to be written to disk);
   **CPU** is this program's share of your whole processor (100% would be every logical processor busy); **VRAM** is
   the video memory it uses, of what the graphics driver lets it use now (a little less than the card's size).
-- Some places show "-": the program does not measure those parts yet.
+- A "-" means there is no figure yet, for example in the first half second.
 
 ## What it costs
 

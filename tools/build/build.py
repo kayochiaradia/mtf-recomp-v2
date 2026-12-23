@@ -273,7 +273,8 @@ def build_kit(args, f: Flags, res: Path | None, root: Path) -> tuple[runtime_kit
     # user32: the window of the Vulkan back end (runtime/platform/win32/plat_win32_window.c); on Linux the X11 client
     # library is opened at run time (plat_linux_window.c), so a build needs only its headers
     # ws2_32 and iphlpapi: the game's sockets (runtime/platform/win32/plat_win32_socket.c)
-    win_libs = ["-lbcrypt", "-lole32", "-luser32", "-lws2_32", "-liphlpapi"]
+    # runtimeobject: Bluetooth LE through WinRT (runtime/platform/win32/plat_win32_ble.c)
+    win_libs = ["-lbcrypt", "-lole32", "-luser32", "-lws2_32", "-liphlpapi", "-lruntimeobject"]
     libs += win_libs if args.target == "windows" else ["-lpthread", "-lm", "-ldl"]
     link = [MARCH, "-g1"]
     if args.target == "windows":

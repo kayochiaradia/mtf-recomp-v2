@@ -129,6 +129,21 @@ uint64_t plat_audio_played(PlatAudio *a) {
 
 int plat_audio_period(PlatAudio *a) { return a->period; }
 
+int plat_audio_lost(PlatAudio *a) {
+    UINT32 pad;
+    if (IAudioClient_GetCurrentPadding(a->client, &pad) == AUDCLNT_E_DEVICE_INVALIDATED) return 1;
+    char why[128];
+    IMMDevice *dev = default_device(why, sizeof why);
+    if (!dev) return 0;   // no default device: this one plays until it fails
+    LPWSTR mine = NULL, other = NULL;
+    int lost = SUCCEEDED(IMMDevice_GetId(a->dev, &mine)) && SUCCEEDED(IMMDevice_GetId(dev, &other)) &&
+               wcscmp(mine, other) != 0;
+    CoTaskMemFree(mine);
+    CoTaskMemFree(other);
+    IMMDevice_Release(dev);
+    return lost;
+}
+
 void plat_audio_close(PlatAudio *a) {
     if (!a) return;
     if (a->client && a->started) IAudioClient_Stop(a->client);

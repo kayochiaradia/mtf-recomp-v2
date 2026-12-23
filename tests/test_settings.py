@@ -171,6 +171,13 @@ class TableTests(unittest.TestCase):
             table.load(text)
         return str(e.exception)
 
+    def test_an_int_choice_row_holds_the_one_list_of_values(self):
+        # the option's min and max follow the row's choices (frame-rate-cap: the rates live in the row alone)
+        slider = 'kind = "slider"\napplies = "live"\nlo = 1\nhi = 10\nstep = 1'
+        choice = 'kind = "choice"\napplies = "live"\nchoices = [{ value = "1" }, { value = "5" }, { value = "%s" }]'
+        self.assertIn("min and max (1 to 10) are not its choices' (1 to 9)", self.bad(slider, choice % "9"))
+        table.load(TABLE.replace(slider, choice % "10", 1))
+
     def test_refusals(self):
         self.assertIn("unknown fields", self.bad('kind = "slider"', 'kind = "slider"\ncolour = 1'))
         self.assertIn("is not one of the choices", self.bad('default = "a"', 'default = "c"'))

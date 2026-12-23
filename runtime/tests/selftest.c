@@ -25,16 +25,17 @@ extern const uint64_t synth_fn_count;
 
 #define WINDOW 0x100000ull   // the synthetic module's slot; the next WINDOW bytes are a free module slot (test_ro.c)
 
-extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_blob[],
-    st_network[], st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_audio[],
-    st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_fsr[], st_vk_xess[], st_vk_parts[], st_vk_temporal[], st_vk_scene[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
+extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_mods[], st_blob[],
+    st_network[], st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_dsu[],
+    st_switch2[], st_audio[], st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_fsr[], st_vk_xess[], st_framegen[], st_vk_parts[], st_vk_temporal[], st_vk_scene[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
     st_camera_math[], st_ui[], st_perf[], st_prof[], st_app[], st_present[], st_latency[], st_applet[], st_dispatch[], st_folders[], st_nvn_probe[], st_object_history[], st_step[], st_light[];
 // Run cpu-account before the many Vulkan device restarts fill the 512 ended-thread rows.
 // doc: docs/dev/reference/memory-budget.md#how-to-test-it
 static const SelfTest *const GROUPS[] = {st_network, st_base,  st_memory,   st_sync,     st_threads,  st_guest,       st_ipc,
-                                         st_fs,    st_blob,     st_saves,    st_services, st_system,      st_nfp,
-                                         st_amiibo, st_ro,      st_gfx,      st_input,    st_audio,       st_video,
-                                         st_account, st_vk,    st_vk_view, st_vk_dlss, st_vk_fsr, st_vk_xess, st_vk_parts,
+                                         st_fs,    st_mods,     st_blob,     st_saves,    st_services, st_system,      st_nfp,
+                                         st_amiibo, st_ro,      st_gfx,      st_input,    st_dsu,      st_switch2,
+                                         st_audio, st_video,
+                                         st_account, st_vk,    st_vk_view, st_vk_dlss, st_vk_fsr, st_vk_xess, st_framegen, st_vk_parts,
                                          st_vk_temporal, st_vk_scene, st_vk_pack, st_vk_pools, st_vk_prefetch,
                                          st_camera_math, st_settings, st_ui,    st_perf,     st_prof,     st_app,         st_present, st_latency,
                                          st_applet, st_dispatch, st_folders, st_nvn_probe, st_object_history, st_step, st_light};
@@ -112,6 +113,14 @@ uint32_t st_thread(Cpu *c, GuestFn fn, uint64_t arg, int prio, int core) {
     return h;
 }
 
+// 1: name is one of the names in list, separated by commas.
+static int named(const char *list, const char *name) {
+    size_t n = strlen(name);
+    for (const char *p = list; p; p = strchr(p, ','), p = p ? p + 1 : NULL)
+        if (!strncmp(p, name, n) && (p[n] == ',' || !p[n])) return 1;
+    return 0;
+}
+
 static void selftest_main_thread(Cpu *c) {
     uint64_t heap;
     // the heap the tests allocate from: svcSetHeapSize, as the SDK's first call does
@@ -130,7 +139,7 @@ static void selftest_main_thread(Cpu *c) {
     int ran = 0;
     for (unsigned gi = 0; gi < sizeof GROUPS / sizeof GROUPS[0]; gi++)
         for (const SelfTest *t = GROUPS[gi]; t->name; t++) {
-            if (g_only && *g_only && strcmp(g_only, t->name)) continue;
+            if (g_only && *g_only && !named(g_only, t->name)) continue;
             int before = st_failures, checks = st_checks;
             t->run(c);
             ran++;

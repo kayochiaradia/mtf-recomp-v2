@@ -81,16 +81,27 @@ swapchain image, then waits for the slot with nothing bound to that image (`wait
 
 1. The steady slot is the guest's present call plus the cost estimate plus 2 ms, held a tick after the previous
    picture's while the new target is no more than 4 ms earlier (jitter), so the grid does not chase the call jitter.
-2. At a known refresh of at least 120 Hz and guest interval 1, two or more refreshes fit in a game frame.
+2. Count the refreshes in a whole picture interval (the step period times the guest interval). At 60 steps/s
+   recovery needs two refreshes per picture. This takes 60 Hz at 30 fps and 120 Hz at 60 fps. Above 60 steps/s
+   recovery needs room for one refresh and the 0.25 ms phase trim. At 120 fps on a 164.55 Hz display that
+   leaves 2.26 ms between one refresh and the next picture target. A 1 ms miss can fit that gap. At 120 Hz
+   the same picture must stay on the grid. See [measurements](frame-pipeline.md#partial-refresh-headroom)
+   and the regression test `present-slot-rate`.
    The presenter keeps the steady target for an on-time picture. A late picture can go as soon as its GPU work
-   finishes and a monitor period has passed since the last issue. This also applies when a newer completed
-   picture takes the reservation. The GPU completion timestamp supplies readiness even if the present thread
-   observes it later. For slower or unknown refresh rates and other guest intervals, a picture takes the first
+   finishes and a monitor period has passed since the last issue. For pictures covering multiple steps, a
+   target less than a picture interval late shifts the phase by at most 0.25 ms. A single late call can otherwise turn
+   two 33 ms gaps into 50 and 16 ms (`frame-pipeline.md#frame-delivery-at-30-and-above-60`).
+   A replacement also waits at least one refresh after the last issue. The GPU completion timestamp supplies readiness even if the present thread
+   observes it later. For slower or unknown refresh rates, a picture takes the first
    point of that same grid at or after its readiness and after the previous slot plus one
    tick (less 0.25 ms). A late picture waits for the next grid point (one repeated picture); nothing accumulates,
-   because the grid is not moved by a miss and the next picture is back on it at once. A picture the spacing would
+   because the grid is not moved by a miss and the next picture is back on it at once. Above 60, if a picture
+   is already a full picture interval late and satisfies the previous slot's spacing, use its completion time.
+   Rounding up again can put every picture beyond the bound during a run of slow frames at 240
+   (`present-slot-rate`, [measurement](frame-pipeline.md#frame-delivery-at-30-and-above-60)). A picture the spacing would
    push a whole tick off the grid is not shown (expired) instead of leaving the whole stream one tick late.
-3. At the slot only one picture waits: the presenter takes the newest picture whose GPU work is done, at the first
+3. A change of session, step period or guest interval stops a newer picture from taking the old reservation.
+   At the slot the presenter takes the newest eligible picture whose GPU work is done, at the first
    look and again at each wake, and the older ones are replaced.
 
 Constants and their basis (all simulated, `present-slot-latency` and `present-slot-recovery`):

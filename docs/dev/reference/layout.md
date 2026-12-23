@@ -78,7 +78,8 @@ wherever there is room. The code is position-independent, so any base works.
 
 - `uv run python -m unittest discover -s tests` (`test_modules_layout.py`: order, alignment, slot sizes, the 2^39
   limit, every refusal of `place`, the marker in both outputs, NSO and NRO through one loader; `test_gen.py`: an NRO
-  lifted into its slot, a module alone matching the ExeFS run).
+  lifted into its slot, an NRO of no supported version refused without `--no-sites`, a module alone matching the
+  ExeFS run).
 - `uv run python recomp/nro.py FILE` and `uv run python recomp/nso.py FILE` print a module's segments and symbols.
 
 ## Known problems

@@ -68,6 +68,13 @@ uint32_t plat_thread_id(void) { return GetCurrentThreadId(); }
 void plat_yield(void) { SwitchToThread(); }
 void plat_thread_background(void) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
 
+int plat_power_full(void) {
+    PROCESS_POWER_THROTTLING_STATE s = {
+        .Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        .ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION};
+    return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s) != 0;
+}
+
 uint32_t plat_cpu_count(void) {
     DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     return n ? n : 1;
@@ -165,6 +172,23 @@ static void local_time_fields(const struct tm *tm, PlatLocalTime *o) {
 
 // The C runtime converts in the zone Windows is set to (or TZ when set). Windows names zones in words ("E. South
 // America Standard Time"), not abbreviations: the numeric form the IANA database itself uses for zones without one.
+int plat_zone_name(char out[36]) {
+    DYNAMIC_TIME_ZONE_INFORMATION info;
+    if (GetDynamicTimeZoneInformation(&info) == TIME_ZONE_ID_INVALID) return 0;
+    HMODULE icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!icu) return 0;
+    typedef int32_t (*Lookup)(const WCHAR *, int32_t, const char *, WCHAR *, int32_t, int32_t *);
+    Lookup lookup = (Lookup)(void *)GetProcAddress(icu, "ucal_getTimeZoneIDForWindowsID");
+    WCHAR result[36];
+    int32_t error = 0;
+    int n = lookup ? lookup(info.TimeZoneKeyName, -1, NULL, result, 36, &error) : 0;
+    FreeLibrary(icu);
+    if (error > 0 || n <= 0 || n >= 36) return 0;
+    for (int i = 0; i < n; i++) out[i] = (char)result[i];
+    out[n] = 0;
+    return 1;
+}
+
 int plat_local_time(int64_t unix_s, PlatLocalTime *o) {
     __time64_t t = unix_s;
     struct tm tm;
@@ -293,6 +317,14 @@ uint64_t plat_thread_cpu_ns(void) {
 uint64_t plat_process_cpu_ns(void) {
     FILETIME c, e, k, u;
     return GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u) ? filetime_ns(k, u) : 0;
+}
+
+int plat_machine_cpu_ns(uint64_t *busy, uint64_t *total) {
+    FILETIME idle, k, u, none = {0};
+    if (!GetSystemTimes(&idle, &k, &u)) return 0;
+    *total = filetime_ns(k, u);   // the kernel's time holds the idle time
+    *busy = *total - filetime_ns(idle, none);
+    return 1;
 }
 
 void plat_process_memory(uint64_t *now, uint64_t *peak) {

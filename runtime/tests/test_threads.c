@@ -12,12 +12,13 @@ typedef struct {
     uint64_t tls;
     uint32_t core, ran;
     uint64_t tls_word;
-    uint32_t close_handle, close_result, host_id;
+    uint32_t close_handle, close_result, host_id, fpcr;
 } Seen;
 
 static void worker(Cpu *c) {
     Seen *s = (Seen *)(uintptr_t)c->x[0];
     s->tls = c->tpidrro;
+    s->fpcr = (uint32_t)c->fpcr;
     *(uint64_t *)(uintptr_t)(c->tpidrro + 0x100) = 0xabcdef;   // the thread's own TLS page is writable guest memory
     s->tls_word = *(uint64_t *)(uintptr_t)(c->tpidrro + 0x100);
     s->core = (uint32_t)st_svc(c, 0x10, 0);   // GetCurrentProcessorNumber
@@ -58,7 +59,10 @@ static void t_create(Cpu *c) {
     CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)44, (uint64_t)6), R_INVALID_CORE_ID);
     // a thread on core 5, its TLS, its end
     Seen *s = (Seen *)(uintptr_t)arg;
+    uint64_t fpcr = c->fpcr;
+    c->fpcr = 1u << 24;   // FZ: a new thread starts with its creator's
     CHECK_EQ(st_svc(c, 0x08, 6, (uint64_t)0, entry, arg, stack, (uint64_t)40, (uint64_t)5), 0);
+    c->fpcr = fpcr;
     uint32_t h = (uint32_t)c->x[1];
     CHECK_EQ(st_svc(c, 0x0C, 2, (uint64_t)0, (uint64_t)h), 0);   // GetThreadPriority
     CHECK_EQ(c->x[1], 40);
@@ -76,6 +80,7 @@ static void t_create(Cpu *c) {
     CHECK_EQ(st_svc(c, 0x18, 4, (uint64_t)0, hs, (uint64_t)1, (uint64_t)1000000000), 0);
     CHECK_EQ(s->ran, 1);
     CHECK(s->core == 4 || s->core == 5);
+    CHECK_EQ(s->fpcr, 1u << 24);
     CHECK(s->tls != c->tpidrro);
     CHECK_EQ(s->tls & 0x1ff, 0);
     CHECK_EQ(s->tls_word, 0xabcdef);

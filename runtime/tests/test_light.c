@@ -6,7 +6,8 @@
 //   light-dispatch   which textures a dispatch may read: a target drawn every step, an occasional target the step
 //                    kept (the prototype took it as stale), a write left out, an output of a dispatch left out
 //   light-scope      game-speed per-frame with the frame-rate cap at 30 through the menu's path: a picture every 2nd
-//                    step, a present the step's bypass does not cover ends the step's "no picture"
+//                    step, a present the step's bypass does not cover ends the step's "no picture" (the count starts
+//                    again from that step), a step's second present follows a picture
 // doc: docs/dev/reference/frame-pipeline.md#how-to-test-steps-without-a-picture
 #include <string.h>
 
@@ -14,6 +15,7 @@
 #include "base/cfg_menu.h"
 #include "base/cfg_store.h"
 #include "base/draw_skip.h"
+#include "base/step_settings.h"
 #include "selftest.h"
 #include "vk/vk_light_rule.h"
 
@@ -144,28 +146,73 @@ static void t_scope(Cpu *c) {
     char *argv[] = {"mtf-recomp"}, why[256];
     CfgSources src = {1, argv, ".", no_env, NULL, NULL, NULL};
     CfgStore *s = cfg_store_new(&CFG_TABLE, &src), *was = cfg_main_swap(s);
-    draw_skip_settings();
+    step_settings_watch();
     CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "30", why, sizeof why), CFG_SET_DONE);
     // a picture every 2nd step: find the step without one
     draw_skip_point();
-    if (!rt_draw_skip) draw_skip_point();
-    CHECK_EQ(rt_draw_skip, 1);
+    if (!draw_skip_now()) draw_skip_point();
+    CHECK_EQ(draw_skip_now(), 1);
     draw_skip_point();
-    CHECK_EQ(rt_draw_skip, 0);
+    CHECK_EQ(draw_skip_now(), 0);
     draw_skip_point();
-    CHECK_EQ(rt_draw_skip, 1);
+    CHECK_EQ(draw_skip_now(), 1);
     // the stage load's loop presents inside a step without a picture: the rest of the step is replayed whole
     CHECK_EQ(draw_skip_presented(1), 1);
-    CHECK_EQ(rt_draw_skip, 0);
+    CHECK_EQ(draw_skip_now(), 0);
     CHECK_EQ(draw_skip_presented(1), 1);   // its next presents: already ended
-    CHECK_EQ(rt_draw_skip, 0);
-    draw_skip_point();   // the pattern goes on from the decision
-    CHECK_EQ(rt_draw_skip, 0);
-    // back at 60 through the menu: every step a picture
+    CHECK_EQ(draw_skip_now(), 0);
+    // that step showed pictures: the next is the one without, and nothing before it went without one
+    draw_skip_point();
+    CHECK_EQ(draw_skip_now(), 1);
+    CHECK_EQ(draw_skip_unpictured_before(), 0);
+    draw_skip_point();
+    CHECK_EQ(draw_skip_now(), 0);
+    // a step with a picture after one without: its first present follows that step, its next ones follow a picture
+    CHECK_EQ(draw_skip_unpictured_before(), 1);
+    draw_skip_presented(1);
+    CHECK_EQ(draw_skip_unpictured_before(), 1);
+    draw_skip_presented(1);
+    CHECK_EQ(draw_skip_unpictured_before(), 0);
+    // The high caps are live settings, including the highest one and the common 165 Hz display.
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "165", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(step_settings_cap(), 165);
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "240", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(step_settings_cap(), 240);
+    // With V-Sync the match runs no faster than the display shows, in whole pictures; 0: no limit.
+    step_settings_display(164550);
+    CHECK_EQ(step_settings_cap(), 164);
+    step_settings_display(50000);
+    CHECK_EQ(step_settings_cap(), 60);
+    step_settings_display(0);
+    CHECK_EQ(step_settings_cap(), 240);
+    // background-30: a cap of 30 while a window is open without the focus, nothing else
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "background-30"), "1", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(step_settings_cap(), 240);   // no window here
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "background-30"), "0", why, sizeof why), CFG_SET_DONE);
+    CHECK_EQ(step_settings_away(165, 1, 1, 0), 30);
+    CHECK_EQ(step_settings_away(165, 1, 1, 1), 165);
+    CHECK_EQ(step_settings_away(165, 0, 1, 0), 165);
+    CHECK_EQ(step_settings_away(165, 1, 0, 0), 165);
+    CHECK_EQ(step_settings_limited(30, 25), 30);
+    CHECK_EQ(step_settings_limited(120, 164), 120);
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "241", why, sizeof why), CFG_SET_BAD_VALUE);
+    // a cap the menu does not list: refused by the menu; set past it (the command line, an environment variable, the
+    // diagnostic's flip) it warns and reads as the default, 60: every step a picture
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "75", why, sizeof why), CFG_SET_BAD_VALUE);
+    cfg_set("frame-rate-cap", "75", "test");
+    for (int i = 0; i < 4; i++) {
+        draw_skip_point();
+        CHECK_EQ(draw_skip_now(), 0);
+    }
+    // a step without a picture again at 30, then back at 60 through the menu: every step a picture
+    CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "30", why, sizeof why), CFG_SET_DONE);
+    draw_skip_point();
+    if (!draw_skip_now()) draw_skip_point();
+    CHECK_EQ(draw_skip_now(), 1);
     CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, "frame-rate-cap"), "60", why, sizeof why), CFG_SET_DONE);
     for (int i = 0; i < 4; i++) {
         draw_skip_point();
-        CHECK_EQ(rt_draw_skip, 0);
+        CHECK_EQ(draw_skip_now(), 0);
     }
     cfg_main_swap(was);   // the test's store is kept: a module may still hold one of its strings
 }

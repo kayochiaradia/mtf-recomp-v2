@@ -4,6 +4,8 @@
 
 typedef uintptr_t PlatSocket;
 typedef struct { uint8_t port[2], ip[4]; } PlatEndpoint;
+// Interface address and prefix mask in host order. A zero preference selects a LAN interface.
+int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask);
 int plat_socket_open(int type, int protocol, PlatSocket *out);
 void plat_socket_close(PlatSocket fd);
 int plat_socket_bind(PlatSocket fd, const PlatEndpoint *endpoint);

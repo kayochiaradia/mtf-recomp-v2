@@ -234,13 +234,15 @@ static void monitor_log(UiPerfMode m, uint64_t now) {
         snprintf(graph, sizeof graph, "; graph %d of %d columns with a frame, top %.1f ms", with, s->ncols, s->top_ms);
     }
     if (m >= UI_PERF_BREAKDOWN && !over)
-        snprintf(more, sizeof more, "; GPU %.2f ms, pipelines built %u, draws left out %u in 4 s; frame thread %.2f ms, "
-                 "%.2f cores", s->gpu_ms, s->pipelines_built, s->left_out, s->thread_ms, s->cores);
+        snprintf(more, sizeof more, "; GPU %.2f ms, pipelines built %u, draws left out %u in 4 s; renderer %.2f ms, "
+                 "waits for the GPU %.2f ms, to the display %.2f ms; frame thread %.2f ms, "
+                 "%.2f cores", s->gpu_ms, s->pipelines_built, s->left_out, s->render_ms, s->wait_ms,
+                 s->shown_ms, s->thread_ms, s->cores);
     if (m == UI_PERF_DEV && !over)
         snprintf(more + strlen(more), sizeof more - strlen(more), "; VRAM %s, RAM %s, CPU %s, textures %s, draws %s, "
                  "dispatches %s, passes %s, skipped draw/compute %s, uploads %s, pipelines %s, write-backs %s; %s, %s", s->dev[0],
                  s->dev[UI_PERF_DEV_RAM], s->dev[UI_PERF_DEV_CPU], s->dev[1], s->dev[2], s->dev[3], s->dev[4],
-                 s->dev[5], s->dev[6], s->dev[7], s->dev[10], s->render[0], s->render[1]);
+                 s->dev[5], s->dev[6], s->dev[7], s->dev[UI_PERF_DEV_WRITES], s->render[0], s->render[1]);
     rt_log("ui: performance monitor %s at %s%s: %d FPS (%.1f measured), %.2f ms, 1%% low %.2f ms%s%s",
            ui_perf_mode_name(m), ui_perf_corner_name(over ? UI_PERF_TOP_RIGHT : ui_perf_corner()),
            over ? " (its head under the menu's banner)" : "", s->rate, s->fps, s->have_ms ? s->frame_ms : -1.0f,
@@ -433,7 +435,7 @@ static void thread_main(void *arg) {
 
 // The app draws only during boot, before handing the overlay and font atlas to the menu thread.
 // doc: docs/dev/reference/ui.md#the-view
-int ui_preparing(const GfxOverlay *overlay, unsigned percent) {
+int ui_preparing(const GfxOverlay *overlay, float percent) {
     if (!ui_fonts_ready()) {
         char why[256];
         if (!ui_fonts_open(why, sizeof why)) {

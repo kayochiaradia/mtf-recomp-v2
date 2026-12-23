@@ -35,7 +35,7 @@ Model, view and sources, each in its own file; dependencies point from the view 
   answers into `UiPerfStats` at Longshot's paces (the rate every half second, the texts four times a second, the graph
   at every update, the Dev lines every half second). It owns its buffers (allocated once when the menu starts) and is
   used by one thread.
-- The source, `UiPerfSource` (`ui_perf_model.h`): eight functions, one per kind of number. `ui_perf_source.c` builds
+- The source, `UiPerfSource` (`ui_perf_model.h`): nine functions, one per kind of number. `ui_perf_source.c` builds
   the run's from the owners of the numbers (`#the-sources`); the self-tests and the pictures use fixed ones.
 - The schedule, `ui_main.c`: the menu's thread. Hidden and with the menu closed it waits on its condition as before
   (no timer). Shown, it wakes 30 times a second from the Graph level, 4 times a second below it, updates the model,
@@ -77,7 +77,8 @@ view (the console's memory, its cores, its GPU).
 | Textures, Uploads | `vk_tex_counts`, `vk_tex_upload_total` | the images the back end holds and their bytes; the bytes copied into textures |
 | Write-backs | `vk_pool_counts` | the bytes of GPU-written guest memory copied back (0 with the pools mirrored) |
 | Resolution, Upscaling | `vk_present_sizes`, `ui_upscale_frame` | Picture and window sizes. An evaluated frame shows DLAA, FSR Native AA or XeSS Native AA at full size. At reduced size the name accompanies actual render and output dimensions. Otherwise AA reports the active stock filter or Off. |
-| the target (dashed line, colours) | `vk_present_pace`, `plat_window_display` | the game's own 60 frames a second; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (the current Windows mode rounded to Hz; on Linux the target stays at the game's 60) |
+| the frame's parts | `vk_sync_counters`, `vk_present_pace` | the replay thread's recording time and the game's waits for the GPU, both running totals; the time from each picture's present by the game to its present to the display, and how many |
+| the target (dashed line, colours) | `step_settings_cap`, `step_rate_in_match`, `vk_present_pace`, `plat_window_display` | the rate the game is asked for now: in a match the frame rate cap (as limited by the display), elsewhere 60 at most, 30 at a cap of 30; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (the current Windows mode rounded to Hz; on Linux the target stays at the game's 60) |
 | VRAM | `core/base/mem_account.c` `ma_gpu_memory`, `vk_mem.c` `vk_mem_budget` | `VK_EXT_memory_budget` of the device in use: what this process uses of its device-local heaps (`heapUsage`) and the budget the driver gives it now (`heapBudget`); "-" without the extension. The budget, not the card's total (Longshot's choice): on the test PC 14.9 GiB of the RTX 5080's 16 |
 | RAM | `plat_process_memory_ex` | this process's private working set (`K32GetProcessMemoryInfo` `PrivateWorkingSetSize`, Task Manager's "Memory"; Linux `/proc/self/status` `RssAnon`); the PC's physical memory in use (total less available) and its total (`GlobalMemoryStatusEx` `ullTotalPhys`, `ullAvailPhys`; Linux `/proc/meminfo` `MemTotal`, `MemAvailable`) |
 | CPU | `plat_process_cpu_ns`, `plat_cpu_count` | this process's CPU time, all its threads (`GetProcessTimes`; Linux `CLOCK_PROCESS_CPUTIME_ID`) over the half second, as a share of all the PC's logical processors (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`; Linux `sysconf(_SC_NPROCESSORS_ONLN)`): 100 % is every logical processor busy, as Task Manager's CPU column |
@@ -114,18 +115,20 @@ All the frame numbers are the game's presents (the pictures it hands to the syst
 - **The frame time**: the mean time between the half second's presents, made 4 times a second, graded the same way;
   **1% low**: the mean of the slowest 1% (at least one) of the last 10 s' frame times.
 - **The graph** (Graph and up): 64 columns of 62.5 ms, each its slot's slowest frame, sliding left; the dashed line is
-  the target (16.7 ms for the game's 60), the top twice it, doubled while the usual column (the 90th percentile) does
+  the target (16.7 ms at 60, 6.1 ms in a match at a cap of 165), the top twice it, doubled while the usual column (the 90th percentile) does
   not fit under it, 4 times it at most, lowered only after 2 s. A red dot over a column marks a spike (over twice the
   target and 1.5 times the usual column, or past the top); at Breakdown and Dev a dot also marks a column in which
   pipelines were built or draws were left out.
-- **The legend** (Breakdown and up): Game, Renderer, the waits on the game's main thread, the render thread, the GPU
-  fence, the GPU present, and Pacing, Longshot's parts of a frame. v2 does not measure them: each shows "-"
-  (`../../research/perf-monitor-longshot.md#what-v2-does-not-measure-and-what-it-would-take`).
-- **GPU time**: the mean of the half second's frames' GPU times, and that as a share of the frame time.
+- **The frame's parts** (Breakdown and up), over the half second. **Renderer**: the replay thread's work a frame (the
+  game's calls made the GPU's), and its share of the frame time. **GPU time**: the mean of the frames' GPU times, and
+  its share. Both run at once with the game, so they are not a sum; one in amber fills 90 % or more of the frame and
+  holds the rate. **Game waits for GPU**: the time the game's threads waited for a GPU fence a frame. **Game to
+  display**: the mean time from the game's present of a picture to its hand-over to the display: the wait in the queue
+  and for its slot, not the panel's own delay.
 - **Pipelines built**, **Draws left out**: in the last 4 s; red when not 0.
 - **Dev**: VRAM, RAM and CPU (`#the-sources`), then the back end's counters: Textures held now, Uploads a second,
-  Draws, Dispatches, Passes and Skipped draw/compute per frame, Pipelines in all, Write-backs a frame, over the half second; Slot
-  waits and Submits are not timed by v2 ("-"). A first reading, or one after 2 s away, shows "-".
+  Draws, Dispatches, Passes and Skipped draw/compute per frame, Pipelines in all, Write-backs a frame, over the half second.
+  A first reading, or one after 2 s away, shows "-".
 - **The footer** (Dev): the version, the processor's and the GPU's names, the driver, and the render size.
 
 Every word the monitor draws is a text key in the menu's language (`ui.perf.*` in `assets/strings/<language>.json`,
@@ -200,7 +203,10 @@ Different, and why (each in the research page's tables):
 - No size row: Longshot's Auto size from v2's menu size; Longshot also offers fixed sizes.
 - The graph is redrawn 30 times a second by the monitor's thread; Longshot's moves at every frame shown.
 - No toggles for the Dev lines and the footer: Longshot's defaults are shown.
-- The frame's parts, the render thread's lane, Slot waits and Submits are not measured: "-" in their places.
+- The frame's parts are four rows with what v2 measures, not Longshot's seven; no render thread lane, no Slot waits and
+  Submits. Until 2026-12-22 those rows were there and always read "-".
+- The target is the rate asked for in a match, not a fixed 60: before, 90 FPS at a cap of 165 read as good.
+- The display's line in the footer is two (its name and refresh; VRR and the present mode): one was cut at its end.
 - Two rows Longshot does not have, the PC's RAM and CPU under VRAM: the owner's requirement that the monitor show the
   PC's own memory and processor.
 - F10 steps through the levels (v2's key, kept).
@@ -232,7 +238,8 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
   one, a reading at the moment after a whole second, then 0 and nothing shown; the Dev lines' formats ("-" at the
   first reading, VRAM over its budget, the PC's RAM "1.5 GB, PC 21.0 of 64.0 GB", CPU "3% of 12 logical CPUs", the
   render lines, and the same lines in Brazilian Portuguese: "9.0 de 8.0 GB", "3% de 12 CPUs lógicas", "Resolução
-  1920x1080 para 2560x1440 (75%)"); the target 16.7 ms under a 144 Hz display and 20 ms under a 50 Hz one with V-Sync; Steady, the
+  1920x1080 para 2560x1440 (75%)"); the target 16.7 ms under a 144 Hz display and 20 ms under a 50 Hz one with V-Sync,
+  6.1 ms at a pace of 165, the display's when slower, 33.3 at 30; the parts' 5, 0.4 and 9 ms a frame; Steady, the
   grades, the graph's top, the hardware names, the settings' values.
 - `perf-place`: the default corner is the top right; for every level, at the three menu sizes, in every language of
   the menu, and in 1280 x 720, 1920 x 1080, 2560 x 1440, 3840 x 2160 and 2560 x 1080 windows: the point and the

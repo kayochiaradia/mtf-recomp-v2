@@ -21,7 +21,7 @@
 #define GH 50.0f
 #define GRAPH_W 208.0f
 #define GRAPH_W_WIDE 280.0f
-#define FOOTER_MAX 7
+#define FOOTER_MAX 8
 
 static const float UNIT[3] = {0.78f, 0.9f, 1.2f};   // a 720-line window's pixels a point at each menu size
 static const uint32_t GRADE[3] = {UI_C_PERF_GREEN, UI_C_PERF_AMBER, UI_C_PERF_RED};
@@ -132,6 +132,8 @@ static float say(UiList *l, float o, float x, float top, const char *t, float si
 // "16.7 ms", "120 ms" from 100
 static void ms_text(char *b, size_t n, float ms) { snprintf(b, n, ms >= 100 ? "%.0f ms" : "%.1f ms", ms); }
 
+enum { PARTS = 4 };   // the Breakdown's rows of a frame's times (body)
+
 // ---- the plan: the column's sizes and where it is
 typedef struct {
     float s, o, px, lh;     // a point, the outline's step (a point, a pixel at least), a pixel, a body line
@@ -151,12 +153,11 @@ typedef struct {
 static const char *const DEV_KEY[UI_PERF_DEV_LINES] = {
     "ui.perf.dev.vram",    "ui.perf.dev.textures",   "ui.perf.dev.draws",       "ui.perf.dev.dispatches",
     "ui.perf.dev.passes",  "ui.perf.dev.skipped",    "ui.perf.dev.uploads",     "ui.perf.dev.pipelines",
-    "ui.perf.dev.slot_waits", "ui.perf.dev.submits", "ui.perf.dev.write_backs", "ui.perf.dev.ram",
-    "ui.perf.dev.cpu"};
+    "ui.perf.dev.write_backs", "ui.perf.dev.ram",    "ui.perf.dev.cpu"};
 #define DEV_NAME(i) ui_str(DEV_KEY[i])
 enum { DEV_ALONE = 3 };   // VRAM, then the PC's RAM and CPU: rows of their own (as Longshot's NR VRAM under VRAM)
 static const int DEV_TOP[DEV_ALONE] = {0, UI_PERF_DEV_RAM, UI_PERF_DEV_CPU};
-static const int DEV_GRID[UI_PERF_DEV_LINES - DEV_ALONE] = {1, 6, 2, 3, 4, 5, 8, 9, 10, 7};   // then pairs
+static const int DEV_GRID[UI_PERF_DEV_LINES - DEV_ALONE] = {1, 6, 2, 3, 4, 5, UI_PERF_DEV_WRITES, 7};   // then pairs
 static int g_wide[UI_PERF_DEV_LINES];   // a Dev line that went wide stays wide until it fits with room to spare
 
 static float whole(const Plan *p, float v) { return ceilf(v / p->px - 1e-3f) * p->px; }   // up to a whole pixel
@@ -208,6 +209,12 @@ static void dev_rows(UiList *l, Plan *p, const UiPerfStats *s) {
     if (pending >= 0) p->dev[p->ndev][0] = pending, p->dev[p->ndev++][1] = -2;
 }
 
+// "FPS", with frame generation's factor while it makes pictures: the number stays the game's own rate.
+static void unit(char *out, size_t cap, const UiPerfStats *s) {
+    if (s->framegen > 1) snprintf(out, cap, "%s \xc3\x97%u", ui_str("ui.perf.fps"), s->framegen);
+    else snprintf(out, cap, "%s", ui_str("ui.perf.fps"));
+}
+
 static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner corner, int over_menu) {
     Plan p = {0};
     UiRect sc = ui_screen(l);   // the whole window, past the 16:9 area on a wider or taller one
@@ -220,12 +227,13 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     if (p.level >= UI_PERF_GRAPH) body += 62 * p.s;
     if (p.level >= UI_PERF_BREAKDOWN) {
         p.counts_apart = counts_apart(l, &p, s);
-        body += 10 * p.s + (11 + p.counts_apart) * p.lh + 12 * p.s;
+        body += 10 * p.s + (PARTS + 1 + p.counts_apart) * p.lh + 12 * p.s;
     }
     if (p.level >= UI_PERF_DEV) {
         dev_rows(l, &p, s);
         body += 6 * p.s + (float)p.ndev * p.lh;
-        const char *foot[FOOTER_MAX] = {s->version, s->cpu, s->gpu, s->driver, s->render[0], s->render[1], s->display};
+        const char *foot[FOOTER_MAX] = {s->version, s->cpu, s->gpu, s->driver, s->render[0], s->render[1],
+                                        s->display[0], s->display[1]};
         for (int i = 0; i < FOOTER_MAX; i++) {
             if (i >= 4 && !foot[i][0]) continue;   // no picture yet: no render lines
             p.foot[p.nfoot++] = foot[i] && foot[i][0] ? foot[i] : "-";
@@ -240,7 +248,7 @@ static Plan plan(UiList *l, const UiPerfStats *s, UiPerfMode mode, UiPerfCorner 
     char n[16];
     snprintf(n, sizeof n, "%d", s->rate);
     float digits = strlen(n) > 3 ? (float)strlen(n) : 3.0f;
-    float raw = digits * 0.56f * BIG * p.s * 1.15f + 4 * p.s + 3 * 0.56f * SMALL * p.s * 1.4f + 4 * p.s;
+    float raw = digits * 0.56f * BIG * p.s * 1.15f + 4 * p.s + (s->framegen > 1 ? 6 : 3) * 0.56f * SMALL * p.s * 1.4f + 4 * p.s;
     if (p.level >= UI_PERF_GRAPH && p.gw + 36 * p.s > raw) raw = p.gw + 36 * p.s;
     if (p.level >= UI_PERF_FRAMETIME && 150 * p.s > raw) raw = 150 * p.s;
     // Longshot's 150 points fit its own font's frame-time line; ours draws Latin 10 % larger since the letters took the
@@ -276,7 +284,8 @@ static void head(UiList *l, const Plan *p, const UiPerfStats *s) {
                                                               : UI_C_PERF_GREEN;
     char n[16];
     snprintf(n, sizeof n, "%d", s->rate);
-    const char *fps = ui_str("ui.perf.fps");
+    char fps[24];
+    unit(fps, sizeof fps, s);
     float nw = (float)strlen(n) * digit_cell(l, big), fw = text_width(l, fps, small);
     float nx = p->left ? p->x : p->r - fw - gap - nw;
     say(l, p->o, nx, p->top, n, big, c, RING_OUTLINE, START);
@@ -390,38 +399,29 @@ static void rule(Body *b) {
     b->by += 6 * p->s;
 }
 
-// The frame's parts in Longshot's order and colours. v2 does not split a frame's time into them: "-" (perf-monitor.md).
-static const struct { const char *key; uint32_t rgba; int wait; } PARTS[7] = {
-    {"ui.perf.game", UI_HEX(0x60a0e8, 255), 0},         {"ui.perf.renderer", UI_HEX(0xa0c8f5, 255), 0},
-    {"ui.perf.main_thread", UI_HEX(0x386cc4, 255), 1},  {"ui.perf.render_thread", UI_HEX(0xa884e6, 255), 1},
-    {"ui.perf.gpu_fence", UI_HEX(0xe8483c, 255), 1},    {"ui.perf.gpu_present", UI_HEX(0xf69682, 255), 1},
-    {"ui.perf.pacing", UI_HEX(0x787878, 255), 0},
-};
+// A frame's times at the Breakdown: "5.9 ms  97%", its share of the frame where `share`, in amber from 90 %: what
+// holds the rate. doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+static void part(Body *b, const char *key, uint32_t dot, float ms, float frame_ms, int share) {
+    char v[64] = "-", t[32];
+    float busy = frame_ms > 0 && ms > 0 ? 100 * ms / frame_ms : 0;
+    if (ms >= 0) {
+        ms_text(t, sizeof t, ms);
+        if (share) snprintf(v, sizeof v, "%s  %.0f%%", t, busy < 100 ? busy : 100);
+        else snprintf(v, sizeof v, "%s", t);
+    }
+    cell(b, -1, dot, 0, ui_str(key), v, share && busy >= 90 ? GRADE[1] : UI_C_PERF_INK);
+    b->by += b->p->lh;
+}
 
 static void body(UiList *l, const Plan *p, const UiPerfStats *s, float top) {
     Body b = {l, p, p->left ? p->x : p->r - p->gw, 0, top + 6 * p->s};
     b.x1 = b.x0 + p->gw;
-    char v[64], t[32];
-    float small = SMALL * p->s, label = LABEL * p->s;
+    float label = LABEL * p->s;
     if (p->level >= UI_PERF_BREAKDOWN) {
-        for (int k = 0; k < 7; k++) {
-            if (PARTS[k].wait && !PARTS[k - 1].wait) {
-                say(l, p->o, b.x0, b.by + p->s, ui_str("ui.perf.waiting_on"), label, UI_C_PERF_SOFT, SOFT_OUTLINE, START);
-                b.by += p->lh;
-            }
-            cell(&b, -1, PARTS[k].rgba, PARTS[k].wait, ui_str(PARTS[k].key), "-", UI_C_PERF_INK);
-            b.by += p->lh;
-        }
-        say(l, p->o, b.x0, b.by + p->s, ui_str("ui.perf.gpu"), label, UI_C_PERF_HEADING, SOFT_OUTLINE, START);
-        say(l, p->o, b.x1, b.by, ui_str("ui.perf.in_parallel"), small, UI_C_PERF_DIM, SOFT_OUTLINE, END);
-        b.by += p->lh;
-        if (s->gpu_ms >= 0) {
-            float busy = s->frame_ms > 0 ? 100 * s->gpu_ms / s->frame_ms : 0;
-            ms_text(t, sizeof t, s->gpu_ms);
-            snprintf(v, sizeof v, "%s  %.0f%%", t, busy < 100 ? busy : 100);
-        } else snprintf(v, sizeof v, "-");
-        cell(&b, -1, 0, 0, ui_str("ui.perf.gpu_time"), v, UI_C_PERF_INK);
-        b.by += p->lh;
+        part(&b, "ui.perf.renderer", UI_HEX(0xa0c8f5, 255), s->render_ms, s->frame_ms, 1);
+        part(&b, "ui.perf.gpu_time", UI_HEX(0xe8483c, 255), s->gpu_ms, s->frame_ms, 1);
+        part(&b, "ui.perf.gpu_wait", UI_HEX(0x386cc4, 255), s->wait_ms, s->frame_ms, 0);
+        part(&b, "ui.perf.to_display", UI_HEX(0x787878, 255), s->shown_ms, s->frame_ms, 0);
         rule(&b);
         char built[16], left[16];
         counts_text(s, built, left);

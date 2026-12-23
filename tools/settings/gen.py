@@ -35,6 +35,7 @@ from pathlib import Path
 _HERE = str(Path(__file__).resolve().parent)
 sys.path.insert(0, _HERE)
 try:
+    import launcher_rows  # noqa: E402
     import menu_languages as languages  # noqa: E402
     import settings_emit as emit  # noqa: E402
     import settings_table as table  # noqa: E402
@@ -113,6 +114,7 @@ def outputs(root: Path) -> tuple[dict[str, str], list[str]]:
         USER_OUT: emit.user_page(t, en),
         LAUNCHER_OUT: emit.launcher_text(emit.launcher(t, en, existing)),
         languages.RUST_OUT: languages.rust_source(langs),
+        launcher_rows.OUT: launcher_rows.rust_source(t),
     }, []
 
 

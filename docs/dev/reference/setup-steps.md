@@ -319,8 +319,8 @@ uv run python tools/setup/run.py --install "D:/test install é" --game COPY
 ```
 
 `tools/setup/dev_install.py` copies the marker, the kit, the fonts, the pipeline list and the libraries beside the
-program into a new folder: an installation before its first preparation. It is a developer aid, not the release
-package (installer I4): the runner still runs from the checkout and finds clang and the Vulkan SDK there or through
+program into a new folder: an installation before its first preparation. It is a developer aid, not [the release
+package](release-package.md): the runner still runs from the checkout and finds clang and the Vulkan SDK there or through
 `MTF_CLANG` and the SDK's variables. The folder then holds game-derived files: delete it after the test.
 
 ### The measured table
@@ -435,9 +435,6 @@ same program (`build.md#the-runtime-kit`). Differences:
 
 - Linux: the runner and its tests run on Linux (WSL Ubuntu 24.04 tested, its Python 3.12), but a full preparation
   cannot yet: the game's C is not built for Linux (installer I1b), so `link` fails there.
-- The embedded Python (installer I4) with a `._pth` file does not put a script's folder on `sys.path`; the runner and
-  its child put the code's root there themselves, but `recomp/gen.py` imports its neighbours as a script: the
-  package must keep the script's folder importable (a `._pth` line, or running it with `-m`).
 - `python-zstd` needs Python 3.14: a `.nup` copy cannot be indexed under an older interpreter (a dump folder can).
 - What an interrupted run leaves: `#what-an-interrupted-run-leaves`.
 - Once in five measured runs (2026-12-11, the second fresh installation), `shader-extract` stopped with
