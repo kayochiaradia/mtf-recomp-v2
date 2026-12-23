@@ -62,7 +62,7 @@ const CODES: &[(&str, &str)] = &[
 pub fn problem(t: &Texts, code: &str) -> String {
     let key = CODES.iter().find(|(c, _)| *c == code).map(|(_, k)| *k).unwrap_or(match code {
         "python" | "runner" => "tool-missing",
-        "stalled" | "usage" | "version" | "protocol" | "io" | "nonempty" => code,
+        "stalled" | "usage" | "version" | "protocol" | "io" | "nonempty" | "shortcut-failed" => code,
         _ => "check-log",
     });
     if key.starts_with("step.") { format!("{} · {}", text(t, key), text(t, "check-log")) } else { text(t, key) }

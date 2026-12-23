@@ -2,13 +2,14 @@
 //! doc: docs/dev/reference/setup-program.md#approval-pictures
 use crate::{
     engine::Failure,
-    model::{Model, Page, Work},
+    model::{Check, Model, Page, Work},
     protocol::License,
 };
 use std::path::PathBuf;
 
 pub const STATES: &[&str] = &[
     "welcome",
+    "searching",
     "copy-ok",
     "copy-not-found",
     "copy-encrypted",
@@ -32,7 +33,10 @@ pub fn model(state: &str) -> Result<Model, Failure> {
         return Err(Failure::new("usage", STATES.join(", "), 110));
     }
     let mut m = Model::default();
-    m.checked = true;
+    m.usable = true;
+    m.copy.ok = true;
+    m.location.ok = true;
+    m.found = true;
     m.seconds = 720.;
     m.space = Some((4 << 30, 32 << 30));
     let data: serde_json::Value = serde_json::from_str(include_str!("../../../assets/vendor-runtimes.json"))
@@ -47,18 +51,22 @@ pub fn model(state: &str) -> Result<Model, Failure> {
         m.offers.insert(l.engine.clone(), l);
     }
     m.page = match state {
-        "welcome" => Page::Welcome,
-        "copy-ok" => Page::Copy,
+        "welcome" | "searching" => {
+            m.copy.ok = false;
+            m.location.ok = false;
+            m.work = (state == "searching").then_some(Work::Search);
+            Page::Prepare
+        }
+        "copy-ok" => Page::Prepare,
         s if s.starts_with("copy-") => {
-            m.issue = Some(s.into());
-            m.checked = false;
-            Page::Copy
+            m.copy = Check { ok: false, issue: Some(s.into()) };
+            m.location.ok = false;
+            Page::Prepare
         }
         "location-space" => {
-            m.issue = Some("disk-space".into());
+            m.location = Check { ok: false, issue: Some("disk-space".into()) };
             m.space = Some((4 << 30, 2 << 30));
-            m.checked = false;
-            Page::Location
+            Page::Prepare
         }
         "engines" => Page::Engines,
         "done" | "done-warning" => Page::Done,

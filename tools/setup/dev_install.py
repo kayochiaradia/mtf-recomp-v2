@@ -2,9 +2,9 @@
 preparation: the marker, the runtime kit, the fonts, the pipeline list and the files beside the program (SDL3.dll,
 libusb's, renhdrum.dll on Windows). No program (the preparation links it), nothing of the game.
 
-Why: the step runner prepares installations; a developer needs one to run it on without the release packager of
-installer stage I4 (which this is not: it copies no Python, no clang and no shaderc, so the runner it is used with
-runs from the checkout and finds those tools there or through MTF_CLANG and the SDK's variables).
+Why: the step runner prepares installations; a developer needs one to run it on without the release packager,
+tools/release/make_release.py (which this is not: it copies no Python, no clang and no shaderc, so the runner it is
+used with runs from the checkout and finds those tools there or through MTF_CLANG and the SDK's variables).
 doc: docs/dev/reference/setup-steps.md#trying-it-from-a-checkout
 
 Usage: uv run python tools/setup/dev_install.py FOLDER [--target windows|linux] [--force]

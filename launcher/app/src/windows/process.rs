@@ -5,15 +5,19 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use mtf_launcher_core::install::path_key;
+use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 
 use super::handle::Handle;
+
+/// How long an ended process has to be gone.
+const END_WAIT_MS: u32 = 5000;
 
 pub struct Process(Handle);
 
@@ -74,4 +78,14 @@ pub fn running(programs: &[PathBuf]) -> Option<u32> {
         more = unsafe { Process32NextW(snap.raw(), &mut entry) } != 0;
     }
     None
+}
+
+/// Ends process `pid` and waits until it is gone; false when Windows refuses.
+pub fn end(pid: u32) -> bool {
+    // SAFETY: a plain call; a process that is gone or not ours gives a null handle, refused by Handle::new.
+    let Some(p) = Handle::new(unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid) }) else {
+        return false;
+    };
+    // SAFETY: the handle is valid and was opened with the rights both calls need.
+    unsafe { TerminateProcess(p.raw(), 1) != 0 && WaitForSingleObject(p.raw(), END_WAIT_MS) == WAIT_OBJECT_0 }
 }

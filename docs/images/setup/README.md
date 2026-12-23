@@ -6,8 +6,9 @@ The [installing guide](../../user/installing.md) displays both languages side by
 
 | State | English | Brazilian Portuguese |
 |---|---|---|
-| Welcome and language | `en-welcome.png` | `pt-BR-welcome.png` |
-| Verified copy | `en-copy-ok.png` | `pt-BR-copy-ok.png` |
+| First page | `en-welcome.png` | `pt-BR-welcome.png` |
+| Looking for the copy | `en-searching.png` | `pt-BR-searching.png` |
+| Copy found and verified | `en-copy-ok.png` | `pt-BR-copy-ok.png` |
 | Copy missing | `en-copy-not-found.png` | `pt-BR-copy-not-found.png` |
 | Encrypted copy | `en-copy-encrypted.png` | `pt-BR-copy-encrypted.png` |
 | Different game | `en-copy-wrong-game.png` | `pt-BR-copy-wrong-game.png` |
@@ -24,7 +25,7 @@ The [installing guide](../../user/installing.md) displays both languages side by
 | Ready with a download warning | `en-done-warning.png` | `pt-BR-done-warning.png` |
 | Failed step and retry | `en-failed.png` | `pt-BR-failed.png` |
 
-| Additional language | Welcome | Progress | Failure |
+| Additional language | First page | Progress | Failure |
 |---|---|---|---|
 | ja | `ja-welcome.png` | `ja-progress.png` | `ja-failed.png` |
 | ru | `ru-welcome.png` | `ru-progress.png` | `ru-failed.png` |

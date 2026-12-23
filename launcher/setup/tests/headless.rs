@@ -21,6 +21,7 @@ impl Package {
         fs::create_dir_all(p.join("tools/setup")).unwrap();
         fs::create_dir(p.join("kit")).unwrap();
         fs::create_dir(p.join("fonts")).unwrap();
+        fs::create_dir(p.join("brand")).unwrap();
         for name in [payload::LAUNCHER, "pipeline-states.txt", "SDL3.dll"] {
             fs::write(p.join(name), name).unwrap();
         }
@@ -140,6 +141,31 @@ fn repair_keeps_the_existing_portable_game_beside_the_program() {
     assert!(result.status.success());
     assert!(dest.join("args.json").is_file());
     assert!(!dest.join("recompdata/args.json").is_file());
+}
+#[test]
+fn a_folder_that_is_no_installation_is_refused_untouched() {
+    let p = Package::new();
+    // a stranger's folder: one file of someone else's and no marker
+    let dest = p.0.join("stranger");
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("notes.txt"), "mine").unwrap();
+    // a folder inside the payload's own (the copy would copy the payload into itself)
+    let inside = p.0.join("kit/x");
+    fs::create_dir(&inside).unwrap();
+    for into in [&dest, &inside] {
+        let result = p.cmd().arg("--prepare").arg("--install").arg(into).output().unwrap();
+        assert_eq!(result.status.code(), Some(111), "{}", into.display());
+        assert!(!String::from_utf8_lossy(&result.stderr).trim().is_empty());
+        assert!(!into.join(INSTALL_MARKER).exists(), "{}", into.display());
+        assert!(!into.join(payload::LAUNCHER).exists(), "{}", into.display());
+    }
+    assert_eq!(fs::read_to_string(dest.join("notes.txt")).unwrap(), "mine");
+    // an empty folder is accepted (the lock this program leaves is all it holds when the copy starts)
+    let empty = p.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let result = p.cmd().arg("--prepare").arg("--install").arg(&empty).output().unwrap();
+    assert!(result.status.success());
+    assert!(empty.join(INSTALL_MARKER).is_file() && empty.join(payload::LAUNCHER).is_file());
 }
 #[test]
 fn managed_prepare_forwards_a_single_game_argument_and_external_data() {

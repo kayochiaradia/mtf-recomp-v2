@@ -110,7 +110,7 @@ pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failur
             }
         }
     }
-    let mut files = vec![LAUNCHER, "kit", "fonts", "pipeline-states.txt"];
+    let mut files = vec![LAUNCHER, "kit", "fonts", "brand", "pipeline-states.txt"];
     if cfg!(windows) {
         files.push("SDL3.dll");
     }
@@ -124,16 +124,21 @@ pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failur
             return Err(Failure::new("tool-missing", root.join(name).display(), 111));
         }
     }
+    if !same {
+        // A destination inside one of the payload's own folders is refused before anything is written to it.
+        let into = dest.canonicalize()?;
+        for name in &files {
+            if into.starts_with(root.join(name).canonicalize()?) {
+                return Err(Failure::new("nonempty", dest.display(), 111));
+            }
+        }
+    }
     if !marker.is_file() {
         File::create_new(&marker)?;
     }
     if !same {
         for name in files {
-            let src = root.join(name);
-            if dest.canonicalize()?.starts_with(src.canonicalize()?) {
-                return Err(Failure::new("nonempty", dest.display(), 111));
-            }
-            copy(&src, &dest.join(name), stop)?;
+            copy(&root.join(name), &dest.join(name), stop)?;
         }
     }
     Ok(())

@@ -46,6 +46,8 @@ impl Package {
         #[cfg(windows)]
         let mut cmd = Command::new(&self.python);
         cmd.args(["-B", "-X", "utf8", "-u"]).arg(&self.runner).stdin(Stdio::null()).env("PYTHONDONTWRITEBYTECODE", "1");
+        // the package's own Python: nothing of another one installed on the PC reaches it or the steps it starts
+        cmd.env("PYTHONNOUSERSITE", "1").env_remove("PYTHONHOME").env_remove("PYTHONPATH");
         for (var, rel) in [
             ("MTF_CLANG", if cfg!(windows) { "tools/llvm/bin/clang.exe" } else { "tools/llvm/bin/clang" }),
             ("MTF_VULKAN_SDK", "tools/vulkan"),

@@ -1,11 +1,11 @@
 //! The wizard layout. Both the window and the reference renderer call draw.
 //! doc: docs/dev/reference/setup-program.md#approval-pictures
-use crate::{
+use crate::view::{Offer, Section, Snapshot};
+use egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use mtf_ui::{
     appearance::*,
     controls::{self, ButtonStyle, button, card, label},
-    view::{Offer, Snapshot},
 };
-use egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 #[derive(Default)]
 pub struct Screen {
@@ -52,20 +52,11 @@ fn rail(ui: &mut Ui, v: &Snapshot, assets: &Appearance) {
 }
 fn language(ui: &mut Ui, v: &Snapshot, act: &mut Option<Action>) {
     label(ui, &v.language_label, 15., DIM);
-    let current = v.languages.iter().find(|(id, _)| *id == v.lang).map_or(v.lang.as_str(), |(_, n)| n);
-    let toggle = button(ui, current, ButtonStyle::Select, true);
-    egui::Popup::menu(&toggle).width(toggle.rect.width()).frame(card()).show(|ui| {
-        egui::ScrollArea::vertical().max_height(250.).show(ui, |ui| {
-            for (code, name) in &v.languages {
-                if button(ui, name, if *code == v.lang { ButtonStyle::Primary } else { ButtonStyle::Secondary }, true)
-                    .clicked()
-                {
-                    *act = Some(("language", code.to_string()));
-                    ui.close();
-                }
-            }
-        });
-    });
+    let current = v.languages.iter().position(|(id, _)| *id == v.lang).unwrap_or(0);
+    let names: Vec<_> = v.languages.iter().map(|(_, name)| name.to_string()).collect();
+    if let Some((code, _)) = controls::select(ui, "language", current, &names, true).and_then(|i| v.languages.get(i)) {
+        *act = Some(("language", code.to_string()));
+    }
 }
 /// One licence card; `min_height` is the tallest card of the row so neighbours end on the same line.
 fn offer(ui: &mut Ui, item: &Offer, act: &mut Option<Action>, min_height: f32) -> f32 {
@@ -83,51 +74,62 @@ fn offer(ui: &mut Ui, item: &Offer, act: &mut Option<Action>, min_height: f32) -
     });
     card.response.rect.height()
 }
-/// A cropped court and the package mark frame the introduction without competing with the text.
-fn welcome(ui: &mut Ui, v: &Snapshot, assets: &Appearance) {
-    let hero = egui::Frame::new()
-        .fill(Color32::from_rgb(27, 36, 36))
-        .stroke(Stroke::new(1., Color32::from_rgb(61, 78, 71)))
-        .corner_radius(14)
-        .inner_margin(24);
-    let area = hero
-        .show(ui, |ui| {
-            let width = ui.available_width();
-            ui.set_width(width);
-            ui.set_min_height(if width > 720. { 130. } else { 110. });
-            let mut copy = ui.new_child(
-                UiBuilder::new().max_rect(Rect::from_min_size(ui.next_widget_position(), vec2(width * 0.74, 0.))),
-            );
-            for row in &v.rows {
-                let (size, color) = match row.kind {
-                    "metric" => (19., BALL),
-                    "warning" | "error" => (16., AMBER),
-                    _ => (18., TEXT),
-                };
-                label(&mut copy, &row.text, size, color);
-                copy.add_space(6.);
-            }
-            ui.advance_cursor_after_rect(copy.min_rect());
-        })
-        .response
-        .rect;
-    let art = Rect::from_min_max(pos2(area.right() - area.width() * 0.22, area.top() + 9.), area.max - vec2(9., 9.));
-    let p = ui.painter().with_clip_rect(art.intersect(ui.clip_rect()));
-    for i in 0..4 {
-        let x = art.left() + i as f32 * 46.;
-        p.line_segment(
-            [pos2(x, art.top() - 5.), pos2(x - 64., art.bottom() + 5.)],
-            Stroke::new(1., Color32::from_rgb(63, 79, 71)),
-        );
+/// Width of the buttons that change a path.
+const CHOOSE: f32 = 206.;
+
+/// One choice of the first page: what is known at the left, the buttons that change it at the right.
+fn section(ui: &mut Ui, v: &Section, buttons: &[(&'static str, &str)], on: bool, act: &mut Option<Action>) {
+    card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.;
+        ui.horizontal_top(|ui| {
+            let words = ui.available_width() - CHOOSE - 16.;
+            ui.vertical(|ui| {
+                ui.set_width(words);
+                ui.spacing_mut().item_spacing.y = 4.;
+                label(ui, &v.title, 17., TEXT);
+                for row in &v.rows {
+                    let color = match row.kind {
+                        "success" => BALL,
+                        "error" => ERROR,
+                        "path" => TEXT,
+                        _ => DIM,
+                    };
+                    label(ui, &row.text, 14.5, color);
+                }
+            });
+            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                ui.set_width(CHOOSE);
+                for (id, text) in buttons {
+                    if button(ui, text, ButtonStyle::Secondary, on).clicked() {
+                        *act = Some((id, String::new()));
+                    }
+                }
+            });
+        });
+    });
+}
+fn prepare(ui: &mut Ui, v: &Snapshot, act: &mut Option<Action>) {
+    for row in &v.rows {
+        let (size, color) = match row.kind {
+            "body" => (15.5, DIM),
+            "metric" => (15.5, TEXT),
+            "warning" | "error" => (15.5, AMBER),
+            _ => (15., DIM),
+        };
+        label(ui, &row.text, size, color);
     }
-    p.hline(art.x_range(), art.center().y, Stroke::new(1., Color32::from_rgb(63, 79, 71)));
-    let size = art.width().min(art.height()).min(110.);
-    p.image(
-        assets.logo.id(),
-        Rect::from_center_size(art.center(), vec2(size, size)),
-        Rect::from_min_max(egui::Pos2::ZERO, pos2(1., 1.)),
-        Color32::WHITE,
-    );
+    ui.add_space(6.);
+    ui.spacing_mut().item_spacing.y = 12.;
+    section(ui, &v.copy, &[("file", &v.file), ("folder", &v.folder)], !v.busy, act);
+    section(ui, &v.place, &[("location", &v.folder)], !v.busy, act);
+    ui.columns(v.ticks.len(), |columns| {
+        for (ui, tick) in columns.iter_mut().zip(&v.ticks) {
+            if button(ui, &tick.text, ButtonStyle::Check(tick.on), true).clicked() {
+                *act = Some(("toggle", tick.id.into()));
+            }
+        }
+    });
 }
 fn rows(ui: &mut Ui, v: &Snapshot) {
     for row in &v.rows {
@@ -156,37 +158,19 @@ fn rows(ui: &mut Ui, v: &Snapshot) {
     }
 }
 impl Screen {
-    fn body(&mut self, ui: &mut Ui, v: &Snapshot, assets: &Appearance, act: &mut Option<Action>) {
+    fn body(&mut self, ui: &mut Ui, v: &Snapshot, act: &mut Option<Action>) {
         ui.spacing_mut().item_spacing.y = 8.;
         if v.page == "progress" {
             controls::progress(ui, v.fraction, v.fraction < self.last_fraction);
             self.last_fraction = v.fraction;
         }
-        if v.page == "welcome" {
-            welcome(ui, v, assets);
-            ui.add_space(14.);
+        if v.page == "prepare" {
+            prepare(ui, v, act);
         } else {
             rows(ui, v);
         }
         ui.add_space(4.);
         match v.page {
-            "welcome" => language(ui, v, act),
-            "copy" | "location" => {
-                card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    if v.page == "copy" {
-                        label(ui, &v.drop, 16., DIM);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if v.page == "copy" && button(ui, &v.file, ButtonStyle::Secondary, !v.busy).clicked() {
-                            *act = Some(("file", String::new()));
-                        }
-                        if button(ui, &v.folder, ButtonStyle::Secondary, !v.busy).clicked() {
-                            *act = Some(("folder", String::new()));
-                        }
-                    });
-                });
-            }
             "engines" => {
                 // The row height is remembered between passes: the first pass measures, the repeat equalises.
                 let key = ui.scope_id().with(("offer-row-height", ui.available_width() as i32, v.lang.as_str()));
@@ -225,6 +209,11 @@ impl Screen {
         let rail_width = (rect.width() * 0.23).clamp(220., 286.);
         let side = Rect::from_min_size(rect.min, vec2(rail_width, rect.height()));
         rail(&mut ui.new_child(UiBuilder::new().max_rect(side)), v, assets);
+        let mut act = None;
+        if v.page == "prepare" {
+            let foot = Rect::from_min_max(pos2(side.left() + 22., side.bottom() - 96.), side.max - vec2(22., 24.));
+            language(&mut ui.new_child(UiBuilder::new().max_rect(foot).id_salt("language")), v, &mut act);
+        }
         let pad = if rect.width() < 1100. { 24. } else { 44. };
         let main = Rect::from_min_max(pos2(side.right() + pad, rect.top() + pad), rect.max - vec2(pad, pad));
         let mut top = ui.new_child(UiBuilder::new().max_rect(main).id_salt(v.page));
@@ -233,7 +222,6 @@ impl Screen {
         top.add_space(10.);
         label(&mut top, &v.title, if rect.width() < 1100. { 32. } else { 40. }, TEXT);
         top.add_space(if rect.height() < 680. { 6. } else { 18. });
-        let mut act = None;
         let footer = Rect::from_min_max(pos2(main.left(), main.bottom() - 45.), main.max);
         ui.painter().hline(main.x_range(), footer.top() - 12., Stroke::new(1., RULE));
         let mut foot = ui.new_child(UiBuilder::new().max_rect(footer).layout(Layout::right_to_left(Align::Center)));
@@ -246,9 +234,7 @@ impl Screen {
         }
         let content = Rect::from_min_max(top.cursor().min, pos2(main.right(), footer.top() - 20.));
         let mut body = ui.new_child(UiBuilder::new().max_rect(content).id_salt(("body", v.page)));
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut body, |ui| self.body(ui, v, assets, &mut act));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut body, |ui| self.body(ui, v, &mut act));
         act
     }
 }

@@ -4,18 +4,21 @@ Decision: [0014](../../decisions/0014-launcher-in-rust.md). For players: [docs/u
 
 ## What it is
 
-`MTF Recomp.exe` is the program the player double-clicks. It opens the game: no command line, no `build\jogar.bat`.
-It is a Windows GUI program (no console window), written in Rust, small, and it does little: it finds the game, starts
-it with the few options playing needs, waits without a window, and, when the game could not start or ended in
-failure, says so in a message box in the player's language. A game that ends normally ends the launcher silently.
+`MTF Recomp.exe` is the program the player double-clicks. Without arguments it opens [its window](#the-window): Play,
+the game's settings, and the game's state while it runs. With `--play`, or with any option of the game, it opens the
+game at once and shows no window of its own; a message box says, in the player's language, why a run failed.
 
-It is not the game's settings (the menu and `settings.toml` own those), not an installer (`tools/prepare/` and the
-setup do that) and not a window of its own yet: a window with the player's library and settings is stage 2, weighed in
-decision 0014.
+It is a Windows GUI program (no console window), written in Rust. It does not install or prepare the game: that is the
+separate [setup program](setup-program.md), which the window offers to open when there is no game to start and
+`MTF-Setup.exe` is beside it.
 
 ## What it does
 
-`mtf_launcher_core::flow::run`, in this order:
+`mtf_launcher_core::flow::start` reads the arguments: none opens the window; `--play` alone or before the game's
+options, or those options without it, start the game directly. A window that cannot open (its fonts are missing, no
+display) says so on standard error and the game starts directly, so a damaged package still plays.
+
+The direct start is `mtf_launcher_core::flow::run`, in this order:
 
 1. the language (`texts::choose` over the system's interface languages);
 2. the installation and the processor ([finding the game](#finding-the-game), [the processor](#the-processor));
@@ -27,7 +30,7 @@ decision 0014.
 6. the telling ([messages](#messages)): nothing after a normal end; a start the system refused ends with code 102;
    a failure ends with the game's exit code (so `start /wait "MTF Recomp.exe"` in a script sees it).
 
-## How it is built: four parts over one seam
+## How it is built: five parts over one seam
 
 | Part | Where | What it knows |
 |---|---|---|
@@ -35,9 +38,10 @@ decision 0014.
 | (b) the game's command line | `core/src/command.rs` | the two options it may pass and the player's own arguments. |
 | (c) starting and watching | `app/src/windows/` (the platform), `app/src/portable.rs` (std alone), `core/src/output.rs` (the game's report) | processes, the job object, windows; nothing about messages. |
 | (d) telling the player | `core/src/report.rs`, `core/src/texts.rs` | the message of each outcome, the language; nothing about processes. |
+| (e) the window | `core/src/home.rs`, `settings.rs`, `facts.rs`, `toml_lines.rs`, `folders.rs`, `rows.rs`, `save_import.rs`, `mods.rs`, `steam.rs`, `zip.rs` (what it knows and changes), `app/src/home/` (how it looks), `launcher/ui/` (what it shares with setup) | the states of a run, the settings file; nothing about processes. |
 
-The launcher itself uses two of the workspace crates: `mtf-launcher-core` (pure logic, `#![forbid(unsafe_code)]`, no operating
-system: `cargo test` runs it anywhere) and `mtf-launcher` (the program and its platform). The third workspace crate is the separate [setup program](setup-program.md).
+The launcher itself uses three of the workspace crates: `mtf-launcher-core` (pure logic, `#![forbid(unsafe_code)]`, no operating
+system: `cargo test` runs it anywhere), `mtf-ui` ([the shared look](#the-shared-look)) and `mtf-launcher` (the program and its platform). The fourth is the separate [setup program](setup-program.md).
 
 ### The platform seam
 
@@ -46,8 +50,9 @@ variables, whether a file exists, the one-instance lock, whether the game runs, 
 the game, telling the player. The Windows platform is `app/src/windows/` (compiled under `cfg(windows)`); the portable
 one (`app/src/portable.rs`: std alone, a file lock for the one instance, messages on standard error, no window to bring
 forward) serves any other system until it has its own, and Windows takes its process start and its reading of the
-game's report from it. The tests' platform is a script (`flow.rs`). A window (stage 2) and Linux are further
-implementations of the same trait; the flow does not change.
+game's report from it. The tests' platform is a script (`flow.rs`). For the window the trait also asks the game's
+window to close, ends the game, and says whether the system can do either (`reaches_the_window`: the portable platform
+cannot, so its window shows no such buttons).
 
 ## Finding the game
 
@@ -86,9 +91,10 @@ Only what must be passed (`command.rs`); each is an option of the settings table
 |---|---|---|
 | `--gpu vulkan` | a checkout, or an installed folder without the marker | there the table's default is `null`, the back end without a GPU, meant for tests; playing needs Vulkan. A marked installation's default is already `vulkan` (the table's `installed` value, its one owner), so nothing is passed |
 | `--save-dir <root>/build/save-dono` | development layout only | the player's saves apart from the tests' `build/save` (what `jogar.bat` did) |
+| `--save-backup-dir <root>/save-backups` | development layout only | copies of that save outside `build/`, which may be deleted whole (`saves.md#backups`) |
 
 A value is not passed when the player already gave it: on the command line (`--gpu null`, `--gpu=null`) or in the
-environment (`MTF_GPU`, `MTF_SAVE_DIR`); the game reads those itself. The launcher's own arguments are none: every
+environment (`MTF_GPU`, `MTF_SAVE_DIR`, `MTF_SAVE_BACKUP_DIR`); the game reads those itself. The launcher's own arguments are none: every
 argument is the game's and goes after these, unchanged and in order (`MTF Recomp.exe --fullscreen 1`). Nothing the
 settings table owns is hard-coded: window mode, audio, the present mode, graphics and the rest come from `settings.toml` and the
 game's defaults (`settings.md#precedence`).
@@ -173,6 +179,71 @@ crash code also in hexadecimal), and where the log is. The causes:
 | a code not in the table (a crash) | the generic text | the game's |
 | 0 | nothing is said | 0 |
 
+## The window
+
+One window, 1100 by 700 at its start and 960 by 600 at the least, with the pages in a rail at the left: Play, and the
+settings menu's own tabs. `Home` (`core/src/home.rs`) holds the state and has no system; `app/src/home/` draws it and
+does what the player asks.
+
+| State | Shown | The player can |
+|---|---|---|
+| Ready | Play, focused so Enter plays; the quick settings | play, change settings, open the save, log and game folders |
+| Blocked | why no game can start here (the texts of [the messages](#messages)) | open the setup program when it is beside |
+| Running | the settings, locked | show the game, close it, use the window as before |
+| Closing | the same; after 10 s, a button that ends the game | wait, or end it |
+
+- **The game is a separate process.** Each start waits on a thread of its own with its own `Platform`, so the window
+  stays live. It draws only when something changes: 0.000 s of processor time in 5 s beside a running game (measured
+  2026-12-22 on the owner's PC, i9-11900K, commit 45822aa with this work).
+- **Close the game** posts `WM_CLOSE` to the game's window, what its own X does, so it saves. Ending it by force is
+  only offered after 10 s without an answer, and is no failure to tell.
+- **Closing the launcher's window while the game runs** hides it: the game lives in the launcher's job object
+  ([watching the game](#watching-the-game)) and would end with it. The launcher then ends with the game, or shows
+  itself again if the game failed.
+- **A failure** is a card on the first page with the message box's text, the whole of it for the clipboard, until it is
+  dismissed or a new game starts.
+- **Import a save** picks a folder with the system's dialog (`rfd`, as setup does) and imports it on a thread of its
+  own ([what it does](saves.md#a-save-from-elsewhere)). Play waits until it is done.
+- **Mods** lists the folders of the mods folder with a switch each, and adds a `.zip` on a thread of its own
+  ([mods](mods.md#the-launchers-page)).
+- **One window**: a second start brings the running game forward, or else the open window.
+
+The window opens in 0.11 s and the game's window 0.6 s after Play (same measurement). It draws with the CPU
+(decision 0018), so it opens on a PC whose graphics driver does not work, and says why the game does not. No gamepad
+moves in it: the game's own menu is the one for the couch.
+
+## The settings
+
+The rows are the settings menu's, written by `tools/settings/launcher_rows.py` from the settings table into
+`core/src/rows.rs`: a setting added to the table is in the launcher after `gen.py`. Left out are the rows only the
+running game can offer (players, keys, amiibo), which their page says.
+
+- The launcher reads and writes the same `settings.toml` ([where it is](settings.md#where-the-file-is)). It changes
+  one line and keeps every other as it was, comments included (`toml_lines.rs`), through a new file renamed over the
+  old one. A value at its default is removed, as the game does. A file it cannot read is never replaced: the page says
+  why the change was not saved.
+- An option in the environment or on the command line still wins in the game; the window does not show it.
+- What depends on the PC (the graphics cards, DLSS, FSR) comes from [the facts file](settings.md#the-facts-file) the
+  game writes. Before its first run, what every PC has is offered, and each upscaler whose library is in `vendor-libs/`
+  beside the game (`facts.rs`): the game checks the choice against the graphics card and draws its own picture where
+  the card cannot. The Graphics page says more will appear.
+- Everything is locked while the game runs, because the game holds the settings then and would write over them.
+- The quick settings of the first page are `home::QUICK`: full screen, resolution, upscaling, frame rate cap.
+- A choice is a field with a list (`mtf_ui::controls::select`, the setup program's language too): as wide as its field,
+  words starting at the same place, a tick on the value in use, one line lit by the pointer or the arrow keys. Enter
+  picks, Esc closes, and the keys go on from the field. It opens at once: nothing in the window is animated by egui.
+- The language is the menu's (`menu-language`), else the system's; changing it changes the window at once.
+
+## The shared look
+
+`launcher/ui` (`mtf-ui`) is what the launcher's and the setup's windows share: the palette and fonts
+(`appearance.rs`), the controls (`controls.rs`), the CPU painter (`raster.rs`), the native window and its event loop
+behind the `Client` trait (`desktop.rs`), pictures without a window (`picture.rs`) and the layout check of both
+programs' tests (`check.rs`). `controls::wrapped` lays out every text: it keeps a Chinese or Japanese opening bracket
+with the words it opens, which egui leaves at the end of a line.
+
+It needs `fonts/` and `brand/logo-96.png` beside the program (`MTF_FONT_DIR` and `MTF_BRAND_DIR` point elsewhere).
+
 ## Building
 
 `uv run python tools/build/build.py` builds both desktop executables (`--launcher-only` builds them without the game);
@@ -217,11 +288,42 @@ Not covered without the real game (owed by hand): a double-click from Explorer o
 a second double-click brings its window to the front; ending the launcher in the Task Manager ends the game;
 the message boxes for a renamed game program and for a missing data folder.
 
+The window: `every_state_fits_in_every_language_and_size` lays out the 17 states of `app/src/home/demo.rs` in the
+14 languages at three sizes and fails on a text cut, over another or badly broken; `the_documents_pictures_match`
+compares [the pictures](../../images/launcher) of English and Brazilian Portuguese with what the window draws now. After
+a change of its look, write them again (from the checkout's root, per language and state):
+
+```powershell
+$env:MTF_LAUNCHER_DEMO = 'pt-BR/ready'
+$env:MTF_LAUNCHER_CAPTURE = Join-Path (Get-Location) 'docs/images/launcher/pt-BR-ready.png'
+& './build/MTF Recomp.exe'
+```
+
+Without `MTF_LAUNCHER_DEMO` the picture is of this PC's own state.
+
+## Add to Steam
+
+The button writes the launcher into `userdata/<user>/config/shortcuts.vdf` of every Steam user of this PC, as Steam's own
+"Add a Non-Steam Game" does, for Big Picture and the Steam Deck. A new entry starts with `--play`: the game opens at once,
+with no window that needs a mouse. The approach is mkw-recomp's (`tools/prepare/steam.py`), written anew in Rust
+(`core/src/steam.rs`).
+
+- **Steam open**: nothing is written, since Steam writes its own list over the file; the player is asked to close it.
+- **An entry with the same program** keeps all the player gave it (name, options, categories). One named MTF Recomp whose
+  program is gone is an installation that was moved: it is pointed at the new place.
+- **The pictures** (portrait, wide, hero) are drawn by `app/src/home/cover.rs` into `config/grid`; one that is there stays.
+- **Safety**: other entries are written back byte for byte, the list before goes to `shortcuts.vdf.bak`, the new one
+  replaces the file whole, and a list this does not understand is left alone and told.
+
+Tested with made-up Steam folders; a real list of 1,900 bytes read and written back equal (2026-12-22). Not tested: the
+entry seen in Steam, and Linux.
+
 ## Known problems
 
-- The launcher has no window of its own: a player who wants to change a setting does it in the game's menu (stage 2).
-- A message cannot be copied as text (the system's box); the log's path is written in it for that.
-- Windows only. The portable platform builds on other systems and is checked, but has no window and no job.
+- The window on Linux compiles and draws; it was not run on a desktop there, and cannot close the game or bring it
+  forward yet. The portable platform has no job, so a launcher that ends there leaves the game running.
+- The clipboard keeps the copied details only while the launcher is open on Linux.
+- With `--play` a message is the system's box and cannot be copied as text; the log's path is written in it for that.
 
 ## Code files
 

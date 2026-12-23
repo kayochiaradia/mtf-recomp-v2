@@ -26,6 +26,53 @@ pub const CODE: &str = "launcher.code";
 pub const LOG: &str = "launcher.log";
 pub const LOG_RUN: &str = "launcher.log.run";
 pub const LOG_NONE: &str = "launcher.log.none";
+/// The window's own words (`launcher.home.<name>`), by name.
+pub const HOME_PREFIX: &str = "launcher.home.";
+pub const HOME: [&str; 43] = [
+    "play",
+    "ready",
+    "running",
+    "running-help",
+    "closing",
+    "show",
+    "close",
+    "force",
+    "stopped",
+    "blocked",
+    "install",
+    "quick",
+    "saves",
+    "logs",
+    "folder",
+    "copy",
+    "dismiss",
+    "locked",
+    "restore",
+    "in-game",
+    "first-run",
+    "not-saved",
+    "import",
+    "import-done",
+    "import-done-kept",
+    "import-none",
+    "import-own",
+    "import-failed",
+    "mods",
+    "mods-help",
+    "mods-none",
+    "mods-files",
+    "mods-add",
+    "mods-folder",
+    "mods-added",
+    "mods-not",
+    "mods-there",
+    "mods-failed",
+    "steam",
+    "steam-done",
+    "steam-running",
+    "steam-none",
+    "steam-failed",
+];
 
 /// Every key the launcher names but the exit codes' (`report::EXIT_CODES` names those).
 pub const KEYS: [&str; 14] = [
@@ -114,6 +161,14 @@ impl Texts {
         Self { language, chosen: parse(setup_file(language)), english: parse(setup_file("en")) }
     }
 
+    /// The window's texts: the launcher's own and those of the settings it offers.
+    pub fn home(language: &str) -> Self {
+        let mut texts = Self::new(language);
+        texts.chosen.extend(parse_all(home_file(texts.language)));
+        texts.english.extend(parse_all(home_file("en")));
+        texts
+    }
+
     pub fn new(language: &str) -> Texts {
         let file = |code: &str| LANGUAGES.iter().find(|l| l.code == code).map(|l| parse(l.json)).unwrap_or_default();
         let language = languages().find(|c| *c == language).unwrap_or("en");
@@ -143,11 +198,16 @@ pub fn fill(text: &str, values: &[(&str, &str)]) -> String {
 
 /// The launcher's texts of a strings file (a flat object of strings).
 fn parse(text: &str) -> HashMap<String, String> {
+    let mut all = parse_all(text);
+    all.retain(|k, _| k.starts_with(PREFIX) || k.starts_with("language."));
+    all
+}
+
+fn parse_all(text: &str) -> HashMap<String, String> {
     let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(text) else {
         return HashMap::new();
     };
     map.into_iter()
-        .filter(|(k, _)| k.starts_with(PREFIX) || k.starts_with("language."))
         .filter_map(|(k, v)| match v {
             serde_json::Value::String(s) => Some((k, s)),
             _ => None,
@@ -264,6 +324,7 @@ mod tests {
             .iter()
             .map(|k| k.to_string())
             .chain(crate::report::EXIT_CODES.iter().map(|c| format!("{EXIT_PREFIX}{c}")))
+            .chain(HOME.iter().map(|k| format!("{HOME_PREFIX}{k}")))
             .collect();
         let english = Texts::new("en");
         for lang in languages() {

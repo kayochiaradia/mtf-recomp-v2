@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::command::GameCommand;
 use crate::output::Report;
+use crate::steam::Steam;
 
 /// How a started game ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +49,14 @@ pub trait Platform {
     /// Starts the game and waits until it, and any run it restarts, has ended. If the launcher ends first, the game
     /// must not outlive it unwatched (Windows: a job that ends with the launcher).
     fn run(&mut self, command: &GameCommand) -> Run;
+    /// Whether the next two find the game's window on this system.
+    fn reaches_the_window(&self) -> bool;
+    /// Asks the running game to close as its window's X does, so it saves; false when no window was there to ask.
+    fn close_game(&self, programs: &[PathBuf]) -> bool;
+    /// Ends the running game at once (the player's choice, after `close_game` had its time).
+    fn end_game(&self, programs: &[PathBuf]);
+    /// Steam on this PC, when it is installed.
+    fn steam(&self) -> Option<Steam>;
     /// Tells the player something went wrong, and returns when they have read it.
     fn tell(&mut self, title: &str, text: &str);
 }

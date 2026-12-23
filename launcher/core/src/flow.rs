@@ -7,17 +7,37 @@ use std::path::Path;
 
 use crate::command;
 use crate::cpu;
-use crate::install::{self, Found};
+use crate::install::{self, Found, Installation};
 use crate::platform::{Platform, Run};
 use crate::report::{self, EXIT_CPU, EXIT_NO_GAME, EXIT_START_FAILED, Message};
 use crate::texts::{self, Texts};
 
-/// Runs the launcher that sits in `launcher_dir` with the player's arguments `extra` (given to the game unchanged).
+/// What a start of the launcher asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// A double-click: the window.
+    Window,
+    /// The game at once, with these arguments.
+    Game(Vec<OsString>),
+}
+
+/// Starts the game without the window (a shortcut, the RecompLauncher).
+pub const PLAY: &str = "--play";
+
+/// `--play`, or any option of the game, starts it at once; nothing else opens the window.
+pub fn start(args: &[OsString]) -> Start {
+    match args {
+        [] => Start::Window,
+        [first, rest @ ..] if first == PLAY => Start::Game(rest.to_vec()),
+        _ => Start::Game(args.to_vec()),
+    }
+}
+
+/// Runs the game from the launcher that sits in `launcher_dir` with the player's arguments `extra` (given to the game
+/// unchanged).
 pub fn run(p: &mut impl Platform, launcher_dir: &Path, extra: &[OsString]) -> i32 {
     let t = Texts::new(texts::choose(&p.ui_languages()));
-    let test_level = p.env(cpu::TEST_LEVEL_ENV);
-    let level = cpu::effective(p.cpu_level(), test_level.as_ref().and_then(|v| v.to_str()));
-    let (inst, found) = install::find(launcher_dir, level, |f| p.is_file(f));
+    let (inst, found) = locate(p, launcher_dir);
     let program = match found {
         Found::Game { program } => program,
         Found::NoGame => return tell(p, report::no_game(&t, &inst), EXIT_NO_GAME),
@@ -39,6 +59,13 @@ pub fn run(p: &mut impl Platform, launcher_dir: &Path, extra: &[OsString]) -> i3
             }
         }
     }
+}
+
+/// The installation of the launcher in `launcher_dir`, and what this PC can run of it.
+pub fn locate(p: &impl Platform, launcher_dir: &Path) -> (Installation, Found) {
+    let test_level = p.env(cpu::TEST_LEVEL_ENV);
+    let level = cpu::effective(p.cpu_level(), test_level.as_ref().and_then(|v| v.to_str()));
+    install::find(launcher_dir, level, |f| p.is_file(f))
 }
 
 fn tell(p: &mut impl Platform, m: Message, code: i32) -> i32 {
@@ -84,6 +111,9 @@ mod tests {
         fn is_file(&self, path: &Path) -> bool {
             self.files.contains(path)
         }
+        fn steam(&self) -> Option<crate::steam::Steam> {
+            None
+        }
         fn claim_instance(&mut self, key: &str) -> bool {
             assert!(key.starts_with("MTF-Recomp-launcher-"));
             !self.other_launcher
@@ -98,6 +128,13 @@ mod tests {
             self.started = Some(command.clone());
             self.run.take().unwrap()
         }
+        fn reaches_the_window(&self) -> bool {
+            false
+        }
+        fn close_game(&self, _: &[PathBuf]) -> bool {
+            false
+        }
+        fn end_game(&self, _: &[PathBuf]) {}
         fn tell(&mut self, title: &str, text: &str) {
             self.told.push((title.into(), text.into()));
         }
@@ -117,6 +154,15 @@ mod tests {
 
     fn ended(code: i64, stderr: &str) -> Run {
         Run::Ended(Ended { code, pid: 1, first_pid: 1, report: read_report(stderr.as_bytes()) })
+    }
+
+    #[test]
+    fn only_a_start_without_arguments_opens_the_window() {
+        let os = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(start(&[]), Start::Window);
+        assert_eq!(start(&os(&["--play"])), Start::Game(vec![]));
+        assert_eq!(start(&os(&["--play", "--fullscreen"])), Start::Game(os(&["--fullscreen"])));
+        assert_eq!(start(&os(&["--gpu", "null"])), Start::Game(os(&["--gpu", "null"])));
     }
 
     #[test]

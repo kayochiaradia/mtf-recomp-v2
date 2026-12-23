@@ -13,6 +13,7 @@ use std::thread::JoinHandle;
 use mtf_launcher_core::command::GameCommand;
 use mtf_launcher_core::output::{Report, read_report};
 use mtf_launcher_core::platform::{Ended, Platform, Run};
+use mtf_launcher_core::steam::Steam;
 use mtf_launcher_core::{cpu, texts};
 
 /// The game's process as the launcher starts it: its arguments and working folder, no input, its output dropped,
@@ -108,6 +109,35 @@ impl Platform for Portable {
         let code = code_of(child.wait());
         let pid = child.id();
         Run::Ended(Ended { code, pid, first_pid: pid, report: report_of(reader) })
+    }
+
+    fn reaches_the_window(&self) -> bool {
+        false
+    }
+
+    fn close_game(&self, _: &[PathBuf]) -> bool {
+        false
+    }
+
+    fn end_game(&self, _: &[PathBuf]) {}
+
+    /// Steam's folder under the user's home, its own or the Flatpak's; it writes its process beside itself.
+    fn steam(&self) -> Option<Steam> {
+        let home = PathBuf::from(self.env("HOME")?);
+        let found = [
+            (".steam/steam", ".steam/steam.pid"),
+            (".local/share/Steam", ".steam/steam.pid"),
+            (
+                ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+                ".var/app/com.valvesoftware.Steam/.steam/steam.pid",
+            ),
+        ];
+        let (dir, pid) = found.iter().find(|(dir, _)| home.join(dir).join("userdata").is_dir())?;
+        // the number stays there when Steam ends badly, and another program may have it by then
+        let running = std::fs::read_to_string(home.join(pid)).is_ok_and(|pid| {
+            std::fs::read_to_string(format!("/proc/{}/comm", pid.trim())).is_ok_and(|name| name.starts_with("steam"))
+        });
+        Some(Steam { dir: home.join(dir), running })
     }
 
     fn tell(&mut self, title: &str, text: &str) {

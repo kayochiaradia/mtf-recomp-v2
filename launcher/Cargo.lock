@@ -1342,7 +1342,11 @@ dependencies = [
 name = "mtf-launcher"
 version = "0.0.0"
 dependencies = [
+ "arboard",
+ "egui",
  "mtf-launcher-core",
+ "mtf-ui",
+ "rfd",
  "windows-sys 0.60.2",
 ]
 
@@ -1350,6 +1354,7 @@ dependencies = [
 name = "mtf-launcher-core"
 version = "0.0.0"
 dependencies = [
+ "flate2",
  "serde_json",
 ]
 
@@ -1359,13 +1364,22 @@ version = "0.0.0"
 dependencies = [
  "arboard",
  "egui",
- "egui-winit",
  "mtf-launcher",
  "mtf-launcher-core",
+ "mtf-ui",
  "png",
  "rfd",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mtf-ui"
+version = "0.0.0"
+dependencies = [
+ "egui",
+ "egui-winit",
+ "png",
  "softbuffer",
  "winit",
 ]

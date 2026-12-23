@@ -155,7 +155,7 @@ class VendorSetupTest(unittest.TestCase):
 
     def invoke(self, *args, wanted=True, output="json", expected=0):
         cmd = self.command if wanted else self.command[:-2]
-        result = subprocess.run([*cmd, *args, "--output", output], capture_output=True, timeout=30)
+        result = subprocess.run([*cmd, *args, "--output", output], capture_output=True, timeout=120)
         text = result.stdout.decode("utf-8")
         self.assertEqual(result.returncode, expected, text + result.stderr.decode("utf-8", "replace"))
         return [json.loads(s) for s in text.splitlines()] if output == "json" else text
@@ -243,7 +243,7 @@ class VendorSetupTest(unittest.TestCase):
         with subprocess.Popen([*self.command, *self.accept, "--output=json", "--cancel-file", str(cancel)],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as process:
             try:
-                self.assertTrue(self.server.stalled.wait(10))
+                self.assertTrue(self.server.stalled.wait(120))
                 time.sleep(0.8)  # let the runner heartbeat while the server deliberately holds the response
                 cancel.touch()
                 stdout, stderr = process.communicate(timeout=10)

@@ -1,6 +1,6 @@
-//! Package fonts and brand artwork shared by the window and the off-screen renderer.
-//! doc: docs/dev/reference/setup-program.md#the-window
-use crate::engine::Failure;
+//! The palette, the packaged fonts and the project's mark, for a window and for a picture without one.
+//! doc: docs/dev/reference/launcher.md#the-shared-look
+use crate::{Error, system};
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, TextureHandle, TextureOptions};
 use std::{
     env, fs,
@@ -42,25 +42,24 @@ pub struct Appearance {
     pub icon: winit::window::Icon,
 }
 impl Appearance {
-    pub fn load(ctx: &Context, root: &Path) -> Result<Self, Failure> {
+    pub fn load(ctx: &Context, root: &Path) -> Result<Self, Error> {
+        ctx.all_styles_mut(|style| style.animation_time = 0.); // a list opens at once, not through a fade
         let font_dir = env::var_os("MTF_FONT_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("fonts"));
+        let missing = |path: &Path, e: io::Error| Error::Asset(format!("{} ({e})", path.display()));
         let mut fonts = FontDefinitions::empty();
         for &(key, name) in FACES {
             let path = font_dir.join(name);
-            let bytes =
-                fs::read(&path).map_err(|e| Failure::new("tool-missing", format!("{} ({e})", path.display()), 111))?;
+            let bytes = fs::read(&path).map_err(|e| missing(&path, e))?;
             fonts.font_data.insert(key.into(), FontData::from_owned(bytes).into());
         }
         let brand = env::var_os("MTF_BRAND_DIR").map(PathBuf::from).unwrap_or_else(|| root.join("brand"));
         let path = brand.join("logo-96.png");
-        let (info, rgba) =
-            read_png(&path).map_err(|e| Failure::new("tool-missing", format!("{} ({e})", path.display()), 111))?;
+        let (info, rgba) = read_png(&path).map_err(|e| missing(&path, e))?;
         if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
-            return Err(Failure::new("io", path.display(), 111));
+            return Err(system(path.display()));
         }
         let image = egui::ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &rgba);
-        let icon =
-            winit::window::Icon::from_rgba(rgba, info.width, info.height).map_err(|e| Failure::new("io", e, 111))?;
+        let icon = winit::window::Icon::from_rgba(rgba, info.width, info.height).map_err(system)?;
         Ok(Self { fonts, logo: ctx.load_texture("MTF Recomp", image, TextureOptions::LINEAR), icon })
     }
     pub fn language(&self, ctx: &Context, code: &str) {

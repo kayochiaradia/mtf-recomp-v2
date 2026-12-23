@@ -72,7 +72,8 @@ fn launcher_in(dir: &Path) -> PathBuf {
 
 fn command(dir: &Path, steps: &str, env: &[(&str, &str)], args: &[&str]) -> Command {
     let mut c = Command::new(launcher_in(dir));
-    c.args(args)
+    // no arguments would open the window
+    c.args(if args.is_empty() { &["--play"][..] } else { args })
         .env("MTF_LAUNCHER_QUIET", "1")
         .env("MTF_TEST_CHILD", steps)
         .env("MTF_TEST_CHILD_OUT", dir.join("starts.txt"));

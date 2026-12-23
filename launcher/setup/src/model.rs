@@ -3,6 +3,7 @@
 use crate::{
     engine::{Failure, Update},
     protocol::{Event, License},
+    shortcuts::Places,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -11,9 +12,7 @@ use std::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    Welcome,
-    Copy,
-    Location,
+    Prepare,
     Engines,
     Progress,
     Confirm,
@@ -23,15 +22,29 @@ pub enum Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     Welcome,
+    Search,
     Copy,
     Location,
     Install,
 }
 
+/// What the runner said of a path the player chose.
+#[derive(Debug, Default, Clone)]
+pub struct Check {
+    pub ok: bool,
+    pub issue: Option<String>,
+}
+
 pub struct Model {
     pub page: Page,
     pub work: Option<Work>,
-    pub checked: bool,
+    /// The runner answered: this package can install.
+    pub usable: bool,
+    pub copy: Check,
+    pub location: Check,
+    /// The copy came from the search, not from the player.
+    pub found: bool,
+    pub shortcuts: Places,
     pub repair: bool,
     pub seconds: f64,
     pub space: Option<(u64, u64)>,
@@ -55,9 +68,13 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         Self {
-            page: Page::Welcome,
+            page: Page::Prepare,
             work: None,
-            checked: false,
+            usable: false,
+            copy: Check::default(),
+            location: Check::default(),
+            found: false,
+            shortcuts: Places { desktop: true, menu: true },
             repair: false,
             seconds: 0.,
             space: None,
@@ -84,12 +101,17 @@ impl Model {
     pub fn begin(&mut self, work: Work) {
         self.work = Some(work);
         self.retry_work = work;
-        self.checked = false;
         self.issue = None;
         self.stalled = false;
         self.log.clear();
         self.details.clear();
+        match work {
+            Work::Copy => self.copy = Check::default(),
+            Work::Location => self.location = Check::default(),
+            _ => (),
+        }
         if work == Work::Welcome {
+            self.usable = false;
             self.offers.clear();
             self.accepted.clear();
         }
@@ -110,42 +132,22 @@ impl Model {
             return None;
         }
         match self.page {
-            Page::Welcome if self.checked => {
-                self.page = Page::Copy;
-                self.checked = false;
-            }
-            Page::Copy if self.checked => {
-                self.page = Page::Location;
-                return Some(Work::Location);
-            }
-            Page::Location if self.checked && !self.offers.is_empty() => self.page = Page::Engines,
-            Page::Location if self.checked => return Some(Work::Install),
+            Page::Prepare if self.ready() && !self.offers.is_empty() => self.page = Page::Engines,
+            Page::Prepare if self.ready() => return Some(Work::Install),
             Page::Engines => return Some(Work::Install),
             Page::Failed => return Some(self.retry_work),
             _ => (),
         }
         None
     }
-    pub fn back(&mut self) -> Option<Work> {
-        if self.work.is_some() {
-            return None;
+    pub fn back(&mut self) {
+        if self.work.is_none() && self.page == Page::Engines {
+            self.page = Page::Prepare;
         }
-        match self.page {
-            Page::Copy => {
-                self.page = Page::Welcome;
-                return Some(Work::Welcome);
-            }
-            Page::Location => {
-                self.page = Page::Copy;
-                return Some(Work::Copy);
-            }
-            Page::Engines => {
-                self.page = Page::Location;
-                return Some(Work::Location);
-            }
-            _ => (),
-        }
-        None
+    }
+    /// The copy and the folder both passed the runner's checks.
+    pub fn ready(&self) -> bool {
+        self.work.is_none() && self.usable && self.copy.ok && self.location.ok
     }
     pub fn toggle(&mut self, id: &str) {
         if self.page == Page::Engines && self.offers.contains_key(id) && !self.accepted.remove(id) {
@@ -244,26 +246,26 @@ impl Model {
                 e.exit
             }
         };
-        self.checked = code == 0;
+        let ok = code == 0;
         self.stalled = false;
-        if self.checked {
-            self.page = match work {
-                Work::Welcome => Page::Welcome,
-                Work::Copy => Page::Copy,
-                Work::Location => Page::Location,
-                Work::Install => Page::Done,
-            };
-            if work == Work::Install {
+        if !ok {
+            self.issue.get_or_insert_with(|| if code == 124 { "cancelled" } else { "check-log" }.into());
+        }
+        match work {
+            // a path the player can correct: its refusal is told beside it
+            Work::Copy => self.copy = Check { ok, issue: self.issue.take() },
+            Work::Location => self.location = Check { ok, issue: self.issue.take() },
+            Work::Search => (),
+            Work::Welcome if ok => {
+                self.usable = true;
+                self.page = Page::Prepare;
+            }
+            Work::Install if ok => {
+                self.page = Page::Done;
                 self.overall = 1.;
                 self.retry_step = None;
             }
-        } else {
-            self.issue.get_or_insert_with(|| if code == 124 { "cancelled" } else { "check-log" }.into());
-            self.page = match work {
-                Work::Copy => Page::Copy,
-                Work::Location => Page::Location,
-                _ => Page::Failed,
-            };
+            _ => self.page = Page::Failed,
         }
     }
 }
@@ -276,19 +278,16 @@ mod tests {
         m.finish(Ok(0));
     }
     #[test]
-    fn previews_gate_navigation_and_installation() {
+    fn both_checks_gate_the_installation() {
         let mut m = Model::default();
         assert_eq!(m.advance(), None);
         ok(&mut m, Work::Welcome);
-        m.advance();
-        assert_eq!(m.page, Page::Copy);
         m.begin(Work::Copy);
         m.finish(Ok(122));
-        m.advance();
-        assert_eq!(m.page, Page::Copy);
-        ok(&mut m, Work::Copy);
-        assert_eq!(m.advance(), Some(Work::Location));
         ok(&mut m, Work::Location);
+        assert_eq!((m.advance(), m.page), (None, Page::Prepare));
+        assert!(m.copy.issue.is_some() && m.location.ok);
+        ok(&mut m, Work::Copy);
         assert_eq!(m.advance(), Some(Work::Install));
         m.begin(Work::Install);
         m.confirm();
@@ -303,24 +302,28 @@ mod tests {
         assert_eq!(m.page, Page::Done);
     }
     #[test]
-    fn refusing_location_keeps_the_path_editable_and_offers_start_unchecked() {
+    fn a_refused_folder_is_told_beside_it_and_offers_start_unchecked() {
         let mut m = Model::default();
+        ok(&mut m, Work::Welcome);
+        ok(&mut m, Work::Copy);
         m.begin(Work::Location);
         m.finish(Err(Failure::new("disk-space", "", 121)));
-        assert_eq!(m.page, Page::Location);
+        assert_eq!((m.location.issue.as_deref(), &m.issue), (Some("disk-space"), &None));
         m.advance();
-        assert_eq!(m.page, Page::Location);
-        m.begin(Work::Welcome);
-        m.update(Update::Event(Event::License(License {
-            engine: "fsr".into(),
-            vendor: "amd".into(),
-            license: "license".into(),
-            license_url: "https://example.org".into(),
-            files: vec![],
-            total_bytes: 42,
-            commit: String::new(),
-            license_sha256: String::new(),
-        })));
+        assert_eq!(m.page, Page::Prepare);
+        m.offers.insert(
+            "fsr".into(),
+            License {
+                engine: "fsr".into(),
+                vendor: "amd".into(),
+                license: "license".into(),
+                license_url: "https://example.org".into(),
+                files: vec![],
+                total_bytes: 42,
+                commit: String::new(),
+                license_sha256: String::new(),
+            },
+        );
         ok(&mut m, Work::Location);
         m.advance();
         assert_eq!(m.page, Page::Engines);
@@ -330,7 +333,8 @@ mod tests {
         assert_eq!(m.accepted.len(), 1);
         m.toggle("fsr");
         assert!(m.accepted.is_empty());
-        assert_eq!(m.back(), Some(Work::Location));
+        m.back();
+        assert_eq!(m.page, Page::Prepare);
     }
     #[test]
     fn estimate_requires_consistent_progress_and_retry_keeps_the_failed_step() {

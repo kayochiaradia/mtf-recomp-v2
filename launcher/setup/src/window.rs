@@ -3,10 +3,10 @@
 use crate::{
     demo,
     engine::{self, Failure, Timing, Update},
-    model::{Model, Page, Work},
+    model::{Check, Model, Page, Work},
     options::{Mode, Options},
     package::Package,
-    payload, view,
+    payload, search, shortcuts, view,
 };
 use mtf_launcher_core::{
     install::INSTALL_MARKER,
@@ -15,7 +15,7 @@ use mtf_launcher_core::{
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Arc,
@@ -29,7 +29,8 @@ use std::{
 pub(crate) enum Input {
     Action(String, String),
     Update(Update),
-    End(Result<i32, Failure>),
+    Found(Vec<PathBuf>),
+    End(Work, Result<i32, Failure>),
     Closed,
 }
 struct Job {
@@ -66,6 +67,10 @@ fn start(pkg: Package, mut opts: Options, model: &mut Model, work: Work, tx: mps
                 payload::install(&pkg.root, &opts.install, &cancel)?;
                 opts.data().join("logs")
             } else {
+                if work == Work::Search {
+                    let _ = tx.send(Input::Found(search::copies(&pkg.root, &cancel)));
+                    return Ok(0);
+                }
                 let preview = match work {
                     Work::Welcome => "welcome",
                     Work::Copy => "copy",
@@ -78,7 +83,7 @@ fn start(pkg: Package, mut opts: Options, model: &mut Model, work: Work, tx: mps
                 let _ = tx.send(Input::Update(u));
             })
         };
-        let _ = tx.send(Input::End(run()));
+        let _ = tx.send(Input::End(work, run()));
     });
     Job { stop, thread: Some(thread), started: Instant::now() }
 }
@@ -118,6 +123,8 @@ struct Window {
     t: Texts,
     job: Option<Job>,
     location_lock: Option<fs::File>,
+    /// Copies the search found that are still to be checked, the best last.
+    candidates: Vec<PathBuf>,
     tx: mpsc::Sender<Input>,
     demo: bool,
     close_after_cancel: bool,
@@ -137,6 +144,29 @@ impl Window {
             }
         }
         self.job = Some(start(self.pkg.clone(), self.opts.clone(), &mut self.m, w, self.tx.clone()));
+    }
+    /// The next check the first page needs by itself: the copy the player gave or an earlier run recorded, else the
+    /// ones a search finds until one passes, then the folder.
+    fn follow(&mut self, done: Work) -> Option<Work> {
+        let recorded = || self.opts.data().join("game/setup-state.json").is_file();
+        match done {
+            Work::Welcome if !self.m.usable => None,
+            Work::Welcome if self.opts.game.is_some() || recorded() => Some(Work::Copy),
+            Work::Welcome => Some(Work::Search),
+            Work::Search | Work::Copy if !self.m.copy.ok => {
+                self.opts.game = Some(self.candidates.pop()?);
+                self.m.found = true;
+                Some(Work::Copy)
+            }
+            Work::Copy => Some(Work::Location),
+            _ => None,
+        }
+    }
+    fn make_shortcuts(&mut self) {
+        if let Err(e) = shortcuts::make(&self.opts.install, payload::LAUNCHER, self.m.shortcuts) {
+            self.m.warnings.push(("shortcut-failed".into(), String::new()));
+            self.m.detail(e.to_string());
+        }
     }
     fn system_action(&mut self, id: &str, value: String) -> Result<(), String> {
         if id == "clipboard" {
@@ -184,38 +214,44 @@ impl Window {
         if self.demo && !matches!(id, "details" | "language") {
             return Ok(true);
         }
-        if self.job.is_some() && !matches!(id, "cancel" | "stop" | "resume" | "details") {
+        // the player need not wait for the search
+        let free = id == "game" && self.m.work == Some(Work::Search);
+        if self.job.is_some()
+            && !free
+            && !matches!(id, "cancel" | "stop" | "resume" | "details" | "language" | "toggle")
+        {
             return Ok(true);
         }
         let task = match id {
-            "next" => {
-                let previous = self.m.page;
-                let next = self.m.advance();
-                if previous == Page::Welcome
-                    && self.m.page == Page::Copy
-                    && (self.opts.game.is_some() || self.opts.data().join("game/setup-state.json").is_file())
-                {
-                    Some(Work::Copy)
-                } else {
-                    next
-                }
+            "next" => self.m.advance(),
+            "back" => {
+                self.m.back();
+                None
             }
-            "back" => self.m.back(),
             "language" if languages().any(|s| s == value) => {
                 self.t = Texts::setup(&value);
                 None
             }
-            "game" if self.m.page == Page::Copy => {
+            "game" if self.m.page == Page::Prepare => {
+                self.job = None;
+                self.candidates.clear();
+                self.m.found = false;
                 self.opts.game = Some(value.into());
                 Some(Work::Copy)
             }
-            "location" if self.m.page == Page::Location => {
+            "location" if self.m.page == Page::Prepare => {
                 self.location_lock = None;
                 self.opts.install = value.into();
-                Some(Work::Location)
+                // the runner reads the copy to say what the folder still needs
+                self.m.location = Check::default();
+                self.m.copy.ok.then_some(Work::Location)
             }
             "toggle" => {
-                self.m.toggle(&value);
+                match value.as_str() {
+                    "shortcut-desktop" => self.m.shortcuts.desktop ^= true,
+                    "shortcut-menu" => self.m.shortcuts.menu ^= true,
+                    engine => self.m.toggle(engine),
+                }
                 None
             }
             "cancel" => {
@@ -255,12 +291,29 @@ impl Window {
             Input::Action(id, v) => return self.action(&id, v),
             Input::Update(Update::Event(crate::protocol::Event::Copy { path })) => self.opts.game = Some(path.into()),
             Input::Update(u) => self.m.update(u),
-            Input::End(r) => {
+            // a search the player cut short by choosing a copy says nothing more
+            Input::Found(_) if self.m.work != Some(Work::Search) => (),
+            Input::Found(mut copies) => {
+                copies.reverse();
+                self.candidates = copies;
+            }
+            Input::End(work, _) if self.m.work != Some(work) => (),
+            Input::End(work, r) => {
                 self.job = None;
                 self.m.finish(r);
-                self.m.repair = self.opts.install.join(INSTALL_MARKER).is_file();
+                let repair = self.opts.install.join(INSTALL_MARKER).is_file();
+                if work == Work::Location && repair && !self.m.repair {
+                    self.m.shortcuts = shortcuts::Places::default(); // the first installation asked
+                }
+                self.m.repair = repair;
+                if work == Work::Install && self.m.page == Page::Done {
+                    self.make_shortcuts();
+                }
                 if self.close_after_cancel && self.m.issue.as_deref() == Some("cancelled") {
                     return Ok(false);
+                }
+                if let Some(next) = self.follow(work) {
+                    self.work(next);
                 }
             }
             Input::Closed => return Ok(false),
@@ -337,6 +390,7 @@ pub fn run(pkg: Package, mut o: Options) -> Result<i32, Failure> {
         t,
         job: None,
         location_lock,
+        candidates: vec![],
         tx,
         demo: demo.is_some(),
         m: demo.unwrap_or_default(),
@@ -375,7 +429,7 @@ mod tests {
     fn previews_offer_consent_and_retry_the_reported_step_in_the_same_installation() {
         let root = std::env::temp_dir().join(format!("mtf-wizard-flow-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        for dir in ["fonts", "kit"] {
+        for dir in ["fonts", "kit", "brand"] {
             fs::create_dir(root.join(dir)).unwrap();
         }
         for name in [payload::LAUNCHER, "pipeline-states.txt", "SDL3.dll"] {
@@ -413,6 +467,7 @@ emit('done',result='ok',exit=0)
             t: Texts::setup("en"),
             job: None,
             location_lock: None,
+            candidates: vec![],
             tx,
             demo: false,
             close_after_cancel: false,
@@ -421,11 +476,13 @@ emit('done',result='ok',exit=0)
         };
         w.work(Work::Welcome);
         settle(&mut w, &rx);
-        for page in [Page::Copy, Page::Location, Page::Engines] {
-            w.action("next", String::new()).unwrap();
-            settle(&mut w, &rx);
-            assert_eq!(w.m.page, page);
-        }
+        assert!(w.m.ready(), "the copy and the folder are checked without a click");
+        assert_eq!(w.opts.game.as_deref(), Some(Path::new("verified.nup")));
+        w.action("next", String::new()).unwrap();
+        assert_eq!(w.m.page, Page::Engines);
+        w.action("toggle", "shortcut-desktop".into()).unwrap();
+        w.action("toggle", "shortcut-menu".into()).unwrap();
+        assert_eq!(w.m.shortcuts, shortcuts::Places::default(), "the test leaves no shortcut behind");
         assert_eq!(payload::claim(&w.opts.install).unwrap_err().exit, 123);
         w.action("toggle", "fsr".into()).unwrap();
         w.action("next", String::new()).unwrap();
@@ -451,6 +508,7 @@ emit('done',result='ok',exit=0)
             t: Texts::setup("en"),
             job: None,
             location_lock: None,
+            candidates: vec![],
             tx,
             demo: false,
             close_after_cancel: false,

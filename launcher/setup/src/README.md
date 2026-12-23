@@ -13,11 +13,10 @@
 - `model.rs` gates wizard transitions on preview results and derives progress and retry state.
 - `window.rs` dispatches actions and schedules cancellable runner work on the controller thread.
 - `view.rs` turns the model into localized controls and text.
-- `appearance.rs` loads packaged MTFR faces and the project mark.
-- `controls.rs` paints keyboard-operable controls in the menu colours.
 - `screen.rs` lays out the localized wizard pages.
-- `desktop.rs` presents CPU frames and dispatches native input and repaint deadlines.
-- `raster.rs` rasterizes egui meshes into opaque RGB pixels.
+- `desktop.rs` puts the wizard in the shared window ([mtf-ui](../../ui/README.md)) and asks for files and folders.
+- `search.rs` finds likely copies of the game on this PC.
+- `shortcuts.rs` makes the shortcuts to the installed launcher.
 - `capture.rs` renders the approval fixtures and checks layout, glyph coverage and reference pixels.
 - `demo.rs` supplies deterministic approval states without reading a game copy.
 - `relay.rs` forwards prepare output byte-for-byte and stops a silent runner after one hour.

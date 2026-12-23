@@ -1,0 +1,18 @@
+# The look and the window the launcher and the setup program share: see ../Cargo.toml and src/lib.rs.
+[package]
+name = "mtf-ui"
+description = "The windows of MTF Recomp's launcher and setup: palette, controls, CPU painter, event loop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { version = "0.38", default-features = false }
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "wayland", "x11"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland-dlopen", "x11"] }
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+png = "0.18"
+
+[lints]
+workspace = true

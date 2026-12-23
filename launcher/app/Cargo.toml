@@ -12,7 +12,6 @@ autotests = false   # tests/child/ is the helper program below, not a test
 [[bin]]
 name = "mtf-launcher"   # tools/build/build.py copies it to build/MTF Recomp.exe
 path = "src/main.rs"
-test = false
 
 # The tests' stand-in for the game (tests/run.rs starts the launcher on made-up folders with it as mtf-recomp.exe);
 # never built by tools/build/build.py, which builds --bin mtf-launcher only.
@@ -27,6 +26,10 @@ path = "tests/run.rs"
 
 [dependencies]
 mtf-launcher-core = { path = "../core" }
+mtf-ui = { path = "../ui" }
+egui = { version = "0.38", default-features = false }
+rfd = "0.18"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -38,6 +41,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Environment",       # the test child's restart (GetCommandLineW)
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Registry",          # where Steam is
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }

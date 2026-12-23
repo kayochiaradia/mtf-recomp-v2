@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
-    SetForegroundWindow, ShowWindow,
+    EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE,
+    SetForegroundWindow, ShowWindow, WM_CLOSE,
 };
 use windows_sys::core::BOOL;
 
@@ -49,6 +49,12 @@ unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
     }
     search.not_game.insert(pid);
     1
+}
+
+/// Asks the window to close, as its X does; false when it is gone.
+pub fn close(hwnd: HWND) -> bool {
+    // SAFETY: a plain call on a window handle; no pointer is passed.
+    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 }
 }
 
 /// Shows the window if it is minimized and asks Windows to bring it to the front.

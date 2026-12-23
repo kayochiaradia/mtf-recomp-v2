@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use mtf_launcher_core::command::GameCommand;
 use mtf_launcher_core::cpu;
 use mtf_launcher_core::platform::{Ended, Platform, Run};
+use mtf_launcher_core::steam::Steam;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
@@ -136,6 +137,29 @@ impl Platform for Windows {
             job.release();
         }
         Run::Ended(Ended { code, pid, first_pid, report: portable::report_of(reader) })
+    }
+
+    fn reaches_the_window(&self) -> bool {
+        true
+    }
+
+    fn close_game(&self, programs: &[PathBuf]) -> bool {
+        window::find(programs).is_some_and(|(hwnd, _)| window::close(hwnd))
+    }
+
+    fn end_game(&self, programs: &[PathBuf]) {
+        // a restarted run is a second process of the same program
+        while let Some(pid) = process::running(programs) {
+            if !process::end(pid) {
+                return;
+            }
+        }
+    }
+
+    fn steam(&self) -> Option<Steam> {
+        let dir = system::steam_dir()?;
+        let running = process::running(&[dir.join("steam.exe")]).is_some();
+        Some(Steam { dir, running })
     }
 
     fn tell(&mut self, title: &str, text: &str) {

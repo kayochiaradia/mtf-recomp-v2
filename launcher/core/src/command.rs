@@ -28,8 +28,11 @@ pub const GPU_VALUE: &str = "vulkan";
 /// kept them).
 pub const SAVE_DIR: LauncherOption = LauncherOption { key: "save-dir", env: "MTF_SAVE_DIR" };
 pub const CHECKOUT_PLAYER_SAVE: &str = "build/save-dono";
+/// `--save-backup-dir`, only in a checkout: outside `build/`, which a clean build may delete with the saves in it.
+pub const SAVE_BACKUP_DIR: LauncherOption = LauncherOption { key: "save-backup-dir", env: "MTF_SAVE_BACKUP_DIR" };
+pub const CHECKOUT_SAVE_BACKUPS: &str = "save-backups";
 /// Every option the launcher may pass.
-pub const OPTIONS: [LauncherOption; 2] = [GPU, SAVE_DIR];
+pub const OPTIONS: [LauncherOption; 3] = [GPU, SAVE_DIR, SAVE_BACKUP_DIR];
 
 /// What the platform starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +59,7 @@ pub fn build(inst: &Installation, program: &Path, extra: &[OsString], env_set: i
     }
     if inst.layout == Layout::Dev {
         pass(SAVE_DIR, inst.root.join(CHECKOUT_PLAYER_SAVE).into_os_string());
+        pass(SAVE_BACKUP_DIR, inst.root.join(CHECKOUT_SAVE_BACKUPS).into_os_string());
     }
     args.extend(extra.iter().cloned());
     GameCommand { program: program.to_path_buf(), args, cwd: inst.root.clone() }
@@ -94,10 +98,21 @@ mod tests {
         PathBuf::from("r").join(CHECKOUT_PLAYER_SAVE).into_os_string()
     }
 
+    fn backups() -> OsString {
+        PathBuf::from("r").join(CHECKOUT_SAVE_BACKUPS).into_os_string()
+    }
+
+    /// What a checkout passes for the saves: `save` false when the player or the environment gave `--save-dir`.
+    fn saves(save_dir: bool) -> Vec<OsString> {
+        let mut v = if save_dir { vec!["--save-dir".into(), save()] } else { vec![] };
+        v.extend(["--save-backup-dir".into(), backups()]);
+        v
+    }
+
     #[test]
     fn a_checkout_plays_with_vulkan_on_the_players_save() {
         let c = build(&dev(), Path::new("r/build/bin/avx2/mtf-recomp.exe"), &[], |_| false);
-        assert_eq!(c.args, vec![OsString::from("--gpu"), "vulkan".into(), "--save-dir".into(), save()]);
+        assert_eq!(c.args, [os(&["--gpu", "vulkan"]), saves(true)].concat());
         assert_eq!(c.cwd, PathBuf::from("r"));
         assert_eq!(c.program, PathBuf::from("r/build/bin/avx2/mtf-recomp.exe"));
     }
@@ -124,9 +139,9 @@ mod tests {
     #[test]
     fn an_option_the_player_gives_is_not_passed_again() {
         let c = build(&dev(), Path::new("p"), &os(&["--gpu", "null"]), |_| false);
-        assert_eq!(c.args, vec![OsString::from("--save-dir"), save(), "--gpu".into(), "null".into()]);
+        assert_eq!(c.args, [saves(true), os(&["--gpu", "null"])].concat());
         let c = build(&dev(), Path::new("p"), &os(&["--save-dir=x"]), |_| false);
-        assert_eq!(c.args, os(&["--gpu", "vulkan", "--save-dir=x"]));
+        assert_eq!(c.args, [os(&["--gpu", "vulkan"]), saves(false), os(&["--save-dir=x"])].concat());
         // a longer key that starts the same is another option
         let c = build(&unmarked(), Path::new("p"), &os(&["--gpu-x"]), |_| false);
         assert_eq!(c.args, os(&["--gpu", "vulkan", "--gpu-x"]));
@@ -135,9 +150,9 @@ mod tests {
     #[test]
     fn an_option_the_environment_sets_is_left_to_it() {
         let c = build(&dev(), Path::new("p"), &[], |e| e == "MTF_GPU");
-        assert_eq!(c.args, vec![OsString::from("--save-dir"), save()]);
+        assert_eq!(c.args, saves(true));
         let c = build(&dev(), Path::new("p"), &[], |e| e == "MTF_SAVE_DIR");
-        assert_eq!(c.args, os(&["--gpu", "vulkan"]));
+        assert_eq!(c.args, [os(&["--gpu", "vulkan"]), saves(false)].concat());
     }
 
     /// Each option is the table's, with its variable, a command-line option without a row (not a player setting),

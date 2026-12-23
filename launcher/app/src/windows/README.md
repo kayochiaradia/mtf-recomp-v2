@@ -5,5 +5,5 @@
 - `job.rs` tracks the game's lifetime through a launcher job.
 - `process.rs` identifies running programs and obtains their exit codes.
 - `setup_job.rs` places the suspended setup runner in a kill-on-close job and resumes it.
-- `system.rs` implements language discovery, instance claiming and message boxes.
+- `system.rs` implements language discovery, instance claiming, Steam's folder and message boxes.
 - `window.rs` locates and raises a game's window.

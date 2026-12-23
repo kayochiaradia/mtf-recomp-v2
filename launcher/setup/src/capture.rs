@@ -1,62 +1,31 @@
 //! Render synthetic states with the same fonts, layout, tessellation and rasterizer as a live window.
 //! doc: docs/dev/reference/setup-program.md#approval-pictures
-use crate::{
-    appearance::{Appearance, INK},
-    engine::Failure,
-    raster::{Frame, Painter},
-    screen::Screen,
-    view::Snapshot,
-};
-use egui::{Context, Pos2, RawInput, Rect, vec2};
-use std::{fs::File, io::BufWriter, path::Path};
+use crate::{engine::Failure, screen::Screen, view::Snapshot};
+use mtf_ui::{picture, raster::Frame};
+use std::path::Path;
 
-pub fn paint(ctx: &Context, painter: &mut Painter, frame: &mut Frame, out: &mut egui::FullOutput) {
-    let primitives = ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
-    painter.set_textures(&out.textures_delta);
-    painter.paint(frame, INK, &primitives, out.pixels_per_point);
-    painter.free_textures(&out.textures_delta);
-    out.textures_delta.clear();
-}
-fn input(width: usize, height: usize, time: f64) -> RawInput {
-    RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32))),
-        time: Some(time),
-        max_texture_side: Some(4096),
-        ..Default::default()
-    }
-}
 fn render(root: &Path, v: &Snapshot) -> Result<Frame, Failure> {
-    let ctx = Context::default();
-    let assets = Appearance::load(&ctx, root)?;
-    assets.language(&ctx, &v.lang);
-    let mut frame = Frame::new(1280, 800);
-    let mut painter = Painter::default();
     let mut screen = Screen::default();
-    for i in 0..2 {
-        let mut out = ctx.run_ui(input(frame.width, frame.height, i as f64 / 60.), |ui| {
-            screen.draw(ui, v, &assets);
-        });
-        paint(&ctx, &mut painter, &mut frame, &mut out);
-    }
-    Ok(frame)
+    Ok(picture::render(root, &v.lang, (1280, 800), |ui, assets| {
+        screen.draw(ui, v, assets);
+    })?)
 }
 pub fn save(root: &Path, v: &Snapshot, path: &Path) -> Result<(), Failure> {
-    let frame = render(root, v)?;
-    let mut encoder = png::Encoder::new(BufWriter::new(File::create(path)?), 1280, 800);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_color(png::ColorType::Rgb);
-    let mut writer = encoder.write_header().map_err(|e| Failure::new("io", e, 111))?;
-    writer.write_image_data(&frame.rgb()).map_err(|e| Failure::new("io", e, 111))?;
-    writer.finish().map_err(|e| Failure::new("io", e, 111))?;
-    Ok(())
+    Ok(picture::save(&render(root, v)?, path)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{appearance::read_png, demo, options::Options, view};
-    use egui::epaint::Shape;
+    use crate::{demo, options::Options, view};
+    use egui::{Context, Pos2, Rect, vec2};
     use mtf_launcher_core::texts::{Texts, languages};
+    use mtf_ui::{
+        appearance::{Appearance, INK, read_png},
+        check,
+        picture::{input, paint},
+        raster::Painter,
+    };
     use std::{collections::BTreeSet, fs, path::PathBuf, time::Instant};
 
     fn root() -> PathBuf {
@@ -123,33 +92,6 @@ mod tests {
             out.textures_delta.clear();
         }
     }
-    fn collect_text<'a>(shape: &'a Shape, clip: Rect, seen: &mut Vec<(Rect, Rect, &'a str)>) {
-        match shape {
-            Shape::Text(t) if !t.galley.text().trim().is_empty() => {
-                for pair in t.galley.rows.windows(2) {
-                    let left = pair[0].text();
-                    let right = pair[1].text();
-                    if t.galley.text().chars().any(|c| ('\u{2e80}'..='\u{9fff}').contains(&c)) {
-                        assert!(
-                            !left.ends_with(['「', '『', '【', '〈', '《', '（']),
-                            "opening punctuation stranded: {left}"
-                        );
-                        assert!(
-                            !right.starts_with(['、', '。', '」', '』', '】', '〉', '》', '！', '？', '）', '，']),
-                            "closing punctuation stranded: {right}"
-                        );
-                    }
-                }
-                seen.push((t.visual_bounding_rect(), clip, t.galley.text()))
-            }
-            Shape::Vec(parts) => {
-                for part in parts {
-                    collect_text(part, clip, seen);
-                }
-            }
-            _ => (),
-        }
-    }
     #[test]
     fn every_state_fits_at_both_window_sizes() {
         let ctx = Context::default();
@@ -169,27 +111,17 @@ mod tests {
                     out.textures_delta.clear();
                     assert_eq!(out.pixels_per_point, scale);
                     let viewport = Rect::from_min_size(Pos2::ZERO, vec2(w as f32, h as f32));
-                    let mut seen = vec![];
-                    for clipped in &out.shapes {
-                        collect_text(&clipped.shape, clipped.clip_rect.intersect(viewport), &mut seen);
-                    }
-                    for (index, (bounds, clip, text)) in seen.iter().enumerate() {
-                        assert!(
-                            clip.expand(1.).contains_rect(*bounds),
-                            "{lang}/{state} {w}x{h}: {text:?} {bounds:?} clipped by {clip:?}"
-                        );
-                        for (other, _, label) in &seen[..index] {
-                            assert!(
-                                !bounds.shrink(0.5).intersects(other.shrink(0.5)),
-                                "{lang}/{state} {w}x{h}: overlap {text:?} / {label:?}"
-                            );
-                        }
-                    }
+                    let seen = check::layout(&format!("{lang}/{state} {w}x{h}"), &out, viewport, v.page == "prepare");
                     let mut required = vec![v.title.as_str(), v.brand.as_str()];
                     match v.page {
-                        "welcome" => required.push(&v.language_label),
-                        "copy" => required.extend([v.drop.as_str(), v.file.as_str(), v.folder.as_str()]),
-                        "location" => required.push(&v.folder),
+                        "prepare" => {
+                            required.extend([v.language_label.as_str(), v.file.as_str(), v.folder.as_str()]);
+                            for part in [&v.copy, &v.place] {
+                                required.push(&part.title);
+                                required.extend(part.rows.iter().map(|r| r.text.as_str()));
+                            }
+                            required.extend(v.ticks.iter().map(|t| t.text.as_str()));
+                        }
                         "progress" | "failed" => required.push(&v.details_label),
                         _ => (),
                     }
@@ -207,10 +139,7 @@ mod tests {
                         }
                     }
                     for label in required.into_iter().filter(|s| !s.is_empty()) {
-                        assert!(
-                            seen.iter().any(|(_, _, text)| *text == label),
-                            "{lang}/{state} {w}x{h}: missing {label:?}"
-                        );
+                        assert!(seen.contains(&label), "{lang}/{state} {w}x{h}: missing {label:?}");
                     }
                 }
             }

@@ -29,6 +29,13 @@ impl Failure {
         Self { key: key.into(), detail: detail.to_string(), exit }
     }
 }
+#[cfg(feature = "window")]
+impl From<mtf_ui::Error> for Failure {
+    fn from(e: mtf_ui::Error) -> Self {
+        let key = if matches!(e, mtf_ui::Error::Asset(_)) { "tool-missing" } else { "io" };
+        Self::new(key, e, 111)
+    }
+}
 impl From<io::Error> for Failure {
     fn from(e: io::Error) -> Self {
         Self::new("io", e, 111)
