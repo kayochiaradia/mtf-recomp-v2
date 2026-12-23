@@ -119,6 +119,20 @@ aborts on any other failure; this runtime answers 2202-0601 for npads that are n
 2202-0602 for two of one side (which case gets which is an assumption, [Known problems](#known-problems)); two empty
 npads: success, nothing done.
 
+### A gamepad as a Joy-Con
+
+The motion mode ("Modo realista") supports JoyLeft and JoyRight only (styles 0x18) and asks for one Joy-Con held
+upright. On the console no other controller plays it, and here a gamepad stayed at the controller applet. PC first: a
+whole controller that gives motion, from its own sensor or [a DSU server](#motion-from-a-dsu-server), is a right Joy-Con
+while the application supports JoyRight and not FullKey (`stand_in`, `npad.c`), and a Pro Controller again after. Its
+stick is whichever of the two is tilted further, or the d-pad; L, ZL, minus and the left stick's button press R, ZR, plus
+and the right stick's. Its motion is the sensor's as it is: both devices use the same frame (flat, face up, top edge
+away from the player). The button icons stay the gamepad's. A controller without motion stays out, as on the console.
+
+Before, 2026-12-22: the mode stopped at the controller applet with a Pro Controller. After, with a scripted one whose
+motion follows a turning arm (0.5 m, 0.35 to 0.5 turns in 0.2 to 0.25 s, at most 8 G): through the menus into a match,
+a serve, a rally, a point and its replay. A person with a real controller: not tested.
+
 ### What each controller shows
 
 Written at each change and each round (battery and charging follow the device), `npad.c` `identity`:
@@ -136,7 +150,9 @@ Battery levels are nn::hid's 0..4 (SDL's percent: 0-12 % 0, 13-37 % 1, ... 88-10
 ### Six-axis sensors
 
 Handles are `{u8 style index 3..7, u8 npad id, u8 device 0..2, 0}`: FullKey one sensor, JoyDual two (device 0 the left
-Joy-Con, 1 the right), JoyLeft and JoyRight one. `StartSixAxisSensor` starts the lifo of the handle; every 5 ms
+Joy-Con, 1 the right), JoyLeft and JoyRight one. The device of the styles with one sensor is not 0 for all: this SDK
+says 2 for FullKey and Handheld (0x00020003, 0x00022004), 0 for JoyLeft (0x00000006), 1 for JoyRight (0x00010007),
+read in a run of 2026-12-22. Until then only 0 was taken, so no motion reached the game but a pair's. `StartSixAxisSensor` starts the lifo of the handle; every 5 ms
 (nxnative's spacing, not measured here) a started lifo of the style the npad shows gets a sample `{delta time,
 sampling number, acceleration (G), angular velocity (revolutions/s), angle (revolutions), direction (3x3), attributes}`
 in the console's units ("Modo realista"): the accelerometer reads -1 G on z lying flat, face up; turning left about z
@@ -152,6 +168,20 @@ Mahony filter ported from mkw-recomp: `THIRD_PARTY_NOTICES.md`); a stop and star
   attribute and from emulators' behaviour, not read from the console ([Known problems](#known-problems)).
 
 `SetGyroscopeZeroDriftMode` (Loose, Standard, Tight) is checked and kept; the zero drift itself is the filter's.
+
+### Motion from a DSU server
+
+`dsu-motion` (off) gives a device without the sensor the motion a DSU server sends (`pad_dsu.c`; the protocol is
+Cemuhook's, served over UDP by DS4Windows, BetterJoy, SteamGyroDSU and phone apps). A device with its own sensor keeps
+it. Player N reads the server's slot N - 1; the reading goes the way of a gamepad's, and one older than 200 ms counts
+as no motion (IsConnected clear, as without the sensor). Buttons and sticks are never read.
+
+The client asks for every slot once a second on a thread that exists while the setting is on, and follows a change of
+`dsu-server` at once. The sockets are the project's (`plat_socket.h`): this PC and its own network, nothing beyond. A
+packet with a wrong length, sum, version or slot, or a value that is no number or past what a sensor gives, is dropped.
+The protocol, its axes and the request a second come from mkw-recomp (`THIRD_PARTY_NOTICES.md`).
+
+Not tested: a real server.
 
 ### Vibration
 
@@ -328,7 +358,9 @@ supports (FullKey). Handheld is the console's own screen and controls, which a P
 would split the controls the game reads.
 
 The controls (`pad_map_gamepad`): the d-pad, shoulders, stick clicks, + (start) and - (back) where the Switch has
-them; a trigger past half of its travel is ZL or ZR (the console's are digital); the sticks past a dead zone of 10 %,
+them; a trigger past half of its travel is ZL or ZR (the console's are digital); the sticks past their dead zone (`stick-deadzone`: a percentage, or `auto`, 10 %
+and, for an Xbox controller, Microsoft's 24 % left and 26.5 % right, since its sticks can rest that far off centre;
+a stand-in such as Steam's virtual gamepad keeps 10 %, its program having applied its own),
 rescaled to full tilt; HOME (guide), Capture (misc) and a touchpad click are the system's, not the game's; a Joy-Con's
 rail buttons are SL and SR (SDL's paddles). The face buttons follow the `face-buttons` option:
 
@@ -338,6 +370,17 @@ rail buttons are SL and SR (SDL's paddles). The face buttons follow the `face-bu
 - `position`: the button where the Switch has it (the right one is A, the bottom one B).
 
 Nintendo's controllers are the same either way.
+
+#### A player's own layout
+
+`gamepad-map` (`pad_buttons.c`) says which of the pad's buttons presses each of the game's sixteen (the PAD_* bits A to
+DOWN). A layout is a permutation, 4 bits a button in one 64-bit word, so the sampler reads it with one atomic load and
+no button of the game can be left without one: binding a button the pad already uses swaps the two, and a value that
+gives one button to two is refused (`[buttons]`). `npad.c` applies it to devices with `own_layout` (a whole controller
+or a pair of Joy-Cons; half of the buttons are missing on one Joy-Con) after the menu's hold, so the overlay menu reads
+the usual buttons and no layout locks a player out. It changes while the game runs; the icons of the game's font follow
+at the next start (`fonts.md#a-players-own-layout`). One layout serves every gamepad: a layout per controller or player
+is not done. mkw-recomp has button bindings too; that was the idea, the code is ours.
 
 Unknown joysticks: SDL's mapping database (built in) and the `gamepad-mappings` file (gamecontrollerdb.txt lines,
 read at start) name a joystick's controls. A joystick still without a mapping that has at least 4 buttons and 2 axes
@@ -567,8 +610,12 @@ applet decides which players stay; the system lights each controller's player nu
 | `keyboard-map` | `MTF_KEYBOARD_MAP` | `default` | the keys: `button=key[/key]` changes joined by `,` |
 | `hid-batch` | `MTF_HID_BATCH` | `1` | a sampling round is written into the game's read-only shared memory as one run: the pages' protection changes once a round (0: twice per write, as before; `kernel.md#shared-memory`) |
 | `gamepads` | `MTF_GAMEPADS` | `1` | the computer's gamepads through SDL3 (0: none) |
+| `gamepad-map` | `MTF_GAMEPAD_MAP` | `default` | a gamepad's buttons traded among themselves ([A player's own layout](#a-players-own-layout)) |
 | `face-buttons` | `MTF_FACE_BUTTONS` | `label` | a gamepad's A, B, X, Y by `label` or by `position` |
 | `gamepad-mappings` | `MTF_GAMEPAD_MAPPINGS` | (none) | a file of SDL mappings adding to or correcting SDL's own |
+| `dsu-motion` | `MTF_DSU_MOTION` | `0` | motion from a DSU server for a controller without a gyro; live ([Motion from a DSU server](#motion-from-a-dsu-server)) |
+| `dsu-server` | `MTF_DSU_SERVER` | `127.0.0.1:26760` | that server: a numeric IPv4 address of this PC or its network, or `localhost`, with a port or not |
+| `switch2-bluetooth` | `MTF_SWITCH2_BLUETOOTH` | `0` | the Pro Controller 2 and Joy-Con 2 over Bluetooth, without SDL; live ([Switch 2 controllers over Bluetooth](switch2-bluetooth.md)) |
 | `vibration` | `MTF_VIBRATION` | `1` | controllers vibrate when the game asks (0: never) |
 | `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum on player 1's controller when it takes it (0: plain rumble everywhere); live ([HD rumble](#hd-rumble)) |
 | `rumble-strength` | `MTF_RUMBLE_STRENGTH` | `130` | plain rumble's strength in percent, 0 to 300 in steps of 10 in the menu (0: the motors stay still); live; RenHDrum's controllers are not scaled by it ([Plain rumble](#plain-rumble)) |
@@ -589,7 +636,12 @@ This keeps sample counts independent of test order. The game never calls this he
 
 Self-tests (`runtime/tests/test_input.c`), no device needed:
 
+- `input-stand-in`: a gamepad with motion as a right Joy-Con where only one Joy-Con is supported, one without left out,
+  the whole controller back afterwards.
+- `input-dsu-packets`, `input-dsu-client` (`runtime/tests/test_dsu.c`): the protocol's packets, damaged ones dropped, the
+  server's address; a made-up server on this PC read by the client, its silence, the setting turned off.
 - `input-pad-script`: a script's steps at their times, a stick value, motion, OFF, the device's kind and sensor.
+- `input-layout`: the player's own layout (swaps, its text, refusals), and a gamepad through npad while the menu holds it.
 - `input-maps`: the keyboard's defaults and the option's changes, opposite keys, the platform's key state; a gamepad's
   face buttons by label and by position for Xbox, Nintendo and PlayStation descriptions, a Joy-Con's rails, the dead
   zone; SDL's sensor axes into the console's; battery levels; the fallback mapping.
@@ -671,9 +723,9 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 - RenHDrum plays player 1's controller only ([HD rumble](#hd-rumble)): in a local match players 2 to 4 rumble
   plainly even on a controller with an engine (the bridge has no per-player output). A second player on a Switch Pro
   Controller or a DualSense feels its motors' rumble, not HD rumble.
-- Switch 2 controllers: read over USB only, through libusb ([Gamepads](#gamepads)); on Windows only when WinUSB is the
+- Switch 2 controllers: SDL reads them over USB only, through libusb ([Gamepads](#gamepads)); on Windows only when WinUSB is the
   driver of the controller's vendor interface, which Windows may or may not bind by itself (not known). Not tried on
-  a real controller. Over Bluetooth SDL 3.4.22 does not read them as Switch 2 controllers.
+  a real controller. Over Bluetooth the runtime reads them itself ([its page](switch2-bluetooth.md)), also not tried.
 - Assumption: the gamepads present at the start are those SDL finds within 1 s of starting (a player option naming one
   found later treats it as connecting later); not measured with real controllers.
 - An identity without a serial number or a Windows device path (`n=`) tells identical controllers apart only by the
@@ -688,6 +740,6 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 ## Code files
 
 `runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `rumble.c/.h`,
-`pad_hd.c/.h`, `pad_hd_page.c/.h`, `pad_sdl.c`, `pad_keyboard.c`, `pad_script.c`, `input.c/.h`
+`pad_hd.c/.h`, `pad_hd_page.c/.h`, `pad_sdl.c`, `pad_keyboard.c`, `pad_script.c`, `pad_dsu.c/.h`, `input.c/.h`
 (`runtime/input/README.md`); `runtime/sdk/services/hid.c`; `runtime/platform/platform.h` (keys, focus);
-`runtime/tests/test_input.c`; the HD rumble page's drawing: `runtime/ui/ui_hd.c`.
+`runtime/tests/test_input.c`, `test_dsu.c`; the HD rumble page's drawing: `runtime/ui/ui_hd.c`.

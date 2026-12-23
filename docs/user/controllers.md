@@ -13,10 +13,10 @@ controllers so far is in `docs/tested/README.md`.
 | Controller | Shown to the game as | Motion (gyro) | Vibration | Player light |
 |---|---|---|---|---|
 | Nintendo Switch Pro Controller | Pro Controller | yes | HD rumble | yes |
-| Nintendo Switch 2 Pro Controller | Pro Controller | yes | HD rumble (USB) | yes |
+| Nintendo Switch 2 Pro Controller | Pro Controller | yes | HD rumble | yes |
 | Joy-Con pair (left and right together) | a Joy-Con pair | yes, both | rumble | yes |
 | one Joy-Con (left or right) | half a pair, or one Joy-Con held sideways when the game asks for that | yes | rumble | yes |
-| Joy-Con 2 | as Joy-Cons | yes | rumble | yes |
+| Joy-Con 2 | as Joy-Cons | yes | rumble; HD rumble by Bluetooth | yes |
 | DualSense, DualSense Edge (PlayStation 5) | Pro Controller | yes | HD rumble (haptics) | light bar |
 | DualShock 4 (PlayStation 4) | Pro Controller | yes | rumble | light bar |
 | DualShock 3 (PlayStation 3) | Pro Controller | no | rumble | yes |
@@ -37,9 +37,9 @@ The table says what each family can do; whether it was tried on a real controlle
 - Switch Pro Controller, Joy-Cons: by USB or Bluetooth. Two Joy-Cons connected together are one player (a pair);
   in two-player modes where the game asks for it, a pair splits into two players with one Joy-Con each, held
   sideways, and the console's player-light order is kept.
-- Switch 2 controllers (Pro Controller 2, Joy-Con 2, the Switch 2 GameCube controller): plug them in by USB cable;
-  by Bluetooth the gamepad library the game uses (SDL 3.4.22) does not read them as Switch 2 controllers. By cable it
-  reads them through `libusb-1.0.dll`, which comes with the game, and that needs Windows' WinUSB driver on the
+- Switch 2 controllers (Pro Controller 2, Joy-Con 2, the Switch 2 GameCube controller): by Bluetooth, see
+  [Switch 2 controllers by Bluetooth](#switch-2-controllers-by-bluetooth) (not the GameCube one). By USB cable the
+  gamepad library the game uses (SDL 3.4.22) reads them through `libusb-1.0.dll`, which comes with the game, and that needs Windows' WinUSB driver on the
   controller. Whether Windows sets that driver up by itself when the controller is plugged in is not known yet: no
   Switch 2 controller has been tried with this version. If the game does not see it, or sees it only as a generic
   gamepad (which then plays with the fallback layout, [Other gamepads](#other-gamepads)), it is this; please report
@@ -106,6 +106,49 @@ which keeps the identity across restarts, cables and Bluetooth. Others keep it w
 (Windows). An Xbox controller, or any controller on Linux without a serial number, is numbered among identical ones
 (`...:n=1`, `n=2`) in the order they connect: with one of a model that is always `n=1`.
 
+## Realistic mode
+
+On the console this mode takes one Joy-Con, held upright like a racket. Here a controller with a gyro plays it too (a
+DualSense, a DualShock 4, a Switch Pro Controller): the game sees it as a right Joy-Con while the mode is on. Hold it
+upright, with its top edge up, and swing. Either stick and the d-pad move in the menus.
+
+An Xbox controller and the keyboard have no motion of their own and cannot play it by themselves.
+
+## Motion from another device
+
+A controller without a gyro can take the motion of another program or a phone: DS4Windows,
+BetterJoy, SteamGyroDSU and phone apps offer their motion as a "DSU" (or "Cemuhook") server.
+
+1. Start the server and give it the slot of your player: the first slot is player 1.
+2. In the game, turn on **Controls > Motion from another device**.
+3. If the server is on another device of your network, such as a phone, start the game with its address:
+   `--dsu-server 192.168.0.20:26760`. Without it the game asks this PC.
+
+A controller with its own gyro keeps using it. This has been tested with a simulated server only, not yet with a real
+one.
+
+## Switch 2 controllers by Bluetooth
+
+The Pro Controller 2 and the Joy-Con 2 play without a cable, with motion and HD rumble. Windows' own Bluetooth page
+is not needed: do not add them there.
+
+1. In the game, turn on **Controls > Switch 2 controllers by Bluetooth**.
+2. Hold the controller's **Sync** button until its lights run. The game finds it and keeps it.
+3. From then on, press any of its buttons while the game is open and it connects.
+
+A left and a right Joy-Con 2 play together as one player. Pairing with this PC makes the controller forget the console
+it was paired with: to use it there again, attach it to the console or hold Sync near it.
+
+The option is off by default, because looking for controllers uses the same Bluetooth radio as your other wireless
+controllers. **It has not been tried with a real controller yet**: please report how yours behaves, with the
+`switch2:` lines of the log (`build/logs`). On Linux it needs BlueZ, which desktop distributions have.
+
+## Stick dead zone
+
+**Controls > Stick dead zone** sets how far a stick must move before the game notices it. *Automatic* uses 10%, and for
+Xbox controllers the values Microsoft gives for their sticks (24% left, 26.5% right). If a character walks on its own,
+raise it; for a quicker response, lower it. It changes while you play.
+
 ## Face buttons
 
 The game shows A, B, X and Y on screen. `--face-buttons` (or `MTF_FACE_BUTTONS`) chooses which button is which:
@@ -124,6 +167,21 @@ choice ([System fonts and button icons](fonts.md#button-icons)).
 The rest is where the Switch has it: the triggers are ZL and ZR (a press past half way), the bumpers L and R, start
 and select (or the menu and view buttons) + and -, the sticks and the d-pad as they are. The guide, PlayStation or
 HOME button and the touchpad belong to your system, not to the game.
+
+## Your own buttons
+
+**Controls > Buttons** (in the game's menu, F1 or + and - together) lists the sixteen buttons of the game. Select one,
+then press the button of your gamepad that should do its job. The two trade places: if A goes to ZL, ZL's job goes to
+the button A had. No button is ever lost, and *Default* puts one back.
+
+- It works at once, for every gamepad, and stays for the next time. A single Joy-Con keeps its usual buttons.
+- The menu itself always answers to the usual buttons, so you can always undo a change.
+- The button icons in the game follow your choice the next time it starts.
+- The sticks and the directions they give cannot be moved. The keyboard has its own page.
+
+The same on the command line: `--gamepad-map "A=B,B=A"` (or `MTF_GAMEPAD_MAP`), each `button=button` saying which
+button of the gamepad presses the game's; `default` for the usual ones. Names: `A B X Y L R ZL ZR PLUS MINUS LS RS LEFT
+UP RIGHT DOWN`.
 
 ## The keyboard
 
@@ -190,6 +248,6 @@ The same file can correct any controller: its line wins over the library's own.
 | A button does another's job | Try `--face-buttons position`; for an unknown pad, see [Other gamepads](#other-gamepads) |
 | A DualShock 3 is not seen (Windows) | It needs Sony's driver or DsHidMini (see [Notes per family](#notes-per-family)) |
 | Player 2's Pro Controller or DualSense rumbles less finely than player 1's | HD rumble plays on player 1's controller only ([Vibration](#vibration)) |
-| A Switch 2 controller is not seen | See [Notes per family](#notes-per-family) |
+| A Switch 2 controller is not seen | Without a cable, turn its option on and hold Sync ([Switch 2 controllers by Bluetooth](#switch-2-controllers-by-bluetooth)); by cable see [Notes per family](#notes-per-family) |
 | The game will not start: `player1 and player3 both name the controller ...` | One controller is one player: give one of them another controller, `auto` or `none` ([Choosing who plays](#choosing-who-plays)) |
 | The log says `player 2's controller ... is not connected` | Connect it (it becomes player 2 when its place is free), or check the identity with `--list-controllers` |

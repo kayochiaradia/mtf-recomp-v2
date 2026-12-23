@@ -166,15 +166,31 @@ int pad_map_face(const char *option, GpFace *out) {
     return 0;
 }
 
+// Xbox sticks do not come back to the centre as a Nintendo stick does: Microsoft's own values for them
+// (XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, _RIGHT_). The choice by family follows mkw-recomp's input.c (MIT).
 #define DEAD_ZONE 0.10
+#define XBOX_LEFT (7849 / 32767.0)
+#define XBOX_RIGHT (8689 / 32767.0)
+static int g_dead_percent = -1;   // atomic; -1: by the gamepad's family
 
-static void stick(int32_t x, int32_t y, int32_t *ox, int32_t *oy) {
+void pad_map_set_dead_zone(int percent) { __atomic_store_n(&g_dead_percent, percent, __ATOMIC_RELAXED); }
+
+double pad_map_dead_zone(const GpDesc *d, int right) {
+    int percent = __atomic_load_n(&g_dead_percent, __ATOMIC_RELAXED);
+    if (percent >= 0) return (percent > 50 ? 50 : percent) / 100.0;
+    // a stand-in's sticks already went through its program's own dead zone
+    int xbox = (d->type == GP_TYPE_XBOX360 || d->type == GP_TYPE_XBOXONE) && !d->stand_in;
+    return !xbox ? DEAD_ZONE : right ? XBOX_RIGHT : XBOX_LEFT;
+}
+
+
+static void stick(double dead, int32_t x, int32_t y, int32_t *ox, int32_t *oy) {
     double fx = x / 32767.0, fy = y / 32767.0, r = sqrt(fx * fx + fy * fy);
-    if (r <= DEAD_ZONE) {
+    if (r <= dead) {
         *ox = *oy = 0;
         return;
     }
-    double scale = (r > 1 ? 1 : (r - DEAD_ZONE) / (1 - DEAD_ZONE)) / r;
+    double scale = (r > 1 ? 1 : (r - dead) / (1 - dead)) / r;
     *ox = (int32_t)lround(fx * scale * PAD_STICK_MAX), *oy = (int32_t)lround(fy * scale * PAD_STICK_MAX);
 }
 
@@ -188,8 +204,8 @@ void pad_map_gamepad(const GpDesc *d, PadKind kind, GpFace face, const GpRaw *ra
     }
     if (raw->lt > GP_TRIGGER_PRESS) out->buttons |= PAD_ZL;
     if (raw->rt > GP_TRIGGER_PRESS) out->buttons |= PAD_ZR;
-    stick(raw->lx, raw->ly, &out->lx, &out->ly);
-    stick(raw->rx, raw->ry, &out->rx, &out->ry);
+    stick(pad_map_dead_zone(d, 0), raw->lx, raw->ly, &out->lx, &out->ly);
+    stick(pad_map_dead_zone(d, 1), raw->rx, raw->ry, &out->rx, &out->ry);
 }
 
 int pad_map_fallback(const char *guid, const char *name, int buttons, int axes, int hats, char *out, size_t cap) {

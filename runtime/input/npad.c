@@ -26,6 +26,8 @@
 #include "hid_shmem.h"
 #include "input.h"
 #include "motion.h"
+#include "pad_buttons.h"
+#include "pad_dsu.h"
 #include "platform/platform.h"
 
 #define PERIOD_NS 4000000ull        // npad sampling (input.md#sampling: assumed, not measured on a Switch 2)
@@ -71,6 +73,7 @@ typedef struct {
     NpadJoin how;
     int half;          // the device's Joy-Cons this entry stands for: both for a whole controller and a pair; a split
                        // pair is two entries of one device, a half each
+    int stands_in;     // a whole controller that is a right Joy-Con now (stand_in)
     int npad;          // the npad index it is on (-1: none); a player-1 feeder is on 0 while it feeds
     int dropped;       // DisconnectNpad turned it off: it comes back at its next button press
     int pressed;       // identify a device while the menu holds its input
@@ -158,7 +161,18 @@ static int id_supported(uint32_t id) {
 }
 
 // ---- what an npad shows (g.lock held)
-static int is_joy(const Dev *v) { return v->pad->kind != PAD_KIND_FULL; }
+static int is_joy(const Dev *v) { return v->stands_in || v->pad->kind != PAD_KIND_FULL; }
+
+// The game's motion mode takes one Joy-Con in the hand and no other controller. A gamepad that gives motion, from its
+// own sensor or a DSU server, is a right Joy-Con there: the same buttons, its motion in the same frame. One without
+// motion stays out, as on the console, and the controller applet says so.
+// doc: docs/dev/reference/input.md#a-gamepad-as-a-joy-con
+static void stand_in(Dev *v) {
+    if (!v->pad || v->pad->kind != PAD_KIND_FULL) return;
+    v->stands_in = !(g.styles & STYLE_FULLKEY) && g.styles & STYLE_JOYRIGHT && v->how == NPAD_JOIN_OWN &&
+                   (v->pad->sensors > 0 || dsu_on());
+    v->half = v->stands_in ? HALF_RIGHT : HALF_BOTH;
+}
 
 // The Joy-Cons on npad i (HALF_* bits), 0 for a whole controller or nothing.
 static int npad_halves(const Npad *n) {
@@ -284,8 +298,8 @@ static void look_update(void) {
         __atomic_add_fetch(&g.p1_changes, 1, __ATOMIC_RELEASE);
     }
     NpadLook now = {.family = v ? v->pad->family : NULL,
-                    .half = v && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
-                    .sideways = (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
+                    .half = v && !v->stands_in && is_joy(v) && v->half != HALF_BOTH ? v->half : 0,
+                    .sideways = v && !v->stands_in && (n->style & (STYLE_JOYLEFT | STYLE_JOYRIGHT)) != 0};
     if (same_text(now.family, g.look.family) && now.half == g.look.half && now.sideways == g.look.sideways) return;
     now.generation = g.look.generation + 1;
     g.look = now;
@@ -333,7 +347,7 @@ static int takes(int on[][2], int i) { return on[i][0] < 0 || g.devs[on[i][0]].h
 
 static int usable(const Dev *d) {
     return d->pad && !d->off && !d->dropped && g.active &&
-           (g.styles & (d->pad->kind == PAD_KIND_FULL ? STYLE_FULLKEY : JOY_STYLES));
+           (g.styles & (is_joy(d) ? JOY_STYLES : STYLE_FULLKEY));
 }
 
 // Who is on which npad now: controllers on npads the application no longer supports leave them; then a controller a
@@ -341,6 +355,7 @@ static int usable(const Dev *d) {
 // each other controller with no npad takes the lowest free supported one of No1..No8 that no option keeps, in the
 // order the controllers came; a player-1 feeder is No1's controller while No1 has no other.
 static void reassign(void) {
+    for (int d = 0; d < MAX_DEVS; d++) stand_in(&g.devs[d]);
     int on[HID_NPADS][2];
     for (int i = 0; i < HID_NPADS; i++) on[i][0] = g.np[i].dev[0], on[i][1] = g.np[i].dev[1];
     for (int i = 0; i < HID_NPADS; i++)
@@ -881,21 +896,37 @@ static void merge_into(PadState *to, const PadState *from) {
         to->rx = from->rx, to->ry = from->ry;
 }
 
-// What one entry gives its npad: a whole controller and a pair all of the device's state; a Joy-Con only its own
-// buttons and stick (a split pair's halves each take theirs from the one device).
-static void entry_state(const Dev *v, PadState *s) {
-    *s = v->last;
-    if (!is_joy(v) || v->half == HALF_BOTH) return;
-    if (v->half == HALF_LEFT) s->buttons &= PAD_LEFT_HALF, s->rx = s->ry = 0;
-    else s->buttons &= PAD_RIGHT_HALF, s->lx = s->ly = 0;
-}
-
 // A stick is a circle on the console (nxnative: a calibrated stick stays inside the radius of AnalogStickMax): a
 // device whose axes each reach full tilt is held inside it, keeping its direction.
 static void stick_circle(int32_t *x, int32_t *y) {
     double r = sqrt((double)*x * *x + (double)*y * *y);
     if (r <= PAD_STICK_MAX) return;
     *x = (int32_t)(*x * PAD_STICK_MAX / r), *y = (int32_t)(*y * PAD_STICK_MAX / r);
+}
+
+// A gamepad's controls on the one Joy-Con it stands for: the stick is whichever of its two is tilted further, or the
+// d-pad; the left side's buttons are their right side's twins.
+static void onto_right(PadState *s) {
+    static const uint64_t TWIN[][2] = {{PAD_L, PAD_R}, {PAD_ZL, PAD_ZR}, {PAD_MINUS, PAD_PLUS},
+                                       {PAD_STICK_L, PAD_STICK_R}};
+    for (size_t i = 0; i < sizeof TWIN / sizeof *TWIN; i++)
+        if (s->buttons & TWIN[i][0]) s->buttons |= TWIN[i][1];
+    PadState as = {.rx = s->lx, .ry = s->ly}, pad = {0};
+    merge_into(s, &as);
+    pad.rx = (s->buttons & PAD_RIGHT ? PAD_STICK_MAX : 0) - (s->buttons & PAD_LEFT ? PAD_STICK_MAX : 0);
+    pad.ry = (s->buttons & PAD_UP ? PAD_STICK_MAX : 0) - (s->buttons & PAD_DOWN ? PAD_STICK_MAX : 0);
+    stick_circle(&pad.rx, &pad.ry);
+    merge_into(s, &pad);
+}
+
+// What one entry gives its npad: a whole controller and a pair all of the device's state; a Joy-Con only its own
+// buttons and stick (a split pair's halves each take theirs from the one device).
+static void entry_state(const Dev *v, PadState *s) {
+    *s = v->last;
+    if (!is_joy(v) || v->half == HALF_BOTH) return;
+    if (v->stands_in) onto_right(s);
+    if (v->half == HALF_LEFT) s->buttons &= PAD_LEFT_HALF, s->rx = s->ry = 0;
+    else s->buttons &= PAD_RIGHT_HALF, s->lx = s->ly = 0;
 }
 
 static uint64_t stick_bits(int32_t x, int32_t y, int shift) {
@@ -922,10 +953,11 @@ static void six_axis(int i, uint64_t now) {
         SixAxisState s = {.delta_ns = (int64_t)dt, .sampling = (int64_t)++n->six_sampling[k]};
         int d = side_dev(n, LIFO_SIDE[k]);
         const Dev *v = d >= 0 ? &g.devs[d] : NULL;
-        if (v && v->pad->sensors > 0) {
-            int m = side_motion(v, LIFO_SIDE[k]);
-            // a sensor with no reading this sample lies flat at rest (nxnative: acceleration 0, 0, -1 G)
-            PadMotion pm = v->last.motion_valid >> m & 1 ? v->last.motion[m] : (PadMotion){{0, 0, -1}, {0, 0, 0}};
+        // a sensor with no reading this sample lies flat at rest (nxnative: acceleration 0, 0, -1 G)
+        PadMotion pm = {{0, 0, -1}, {0, 0, 0}};
+        int own = v && v->pad->sensors > 0, m = own ? side_motion(v, LIFO_SIDE[k]) : 0;
+        if (own && v->last.motion_valid >> m & 1) pm = v->last.motion[m];
+        if (own || (v && dsu_motion(i, &pm))) {
             MotionOut o;
             motion_step(&n->motion[k], &pm, (double)dt / 1e9, &o);
             memcpy(s.accel, o.accel, sizeof s.accel), memcpy(s.gyro, o.gyro, sizeof s.gyro);
@@ -981,10 +1013,11 @@ void npad_tick(uint64_t now) {
                 s.buttons = 0, s.lx = s.ly = s.rx = s.ry = 0;
                 g.withheld++;
             }
+            if (v->pad->own_layout) s.buttons = pad_layout_apply(pad_layout_now(), s.buttons);
         }
         if (!s.connected && !v->off) filter_disconnect(d);
         if ((!s.connected) != v->off) v->off = !s.connected, v->benched = 0, changed = 1;
-        uint64_t mine = is_joy(v) && v->half != HALF_BOTH ? (v->half == HALF_LEFT ? PAD_LEFT_HALF : PAD_RIGHT_HALF) :
+        uint64_t mine = !v->stands_in && is_joy(v) && v->half != HALF_BOTH ? (v->half == HALF_LEFT ? PAD_LEFT_HALF : PAD_RIGHT_HALF) :
                                                             ~0ull;
         if (v->dropped && s.connected && (s.buttons & mine) && !(v->last.buttons & mine)) {   // a press turns it on
             v->dropped = 0, changed = 1;

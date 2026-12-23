@@ -91,9 +91,13 @@ int pad_map_families(void);
 const GpFamily *pad_map_family_at(int i);
 
 typedef enum { GP_FACE_POSITION, GP_FACE_LABEL } GpFace;
+// The share of a stick's travel (right: the right stick's) that counts as centred: the player's percentage, or with -1
+// (the default) what the gamepad's family needs. Set from any thread.
+void pad_map_set_dead_zone(int percent);
+double pad_map_dead_zone(const GpDesc *d, int right);
 int pad_map_face(const char *option, GpFace *out);   // "position" or "label"; 0 for anything else
 // The console state of a gamepad's controls: the face buttons by position, or by letter where a letter is printed on
-// them (GP_FACE_LABEL); a Joy-Con's rail buttons as SL and SR; sticks past a dead zone of 10 % rescaled to full tilt;
+// them (GP_FACE_LABEL); a Joy-Con's rail buttons as SL and SR; sticks past their dead zone, rescaled to full tilt;
 // ZL and ZR past half of the triggers' travel. HOME and Capture (GUIDE, MISC1) are the system's, not the game's.
 void pad_map_gamepad(const GpDesc *d, PadKind kind, GpFace face, const GpRaw *raw, PadState *out);
 

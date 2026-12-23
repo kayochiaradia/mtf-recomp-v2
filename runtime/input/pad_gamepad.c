@@ -116,6 +116,8 @@ PadDevice *pad_gamepad_new(const GpDesc *desc, const GpSource *src, GpFace face)
     g->dev = (PadDevice){.name = g->name, .family = g->family->family, .kind = g->family->kind, .sensors = sensors,
                          .vibration = vib, .sample = sample, .vibrate = vib != PAD_VIB_NONE ? vibrate : NULL,
                          .set_player = desc->player_lights && src->lights ? set_player : NULL, .state = g};
+    // one Joy-Con has half of the buttons: a swap with the other half's would leave it without some
+    g->dev.own_layout = g->family->kind == PAD_KIND_FULL || g->family->kind == PAD_KIND_JOY_PAIR;
     memcpy(g->dev.colors, g->family->colors, sizeof g->dev.colors);
     snprintf(g->dev.id, sizeof g->dev.id, "%s", desc->id ? desc->id : "");
     g->desc.id = g->dev.id;

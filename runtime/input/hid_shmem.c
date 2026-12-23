@@ -119,13 +119,18 @@ void hid_shmem_npad_sample(int npad, uint32_t style, uint64_t sampling, const Pa
     plat_mutex_unlock(&g.lock);
 }
 
+// The handles this SDK makes (read in a run, 2026-12-22): device 2 for a whole controller and Handheld (0x00020003,
+// 0x00022004), 0 for a left Joy-Con (0x00000006), 1 for a right one (0x00010007). One sensor each: any device value is
+// that sensor. Taking 0 only, no motion reached the game but a pair's.
+// doc: docs/dev/reference/input.md#six-axis-sensors
 int hid_shmem_six_axis_lifo(uint32_t style_index, uint32_t device) {
+    if (device > 2) return -1;
     switch (style_index) {
-    case 3: return device == 0 ? 0 : -1;   // FullKey
-    case 4: return device == 0 ? 1 : -1;   // Handheld
+    case 3: return 0;   // FullKey
+    case 4: return 1;   // Handheld
     case 5: return device <= 1 ? 2 + (int)device : -1;   // JoyDual: left, right
-    case 6: return device == 0 ? 4 : -1;   // JoyLeft
-    case 7: return device == 0 ? 5 : -1;   // JoyRight
+    case 6: return 4;   // JoyLeft
+    case 7: return 5;   // JoyRight
     default: return -1;
     }
 }

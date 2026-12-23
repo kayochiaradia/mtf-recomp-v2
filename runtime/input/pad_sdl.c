@@ -42,6 +42,7 @@
 #include "pad_hd.h"
 #include "pad_hd_page.h"
 #include "pad_map.h"
+#include "pad_switch2.h"
 #include "platform/platform.h"
 
 #if MTF_RENHDRUM
@@ -401,7 +402,7 @@ static int cap_gamepad(void *ctx) {
     plat_mutex_lock(&g.lock);
     int n = g.nlisted;
     plat_mutex_unlock(&g.lock);
-    return n > 0;
+    return n > 0 || switch2_listed(0, NULL, 0, NULL, 0);
 }
 
 static int cap_hd_rumble(void *ctx) {   // RenHDrum's library is up (this build has its bridge, renhdrum.dll loaded)
@@ -412,10 +413,10 @@ static int cap_hd_rumble(void *ctx) {   // RenHDrum's library is up (this build 
 static int list_controllers(void *ctx, int i, char *value, size_t vcap, char *name, size_t ncap) {
     (void)ctx;
     plat_mutex_lock(&g.lock);
-    int ok = i >= 0 && i < g.nlisted;
+    int n = g.nlisted, ok = i >= 0 && i < n;
     if (ok) snprintf(value, vcap, "%s", g.listed[i].id), snprintf(name, ncap, "%s", g.listed[i].name);
     plat_mutex_unlock(&g.lock);
-    return ok;
+    return ok || (i >= n && switch2_listed(i - n, value, vcap, name, ncap));   // then those by Bluetooth
 }
 
 static void open_gamepad(SDL_JoystickID id) {

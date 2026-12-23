@@ -13,6 +13,9 @@
 #include "base/log.h"
 #include "dispatch.h"
 #include "npad.h"
+#include "pad_buttons.h"
+#include "pad_dsu.h"
+#include "pad_switch2.h"
 #include "pad_map.h"
 #include "platform/platform.h"
 #include "pad_hd.h"
@@ -97,6 +100,8 @@ void input_start(void) {
 void input_stop(void) {
     hid_report();
     pad_sdl_stop();
+    dsu_stop();
+    switch2_stop();
 }
 
 // One line per controller, tab-separated: identity, family, name, gyro, vibration, battery, connection
@@ -135,12 +140,41 @@ static int check_keys(void *ctx, const CfgStore *s, const char *key, const char 
     return snprintf(why, cap, "[keys] %s", text), 0;
 }
 
+static int check_layout(void *ctx, const CfgStore *s, const char *key, const char *value, char *why, size_t cap) {
+    (void)ctx, (void)s, (void)key;
+    PadLayout l;
+    char text[256];
+    if (pad_layout_parse(value, &l, text, sizeof text)) return 1;
+    return snprintf(why, cap, "[buttons] %s", text), 0;
+}
+
+static void on_layout(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    PadLayout l;
+    char why[256];
+    if (!pad_layout_parse(value, &l, why, sizeof why))
+        rt_say("input: gamepad-map: %s: every button stays where it is", why);
+    pad_layout_set(l);
+}
+
+static void on_dead_zone(void *ctx, const char *key, const char *value) {
+    (void)ctx, (void)key;
+    pad_map_set_dead_zone(strcmp(value, "auto") ? (int)strtol(value, NULL, 10) : -1);
+}
+
 void input_settings(void) {
+    cfg_watch("stick-deadzone", on_dead_zone, NULL);
+    on_dead_zone(NULL, NULL, cfg_str("stick-deadzone"));
     for (int p = 0; p < INPUT_PLAYERS; p++) cfg_check_provide(PLAYER_OPTIONS[p], check_player, NULL);
     cfg_check_provide("keyboard-map", check_keys, NULL);
+    cfg_check_provide("gamepad-map", check_layout, NULL);
+    cfg_watch("gamepad-map", on_layout, NULL);
+    on_layout(NULL, NULL, cfg_str("gamepad-map"));
     hid_npad_settings();
     rumble_settings();
     pad_hd_settings();
+    dsu_settings();
+    switch2_settings();
 }
 
 // Player 1's controller for the button icons (input.md#for-button-icons): npad.c's look and the face-buttons option,

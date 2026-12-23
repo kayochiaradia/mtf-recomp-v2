@@ -72,6 +72,7 @@ struct PadDevice {
     PadKind kind;
     int sensors;               // motion sensors: 0 (none: hid reports the sensor unconnected), 1, 2 (a pair)
     PadVibKind vibration;
+    int own_layout;            // the player's own button layout applies to it (pad_buttons.h): a gamepad of both hands
     // RGBA, as NpadControllerColor holds them: body and buttons of the controller, or of a pair's left Joy-Con
     // ([0], [1]) and right Joy-Con ([2], [3]); a single Joy-Con's are in [0], [1].
     uint32_t colors[4];
