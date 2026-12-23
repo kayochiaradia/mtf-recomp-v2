@@ -16,6 +16,7 @@
 
 // atomic: -1 before step_settings_watch (self-tests read the run's value); any thread writes, every module reads
 static int g_realtime = -1, g_cap = -1;
+static int g_session;   // atomic: step_settings_session
 static int g_away;      // atomic: background-30
 static int g_display;   // atomic: whole pictures a second the display shows with V-Sync (0: no limit)
 
@@ -34,10 +35,16 @@ int step_settings_cap(void) {
     int c = __atomic_load_n(&g_cap, __ATOMIC_RELAXED);
     if (c < 0) __atomic_store_n(&g_cap, c = cap_setting(), __ATOMIC_RELAXED);
     c = step_settings_limited(c, __atomic_load_n(&g_display, __ATOMIC_RELAXED));
+    if (c > 60 && __atomic_load_n(&g_session, __ATOMIC_RELAXED)) c = 60;
     if (!__atomic_load_n(&g_away, __ATOMIC_RELAXED)) return c;
     PlatWindowState w = {0};
     plat_window_state(&w);
     return step_settings_away(c, 1, w.open, w.focused);
+}
+
+void step_settings_session(int active) {
+    if (__atomic_exchange_n(&g_session, active, __ATOMIC_RELAXED) != active && __atomic_load_n(&g_cap, __ATOMIC_RELAXED) > 60)
+        rt_log("frame-rate-cap: %s", active ? "60 steps a second while connected to another PC" : "the setting's again");
 }
 
 int step_settings_away(int cap, int on, int window_open, int focused) {

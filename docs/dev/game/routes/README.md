@@ -18,6 +18,7 @@ The [boot measurements](../boot.md#routes) describe save prerequisites and the s
 | `practice-vk.txt`, `practice-pause-vk.txt` | Reach the practice court and its pause prompt. |
 | `realistic-swing-vk.txt` | Realistic mode: into a match and serve with a computed swing. |
 | `split-screen-player-1-vk.txt`, `split-screen-player-2-vk.txt` | Two controllers in Free Play: a split-screen match, then its pause. |
+| `local-play-host-vk.txt`, `local-play-guest-vk.txt` | Two copies on one PC make and join a Local Play room; the host wins the first point. |
 | `tournament-vk.txt`, `tournament-serve-vk.txt` | Reach the first tournament match and play a serve. |
 
 Except for `menu-quality-vk.txt` (2026-12-17), the settings-menu routes (`menu-*-vk.txt`, `perf-monitor-vk.txt`) press the keys the menu took when each was built

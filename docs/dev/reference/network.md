@@ -158,6 +158,9 @@ this change.
 ## Options
 
 `--lan-ip` selects the adapter and `--lan-peer` selects the discovery destination. Both default to auto.
+On auto the adapter is the one the PC's default route leaves by (a datagram socket connected to an address of nobody's
+asks the routing table; no packet leaves), so a virtual machine's or a VPN's adapter beside it is not taken; with no
+default route, one with a gateway, else the first.
 See [Multiplayer](../../user/multiplayer.md).
 
 ## How to test it
@@ -175,6 +178,20 @@ See [Multiplayer](../../user/multiplayer.md).
 | `network-descriptors` | the descriptor table (bad and closed descriptors, the lowest number reused), errno translation (EADDRINUSE, ENOPROTOOPT, ENETUNREACH, ECONNREFUSED), TCP over loopback with `Accept`, `Send`, `Recv`, `Shutdown`, `Select` and `Poll` |
 | `network-resolver` | `GetAddrInfo("localhost")` in both forms; a public name fails with EAI_NONAME |
 | `network-ssl` | a context and a connection created, counted and destroyed; the handshake fails with 123-106 |
+
+### Two copies on one PC
+
+Each copy has its own loopback address, save folder and settings folder:
+
+```
+mtf-recomp --lan-ip 127.0.0.2 --lan-peer 127.0.0.3 --pad-script docs/dev/game/routes/local-play-host-vk.txt --save-dir A ...
+mtf-recomp --lan-ip 127.0.0.3 --lan-peer 127.0.0.2 --pad-script docs/dev/game/routes/local-play-guest-vk.txt --save-dir B ...
+```
+
+Played this way on 2026-12-22 (i9-11900K, RTX 5080, 7c6b4e4 with the fix of the step rate): Local Play and LAN Play from
+the room to a point won, the same score on both sides; the guest closed in the middle of the match: the host shows the
+game's "communication error" and goes back to its menu. Not tested: two PCs, three or four players, two on one PC in a
+room, special matches, a network that loses packets.
 
 ## Known problems
 

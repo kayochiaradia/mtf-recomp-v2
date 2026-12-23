@@ -16,6 +16,9 @@ int step_settings_cap(void);
 void step_settings_display(uint32_t refresh_mhz);
 // The cap with a display's limit (whole pictures a second, 0: none). Pure.
 int step_settings_limited(int cap, int display);
+// A match with another PC is on (1) or over (0): at most 60, as the game's protocol counts its steps. Any thread.
+// doc: docs/dev/reference/frame-pipeline.md#with-another-pc
+void step_settings_session(int active);
 // The cap with background-30 (`on`): at most 30 while a window is open and has no focus. Pure.
 // doc: docs/dev/reference/frame-pipeline.md#in-the-background
 int step_settings_away(int cap, int on, int window_open, int focused);

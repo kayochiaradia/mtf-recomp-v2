@@ -2,6 +2,9 @@
 #include <string.h>
 #include "selftest.h"
 #include "base/cfg.h"
+#include "base/log.h"
+#include "base/step_settings.h"
+#include "platform/plat_socket.h"
 #include "services/services.h"
 
 static IpcObject *child(IpcObject *parent, int cmd, IpcRequest *q) {
@@ -427,6 +430,8 @@ static void private_room(IpcObject *host, IpcObject *guest, uint64_t ptr) {
 }
 
 static void local_play(Cpu *c) {
+    cfg_set("frame-rate-cap", "165", "selftest");
+    step_settings_watch();
     const char *ip = cfg_str("lan-ip"), *peer = cfg_str("lan-peer");
     uint64_t ptr = st_alloc(0x2000);
     uint8_t *data = (void *)(uintptr_t)ptr;
@@ -464,6 +469,7 @@ static void local_play(Cpu *c) {
     memcpy(args + 68, "player", 6);
     CHECK_EQ(st_call(host, 202, &q, &s), 0);
     CHECK(services_net_session_active());
+    CHECK_EQ(step_settings_cap(), 60);   // the match's protocol counts 60 steps a second
     CHECK_EQ(st_call(host, 2, &q, &s), 0);
     CHECK_EQ(word(&s, 0), 0x7f000001);
     CHECK_EQ(st_call(host, 5, &q, &s), 0);
@@ -519,11 +525,27 @@ static void local_play(Cpu *c) {
     ipc_object_unref(guest);
     ipc_object_unref(host);
     CHECK(!services_net_session_active());
+    CHECK_EQ(step_settings_cap(), 165);
+    cfg_set("frame-rate-cap", "60", "selftest");
+    step_settings_watch();
     cfg_set("lan-ip", ip, "selftest");
     cfg_set("lan-peer", peer, "selftest");
 }
 
+static void adapter(void) {
+    // the adapter chosen is one of this PC's, and asking for it by address gives the same network
+    uint32_t ip, mask, same, same_mask;
+    if (plat_socket_interface(0, &ip, &mask)) {
+        CHECK(ip >> 24 != 127 && mask);
+        CHECK(plat_socket_interface(ip, &same, &same_mask));
+        CHECK_EQ(same, ip);
+        CHECK_EQ(same_mask, mask);
+        rt_log("network: adapter %u.%u.%u.%u", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255);
+    }
+}
+
 static void lan_request(Cpu *c) {
+    adapter();
     const char *ip = cfg_str("lan-ip"), *peer = cfg_str("lan-peer");
     cfg_set("lan-ip", "127.0.0.1", "selftest");
     cfg_set("lan-peer", "127.0.0.2", "selftest");

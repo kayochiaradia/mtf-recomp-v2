@@ -649,6 +649,13 @@ limit is the top of the policy's ladder (`#policy`). Tests: `light-scope`, `step
 [the match's frame rate](../../research/match-frame-rate-20261222.md#a-cap-above-the-display).
 
 
+### With another PC
+
+While a Local Play room or a LAN Play request is open (`lan_session`), the cap is at most 60 (`step_settings_session`).
+The match's protocol counts steps: with one copy at 165 steps a second and the other at 60, both ended in the game's
+"communication error" within 34 steps of the match (2026-12-22, two copies on one PC). With the limit the same match went
+on, with one score on both sides, also with a guest at 30 pictures a second, whose steps stay 60. Test: `network-ldn`.
+
 ### In the background
 
 `background-30` (off by default) makes the cap 30 while the game's window is open and another has the focus: a picture

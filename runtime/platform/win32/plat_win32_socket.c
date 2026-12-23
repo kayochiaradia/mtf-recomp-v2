@@ -71,12 +71,25 @@ int plat_socket_open(int type, int protocol, PlatSocket *out) {
 void plat_socket_close(PlatSocket s) { closesocket(NATIVE(s)); }
 
 // doc: docs/dev/reference/network.md#local-sockets
+// This PC's address on the way to the internet, host order (0: no such way): the adapter the player's network is on, not
+// one of a virtual machine or a VPN beside it. Connecting a datagram socket only asks the routing table: no packet leaves.
+static uint32_t main_address(void) {
+    PlatSocket s;
+    if (plat_socket_open(2, 0, &s)) return 0;
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0xc0000201)}, me = {0};
+    SockLen size = sizeof me;   // 192.0.2.1: an address of nobody's (RFC 5737)
+    int ok = !connect(NATIVE(s), (struct sockaddr *)&a, sizeof a) && !getsockname(NATIVE(s), (struct sockaddr *)&me, &size);
+    plat_socket_close(s);
+    return ok ? ntohl(me.sin_addr.s_addr) : 0;
+}
+
 int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
     ULONG size = 0;
     if (GetAdaptersInfo(NULL, &size) != ERROR_BUFFER_OVERFLOW) return 0;
     IP_ADAPTER_INFO *list = malloc(size);
     if (!list) return 0;
     int best = 0;
+    uint32_t main = preferred ? 0 : main_address();
     if (GetAdaptersInfo(list, &size) == NO_ERROR) {
         for (IP_ADAPTER_INFO *i = list; i; i = i->Next) {
             int score = strcmp(i->GatewayList.IpAddress.String, "0.0.0.0") ? 2 : 1;
@@ -85,10 +98,12 @@ int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
                 if (InetPtonA(AF_INET, a->IpAddress.String, &addr) != 1 ||
                     InetPtonA(AF_INET, a->IpMask.String, &net) != 1 || !net.s_addr) continue;
                 uint32_t local = ntohl(addr.s_addr);
-                if (!local || local >> 24 == 127 || (preferred && local != preferred) || score <= best) continue;
+                if (!local || local >> 24 == 127 || (preferred && local != preferred)) continue;
+                int worth = local == main ? 3 : score;
+                if (worth <= best) continue;
                 *ip = local;
                 *mask = ntohl(net.s_addr);
-                best = score;
+                best = worth;
             }
         }
     }

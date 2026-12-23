@@ -2,6 +2,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "base/cfg.h"
+#include "base/step_settings.h"
 #include "services.h"
 #include "lan.h"
 
@@ -15,6 +16,7 @@ void lan_session(const Lan *lan, int delta) {
     plat_mutex_lock(&lock);
     if (delta > 0 && !atomic_load(&sessions)) route = *lan;
     atomic_fetch_add(&sessions, delta);
+    step_settings_session(services_net_session_active());
     plat_mutex_unlock(&lock);
 }
 

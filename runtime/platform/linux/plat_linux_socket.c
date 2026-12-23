@@ -54,21 +54,34 @@ int plat_socket_open(int type, int protocol, PlatSocket *out) {
 
 void plat_socket_close(PlatSocket s) { close(NATIVE(s)); }
 
+// This PC's address on the way to the internet, host order (0: no such way): the adapter the player's network is on, not
+// one of a virtual machine or a VPN beside it. Connecting a datagram socket only asks the routing table: no packet leaves.
+static uint32_t main_address(void) {
+    PlatSocket s;
+    if (plat_socket_open(2, 0, &s)) return 0;
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0xc0000201)}, me = {0};
+    SockLen size = sizeof me;   // 192.0.2.1: an address of nobody's (RFC 5737)
+    int ok = !connect(NATIVE(s), (struct sockaddr *)&a, sizeof a) && !getsockname(NATIVE(s), (struct sockaddr *)&me, &size);
+    plat_socket_close(s);
+    return ok ? ntohl(me.sin_addr.s_addr) : 0;
+}
+
 // doc: docs/dev/reference/network.md#local-sockets
 int plat_socket_interface(uint32_t preferred, uint32_t *ip, uint32_t *mask) {
     struct ifaddrs *list = NULL;
     if (getifaddrs(&list)) return 0;
     int found = 0;
+    uint32_t main = preferred ? 0 : main_address();
     for (struct ifaddrs *i = list; i; i = i->ifa_next) {
         if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET ||
             !(i->ifa_flags & IFF_UP) || (i->ifa_flags & IFF_LOOPBACK)) continue;
         uint32_t local = ntohl(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
         uint32_t net = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
-        if (!net || !local || (preferred && local != preferred)) continue;
+        if (!net || !local || (preferred && local != preferred) || (found && local != main)) continue;
         *ip = local;
         *mask = net;
         found = 1;
-        break;
+        if (preferred || local == main) break;
     }
     freeifaddrs(list);
     return found;
