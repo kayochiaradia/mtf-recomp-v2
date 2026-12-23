@@ -10,3 +10,5 @@ uint64_t mods_open(uint64_t at, uint64_t file_at);
 int mods_read(uint64_t off, uint8_t *dst, uint64_t n);
 // Points the table in the game's NRO (not mapped yet) at the mods' files; how many of the game's files are replaced.
 int mods_apply(uint8_t *nro, uint64_t size);
+// How many of the mods' files are open now (a process may have few: 1,024 on most Linux systems).
+int mods_files_open(void);

@@ -21,15 +21,17 @@ typedef struct {
     uint64_t at;      // in the image
     int used;         // mods_apply gave it the key: the game's file it stands for is known
     uint32_t key;
-    PlatFile *file;   // opened at its first read
 } ModFile;
 
-enum { MAX_MODS = 256, DEPTH = 12, CHUNK = 65536 };
+enum { MAX_MODS = 256, DEPTH = 12, CHUNK = 65536, OPEN = 32 };
 static char *g_mod[MAX_MODS];
 static int g_mods, g_n, g_cap;
 static ModFile *g_f;             // by rel, and of one rel the last mod first, once mods_open is done
 static uint64_t g_lo, g_hi, g_file_at;
-static PlatMutex g_lock = PLAT_MUTEX_INIT;
+// The files open now, the ones read last: a mod may have more than a process may open (1,024 on most Linux systems).
+static struct { const ModFile *f; PlatFile *h; int users; uint64_t last; } g_open[OPEN];
+static uint64_t g_turn;
+static PlatMutex g_lock = PLAT_MUTEX_INIT;   // g_open, g_turn
 
 static char *text(const char *a, const char *b, const char *c) {
     size_t n = strlen(a) + strlen(b) + strlen(c) + 1;
@@ -89,8 +91,11 @@ static int by_rel(const void *a, const void *b) {
 }
 
 static void forget(void) {
+    for (int i = 0; i < OPEN; i++) {
+        if (g_open[i].h) plat_file_close(g_open[i].h);
+        g_open[i].h = NULL, g_open[i].f = NULL;
+    }
     for (int i = 0; i < g_n; i++) {
-        if (g_f[i].file) plat_file_close(g_f[i].file);
         free(g_f[i].rel);
         free(g_f[i].path);
     }
@@ -136,13 +141,40 @@ uint64_t mods_open(uint64_t at, uint64_t file_at) {
 }
 
 // ---- reading
-// n bytes from off on of the file's plain bytes, zeros past its end; 0: it cannot be read
-static int plain(ModFile *f, uint64_t off, uint8_t *dst, uint64_t n) {
+// The place in g_open with the file open, for one more reader; -1: every place is being read from, or it cannot be opened.
+static int borrow(const ModFile *f) {
+    int at = -1;
     plat_mutex_lock(&g_lock);
-    if (!f->file) f->file = plat_file_open(f->path);
-    PlatFile *h = f->file;
+    for (int i = 0; i < OPEN; i++) {
+        if (g_open[i].f == f) {
+            at = i;
+            break;
+        }
+        if (!g_open[i].users && (at < 0 || g_open[i].last < g_open[at].last)) at = i;
+    }
+    if (at >= 0 && g_open[at].f != f) {
+        if (g_open[at].h) plat_file_close(g_open[at].h);
+        g_open[at].h = plat_file_open(f->path);
+        g_open[at].f = g_open[at].h ? f : NULL;
+        g_open[at].last = 0;
+        if (!g_open[at].h) at = -1;
+    }
+    if (at >= 0) g_open[at].users++, g_open[at].last = ++g_turn;
     plat_mutex_unlock(&g_lock);
+    return at;
+}
+
+// n bytes from off on of the file's plain bytes, zeros past its end; 0: it cannot be read
+static int plain(const ModFile *f, uint64_t off, uint8_t *dst, uint64_t n) {
+    int at = borrow(f);
+    PlatFile *own = at < 0 ? plat_file_open(f->path) : NULL, *h = at < 0 ? own : g_open[at].h;
     int64_t got = h ? plat_file_pread(h, dst, n, off) : -1;
+    if (own) plat_file_close(own);
+    if (at >= 0) {
+        plat_mutex_lock(&g_lock);
+        g_open[at].users--;
+        plat_mutex_unlock(&g_lock);
+    }
     if (got < 0) return 0;
     memset(dst + got, 0, n - (uint64_t)got);
     return 1;
@@ -230,4 +262,10 @@ int mods_apply(uint8_t *nro, uint64_t size) {
     }
     rt_say("mods: %d of the game's files replaced", replaced);
     return replaced;
+}
+
+int mods_files_open(void) {
+    int n = 0;
+    for (int i = 0; i < OPEN; i++) n += g_open[i].h != NULL;
+    return n;
 }

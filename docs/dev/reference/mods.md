@@ -21,6 +21,7 @@ A mod is a folder of loose files that stand in for the game's. The game's RomFS 
    file's. The checksum needs the whole file, so this is where time goes: 6 ms for a file of 37 MB in the system's
    cache (2026-12-22, i9-11900K, 45822aa with this work).
 3. **When the game reads** (`mods_read`), the file's bytes are scrambled as the archive's are, whatever part is asked.
+   At most 32 of the mods' files are open at a time, the ones read last: most Linux systems let a process open 1,024.
 
 Names are compared without regard to capitals. Of two mods with the same file the later name wins (`B` over `A`), and
 the log says so, as it does for a file the game does not have. The log lists every file replaced: a bug report shows it.
@@ -47,7 +48,7 @@ mean one 7.6 GB file per mod.
 ## The launcher's page
 
 `launcher/core/src/mods.rs`, drawn by `launcher/app/src/home/mods.rs`. A `.zip` is unpacked into a hidden folder beside
-the mods and then renamed, so a damaged one leaves nothing. Only files under a `42` folder are taken; a path that would
+the mods and then renamed, so a damaged one leaves nothing; what a launcher ended in the middle left goes at the next one. Only files under a `42` folder are taken; a path that would
 leave the mod's folder makes the file be ignored. An archive with several folders that each have a `42` becomes several
 mods. A name that is there is refused, never replaced.
 

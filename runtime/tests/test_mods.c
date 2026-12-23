@@ -166,6 +166,34 @@ static const char *game_reads(int i, uint64_t piece) {
     return right ? out : "";
 }
 
+// A mod of more files than a process may have open on Linux (1,024) must not keep them all open.
+static void t_many(Cpu *c) {
+    (void)c;
+    char dir[1100], mods[1200], name[64];
+    CHECK(plat_exe_dir(dir, 1000));
+    strcat(dir, "/selftest-mods-many");
+    snprintf(mods, sizeof mods, "%s/mods", dir);
+    cfg_set("mods-dir", mods, "test");
+    CHECK(make_image(dir));
+    for (int i = 0; i < 100; i++) {
+        snprintf(name, sizeof name, "m/42/snd/%03d.bin", i);
+        CHECK(put(mods, name, &i, sizeof i));
+    }
+    CHECK_EQ(romfs_open(dir), 1);
+    int bad = 0;
+    for (int round = 0; round < 2; round++) {   // each file's four bytes, 16 apart from the first place past the image
+        for (int i = 0; i < 100; i++) {
+            int v = -1;
+            bad += !romfs_read(0x10000 + 16ull * (unsigned)i, &v, sizeof v) || v != i;
+        }
+    }
+    CHECK_EQ(bad, 0);
+    CHECK(mods_files_open() > 0 && mods_files_open() <= 32);
+    cfg_set("mods-dir", "", "test");
+    CHECK_EQ(romfs_open(dir), 1);
+    CHECK_EQ(mods_files_open(), 0);
+}
+
 static void t_overlay(Cpu *c) {
     (void)c;
     char dir[1100], mods[1200];
@@ -214,5 +242,6 @@ const SelfTest st_mods[] = {
     {"fs-mods-scramble", NULL, t_scramble},
     {"fs-mods-table", NULL, t_table},
     {"fs-mods-overlay", NULL, t_overlay},
+    {"fs-mods-many", NULL, t_many},
     {NULL, NULL, NULL},
 };
