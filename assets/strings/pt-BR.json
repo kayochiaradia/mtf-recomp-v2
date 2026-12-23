@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Save importado. O que você tinha está em {folder}",
   "launcher.home.import-none": "Nenhum save deste jogo em {folder}. Escolha a pasta que tem dentro o save400.dat ou um .zip com ele.",
   "launcher.home.import-own": "Essa pasta só tem o save que você já usa.",
+  "launcher.home.import-running": "O jogo está aberto e descartaria o save. Feche-o e importe de novo.",
   "launcher.home.import-failed": "O save não foi importado: {reason}",
   "launcher.home.mods": "Mods",
   "launcher.home.mods-help": "Arquivos que entram no lugar dos do jogo: filmes, músicas, vozes, imagens, modelos. As mudanças valem na próxima vez que o jogo abrir.",

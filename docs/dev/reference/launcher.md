@@ -24,7 +24,8 @@ The direct start is `mtf_launcher_core::flow::run`, in this order:
 2. the installation and the processor ([finding the game](#finding-the-game), [the processor](#the-processor));
    nothing to run is told and the launcher ends with code 100 (no game) or 101 (the processor cannot run the game);
 3. one instance per installation: a second launcher, or a game started some other way, brings the running game's
-   window to the front and ends with code 0 without starting anything;
+   window to the front and ends with code 0 without starting anything. An open launcher window with no game does not
+   count: its lock is another one, so Steam and shortcuts start the game beside it;
 4. the command line ([what it passes](#what-it-passes));
 5. the start and the wait ([watching the game](#watching-the-game));
 6. the telling ([messages](#messages)): nothing after a normal end; a start the system refused ends with code 102;
@@ -107,7 +108,8 @@ error goes to the launcher through a pipe, read on a thread of its own to its en
 ([what the game reports](#what-the-game-reports)).
 
 **One instance.** A named mutex in the user's session, named by a hash of the installation's folder
-(`MTF-Recomp-launcher-<hash>`), is held while the launcher lives. A second launcher of the same installation, or one
+(`MTF-Recomp-launcher-<hash>`), is held while the launcher has a game: a direct start's whole life, and in the
+window from Play to the game's end. The window itself holds `...-window`, for one window. A second launcher of the same installation, or one
 that finds the game's program already running (started from a terminal), looks for a visible top-level window of
 that program (up to 20 s, as the game opens it a few seconds in) and brings it to the front the way Windows allows a
 program started by the one in front (`window.md#the-focus`): restore if minimised, `SetForegroundWindow`; no attached
@@ -199,14 +201,15 @@ does what the player asks.
   only offered after 10 s without an answer, and is no failure to tell.
 - **Closing the launcher's window while the game runs** hides it: the game lives in the launcher's job object
   ([watching the game](#watching-the-game)) and would end with it. The launcher then ends with the game, or shows
-  itself again if the game failed.
+  itself again if the game failed. The same while a save or a mod is being copied.
 - **A failure** is a card on the first page with the message box's text, the whole of it for the clipboard, until it is
   dismissed or a new game starts.
 - **Import a save** picks a folder with the system's dialog (`rfd`, as setup does) and imports it on a thread of its
   own ([what it does](saves.md#a-save-from-elsewhere)). Play waits until it is done.
 - **Mods** lists the folders of the mods folder with a switch each, and adds a `.zip` on a thread of its own
   ([mods](mods.md#the-launchers-page)).
-- **One window**: a second start brings the running game forward, or else the open window.
+- **One window**: a second one brings the running game forward, or else the open window. Play does nothing but bring the
+  game forward when `--play` has started it meanwhile.
 
 The window opens in 0.11 s and the game's window 0.6 s after Play (same measurement). It draws with the CPU
 (decision 0018), so it opens on a PC whose graphics driver does not work, and says why the game does not. No gamepad

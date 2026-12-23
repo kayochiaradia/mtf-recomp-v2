@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "セーブデータを取り込みました。元のデータは {folder} にあります",
   "launcher.home.import-none": "{folder} にこのゲームのセーブデータがありません。save400.dat、またはそれを含む .zip が入っているフォルダーを選んでください。",
   "launcher.home.import-own": "そのフォルダーにあるのは、今使っているセーブデータだけです。",
+  "launcher.home.import-running": "ゲームが起動中のため、セーブデータが破棄されます。ゲームを終了してから、もう一度取り込んでください。",
   "launcher.home.import-failed": "セーブデータを取り込めませんでした: {reason}",
   "launcher.home.mods": "MOD",
   "launcher.home.mods-help": "ゲームのファイルの代わりに使うファイルです（ムービー、音楽、ボイス、画像、モデル）。変更は次にゲームを起動したときに反映されます。",

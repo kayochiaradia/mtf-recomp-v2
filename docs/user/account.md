@@ -22,7 +22,7 @@ can use that save:
 1. Close the game and open **MTF Recomp.exe**.
 2. Press **Import a save** and choose the folder that has `save400.dat` inside, or a `.zip` with it. A folder
    above it works too; with several saves, the newest is taken.
-3. The window says it was imported. Press **Play**.
+3. The window says it was imported. Press **Play**. (If it says the game is open, close the game and import again.)
 
 It replaces the save you have here. That one is copied first to `save-backups`, in a folder named `before-import-1`
 (then `-2` and so on), which the game never deletes. To go back, import that folder. Saves from a console or an

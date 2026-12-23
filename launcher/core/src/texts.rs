@@ -28,7 +28,7 @@ pub const LOG_RUN: &str = "launcher.log.run";
 pub const LOG_NONE: &str = "launcher.log.none";
 /// The window's own words (`launcher.home.<name>`), by name.
 pub const HOME_PREFIX: &str = "launcher.home.";
-pub const HOME: [&str; 43] = [
+pub const HOME: [&str; 44] = [
     "play",
     "ready",
     "running",
@@ -56,6 +56,7 @@ pub const HOME: [&str; 43] = [
     "import-done-kept",
     "import-none",
     "import-own",
+    "import-running",
     "import-failed",
     "mods",
     "mods-help",

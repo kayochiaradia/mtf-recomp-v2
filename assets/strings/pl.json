@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Zapis zaimportowany. Poprzedni jest w {folder}",
   "launcher.home.import-none": "W {folder} nie ma zapisu tej gry. Wybierz folder, w którym jest save400.dat lub plik .zip z nim.",
   "launcher.home.import-own": "W tym folderze jest tylko zapis, którego już używasz.",
+  "launcher.home.import-running": "Gra jest otwarta i odrzuciłaby zapis. Zamknij ją i zaimportuj ponownie.",
   "launcher.home.import-failed": "Zapis nie został zaimportowany: {reason}",
   "launcher.home.mods": "Mody",
   "launcher.home.mods-help": "Pliki, które zastępują pliki gry: filmy, muzyka, głosy, obrazy, modele. Zmiany działają od następnego uruchomienia gry.",

@@ -22,7 +22,7 @@ Double-click **MTF Recomp.exe** and its window opens. Press **Play** (or Enter) 
 
 ![The graphics page](../images/launcher/en-graphics.png)
 
-You can close the window while you play: the game goes on.
+You can close the window while you play: the game goes on. It also finishes a save or a mod it is copying first.
 
 ## Opening the game without the window
 

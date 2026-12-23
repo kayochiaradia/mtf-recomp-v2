@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Speicherstand importiert. Der bisherige liegt in {folder}",
   "launcher.home.import-none": "Kein Speicherstand dieses Spiels in {folder}. Wähle den Ordner, der save400.dat oder eine .zip damit enthält.",
   "launcher.home.import-own": "Dieser Ordner enthält nur den Speicherstand, den du schon benutzt.",
+  "launcher.home.import-running": "Das Spiel ist offen und würde den Speicherstand verwerfen. Schließe es und importiere erneut.",
   "launcher.home.import-failed": "Der Speicherstand wurde nicht importiert: {reason}",
   "launcher.home.mods": "Mods",
   "launcher.home.mods-help": "Dateien, die die des Spiels ersetzen: Filme, Musik, Stimmen, Bilder, Modelle. Änderungen gelten ab dem nächsten Start des Spiels.",

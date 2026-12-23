@@ -38,6 +38,8 @@ pub enum Refused {
     NoSave,
     /// Only the player's own save.
     Own,
+    /// The game has the save open.
+    Running,
     Io(String),
 }
 
@@ -48,7 +50,7 @@ impl From<io::Error> for Refused {
 }
 
 /// Finds a save below `source` and makes it the player's in `saves`; the one before goes to `backups`. The game must
-/// not be running. Nothing of the player's save has changed when it is refused.
+/// not be running: while it has the save open this is refused. Nothing of the player's save has changed when it is refused.
 pub fn import(source: &Path, saves: &Path, backups: &Path) -> Result<Imported, Refused> {
     let own = fs::canonicalize(saves).ok();
     let mut found = Vec::new();
@@ -65,6 +67,7 @@ pub fn import(source: &Path, saves: &Path, backups: &Path) -> Result<Imported, R
     let account = format!("account-{}", user(saves)?);
     let store = saves.join(PROGRAM).join(&account);
     fs::create_dir_all(&store)?;
+    let _held = hold(&store)?;
     let commit = commit(&store)?;
     let backup = match commit {
         Some(n) if fs::read_dir(store.join(format!("c{n}")))?.next().is_some() => {
@@ -74,11 +77,31 @@ pub fn import(source: &Path, saves: &Path, backups: &Path) -> Result<Imported, R
     };
     let next = (commit.map_or(0, |n| n.wrapping_add(1))..).map(|n| format!("c{n}")).find(|c| !store.join(c).exists());
     let next = next.ok_or_else(|| Refused::Io(CURRENT.into()))?;
-    fs::create_dir(store.join(&next))?;
-    write(&store.join(&next).join(SAVE_FILE), &data)?;
+    // made whole beside the store: the game takes a `c0` alone in it for its own first commit
+    let new = beside(&store, "new");
+    let made = make(&new, &data).and_then(|()| fs::rename(&new, store.join(&next)));
     // the store changes here, in one step, as at the game's own commits
-    replace(&store.join(CURRENT), next.as_bytes())?;
+    if let Err(e) = made.and_then(|()| replace(&store.join(CURRENT), next.as_bytes())) {
+        let _ = fs::remove_dir_all(&new);
+        let _ = fs::remove_dir_all(store.join(&next)); // ours: no folder had this name
+        return Err(e.into());
+    }
     Ok(Imported { from, backup })
+}
+
+fn beside(store: &Path, ending: &str) -> PathBuf {
+    let mut name = store.as_os_str().to_owned();
+    name.push(".");
+    name.push(ending);
+    name.into()
+}
+
+fn make(new: &Path, data: &[u8]) -> io::Result<()> {
+    match fs::remove_dir_all(new) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => fs::create_dir(new)?, // what an import cut short left is gone
+    }
+    write(&new.join(SAVE_FILE), data)
 }
 
 /// A save's file, or the archive and which of its files.
@@ -137,9 +160,20 @@ fn commit(store: &Path) -> Result<Option<u32>, Refused> {
             Some(n) if store.join(&name).is_dir() => Ok(Some(n)),
             _ => Err(Refused::Io(format!("{}: {name:?}", store.join(CURRENT).display()))),
         },
-        Err(e) if e.kind() == io::ErrorKind::NotFound && fs::read_dir(store)?.next().is_none() => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && untouched(store)? => Ok(None),
         Err(e) => Err(Refused::Io(format!("{}: {e}", store.join(CURRENT).display()))),
     }
+}
+
+/// A store without `current` has nothing, or what an interrupted first open leaves (`first_entry` in `save_store.c`).
+fn untouched(store: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(store)? {
+        let entry = entry?;
+        if entry.file_name() != if entry.file_type()?.is_dir() { "c0" } else { "current.tmp" } {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A copy the game's own backups never replace: their names are dates (`save_backup.c`).
@@ -203,6 +237,33 @@ fn new_profile() -> Vec<u8> {
     p.extend(b"Player");
     p.resize(PROFILE, 0);
     p
+}
+
+/// The lock the game holds while it has the save open (`plat_file_lock`), until this is dropped. Where no lock can be
+/// made there is none, as for the game.
+fn hold(store: &Path) -> Result<Option<File>, Refused> {
+    let path = beside(store, "lock");
+    let mut options = File::options();
+    options.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        const SHARING_VIOLATION: i32 = 32;
+        match options.share_mode(0).custom_flags(DELETE_ON_CLOSE).open(path) {
+            Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => Err(Refused::Running),
+            file => Ok(file.ok()),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let Ok(file) = options.open(path) else { return Ok(None) };
+        match file.try_lock() {
+            Err(fs::TryLockError::WouldBlock) => Err(Refused::Running),
+            Err(fs::TryLockError::Error(_)) => Ok(None),
+            Ok(()) => Ok(Some(file)),
+        }
+    }
 }
 
 fn write(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -328,6 +389,41 @@ mod tests {
         fs::write(store.join(CURRENT), "c9").unwrap();
         assert!(matches!(import(&d.0.join("a"), &saves, &b), Err(Refused::Io(_))));
         assert_eq!(fs::read_to_string(store.join(CURRENT)).unwrap(), "c9");
+    }
+
+    #[test]
+    fn a_first_save_cut_short_does_not_stop_the_next() {
+        let d = dir("cut");
+        let (saves, b) = (d.0.join("save"), d.0.join("b"));
+        put(&d.0, "a/save400.dat", b"whole");
+        let program = saves.join(PROGRAM);
+        let account = format!("account-{}", user(&saves).unwrap());
+        put(&program, &format!("{account}.new/save400.dat"), b"who");
+        put(&program, &format!("{account}/c0/save400.dat"), b"who"); // by a launcher before `.new`
+        import(&d.0.join("a"), &saves, &b).unwrap();
+        assert_eq!(current(&saves), b"whole");
+        assert!(!program.join(format!("{account}.new")).exists());
+        // anything else in a store without `current` is not ours to pass over
+        put(&program, &format!("{account}/c7/save400.dat"), b"x");
+        fs::remove_file(program.join(&account).join(CURRENT)).unwrap();
+        assert!(matches!(import(&d.0.join("a"), &saves, &b), Err(Refused::Io(_))));
+    }
+
+    #[test]
+    fn a_save_the_game_has_open_is_refused() {
+        let d = dir("open");
+        let (saves, b) = (d.0.join("save"), d.0.join("b"));
+        put(&d.0, "a/save400.dat", b"first");
+        import(&d.0.join("a"), &saves, &b).unwrap();
+        put(&d.0, "a/save400.dat", b"second");
+        let store = saves.join(PROGRAM).join(format!("account-{}", user(&saves).unwrap()));
+        let game = hold(&store).unwrap();
+        assert!(game.is_some());
+        assert_eq!(import(&d.0.join("a"), &saves, &b), Err(Refused::Running));
+        assert!(current(&saves) == b"first" && !b.exists());
+        drop(game);
+        import(&d.0.join("a"), &saves, &b).unwrap();
+        assert_eq!(current(&saves), b"second");
     }
 
     #[test]

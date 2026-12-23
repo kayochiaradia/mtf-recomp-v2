@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "存檔已匯入。原本的存檔在 {folder}",
   "launcher.home.import-none": "{folder} 中沒有本遊戲的存檔。請選擇包含 save400.dat 或含有它的 .zip 的資料夾。",
   "launcher.home.import-own": "該資料夾中只有你正在使用的存檔。",
+  "launcher.home.import-running": "遊戲正在執行，會捨棄該存檔。請關閉遊戲後重新匯入。",
   "launcher.home.import-failed": "存檔未匯入：{reason}",
   "launcher.home.mods": "模組",
   "launcher.home.mods-help": "代替遊戲內建檔案的檔案：影片、音樂、語音、圖像、模型。變更會在下次啟動遊戲時生效。",

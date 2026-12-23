@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Partida importada. La que tenías está en {folder}",
   "launcher.home.import-none": "No hay ninguna partida de este juego en {folder}. Elige la carpeta que contiene save400.dat o un .zip con ese archivo.",
   "launcher.home.import-own": "Esa carpeta solo tiene la partida que ya usas.",
+  "launcher.home.import-running": "El juego está abierto y descartaría la partida. Ciérralo e impórtala de nuevo.",
   "launcher.home.import-failed": "No se ha importado la partida: {reason}",
   "launcher.home.mods": "Mods",
   "launcher.home.mods-help": "Archivos que sustituyen a los del juego: vídeos, música, voces, imágenes, modelos. Los cambios se aplican la próxima vez que se abra el juego.",

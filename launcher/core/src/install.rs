@@ -99,6 +99,11 @@ pub fn instance_key(inst: &Installation) -> String {
     format!("MTF-Recomp-launcher-{hash:016x}")
 }
 
+/// The window's own lock beside it: an open window does not keep `--play` (Steam, a shortcut) from starting the game.
+pub fn window_key(inst: &Installation) -> String {
+    instance_key(inst) + "-window"
+}
+
 /// The checkout's root when the launcher sits in a checkout's `build/`.
 fn checkout_root<'a>(launcher_dir: &'a Path, is_file: &impl Fn(&Path) -> bool) -> Option<&'a Path> {
     let named_build = launcher_dir.file_name().is_some_and(|n| n == CHECKOUT_BUILD);

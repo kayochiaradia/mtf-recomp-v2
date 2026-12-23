@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Sauvegarde importée. L’ancienne est dans {folder}",
   "launcher.home.import-none": "Aucune sauvegarde de ce jeu dans {folder}. Choisissez le dossier qui contient save400.dat ou un .zip avec ce fichier.",
   "launcher.home.import-own": "Ce dossier ne contient que la sauvegarde que vous utilisez déjà.",
+  "launcher.home.import-running": "Le jeu est ouvert et annulerait la sauvegarde importée. Fermez-le, puis importez à nouveau.",
   "launcher.home.import-failed": "La sauvegarde n’a pas été importée : {reason}",
   "launcher.home.mods": "Mods",
   "launcher.home.mods-help": "Des fichiers qui remplacent ceux du jeu : vidéos, musiques, voix, images, modèles. Les changements s'appliquent au prochain démarrage du jeu.",

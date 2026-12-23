@@ -72,12 +72,14 @@ its sum; not encrypted, split or 64-bit archives). The newest counts; for an arc
 
 1. The player's last commit is copied to `<save-backup-dir>/<program id>/account-<user id>/before-import-<n>/`. The
    game's own backups never remove it, because its name is no date.
-2. The new file is written as the next commit, and `current` names it in one step. The game removes the old commit at
-   its next start.
+2. The new file is written to `account-<user id>.new`, beside the store, becomes the next commit by a rename, and
+   `current` names it in one step. The game removes the old commit at its next start. An import cut short leaves only
+   that folder, which the next one removes.
 3. Before the game's first run there is no user: a profile is written as `account_store.c` writes it.
 
 A folder without a save, one with only the player's own, and a store the game would refuse change nothing. The button
-is off while the game runs. An empty file is not a save; the rest of the contents is not checked, because the file is
+is off while the game runs, and the import holds the save's own lock ([one game at a time](#one-game-at-a-time)): with a
+game that was started some other way it is refused, as that game's next commit would drop the imported one. An empty file is not a save; the rest of the contents is not checked, because the file is
 encrypted by the game.
 
 The file does not belong to a user. A save made by the old project under another user id opened at the main menu with

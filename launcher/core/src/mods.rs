@@ -12,6 +12,8 @@ use crate::zip::{self, Entry};
 /// The names of the mods that are off, one a line.
 const OFF: &str = "off.txt";
 const ARCHIVE: &str = "42";
+/// Where an archive is unpacked, until it is whole.
+const ADDING: &str = ".adding-";
 const DEPTH: usize = 12;
 /// An archive past these is no mod of this game (its own files are 8,671, 7.6 GB).
 const MOST_FILES: usize = 20_000;
@@ -130,7 +132,13 @@ pub fn add(archive: &Path, dir: &Path) -> Result<Vec<String>, Refused> {
     if let Some(name) = mods.keys().find(|n| dir.join(n).exists()) {
         return Err(Refused::There(name.clone()));
     }
-    let new = dir.join(format!(".adding-{}", std::process::id()));
+    // what a launcher ended in the middle left
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(ADDING) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let new = dir.join(format!("{ADDING}{}", std::process::id()));
     let done = unpack(archive, &mods, &new, dir);
     let _ = fs::remove_dir_all(&new); // ours: made above, empty when all went well
     done?;
@@ -204,7 +212,10 @@ mod tests {
         fs::write(dir.join("c.zip"), b"no archive").unwrap();
         assert_eq!(add(&dir.join("c.zip"), &dir.join("mods")), Err(Refused::NoMod));
         assert_eq!(list(&dir.join("mods")), []);
+        // what a launcher ended in the middle left behind goes at the next
+        fs::create_dir_all(dir.join("mods/.adding-1/half/42")).unwrap();
         added(&dir, "d.zip", &[("42/x.bin", 1, b"first")]).unwrap();
+        assert!(!dir.join("mods/.adding-1").exists());
         assert_eq!(added(&dir, "d.zip", &[("42/x.bin", 1, b"second")]), Err(Refused::There("d".into())));
         assert_eq!(fs::read(dir.join("mods/d/42/x.bin")).unwrap(), b"first");
         // a damaged file: nothing of it stays

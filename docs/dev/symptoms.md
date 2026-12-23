@@ -4,6 +4,12 @@ One row per fixed bug: what was seen, the first thing to check when it is seen a
 
 | Seen | First check | Cause | Fix |
 |---|---|---|---|
+| Play in Steam, or a `--play` shortcut, does nothing while the launcher's window is open | Whether the launcher's window is open with no game | The window held the lock that keeps a second game from starting | [One instance](reference/launcher.md#watching-the-game) |
+| Linux: with a mod of a thousand files or more, some are "cannot read" and the save cannot be opened | `ulimit -n`, the mod's number of files | Every file of a mod stayed open; at most 32 do now | [Mods](reference/mods.md) |
+| An import of the first save that was cut short leaves a damaged save, or every later import is refused | What the save's folder has besides `current` | The commit was written in the store itself | [A save from elsewhere](reference/saves.md#a-save-from-elsewhere) |
+| Closing the launcher while it adds a mod leaves a hidden `.adding-` folder that takes space | The mods folder with hidden names shown | The window's end ended the copy; it now waits, hidden, and the next add removes what was left | [The window](reference/launcher.md#the-window) |
+| Local Play or LAN Play ends in "communication error" as the match begins | `frame-rate-cap` on both PCs | The match ran above 60 steps a second on one side, and its protocol counts steps | [With another PC](reference/frame-pipeline.md#with-another-pc) |
+| A room is not found although both PCs are on one network, and one has a VPN or a virtual machine | The adapters of both (`ipconfig`) | The first adapter with a gateway was taken, not the one of the default route | [Network](reference/network.md#local-play) |
 | A match falls to 28 to 70 fps while another program keeps every core busy | `cpu-priority` in the log, the window's focus, Task Manager | Every thread of the game waited its turn at normal priority | [The process priority](reference/threads.md#the-process-priority) |
 | The performance monitor shows "-" rows, green at 90 fps with a 165 cap, or a cut last line | `perf-monitor.md`'s rows against the options | The target was 60 whatever the cap, and rows without data were still drawn | [Performance monitor](reference/perf-monitor.md) |
 | Linux: a Switch 2 controller by Bluetooth is found, then "no reply to command" | The time between the log's `switch2:` lines | Writes shared the bus connection another thread was waiting on | [The transport](reference/switch2-bluetooth.md#the-transport) |

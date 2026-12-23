@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Salvataggio importato. Quello precedente è in {folder}",
   "launcher.home.import-none": "Nessun salvataggio di questo gioco in {folder}. Scegli la cartella che contiene save400.dat o uno .zip con quel file.",
   "launcher.home.import-own": "Questa cartella contiene solo il salvataggio che usi già.",
+  "launcher.home.import-running": "Il gioco è aperto e scarterebbe il salvataggio. Chiudilo e importa di nuovo.",
   "launcher.home.import-failed": "Il salvataggio non è stato importato: {reason}",
   "launcher.home.mods": "Mod",
   "launcher.home.mods-help": "File che prendono il posto di quelli del gioco: filmati, musica, voci, immagini, modelli. Le modifiche valgono dal prossimo avvio del gioco.",

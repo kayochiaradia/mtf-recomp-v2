@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Save geïmporteerd. Je vorige staat in {folder}",
   "launcher.home.import-none": "Geen save van dit spel in {folder}. Kies de map met save400.dat of een .zip met dat bestand erin.",
   "launcher.home.import-own": "Die map bevat alleen de save die je al gebruikt.",
+  "launcher.home.import-running": "Het spel is open en zou de save weggooien. Sluit het en importeer opnieuw.",
   "launcher.home.import-failed": "De save is niet geïmporteerd: {reason}",
   "launcher.home.mods": "Mods",
   "launcher.home.mods-help": "Bestanden die die van de game vervangen: films, muziek, stemmen, afbeeldingen, modellen. Wijzigingen gelden vanaf de volgende start van de game.",

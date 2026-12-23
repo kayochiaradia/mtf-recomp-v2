@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "存档已导入。原来的存档在 {folder}",
   "launcher.home.import-none": "{folder} 中没有本游戏的存档。请选择包含 save400.dat 或含有它的 .zip 的文件夹。",
   "launcher.home.import-own": "该文件夹中只有你正在使用的存档。",
+  "launcher.home.import-running": "游戏正在运行，会丢弃该存档。请关闭游戏后重新导入。",
   "launcher.home.import-failed": "存档未导入：{reason}",
   "launcher.home.mods": "模组",
   "launcher.home.mods-help": "代替游戏自带文件的文件：影片、音乐、语音、图像、模型。更改会在下次启动游戏时生效。",

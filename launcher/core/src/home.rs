@@ -107,6 +107,11 @@ impl Home {
         self.forced = false;
     }
 
+    /// Nothing was started: the game runs already, started some other way.
+    pub fn not_started(&mut self) {
+        self.state = State::Ready;
+    }
+
     pub fn closing(&mut self) {
         if self.state == State::Running {
             self.state = State::Closing { late: false };
@@ -148,6 +153,7 @@ impl Home {
             Ok(_) => fill("import-done", &[]),
             Err(Refused::NoSave) => fill("import-none", &[("folder", &folder)]),
             Err(Refused::Own) => fill("import-own", &[]),
+            Err(Refused::Running) => fill("import-running", &[]),
             Err(Refused::Io(reason)) => fill("import-failed", &[("reason", &reason)]),
         };
         self.import = Some(ImportNote { done, text });

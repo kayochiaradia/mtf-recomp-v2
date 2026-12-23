@@ -36,13 +36,38 @@ const SETUP: &str = if cfg!(windows) { "MTF-Setup.exe" } else { "mtf-setup" };
 const CLOSE_TIME: Duration = Duration::from_secs(10);
 
 enum Message {
-    Ended(Run),
+    /// The game ended; none: it was not started, as it runs already.
+    Ended(Option<Run>),
     CloseLate,
     /// The folder the player picked and what came of it; none: they picked none.
     Imported(Option<(PathBuf, Result<Imported, Refused>)>),
     /// The archive the player picked and the mods it had; none: they picked none.
     Steam(Result<(), steam::Refused>),
     Added(Option<(PathBuf, Result<Vec<String>, player_mods::Refused>)>),
+}
+
+/// The player closed the window. While the game runs, or a save or a mod is being copied, it is only hidden: ending the
+/// launcher would end that too.
+#[derive(Default)]
+struct Leaving {
+    hidden: bool,
+    ended: bool,
+}
+
+impl Leaving {
+    fn close(&mut self, busy: bool) {
+        if busy {
+            self.hidden = true;
+        } else {
+            self.ended = true;
+        }
+    }
+
+    /// What it waited for is over: the window comes back only to say what went wrong.
+    fn done(&mut self, failed: bool) {
+        self.ended |= self.hidden && !failed;
+        self.hidden = false;
+    }
 }
 
 struct Launcher<P: Platform> {
@@ -54,9 +79,7 @@ struct Launcher<P: Platform> {
     sender: Sender<Message>,
     /// The launcher's folder, with the fonts and the mark.
     dir: PathBuf,
-    /// The player closed the window while the game ran: it is hidden until the game ends.
-    hidden: bool,
-    ended: bool,
+    leaving: Leaving,
     /// A folder or an archive is being picked, or its save or mod copied.
     importing: bool,
     clipboard: Option<arboard::Clipboard>,
@@ -67,10 +90,20 @@ impl<P: Platform + 'static> Launcher<P> {
         let ready = self.home.state == State::Ready && !self.importing;
         let Some(program) = self.home.program.clone().filter(|_| ready) else { return };
         let cmd = command::build(&self.home.inst, &program, &[], |name| self.platform.env(name).is_some());
+        let (key, programs) = (install::instance_key(&self.home.inst), self.home.inst.programs.clone());
         self.home.started();
         let (sender, new_platform) = (self.sender.clone(), self.new_platform);
         std::thread::spawn(move || {
-            sender.send(Message::Ended(new_platform().run(&cmd)));
+            let mut platform = new_platform();
+            // `--play` may have started it since the window opened
+            if !platform.claim_instance(&key) || platform.game_running(&programs) {
+                platform.bring_to_front(&programs);
+                sender.send(Message::Ended(None));
+                return;
+            }
+            let run = platform.run(&cmd);
+            drop(platform); // its lock, before the button is live again
+            sender.send(Message::Ended(Some(run)));
         });
     }
 
@@ -163,7 +196,7 @@ impl<P: Platform + 'static> Launcher<P> {
             Action::Open(folder) => open_folder(&folder),
             Action::Setup => {
                 let started = Command::new(self.home.inst.root.join(SETUP)).current_dir(&self.home.inst.root).spawn();
-                self.ended = started.is_ok();
+                self.leaving.ended = started.is_ok();
             }
         }
     }
@@ -201,45 +234,43 @@ impl<P: Platform + 'static> Client for Launcher<P> {
             Message::CloseLate => self.home.close_is_late(),
             Message::Imported(result) => {
                 self.importing = false;
+                self.leaving.done(matches!(result, Some((_, Err(_)))));
                 if let Some((dir, result)) = result {
                     self.home.imported(&dir, result);
                 }
             }
             Message::Steam(result) => {
                 self.importing = false;
+                self.leaving.done(result.is_err());
                 self.home.added_to_steam(result);
             }
             Message::Added(result) => {
                 self.importing = false;
+                self.leaving.done(matches!(result, Some((_, Err(_)))));
                 if let Some((file, result)) = result {
                     self.home.mod_added(&file, result);
                 }
             }
             Message::Ended(run) => {
-                self.home.ended(&run);
-                if self.hidden {
-                    // the player had closed the window: it comes back only to say what went wrong
-                    self.ended = self.home.notice.is_none();
-                    self.hidden = false;
+                match run {
+                    Some(run) => self.home.ended(&run),
+                    None => self.home.not_started(),
                 }
+                self.leaving.done(self.home.notice.is_some());
             }
         }
     }
 
     fn close(&mut self) {
-        if self.home.locked() {
-            self.hidden = true;
-        } else {
-            self.ended = true;
-        }
+        self.leaving.close(self.home.locked() || self.importing);
     }
 
     fn finished(&self) -> bool {
-        self.ended
+        self.leaving.ended
     }
 
     fn visible(&self) -> bool {
-        !self.hidden
+        !self.leaving.hidden
     }
 }
 
@@ -268,7 +299,7 @@ pub fn run<P: Platform + 'static>(mut platform: P, new_platform: fn() -> P, dir:
         return capture(&platform, dir, &PathBuf::from(path)).map(|()| 0);
     }
     let home = home(&platform, dir);
-    let first = platform.claim_instance(&install::instance_key(&home.inst));
+    let first = platform.claim_instance(&install::window_key(&home.inst));
     if platform.game_running(&home.inst.programs) {
         platform.bring_to_front(&home.inst.programs);
         return Ok(0);
@@ -285,8 +316,7 @@ pub fn run<P: Platform + 'static>(mut platform: P, new_platform: fn() -> P, dir:
         new_platform,
         sender,
         dir: dir.into(),
-        hidden: false,
-        ended: false,
+        leaving: Leaving::default(),
         importing: false,
         clipboard: None,
     })?;
@@ -319,6 +349,23 @@ mod tests {
 
     fn build() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build")
+    }
+
+    #[test]
+    fn closing_waits_for_what_runs_and_comes_back_for_a_failure() {
+        let after = |busy: bool, over: &[bool]| {
+            let mut l = Leaving::default();
+            l.close(busy);
+            over.iter().for_each(|failed| l.done(*failed));
+            (l.hidden, l.ended)
+        };
+        assert_eq!(after(false, &[]), (false, true));
+        assert_eq!(after(true, &[]), (true, false));
+        assert_eq!(after(true, &[false]), (false, true));
+        assert_eq!(after(true, &[true]), (false, false));
+        let mut open = Leaving::default();
+        open.done(false);
+        assert!(!open.ended && !open.hidden);
     }
 
     #[test]

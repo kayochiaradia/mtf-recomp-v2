@@ -777,6 +777,7 @@
   "launcher.home.import-done-kept": "Save imported. The one you had is in {folder}",
   "launcher.home.import-none": "No save of this game in {folder}. Pick the folder that has save400.dat, or a .zip with it, inside.",
   "launcher.home.import-own": "That folder has only the save you already use.",
+  "launcher.home.import-running": "The game is open and would drop the save. Close it and import again.",
   "launcher.home.import-failed": "The save was not imported: {reason}",
   "launcher.home.mods": "Mods",
   "launcher.home.mods-help": "Files that stand in for the game's own: movies, music, voices, pictures, models. Changes apply the next time the game starts.",
