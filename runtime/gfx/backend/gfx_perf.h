@@ -16,13 +16,15 @@ typedef struct {
     uint32_t refresh_hz;                           // the host display's refresh under the window (0: not told)
     uint32_t vsync;                                // 1 while presents wait for the display (V-Sync on, FIFO)
     uint64_t compute_skipped;                      // compute dispatches omitted
-    int fxaa;                                      // game FXAA enabled in settings
+    int fxaa;                                      // the last picture went through the game's FXAA pass
     char display[128];                             // current output, mode refresh, VRR decision and present mode
     int smaa;                                      // SMAA preset on the composed frame (0..3)
     uint32_t framegen;                             // pictures shown per game frame by frame generation (0: none made)
     uint64_t record_ns;                            // the replay thread's work: the game's calls made the GPU's
     uint64_t game_wait_ns;                         // the game's threads waiting for the GPU
     uint64_t shown_ns, shown;                      // pictures' time from the game's present to the display's, and how many
+    uint64_t slot_ns, submit_ns;                   // the replay thread's waits for a picture slot, and its queue submissions
+    float neural_ms;                               // DLSS 5's share of the GPU time; < 0: it does not run
 } GfxPerfCounters;
 
 typedef struct GfxPerf {

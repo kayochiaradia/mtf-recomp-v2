@@ -30,6 +30,7 @@ typedef struct {
     GfxUpscaleState state;
     GfxUpscaleWhy why;     // GFX_UPSCALE_REFUSED's
     int drawing;           // the most recent frame carried a successful evaluation
+    int neural;            // DLSS 5 drew over that evaluation
     int preferred;         // the active GPU maker's candidate for Automatic, still subject to the probe
     uint32_t render_w, render_h, output_w, output_h;   // active 3D rectangles, zero outside temporal frames
     char version[64];      // the version that runs ("FSR 4.0.2"); "" when the engine tells none

@@ -11,8 +11,16 @@ pub const FILE: &str = "pc-facts.tsv";
 /// Taken as present before the first run: true of any desktop.
 const COMMON: [&str; 2] = ["keep-awake", "desktop-window"];
 /// The upscalers' libraries beside the game's program: a part of the file's name and the capability it brings.
-const LIBRARIES: &str = "vendor-libs";
-const ENGINES: [(&str, &str); 3] = [("ngx", "dlss"), ("fidelityfx_upscaler", "fsr"), ("xess", "xess")];
+pub const LIBRARIES: &str = "vendor-libs";
+const ENGINES: [(&str, &str); 5] = [
+    ("nvngx_dlss.", "dlss"),
+    ("ngx-dlss.", "dlss"),
+    ("nvngx_dlssnr", MODEL),
+    ("fidelityfx_upscaler", "fsr"),
+    ("xess", "xess"),
+];
+/// DLSS 5, by the file the player brings.
+pub const MODEL: &str = "dlss5";
 /// Comes and goes while the PC is on: its rows are always offered.
 const TRANSIENT: &str = "gamepad";
 
@@ -41,7 +49,10 @@ impl Facts {
             let name = entry.file_name().to_string_lossy().to_lowercase();
             let library = name.ends_with(".dll") || name.contains(".so");
             for (_, capability) in ENGINES.iter().filter(|(part, _)| library && name.contains(part)) {
-                facts.present.extend([capability.to_string(), "upscale-auto".into()]);
+                facts.present.insert(capability.to_string());
+                if *capability != MODEL {
+                    facts.present.insert("upscale-auto".into());
+                }
             }
         }
         facts
@@ -69,6 +80,11 @@ impl Facts {
         self.listed.iter().filter(move |(l, _)| l == list).map(|(_, item)| item)
     }
 
+    /// Offered from now on, before the game has said whether it runs here.
+    pub fn offer(&mut self, capability: &str) {
+        self.present.insert(capability.into());
+    }
+
     pub fn has(&self, capability: &str) -> bool {
         capability == TRANSIENT || self.present.contains(capability) || !self.known && COMMON.contains(&capability)
     }
@@ -90,7 +106,14 @@ mod tests {
         let f = Facts::read(&root, Some(&program));
         assert!(!f.known && f.has("dlss") && f.has("upscale-auto") && !f.has("fsr") && !f.has("xess"));
         std::fs::write(root.join(LIBRARIES).join("amd_fidelityfx_upscaler_vk.dll"), "").unwrap();
-        assert!(Facts::read(&root, Some(&program)).has("fsr"));
+        assert!(Facts::read(&root, Some(&program)).has("fsr") && !f.has(MODEL));
+        for (name, capability) in [("nvngx_dlssnr.dll", MODEL), ("libnvidia-ngx-dlss.so.310.9.16", "dlss")] {
+            std::fs::remove_dir_all(root.join(LIBRARIES)).unwrap();
+            std::fs::create_dir_all(root.join(LIBRARIES)).unwrap();
+            std::fs::write(root.join(LIBRARIES).join(name), "").unwrap();
+            let f = Facts::read(&root, Some(&program));
+            assert!(f.has(capability) && f.has("upscale-auto") == (capability == "dlss"), "{name}");
+        }
         std::fs::write(root.join(FILE), "facts\t1\ncapability\tdlss\t0\n").unwrap();
         assert!(!Facts::read(&root, Some(&program)).has("dlss"), "the game's word wins");
         std::fs::remove_dir_all(root).unwrap();

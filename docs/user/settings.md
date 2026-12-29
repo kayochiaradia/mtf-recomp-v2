@@ -276,6 +276,73 @@ Default: Off. Takes effect at once. In `settings.toml`: `smaa`. Shown when: Meth
 Default: Off. Takes effect at once. In `settings.toml`: `smaa-scene`. Shown when: Method is Game original; Anti-aliasing
 (SMAA) is not Off.
 
+### Neural rendering
+
+**DLSS 5** NVIDIA's neural model adds detail to characters and surfaces after the upscaler, before the scoreboard. It
+costs a lot of GPU time.
+
+Default: Off. Takes effect at once. In `settings.toml`: `dlss5`. Shown when: Method is Automatic or NVIDIA DLSS / DLAA
+or AMD FSR or Intel XeSS; DLSS 5 can run on this PC.
+
+**Model resolution** The size the model works at, as a share of the picture. Lower is much faster; the game's picture
+keeps its own resolution.
+
+Default: `65`. Takes effect at once. In `settings.toml`: `dlss5-resolution`. Shown when: Method is Automatic or NVIDIA
+DLSS / DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Detail strength** How far the picture moves toward the model's: 0% is the upscaler's picture, 100% the model's, more
+goes further.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-detail`. Shown when: Method is Automatic or NVIDIA DLSS
+/ DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Color strength** 0% keeps the game's own colors in the model's light, 100% takes the model's colors, more is more
+saturated.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-colour`. Shown when: Method is Automatic or NVIDIA DLSS
+/ DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Style** Standard is the strongest. Natural is gentler. Cinematic has less shine, like film.
+
+Default: Standard. Takes effect at once. In `settings.toml`: `dlss5-style`. Shown when: Method is Automatic or NVIDIA
+DLSS / DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+| Choice | What it does |
+|---|---|
+| Standard | Standard is the strongest. Natural is gentler. Cinematic has less shine, like film. |
+| Natural | Standard is the strongest. Natural is gentler. Cinematic has less shine, like film. |
+| Cinematic | Standard is the strongest. Natural is gentler. Cinematic has less shine, like film. |
+
+**Intensity** The model's overall strength. NVIDIA's own value is 100%.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-intensity`. Shown when: Method is Automatic or NVIDIA
+DLSS / DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Local structure** How much fine structure the model adds.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-structure`. Shown when: Method is Automatic or NVIDIA
+DLSS / DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Local tone** How much local contrast and shading the model adds.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-tone`. Shown when: Method is Automatic or NVIDIA DLSS /
+DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Skin structure** How much fine structure the model adds to skin.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-skin`. Shown when: Method is Automatic or NVIDIA DLSS /
+DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Automatic skin mask** The model finds skin by itself and treats it apart.
+
+Default: On. Takes effect at once. In `settings.toml`: `dlss5-skin-mask`. Shown when: Method is Automatic or NVIDIA DLSS
+/ DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
+**Highlight guard** The most the model may brighten or darken a point. 100% allows no change of light.
+
+Default: `170`. Takes effect at once. In `settings.toml`: `dlss5-guard`. Shown when: Method is Automatic or NVIDIA DLSS
+/ DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+
 ### Quality
 
 **Anisotropic filtering** Uses up to 4x filtering on repeating textures to keep details sharp at an angle.

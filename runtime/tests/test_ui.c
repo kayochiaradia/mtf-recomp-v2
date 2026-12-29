@@ -1169,6 +1169,15 @@ static void t_appliers(Cpu *c) {
     int mode, full, remake;
 #define SET(row, v) CHECK_EQ(cfg_menu_set(s, cfg_menu_row(s, row), v, why, sizeof why), CFG_SET_DONE)
     CHECK(vk_fxaa_enabled());
+    // the monitor's AA is the pass of the last picture, not the setting: a menu without a scene has none
+    vk_fxaa_present();
+    CHECK(!vk_fxaa_drawn());
+    vk_fxaa_note();
+    CHECK(!vk_fxaa_drawn());
+    vk_fxaa_present();
+    CHECK(vk_fxaa_drawn());
+    vk_fxaa_present();
+    CHECK(!vk_fxaa_drawn());
     CHECK_EQ(vk_smaa_level(), 0);
     CHECK(!vk_texture_af() && !vk_scene_gtao() && !vk_scene_smaa() && !vk_shadow_hd());
     SET("texture-af", "1");
@@ -1322,6 +1331,7 @@ static void vendor_choices(void) {
             CHECK(!visible_row(s, "fxaa") && !visible_row(s, "smaa") && !visible_row(s, "smaa-scene"));
             CHECK_EQ(visible_row(s, "dlss-model"), k == GFX_UPSCALER_DLSS);
             CHECK_EQ(visible_row(s, "upscale-sharpness"), k == GFX_UPSCALER_FSR);
+            CHECK(!visible_row(s, "dlss5"));   // no model on this PC: no row
         }
         CHECK_EQ(cfg_menu_set(s, up, "auto", why, sizeof why), CFG_SET_DONE);
         ui_menu_value_text(&m, up, text, sizeof text);
@@ -1400,6 +1410,25 @@ static void t_upscale(Cpu *c) {
     CHECK(ui_upscale_frame(text, sizeof text) && !strcmp(text, "XeSS · 960 × 540 → 1920 × 1080"));
     g_up[2].render_w = 1920, g_up[2].render_h = 1080;
     CHECK(ui_upscale_frame(text, sizeof text) && !strcmp(text, "XeSS Native AA · 1920 × 1080"));
+    g_up[2].neural = 1;
+    CHECK(ui_upscale_frame(text, sizeof text) && !strcmp(text, "XeSS Native AA + DLSS 5 · 1920 × 1080"));
+    g_up[2].neural = 0;
+    // a menu has no 3D scene for the engine: the monitor names it all the same
+    char run[2][24];
+    snprintf(run[0], sizeof run[0], "%s", cfg_str("upscaler")), snprintf(run[1], sizeof run[1], "%s", cfg_str("upscale-quality"));
+    cfg_set("upscaler", "xess", "upscale test"), cfg_set("upscale-quality", "native", "upscale test");
+    CHECK(!ui_upscale_waiting());   // it drew the last picture
+    g_up[2].drawing = 0;
+    CHECK(ui_upscale_waiting() && !strcmp(ui_upscale_waiting(), "XeSS Native AA"));
+    cfg_set("upscale-quality", "quality", "upscale test");
+    CHECK(ui_upscale_waiting() && !strcmp(ui_upscale_waiting(), "XeSS"));
+    g_up[2].state = GFX_UPSCALE_REFUSED;
+    CHECK(!ui_upscale_waiting());   // it cannot run: the game's own picture
+    cfg_set("upscaler", "game", "upscale test");
+    g_up[2].state = GFX_UPSCALE_READY;
+    CHECK(!ui_upscale_waiting());
+    cfg_set("upscaler", run[0], "upscale test"), cfg_set("upscale-quality", run[1], "upscale test");
+    g_up[2].drawing = 1;
     CHECK_EQ(cfg_menu_set(s, up, "auto", why, sizeof why), CFG_SET_DONE);
     CHECK(!strcmp(quality_text(&m, "native"), "XeSS Native AA · 1920 × 1080"));
     ui_menu_value_text(&m, up, text, sizeof text);

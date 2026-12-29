@@ -24,7 +24,7 @@ pub enum Words {
     Help,
 }
 
-pub fn page(ui: &mut Ui, page: &'static Page, home: &Home) -> Option<Action> {
+pub fn page(ui: &mut Ui, page: &'static Page, home: &Home, to_model: bool) -> Option<Action> {
     let mut act = None;
     let area = ui.max_rect();
     label(ui, &home.texts.get(page.label), 30., TEXT);
@@ -56,6 +56,13 @@ pub fn page(ui: &mut Ui, page: &'static Page, home: &Home) -> Option<Action> {
                 }
             });
             ui.add_space(10.);
+            if (page.id, section.id) == ("graphics", "aa") && home.takes_model() {
+                if to_model {
+                    ui.scroll_to_cursor_animation(Some(Align::TOP), egui::style::ScrollAnimation::none());
+                    ui.ctx().request_discard("the scroll shows in the next pass");
+                }
+                model(ui, home, &mut act);
+            }
         }
         if page.id == "graphics" && !home.facts.known {
             label(ui, &home.text("first-run"), 14., DIM);
@@ -74,6 +81,27 @@ pub fn page(ui: &mut Ui, page: &'static Page, home: &Home) -> Option<Action> {
         act = Some(Action::Restore(page.id));
     }
     act
+}
+
+/// DLSS 5's file, which only the player can bring: whether it is in its place, and the button that puts it there.
+fn model(ui: &mut Ui, home: &Home, act: &mut Option<Action>) {
+    heading(ui, "DLSS 5");
+    card().inner_margin(egui::Margin::symmetric(20, 14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let (says, does, style) = if home.model {
+            ("dlss5-there", "dlss5-replace", ButtonStyle::Secondary)
+        } else {
+            ("dlss5-help", "dlss5-add", ButtonStyle::Primary)
+        };
+        label(ui, &home.text(says), 14.5, TEXT);
+        if let Some(note) = &home.model_note {
+            label(ui, &note.text, 14.5, if note.done { BALL } else { ERROR });
+        }
+        if button(ui, &home.text(does), style, !home.locked()).clicked() {
+            *act = Some(Action::AddModel);
+        }
+    });
+    ui.add_space(10.);
 }
 
 /// A group's name, above its card.

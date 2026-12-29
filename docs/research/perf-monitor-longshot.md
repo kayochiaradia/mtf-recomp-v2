@@ -62,7 +62,7 @@ each element of Longshot's counter as its source sets it, and whether v2's match
 | Place | 8 points under the head, the graph's box at the corner's edge (its left at the left corners) | matches |
 | Columns | 64 of 62.5 ms (4 s), each its slot's slowest frame; a column's left edge at the edge plus its width x (3 - its age in slots): the two newest complete ones wait past the edge | matches |
 | Area | under the line, #78e18c50 at the shape's top to #78e18c00 at the floor; none at Breakdown and Dev | matches |
-| Bars | at Breakdown and Dev, each column's frame split into its seven parts, stacked bottom up (Game, Renderer, the main thread, the render thread, the GPU fence, the GPU present, Pacing) in the parts' colours at alpha #eb, the line drawn over them; with a render thread, a lane of its own 6 points under the graph, 30 high | differs: not drawn, as v2 does not measure the parts (below); the line is drawn alone where Longshot draws it over its bars, and no lane |
+| Bars | at Breakdown and Dev, each column's frame split into its seven parts, stacked bottom up (Game, Renderer, the main thread, the render thread, the GPU fence, the GPU present, Pacing) in the parts' colours at alpha #eb, the line drawn over them; with a render thread, a lane of its own 6 points under the graph, 30 high | matches (2026-12-23), with six parts: "GPU present" is in Pacing |
 | Line | #82f096, max(1, 1.75 points) wide, over a dark copy #00000096 `o` lower and `o` wider | matches |
 | Spikes | decided once per column: over twice the target and 1.5 times the usual column, or past the top: a dark disc of 2.2 points #00000078 and a red one of 1.6 points #f06455, 3 points over the graph | matches |
 | Dots at Breakdown | over a column in which shaders were built or draws left out | matches |
@@ -76,14 +76,14 @@ each element of Longshot's counter as its source sets it, and whether v2's match
 
 | Element | Longshot | v2 |
 |---|---|---|
-| Legend rows | 6 points under the graph, 16 points each: Game, Renderer, "Waiting on", then indented 10 points Game's main thread, Render thread, GPU fence, GPU present, then Pacing | differs (2026-12-22): four rows, Renderer, GPU time, Game waits for GPU, Game to display, the ones v2 measures (below) |
+| Legend rows | 6 points under the graph, 16 points each: Game, Renderer, "Waiting on", then indented 10 points Game's main thread, Render thread, GPU fence, GPU present, then Pacing | matches (2026-12-23), without the GPU present row; "Game's main thread" is "Game's other threads" |
 | Dots | 6-point squares, radius 2 points, the parts' colours #60a0e8, #a0c8f5, #386cc4, #a884e6, #e8483c, #f69682, #787878 | matches |
 | Names and values | names 12 points in the soft colour, 1 point lower; values 13 points, right-aligned | matches |
-| Render thread lane | a "Render thread" heading and its parts, only when the renderer has a render thread measured | matches: not drawn (not measured: below) |
-| GPU | a "GPU" heading (#ffffffc8), "in parallel" right in the dim colour; "GPU time  X ms  N%" (N: the GPU's time of the frame time, at most 100) | differs: a row of the parts, without the heading |
+| Render thread lane | a "Render thread" heading and its parts, only when the renderer has a render thread measured | matches (2026-12-23): Recording, Picture slot, Idle |
+| GPU | a "GPU" heading (#ffffffc8), "in parallel" right in the dim colour; "GPU time  X ms  N%" (N: the GPU's time of the frame time, at most 100) | matches; under it DLSS 5's part and Game to display |
 | Shaders built, Draws left out | a rule (#ffffff28, 3 points down, 6 points of room), then the two in halves (the left value 8 points short of the middle), red when above 0, dim at 0, over 4 s | matches |
 | Translations | the legend translated (pt-BR: Jogo, Renderizador, Aguardando, Thread principal do jogo, ...) | matches, the same Portuguese words |
-| Dev grid | a rule; VRAM a row of its own; then pairs: Textures and Uploads, Draws and Dispatches, Passes and Skipped, Slot waits and Submits, Write-backs and Pipelines; a line too wide for a half (past half the graph less 8 points; back at 0.85 of it) takes a whole row | differs: no Slot waits and Submits |
+| Dev grid | a rule; VRAM a row of its own; then pairs: Textures and Uploads, Draws and Dispatches, Passes and Skipped, Slot waits and Submits, Write-backs and Pipelines; a line too wide for a half (past half the graph less 8 points; back at 0.85 of it) takes a whole row | matches, with RAM and CPU under VRAM; a window too low drops the lane, then the footer's last lines, then the last rows |
 | Dev formats | VRAM "X of Y GB" (GiB, what the process uses of the driver's budget, red when over); Textures "N, X GB"; Draws, Dispatches, Passes, Skipped a frame; Uploads "X MB/s"; Pipelines the total; Slot waits, Submits "X.XX ms"; Write-backs "X MB" a frame; "-" at a first reading or after 2 s away; Skipped red when not 0 | matches |
 | The PC's RAM and CPU | none | differs: two rows of their own under VRAM (where Longshot puts its "NR VRAM" row), the owner's later requirement that the monitor show the PC's own memory and processor: "RAM  X GB, PC Y of Z GB" and "CPU  N% of M logical CPUs" (`../dev/reference/perf-monitor.md#the-sources`) |
 | Footer | at Dev: the version, the CPU, the GPU, the driver, then the render lines; 12 points in the soft colour at the corner's edge; lines dropped when the column is taller than the window | matches |
@@ -131,15 +131,6 @@ Linux "not available") with its own row, and a difference from Longshot's layout
 
 ## What v2 does not measure, and what it would take
 
-Until 2026-12-22 each showed "-" in its place, as Longshot shows a figure it does not have: eleven texts that never
-changed. They are gone, and the parts v2 measured already for its frame table took their place. What is left:
-
-- **The frame's parts** (Game, Renderer, the four waits, Pacing): each present would need the frame's time split by
-  where it went: the game thread's own work, the back end's recording, the game thread's waits by kind (on its other
-  threads' sync objects, on the GPU fence, on the present slot) and the pacing sleep. v2's kernel counts waits by site
-  for the end-of-run report (`cpu_account.c`), not per frame by kind: it needs per-frame counters in the kernel's wait
-  paths and in the Vulkan back end, written to the frame ring with each present.
-- **The render thread lane**: v2's back end replays on its own thread; the lane needs that thread's time per frame
-  split into recording, slot waits and idle.
-- **Slot waits**: a timer around the back end's wait for a free frame slot, summed per frame.
-- **Submits**: a timer around the queue submissions, summed per frame.
+Since 2026-12-23 the frame's parts, the render thread's lane, Slot waits and Submits are measured
+(`../dev/reference/perf-monitor.md#the-frames-parts`). With frame generation the number counts the pictures shown and a
+line gives the base rate, as Longshot's does. Not made: the "NR VRAM" row, since NGX does not tell us that figure.

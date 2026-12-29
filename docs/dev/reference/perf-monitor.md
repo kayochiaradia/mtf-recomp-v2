@@ -76,8 +76,10 @@ view (the console's memory, its cores, its GPU).
 | draws left out, Draws, Dispatches, Passes, Skipped | `vk_exec_counts` | the back end's counts of draws, dispatches, render passes recorded and graphics draws omitted. The Dev skipped pair shows graphics draws and compute dispatches omitted per frame |
 | Textures, Uploads | `vk_tex_counts`, `vk_tex_upload_total` | the images the back end holds and their bytes; the bytes copied into textures |
 | Write-backs | `vk_pool_counts` | the bytes of GPU-written guest memory copied back (0 with the pools mirrored) |
-| Resolution, Upscaling | `vk_present_sizes`, `ui_upscale_frame` | Picture and window sizes. An evaluated frame shows DLAA, FSR Native AA or XeSS Native AA at full size. At reduced size the name accompanies actual render and output dimensions. Otherwise AA reports the active stock filter or Off. |
-| the frame's parts | `vk_sync_counters`, `vk_present_pace` | the replay thread's recording time and the game's waits for the GPU, both running totals; the time from each picture's present by the game to its present to the display, and how many |
+| Resolution, Upscaling | `vk_present_sizes`, `ui_upscale_frame` | Picture and window sizes. An evaluated frame shows DLAA, FSR Native AA or XeSS Native AA at full size. At reduced size the name accompanies actual render and output dimensions. " + DLSS 5" follows the name when the [neural model](neural-rendering.md) drew over it. In a picture without a 3D scene (a menu) the line names the engine, says there is no scene, and gives the filter. AA is the pass the last picture went through (`vk_fxaa_drawn`, `vk_smaa_active`), not the saved setting. |
+| the frame's parts, the render thread, Slot waits, Submits | `core/base/frame_parts.c` | timers at the waits and in the renderer's calls (`#the-frames-parts`), kept in the ring with each frame |
+| Game to display | `vk_present_pace` | the time from each picture's present by the game to its present to the display, and how many |
+| DLSS 5 | `vk_neural_ms` | Vulkan timestamps around the model and its two passes, a mean that follows a change within about ten runs |
 | the target (dashed line, colours) | `step_settings_cap`, `step_rate_in_match`, `vk_present_pace`, `plat_window_display` | the rate the game is asked for now: in a match the frame rate cap (as limited by the display), elsewhere 60 at most, 30 at a cap of 30; with V-Sync on (FIFO) the refresh of the display under the window when it is slower (the current Windows mode rounded to Hz; on Linux the target stays at the game's 60) |
 | VRAM | `core/base/mem_account.c` `ma_gpu_memory`, `vk_mem.c` `vk_mem_budget` | `VK_EXT_memory_budget` of the device in use: what this process uses of its device-local heaps (`heapUsage`) and the budget the driver gives it now (`heapBudget`); "-" without the extension. The budget, not the card's total (Longshot's choice): on the test PC 14.9 GiB of the RTX 5080's 16 |
 | RAM | `plat_process_memory_ex` | this process's private working set (`K32GetProcessMemoryInfo` `PrivateWorkingSetSize`, Task Manager's "Memory"; Linux `/proc/self/status` `RssAnon`); the PC's physical memory in use (total less available) and its total (`GlobalMemoryStatusEx` `ullTotalPhys`, `ullAvailPhys`; Linux `/proc/meminfo` `MemTotal`, `MemAvailable`) |
@@ -104,9 +106,33 @@ Self-tests of the getters: `perf-host` (the platform's, in a PC's ranges) and `g
 the GPU's names from a real Vulkan device: the budget at most the device-local heaps' size, told exactly when the
 driver has `VK_EXT_memory_budget`).
 
+### The frame's parts
+
+From one present to the next, the time of the thread that presents, split in six parts that add up to the frame:
+
+| Part | What it is | Measured at |
+|---|---|---|
+| Game | the rest: the game's own code on that thread | - |
+| Renderer | inside the back end's submit and present, less the waits there | `nvn_queue.c`, `nvn_window.c` |
+| Waiting on: Game's other threads | asleep in the console's kernel until another thread wakes it | `kern_thread.c` |
+| Waiting on: Render thread | for work the replay thread had not submitted yet | `vk_sync.c` |
+| Waiting on: GPU | for work submitted that the GPU had not finished | `vk_sync.c` |
+| Pacing | the display's slot, the frame rate cap, the game's own sleeps | `step_limiter.c`, `nvn_window.c`, `kern_thread.c` |
+
+In this game another thread than the presenting one often waits for the GPU or the cap, and the presenting thread waits
+for that one. Such a wait is therefore moved from "Game's other threads" to what was really waited for, as far as that
+part goes. A wait begun before the frame is scaled to it.
+
+The render thread runs beside it, with a lane of its own under the graph: Recording (its work), Picture slot (waiting for
+a free picture of the window) and Idle. A window too low for everything drops the lane and its rows first, then the
+footer's last lines, then the last Dev rows.
+
+Below Breakdown nothing of this is timed: each site reads one flag.
+
 ### What each number means
 
-All the frame numbers are the game's presents (the pictures it hands to the system), not the pictures the window shows.
+All the frame numbers are the game's presents (the pictures it hands to the system). Only with frame generation is the
+large number the pictures shown, the game's times the factor, and a line under it says so: "Base 82, frame generation 2x".
 
 - **The number** (every level): the presents of the last half second over its time, read at a present once half a
   second passed (at the moment itself after a whole second without one), held unless the new reading is 0.75 away
@@ -119,15 +145,15 @@ All the frame numbers are the game's presents (the pictures it hands to the syst
   not fit under it, 4 times it at most, lowered only after 2 s. A red dot over a column marks a spike (over twice the
   target and 1.5 times the usual column, or past the top); at Breakdown and Dev a dot also marks a column in which
   pipelines were built or draws were left out.
-- **The frame's parts** (Breakdown and up), over the half second. **Renderer**: the replay thread's work a frame (the
-  game's calls made the GPU's), and its share of the frame time. **GPU time**: the mean of the frames' GPU times, and
-  its share. Both run at once with the game, so they are not a sum; one in amber fills 90 % or more of the frame and
-  holds the rate. **Game waits for GPU**: the time the game's threads waited for a GPU fence a frame. **Game to
-  display**: the mean time from the game's present of a picture to its hand-over to the display: the wait in the queue
-  and for its slot, not the panel's own delay.
+- **The frame's parts** and **the render thread** (Breakdown and up): the means over the half second (`#the-frames-parts`).
+- **GPU time**: the mean of the frames' GPU times, and its share of the frame. It runs beside the game ("in parallel"),
+  so it is no part of the sum above. Amber from 90 %: the GPU holds the rate. **DLSS 5**: the model's part of it, shown
+  while the model draws. **Game to display**: the mean time from the game's present of a picture to its hand-over to the
+  display: the wait in the queue and for its slot, not the panel's own delay.
 - **Pipelines built**, **Draws left out**: in the last 4 s; red when not 0.
 - **Dev**: VRAM, RAM and CPU (`#the-sources`), then the back end's counters: Textures held now, Uploads a second,
-  Draws, Dispatches, Passes and Skipped draw/compute per frame, Pipelines in all, Write-backs a frame, over the half second.
+  Draws, Dispatches, Passes and Skipped draw/compute per frame, Slot waits and Submits (the render thread's, in ms a
+  frame), Pipelines in all, Write-backs a frame, over the half second.
   A first reading, or one after 2 s away, shows "-".
 - **The footer** (Dev): the version, the processor's and the GPU's names, the driver, and the render size.
 
@@ -176,7 +202,7 @@ four times a second); the graph and the Dev lines are not sampled meanwhile.
   store, no locked instruction); nothing is recorded. The menu's thread waits on its condition with no timer: it wakes
   only for F1, F10, F11, Plus with Minus, or a change of the two settings. The end of the run says so: "N presents
   while hidden, each one flag read and nothing recorded; ... woke 0 times for nothing while hidden".
-- Shown: the present writes five words to the ring. The menu's thread copies the ring and draws the column 30 times a
+- Shown: the present writes the frame's words to the ring. The menu's thread copies the ring and draws the column 30 times a
   second from the Graph level (4 below it); the end of the run gives the pictures drawn and the mean wall time of
   each on the menu's thread. The overlay then draws the list over each picture (`ui.md#the-vulkan-overlay`).
 - Measured (`../../tested/settings.md#the-performance-monitor`: three runs off and three at Dev, alternating, on the
@@ -203,8 +229,9 @@ Different, and why (each in the research page's tables):
 - No size row: Longshot's Auto size from v2's menu size; Longshot also offers fixed sizes.
 - The graph is redrawn 30 times a second by the monitor's thread; Longshot's moves at every frame shown.
 - No toggles for the Dev lines and the footer: Longshot's defaults are shown.
-- The frame's parts are four rows with what v2 measures, not Longshot's seven; no render thread lane, no Slot waits and
-  Submits. Until 2026-12-22 those rows were there and always read "-".
+- The frame's parts are six, not seven: Longshot's "GPU present" is part of Pacing, and "Game's main thread" is
+  "Game's other threads", since the wait may be for any of them. From 2026-12-22 to 23 they were four rows without bars.
+- DLSS 5's GPU time is under GPU time from Breakdown on; Longshot has it at Dev, with a row for its video memory.
 - The target is the rate asked for in a match, not a fixed 60: before, 90 FPS at a cap of 165 read as good.
 - The display's line in the footer is two (its name and refresh; VRR and the present mode): one was cut at its end.
 - Two rows Longshot does not have, the PC's RAM and CPU under VRAM: the owner's requirement that the monitor show the
@@ -239,8 +266,10 @@ Self-tests (`runtime/tests/test_perf.c`, no game, no GPU):
   first reading, VRAM over its budget, the PC's RAM "1.5 GB, PC 21.0 of 64.0 GB", CPU "3% of 12 logical CPUs", the
   render lines, and the same lines in Brazilian Portuguese: "9.0 de 8.0 GB", "3% de 12 CPUs lógicas", "Resolução
   1920x1080 para 2560x1440 (75%)"); the target 16.7 ms under a 144 Hz display and 20 ms under a 50 Hz one with V-Sync,
-  6.1 ms at a pace of 165, the display's when slower, 33.3 at 30; the parts' 5, 0.4 and 9 ms a frame; Steady, the
+  6.1 ms at a pace of 165, the display's when slower, 33.3 at 30; the parts' means and the frame's parts under a spike; Steady, the
   grades, the graph's top, the hardware names, the settings' values.
+- `perf-parts`: the split on known waits (the sum is always the frame, waits longer than it scaled, another thread's wait
+  named), then the counting itself: nothing while off, a real 4 ms sleep inside a renderer call, a wait of another thread.
 - `perf-place`: the default corner is the top right; for every level, at the three menu sizes, in every language of
   the menu, and in 1280 x 720, 1920 x 1080, 2560 x 1440, 3840 x 2160 and 2560 x 1080 windows: the point and the
   margin are Longshot's; the column's right and top edges (bottom-left: left and bottom) are the margin from the
@@ -290,7 +319,7 @@ at Dev with the RAM, CPU and VRAM lines), and the end of the run gives its cost.
 `ui_perf_source.c/.h` (the run's source), `ui_perf_render.c/.h` (the fixed numbers, the court, the pictures),
 `ui_main.c` (the schedule, F10, the appliers, the end-of-run line), `ui_theme.h` (the `UI_C_PERF_*` tokens),
 `ui_draw.c/.h` (`ui_polyline`, `ui_area`: the graph's line and area), `ui_render.c` (the picture over the menu);
-`runtime/core/base/perf_frames.c/.h`; `runtime/gfx/backend/gfx_perf.c/.h`; `runtime/gfx/vk/vk_gputime.c`
+`runtime/core/base/perf_frames.c/.h`, `frame_parts.c/.h`; `runtime/gfx/backend/gfx_perf.c/.h`; `runtime/gfx/vk/vk_gputime.c`
 (`vk_perf`), `vk_exec.c` (`vk_exec_counts`), `vk_tex.c` (`vk_tex_counts`), `vk_present.c` (`vk_present_sizes`,
 `vk_present_pace`); `runtime/core/base/mem_account.c` (`ma_gpu_memory`); `runtime/platform/platform.h`
 (`plat_cpu_name`, `plat_window_display`, `plat_process_memory_ex`, `plat_process_cpu_ns`, `plat_cpu_count`) and

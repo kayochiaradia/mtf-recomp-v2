@@ -65,6 +65,10 @@ owner = "runtime/gfx/vk"
 name = "reflex-boost"
 owner = "runtime/gfx/vk"
 
+[[capability]]
+name = "dlss5"
+owner = "runtime/gfx/vk"
+
 # ---- lists of values only this PC knows (cfg_hooks.h CfgList: same names, same order)
 
 [[list]]
@@ -99,7 +103,7 @@ sections = ["window", "sync", "latency", "play", "gpu"]
 [[page]]
 id = "graphics"
 tab = true
-sections = ["resolution", "aa", "quality"]
+sections = ["resolution", "aa", "neural", "quality"]
 
 [[page]]
 id = "sound"
@@ -871,6 +875,110 @@ env = "MTF_DLSS_MODEL"
 type = "str"
 default = "default"
 help = "the DLSS model: default (the driver's choice for each quality), e, f, j, k, l or m"
+
+[[option]]
+key = "dlss5"
+env = "MTF_DLSS5"
+type = "bool"
+default = "0"
+min = 0
+max = 1
+help = "DLSS 5, NVIDIA's neural rendering model over the upscaler's picture: needs the player's nvngx_dlssnr.dll in vendor-libs and a GPU that runs it (neural-rendering.md)"
+
+[[option]]
+key = "dlss5-style"
+env = "MTF_DLSS5_STYLE"
+type = "str"
+default = "standard"
+help = "the DLSS 5 model's style: standard, natural or cinematic"
+
+[[option]]
+key = "dlss5-skin-mask"
+env = "MTF_DLSS5_SKIN_MASK"
+type = "bool"
+default = "1"
+min = 0
+max = 1
+help = "the DLSS 5 model finds skin by itself and treats it apart"
+
+[[option]]
+key = "dlss5-resolution"
+env = "MTF_DLSS5_RESOLUTION"
+type = "int"
+default = "65"
+min = 25
+max = 100
+help = "the size the DLSS 5 model works at, in percent of the picture"
+
+[[option]]
+key = "dlss5-detail"
+env = "MTF_DLSS5_DETAIL"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "how far the picture moves toward the DLSS 5 model's, in percent (0: the upscaler's, 100: the model's)"
+
+[[option]]
+key = "dlss5-colour"
+env = "MTF_DLSS5_COLOUR"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "the DLSS 5 model's colours, in percent (0: the game's own in the model's light)"
+
+[[option]]
+key = "dlss5-intensity"
+env = "MTF_DLSS5_INTENSITY"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "the DLSS 5 model's overall strength, in percent"
+
+[[option]]
+key = "dlss5-structure"
+env = "MTF_DLSS5_STRUCTURE"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "the fine structure the DLSS 5 model adds, in percent"
+
+[[option]]
+key = "dlss5-tone"
+env = "MTF_DLSS5_TONE"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "the local contrast the DLSS 5 model adds, in percent"
+
+[[option]]
+key = "dlss5-skin"
+env = "MTF_DLSS5_SKIN"
+type = "int"
+default = "100"
+min = 0
+max = 200
+help = "the fine structure the DLSS 5 model adds to skin, in percent"
+
+[[option]]
+key = "dlss5-guard"
+env = "MTF_DLSS5_GUARD"
+type = "int"
+default = "170"
+min = 100
+max = 400
+help = "the most the DLSS 5 model may brighten or darken a point, in percent (100: no change of light)"
+
+[[option]]
+key = "vk-neural-check"
+env = "MTF_VK_NEURAL_CHECK"
+type = "str"
+default = "off"
+help = "development: off, identity (DLSS 5's own passes around a copy of the model's input: the picture must not change) or flat (around one grey), without NVIDIA's file; input, answer, motion, edit or stripes (what the model is given, gives back, the motion it gets, its change from grey, and its input and answer in turns of 32 lines, which must line up) (neural-rendering.md#checking-it-without-the-model)"
 
 [[option]]
 key = "vk-xess-path"
@@ -1879,6 +1987,139 @@ section = "aa"
 kind = "toggle"
 applies = "live"
 visible = [{ setting = "upscaler", is = ["game"] }, { setting = "smaa", is_not = ["off"], launcher = false }]
+
+# DLSS 5: the section shows only where NGX offers the player's model (neural-rendering.md#the-rows).
+[[row]]
+setting = "dlss5"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "toggle"
+applies = "live"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-resolution"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 25
+hi = 100
+step = 5
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-detail"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 2
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-colour"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 2
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-style"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "choice"
+applies = "live"
+choices = [{ value = "standard", help = "setting.dlss5-style.help" }, { value = "natural", help = "setting.dlss5-style.help" }, { value = "cinematic", help = "setting.dlss5-style.help" }]
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-intensity"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 2
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-structure"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 2
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-tone"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 2
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-skin"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 0
+hi = 200
+step = 2
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-skin-mask"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "toggle"
+applies = "live"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
+
+[[row]]
+setting = "dlss5-guard"
+launcher = false
+page = "graphics"
+section = "neural"
+kind = "slider"
+applies = "live"
+lo = 100
+hi = 400
+step = 10
+unit = "unit.percent"
+visible = [{ setting = "upscaler", is = ["auto", "dlss", "fsr", "xess"] }, { setting = "dlss5", is = ["1"], launcher = false }, { capability = "dlss5" }]
 
 [[row]]
 setting = "texture-af"

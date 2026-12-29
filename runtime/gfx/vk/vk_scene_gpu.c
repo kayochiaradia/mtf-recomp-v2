@@ -4,6 +4,7 @@
 #include <string.h>
 #include "platform/platform.h"
 #include "vk_post.h"
+#include "vk_neural.h"
 #include "vk_objects.h"
 #include "vk_retire.h"
 #include "vk_scene.h"
@@ -244,9 +245,11 @@ int vk_scene_gpu_evaluate(VkRec *r, const SceneEval *e) {
     ViewInput view = inputs(e);
     if (vk_scene_debug()) return publish(r, &view.color, &f->color);
     int ok = vk_view_scene(r->cb, &view);
+    vk_exec_barrier(r->cb);
+    const ViewSurface *neural = ok ? vk_neural_draw(r, &view) : NULL;   // DLSS 5, when it is on
     vk_exec_invalidate_graphics(r);
     vk_exec_barrier(r->cb);
-    if (ok && publish(r, &view.output, &f->color)) return 1;
+    if (ok && publish(r, neural ? neural : &view.output, &f->color)) return 1;
     if (f->scaled) publish(r, &view.color, &f->color);
     return 0;
 
@@ -256,6 +259,7 @@ unavailable:
 }
 
 void vk_scene_gpu_stop(void) {
+    vk_neural_stop();
     if (!vectors.attempted) return;
     release();
     vkDestroyPipeline(g_vk.dev, vectors.program, NULL);

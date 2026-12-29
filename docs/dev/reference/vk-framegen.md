@@ -96,7 +96,7 @@ draws and its steps are the same; only more are shown.
 |---|---|
 | `--framegen off\|auto\|2\|3\|4` | the most pictures shown per game frame (default `off`), live from the menu (Display > Sync). Between off and on the swapchain is made again, with images for them |
 
-The performance monitor shows the game's own rate and the factor beside it ("FPS ×2"). `--shots` also saves the made
+The performance monitor shows the pictures on screen and, under them, the game's own rate and the factor. `--shots` also saves the made
 pictures (`<run>-f<frame>-g<k>.png`). The frame table has `fg_factor`, `fg_ms` (making them, submission to completion) and
 `fg_late_ms` (the most any picture was handed over after its time). The end of the run logs the pictures made, the cuts
 and how even the times were.

@@ -13,6 +13,7 @@ Double-click **MTF Recomp.exe** and its window opens. Press **Play** (or Enter) 
   **Restore this page** puts a page back.
 - Settings are locked while the game is open: change them in its menu (F1) then.
 - After the game has run once on your PC, the Graphics page also offers what your graphics card supports.
+- **DLSS 5** on the Graphics page adds NVIDIA's file, which you bring yourself ([how](graphics.md#dlss-5)).
 - Players, keyboard keys and amiibo are set in the game's own menu.
 - **Saves**, **Logs** and **Game folder** open those folders.
 - **Import a save** brings the progress you have elsewhere ([how](account.md#bring-a-save-from-elsewhere)).

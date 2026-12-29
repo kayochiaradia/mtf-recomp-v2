@@ -446,6 +446,7 @@ static int draw_command(VkRec *r, const VkPipe *p, const VkGfxKey *k, const Draw
 
 // What follows a drawn draw: motion of the scene's objects, temporal facts, the view observer, the quality passes.
 static void draw_observed(VkRec *r, VkPipe *p, const VkGfxKey *k, const Draw *d, uint32_t inst) {
+    if (p->stage[1] && p->stage[1]->game_composite && !k->fxaa_off) vk_fxaa_note();
     if (vk_scene_on) vk_objects_draw(r, p, k, d);
     if (vk_temporal_active) vk_temporal_draw(r, p, k, d, vk_exec_passes());
     if (r->observe_views) vk_view_record_draw(r, k, p);

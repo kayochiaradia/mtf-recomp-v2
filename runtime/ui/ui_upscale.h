@@ -25,3 +25,5 @@ void ui_upscale_output(UiMenu *m, uint32_t *w, uint32_t *h);
 const char *ui_upscale_native_name(UiMenu *m);
 // The last successful frame's method and actual input / output sizes for the performance monitor.
 int ui_upscale_frame(char *out, size_t cap);
+// The engine this run draws scenes with ("DLAA", "FSR") while the last picture had no 3D scene for it; NULL: none is.
+const char *ui_upscale_waiting(void);

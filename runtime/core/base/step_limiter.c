@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "base/draw_skip.h"
+#include "base/frame_parts.h"
 #include "base/log.h"
 #include "base/step_rate.h"
 #include "base/step_settings.h"
@@ -115,6 +116,7 @@ int frame_limiter_step(void *rate_int) {
     if (until > now) {
         kern_core_leave();   // the game's own limiter sleeps in SleepThread, giving its core up
         plat_sleep_until(until);
+        frame_parts_wait_shared(FRAME_PACING, plat_now_ns() - now);
         kern_core_enter();
     }
     return 1;

@@ -485,6 +485,10 @@ VkPipeline vk_pipe_motion(const VkGfxKey *original, VkShader *vs, VkPipelineLayo
 void vk_fxaa_set(int on);
 int vk_aa_disabled(void);
 int vk_fxaa_enabled(void);
+// Whether the last picture presented went through the game's FXAA pass: the replay thread notes the pass, any reads.
+void vk_fxaa_note(void);
+void vk_fxaa_present(void);
+int vk_fxaa_drawn(void);
 int vk_fxaa_interface(const VkShader *fs);
 void vk_fxaa_sizes(uint32_t width, uint32_t height, uint32_t out_w, uint32_t out_h);
 int vk_fxaa_bypass(const VkGfxKey *key);

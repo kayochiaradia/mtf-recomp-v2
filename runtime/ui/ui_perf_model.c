@@ -149,13 +149,21 @@ static void rate(UiPerfModel *m, int n, uint64_t now) {
     m->rate_at = end;
 }
 
+// Its parts add up to the frame's time, so one that was measured has some.
+static int measured(const FrameParts *p) {
+    for (int i = 0; i < FRAME_PARTS; i++)
+        if (p->part_us[i]) return 1;
+    return 0;
+}
+
 // The frame time and the GPU's time over the half second, the 1% low over 10 s, pipelines built and draws left out
 // over 4 s; for the log, the presenting thread's CPU a frame and the process's.
 static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     UiPerfStats *s = &m->s;
     uint64_t gap = 0, cpu = 0, proc = 0;
     double gpu = 0;
-    int k = 0, nl = 0, ngpu = 0, ncpu = 0, all_cpu = 1;
+    int k = 0, nl = 0, ngpu = 0, ncpu = 0, all_cpu = 1, nparts = 0;
+    double part[FRAME_PARTS] = {0}, replay[REPLAY_PARTS] = {0};
     for (int i = n - 1; i >= 0; i--) {
         const PerfFrame *f = &m->frames[i];
         uint64_t age = now > f->at_ns ? now - f->at_ns : 0;
@@ -168,7 +176,14 @@ static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) 
         else all_cpu = 0;   // a frame of another thread: no mean of some frames passed off as one thread's
         float g = src->gpu_ms(f->frame);
         if (g >= 0) gpu += g, ngpu++;
+        if (!measured(&f->parts)) continue;
+        nparts++;
+        for (int i = 0; i < FRAME_PARTS; i++) part[i] += f->parts.part_us[i];
+        for (int i = 0; i < REPLAY_PARTS; i++) replay[i] += f->parts.replay_us[i];
     }
+    s->have_parts = nparts > 0;
+    for (int i = 0; i < FRAME_PARTS; i++) s->part_ms[i] = nparts ? (float)(part[i] / nparts / 1e3) : -1.0f;
+    for (int i = 0; i < REPLAY_PARTS; i++) s->replay_ms[i] = nparts ? (float)(replay[i] / nparts / 1e3) : -1.0f;
     s->have_ms = k > 0;
     s->frame_ms = k ? (float)((double)gap / k / 1e6) : 0;
     s->gpu_ms = ngpu ? (float)(gpu / ngpu) : -1.0f;
@@ -183,21 +198,14 @@ static void texts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) 
     } else s->low_ms = -1.0f;
 }
 
-// The frame's parts (Breakdown and up), every half second: the renderer's recording and the game's waits for the GPU by
-// the frames presented since the last reading, and the mean time a picture took to the display. The recording and the
-// GPU work of a frame overlap: they are not a sum. doc: docs/dev/reference/perf-monitor.md#what-each-number-means
-static void parts(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
+// The mean time a picture took to the display (Breakdown and up), every half second.
+// doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+static void to_display(UiPerfModel *m, const UiPerfSource *src, uint64_t now) {
     if (m->parts_at && now >= m->parts_at && now - m->parts_at < HALF_NS) return;
-    UiPerfStats *s = &m->s;
     GfxPerfCounters c = {0}, *l = &m->parts_last;
-    int known = src->counters(&c), again = m->parts_at && now >= m->parts_at && now - m->parts_at <= 2000 * MS;
-    int frames = known && again ? frames_since(m, n, m->parts_at, now) : 0;
-    s->render_ms = s->wait_ms = s->shown_ms = -1.0f;
-    if (frames > 0) {
-        s->render_ms = (float)((double)(c.record_ns - l->record_ns) / 1e6 / frames);
-        s->wait_ms = (float)((double)(c.game_wait_ns - l->game_wait_ns) / 1e6 / frames);
-        if (c.shown > l->shown) s->shown_ms = (float)((double)(c.shown_ns - l->shown_ns) / 1e6 / (double)(c.shown - l->shown));
-    }
+    int got = src->counters(&c), again = got && m->parts_at && now >= m->parts_at && now - m->parts_at <= 2000 * MS;
+    m->s.neural_ms = got ? c.neural_ms : -1.0f;
+    m->s.shown_ms = again && c.shown > l->shown ? (float)((double)(c.shown_ns - l->shown_ns) / 1e6 / (double)(c.shown - l->shown)) : -1.0f;
     *l = c, m->parts_at = now;
 }
 
@@ -242,11 +250,12 @@ static void graph(UiPerfModel *m, int n, uint64_t now) {
     uint64_t cur = now / UI_PERF_SLOT_NS, first = cur >= UI_PERF_KEEP - 1 ? cur - (UI_PERF_KEEP - 1) : 0;
     int nc = (int)(cur - first);
     float ms[UI_PERF_KEEP] = {0};
+    int slowest[UI_PERF_KEEP] = {0};
     for (int i = n - 1; i >= 0; i--) {
         uint64_t q = m->frames[i].at_ns / UI_PERF_SLOT_NS;
         if (q < first) break;
         float v = (float)((double)m->frames[i].gap_ns / 1e6);
-        if (q < cur && v > ms[q - first]) ms[q - first] = v;
+        if (q < cur && v > ms[q - first]) ms[q - first] = v, slowest[q - first] = i;
     }
     float typ[UI_PERF_KEEP], usual = 0;
     int nt = 0;
@@ -268,13 +277,19 @@ static void graph(UiPerfModel *m, int n, uint64_t now) {
             d->spike = (uint8_t)(1 + spike);   // 1 decided: none; 2 decided: a dot
         }
         s->cols[i] = (UiPerfCol){(float)((double)(now - q * UI_PERF_SLOT_NS) / (double)UI_PERF_SLOT_NS), ms[i],
-                                 (uint8_t)(d->spike == 2), d->marked};
+                                 (uint8_t)(d->spike == 2), d->marked, {{0}, {0}}};
+        if (ms[i] > 0) s->cols[i].parts = m->frames[slowest[i]].parts;
     }
 }
 
 static void per_frame_line(char *b, size_t n, uint64_t moved, int frames) {
     if (frames <= 0) snprintf(b, n, "-");
     else snprintf(b, n, "%llu", (unsigned long long)((moved + (uint64_t)frames / 2) / (uint64_t)frames));
+}
+
+static void per_frame_ms(char *b, size_t n, uint64_t ns, int frames) {
+    if (frames <= 0) snprintf(b, n, "-");
+    else snprintf(b, n, "%.2f ms", (double)ns / 1e6 / frames);
 }
 
 // The footer's render lines in the menu's language (ui.perf.render.*): the game's picture and the window's, the share
@@ -295,6 +310,11 @@ static void render_lines(UiPerfStats *s, const GfxPerfCounters *c) {
     char method[64];
     if (c->smaa >= 1 && c->smaa <= 3) snprintf(method, sizeof method, "SMAA %s", ui_str(levels[c->smaa]));
     else snprintf(method, sizeof method, "%s", c->fxaa ? "FXAA" : ui_str("ui.perf.off"));
+    const char *waiting = ui_upscale_waiting();
+    if (waiting) {
+        ui_strf(s->render[1], sizeof s->render[1], "ui.perf.render.waiting", "engine", waiting, "aa", method, NULL);
+        return;
+    }
     ui_strf(s->render[1], sizeof s->render[1], "ui.perf.render.methods", "upscaling",
             ui_str(native ? "ui.perf.upscaling.off" : "ui.perf.upscaling.stretched"), "aa", method, NULL);
 }
@@ -341,6 +361,8 @@ static void dev(UiPerfModel *m, const UiPerfSource *src, int n, uint64_t now) {
     if (known && frames > 0)
         snprintf(t[UI_PERF_DEV_WRITES], sizeof t[0], "%.1f MB", (double)(c.write_back_bytes - l->write_back_bytes) / MIB / frames);
     else snprintf(t[UI_PERF_DEV_WRITES], sizeof t[0], "-");
+    per_frame_ms(t[UI_PERF_DEV_SLOTS], sizeof t[0], c.slot_ns - l->slot_ns, known ? frames : 0);
+    per_frame_ms(t[UI_PERF_DEV_SUBMITS], sizeof t[0], c.submit_ns - l->submit_ns, known ? frames : 0);
     uint64_t proc = 0, used_ram = 0, total = 0, cpu_ns = src->process_cpu_ns();
     if (src->ram(&proc, &used_ram, &total) && total)   // the PC's: this process's private RAM, the PC's in use of its total
         ui_strf(t[UI_PERF_DEV_RAM], sizeof t[0], "ui.perf.dev.ram.value", "process", gb(a, sizeof a, (double)proc),
@@ -373,7 +395,7 @@ void ui_perf_model_update(UiPerfModel *m, const UiPerfSource *src, UiPerfMode mo
     m->s.target_ms = 1000.0f / hz;
     m->s.framegen = c.framegen;
     rate(m, n, now);
-    if (mode >= UI_PERF_BREAKDOWN) sample(m, src, now), parts(m, src, n, now);
+    if (mode >= UI_PERF_BREAKDOWN) sample(m, src, now), to_display(m, src, now);
     if (mode >= UI_PERF_GRAPH) graph(m, n, now);
     if (!m->have_texts || now - m->texts_at >= TEXTS_NS) {
         texts(m, src, n, now);

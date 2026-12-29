@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "base/draw_skip.h"
+#include "base/frame_parts.h"
 #include "base/latency.h"
 #include "base/step_limiter.h"
 #include "base/step_rate.h"
@@ -143,6 +144,7 @@ NVN_HOST(nvnWindowAcquireTexture) {
         NVN_WAIT_BEGIN();
         uint64_t t0 = plat_now_ns();
         plat_sleep_until(t0 + (at - now));   // precise-wait: kernel.md#sleeping-until-a-deadline
+        frame_parts_wait_shared(FRAME_PACING, plat_now_ns() - t0);
         step_limiter_display_wait(plat_now_ns() - t0);   // the display's pace, not the step's work (frame-pipeline.md#policy)
         NVN_WAIT_END();
     }
@@ -184,7 +186,9 @@ uint64_t nvn_window_present(uint64_t queue_serial, const void *window, int index
     }
     p.texview = nvn_texdesc_intern(nvn_texture_of(texture_at(window, index), "nvnQueuePresentTexture"), NULL);
     memcpy(p.crop, (const uint8_t *)window + 0x10, sizeof p.crop);
+    uint64_t entered = frame_parts_enter();
     gfx_backend()->present(&p);
+    frame_parts_leave(entered);
     __atomic_add_fetch(&g_frames, 1, __ATOMIC_RELAXED);
     return slot;
 }

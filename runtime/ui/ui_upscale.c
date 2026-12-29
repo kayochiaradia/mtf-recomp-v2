@@ -9,6 +9,7 @@
 
 #include "backend/gfx_perf.h"
 #include "backend/gfx_upscale.h"
+#include "base/cfg.h"
 #include "base/picture_shape.h"
 #include "ui_strings.h"
 
@@ -197,11 +198,22 @@ int ui_upscale_frame(char *out, size_t cap) {
         GfxUpscaleStatus st = {0};
         gfx_upscale()->status((GfxUpscaler)e, &st);
         if (!st.drawing || !st.render_w || !st.render_h || !st.output_w || !st.output_h) continue;
+        const char *neural = st.neural ? " + DLSS 5" : "";
         if (st.render_w == st.output_w && st.render_h == st.output_h)
-            snprintf(out, cap, "%s · %u × %u", NATIVE[e], st.render_w, st.render_h);
+            snprintf(out, cap, "%s%s · %u × %u", NATIVE[e], neural, st.render_w, st.render_h);
         else
-            snprintf(out, cap, "%s · %u × %u → %u × %u", NAME[e], st.render_w, st.render_h, st.output_w, st.output_h);
+            snprintf(out, cap, "%s%s · %u × %u → %u × %u", NAME[e], neural, st.render_w, st.render_h, st.output_w, st.output_h);
         return 1;
     }
     return 0;
+}
+
+// doc: docs/dev/reference/perf-monitor.md#what-each-number-means
+const char *ui_upscale_waiting(void) {
+    int e = engine_of(cfg_str("upscaler"));
+    GfxUpscaleStatus st = {0};
+    if (e < 0) return NULL;
+    gfx_upscale()->status((GfxUpscaler)e, &st);
+    if (st.state != GFX_UPSCALE_READY || st.drawing) return NULL;
+    return strcmp(cfg_str("upscale-quality"), "native") ? NAME[e] : NATIVE[e];
 }

@@ -27,7 +27,7 @@ extern const uint64_t synth_fn_count;
 
 extern const SelfTest st_base[], st_memory[], st_sync[], st_threads[], st_guest[], st_ipc[], st_fs[], st_mods[], st_blob[],
     st_network[], st_saves[], st_services[], st_system[], st_nfp[], st_amiibo[], st_ro[], st_gfx[], st_input[], st_dsu[],
-    st_switch2[], st_audio[], st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_fsr[], st_vk_xess[], st_framegen[], st_vk_parts[], st_vk_temporal[], st_vk_scene[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
+    st_switch2[], st_audio[], st_video[], st_vk[], st_vk_view[], st_vk_dlss[], st_vk_neural[], st_vk_fsr[], st_vk_xess[], st_framegen[], st_vk_parts[], st_vk_temporal[], st_vk_scene[], st_vk_pack[], st_vk_pools[], st_vk_prefetch[], st_account[], st_settings[],
     st_camera_math[], st_ui[], st_perf[], st_prof[], st_app[], st_present[], st_latency[], st_applet[], st_dispatch[], st_folders[], st_nvn_probe[], st_object_history[], st_step[], st_light[];
 // Run cpu-account before the many Vulkan device restarts fill the 512 ended-thread rows.
 // doc: docs/dev/reference/memory-budget.md#how-to-test-it
@@ -35,7 +35,7 @@ static const SelfTest *const GROUPS[] = {st_network, st_base,  st_memory,   st_s
                                          st_fs,    st_mods,     st_blob,     st_saves,    st_services, st_system,      st_nfp,
                                          st_amiibo, st_ro,      st_gfx,      st_input,    st_dsu,      st_switch2,
                                          st_audio, st_video,
-                                         st_account, st_vk,    st_vk_view, st_vk_dlss, st_vk_fsr, st_vk_xess, st_framegen, st_vk_parts,
+                                         st_account, st_vk,    st_vk_view, st_vk_dlss, st_vk_neural, st_vk_fsr, st_vk_xess, st_framegen, st_vk_parts,
                                          st_vk_temporal, st_vk_scene, st_vk_pack, st_vk_pools, st_vk_prefetch,
                                          st_camera_math, st_settings, st_ui,    st_perf,     st_prof,     st_app,         st_present, st_latency,
                                          st_applet, st_dispatch, st_folders, st_nvn_probe, st_object_history, st_step, st_light};

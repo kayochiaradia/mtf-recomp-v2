@@ -37,7 +37,12 @@ static void make_frames(void) {
     uint64_t at = NOW_NS - 5000000ull;
     for (int i = 0; i < PERF_FRAMES; i++) {
         int k = PERF_FRAMES - 1 - i;   // oldest first
-        g_f[k] = (PerfFrame){10000u + (uint64_t)k, at, gaps[i], 5200000ull + gaps[i] / 40, gaps[i] * 29 / 10};
+        g_f[k] = (PerfFrame){10000u + (uint64_t)k, at, gaps[i], 5200000ull + gaps[i] / 40, gaps[i] * 29 / 10, {{0}, {0}}};
+        // the frame's parts: what a late frame has more of goes to the wait for the GPU, the rest of a usual one to pacing
+        const uint64_t late = gaps[i] > 18000000ull ? gaps[i] - 16666667ull : 0, slot = late / 3;
+        const uint64_t own[FRAME_PARTS] = {0, 900000, 3300000 + (uint64_t)(i % 7) * 120000, 700000, 1400000 + late, 5200000};
+        const uint64_t none[FRAME_PARTS] = {0};
+        frame_parts_split(gaps[i], own, none, 6100000 + slot, 400000 + slot, &g_f[k].parts);
         at -= gaps[i];
     }
     g_nf = PERF_FRAMES;
@@ -71,7 +76,7 @@ static int f_counters(GfxPerfCounters *c) {
     while (k < (uint64_t)g_nf && g_f[k].at_ns <= g_now) k++;
     *c = (GfxPerfCounters){3662 * k, 83 * k, 941 * k, 0, 73, 239495168ull, 1800000ull + 7000 * k, 0,
                            1920, 1080, 1920, 1080, 144, 1, 0, 1, "Display 1  144.00 Hz  VRR auto -> unknown  FIFO", 0, 0,
-                           6100000ull * k, 300000ull * k, 21400000ull * k, k};
+                           6100000ull * k, 300000ull * k, 21400000ull * k, k, 400000ull * k, 310000ull * k, -1};
     return 1;
 }
 

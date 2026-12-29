@@ -11,6 +11,17 @@ void vk_fxaa_set(int on) { __atomic_store_n(&g_enabled, on, __ATOMIC_RELAXED); }
 
 int vk_fxaa_enabled(void) { return !vk_aa_disabled() && __atomic_load_n(&g_enabled, __ATOMIC_RELAXED); }
 
+static int g_noted, g_drawn;
+
+void vk_fxaa_note(void) { g_noted = 1; }
+
+void vk_fxaa_present(void) {
+    __atomic_store_n(&g_drawn, g_noted, __ATOMIC_RELAXED);
+    g_noted = 0;
+}
+
+int vk_fxaa_drawn(void) { return __atomic_load_n(&g_drawn, __ATOMIC_RELAXED); }
+
 static int composite_target(const VkGfxKey *k) {
     return !k->depth_fmt && !k->stencil_fmt && k->color_fmt[0] &&
            k->topology_class == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && !k->shader[2] && !k->shader[3] && !k->shader[4];

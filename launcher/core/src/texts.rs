@@ -28,7 +28,7 @@ pub const LOG_RUN: &str = "launcher.log.run";
 pub const LOG_NONE: &str = "launcher.log.none";
 /// The window's own words (`launcher.home.<name>`), by name.
 pub const HOME_PREFIX: &str = "launcher.home.";
-pub const HOME: [&str; 44] = [
+pub const HOME: [&str; 52] = [
     "play",
     "ready",
     "running",
@@ -68,6 +68,14 @@ pub const HOME: [&str; 44] = [
     "mods-not",
     "mods-there",
     "mods-failed",
+    "dlss5-help",
+    "dlss5-there",
+    "dlss5-add",
+    "dlss5-replace",
+    "dlss5-added",
+    "dlss5-not",
+    "dlss5-changed",
+    "dlss5-failed",
     "steam",
     "steam-done",
     "steam-running",

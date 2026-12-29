@@ -6,6 +6,7 @@
 #include "selftest.h"
 #include "vk/vk_backend.h"
 #include "vk/vk_dlss.h"
+#include "vk/vk_neural.h"
 #include "vk/vk_view_pass.h"
 
 typedef struct {
@@ -93,7 +94,9 @@ static NgxResult init(const char *id, int engine, const char *version, const wch
                       VkPhysicalDevice pd, VkDevice dev, PFN_vkGetInstanceProcAddr gi, PFN_vkGetDeviceProcAddr gd,
                       unsigned api, const NgxCommon *info) {
     while (__atomic_load_n(&fake.hold, __ATOMIC_ACQUIRE)) plat_sleep_ns(1000000);
-    return api == 0x15 && info && info->count == 1 ? fake.init_result : 0xbad00005;
+    // DLSS's folder, and DLSS 5's on a PC whose player added that file
+    unsigned folders = vk_neural_folder() ? 2 : 1;
+    return api == 0x15 && info && info->count == folders && info->paths[folders - 1] ? fake.init_result : 0xbad00005;
 }
 
 static NgxResult create(VkCommandBuffer cb, int feature, NgxParams *p, NgxHandle **h) {

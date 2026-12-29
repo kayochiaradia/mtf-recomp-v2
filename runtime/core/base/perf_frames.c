@@ -8,7 +8,7 @@
 
 #include <string.h>
 
-enum { WORDS = 5 };
+enum { TIMES = 5, WORDS = TIMES + (sizeof(FrameParts) + 7) / 8 };
 static uint64_t g_ring[PERF_FRAMES][WORDS];
 static uint64_t g_head;      // frames published (the writer's next index)
 static uint64_t g_claim;     // frames the writer has started (g_head, or g_head + 1 while it fills a slot)
@@ -28,7 +28,8 @@ void perf_frames_enable(int on) {
 int perf_frames_on(void) { return __atomic_load_n(&g_on, __ATOMIC_RELAXED); }
 
 // doc: docs/dev/reference/perf-monitor.md#what-it-costs
-void perf_frames_push(uint64_t frame, uint64_t at_ns, uint64_t gap_ns, uint64_t cpu_ns, uint64_t proc_ns) {
+void perf_frames_push(uint64_t frame, uint64_t at_ns, uint64_t gap_ns, uint64_t cpu_ns, uint64_t proc_ns,
+                      const FrameParts *parts) {
     if (!__atomic_load_n(&g_on, __ATOMIC_RELAXED)) {   // hidden: this flag read is the whole cost
         count(&g_hidden);
         return;
@@ -37,7 +38,8 @@ void perf_frames_push(uint64_t frame, uint64_t at_ns, uint64_t gap_ns, uint64_t 
     __atomic_store_n(&g_claim, i + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);   // the announcement before any word of the slot
     uint64_t *s = g_ring[i % PERF_FRAMES];
-    const uint64_t w[WORDS] = {frame, at_ns, gap_ns, cpu_ns, proc_ns};
+    uint64_t w[WORDS] = {frame, at_ns, gap_ns, cpu_ns, proc_ns};
+    if (parts) memcpy(&w[TIMES], parts, sizeof *parts);
     for (int k = 0; k < WORDS; k++) __atomic_store_n(&s[k], w[k], __ATOMIC_RELAXED);
     __atomic_store_n(&g_head, i + 1, __ATOMIC_RELEASE);
     count(&g_recorded);
@@ -54,7 +56,8 @@ int perf_frames_copy(PerfFrame *out, int cap) {
         const uint64_t *s = g_ring[(first + i) % PERF_FRAMES];
         uint64_t w[WORDS];
         for (int k = 0; k < WORDS; k++) w[k] = __atomic_load_n(&s[k], __ATOMIC_RELAXED);
-        out[i] = (PerfFrame){w[0], w[1], w[2], w[3], w[4]};
+        out[i] = (PerfFrame){w[0], w[1], w[2], w[3], w[4], {{0}, {0}}};
+        memcpy(&out[i].parts, &w[TIMES], sizeof out[i].parts);
     }
     __atomic_thread_fence(__ATOMIC_ACQUIRE);   // the slots' words before the announcement read below
     uint64_t claim = __atomic_load_n(&g_claim, __ATOMIC_RELAXED);

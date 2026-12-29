@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use mtf_launcher_core::home::{Home, State};
 use mtf_launcher_core::install;
+use mtf_launcher_core::neural_model;
 use mtf_launcher_core::platform::{Platform, Run};
 use mtf_launcher_core::save_import::{self, Imported, Refused};
 use mtf_launcher_core::steam::{self, Shortcut};
@@ -44,6 +45,8 @@ enum Message {
     /// The archive the player picked and the mods it had; none: they picked none.
     Steam(Result<(), steam::Refused>),
     Added(Option<(PathBuf, Result<Vec<String>, player_mods::Refused>)>),
+    /// The DLSS 5 file the player picked and what came of it; none: they picked none.
+    Model(Option<(PathBuf, Result<(), neural_model::Refused>)>),
 }
 
 /// The player closed the window. While the game runs, or a save or a mod is being copied, it is only hidden: ending the
@@ -170,6 +173,24 @@ impl<P: Platform + 'static> Launcher<P> {
         });
     }
 
+    /// Asks for NVIDIA's DLSS 5 file and copies it beside the game, as `import` does.
+    fn add_model(&mut self, window: &Arc<Window>) {
+        let Some(dir) = self.home.libraries() else { return };
+        if self.importing || self.home.locked() {
+            return;
+        }
+        self.importing = true;
+        let (sender, parent) = (self.sender.clone(), window.clone());
+        std::thread::spawn(move || {
+            let dialog = rfd::FileDialog::new().set_parent(parent.as_ref());
+            let picked = dialog.add_filter(neural_model::FILE, &["dll"]).pick_file();
+            sender.send(Message::Model(picked.map(|file| {
+                let result = neural_model::add(&file, &dir);
+                (file, result)
+            })));
+        });
+    }
+
     fn act(&mut self, action: Action, window: &Arc<Window>) {
         match action {
             Action::Play => self.play(),
@@ -192,6 +213,7 @@ impl<P: Platform + 'static> Launcher<P> {
             Action::LookAtMods => self.home.look_at_mods(),
             Action::TurnMod(name, on) => self.home.turn_mod(&name, on),
             Action::AddMod => self.add_mod(window),
+            Action::AddModel => self.add_model(window),
             Action::Copy(text) => self.copy(text),
             Action::Open(folder) => open_folder(&folder),
             Action::Setup => {
@@ -249,6 +271,13 @@ impl<P: Platform + 'static> Client for Launcher<P> {
                 self.leaving.done(matches!(result, Some((_, Err(_)))));
                 if let Some((file, result)) = result {
                     self.home.mod_added(&file, result);
+                }
+            }
+            Message::Model(result) => {
+                self.importing = false;
+                self.leaving.done(matches!(result, Some((_, Err(_)))));
+                if let Some((file, result)) = result {
+                    self.home.model_added(&file, result);
                 }
             }
             Message::Ended(run) => {

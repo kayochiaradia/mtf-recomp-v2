@@ -14,6 +14,7 @@ Made-up states (`launcher/app/src/home/demo.rs`), drawn by the program itself; h
 | blocked | `en-blocked.png` | `pt-BR-blocked.png` |
 | display | `en-display.png` | `pt-BR-display.png` |
 | graphics | `en-graphics.png` | `pt-BR-graphics.png` |
+| dlss5 | `en-dlss5.png` | `pt-BR-dlss5.png` |
 | choices | `en-choices.png` | `pt-BR-choices.png` |
 | sound | `en-sound.png` | `pt-BR-sound.png` |
 | controls | `en-controls.png` | `pt-BR-controls.png` |

@@ -11,7 +11,7 @@
 //! (decision 0019) adds [`home`], what it shows and does, and [`settings`]: the player's settings file under the rows
 //! made from the runtime's table ([`rows`]), for what this PC has ([`facts`]), in the game's own [`folders`], and
 //! [`save_import`], a save from elsewhere made the player's, and [`mods`], both out of a `.zip` too ([`zip`]), and puts it
-//! among [`steam`]'s games.
+//! among [`steam`]'s games. [`neural_model`] puts the player's DLSS 5 file where the game looks for it.
 #![forbid(unsafe_code)]
 
 pub mod command;
@@ -23,6 +23,7 @@ pub mod home;
 pub mod install;
 pub mod languages;
 pub mod mods;
+pub mod neural_model;
 pub mod output;
 pub mod platform;
 pub mod report;

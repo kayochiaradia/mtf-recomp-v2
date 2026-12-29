@@ -30,10 +30,12 @@ const char *ui_perf_corner_name(UiPerfCorner c);
 enum {
     UI_PERF_COLS = 64,               // the graph's columns
     UI_PERF_KEEP = 68,               // kept: the one sliding out at the left, two waiting past the right edge, one filling
-    UI_PERF_DEV_LINES = 11,          // VRAM, Textures, Draws, Dispatches, Passes, Skipped, Uploads, Pipelines,
+    UI_PERF_DEV_LINES = 13,          // VRAM, Textures, Draws, Dispatches, Passes, Skipped, Uploads, Pipelines,
     UI_PERF_DEV_WRITES = 8,          // Write-backs (Longshot's order), then the PC's RAM and CPU
     UI_PERF_DEV_RAM = 9,
     UI_PERF_DEV_CPU = 10,            // (the owner's: the machine's own figures, rows of their own under VRAM)
+    UI_PERF_DEV_SLOTS = 11,          // the replay thread's waits for a picture slot, and its queue submissions
+    UI_PERF_DEV_SUBMITS = 12,
 };
 
 // Where the numbers come from: ui_perf_source() in a run (ui_perf_source.c), fixed ones in the self-tests.
@@ -56,13 +58,15 @@ typedef struct {
     float ms;           // its slowest frame's time; 0: no frame in it
     uint8_t spike;      // a red dot over it (decided once, when its first frame came)
     uint8_t marked;     // pipelines built or draws left out while it filled (a dot at the Breakdown)
+    FrameParts parts;   // where that frame's time went (Breakdown and up; all zero: not measured)
 } UiPerfCol;
 
 // What the view draws.
 typedef struct UiPerfStats {
     int shown;                     // a rate was measured and is above 0: Longshot shows nothing until then
-    int rate;                      // the number: frames presented a second over the last half second, held (Steady)
-    uint32_t framegen;             // pictures frame generation shows for each of them (0: none): "FPS" says so
+    int rate;                      // frames presented a second over the last half second, held (Steady)
+    uint32_t framegen;             // pictures frame generation shows for each of them (0: none): the number counts
+                                   // those, and a line under it gives the game's own rate
     float fps;                     // that rate as measured (the colours' grade)
     int have_ms;                   // frames in the last half second: the frame time's row
     float frame_ms;                // their mean
@@ -70,7 +74,9 @@ typedef struct UiPerfStats {
     float target_ms;               // the pace the colours and the graph's dashed line compare with
     // Breakdown
     float gpu_ms;                  // the mean GPU time of the half second's frames that have one; < 0: none
-    float render_ms, wait_ms;      // a frame's recording by the renderer, and the game's waits for the GPU; < 0: none
+    float neural_ms;               // DLSS 5's share of the GPU time; < 0: it does not run
+    int have_parts;                // the half second has frames whose parts were measured: their means follow
+    float part_ms[FRAME_PARTS], replay_ms[REPLAY_PARTS];   // frame_parts.h's
     float shown_ms;                // a picture's time from the game to the display; < 0: none
     uint32_t pipelines_built;        // pipelines built in the graph's 4 s
     uint32_t left_out;             // draws not drawn in those 4 s

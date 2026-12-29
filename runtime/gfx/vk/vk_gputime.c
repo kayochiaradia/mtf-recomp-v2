@@ -6,7 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "base/frame_parts.h"
 #include "vk_int.h"
+#include "vk_neural.h"
 
 static int g_on = -1;                  // -1: not decided yet
 static double g_period;                // ns per tick (VkPhysicalDeviceLimits::timestampPeriod)
@@ -103,7 +105,7 @@ static uint64_t perf_pipelines(void) {
 // The Dev level's counters: the draw counters, the textures, the pool write-backs, the picture's sizes.
 static int perf_counters(GfxPerfCounters *c) {
     vk_exec_counts(&c->draws, &c->dispatches, &c->passes, &c->skipped, &c->compute_skipped);
-    c->fxaa = vk_fxaa_enabled();
+    c->fxaa = vk_fxaa_drawn();
     c->smaa = vk_smaa_active();
     vk_tex_counts(&c->textures, &c->texture_bytes);
     c->upload_bytes = vk_tex_upload_total();
@@ -113,6 +115,8 @@ static int perf_counters(GfxPerfCounters *c) {
     vk_present_sizes(&c->in_w, &c->in_h, &c->out_w, &c->out_h);
     vk_present_pace(c);
     vk_sync_counters(&c->record_ns, &c->game_wait_ns);
+    c->slot_ns = frame_parts_replay_total(REPLAY_SLOT), c->submit_ns = frame_parts_replay_total(REPLAY_SUBMIT);
+    c->neural_ms = vk_neural_ms();
     return 1;
 }
 

@@ -37,6 +37,7 @@ pub enum Action {
     LookAtMods,
     TurnMod(String, bool),
     AddMod,
+    AddModel,
 }
 
 pub struct Screen {
@@ -51,11 +52,13 @@ pub struct Screen {
     focused: bool,
     /// The setting whose list the next drawing opens (the pictures).
     pub open: Option<&'static str>,
+    /// The settings page stays scrolled to DLSS 5's card (the pictures).
+    pub to_model: bool,
 }
 
 impl Screen {
     pub fn new(setup: bool, reaches: bool) -> Screen {
-        Screen { page: None, mods: false, setup, reaches, focused: false, open: None }
+        Screen { page: None, mods: false, setup, reaches, focused: false, open: None, to_model: false }
     }
 
     pub fn draw(&mut self, ui: &mut Ui, home: &Home, assets: &Appearance) -> Option<Action> {
@@ -73,7 +76,7 @@ impl Screen {
         let act = match self.page {
             _ if self.mods => mods::page(&mut body, home),
             None => self.first_page(&mut body, home, assets),
-            Some(page) => rows::page(&mut body, page, home),
+            Some(page) => rows::page(&mut body, page, home, self.to_model),
         };
         opened.or(act)
     }

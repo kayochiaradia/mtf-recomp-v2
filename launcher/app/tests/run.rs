@@ -20,8 +20,23 @@ const START_LINE: &str = "mtf-recomp avx2 build (x86-64-v3; this CPU x86-64-v3),
 /// Variables of the developer's shell that would change what the launcher passes.
 const CLEARED: [&str; 4] = ["MTF_GPU", "MTF_SAVE_DIR", "MTF_TEST_CPU_LEVEL", "MTF_TEST_CHILD_RESTARTED"];
 
+/// Removes what earlier runs left of this test. Each run has its own process id in the name, and its links kept that
+/// run's whole launcher on the disk (39 runs by 2026-12-23). A run of the last ten minutes may still be going.
+fn sweep(tmp: &Path, name: &str) {
+    for entry in std::fs::read_dir(tmp).into_iter().flatten().flatten() {
+        let file_name = entry.file_name();
+        let id = file_name.to_str().and_then(|n| n.strip_prefix(name)).and_then(|n| n.strip_prefix('-'));
+        let earlier = id.is_some_and(|id| id.parse::<u32>().is_ok());
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if earlier && age.is_some_and(|a| a > Duration::from_secs(600)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// A folder of its own for one test, emptied first.
 fn folder(name: &str) -> PathBuf {
+    sweep(Path::new(env!("CARGO_TARGET_TMPDIR")), name);
     // absolute and without "..": the folder as the programs started in it see it (cargo's path has the "..")
     let dir =
         std::path::absolute(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id())))

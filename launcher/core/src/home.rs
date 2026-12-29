@@ -4,10 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::facts::Facts;
+use crate::facts::{self, Facts};
 use crate::folders::Folders;
 use crate::install::{Found, Installation};
 use crate::mods::{self, Mod};
+use crate::neural_model;
 use crate::platform::Run;
 use crate::report::{self, Message};
 use crate::rows::ROWS;
@@ -34,7 +35,7 @@ pub enum State {
     },
 }
 
-/// What came of importing a save, of adding or turning a mod, or of adding the game to Steam.
+/// What came of importing a save, of adding or turning a mod, of adding the DLSS 5 file, or of adding the game to Steam.
 pub struct ImportNote {
     pub done: bool,
     pub text: String,
@@ -56,6 +57,9 @@ pub struct Home {
     pub import: Option<ImportNote>,
     pub mods: Vec<Mod>,
     pub mods_note: Option<ImportNote>,
+    /// The DLSS 5 file is in its place.
+    pub model: bool,
+    pub model_note: Option<ImportNote>,
     /// The game was ended by force: its exit code says nothing.
     forced: bool,
     system_languages: Vec<String>,
@@ -71,7 +75,7 @@ impl Home {
             Found::CpuCannot { .. } => (State::Blocked, None, Some(report::cpu_cannot(&texts))),
         };
         let facts = Facts::read(&folders.config, program.as_deref());
-        Home {
+        let mut home = Home {
             texts,
             inst,
             folders,
@@ -84,9 +88,13 @@ impl Home {
             import: None,
             mods: vec![],
             mods_note: None,
+            model: false,
+            model_note: None,
             forced: false,
             system_languages,
-        }
+        };
+        home.look_at_model();
+        home
     }
 
     /// One of the window's own words.
@@ -196,6 +204,37 @@ impl Home {
         };
         self.mods_note = Some(ImportNote { done, text });
         self.look_at_mods();
+    }
+
+    /// Where the game looks for the upscalers' files.
+    pub fn libraries(&self) -> Option<PathBuf> {
+        Some(self.program.as_deref()?.parent()?.join(facts::LIBRARIES))
+    }
+
+    /// The DLSS 5 file can be of use here: it is a Windows library that DLSS's own runtime loads.
+    pub fn takes_model(&self) -> bool {
+        cfg!(windows) && self.program.is_some() && self.facts.has("dlss")
+    }
+
+    fn look_at_model(&mut self) {
+        self.model = self.libraries().is_some_and(|dir| neural_model::installed(&dir));
+    }
+
+    pub fn model_added(&mut self, picked: &Path, result: Result<(), neural_model::Refused>) {
+        let file = picked.file_name().unwrap_or_default().to_string_lossy();
+        let fill = |name: &str, values: &[(&str, &str)]| self.texts.fill(&format!("{HOME_PREFIX}{name}"), values);
+        let done = result.is_ok();
+        let text = match result {
+            Ok(()) => fill("dlss5-added", &[]),
+            Err(neural_model::Refused::NotIt) => fill("dlss5-not", &[("file", &file)]),
+            Err(neural_model::Refused::Changed) => fill("dlss5-changed", &[("file", &file)]),
+            Err(neural_model::Refused::Io(reason)) => fill("dlss5-failed", &[("reason", &reason)]),
+        };
+        if done {
+            self.facts.offer(facts::MODEL); // its settings show at once; the game says at its next start if it runs
+        }
+        self.model_note = Some(ImportNote { done, text });
+        self.look_at_model();
     }
 
     pub fn choose(&mut self, key: &'static str, value: &str) {
@@ -316,6 +355,28 @@ mod tests {
         assert_eq!(h.texts.language, "ja");
         h.choose("menu-language", "auto");
         assert_eq!(h.texts.language, "pt-BR");
+        clean(&h);
+    }
+
+    #[test]
+    fn the_dlss5_file_is_added_beside_the_game() {
+        let mut h = home("model");
+        h.program = Some(h.inst.root.join("game.exe"));
+        let picked = h.inst.root.join(neural_model::FILE);
+        std::fs::create_dir_all(&h.inst.root).unwrap();
+        let libraries = h.libraries().unwrap();
+        for (bytes, there) in [(vec![], false), (neural_model::tests::library(64), true)] {
+            std::fs::write(&picked, bytes).unwrap();
+            let result = neural_model::add(&picked, &libraries);
+            h.model_added(&picked, result);
+            assert!(h.model == there && h.model_note.as_ref().is_some_and(|n| n.done == there));
+        }
+        assert!(libraries.join(neural_model::FILE).is_file());
+        assert!(h.facts.has(facts::MODEL), "its settings show at once");
+        h.facts = Facts::parse("facts\t1\ncapability\tdlss\t1\n");
+        assert_eq!(h.takes_model(), cfg!(windows));
+        h.facts = Facts::parse("facts\t1\n");
+        assert!(!h.takes_model());
         clean(&h);
     }
 

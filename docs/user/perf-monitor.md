@@ -26,7 +26,7 @@ While the settings menu is open the monitor shows only its top lines, at the top
 | FPS | the frames per second |
 | Frame time | also the time of a frame and the "1% low" (the slowest 1% of the last 10 seconds' frames); the number turns amber or red when the game runs below its pace |
 | Graph | also the last four seconds of frame times; the dashed line is the pace the game aims for, a red dot a hitch |
-| Breakdown | also where a frame's time goes (renderer, graphics card, waits, time to the display), pipelines built and draws left out in the last four seconds |
+| Breakdown | also where a frame's time goes (coloured bars and a list: the game, the renderer, what it waited for, the graphics card), pipelines built and draws left out in the last four seconds |
 | Dev | also video memory, your PC's memory and processor use, the renderer's counts, and the version, processor, graphics card, driver and picture size |
 
 | FPS | Frame time | Graph |
@@ -41,10 +41,12 @@ While the settings menu is open the monitor shows only its top lines, at the top
 
 - The colours and the dashed line follow the pace the game aims for: in a match your **frame rate cap**, in the menus
   and films 60. With V-Sync on and a slower display, the pace is the display's.
-- **Renderer** and **GPU time** are each frame's work on the processor and on the graphics card, with their share of the
-  frame. Amber means that one is what holds the frame rate: for the graphics card, a lower picture size or upscaling
-  helps. When neither is amber and the rate is below the pace, the game's own work on the processor is the limit.
-- **Game waits for GPU** is time the game stood still for the graphics card. **Game to display** is how long a picture
+- With frame generation the large number is the pictures you see, and the line under it the rate the game itself makes.
+- The coloured parts add up to one frame. **Pacing** is spare time: the game waited for its turn. Much time under
+  **Waiting on: GPU** means the graphics card is the limit; under **Game**, **Game's other threads** or **Render thread**,
+  the processor is.
+- **GPU time** is the graphics card's work a frame. Amber means it holds the frame rate: a lower picture size or upscaling
+  helps. **DLSS 5** is that feature's part of it. **Game to display** is how long a picture
   takes from the game to your screen; your screen's own delay comes on top.
 - A red dot marks a late frame. Breakdown and Dev also mark intervals when the renderer had to build a pipeline
   or leave out a draw. **Pipelines built** counts new combinations of shaders and drawing settings made during

@@ -291,7 +291,7 @@ Not covered without the real game (owed by hand): a double-click from Explorer o
 a second double-click brings its window to the front; ending the launcher in the Task Manager ends the game;
 the message boxes for a renamed game program and for a missing data folder.
 
-The window: `every_state_fits_in_every_language_and_size` lays out the 17 states of `app/src/home/demo.rs` in the
+The window: `every_state_fits_in_every_language_and_size` lays out the 18 states of `app/src/home/demo.rs` in the
 14 languages at three sizes and fails on a text cut, over another or badly broken; `the_documents_pictures_match`
 compares [the pictures](../../images/launcher) of English and Brazilian Portuguese with what the window draws now. After
 a change of its look, write them again (from the checkout's root, per language and state):

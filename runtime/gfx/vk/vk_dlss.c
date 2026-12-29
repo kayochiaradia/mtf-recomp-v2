@@ -4,6 +4,7 @@
 #include "base/cfg.h"
 #include "platform/plat_ngx.h"
 #include "vk_dlss_internal.h"
+#include "vk_neural.h"
 
 static NgxLibrary library;
 static DlssExtensions extensions;
@@ -112,8 +113,8 @@ void vk_dlss_output_hint(VkExtent2D output) {
 
 // doc: docs/dev/reference/vk-backend.md#ngx-abi
 static void probe(void *unused) {
-    const wchar_t *paths[] = {library.directory};
-    NgxCommon info = {.paths = paths, .count = 1};
+    const wchar_t *paths[] = {library.directory, vk_neural_folder()};
+    NgxCommon info = {.paths = paths, .count = paths[1] ? 2 : 1};
     char dir[1024];
     wchar_t data[1024];
     snprintf(dir, sizeof dir, "%s", log_path());
@@ -139,6 +140,7 @@ static void probe(void *unused) {
         }
         return vk_dlss_refuse("super sampling unavailable (driver gave no feature failure code)");
     }
+    vk_neural_probe(caps);
     vk_dlss_lock();
     prepare_first();
     if (state() != REFUSED) {

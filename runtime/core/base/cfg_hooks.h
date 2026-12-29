@@ -23,6 +23,7 @@ typedef enum {
     CFG_CAP_SEVERAL_DISPLAYS,   // more than one monitor is on (runtime/gfx/vk, vk_display_choice.c)
     CFG_CAP_DISPLAY_MODES,  // full screen can change the monitor's mode: Windows (the same)
     CFG_CAP_REFLEX_BOOST,   // Reflex available on the current swapchain
+    CFG_CAP_DLSS5,          // NGX offers the player's neural rendering model (owner: runtime/gfx/vk, vk_neural.c)
     CFG_CAP_COUNT
 } CfgCapability;
 extern const char *const CFG_CAPABILITY_NAMES[CFG_CAP_COUNT];   // the table's names, in this order (cfg_table.c)

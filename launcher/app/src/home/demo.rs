@@ -15,7 +15,7 @@ use mtf_launcher_core::settings::Settings;
 
 use super::screen::Screen;
 
-pub const STATES: [&str; 17] = [
+pub const STATES: [&str; 18] = [
     "ready",
     "first-run",
     "failed",
@@ -25,6 +25,7 @@ pub const STATES: [&str; 17] = [
     "blocked",
     "display",
     "graphics",
+    "dlss5",
     "choices",
     "sound",
     "controls",
@@ -100,7 +101,13 @@ pub fn state(name: &str, language: &str) -> Option<(Home, Screen)> {
     if name == "choices" {
         screen.open = Some("upscaler");
     }
-    if name == "first-run" || name == "choices" {
+    if name == "dlss5" {
+        home.settings = Settings::demo(&[("upscaler", "dlss"), ("dlss5", "1")]);
+        home.model_added(std::path::Path::new("nvngx_dlssnr.dll"), Ok(()));
+        home.model = true;
+        screen.to_model = true;
+    }
+    if ["first-run", "choices", "dlss5"].contains(&name) {
         screen.page = PAGES.iter().find(|p| p.id == "graphics");
     }
     Some((home, screen))

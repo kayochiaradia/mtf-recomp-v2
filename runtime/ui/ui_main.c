@@ -107,6 +107,7 @@ static void on_perf_mode(void *ctx, const char *key, const char *value) {
     UiPerfMode m = ui_perf_mode_of(value);
     __atomic_store_n(&g.perf_mode, (int)m, __ATOMIC_RELAXED);
     perf_frames_enable(m != UI_PERF_OFF);
+    frame_parts_enable(m >= UI_PERF_BREAKDOWN);
     if (g.started) wake(&g.perf_changed);
 }
 
@@ -226,7 +227,7 @@ static void monitor_log(UiPerfMode m, uint64_t now) {
     const UiPerfStats *s = &g.perf.s;
     if (g.perf_logged ? now - g.perf_logged < PERF_LOG_NS : !s->shown && now - g.perf_since < 3000000000ull) return;
     g.perf_logged = now;
-    char graph[96] = "", more[640] = "";
+    char graph[96] = "", more[960] = "";
     int over = ui_is_open();
     if (m >= UI_PERF_GRAPH && !over) {
         int with = 0;
@@ -234,15 +235,19 @@ static void monitor_log(UiPerfMode m, uint64_t now) {
         snprintf(graph, sizeof graph, "; graph %d of %d columns with a frame, top %.1f ms", with, s->ncols, s->top_ms);
     }
     if (m >= UI_PERF_BREAKDOWN && !over)
-        snprintf(more, sizeof more, "; GPU %.2f ms, pipelines built %u, draws left out %u in 4 s; renderer %.2f ms, "
-                 "waits for the GPU %.2f ms, to the display %.2f ms; frame thread %.2f ms, "
-                 "%.2f cores", s->gpu_ms, s->pipelines_built, s->left_out, s->render_ms, s->wait_ms,
-                 s->shown_ms, s->thread_ms, s->cores);
+        snprintf(more, sizeof more, "; GPU %.2f ms, pipelines built %u, draws left out %u in 4 s; the frame: game %.2f, "
+                 "renderer %.2f, waits for its threads %.2f, the render thread %.2f, the GPU %.2f, pacing %.2f ms; render "
+                 "thread: %.2f, a picture slot %.2f, idle %.2f ms; to the display %.2f ms; DLSS 5 %.2f ms of the GPU; frame thread %.2f ms, %.2f cores",
+                 s->gpu_ms, s->pipelines_built, s->left_out, s->part_ms[FRAME_GAME], s->part_ms[FRAME_RENDERER],
+                 s->part_ms[FRAME_WAIT_THREADS], s->part_ms[FRAME_WAIT_RENDER], s->part_ms[FRAME_WAIT_GPU],
+                 s->part_ms[FRAME_PACING], s->replay_ms[REPLAY_WORK], s->replay_ms[REPLAY_SLOT],
+                 s->replay_ms[REPLAY_IDLE], s->shown_ms, s->neural_ms, s->thread_ms, s->cores);
     if (m == UI_PERF_DEV && !over)
         snprintf(more + strlen(more), sizeof more - strlen(more), "; VRAM %s, RAM %s, CPU %s, textures %s, draws %s, "
-                 "dispatches %s, passes %s, skipped draw/compute %s, uploads %s, pipelines %s, write-backs %s; %s, %s", s->dev[0],
+                 "dispatches %s, passes %s, skipped draw/compute %s, uploads %s, pipelines %s, write-backs %s, slot waits %s, submits %s; %s, %s", s->dev[0],
                  s->dev[UI_PERF_DEV_RAM], s->dev[UI_PERF_DEV_CPU], s->dev[1], s->dev[2], s->dev[3], s->dev[4],
-                 s->dev[5], s->dev[6], s->dev[7], s->dev[UI_PERF_DEV_WRITES], s->render[0], s->render[1]);
+                 s->dev[5], s->dev[6], s->dev[7], s->dev[UI_PERF_DEV_WRITES],
+                 s->dev[UI_PERF_DEV_SLOTS], s->dev[UI_PERF_DEV_SUBMITS], s->render[0], s->render[1]);
     rt_log("ui: performance monitor %s at %s%s: %d FPS (%.1f measured), %.2f ms, 1%% low %.2f ms%s%s",
            ui_perf_mode_name(m), ui_perf_corner_name(over ? UI_PERF_TOP_RIGHT : ui_perf_corner()),
            over ? " (its head under the menu's banner)" : "", s->rate, s->fps, s->have_ms ? s->frame_ms : -1.0f,

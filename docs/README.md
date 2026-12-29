@@ -34,6 +34,7 @@ from it; counts measured on it are fine.
 | `dev/reference/audio-sink.md` | (phase 5a2) The audio sinks: null, the output device (WASAPI, PulseAudio), the WAV capture. |
 | `dev/reference/amiibo.md` | (phase 10) `nfp:user`'s tag source, the amiibo dump, the per-figure record, presenting a virtual amiibo. |
 | `dev/reference/fonts.md` | (phase 5a2) `pl:u` and the built-in fonts: the project's own font set and the button icons of player 1's controller. |
+| `dev/reference/neural-rendering.md` | DLSS 5: when it runs, its two passes, the NGX parameters, how to check it without NVIDIA's file. |
 | `dev/reference/vk-backend.md` | (phase 5c) The Vulkan back end: device, threads, the replay of commands, banks and descriptors, textures, the frame trace, a lost GPU; with `vk-caps.md` (the capability table), `vk-memory.md` (pools: import, mirrors, copies), `vk-pipelines.md`, `vk-shaders.md`, `vk-formats.md`, `vk-present.md` (window, screenshots, frame statistics) and `replay.md` (captures replayed without the game). |
 | `dev/game/audio.md` | (phase 5a2) The renderer the game opens, what it sends, its channels, the capture's measurements. |
 | `dev/game/boot.md` | (phase 3, 4, 5a) The game's boot to the audio service, measured: the sequence, graphics and input, the stop, `main`'s imports entered. |

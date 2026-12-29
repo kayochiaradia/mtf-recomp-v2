@@ -21,6 +21,7 @@
 #include "base/cfg_hooks.h"
 #include "base/cfg_menu.h"
 #include "base/cpu_account.h"
+#include "base/frame_parts.h"
 #include "base/log.h"
 #include "base/picture_shape.h"
 #include "base/step_settings.h"
@@ -131,7 +132,9 @@ static Slot *free_slot(void) {
             }
         g_slot_waits++;
         g_replay_waiting = 1;
+        uint64_t t0 = plat_now_ns();
         plat_cond_wait(&g_image_free, &g_lock);
+        frame_parts_replay(REPLAY_SLOT, plat_now_ns() - t0);
         g_replay_waiting = 0;
     }
 }
@@ -218,6 +221,7 @@ static void record_present(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
 
 void vk_present_record(const GfxPresent *p, VkJob *j, VkCommandBuffer cb) {
     vk_scene_present();   // a live GTAO change can start or stop camera observation for the next frame
+    vk_fxaa_present();
     vk_quality_clear(VK_NULL_HANDLE);
     vk_tex_prefetch_present();   // the budget of textures made ahead until the next present
     vk_target_ahead_present();

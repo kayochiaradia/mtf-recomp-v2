@@ -29,24 +29,24 @@ static void t_ring(Cpu *c) {
     if (!f) return;
     uint64_t rec = 0, hid = 0;
     perf_frames_reset();
-    for (uint64_t i = 0; i < 3; i++) perf_frames_push(i, i, 0, 0, 0);   // hidden: nothing recorded, three counted
+    for (uint64_t i = 0; i < 3; i++) perf_frames_push(i, i, 0, 0, 0, NULL);   // hidden: nothing recorded, three counted
     perf_frames_counts(&rec, &hid);
     CHECK(rec == 0 && hid == 3);
     CHECK_EQ(perf_frames_copy(f, 16), 0);
     perf_frames_enable(1);
-    for (uint64_t i = 1; i <= 10; i++) perf_frames_push(100 + i, i * 1000, 1000, 7, 9);
+    for (uint64_t i = 1; i <= 10; i++) perf_frames_push(100 + i, i * 1000, 1000, 7, 9, NULL);
     CHECK_EQ(perf_frames_copy(f, 16), 10);
     CHECK(f[0].frame == 101 && f[9].frame == 110 && f[9].at_ns == 10000 && f[9].cpu_ns == 7 && f[9].proc_ns == 9);
     CHECK_EQ(perf_frames_copy(f, 4), 4);   // the newest four, oldest first
     CHECK(f[0].frame == 107 && f[3].frame == 110);
-    for (uint64_t i = 11; i <= PERF_FRAMES + 110; i++) perf_frames_push(100 + i, i * 1000, 1000, 7, 9);   // around
+    for (uint64_t i = 11; i <= PERF_FRAMES + 110; i++) perf_frames_push(100 + i, i * 1000, 1000, 7, 9, NULL);   // around
     CHECK_EQ(perf_frames_copy(f, PERF_FRAMES + 8), PERF_FRAMES);
     CHECK(f[0].frame == 211 && f[PERF_FRAMES - 1].frame == PERF_FRAMES + 210);
     perf_frames_enable(0);   // hidden, then shown again: it starts empty
-    perf_frames_push(1, 1, 1, 1, 1);
+    perf_frames_push(1, 1, 1, 1, 1, NULL);
     perf_frames_enable(1);
     CHECK_EQ(perf_frames_copy(f, 16), 0);
-    perf_frames_push(2, 2, 2, 2, 2);
+    perf_frames_push(2, 2, 2, 2, 2, NULL);
     CHECK_EQ(perf_frames_copy(f, 16), 1);
     perf_frames_counts(&rec, &hid);
     CHECK(rec == PERF_FRAMES + 111 && hid == 4);
@@ -60,7 +60,10 @@ static int g_stop_writer;
 static void writer(void *arg) {
     (void)arg;
     for (uint64_t i = 1; !__atomic_load_n(&g_stop_writer, __ATOMIC_RELAXED); i++)
-        perf_frames_push(i, i * 1000, i * 3, i * 5, i * 7);
+        {
+        FrameParts p = {{(uint32_t)i, 1, 2, 3, 4, (uint32_t)i}, {5, 6, (uint32_t)i}};
+        perf_frames_push(i, i * 1000, i * 3, i * 5, i * 7, &p);
+    }
 }
 
 static void t_ring_race(Cpu *c) {
@@ -79,7 +82,9 @@ static void t_ring_race(Cpu *c) {
         int n = perf_frames_copy(f, PERF_FRAMES);
         for (int i = 0; i < n; i++) {
             uint64_t k = f[i].frame;
-            torn += f[i].at_ns != k * 1000 || f[i].gap_ns != k * 3 || f[i].cpu_ns != k * 5 || f[i].proc_ns != k * 7;
+            torn += f[i].at_ns != k * 1000 || f[i].gap_ns != k * 3 || f[i].cpu_ns != k * 5 || f[i].proc_ns != k * 7 ||
+                    f[i].parts.part_us[0] != (uint32_t)k || f[i].parts.part_us[5] != (uint32_t)k ||
+                    f[i].parts.replay_us[2] != (uint32_t)k;
             gaps += i && k != f[i - 1].frame + 1;
         }
         copies++, frames += (uint64_t)n;
@@ -96,6 +101,54 @@ static void t_ring_race(Cpu *c) {
     CHECK_EQ(gaps, 0);
     perf_frames_reset();
     free(f);
+}
+
+// ---- where a frame's time went: the split on known waits, then the counting on this thread
+static uint32_t parts_sum(const FrameParts *p) {
+    uint32_t n = 0;
+    for (int i = 0; i < FRAME_PARTS; i++) n += p->part_us[i];
+    return n;
+}
+
+static void other_waits(void *arg) {
+    (void)arg;
+    frame_parts_wait_shared(FRAME_WAIT_GPU, 1);   // a thread that never presents: shared, 1 ns
+}
+
+static void t_parts(Cpu *c) {
+    (void)c;
+    FrameParts p;
+    const uint64_t own[FRAME_PARTS] = {0, 1 * MS, 6 * MS, 0, 2 * MS, 1 * MS}, none[FRAME_PARTS] = {0};
+    const uint64_t shared[FRAME_PARTS] = {0, 0, 0, 2 * MS, 1 * MS, 9 * MS};
+    frame_parts_split(16 * MS, own, none, 6 * MS, 1 * MS, &p);
+    CHECK(p.part_us[FRAME_GAME] == 6000 && p.part_us[FRAME_WAIT_THREADS] == 6000 && parts_sum(&p) == 16000);
+    CHECK(p.replay_us[REPLAY_WORK] == 5000 && p.replay_us[REPLAY_SLOT] == 1000 && p.replay_us[REPLAY_IDLE] == 10000);
+    // what the other threads waited for names the wait for them: 2 ms, 1 ms, then the 3 left of the 9
+    frame_parts_split(16 * MS, own, shared, 0, 0, &p);
+    CHECK(p.part_us[FRAME_WAIT_RENDER] == 2000 && p.part_us[FRAME_WAIT_GPU] == 3000 && p.part_us[FRAME_PACING] == 4000);
+    CHECK(p.part_us[FRAME_WAIT_THREADS] == 0 && p.part_us[FRAME_GAME] == 6000 && parts_sum(&p) == 16000);
+    // waits begun before the frame: scaled to it, and nothing left for the game
+    frame_parts_split(5 * MS, own, none, 20 * MS, 10 * MS, &p);
+    CHECK(p.part_us[FRAME_GAME] == 0 && p.part_us[FRAME_WAIT_THREADS] == 3000 && parts_sum(&p) == 5000);
+    CHECK(p.replay_us[REPLAY_WORK] == 2500 && p.replay_us[REPLAY_SLOT] == 2500 && p.replay_us[REPLAY_IDLE] == 0);
+    // off: no clock and nothing measured; on: from the second present
+    frame_parts_enable(0);
+    CHECK(frame_parts_clock() == 0 && frame_parts_enter() == 0 && !frame_parts_present(16 * MS, &p) && !parts_sum(&p));
+    frame_parts_enable(1);
+    CHECK(!frame_parts_present(16 * MS, &p));
+    uint64_t in = frame_parts_enter();
+    frame_parts_wait_shared(FRAME_WAIT_GPU, 0);
+    uint64_t asleep = frame_parts_clock();   // 4 ms asleep, inside the renderer
+    plat_sleep_until(asleep + 4 * MS);
+    frame_parts_wait(FRAME_WAIT_THREADS, asleep);
+    frame_parts_leave(in);
+    frame_parts_replay(REPLAY_WORK, 3 * MS);
+    PlatThread *t = plat_thread_start(other_waits, NULL, 1 << 16, "selftest perf waits");
+    if (t) plat_thread_join(t);
+    CHECK(frame_parts_present(16 * MS, &p) && parts_sum(&p) >= 15999 && parts_sum(&p) <= 16001);
+    CHECK(p.part_us[FRAME_WAIT_THREADS] >= 4000 && p.part_us[FRAME_WAIT_THREADS] < 9000);
+    CHECK(p.replay_us[REPLAY_WORK] == 3000 && p.replay_us[REPLAY_IDLE] == 13000);
+    frame_parts_enable(0);
 }
 
 // ---- the model on a fake source: 1200 frames 20 ms apart (50 a second) but twelve at 40 ms and two at 100 ms; the
@@ -122,7 +175,8 @@ static int ff_counters(GfxPerfCounters *c) {
     uint64_t k = (uint64_t)ff_count();
     *c = (GfxPerfCounters){100 * k, 3 * k, 20 * k, k / 400, 50, 3ull << 30, k << 20, 0, 1920, 1080, 2560, 1440,
                            g_fhz, 1, k, !ff_smaa, "Display 2  164.55 Hz  VRR on -> on  FIFO", ff_smaa, 0,
-                           g_fnow / 4, g_fnow / 50, k * 9 * MS, k};   // the renderer a quarter of the time
+                           g_fnow / 4, g_fnow / 50, k * 9 * MS, k,
+                           k * MS / 4, k * MS / 2, 2.5f};
     return 1;
 }
 static int ff_vram(uint64_t *used, uint64_t *budget) {
@@ -150,7 +204,7 @@ static void t_model(Cpu *c) {
     for (int i = 0; i < NF; i++) {
         uint64_t gap = i == 300 || i == 700 ? 100 * MS : i % 100 == 50 ? 40 * MS : 20 * MS;
         at += gap;
-        g_ff[i] = (PerfFrame){5000 + (uint64_t)i, at, gap, 6 * MS, 30 * MS};
+        g_ff[i] = (PerfFrame){5000 + (uint64_t)i, at, gap, 6 * MS, 30 * MS, {{(uint32_t)(gap / 1000) - 9000, 1000, 2000, 3000, 1500, 1500}, {5000, 500, 14500}}};
     }
     UiPerfModel m;
     CHECK(ui_perf_model_init(&m));
@@ -165,7 +219,7 @@ static void t_model(Cpu *c) {
     CHECK(!strcmp(s->dev[2], "-") && !strcmp(s->dev[6], "-"));   // Dev's first reading: no stretch yet
     CHECK(!strcmp(s->dev[0], "9.0 of 8.0 GB") && s->vram_over && !strcmp(s->dev[1], "50, 3.0 GB"));
     CHECK(!strcmp(s->dev[7], "10"));
-    CHECK(s->render_ms < 0 && s->wait_ms < 0 && s->shown_ms < 0);   // the parts: no stretch yet either
+    CHECK(s->shown_ms < 0 && !strcmp(s->dev[UI_PERF_DEV_SLOTS], "-") && !strcmp(s->dev[UI_PERF_DEV_SUBMITS], "-"));
     CHECK(!strcmp(s->dev[UI_PERF_DEV_RAM], "1.5 GB, PC 21.0 of 64.0 GB") && !strcmp(s->dev[UI_PERF_DEV_CPU], "-"));
     CHECK(near(s->target_ms, UI_PERF_TARGET_MS));   // a 144 Hz display: the game's own 60
     CHECK(!strcmp(s->display[0], "Display 2  164.55 Hz") && !strcmp(s->display[1], "VRR on -> on  FIFO"));
@@ -181,8 +235,11 @@ static void t_model(Cpu *c) {
     CHECK(!strcmp(s->dev[2], "100") && !strcmp(s->dev[3], "3") && !strcmp(s->dev[4], "20"));
     CHECK(!strcmp(s->dev[6], "50.0 MB/s") && !strcmp(s->dev[UI_PERF_DEV_WRITES], "0.0 MB"));   // 25 frames' MiB in half a second
     CHECK(!strcmp(s->dev[5], "0 / 1"));
-    // the parts a frame, 25 frames in the half second: 125 ms of recording, 10 of waits; each shown 9 ms after
-    CHECK(near(s->render_ms, 5.0f) && near(s->wait_ms, 0.4f) && near(s->shown_ms, 9.0f));
+    // the parts a frame: a usual one of 20 ms, 9 of them not the game's own; each picture shown 9 ms after
+    CHECK(s->have_parts && near(s->part_ms[FRAME_GAME], 11.0f) && near(s->part_ms[FRAME_WAIT_RENDER], 3.0f));
+    CHECK(near(s->part_ms[FRAME_PACING], 1.5f) && near(s->replay_ms[REPLAY_WORK], 5.0f) && near(s->shown_ms, 9.0f));
+    CHECK(near(s->neural_ms, 2.5f) && near(s->replay_ms[REPLAY_SLOT], 0.5f) && near(s->replay_ms[REPLAY_IDLE], 14.5f));
+    CHECK(!strcmp(s->dev[UI_PERF_DEV_SLOTS], "0.25 ms") && !strcmp(s->dev[UI_PERF_DEV_SUBMITS], "0.50 ms"));
     CHECK(!strcmp(s->dev[UI_PERF_DEV_CPU], "3% of 12 logical CPUs"));   // 3/8 of a processor's time of 12
     // the graph: 67 complete columns, the newest 1.8 slots old, each a slot's slowest frame; two of 40 ms, spikes
     CHECK_EQ(s->ncols, UI_PERF_KEEP - 1);
@@ -191,7 +248,7 @@ static void t_model(Cpu *c) {
     int spikes = 0, forties = 0, marked = 0;
     for (int i = 0; i < s->ncols; i++) {
         spikes += s->cols[i].spike, forties += near(s->cols[i].ms, 40.0f), marked += s->cols[i].marked;
-        if (s->cols[i].spike) CHECK(near(s->cols[i].ms, 40.0f));
+        if (s->cols[i].spike) CHECK(near(s->cols[i].ms, 40.0f) && s->cols[i].parts.part_us[FRAME_GAME] == 31000);
     }
     CHECK(spikes == 2 && forties == 2 && marked == 0);   // the pipelines grew since A: the filling column, not shown yet
     // C: the last present was 400 ms ago, 100 ms after B's reading: no present half a second past it, so no reading
@@ -307,9 +364,11 @@ static int texts_apart(const UiList *l, const UiPerfText *t, int n, const char *
 static void widest_stats(UiPerfStats *s) {
     static const char *const DEV[UI_PERF_DEV_LINES] = {"", "12345, 12.3 GB", "123456", "12345", "12345",
                                                         "12345 / 12345", "1234.5 MB/s", "123456",
-                                                        "1234.5 MB", "", ""};
+                                                        "1234.5 MB", "", "", "123.45 ms", "123.45 ms"};
     s->rate = 144, s->frame_ms = 99.9f, s->low_ms = 999.0f, s->gpu_ms = 99.9f;
-    s->render_ms = s->wait_ms = s->shown_ms = 99.9f;
+    s->shown_ms = s->neural_ms = 99.9f, s->framegen = 4;
+    for (int i = 0; i < FRAME_PARTS; i++) s->part_ms[i] = 99.9f;
+    for (int i = 0; i < REPLAY_PARTS; i++) s->replay_ms[i] = 99.9f;
     s->pipelines_built = 99999, s->left_out = 99999, s->counts_known = 1;
     for (int i = 0; i < UI_PERF_DEV_LINES; i++) snprintf(s->dev[i], sizeof s->dev[i], "%s", DEV[i]);
     ui_strf(s->dev[0], sizeof s->dev[0], "ui.perf.dev.vram.value", "used", "15.9", "budget", "15.9", NULL);
@@ -372,17 +431,17 @@ static void t_place(Cpu *c) {
                 widest_stats(&wide);
                 for (int v = 0; v < 2; v++) {   // the docs' numbers, then the widest
                     ui_perf_layout_forget();
-                    static UiPerfText texts[160];
+                    static UiPerfText texts[200];
                     int n = 0;
                     char what[96];
                     snprintf(what, sizeof what, "%s, %ux%u, size %d, level %d, %s values", languages[g], WIN[w][0],
                              WIN[w][1], z, mode, v ? "widest" : "docs'");
                     r = ui_perf_rect(&l, v ? &wide : &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
                     ui_list_begin(&l, WIN[w][0], WIN[w][1], ZOOM[z]);
-                    ui_perf_texts_record(texts, 160, &n);
+                    ui_perf_texts_record(texts, 200, &n);
                     ui_perf_draw(&l, v ? &wide : &S[mode], (UiPerfMode)mode, UI_PERF_TOP_RIGHT, 0);
                     ui_perf_texts_record(NULL, 0, NULL);
-                    CHECK(n > 0 && n < 160 && texts_apart(&l, texts, n, what));
+                    CHECK(n > 0 && n < 200 && texts_apart(&l, texts, n, what));
                     // and every text stays in its column, give or take Longshot's room
                     x0 = ui_to_px_x(&l, r.x), x1 = px_right(&l, r);
                     CHECK(drawn_inside(&l, x0, y0, x1, px_bottom(&l, r), room));
@@ -459,6 +518,7 @@ const SelfTest st_perf[] = {
     {"perf-ring-race", NULL, t_ring_race},
     {"perf-model", NULL, t_model},
     {"perf-place", NULL, t_place},
+    {"perf-parts", NULL, t_parts},
     {"perf-golden", NULL, t_golden},
     {"perf-host", NULL, t_host},
     {NULL, NULL, NULL},

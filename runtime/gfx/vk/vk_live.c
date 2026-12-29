@@ -8,6 +8,7 @@
 #include "base/cfg.h"
 #include "base/cfg_hooks.h"
 #include "vk_int.h"
+#include "vk_neural.h"
 
 static int on(const char *v) { return v && strtol(v, NULL, 0) != 0; }
 
@@ -67,6 +68,7 @@ void vk_live_settings(void) {
     method(NULL, NULL, cfg_str("upscaler"));
     cfg_watch("upscaler", method, NULL);
     vk_smaa_settings();
+    vk_neural_settings();
     vk_fxaa_set(cfg_bool("fxaa"));
     cfg_watch("fxaa", fxaa, NULL);
     cfg_watch("vk-mem-trim", trim, NULL);

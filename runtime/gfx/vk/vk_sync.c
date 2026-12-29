@@ -12,6 +12,7 @@
 
 #include "base/cfg.h"
 #include "base/cpu_account.h"
+#include "base/frame_parts.h"
 #include "base/mem_account.h"
 #include "nvn/nvn_ids.h"
 #include "nvn/nvn_pace.h"
@@ -63,6 +64,8 @@ static VkCommandBuffer g_one_shot;  // the replay thread's calls' (vk_sync_one_s
 static Slot *g_free;                // finished slots for the replay thread to reuse (g_lock)
 PlatMutex g_qlock;                  // the VkQueue (submits and presents)
 uint64_t g_vk_frames;
+enum { RECORDED = 64 };
+static uint64_t g_recorded_at[RECORDED];   // under g_lock: when the last jobs were submitted, by number
 static uint64_t g_record_ns, g_jobs, g_wait_ns;
 static uint64_t g_guest_waits, g_guest_wait_ns, g_guest_wait_max, g_calls, g_call_ns;   // the game's threads
 
@@ -165,6 +168,7 @@ static int wait_for(const uint64_t *reached, uint64_t value, uint64_t timeout_ns
     uint64_t t0 = plat_now_ns(), end = timeout_ns == ~0ull ? ~0ull : t0 + timeout_ns;
     plat_mutex_lock(&g_lock);
     int waited = *reached < value;
+    uint64_t render = 0, gpu = 0;
     if (waited) g_fence_waiters++;
     while (*reached < value) {
         uint64_t now = plat_now_ns();
@@ -177,8 +181,13 @@ static int wait_for(const uint64_t *reached, uint64_t value, uint64_t timeout_ns
         uint64_t d = plat_now_ns() - t0;
         g_guest_waits++, g_guest_wait_ns += d;
         if (d > g_guest_wait_max) g_guest_wait_max = d;
+        // for the monitor: until the replay thread had submitted the job, then until the GPU had run it
+        uint64_t at = value <= g_submitted ? g_recorded_at[value % RECORDED] : t0 + d;
+        render = at > t0 ? at - t0 < d ? at - t0 : d : 0, gpu = d - render;
     }
     plat_mutex_unlock(&g_lock);
+    if (render) frame_parts_wait_shared(FRAME_WAIT_RENDER, render);
+    if (gpu) frame_parts_wait_shared(FRAME_WAIT_GPU, gpu);
     return ok;
 }
 
@@ -274,6 +283,7 @@ static void submit_cb(VkCommandBuffer pre, VkCommandBuffer cb, uint64_t value, F
     vk_latency_submit(g_vk.queue, link, &sub, VK_NULL_HANDLE);
     uint64_t submitted = plat_now_ns();
     plat_mutex_unlock(&g_qlock);
+    frame_parts_replay(REPLAY_SUBMIT, submitted - request);
     if (submitted - request > NVN_PERIOD_NS)
         rt_log("vk sync: job %llu queue lock %.2f ms, submit %.2f ms", (unsigned long long)value,
                (locked - request) / 1e6, (submitted - locked) / 1e6);
@@ -362,8 +372,10 @@ static void run_job(VkJob *j) {
     if (__atomic_load_n(&g_vkcfg.serial, __ATOMIC_RELAXED) && j->seq) serial_wait(j);
     if (j->kind == VKJ_PRESENT) vk_trace_present(&j->present);
     j->t_recorded = plat_now_ns();
+    frame_parts_replay(REPLAY_WORK, j->t_recorded - t0);
     plat_mutex_lock(&g_lock);
     g_record_ns += j->t_recorded - t0, g_jobs++;
+    if (j->seq) g_recorded_at[j->seq % RECORDED] = j->t_recorded;
     j->next = NULL;
     if (g_ctail) g_ctail->next = j;
     else {

@@ -12,6 +12,7 @@
 #include "vk_fsr.h"
 #include "vk_xess.h"
 #include "vk_int.h"
+#include "vk_neural.h"
 #include "vk_view_pass.h"
 
 static const struct {
@@ -52,6 +53,7 @@ static void status(GfxUpscaler e, GfxUpscaleStatus *out) {
     out->preferred = engines[e].vendor == g_vk.props.vendorID;
     VkExtent2D render = {0}, output = {0};
     out->drawing = out->state == GFX_UPSCALE_READY && vk_view_last_size(engines[e].name, &render, &output);
+    out->neural = out->drawing && vk_neural_drawn();
     out->render_w = render.width, out->render_h = render.height;
     out->output_w = output.width, out->output_h = output.height;
 }

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "base/cfg.h"
+#include "base/frame_parts.h"
 #include "base/log.h"
 #include "base/mem_account.h"
 #include "platform/plat_jmp.h"
@@ -288,6 +289,7 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
     int kind = t->wait_kind;   // a condition waiter can be requeued on the mutex during this single sleep
     core_put_locked(t);
     int measuring = measure_waits();
+    uint64_t parted = frame_parts_clock();   // the performance monitor's
     int poll = 0, resuming = 0;
     if (kind == WK_MUTEX && g_spin_ns) {
         RtThread *owner = t->lock_owner;
@@ -320,6 +322,7 @@ int thread_sleep_locked(RtThread *t, int64_t timeout_ns) {
     t->wait_kind = WK_NONE;
     uint64_t locked = t->unlock_request_ns ? plat_now_ns() : 0;
     core_take_locked(t);
+    frame_parts_wait(kind == WK_SLEEP ? FRAME_PACING : FRAME_WAIT_THREADS, parted);
     if (!measuring) return woke;
     uint64_t resumed = plat_now_ns();
     if (!skipped_sleep) {

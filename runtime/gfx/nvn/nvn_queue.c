@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "base/draw_skip.h"
+#include "base/frame_parts.h"
 #include "gfx_backend.h"
 #include "nvn_cmdbuf.h"
 #include "nvn_ids.h"
@@ -171,7 +172,9 @@ NVN_HOST(nvnQueueSubmitCommands) {
     }
     const GfxBackend *be = gfx_backend();
     uint64_t keeps = nvn_stream_kept();
+    uint64_t entered = frame_parts_enter();
     be->submit(&s);
+    frame_parts_leave(entered);
     int held = nvn_stream_kept() != keeps;
     if (pending & NVN_REC_FENCE) fence_syncs(&s.s, be->fence());
     q->submits++, q->records += s.s.count, q->bytes += s.s.bytes;

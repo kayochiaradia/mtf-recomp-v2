@@ -1,0 +1,115 @@
+#version 450
+// The two passes around NVIDIA's neural rendering model (vk_neural.c). PREPARE makes its inputs at its own size;
+// COMPOSE lays what it changed over the full picture. doc: docs/dev/reference/neural-rendering.md#the-two-passes
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0) uniform sampler2D scene;    // linear light at the display's size, before tone mapping
+layout(push_constant) uniform Push {
+    ivec2 size;          // of the images this pass writes
+    vec2 motionScale;    // render pixels to the model's
+    float detail, colour, guard;
+    int flipDepth;
+    int look;            // vk-neural-check: 0 the picture, 1 the model's input, 2 its answer alone, 3 the motion it gets,
+                         // 4 what it changes, from grey, 5 its input and its answer in turns of 32 lines
+};
+
+// The model reads a perceptual picture from 0 to 1: the light folded by its brightest channel, then its square root.
+vec3 encode(vec3 h) { return sqrt(h / (1.0 + max(h.r, max(h.g, h.b)))); }
+vec3 decode(vec3 p) {
+    vec3 q = p * p;
+    return q / max(1.0 - max(q.r, max(q.g, q.b)), 1e-4);
+}
+float light(vec3 h) { return dot(h, vec3(0.2126, 0.7152, 0.0722)); }
+
+#ifdef PREPARE
+layout(binding=1) uniform sampler2D depthMap;
+layout(binding=2) uniform sampler2D motionMap;
+layout(binding=3, rgba16f) writeonly uniform image2D proxyOut;
+layout(binding=4, r32f) writeonly uniform image2D depthOut;
+layout(binding=5, rg16f) writeonly uniform image2D motionOut;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, size))) return;
+    vec2 uv = (vec2(p) + 0.5) / vec2(size), q = 0.25 / vec2(size);
+    vec3 h;
+    if (textureSize(scene, 0) == size) h = texelFetch(scene, p, 0).rgb;
+    else {   // four bilinear reads cover the pixel's footprint down to a quarter of the size
+        h = textureLod(scene, uv + vec2(-q.x, -q.y), 0.0).rgb + textureLod(scene, uv + vec2(q.x, -q.y), 0.0).rgb +
+            textureLod(scene, uv + vec2(-q.x, q.y), 0.0).rgb + textureLod(scene, uv + vec2(q.x, q.y), 0.0).rgb;
+        h *= 0.25;
+    }
+    imageStore(proxyOut, p, vec4(encode(max(h, vec3(0.0))), 1.0));
+    ivec2 from = textureSize(depthMap, 0);
+    ivec2 t = min(ivec2(uv * vec2(from)), from - 1);
+    float z = texelFetch(depthMap, t, 0).r;
+    imageStore(depthOut, p, vec4(flipDepth != 0 ? 1.0 - z : z));
+    imageStore(motionOut, p, vec4(texelFetch(motionMap, t, 0).rg * motionScale, 0.0, 0.0));
+}
+#else
+layout(binding=1) uniform sampler2D proxyMap;    // what the model was given
+layout(binding=2) uniform sampler2D resultMap;   // what it gave back
+layout(binding=3, rgba16f) writeonly uniform image2D pictureOut;
+
+// OkLab (Bjorn Ottosson's published matrices): its a and b are chroma apart from lightness.
+const mat3 LMS = mat3(0.4122214708, 0.2119034982, 0.0883024619, 0.5363325363, 0.6806995451, 0.2817188376,
+                      0.0514459929, 0.1073969566, 0.6299787005);
+const mat3 LAB = mat3(0.2104542553, 1.9779984951, 0.0259040371, 0.7936177850, -2.4285922050, 0.7827717662,
+                      -0.0040720468, 0.4505937099, -0.8086757660);
+
+vec3 saturate_by(vec3 c, float amount) {
+    vec3 lab = LAB * pow(LMS * c, vec3(1.0 / 3.0));
+    lab.yz *= amount;
+    vec3 lms = inverse(LAB) * lab;
+    return inverse(LMS) * (lms * lms * lms);
+}
+
+// Toward its own grey until every channel is from 0 to 1: the hue and the light stay, where a clamp would turn them.
+vec3 fit(vec3 c) {
+    float y = clamp(light(c), 0.0, 1.0);
+    vec3 d = c - y;
+    vec3 room = mix(vec3(-y), vec3(1.0 - y), greaterThan(d, vec3(0.0))) / mix(d, vec3(1.0), equal(d, vec3(0.0)));
+    room = mix(room, vec3(1.0), equal(d, vec3(0.0)));
+    return y + d * clamp(min(room.r, min(room.g, room.b)), 0.0, 1.0);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, size))) return;
+    vec3 h = max(texelFetch(scene, p, 0).rgb, vec3(0.0));
+    vec2 uv = (vec2(p) + 0.5) / vec2(size);
+    vec3 before = textureLod(proxyMap, uv, 0.0).rgb, after = textureLod(resultMap, uv, 0.0).rgb;
+    if (look >= 1 && look <= 3) {
+        vec3 seen = look == 1 ? decode(before) : look == 2 ? decode(clamp(after, 0.0, 0.9999))
+                                               : vec3(clamp(0.5 + before.rg / 32.0, 0.0, 1.0), 0.5);
+        imageStore(pictureOut, p, vec4(seen, 1.0));
+        return;
+    }
+    if (look == 5) {
+        imageStore(pictureOut, p, vec4(decode(clamp((p.y & 32) != 0 ? after : before, 0.0, 0.9999)), 1.0));
+        return;
+    }
+    // Both in folded light. No answer (black), or not a number: the picture as it was.
+    vec3 a = before * before, b = after * after;
+    float was = light(a), now = light(b);
+    if (before == after || !(now > 1e-5) || any(isnan(b)) || any(isinf(b))) {
+        imageStore(pictureOut, p, vec4(look == 4 ? vec3(0.2) : h, 1.0));
+        return;
+    }
+    // The change of light is a ratio, eased to 1 in the dark; the strength is its power, and the guard its limit both ways.
+    const float DARK = 1.0 / 512.0;
+    float ratio = (now + DARK) / (was + DARK);
+    float gain = clamp(pow(ratio, detail), 1.0 / guard, guard);
+    vec3 own = a * gain;                                     // the game's colour in the model's light
+    vec3 model = b * (gain / ratio);
+    vec3 c = mix(own, model, min(colour, 1.0) * min(detail, 1.0));
+    float more = 1.0 + max(colour - 1.0, 0.0) * min(detail, 1.0);
+    if (more > 1.0) c = saturate_by(max(c, vec3(0.0)), more);
+    c = fit(c);
+    if (look == 4) {
+        imageStore(pictureOut, p, vec4(clamp(0.2 + (c - a) * 2.0, 0.0, 1.0), 1.0));
+        return;
+    }
+    // Only the edit goes back, unfolded by the full picture's own brightness: its fine detail and highlights stay.
+    imageStore(pictureOut, p, vec4(max(h + (c - a) * (1.0 + max(h.r, max(h.g, h.b))), vec3(0.0)), 1.0));
+}
+#endif

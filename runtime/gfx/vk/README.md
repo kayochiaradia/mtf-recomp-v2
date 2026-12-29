@@ -41,6 +41,7 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_xess_view.c` | Compute XeSS-SR or Native AA in a per-camera context. |
 | `vk_ffx_storage.c` | Match Vulkan storage formats to the FSR 3.1.6 provider. |
 | `vk_ffx.c/.h` | Bind the optional Windows FidelityFX loader and describe its Vulkan upscaling ABI. |
+| `vk_neural.c/.h`, `vk_neural_ngx.c`, `neural/` | DLSS 5 over the upscaler's picture: settings, images and passes; the NGX parameters; the shader. |
 | `vk_fsr.c/.h`, `vk_fsr_internal.h` | Negotiate the FidelityFX device session, query sizes and own its worker. |
 | `vk_fsr_view.c` | Translate one camera's complete view into FidelityFX creation and dispatch descriptors. |
 

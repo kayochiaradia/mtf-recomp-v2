@@ -46,7 +46,7 @@ faster than the game. It works on any graphics card and with any upscaling metho
   display's rate: 82 on a 165 Hz display, shown as 164. If your PC holds the full rate on its own, leave frame
   generation off: real pictures answer faster and look cleaner.
 - The controls answer a little later (about 8 ms at 60 with 2x), and small fast things such as the ball can blur.
-- The performance monitor keeps showing the game's own rate, with the factor beside it: **60 FPS ×2** is 120 on screen.
+- The performance monitor shows the pictures on screen, and under them the game's own rate: 120, then **Base 60**.
 
 ## Upscaling
 
@@ -105,6 +105,20 @@ There is no native HDR output switch in the settings.
 Under **Game original**, the two filter controls switch immediately. Enabling FXAA switches SMAA off. Choosing Low,
 Medium or High under SMAA turns FXAA off. Turning the active filter off leaves both off. The developer performance
 monitor shows the current filter and the SMAA level in its AA field.
+
+### DLSS 5
+
+DLSS 5 is NVIDIA's neural model. It adds detail to characters and surfaces, and costs a lot of GPU time. NVIDIA's file
+runs on RTX 50 GPUs. The game does not include or download it.
+
+1. In the launcher, open **Graphics** and use the button of the **DLSS 5** card to choose your own `nvngx_dlssnr.dll`.
+   Or put it in the `vendor-libs` folder beside the game yourself, next to `nvngx_dlss.dll`.
+2. Start the game and choose DLSS, FSR or XeSS under **Graphics > Anti-aliasing and upscaling**.
+3. Turn on **DLSS 5** under **Graphics > Neural rendering**. The section appears only when your PC can run the file.
+   In the launcher it appears after the game has run once with the file: close the launcher and open it again.
+
+The defaults keep the game's own colours. **Style** and the strengths change the look more. **Model resolution** is the
+setting that changes the speed most: at its default the model took 2 ms a frame on an RTX 5080 at 2560x1440.
 
 ### Optional scene effects
 
