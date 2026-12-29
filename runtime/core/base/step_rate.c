@@ -322,6 +322,15 @@ int step_rate_ball_holds(uint32_t count, uint32_t phase, uint32_t used) {
     return step_rate_worth() != 64 && (int8_t)count >= 1 && !ball_ends(phase, used);
 }
 
+// doc: docs/dev/reference/frame-pipeline.md#movements-by-the-step
+// The racket meets the ball on one frame of the stroke, a whole number the game's steps land on; its aim, the pose and
+// two of its tests ask for that frame itself. Parts of a step that do not add up to it (165: 0.36) went past it.
+uint32_t step_rate_swing(uint32_t sum, uint32_t old, uint32_t contact) {
+    if (step_rate_worth() == 64) return sum;
+    double at = (double)(int32_t)contact;
+    return part_float(old) < at && part_float(sum) > at ? part_bits(at) : sum;
+}
+
 // The server's walk: a game step makes the speed WALK_KEEP x itself + a push from the stick, then moves the place by it.
 // For w of a game step both follow the same curve through the game's own points: with the speed the push settles at,
 // rest = push / (1 - keep), the speed is rest + (old - rest) x keep^w, and the place moves by the sum of the speeds so

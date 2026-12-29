@@ -437,6 +437,28 @@ static void check_parts(void) {
             CHECK(again >= end && again < end + 64 * 60 / rates[r] + 1);
         }
     }
+    // a stroke of 12 frames to the contact, begun at any step of the second: one step stands on frame 12 itself
+    for (size_t r = 1; r < sizeof rates / sizeof rates[0]; r++) {
+        CHECK(step_rate_set(rates[r]));
+        for (int from = 0; from < 40; from++) {
+            float at = 0;
+            int steps = 0, on = 0;
+            scaled(1.0f);
+            step_rate_step();
+            while (at < 14) {
+                float sum = at + (float)step_rate_worth() / 64.0f;
+                at = float_of(step_rate_swing(bits_of(sum), bits_of(at), 12));
+                CHECK(at <= sum);
+                on += at == 12, steps++;
+                scaled(1.0f);
+                step_rate_step();
+            }
+            CHECK_EQ(on, 1);
+            CHECK(steps <= 14 * rates[r] / 60 + 2);
+        }
+        CHECK_EQ(step_rate_swing(bits_of(0.25f), bits_of(0), (uint32_t)-1), bits_of(0.25f));   // no contact
+        CHECK_EQ(step_rate_swing(bits_of(12.25f), bits_of(12), 12), bits_of(12.25f));          // it goes on after it
+    }
     CHECK_EQ(step_rate_ball_wait(64, 0), 64);   // a contact as the game step begins
     CHECK(step_rate_set(STEP_RATE_NOMINAL));
     step_rate_step();
@@ -450,6 +472,7 @@ static void check_parts(void) {
     CHECK(step_rate_ball_wait(64, 20) == 64 && step_rate_ball_owed(0u - 44u, 44) == 0u - 44u);
     CHECK(step_rate_ball_used(20) == 20 && step_rate_ball_still(7, 0, 20) == 7 && !step_rate_ball_holds(5, 0, 20));
     CHECK_EQ(step_rate_chance(5), 5);
+    CHECK_EQ(step_rate_swing(bits_of(12.5f), bits_of(11.5f), 12), bits_of(12.5f));   // the game's slow motion at 60
 }
 
 // A match of 200 steps from step number 0, then the last 150 played again from the state of step 50.

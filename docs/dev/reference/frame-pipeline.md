@@ -809,7 +809,7 @@ The census above looked for whole numbers. On 2026-12-23 the owner saw a player 
 frame rate unlocked. The walk moves by a speed eased once a step, `v = 0.7 v + stick x 0.000787`, and never reads the
 game-speed float: 28 steps from one end to the other at 60 and at 100 alike, so 1.67 times too fast there. The match's
 code was then read for everything that moves by the step (NRO+0x1041C20 to 0x10E6000). The tables are
-`STEP_PART_SITES` (43), `STEP_REST_SITES` (15), `STEP_HOLD_SITES` (1), `STEP_WHOLE_SITES` (3 calls), `STEP_KIND_SITES` (1) and the rows marked "packet H" of the two tables above.
+`STEP_PART_SITES` (45), `STEP_REST_SITES` (15), `STEP_HOLD_SITES` (1), `STEP_WHOLE_SITES` (3 calls), `STEP_KIND_SITES` (1) and the rows marked "packet H" of the two tables above.
 
 With w the part of a game step this step is worth:
 
@@ -835,6 +835,15 @@ right. Three things at the edges were not:
   the end falls inside a step, the ball goes on at that step's end.
 - The test that ends a ball at rest (181 steps) asked for a pass of 64 64ths, which a step above 60 never has.
 - The countdown that holds the ball (+0x199, 10) ran once a pass.
+
+**The racket meeting the ball.** A stroke counts frames (+0x180; a serve +0x1D8), and the ball is met on one whole
+frame: the stroke's (+0x17E), a dive's (+0x1F0), a special shot's (+0x21C), a serve's 9. The aim of the racket at the
+ball (+0x384, +0x388) follows it only up to that frame, a dive's window is 1 % of the progress wide, and one test asks for
+progress 1.0 itself. At 60 and 120 the steps land on the frame. At 165 (0.36 of a frame a step) they went past it:
+contacts at progress 1.004 to 1.018, the racket up to 0.027 to the side and 0.047 below its ball, measured on
+2026-12-23. `step_rate_swing` stops the step that would pass the frame on it (`0x107B5C8`, `0x107B5E4`). Measured again
+at 144 and 165: every contact at progress 1.0000, the aim's error 0.000 in ordinary strokes. The stroke after the contact
+ends less than one step later. It keeps no state, so a replay is the same.
 
 **The players' run** was right: the game itself computes a whole step and takes the scaled part of it (`0x106EC68`).
 That blend is linear where the exact one is a power: a friction of 0.7 is 0.7225 a game step at 120. It is the game's own

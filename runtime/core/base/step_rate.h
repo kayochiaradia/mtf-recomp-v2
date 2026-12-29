@@ -61,6 +61,8 @@ uint32_t step_rate_ball_used(uint32_t used);
 uint32_t step_rate_ball_moved(uint32_t distance, uint32_t used);
 uint32_t step_rate_ball_still(uint32_t count, uint32_t phase, uint32_t used);
 int step_rate_ball_holds(uint32_t count, uint32_t phase, uint32_t used);
+// A stroke's frame (floats' bits): the sum old + speed, or the frame of the contact when the step would pass it.
+uint32_t step_rate_swing(uint32_t sum, uint32_t old, uint32_t contact);
 // Generated code (STEP_KIND_SITES), just before the game-speed float is stored: what the match is. Only an ordinary one
 // runs at the set rate; Adventure's battles, its trials, the missions and a mode not known here stay at 60.
 // doc: docs/dev/reference/frame-pipeline.md#ordinary-matches

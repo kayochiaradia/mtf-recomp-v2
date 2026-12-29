@@ -179,6 +179,10 @@ STEP_PART_SITES: dict[str, tuple[tuple[int, int, str, int], ...]] = {"250a510a93
     # of this step, which is dropped too
     (0x1084480, 0x1A8B03E9, 'ball-wait', 9),
     (0x1084494, 0x4B0903E8, 'ball-owed', 8),
+    # a stroke's frame (+0x180; +0x1D8 of a serve): the step that would pass the frame of the contact stops on it
+    # (NRO+0x107B528, the player in x20)
+    (0x107B5C8, 0x1E202820, 'swing', 0),
+    (0x107B5E4, 0x1E202820, 'swing-serve', 0),
     # the ball at rest (181 game steps still end it), in the ball's step and in the special modes' (NRO+0xE495D0): asked
     # of whole steps only, so never; the used 64ths, the distance, the count
     (0x10841F4, 0x39410508, 'ball-used', 8),

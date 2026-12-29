@@ -538,14 +538,16 @@ class GenTests(unittest.TestCase):
     # a step), fmov s9, w8 (that constant) and scvtf s10, s0 (the frame number), ldr w8, [x20, #0x1cec]
     # (the glyph cache's error); from 0x664 what moves by the step: the three of the server's walk, dup v2.4s (an
     # ease), fadd s0 (a count), csel w9 (the ball's wait), add and subs w9 of #1 (counters at rest) and
-    # the ball's hold; at 0x690 a call that runs whole and, past it, a nop where the match's kind is read.
+    # the ball's hold; at 0x690 a call that runs whole and, past it, a nop where the match's kind is read, then two
+    # fadd s0 (a stroke's and a serve's frames).
     SITE_CODE = _fake.words(
         0xA9BF7BFD, 0x910003FD, 0x94000006, 0xB9400008, 0x54000040, 0x11000508, 0xD65F03C0, 0x00000000,
         0xD503201F, 0xBD000100, 0xBD400101, 0x1A9F07F7, 0xD63F0100, 0xD503201F, 0xBD400100, 0x1A9F013B,
         0xBD400100, 0x1E290801, 0xD63F0100, 0xD503201F, 0x14000001, 0x72A79108, 0x1E270109, 0x5E21D80A,
         0xB95CEE88, 0x1F020461, 0x1E202823, 0x1E233800, 0x4E040D02,
         0x1E212800, 0x1A8B03E9, 0x11000529, 0x71000529, 0x39C66669, 0xD503201F, 0xD65F03C0,
-        0xF9400008, 0xD63F0100, 0xF9400320, 0xD503201F, 0xD65F03C0,
+        0xF9400008, 0xD63F0100, 0xF9400320, 0xD503201F, 0x1E202820, 0x1E202820,
+        0xD65F03C0,
     )
     SITE_ROWS = {"SCENE_SCALE_GATES": (0x610, 0x618), "DRAW_SKIP_SITES": (0x60C, (0x604, 0x60C)),
                  "FRAME_LIMITERS": (0x620, 0x2008), "STEP_SCALE_SITES": (0x624,),
@@ -557,7 +559,8 @@ class GenTests(unittest.TestCase):
                  "STEP_FRAME_SITES": ((0x65C, 10),), "GLYPH_CACHE_SITES": (0x660, 8),
                  "STEP_PART_SITES": ((0x664, 0x1F020461, "walk-speed", 1), (0x668, 0x1E202823, "walk-place", 3),
                                      (0x66C, 0x1E233800, "walk-cut", 0), (0x670, 0x4E040D02, "ease4", 2),
-                                     (0x674, 0x1E212800, "count", 0), (0x678, 0x1A8B03E9, "ball-wait", 9)),
+                                     (0x674, 0x1E212800, "count", 0), (0x678, 0x1A8B03E9, "ball-wait", 9),
+                                     (0x6A0, 0x1E202820, "swing", 0), (0x6A4, 0x1E202820, "swing-serve", 0)),
                  "STEP_REST_SITES": (0x67C, 0x680), "STEP_HOLD_SITES": (0x684, 0x688),
                  "STEP_WHOLE_SITES": (0x2008, ((0x690, 0x698),)),
                  "STEP_KIND_SITES": (0x69C, 0x2010, 0x2018, 0x2020, 0x2024, 0x2028, 0x202C),
@@ -592,7 +595,7 @@ class GenTests(unittest.TestCase):
                                              "step_seconds_sites", "step_frame_sites", "glyph_cache_sites",
                                              "step_part_sites", "step_rest_sites", "step_hold_sites",
                                              "step_whole_sites", "step_kind_sites")],
-                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 6, 2, 1, 2, 1])
+                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 8, 2, 1, 2, 1])
         self.compile_all()   # the snippets of every kind of site, with the compile check's flags
 
     def test_site_refusals_stop_before_anything_is_written(self):

@@ -411,6 +411,10 @@ def _step_frame_emit(mod, row):
 # at +0x41; x23 is what is left of the ball's step.
 _OLD, _PHASE, _USED = ('LD32(c->x[19] + 0x20ull)', '(uint32_t)LD8(c->x[19] + 0x40ull)',
                        '(uint32_t)LD8(c->x[19] + 0x41ull)')
+# The frame of a stroke's contact, of the player in x20: none in a serve (+0x1DC, it has its own count), a dive's
+# (+0x200, +0x1F0), a special shot's (+0x215, +0x21C), else the stroke's (+0x17E, -1: none).
+_CONTACT = ('(LD8(c->x[20] + 0x1dcull) ? 0u : LD32(c->x[20] + 0x200ull) ? LD32(c->x[20] + 0x1f0ull) : '
+            'LD8(c->x[20] + 0x215ull) ? LD32(c->x[20] + 0x21cull) : (uint32_t)(int16_t)LD16(c->x[20] + 0x17eull))')
 STEP_PARTS = {
     'ease': ('v', 'step_rate_ease_bits', ('VS32({r})',)),
     'ease4': ('v4', 'step_rate_ease_bits', ('VS32({r})',)),
@@ -427,6 +431,8 @@ STEP_PARTS = {
     'walk-speed': ('v', 'step_rate_walk_speed', (_OLD, 'VS32({r})')),
     'walk-place': ('v', 'step_rate_walk_place', ('VS32({r})', 'VS32(0)', _OLD, 'VS32(1)')),
     'walk-cut': ('v', 'step_rate_walk_cut', ('VS32({r})', _OLD, 'VS32(1)')),
+    'swing': ('v', 'step_rate_swing', ('VS32({r})', 'VS32(1)', _CONTACT)),
+    'swing-serve': ('v', 'step_rate_swing', ('VS32({r})', 'VS32(1)', '9u')),
     'ball-wait': ('x', 'step_rate_ball_wait', ('(uint32_t)c->x[{r}]', _USED)),
     'ball-owed': ('x', 'step_rate_ball_owed', ('(uint32_t)c->x[{r}]', '(uint32_t)c->x[23]')),
     'ball-used': ('x', 'step_rate_ball_used', ('(uint32_t)c->x[{r}]',)),
