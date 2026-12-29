@@ -1463,7 +1463,7 @@
         }
       ],
       "defaults": {
-        "vk-pools-lazy": "2"
+        "vk-pools-lazy": "1"
       }
     },
     {

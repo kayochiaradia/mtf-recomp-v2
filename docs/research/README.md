@@ -39,6 +39,7 @@ What was read in other projects: source, commit, licence, and what was done with
 | `ngx-vulkan.md` | DLSS release pin, driver ABI differences and facts used from the earlier integration. |
 | `fidelityfx-vulkan.md` | AMD 2.4.0 descriptor checks, version selection, library provenance and synthetic-test evidence. |
 | `setup-software-painter.md` | Desktop presentation and CPU painter sources for the setup window. |
+| `references-20261229.md` | What the reference projects gained by 2026-12-29: what was taken, confirmed or left. |
 | `vulkan-latency.md` | Vulkan driver pacing contracts and the earlier Reflex measurement. |
 | `fps-auto-and-deferred-destruction.md` | mkw-recomp (MIT): `fps_auto.c` (8bd338a and the fixes 8ca3cf09, 8d0df871, 86a6e6e8) and `vk_mem_upload.c`'s `vk_defer_*` (97364a25): rule by rule what the policy of `game-speed = realtime` and `vk_retire.c` took, what differs and why, what was not taken. |
 

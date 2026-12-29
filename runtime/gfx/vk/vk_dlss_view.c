@@ -116,7 +116,7 @@ static int build(Camera *camera) {
         VkSubmitInfo2 sub = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1,
                              .pCommandBufferInfos = &cmd};
         plat_mutex_lock(&g_qlock);
-        VkResult r = vkQueueSubmit2(g_vk.queue, 1, &sub, fence);
+        VkResult r = vk_submit(g_vk.queue, &sub, fence);
         plat_mutex_unlock(&g_qlock);
         if (r == VK_SUCCESS) {
             VK_CHECK(vkWaitForFences(g_vk.dev, 1, &fence, VK_TRUE, UINT64_MAX));

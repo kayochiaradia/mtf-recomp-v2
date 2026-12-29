@@ -10,6 +10,9 @@
 //   present-slot-rate      the catch-up path by display refreshes only with two or more per picture: at
 //                          1/60 s from 120 Hz as before, at 1/120 s only from 240 Hz; a late picture at 120 at 120 Hz
 //                          kept on the game's grid (frame-pipeline.md#pacing-above-60)
+//   present-acquire        a display that keeps its images: the game goes on, the swapchain made again once after 3 s
+//   present-refused        the window's calls refused: tried again, with a new surface where it is lost, ended after 5 s
+//   present-submit-retry   a submission refused for want of memory made again, any other error returned at once (vk_submit.c)
 //   present-window-size    the window-size setting's values and the drawable area each asks for (vk_window_size.c)
 //   present-display-events the monitors' events kept, counted and lost in order (plat_display_events.h), and their lines
 // doc: docs/dev/reference/vk-present.md#how-to-test-it
@@ -27,6 +30,7 @@
 #include "vk/vk_backend.h"
 #include "vk/vk_int.h"
 #include "vk/vk_present_slot.h"
+#include "vk/vk_wsi_rule.h"
 
 #define N(a) ((uint32_t)(sizeof(a) / sizeof(a)[0]))
 
@@ -1016,7 +1020,90 @@ static void t_frame_link(Cpu *c) {
     if (f) { check_link_file(f); fclose(f); }
 }
 
+// The display gives an image every `period` (0: none); the game presents every 33 ms unless an acquire holds it.
+typedef struct { VkAcquireRule rule; uint64_t now, next, period; int shown, out, remakes; } Shown;
+
+static int shown_in(Shown *d, uint64_t ms) {
+    int frames = 0;
+    d->shown = d->out = d->remakes = 0;
+    for (uint64_t end = d->now + ms * 1000000ull; d->now < end; frames++) {
+        uint64_t t0 = d->now, wait = vk_acquire_wait(&d->rule);
+        VkResult r = wait ? VK_TIMEOUT : VK_NOT_READY;
+        if (d->period && d->next <= t0 + wait) {
+            if (d->next > d->now) d->now = d->next;
+            d->next = d->now + d->period, d->shown++, r = VK_SUCCESS;
+        } else d->now += wait, d->out++;
+        d->remakes += (vk_acquire_done(&d->rule, r, t0, d->now) & VK_ACQUIRE_REMAKE) != 0;
+        if (d->now < t0 + 33000000ull) d->now = t0 + 33000000ull;
+    }
+    return frames;
+}
+
+// The cases are those of mkw-recomp's test_gfx_acquire.py (MIT, 417543e1).
+static void t_acquire(Cpu *c) {
+    (void)c;
+    Shown d = {.now = 1000000000ull, .period = 8000000};
+    CHECK_EQ(shown_in(&d, 9900), 300);
+    CHECK_EQ(d.shown, 300);
+    d.next = d.now + 150000000ull;   // one slow image leaves out a few pictures only
+    CHECK(shown_in(&d, 9900) >= 295 && d.out <= 3 && !d.remakes);
+    d.period = 500000000ull;         // one every 500 ms: the game keeps its speed
+    CHECK(shown_in(&d, 9900) >= 290 && d.shown >= 18 && !d.remakes);
+    d.period = 8000000;
+    shown_in(&d, 1000);
+    CHECK_EQ(shown_in(&d, 9900), 300);
+    CHECK_EQ(d.out, 0);
+    d.period = 0;                    // none at all
+    CHECK(shown_in(&d, 9900) >= 295 && !d.shown);
+    CHECK_EQ(d.remakes, 1);
+}
+
+static void t_refused(Cpu *c) {
+    (void)c;
+    const uint64_t ms = 1000000ull, t = 9000 * ms;
+    VkRefusal f = {0};
+    CHECK_EQ(vk_refused(&f, VK_ERROR_UNKNOWN, t), VK_REFUSED_AGAIN);
+    CHECK_EQ(vk_refused(&f, VK_ERROR_SURFACE_LOST_KHR, t + 16 * ms), VK_REFUSED_SURFACE);
+    CHECK_EQ(vk_refused(&f, VK_ERROR_UNKNOWN, t + 1100 * ms), VK_REFUSED_SURFACE);   // a second of it: once
+    CHECK_EQ(vk_refused(&f, VK_ERROR_UNKNOWN, t + 1200 * ms), VK_REFUSED_AGAIN);
+    for (uint64_t at = 1300; at <= 5000; at += 100) CHECK_EQ(vk_refused(&f, VK_ERROR_UNKNOWN, t + at * ms), VK_REFUSED_AGAIN);
+    CHECK_EQ(vk_refused(&f, VK_ERROR_UNKNOWN, t + 5001 * ms), VK_REFUSED_END);
+    CHECK_EQ(vk_refused(&f, VK_ERROR_UNKNOWN, t + 9000 * ms), VK_REFUSED_AGAIN);     // another event, later
+    CHECK_EQ(vk_refused(&f, VK_ERROR_DEVICE_LOST, t + 9010 * ms), VK_REFUSED_END);
+}
+
+static VkResult g_answer;
+static int g_refusals, g_submits;
+static VKAPI_ATTR VkResult VKAPI_CALL fake_submit(VkQueue q, uint32_t n, const VkSubmitInfo2 *s, VkFence f) {
+    (void)q, (void)n, (void)s, (void)f;
+    return g_submits++ < g_refusals ? g_answer : VK_SUCCESS;
+}
+
+static VkResult submit_with(VkResult answer, int refusals) {
+    PFN_vkQueueSubmit2 real = vkQueueSubmit2;
+    VkSubmitInfo2 s = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    g_answer = answer, g_refusals = refusals, g_submits = 0;
+    vkQueueSubmit2 = fake_submit;
+    VkResult r = vk_submit(VK_NULL_HANDLE, &s, VK_NULL_HANDLE);
+    vkQueueSubmit2 = real;
+    return r;
+}
+
+static void t_submit_retry(Cpu *c) {
+    (void)c;
+    CHECK_EQ(submit_with(VK_SUCCESS, 0), VK_SUCCESS);
+    CHECK_EQ(g_submits, 1);
+    CHECK_EQ(submit_with(VK_ERROR_OUT_OF_DEVICE_MEMORY, 3), VK_SUCCESS);
+    CHECK_EQ(g_submits, 4);
+    CHECK_EQ(submit_with(VK_ERROR_OUT_OF_HOST_MEMORY, 2), VK_SUCCESS);
+    CHECK_EQ(submit_with(VK_ERROR_DEVICE_LOST, 9), VK_ERROR_DEVICE_LOST);
+    CHECK_EQ(g_submits, 1);
+}
+
 const SelfTest st_present[] = {
+    {"present-acquire", NULL, t_acquire},
+    {"present-refused", NULL, t_refused},
+    {"present-submit-retry", NULL, t_submit_retry},
     {"present-frame-link", NULL, t_frame_link},
     {"present-vrr", NULL, t_present_vrr},
     {"present-display-events", NULL, t_display_events},

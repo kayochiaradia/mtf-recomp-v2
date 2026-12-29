@@ -204,13 +204,27 @@ uv run python tools/gfx/hw_measure.py --route serve --label fifo --exe build/bin
 uv run python tools/gfx/pacing.py --group fifo=build/hw/fifo-serve/run1,build/hw/fifo-serve/run2 --group auto=...
 ```
 
+### A display that keeps the images
+
+A present waits for an image of the swapchain, the replay for the present and the game for the replay, so a display that
+is slow to give images back would slow the game. An acquire waits 100 ms at most (`vk_acquire_wait`). Past that the
+display is "late": pictures with no image are left out, without waiting, until it gives two images within 100 ms of each
+other. No image at all for three seconds makes the swapchain again, once until an image comes. The log says when it
+starts and ends (the first eight times). The rule is mkw-recomp's (MIT, 417543e1), where a laptop's display gave one
+image every 500 ms and the game ran at 0.08 of its speed. Before 2026-12-29 each acquire waited up to one second here.
+Not seen on a real display here: the rule is tested on a made-up clock (`present-acquire`).
+
 ### A swapchain refused
 
-The driver can refuse a swapchain or its images for a moment (a display mode change, another program's exclusive
-screen). `swapchain_refused` logs it once, drops the old chain and lets the next picture try again; after five seconds
-of refusals, or with the device lost, the run ends with the error as before. The surface's formats are read whole
-(`surface_format`): a list longer than the buffer answers `VK_INCOMPLETE`, which used to end the game. Tested
-2026-12-22 with five refusals put in by hand: the window opened at the sixth try, 0.43 s after the first.
+The driver can refuse the window's calls for a moment (a display mode change, another program's exclusive screen, a
+window back from minimized on an AMD driver). `swapchain_refused` answers for all of them: the surface's capabilities,
+formats and present modes, the swapchain and its images, the acquire and the present. It logs the first refusal, drops
+the swapchain and lets the next picture try again. A lost surface (`VK_ERROR_SURFACE_LOST_KHR`) is made again at once,
+and any surface once after a second of refusals. After five seconds without a picture shown, or with the device lost, the
+run ends with the error (`vk_refused`, `vk_wsi_rule.c`). The surface's formats are read whole (`surface_format`): a list
+longer than the buffer answers `VK_INCOMPLETE`, which used to end the game. Tested 2026-12-22 with five refused
+swapchains put in by hand: the window opened at the sixth try, 0.43 s after the first. The rule has its self-test
+(`present-refused`); a surface really lost has not been seen here.
 
 ### Full screen
 
@@ -498,6 +512,7 @@ The pacing on the monitor: `#frame-pacing` (a route run a side, alternating, 3 r
 |---|---|
 | `runtime/gfx/vk/vk_present_slot.c/.h` | The provider display deadlines, phase adjustment and miss accounting |
 | `runtime/gfx/vk/vk_present.c` | frame images, the present thread, window and swapchain, the frame table |
+| `runtime/gfx/vk/vk_wsi_rule.c/.h` | how long an acquire waits, and how long a refused window is tried again (`#a-swapchain-refused`) |
 | `runtime/gfx/vk/vk_present_shot.c/.h` | screenshots: which frames, the copy to the CPU, the PNG |
 | `runtime/gfx/vk/vk_framegen.c/.h`, `vk_fg_pace.c/.h` | pictures between the game's and their times (`vk-framegen.md`) |
 | `runtime/gfx/nvn/nvn_pace.c`, `nvn_window.c` | the window's 60 Hz display slots (`slot-phase`: the console's clock or following the game's present) and the texture's wait (`frame-pipeline.md#pacing`) |

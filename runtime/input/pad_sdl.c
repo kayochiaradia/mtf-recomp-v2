@@ -161,7 +161,16 @@ void hos_log(const char *fmt, ...) {
     rt_log("%s", buf);
 }
 int64_t hos_now_ns(void) { return (int64_t)plat_now_ns(); }
-int hos_sdl_init(uint32_t subsystems) { return SD(SDL_InitSubSystem, subsystems) ? 1 : 0; }
+// One reference a subsystem for the whole run. The bridge asks for SDL's audio at every try to open a DualSense's audio
+// device, and SDL counts its callers in 8 bits: after 256 tries the count wrapped and the next one started its audio over.
+// doc: docs/dev/reference/input.md#hd-rumble   (the finding is mkw-recomp's, MIT, 46427e38)
+int hos_sdl_init(uint32_t subsystems) {
+    static uint32_t held;   // this thread alone calls it, as the rest of the bridge
+    uint32_t want = subsystems & ~held;
+    if (want && !SD(SDL_InitSubSystem, want)) return 0;
+    held |= want;
+    return 1;
+}
 
 static void hd_vibrate(void *ctx, int side, const PadVibration *v) {
     (void)ctx;

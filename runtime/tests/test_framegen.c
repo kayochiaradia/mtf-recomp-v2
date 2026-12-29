@@ -140,6 +140,7 @@ static void t_fit(Cpu *c) {
     r = fit_run((FitPc){16.67, 20, 9, 0.7});           // a load's slow frames with a fast GPU: never blamed
     CHECK(r.made > 0.999);
     VkFgFit f;                                         // one hitch is not the generation's
+    CHECK(!vk_fg_retry(5000 * MS_NS, 14999 * MS_NS) && vk_fg_retry(5000 * MS_NS, 15000 * MS_NS));   // images refused memory
     vk_fg_fit_reset(&f);
     for (int i = 0; i < 600; i++) CHECK_EQ(vk_fg_fit_step(&f, i == 300 ? 80 : 16.67, 16.67, 3, 1), VK_FG_FIT_FULL);
     // A load that ends during the test is blamed on them at 60. Once they held at 82, a match that goes to 60 for a

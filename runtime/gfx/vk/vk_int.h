@@ -122,6 +122,7 @@ int vk_ctx_list_devices(void);
         if (vr_ != VK_SUCCESS) vk_die(vr_, #call, __FILE__, __LINE__);                                                 \
     } while (0)
 void vk_die(VkResult r, const char *what, const char *file, int line) __attribute__((noreturn));
+VkResult vk_submit(VkQueue queue, const VkSubmitInfo2 *sub, VkFence fence);   // vkQueueSubmit2, tried again while memory is short
 void vk_name(VkObjectType t, uint64_t h, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
 // The capability table (vk_caps.c): probe the physical device, fill caps; 0 with why when a required row fails.

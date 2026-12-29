@@ -31,6 +31,8 @@ The module inventory and lock order are in [the graphics README](../README.md).
 | `vk_spirv_prev.c/.h` | Rewrite a translated vertex module to emit a second clip position using caller-selected previous banks. |
 | `vk_vendor_lib.c/.h` | Find a vendor's files together in the installed layout. |
 | `vk_present_slot.c/.h` | The provider display grid (held phase, bound, misses), the newest-completed choice and the cost percentiles, on the host clock. |
+| `vk_wsi_rule.c/.h` | How long an acquire waits for the display and how long a refused window is tried again, pure for the self-tests. |
+| `vk_submit.c` | A queue submission, made again while the driver has no memory for it. |
 | `vk_present_shot.c/.h` | Screenshots of what is shown: the frames chosen, the copy to the CPU and the PNG. |
 | `vk_framegen.c/.h` | Make pictures between the game's last two by optical flow (`docs/dev/reference/vk-framegen.md`); its programs are in `framegen/`. |
 | `vk_fg_fit.c/.h` | Whether the GPU has time for the pictures `framegen` = `auto` makes, pure for the self-tests. |

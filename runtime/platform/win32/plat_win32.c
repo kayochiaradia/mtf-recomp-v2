@@ -20,7 +20,7 @@ _Static_assert(sizeof(CONDITION_VARIABLE) <= PLAT_SYNC_BYTES, "CONDITION_VARIABL
 // ---- threads
 // The PlatThread is the caller's (detach frees it at once); the start block is the new thread's, freed by it.
 struct PlatThread { HANDLE h; };
-typedef struct { PlatThreadFn fn; void *arg; char name[48]; } Start;
+typedef struct { PlatThreadFn fn; void *arg; size_t stack; char name[48]; } Start;
 
 // The thread's own high-resolution timer for sleeps (timer_wait), made at its first one, closed when it ends.
 static __thread HANDLE t_timer;
@@ -28,9 +28,11 @@ static __thread HANDLE t_timer;
 static DWORD WINAPI thread_entry(LPVOID p) {
     Start s = *(Start *)p;
     free(p);
+    plat_win32_stack_thread(s.stack);
     s.fn(s.arg);
     plat_win32_thread_ended(s.name);   // its CPU time stays in the run's report (plat_threads_list)
     if (t_timer) CloseHandle(t_timer);
+    plat_win32_file_thread_ended();
     return 0;
 }
 
@@ -44,6 +46,7 @@ PlatThread *plat_thread_start(PlatThreadFn fn, void *arg, size_t stack, const ch
     }
     s->fn = fn;
     s->arg = arg;
+    s->stack = stack;
     snprintf(s->name, sizeof s->name, "%s", name ? name : "");
     t->h = CreateThread(NULL, stack, thread_entry, s, stack ? STACK_SIZE_PARAM_IS_A_RESERVATION : 0, NULL);
     if (!t->h) {
@@ -285,6 +288,7 @@ static LONG CALLBACK on_exception(PEXCEPTION_POINTERS e) {
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION &&
         code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_STACK_OVERFLOW && code != EXCEPTION_PRIV_INSTRUCTION)
         return EXCEPTION_CONTINUE_SEARCH;
+    if (code == EXCEPTION_STACK_OVERFLOW && plat_win32_stack_grow()) return EXCEPTION_CONTINUE_EXECUTION;
     PlatFault f = {.pc = (uint64_t)e->ContextRecord->Rip, .os_code = code};
     if (code == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2) {
         f.write = e->ExceptionRecord->ExceptionInformation[0] == 1;
@@ -310,6 +314,7 @@ void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const Plat
 
 // ---- process
 uint32_t plat_process_id(void) { return GetCurrentProcessId(); }
+int plat_env_set(const char *name, const char *value) { return SetEnvironmentVariableA(name, value) != 0; }
 
 int plat_user_language(char *out, size_t cap) {
     wchar_t w[LOCALE_NAME_MAX_LENGTH];

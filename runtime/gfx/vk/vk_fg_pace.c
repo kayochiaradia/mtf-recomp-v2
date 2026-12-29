@@ -39,6 +39,9 @@ uint64_t vk_fg_interval(VkFgInterval *i, uint64_t t) {
 // doc: docs/dev/reference/vk-framegen.md#the-games-rate
 uint64_t vk_fg_steady(uint64_t interval, uint64_t asked) { return interval && interval < asked ? asked : interval; }
 
+// doc: docs/dev/reference/vk-framegen.md#memory   (the idea is mkw-recomp's, MIT, 4a874bac)
+int vk_fg_retry(uint64_t failed_ns, uint64_t now) { return now - failed_ns >= 10000000000ull; }
+
 uint64_t vk_fg_last_step(const VkFgInterval *i) {
     return i->count ? i->step[(i->count - 1) % (sizeof i->step / sizeof *i->step)] : 0;
 }

@@ -34,6 +34,7 @@
 #include "vk_view_pass.h"
 #include "vk_target_ahead.h"
 #include "vk_tex_prefetch.h"
+#include "vk_wsi_rule.h"
 
 enum { SLOTS = 4, MAX_IMAGES = 16, MAX_TIMES = 1 << 20 };
 
@@ -270,7 +271,7 @@ static SubmitTimes submit_all(const VkSemaphore *wait, const VkSemaphore *signal
     uint64_t request = plat_now_ns();
     plat_mutex_lock(&g_qlock);
     uint64_t locked = plat_now_ns();
-    VK_CHECK(vkQueueSubmit2(g_vk.queue, 1, &sub, g_fence));
+    VK_CHECK(vk_submit(g_vk.queue, &sub, g_fence));
     plat_mutex_unlock(&g_qlock);
     return (SubmitTimes){request, locked};
 }
@@ -331,53 +332,77 @@ static void display_status(PlatVrr declared) {
 
 // The surface's whole list: NVIDIA's can pass 64 pairs (mkw-recomp #1240), and a list cut short answers VK_INCOMPLETE.
 // 8-bit UNORM: the picture's bytes shown as they are (sRGB-encoded already).
-static VkSurfaceFormatKHR surface_format(void) {
+static VkResult surface_format(VkSurfaceFormatKHR *f) {
     uint32_t n = 0;
-    VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.pd, g_surface, &n, NULL));
+    VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.pd, g_surface, &n, NULL);
+    if (r != VK_SUCCESS) return r;
     VkSurfaceFormatKHR *all = calloc(n ? n : 1, sizeof *all);
     if (!all) rt_fatal("vk present: out of host memory");
-    VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.pd, g_surface, &n, all);
-    if (r != VK_SUCCESS && r != VK_INCOMPLETE) vk_die(r, "vkGetPhysicalDeviceSurfaceFormatsKHR", __FILE__, __LINE__);
-    VkSurfaceFormatKHR f = all[0];
+    r = vkGetPhysicalDeviceSurfaceFormatsKHR(g_vk.pd, g_surface, &n, all);
+    if (r == VK_INCOMPLETE) r = VK_SUCCESS;
+    *f = all[0];
     for (uint32_t i = 0; i < n; i++)
         if ((all[i].format == VK_FORMAT_B8G8R8A8_UNORM || all[i].format == VK_FORMAT_R8G8B8A8_UNORM) &&
             all[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            f = all[i];
+            *f = all[i];
             break;
         }
     free(all);
-    return f;
+    return r;
 }
 
-// The window's state can refuse a swapchain for a moment (a mode change, another program's exclusive screen): the next
-// picture tries again, for five seconds (a monitor can take two to change its mode). The idea is totk-pc-recomp's (MIT, 29d8084).
+// The window's surface, made for the first time or again after the driver lost it. 0: why has the reason.
+static int surface_make(char *why, size_t cap) {
+    uint64_t surf = 0;
+    if (!g_win || !plat_window_vk_surface(g_win, g_vk.inst, (void *)vkGetInstanceProcAddr, &surf, why, cap)) return 0;
+    g_surface = (VkSurfaceKHR)surf;
+    return 1;
+}
+
+// The window's state can refuse its calls for a moment (a mode change, another program's exclusive screen, a window back
+// from minimized on some drivers): the next picture tries again, for five seconds, with a new surface where the old one
+// is lost. The idea is totk-pc-recomp's (MIT, 29d8084), for every call SavageWindRecomp's (MIT, bcb17bc).
 // doc: docs/dev/reference/vk-present.md#a-swapchain-refused
+static VkRefusal g_refusal;   // forgotten when a picture is shown
+
 static int swapchain_refused(VkResult r, const char *what) {
-    static uint64_t since;
-    if (r == VK_SUCCESS) return since = 0, 0;
-    uint64_t now = plat_now_ns();
-    int first = !since;
-    if (first) since = now;
-    if (r == VK_ERROR_DEVICE_LOST || now - since > 5000000000ull) vk_die(r, what, __FILE__, __LINE__);
+    if (r == VK_SUCCESS) return 0;
+    int first = !g_refusal.since;
+    VkRefused then = vk_refused(&g_refusal, r, plat_now_ns());
+    if (then == VK_REFUSED_END) vk_die(r, what, __FILE__, __LINE__);
     if (first) rt_log("vk present: %s: %s: tried again at the next picture", what, vk_result_name(r));
     __atomic_store_n(&g_swap_latency, 0, __ATOMIC_RELEASE);
-    swapchain_drop(g_swap);
-    g_swap = VK_NULL_HANDLE;
+    swapchain_destroy();
+    if (then == VK_REFUSED_SURFACE) {
+        static int said;
+        if (said++ < 8) rt_log("vk present: the window's surface is made again (%s)", vk_result_name(r));
+        vkDestroySurfaceKHR(g_vk.inst, g_surface, NULL);
+        g_surface = VK_NULL_HANDLE;   // swapchain_make asks for the new one
+    }
     return 1;
 }
 
 static int swapchain_make(void) {
     VkSurfaceCapabilitiesKHR sc;
-    VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.pd, g_surface, &sc));
+    char refused[256] = "";
+    if (!g_surface && !surface_make(refused, sizeof refused)) {
+        static int said;
+        if (said++ < 4) rt_log("vk present: no surface for the window (%s)", refused);
+        return !swapchain_refused(VK_ERROR_INITIALIZATION_FAILED, "the window's surface");
+    }
+    if (swapchain_refused(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_vk.pd, g_surface, &sc),
+                          "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) return 0;
     int ww, wh;
     plat_window_size(g_win, &ww, &wh);
     VkExtent2D ex = sc.currentExtent.width != UINT32_MAX ? sc.currentExtent : (VkExtent2D){(uint32_t)ww, (uint32_t)wh};
     if (!ex.width || !ex.height) return 0;   // minimized
     if (g_swap) device_idle();
-    VkSurfaceFormatKHR f = surface_format();
+    VkSurfaceFormatKHR f;
+    if (swapchain_refused(surface_format(&f), "vkGetPhysicalDeviceSurfaceFormatsKHR")) return 0;
     VkPresentModeKHR pm[16];
     uint32_t np = 16;
-    VK_CHECK(vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.pd, g_surface, &np, pm));
+    VkResult modes = vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.pd, g_surface, &np, pm);
+    if (swapchain_refused(modes == VK_INCOMPLETE ? VK_SUCCESS : modes, "vkGetPhysicalDeviceSurfacePresentModesKHR")) return 0;
     int want = __atomic_load_n(&g_o.present_mode, __ATOMIC_RELAXED);
     const char *why;
     g_display = plat_window_display(g_win);
@@ -487,13 +512,11 @@ static void window_open(const Slot *s) {
     if (fixed) plat_window_resize(g_win, w, h, 1);   // the player's size: kept in pixels across a monitor's scale
     rt_log("vk present: window-size %s: the window's drawable area asked for is %dx%d (the work area allows %dx%d)",
            size, w, h, aw, ah);
-    uint64_t surf = 0;
-    if (!plat_window_vk_surface(g_win, g_vk.inst, (void *)vkGetInstanceProcAddr, &surf, why, sizeof why)) {
+    if (!surface_make(why, sizeof why)) {
         rt_say("vk present: no Vulkan surface for the window (%s): off-screen", why);
         plat_window_close(g_win), g_win = NULL, g_o.window = 0;
         return;
     }
-    g_surface = (VkSurfaceKHR)surf;
     VkBool32 ok = VK_FALSE;
     vkGetPhysicalDeviceSurfaceSupportKHR(g_vk.pd, g_vk.qfam, g_surface, &ok);
     if (!ok) {
@@ -805,6 +828,25 @@ static SubmitTimes compose(const Slot *s, Group *g, uint64_t *transferred) {
     return submit_all(g_acquired, done, g->n);
 }
 
+// What the display's answer to an acquire changes, said a few times a run. 1: the swapchain is to be made again.
+// doc: docs/dev/reference/vk-present.md#a-display-that-keeps-the-images
+static VkAcquireRule g_acquire;
+
+static int acquire_noted(VkResult r, uint64_t t0, uint64_t t1) {
+    static int said;
+    uint64_t began = g_acquire.began, since = g_acquire.since ? g_acquire.since : t0;
+    int what = vk_acquire_done(&g_acquire, r, t0, t1);
+    if (what & VK_ACQUIRE_LATE && said < 8)
+        rt_log("vk present: the display kept the window's images %.0f ms: pictures are left out until it gives them back, "
+               "the game goes on", (t1 - t0) / 1e6);
+    if (what & VK_ACQUIRE_BACK && said++ < 8)
+        rt_log("vk present: the display gives images again after %.1f s, %u pictures left out", (t1 - began) / 1e9,
+               g_acquire.skipped);
+    if (what & VK_ACQUIRE_REMAKE)
+        rt_log("vk present: no image from the display for %.1f s: the swapchain is made again", (t1 - since) / 1e9);
+    return what & VK_ACQUIRE_REMAKE;
+}
+
 static Slot *show(Slot *s, int repeat, uint64_t session, ShowTimes *times) {
     if (!g_swap && !swapchain_make()) {
         if (FRAME_LINK_ON()) display_event(s, "no-swapchain", plat_now_ns(), 0);
@@ -812,9 +854,11 @@ static Slot *show(Slot *s, int repeat, uint64_t session, ShowTimes *times) {
     }
     Group g = {.n = 1};
     uint64_t start = plat_now_ns();
-    VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, 1000000000ull, g_acquired[0], VK_NULL_HANDLE, &g.image[0]);
+    VkResult r = vkAcquireNextImageKHR(g_vk.dev, g_swap, vk_acquire_wait(&g_acquire), g_acquired[0], VK_NULL_HANDLE,
+                                       &g.image[0]);
     uint64_t acquired = plat_now_ns();
     times->acquire = acquired - start;
+    int remake = (r >= 0) && acquire_noted(r, start, acquired);   // a refusal says nothing of the display's pace
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
         if (r == VK_SUBOPTIMAL_KHR) {   // the acquire signalled: present nothing this time, let it be waited on
             begin();
@@ -827,9 +871,10 @@ static Slot *show(Slot *s, int repeat, uint64_t session, ShowTimes *times) {
     }
     if (r == VK_TIMEOUT || r == VK_NOT_READY) {
         if (FRAME_LINK_ON()) display_event(s, "acquire-missed", plat_now_ns(), 0);
+        if (remake) swapchain_make();
         return s;
     }
-    if (r != VK_SUCCESS) vk_die(r, "vkAcquireNextImageKHR", __FILE__, __LINE__);
+    if (swapchain_refused(r, "vkAcquireNextImageKHR")) return s;
     if (session) s = wait_picture(s, session);
     uint64_t ready = session ? plat_now_ns() : acquired;
     if (!repeat) generate(s, &g, times);
@@ -852,8 +897,9 @@ static Slot *show(Slot *s, int repeat, uint64_t session, ShowTimes *times) {
                "queue lock %.2f, submit %.2f", (unsigned long long)s->frame, repeat ? " repeat" : "",
                times->compose / 1e6, (transferred - made) / 1e6, (submit.request - transferred) / 1e6,
                (submit.locked - submit.request) / 1e6, (submitted - submit.locked) / 1e6);
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) g_refusal = (VkRefusal){0};
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_make();
-    else if (r != VK_SUCCESS) vk_die(r, "vkQueuePresentKHR", __FILE__, __LINE__);
+    else swapchain_refused(r, "vkQueuePresentKHR");
     return s;
 }
 
@@ -1127,6 +1173,7 @@ static void present_main(void *arg) {
 
 int vk_present_init(const VkPresentOptions *o) {
     vk_latency_reset();
+    g_acquire = (VkAcquireRule){0}, g_refusal = (VkRefusal){0};
     g_o = *o;
     __atomic_store_n(&g_vrr_want, vk_vrr_parse(cfg_str("vrr")), __ATOMIC_RELEASE);
     g_vrr = PLAT_VRR_UNKNOWN;

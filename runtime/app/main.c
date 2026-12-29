@@ -104,6 +104,12 @@ static void on_fatal(const char *msg) {
     kern_exit_process(70, "fatal runtime error");
 }
 
+// doc: docs/dev/reference/memory.md#a-stack-that-cannot-grow
+static void on_stack_wait(int ms, uint64_t unused, int given) {
+    rt_log("memory: the PC had none for a thread's stack for %d ms (%llu KiB of it unused): %s", ms,
+           (unsigned long long)(unused >> 10), given ? "then gave it" : "the game cannot go on");
+}
+
 static int on_fault_retry(const PlatFault *f) {  return mem_fault_retry(f->addr); }
 
 static void write_calls(void) {
@@ -401,6 +407,7 @@ int mtf_main(int argc, char **argv) {
     plat_sleep_precise(cfg_bool("precise-wait"));   // the frame-pacing waits (kernel.md#sleeping-until-a-deadline)
     rt_set_fatal_hook(on_fatal);
     plat_fault_hooks(on_fault_retry, kern_fault_crash);
+    plat_stack_hook(on_stack_wait);
     kern_set_exit_hook(on_exit_report);
     watchdog_start((uint64_t)cfg_int("timeout"), (uint64_t)cfg_int("hang"));
     if (cfg_bool("fnprof")) fnprof_enable();

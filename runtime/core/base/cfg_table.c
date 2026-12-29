@@ -463,10 +463,10 @@ static const CfgOption OPTIONS[] = {
      "reserve guest memory as adjacent 16 MiB host reservations on Windows to shorten GPU pool "
         "imports (memory.md#bounded-reservations)",
      77, 0, NULL},
-    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "2", 0, 3,
-     "pool import policy: 0 on creation, 1 defer GPU-only pools, 2 import CPU-visible pools on a "
-        "helper, 3 stage CPU reads into early mirrors and import only for direct access where possible "
-        "(vk-memory.md#staging-mirrors)",
+    {"vk-pools-lazy", "MTF_VK_POOLS_LAZY", CFG_INT, "1", 0, 3,
+     "pool import policy: 0 on creation, 1 defer GPU-only pools (default), 2 import CPU-visible pools "
+        "on a helper, 3 stage CPU reads into early mirrors and import only for direct access where "
+        "possible (vk-memory.md#staging-mirrors)",
      74, 1, NULL},
     {"vk-unwritten-inputs", "MTF_VK_UNWRITTEN_INPUTS", CFG_BOOL, "1", 0, 1,
      "a fragment or passthrough geometry input no earlier stage writes reads (0, 0, 0, 1), as on the "

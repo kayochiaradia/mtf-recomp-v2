@@ -243,6 +243,9 @@ static void ensure_alt_stack(void) {
     sigaltstack(&ss, NULL);
 }
 
+void plat_stack_hook(void (*said)(int ms, uint64_t unused, int given)) { (void)said; }
+int plat_env_set(const char *name, const char *value) { return !(value ? setenv(name, value, 1) : unsetenv(name)); }
+
 void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const PlatFault *f)) {
     g_retry = retry;
     g_crash = crash;

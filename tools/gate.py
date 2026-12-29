@@ -396,7 +396,8 @@ def runtime_stage() -> bool:
     exe = ROOT / "build" / "bin" / (toolchain.BUILD if os.name == "nt" else f"linux-{toolchain.BUILD}") / exe_name
     behind = ["--window-focus", "0"]   # a window never takes the keyboard (docs/dev/reference/window.md#the-focus)
     # on a PC below x86-64-v3 the self-tests refuse with exit 4 and say what the processor lacks: no build runs there
-    ok = run("selftest", [str(exe), "--selftest", *behind, "--timeout", "60"], timeout=180)
+    # The whole suite takes 57 to 61 s here (351 tests, 2026-12-29): 90 s still ends a hang.
+    ok = run("selftest", [str(exe), "--selftest", *behind, "--timeout", "90"], timeout=180)
     replay = [str(exe), "--selftest=gfx-vk-replay", "--vk-validation", "1", *behind, "--timeout", "60"]
     ok &= run("vk replay under validation", replay, timeout=120)
     # the link-only mode from a copy of the runtime kit, and the installation's folders (build.md)

@@ -26,6 +26,7 @@
 
 // ---- shared libraries
 void *plat_lib_open(const char *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
+void *plat_lib_open_system(const char *name) { return plat_lib_open(name); }
 void *plat_lib_sym(void *lib, const char *name) { return lib ? dlsym(lib, name) : NULL; }
 void plat_lib_close(void *lib) {
     if (lib) dlclose(lib);

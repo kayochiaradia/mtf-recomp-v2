@@ -223,7 +223,7 @@ void vk_pool_made(const GfxPool *p) {
                  !direct && lo == p->mem && hi == p->mem + p->size;
     // Of the game's pools the CPU cannot access, only its GPU buffers' has these flags: the helper imports it early.
     // Not with whole host reservations: its pages, committed that soon, lengthen the walk of every later import.
-    int buffers = lazy >= 2 && cfg_bool("vk-pool-run-break") &&
+    int buffers = lazy && cfg_bool("vk-pool-run-break") &&
                   p->flags == (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED |
                                NVN_MEMORY_POOL_FLAGS_COMPRESSIBLE);
     int imp = copy || !lazy                                      ? IMP_DONE

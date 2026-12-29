@@ -114,6 +114,9 @@ static void work(void *p) { (void)p; for (int i = 0; i < 1000; i++) sink = hot(1
 static void quit(void *p) { (void)p; plat_exit(9); }
 void plat_win32_thread_ended(const char *n) { (void)n; }
 void plat_linux_thread_ended(const char *n) { (void)n; }
+void plat_win32_file_thread_ended(void) {}
+void plat_win32_stack_thread(size_t reserved) { (void)reserved; }
+int plat_win32_stack_grow(void) { return 0; }
 int main(int argc, char **argv) {
     (void)argv;
     PlatThread *t[4];

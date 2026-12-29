@@ -55,6 +55,16 @@ which also gives its spare upload chunks back at each try). The caller keeps its
 lock the other memory SVCs wait too. The dispatch tables' commit (`cpu/dispatch.c`) and `malloc` do not wait. The method
 is totk-pc-recomp's `oom.c`. Not seen on a real shortage yet: the self-tests refuse requests on purpose.
 
+### A stack that cannot grow
+
+Windows commits a thread's stack page by page as it is used (a guest thread reserves 256 MiB). Out of commit, it raises a
+stack overflow with the stack nearly unused, and no request of ours was refused, so the wait above never sees it. The
+fault handler asks `plat_win32_stack_grow` first: when the reservation still has room and the refusal is for want of
+memory, it waits for up to five seconds and lets the thread go on, with one log line. A stack really used up goes to the
+crash report at once. Each thread keeps 32 KiB for the exception itself (`SetThreadStackGuarantee`), without which some
+PCs end the process with no report. From mkw-recomp (MIT, a6734383, 5b210b4e). `tests/test_win32_stack.py` runs it
+against Windows under a job's memory limit.
+
 ### Bounded reservations
 
 On Windows, `--vk-pool-run-break 1` (the default since 2026-12-22) reserves each fixed guest region at start as adjacent private reservations of

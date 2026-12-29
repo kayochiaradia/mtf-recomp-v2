@@ -280,6 +280,9 @@ drivers): Steam's virtual gamepad (28DE:11FF) is dropped unless `SDL_GAMECONTROL
 set, which Steam sets only for a game it starts, together with `SDL_GAMECONTROLLER_IGNORE_DEVICES` naming the real
 controllers, which SDL then drops. Either way one of the two is seen. Not run with Steam open (`docs/tested`).
 
+RenHDrum's bridge asks SDL for its audio at every try to open a DualSense's audio device (each few seconds while a wired one
+shows none). SDL counts its callers in 8 bits, so after 256 tries it would start its audio over: `hos_sdl_init` asks once.
+
 ### HD rumble's page
 
 RenHDrum keeps its own options (how it plays each family: the Switch Pro Controller's Bluetooth mode, the DualSense's

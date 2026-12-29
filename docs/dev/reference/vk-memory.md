@@ -444,14 +444,42 @@ the pool is made, at every value):
 | Value | A pool the CPU cannot access (`CPU_NO_ACCESS`) | A pool the CPU can access |
 |---|---|---|
 | 0 (as before 2026-12-08) | when made, on the game's thread | when made, on the game's thread |
-| 1 | when a command first addresses it as a buffer (the replay thread) | when made, on the game's thread |
-| 2 (the default) | as 1 | by the helper thread `vk-pool-import`, in the order the game made them; at its first use if that comes first |
+| 1 (the default) | when a command first addresses it as a buffer (the replay thread) | when made, on the game's thread |
+| 2 (the default from 2026-12-11 to 2026-12-29) | as 1 | by the helper thread `vk-pool-import`, in the order the game made them; at its first use if that comes first |
 | 3 | as 1 | [stage read-only data](#staging-mirrors) where possible, otherwise use the helper |
 
-One exception to the first column, with 2 and 3 and `vk-pool-run-break 1`: a pool with exactly `CPU_NO_ACCESS | GPU_CACHED | COMPRESSIBLE`
+One exception to the first column, with 1 to 3 and `vk-pool-run-break 1`: a pool with exactly `CPU_NO_ACCESS | GPU_CACHED | COMPRESSIBLE`
 (`0xa1`) goes to the helper when made. On the way to a stadium match (2026-12-22) one pool of 271 without CPU access
 had these flags, 64 MiB made at the start, and it was the only one of them a command addressed as a buffer: imported at
 that first use it took 13.45 ms of the replay thread in the court's first frame.
+
+#### Bytes lost in an import
+
+On Windows, a byte the CPU writes while the driver imports that memory (`VK_EXT_external_memory_host`) can be lost:
+super-odyssey-pc-recomp found it (MIT, bdcde23, `tools/test_memory_import.c`), always the first byte of a 4 KiB page,
+with NVIDIA's and AMD's drivers. Its test run here on 2026-12-29 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, 3 GiB,
+16 threads writing without a pause): 9 bytes lost in 44 imports over 30 s, all while an import ran; none in 10 s without
+imports. With 2 the game has its pool back, and may be writing into it, while the helper imports it. Nothing seen in the
+game has been traced to this, and no lost byte has been looked for in it.
+
+So since that day the default is 1: a pool the CPU can access is imported before `nvnMemoryPoolInitialize` returns.
+The pools still imported later are ones the game's CPU cannot write. Modes 2 and 3 keep the fault and stay for
+comparing. What 2 was made for, the long imports of a court load, is mostly gone with `vk-pool-run-break`: the imports
+of a run take 0.2 to 0.4 s in all, not 4 to 6. Compared that day, two runs each in the order 2, 1, 1, 2 (off-screen,
+60 fps, `r32/court.txt`: the title, the menu, the entrance of a stadium match, 48 s, 1.1.1, the lot on `712d584`):
+
+| | 2, two runs | 1, two runs |
+|---|---|---|
+| Interval after 50 s of the clock, median | 16.67 / 16.67 ms | 16.67 / 16.67 ms |
+| p99 | 17.16 / 16.93 ms | 17.05 / 17.10 ms |
+| Intervals over 20 ms | 13 / 4 | 10 / 12 |
+| Longest at the match's entrance | 49 / 94 ms | 41 / 59 ms |
+| Longest at the opening (frame 217) | under 33 ms | 71 / 64 ms |
+
+With `frame-rate-cap` 165, one run each of 60 s: the court gave the same intervals (median 6.06 ms, longest 16.9 and
+16.8 ms), and the longest at the opening was 79 ms with 1 and 17 ms with 2.
+
+The cost is that one pause at the opening. Not compared: other routes, other GPUs, Linux.
 
 An earlier version's `vk-pools-lazy = true` reads as 1 and `false` as 0 (`settings.md#old-types`).
 
@@ -473,7 +501,7 @@ With 2, recording the transfer took 51.11 and 50.69 ms on the slow frame. The lo
 import in each run took 51.97 and 51.88 ms. This is consistent with driver contention, but the aggregate
 import maximum has no timestamp tying it to a particular frame. With 1 and 0 the delay also affected
 repeated pictures. With copy mode the largest recording interval reached 185 ms and uploads reached
-9,440 MiB over the run. None of these alternatives shortened this transition. The default stays at 2.
+9,440 MiB over the run. None of these alternatives shortened this transition.
 
 **Preparing pages before import.** With 2, the helper reads one byte per 4 KiB page before calling
 the driver for a pool with exactly `CPU_CACHED | GPU_UNCACHED`. These pages are already committed.
@@ -561,7 +589,7 @@ replay thread:
 - The end of the run and a restart of the back end stop the helper after the import it is in and join it, before the
   table is freed (`vk_pool_destroy`). The thread counts as one of the back end's own (`vk_sync_thread_mark`): a fatal
   error in an import ends the run without waiting for itself.
-- With 0 and 1 nothing of this runs: 1 imports a pool at its first use under the lock, exactly as before.
+- With 0 nothing of this runs. With 1 only the `0xa1` pool goes to the helper.
 
 The end of the run says what happened, for 1 and 2:
 
@@ -569,7 +597,7 @@ The end of the run says what happened, for 1 and 2:
 vk pool: N pools the CPU cannot access (... MiB) were not imported when made; N of them (... MiB) were imported when a command first addressed them as buffers
 vk pool: the imports at a first use took ... ms of the threads that first used the pools (in the game, the replay thread), ... ms the longest
 vk pool: helper read one byte per page of N pools before import in ... ms
-vk pool: background import (vk-pools-lazy 2): N pools the CPU can access (... MiB) were given to the helper when made; it imported N (... MiB) in ... ms of the driver's time (... ms the longest); N (... MiB) were imported at their first use before it reached them; N were finalized before either; N still waited at the end. N waits for an import in progress, ... ms in all, ... ms the longest
+vk pool: background import (vk-pools-lazy 2): N pools (... MiB) were given to the helper when made; it imported N (... MiB) in ... ms of the driver's time (... ms the longest); N (... MiB) were imported at their first use before it reached them; N were finalized before either; N still waited at the end. N waits for an import in progress, ... ms in all, ... ms the longest
 ```
 
 The helper reports page preparation separately from driver time. The final imported byte count sums live
@@ -904,7 +932,7 @@ after that job, which reads the pool in place, as before.
 `--vk-mirror-ahead 0|1` (`MTF_VK_MIRROR_AHEAD`, default 0; a switch under Advanced, GPU memory, applies at the next
 start) makes and fills a few mirrors at each present before a job reads them with `use` or `lazy` (`#mirror-ahead`).
 
-`--vk-pools-lazy 0|1|2|3` (`MTF_VK_POOLS_LAZY`, default 2, under Advanced, GPU memory). Mode 1 imports a
+`--vk-pools-lazy 0|1|2|3` (`MTF_VK_POOLS_LAZY`, default 1, under Advanced, GPU memory). Mode 1 imports a
 pool without CPU access at the first command that addresses it as a buffer; 0 imports every pool when it is made, as
 before 2026-12-08. Mode 2 adds the helper thread (`#lazy-import`). Mode 3 adds `#staging-mirrors`. A bare
 `--vk-pools-lazy` is 1, and an old settings file's `true`/`false` reads as 1/0.
@@ -997,7 +1025,7 @@ its GPU window range out again (`#textures-given-back`); 0 keeps both to the end
 - Copy mode uploads a lot (15.9 GB in 85 s on the route): the court runs at ~50 fps on the PC measured.
 - GPU memory past the mirrors' budget is not evicted: further pools are read in place (`ARCHITECTURE.md` section 8's
   eviction order is not written).
-- `--vk-pools-lazy 2` (the default) failed its pre-set rule by one frame and is measured on one route, one GPU
+- `--vk-pools-lazy 2` can lose bytes the game writes (`#bytes-lost-in-an-import`), failed its pre-set rule by one frame and is measured on one route, one GPU
   (`#lazy-import`). A pool the helper has not reached is imported by its first use on the replay thread,
   as with 1; how many that leaves on a load is what the end line counts.
 - A pool finalized while it waits for the helper keeps its ticket in the queue until the helper reaches it and

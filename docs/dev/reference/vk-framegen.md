@@ -81,6 +81,12 @@ made pictures are dropped and the game's is shown alone, at once. The pair also 
 Split screen needs nothing of its own: each block finds its motion in the picture, so the two views move separately, and
 the pixels along the border choose between both sides' vectors.
 
+### Memory
+
+The images for a picture size are made when it is first shown. Where the GPU has no room for them the game's own frames
+are shown, and they are asked for again every ten seconds (`vk_fg_retry`): a card that was full while a court loaded is
+not always full. The idea is mkw-recomp's (MIT, 4a874bac). Not seen on a full card.
+
 ## What the console does
 
 It shows each picture of the game for one or two refreshes of a 60 Hz display.

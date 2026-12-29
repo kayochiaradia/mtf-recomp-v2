@@ -1356,7 +1356,7 @@ pub static ROWS: &[Row] = &[
         help: "setting.vk-pools-lazy.help",
         kind: Kind::Choice,
         ty: Type::Int,
-        default: "2",
+        default: "1",
         min: 0,
         max: 3,
         choices: &[

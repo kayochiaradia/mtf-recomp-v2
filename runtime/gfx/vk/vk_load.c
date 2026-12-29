@@ -27,7 +27,7 @@ int vk_load_global(char *why, unsigned cap) {
 #else
     static const char *const names[] = {"libvulkan.so.1", "libvulkan.so", NULL};
 #endif
-    for (int i = 0; names[i] && !g_lib; i++) g_lib = plat_lib_open(names[i]);
+    for (int i = 0; names[i] && !g_lib; i++) g_lib = plat_lib_open_system(names[i]);
     if (!g_lib) {
         snprintf(why, cap, "no Vulkan loader on this PC (%s): install the GPU's driver", names[0]);
         return 0;

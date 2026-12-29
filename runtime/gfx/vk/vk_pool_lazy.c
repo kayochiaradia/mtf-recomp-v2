@@ -1,9 +1,11 @@
 // Imports not made when the pool was (--vk-pools-lazy): 0 imports a pool when the game makes it, on the game's thread;
-// 1 defers the pools the CPU cannot access to the first command that addresses them as a buffer; 2 (default) also
+// 1 (default) defers the pools the CPU cannot access to the first command that addresses them as a buffer, and imports
+// the others as 0 does, before the game can write into them: on Windows an import can lose a byte written meanwhile
+// (doc: docs/dev/reference/vk-memory.md#bytes-lost-in-an-import); 2 also
 // gives the pools the CPU can access to the helper thread (vk_pool_import.c) in creation order, or imports them at
 // their first use if that comes first; 3 stages eligible pools from the CPU through the job arena until a direct use.
 // The driver holds every page of an import in RAM, and most pools the CPU cannot access are storage of render targets
-// and textures, which exist as images and are never addressed as buffers. In 2 and 3 the lock is let go around page
+// and textures, which exist as images and are never addressed as buffers. In 1 to 3 the lock is let go around page
 // preparation and the driver's import; the pool is IMP_BUSY meanwhile, and a first use or a finalize of it waits
 // (g_import_cond) for the end. A pool is imported once, and never used before its import ended. The counts and the
 // end lines are here too. doc: docs/dev/reference/vk-memory.md#lazy-import
@@ -74,13 +76,12 @@ static void hold_here(void) {   // g_pool_lock held
 }
 
 // A live deferred pool is imported by the helper or at first direct use. g_pool_lock held on entry and return.
-// With vk-pools-lazy 2 or 3 it is let go around the driver's import (m is IMP_BUSY meanwhile), otherwise kept
-// (vk-pools-lazy 1 imports at the first use under the lock). m is stale afterwards.
+// It is let go around the driver's import (m is IMP_BUSY meanwhile). m is stale afterwards.
 void vk_pool_import_now(Import *m, int helper) {
     uint8_t *lo = m->lo;
     uint64_t n = (uint64_t)(m->hi - m->lo), id = m->id, serial = m->serial;
     uint32_t flags = m->flags;
-    int was = m->imp, unlocked = g_lazy >= 2;
+    int was = m->imp, unlocked = g_lazy >= 1;
     int prefault = helper && m->prefault;
     m->imp = IMP_BUSY;
     if (helper && g_hold && serial == g_hold) hold_here();
@@ -182,7 +183,7 @@ void vk_pool_lazy_end(void) {
         rt_log("vk pool: helper read one byte per page of %llu pools before import in %.2f ms",
                (unsigned long long)c.prepared, c.prep_ns / 1e6);
     if (c.queued)
-        rt_log("vk pool: background import (vk-pools-lazy %d): %llu pools the CPU can access (%.1f MiB) were given to "
+        rt_log("vk pool: background import (vk-pools-lazy %d): %llu pools (%.1f MiB) were given to "
                "the helper when made; it imported %llu (%.1f MiB) in %.1f ms of the driver's time (%.2f ms the "
                "longest); %llu (%.1f MiB) were imported at their first use before it reached them; %llu were "
                "finalized before either; %llu still waited at the end. %llu waits for an import in progress, %.2f ms "

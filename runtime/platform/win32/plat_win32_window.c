@@ -29,6 +29,7 @@
 
 // ---- shared libraries
 void *plat_lib_open(const char *name) { return (void *)LoadLibraryA(name); }
+void *plat_lib_open_system(const char *name) { return (void *)LoadLibraryExA(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32); }
 void *plat_lib_sym(void *lib, const char *name) { return lib ? (void *)(uintptr_t)GetProcAddress((HMODULE)lib, name) : NULL; }
 void plat_lib_close(void *lib) {
     if (lib) FreeLibrary((HMODULE)lib);

@@ -66,11 +66,14 @@ static void fault_report(void) {
 }
 
 void vk_die(VkResult r, const char *what, const char *file, int line) {
-    if (r == VK_ERROR_DEVICE_LOST) fault_report();
-    if (r == VK_ERROR_DEVICE_LOST)
-        rt_fatal("vk: the GPU was lost (%s at %s:%d): the driver reset the device; the log above has the last "
-                 "submissions. Update the GPU driver; if it repeats, run with --vk-validation 1 and report the log",
-                 what, file, line);
+    // AMD's Windows driver answers UNKNOWN once it reset a hung GPU (mkw-recomp c5c2fce4).
+    if (r == VK_ERROR_UNKNOWN) rt_log("vk: %s failed with VK_ERROR_UNKNOWN: treated as a lost GPU", what);
+    if (r == VK_ERROR_DEVICE_LOST || r == VK_ERROR_UNKNOWN) {
+        fault_report();
+        rt_fatal("vk: the GPU was lost (%s: %s at %s:%d): the driver reset the device; the log above has the last "
+                 "submissions. Restart the PC: a driver can keep failing after a reset until then. If it repeats, update "
+                 "the GPU driver, run with --vk-validation 1 and report the log", what, vk_result_name(r), file, line);
+    }
     rt_fatal("vk: %s failed with %s (%d) at %s:%d", what, vk_result_name(r), (int)r, file, line);
 }
 
@@ -148,6 +151,27 @@ static int add_extensions(const char **ext, uint32_t *count, const char **extra,
     return 1;
 }
 
+// An overlay's or recorder's broken layer can make vkCreateInstance fail: tried once more without any layer, the
+// environment put back. doc: docs/dev/reference/vk-backend.md#device
+static VkResult instance_without_layers(const VkInstanceCreateInfo *ci, VkResult first) {
+    static const char DISABLE[] = "VK_LOADER_LAYERS_DISABLE";
+    char before[512] = "";
+    const char *set = getenv(DISABLE);
+    if (set) snprintf(before, sizeof before, "%s", set);
+    rt_log("vk: vkCreateInstance failed (%s); the layers on this PC:", vk_result_name(first));
+    uint32_t n = 0;
+    vkEnumerateInstanceLayerProperties(&n, NULL);
+    VkLayerProperties *l = calloc(n ? n : 1, sizeof *l);
+    if (l && vkEnumerateInstanceLayerProperties(&n, l) >= 0)
+        for (uint32_t i = 0; i < n; i++) rt_log("vk:   %s (%s)", l[i].layerName, l[i].description);
+    free(l);
+    if (!plat_env_set(DISABLE, "~all~")) return first;
+    VkResult r = vkCreateInstance(ci, NULL, &g_vk.inst);
+    plat_env_set(DISABLE, set ? before : NULL);
+    if (r == VK_SUCCESS) rt_say("vk: Vulkan started only without other programs' layers (overlays, recorders): the log lists them");
+    return r;
+}
+
 static int make_instance(const VkCtxOptions *o, const DlssExtensions *ngx, char *why, unsigned cap) {
     uint32_t api = 0;
     vkEnumerateInstanceVersion(&api);
@@ -193,6 +217,7 @@ static int make_instance(const VkCtxOptions *o, const DlssExtensions *ngx, char 
         g_vk.inst = VK_NULL_HANDLE;
         return make_instance(o, ngx, why, cap);
     }
+    if (r != VK_SUCCESS && !nlay && r != VK_ERROR_OUT_OF_HOST_MEMORY) r = instance_without_layers(&ci, r);
     if (r != VK_SUCCESS) {
         snprintf(why, cap, "vkCreateInstance failed: %s", vk_result_name(r));
         return 0;

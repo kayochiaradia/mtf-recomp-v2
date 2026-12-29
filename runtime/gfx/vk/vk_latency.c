@@ -23,7 +23,7 @@ void vk_latency_submit(VkQueue queue, FrameLink link, VkSubmitInfo2 *sub, VkFenc
         submitted = link.frame;
         sub->pNext = &tag;
     }
-    VK_CHECK(vkQueueSubmit2(queue, 1, sub, fence));
+    VK_CHECK(vk_submit(queue, sub, fence));
     if (tagged) sub->pNext = tag.pNext;
 }
 

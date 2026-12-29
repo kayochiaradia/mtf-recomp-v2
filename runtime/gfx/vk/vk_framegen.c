@@ -26,6 +26,7 @@ static struct {
     VkPostImage found[LEVELS], smooth[LEVELS];   // vectors before and after the median
     VkPostImage made[VK_FG_MAX - 1];
     uint32_t w, h, failed_w, failed_h;
+    uint64_t failed_ns;
     VkFormat fmt;
     unsigned cur, sets;
     int tried, ready, have_last, compared;
@@ -114,7 +115,7 @@ static uint32_t up(uint32_t n, uint32_t by) { return (n + by - 1) / by; }
 // The images for this picture size. The present thread waits for each of its submissions, so the old ones are free.
 static int images(VkCommandBuffer cb, const VkFgPicture *p) {
     if (fg.w == p->w && fg.h == p->h && fg.fmt == p->fmt) return 1;
-    if (fg.failed_w == p->w && fg.failed_h == p->h) return 0;
+    if (fg.failed_w == p->w && fg.failed_h == p->h && !vk_fg_retry(fg.failed_ns, plat_now_ns())) return 0;
     free_images();
     fg.have_last = 0;
     const VkImageUsageFlags work = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
@@ -133,8 +134,10 @@ static int images(VkCommandBuffer cb, const VkFgPicture *p) {
         ok = vk_post_make(&fg.made[i], p->w, p->h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     if (!ok) {
         free_images();
-        fg.failed_w = p->w, fg.failed_h = p->h;
-        rt_say("vk framegen: no GPU memory for %ux%u: the game's own frames are shown", p->w, p->h);
+        // said once per size: it is tried again every ten seconds. doc: docs/dev/reference/vk-framegen.md#memory
+        if (fg.failed_w != p->w || fg.failed_h != p->h)
+            rt_say("vk framegen: no GPU memory for %ux%u: the game's own frames are shown until there is", p->w, p->h);
+        fg.failed_w = p->w, fg.failed_h = p->h, fg.failed_ns = plat_now_ns();
         return 0;
     }
     for (int i = 0; i < 2; i++) {
@@ -146,6 +149,7 @@ static int images(VkCommandBuffer cb, const VkFgPicture *p) {
         vk_post_start(cb, fg.smooth[l].img, VK_IMAGE_ASPECT_COLOR_BIT);
     }
     for (int i = 0; i < VK_FG_MAX - 1; i++) vk_post_start(cb, fg.made[i].img, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (fg.failed_w) rt_log("vk framegen: the GPU has memory for the made pictures now");
     fg.w = p->w, fg.h = p->h, fg.fmt = p->fmt, fg.failed_w = fg.failed_h = 0;
     return 1;
 }

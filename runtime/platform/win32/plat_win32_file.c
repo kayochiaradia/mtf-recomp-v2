@@ -51,6 +51,11 @@ PlatFile *plat_file_open(const char *path) {
 // which every thread reading the file shares).
 static _Thread_local HANDLE t_read_event;
 
+void plat_win32_file_thread_ended(void) {
+    if (t_read_event) CloseHandle(t_read_event);
+    t_read_event = NULL;
+}
+
 int64_t plat_file_pread(PlatFile *f, void *buf, uint64_t n, uint64_t off) {
     if (!t_read_event && !(t_read_event = CreateEventW(NULL, TRUE, FALSE, NULL))) return -1;
     uint64_t done = 0;

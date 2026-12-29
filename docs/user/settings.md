@@ -671,14 +671,14 @@ Default: On. Takes effect at once. In `settings.toml`: `vk-viewport-fix`.
 **Set up GPU memory** When the memory the game makes is set up for the graphics card. For comparing memory use and
 loading times.
 
-Default: In the background. Takes effect the next time the game starts. In `settings.toml`: `vk-pools-lazy`. An earlier
+Default: GPU-only when used. Takes effect the next time the game starts. In `settings.toml`: `vk-pools-lazy`. An earlier
 version's `true` (on) reads as GPU-only when used, its `false` (off) as When made.
 
 | Choice | What it does |
 |---|---|
 | When made | All of it as soon as the game makes it, on the game's own threads. |
-| GPU-only when used | Memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. The default before 2026-12-11. |
-| In the background | Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default. |
+| GPU-only when used | Memory only the GPU reads is set up when a draw first uses it; the rest as soon as the game makes it. The default. |
+| In the background | Memory only the GPU reads when a draw first uses it; the rest on a helper thread, in the order the game made it, so the game's loading threads do not wait for the driver. The default before 2026-12-29. |
 | Stage mirror reads | Copy changed ranges and register memory with the driver only when direct GPU access is needed. |
 
 **Copy game memory before its first use** Game memory the graphics card reads is copied into graphics memory just before

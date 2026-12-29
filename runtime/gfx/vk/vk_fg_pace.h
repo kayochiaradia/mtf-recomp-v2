@@ -18,6 +18,9 @@ uint64_t vk_fg_interval(VkFgInterval *i, uint64_t t);
 uint64_t vk_fg_steady(uint64_t interval, uint64_t asked);
 uint64_t vk_fg_last_step(const VkFgInterval *i);   // the last interval itself, 0 after a start over
 
+// Whether images that did not fit in the GPU's memory are asked for again: ten seconds after the last refusal.
+int vk_fg_retry(uint64_t failed_ns, uint64_t now);
+
 typedef struct { unsigned now, held; } VkFgRate;
 // Pictures per game frame for this one, 1..VK_FG_MAX: at most what was asked, what the display can show at the game's
 // rate and what the swapchain has room for. Lower at once, higher only after 30 frames that all allow it.

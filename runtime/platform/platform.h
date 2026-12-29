@@ -190,6 +190,10 @@ int plat_mem_prefetch(uint64_t addr, uint64_t n);
 // code); it returns 1 when it made the access valid (the access is retried), 0 to report the fault as a crash.
 typedef struct { uint64_t addr, pc; int write; uint32_t os_code; } PlatFault;
 void plat_fault_hooks(int (*retry)(const PlatFault *f), void (*crash)(const PlatFault *f));
+// Windows: called after a thread's stack waited ms for memory with `unused` bytes of it left; given 0: none came, and
+// the crash hook is next. Elsewhere never called. doc: docs/dev/reference/memory.md#a-stack-that-cannot-grow
+void plat_stack_hook(void (*said)(int ms, uint64_t unused, int given));
+int plat_env_set(const char *name, const char *value);   // this process's environment (NULL: removed); 1 on success
 
 // ---- watched pages: every access to some pages reported, one by one, while native code runs (the NVN driver probe,
 // docs/dev/reference/nvn-objects.md#the-probe). The caller closes pages with plat_mem_protect (PLAT_PROT_NONE: reads
@@ -271,7 +275,8 @@ int plat_path_absolute(const char *path);
 #ifdef _WIN32
 void *plat_lib_open_local(const char *path);   // absolute UTF-8 path, resolves siblings in the DLL directory
 #endif
-void *plat_lib_open(const char *name);      // "vulkan-1.dll", "libvulkan.so.1"
+void *plat_lib_open(const char *name);      // "libX11.so.6"
+void *plat_lib_open_system(const char *name);   // Windows: from System32 only, never a file beside the program
 void *plat_lib_sym(void *lib, const char *name);
 void plat_lib_close(void *lib);
 

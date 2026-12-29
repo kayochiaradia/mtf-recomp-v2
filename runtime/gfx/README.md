@@ -139,7 +139,7 @@ other way round (the composition root, `app/main.c`, makes it).
 `ARCHITECTURE.md` section 6 asks for every such wait to be listed here with its reason. The null back end runs on the
 calling guest thread. The Vulkan back end has three threads of its own (`vk-replay`, `vk-complete`, `vk-present`,
 plus `vk-translate` on a development PC, `vk-cache-save` with `--vk-cache-autosave 1`, up to six `vk-prewarm` at the
-start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy 2`, up to seven `vk-tex-prefetch` with
+start with `--vk-prewarm 1`, `vk-pool-import` with `--vk-pools-lazy` 1 to 3, up to seven `vk-tex-prefetch` with
 `--vk-tex-prefetch 1`, and `vk-close` once the window is closed); its waits are in the second table.
 
 | Wait | Where | Why |
@@ -209,9 +209,8 @@ results, before `g_release`) and `vk_pool_import.c`'s `g_tlock` (the helper's
 queue) are never held together: a pool goes into the table under `g_pool_lock` and its ticket into the queue after
 `g_pool_lock` is let go; the helper takes a ticket under `g_tlock`, lets it go, then takes `g_pool_lock`.
 `vk_pool_lazy.c`'s `g_import_cond` is waited on with `g_pool_lock`, which the wait lets go; with
-`--vk-pools-lazy 2` `g_pool_lock` is also let go around the driver's import (the pool is `IMP_BUSY` meanwhile, and a pool
-in that state is found again by its start and creation number, the table having moved); with 0 and 1 the first-use
-import is made under it, as before. A thread that waits for an import holds no other lock (`vk_tex.c` calls only
+`--vk-pools-lazy` 1 to 3 `g_pool_lock` is also let go around the driver's import (the pool is `IMP_BUSY` meanwhile, and a pool
+in that state is found again by its start and creation number, the table having moved). A thread that waits for an import holds no other lock (`vk_tex.c` calls only
 `vk_pool_flags` and `vk_pool_serial`, which never wait). `vk_tex_prefetch.c`'s `g_lock` (its entries, queues, pool
 table and counts) is taken with no other back-end lock held, and inside it only the front end's `nvn_pool.c` lock
 (`gfx_gpu_to_host`) and the memory account's lock are taken, both leaves; `vk_tex.c`, `vk_tex_gc.c`, `vk_pool.c`,

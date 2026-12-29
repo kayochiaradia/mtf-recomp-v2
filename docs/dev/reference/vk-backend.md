@@ -20,9 +20,13 @@ names the device, its kind, driver and API version and whether the choice was au
 is named with what it lacks. `--vk-validation 1` adds the Khronos validation layer (when installed): its errors and
 warnings are counted, the first 400 logged, and the end-of-run line gives the count.
 
+Another program's layer (an overlay, a recorder) can make `vkCreateInstance` fail. The log then lists the layers of the
+PC and the instance is asked for once more with `VK_LOADER_LAYERS_DISABLE=~all~`, the environment put back after
+(`instance_without_layers`). Not with the validation layer on, nor out of host memory. Not seen on a real broken layer.
+
 ### Loading Vulkan
 
-`vk_load.c` opens the system's loader (`vulkan-1.dll`, `libvulkan.so.1`) at run time and loads the entry points by
+`vk_load.c` opens the system's loader (`vulkan-1.dll`, from System32 only; `libvulkan.so.1`) at run time and loads the entry points by
 name (`vk_fns.inc`), so the executable starts, runs the null back end and its self-tests on a PC without Vulkan. A
 missing loader is a clear error only when `--gpu vulkan` is asked for.
 
@@ -1644,10 +1648,18 @@ Several draws may contribute to the same later read. An empty link means the log
 
 ### A lost GPU
 
-A lost device (`VK_ERROR_DEVICE_LOST`) ends the run with a report: the driver's fault addresses and codes
+A lost device (`VK_ERROR_DEVICE_LOST`, or `VK_ERROR_UNKNOWN`, which AMD's Windows driver answers after it reset a hung
+GPU) ends the run with a report: the driver's fault addresses and codes
 (`VK_EXT_device_fault`), the vendor's binary dump beside the log (`<log>-gpu-fault.bin`; on NVIDIA an Aftermath dump
 after a 56-byte header) and, with `--vk-serial 1` (each job waited for after its submission), the job and the
 programs it drew with. There is no automatic device rebuild (see "What we do the same and where we differ").
+
+### A submission refused for memory
+
+`vkQueueSubmit2` can answer that the device or the PC is out of memory; the submission's commands, semaphores and fence
+are then as they were. `vk_submit` makes it again every 20 ms for up to five seconds, as the work already on the GPU gives
+memory back when it ends, and logs how long it took. Any other error is returned at once. The method is mkw-recomp's (MIT,
+c4e7219f), seen there on AMD cards of 6 to 8 GB; here only the self-test has run it (`present-submit-retry`).
 
 ### Settings applied at once
 
