@@ -60,9 +60,10 @@ newest list over it, then every period (counted as "pictures shown again under t
 ### The draw list
 
 `ui_draw.c/.h`. The menu draws in virtual units, a 1920 x 1080 screen scaled to fit the window and centred (the menu
-size setting multiplies the scale: Small 0.85, Medium 1, Large 1.25). Rectangles (solid, horizontal and vertical
-gradients, edges snapped to whole pixels), soft-edged convex shapes (rounded rectangles, circles, ellipses; the soft
-edge one pixel wide, or wider for a glow), lines, glyph and image quads, and a clip rectangle. Solid shapes sample the
+size setting multiplies the scale: Small 0.867, Medium 1, Large 1.333). Rectangles (solid, horizontal and vertical
+gradients, edges snapped to whole pixels), soft-edged convex shapes (rounded rectangles, each corner with its own
+radius or all with one, their outlines inside the edge, circles, ellipses; the soft edge one pixel wide, or wider for a
+glow or a shadow), lines, glyph and image quads, and a clip rectangle. Solid shapes sample the
 atlas's white corner, so one pipeline draws everything. The arrays are kept between frames (`allocs` counts their
 growths).
 
@@ -76,8 +77,10 @@ needed, so a Korean or Chinese font is loaded only when a text has its character
 icons and key caps. stb_truetype rasterises a
 glyph the first time it is drawn at a size (in window pixels, so text is sharp at any window size) into a 2048 x 2048
 coverage atlas; bold is the regular outline drawn thicker. A full atlas starts again (counted: "atlas restarts").
-`ui_text.c` lays UTF-8 on a baseline with the mock's styles (size, weight, letter spacing, upper case), measures it
-and wraps paragraphs. A line breaks at a space, or between two CJK characters (Han, kana, CJK symbols and full-width
+`ui_text.c` lays UTF-8 on a baseline with a style (font, size, weight, letter spacing, upper case), measures it,
+wraps paragraphs, and fits a line into a width (`ui_text_fit`: at the left, the centre or the right; too long, it is
+cut at a character and ends with an ellipsis). The menu is set in its own faces (`fonts.md#the-menus-faces`), the
+performance monitor in the standard font. A line breaks at a space, or between two CJK characters (Han, kana, CJK symbols and full-width
 forms), with the line-start and line-end rules of Japanese typesetting (kinsoku shori, JIS X 4051) and Unicode's line
 breaking (UAX #14) that the texts need: never before a closing bracket or quote, a stop, comma, colon, question or
 exclamation mark, the middle dot, an iteration mark, a small kana, the prolonged sound mark `ー` or the wave dash, and
@@ -87,8 +90,32 @@ between words and wraps at them, as Korean games and the system do. A no-break s
 
 ### Theme
 
-`ui_theme.h`: the mock's colours, sizes and spacing (the mock is `build/ui-mock/menu.html`, plan 7 section 7: not
-versioned) as named constants in virtual units. `ui_view.c` reads only these.
+`ui_theme.h`: the colours, lengths and text sizes as named constants in virtual units; the drawing files read only
+these. They are Longshot's menu's measures and default theme, read as facts (`docs/research/longshot-menu-style.md`),
+with five colours of our logo in the ribbon. No line of Longshot's code, no font and no picture of it is here.
+
+### The frame
+
+`ui_frame.c/.h` places the menu's parts from the window alone, in virtual units (pixels at 1080 lines and the medium
+size); the performance monitor takes its margin and the banner's height from the same functions.
+
+- The margin is 2.5 % of the window's height, 5 % at the large size.
+- The banner is the whole width and as high as the larger of 70.2 and the margin plus 48.6.
+- The hint bar is 48 high at the bottom. It is there with the keyboard or a controller and slides out with the mouse;
+  the cards take its room.
+- The page's card starts 24 from the window's left edge and 24 under the banner, and ends 24 over the bar. It is 40 % of
+  the window's width, at least 640 units and at most 60 %.
+- The help card is 16 to its right, up to 720 wide, its bottom level with the card's. It is as high as its text, up to
+  the card's own height (Longshot's stops at 40 % of the window: ours grows instead of cutting a long help).
+
+In the languages whose words are long (German, both Spanish, French, Italian, Dutch, Polish, Portuguese, Russian) the
+tabs and the page's texts are 0.9 of their size (`ui_frame_text`).
+
+### Motion
+
+`ui_motion.c/.h`: a value that goes to its place in 0.18 s, eased out, from where it is when it is sent elsewhere. The
+hint bar, the help card's height and a section's arrow move with it. A clock of 0 puts everything in place at once (the
+self-tests and `--ui-render`).
 
 ### Logo and icon
 
@@ -115,15 +142,18 @@ with a code in brackets (`[controller-taken] ...`); the menu shows its own text 
 
 `ui_menu.c/.h`: the model, without drawing or devices. The tabs are the table's pages that have rows to show; a link
 row opens its page over the tab (up to 4 deep); the items of a page are its sections and rows (and, for the pages the
-menu fills itself, `#the-pages`). Actions: move, change a value (left / right step it, select toggles or opens a list
-or a link), back, close, the row's default, restore the tab, change tab, click, scroll. A change goes through
+menu fills itself, `#the-pages`). Actions: move, change a value (left / right step it; select turns a toggle, opens a
+link, or lists a choice's values: up and down move in the list, select takes one, back leaves it as it was), back, close, the row's default, restore the tab, change tab, click, scroll. A change goes through
 `cfg_menu_set`: a live row is applied at once by its module's applier, a restart row is saved and waits; a refused
-change shows the module's reason in the footer. A preset row (`settings.md#presets`) steps through its levels like a
+change shows the module's reason in the help card. A section's title takes the focus too: select closes the section or
+opens it, left closes it, right opens it; a closed section stays closed until the program ends (`closed`, by the
+section's id). A title with nothing of its own under it has no arrow and takes no focus. A page opens with its first row focused, not a title. The focus stays on its item when rows above it
+come or go. A preset row (`settings.md#presets`) steps through its levels like a
 choice (Custom among them only while it is the value) and its default action restores the rows under it.
 
 Two questions: Restore tab (Cancel focused first; Restore puts the tab's rows, and its links' pages, back to their
 defaults) and, on closing with a change waiting for a restart, Restart now / Later. Restart now starts the
-program again with the same command line (`plat_process_start`) and ends this run; Later closes and the footer keeps
+program again with the same command line (`plat_process_start`) and ends this run; Later closes and the help card keeps
 saying a restart is pending.
 
 ### The pages
@@ -140,24 +170,28 @@ file, the licences: `THIRD_PARTY_NOTICES.md`).
 
 (plano-14 V5.) `ui_hd.c/.h`, opened by Controls > Vibration > HD rumble settings (shown while Vibration and HD rumble
 are on and RenHDrum's library is up). It shows RenHDrum's own options as input offers them
-(`input.md#hd-rumbles-page`), laid out as RenHDrum 0.7.2's `docs/integration/ui-guidelines.md` asks, in the menu's
+(`input.md#hd-rumbles-page`), laid out as RenHDrum's `docs/integration/ui-guidelines.md` asks (read at 0.7.2), in the menu's
 own theme:
 
 1. **Now**: the bridge's status line, in the menu's language (its fixed sentences have our texts; a load error shows
    as RenHDrum says it). Then **Test vibration**: RenHDrum's tap on the left, then on the right, of player 1's
    controller.
 2. **In use: DualSense (USB)**, or "Connect a controller as player 1 to see its settings": the basic rows of the
-   family of the controller RenHDrum plays, those of its link only (a Bluetooth-only row is hidden while it is wired).
+   family of the controller RenHDrum plays (with several, the lowest-numbered player's), those of its link only (a Bluetooth-only row is hidden while it is wired).
 3. **Other controllers** (Hidden / Shown): the other families' cards, to set them before connecting one.
 4. **Advanced settings** (Hidden / Shown): the advanced rows of the family in use (with Intensity and Lift weak
    rumble, which every family shares), then **Reset to recommended**, whose value says Recommended or Custom.
-5. The credit line, **Powered by RenHDrum 0.7.2** (the version the library reports).
+5. The credit line, **Powered by RenHDrum 0.9.1** (the version the library reports).
 
-A row that has no effect at the chosen value of the row it depends on is hidden (RenHDrum's `requires`: the
-DualSense's Strength while its rumble is Standard). The DualSense has a haptics switch and a strength control. Its synthesized adaptive trigger effects are disabled. A row's text is ours by
-RenHDrum's key (`ui.hd.opt.<key>`, in every language of the menu); a row a newer RenHDrum adds shows its own English
-text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
-`renhdrum.ini`; X puts a row back to RenHDrum's recommended value.
+The page's own rows (3, 4, the reset and the credit) belong to no card: a card closed by its title hides its options only,
+and a card without options has nothing to close.
+
+A row that has no effect at the chosen value of a row it depends on, directly or through another, is hidden
+(RenHDrum's `requires`: the DualSense's Strength while its rumble is Standard, Trigger strength, its sensitivity and the
+speaker's volume while HD Haptics+ is off). HD Haptics+ is off by default here (`input.md#hd-rumbles-page`). A row's text
+is ours by RenHDrum's key (`ui.hd.opt.<key>`, in every language of the menu); a row a newer RenHDrum adds shows its own
+English text until we write ours. Every change applies at once (on the gamepads thread's next round) and is kept in
+`renhdrum.ini`; X puts a row back to its recommended value.
 
 ### The upscaling rows
 
@@ -174,7 +208,7 @@ The menu reads the selected adapter through `gfx_upscale()` and the capability h
 | AMD FSR | Mode and FSR sharpening |
 | Intel XeSS | Mode |
 
-The help pane lists status only for methods offered on this machine. It distinguishes readiness, waiting for a
+The help card lists status only for methods offered on this machine. It distinguishes readiness, waiting for a
 recognised scene and actual drawing. The current session supplies that status even when the selection is pending
 a restart. The menu projects a missing preference to Game original without rewriting the file. See
 [values a PC may lack](settings.md#values-a-pc-may-lack). The focus follows row identity when the scale control
@@ -198,15 +232,30 @@ help lines on synthetic adapters. `ui-appliers` saves and reloads the two stock 
 
 ### The view
 
-`ui_view.c/.h` draws the model with the theme: a shade over the game, darker at the left, and a vignette; the header
-with the logo, "MTF RECOMP · V2", the title and the breadcrumbs ("Game paused · Display"); the tabs with the prompt
-icons for the previous and next tab; the page's list (sections, rows with their value and arrows, a labelled switch for each toggle, a
-slider, a link's arrow; the focused row lit with a lime bar; a row under a preset indented by `UI_UNDER_INDENT`); the
-detail pane (the row's name, its help, the chosen value's help, then Chosen, Default and Takes effect: at once, or after
-a restart in amber; "Default" and not "the game's default", since a default may be the PC's better way, AGENTS.md "PC
-first"); the footer's prompts; the questions. It also notes where it drew what the mouse can point at. A row's label and
-its value are drawn inside their columns and cut at the column's edge; `ui-menu-fit` (below) proves that no text of a
-tab is cut in either language.
+Drawn over the game without a shade: what is behind the cards stays visible. `ui_view.c/.h` draws the banner (the
+ribbon, the logo, the program's name, the tabs in the middle with the keys that change them, the version at the right),
+the hint bar, and the view shown while the game is being prepared. When the tabs do not fit, their padding shrinks
+first, then the program's name goes, then the version. The rest is in three files, which share `ui_view_parts.h`:
+
+- `ui_view_list.c`: the page's list in the card. A page a link opened has its name and a Back arrow at the top. Sections
+  with their titles, the rows, the scroll bar, and the open list of a choice's values over the card.
+- `ui_view_rows.c`: a row for each kind of setting. A choice stands between two arrows, a slider has its track and its
+  value, a toggle is a check box, a link has an arrow. The control has 55 % of the row (at least 280 units); in a row
+  that only holds a text (a key, an amiibo) the name has all the room the text leaves. A row under a preset is indented
+  by `UI_UNDER_INDENT`. The facts of About wrap onto as many lines as they need.
+- `ui_view_help.c`: the help card (the row's whole name, its help, its value whole when the row cut it, the chosen
+  value's help, the default, what set the value when it was not the player, "Takes effect after a restart"; a refusal's
+  reason) and the two questions, which take the page's place in the card.
+
+The focused row is filled and outlined. With the mouse the row under it has a faint outline and the hint bar is hidden.
+The view notes where it drew what the mouse can point at (`UiHit`); a part scrolled out of the card is not noted.
+
+A name or a value longer than its place ends with an ellipsis and the help card shows it whole. `ui-menu-fit` counts
+those texts in every language (below).
+
+![The list of a choice's values](../../images/menu-list.png)
+
+![With the mouse: no hint bar](../../images/menu-pointer.png)
 
 ### Session order
 
@@ -225,15 +274,18 @@ Only the four live rows take focus during this operation. A changed generation c
 | Open, close | F1, Esc (on the first level) | Plus and Minus together | |
 | Move | arrows | d-pad, left stick past half | point |
 | Change | left, right | left, right | click a value's arrows, drag a slider |
-| Select | Enter, Space | A | click |
+| Select (nothing on a slider) | Enter, Space | A | click (on a choice: its list of values) |
+| Close or open a section | Enter, left, right on its title | A, left, right | click its title |
 | Back | Esc | B | right button |
 | Row to default | Backspace | X | |
 | Restore tab | R | Y | |
 | Tabs | Q, E, Tab, Shift+Tab | L, R, ZL, ZR | click a tab |
 | Scroll | | | wheel |
 
-A held direction repeats after 380 ms, every 90 ms. The prompts follow the device used last: key caps for the
-keyboard and mouse, the controller family's icons for a controller (`pl_buttons_family_of`, `face-buttons`).
+The keyboard's own controller (the keys that play as one) is left out of the controller column but for the directions:
+the menu reads the keys themselves, and a key that is also a button would act twice.
+A held direction repeats after 380 ms, every 90 ms. The hint bar follows the device used last: hidden for the mouse,
+key caps for the keyboard, the controller family's icons for a controller (`pl_buttons_family_of`, `face-buttons`).
 
 #### The menu's hold
 
@@ -285,7 +337,8 @@ The instruction describes the PC's single-button join. The confirmation prompt b
 when the game has enough players. The footer shows Cancel. Both prompts use player 1's controller family, face
 button layout or mapped keyboard keys. All graphics and glyphs are drawn by the runtime.
 
-The strap guide (mode 1) shows our own words on Joy-Con straps and A or B Close. The view's pictures are drawn by
+The strap guide (mode 1) shows our own words on Joy-Con straps and A or B Close, in the settings menu's look (its
+banner, a card, its hint bar), as an error's code and a notice of ours do. The view's pictures are drawn by
 `--ui-render` like the menu's pages:
 
 ![A single player reconnecting a controller](../../images/applet-reconnect.png)
@@ -337,7 +390,7 @@ change restarts the game.
 | Option | Default | Meaning |
 |---|---|---|
 | `menu-language` | `auto` | the menu's language: `auto` (the language `settings.md#languages` gives the console's, else English) or a code of that list (`en`, `pt-BR`, `es-419`, `es-ES`, `fr`, `de`, `it`, `nl`, `pl`, `ru`, `ja`, `ko`, `zh-Hans`, `zh-Hant`); live |
-| `menu-size` | `medium` | `small`, `medium`, `large`: the menu's scale over the window; live |
+| `menu-size` | `medium` | `small`, `medium`, `large`: the menu's scale over the window (0.867, 1, 1.333), the performance monitor's and the controller applet's with it; live |
 | `fullscreen` | `0` | borderless over the window's monitor (F11); live (`vk-present.md#full-screen`) |
 | `--ui-render=DIR` | | draws every page into DIR as PNG and exits (no game files needed): in English, or in the language `menu-language` names when it is not `auto` (`--ui-render=DIR --menu-language=ja`, to look at a translation without the game; the performance monitor's pictures stay English) |
 
@@ -350,28 +403,33 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
 - `ui-golden`: the golden scene drawn now against `docs/images/ui-golden.png`: at most 0.2% of the pixels may differ
   by more than 24 in a channel, and the mean difference must stay under 0.6 (another compiler's or CPU's rounding
   moves an edge pixel, never the picture). Needs the font set (`build/fonts`: every build makes it).
+- `ui-frame`: the banner, the cards and the bar in 1280 x 720, 1280 x 800, 1920 x 1080, 2560 x 1080, 2560 x 1440 and
+  3440 x 1440 at the three sizes, the bar shown, hidden and half way: inside the window, none over another, the rows
+  inside the card, the two cards' bottoms level; and the heights and widths in pixels at the medium size.
+- `ui-look`: what the view gives the mouse on a page, with a list open (only its lines and what closes it) and in a
+  question; the hint bar going when the mouse is used; how a motion starts, turns back and ends.
 - `ui-menu`: the model on the run's table: the first tab (Display) and its first row, a toggle changed and put back
   to its default, a live row with nothing waiting, Restore tab (Cancel first, then Restore), the tabs in order, a
   restart row on another tab, Close asking Restart now / Later, tabs wrapping to Advanced (its first row Picture
-  timing), a link opening its page, a module's refusal shown with the menu's own text, Restart now.
+  timing), a link opening its page, a section closed and opened, a choice's list opened, left and taken from, a module's refusal shown with the menu's own text, Restart now.
 - `ui-menu-fit`: every tab drawn (the view's draw list, `ui_text_record`: each line and icon with the clip it was drawn
   under) in every language of `assets/strings/languages.tsv`, at the three menu sizes, in windows of 1280 x 720, 1280 x 800,
   1920 x 1080, 2560 x 1440 and 3840 x 2160; each row focused with each of its values (a toggle's two, a choice's own,
-  a slider's ends, a preset's levels), so a changed restart row shows its dot and Restart tag; every capability answered yes and a row's
+  a slider's ends, a preset's levels), and a choice's list opened; every capability answered yes and a row's
   visibility rules met first. The pages a link opens too: the players' rows the same way, the keys, the amiibo list
   and About item by item, and HD rumble's page over a fake table of every option our strings name (each value, the
   other controllers' and the advanced settings shown); and the Upscaler's help with every state and reason of each
   engine, each engine in turn this run's (a refusal then adds the fallback sentence), over a fake upscaling back end
-  (`gfx_upscale_set`). No line or icon may be cut by its clip or run past the page's
-  padding: the seven tabs fit their bar, each label (with its tag) fits before the value column, each value between
-  its arrows, each detail title and fact in the pane, a fact's label before its value (the column starts past the
-  language's widest label), the crumbs right of the title, the footer's note right of its prompts; and the detail
-  pane's title and help end above its facts (`ui_view_detail_room`). Lists the PC fills (graphics cards, controllers)
-  are not drawn there.
+  (`gfx_upscale_set`). No line or icon may run out of its clip or of the window, and no help may be higher than its card
+  can be (`ui_view_help_room`). A name or a value cut with an ellipsis is counted: the log gives the number of different
+  texts for each language at the medium and the large size at 1920 x 1080 and lists the medium ones, and more than
+  `FIT_CUTS` at the medium size fails. On 2026-12-30, medium: none in English, Portuguese, both Spanish, German, Italian,
+  Korean and both Chinese; Dutch 2, Polish 3, French 4, Japanese 6, Russian 12. Large: 6 (Chinese) to 40 (Russian). Lists
+  the PC fills (graphics cards, controllers) are not drawn there.
 - `ui-glyphs`: every character of every language's texts, and its capital, found in a font of the set with the menu
   in that language, a CJK one in the language's own first font (`settings.md#languages`); first that the check itself
   tells a missing code point, Hangul outside the standard font and a simplified-only character outside the
-  traditional font.
+  traditional font; the menu's own face draws the Latin letters, accented ones too, in every language but Russian.
 - `ui-wrap`: where `ui_text_lines` breaks (the breaks `ui_text_wrap` draws): Latin at spaces; Japanese with `。`, `」`,
   small kana and `ー` never starting a line and `「` never ending one; a Latin word with its stop kept whole inside
   Chinese; Korean at the spaces between words. Each width is measured from the text, so the fonts' advances do not
@@ -388,13 +446,15 @@ Self-tests (`runtime/tests/test_ui.c`, no game, no GPU):
   restores its rows, its default text is the level of every default; drawn at 1920x1080, the rows under it start
   `UI_UNDER_INDENT` further in than its label.
 - `ui-hd-page`: the HD rumble page over a fake RenHDrum table (no DLL), no controller in use: its items and which
-  take the focus, the status line in our words, the credit with the version; Other controllers shown (the DualSense's
+  take the focus, the status line in our words, the credit with the version; HD Haptics+ offered, off, the rows under
+  it hidden; Other controllers shown (the DualSense's
   haptics switch and a future row in the core's English); Haptics switched off through
   the page's queue (Strength hidden) and put back with X; the advanced rows and the reset (Custom, then
   Recommended); the texts in Brazilian Portuguese.
 - `ui-pad-buttons`: the gamepad's buttons page: a button chosen by pressing it, a cancel, Default.
 - `ui-input`: each key, button and click to its action; a held direction's repeat; Plus with Minus closing; the
-  prompts following the controller used; the key question taking the next key; the mouse through the list's mapping.
+  prompts following the controller used; the key question taking the next key; the mouse on an open list and through the
+  list's mapping.
 - `ui-applet-screen`: the controller applet's screen as `--ui-render` draws it: opaque over the backdrop (a corner
   darker than any backdrop pixel), each of the four cards topped with the game's colour for its player; the strap guide
   has no cards.
@@ -419,7 +479,7 @@ details and the other rows: `docs/tested/settings.md`):
 - V-Sync off at once: FIFO to MAILBOX in 20 ms; the present thread's wait for the display slot from 7 to 15 ms a
   frame to 0.2 ms; still 60 frames a second (the game paces itself). F11: the swapchain at the monitor's 2560 x 1440
   in 30 ms, and back.
-- The menu's language and size change at once (English, 1.25 times larger); Restore tab empties `settings.toml`;
+- The menu's language and size change at once (English, 1.25 times larger: the large size's factor then); Restore tab empties `settings.toml`;
   Restart now starts the same command line, whose run reads the new language.
 
 ## Known problems
@@ -436,6 +496,8 @@ details and the other rows: `docs/tested/settings.md`):
 - The 12 languages after English and Brazilian Portuguese were translated by a model (2026-12-11), not by native
   speakers; `assets/strings/glossary.md` lists the terms and the sentences a native speaker should review first. Their
   layout and glyphs are proved by the self-tests and `--ui-render`, not in the game.
+- Some long names and values are cut in a row in Dutch, Polish, French, Japanese and Russian, and in every language at
+  the large size ([How to test it](#how-to-test-it)); the help card shows them whole.
 - The amiibo page lists the files; it has not been driven through a game that reads an amiibo (no route yet).
 - The keyboard's key page changes `keyboard-map`, a restart row: the keys change at the next start.
 - The HD rumble page with a controller in use was looked at once (R2, a DualSense by Bluetooth,
@@ -445,8 +507,8 @@ details and the other rows: `docs/tested/settings.md`):
 ## Code files
 
 `runtime/ui/`: `ui_draw.c/.h`, `ui_font.c/.h`, `ui_text.c/.h`, `ui_theme.h`, `ui_image.c/.h`, `ui_raster.c/.h`,
-`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_hd.c/.h`, `ui_upscale.c/.h`,
-`ui_view.c/.h`, `ui_applet.c/.h`, `ui_input.c/.h`,
+`ui_strings.c/.h`, `ui_menu.c/.h`, `ui_pages.c/.h`, `ui_hd.c/.h`, `ui_upscale.c/.h`, `ui_frame.c/.h`, `ui_motion.c/.h`,
+`ui_view.c/.h`, `ui_view_parts.h`, `ui_view_list.c`, `ui_view_rows.c`, `ui_view_help.c`, `ui_applet.c/.h`, `ui_input.c/.h`,
 `ui_main.c/.h`,
 `ui_render.c/.h`, `ui_stb.c` (`runtime/ui/README.md`); `runtime/gfx/backend/gfx_overlay.c/.h`, `gfx_upscale.c/.h`;
 `runtime/gfx/vk/vk_overlay.c`, `vk_live.c`; `runtime/tests/test_ui.c`; `tools/brand/make_icon.py`,

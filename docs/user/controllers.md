@@ -209,16 +209,51 @@ LEFT RIGHT F1`..`F12`.
 
 Controllers vibrate when the game asks, as on the console. `--vibration 0` turns it off.
 
-HD rumble (the Switch's fine vibration) plays through RenHDrum on a Switch Pro Controller, a Switch 2 Pro Controller
-(USB), a DualSense or an Xbox One S controller held by player 1: one controller at a time, and it follows player 1
-(another player's controller rumbles with its ordinary motors, even if it is one of these). **HD rumble** off (Controls,
-`--hd-rumble 0`) uses the ordinary rumble everywhere; it, **Vibration** and **Rumble strength** change at once.
+**When you hit the ball.** The game vibrates very little during a rally, so this version adds a short vibration of its
+own when you hit the ball. It follows the hit: barely there for a soft lob, more for a faster ball, hardest for a full
+charge, a smash or a Fever Shot. Each player feels only their own hits.
+
+To turn it off: Settings > Controls > **Vibrate on hits** (just below Vibration), or `--hit-vibration 0`. The game's own
+vibration stays. **Vibrate on hits (each player)**, below it, opens the players' page, with the same switch and a
+**Strength** from 0 to 200 % for each player. **Full charge touch** adds a light touch when a charge is full. Everything
+changes at once. It stays quiet in replays, in online play and when Vibration is off in the game's own options.
+
+**Charge on L2 and R2** (Controls, DualSense only, off by default): when you make a shot with L2 or R2, that trigger gets
+harder while you charge and shakes when you hit the ball. Shots with the other buttons leave both triggers still. In the
+game, L2 and R2 are ZL and ZR, and they make a shot only if you set the lob or the drop shot to them in the game's own
+control options; until then this does nothing. It works by cable and by Bluetooth, for every player's DualSense, and
+does not need **HD Haptics+**. While it is on, HD Haptics+ leaves the triggers to it. Not tried yet with several
+controllers at once.
+
+**Controller speaker** (Controls, DualSense only) plays the game's hit sounds on the speaker of the controller of
+whoever hit the ball, while the TV plays as always. It needs **HD Haptics+** (HD rumble settings), which is off until you
+turn it on; **Off** keeps the speaker silent even then. HD Haptics+ also
+moves the triggers at every vibration; turn **Charge on L2 and R2** on to keep them still. **Speaker plays** adds the
+other players' hits, more quietly (made for several controllers, not tried with them yet); the players' page turns each player's off, and **Controller speaker volume** is in HD
+rumble settings. A cable is safer than Bluetooth here: with several controllers by Bluetooth the sound takes much of the
+link. By cable, headphones plugged into the controller play these sounds instead of the speaker.
+
+HD rumble (the Switch's fine vibration) plays through RenHDrum for every player, on a Switch Pro Controller, a Switch 2
+Pro Controller (USB), a DualSense or an Xbox One S controller. Any number of DualSenses can play it at once. Of the
+other three, one of each kind: with two Pro Controllers, for example, the lower-numbered player's has HD rumble and the
+other rumbles with its ordinary motors. Other makers' Switch and PlayStation 5 pads use their ordinary motors too.
+**HD rumble** off (Controls, `--hd-rumble 0`) uses the ordinary rumble
+everywhere; it, **Vibration** and **Rumble strength** change at once.
 
 **HD rumble settings** (Controls, below Rumble strength) is RenHDrum's own page: how it plays the controller in use
 (a DualSense's haptics switch and strength, a Pro Controller's Bluetooth mode, an Xbox controller's HD rumble), **Test
 vibration** (a tap on the left, then on the right, of player 1's controller), the other controllers' settings and the
 advanced ones behind a switch each, and **Reset to recommended**. Changes apply at once and are kept in
-`renhdrum.ini`, beside the game.
+`renhdrum.ini`, beside the game, and count for every player's controller.
+
+**HD Haptics+** (DualSense, in HD rumble settings) makes the L2/R2 triggers, while you hold them, react to the
+game's vibration, and lets the controller's speaker play the hits. It is off by default. To feel it, turn it on, hold L2 or R2 and choose **Test
+vibration**; **Trigger strength** then sets how hard the triggers push. L2 and R2 are the game's ZL and ZR: to give them
+other actions, change the buttons in Controls > Buttons.
+
+By cable, a DualSense plays HD rumble as sound, and its volume in Windows would weaken or silence it. The game raises
+that volume to 100 % while it uses the controller and puts yours back afterwards. It leaves the volume alone when the
+controller is Windows' default audio output: then turn it up yourself if the vibration is weak.
 
 On ordinary motors (an Xbox or PlayStation 4 pad, a generic one, any controller HD rumble is not playing) the game's
 fine vibration is turned into the two motors' rumble: its low notes on the heavy motor, its high notes on the light
@@ -248,7 +283,7 @@ The same file can correct any controller: its line wins over the library's own.
 | The log says `no gamepads (SDL3.dll is not there)` | `SDL3.dll` must be beside the game's program; rebuild or reinstall |
 | A button does another's job | Try `--face-buttons position`; for an unknown pad, see [Other gamepads](#other-gamepads) |
 | A DualShock 3 is not seen (Windows) | It needs Sony's driver or DsHidMini (see [Notes per family](#notes-per-family)) |
-| Player 2's Pro Controller or DualSense rumbles less finely than player 1's | HD rumble plays on player 1's controller only ([Vibration](#vibration)) |
+| One of two Pro Controllers, or of two Xbox controllers, rumbles less finely than the other | HD rumble plays on one controller of each of these kinds ([Vibration](#vibration)); DualSenses have no such limit |
 | A Switch 2 controller is not seen | Without a cable, turn its option on and hold Sync ([Switch 2 controllers by Bluetooth](#switch-2-controllers-by-bluetooth)); by cable see [Notes per family](#notes-per-family) |
 | The game will not start: `player1 and player3 both name the controller ...` | One controller is one player: give one of them another controller, `auto` or `none` ([Choosing who plays](#choosing-who-plays)) |
 | The log says `player 2's controller ... is not connected` | Connect it (it becomes player 2 when its place is free), or check the identity with `--list-controllers` |

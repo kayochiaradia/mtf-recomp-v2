@@ -142,7 +142,7 @@ have no 3D depth of their own. Results can vary by camera and scene.
 | Option | What it does |
 |---|---|
 | `--present-mode fifo` (default) | the menu's Display tab, V-Sync, On: each frame waits for your monitor's next refresh, as the console's display does (choose this on a Steam Deck in Game Mode) |
-| `--present-mode mailbox` | V-Sync, On, newest picture (Mailbox): each refresh shows the newest frame, without tearing and without waiting in a queue; where your driver lacks it, as `auto` |
+| `--present-mode mailbox` | V-Sync, On (Mailbox): each refresh shows the newest frame, without tearing and without waiting in a queue; where your driver lacks it, as `auto` |
 | `--present-mode immediate` | V-Sync, Off, can tear: each frame at once |
 | `--present-mode auto` | V-Sync, Automatic: mailbox where your driver has it; else the closest your driver has |
 | `--slot-phase fixed` (default) | the menu's Advanced tab, Picture timing, Console clock: each finished picture waits for the next turn of a fixed 60 Hz clock, as the console's display does (0 to 17 ms, by chance) |

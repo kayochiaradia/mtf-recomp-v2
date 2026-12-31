@@ -125,7 +125,12 @@ every step, never before the step's outputs are whole. A state file that cannot 
 
 The copy: `--game` gives it; without it the runner uses the recorded one. A recorded copy no longer at its path is
 `copy-moved` (the game reads its data in place, so it cannot go on); a copy at the same path whose size or date
-changed is `copy-changed` and prepared again (its key changed).
+changed is `copy-changed` and prepared again (its key changed). A folder's own date does not move when a file inside it
+does, so a folder copy also records `files`, a digest of the name, size and date of every file of its ExeFS and RomFS
+(`GameSource.files_stamp`); a folder prepared before that was recorded is checked again once.
+
+A state whose parts have the wrong shape (a list where the copy goes, a step without its key: a file someone edited) is
+`state-reset` as well, not an error at every run.
 
 ### Stopping and resuming
 
@@ -284,6 +289,14 @@ installation writable only by trusted accounts. Publication is atomic per file. 
 can leave a mix of whole old and new files until the next accepted run finishes. State and context writes create exclusive temporary files before renaming, so a pre-existing temp link cannot redirect
 a write. An existing usable library may
 therefore remain available following a refusal or warning.
+
+### Names in a package
+
+A `.nup` is a file from anywhere, and extraction writes files under the names its table gives. `tools/prepare/nup.py`
+checks every name when the package is opened (`name_problem`): an empty one, one that ends in a dot or a space (so `.` and
+`..`, which Windows also finds behind trailing spaces), one with a separator, a colon or a control character makes the
+package damaged, and nothing of it is written. The ExeFS has no folders: a name with one is
+refused at extraction (`tools/prepare/extract.py`).
 
 ### The memory rule
 

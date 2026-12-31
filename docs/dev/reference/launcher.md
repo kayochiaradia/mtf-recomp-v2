@@ -265,6 +265,8 @@ It needs `fonts/` and `brand/logo-96.png` beside the program (`MTF_FONT_DIR` and
   `build/MTF Recomp.exe`. The build compares the contents when the sizes match. If the executable differs,
   the build copies it to a temporary directory beside the destination and replaces the installed file only after
   the copy finishes. An interrupted copy leaves the previous launcher available.
+- No path of the PC that built them is in the programs: `remap_flags`, with the reason and the check in
+  [the build page](build.md#no-paths-of-the-builder). `RUSTFLAGS` of your own replaces the project's flags whole.
 - Release profile for size (`opt-level = "z"`, LTO, one codegen unit, `strip`, `panic = "abort"`).
 - Icon, manifest and version: `launcher/app/build.rs` compiles `launcher/app/launcher.rc` with the `llvm-windres` beside
   `MTF_CLANG`'s clang (the same lookup as the game's icon, `build.py` `icon_resource`), which includes the brand's

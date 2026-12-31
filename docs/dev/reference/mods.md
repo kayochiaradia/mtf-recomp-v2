@@ -33,6 +33,9 @@ records, the names, the checksum and the scrambling). The way back is this proje
 word gives the CRC-32 of the scrambled word and its low half; four unknown bytes under a known CRC have one answer,
 found by running the CRC backwards.
 
+The runtime reads one file through that table itself, the sound archive (`runtime/sdk/fs/archive_file.c`,
+[the hits' sounds](audio.md#the-hit-sounds-in-memory)); a mod's in its place is what it reads.
+
 ## What the console does
 
 Nothing like it. On a modified console the system's file layer puts whole RomFS files over the game's; here that would
@@ -50,7 +53,8 @@ mean one 7.6 GB file per mod.
 `launcher/core/src/mods.rs`, drawn by `launcher/app/src/home/mods.rs`. A `.zip` is unpacked into a hidden folder beside
 the mods and then renamed, so a damaged one leaves nothing; what a launcher ended in the middle left goes at the next one. Only files under a `42` folder are taken; a path that would
 leave the mod's folder makes the file be ignored. An archive with several folders that each have a `42` becomes several
-mods. A name that is there is refused, never replaced.
+mods, all of them or none: when one cannot be put in place, those before it are taken back. A name Windows keeps for a
+device (`CON`, `nul.txt`) is no file's name. A name that is there is refused, never replaced.
 
 ## Options
 
@@ -63,14 +67,17 @@ mods. A name that is there is refused, never replaced.
 
 `uv run python tools/survey/cra.py list` names every file and `extract PATH... --out DIR` writes them plain, in the
 folders a mod needs. A `.webm` is VP9 with Vorbis; a `.bfstm` is Nintendo's stream format, which the community's tools
-write. A `.narc` holds several members, each packed: `cra.py` reads them (`narc_members`, `unpack`), no tool here writes
-one yet.
+write, with blocks of 8,192 bytes (0x2000) or less: the game's player gives up on larger ones without a sound
+(`NRO+0x44460`, `0x4488C`; all 5,474 of its own have 0x2000). `mods_apply` reads the size and leaves the game's own file in
+place of such a one, with a line in the log. The file's length is free. A `.narc` holds several members, each packed:
+`cra.py` reads them (`narc_members`, `unpack`), no tool here writes one yet.
 
 ## How to test it
 
 - `--selftest=fs-mods-scramble`: all 8 variants against `cra.py`'s results. `fs-mods-table`: the names, a record
   rewritten. `fs-mods-overlay`: a made-up RomFS, two mods over one file, one off, the console's layout, reads that cut
-  blocks, the checksum as the game takes it.
+  blocks, the checksum as the game takes it. `fs-mods-stream`: a music file's block size, and one with larger blocks left
+  out.
 - `cargo test` in `launcher/` (`mods.rs`): adding, refusing, turning off and on.
 - With the game (2026-12-22): the ten movies of the main menu replaced by another movie, 37 MB against 0.07 to 25: the
   menu played it, and the same route without the mod was as before. Three of the menu's pictures (`.ntex`) traded among

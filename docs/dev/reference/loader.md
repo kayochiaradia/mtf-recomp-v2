@@ -96,7 +96,8 @@ written), committed with `plat_mem_commit`.
 The runtime is built either with a game's generated C (`runtime/core/boot/game_glue.c`, which includes
 `build/generated/<version>/layout.h` and the function-table declarations `tools/build/build.py` writes from
 `layout.json`) or without (`game_none.c`, the `--no-game` self-test build). `GameGlue` gives the boot the version, the
-module slots in load order (an NRO slot has no functions until `nn::ro` loads it) and the address range to reserve.
+module slots in load order (an NRO slot has no functions until `nn::ro` loads it) the address range to reserve
+and how many match-step hooks the generated code has (`match_step_sites`, from the manifests; `input.md#hit-vibration`).
 No other runtime file includes generated headers.
 
 ### Boot sequence

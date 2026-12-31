@@ -1,7 +1,7 @@
 # Setup: from nothing to the game's boot on this machine
 
-What a developer installs and runs, in order, to get from a fresh checkout to `mtf-recomp` booting the game as far as
-it goes (phase 5a: through the start of its graphics and input, to the audio service).
+What a developer installs and runs, in order, to get from a fresh checkout to the game running, and to the package a
+player installs. To play from a release instead: [Installing](../user/installing.md).
 Every step writes under `build/` only; nothing of the game goes into git.
 
 ## 1. Requirements
@@ -14,6 +14,8 @@ Every step writes under `build/` only; nothing of the game goes into git.
 | Python | 3.14.7 (through uv) | |
 | clang | 23.1.5 (llvm-mingw 20261104, UCRT, x86-64) | set `MTF_CLANG` to its `bin/clang.exe`; on Linux the system clang (18.1.3 tested in WSL Ubuntu 24.04) |
 | ruff | 0.17.6 (through uv) | |
+| Rust | 1.97.1, the GNU target (`launcher/rust-toolchain.toml`) | the launcher and the setup program; run `cargo fetch --locked` once in `launcher/`, the build itself never downloads crates |
+| Git for Windows | any | its bash and perl configure libvpx (`tools/build/deps.py`) |
 | Vulkan SDK | 1.4.363.0 | (phase 5b) its libshaderc and SPIRV-Tools translate and validate the shaders; found through `VULKAN_SDK`, `MTF_VULKAN_SDK` or `C:/VulkanSDK/<version>`; on Ubuntu `libshaderc-dev` and `spirv-tools` (`sm86/spirv/sdk.py`) |
 | SM86 encoding specification | optional: any `instructions.json` already on the machine | not needed to translate the shaders: every tool decodes with the project's own table (`sm86/table/`). Only the checker that compares the table with a specification (`tools/sm86table/compare.py`, `speed.py`, the gate's step 12 checker, the tests of the specification's reader) uses one, and skips with the reason without it; never downloaded by this project: point at one with `MTF_SM86_SPEC` or `build/sm86/spec-path.txt` (`docs/decisions/0010-sm86-encoding-spec.md`) |
 | Disk | about 2 GB for `build/` | measured 2026-12-07 with the two CPU builds the project had then (decision 0016 left one): generated C 500 MB, objects 495 MB, executables 416 MB, the prepared game 295 MB (of which the archive `42`'s index and side file 249 MB, the NRO 25 MB) |
@@ -51,16 +53,13 @@ With the NRO: about 97 s cold for one variant on 16 threads, 0.3 s when nothing 
 ## 4. Run
 
 ```
-build/bin/avx2/mtf-recomp.exe --timeout 20
+build/bin/avx2/mtf-recomp.exe --gpu vulkan
 ```
 
-It boots the game: `main` hands its NRO to `nn::ro`, which maps the lifted NRO; the game opens the preselected user
-from its launch parameters, mounts that user's save (made empty under `build/save/` the first time), starts its
-graphics on the runtime's NVN2 driver (null back end: no window, no GPU work), its controllers, its audio renderer
-(through the PC's default output device; `--audio null` for none) and its built-in fonts, presents about 75 frames,
-and stops at about 1.6 s when its movie player starts the video decoder, with exit 78 (`game/boot.md`, "The stop").
-The log is in `build/logs/`. No window opens.
-`reference/build.md#running` lists the exit codes.
+The game opens in a window, with the save under `build/save/` (made empty the first time) and the log in `build/logs/`.
+From a checkout the shaders are translated as the game asks for them, so the first minutes stutter; an installation has
+them made beforehand (below). `--timeout 20` ends the run by itself after 20 s. Without `--gpu vulkan` a checkout
+runs without a window or GPU work (the back end of the tests). `reference/build.md#running` lists the exit codes. `build/MTF Recomp.exe` is the launcher.
 
 ### As a player's installation
 
@@ -75,6 +74,15 @@ uv run python tools/setup/run.py --install "D:/test install" --game <your copy>
 
 About 11.5 minutes and 1.2 GB (2.2 GB at the peak) on the machine of `reference/setup-steps.md#the-measured-table`.
 The folder holds files made from the game: delete it when done.
+
+### The release package
+
+```
+uv run python tools/release/make_release.py --zip
+```
+
+It needs the Vulkan SDK and a Python that `uv` installed, and makes `build/release/MTF Recomp Setup` and its zip, with
+nothing of the game ([the release package](reference/release-package.md)).
 
 ## 5. Check everything
 

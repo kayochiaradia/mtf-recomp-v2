@@ -34,15 +34,16 @@ here is facts or ideas, written as our own code.
 
 ## The old project (`<home>\MarioTennisFeverRecomp`; consulted only, no code, nothing changed there)
 
-Its pictures and notes were used as an oracle and checked against measurements here.
+Its pictures and notes were used as an oracle and checked against measurements here. That project is private: the
+names below say which note a fact came from, they are not files of this repository.
 
-- `notes/ferramentas/run/court.png` (and `court2.png`): the practice court at 1280x720 with an even green ground under
+- Its court pictures: the practice court at 1280x720 with an even green ground under
   the blades. Ours had black holes in about half the ground. Measured here: the grass shell program `8386419e...` is
   drawn 4 instances (0 the ground, 1-3 the blades); with the game's constants (bank 8 words 72-79: 4, 0.69, 0.01, 0.7,
   0.43, 0.14, 0.72, 0, read by the GPU) the ground's test fails on 48-69 % of the albedo texture's texels at every mip
   level, so the console must not end those lanes. The SASS (`tools/shaders/sass_list.py 8386419e`) has `@!P0 EXIT P1`
   after `@P1 KILL`: EXIT's own predicate operand. Fixed in our translator (`sm86-translator.md#exit`).
-- `notes/plano-10-shaders-samplers-and-resource-use.md`: two 4,096-entry sampler pools (one id space each on the
+- Its plano-10 (shaders, samplers and resource use): two 4,096-entry sampler pools (one id space each on the
   console); 1,358 MiB of textures in the court at 1440p. Our sampler ids are interned per state (no shared id space),
   so the pool collision it fixed cannot happen here.
 - `tools/xlate/patches/` (its patches over nxnative's Ryujinx translator), each checked against ours:
@@ -70,21 +71,21 @@ Its pictures and notes were used as an oracle and checked against measurements h
   itself and the granules it wrote are read in place (nothing written back), CPU writes come from the host's write
   tracking (`GetWriteWatch`), and no uniform snapshot (an experiment copying uniforms to device memory saved only
   about 1.6 ms of the 20).
-- `notes/plano-11`, `plano-12` (SDF font storage images): its translator's four compute modules failed `spirv-val`
+- Its plano-11 and plano-12 (SDF font storage images): its translator's four compute modules failed `spirv-val`
   for missing format-less image capabilities, then the validation layer flagged float image declarations bound to
   `R32_UINT` views (07753); it typed the images per observed view. Ours declares the images without a format and
   their sampled type from the program (`written`, `u`/`i` types in the interface): the live route under validation
   gives 0 messages (run L91), glyphs drawn.
-- `notes/plano-13` (Free Play and HDR): the game accumulates lighting in floating point and applies its ACES curve
+- Its plano-13 (Free Play and HDR): the game accumulates lighting in floating point and applies its ACES curve
   before an 8-bit SDR picture: no HDR output from the game (nxnative agrees). In Free Play it measured 596 modules,
   among them one tessellation control and one evaluation: the tessellated grass is drawn in a match there, unlike the
   tutorial here. Integer vertex inputs (its commits for locations 14 and others) are the same validation rule as our
   integer-format variants.
-- `notes/plano-16` (a new save's crash after the tutorial): the vertex program `ca81e5db4674dbcf` lost the device
+- Its plano-16 (a new save's crash after the tutorial): the vertex program `ca81e5db4674dbcf` lost the device
   in its Ryujinx-based translation during the Black Hole Racket unlock; optimising that module fixed it there; the
   driver's faulting instruction was not found. Our route ends at the main menu: that unlock is not reached here (to
   check in a later phase).
-- `notes/plano-17`: depth extremes outside 0..1 (it enables unrestricted depth or clamps; ours clamps:
+- Its plano-17: depth extremes outside 0..1 (it enables unrestricted depth or clamps; ours clamps:
   `vk-backend.md#window-origin`), a texture binding missing in a fragment set, and the warning for a colour output
   without a target in depth passes (ours: fragment variants demote it, so the live route gives 0 messages).
 

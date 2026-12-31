@@ -1,50 +1,122 @@
-# mtf-recomp-v2
+# MTF Recomp
 
-Static recompilation of **Mario Tennis Fever 1.1.1** (Switch 2, program id `0400D4201C6EA000`) to Windows and Linux:
-the game's AArch64 code becomes C, a runtime replaces the console (kernel, system services at the IPC boundary, NVN2
-over Vulkan), and the game's SM86 shaders become SPIR-V offline. The architecture follows
-[mkw-recomp](https://github.com/adriadam10/mkw-recomp) (MIT); see `THIRD_PARTY_NOTICES.md`.
+An unofficial PC version of **Mario Tennis Fever 1.1.1** (Nintendo Switch 2), made by static recompilation: the game's
+own code, read from your copy, is translated to C and compiled on your PC, and a runtime written for this project takes
+the console's place (its kernel and services, its graphics over Vulkan, sound, controllers, saves). It is not an
+emulator: nothing interprets the console's processor or graphics chip while you play.
 
-**Status: phase 5a (the NVN2 front end, to the audio service).** `mtf-recomp` runs the lifted `main`, `sdk` and the
-game's NRO on its own kernel (threads on six virtual cores, memory, SVCs, the system services the boot reaches at the
-IPC boundary, the RomFS and saves). The game starts its graphics on the runtime's NVN2 driver (a null back end: no
-window, no GPU work; every graphics call can be captured to a file) and its controllers (a scripted Pro Controller),
-then stops when it asks for the audio service `aud:u`, about 0.25 s in, before its first shader or frame
-(`docs/dev/game/boot.md`). Windows 64-bit, for x86-64-v3 processors only (AVX2: decision 0016); the Linux runtime
-builds and passes its self-tests. Earlier phases gave the reader of the player's copy (`tools/prepare/`), the gate (`tools/gate.py`),
-the content guard, the coverage table, the lifter (`recomp/`, `runtime/cpu/`, `tools/cpu/`), the NRO captured at
-setup and lifted, the archive `42` and saves. No renderer yet (phase 5c). Documentation: [docs/README.md](docs/README.md).
+> **Unofficial.** This project is not affiliated with, endorsed or sponsored by Nintendo or Camelot Software Planning.
+> Mario Tennis, Nintendo Switch, amiibo and every other name and trademark here belong to their owners and are used only
+> to say what the project works with. **Nothing of the game is included**: no code, pictures, sounds, keys or
+> firmware, here or in a release. You need your own copy of the game.
 
-## Input policy
+![The launcher](docs/images/launcher/en-ready.png)
 
-- Only an **already decrypted dump**: a `.nup` or a folder with `exefs`/`romfs`. No keys, no firmware, no tool that
-  decrypts. The console's system fonts are not used: the project ships its own, made from free fonts (decision 0011).
-- **Nothing of the game is ever in git.** Everything generated from the player's copy lives in `build/` (ignored).
-  `tools/git/check_content.py` enforces it (hook and gate). One exception, by the owner's decision: the shipped
-  pipeline list, which holds shader hashes and draw-state numbers only (decision 0015).
+## Where it stands
 
-## Targets
+Version 0.1.0, the first public one: expect problems. What was tried, and on what, is written in
+[docs/tested](docs/tested/README.md). In short:
 
-- Every GPU with Vulkan 1.3: NVIDIA, AMD, Intel and integrated GPUs. DLSS and Reflex are optional extras, never a
-  requirement; nothing is claimed as supported on a vendor until it was run on it.
-- Windows and Linux from the start, including the Steam Deck (automatic profile that only changes defaults) and an
-  AppImage; a `recomplauncher.json` for the RecompLauncher from phase 5, sharing its install folder with our setup.
+| | State |
+|---|---|
+| Windows 11, Intel Core i9-11900K, NVIDIA GeForce RTX 5080 | **the only PC it was played on**: Free Play, tournament, Adventure, practice, split screen |
+| AMD and Intel graphics cards, integrated graphics, other NVIDIA cards | not tested. It is written to need no more than Vulkan 1.3, but no run proves it |
+| Linux, Steam Deck | not tested, and there is **no Linux package**: the runtime builds there and its self-tests ran, the game has never run |
+| Controllers | the keyboard and a DualSense (cable and Bluetooth). The others in [the list](docs/user/controllers.md#controller-families) follow their libraries and were not tried |
+| Play between PCs (Local Play, LAN Play) | played between two copies of the game on one PC, not yet between two PCs |
 
-## Working here
+If you try it on something in the "not tested" rows, a report of what happened helps, working or not.
+
+## What you need
+
+- 64-bit Windows 10 or 11 (it was only run on Windows 11).
+- A processor with AVX2, FMA and BMI2 (x86-64-v3): Intel Core from 2013, AMD from 2015, every Ryzen. There is no build
+  for older ones.
+- A graphics card and driver with Vulkan 1.3.
+- About 1.5 GB of free space for the installation, 2.5 GB while it is made, besides your copy of the game (about 15 GB
+  as a `.nup`), which stays where it is and is read while you play.
+- **Your own copy of Mario Tennis Fever 1.1.1, already decrypted**: a `.nup` file, or a folder with `exefs` and `romfs`.
+  This project does not decrypt anything, does not ask for keys or firmware, and cannot help you get a copy.
+
+## Install
+
+1. Download the package from this repository's **Releases** page and extract all of it to a folder of its own. (No
+   release there yet? [Build it](#build-it-yourself).)
+2. Open **MTF-Setup.exe**. The programs are not signed, so Windows SmartScreen may ask before the first start.
+3. Setup looks for your copy of the game; if it does not find it, drop the file or folder on the window. Choose where to
+   install and start.
+4. Wait: your PC translates and compiles the game and its shaders. It took about 15 minutes on the PC above; one with
+   fewer cores takes longer. You can cancel and go on later.
+5. Press **Play**. From then on open **MTF Recomp.exe** in the folder you chose, or its shortcut.
+
+Step by step, with pictures: [Installing](docs/user/installing.md). To update, extract the new package, open its setup
+and choose the same folder.
+
+## Playing
+
+Plug in a controller or use the keyboard: **W A S D** move, **L** is A, **K** is B, **I** is X, **J** is Y, **Q**/**E**
+are L/ZL, **O**/**U** are R/ZR, **Esc** and **Tab** are + and -. Keys and buttons can be changed.
+
+| Key | |
+|---|---|
+| **F1** (or + and - together on a controller) | the settings menu, over the game |
+| **F10** | the performance monitor |
+| **F11** | full screen |
+
+Some of what it does beyond the console:
+
+- **Picture**: 720p to 8K output, FXAA or SMAA, texture filtering, sharper shadows, ambient occlusion.
+- **Frame rate**: 60 frames a second by default; up to 240 in matches (experimental), and frame generation, off
+  until you turn it on.
+- **Upscaling**: DLSS, FSR and XeSS, optional: setup downloads them from their makers if you accept their licences.
+- **Controllers**: up to four players, motion, HD rumble, the buttons' icons of your controller.
+- **Players on other PCs** of your home network, with the game's own Local Play and LAN Play. There is no online play
+  and no connection to Nintendo.
+- **Mods**, importing a save from elsewhere, copies of your save, your own amiibo dumps, the menus in 14 languages.
+
+All of it is explained in [docs/user](docs/user/README.md).
+
+## When something goes wrong
+
+The launcher says what happened and **Copy details** copies it. Open an issue with that text, your graphics card and
+driver, and what you were doing. Please never attach anything of the game: no files, dumps or captures made with
+`--capture`.
+
+## Build it yourself
+
+On Windows, with [uv](https://docs.astral.sh/uv/), Git for Windows, [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)
+(UCRT, x86-64), the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) and [Rust](https://rustup.rs) at the version
+`launcher/rust-toolchain.toml` pins. In PowerShell, from the project's folder:
 
 ```
-uv run python tools/coverage/make.py   # docs/coverage.tsv from build/survey/imports.tsv
-uv run python tools/prepare/extract.py GAME  # ExeFS to build/game/<version>/exefs; GAME is the .nup or a folder
-uv run python recomp/gen.py --exefs build/game/1.1.1/exefs   # C to build/generated/1.1.1
-uv run python tools/prepare/romfs.py   # the RomFS map the boot reads (build/game/1.1.1/romfs)
-uv run python tools/build/build.py     # build/bin/avx2/mtf-recomp.exe (needs MTF_CLANG on Windows)
-build/bin/avx2/mtf-recomp.exe --timeout 20   # boot to the NRO capture; log in build/logs/
-"build/MTF Recomp.exe"   # the launcher (Rust, launcher/): double-click it to play, no command line
-
-uv run python tools/settings/gen.py    # after editing runtime/core/base/cfg_table.toml or assets/strings/
-uv run python tools/gate.py            # ruff, tests, content, coverage, doc references, lifter, runtime self-tests
-git config core.hooksPath tools/git    # install the content hook
+$env:MTF_CLANG = "<llvm-mingw>\bin\clang.exe"
+uv run python tools/prepare/extract.py "<your .nup or dump folder>"
+uv run python tools/prepare/romfs.py
+uv run python tools/build/build.py
+uv run python tools/release/make_release.py --zip
 ```
 
-Rules for contributors and agents: [AGENTS.md](AGENTS.md). Folder map: `recomp/`, `runtime/`, `sm86/`,
-`tools/`, `docs/`, `assets/`, each with its own README. Licence: MIT.
+The third-party libraries are downloaded at fixed versions and checked by hash. The first build of the launcher needs
+its crates once (`cargo fetch --locked` in `launcher/`; the build says so). The last command makes the package a player
+installs from, `build/release/MTF Recomp Setup`, with nothing of the game in it. The versions used and each step:
+[docs/dev/setup.md](docs/dev/setup.md).
+
+## For contributors
+
+Read [AGENTS.md](AGENTS.md) (the rules, for people and for coding agents), [ARCHITECTURE.md](ARCHITECTURE.md) and
+[docs](docs/README.md). `uv run python tools/gate.py` must pass before a change is done, and
+`git config core.hooksPath tools/git` installs the hook that keeps the game's content out of the repository. One file
+derived from runs of the game is versioned, by [decision 0015](docs/decisions/0015-shipped-pipeline-states.md):
+`assets/pipeline-states/pipeline-states.txt`, a list of shader hashes and drawing states, with no code or asset in it.
+
+Each folder has its own README: `recomp/` (the code translator), `sm86/` (the shader translator), `runtime/`,
+`launcher/` (the launcher and the setup program), `tools/`, `docs/`, `assets/`, `tests/`.
+
+## Credits and licence
+
+MIT ([LICENSE](LICENSE)). The architecture and much of the code follow
+[mkw-recomp](https://github.com/adriadam10/mkw-recomp), and through it totk-pc-recomp and LAS Recomp; controllers use
+SDL and [RenHDrum](https://github.com/trzz1214/RenHDrum). Everyone whose work is here, with the licences:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A release carries the full texts in its `licences` folder.
+
+The MIT licence covers this project's own code. It gives no right to the game, which belongs to its owners.

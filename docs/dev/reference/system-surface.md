@@ -111,6 +111,13 @@ about proxies are there because of the blind spot below: a function of a client 
 walk does not see, so those rows stay `todo` for a person. The row's test is the lifter's differential test, as on
 the rows written by hand; its note says what the function was found to reach.
 
+The rows that stay for a person can be settled by a run with `--fnprof 1`: a name whose address is in `<log>-calls.tsv`
+was entered, and a command the host does not answer ends the run with exit 79, so a run that reaches its end answered what
+those calls asked. On 2026-12-30 three routes (`tournament-vk` with the match played on, `adventure-story-vk`,
+`local-play-host-vk`) settled 165 rows that way, and 29 names of data, which have no code to translate, became `lifted`
+too. 502 rows are `todo`: 114 are traps or calls without a handler, which end the run by name; 388 no run has reached,
+16 of them names no module defines.
+
 ### Blind spots
 
 - **Virtual calls.** Which command a virtual call sends is matched by slot number and library, not by type. `yes`
@@ -126,8 +133,7 @@ the rows written by hand; its note says what the function was found to reach.
 - **Names by string.** Nothing here follows a symbol looked up by name at run time (`nn::ro::LookupSymbol`).
 - **Replies.** Only requests are read. What the console answers comes from elsewhere (switchbrew, the firmware
   catalogue of the recompilation notes, measurements on a console).
-- **Order.** The list says what can be asked, not when. The order a player meets them in is an inference
-  (`notes/plano-3-superficie-do-sistema.md` marks which).
+- **Order.** The list says what can be asked, not when. The order a player meets them in is an inference.
 
 ### How to regenerate
 

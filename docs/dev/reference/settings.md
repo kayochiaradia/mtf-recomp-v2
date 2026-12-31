@@ -126,7 +126,8 @@ What a module that owns a player setting gives the settings (`cfg_hooks.h`), reg
   it as it was. The module keeps its own copy of the value and reads that copy: no module reads a setting on every
   frame to notice a change. Today: `vibration` (npad's copy, read by `hid_npad_vibrate`; HD rumble's, `pad_hd.c`),
   `hd-rumble` (HD rumble's copy, read each round of the gamepads thread), `rumble-strength` (plain rumble's copy,
-  `rumble.c`, read at each of its rounds) and `ipc-yield` (the kernel's copy, read once per IPC request).
+  `rumble.c`, read at each of its rounds), `hit-vibration*` and `hit-triggers` (`hit_vibration.c`, `hit_triggers.c`)
+  and `ipc-yield` (the kernel's copy, read once per IPC request).
 - **A check** (`cfg_check_provide`): the owner's own reading of a value the menu or the file gives, for what the
   table cannot say. `cfg_next` gives another setting as the next start will have it. Today: `player1`..`player4`
   (a value input reads as a player's choice, and not a controller another player already names: two players naming
@@ -140,7 +141,8 @@ are checked and reach the modules' copies. A row marked `live` whose setting has
 
 The capabilities `dlss`, `fsr`, `xess` and `upscale-auto` are provided by the Vulkan back end (`vk_upscale.c`, `vk_upscale_settings`, right
 after the device is made): each answers its engine's own probe, so it is absent while the probe runs and when the
-engine cannot run here (`vk-backend.md#the-upscaler-row`). Hooks M2 and M3 still need (none is provided yet; their rows
+engine cannot run here (`vk-backend.md#the-upscaler-row`). `hit-vibration` is `match_events.c`'s (the generated code calls the match's step
+hook) and `dualsense` `hit_triggers.c`'s (a DualSense is connected). Hooks M2 and M3 still need (none is provided yet; their rows
 say so):
 
 | Hook | Owner | Call site |
@@ -247,8 +249,8 @@ The self-tests never read it: their stores are their own.
 The file is rewritten whole on each change, atomically (`plat_file_replace` after `plat_mkdir_p`): a header comment,
 then the player's changed settings in the table's order, then the kept top-level lines, then each kept `[table]` with
 its lines. Comments are not kept. Only player settings changed from their defaults are written; a value from the
-command line or the environment is never written. A write that fails is said in the log, and the change holds for
-the run.
+command line or the environment is never written. A write that fails is said in the log and in the menu's note
+(`cfg_store_unsaved`, `ui.note.unsaved`), and the change holds for the run.
 
 ### The menu's interface
 

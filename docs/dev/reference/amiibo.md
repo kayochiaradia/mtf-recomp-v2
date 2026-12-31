@@ -117,7 +117,8 @@ The dumps are built in the tests from nothing: no real amiibo data is in the rep
 - The results 2115-0065, -0068, -0120, -0128, -0144, -0152 and -0168 are switchbrew's descriptions for module 127 (the
   twin list) applied to 115; 2115-0113 (a write failed) and the choice of 0120 for an unregistered figure are
   assumptions. `TagInfo`'s protocol 1 and tag type 2 are yuzu's values (a fact read, no code).
-- What the game does with a tag is not known yet: on the measured route it never searches (`game/amiibo.md`).
+- The search was read in the game's code, not seen running: the measured route leaves the court and ball screen before
+  it asks for one (`game/amiibo.md`, with what the figure changes: the ball's colour).
 - The Mii of a registered figure is the runtime's own (above); the amiibo settings applet is not served.
 - A dump in the encrypted-then-rearranged layout some tools write (the "decrypted" form) is not a tag image: its UID
   check bytes fail and it is refused with a sentence saying so.

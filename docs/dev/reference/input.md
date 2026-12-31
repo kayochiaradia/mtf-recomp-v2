@@ -235,10 +235,10 @@ once, so a vibrating controller stops now (`npad.c` `on_vibration`; RenHDrum's c
 
 What a device plays:
 
-- HD rumble (RenHDrum 0.8.0, Windows): the values as they come (two bands of amplitude and frequency per side), in
+- HD rumble (RenHDrum 0.9.1, Windows): the values as they come (two bands of amplitude and frequency per side), in
   RenHDrum's Switch 2 mode (`rh_set_switch_gen(2)`), on the Pro Controller (USB and Bluetooth), the Switch 2 Pro
-  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list), on one
-  controller: player 1's ([HD rumble](#hd-rumble)). `hd-rumble=0` turns it off; so does RenHDrum's own
+  Controller (USB, experimental), the DualSense and DualSense Edge, and the Xbox One S (RenHDrum's list), for
+  every player ([HD rumble](#hd-rumble), with its limits). `hd-rumble=0` turns it off; so does RenHDrum's own
   `HOS_RENHDRUM=0`.
 - Plain rumble (SDL's two motors, every other controller with motors): [below](#plain-rumble).
 - None (the keyboard, pad scripts, a controller without motors): `IsVibrationDeviceMounted` still answers as for the
@@ -247,26 +247,190 @@ What a device plays:
 `runtime/input/pad_gamepad.c` (`vibrate`, `sample`), `rumble.c`, `pad_hd.c`, `pad_sdl.c` (`hd_vibrate`, the
 bridge's calls behind `pad_hd.c`, the host hooks RenHDrum's bridge calls: `hos_log`, `hos_now_ns`, `hos_sdl_init`).
 
+### Hit vibration
+
+The game is almost still in the hand during a rally (`docs/dev/game/controls.md`). The runtime adds a short pulse of its
+own to the controller of the player whose racket touched the ball, on by default, one switch for all and a switch and
+a strength for each player (`notes/plano-44-vibracao-dos-golpes.md`). The pulse's numbers are ours, not the game's: starting points, to be
+settled by playing.
+
+**What is read** (`match_events.c`). The generated code calls `match_events_step` before the return of the match's
+step, `NRO+0x10652C0` (`recomp/versions.py` `MATCH_STEP_SITES`), on the game's thread, with the addresses of the
+players, the match's state, its rules and the list of balls. Every step compares the state with the step before's
+(`match_events_scan`, a pure function); nothing of the game is written. Offsets and names: `docs/dev/game/match.md`.
+
+- **A hit**: the first ball's count of hits went up by one during a rally or a serve. It carries who hit, that
+  player's npad, the type of shot, the ball's speed as the game shows it, the charge at the step the swing began (the
+  game's own counter runs on until the contact), a serve's rating (kept from the step it was set, 8 or 9 steps before
+  the contact) and whether the ball carries a Fever shot.
+- **A charge that filled**, once a charge.
+- No event: the computer's hits; the replay of a point, which counts the hits again; a phase other than play, and the
+  first step after one; a count that jumped; a hitter out of range or without a controller; the game's own Vibration
+  option off; an online session (whether the game plays a step twice online has not been measured).
+
+Each reader has a ring of 32 events of its own (`MatchReader`). A full ring drops the newest and counts it.
+
+**What is played** (`hit_vibration.c`, called by `npad.c` under its lock). `npad.c` takes the events at each round
+(4 ms) and at each vibration value the game sends, and starts the pulse on the device of the hitter's npad, both
+sides. A new pulse replaces the one playing.
+
+A hit has a **power** from 0 to 1: the least of its class, more by the ball's speed (from 48 km/h, all of it at 160),
+and more for how it was hit: a full charge 0.25, a charge let go earlier up to 0.15 by its length, a double tap of the
+button 0.08, 0.10 a step of a serve's rating. The **strength** is 0.12 + 0.88 x power, times the player's, and the
+length 30 + 90 x power ms: whole for its first third, then dying away.
+
+| Shot | Power: least, by speed | Low note's share | Notes |
+|---|---|---|---|
+| Fever shot | 1, 0 | 0.80 | 80 and 200 Hz, twice, 150 ms apart |
+| smash | 0.80, 0.20 | 0.80 | 90 and 220 Hz |
+| serve | 0.35, 0.45 | 0.75 | 100 and 250 Hz; the best one a second, high tap at 140 ms |
+| flat | 0.30, 0.45 | 0.75 | 100 and 250 Hz |
+| topspin, and a type nobody listed | 0.22, 0.45 | 0.60 | 130 and 280 Hz |
+| slice | 0.14, 0.40 | 0.40 | 160 and 350 Hz |
+| at full reach | 0.05, 0.15; half of the rest | 0.30 | 160 and 380 Hz |
+| lob, drop shot | 0, 0.15; half of the rest | 0.30 | 160 and 320 Hz |
+
+A charge that filled is one touch of 25 ms at 0.20, at 320 Hz.
+
+**The strength is what the controller plays, not what it is sent** (`hit_vibration_amp`, `PadDevice.vib_law`).
+RenHDrum 0.9.1 plays an amplitude `a` of a Switch 2 game on a DualSense as `min(1, 3.5 a^0.75)` (its `src/nx2.rs`),
+full from 0.19 on, and the two notes together never above 1. The first version sent 0.07 to 0.65, which that rule made
+0.7 to 1.0: the owner felt no difference between a lob and a smash (2026-12-30, 34 hits). So each controller's rule is
+undone before the value is sent: the DualSense's, plain rumble's (`1.3 a^0.6` at its default strength,
+`rumble_motor`), and nothing on RenHDrum's other controllers. On motors a pulse is also 1.6 times as long and never
+under 0.30, for them to turn.
+
+**With the game's own values.** Each band plays the stronger of the two, with that one's frequency. With no pulse the
+game's value reaches the controller bit for bit, and with the options off nothing here acts. While a pulse plays, the
+rounds send it; the last send puts back the game's last value, or the neutral one when that value is older than
+250 ms.
+
+**Options.** `hit-vibration` turns all of it off, the charge's touch included; under it `hit-vibration1`..`4`,
+`hit-vibration-strength1`..`4` and `hit-vibration-charge`, all live. The rows need the capability `hit-vibration`: the
+generated code has the site (`GAME_MATCH_STEP_SITES`, `loader.md#the-game-glue`), so a game version without a row in
+the table shows none.
+
+**In the log.** One line a pulse (`hid: pulse:`, the first 600 of a run): the shot, its speed, its charge, the strength
+and length, and the amplitudes sent. The exit report counts the events, the refusals and each player's pulses.
+`MTF_DIAG_MATCH_EVENTS=file` writes a line for each event and each refused edge, with its reason and the delay to the
+controller; `MTF_DIAG_VIBRATION_LOG=file` (`vibration_note.c`) each value of the game's that is not still, with the
+game's step.
+
+### Charging on the triggers
+
+`hit-triggers` (off by default): a player's L2 or R2, on a DualSense, gets harder while that player charges a shot **with
+it**, and shakes at the hit that shot becomes. A shot by any other button moves neither trigger, and one trigger's shot
+never moves the other. `hit_triggers.c`, on the gamepads thread, reads the charges held (`match_events_hold`) and the
+match's events:
+
+- **charging**: a resistance over the whole pull, from 1 to 7 of 8 as the charge grows, 8 when it is full, with a
+  shake of 50 ms at that moment;
+- **the hit**: a shake at 30 Hz, its strength (1 to 8) and length (60 to 150 ms) mostly by the charge: a lob and a drop
+  shot are soft hits in the hand (above), and at their strength the trigger would hardly move;
+- **otherwise**: free, sent twice, 100 ms apart (SDL does not say when a write was lost). The end of a point, a pause
+  (no step of the match for 250 ms), our settings menu or a library applet over the game (the match steps on behind it),
+  the option off and the exit all let go. With another window in front the controllers read as let go, so the charge ends
+  by itself.
+
+**Which trigger.** The one the shot was made with, told in `match_events.c` from the buttons the player holds
+(`MatchEvent.buttons`): a trigger counts only while the game gives it the lob or the drop shot
+(`docs/dev/game/controls.md#l-r-zl-and-zr`) and no face button is held with it, up to 20 game steps (a third of a second at any rate) after it is let go, and
+never for a topspin, a slice or a flat, which no trigger makes. With the game's own settings no trigger makes a shot, so
+none ever moves. `gamepad-map` is followed back to the controller's own trigger, so a ZL put on A moves nothing and an A
+put on L2 moves L2. The first version felt in a match (2026-12-30) drove both triggers for a shot of any button: the
+owner wanted them only when he uses them.
+
+**How it gets there.** The two effects are the controller's own (0x21 and 0x26, the bytes RenHDrum writes), sent with
+`SDL_SendGamepadEffect` in a report that enables nothing but the triggers, only when they change; SDL's driver writes it by
+cable and by Bluetooth. So it needs neither RenHDrum nor HD Haptics+, and each player's controller has its own. While the
+option is on RenHDrum's bridge is told that the triggers are the host's (`rh_trigger_external`): HD Haptics+ then
+keeps its haptics and the speaker and leaves the triggers alone; with the option off it has them back. The first
+version asked RenHDrum for the effects (`rh_trigger_intent`), which its bridge ignores unless HD Haptics+ is on: in
+the owner's test nothing moved.
+
+The log says who has the triggers, each time they become free and why; each charge and each shake, with the trigger and
+the strength; what each player gave L, R, ZL and ZR in the game; and at the end how many effects were sent and refused
+and how many hits were made with other buttons. The owner felt the effects in a match on his DualSense; the rule of
+which trigger was changed after that and has not been felt yet.
+
+### Hits on the controller's speaker
+
+`pad-speaker` says what a DualSense's speaker plays while HD Haptics+ is on: `game` (the default), the game's own hit
+sounds on the controller of whoever hit the ball; `off`, nothing. The television's sound is the same in both. The clicks
+HD Haptics+ makes from the vibration never play: the owner wants the game's sounds or a silent speaker. `pad_speaker.c`, on the gamepads thread, joins two things:
+
+- **a sound of a hit started** (`audio.md#when-a-sound-starts`), with its number and the time;
+- **a player hit the ball** (`match_events.c`, a reader of its own, with the guards of [Hit vibration](#hit-vibration)).
+
+A sound that starts from 20 ms before a hit is read to 60 ms after it is that hit's (the nearest, if two could have it)
+and goes to that player's controller, whole, from the samples in memory (`audio.md#the-hit-sounds-in-memory`). A Fever
+Racket's own sound is taken only with a Fever shot. A sound of nobody's hit (the computer's, a replay's, a menu's) plays
+on no controller. With `pad-speaker-hits` at `all`, a player's hit also plays on the other controllers, and one of
+nobody's that starts in play on all of them, at half the level.
+`pad-speaker1`..`4` turn a player's off. The two windows are a starting point, **not measured in a match**: the log
+says how long after its hit each sound came.
+
+**How it gets there.** Every round gives what is due up to 40 ms ahead, in pieces of 5 ms: RenHDrum keeps some 170 ms
+of a sound and forgets one not fed for 100 ms. A round that comes more than 80 ms late goes on from there instead of
+catching up in a burst. RenHDrum mixes the sound with the vibration, filters what a small speaker cannot play and
+applies its **Controller speaker volume** (`dualsense_game_sounds_volume`, on its page). Its bridge sends a sound to
+every DualSense, so `tools/build/renhdrum-speaker-pad.patch` adds `rh_game_audio_push_for`, for one controller.
+RenHDrum's own two switches are held where this needs them, whatever `renhdrum.ini` says and never shown
+([HD rumble's page](#hd-rumbles-page)): `dualsense_speaker_taps` off, `dualsense_game_sounds` on. Read in RenHDrum 0.9.1's
+source: with the taps off the sounds it is given, the motors and the triggers go on.
+
+**When it stays silent**: HD Haptics+ or HD rumble off (RenHDrum's speaker needs them; the log says so), another window
+in front with `background-mute`, a controller RenHDrum does not play, and a wired DualSense that is Windows' default
+output, which plays the whole game already. HD Haptics+ also moves the triggers at every vibration;
+[Charging on the triggers](#charging-on-the-triggers) keeps them for the shots made with them.
+
 ### HD rumble
 
-RenHDrum's bridge plays every value it is given on every controller it drives: it knows no players. So it drives one
-controller, player 1's (the controller on npad No1, when its family's row of the controller table has an engine), and
-every other controller plays its own player's values on its motors. That is what dkb-pc-recomp and mkw-recomp do for
-local co-op (RenHDrum 0.7.2 `recomp-games.md`, section 11, lesson 11). `pad_hd.c` keeps it so: npad.c counts every
-change of No1's device (`npad_player1_changes`, an atomic the gamepads thread reads each round, 2 ms), and at a change
-the bridge lets the old controller go (`rh_detach`: its neutral packet) and takes the new one (`rh_attach`; the
-controller is RenHDrum's only when `rh_is_active` then says so). Player 1's controller changes when another takes No1,
-when it goes away (No1 then stays empty, as on the console: the others keep their npads), and when the game swaps or
-splits the players. The device's own switch (`pad_gamepad_set_hd`) moves its values between RenHDrum and its motors at
-the same moment, so a controller let go plays on its motors from its next value. The log says each change (`input:
-RenHDrum plays player 1's DualSense (...) (HD rumble); the other controllers rumble plainly`, `input: RenHDrum lets ...
-go`). Everything that calls the bridge runs on the gamepads thread: the bridge calls SDL.
+Every player's controller whose family has an engine (its row of the controller table) is RenHDrum's, and each plays
+its own player's values: the bridge takes the controller a value is for (`rh_vibration_for`, since 0.8.1; before it,
+only player 1's controller could be given to it). `pad_hd.c` keeps the routing: npad.c counts every change of the
+controllers on No1 to No8 (`npad_player_changes`, an atomic the gamepads thread reads each round, 2 ms). At a change,
+the controllers that lost their player or their engine are let go first (`rh_detach`: the neutral packet), then the
+others are given to the bridge (`rh_attach`), in the players' order. So the engines follow a controller that joins,
+leaves, or changes player because the game swaps, merges or splits them.
+
+A controller plays through RenHDrum or on its motors, never both and never neither. The device's own switch
+(`pad_gamepad_set_hd`) moves its values between the two and follows `rh_is_active`, asked when the controller is given,
+twice a second, and at the next round when the bridge did not take a value (`rh_vibration_for` answers 0): a wired DualSense's engine starts only when its audio output opens, which the bridge tries
+again by itself, and a Bluetooth one can stop. The log says each change (`input: RenHDrum plays player 2's DualSense
+(...) (HD rumble)`, `input: RenHDrum lets ... go`). Everything that calls the bridge but the values runs on the
+gamepads thread: the bridge calls SDL.
+
+**What still plays on plain motors.** The bridge has one engine for each family but the DualSense's, which has one per
+controller (up to 8, by cable and Bluetooth together). Read in the 0.9.1 bridge (`rh_engine`, `rh_pro2` and `rh_xb`
+against `rh_ds_slots`):
+
+| Controllers at the same time | HD rumble | Plain rumble |
+|---|---|---|
+| any number of DualSense and DualSense Edge | all | none |
+| two or more Switch Pro Controllers | the lowest-numbered player's | the others |
+| two or more Switch 2 Pro Controllers by USB | the lowest-numbered player's | the others |
+| two or more Xbox One / Series controllers | the lowest-numbered player's | the others |
+| one of each of the above | all | none |
+| Joy-Cons, DualShock 4 and 3, Xbox 360, Steam's and generic pads, any virtual gamepad | none | all |
+
+The controllers left out are never offered: the bridge keeps the ones it was given and hands them a freed engine by
+itself, which our routing would not know. When the player who holds the engine leaves or swaps, the next one gets it; so it does when
+the bridge refuses or stops playing the lower-numbered one, which is offered again when its player or an option changes.
+Only the ids the bridge takes count (`pad_map_hd_engine`): another maker's pad that SDL types as a Switch Pro or a PS5
+controller rumbles plainly and holds no engine. A
+Switch 2 controller by Bluetooth is not RenHDrum's at all: our own link sends it the values as they are
+([its page](switch2-bluetooth.md)). RenHDrum's options are one set, shared by all the controllers it plays.
+
+The values reach the bridge on hid's IPC threads with `npad.c`'s lock held. The exit report says what that cost
+(`input: RenHDrum took N vibration values, the slowest call X ms, Y over 1 ms`) and what the game asked for (`hid:
+vibration values: N of M not neutral, amplitude up to X, frequencies A to B Hz`).
 
 The switches are live (RenHDrum 0.7.2's checklist, item 3, and its "Runtime toggle"). HD rumble plays only while both
 `vibration` and `hd-rumble` are on; `pad_hd.c` keeps its own copy of the two (its appliers) and the gamepads thread
-acts at its next round (2 ms): off, the controller is let go first (its motors take its values; with `vibration` off
-nothing reaches them) and then the bridge's own master switch goes off (`rh_set_enabled(0)`: every engine released,
-its neutral packets); on, the switch first, then player 1's controller is taken again. `renhdrum.dll` is loaded at the
+acts at its next round (2 ms): off, the controllers are let go first (their motors take the values; with `vibration`
+off nothing reaches them) and then the bridge's own master switch goes off (`rh_set_enabled(0)`: every engine released,
+its neutral packets); on, the switch first, then the controllers are taken again. `renhdrum.dll` is loaded at the
 start whatever the switches say, so turning them on in the menu needs no restart, and the master switch is set before
 `rh_load` so that `renhdrum.ini`'s own `enable_hd_rumble` never overrides ours (the bridge keeps a value the host set).
 The menu's `hd-rumble` row is shown when RenHDrum's library is up (capability `hd-rumble`).
@@ -283,6 +447,29 @@ controllers, which SDL then drops. Either way one of the two is seen. Not run wi
 RenHDrum's bridge asks SDL for its audio at every try to open a DualSense's audio device (each few seconds while a wired one
 shows none). SDL counts its callers in 8 bits, so after 256 tries it would start its audio over: `hos_sdl_init` asks once.
 
+### A wired DualSense's volume
+
+By cable RenHDrum plays the DualSense's HD rumble as sound: the controller is a 4-channel audio output, two channels
+for its speaker and two for the voice coils. Windows keeps one volume for all four, so an output at 0 % or muted
+leaves the controller still while every log line looks right (the owner's PC, 2026-12-29: 0 %, with 15,926 vibration
+values sent in the run). By Bluetooth the values travel in reports and no volume touches them.
+
+While RenHDrum plays a wired DualSense, `pad_hd_volume.c` holds that output at 100 % and unmuted
+(`plat_haptics_hold`) and puts the player's volume and mute back when the controller is let go or the game ends. The
+log says `the DualSense's Windows volume raised from 0% to 100%`. The rest of the rule:
+
+- The output is found by its name ("DualSense", "Wireless Controller") and at least 4 channels. It can appear some
+  seconds after the controller: looked for each second, 30 times.
+- An output that is Windows' default is left alone. The game's sound plays there, maybe into headphones on the
+  controller, and 100 % would be loud. The log says so.
+- With several wired DualSenses there is an output for each: looked for until all are found, and all put back when the
+  last controller is let go. Which output is whose is not asked, so one that leaves early keeps 100 % until then.
+- A volume the player changes during the game is kept.
+- With the cable pulled there is nothing to write to and Windows remembers 100 %. The player's value is put back at the
+  next release if it is plugged in again during the run. After that, or after a crash, it stays at 100 %.
+
+The need is RenHDrum's finding (`docs/integration/longshot-0.6.0-changes.md`, section 6, 0.8.0); the code is ours.
+
 ### HD rumble's page
 
 RenHDrum keeps its own options (how it plays each family: the Switch Pro Controller's Bluetooth mode, the DualSense's
@@ -291,23 +478,36 @@ rumble type and strength, the Xbox motors' mode, the advanced timing switches) i
 from that table and keep no rumble settings of its own (RenHDrum 0.7.2 `docs/integration/ui-guidelines.md`,
 `recomp-games.md` section 11, lesson 6). `pad_hd_page.c` offers it to the menu (`ui.md#the-hd-rumble-page`):
 
-- **What is shown**: every option of the table but RenHDrum's own on/off (`enable_hd_rumble`: the host's switch is
-  `hd-rumble`) and those this host cannot honour: `RENHDRUM_OPT_NEEDS_GAME_LAYER` (the DualSense's game-aware
-  triggers: no layer here knows what the player does) and `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (the game's sounds on the
-  DualSense's speaker: the game's sounds are not routed per sound). The game supplies HD rumble. Haptics+ synthesizes trigger and speaker effects from it, so that option is hidden and disabled on startup and reset (20 of 38 options shown with 0.7.2).
+- **What is shown**: 26 of 0.9.1's 49 options. Left out: RenHDrum's own on/off (`enable_hd_rumble`: the host's
+  switch is `hd-rumble`); the speaker's taps, held off, and their volume; the rows that need the game's state (`RENHDRUM_OPT_NEEDS_GAME_LAYER`) or its sounds
+  (`RENHDRUM_OPT_NEEDS_GAME_AUDIO`), but for the speaker's volume
+  ([the hits' sounds](#hits-on-the-controllers-speaker)); the old rows kept for old files (`HD_OPT_LEGACY`);
+  those of families that have no engine here (the DualShock 4, the Steam trackpads, Flydigi); and
+  `xbox_reactive_triggers`, which acts only while the bridge's own effects run (never started here).
+- **This game's choices** (`CHOICES` in `pad_hd_page.c`): what differs from RenHDrum's own table. **HD Haptics+**
+  (`dualsense_hd_haptics`) is offered but off by default: it makes effects of the L2/R2 triggers out of the
+  vibration alone (and opens the speaker for the hits' sounds), and this game sends almost none in play (706 of 72,974 values not
+  neutral, all before the match: an older build, 2026-12-10, `notes/plano-18`). On, the triggers would kick in the
+  menus and do nearly nothing on court. `trigger_strength` and `trigger_sensitivity` show for the DualSense only and only while
+  Haptics+ is on. Our defaults are written when there is no `renhdrum.ini` yet (the first run) and after a reset; a value the player
+  chose is never touched at the start, but for the two held ones (`held`): `dualsense_speaker_taps` 0 and
+  `dualsense_game_sounds` 1.
 - **Reads** (the menu's thread): the option's texts and range, its value (RenHDrum's store, under the bridge's lock),
   the bridge's status line (`rh_status_line`), RenHDrum's version, and the controller it plays (its family's bit in
   the controller table, `hd_rumble`, and its link, by cable or not), the last as the gamepads thread saw it in its
   last round (a device read on the menu's thread could be freed under it).
 - **Changes**: a value, the reset to RenHDrum's recommended values and the test vibration are queued and made on the
   gamepads thread at its next round (`pad_hd_page_pump`): an option can make the bridge take or let go a controller,
-  which calls SDL. After a change the router asks the bridge again whether it still plays player 1's controller
+  which calls SDL. After a change the router asks the bridge at once whether it still plays each controller
   (`pad_hd_recheck`: the DualSense's Standard rumble type takes it off RenHDrum's engines, and its motors then play
   its values). `rh_option_reset` turns the bridge's master switch on: ours is set again after it.
 - **The test vibration**: RenHDrum's own pattern (`renhdrum_demo_sample`, `RENHDRUM_DEMO_QUICK_PING`: a 150 ms tap on
   the left, 150 ms of rest, a tap on the right), looked up in the `renhdrum.dll` the bridge loaded, played on player
   1's controller the way the game's values are (`npad_player1_vibrate`: RenHDrum when it plays that controller, its
-  motors otherwise; nothing with `vibration` off), then the console's neutral value.
+  motors otherwise; nothing with `vibration` off), then the console's neutral value. It also asks for RenHDrum's trigger
+  test (`rh_trigger_test_start`): with Haptics+ on, a trigger held at that moment pulses. That call names no
+  controller, so another player's DualSense pulses too if its trigger is held.
+- **In use**: of the controllers RenHDrum plays, the lowest-numbered player's.
 
 The options' values live in RenHDrum's `renhdrum.ini`, not in `settings.toml`; a player's file of one RenHDrum
 version is read by the next (its keys never change, its guide says).
@@ -535,7 +735,7 @@ A launcher lists the controllers, lets the player pick one per player, and start
 
    One line per controller, tab-separated: identity, family (the controller table's row), the library's name, gyro
    (`yes`, `no`), vibration (`hd`, `rumble`, `none`; `hd` is what RenHDrum can drive, whatever the switches say; in a
-   run it plays player 1's), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines
+   run, with the limits of [HD rumble](#hd-rumble)), battery (percent or `unknown`), connection (`wired`, `wireless`, `unknown`). Lines
    starting `#` are comments (the format line, `# no gamepads: <why>`). The keyboard is always listed. Messages go to
    standard error and the log.
 2. The launcher stores the choices in the options (`--player2 <identity>` or `MTF_PLAYER2`), `auto` for players left
@@ -656,7 +856,7 @@ applet decides which players stay; the system lights each controller's player nu
   six-axis units; vibration device answers.
 - Different: the controllers are PC devices made Switch controllers by the controller table; sampled at an assumed
   period; a sensorless device's six-axis answer is inferred; plain rumble stands in for HD rumble where RenHDrum has no
-  engine and on every controller but player 1's; gamepads count only while the window has the focus.
+  engine free for a controller; gamepads count only while the window has the focus.
 
 ## Options
 
@@ -675,8 +875,16 @@ applet decides which players stay; the system lights each controller's player nu
 | `dsu-server` | `MTF_DSU_SERVER` | `127.0.0.1:26760` | that server: a numeric IPv4 address of this PC or its network, or `localhost`, with a port or not |
 | `switch2-bluetooth` | `MTF_SWITCH2_BLUETOOTH` | `0` | the Pro Controller 2 and Joy-Con 2 over Bluetooth, without SDL; live ([Switch 2 controllers over Bluetooth](switch2-bluetooth.md)) |
 | `vibration` | `MTF_VIBRATION` | `1` | controllers vibrate when the game asks (0: never) |
-| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum on player 1's controller when it takes it (0: plain rumble everywhere); live ([HD rumble](#hd-rumble)) |
+| `hd-rumble` | `MTF_HD_RUMBLE` | `1` | HD rumble through RenHDrum on every player's controller that takes it (0: plain rumble everywhere); live ([HD rumble](#hd-rumble)) |
 | `rumble-strength` | `MTF_RUMBLE_STRENGTH` | `130` | plain rumble's strength in percent, 0 to 300 in steps of 10 in the menu (0: the motors stay still); live; RenHDrum's controllers are not scaled by it ([Plain rumble](#plain-rumble)) |
+| `hit-vibration` | `MTF_HIT_VIBRATION` | `1` | the controllers vibrate at their players' hits (0: only the game's own vibration); live ([Hit vibration](#hit-vibration)) |
+| `hit-vibration1`..`4` | `MTF_HIT_VIBRATION1`..`4` | `1` | a pulse on that player's controller when the player hits the ball; live ([Hit vibration](#hit-vibration)) |
+| `hit-vibration-strength1`..`4` | `MTF_HIT_VIBRATION_STRENGTH1`..`4` | `100` | its strength in percent, 0 to 200; live |
+| `hit-vibration-charge` | `MTF_HIT_VIBRATION_CHARGE` | `1` | a light touch when a charge is full; live |
+| `pad-speaker` | `MTF_PAD_SPEAKER` | `game` | a DualSense's speaker with HD Haptics+: `off` or `game`; live ([Hits on the controller's speaker](#hits-on-the-controllers-speaker)) |
+| `pad-speaker-hits` | `MTF_PAD_SPEAKER_HITS` | `mine` | whose hits each controller plays: `mine` or `all`; live |
+| `pad-speaker1`..`4` | `MTF_PAD_SPEAKER1`..`4` | `1` | that player's controller plays the hit sounds; live |
+| `hit-triggers` | `MTF_HIT_TRIGGERS` | `0` | a DualSense's L2 or R2 gets harder while its player charges a shot with it and shakes at that hit; live ([Charging on the triggers](#charging-on-the-triggers)) |
 | `player1`..`player4` | `MTF_PLAYER1`..`MTF_PLAYER4` | `auto` | the player's controller: `auto`, `none`, `keyboard` or an identity ([Choosing the players](#choosing-the-players)) |
 
 `--list-controllers` (a mode, not an option) prints the controllers connected and exits ([For a
@@ -698,6 +906,13 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   the whole controller back afterwards.
 - `input-dsu-packets`, `input-dsu-client` (`runtime/tests/test_dsu.c`): the protocol's packets, damaged ones dropped, the
   server's address; a made-up server on this PC read by the client, its silence, the setting turned off.
+- `input-hit-speaker` (`runtime/tests/test_hits.c`): made-up sounds and hits: each sound whole on its own player's
+  controller, never more than 40 ms ahead; nobody's sound on none; the Fever sounds, the modes and the players' switches.
+- `input-match-events`, `input-hit-vibration`, `input-hit-triggers` (`runtime/tests/test_hits.c`): the events of a match
+  built in memory (a rally, the replay, new points, damaged values, the queues, the online guard); the pulses on
+  synthetic controllers, each harder kind of hit stronger as a DualSense plays it, mixed with the game's values, each
+  player's on that player's own; the bytes sent to two DualSenses' triggers, none for a face button's shot, only L2's
+  for a shot by L2.
 - `input-pad-script`: a script's steps at their times, a stick value, motion, OFF, the device's kind and sensor.
 - `input-layout`: the player's own layout (swaps, its text, refusals), and a gamepad through npad while the menu holds it.
 - `input-maps`: the keyboard's defaults and the option's changes, opposite keys, the platform's key state; a gamepad's
@@ -724,23 +939,28 @@ Self-tests (`runtime/tests/test_input.c`), no device needed:
   the button that is A, ZR from an analog trigger, the stick's direction bit, battery, player light, the six-axis
   answer with and without the sensor, vibration on its motors. Then face buttons by position, a controller that goes
   away, HD rumble routed to its source while RenHDrum drives it and not doubled as plain rumble, its motors taking
-  over when RenHDrum lets it go, four players of four families; RenHDrum's family bits, none for a stand-in.
+  over when RenHDrum lets it go, four players of four families; RenHDrum's family bits, none for a stand-in or another
+  maker's pad of the same SDL type.
 - `input-rumble`: plain rumble (`#plain-rumble`): the light motor's share of a band by its frequency; a motor's value
   (zero, saturation, the linear case, the curve lifting weak values, the strength); the mixer (each band to its motor,
   two bands as energy, the stronger side, a silent side); the timing in sampling time (sent at once, refreshed after
   50 ms, a change held to 10 ms, a stop at once, a side stale after 250 ms, quiet while RenHDrum plays, a value that is
   not a number); a DualShock 4's motors through the npad.
-- `input-hd-routing`: HD rumble's routing (`#hd-rumble`) with a fake bridge (no DLL): player 1's DualSense taken, the
-  Pro Controller on No2 on its motors; nothing redone in a round without a change; player 1 gone (No1 empty, nothing
-  driven); a swap making the Pro Controller player 1 (taken) and another making an Xbox 360 pad player 1 (let go, its
-  motors again); a bridge that refuses (motors); the switches through the settings (`hd-rumble` off: let go, the
-  bridge off, the controller's motors; on again: taken; `vibration` off: RenHDrum's sink given the neutral value on
-  both sides, a rumbling Xbox 360 pad's motors stopped at the next round, the bridge off, nothing let through; on
-  again: taken); the bridge stopping (let go).
-- `input-hd-page`: HD rumble's page over a fake RenHDrum table (no DLL): the host's own switch and the rows needing a
-  game layer or the game's sounds left out, a requirement as a shown index, the version and status; a change made
-  only at the gamepads thread's round and clamped by the core, the reset; the controller in use (a DualSense by
-  cable) seen after the round; the test vibration's taps on player 1's controller and its neutral end.
+- `input-hd-routing`: HD rumble's routing (`#hd-rumble`) with a fake bridge (no DLL) and five players: two DualSenses,
+  two Switch Pro Controllers, an Xbox 360 pad. Each value reaches its own player's controller alone, on RenHDrum or on
+  the motors, never both; the second Pro is not offered; nothing redone in a round without a change; the Pros swapped
+  (the engine moves), the DualSenses swapped (none moves); a player leaving (the other Pro takes the engine) and
+  joining again; a DualSense whose engine stops and starts by itself; a value the bridge did not take (asked at the next
+  round); an option's recheck; a bridge that refuses; a Pro refused or stopped leaving the engine to the other; the
+  switches through the settings (`hd-rumble` off and on; `vibration` off: the neutral value to every one, the motors
+  stopped, nothing let through); the bridge stopping.
+- `input-hd-volume`: when the output is looked for, held, found gone and let go, over a fake system; a second
+  controller's output, one of the two leaving.
+- `input-hd-page`: HD rumble's page over a fake RenHDrum table (no DLL): the rows left out, this game's choices
+  (Haptics+ off on the first run and after a reset, the trigger rows' families and requirement), a requirement as a
+  shown index, the version and status; a change made only at the gamepads thread's round and clamped by the core, the
+  reset; the controller in use (a DualSense by cable) seen after the round; the test vibration's taps on player 1's
+  controller, its neutral end and the triggers' pulse.
 - `input-choices`: identities (serial, a Windows path, its port changed, XInput's and Linux's paths ranked), the
   values a player option takes and refuses; the options parsed (a typo automatic, one controller named twice refused,
   `none` twice allowed); then with synthetic devices: the automatic order; player 1 chosen (an automatic controller
@@ -774,6 +994,16 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 
 ## Known problems
 
+- [Hit vibration](#hit-vibration): the strengths of 2026-12-30 have not been felt in a match yet; the delay from the hit
+  to the hand, the pulse of a Fever shot (the ball's `+0x100` was only read in the code), a cancelled charge, doubles, two
+  people and match rates above 60 are open. Only the first ball of the list is watched, so a mode with several balls
+  misses the others' hits. The rule of which trigger moves
+  ([Charging on the triggers](#charging-on-the-triggers)) has not been felt in a match.
+- [Hits on the controller's speaker](#hits-on-the-controllers-speaker) have not been heard on a controller: whether each
+  sound falls in its hit's window, the delay by cable and by Bluetooth and the level are open. Headphones in the
+  controller take the sound by cable; SDL does not tell of them. The sound of a full charge and the bounces are left
+  out: which numbers they are, and on whose side a ball bounces, was not measured.
+
 - Assumption: the sampling period of 4 ms (not measured on a Switch 2); six-axis samples 5 ms apart (nxnative's,
   not measured here).
 - Assumption: a controller without the sensor answers six-axis samples with IsConnected clear and zeros.
@@ -783,9 +1013,12 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
   charging and powered fields.
 - Assumption: the colours (the library reports none; the console reports the controller's own).
 - Assumption: the pointer buffer size 0x1000 (the console's was not read; it holds every request this SDK sends).
-- RenHDrum plays player 1's controller only ([HD rumble](#hd-rumble)): in a local match players 2 to 4 rumble
-  plainly even on a controller with an engine (the bridge has no per-player output). A second player on a Switch Pro
-  Controller or a DualSense feels its motors' rumble, not HD rumble.
+- Two Switch Pro Controllers, two Switch 2 Pro Controllers by USB or two Xbox controllers: only one of the two has HD
+  rumble (the bridge has one engine for each; the table in [HD rumble](#hd-rumble)). Several controllers at once were
+  tested with a fake bridge only: a single DualSense was at hand.
+- An exit that skips the normal end (exit codes 70 and 78, the watchdog's 3, the launcher's forced end) does not pass
+  through `rh_shutdown`: a DualSense by Bluetooth may keep its last trigger effect until it is turned off.
+- The Xbox trigger motors (`xbox_trigger_rumble`) were not tried on a real controller.
 - Switch 2 controllers: SDL reads them over USB only, through libusb ([Gamepads](#gamepads)); on Windows only when WinUSB is the
   driver of the controller's vendor interface, which Windows may or may not bind by itself (not known). Not tried on
   a real controller. Over Bluetooth the runtime reads them itself ([its page](switch2-bluetooth.md)), also not tried.
@@ -802,7 +1035,7 @@ Measured in the game (2026-12-07, `avx2`, `--gpu vulkan`, windowed; routes in `d
 
 ## Code files
 
-`runtime/input/pad.h`, `npad.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `rumble.c/.h`,
-`pad_hd.c/.h`, `pad_hd_page.c/.h`, `pad_sdl.c`, `pad_keyboard.c`, `pad_script.c`, `pad_dsu.c/.h`, `input.c/.h`
+`runtime/input/pad.h`, `npad.c/.h`, `match_events.c/.h`, `hit_vibration.c/.h`, `hit_triggers.c/.h`, `pad_speaker.c/.h`, `vibration_note.c/.h`, `hid_shmem.c/.h`, `motion.c/.h`, `pad_map.c/.h`, `pad_gamepad.c/.h`, `rumble.c/.h`,
+`pad_hd.c/.h`, `pad_hd_volume.c/.h`, `pad_hd_page.c/.h`, `pad_sdl.c`, `pad_keyboard.c`, `pad_script.c`, `pad_dsu.c/.h`, `input.c/.h`
 (`runtime/input/README.md`); `runtime/sdk/services/hid.c`; `runtime/platform/platform.h` (keys, focus);
-`runtime/tests/test_input.c`, `test_dsu.c`; the HD rumble page's drawing: `runtime/ui/ui_hd.c`.
+`runtime/tests/test_input.c`, `test_hits.c`, `test_dsu.c`; the HD rumble page's drawing: `runtime/ui/ui_hd.c`.

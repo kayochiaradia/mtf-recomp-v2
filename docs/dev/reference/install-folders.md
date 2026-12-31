@@ -35,6 +35,7 @@ An installation (`<install>`; `<data>` is `<install>` itself, or `RECOMPLAUNCHER
   mtf-recomp(.exe)            the program; the marker mtf-recomp-install.txt beside it
   vendor-libs/                optional graphics libraries and their vendor licences
   fonts/  pipeline-states.txt the runtime's read-only files (and SDL3.dll, renhdrum.dll, libusb on Windows)
+  licences/                   the licence texts, with LICENSE and THIRD_PARTY_NOTICES.md beside the program
 <data>/
   game/                       everything made from the player's copy: exefs/, romfs/, nro/ ...
     shaders/                  the shader folder (its shaders.pack) the runtime reads
@@ -55,6 +56,20 @@ On Linux the rule is the same: no XDG folder (the project's docs give a checkout
 `XDG_CURRENT_DESKTOP` only to name the desktop). Paths with spaces and any Unicode character work: the platform's
 UTF-8 helpers make and open them (`runtime/platform/`), and on Windows the program's manifest makes its command line
 and environment UTF-8 (`window.md#the-manifest`).
+
+### Which data folder
+
+An installation prepared by the window has its data in `<install>`, one prepared for a RecompLauncher in
+`<install>/recompdata`. Without `RECOMPLAUNCHER_DATA` or an explicit option, the first of these that is there says which:
+
+1. `game/ready.json` in `<install>`, then in `<install>/recompdata` (a finished preparation);
+2. `game/setup-state.json` in the same order (one that was started);
+3. none: `<install>`.
+
+The second line matters after a repair that failed: a step that rewrites the game removes `ready.json` first, and
+without it the saves, settings and logs were looked for in the other folder. Four programs follow the rule, each with
+its test: the runtime (`runtime/core/base/folders.c`), the launcher (`launcher/core/src/folders.rs` `prepared_data`), the
+setup program (`launcher/setup/src/options.rs`) and the step runner (`tools/setup/layout.py`).
 
 ### The defaults
 
@@ -109,7 +124,7 @@ The console keeps a game's program, its data and its saves in places the system 
 
 ## What we do the same and where we differ
 
-- Like the RecompLauncher's contract (`notes/plano-26`, its guide): only `{install}` and `{data}` are written, and
+- Like the RecompLauncher's contract: only `{install}` and `{data}` are written, and
   `recomplauncher.json`'s settings file is `{data}/config/settings.toml`.
 - Ours: the marker, `--folders`, and exit code 5.
 

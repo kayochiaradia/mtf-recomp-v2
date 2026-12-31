@@ -312,11 +312,6 @@ discard between two otherwise identical indexed draws and checks the pixels read
 
 ### Banks and descriptors
 
-The feedback diagnostic in `vk_exec_bind.c` checks the depth target and only the active colour slots for
-each sampled texture. The open pass has already refreshed the targets. The first match supplies the message
-for the fragment shader, so later matches in this draw cannot add another message. This only reduces CPU
-work for diagnostics. Resource tracking and barriers still cover every use.
-
 For each job the replay keeps the last upload of graphics bank 0, each stage's texture-handle bank, and the
 viewport correction block. An equal descriptor range and byte-for-byte equal source reuse the arena offset.
 The original zero-filled tail is part of that range. Comparisons use ordinary CPU memory. Guest uniform ranges
@@ -383,6 +378,23 @@ On devices with `VK_KHR_push_descriptor`, layouts with at most `maxPushDescripto
 their bindings directly in the command buffer. Other layouts allocate a set from the job's pool. Both paths
 consume the same writes. Texture bindings update bank 2 at the console offsets below. Draws can read handles
 directly from that bank. Graphics bank 0 is materialized on its first use within the draw.
+
+### A draw that reads its own target
+
+Some full-screen passes of the game sample the colour target they draw into, at the pixel they write (fragment shader
+`06705a2f551c`, the light over a scene with a material that keeps what is there; it draws the blurred background of
+menus). The console's GPU returns the pixel as it was before the draw. In Vulkan such a read is undefined: the target may
+be compressed and other tiles of it are being written. `own_target` (`vk_exec_bind.c`) finds a sampled view that is
+exactly a bound colour target's level and layer, closes the pass and copies the target (`vk_feedback.c`); the shader
+samples the copy. The lights of a scene are 24 such draws in a row on the same target; without a barrier, a transfer or
+a change of targets between them the console does not promise one the other's pixels, so they share the first one's copy.
+Four images are kept, by size and format, and the run's end says how many copies were made. While the scene is
+drawn at the upscaler's smaller size the copy is of that smaller target.
+
+Not copied, and logged once per shader where it could matter: a view of several levels of which one is the target (the
+environment cube's mip chain, where the shader names the level it reads), and depth that the draw also writes. Depth that
+is only tested and sampled is a read on both sides, which Vulkan allows in the layout all images here are kept in
+(GENERAL).
 
 ### Driver banks
 
@@ -485,10 +497,58 @@ closes the detection window, excluding the character previews drawn over that ba
 | Clear | A clear of S before the view opens gives the clear value the camera's depth needs. |
 | Open | The first draw with S attached and depth test and write on. Its device viewport 0 is the view's rectangle (whole pixels inside the target, either height sign) and keeps its signed height, the host's sign after the window-origin flip (`#window-origin`). |
 | Inside | Draws with S attached. The first one with L as a colour target gives L's view. |
-| End | Before the first draw or dispatch without S that samples L: the first post-processing read. The view is evaluated there, in the same recording, before that read. |
+| End | Before the first draw or dispatch without S that samples L: the first post-processing read. The view is evaluated there, in the same recording, before that read. The game's own copy of the colour is not that read (`#the-copy-inside-the-view`). |
 | Abandoned | The composite, the present or a retired texture before the end: no evaluation this frame. Retiring either scene attachment also invalidates the learned pair. A reduced view ended by a retired texture stops standing in for the game's images: when the retired one is among them it just stops (they are being destroyed); otherwise its colour and depth go back to the game's images at the next draw or dispatch, as the early composite's fallback does (`vk_scene_retired`, `restore`; since 2026-12-20: before, later scene draws went on into the reduced images and the composite read only the clear). |
 
 Everything else (shadows, auxiliary passes, the HUD and the 3D inset drawn later on S, menus) is outside the view.
+
+#### Split screen
+
+The game draws the players' views one after another in the same frame, each from start to end: scene, post-processing
+and its own composite into its part of the window. All of them use the same scene images, S and L. Until 2026-12-30 the
+producer took the first view only, and the composites of the others left FXAA out as well, because the frame counted
+as resolved: every view but the first had no anti-aliasing at all.
+
+Now a view that ended is followed by another when S is cleared again and a draw binds S and L after it
+(`another_view`). Everything a view carries from one frame to the next is kept per view, by its order in the frame
+(`SCENE_VIEWS`, 4): camera, cut, jitter phase, the upscaler's context, the render-size images (`vk_scene_gpu.c`), the
+objects' previous positions (`vk_objects.c`) and DLSS 5's model (`vk_neural.c`). The composite leaves the game's
+anti-aliasing out only when the view it shows was evaluated (`vk_scene_resolved`); filters over the whole window wait for every
+view (`vk_scene_present_resolved`). The memory of the views after the first is released once they are not drawn for
+`VK_VIEW_KEEP_FRAMES` pictures.
+
+Seen with two players side by side. Three and four players: not tested.
+
+#### The copy inside the view
+
+For a few frames after a hit the game copies the lit colour to a half-size image and then draws the hit's
+effects, still with S and L. That copy reads L without S, so it used to end the view: the effects after it were
+drawn at the output size, without jitter, over the upscaler's result. In two frames of a rally these were 14 and 4
+draws a view. Its fragment program does nothing but average the colour, and in about 50 traced frames no other program
+read L before more scene draws, so `vk_shader.c` marks that program (`scene_copy`) by its hash and the view goes on.
+If an update of the game changes the program, the view ends at the copy as it did before. Seen after the change in three frames of
+a hit with DLAA: every view evaluated once, the effects right.
+
+#### The reactive mask
+
+No upscaler gets a mask of the transparent surfaces. Measured on 2026-12-30 with FSR 3.1.6 at Performance: the colour was kept
+before the view's first transparent draw and AMD's own pass made the mask from the difference (tone-mapped, threshold 0.2,
+value 0.9). It marked the sparks on the racket, and the whole net too, because the game blends the net into L like any
+other transparent surface. Marked, the net follows the current frame alone: while the camera stood still at the serve, its
+pixels changed by 16 to 25 (mean of 255) between pictures, against 2 to 4 without the mask, and the wall seen above it by
+1 to 2 against 0.2. The code was taken out again. A right mask needs each effect's own coverage and the net left out by
+something the game itself says about the surface, and no such mark was found.
+
+For DLSS, NVIDIA's guide (section 3.15) says the bias mask was not made for the current models and should not be used with
+them. XeSS could not be run here.
+
+#### The jitter's sign and the exposure
+
+Checked in the same scene on 2026-12-30, DLSS Performance. With the sign of the offset given to DLSS turned round, the
+detail of the wall behind the net fell from 22 to 15 (mean step between neighbouring pixels) and that of the grass from 17.3 to
+16.1, so the sign in use is the right one. The camera block's exposure (c5 + 0x3F0) held one value, 2.14, in all 1,984 views of the
+match. It is not passed as pre-exposure: that is only for a factor the tone mapper divides out again, which was not
+found, and automatic exposure stays.
 
 #### The scene camera
 
@@ -530,8 +590,8 @@ matrices are not the camera's view-projection.
 A view's history is keyed by a camera token made of its family and index (`VIEW_SCENE`, 0), never an image. The
 evaluation gets `VIEW_FIRST_AFTER_CUT` when `camera_cut` finds a jump against the previous frame's camera (or there is
 none), when the scene surfaces changed, or when the consumer did not take the frame before; then the previous camera is
-not used (zero vectors) and the phase starts again. The current producer covers one court view. Multiple independent
-split-screen cameras still need capture and validation. Camera motion is tested on unjittered poses.
+not used (zero vectors) and the phase starts again. Each view of split screen has its own token and history
+(`#split-screen`). Camera motion is tested on unjittered poses.
 The decision used when selecting the jitter and the one used for reprojection share the same rule.
 An already jittered pass keeps its offset if the camera is discovered after its first draw.
 
@@ -1041,7 +1101,7 @@ fragment programs, indirect and unsupported geometry remain outside this replay.
 matching, submissions, drops and peak object and payload counts.
 
 **Not verified.** The pairing on other scenes, on other camera moves and on a console-faithful run; the 13 % tie
-and the 2 % of the ordering analysis; the budget in a split-screen match (two views, each its own store); and the isolated cost of clearing the per-frame table on the replay thread.
+and the 2 % of the ordering analysis; the budget in a split-screen match (each view has its own store and arena since 2026-12-30); and the isolated cost of clearing the per-frame table on the replay thread.
 
 **How to test.** `--selftest=gfx-object-history` (presence in consecutive frames, new object, skipped frame,
 size change, two views, cut in one view, duplicates, exact keys, abandoned frame, every cap and 600 frames of 250
@@ -1104,7 +1164,7 @@ context, and retirement waits for both outstanding creation and its last GPU sub
 | Scene colour and domain | Sampled RGBA16F scene-linear HDR, or confirmed perceptual sRGB after tone mapping in RGBA8 UNORM or RGBA16F. Creation declares HDR or non-linear input. Non-linear dispatch specifies sRGB. |
 | Depth and projection | Sampled D32F at render size. Declare near-at-zero or near-at-one, a positive physical near distance, a finite far distance or explicit infinity, vertical FOV in radians and meters per view-space unit. Inverted depth swaps the API's plane endpoints. Infinity uses the SDK sentinel at the far endpoint. |
 | Motion and jitter | Sampled RG16F or RG32F current-to-previous motion at render resolution including moving objects and excluding projection jitter. Signed X/Y scales convert it to pixels, right/down positive. Provide the actual two-axis projection offset in render pixels, including an explicitly known zero. |
-| Exposure and masks | Supply positive pre-exposure and either automatic exposure or a 1×1 R32F exposure image. Optional reactive and transparency/composition masks are sampled render-size R8 UNORM, absent today. |
+| Exposure and masks | Supply positive pre-exposure and either automatic exposure or a 1×1 R32F exposure image. Optional reactive and transparency/composition masks are sampled render-size R8 UNORM, both absent (`#the-reactive-mask`). |
 | Time and history | Positive elapsed milliseconds for this camera, stable camera identity and family, continuous or first-after-cut. |
 | Output, bounds and lifetime | Separate storage image matching the input colour format at the requested output size. Every surface is a dedicated identity-view 2D image with one mip, layer and sample. Its active rectangle covers the allocation from (0,0). Split-screen producers must isolate packed rectangles. Record outside rendering, order the producer and next reader, and supply the submission timeline value. |
 
@@ -1194,8 +1254,9 @@ The real probe checked exports, feature search, initialisation and the parameter
 
 **Modes.** The Graphics mode setting `upscale-quality` applies on restart; its `native` is DLAA, which requires the
 queried size to equal output. Quality, Balanced, Performance and Ultra Performance use the driver's optimal settings
-callback on the output rectangle. `dlss-model` accepts `default` (omit the model hint), `e`, `f`, `j`, `k`, `l` or
-`m`. E and F are deprecated in this SDK. Sharpening is off: this SDK has none (`#the-upscaler-row`).
+callback on the output rectangle. `dlss-model` accepts `default` (omit the model hint), `j`, `k`, `l` or
+`m`. The SDK marks E and F as deprecated: they are not offered, and a settings file that still names one gets the
+driver's default, said in the log. Sharpening is off: this SDK has none (`#the-upscaler-row`).
 
 **Testing and known problems.** Run either no-game executable with `--selftest=gfx-vk-dlss` for the fake driver or
 `--selftest=gfx-vk-dlss-real` for the installed driver. `gfx-vk-dlss-warm` uses a fake NGX driver with a real
@@ -1236,7 +1297,7 @@ All four apply at restart. See [the menu](ui.md#the-upscaling-rows) for the cond
 |---|---|
 | `upscaler` | `game` (default), `off`, `auto`, `dlss`, `fsr` or `xess`. The separate `copy` diagnostic is command-line only. |
 | `upscale-quality` | `native` (default), `quality`, `balanced`, `performance` or `ultra-performance`. |
-| `dlss-model` | `default`, `e`, `f`, `j`, `k`, `l` or `m` with NVIDIA selected. |
+| `dlss-model` | `default`, `j`, `k`, `l` or `m` with NVIDIA selected. |
 | `upscale-sharpness` | 0 to 100 %, default 0, with FSR selected. |
 
 The selected adapter determines which optional runtimes to probe. The live menu requires NVIDIA for DLSS (NGX is
@@ -1371,6 +1432,17 @@ At frame 4890 the trace showed the fallback at 74 and the original handle's colo
 The captured rally at frame 5270 showed player and court shadows, the net, ball effect and score.
 Validation changes the frame rate, so captures at equal frame numbers showed different poses.
 This was a visual check of two pictures, not a pixel comparison with the console.
+
+On 2026-12-30 the log names the shaders ("compares with zero depth at binding"): in the first match of the Mushroom Cup they
+are two of the lights (`fff47359f08a`, `7061afb1bcf0`) in the players' introduction, and none in the frame of play traced.
+`fff47359f08a` has the same RG16 handle at 82 as a colour texture. The pictures of the introduction look right.
+A test build then cleared the fallback to depth 0 and 1 on alternate frames of one introduction: over seven groups of three
+frames in a row the middle one's mean brightness stayed within 0.11 of 255 of its neighbours' mean, so no light went on and
+off with it. The camera moves there, so a change confined to a few pixels would not have been told apart. The fallback stays.
+
+The log's "overlaps a GPU-written ... one of another shape" was read out in the same runs, every time and not only the first:
+48 pictures of 128x128 with their depth, and about a dozen targets, made in memory that a screen-sized target had left. No
+sampled texture was among them that expected the old one's pixels.
 
 ### Court lines
 
@@ -1578,6 +1650,9 @@ textured draw after the copy. Check `vk caps: r11-blit-dst` to see which route r
 
 `vk_exec_xfer.c`: copies, clears, fills and uniform updates run outside a render pass (the open one is closed), each
 followed by a full memory barrier; clears of the current targets stay inside the pass (`vkCmdClearAttachments`).
+That call writes all eight stencil bits. The game clears the stencil of a court's scene with mask 0xF0, so the four low
+bits must stay: `vk_stencil_clear.c` draws the rectangle with the stencil replaced under the mask, in a pass of its own.
+A layered target still has all bits cleared (logged once; the game does not do it).
 Counter reports, `ReportValue` and `SignalEvent` are written by the completion thread once the GPU finished the job,
 as the console's GPU writes them when it gets there; the front end's syncs only signal after that. Timestamps are the
 front end's clock. Every range the GPU writes is told to the pools (`vk_pool_wrote`), which is what keeps mirrors and
@@ -1799,7 +1874,9 @@ and events are written by the GPU as it reaches them; the display shows a presen
   pictures of the three routes were the same (`docs/dev/game/rendering.md#the-pictures-phase-5c`). Deciding them
   needs the comparison made on the GPU (`VK_EXT_conditional_rendering` reading a word a copy or a dispatch writes
   from the query results).
-- A `samplerCube` binding over a 2D texture binds the dummy texture.
+- A `samplerCube` binding over a 2D texture binds the dummy texture. In a match (2026-12-30) the game does so for its table
+  of the lighting, a 256x256 texture, where it has set no environment cube, and only in draws into a 640x360 side view; the
+  court and the players have their real cube. What the console reads there is not known, so black stays.
 - Transform feedback is not translated (`sm86-translator.md#known-problems`).
 
 ## Code files
@@ -1813,6 +1890,8 @@ and events are written by the GPU as it reaches them; the display shows a presen
 | `runtime/gfx/vk/vk_caps.c` | the capability table (`vk-caps.md`) |
 | `runtime/gfx/vk/vk_sync.c` | jobs, the replay and completion threads, posts |
 | `runtime/gfx/vk/vk_blit.c`, `vk_screen.c` | packed colour copies using a host graphics pipeline |
+| `runtime/gfx/vk/vk_feedback.c` | the copy of a colour target its own draw samples |
+| `runtime/gfx/vk/vk_stencil_clear.c` | a stencil clear that keeps the bits outside its mask |
 | `runtime/gfx/vk/vk_exec.c`, `vk_exec_bind.c`, `vk_exec_xfer.c` | the replay: the handler table, state commands, descriptors, transfers |
 | `runtime/gfx/vk/vk_exec_draw.c`, `vk_exec_state.c`, `vk_exec_trace.c` | the replay's draws (key, viewports, the draw); the state a draw records; its diagnostics |
 | `runtime/gfx/vk/vk_view.c/.h`, `vk_view_pass.c/.h` | per-view provider lifecycle and copy, replay recognition through present |

@@ -35,7 +35,7 @@ Model, view and sources, each in its own file; dependencies point from the view 
   answers into `UiPerfStats` at Longshot's paces (the rate every half second, the texts four times a second, the graph
   at every update, the Dev lines every half second). It owns its buffers (allocated once when the menu starts) and is
   used by one thread.
-- The source, `UiPerfSource` (`ui_perf_model.h`): nine functions, one per kind of number. `ui_perf_source.c` builds
+- The source, `UiPerfSource` (`ui_perf_model.h`): ten functions, one per kind of number. `ui_perf_source.c` builds
   the run's from the owners of the numbers (`#the-sources`); the self-tests and the pictures use fixed ones.
 - The schedule, `ui_main.c`: the menu's thread. Hidden and with the menu closed it waits on its condition as before
   (no timer). Shown, it wakes 30 times a second from the Graph level, 4 times a second below it, updates the model,
@@ -105,6 +105,14 @@ driver's own figure, not ours), and its budget, which is less than the card's to
 Self-tests of the getters: `perf-host` (the platform's, in a PC's ranges) and `gfx-vk-replay` (the VRAM figures and
 the GPU's names from a real Vulkan device: the budget at most the device-local heaps' size, told exactly when the
 driver has `VK_EXT_memory_budget`).
+
+### In a room
+
+While a match between PCs runs, every level has one more row at the head: "Ping 48 ms, waits 0/64", amber when a step
+waited. Ping is the round trip the game measures, a few frames of its own included ("-" before the first), waits how many of the last 64 steps stood
+still for the other PC's buttons. A slow match with waits is the network's; without, this PC's. Both come from
+`net_match_now` ([network](network.md#ping-and-stalled-steps)) through the source's `room`, read with the texts, four
+times a second and only while the monitor is shown.
 
 ### The frame's parts
 
@@ -189,9 +197,8 @@ The colours are Longshot's (`ui_theme.h`, the `UI_C_PERF_*` tokens). The font is
 ### Over the menu
 
 While the settings menu is open the monitor shows its head (the number, and from Frame time the frame-time row) at
-the top right whatever its corner, 10 points under the menu's banner, whose height is Longshot's: the larger of 52
-menu units and the margin plus 36 (a menu unit is a 720th of the height times the menu size's 0.78, 0.9 or 1.2). On
-v2's menu that is under the "game paused · tab" line, above the tabs' rule. The menu's frame updates it (its texts
+the top right whatever its corner, 10 points under the menu's banner (`ui_frame_banner`, `ui.md#the-frame`: the menu and
+the monitor share one measure). The menu's frame updates it (its texts
 four times a second); the graph and the Dev lines are not sampled meanwhile.
 
 ![The head over the Interface tab](../../images/perf-over-menu.png)

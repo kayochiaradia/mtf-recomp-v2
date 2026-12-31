@@ -43,7 +43,10 @@ permission None and mapped by the server in the stack region; the renderer's eve
 ## Channels
 
 The game mixes 6 channels and sends all six to `MainAudioOut` whatever the output is; the console's output stage
-downmixes for a stereo TV. On the PC that is the speaker layout (`../reference/audio.md#speaker-layout`). Whether
+downmixes for a stereo TV. On the PC that is the speaker layout (`../reference/audio.md#speaker-layout`). Measured at
+5.1 over 185 s of the title, the menus and a tournament match (2026-12-31, `../reference/audio.md#speaker-layout`): the
+front pair carries nearly everything, the back pair starts with the match, 18 dB lower over the run, and the centre and
+the LFE are digital zero. Whether
 the game changes its mix after asking the channel count (later than the boot) is not measured.
 
 ## What it sounds like
@@ -55,6 +58,13 @@ Phase 5a3 (the route's run, 2026-12-07 06:18:24, `--audio null --audio-capture 1
 stereo, 16-bit, 48 kHz (`build/captures/boot-20261207-061824-avx2-23516.wav`, 1,920,044 bytes). Silent until 1.44 s
 into the file, then the title movie's music (`song_movie_mtop_finalmix.dspadpcm.bfstm`, `movies.md#what-the-game-does`):
 peak -13.51 dBFS left, -13.74 dBFS right; RMS -32.25 and -32.11 dBFS over the 10 s. Not verified by ear.
+
+## The sounds of a hit
+
+**Read** in `snd/-oco-.bfsar` (2026-12-30): the archive holds 7,532 sounds over 53 sound players. Player 6 has the
+ordinary hits (29 sounds), 7 the bounces, 9 the court's effects, among them the Fever Rackets' own hits (26). Each hit
+is one mono DSP-ADPCM wave of 0.4 to 3.6 s inside the archive, not a stream. Which number plays for which shot was not
+measured (`MTF_DIAG_SOUND_STARTS`, `../reference/audio.md#when-a-sound-starts`).
 
 ## Timing
 

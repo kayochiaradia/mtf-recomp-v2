@@ -163,7 +163,8 @@ the old waits back (`plat_sleep_ns` for the time left). Measured: `docs/tested/s
 
 `mtf-recomp --selftest` (or the no-game `mtf-recomp-selftest`) runs the runtime's own tests without the game, in a
 process with the same kernel and memory: 34 tests in 11 groups (`runtime/tests/README.md` lists them).
-`--selftest=NAME` runs one.
+`--selftest=NAME` runs one. Their folders beside the program (`selftest-*`) have fixed names, so one program runs its
+self-tests once at a time: a second run waits for the first (`selftest.lock`, up to 100 s) before it starts.
 
 ## What the console does
 

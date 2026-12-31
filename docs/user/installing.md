@@ -1,6 +1,9 @@
 # Installing MTF Recomp
 
-Open **MTF-Setup.exe** on Windows or **mtf-setup** on Linux from the extracted release.
+For Windows only: there is no Linux or Steam Deck package yet. MTF Recomp is unofficial, not affiliated with Nintendo or
+Camelot, and holds nothing of the game: you bring your own decrypted copy.
+
+Open **MTF-Setup.exe** from the extracted release.
 Keep the package together so setup can find its interpreter, tools and runtime files. The game goes to a folder of its
 own, without the setup program: once installed you can delete the package, and extract it again to update or repair.
 
@@ -10,13 +13,18 @@ own, without the setup program: once installed you can delete the package, and e
 2. Choose another installation folder if you want. Setup compares its free space with what is needed. An existing
    installation offers **Update or repair**.
 3. Leave ticked the shortcuts you want, on the desktop and in the Start menu. The language is at the bottom left.
+   To play [between PCs](multiplayer.md), tick the box about the private network: Windows asks for an administrator once
+   and gets a rule for this game alone. Without it nothing in the firewall changes.
 4. To install an optional graphics engine, read its licence and tick its box. The engine card lists the
-   files and download size. You can continue with all boxes empty. On Windows the optional packages are
+   files and download size. You can continue with all boxes empty. The optional packages are
    DLSS, FSR and XeSS. The [graphics menu](graphics.md#upscaling) checks which ones your GPU can run.
 5. Start preparation. **Details** opens the log tail. Cancelling or closing during preparation asks for
    confirmation. Running setup again resumes from the last completed steps.
 6. Select **Play** to open [the launcher](launcher.md) or **Open folder** to see its files. On failure,
    use **Copy details** to copy the reason and log path. **Retry** starts from the reported step.
+
+To take the firewall rule away, run `MTF-Setup.exe --firewall-remove` from the package, adding `--install "<folder>"`
+if you chose another folder, or delete "MTF Recomp (<folder>)" among the inbound rules of Windows Defender Firewall.
 
 RecompLauncher runs the same preparation from the portable package in headless mode.
 

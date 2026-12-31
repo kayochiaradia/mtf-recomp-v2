@@ -79,8 +79,8 @@ when taller. Still missing: type 3's 40 code points U+F7EF to U+F816 (Big5 C8A5 
 gives a character (the WHATWG Encoding Standard's Big5 index has none); the console's font draws pieces of digit
 pairs there, which no text spells.
 
-Also in `build/fonts/`: `ui-ellipsis.ttf` ([below](#ui-ellipsis)), `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`, `OFL-Noto-Sans-CJK.txt`,
-`OFL-Noto-Sans-Symbols.txt` for Noto Sans Math, Symbols and Symbols 2, `OFL-MTFR-Buttons.txt`) and `stamp.json` (what
+Also in `build/fonts/`: `ui-ellipsis.ttf` ([below](#ui-ellipsis)), the menu's faces ([below](#the-menus-faces)), `buttons.map` (below), the licences (`OFL-Noto-Sans.txt`, `OFL-Noto-Sans-CJK.txt`,
+`OFL-Noto-Sans-Symbols.txt` for Noto Sans Math, Symbols and Symbols 2, `OFL-MTFR-Buttons.txt`, `OFL-Atkinson-Hyperlegible-Next.txt`, `OFL-Encode-Sans.txt`) and `stamp.json` (what
 the build was made from, which sources each font drew from, and each file's SHA-256).
 
 ### UI ellipsis
@@ -112,6 +112,28 @@ system's message boxes and has no font of its own. Tests: `tests/test_fonts.py` 
 glyph is on the baseline), `runtime/tests/test_ui.c` (`t_glyphs`: the face and the glyph's height per language),
 `launcher/setup/src/capture.rs` (`ellipsis_tracks_the_language_in_an_open_window`: the rendered glyph's height per
 language).
+
+### The menu's faces
+
+The settings menu is set in fonts of its own (plano-50): three files beside the console's set, which the game never
+sees (they are not in the shared memory) and which only `runtime/ui/ui_font.c` opens.
+
+| File | What it is | Source, fetched by `tools/build/deps.py` with its SHA-256 |
+|---|---|---|
+| `menu-regular.ttf`, `menu-bold.ttf` | Atkinson Hyperlegible Next 2.001, Regular and Bold, byte for byte | its project, `googlefonts/atkinson-hyperlegible-next` at `7925f50f` |
+| `menu-display.ttf` | "MTFR Display": the program's name in the banner. The variable Encode Sans at weight 900 and width 95, its overlaps removed, cut to ASCII (`menu_display` in `build_fonts.py`) | `google/fonts` at `3908f69b`, `ofl/encodesans` |
+
+All are under the SIL Open Font License 1.1, and both licence texts are shipped with them. Encode Sans reserves its
+name, so the cut takes another one; Atkinson Hyperlegible Next reserves none.
+
+`ui_font.c` looks a character up in the text's own font first (`UiFont`), then as for any text: the standard font, then
+the CJK fonts. Atkinson Hyperlegible Next covers every letter of our Latin languages (measured 2026-12-30 with
+fontTools over the 14 files of `assets/strings`: it lacks only the micro sign and the arrow U+2192, which come from the
+standard font) and no Cyrillic, so in Russian the menu's texts are all in the standard font, and no word mixes two.
+In Chinese, Japanese and Korean the ellipsis stays the language's own ([above](#ui-ellipsis)). The menu's bold is the
+bold file; the standard font has one weight, and its bold is its outline made thicker, as before. Tests:
+`tests/test_fonts.py` (the files are the runtime's, the display cut does not use the reserved name),
+`runtime/tests/test_ui.c` (`t_glyphs`: which face draws the letters in each language).
 
 ### Metrics
 
@@ -224,6 +246,28 @@ With `gamepad-map` ([input.md](input.md#a-players-own-layout)) the game's A may 
 gives each code point of a moved button the glyph the pad's button has in the same style: the same place in the list
 when both buttons have as many code points, else the nearest one (the styles lie together). The clusters of four keep
 their drawing, and the keyboard's icons follow `keyboard-map` alone.
+
+### Button pictures in texts
+
+Most texts do not take their buttons from the font. The text style's field +0x9C chooses: 4, the default, draws the
+codes 0x81 to 0x86, 0x8D to 0x90 and 0x94 to 0xDE from the pictures of the game's `layout/sys_padicon.narc` (107; their
+pointers from `NRO+0x3EC4F58`, 8 bytes a code from 0x80; the test `0x11C5180`). 0, 1 and 3 turn the code into a letter of
+the font above (`0x11CA0E0`). Of the texts in 1,228 layouts 26 choose one of those; the rest stay with the pictures, and
+so do the messages with a button (read in the code and counted, 2026-12-30).
+
+So `button-glyphs` does not reach them: they are always the game's drawings of a Nintendo pad. What can be right is the
+letter. With `face-buttons` at `position` on a pad that prints A, B, X, Y in Xbox's places (`xbox`, `xbox360`, `steam`)
+the button that does A's job says B, and with a player's own layout it may be any of the four; until 2026-12-30 the
+pictures still said A. The generated code now asks `text_icon` where a picture is taken from the list
+(`recomp/versions.py` `TEXT_ICON_SITES`: the measure, the text drawn at once, the text kept as a part), and it gives the
+picture of the letter on the pad's button (`pl_buttons_letters`), in the plain and the red set. It follows the font's
+icons, so it changes with them, and the full glyph cache makes the texts take their pictures again. With `label`, a
+Nintendo pad, a PlayStation pad or the keyboard and no layout of the player's own, every picture is the game's.
+
+Not changed: a layout that puts one of the four on another button (ZL) keeps the game's letter; the pictures of the four
+buttons with one marked (0x95 to 0x98) show the place on a Nintendo pad, which with `label` on an Xbox pad is not the
+place of that letter; and with a DualSense or the keyboard the pictures still show Nintendo's letters. Drawing every
+controller's own buttons there would need pictures of ours in the place of the game's.
 
 ### Chosen at start
 

@@ -29,5 +29,7 @@ How to see the game's names and take its files out, for those who make mods:
 ## When something is wrong
 
 - **A mod does nothing**: the log (`mods:` lines) says which files it replaced and which the game does not have.
+- **A replaced music is the game's own**: a `.bfstm` with blocks above 8,192 bytes does not play in this game, so the log
+  names it and the game's own file is used. Make it again with blocks of 8,192 bytes.
 - **The game stops**: turn the mods off one at a time. A mod made for another version of the game may not fit.
 - Mods are made by others. Only add those you trust, and say which were on when you report a problem.

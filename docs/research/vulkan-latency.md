@@ -14,6 +14,6 @@ Only interface facts were used.
 - AMD revision 1 has a device feature and accepts input and present notifications with a shared frame index.
   The optional limiter takes zero for uncapped. [Khronos extension](https://docs.vulkan.org/refpages/latest/refpages/source/VK_AMD_anti_lag.html),
   [AMD GPUOpen](https://gpuopen.com/anti-lag-2/).
-- The owner's old port (MIT, cf470a7, notes/plano-19-frame-gen-reflex-menu.md) used Vulkan Reflex. The plano-17
+- The owner's old port (MIT, cf470a7) used Vulkan Reflex. The plano-17
   menu measurement summarized in plano-29 gave 39.6 ms off and 38.1 ms on. Its 1.5 ms difference missed the
   4 ms adoption threshold. No implementation material was imported.

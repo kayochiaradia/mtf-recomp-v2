@@ -2,7 +2,7 @@
 
 (plano-8, batch A.) How two recompilations keep pipeline creation off the frames, and what this project took. Both
 are MIT; code may be ported with a `THIRD_PARTY_NOTICES.md` row. Longshot (GPL-3) was not opened: only the ideas
-already written in `notes/plano-8-gpu-e-shaders.md` were used from it.
+already written in the project's plan were used from it.
 
 | Project | Commit | Licence | Files read |
 |---|---|---|---|

@@ -61,9 +61,9 @@ Default: On. Takes effect at once. In `settings.toml`: `present-mode`.
 | Choice | What it does |
 |---|---|
 | On | Each picture waits in a queue for the monitor's next refresh: no tearing, but a little more delay, and on a 60 Hz monitor an occasional repeated picture. The default. |
-| On, newest picture (Mailbox) | The newest picture is shown at each refresh, without a queue: no tearing and no added delay. Where your graphics driver does not offer it, Automatic's choice is used. |
+| On (Mailbox) | The newest picture is shown at each refresh, without a queue: no tearing and no added delay. Where your graphics driver does not offer it, Automatic's choice is used. |
 | Off, can tear | Each picture is shown at once, even in the middle of a refresh: the least delay, but the picture can tear. |
-| Automatic | With VRR, Automatic uses FIFO. At fixed refresh: On, newest picture when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
+| Automatic | With VRR, Automatic uses FIFO. At fixed refresh: On (Mailbox) when your graphics driver offers it; otherwise On, with a late picture shown at once; otherwise On. |
 
 **Frame generation** Shows pictures made between the game's own, for smoother motion on fast displays. Adds a little
 delay to the controls, and small details can blur while they move. Works on any graphics card. Above 60, the match runs
@@ -183,11 +183,11 @@ Default: Game original (16:9). Takes effect the next time the game starts. In `s
 
 **Resolution** The size the game draws its picture at, before it is fitted to the window or the screen.
 
-Default: Game original (2560 × 1440). Takes effect the next time the game starts. In `settings.toml`: `output-lines`.
+Default: Original (2560 × 1440). Takes effect the next time the game starts. In `settings.toml`: `output-lines`.
 
 | Choice | What it does |
 |---|---|
-| Game original (2560 × 1440) | 2560 × 1440, the size the game draws at on its own. |
+| Original (2560 × 1440) | 2560 × 1440, the size the game draws at on its own. |
 | 1280 × 720 | Fewer pixels: for graphics cards that cannot hold 60 frames a second. |
 | 1600 × 900 | Fewer pixels: for graphics cards that cannot hold 60 frames a second. |
 | 1920 × 1080 | Fewer pixels: for graphics cards that cannot hold 60 frames a second. |
@@ -244,8 +244,6 @@ Method is NVIDIA DLSS / DLAA; DLSS can run on this PC.
 | Choice | What it does |
 |---|---|
 | Driver's choice | NVIDIA's choice for each quality: in DLSS 310.9.16, K for Native, Quality and Balanced, M for Performance, L for Ultra performance. A driver update may change it. The default. |
-| E | An older model NVIDIA marks as deprecated. |
-| F | An older model NVIDIA marks as deprecated. |
 | J | Like K, with slightly less ghosting and a little more flicker; NVIDIA recommends K over it. |
 | K | NVIDIA's transformer model for Native, Quality and Balanced: its best picture, at a higher cost. |
 | L | NVIDIA's model for Ultra performance. |
@@ -299,8 +297,8 @@ Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-detail`. Shown 
 **Color strength** 0% keeps the game's own colors in the model's light, 100% takes the model's colors, more is more
 saturated.
 
-Default: `100`. Takes effect at once. In `settings.toml`: `dlss5-colour`. Shown when: Method is Automatic or NVIDIA DLSS
-/ DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
+Default: `0`. Takes effect at once. In `settings.toml`: `dlss5-colour`. Shown when: Method is Automatic or NVIDIA DLSS /
+DLAA or AMD FSR or Intel XeSS; DLSS 5 is On; DLSS 5 can run on this PC.
 
 **Style** Standard is the strongest. Natural is gentler. Cinematic has less shine, like film.
 
@@ -391,7 +389,7 @@ Default: `100`. Takes effect at once. In `settings.toml`: `volume-effects`. Show
 
 Default: `100`. Takes effect at once. In `settings.toml`: `volume-voices`. Shown when: Only ball and racket is Off.
 
-**Umpire and Talking Flower** The calls of the score and the comments.
+**Umpire and Flower** The calls of the score and the comments.
 
 Default: `100`. Takes effect at once. In `settings.toml`: `volume-umpire`. Shown when: Only ball and racket is Off.
 
@@ -502,8 +500,23 @@ Default: Automatic. Takes effect the next time the game starts. In `settings.tom
 
 Default: On. Takes effect at once. In `settings.toml`: `vibration`.
 
-**HD rumble** The Switch's fine vibration on one controller that can play it (a Switch Pro Controller, a DualSense, an
-Xbox One S controller). Off: ordinary rumble on every controller.
+**Vibrate on hits** The controller vibrates when its player hits the ball: a soft lob barely, a fast ball more, a full
+charge, a smash or a Fever Shot hardest. Off: only the game's own vibration.
+
+Default: On. Takes effect at once. In `settings.toml`: `hit-vibration`. Shown when: Vibration is On; this version of the
+game tells when a player hits the ball.
+
+**Vibrate on hits (each player)** Turns each player's hit vibration on or off and sets its strength.
+
+Shown when: Vibration is On; Vibrate on hits is On; this version of the game tells when a player hits the ball.
+
+**Full charge touch** A light touch when a shot's charge is full, for each player whose hits vibrate.
+
+Default: On. Takes effect at once. In `settings.toml`: `hit-vibration-charge`. Shown when: Vibration is On; Vibrate on
+hits is On; this version of the game tells when a player hits the ball.
+
+**HD rumble** The Switch's fine vibration on every player's controller that can play it (a Switch Pro Controller, a
+DualSense, an Xbox One S controller). Off: ordinary rumble on every controller.
 
 Default: On. Takes effect at once. In `settings.toml`: `hd-rumble`. Shown when: Vibration is On; this build can play HD
 rumble.
@@ -514,10 +527,39 @@ feels too strong; 0 keeps the motors still.
 
 Default: `130`. Takes effect at once. In `settings.toml`: `rumble-strength`. Shown when: Vibration is On.
 
-**HD rumble settings** How RenHDrum plays the HD rumble on player 1's controller: that controller's own settings, a test
-vibration, the advanced settings. RenHDrum keeps them in renhdrum.ini, beside the game.
+**HD rumble settings** How RenHDrum plays the HD rumble on the players' controllers: the settings of the controller in
+use, a test vibration, the advanced settings. RenHDrum keeps them in renhdrum.ini, beside the game.
 
 Shown when: Vibration is On; HD rumble is On; this build can play HD rumble.
+
+**Charge on L2 and R2** On a DualSense, when you make a shot with L2 or R2, that trigger gets harder as you charge and
+shakes at the hit. Shots on the other buttons leave both still. It takes the lob or the drop shot on ZL or ZR in the
+game's own options: with nothing there, L2 and R2 make no shot. HD Haptics+ is not needed.
+
+Default: Off. Takes effect at once. In `settings.toml`: `hit-triggers`. Shown when: this version of the game tells when
+a player hits the ball; a DualSense is connected.
+
+**Controller speaker** What the DualSense's own speaker plays. It needs HD Haptics+ (in HD rumble settings). With HD
+Haptics+ on, keep Charge on L2 and R2 on too if you do not want the triggers to move at every vibration.
+
+Default: Game sounds. Takes effect at once. In `settings.toml`: `pad-speaker`. Shown when: Vibration is On; HD rumble is
+On; this build can play HD rumble; this version of the game tells when a player hits the ball; a DualSense is connected.
+
+| Choice | What it does |
+|---|---|
+| Off | The controller's speaker stays silent. |
+| Game sounds | The game's own hit sounds, on the controller of whoever hit the ball. The TV's sound does not change. |
+
+**Speaker plays** Whose hits a controller plays.
+
+Default: Only my hits. Takes effect at once. In `settings.toml`: `pad-speaker-hits`. Shown when: Controller speaker is
+Game sounds; Vibration is On; HD rumble is On; this build can play HD rumble; this version of the game tells when a
+player hits the ball; a DualSense is connected.
+
+| Choice | What it does |
+|---|---|
+| Only my hits | Each controller plays only its own player's hits. |
+| Every hit | The other players' hits too, more quietly. |
 
 ## Game
 
@@ -777,7 +819,9 @@ Default: Off. Takes effect the next time the game starts. In `settings.toml`: `w
 
 The page that Players opens (Controls).
 
-**Player 1** The controller that is player 1.
+### Player 1
+
+**Controller** The controller that is player 1.
 
 Default: Automatic. Takes effect the next time the game starts. In `settings.toml`: `player1`. The menu also lists each
 controller connected.
@@ -788,7 +832,26 @@ controller connected.
 | Keyboard | The keyboard is this player. |
 | Nobody | Nobody plays as this player. |
 
-**Player 2** The controller that is player 2.
+**Vibrate on hits** This player's controller vibrates when they hit the ball: stronger and deeper on a flat shot or a
+smash, light on a lob or a drop shot. It is added to the game's own vibration.
+
+Default: On. Takes effect at once. In `settings.toml`: `hit-vibration1`. Shown when: Vibration is On; Vibrate on hits is
+On; this version of the game tells when a player hits the ball.
+
+**Strength** How strong this player's hits are on the controller. 0: none.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `hit-vibration-strength1`. Shown when: Vibration is On;
+Vibrate on hits is On; Vibrate on hits is On; this version of the game tells when a player hits the ball.
+
+**Sound on the controller** This player's controller plays the hit sounds on its speaker.
+
+Default: On. Takes effect at once. In `settings.toml`: `pad-speaker1`. Shown when: Controller speaker is Game sounds;
+Vibration is On; HD rumble is On; this build can play HD rumble; this version of the game tells when a player hits the
+ball; a DualSense is connected.
+
+### Player 2
+
+**Controller** The controller that is player 2.
 
 Default: Automatic. Takes effect the next time the game starts. In `settings.toml`: `player2`. The menu also lists each
 controller connected.
@@ -799,7 +862,26 @@ controller connected.
 | Keyboard | The keyboard is this player. |
 | Nobody | Nobody plays as this player. |
 
-**Player 3** The controller that is player 3.
+**Vibrate on hits** This player's controller vibrates when they hit the ball: stronger and deeper on a flat shot or a
+smash, light on a lob or a drop shot. It is added to the game's own vibration.
+
+Default: On. Takes effect at once. In `settings.toml`: `hit-vibration2`. Shown when: Vibration is On; Vibrate on hits is
+On; this version of the game tells when a player hits the ball.
+
+**Strength** How strong this player's hits are on the controller. 0: none.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `hit-vibration-strength2`. Shown when: Vibration is On;
+Vibrate on hits is On; Vibrate on hits is On; this version of the game tells when a player hits the ball.
+
+**Sound on the controller** This player's controller plays the hit sounds on its speaker.
+
+Default: On. Takes effect at once. In `settings.toml`: `pad-speaker2`. Shown when: Controller speaker is Game sounds;
+Vibration is On; HD rumble is On; this build can play HD rumble; this version of the game tells when a player hits the
+ball; a DualSense is connected.
+
+### Player 3
+
+**Controller** The controller that is player 3.
 
 Default: Automatic. Takes effect the next time the game starts. In `settings.toml`: `player3`. The menu also lists each
 controller connected.
@@ -810,7 +892,26 @@ controller connected.
 | Keyboard | The keyboard is this player. |
 | Nobody | Nobody plays as this player. |
 
-**Player 4** The controller that is player 4.
+**Vibrate on hits** This player's controller vibrates when they hit the ball: stronger and deeper on a flat shot or a
+smash, light on a lob or a drop shot. It is added to the game's own vibration.
+
+Default: On. Takes effect at once. In `settings.toml`: `hit-vibration3`. Shown when: Vibration is On; Vibrate on hits is
+On; this version of the game tells when a player hits the ball.
+
+**Strength** How strong this player's hits are on the controller. 0: none.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `hit-vibration-strength3`. Shown when: Vibration is On;
+Vibrate on hits is On; Vibrate on hits is On; this version of the game tells when a player hits the ball.
+
+**Sound on the controller** This player's controller plays the hit sounds on its speaker.
+
+Default: On. Takes effect at once. In `settings.toml`: `pad-speaker3`. Shown when: Controller speaker is Game sounds;
+Vibration is On; HD rumble is On; this build can play HD rumble; this version of the game tells when a player hits the
+ball; a DualSense is connected.
+
+### Player 4
+
+**Controller** The controller that is player 4.
 
 Default: Automatic. Takes effect the next time the game starts. In `settings.toml`: `player4`. The menu also lists each
 controller connected.
@@ -821,6 +922,23 @@ controller connected.
 | Keyboard | The keyboard is this player. |
 | Nobody | Nobody plays as this player. |
 
+**Vibrate on hits** This player's controller vibrates when they hit the ball: stronger and deeper on a flat shot or a
+smash, light on a lob or a drop shot. It is added to the game's own vibration.
+
+Default: On. Takes effect at once. In `settings.toml`: `hit-vibration4`. Shown when: Vibration is On; Vibrate on hits is
+On; this version of the game tells when a player hits the ball.
+
+**Strength** How strong this player's hits are on the controller. 0: none.
+
+Default: `100`. Takes effect at once. In `settings.toml`: `hit-vibration-strength4`. Shown when: Vibration is On;
+Vibrate on hits is On; Vibrate on hits is On; this version of the game tells when a player hits the ball.
+
+**Sound on the controller** This player's controller plays the hit sounds on its speaker.
+
+Default: On. Takes effect at once. In `settings.toml`: `pad-speaker4`. Shown when: Controller speaker is Game sounds;
+Vibration is On; HD rumble is On; this build can play HD rumble; this version of the game tells when a player hits the
+ball; a DualSense is connected.
+
 ## Old names
 
 A setting renamed or replaced keeps working under its old name, in `settings.toml`, on the command line and in the
@@ -830,5 +948,5 @@ name the next time it saves your settings.
 | Old name | Read as |
 |---|---|
 | `game-scene-scale` | 3D scene resolution (`scene-scale`): `game-scene-scale = true`: Game original (`game`); `game-scene-scale = false`: 100 % (`100`) |
-| `vsync` | V-Sync (`present-mode`): `vsync = true`: On (`fifo`); `vsync = false`: On, newest picture (Mailbox) (`mailbox`) |
+| `vsync` | V-Sync (`present-mode`): `vsync = true`: On (`fifo`); `vsync = false`: On (Mailbox) (`mailbox`) |
 | `vk-view-provider` | Method (`upscaler`): `vk-view-provider = "off"`: Game original (`game`); `vk-view-provider = "dlss"`: NVIDIA DLSS / DLAA (`dlss`); `vk-view-provider = "fsr"`: AMD FSR (`fsr`) |

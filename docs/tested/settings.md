@@ -149,6 +149,19 @@ The XeSS run below uses the replay path. No AMD or Intel hardware was available.
   (`../dev/reference/vk-backend.md#the-upscaler-row`); the live rows changed in a match with each upscaler on are in
   [frame-pipeline.md](../dev/reference/frame-pipeline.md#measured-after-the-review-of-2026-12-20).
 
+### Split screen with an upscaler
+
+2026-12-30, Windows 11, i9-11900K, RTX 5080, 2560 x 1440, two players side by side, routes `split-screen-player-*-vk.txt`, the
+uncommitted tree of that day over the last commit. Both halves were looked at in the pictures.
+
+| Setting | Views evaluated | Validation messages |
+|---|---|---|
+| DLSS native (DLAA) | 685 of 685, two a frame (before the change one a frame, the second half without anti-aliasing) | 0 |
+| FSR 3.1.6 Performance, 638 x 720 to 1276 x 1440 a view | 1,642 of 1,645 (3 while its context was being made) | 0, layer off |
+| DLSS Performance with DLSS 5, a model for each view | 498 of 498 | 0 |
+
+Not tested: three and four players, XeSS, AMD and Intel GPUs, Linux.
+
 ### A picture wider than 16:9
 
 2026-12-22, Windows 11, i9-11900K, RTX 5080 (driver 621.47), one 2560 x 1440 monitor, so the wide pictures were shown in
@@ -317,6 +330,9 @@ its first commit (both variants).
 | `vibration` | `npad.c`: npad's copy, set by its applier, read at each rumble; `pad_hd.c`'s copy (HD rumble) | `settings-next-start` | `settings-live-rows`; `input-hid-service` (with vibration off no rumble value reaches the test's pad); `input-hd-routing` (off: every controller given the neutral value at once, RenHDrum off) |
 | `hd-rumble` (live since plano-14 V3) | `pad_hd.c`: its copy of `vibration` and `hd-rumble`, set by its appliers, read each round of the gamepads thread (2 ms) | `settings-next-start` | `settings-live-rows` (the menu's change and Restore reach the copy, `vibration` too); `input-hd-routing` (with a fake bridge: off lets the controller go and turns the bridge off, on takes it again) |
 | `rumble-strength` (plano-14, 2026-12-09) | `rumble.c`: its copy, set at the start and by its applier, read at each round of plain rumble | `settings-next-start` | `settings-live-rows` (the menu's change and Restore reach the copy; a value off the slider's steps refused); `input-rumble` (0 keeps the motors still, 200 % doubles the drive) |
+| `hit-vibration`, `hit-vibration1`..`4`, `hit-vibration-strength1`..`4`, `hit-vibration-charge` (plano-44, 2026-12-30) | `hit_vibration.c`: its copies, set at the start and by their appliers, read when a pulse starts | `settings-next-start` | `settings-live-rows` (an applier each); `input-hit-vibration` (the switch off, a player's off or 0 %: no pulse; 50 %: half; player 2's off leaves the others). Not proven in a match |
+| `hit-triggers` (plano-44, 2026-12-30; off by default) | `hit_triggers.c`: its copy, read each round of the gamepads thread | `settings-next-start` | `input-hit-triggers` (off: nothing sent, RenHDrum's own; on: the bytes of the load, the shakes and the release, on the right controller and trigger; a refusal asked again), with a made-up sink. In the owner's matches of 2026-12-30 the first version did nothing (HD Haptics+ was off) and the second was felt, but on both triggers at any hit; this one moves only the trigger the shot is made with and has not been felt yet |
+| `pad-speaker`, `pad-speaker-hits`, `pad-speaker1`..`4` (plano-45, 2026-12-30; `game` by default) | `pad_speaker.c`: its copies, read each round of the gamepads thread | `settings-next-start` | `input-hit-speaker` (each mode, `mine` and `all`, a player's switch) with made-up sounds and a made-up controller; `audio-hit-sounds` for the samples. Not heard on a controller yet |
 | `player1`..`player4` | `input.c` `read_players` | `settings-next-start` | partly: `input-players`, `settings-players` |
 | `language` | `system_settings.c` `settings_language`, once | `settings-next-start` | `services-language`, `services-application` |
 | `menu-language`, `menu-size` | `ui_main.c`: the menu's appliers | `settings-next-start` | `ui-appliers` (size); `ui-menu` (texts in the language set); every language of `assets/strings/languages.tsv` (2026-12-11, branch `menu-languages`): `ui-glyphs` (each character in a shipped font, a CJK one in the language's own), `ui-menu-fit` (every page's texts fit, at 3 menu sizes in 5 windows), `ui-wrap` (where CJK and Korean lines break), the launcher's `texts::tests`; the pages drawn with `--ui-render --menu-language=<code>` and looked at, not in the game |
@@ -465,3 +481,20 @@ alternating pairs, then the owner's normal settings. Repeat the FIFO pair with `
   crossings separately. Desktop capture and WSI timestamps alone cannot certify physical scanout.
 
 No display measurements for this row on Windows, X11, Wayland/XWayland, gamescope or Steam Deck.
+
+## The menu in Longshot's style (plano-50, 2026-12-30)
+
+`menu-look-vk.txt`, twice, on the title screen: windowed 2405 x 1353, Vulkan, Brazilian Portuguese, a scripted
+controller, a copy of a save, an empty config folder. Pictures of the window (`PrintWindow`).
+
+| What | Seen |
+|---|---|
+| The menu opens, the tabs Display, Graphics and Interface, the controller's icons in the hint bar | as in the `--ui-render` pictures, over the game's black picture |
+| A section closed with A | its rows gone, its arrow turned |
+| `menu-size` Large, then Medium | drawn at once; `cfg: menu-size = large (menu)` at 41.63 s, `medium` at 43.94 s |
+| The performance monitor chosen from its open list | `cfg: perf-monitor = fps (menu)`; its head under the banner |
+| Restore tab, Cancel focused, A | the question in the card; nothing restored: `settings.toml` keeps `perf-monitor = "fps"` |
+| Closed with B | the title screen goes on; 0 atlas restarts, exit 0 |
+
+Not tested in the game: the mouse, the keyboard, a click on a list's line, the menu during a match, the players' page, HD
+rumble's page, the controller applet's new strap guide, error and notice screens, the preparing view, full screen, Linux.

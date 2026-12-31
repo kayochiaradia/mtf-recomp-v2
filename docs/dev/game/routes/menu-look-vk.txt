@@ -1,0 +1,55 @@
+# Mario Tennis Fever 1.1.1, with --gpu vulkan: on the title screen, the settings menu with a controller: a choice's list
+# opened and left, a section closed and opened, the tabs, the menu's size at once, the performance monitor chosen from
+# its list, the Restore question cancelled, closed. Built 2026-12-30 (docs/dev/reference/ui.md#how-to-test-it).
+# Take pictures of the window at the times marked "picture": the game's own frames (--shots) have no overlay. The script's clock
+# started about 1.4 s after the program (2026-12-30): add that to a time counted from its start.
+# Run: mtf-recomp --window-focus 0 --gpu vulkan --gamepads 0 --pad-script docs/dev/game/routes/menu-look-vk.txt
+#      --save-dir <a copy of a save> --config-dir <an empty folder> --seconds 70
+20 A       # the title movie: skipped
+20.15 -
+26 PLUS+MINUS   # the menu opens on Display, Full screen focused (picture 27.5)
+26.3 -
+28 DOWN    # Window size
+28.15 -
+28.6 A     # its list of values (picture 30)
+28.75 -
+31 B       # the list closes, nothing changed
+31.15 -
+31.6 DOWN  # the title Sync
+31.75 -
+32.2 A     # closed (picture 33.5)
+32.35 -
+34.5 A     # opened again
+34.65 -
+35 R       # Graphics (picture 36.5)
+35.15 -
+37.5 R     # Sound
+37.65 -
+38 R       # Controls
+38.15 -
+38.5 R     # Game
+38.65 -
+39 R       # Interface: Menu language focused
+39.15 -
+39.6 DOWN  # Menu size
+39.75 -
+40.2 RIGHT # Large, at once (picture 41.5)
+40.35 -
+42.5 LEFT  # Medium
+42.65 -
+43 DOWN    # the title Performance monitor
+43.15 -
+43.5 DOWN  # its first row
+43.65 -
+44 A       # its list
+44.15 -
+44.5 DOWN  # FPS
+44.65 -
+45 A       # taken: the monitor's head shows over the menu (picture 46.5)
+45.15 -
+47.5 Y     # Restore tab: the question, Cancel focused (picture 49)
+47.65 -
+50 A       # Cancel
+50.15 -
+51 B       # the menu closes (picture 53: the title screen, the monitor in its corner)
+51.15 -

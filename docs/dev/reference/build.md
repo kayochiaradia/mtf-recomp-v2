@@ -167,9 +167,9 @@ same way:
 
 | Library | Pin | Used how |
 |---|---|---|
-| SDL3 (the gamepads) | 3.4.22, the source release (`60311d7e…9427`) | its headers compile `runtime/input/pad_sdl.c` on both targets. On Windows `deps.py` `build_sdl3` builds `SDL3.dll` from it with RenHDrum 0.8.0's three SDL patches (plano-14 C2) with SDL's CMake, Ninja and the project's clang: the official MinGW release's arguments plus `SDL_HIDAPI_LIBUSB=ON`, `SDL_HIDAPI_LIBUSB_SHARED=ON` (the Switch 2 controllers' driver, libusb loaded at run time), about 65 s once, kept in `build/deps/windows-sdl3` while its stamp holds; it stops when the configuration does not load `libusb-1.0.dll` by name, when the DLL imports libusb, or when it has no Switch 2 driver. The DLL is copied beside the executables after each link when missing, older or of another size. On Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
+| SDL3 (the gamepads) | 3.4.22, the source release (`60311d7e…9427`) | its headers compile `runtime/input/pad_sdl.c` on both targets. On Windows `deps.py` `build_sdl3` builds `SDL3.dll` from it with RenHDrum 0.9.1's three SDL patches (plano-14 C2) with SDL's CMake, Ninja and the project's clang: the official MinGW release's arguments plus `SDL_HIDAPI_LIBUSB=ON`, `SDL_HIDAPI_LIBUSB_SHARED=ON` (the Switch 2 controllers' driver, libusb loaded at run time), about 65 s once, kept in `build/deps/windows-sdl3` while its stamp holds; it stops when the configuration does not load `libusb-1.0.dll` by name, when the DLL imports libusb, or when it has no Switch 2 driver. The DLL is copied beside the executables after each link when missing, older or of another size. On Linux the distribution's `libSDL3.so.0` (3.2 or later) is opened, and the game runs without gamepads when there is none |
 | libusb (Switch 2 controllers) | 1.0.29, the Windows release (`964a3815…1521d`, a 7-Zip archive unpacked by Windows' own `tar.exe`) and the source release (`5977fc95…70a85`) | Windows only: its `libusb.h` and import library build `SDL3.dll`; `libusb-1.0.dll` (unmodified), its licence (`libusb-1.0.LICENSE.txt`) and the source release go beside the executables (LGPL-2.1: `THIRD_PARTY_NOTICES.md`). SDL opens the DLL when its HIDAPI layer starts and runs without it |
-| RenHDrum (HD rumble) | 0.8.0, the tag archive (`302c6e2b…4e138`) and the release's `renhdrum.dll` (`cbacf4ea…5c7338`) | Windows only: its recomp C bridge is compiled into the executables (`-DMTF_RENHDRUM=1`) and `renhdrum.dll` copied beside them; the bridge opens it at run time |
+| RenHDrum (HD rumble) | 0.9.1, the tag archive (`9945eef8…6b93f`) and the release's `renhdrum.dll` (`4961f1d3…85bfc`) | Windows only: its recomp C bridge, with our two patches (`tools/build/renhdrum-bt-pulse.patch`, `renhdrum-speaker-pad.patch`), is compiled into the executables (`-DMTF_RENHDRUM=1`) and `renhdrum.dll` copied beside them; the bridge opens it at run time |
 
 None needs anything installed on the player's computer (a Switch 2 controller may need a USB driver bound to it:
 `input.md#gamepads`). CMake and Ninja are the project's dev tools (`pyproject.toml`, from PyPI), found on `uv run`'s
@@ -180,10 +180,34 @@ rules distributions and Steam install).
 fetched and hash-checked the same way (`deps.py` `FONT_PINS`), by `tools/fonts/build_fonts.py`; nothing of them is
 linked or compiled (`fonts.md#rebuild`).
 
+### No paths of the builder
+
+A release ships compiled code, and a compiler writes the paths of its sources into it: clang in the debug information
+and in `__FILE__`, rustc in the place of every panic, the crates' under cargo's home. On Windows those start with
+`C:\Users\<name>`. Until 2026-12-30 the kit's library held that name 1,963 times and each of the two Rust programs 233.
+Both compilers now write short names instead:
+
+| Folder | Written as | Where |
+|---|---|---|
+| the project's | `.` | `build.py` `path_maps` (`-ffile-prefix-map`), `launcher_exe.py` `remap_flags` (`--remap-path-prefix`) |
+| llvm-mingw's | `llvm-mingw` | `path_maps` |
+| cargo's home | `cargo` | `remap_flags` |
+| the user's | `~` | both |
+
+The folders are found when the build runs; no name is written in the project. The runtime's objects (the kit) get the
+flag; the game's C does not: it is compiled where it is played, and the kit's `kit.json` lists its flags, which would
+carry the folder's name themselves. The flag leaves the code alone: `sdk/services/account.c`, compiled with the stored
+profile, disassembles the same with it and without (clang 23.1.5, 2026-12-30). The release packager checks the result
+in every file ([what a package never holds](release-package.md#what-it-never-holds)).
+
+`SDL3.dll` is built without these flags and holds no such path. nasm writes the first 18 characters of the path it is given into the
+object, enough for part of the user's name: `deps.py` gives it each libvpx source by a path relative to the build's
+folder, and the packager searches for the user's folder cut to those 18.
+
 ### The runtime kit
 
 (Installer stage I1.) The runtime does not come from the game, so it can travel compiled; only the game's generated
-C must be compiled where the game is installed (`notes/plano-26`, decision 3). Each build therefore keeps, per
+C must be compiled where the game is installed. Each build therefore keeps, per
 target, a kit (`tools/build/runtime_kit.py`):
 
 | File | What |
@@ -212,7 +236,7 @@ python tools/build/link_game.py --kit KIT --generated build/generated/1.1.1 --ou
 
 Its inputs, all of them: the kit (above) and the generated C of one version (`layout.json`, `layout.h`, `patches.h`
 and, per lifted module, `manifest.json` and its `<module>_*.c`). It writes `game_lifted.h` (the lifted modules and
-each lifted NRO's SHA-256) into the work folder, compiles the glue and every chunk with the kit's flags against the
+each lifted NRO's SHA-256, and the count of the match's step hooks) into the work folder, compiles the glue and every chunk with the kit's flags against the
 kit's headers (objects kept in `--work`, so a run again compiles only what is missing) and links
 `--whole-archive libmtf-runtime.a`, the glue, the chunks, the kit's objects and libraries. `build.py` links its own
 program with the same function (`link_game.link`) and the same glue header, so a checkout and an installation link

@@ -1,6 +1,7 @@
 # docs/user
 
-For players: what each setting does, in plain words. Options are given as command-line flags (`--audio-output 5.1`)
+For players: what each setting does, in plain words. MTF Recomp is an unofficial project, not affiliated with
+Nintendo or Camelot; nothing of the game comes with it. Options are given as command-line flags (`--audio-output 5.1`)
 or variables (`MTF_AUDIO_OUTPUT=5.1`); `mtf-recomp --help` lists them all. The settings of the game's menu are also
 kept in `settings.toml` (`settings.md`).
 

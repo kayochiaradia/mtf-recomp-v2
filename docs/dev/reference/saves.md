@@ -54,13 +54,29 @@ without one.
 - When a save opens, its last commit is copied unless the newest copy holds the same bytes. That state is never
   replaced afterwards.
 - The run's commits share one more copy, replaced at each commit. A copy is made whole under a `.tmp` name first.
-- Past 10 copies the oldest goes. Folders with any other name are the player's own and stay.
+- Past 10 copies the oldest goes, but never the newest one from before a [save the game refused](#a-save-the-game-cannot-read)
+  while its `unreadable-<time>` copy is there: ten more runs would otherwise push out every good state. Folders with any other name are the player's own and stay.
 - An empty save is not copied. A copy that fails is reported once and the game goes on: the save itself is safe.
 
 An installation keeps them in `{data}/save-backups`, beside the saves. In a checkout the launcher passes
 `<root>/save-backups`, outside `build/` (`launcher.md#what-it-passes`). To restore one, close the game and copy the
 files of the chosen state over those of the commit folder that `current` names. That a port should keep the saves
 its commits replace is mkw-recomp's idea (its `fs_host.c`); the code is our own.
+
+### A save the game cannot read
+
+The game reads its save once, at the main menu (`NRO+0x92C940`), and checks its size, its sum and its version. When one is
+wrong it gives up, and its caller does not look at the answer: the player starts over without a word, and the next save
+goes over the old file. The generated code calls `save_refused` in the one place where the game gives up
+(`recomp/versions.py` `SAVE_REFUSED_SITES`; `runtime/sdk/override/ov_save.c`), before anything is written:
+
+- the last commit is copied to `unreadable-<time>` in the folder of the [backups](#backups), or in
+  `<save>.unreadable/` without one (`save_keep_unreadable`). The limit of 10 does not count it and nothing removes it; the
+  same bytes are kept once;
+- a notice says so with the copy's place, on the screen of the controller applet (`applet_show_notice`), until A or B. The
+  game goes on under it as it would: a new save.
+
+A save that is empty or missing is a first run and says nothing.
 
 ### A save from elsewhere
 
@@ -121,6 +137,21 @@ player may put their own there (`docs/user/account.md`): a baseline JPEG of 256x
 buffer the game gives, `nro0+0xbed3c0`); another file is not used (the plain image is, and the log says why). The
 file is read once a run.
 
+### A save that cannot be written
+
+A full disk or a folder that lost its write permission used to stop the run at the next save. Now the refused operation
+answers UsableSpaceNotEnough (2002-0030, the console's), a notice says where the save should have gone, once until a
+commit goes well again, and the game goes on. What was read before choosing this (1.1.1): the SDK ends the program for
+an fs result only from 2002-1000 up (`IsAbortNeeded`, `sdk+0xFD930`), and the game's save (`NRO+0x119A340`) returns at a
+failed write and ignores Commit's result.
+
+- A commit is what needs new space; the game writes over a file of the same size. A refused one leaves the last commit
+  whole and the working copy as it is, so the next commit that works has everything.
+- After a failed write the game does not close the file. Such a file no longer holds the commits back: they would be
+  refused with WriteModeFileNotClosed, for which the SDK does end the program.
+- A read error still stops the run, and so does a store that cannot be prepared when the save opens: the game would
+  start over an empty save.
+
 ## What the console does
 
 A save is a journaled save image in the user partition, created by the system when the application is first launched
@@ -150,10 +181,14 @@ setup with a nickname and an icon the person chooses.
 - `saves-reopen` checks damaged and missing markers, a missing commit, recovery after correcting the marker and
   preservation of a backup directory alongside a healthy save.
 - `saves-backups`: no copy of an empty or unchanged save, one per run that changed it, the player's own folder kept,
-  the oldest deleted past 10.
+  the oldest deleted past 10, the last good state before a refused save kept.
+- `saves-backups` also has the save the game cannot read: kept once, outside the limit, and beside the save without a
+  folder for copies; `applet-controller` the notice.
 - `saves-store`: files and folders and the misuse results in one save; Commit; a close without Commit dropped; a
   crash's leftovers (an old commit folder, a half-written `current.tmp`) removed at the next open; the committed bytes
   read back; a delete committed.
+- `saves-unwritten`: a commit the host refuses answers UsableSpaceNotEnough, is told once, leaves the last commit, and
+  the next one that works has the change.
 - `saves-commit-wait`: none under way answers at once; one held gives up after its time (50 ms); one released from
   another thread ends the wait then; a real commit leaves none under way.
 - `saves-fsp-srv`: `fsp-srv` 51 refuses the System space and an unknown user, mounts once, then CreateFile, OpenFile,

@@ -43,21 +43,83 @@ the session. An accepted request or a connected Local Play room keeps the simula
 The SDK probes bsd:s and bsd:a before bsd:u. Even on denial, the TIPC reply needs its empty moved handle slot
 before the result or the client reads the wrong word and aborts.
 
+A refused request opens the game's error viewer with 110-300. The viewer says why in words
+([the error viewer](services.md#the-error-viewer)): `nifm_lan_refused` tells LAN Play's request, refused because no
+usable address was found, from one for the online modes.
+
 ### Local Play
 
 The user service keeps its own access point or station state and readable event. SetAdvertiseData can precede
 CreateNetwork. A host listens on UDP 11452, a station scans from an ephemeral port with two 90 ms windows.
 The 32-byte header carries a format identifier, kind, random request token and session. A join carries one
-64-byte node. A reply carries a bounded 0x480-byte SDK room. The first node is the host. Addresses in these
+64-byte node and a 32-byte digest. A reply carries a bounded 0x480-byte SDK room. The first node is the host. Addresses in these
 records are numeric host order. Payloads from outside the subnet or with invalid sizes, addresses or node
 counts are dropped. A worker signals changes even while the guest waits. Half-second updates refresh the
-roster and six seconds without a heartbeat removes a peer. The game runs its own match sockets on the same
+roster and six seconds without a heartbeat removes a peer ([a guest that comes back](#a-guest-that-comes-back)). The game runs its own match sockets on the same
 subnet. Loopback instances bind distinct addresses. The game uses SO_REUSEPORT (Winsock SO_REUSEADDR).
 
-This PC protocol is for trusted private networks. It has no link encryption or passphrase authentication.
-It never transmits the SDK passphrase. Private rooms are filtered by session. The protocol selector is recorded
+This PC protocol is for trusted private networks. It has no link encryption. It never transmits the SDK passphrase
+([its digest](#the-rooms-passphrase)). Private rooms are filtered by session. The protocol selector is recorded
 but both settings use the same PC packets. Console wireless, internet matchmaking and GameShare are outside
 this implementation.
+
+### The room's passphrase
+
+The game gives CreateNetwork and Connect a SecurityConfig: a mode, a length and up to 64 bytes. The library under it
+fills both from the room's settings alike (`0x80AA80`, `0x80B180`), and on the console two that differ cannot join. Here
+the join carries a SHA-256 of the passphrase with the room's session and the join's token (`ldn_key.c/.h`); the host
+makes its own and refuses a join whose digest differs, which the guest's game gets as 203-67. The token changes at each
+join, so a digest seen on the network opens nothing later. Someone on the network can still try guesses against one: a
+short number is found at once. It keeps out who was not told, not an attacker. Until 2026-12-31 it was not compared.
+
+### A guest that comes back
+
+A guest whose game closed without leaving stays listed until its six seconds pass. A new join from its address used to
+be dropped without an answer in that time, and the player read a timeout. Now a valid join with another token (this
+build, the right passphrase) removes the old entry and is admitted as any other, so the game sees the leave and the join.
+
+### The build check
+
+A match between PCs is a lockstep: each PC computes all of it, and two builds that differ can drift apart, which the
+game only notices later as a communication error. So a Local Play room takes PCs of one version only (`ldn_build.c/.h`).
+
+- JOIN, OFFER and ROSTER carry a 16-byte tag, "MTFv" and the version (`rt_version`, pyproject's), in bytes the
+  console's records leave unused. The receiver takes it out before the game sees the record, so the game's own data and
+  version field are what they were. A build from before the check sends none and shows as "?".
+- The guest compares the host's tag from the search when the player picks the room, and answers the game with the
+  results of its own version check: 203-113 when the host is newer, 203-114 when this PC is. The host checks again on
+  JOIN and rejects, so an older guest without the check is turned away too.
+- Each side tells its player with both versions, over the game: the guest at each try, the host once a room.
+
+It compares the version alone: two development builds of the same version pass, and mods are not compared. LAN Play's
+packets are the game's own and carry no tag, so there the check is the player's.
+
+### Ping and stalled steps
+
+`net_match.c/.h` reads what the game itself measures in a match between PCs, for the
+[performance monitor](perf-monitor.md#in-a-room): the round trip its transport keeps, and of the last 64 steps how many
+waited for the other PC's buttons (the lockstep's mask; its total goes with it). It only reads. The places are the
+1.1.1 program's, found by its build id; with another build there is no figure. Outside a match the manager's pointer is
+null and that one read is all it costs; with the monitor off not even that is made.
+
+The game answers a ping once a frame, so its figure has a few frames in it: two copies on one PC read 37 to 75 ms, mostly
+about 48 (2026-12-30), where the network's own time is nothing. It is the figure the game picks its input delay by.
+
+### Mesh VPNs
+
+ZeroTier gives the PC an adapter with an ordinary subnet: its peers are on-link like a home network's. Tailscale gives
+one address of 100.64.0.0/10 with a /32 mask, and on Windows its routes name a next hop, so the peers looked off-link and
+were refused. Such an adapter (a /32 in 100.64/10, `plat_mesh_link` in `plat_socket.h`) now counts as a link to that
+/10, and only to it, and only when the PC's route to the address leaves by that adapter. On Linux, where the answer comes
+from the interfaces, the interface of the default route is left out: a provider's own 100.64/10 (CGNAT) is not a VPN.
+Nothing else opened: any other address is refused as before, and the TTL stays 1 (a tunnel is one hop).
+
+- Tailscale carries no broadcast, so the guest names the host with `--lan-peer`. ZeroTier carries it.
+- The search for rooms waits 90 ms twice, so past a round trip of about 180 ms the room is not found.
+- The largest room packet is 1212 bytes and fits the 1280 of both tunnels.
+
+This was read in the code and in Tailscale's, and tested on the rule alone (`network-mesh`). **No VPN was run**: a match
+over one is not confirmed.
 
 ### Network clock
 
@@ -70,7 +132,7 @@ time server reachable the correction has nothing to do in either state. `time:u`
 ### Local sockets
 
 `bsd:u` is served by the host's own sockets, with one rule above all: **a game socket reaches only this PC and its
-local link**. A connect, send-to or accept of an address that is not loopback (127/8), the limited broadcast, or a
+local link** (or a [mesh VPN's](#mesh-vpns) peers). A connect, send-to or accept of an address that is not loopback (127/8), the limited broadcast, or a
 subnet of one of this PC's own interfaces is refused with ENETUNREACH (101) (`on_link` in the two
 `plat_*_socket.c`: on Windows a `GetBestRoute` answer that is a direct, non-default route; on Linux the subnets of the
 interfaces that are up), and every socket is made with a TTL of 1 as a second guard. The console without internet
@@ -169,6 +231,9 @@ asks the routing table; no packet leaves), so a virtual machine's or a VPN's ada
 default route, one with a gateway, else the first.
 See [Multiplayer](../../user/multiplayer.md).
 
+Windows drops the first packets of a stranger to a program it has no rule for, without a word on the other PC. The setup
+program can make that rule: [the firewall rule](setup-program.md#the-firewall-rule).
+
 ## How to test it
 
 `build/bin/avx2/mtf-recomp-selftest.exe --selftest=network-nifm` and the other `network-*` tests of
@@ -176,7 +241,10 @@ See [Multiplayer](../../user/multiplayer.md).
 
 | Test | Checks |
 |---|---|
-| `network-ldn` | host and station through IPC on separate loopback addresses, scan filters, advertisements, version, rejection, join, change history and leave |
+| `network-ldn` | host and station through IPC on separate loopback addresses, scan filters, advertisements, version, rejection, passphrase, join, a second join from one address, change history and leave |
+| `network-builds` | a room of another version, of an older one and of a build without the tag: the guest's 203-113 and 203-114, the host's rejection, the notice told once, the tag gone from what the game reads |
+| `network-mesh` | which addresses and masks count as a mesh VPN's adapter, and the link it gives |
+| `network-match` | ping and stalled steps read from a made-up program image: each transport, no match, no ping yet |
 | `network-lan` | foreground request, current IP, cancellation, off-subnet refusal and name checks |
 | `network-nifm` | a request submitted ends in 110-300, signals its event and reports state 1; `GetResult`, `Cancel`, `GetAppletInfo`; the general service's false answers and 110-300 answers; a scan request signals and finds nothing; the event outlives the request object |
 | `network-ntc` | the task ends 116-1000 and signals; `Cancel` gives 116-1003; the correction commands |
@@ -200,6 +268,8 @@ the room to a point won, the same score on both sides; the guest closed in the m
 game's "communication error" and goes back to its menu. Not tested: two PCs, three or four players, two on one PC in a
 room, special matches, a network that loses packets.
 
+Played again on 2026-12-30 with the build check: the room, the match and a point won, and the ping row over it.
+
 ## Known problems
 
 - Private DNS commands 0 and 1 have no handler, so a call to either is the fatal unknown-command error (exit 79,
@@ -213,11 +283,12 @@ room, special matches, a network that loses packets.
 - `RegisterClient` accepts any configuration; a game that reads its transfer-memory size back is not served.
 - Windows `GetBestRoute` is used to decide "on a local link"; a VPN adapter with a narrower direct route counts as a
   local link.
+- The build check and the ping were not seen between two real PCs, nor over a VPN.
 - No TLS: a game that needs a TLS session to a LAN server cannot have one.
 
 ## Code files
 
-`runtime/sdk/services/nifm.c`, `ldn.c`, `lan.c/.h`, `ngc.c`, `ntc.c`, `bsd.c`, `bsd_fd.c/.h`, `bsd_io.h`, `bsd_poll.c`, `bsd_mmsg.c`, `sfdnsres.c`,
+`runtime/sdk/services/nifm.c`, `ldn.c`, `ldn_build.c/.h`, `ldn_key.c/.h`, `net_match.c/.h`, `lan.c/.h`, `ngc.c`, `ntc.c`, `bsd.c`, `bsd_fd.c/.h`, `bsd_io.h`, `bsd_poll.c`, `bsd_mmsg.c`, `sfdnsres.c`,
 `ssl.c`, `ssl_connection.c`, `ssl_internal.h`; `runtime/platform/plat_socket.h`, `plat_socket_errno.h`,
 `win32/plat_win32_socket.c`, `linux/plat_linux_socket.c`; `runtime/core/kernel/kern_object.c` (`kern_handle_pair`);
 `runtime/tests/test_network.c`. Research: `docs/research/network-base.md`.

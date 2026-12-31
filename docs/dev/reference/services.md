@@ -67,7 +67,8 @@ After the NRO is mapped, the game's start-up asks for more of the same state:
   bytes: magic `0xC79497CA`, the byte 1, padding, the user's id, 0x70 zero bytes (the layout as libnx's `acc.c`
   documents it, ISC; facts only). The game opens its user only with `TryOpenPreselectedUser` and imports no user
   selector, so it is launched with a preselected user. Any other kind is a fatal error naming it.
-- 21 `GetDesiredLanguage`: the system language (below, System settings) as a LanguageCode.
+- 21 `GetDesiredLanguage`: the game's language closest to the system language ([below](#the-games-language)) as a
+  LanguageCode.
 - 23 `GetDisplayVersion`: the 0x10-byte version string; the console copies the control data's, which a `.nup` does
   not carry; the version this build was generated for (`1.1.1`), as the game shows it, is the answer.
 - 210 (unnamed on switchbrew, 20.0.0+; named here after its SDK caller, `GetOperationModeChangedEvent`): a copy
@@ -221,6 +222,17 @@ other Chinese `zh-Hans`; `ja`, `de`, `it`, `ko`, `nl`, `ru` by language). A lang
 American English (logged when the option named it). The boot logs the choice: `settings: system language pt-BR (option
 auto, the computer's pt-BR)`.
 
+#### The game's language
+
+The game has 14 languages (its list at `NRO+0x1448B6C`, 1.1.1): `ja`, `en-US`, `fr-CA`, `es-419`, `en-GB`, `fr`, `de`,
+`it`, `es`, `nl`, `zh-Hans`, `ko`, `zh-Hant`, `pt-BR`. It asks once, at its start (`NRO+0x11FCBC0`, `GetDesiredLanguage`),
+compares the code with the list and keeps index 0, Japanese, when it finds none. A console never answers with such a
+code: it chooses from the languages in the title's control data, which a `.nup` does not carry. Until 2026-12-30 this
+host answered with the system language as it was, so `pt` (a PC in Portuguese of Portugal) and `ru` gave a game in
+Japanese. Now `settings_title_language` gives the closest one the game has: `pt` is `pt-BR`, `zh-CN` is `zh-Hans`,
+`zh-TW` is `zh-Hant`, `ru` is `en-US`, and the log says so (`settings: the game has no pt: it is told pt-BR`). The other
+14 are themselves. `set` 0 (`GetLanguageCode`) still gives the system language. Test: `services-language`.
+
 ### Results
 
 Each service's results are Horizon's, `(description << 9) | module` (`runtime/core/base/result.h`: `R_MODULE` and one
@@ -291,7 +303,7 @@ caller reachable from the game and stays unanswered.
 ### set
 
 `ISettingsServer` 0 `GetLanguageCode` (`set.c`; switchbrew "Settings services": no input, a `LanguageCode` out) gives
-the system language, the same value as `IApplicationFunctions` 21 (this host takes every language as supported). The
+the system language (`IApplicationFunctions` 21 gives the closest one the game has, `#the-games-language`). The
 other 12 commands have no caller reachable from the game.
 
 ### nsd:u
@@ -445,8 +457,30 @@ them; `auddmg:u` answers the server's device question. `audio.md#audu`, `audio.m
 ### nifm:u, ntc, bsd:u, sfdnsres, ssl
 
 [Network services](network.md) includes the `ldn:u` and `ngc:u` interfaces and the local-only LAN request.
-The error viewer (applet 0xe or 0x0100000e) reads the startup result and displays its code in the controller
-overlay until A or B. Custom text and recovery actions are outside this viewer.
+
+### The error viewer
+
+Applet 0xe or 0x0100000e, `applet_error.c`. It reads the startup result and shows it over the game until A or B. Three
+results are about what this program does not have, and get a title and a text in the player's language instead of a code:
+
+| Result | When | Text |
+|---|---|---|
+| 110-300, no LAN request refused | an online mode was picked | the online modes need Nintendo's servers; what works between PCs |
+| 110-300, LAN Play's request refused | no usable address | check the connection, `lan-ip` and `lan-peer` |
+| 287-1 | GameShare was picked | [GameShare](#gameshare) |
+
+Any other result shows its code (2110-0300 and the like). Custom text and recovery actions of the console's viewer are
+outside this one.
+
+### GameShare
+
+`nn::streamplay` sends a guest's picture to a console nearby, through a second display service, the video encoder and the
+radio (`stpl:u`): none exists here. The SDK's own code stopped the run at the first of them. Five of its functions are
+answered by name instead (`ov_streamplay.c`): the guest displays and windows are handles the game only passes back,
+`GetRequiredMemorySize` asks one page, and `Initialize` answers 287-1. From there the game's own path for a failure
+runs: it frees the memory, closes GameShare, opens the error viewer and goes back to the main menu (seen on 2026-12-30, as was the text for the online modes). The question comes only after the GameShare menus, when the match type is chosen. 287-1 is this program's
+number, not a console's. The other 18 functions are not reached without `Initialize`, and one that is still ends the run
+naming it.
 
 ### Services not implemented yet
 
@@ -469,7 +503,7 @@ between the client's TLS and the server's buffers; domains multiplex objects ove
 | Where a service runs | | on the client's host thread (no server process); the client gives its core up meanwhile (`ipc-yield`) |
 | QueryPointerBufferSize | | 0 for most services here, 0x1000 for `hid`, 0x800 for `fsp-srv` (its paths travel in X buffers): the console's sizes are per service and not measured |
 | Time zone | the PC's | the zone's name on Windows is the offset (`+03`), not an abbreviation |
-| appletOE state | in focus, docked, the launch messages | commands 320/321 answered enabled, DisplayVersion the generated version, every language supported (the console reads the control data) |
+| appletOE state | in focus, docked, the launch messages | commands 320/321 answered enabled, DisplayVersion the generated version, the languages read from the game's own list (the console reads the control data) |
 | Users | one user, preselected at launch | made by the host at the first run, nickname "Player" (the person makes them on a console) |
 | Library applets | the SDK's requests, the out-of-focus state while one is in front, the answers' layouts | the applet is a host thread and our own screen, not a program of the system; only the controller applet exists (`#library-applets`) |
 | time | the SDK's own layout | the steady clock counts from the process start; the network clock was never set (no network time, `#the-network-clock`) |
@@ -551,7 +585,6 @@ test_ipc.c`:
 - `nfp:user`: assumptions are the answer of ListDevices with no controller (2115-0064), the wrong-state result for the commands that read a tag, and Unavailable for a handle that names no device; none is measured on a console.
 - Assumption: the game is launched with a preselected user (it opens its user only with `TryOpenPreselectedUser`).
 - Assumption: the user account switch is unlocked (the control data's default; the `.nup` has none).
-- Assumption: every language is supported, so the desired language is the system language (no control data).
 - Assumption: the display version is the version name the build was generated for (no control data).
 - Assumption: the graphics scaling parameters' words 2 and 3 are zero (their meaning is not known; no SDK function
   the game imports reads them).

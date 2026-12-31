@@ -227,6 +227,23 @@ loaded register for arithmetic. Overwrites and jump targets invalidate the assoc
 sets its uniform predicate for the high word of the output buffer address. See the
 [layout comparison](../../research/runtime-review.md#compute-texture-follow-up).
 
+### Float to integer
+
+F2I gives the end of the integer's range for a value past it, and 0 for a NaN. GLSL leaves both undefined, and a clamp
+to 2147483647.0 or 4294967295.0 does not help: neither is a float, so the constant is the power of two above it.
+The 32-bit forms compare with the powers of two, and a NaN fails every compare; U16 and U8, whose ends are floats, use
+one `NClamp`. Until 2026-12-31 the clamp was GLSL's, and a NaN or a large value was the host GPU's.
+
+### The expression test
+
+`tests/test_sm86_expr.py` runs the register instructions: 30 random words of each class, their GLSL compiled as C++
+by the gate's clang, on 16 random register states each, against a model in Python written from PTX's and NAK's
+descriptions. It compares every register and predicate, plain and uniform. The model covers IADD3, IMAD (the low
+word), LEA, LOP3, PLOP3, SHF, SEL, IABS, IMNMX, PRMT, FLO, ISETP, FSETP, FSET, FMNMX, FADD, FMUL, FFMA, FSEL, F2I, I2F,
+I2FP, FRND, P2R, R2P and their uniform forms; the class table in the test says which fields it pins. It does not run a
+GPU, and it does not cover textures, attributes, memory, transcendental functions, the f16 instructions or the control
+flow.
+
 ### Failures
 
 A failure carries its step and a reason (`Result.step`, `Result.detail`); `translate_all.py` groups them by cause
@@ -242,6 +259,9 @@ state (topology, tessellation mode, point size, transform feedback).
 
 - Same instructions, same results up to the differences named in each file (rounding of transcendental functions
   is the host GPU's).
+- FMUL.RZ (rounding towards zero) and .FTZ on arithmetic are left out: GLSL has neither. FMUL.RZ is 344,135 of the
+  static set's FMULs, in 28,935 programs (`build/shaders-static`, 2026-12-31): the last bit of the product can differ.
+  With .FTZ the console turns a denormal result into zero and we may keep it; compares (FSETP, FSET) do flush.
 - The draw-time state a program's GLSL depends on is an option (`sm86-interface.md#specialization`).
 - No vendor extension: the passthrough geometry program and the viewport mask are emulated (above), not
   `NV_geometry_shader_passthrough` / `NV_viewport_array2`.
@@ -264,7 +284,8 @@ names (`tests/test_sm86_translate.py`: vertex outputs and the dropped word, unwr
 the w fold, geometry inputs and emission, the passthrough program and a refused at-exit handler, tessellation levels
 and patch locations, tessellation coordinates, texture handles and the descriptor limit, the needs table on made-up
 modules, the validator against the program, a vertex program's interface), the flow structuring and its refusals
-(`tests/test_sm86_flow.py`). On the game: `uv run python tools/shaders/translate_all.py [--shaders
+(`tests/test_sm86_flow.py`), and the arithmetic against a model of each instruction (`tests/test_sm86_expr.py`,
+[the expression test](#the-expression-test)). On the game: `uv run python tools/shaders/translate_all.py [--shaders
 build/shaders-static] --cli 2000`; the gate runs `--check` over a dump (step 11).
 
 ## Known problems

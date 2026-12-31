@@ -68,7 +68,10 @@ At 100% the verified layer publishes `rt_scene_scale_fixed`. The lifter keeps th
 branch at +0x11a4378 and takes its existing exit (+0x11a48d4) also while that flag is set. The manifest
 must match the NRO build ID, conditional target, return and exactly one site. Game scale keeps both
 guest decisions. The explicit input size of a reconstruction method is applied separately. Neither
-focus handling nor the game clock changes. See the [measurements](../../research/rendering-performance-20261217.md#returning-from-the-pc-menu).
+focus handling nor the game clock changes. The function that ends early there has a second job, the FXAA switch: at full
+size, with the mode (+0x1BE8 of a view's post-process, `NRO+0x3EC1080`'s object +0x3788 and +0x3790) at 0, 31 steps of
+load under 95 set it to 1. In a match of the Mushroom Cup at 100% it stayed at 1 in both views (2026-12-30, off-screen); a court
+that starts with 0 (`NRO+0x1041840`, bit 3 of `NRO+0x3EC0BA4`) has not been met. See Known problems and the [measurements](../../research/rendering-performance-20261217.md#returning-from-the-pc-menu).
 
 The 1.1.1 NRO build ID and the two caller offsets guard these overrides. The layer caller has completed the
 renderer dimensions and their halves. The mode-update caller has a width/height pair and a mode index. The
@@ -93,9 +96,9 @@ stretches or lands elsewhere. What the generated code asks the runtime (offsets 
 
 | Rows | Where | What changes in a wide picture |
 |---|---|---|
-| `LAYER_SHAPE_SITES` | the function that draws a layer of the 2D, +0x11DA0C0 | The game already fits the match's 2D in the middle 16:9. The menus, pause and messages (kind 0x101) and split screen's scores (0x102) are fitted too. |
-| `LAYER_RECT_SITES`, `LAYER_SIDE_SITES` | the same function | The game fits a layer in a player's view: in split screen the left half. The two kinds above belong to both players, so they get the whole picture, and their 3D models and backdrops are drawn for neither view alone. |
-| `HUD_WIDTH_SITES` | 44 places that turn a point of the court into one of the 2D | Names, prompts and marks follow the player: the sum uses the width of the middle 16:9. |
+| `LAYER_SHAPE_SITES` | the function that draws a layer of the 2D, +0x11DA0C0 | The game already fits the match's 2D in the middle 16:9. The menus, pause and messages (kind 0x101) and split screen's scores (0x102) are fitted too, and the two kinds that lie over everything: the notice about the controllers (0x10B, `layout/nxt/rm_on_popup`: a 1920 x 1080 shade and a 1301 x 716 window) and the loading ball (0x10C, `ral_loading`: 73 units in the bottom right corner), both laid out for 1920 x 1080 (read in the layouts, 2026-12-30). |
+| `LAYER_RECT_SITES`, `LAYER_SIDE_SITES` | the same function | The game fits a layer in a player's view: in split screen the left half. The four kinds above belong to both players, so they get the whole picture, and their 3D models and backdrops are drawn for neither view alone. |
+| `HUD_WIDTH_SITES` | 46 places that turn a point of the court into one of the 2D | Names, prompts and marks follow the player: the sum uses the width of the middle 16:9. Two of them, the score over the target of Adventure's disc game (`0x9F0D20`) and the balloon over a character (`0x9A3864`), were added on 2026-12-30 from the code and not seen in a wide picture yet. |
 | `PANE_SCALE_SITES` | +0x11D9760, the 3D models inside the 2D | Their distance from the centre and their width are scaled to the middle 16:9 (the talking flower). |
 | `MOVIE_DRAW_SITES` | the two full-screen films' jumps to the player | The film is drawn in the middle 16:9 between black bars (`runtime/gfx/nvn/nvn_wide.c`). The small films of the menus have another caller and stay as they are. |
 | `BANNER_TEXT_SITES` | +0x87360, a text of the 2D | A banner (kind 0x2D, the racket's name in the introduction) keeps its strip from edge to edge; only its words are drawn in the middle 16:9. |
@@ -143,6 +146,12 @@ uses to queue the window's textures.
 - Assumption: the tier numbers of `BufferMaxResolution` (nxnative); not seen on a console here.
 - A wide picture was not seen on a real ultrawide monitor, in Adventure's films, with four players or in the console's
   own applets. The words of a banner other than the racket's name, if one exists, were not looked for.
+- FXAA with the fixed scene scale, **not settled**: the mode starts at 1, and the match's camera setup (`NRO+0x1041840`)
+  writes 0 only while bit 3 of the byte `0x3EC0BA4` is set. The console would then turn it on again after 31 steps; here
+  only a replay does (`0x10DEBE0`). Whether that bit is ever set was not found in the code. To settle it: in a match on
+  each court with `scene-scale` 100, read `0x3EC0BA4` and the mode from the first serve to the third point. Bit 3 clear
+  and the mode 1 everywhere: no defect. The mode 0 past the first 31 steps: the picture lacks the console's FXAA, and the
+  early exit must keep that switch.
 - The console profile is selected at startup. Physical docking during play is not modelled.
 
 ## Code files

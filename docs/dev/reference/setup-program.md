@@ -61,14 +61,14 @@ checkpoint, then terminates its tree.
 | 115 | No prepare output for one hour. The supervisor stopped the tree. |
 | 120–125 | Runner outcome, forwarded by prepare. Operational errors such as in-use also propagate from status. See setup-events. |
 
-`--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner. With no explicit data path or managed environment, status looks for the install's ready marker first and then the marker under recompdata.
+`--status` prints a JSON object with a `status` field. A ready installation is checked by the runner's planner. With no explicit data path or managed environment, the data folder is the one an earlier preparation used ([the rule](install-folders.md#which-data-folder)).
 `--prepare` relays bytes directly to stdout and flushes each read, including partial lines. Scratch files go under the data folder.
 An explicit engine selection needs its matching licence tick even if an earlier run recorded consent.
 
-`--prepare` defaults its data folder to `<install>/recompdata`. A separately chosen destination receives the launcher, kit, fonts, brand pictures and runtime files under a per-install lock. The destination must be empty (but for that lock) or carry the install marker, and must not lie inside one of the package's own folders; otherwise exit 111 (`nonempty`) before anything is written to it, the marker included. The setup program itself is not
+`--prepare` defaults its data folder to `<install>/recompdata`, unless an earlier preparation used `<install>`. A separately chosen destination receives the launcher, kit, fonts, brand pictures, runtime files and licence texts (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `licences/`) under a per-install lock. The destination must be empty (but for that lock) or carry the install marker, and must not lie inside one of the package's own folders; otherwise exit 111 (`nonempty`) before anything is written to it, the marker included. The setup program itself is not
 copied: repairing or updating is done from the package. Only `--prepare` without `--install` may use the package's own
 folder, as RecompLauncher does; the window refuses it on the first page like any folder with other files. The lock file
-(`.mtf-setup.lock`) stays, hidden. The compiler and Vulkan tools come from the package beside setup. Identical destination files keep their timestamps. Window cancellation also interrupts payload comparison and copying between blocks.
+(`.mtf-setup.lock`) stays in an installation, hidden; in a folder that was only looked at, the lock and the folders made for it go when the choice moves on or the program ends. The previews' logs are in `%TEMP%\mtf-setup-previews-<process>`. The compiler and Vulkan tools come from the package beside setup. Identical destination files keep their timestamps. Window cancellation also interrupts payload comparison and copying between blocks.
 
 ## The window
 
@@ -148,6 +148,20 @@ menu, each with its own box, both ticked for a first installation and neither fo
 shell object writes them through PowerShell, with the paths in environment variables so none is read as a command; on
 Linux they are desktop entries. A failure is a warning on Done: the game is installed either way.
 
+## The firewall rule
+
+A third box, Windows only and never ticked by itself, lets other PCs of a private network reach the game. After a
+successful installation `firewall.rs` adds one rule with netsh: incoming UDP, private networks, this installation's
+`mtf-recomp.exe` and nothing else. UDP is all the game's rooms and matches use. That one command runs with the
+administrator's consent (Windows asks for it then); setup itself never does, and without the box nothing asks. The
+command line goes to PowerShell in an environment variable, so no character of a path is read as a command. A refusal
+is a warning on Done.
+
+The rule is named `MTF Recomp (<folder>)`. A repair that finds it asks for nothing. `MTF-Setup.exe --firewall-remove`
+takes it away (`--install` names another folder); there is no uninstaller to do it. A headless preparation never
+touches the firewall. The tests build both commands and check them; none runs one, so the rule being made was not
+seen on a PC.
+
 ## Console behaviour and PC differences
 
 The console runs its installed title directly. On PC the setup steps build the runtime's game
@@ -180,7 +194,7 @@ The keys share the prefix `launcher.setup.`. These are their suffixes in the fou
 ```text
 accept back busy cancel cancelled check-log clipboard confirm copy copy-damaged copy-encrypted
 copy-incomplete copy-moved copy-not-found copy-wrong-game copy-wrong-version cpu-level details disk-space
-done drop elapsed engines estimate failed file folder found folder-not-writable in-use install intro io
+done drop elapsed engines estimate failed file firewall firewall-failed folder found folder-not-writable in-use install intro io
 language location memory-low next nonempty open path-too-long play progress protocol remaining repair
 retry search shaders-untranslated shortcut-desktop shortcut-failed shortcut-menu space stalled state-reset step.capture step.check step.environment
 step.extract step.finish step.lift step.link step.nvn step.romfs step.shader-extract step.shader-pack

@@ -625,6 +625,8 @@ game's limiter's rate itself.
 | `MTF_DIAG_WATCH=item,...` | guest bytes written to the step log, at most 4,096 in all; an item is `hexaddr[>hexoff...]:len`, each `>` reading the 64-bit pointer so far and adding the offset; an address not mapped writes `-` |
 | `MTF_DIAG_DUMP=path;lo-hi;item,...` | the same items in binary, a record a step from step lo to hi (u64 step, then per item a mapped byte and its bytes): a census of the game's counters |
 | `MTF_DIAG_PRESENT_INTERVAL=N` | every present asks for N display periods |
+| `MTF_DIAG_MATCH_EVENTS=path` | the match's hits and full charges as the runtime's vibration sees them, a line each, with why one was refused and the delay to the controller (`input.md#hit-vibration`) |
+| `MTF_DIAG_VIBRATION_LOG=path` | every vibration value of the game's that is not still, with the game's step and the npad (`runtime/input/vibration_note.c`) |
 | `MTF_DIAG_PAD_RECORD=path`, `MTF_DIAG_PAD_REPLAY=path` | the pad states by step and order, recorded or given back (with `--frame-link 1`) |
 | `MTF_DIAG_SPEED_FLIP=N` | from step `_FROM`, every N steps, `game-speed` turned to its other value through the menu's own path (saved, applied live) |
 | `MTF_DIAG_CAP_FLIP=N[:V]` | the same for `frame-rate-cap`, between 60 and V (default 30; a value above 60 from the row's list: the match's rate) |
@@ -757,20 +759,30 @@ Decided:
 
 What counts steps instead of game time runs N/60 times too fast above 60. Each such counter counts game steps instead:
 the generator gives its add or sub of an immediate the alternative "the same with 0" on a step that begins no game
-step (`recomp/versions.py` `STEP_TICK_SITES`, 53 sites), or passes a stretch by on such a step when the count has an
-effect besides itself (`STEP_TICK_BYPASSES`, 6); the manifest counts both. At 60 every step begins a game step and the
+step (`recomp/versions.py` `STEP_TICK_SITES`, 68 sites), or passes a stretch by on such a step when the count has an
+effect besides itself (`STEP_TICK_BYPASSES`, 12); the manifest counts both. At 60 every step begins a game step and the
 game's instruction runs.
 
 | Where | What | Why it is a step counter |
 |---|---|---|
+| `NRO+0x11117C0` (4) | a player's HUD: the wait before the lost health runs out (it acts at exactly 30, `0x1111C34`), the time of the balloon and of the full gauge's notice (`0x1111CD8`, `0x1111CEC`, `0x1113338`). `0x1113F78`, in a function whose texts look like debug ones, is left | read in the code (2026-12-30), not run above 60 |
+| `NRO+0xD1E744` (1) | the talking flower's countdown, which acts at exact values | the same |
 | `NRO+0x10187E0` (6) | the match state's step counts +0x300 and +0x910, countdowns +0xF78, +0xA40 and +0xFF0, the count +0x10F8 | the census: twice a game step at 120 |
-| `NRO+0x104C0E0` (5) | each player's +0x118, the serve swing's countdown +0x100 (130 at the toss, the swing at 92), +0x2E4, +0x2E6 | the census; the serve at 30 never connected (packet C) |
-| `NRO+0x103B37C` (1) | the steps in the current phase (`NRO+0x3E2A168`) | the match machine's code |
+| `NRO+0x104C0E0` (6) | each player's +0x118, the serve swing's countdown +0x100 (130 at the toss, the swing at 92), +0x2E4, +0x2E6, and the steps a shot button is held, `NRO+0x104F06C` | the census; the serve at 30 never connected (packet C). The last one was read in the code (2026-12-30), not run above 60 |
+| `NRO+0x103B37C` (1) | the steps in the current phase (`NRO+0x3E2A168`), in the passes a debug key runs. The ordinary pass counts them at `0x103B538`, which is left: the one reader (`0x103C27C`) only asks whether the count is 0 | the match machine's code |
 | `NRO+0x103BF60` (10) | the phases' own counts and countdowns (phase 6 to 39, 7 to 179, 8 and 11: `NRO+0x3E2A158` up and `NRO+0x17995E0` down) | the match machine's code |
 | `NRO+0x1063BC0` (4) | the match step's countdown +0x1044 and the ramp +0x1046 it starts (read as `min(1, v/60)` and `v/30`), each player's +0x7E (to 999) | twice a game step at 120 (+0x1046); the code (+0x7E) |
 | `NRO+0x11FA2E0` (1) | the game's "run N steps" wait (398 callers): its loop's count | the code |
 | bypass `0x1018B50` to `0x1018FA8` | the game's slow motion: its speed byte's ramp (-8 a step under a countdown, -1 a step to 28, then 20, +1 a step back) | the ramp took the same steps at any rate |
+| `NRO+0x1183AE4`, `0x1240488` (2) | the steps an effect has left (+0x160 of `0x11839A0`), and those of the match's blur in and out (`0x1240440`) | read in the code (2026-12-30), not run above 60 |
+| `NRO+0xE92124` (1) | the 120 steps a computer player gives a walk to a spot while it waits (`0xE91E3C`): a new spot every second at 120, not every two | read in the code (2026-12-30), not run above 60 |
+| `NRO+0xEC4500` (5), `0xEC6040` (3), `0xEC2B60` (1) | the line judges' dodge from a ball, 14 steps out and 14 back, 60 aside (their place is worked out from the count); the ball kid's 21 steps before a throw | the same |
+| bypass `0xEC2BD8` to `0xEC2C14` | the ball kid's sound at 20 of that count | the same: it would sound at every step that sees 20 |
+| bypass `0x1099DB8` to `0x1099DD4` | the sound of a boomerang in the hand, at some values of a count that stands still above 60 between game steps: it sounded twice | read in the code (2026-12-30) |
 | bypass `0x1016534` to `0x1016574` | the wipe between points (`NRO+0x10164F4`): the frame of its animation, +1 a step, and the call made at frame 5 | phase 10 took 44 steps at any rate |
+
+| bypass `0x123B3F4` to `0x123B428` | a held button or direction in the game's reading of a controller (`NRO+0x123A884`): it repeats after 19 steps and then every 6 | read in the code (2026-12-31), not run above 60 |
+| bypass `0x123CDE0` to `0x123CFF4` | the 299 steps without a controller (`NRO+0x3ED0614`) before the console's controller screen opens: 2.5 s at 120 instead of 5 | the same |
 
 The scenery counts steps outside the match's state, where the census did not look. Two more tables cover what was
 found on 2026-12-22, after the owner saw the clouds' shadows cross the court too fast at 165:
@@ -778,7 +790,12 @@ found on 2026-12-22, after the owner saw the clouds' shadows cross the court too
 | Where | What | What the runtime gives |
 |---|---|---|
 | `NRO+0x11EB1A0` and `0x11EB760` (`STEP_SECONDS_SITES`, 2) | two pairs of texture offsets moved by speed x 1/60 a step: the shadows of the clouds | 1/60 times the step's worth (`step_rate_seconds_bits`) |
-| `NRO+0x11D0B50` (`STEP_FRAME_SITES`, 1) | the count of frames, +0xF0 of the constants all materials share; vertex shaders sway by the sine of 0.0356 x it | the count in game steps, with its fraction (`step_rate_frame_bits`) |
+| `NRO+0x11D0B50` (`STEP_FRAME_SITES`, 1) | the count of frames, +0xF0 of the common constants in the six functions that draw by themselves (effects, the 2D); not the scene's materials, below | the count in game steps, with its fraction (`step_rate_frame_bits`) |
+
+The materials of the scene take their time from another block, whose +0xF0 is the scene's own clock (`NRO+0x1296A1C`, a
+float that adds 1 a step, copied by `0x1296C20`). Until 2026-12-30 this page said the row above covered them; it did
+not, so plants, cloth and water still moved N/60 times too fast. The clock is now a row of `STEP_PART_SITES`
+([below](#movements-by-the-step)).
 
 At 60 both are the game's own bits. Measured in the tournament match, the game's 0.02 a second for the second offset:
 2.21 times that before (two copies of the game running, about 130 steps a second), 0.999 after, over 12 s at 164.
@@ -809,23 +826,40 @@ The census above looked for whole numbers. On 2026-12-23 the owner saw a player 
 frame rate unlocked. The walk moves by a speed eased once a step, `v = 0.7 v + stick x 0.000787`, and never reads the
 game-speed float: 28 steps from one end to the other at 60 and at 100 alike, so 1.67 times too fast there. The match's
 code was then read for everything that moves by the step (NRO+0x1041C20 to 0x10E6000). The tables are
-`STEP_PART_SITES` (45), `STEP_REST_SITES` (15), `STEP_HOLD_SITES` (1), `STEP_WHOLE_SITES` (3 calls), `STEP_KIND_SITES` (1) and the rows marked "packet H" of the two tables above.
+`STEP_PART_SITES` (87), `STEP_REST_SITES` (16), `STEP_HOLD_SITES` (1), `STEP_WHOLE_SITES` (3 calls), `STEP_KIND_SITES` (1) and the rows marked "packet H" of the two tables above.
 
 With w the part of a game step this step is worth:
 
 | Rule in the game, once a step | Given instead | Where |
 |---|---|---|
-| `x += k (target - x)` | k becomes 1 - (1 - k)^w | the camera's follow, the pull into the bounds, colours |
+| `x += k (target - x)` | k becomes 1 - (1 - k)^w | the camera's follow, the pull into the bounds, colours, the ball kid's way back (`0xEC2D8C`) |
 | `x = k x`, and `x = 0.9 x + a` | k^w, and a (1 - 0.9^w) / 0.1 | a head turned to the ball |
-| `x += a` | a w | fades, the distance pushed back by a strong ball, the HUD's animations, the props of a court |
+| `x += a` | a w | fades, the distance pushed back by a strong ball, the HUD's animations (a player's health bar, `0x1111D24`, `0x1111D88`, and the talking flower's balloon, `0xD226A8`, `0xD226EC`, since 2026-12-30), the props of a court, the push of the Forest's plants on a player (`0xDEC1E4`), the fading copies of a player's model (`0x1001588`, `0x1001828`, `0x1001CE4`), the pitch of the replay's turning camera (`0x10E4410`) |
 | hair and cloth, a step of 1/60 s | the step w long, the root's speed 1/w, the damping k^w | `NRO+0x1144C00` |
 | the walk before the serve | the curve through the game's own points: `rest + (v - rest) 0.7^w`, and the sum of it for the place | `NRO+0x1069680` |
 | `n = int(n + speed)` | the whole speed on a step that begins a game step, and on the first | the steps a player has spent in a state: above 60 it stayed at 0 |
 | a whole amount or a random draw a step | only on a step that begins a game step | the energy drain, a player on fire, the glides to a place, a computer player's chance |
 | a counter of #1 | as `#step-counters` | the computer players' reaction delays and decisions, delayed launches and sounds, the camera's shake |
 
+| a place whose speed already takes the game speed, but is added whole | old + speed x w | the squash of the ball |
+| a test "is the game speed below 1" | the game's own speed | the time between two throws of a flower: 60 steps, 30 in slow motion; above 60 it was always 30 |
+
 At 60 every one returns the game's own bits. A computer player's reaction delay counted steps, so above 60 it reacted in
 60/N of its time.
+
+**Found by reading the whole code (2026-12-30).** Rows of the kinds above, none run above 60 yet: the balls of the fire
+and the ice flower (the wait before each leaves, the length of a step of its flight, the count of its bounce, the time
+between throws: `0xFE4B54`, `0xFE4260`, `0xFE6C64`, `0xFE6260`); the falling Thwomp's three waits (`0xFCD100`); the pull
+of a point of gravity (`0xFABE40`); the ball's squash and the turn of its drawing (`0x107E4F8`, `0xD3F458`); the scene's
+clock (`0x1296A1C`); the offsets of the particles' wind (`0x1183160`); the automatic exposure (`0x12AD660`: what is left
+of the way after a step is 2^(-3.32 / its steps), so its exponent takes w, and the 0.001 pushed beside it too). The
+player's fade at +0x598 was in the table already (`0x1050CD8`).
+
+**The scene's clock in a replay.** It is kept as a 4-byte float in the state a replay goes back to (`0x10F3740`), and
+each replayed step takes the decision kept for its number ([Replays](#replays)), so the replay adds the same amounts and
+passes the same values. No reader takes it as a whole number. The freeze of a hit takes 1 off the clock and waits one
+whole game step (`0x105B328`, `0x105B560`): the scenery stands still there only when a game step adds exactly 1, which
+the parts of its steps do.
 
 **The ball.** Its step cuts at the ends of game steps and applies drag, gravity and spin only there, so its flight was
 right. Three things at the edges were not:
@@ -877,10 +911,25 @@ row at 120 show everything on the court in both.
 
 The set rate is for ordinary matches only; every other one stays at 60 steps. `step_rate_kind` reads, just before the
 speed float is stored: no Adventure object (`NRO+0x1824B78`), no special-mode object (`0x3E18750`), kind 0x14
-(`0x3E4C500`), a mode of -1 to 3, 0xB, 0xF or 0x10 (`0x3E4C4FC`), and not a mission (bit 15 of `0x3E4C514`). The bosses'
-and trials' clocks are `int(count + speed)`, some with the speed taken off again: above 60 they stand still or run
-backwards (`0xF4C220`, `0xF4FB40`, `0xF7CCE0`, `0xF8FA80`). A mode not known here falls back to 60. The log says which
-it is when that changes. The overworld of Adventure never stores the float and always ran at 60.
+(`0x3E4C500`), a mode of -1 to 3 or 0xB (`0x3E4C4FC`), and not a mission (bit 15 of `0x3E4C514`). A mode not known here
+falls back to 60. The log says which it is when that changes.
+
+Swing (modes 0xF and 0x10) stays at 60 since 2026-12-30. `NRO+0x105EA20` calls `NRO+0x111A440` once a player's step with
+no condition; that keeps the controller's direction in a ring of 128, one a call, and takes the speed of a swing from the
+last three. At 120 the same swing of the arm would measure about half as fast against the same limits. To let it back,
+the ring, its history and its loss of a tenth a call must move only on a step that begins a game step, and a swing with a
+real controller must give the same shots at 60 and at 120.
+
+What keeps the others at 60 is this test and nothing in the game (read in the code, 2026-12-30). The bosses' and trials'
+clocks are `int(count + speed)` (`0xF4C220`, `0xF4FB40`, `0xF7CCE0`, `0xF8FA80`), which would stand still at a speed
+below 1, but all four are the update of the mode's object, and that call [runs whole](#whole-steps), at speed 1. Nobody
+has played those matches above 60, so they stay out until runs at 60 and 120 give the same times. Candidates, in order:
+mode 0x1C (the Wonder court) and 0x28 (the Galaxy court with its dangers), where no counter was found outside the call.
+Adventure does store the speed float in its overworld, but only the store at `0x1018FD4` counts here as a match, and its
+object exists from its start to its end, so all of its 67 matches are refused; 23 pass every other condition, and 18 of
+those look like ordinary matches. The Forest (0xE), Pinball (6) and Factory (4) courts of the special matches are ordinary
+matches to this test and run at the set rate.
+
 Seen in the story on 2026-12-23 with the cap at 120: the first lesson of the training centre logged `a special match
 (kind 0x1d, mode 0x6, ... adventure, its own object): its steps stay at 60` and was played to its goal.
 
@@ -895,10 +944,42 @@ three at 120, and two of two at 60, then gave the same places for the ball and b
 
 #### Left as it is
 
-Not changed: the replay's and the introductions' cameras (`0x10E68E0`, `0x10EA7A8`, `0x10F838C`), two lists of particles
-that run at a constant rate (`0x118356C`), a fade over 10 steps at +0x344 of a player (`0x104D9C0`; a plain gate would flicker at its end), a
+Not changed: the replay's and the introductions' cameras (`0x10E68E0`, `0x10EA7A8`, `0x10F838C`: machines of equal counts,
+not one amount a step; the mixes at `0x10E8B44` have no reader), two lists of particles
+that run at a constant rate (`0x118356C`, in the wind's function `0x1183160`: each particle's own steps), a fade over 10 steps at +0x344 of a player (`0x104D9C0`; a plain gate would flicker at its end), a
 computer player's coin toss a step (`0x10A6BCC`), the push between two players of a pair (`0x106BE80`), the ring of nine
 snapshots at `0x10DE7E8`. Tests: `step-rate`, `tests/test_gen.py`.
+
+Read as counting steps, and left until a run shows they are reached:
+
+| What | What to measure | What the answer decides |
+|---|---|---|
+| Gusts of wind, `0x1296A84` (its count +0x110) | bit 7 of the byte `NRO+0x3EC0A85` in a match on every court; no code that sets it was found | set on one: its count is a row of `STEP_PART_SITES`. Never: dead code |
+| The colour pulse of a court, `0xB4BE04` (it reads the count of frames `0x3ECE3B4`) | the flag at +0x270434 of the object that is +0x748 of the court's, on every court | set on one: the count goes through `step_rate_frame_bits` |
+| The squash of the ball types 23 to 25 and 31 (`0x107E628`, `0x107E760`, `0x107E898`), and the fall of the fire flower's third kind (`0xFE4C24`) | the ball's type, and the flower's kind, in ordinary matches with each special racket | met: the same kinds of rows as their neighbours |
+| The ball kid's way to a ball and the turn of the judges' and kids' heads (`0xEC2B60`: x 0.7 and at most 0.05 a step, 0.2 of the turn; `0xEBFA74`: x 0.9 a step) | the place of the kid and the turn of a head, a step at a time at 60 and at 120 | quicker at 120: rows of `STEP_PART_SITES` |
+| The five stages of the characters' materials, `0xC7D8A0` | the field that counts there, a step at a time at 60 and at 120 | twice as often at 120: a counter |
+| The history of eight places of an effect round a player (`0xEB5C20`) | the picture of it at 60 and at 120 | shorter at 120: it needs its own places in between, as holding the shift would make it jump 60 times a second |
+| The change of the water's and of the lawn's state (`0x1154BE8`, `0xAE7E04`: 1 added a step) | the flags +0x1EC and +0x2E0 of the two objects; nothing that sets them was found | set: rows `part` of register 1 |
+| The fade of far objects (`0x1292484`, `0x12924B4`: 1 of 15 a step) | whether any object leaves 15, on every court | leaves it: rows of their own kind; an add of #0 is wrong there, as the value is held to 14 before the add and would flicker |
+
+The Forest's plants (`0xDEB220`) are tested at every pass of the ball (`0x10F6560`), so twice a game step at 120. That is an
+event and adds nothing a call: the box takes the ball once, and the wait and the count that follow are the court's, which
+[run whole](#whole-steps). Nothing is changed there.
+
+Measured on 2026-12-30, off-screen, in the first match of the Mushroom Cup: the scene's clock (+0x7FE0 of the object that
+`NRO+0x3ECB310` names through +0x10 and one more pointer) grew by 241 in 4.0 s at `frame-rate-cap` 60 and by 240 in 4.0 s
+at 120, where the game drew 480 pictures: its row works. The byte of the gusts was 0 there all along. The menus drew 60 a
+second at 120 as well, so nothing in them needs a row. One measurement is left for the rows of that day: with the fire
+flower's racket the time from a throw to the ball leaving the court is the same at both.
+
+Measured on 2026-12-30 (i9-11900K, RTX 5080, NVIDIA 621.47, Windows 11, off-screen, a tree with uncommitted changes on
+b06777d; the first match of the Mushroom Cup from a script, the game's memory read once a picture): a shot starts at the
+beginning of a game step. In 30 shots at 120 the ball's phase (+0x40) was 0 on the step of the contact, and in 21 of them it
+had been half a game step the step before: `NRO+0x1093B04` clears it, for the ball and for the trial flights the shot is
+planned with. The same serve bounced after 54 game steps at 60 and at 120, 8 cm apart; 3 cm of that were there at the
+contact, as the toss is seen at twice as many moments. In the same runs all 649 objects kept their far fade at 15, the lawn
+did not change and the ball kid did not move. 144 and 165 were not measured.
 
 ### Pacing above 60
 

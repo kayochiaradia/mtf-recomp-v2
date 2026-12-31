@@ -32,3 +32,14 @@ came of it. Nothing was copied from any project: every file of this change is wr
 | Local SDK and two isolated application profiles | 1.1.1, local only | The availability check maps an account result to false, and the SM client reads its result after the move handle even on denial. LAN submits preset 2 with confirmation 1. Local Play sets the advertisement before creating a network. |
 
 No reference code was incorporated. See [Local Play](../dev/reference/network.md#local-play).
+
+## Playing together, 2026-12-30
+
+| Source | Revision and licence | Observation |
+|---|---|---|
+| [Mario-Tennis-Fever-Together](https://github.com/sinedgiveaways/Mario-Tennis-Fever-Together) | 4ff4e8a6, GPL-3.0: ideas only, no code | That a room should refuse another version with a clear text, a firewall rule offered by the installer (theirs: any protocol, public networks too; ours is narrower), a visible ping, a word to the player about the online modes. |
+| [Tailscale](https://github.com/tailscale/tailscale) `ifconfig_windows.go` | read 2026-12-30, BSD-3-Clause, facts only | The Windows adapter has a /32 and its routes a next hop, so `GetBestRoute` calls them indirect. |
+| this game's program, read in the lifted C | 1.1.1, local, never in git | Where the lockstep keeps the ping, the mask of the last 64 steps and the total; what the game does when `nn::streamplay::Initialize` fails. |
+
+No reference code was incorporated. See [Mesh VPNs](../dev/reference/network.md#mesh-vpns) and
+[The build check](../dev/reference/network.md#the-build-check).

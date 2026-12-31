@@ -90,4 +90,5 @@ uv run python tools/survey/movies.py
 
 - The opening, ending and Adventure movies (the ones with sound) were not reached; whether their Vorbis track is
   decoded by the movie library is not measured here.
-- `titlemovie.webm` (the other language's) was not played: which languages choose it was not established.
+- `titlemovie.webm` was not played. Read in the code (2026-12-30, `NRO+0x1233E00` and `0xBE9B90`): the game plays it in
+  Japanese, Simplified and Traditional Chinese and Korean, and `titlemovie_en.webm` in every other language.

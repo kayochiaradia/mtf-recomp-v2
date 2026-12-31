@@ -91,7 +91,14 @@ the conversion to the output is:
 
 - 6 to 2: `L = FL + (C + BL) * 0.7071`, `R = FR + (C + BR) * 0.7071`, the LFE dropped (the ITU-R BS.775 coefficients;
   assumption: the console's own downmix coefficients are not measured);
+  In this game the LFE and the centre carry nothing: digital zero over 185 s of the title, the menus and a
+  tournament match (185 s at 5.1, 2026-12-31, `--audio null --audio-output 5.1 --audio-capture 185`, a tournament route
+  with A every few seconds, Windows 11, tree on b06777d); the back pair's RMS was 18 dB under the front's. So only the back pair's weight is a guess;
 - 2 to 1: the average; 2 to 6: the front pair, the rest silent; equal counts: as they are.
+
+`auto` believes the channel count Windows gives. A device set up as 5.1 or 7.1 with two real speakers then loses the back
+pair (the crowd, the court's echo); `stereo` folds it in. Which default is right is a choice made by ear, not made yet:
+the setting is the player's way out.
 
 The console's `GetActiveChannelCount` answer is the server's (it asks its own state); the game has not asked it in
 the measured run.
@@ -111,7 +118,8 @@ talking flower) and crowd. `only-ball-sounds` silences every group but the ball'
 
 The game plays sounds with `nn::atk`, linked into the NRO. Its sound archive (`snd/-oco-.bfsar`, 7,532 sounds) gives
 each sound a number and a sound player: 53 of them, among them music, umpire, ball, ball bounce, feet and one for each
-character. `NRO+0x306E0` works out the volume of each playing sound every audio frame: its own volume, times its
+character. `NRO+0x306E0` works out the volume of each playing sound in every pass of the
+game's sound, one a step: its own volume, times its
 player's, times its fades. The generator rewrites that function's load of the player's volume
 (`recomp/versions.py` `SOUND_GAIN_SITES`) to multiply it by the group's gain (`sound_group_gain_bits`,
 `runtime/audio/sound_group.c`). So a change reaches sounds that are already playing, and what the game does to its own
@@ -131,6 +139,42 @@ Measured on the captured mix of the tutorial (2026-12-22, two runs of 80 s with 
 without it, music plays throughout.
 
 `uv run python tools/survey/sound_groups.py --check` compares the table with the archive.
+
+### When a sound starts
+
+The same load tells when a sound starts: the generated code also hands over the game's object of the playing sound and
+its serial, a count the game gives each sound as it starts (`NRO+0x2EEE0` writes it at +0x11C, one more each time). An
+object with another serial than when it was last seen is a new start (`runtime/audio/sound_start.c`). A sound that plays
+is seen once a step, and the same object can play the same number again on the next one, so neither a gap in time nor
+the number would tell. It compares nothing unless someone asked for the starts
+([the hits on the controller's speaker](input.md#hits-on-the-controllers-speaker)) or `MTF_DIAG_SOUND_STARTS=<file>`
+writes every one: the match's step, the time in ms, the number, the group. Its time column is
+`MTF_DIAG_MATCH_EVENTS`'s, so the two files can be laid side by side.
+
+### Sounds by the step
+
+The game's own sound code (NRO) counts in passes, and a pass is one a step: a job of the step runs `NRO+0x124FEE0`
+(`0x11FC230` jumps to it). It counts there the delay of a sound asked for later, of a stop or of a volume, a sound's own
+delay and all its fades (volume, start, stop, pause in and out), and the waits of its two queues of sounds. Above 60
+steps a second they lasted 60/N of their time: at 120 a fade-out of a second took half of one.
+
+The pass still runs on every step, so the sounds in the scene follow their places and a new one starts at once; only its
+counts wait for a step that begins a game step (`recomp/versions.py` `STEP_SOUND_SITES`: the job's jump, the pass's
+start, fifteen counts, eight of them the fades of a streamed track, `0x42084` to `0x42148`, and three float ones; `step_rate_sound_begin`). The loops of a load or a movie call the pass by
+themselves (`0x9C7994`, `0x1058928`, `0x1230910` and others), where no step begins: a pass the job did not ask for
+always counts, as on the console. At 60 every pass counts. The counts of passes that say "the first one" (+0x110,
++0x114 of a sound) are the game's. Read in the code on 2026-12-30, not yet heard above 60: with `frame-rate-cap` 60 and
+then 120, time the music's fade from the end of a game to silence; it is the same in both. Self-test `step-rate`.
+
+### The hit sounds in memory
+
+`runtime/audio/pad_sounds.c` reads the hits' sounds from the player's own sound archive while the game runs, once, on a
+thread of its own, when a player with a DualSense first asks for them; nothing of them is written anywhere. They are
+the sounds of player 6 (the ordinary hits) and those of the ball's group of player 9 (the Fever Rackets' own):
+`PLAYER_HITS` and `PLAYER_FEVER` in the table above. In 1.1.1 they are 55, mono DSP-ADPCM at 28,000 to 48,000 Hz, each
+one wave: `FSAR` → `FWSD` (which wave) → `FWAR` → `FWAV`. The archive is reached through
+`runtime/sdk/fs/archive_file.c`, so a mod's sound archive counts here too. An archive it does not know leaves the
+speaker without them, said once.
 
 ## What the console does
 
@@ -169,6 +213,9 @@ downmixing to the output's channels as the system settings say.
 - `audio-volume`: the gain for each setting and window state, 100 bit for bit, the ramp to silence with no step past 1/240.
 - `audio-groups`: every group has sounds, unknown numbers are effects, each setting reaches its own group only,
   `only-ball-sounds` and back.
+- `audio-sound-starts`, `audio-hit-sounds` (`runtime/tests/test_pad_sounds.c`): a sound told once however long it plays, again
+  when it comes back, nothing while nobody asks; a made-up archive's two hits decoded sample by sample, cut at many
+  lengths and damaged.
 - `audio-wav`: the WAV header's 44 bytes; a capture written through the capture sink, cut at its frame limit.
 - `audio-null-sink`: the null sink's clock waits for the writer and plays 480 frames in 10 ms.
 - `audio-adsp`: a command list made in the test: a `DeviceSink` of buffers 7 and 2 to a stereo sink (a value past
@@ -199,5 +246,5 @@ report (`audio: N frames rendered ..., underruns, ADSP time`).
 ## Code files
 
 `runtime/sdk/services/aud.c`, `aud_server.c/.h`, `auddmg.c`; `runtime/audio/adsp.c/.h`, `layout.c/.h`, `volume.c/.h`, `sound_group.c/.h`,
-`sound_groups_table.h`; `tools/survey/sound_groups.py`;
-`runtime/core/kernel/kern_transfer.c`; `runtime/tests/test_audio.c`.
+`sound_groups_table.h`, `sound_start.c/.h`, `pad_sounds.c/.h`; `tools/survey/sound_groups.py`;
+`runtime/core/kernel/kern_transfer.c`; `runtime/tests/test_audio.c`, `test_pad_sounds.c`.
