@@ -31,6 +31,12 @@ def load(path: Path) -> tuple[dict, str]:
         if not isinstance(d, dict) or d.get("format") != FORMAT or not isinstance(d.get("steps"), dict):
             raise ValueError(f"format {d.get('format') if isinstance(d, dict) else '?'}, this runner reads {FORMAT}")
         d.setdefault("copy", {})
+        if not isinstance(d["copy"], dict) or not isinstance(d["copy"].get("path", ""), str):
+            raise ValueError("its copy is not one this runner wrote")
+        for name, rec in d["steps"].items():
+            if not isinstance(rec, dict) or not isinstance(rec.get("key"), str) or not isinstance(
+                    rec.get("record"), dict):  # fmt: skip
+                raise ValueError(f"its record of the step {name} is not one this runner wrote")
         return d, ""
     except (OSError, ValueError) as e:
         return empty(), f"{path} cannot be read ({e})"

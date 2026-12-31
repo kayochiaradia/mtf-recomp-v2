@@ -15,7 +15,28 @@ const LOCK: &str = ".mtf-setup.lock";
 /// Where the package keeps the launcher: at its top it would look like an installed game beside the setup program.
 const FILES: &str = "files";
 
-pub fn claim(dest: &Path) -> Result<File, Failure> {
+/// A destination held for one setup. Let go of, it takes back what holding it made: the lock and the folders, unless an
+/// installation is there now (its lock stays) or someone put something in them.
+#[derive(Debug)]
+pub struct Claim {
+    lock: PathBuf,
+    /// The folders that were not there before, the deepest first.
+    made: Vec<PathBuf>,
+    _held: File,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let installed = self.lock.with_file_name(INSTALL_MARKER).is_file();
+        // removed while it is held, so nobody can hold a lock that is about to go
+        if !installed && fs::remove_file(&self.lock).is_ok() {
+            let _ = self.made.iter().try_for_each(fs::remove_dir);
+        }
+    }
+}
+
+pub fn claim(dest: &Path) -> Result<Claim, Failure> {
+    let made = dest.ancestors().take_while(|d| !d.as_os_str().is_empty() && !d.exists()).map(PathBuf::from).collect();
     fs::create_dir_all(dest)?;
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).read(true).write(true);
@@ -25,9 +46,10 @@ pub fn claim(dest: &Path) -> Result<File, Failure> {
         const FILE_ATTRIBUTE_HIDDEN: u32 = 2;
         options.attributes(FILE_ATTRIBUTE_HIDDEN); // on Linux the dot hides it
     }
-    let f = options.open(dest.join(LOCK))?;
+    let lock = dest.join(LOCK);
+    let f = options.open(&lock)?;
     match f.try_lock() {
-        Ok(()) => Ok(f),
+        Ok(()) => Ok(Claim { lock, made, _held: f }),
         Err(fs::TryLockError::WouldBlock) => Err(Failure::new("in-use", dest.display(), 123)),
         Err(fs::TryLockError::Error(e)) => Err(e.into()),
     }
@@ -139,8 +161,10 @@ pub fn install(root: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), Failur
     if cfg!(windows) {
         files.push("SDL3.dll");
     }
-    for name in ["libusb-1.0.dll", "libusb-1.0.LICENSE.txt", "renhdrum.dll"] {
-        if root.join(name).is_file() {
+    // The licence texts go along: the package may be deleted afterwards, the libraries they belong to stay.
+    let notices = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licences"];
+    for name in ["libusb-1.0.dll", "libusb-1.0.LICENSE.txt", "renhdrum.dll"].into_iter().chain(notices) {
+        if root.join(name).exists() {
             files.push(name);
         }
     }

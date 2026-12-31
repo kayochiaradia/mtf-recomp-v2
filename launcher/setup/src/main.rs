@@ -3,7 +3,7 @@
 use mtf_launcher_core::texts::{self, Texts};
 use mtf_setup::{
     engine::Failure,
-    headless, messages,
+    firewall, headless, messages,
     options::{Mode, Options},
     package::Package,
 };
@@ -28,6 +28,10 @@ fn start(lang: &mut String) -> Result<i32, Failure> {
         lang.clone_from(l);
     } else {
         o.lang = Some(lang.clone());
+    }
+    if o.mode == Mode::FirewallRemove {
+        firewall::forget(&o.install)?;
+        return Ok(0);
     }
     let pkg = if matches!(o.mode, Mode::Demo(_)) {
         Ok(Package { root: root.into(), python: Default::default(), runner: Default::default() })

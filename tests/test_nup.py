@@ -196,6 +196,36 @@ class RefusalTests(PackTestCase):
         with self.assertRaisesRegex(nup.NupError, "unknown codec"):
             nup.Nup(p).files("exefs")
 
+    def renamed(self, part: str, old: bytes, new: bytes) -> Path:
+        """A package whose table names a file `new` (as long as `old`, bytes only that name has)."""
+        p = self.pack(self.tree("n", {f"{part}/{old.decode()}": b"q" * 100, "exefs/main": b"m" * 100}))
+        raw = bytearray(p.read_bytes())
+        self.assertEqual(len(new), len(old))
+        self.assertIn(old, raw)
+        p.write_bytes(raw.replace(old, new))
+        return p
+
+    def test_names_that_leave_the_folder_or_break_the_map_are_refused(self):
+        for part in ("exefs", "romfs"):
+            for bad in (b"../../escape", b"..\\..\\escape", b"C:/abcdefghi", b"C:abcdefghij", b"/abcdefghijk",
+                        b"a\tb\n0x0\t0x00", b"abcdefghijk\0", b"abcdefghij. ", b"abcdefghijk\xff"):  # fmt: skip
+                with self.subTest(part=part, name=bad):
+                    p = self.renamed(part, b"twelve_bytes", bad)
+                    out = self.dir / "in" / "stall" / part
+                    with self.assertRaises(nup.NupError):
+                        nup.Nup(p).extract(part, out)
+                    self.assertFalse(out.exists())
+        self.assertEqual([p.name for p in self.dir.rglob("*escape*")], [])
+        for name in (".", "..", ".. ", "", "a.", "a/b", "a\\b", "c:", "a\r"):
+            self.assertTrue(nup.name_problem(name), name)
+        for name in ("main", "a b.bin", ".hidden", "テニス", "a..b"):
+            self.assertEqual(nup.name_problem(name), "", name)
+
+    def test_an_exefs_with_a_folder_is_refused(self):
+        p = self.pack(self.tree("f", {"exefs/main": b"m", "exefs/sub/x": b"x"}))
+        with self.assertRaisesRegex(nup.NupError, "an ExeFS has none"):
+            nup.Nup(p).extract("exefs", self.dir / "out")
+
     def test_child_list_outside_the_table(self):
         p = self.good()
         raw = bytearray(p.read_bytes())

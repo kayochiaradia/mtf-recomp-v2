@@ -17,6 +17,7 @@
 - `desktop.rs` puts the wizard in the shared window ([mtf-ui](../../ui/README.md)) and asks for files and folders.
 - `search.rs` finds likely copies of the game on this PC.
 - `shortcuts.rs` makes the shortcuts to the installed launcher.
+- `firewall.rs` makes and removes the firewall rule the player asked for.
 - `capture.rs` renders the approval fixtures and checks layout, glyph coverage and reference pixels.
 - `demo.rs` supplies deterministic approval states without reading a game copy.
 - `relay.rs` forwards prepare output byte-for-byte and stops a silent runner after one hour.

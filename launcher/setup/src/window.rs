@@ -3,6 +3,7 @@
 use crate::{
     demo,
     engine::{self, Failure, Timing, Update},
+    firewall,
     model::{Check, Model, Page, Work},
     options::{Mode, Options},
     package::Package,
@@ -77,7 +78,7 @@ fn start(pkg: Package, mut opts: Options, model: &mut Model, work: Work, tx: mps
                     _ => "location",
                 };
                 cmd.args(["--preview", preview]);
-                std::env::temp_dir().join("mtf-setup-previews")
+                std::env::temp_dir().join(format!("mtf-setup-previews-{}", std::process::id()))
             };
             engine::run(cmd, &logs, &cancel, &Timing::default(), |u| {
                 let _ = tx.send(Input::Update(u));
@@ -122,7 +123,7 @@ struct Window {
     m: Model,
     t: Texts,
     job: Option<Job>,
-    location_lock: Option<fs::File>,
+    location_lock: Option<payload::Claim>,
     /// Copies the search found that are still to be checked, the best last.
     candidates: Vec<PathBuf>,
     tx: mpsc::Sender<Input>,
@@ -173,6 +174,15 @@ impl Window {
     fn make_shortcuts(&mut self) {
         if let Err(e) = shortcuts::make(&self.opts.install, payload::LAUNCHER, self.m.shortcuts) {
             self.m.warnings.push(("shortcut-failed".into(), String::new()));
+            self.m.detail(e.to_string());
+        }
+    }
+    /// Windows asks for its consent here; a refusal leaves the game installed and is told on Done.
+    fn open_firewall(&mut self) {
+        if self.m.firewall == Some(true)
+            && let Err(e) = firewall::allow(&self.opts.install)
+        {
+            self.m.warnings.push(("firewall-failed".into(), String::new()));
             self.m.detail(e.to_string());
         }
     }
@@ -258,6 +268,7 @@ impl Window {
                 match value.as_str() {
                     "shortcut-desktop" => self.m.shortcuts.desktop ^= true,
                     "shortcut-menu" => self.m.shortcuts.menu ^= true,
+                    "firewall" => self.m.firewall = self.m.firewall.map(|on| !on),
                     engine => self.m.toggle(engine),
                 }
                 None
@@ -316,6 +327,7 @@ impl Window {
                 self.m.repair = repair;
                 if work == Work::Install && self.m.page == Page::Done {
                     self.make_shortcuts();
+                    self.open_firewall();
                 }
                 if self.close_after_cancel && self.m.issue.as_deref() == Some("cancelled") {
                     return Ok(false);

@@ -53,6 +53,7 @@ from tools.setup.codes import (
 from tools.setup.events import Emitter
 from tools.setup.layout import MARKER, Layout, default_data, this_target
 from tools.setup.step import Context, Step
+from tools.setup.steps.check import folder_files
 from tools.setup.toolbox import CODE_ROOT
 
 PROGRESS_EVERY = 0.2   # seconds between two progress events of a step (the last one always goes)
@@ -198,8 +199,11 @@ class Runner:
         st = p.stat()
         found = {"path": str(p), "kind": "folder" if p.is_dir() else "file", "size": st.st_size,
                  "mtime_ns": st.st_mtime_ns}  # fmt: skip
-        if recorded.get("path") == found["path"] and (recorded.get("size"), recorded.get("mtime_ns")) != (
-                found["size"], found["mtime_ns"]):  # fmt: skip
+        if found["kind"] == "folder" and (files := folder_files(p)):
+            found["files"] = files
+        # a preparation from before the files' digest was kept has none to compare
+        if recorded.get("path") == found["path"] and any(
+                k in recorded and recorded[k] != found.get(k) for k in ("size", "mtime_ns", "files")):  # fmt: skip
             self.em.warning("copy-changed", "runner", f"{p} changed since the game was prepared from it: preparing "
                             "again from it", {"path": str(p)})  # fmt: skip
         return found

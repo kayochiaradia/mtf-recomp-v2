@@ -195,7 +195,7 @@
           }
         },
         {
-          "label": "On, newest picture (Mailbox)",
+          "label": "On (Mailbox)",
           "set": {
             "present-mode": "\"mailbox\""
           }
@@ -539,7 +539,7 @@
       "help": "The size the game draws its picture at, before it is fitted to the window or the screen.",
       "choices": [
         {
-          "label": "Game original (2560 × 1440)",
+          "label": "Original (2560 × 1440)",
           "set": {
             "output-lines": "\"game\""
           }
@@ -1173,10 +1173,63 @@
       }
     },
     {
+      "id": "hit-vibration",
+      "label": "Vibrate on hits",
+      "group": "Controls",
+      "help": "The controller vibrates when its player hits the ball: a soft lob barely, a fast ball more, a full charge, a smash or a Fever Shot hardest. Off: only the game's own vibration.",
+      "when": {
+        "vibration": "true"
+      },
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hit-vibration": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hit-vibration": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "hit-vibration": "true"
+      }
+    },
+    {
+      "id": "hit-vibration-charge",
+      "label": "Full charge touch",
+      "group": "Controls",
+      "help": "A light touch when a shot's charge is full, for each player whose hits vibrate.",
+      "when": {
+        "vibration": "true",
+        "hit-vibration": "true"
+      },
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "hit-vibration-charge": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "hit-vibration-charge": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "hit-vibration-charge": "true"
+      }
+    },
+    {
       "id": "hd-rumble",
       "label": "HD rumble",
       "group": "Controls",
-      "help": "The Switch's fine vibration on one controller that can play it (a Switch Pro Controller, a DualSense, an Xbox One S controller). Off: ordinary rumble on every controller.",
+      "help": "The Switch's fine vibration on every player's controller that can play it (a Switch Pro Controller, a DualSense, an Xbox One S controller). Off: ordinary rumble on every controller.",
       "when": {
         "vibration": "true"
       },

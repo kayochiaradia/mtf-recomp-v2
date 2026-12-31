@@ -13,6 +13,7 @@ pub enum Mode {
     Window,
     Prepare,
     Status,
+    FirewallRemove,
     Demo(String),
 }
 
@@ -48,10 +49,11 @@ impl Options {
             let mut value =
                 || args.next().filter(|v| !v.is_empty() && !v.to_string_lossy().starts_with("--")).ok_or_else(bad);
             match arg.to_str() {
-                Some("--prepare" | "--status" | "--demo") if mode.is_none() => {
+                Some("--prepare" | "--status" | "--firewall-remove" | "--demo") if mode.is_none() => {
                     mode = Some(match arg.to_str() {
                         Some("--prepare") => Mode::Prepare,
                         Some("--status") => Mode::Status,
+                        Some("--firewall-remove") => Mode::FirewallRemove,
                         _ => Mode::Demo(value()?.to_string_lossy().into_owned()),
                     })
                 }
@@ -86,8 +88,13 @@ impl Options {
             return Err(Failure::new("usage", "--vendor", 110));
         }
         engines.remove("none");
-        let install =
-            install.unwrap_or_else(|| if mode == Mode::Window { package::default_folder(root) } else { root.into() });
+        let install = install.unwrap_or_else(|| {
+            if matches!(mode, Mode::Window | Mode::FirewallRemove) {
+                package::default_folder(root)
+            } else {
+                root.into()
+            }
+        });
         let install = std::path::absolute(install)?;
         let game = game.map(std::path::absolute).transpose()?;
         // The launcher owns its data root, which can be outside the portable installation.
@@ -107,13 +114,9 @@ impl Options {
         if let Some(path) = &self.data {
             return path.clone();
         }
-        let managed = self.install.join("recompdata");
-        if !self.install.join("game/ready.json").is_file()
-            && (self.mode == Mode::Prepare || managed.join("game/ready.json").is_file())
-        {
-            return managed;
-        }
-        self.install.clone()
+        mtf_launcher_core::folders::prepared_data(&self.install, |p| p.is_file()).unwrap_or_else(|| {
+            if self.mode == Mode::Prepare { self.install.join("recompdata") } else { self.install.clone() }
+        })
     }
     pub fn args(&self) -> Vec<OsString> {
         let mut args =
@@ -135,6 +138,12 @@ impl Options {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_firewall_rule_is_taken_away_from_the_folder_the_window_installs_to() {
+        let parse = |args: &[&str]| Options::parse(args.iter().map(OsString::from), Path::new("setup"), None).unwrap();
+        let remove = parse(&["--firewall-remove"]);
+        assert_eq!((remove.mode, remove.install), (Mode::FirewallRemove, parse(&[]).install));
+    }
     #[test]
     fn only_requested_engines_with_their_own_accepted_license_reach_the_runner() {
         for (engine, vendor) in [("dlss", "nvidia"), ("fsr", "amd"), ("xess", "intel")] {

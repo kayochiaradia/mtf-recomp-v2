@@ -78,6 +78,20 @@ class Title:
     romfs_dir: int
 
 
+# doc: docs/dev/reference/setup-steps.md#names-in-a-package
+def name_problem(name: str) -> str:
+    """Why one component of a path from the table cannot be used, or "". The names become files on the PC and lines of
+    romfs/map.tsv, and the table's writer chose them: a `..`, a drive or a separator would write elsewhere, a tab or a
+    line end would add a line to the map. Windows drops a dot or a space at the end, so `.. ` is `..` there."""
+    if not name:
+        return "is empty"
+    if name[-1] in ". ":
+        return "ends in a dot or a space"
+    if any(c in '/\\:' or ord(c) < 0x20 or ord(c) == 0x7F for c in name):
+        return "holds a separator or a control character"
+    return ""
+
+
 def is_nup(path: Path) -> bool:
     try:
         with open(path, "rb") as f:
@@ -146,7 +160,13 @@ class Nup:
         off, n = struct.unpack_from("<II", self._t, rec)
         if off + n > self._pool_size:
             raise NupError(f"{self.path}: a name points outside the name pool")
-        return self._t[self._pool + off : self._pool + off + n].decode("utf-8")
+        try:
+            name = self._t[self._pool + off : self._pool + off + n].decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise NupError(f"{self.path}: a name in the table is not UTF-8") from e
+        if why := name_problem(name):
+            raise NupError(f"{self.path}: the name {name!r} in the table {why} (not a copy made by a console)")
+        return name
 
     def _walk(self, top: int) -> dict[str, Entry]:
         """Files under one title's part dir; none when the title has no such part (dir index past the table)."""
@@ -295,6 +315,8 @@ class Nup:
         Checks the size, and the table's hash when the entry has one (see `hash_matches`). progress(done, total) counts
         bytes. Returns the bytes written."""
         files = [e for e in self.files(part).values() if e.path.startswith(prefix)]
+        if part == "exefs" and (deep := next((e.path for e in files if "/" in e.path), None)):
+            raise NupError(f"{self.path}: {deep} is in a folder: an ExeFS has none")
         total = sum(e.size for e in files)
         done = 0
         with open(self.path, "rb") as f:

@@ -24,9 +24,12 @@ def default_data(install: Path, env: dict[str, str] | None = None) -> Path:
     value = (env if env is not None else os.environ).get(DATA_ENV, "")
     if value:
         return Path(value)
-    nested = install / "recompdata"
-    if not (install / "game/ready.json").is_file() and (nested / "game/ready.json").is_file():
-        return nested
+    # A finished preparation first, then one that was started: a repair removes ready.json before it rewrites the game,
+    # and its saves and settings must not seem lost while the repair is not finished.
+    for made in ("game/ready.json", "game/setup-state.json"):
+        for folder in (install, install / "recompdata"):
+            if (folder / made).is_file():
+                return folder
     return install
 
 

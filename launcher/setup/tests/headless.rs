@@ -27,6 +27,8 @@ impl Package {
         for name in ["pipeline-states.txt", "SDL3.dll"] {
             fs::write(p.join(name), name).unwrap();
         }
+        fs::create_dir_all(p.join("licences/sdl3")).unwrap();
+        fs::write(p.join("licences/sdl3/LICENSE.txt"), "the text").unwrap();
         fs::copy(env!("CARGO_BIN_EXE_mtf-setup"), p.join("setup-bin")).unwrap();
         if cfg!(windows) {
             fs::rename(p.join("setup-bin"), p.join("setup-bin.exe")).unwrap();
@@ -88,13 +90,34 @@ fn prepare_passes_protocol_and_only_selected_licenses() {
     assert!(args.contains(&"fsr".into()) && args.contains(&"amd".into()));
     assert!(!args.contains(&"dlss".into()));
     assert!(dest.join(INSTALL_MARKER).is_file() && dest.join(payload::LAUNCHER).is_file());
+    assert!(dest.join("licences/sdl3/LICENSE.txt").is_file());
     let before = fs::metadata(dest.join(payload::LAUNCHER)).unwrap().modified().unwrap();
     let output = invoke().args(["--game", "missing.nup"]).output().unwrap();
     assert_eq!(output.status.code(), Some(122));
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim_end(), "wrong-input game refused");
     assert_eq!(before, fs::metadata(dest.join(payload::LAUNCHER)).unwrap().modified().unwrap());
-    let _held = payload::claim(&dest).unwrap();
+    let held = payload::claim(&dest).unwrap();
     assert_eq!(invoke().output().unwrap().status.code(), Some(123));
+    drop(held);
+    assert!(dest.join(".mtf-setup.lock").is_file(), "an installation keeps its lock");
+}
+
+/// A folder that was only looked at is left as it was: ours goes, the player's stays.
+#[test]
+fn a_destination_let_go_of_keeps_nothing_of_setup() {
+    let p = Package::new();
+    let tried = p.0.join("a/b");
+    let claim = payload::claim(&tried).unwrap();
+    assert_eq!(payload::claim(&tried).unwrap_err().exit, 123);
+    drop(claim);
+    assert!(!p.0.join("a").exists());
+    fs::create_dir(p.0.join("a")).unwrap();
+    drop(payload::claim(&tried).unwrap());
+    assert_eq!(fs::read_dir(p.0.join("a")).unwrap().count(), 0, "the player's own folder stays");
+    let claim = payload::claim(&tried).unwrap();
+    fs::write(tried.join("mine.txt"), "x").unwrap();
+    drop(claim);
+    assert_eq!(fs::read_dir(&tried).unwrap().count(), 1);
 }
 #[cfg(unix)]
 #[test]
@@ -127,6 +150,7 @@ fn an_installation_has_the_launcher_and_no_setup_program() {
         "brand",
         "fonts",
         "kit",
+        "licences",
         INSTALL_MARKER,
         "pipeline-states.txt",
         "recompdata",
@@ -173,6 +197,19 @@ fn repair_keeps_the_existing_portable_game_beside_the_program() {
     assert!(result.status.success());
     assert!(dest.join("args.json").is_file());
     assert!(!dest.join("recompdata/args.json").is_file());
+}
+#[test]
+fn a_failed_repair_is_tried_again_in_the_same_data_folder() {
+    let p = Package::new();
+    for nested in ["one/recompdata", "two"] {
+        let dest = p.0.join(&nested[..3]);
+        fs::create_dir_all(p.0.join(nested).join("game")).unwrap();
+        fs::write(dest.join(INSTALL_MARKER), "").unwrap();
+        // what a repair that stopped leaves: no ready.json, the state of its steps
+        fs::write(p.0.join(nested).join("game/setup-state.json"), "{}").unwrap();
+        assert!(p.cmd().arg("--prepare").arg("--install").arg(&dest).output().unwrap().status.success());
+        assert!(p.0.join(nested).join("args.json").is_file());
+    }
 }
 #[test]
 fn a_folder_that_is_no_installation_is_refused_untouched() {

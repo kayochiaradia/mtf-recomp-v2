@@ -37,6 +37,7 @@ pub fn model(state: &str) -> Result<Model, Failure> {
     m.copy.ok = true;
     m.location.ok = true;
     m.found = true;
+    m.firewall = Some(false); // the pictures are Windows'
     m.seconds = 720.;
     m.space = Some((4 << 30, 32 << 30));
     let data: serde_json::Value = serde_json::from_str(include_str!("../../../assets/vendor-runtimes.json"))

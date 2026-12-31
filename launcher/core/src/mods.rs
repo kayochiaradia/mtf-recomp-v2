@@ -94,6 +94,15 @@ fn plain(name: &str) -> bool {
     !name.is_empty()
         && !name.ends_with(['.', ' '])
         && !name.contains(|c: char| c.is_control() || r#"<>:"|?*\"#.contains(c))
+        && !device(name)
+}
+
+/// A name Windows keeps for a device, with any extension: no file or folder can have it there.
+fn device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    matches!(stem.as_str(), "CON" | "NUL" | "AUX" | "PRN")
+        || port.is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
 }
 
 /// The mod an archive's file belongs to (its folder's name; none: the archive is one mod) and its path in it.
@@ -160,8 +169,18 @@ fn unpack(
             out.flush()?;
         }
     }
-    for name in mods.keys() {
-        fs::rename(new.join(name), dir.join(name))?;
+    all_or_none(mods.keys(), new, dir)
+}
+
+/// Moves each folder of `new` into `dir`, or none of them.
+fn all_or_none<'a>(names: impl Iterator<Item = &'a String> + Clone, new: &Path, dir: &Path) -> Result<(), Refused> {
+    for (done, name) in names.clone().enumerate() {
+        if let Err(e) = fs::rename(new.join(name), dir.join(name)) {
+            for moved in names.take(done) {
+                let _ = fs::rename(dir.join(moved), new.join(moved));
+            }
+            return Err(e.into());
+        }
     }
     Ok(())
 }
@@ -206,7 +225,7 @@ mod tests {
         let dir = folder("refuse");
         assert_eq!(added(&dir, "a.zip", &[("romfs/other/x.bin", 1, b"x")]), Err(Refused::NoMod));
         // paths that would leave the mod's folder
-        for bad in ["42/../../../x.bin", "42/c:/x.bin", "42//x.bin", "42/a\u{1}/x.bin"] {
+        for bad in ["42/../../../x.bin", "42/c:/x.bin", "42//x.bin", "42/a\u{1}/x.bin", "42/nul.txt", "42/Com1/x.bin"] {
             assert_eq!(added(&dir, "b.zip", &[(bad, 1, b"x")]), Err(Refused::NoMod), "{bad}");
         }
         fs::write(dir.join("c.zip"), b"no archive").unwrap();
@@ -225,6 +244,22 @@ mod tests {
         fs::write(dir.join("e.zip"), bytes).unwrap();
         assert!(matches!(add(&dir.join("e.zip"), &dir.join("mods")), Err(Refused::Io(_))));
         assert_eq!(fs::read_dir(dir.join("mods")).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn several_mods_are_added_together_or_not_at_all() {
+        let dir = folder("together");
+        let (new, mods) = (dir.join("new"), dir.join("mods"));
+        for name in ["a", "b"] {
+            fs::create_dir_all(new.join(name)).unwrap();
+        }
+        // the third is not there: its move fails
+        let names = ["a", "b", "c"].map(String::from);
+        assert!(matches!(all_or_none(names.iter(), &new, &mods), Err(Refused::Io(_))));
+        assert_eq!(fs::read_dir(&mods).unwrap().count(), 0);
+        all_or_none(names[..2].iter(), &new, &mods).unwrap();
+        assert_eq!(fs::read_dir(&mods).unwrap().count(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
 

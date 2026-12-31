@@ -20,6 +20,17 @@ pub struct Folders {
     pub mods: PathBuf,
 }
 
+/// The folder an installation was prepared in: a finished preparation first, then one that was started (a repair
+/// removes ready.json before it rewrites the game). The runtime's rule (runtime/core/base/folders.c).
+// doc: docs/dev/reference/install-folders.md#which-data-folder
+pub fn prepared_data(install: &Path, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    ["ready.json", "setup-state.json"]
+        .iter()
+        .flat_map(|made| [install.to_path_buf(), install.join("recompdata")].map(|d| (d, made)))
+        .find(|(d, made)| is_file(&d.join("game").join(made)))
+        .map(|(d, _)| d)
+}
+
 /// `env` gives a variable that is set and not empty; `is_file` answers whether a file exists.
 pub fn find(inst: &Installation, env: impl Fn(&str) -> Option<OsString>, is_file: impl Fn(&Path) -> bool) -> Folders {
     let managed = env(LAUNCHER_DATA_ENV).map(PathBuf::from);
@@ -40,10 +51,7 @@ pub fn find(inst: &Installation, env: impl Fn(&str) -> Option<OsString>, is_file
             };
         }
         Layout::Installed => {
-            let nested = inst.root.join("recompdata");
-            let prepared = |d: &Path| is_file(&d.join("game").join("ready.json"));
-            let own = if !prepared(&inst.root) && prepared(&nested) { nested } else { inst.root.clone() };
-            let data = managed.unwrap_or(own);
+            let data = managed.or_else(|| prepared_data(&inst.root, &is_file)).unwrap_or_else(|| inst.root.clone());
             (data.clone(), data.join("save"))
         }
     };
@@ -75,6 +83,13 @@ mod tests {
         assert_eq!(f.config, g.join("recompdata").join("config"));
         let f = find(&inst(Layout::Installed), |n| (n == LAUNCHER_DATA_ENV).then(|| "d".into()), |p| p == ready);
         assert_eq!(f.saves, Path::new("d").join("save"));
+        // a repair under way: ready.json is gone, the preparation's state is not
+        let state = g.join("recompdata").join("game").join("setup-state.json");
+        let f = find(&inst(Layout::Installed), |_| None, |p| p == state);
+        assert_eq!(f.saves, g.join("recompdata").join("save"));
+        let own = g.join("game").join("ready.json");
+        let f = find(&inst(Layout::Installed), |_| None, |p| p == state || p == own);
+        assert_eq!(f.saves, g.join("save"));
     }
 
     #[test]

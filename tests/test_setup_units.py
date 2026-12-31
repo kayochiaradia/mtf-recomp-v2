@@ -401,9 +401,18 @@ class StateAndLayoutTest(unittest.TestCase):
             st, why = state.load(p)
             self.assertEqual(st, state.empty())
             self.assertIn("cannot be read", why)
-            st["steps"]["a"] = {"key": "k"}
+            st["steps"]["a"] = {"key": "k", "record": {}}
             state.save(p, st)
             self.assertEqual(state.load(p)[0]["steps"]["a"]["key"], "k")
+            good = {"key": "k", "record": {}}
+            for bad in ([], {"format": 1}, {"format": 1, "copy": None, "steps": {}},
+                        {"format": 1, "copy": {"path": 3}, "steps": {}}, {"format": 1, "copy": {}, "steps": {"a": "x"}},
+                        {"format": 1, "copy": {}, "steps": {"a": {**good, "key": 1}}},
+                        {"format": 1, "copy": {}, "steps": {"a": {"key": "k", "record": None}}}):  # fmt: skip
+                p.write_text(json.dumps(bad), encoding="utf-8")
+                st, why = state.load(p)
+                self.assertEqual(st, state.empty(), bad)
+                self.assertIn("cannot be read", why)
             self.assertFalse(p.with_name(p.name + ".tmp").exists())
 
     def test_state_write_keeps_a_preexisting_temp_link_untouched(self):
@@ -438,6 +447,14 @@ class StateAndLayoutTest(unittest.TestCase):
             self.assertEqual(layout.default_data(root, local.child_env({})), root)
             (root / "game/ready.json").touch()
             self.assertEqual(layout.default_data(root, {}), root)
+            for ready in (root / "game/ready.json", nested / "game/ready.json"):   # a repair that stopped
+                ready.unlink()
+            (nested / "game/setup-state.json").touch()
+            self.assertEqual(layout.default_data(root, {}), nested)
+            (root / "game/setup-state.json").touch()
+            self.assertEqual(layout.default_data(root, {}), root)
+            (nested / "game/ready.json").touch()
+            self.assertEqual(layout.default_data(root, {}), nested)
         lay = layout.Layout(Path("i"), Path("d"), "linux")
         self.assertEqual(lay.child_env({})[layout.DATA_ENV], "d")
         self.assertNotIn(layout.DATA_ENV, layout.Layout(Path("i"), Path("i")).child_env({layout.DATA_ENV: "x"}))

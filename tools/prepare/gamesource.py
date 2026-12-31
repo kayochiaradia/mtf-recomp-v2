@@ -19,6 +19,7 @@ Usage: uv run python tools/prepare/gamesource.py PATH     prints what `check` fo
 
 from __future__ import annotations
 
+import hashlib
 import re
 import struct
 import sys
@@ -56,6 +57,16 @@ class GameSource:
     exefs_dir: Path | None = None
     romfs_dirs: list[Path] = field(default_factory=list)  # newest first (an update's romfs before the base's)
     note: str = ""
+
+    # doc: docs/dev/reference/setup-steps.md#keys-and-resume
+    def files_stamp(self) -> str:
+        """What a folder copy's own date does not show: a digest of the name, size and date of each of its files."""
+        h = hashlib.sha256()
+        for d in [self.exefs_dir, *self.romfs_dirs] if self.exefs_dir else []:
+            for p in sorted(p for p in d.rglob("*") if p.is_file()):
+                st = p.stat()
+                h.update(f"{p.relative_to(self.path).as_posix()}\0{st.st_size}\0{st.st_mtime_ns}\0".encode())
+        return h.hexdigest()
 
     # --- ExeFS ---------------------------------------------------------------------------------------------------
     def exefs_names(self) -> list[str]:

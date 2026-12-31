@@ -317,6 +317,18 @@ class RunnerTest(unittest.TestCase):
         rc, ev, _ = self.f.run()
         self.assertEqual(rc, 0)
         self.assertEqual(of(ev, "warning")[0]["code"], "copy-changed")
+        # a folder: a file changed inside it, which leaves the folder's own date
+        folder = self.f.root / "dump"
+        for name in ("exefs/main", "romfs/42/a.bin"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(b"one")
+        self.assertEqual(self.f.run("--game", str(folder), "--force", "a")[0], 0)
+        rc, ev, _ = self.f.run()
+        self.assertEqual((rc, of(ev, "warning")), (0, []))
+        (folder / "romfs/42/a.bin").write_bytes(b"three")
+        rc, ev, _ = self.f.run()
+        self.assertEqual((rc, of(ev, "warning")[0]["code"]), (0, "copy-changed"))
+        self.assertEqual(self.f.run("--game", str(self.f.copy), "--force", "a")[0], 0)
         self.f.copy.rename(self.f.root / "moved.nup")
         rc, ev, _ = self.f.run()
         self.assertEqual(rc, 122)

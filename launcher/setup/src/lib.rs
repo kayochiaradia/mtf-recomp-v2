@@ -6,6 +6,7 @@ pub mod demo;
 #[cfg(feature = "window")]
 mod desktop;
 pub mod engine;
+pub mod firewall;
 pub mod headless;
 pub mod messages;
 pub mod model;

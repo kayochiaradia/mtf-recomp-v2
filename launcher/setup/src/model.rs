@@ -45,6 +45,8 @@ pub struct Model {
     /// The copy came from the search, not from the player.
     pub found: bool,
     pub shortcuts: Places,
+    /// The box of the firewall rule, never ticked by itself; none where the system has no such rule.
+    pub firewall: Option<bool>,
     pub repair: bool,
     pub seconds: f64,
     pub space: Option<(u64, u64)>,
@@ -75,6 +77,7 @@ impl Default for Model {
             location: Check::default(),
             found: false,
             shortcuts: Places { desktop: true, menu: true },
+            firewall: cfg!(windows).then_some(false),
             repair: false,
             seconds: 0.,
             space: None,

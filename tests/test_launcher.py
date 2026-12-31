@@ -57,7 +57,8 @@ class ToolchainTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows raw DLL imports")
     def test_import_tool_path_with_spaces_is_one_rustc_argument(self):
-        with tempfile.TemporaryDirectory(prefix="llvm tools ") as tmp, patch.dict(os.environ, {}, clear=True):
+        home = {"USERPROFILE": tempfile.gettempdir(), "HOME": tempfile.gettempdir()}
+        with tempfile.TemporaryDirectory(prefix="llvm tools ") as tmp, patch.dict(os.environ, home, clear=True):
             dlltool = Path(tmp) / "llvm-dlltool.exe"
             dlltool.touch()
             cargo = Path("cargo.exe")
@@ -66,6 +67,15 @@ class ToolchainTests(unittest.TestCase):
             self.assertEqual(env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")[-1], f"-Cdlltool={dlltool}")
             override = launcher_exe.cargo_env(cargo, {"RUSTFLAGS": "-Cdebuginfo=1"}, clang)
             self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", override)
+
+    def test_the_programs_carry_no_path_of_this_pc(self):
+        with patch.dict(os.environ, {"CARGO_HOME": str(Path("D:/crates"))}):
+            for name in [k for k in os.environ if k.endswith("RUSTFLAGS")]:
+                del os.environ[name]
+            flags = launcher_exe.cargo_env(Path("cargo.exe"))["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+        # the last match wins: the folders inside the user's come after it
+        places = ((Path.home(), "~"), (Path("D:/crates"), "cargo"), (ROOT, "."))
+        self.assertEqual(flags, [f"--remap-path-prefix={place}={name}" for place, name in places])
 
 
 class CommandTests(unittest.TestCase):

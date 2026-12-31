@@ -226,10 +226,14 @@ pub fn snapshot(m: &Model, o: &Options, t: &Texts) -> Snapshot {
         offers,
         copy: copy(m, o, t),
         place: place(m, o, t),
-        ticks: vec![
-            Tick { id: "shortcut-desktop", text: label("shortcut-desktop"), on: m.shortcuts.desktop },
-            Tick { id: "shortcut-menu", text: label("shortcut-menu"), on: m.shortcuts.menu },
-        ],
+        ticks: [
+            ("shortcut-desktop", Some(m.shortcuts.desktop)),
+            ("shortcut-menu", Some(m.shortcuts.menu)),
+            ("firewall", m.firewall),
+        ]
+        .into_iter()
+        .filter_map(|(id, on)| Some(Tick { id, text: label(id), on: on? }))
+        .collect(),
         lang: t.language.to_string(),
         languages: names,
         language_label: label("language"),

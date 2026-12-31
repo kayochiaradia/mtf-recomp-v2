@@ -123,13 +123,15 @@ fn prepare(ui: &mut Ui, v: &Snapshot, act: &mut Option<Action>) {
     ui.spacing_mut().item_spacing.y = 12.;
     section(ui, &v.copy, &[("file", &v.file), ("folder", &v.folder)], !v.busy, act);
     section(ui, &v.place, &[("location", &v.folder)], !v.busy, act);
-    ui.columns(v.ticks.len(), |columns| {
-        for (ui, tick) in columns.iter_mut().zip(&v.ticks) {
-            if button(ui, &tick.text, ButtonStyle::Check(tick.on), true).clicked() {
-                *act = Some(("toggle", tick.id.into()));
+    for pair in v.ticks.chunks(2) {
+        ui.columns(pair.len(), |columns| {
+            for (ui, tick) in columns.iter_mut().zip(pair) {
+                if button(ui, &tick.text, ButtonStyle::Check(tick.on), true).clicked() {
+                    *act = Some(("toggle", tick.id.into()));
+                }
             }
-        }
-    });
+        });
+    }
 }
 fn rows(ui: &mut Ui, v: &Snapshot) {
     for row in &v.rows {
