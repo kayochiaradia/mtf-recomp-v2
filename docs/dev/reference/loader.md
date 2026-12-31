@@ -186,7 +186,7 @@ in WSL Ubuntu 24.04, clang 18.1.3, 10/12/2026, both variants, both pass; there `
 
 ## Known problems
 
-- NRO linking (`nn::ro` loading a lifted NRO at run time) is a later phase; the slot is reserved.
+- The NRO that `nn::ro` loads at run time is not linked here: [nro-module.md](nro-module.md).
 - An SDK override's host function must keep the SDK function's contract; each names the self-test that checks it
   (`ovr_entry(i)->test`, a file under `runtime/tests/`).
 

@@ -6,7 +6,7 @@ exit codes. The steps themselves, their keys and the resume are `setup-steps.md`
 
 ## What it is
 
-The runner is run by a program, not read by a person: the setup program (a later installer stage), the
+The runner is run by a program, not read by a person: the setup program, the
 RecompLauncher's `prepare` step, or a developer's terminal. All three need the same facts (which steps will run, how
 far the run is, what failed and what the player should do) worded their own way. So the runner emits events, and a
 front end turns them into its output; the codes and the structured fields are the interface, never the English text.
@@ -147,9 +147,9 @@ They are distinct from the runtime's (0 to 5, 70 to 84: `build.md#running`) and 
 
 ### The RecompLauncher's manifest
 
-The `recomplauncher` front end is made for this `prepare` entry of `recomplauncher.json`. The program is the setup
-program a later installer stage builds and names (it starts this runner with the embedded Python and passes the
-arguments on); `recomplauncher.json` is not changed until then:
+The `recomplauncher` front end is made for the `prepare` entry of `recomplauncher.json`. Its program is the setup
+program, `MTF-Setup.exe` (it starts this runner with the embedded Python and passes the arguments on); the file in the
+repository is the reference for the entry, shaped like this:
 
 ```json
 "prepare": {

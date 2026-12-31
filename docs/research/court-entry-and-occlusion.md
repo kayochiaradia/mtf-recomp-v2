@@ -3,7 +3,7 @@
 Review of 2026-12-18, following the [first comparison](rendering-performance-20261217.md).
 The links pin the sources read. Only the techniques and their trade-offs informed this work.
 The implementation in this tree is original. No external code, binaries, shader packs or histories
-were imported. [Measurements on the local game](../tested/courts.md#startup-and-first-use)
+were imported. [Measurements on the local game](../tested/courts.md)
 use a different workload from any of the projects below.
 
 ## A frame late in loading

@@ -240,7 +240,6 @@ the one in the driver, the post-processing programs and any pack preload. The pr
 the ordinary window during this wait. The presenter pumps it and reports close to the app, which tears
 down the device before entering the game. No extra game present or capture is generated. The process
 watchdog timeout still covers preparation. The hang timer starts at the first real game frame.
-See [the warm and cold comparisons](../../tested/courts.md#startup-and-first-use).
 
 #### The progress bar
 

@@ -147,7 +147,7 @@ The XeSS run below uses the replay path. No AMD or Intel hardware was available.
   jittered draws) at 2560 × 1440 with zero Vulkan validation messages, and the pictures were right. XeSS on AMD and
   Intel GPUs: not tested. Changing Method or Mode in a running match is stored for the next start, as the row says
   (`../dev/reference/vk-backend.md#the-upscaler-row`); the live rows changed in a match with each upscaler on are in
-  [frame-pipeline.md](../dev/reference/frame-pipeline.md#measured-after-the-review-of-2026-12-20).
+  [frame-pipeline.md](../dev/reference/frame-pipeline.md).
 
 ### Split screen with an upscaler
 

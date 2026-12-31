@@ -6,10 +6,11 @@ The everyday loop. `setup.md` gets a machine to the first boot; `AGENTS.md` has 
 
 1. Change the code.
 2. `uv run python tools/build/build.py --no-game` (about 1.7 s cold, under a second warm) and
-   `build/bin/avx2/mtf-recomp-selftest.exe --selftest`: the runtime's 34 self-tests, no game needed.
+   `build/bin/avx2/mtf-recomp-selftest.exe --selftest`: the runtime's self-tests, no game needed.
    `--selftest=NAME` runs one (`reference/kernel.md#self-tests` lists them).
 3. `uv run python tools/build/build.py` (one changed runtime file: about 0.6 s) and
-   `build/bin/avx2/mtf-recomp.exe --timeout 20`: the boot to the movie decoder, exit 78 at about 1.6 s (`game/boot.md`).
+   `build/bin/avx2/mtf-recomp.exe --timeout 20`: the game boots and runs without a window until the limit ends it (exit 3,
+   `reference/build.md#running`; the boot itself: `game/boot.md`).
 4. `uv run python tools/gate.py` before calling the change done; then the documentation of the change, in the same
    delivery (AGENTS.md, "Documentation").
 

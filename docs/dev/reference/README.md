@@ -28,6 +28,8 @@ checks those anchors exist.
 | `nro-module.md` | (phase 4) The NRO as a module: setup order, the lifted module and its hash, mapping, the host's rtld, RoModule. |
 | `fs.md` | (phase 4) File systems: blob readers, the RomFS image, save file systems, fs results. |
 | `archive-42.md` | (phase 4) The archive `42`: the zstd frame, the block index and side file, reading, measurements. |
+| `amiibo.md` | (phase 10) `nfp:user`'s tag source, the amiibo dump, the per-figure record, presenting a virtual amiibo. |
+| `neural-rendering.md` | DLSS 5: when it runs, its passes, the NGX parameters, how to check it without NVIDIA's file. |
 | `mods.md` | The player's mods: loose files over the ones inside `42`; the archive's table and scrambling, how the game is pointed at them, the launcher's page. |
 | `saves.md` | (phase 4) Saves and the user account: the store on the host, atomic writes, the user. |
 | `nvn-objects.md` | (phase 5a) The NVN2 front end's objects: the object model, the procedure kinds and the driver survey, device and device information, memory pools and sparse mapping, descriptors, textures and their storage, programs. |

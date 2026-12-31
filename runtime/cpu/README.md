@@ -11,6 +11,7 @@ unaligned, may-alias pointers. The memory-order rules these helpers keep are in
 | `hostfn.h`, `hostfn.c` | (phase 3) Host functions at synthetic guest addresses in the `hostfn` window; `rt_call` from host into guest code. |
 | `sjlj.h`, `sjlj.c` | (phase 3) Guest `setjmp`/`longjmp` through the host's `__builtin_setjmp` (`threads.md#leaving-guest-code`). |
 | `fnprof.h`, `fnprof.c` | (phase 3) The function-entry profiler behind `--fnprof` (`FN_ENTER` in the generated C). |
+| `abi.h` | Argument and result access for host functions, as a guest caller lays them out (`docs/dev/reference/loader.md#host-functions`). |
 | `simd.h` | FP / AdvSIMD / crypto / CRC32 helpers with the Arm pseudocode's semantics (NaNs, FPCR rounding, flush-to-zero, default NaN). |
 | `simd_fp.h` | The FP helpers of one precision, included twice by `simd.h`. |
 

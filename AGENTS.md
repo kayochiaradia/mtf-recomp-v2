@@ -8,8 +8,8 @@ Read this before changing mtf-recomp-v2. Rules adapted from mkw-recomp's `AGENTS
 Static recompilation of Mario Tennis Fever 1.1.1 (Switch 2) to PC: lifter in `recomp/`, console replacement in
 `runtime/`, shader translator in `sm86/`, input and setup tools in `tools/prepare/`. Phase 1 reads the player's
 copy (`tools/prepare/`, `recomp/nso.py`, `recomp/versions.py`); phase 2 lifts `main` and `sdk` to C (`recomp/`,
-`runtime/cpu/`, checked by `tools/cpu/`); phase 3 runs them on the runtime's kernel to the NRO capture (`runtime/`,
-built by `tools/build/build.py`); the rest is skeleton.
+`runtime/cpu/`, checked by `tools/cpu/`); the runtime runs the game on Vulkan
+(`runtime/`, built by `tools/build/build.py`); `launcher/` is the launcher and the setup program.
 
 ## Hard rules
 
@@ -108,7 +108,7 @@ and its platform). The rules, checked by `tools/gate.py` step 15 with the toolch
 ## Documentation (the owner's: as good as Longshot's or better, written with the code)
 
 - A change is not done without its documentation in the same delivery. The tree is `docs/user`, `docs/dev`
-  (`setup.md`, `developing.md`, `standards.md`, `reference/` with one page per subject, `game/` with what was learnt
+  (`setup.md`, `developing.md`, `reference/` with one page per subject, `game/` with what was learnt
   about the game as facts, `symptoms.md`), `docs/decisions`, `docs/research`, `docs/tested`.
 - Every reference page has the same shape: what it is, how it works, what the console does, what we do the same and
   where we differ (with the reason and the measurement), the options, how to test it, known problems, the code files.

@@ -215,7 +215,7 @@ shader modules, complete pipelines, motion variants and [stage libraries](vk-pip
 A program can share libraries with many other programs.
 
 The disk estimate allows 320 MiB for the retained device cache and 640 MiB during replacement.
-Cache sizes depend on the device and driver. See [the court measurements](../../tested/courts.md#startup-and-first-use).
+Cache sizes depend on the device and driver.
 
 Setup checks the counts and the saved file's Vulkan header, vendor, device and full pipeline cache UUID.
 The driver version is part of the file name. A different list, driver or missing cache requires another

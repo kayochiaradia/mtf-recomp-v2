@@ -149,8 +149,8 @@ The console keeps a game's program, its data and its saves in places the system 
 
 ## Known problems
 
-- An installation is only as described once an installer writes the marker and fills `game/` (stages I2 and later);
-  today a folder with the program and no marker runs as before (neither).
+- An installation is only as described when the setup steps have written the marker and filled `game/`; a folder with
+  the program and no marker runs as neither.
 - On Windows a read-only installation folder was not tried (the self-tests and the link check use a folder under a
   file, which fails on both systems).
 
@@ -169,4 +169,4 @@ The runner stages verified objects in `<install>/tmp/vendor/`, even when RecompL
 `assets/vendor-runtimes.json`. Optional downloads and removal are described in
 [setup steps](setup-steps.md#optional-vendor-downloads).
 
-Each active file has an `option` key and a `value`. The planned `framegen` row identifies the DLSS-G provider so the setup runner can leave it dormant until frame generation is available.
+Each active file has an `option` key and a `value`. The planned `framegen` row identifies the DLSS-G provider so the setup runner can leave it dormant: DLSS frame generation is not built (the built-in one needs no file).

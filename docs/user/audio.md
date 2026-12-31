@@ -40,5 +40,5 @@ way by itself, says why once, and plays the sound as soon as there is a device.
 
 ## Known limits
 
-- Sound has been checked with the project's own tests, not yet by listening to the game: the part of the game this
-  version reaches is silent.
+- Sound is checked with the project's own tests and captures; [the test results](../tested/README.md) record no
+  listening check.

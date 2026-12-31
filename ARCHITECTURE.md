@@ -69,9 +69,8 @@ platform      Windows / Linux: threads, memory mapping, files, time, windows
 ```
 
 A layer includes headers only from layers below it. The reverse direction goes through an interface the lower layer
-owns (a table of functions the upper layer fills in at start) or through an event. `tools/` and `recomp/` (Python) never
-import from each other's internals: they share `tools/common/`. The gate checks the include graph and refuses cycles
-*(planned)*.
+owns (a table of functions the upper layer fills in at start) or through an event. A gate check of the include graph
+that refuses cycles is *(planned)*.
 
 The launcher (launcher/, Rust, decision 0014) is outside this stack: it starts the runtime as a program and links none of it. It has the same shape inside: a core with no operating system and a platform seam under it (section 4).
 
@@ -89,11 +88,11 @@ The launcher (launcher/, Rust, decision 0014) is outside this stack: it starts t
 | Audio output | `AudioSink` (write frames, frames played, close): the ADSP paces itself on it | null, output device (WASAPI, PulseAudio), WAV capture (wraps another) |
 | Video decoder | `VideoDecoderClass` (available + why not, open, send, receive, reset, close): one per `nn::codec` decoder, on a thread of its own | libvpx (VP9), scripted (tests) |
 | Graphics back end | `GfxBackend` (submit, present, sync, map, read back, host writes) | Vulkan, null, capture (wraps another) |
-| SM86 encoding | `EncodingSpec` (classes by opcode, bit slots, enums, tables: `sm86/decode/spec.py`) | a developer's own specification, never fetched (decision 0010); the project's own table *(planned)* |
+| SM86 encoding | `EncodingSpec` (classes by opcode, bit slots, enums, tables: `sm86/decode/spec.py`) | the project's own table (`sm86/table/`, the one used); a developer's own specification, never fetched, for the checker only (decision 0010) |
 | Translated shader | `<key>.spv` + `<key>.json`, keyed as the runtime keys a shader (`docs/dev/reference/sm86-interface.md`) | `sm86/pipeline.py` (decode, GLSL, SPIR-V, validation, needs) |
 | GPU differences | `GpuCaps` (one table filled at device creation) | per vendor and driver, in one file |
-| Temporal engine | `TemporalEngine` (available + why not, create, evaluate, destroy) | game's own, DLSS, FSR 3.1, FSR 4, XeSS |
-| Frame generation | `FrameGenEngine` | built-in optical flow, DLSS FG, FSR FG |
+| Temporal engine | `TemporalEngine` (available + why not, create, evaluate, destroy) | game's own, DLSS, FSR 3.1 or 4, XeSS |
+| Frame generation | `FrameGenEngine` | built-in optical flow; DLSS FG and FSR FG *(planned)* |
 | Controller | `PadDevice` (state, rumble, motion, identity) | SDL gamepad, keyboard, Steam Deck, scripted (tests) |
 | Network transport | `LanTransport` (announce, scan, session) | UDP/TCP on the LAN, loopback (tests) |
 | Setting | one declarative table (`runtime/core/base/cfg_table.toml`): key, type, values, default (the game's), live or restart, where shown; the owner module's applier, check and capability hooks | the runtime's C table, the player's docs and `recomplauncher.json` are generated from it; the menu reads it through `cfg_menu.h`; the player's values in `settings.toml` |
@@ -146,8 +145,10 @@ flowchart LR
   wrote at the start of each job (discrete GPUs: a job sees the CPU's writes made before it starts, which can be later
   than its submit), or from device copies uploaded at each job's start and written back after it (a driver without
   host import). Reading imported memory in place over PCIe cost a discrete GPU about 20 ms a frame on the practice
-  court; mirrors bring it to about 2 ms. The present chain is not built: the present thread shows the game's own
-  picture.
+  court; mirrors bring it to about 2 ms.
+- The chain above is only partly built as one: the upscalers run on each 3D view during the replay
+  (`docs/dev/reference/vk-backend.md#the-upscaler-row`), frame generation runs at the present
+  (`docs/dev/reference/vk-framegen.md`), and there is no HDR output.
 
 ## 7. Configuration
 
@@ -193,12 +194,14 @@ and written on a crash. Diagnostics are off the frame's critical path unless swi
 | GPU matrix | probes and replays on every GPU of the machine and on a software Vulkan | no |
 | Scripted play | input scripts from boot to a match, with checkpoints and screenshots | yes |
 
-The gate (`tools/gate.py`) runs every level that needs no game on each change, and the scripted play before a release.
+The gate (`tools/gate.py`) runs the levels that need no game on each change, on the machine's own GPU. A matrix over
+several GPUs is *(planned)*; scripted play is run by hand, not by the gate.
 
 ## 11. Folders on the player's PC
 
 ```
 <install>/
+  MTF Recomp.exe            the launcher, what the player opens (Windows)
   mtf-recomp(.exe)          the game's program, linked on the player's PC by the setup steps from the runtime kit;
                             mtf-recomp-install.txt beside it marks the installation
   kit/                      the runtime kit the program is linked from (the runtime as a static library)
@@ -234,9 +237,11 @@ builds one CPU level, x86-64-v3 (decision 0016).
 ## 12. Decisions on record
 
 Each decision that shapes the system gets a short note in `docs/decisions/NNNN-title.md`: the question, the options
-weighed, the choice and what would make us revisit it. Written so far: 0001 to 0014 (0013 the settings table as data; 0014 the launcher in Rust: `build/MTF Recomp.exe`; `docs/decisions/README.md`; 0008
+weighed, the choice and what would make us revisit it. Written so far: 0001 to 0019, listed in
+`docs/decisions/README.md` (0013 the settings table as data; 0014 the launcher in Rust: `build/MTF Recomp.exe`; 0008
 the audio boundary: the SDK's own renderer server answers `aud:u`, the ADSP is replaced at `nn::audio::dsp`; 0009
 movies: `nn::codec`'s video API answered by name with a host decoder, libvpx; 0010 the SM86 encoding specification is
 never fetched or shipped: until the project's own table exists, the setup's "translate SM86 to SPIR-V" step runs only
-on a developer's machine).
-Planned: base on mkw-recomp's design, decrypted input only, one settings table.
+on a developer's machine, which the project's own table, `sm86/table/`, has since replaced; 0016 one CPU level;
+0017 to 0019 the setup and launcher windows).
+Without a note of their own: the base on mkw-recomp's design and decrypted input only.

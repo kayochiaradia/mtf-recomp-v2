@@ -3,11 +3,11 @@
 ## What it is
 
 The lifter turns the game's AArch64 machine code into C, ahead of time, one C function per guest function. The C is
-compiled for the PC and linked with the runtime (later phases); nothing interprets or JIT-compiles guest code
+compiled for the PC and linked with the runtime; nothing interprets or JIT-compiles guest code
 (AGENTS.md, "No emulation"). It lives in `recomp/` and writes only under `build/generated/<version>/`.
 
 Phase 2 lifts the two modules of the ExeFS, `main` and `sdk`. The game proper is an NRO that `main` unpacks at run
-time; a later phase captures it as a file and the same generator lifts it into a slot reserved for it now
+time; setup captures it as a file ([nro-capture.md](nro-capture.md)) and the same generator lifts it into a reserved slot
 ([layout.md](layout.md#the-nro-slot)).
 
 ## How it works

@@ -18,6 +18,9 @@ figure's data (its nickname, its write counter, what the game saves on it) in it
    - or, while the game is searching, write the file's name as the only line of `present.txt` in the amiibo folder;
      the game finds it within a fraction of a second. Writing `remove` takes it off the reader again.
 
+You can also choose the figure from the game's settings menu (F1, or + and - together): **Game > amiibo** lists the dumps
+in the amiibo folder; choosing one holds it to the reader, and **Take it away** removes it.
+
 The game's own screens tell you what it does with it. A figure that has never been used is a new one for the game
 (its nickname is not set); its data is kept in `<save folder>/amiibo/`: delete that folder to start every figure afresh.
 
@@ -27,5 +30,4 @@ it was used on a console.
 
 ## Not available yet
 
-A menu to choose the figure from inside the game (the runtime has the calls for it) and the console's amiibo settings
-applet (setting a figure's nickname and owner).
+The console's amiibo settings applet (setting a figure's nickname and owner).
