@@ -38,8 +38,10 @@ from versions import (
     LAYER_RECT_SITES,
     LAYER_SHAPE_SITES,
     LAYER_SIDE_SITES,
+    MATCH_STEP_SITES,
     MOVIE_DRAW_SITES,
     PANE_SCALE_SITES,
+    SAVE_REFUSED_SITES,
     SCENE_SCALE_GATES,
     SOUND_GAIN_SITES,
     STEP_FRAME_SITES,
@@ -49,9 +51,11 @@ from versions import (
     STEP_REST_SITES,
     STEP_SCALE_SITES,
     STEP_SECONDS_SITES,
+    STEP_SOUND_SITES,
     STEP_TICK_BYPASSES,
     STEP_TICK_SITES,
     STEP_WHOLE_SITES,
+    TEXT_ICON_SITES,
 )
 
 ADD_SUB_IMM = (0x1F800000, 0x11000000)   # (mask, value): add, adds, sub, subs of an immediate, 32 or 64 bits
@@ -60,10 +64,12 @@ FMUL_S = (0xFFE0FC00, 0x1E200800)         # (mask, value): fmul sD, sN, sM
 LDR_W = 0xFFC00000, 0xB9400000         # ldr wD, [xN, #imm]
 CSEL_W = 0xFFE00C00, 0x1A800000        # csel wD, wN, wM, cond
 FMOV_SW = 0xFFFFFC00, 0x1E270000       # fmov sD, wN
+FMOV_ONE, FMOV_MINUS_ONE = 0x1E2E1000, 0x1E3E1000   # fmov sD, #1.0; fmov sD, #-1.0
 SCVTF_S = 0xFFFFFC00, 0x5E21D800       # scvtf sD, sN
 MOVK_SIXTIETH = 0x72A00000 | 0x3C88 << 5   # movk wN, #0x3c88, lsl #16: the upper half of 1/60 as a float
 FLOAT_STORE = re.compile(r'ST32\(ea, VS32\(\d+\)\)')
 FLOAT_LOAD = re.compile(r'(c->v\[\d+\] = )(LD32\(ea\))')
+WORD_LOAD = re.compile(r'(c->v\[\d+\] = |uint64_t v = )(LD32\(ea\))')     # the same, or ldr wN
 
 
 class _Module:
@@ -216,13 +222,33 @@ def _step_kind(m, row):
     m.take('STEP_KIND_SITES', a)
 
 
+def _match_step(m, row):
+    a, start = m.at('MATCH_STEP_SITES', row[0]), m.at('MATCH_STEP_SITES', row[1])
+    if m.mod.lift(a).kind != 'op':
+        raise PatchError(f'MATCH_STEP_SITES: {row[0]:#x} is not a plain instruction')
+    lo, hi = m.function(a)
+    if lo != start:
+        raise PatchError(f'MATCH_STEP_SITES: {row[0]:#x} is not in the function at {row[1]:#x}')
+    returns = [p for p in range(lo, hi, 4) if m.mod.lift(p).kind == 'ret']
+    if len(returns) != 1 or returns[0] < a:   # a second way out would skip the step's reading
+        raise PatchError(f'MATCH_STEP_SITES: the function at {row[1]:#x} does not leave only after {row[0]:#x}')
+    m.take('MATCH_STEP_SITES', a)
+
+
+def _save_refused(m, row):
+    a = m.at('SAVE_REFUSED_SITES', row)
+    if m.mod.lift(a).kind != 'op':
+        raise PatchError(f'SAVE_REFUSED_SITES: {row:#x} is not a plain instruction')
+    m.take('SAVE_REFUSED_SITES', a)
+
+
 def _sound_gain(m, row):
-    for off, reg, number in row:
+    for off, reg, number, serial in row:
         a = m.at('SOUND_GAIN_SITES', off)
         ins = m.mod.lift(a)
         if ins.kind != 'op' or len(FLOAT_LOAD.findall(ins.code or '')) != 1:
             raise PatchError(f'SOUND_GAIN_SITES: {off:#x} is not a load of a volume (ldr sN, [xM])')
-        if not 0 <= reg < 31 or number % 4:
+        if not 0 <= reg < 31 or number % 4 or serial % 4:
             raise PatchError(f'SOUND_GAIN_SITES: x{reg} + {number:#x} is not where a sound keeps its number')
         m.take('SOUND_GAIN_SITES', a)
 
@@ -234,6 +260,15 @@ def _glyph_cache(m, row):
     if w & LDR_W[0] != LDR_W[1] or w & 31 != result or result == 31:
         raise PatchError(f'GLYPH_CACHE_SITES: {off:#x} is not a load of the cache\'s error to w{result} ({w:08x})')
     m.take('GLYPH_CACHE_SITES', a)
+
+
+def _text_icon(m, row):
+    for off, word, _result, _code in row:
+        a = m.at('TEXT_ICON_SITES', off)
+        w = m.mod.word(a)
+        if w != word:
+            raise PatchError(f'TEXT_ICON_SITES: {off:#x} is {w:08x}, not {word:08x}')
+        m.take('TEXT_ICON_SITES', a)
 
 
 def _layer_shape(m, row):
@@ -274,8 +309,8 @@ def _hud_width(m, row):
     for off in row:
         a = m.at('HUD_WIDTH_SITES', off)
         ins = m.mod.lift(a)
-        if ins.kind != 'op' or len(FLOAT_LOAD.findall(ins.code or '')) != 1:
-            raise PatchError(f'HUD_WIDTH_SITES: {off:#x} is not a load of the picture\'s width (ldr sN, [xM])')
+        if ins.kind != 'op' or len(WORD_LOAD.findall(ins.code or '')) != 1:
+            raise PatchError(f'HUD_WIDTH_SITES: {off:#x} is not a load of the picture\'s width (ldr sN or wN, [xM])')
         m.take('HUD_WIDTH_SITES', a)
 
 
@@ -331,6 +366,24 @@ def _rest_sites(m, row):
 def _tick_bypasses(m, row):
     for leave, rejoin in row:
         m.bypass('STEP_TICK_BYPASSES', m.at('STEP_TICK_BYPASSES', leave), m.at('STEP_TICK_BYPASSES', rejoin))
+
+
+def _step_sound(m, row):
+    sent, start, ticks, ones = row
+    job, begin = m.at('STEP_SOUND_SITES', sent), m.at('STEP_SOUND_SITES', start)
+    if m.mod.lift(job).kind != 'b':
+        raise PatchError(f'STEP_SOUND_SITES: {sent:#x} is not the jump to the pass')
+    m.take('STEP_SOUND_SITES', job)
+    # the count of a pass is settled under the pass's lock
+    if m.mod.lift(begin).kind != 'op' or m.mod.lift(begin - 4).kind != 'bl':
+        raise PatchError(f'STEP_SOUND_SITES: {start:#x} does not follow a call')
+    m.take('STEP_SOUND_SITES', begin)
+    _tick_sites(m, ticks, 'STEP_SOUND_SITES')
+    for off, reg in ones:
+        a = m.at('STEP_SOUND_SITES', off)
+        if m.mod.word(a) not in (FMOV_ONE | reg, FMOV_MINUS_ONE | reg):
+            raise PatchError(f'STEP_SOUND_SITES: {off:#x} is not a fmov of 1 or -1 to s{reg} ({m.mod.word(a):08x})')
+        m.take('STEP_SOUND_SITES', a)
 
 
 class Site(NamedTuple):
@@ -428,6 +481,9 @@ STEP_PARTS = {
     'replay': ('x', 'step_rate_replay', ('(uint32_t)c->x[{r}]',)),
     'again': ('x', 'step_rate_again', ('(uint32_t)c->x[{r}]',)),
     'begin': ('x', 'step_rate_begin', ('(uint32_t)c->x[{r}]',)),
+    'own': ('v', 'step_rate_own_bits', ('VS32({r})',)),
+    'squash-x': ('v', 'step_rate_moved_bits', ('VS32({r})', 'VS32(8)', 'VS32(5)')),
+    'squash-yz': ('v', 'step_rate_moved_bits', ('VS32({r})', 'VS32(8)', 'VS32(1)')),
     'walk-speed': ('v', 'step_rate_walk_speed', (_OLD, 'VS32({r})')),
     'walk-place': ('v', 'step_rate_walk_place', ('VS32({r})', 'VS32(0)', _OLD, 'VS32(1)')),
     'walk-cut': ('v', 'step_rate_walk_cut', ('VS32({r})', _OLD, 'VS32(1)')),
@@ -487,13 +543,28 @@ def _step_kind_emit(mod, row):
         f'LD64({adventure}), LD64({special}), LD32({kind}), LD32({mode}), LD16({flags_}), LD8({replay})); }}'))
 
 
+# doc: docs/dev/reference/input.md#hit-vibration
+def _match_step_emit(mod, row):
+    where = ', '.join(hx(mod.base + off) for off in row[2:])
+    yield mod.base + row[0], Site(before=lambda spill: (
+        '    { extern void match_events_step(uint64_t, uint64_t, uint64_t, uint64_t); '
+        f'match_events_step({where}); }}'))
+
+
+# doc: docs/dev/reference/saves.md#a-save-the-game-cannot-read
+def _save_refused_emit(mod, row):
+    yield mod.base + row, Site(before=lambda spill: '    { extern void save_refused(void); save_refused(); }')
+
+
 # doc: docs/dev/reference/audio.md#sound-groups
-# The volume loaded for a sound times the gain of the group its number is in.
+# The volume loaded for a sound times the gain of the group its number is in; the sound itself says when one starts.
 def _sound_gain_emit(mod, row):
-    for off, reg, number in row:
-        def store(code, reg=reg, number=number):
-            return ('{ extern uint32_t sound_group_gain_bits(uint32_t, uint32_t); '
-                    + FLOAT_LOAD.sub(rf'\1sound_group_gain_bits(\2, LD32(c->x[{reg}] + {hx(number)}))', code) + ' }')
+    for off, reg, number, serial in row:
+        def store(code, reg=reg, number=number, serial=serial):
+            gain = (rf'\1sound_group_gain_bits(\2, LD32(c->x[{reg}] + {hx(number)}), c->x[{reg}], '
+                    rf'LD32(c->x[{reg}] + {hx(serial)}))')
+            return ('{ extern uint32_t sound_group_gain_bits(uint32_t, uint32_t, uint64_t, uint32_t); '
+                    + FLOAT_LOAD.sub(gain, code) + ' }')
         yield mod.base + off, Site(store=store)
 
 
@@ -504,6 +575,20 @@ def _glyph_cache_emit(mod, row):
     yield mod.base + off, Site(store=lambda code: (
         f'{code} {{ extern uint32_t glyph_cache_full(uint32_t); c->x[{result}] = '
         f'glyph_cache_full((uint32_t)c->x[{result}]); }}'))
+
+
+# doc: docs/dev/reference/fonts.md#button-pictures-in-texts
+# The place in the list of button pictures, or the address of its entry: the runtime's picture for that button.
+def _text_icon_emit(mod, row):
+    for off, _word, result, source in row:
+        def store(code, result=result, source=source):
+            if source is None:
+                new = f'c->x[{result}] = text_icon((uint32_t)c->x[{result}]);'
+            else:
+                place = f'(uint32_t)c->x[{source}] - 0x80'
+                new = f'c->x[{result}] += 8 * ((uint64_t)text_icon({place}) - (uint32_t)({place}));'
+            return f'{code} {{ extern uint32_t text_icon(uint32_t); {new} }}'
+        yield mod.base + off, Site(store=store)
 
 
 # doc: docs/dev/reference/vi.md#wide-pictures
@@ -542,7 +627,7 @@ def _layer_side_emit(mod, row):
 # The width a place in the 2D is worked out from: the middle 16:9's in a wider picture.
 def _hud_width_emit(mod, row):
     def store(code):
-        return ('{ extern uint32_t hud_width(uint32_t); ' + FLOAT_LOAD.sub(r'\1hud_width(\2)', code) + ' }')
+        return ('{ extern uint32_t hud_width(uint32_t); ' + WORD_LOAD.sub(r'\1hud_width(\2)', code) + ' }')
     for off in row:
         yield mod.base + off, Site(store=store)
 
@@ -582,8 +667,8 @@ def _banner_text_emit(mod, row):
 # doc: docs/dev/reference/frame-pipeline.md#step-counters
 # A step counter's add or sub of #1: on a step that begins no game step (above 60 steps a second) the same instruction
 # with immediate 0 (imm12 and its shift cleared).
-def _tick_wrap(repl, orig):
-    return (f'    {{ extern int rt_step_tick; if (!__atomic_load_n(&rt_step_tick, __ATOMIC_RELAXED)) '
+def _tick_wrap(repl, orig, tick='rt_step_tick'):
+    return (f'    {{ extern int {tick}; if (!__atomic_load_n(&{tick}, __ATOMIC_RELAXED)) '
             f'{{ {repl} }} else {{ {orig} }} }}')
 
 
@@ -616,6 +701,25 @@ def _tick_bypasses_emit(mod, row):
                                        f'__ATOMIC_RELAXED)) {{ goto L_{r:x}; }} }}'))
 
 
+# doc: docs/dev/reference/audio.md#sounds-by-the-step
+# The pass of the sound: whether the step's job asked for it, and its counts, which stand still in a pass that begins no
+# game step.
+def _step_sound_emit(mod, row):
+    sent, start, ticks, ones = row
+    yield mod.base + sent, Site(before=lambda spill: (
+        '    { extern void step_rate_sound_sent(void); step_rate_sound_sent(); }'))
+    yield mod.base + start, Site(before=lambda spill: (
+        '    { extern void step_rate_sound_begin(void); step_rate_sound_begin(); }'))
+    for off in ticks:
+        a = mod.base + off
+        yield a, Site(words=(mod.word(a) & ~(0x1FFF << 10),),
+                      wrap=lambda repl, orig: _tick_wrap(repl, orig, 'rt_sound_tick'))
+    for off, reg in ones:
+        yield mod.base + off, Site(store=lambda code, reg=reg: (
+            f'{code} {{ extern int rt_sound_tick; if (!__atomic_load_n(&rt_sound_tick, __ATOMIC_RELAXED)) '
+            f'c->v[{reg}] = 0; }}'))
+
+
 # (name, table, its check, the emitter's stat, the sites a row emits, its emit function): every table keyed by a
 # module's build id whose rows the generator emits; the emitter counts each site under its table's stat (gen.py's
 # manifest)
@@ -633,8 +737,11 @@ TABLES = (
     ('STEP_WHOLE_SITES', STEP_WHOLE_SITES, _step_whole, 'step_whole_sites', lambda row: 2 * len(row[1]),
      _step_whole_emit),
     ('STEP_KIND_SITES', STEP_KIND_SITES, _step_kind, 'step_kind_sites', lambda row: 1, _step_kind_emit),
+    ('MATCH_STEP_SITES', MATCH_STEP_SITES, _match_step, 'match_step_sites', lambda row: 1, _match_step_emit),
+    ('SAVE_REFUSED_SITES', SAVE_REFUSED_SITES, _save_refused, 'save_refused_sites', lambda row: 1, _save_refused_emit),
     ('SOUND_GAIN_SITES', SOUND_GAIN_SITES, _sound_gain, 'sound_gain_sites', len, _sound_gain_emit),
     ('GLYPH_CACHE_SITES', GLYPH_CACHE_SITES, _glyph_cache, 'glyph_cache_sites', lambda row: 1, _glyph_cache_emit),
+    ('TEXT_ICON_SITES', TEXT_ICON_SITES, _text_icon, 'text_icon_sites', len, _text_icon_emit),
     ('LAYER_SHAPE_SITES', LAYER_SHAPE_SITES, _layer_shape, 'layer_shape_sites',
      lambda row: 2 * len(row), _layer_shape_emit),
     ('LAYER_RECT_SITES', LAYER_RECT_SITES, _layer_rect, 'layer_rect_sites', len, _layer_rect_emit),
@@ -645,6 +752,8 @@ TABLES = (
      lambda row: len(row[0]) + 1, _movie_draw_emit),
     ('BANNER_TEXT_SITES', BANNER_TEXT_SITES, _banner_text, 'banner_text_sites', lambda row: 2, _banner_text_emit),
     ('STEP_TICK_SITES', STEP_TICK_SITES, _tick_sites, 'step_tick_sites', len, _tick_sites_emit),
+    ('STEP_SOUND_SITES', STEP_SOUND_SITES, _step_sound, 'step_sound_sites',
+     lambda row: 2 + len(row[2]) + len(row[3]), _step_sound_emit),
     ('STEP_TICK_BYPASSES', STEP_TICK_BYPASSES, _tick_bypasses, 'step_tick_bypasses', len, _tick_bypasses_emit),
 )
 

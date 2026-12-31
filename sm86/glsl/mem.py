@@ -332,18 +332,21 @@ class MemOps:
     def local_mem(self, i: Insn) -> str:
         """LDL/STL: thread-private memory (register spills, indexed arrays) as a uint array of the size the SPH gives
         (word 1, low 24 bits: 0x10-0x200 bytes in the 22 programs that use it, 31/10/2026, each at least the furthest
-        constant access). Byte address Ra + offset; a register index is clamped to the array."""
+        constant access). Byte address Ra [+ URb] + offset; a register index is clamped to the array."""
         words = {"32": 1, "64": 2, "128": 4}.get(i.sym("sz"))
         if words is None:
             raise Unsupported(f"{i.op}.{i.sym('sz')}")
         off = i.sv("Ra_offset") if "sImm" in i.cls else i.v("Ra_offset")
         self.lmem_bytes = max(self.lmem_bytes, off + 4 * words, 4)
-        ra, out = i.v("Ra"), []
+        out = []
+        index = [self.src_u(i, "a")] if i.v("Ra") != RZ else []
+        if i.has("Ra_URb") and i.v("Ra_URb") != URZ:
+            index.append(self.ureg(i.v("Ra_URb")))
         for k in range(words):
-            if ra == RZ:
+            if not index:
                 w = f"lmem[{off // 4 + k}]"
             else:
-                w = f"lmem[min((({self.src_u(i, 'a')} + {off & 0xFFFFFFFF:#x}u) >> 2) + {k}u, LMEM_WORDS - 1u)]"
+                w = f"lmem[min((({' + '.join(index)} + {off & 0xFFFFFFFF:#x}u) >> 2) + {k}u, LMEM_WORDS - 1u)]"
             if i.op == "LDL":
                 n = i.v("Rd")
                 if n != RZ:

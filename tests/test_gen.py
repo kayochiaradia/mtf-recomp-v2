@@ -300,10 +300,24 @@ class SoundGainTests(unittest.TestCase):
     def test_the_rewritten_load(self):
         class Mod:
             base = 0x1000
-        ((a, site),) = gen.sites._sound_gain_emit(Mod, ((0x10, 19, 0x118),))
+        ((a, site),) = gen.sites._sound_gain_emit(Mod, ((0x10, 19, 0x118, 0x11C),))
         self.assertEqual(a, 0x1010)
         out = site.store("{ uint64_t ea = c->x[8] + 0x4cull; c->v[1] = LD32(ea); }")
-        self.assertIn("c->v[1] = sound_group_gain_bits(LD32(ea), LD32(c->x[19] + 0x118ull));", out)
+        self.assertIn("c->v[1] = sound_group_gain_bits(LD32(ea), LD32(c->x[19] + 0x118ull), c->x[19], "
+                      "LD32(c->x[19] + 0x11cull));", out)
+
+
+class HudWidthTests(unittest.TestCase):
+    """The picture's width the game places its 2D by, from a load to a float register or to an integer one
+    (recomp/versions.py HUD_WIDTH_SITES; docs/dev/reference/vi.md#wide-pictures)."""
+
+    def test_the_rewritten_loads(self):
+        class Mod:
+            base = 0x1000
+        ((_, one), (_, two)) = gen.sites._hud_width_emit(Mod, (0x10, 0x20))
+        self.assertIn("c->v[4] = hud_width(LD32(ea));", one.store("{ uint64_t ea = c->x[8]; c->v[4] = LD32(ea); }"))
+        self.assertIn("uint64_t v = hud_width(LD32(ea)); c->x[20] = v;",
+                      two.store("{ uint64_t ea = c->x[9]; uint64_t v = LD32(ea); c->x[20] = v; }"))
 
 
 class StepTickTests(unittest.TestCase):
@@ -531,39 +545,49 @@ class GenTests(unittest.TestCase):
 
     # The NRO of the site tests at 0x600: foo with a stp (a tick bypass leaves there for the bl's return), mov x29, sp
     # (the draw skip leaves there for the same), the call, ldr (the draw skip's point), b.eq to the ret (the scene scale
-    # test), add w8, w8, #1 (a step counter); bar_ at 0x620 (the frame limiter) with str s0, [x8] (a game-speed store)
-    # and ldr s1, [x8] (a sound's volume). From 0x62C the sites of a wide picture: cset w23 and the call that draws a
-    # layer, ldr s0, [x8] (its rectangle), csel w27 (its view), ldr s0, [x8] (the 2D's width), fmul s1, s0, s9 (a
-    # pane's), the call that draws a text, the jump to the film player and its way out (the 1/60 of
-    # a step), fmov s9, w8 (that constant) and scvtf s10, s0 (the frame number), ldr w8, [x20, #0x1cec]
-    # (the glyph cache's error); from 0x664 what moves by the step: the three of the server's walk, dup v2.4s (an
-    # ease), fadd s0 (a count), csel w9 (the ball's wait), add and subs w9 of #1 (counters at rest) and
-    # the ball's hold; at 0x690 a call that runs whole and, past it, a nop where the match's kind is read, then two
-    # fadd s0 (a stroke's and a serve's frames).
+    # test), add w8, w8, #1 (a step counter), a nop before its one ret (the match's step); bar_ at 0x620 (the frame
+    # limiter) with str s0, [x8] (a game-speed store) and ldr s1, [x8] (a sound's volume). From 0x62C the sites of a
+    # wide picture: cset w23 and the call that draws a layer, ldr s0, [x8] (its rectangle), csel w27 (its view), ldr s0,
+    # [x8] (the 2D's width), fmul s1, s0, s9 (a pane's), the call that draws a text, the jump to the film player and its
+    # way out (the 1/60 of a step), fmov s9, w8 (that constant) and scvtf s10, s0 (the frame number), ldr w8, [x20,
+    # #0x1cec] (the glyph cache's error); from 0x664 what moves by the step: the three of the server's walk, dup v2.4s
+    # (an ease), fadd s0 (a count), csel w9 (the ball's wait), add and subs w9 of #1 (counters at rest) and the ball's
+    # hold; at 0x690 a call that runs whole and, past it, a nop where the match's kind is read, then two fadd s0 (a
+    # stroke's and a serve's frames); from 0x6A8 ldr s0 (the game's own speed), the ball's squash in x and in y or z, a
+    # count of the sound's pass and a 1.0 it adds, the job's jump to it, its start (a nop after a call), and
+    # the three places that take a button's picture.
     SITE_CODE = _fake.words(
-        0xA9BF7BFD, 0x910003FD, 0x94000006, 0xB9400008, 0x54000040, 0x11000508, 0xD65F03C0, 0x00000000,
+        0xA9BF7BFD, 0x910003FD, 0x94000006, 0xB9400008, 0x54000060, 0x11000508, 0xD503201F, 0xD65F03C0,
         0xD503201F, 0xBD000100, 0xBD400101, 0x1A9F07F7, 0xD63F0100, 0xD503201F, 0xBD400100, 0x1A9F013B,
         0xBD400100, 0x1E290801, 0xD63F0100, 0xD503201F, 0x14000001, 0x72A79108, 0x1E270109, 0x5E21D80A,
         0xB95CEE88, 0x1F020461, 0x1E202823, 0x1E233800, 0x4E040D02,
         0x1E212800, 0x1A8B03E9, 0x11000529, 0x71000529, 0x39C66669, 0xD503201F, 0xD65F03C0,
         0xF9400008, 0xD63F0100, 0xF9400320, 0xD503201F, 0x1E202820, 0x1E202820,
+        0xBD400100, 0x1E252902, 0x1E212902, 0x11000529, 0x1E2E1001, 0x14000001, 0x97FFFFD8, 0xD503201F,
+        0xD10202E8, 0x51020108, 0x8B1A0D08, 0xB9400134, 0xF9400308,
         0xD65F03C0,
     )
-    SITE_ROWS = {"SCENE_SCALE_GATES": (0x610, 0x618), "DRAW_SKIP_SITES": (0x60C, (0x604, 0x60C)),
+    SITE_ROWS = {"SCENE_SCALE_GATES": (0x610, 0x61C), "DRAW_SKIP_SITES": (0x60C, (0x604, 0x60C)),
                  "FRAME_LIMITERS": (0x620, 0x2008), "STEP_SCALE_SITES": (0x624,),
-                 "SOUND_GAIN_SITES": ((0x628, 19, 0x118),), "STEP_TICK_SITES": (0x614,),
+                 "SOUND_GAIN_SITES": ((0x628, 19, 0x118, 0x11C),), "STEP_TICK_SITES": (0x614,),
                  "STEP_TICK_BYPASSES": ((0x600, 0x60C),),
                  "LAYER_SHAPE_SITES": ((0x62C, 23, 19, 0x290, 0x634, 0x1008, 0x20),), "LAYER_RECT_SITES": ((0x638, 1),),
-                 "LAYER_SIDE_SITES": ((0x63C, 27),), "HUD_WIDTH_SITES": (0x640,),
+                 "LAYER_SIDE_SITES": ((0x63C, 27),), "HUD_WIDTH_SITES": (0x640, 0x6D4), "SAVE_REFUSED_SITES": 0x6D8,
                  "PANE_SCALE_SITES": ((0x644, 1, 9, 8),), "STEP_SECONDS_SITES": ((0x658, 9),),
                  "STEP_FRAME_SITES": ((0x65C, 10),), "GLYPH_CACHE_SITES": (0x660, 8),
                  "STEP_PART_SITES": ((0x664, 0x1F020461, "walk-speed", 1), (0x668, 0x1E202823, "walk-place", 3),
                                      (0x66C, 0x1E233800, "walk-cut", 0), (0x670, 0x4E040D02, "ease4", 2),
                                      (0x674, 0x1E212800, "count", 0), (0x678, 0x1A8B03E9, "ball-wait", 9),
-                                     (0x6A0, 0x1E202820, "swing", 0), (0x6A4, 0x1E202820, "swing-serve", 0)),
+                                     (0x6A0, 0x1E202820, "swing", 0), (0x6A4, 0x1E202820, "swing-serve", 0),
+                                     (0x6A8, 0xBD400100, "own", 0), (0x6AC, 0x1E252902, "squash-x", 2),
+                                     (0x6B0, 0x1E212902, "squash-yz", 2)),
+                 "STEP_SOUND_SITES": (0x6BC, 0x6C4, (0x6B4,), ((0x6B8, 1),)),
+                 "TEXT_ICON_SITES": ((0x6C8, 0xD10202E8, 8, None), (0x6CC, 0x51020108, 8, None),
+                                     (0x6D0, 0x8B1A0D08, 8, 26)),
                  "STEP_REST_SITES": (0x67C, 0x680), "STEP_HOLD_SITES": (0x684, 0x688),
                  "STEP_WHOLE_SITES": (0x2008, ((0x690, 0x698),)),
                  "STEP_KIND_SITES": (0x69C, 0x2010, 0x2018, 0x2020, 0x2024, 0x2028, 0x202C),
+                 "MATCH_STEP_SITES": (0x618, 0x600, 0x2030, 0x2038, 0x2040, 0x2048),
                  "BANNER_TEXT_SITES": (0x648, 20, 0xD0), "MOVIE_DRAW_SITES": ((0x650,), (1, 0xD0), 0x654)}
 
     def site_run(self, rows, *extra):
@@ -594,8 +618,9 @@ class GenTests(unittest.TestCase):
                                              "banner_text_sites", "movie_draw_sites",
                                              "step_seconds_sites", "step_frame_sites", "glyph_cache_sites",
                                              "step_part_sites", "step_rest_sites", "step_hold_sites",
-                                             "step_whole_sites", "step_kind_sites")],
-                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 8, 2, 1, 2, 1])
+                                             "step_whole_sites", "step_kind_sites", "match_step_sites",
+                                             "step_sound_sites", "text_icon_sites", "save_refused_sites")],
+                         [1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1, 2, 2, 1, 1, 1, 11, 2, 1, 2, 1, 1, 4, 3, 1])
         self.compile_all()   # the snippets of every kind of site, with the compile check's flags
 
     def test_site_refusals_stop_before_anything_is_written(self):
@@ -615,8 +640,16 @@ class GenTests(unittest.TestCase):
                 ("GLYPH_CACHE_SITES", (0x660, 9), "is not a load of the cache's error to w9"),
                 ("STEP_PART_SITES", ((0x668, 0x1F020461, "walk-speed", 1),), "is 1e202823, not 1f020461"),
                 ("STEP_PART_SITES", ((0x664, 0x1F020461, "walk", 1),), "no kind walk for register 1"),
+                ("STEP_SOUND_SITES", (0x608, 0x6C4, (0x6B4,), ((0x6B8, 1),)), "is not the jump to the pass"),
+                ("STEP_SOUND_SITES", (0x6BC, 0x6C4, (0x6B4,), ((0x6B0, 1),)), "is not a fmov of 1 or -1"),
+                ("TEXT_ICON_SITES", ((0x6C8, 0x51020108, 8, None),), "is d10202e8, not 51020108"),
                 ("STEP_WHOLE_SITES", (0x2008, ((0x690, 0x69C),)), "does not follow a call"),
                 ("STEP_REST_SITES", (0x678,), "is not an add or sub of #1"),
+                ("MATCH_STEP_SITES", (0x4000000, 0x600, 0, 0, 0, 0), "is not an instruction of the module's code"),
+                ("MATCH_STEP_SITES", (0x61C, 0x600, 0, 0, 0, 0), "is not a plain instruction"),
+                ("MATCH_STEP_SITES", (0x618, 0x604, 0, 0, 0, 0), "is not in the function at 0x604"),
+                ("MATCH_STEP_SITES", (0x64C, 0x620, 0, 0, 0, 0), "does not leave only after 0x64c"),
+                ("SAVE_REFUSED_SITES", 0x61C, "is not a plain instruction"),
                 ("BANNER_TEXT_SITES", (0x650, 20, 0xD0), "is not a call with its command buffer"),
                 ("MOVIE_DRAW_SITES", ((0x648,), (1, 0xD0), 0x654), "is not a jump to the player"))
         for rows, said in ((lacking, "no FRAME_LIMITERS row"), (bad, "does not follow a call"),

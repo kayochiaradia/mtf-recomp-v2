@@ -44,12 +44,18 @@ class AluOps:
             raise Unsupported(f"{i.cls}.X")
         bop = BOP[i.sym("bop")]
         acc = pred(i.v(f"{pre}Pp"), i.v(f"{pre}Pp@not"), u)
-        out, pv = [], "up" if u else "p"
-        if i.v(f"{pre}Pu") != PT:
-            out.append(f"{pv}{i.v(f'{pre}Pu')} = {c} {bop} {acc};")
-        if i.v(f"{pre}Pv") != PT:
-            out.append(f"{pv}{i.v(f'{pre}Pv')} = (!{c}) {bop} {acc};")
-        return " ".join(out)
+        return self.two_preds("up" if u else "p", (i.v(f"{pre}Pu"), f"{c} {bop} {acc}"),
+                              (i.v(f"{pre}Pv"), f"(!{c}) {bop} {acc}"))  # fmt: skip
+
+    @staticmethod
+    def two_preds(file: str, *results: tuple[int, str]) -> str:
+        """Predicate results of one instruction. Two are both read before either is written: a source may be one of
+        the destinations."""
+        kept = [(n, e) for n, e in results if n != PT]
+        if len(kept) < 2:
+            return "".join(f"{file}{n} = {e};" for n, e in kept)
+        (n, a), (k, b) = kept
+        return f"{{ bool pa = {a}, pb = {b}; {file}{n} = pa; {file}{k} = pb; }}"
 
     # ---- packing, conversion, bit operations
     def f2fp(self, i: Insn) -> str:
@@ -78,6 +84,8 @@ class AluOps:
             raise Unsupported(f"I2F.{src}")
         w = widths[src]
         sel = int((i.sym("bsel") or i.sym("hsel") or "B0")[1:]) if w < 32 else 0
+        if w == 16 and sel:  # no shader of the game has it, and which half each value names is not known
+            raise Unsupported(f"I2F.{src}.B{sel}")
         if w < 32:
             v = f"bitfieldExtract({'int(' + v + ')' if src[0] == 'S' else v}, {sel * w}, {w})"
         elif src[0] == "S":
@@ -367,8 +375,8 @@ class AluOps:
                 if i.v(lut) >> bit & 1:
                     lits = [ins[k] if bit >> (2 - k) & 1 else f"!({ins[k]})" for k in range(3)]
                     terms.append("(" + " && ".join(lits) + ")")
-            out.append(f"{'up' if u else 'p'}{d} = {' || '.join(terms) or 'false'};")
-        return " ".join(out)
+            out.append((d, " || ".join(terms) or "false"))
+        return self.two_preds("up" if u else "p", *out)
 
     # doc: docs/dev/reference/sm86-translator.md#indexed-compute-textures
     def lea(self, i: Insn) -> str:
@@ -406,9 +414,9 @@ class AluOps:
             op = {"PAND": "&&", "POR": "||", "PXOR": "!="}.get(i.sym("pop"))
             if op is None:
                 raise Unsupported(f"{i.cls}: pop {i.sym('pop')}")
-            sp = pred(i.v(f"{u}Pp"), i.v(f"{u}Pp@not"))
+            sp = pred(i.v(f"{u}Pp"), i.v(f"{u}Pp@not"), bool(u))
             tmp = f"lr{i.pc}"
-            res = f"uint {tmp} = {e}; p{pu} = ({tmp} != 0u) {op} {sp};"
+            res = f"uint {tmp} = {e}; {'up' if u else 'p'}{pu} = ({tmp} != 0u) {op} {sp};"
             if u:
                 n = i.v("URd")
                 if n != URZ:
@@ -447,16 +455,26 @@ class AluOps:
                                        "RN": "roundEven",
              "RM": "floor", "RP": "ceil", "RZ": "trunc"}  # fmt: skip
 
+    # doc: docs/dev/reference/sm86-translator.md#float-to-integer
     def f2i(self, i: Insn) -> str:
+        """F2I: a value past the format's range gives its end, a NaN gives 0. GLSL leaves both undefined, and 2^31 - 1
+        and 2^32 - 1 are no floats: the ends are compared as the powers of two, by compares a NaN fails."""
         x = f"{self.ROUND.get(i.sym('rnd'), 'trunc')}({self.src_f(i, 'b')})"
         dst = i.sym("dstfmt")
-        lims = {"S32": ("int", -2147483648.0, 2147483647.0), "U32": ("uint", 0.0, 4294967295.0),
-                "S16": ("int", -32768.0, 32767.0), "U16": ("uint", 0.0, 65535.0),
-                "S8": ("int", -128.0, 127.0), "U8": ("uint", 0.0, 255.0)}  # fmt: skip
-        if dst not in lims:
+        if dst not in ("S32", "U32", "S16", "U16", "S8", "U8"):
             raise Unsupported(f"F2I.{dst}")
-        t, lo, hi = lims[dst]
-        return self.dst(i, f"uint({t}(clamp({x}, {lo}, {hi})))")
+        bits = int(dst[1:])
+        if dst in ("U16", "U8"):  # the ends are floats: one clamp, whose NaN gives the low end
+            self.uses_nminmax = True
+            return self.dst(i, f"uint(nclamp({x}, 0.0, {2 ** bits - 1:.1f}))")
+        if dst == "U32":
+            e = f"(fi >= {2.0 ** bits:.1f} ? {2 ** bits - 1:#x}u : fi > 0.0 ? uint(fi) : 0u)"
+        else:
+            hi, lo = 2 ** (bits - 1), -(2 ** (bits - 1))
+            e = (f"(fi >= {hi:.1f} ? {hi - 1:#x}u : fi > {lo:.1f} ? uint(int(fi)) : "
+                 f"fi <= {lo:.1f} ? {lo & 0xFFFFFFFF:#x}u : 0u)")  # fmt: skip
+        d = self.dst(i, e)
+        return f"{{ float fi = {x}; {d} }}" if d else ""
 
     def i2fp(self, i: Insn) -> str:
         src = i.sym("srcfmt")

@@ -50,6 +50,25 @@ class TranslateTest(unittest.TestCase):
         self.assertEqual(err, "", tr.glsl)
         self.assertEqual(VALIDATOR.check(spv), "")
 
+    def test_local_memory_index_in_a_uniform_register(self) -> None:
+        """LDL [Ra + URb + offset]: the uniform register is part of the address, clamped to the array; until 2026-12-30
+        it was left out, so an array indexed through one always gave its element 0. Constant addresses stay as they
+        were."""
+        tr = glsl_of("fragment", [
+            word("mov__RI", Rd=0, Sb=0x3F800000),
+            word("stl__Ra_sImm", sz="32", Ra=RZ, Ra_offset=0x50, Rb=0),
+            word("umov__UI", URd=4, Sb=0x10),
+            word("ldl__Ra_URb_sImm", sz="32", Rd=1, Ra=RZ, Ra_URb=4, Ra_offset=0x50),
+            word("ldl__Ra_URb_sImm", sz="32", Rd=2, Ra=1, Ra_URb=4, Ra_offset=0x50),
+            word("ldl__Ra_URb_sImm", sz="32", Rd=3, Ra=RZ, Ra_URb=63, Ra_offset=0x50),
+            word("exit"),
+        ], _sm86.sph("fragment", w1=0x100))  # fmt: skip
+        self.assertIn("lmem[20] = r0;", tr.glsl)
+        self.assertIn("r1 = lmem[min(((ur4 + 0x50u) >> 2) + 0u, LMEM_WORDS - 1u)];", tr.glsl)
+        self.assertIn("r2 = lmem[min(((r1 + ur4 + 0x50u) >> 2) + 0u, LMEM_WORDS - 1u)];", tr.glsl)
+        self.assertIn("r3 = lmem[20];", tr.glsl)
+        self.compiles(tr, "fragment")
+
     def test_vertex_outputs(self) -> None:
         tr = glsl_of("vertex", [
             word("mov__RI", Rd=0, Sb=0x3F800000),
@@ -335,6 +354,15 @@ class TranslateTest(unittest.TestCase):
         tr = glsl_of("compute", [low, high, word("exit")])
         self.assertIn("up3 = lk != 0u", tr.glsl)
         self.assertIn("(up3 ? 1u : 0u)", tr.glsl)
+        self.compiles(tr, "compute")
+
+    def test_uniform_logic_writes_a_uniform_predicate(self) -> None:
+        """ULOP3's predicate is a uniform one, read and written: until 2026-12-31 it went to the plain predicate of
+        the same number, which the shader could be using, and the uniform one kept its old value."""
+        tr = glsl_of("compute", [word("ulop3__UIU", URd=63, UPu=2, URa=1, Sb=1, URc=63, imm8=0xC0, pop="POR", UPp=4,
+                                      **{"UPp@not": 1}), word("exit")])  # fmt: skip
+        self.assertRegex(tr.glsl, r"up2 = \(lr\d+ != 0u\) \|\| !up4;")
+        self.assertNotRegex(tr.glsl, r"\bp\d = \(")
         self.compiles(tr, "compute")
 
     def test_quad_butterfly_needs_quads_not_warps(self) -> None:
