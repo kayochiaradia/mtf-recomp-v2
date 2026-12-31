@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "遊戲會繪製每個影格。當電腦跟不上時，比賽就會像在主機上一樣以慢動作進行。",
   "setting.game-speed.help": "電腦跟不上影格率上限時遊戲的處理方式。",
   "setting.frame-rate-cap.label": "遊戲影格率上限",
-  "setting.frame-rate-cap.help": "遊戲每秒繪製的影格數。設為30時，比賽仍以正常速度進行。",
+  "setting.frame-rate-cap.help": "遊戲每秒繪製的影格數。設為30時，比賽仍以正常速度進行。已知問題：低於或高於 60 幀時仍有異常，建議使用 60。",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "每兩步繪製一個影格：影格數減半，比賽仍以正常速度進行。",

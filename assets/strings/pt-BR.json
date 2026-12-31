@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Toda imagem é desenhada e a partida fica em câmera lenta quando o PC não acompanha, como no console.",
   "setting.game-speed.help": "Escolha Tempo real para ajustar o FPS automaticamente ou Por quadro para desenhar cada quadro.",
   "setting.frame-rate-cap.label": "Limite de quadros do jogo",
-  "setting.frame-rate-cap.help": "Quantas imagens o jogo desenha por segundo. Em 30 a partida continua na velocidade normal.",
+  "setting.frame-rate-cap.help": "Quantas imagens o jogo desenha por segundo. Em 30 a partida continua na velocidade normal. Problema conhecido: abaixo e acima de 60 FPS ainda há falhas; o recomendado é 60.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "A partida mantém a velocidade normal. A 30 FPS, cada imagem fica na tela por cerca de 33,3 ms. O movimento é menos fluido que a 60 FPS.",

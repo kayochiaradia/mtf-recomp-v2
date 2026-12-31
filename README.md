@@ -1,4 +1,21 @@
-# MTF Recomp
+<p align="center"><img src="docs/images/logo.png" width="160" alt=""></p>
+
+<h1 align="center">MTF Recomp</h1>
+
+<p align="center"><b>Mario Tennis Fever (Nintendo Switch 2) recompiled to run natively on Windows.</b></p>
+
+<p align="center">
+  <a href="https://github.com/kayochiaradia/mtf-recomp-v2/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87_Download-latest_for_Windows-0078d6?style=for-the-badge&labelColor=1b2740" alt="Download the latest release for Windows"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kayochiaradia/mtf-recomp-v2/releases"><b>Releases</b></a> ·
+  <a href="docs/user/README.md">User guide</a> ·
+  <a href="docs/tested/README.md">Test results</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a> ·
+  <a href="https://github.com/kayochiaradia/mtf-recomp-v2/issues">Issues</a> ·
+  <a href="#português-brasil">Português (Brasil)</a>
+</p>
 
 An unofficial PC version of **Mario Tennis Fever 1.1.1** (Nintendo Switch 2), made by static recompilation: the game's
 own code, read from your copy, is translated to C and compiled on your PC, and a runtime written for this project takes
@@ -27,6 +44,14 @@ Version 0.1.0, the first public one: expect problems. What was tried, and on wha
 
 If you try it on something in the "not tested" rows, a report of what happened helps, working or not.
 
+## Known problems
+
+- **Below and above 60 fps there are still problems. Play at 60 fps, the default.** Rates above 60 are experimental:
+  they apply to matches only, and parts of the game that count steps rather than time may run at the wrong pace. At 30
+  the match keeps its speed but moves less smoothly. A PC that cannot hold the chosen rate also goes below it.
+- The programs are not signed, so Windows SmartScreen may warn on the first start.
+- Online play does not exist: the game runs as an offline console (Local Play and LAN Play work on a home network).
+
 ## What you need
 
 - 64-bit Windows 10 or 11 (it was only run on Windows 11).
@@ -40,8 +65,8 @@ If you try it on something in the "not tested" rows, a report of what happened h
 
 ## Install
 
-1. Download the package from this repository's **Releases** page and extract all of it to a folder of its own. (No
-   release there yet? [Build it](#build-it-yourself).)
+1. Download the package from this repository's **Releases** page and extract all of it to a folder of its own. Or [build it
+   yourself](#build-it-yourself).
 2. Open **MTF-Setup.exe**. The programs are not signed, so Windows SmartScreen may ask before the first start.
 3. Setup looks for your copy of the game; if it does not find it, drop the file or folder on the window. Choose where to
    install and start.
@@ -101,7 +126,45 @@ its crates once (`cargo fetch --locked` in `launcher/`; the build says so). The 
 installs from, `build/release/MTF Recomp Setup`, with nothing of the game in it. The versions used and each step:
 [docs/dev/setup.md](docs/dev/setup.md).
 
+## Português (Brasil)
+
+Versão não oficial para PC do **Mario Tennis Fever 1.1.1** (Nintendo Switch 2), feita por recompilação estática: o
+código do próprio jogo, lido da sua cópia, é traduzido para C e compilado no seu PC. Não é um emulador. **Nada do jogo
+vem junto**: você precisa da sua própria cópia, já descriptografada (um arquivo `.nup`, ou uma pasta com `exefs` e
+`romfs`). O projeto não descriptografa nada, não pede chaves nem firmware e não ensina a conseguir o jogo. Projeto sem
+vínculo com a Nintendo ou a Camelot.
+
+### Problemas conhecidos
+
+- **Abaixo e acima de 60 FPS ainda há falhas. Jogue em 60 FPS, que é o padrão.** Acima de 60 é experimental: vale só
+  nas partidas, e partes do jogo que contam passos em vez de tempo podem andar no ritmo errado. Em 30 a partida mantém
+  a velocidade, mas o movimento fica menos fluido. Um PC que não sustenta a taxa escolhida também fica abaixo dela.
+- Os programas não são assinados: o Windows SmartScreen pode avisar na primeira vez.
+- Não há jogo online (Local Play e LAN Play funcionam na rede de casa).
+
+### O que você precisa
+
+- Windows 10 ou 11 de 64 bits (só foi testado no Windows 11).
+- Processador com AVX2 (x86-64-v3): Intel Core a partir de 2013, AMD a partir de 2015.
+- Placa de vídeo e driver com Vulkan 1.3.
+- Cerca de 1,5 GB livres para a instalação (2,5 GB enquanto ela é feita), além da sua cópia do jogo.
+
+### Como instalar
+
+1. Baixe o pacote na página de **Releases** e extraia tudo para uma pasta só dele.
+2. Abra o **MTF-Setup.exe**.
+3. Aponte para a sua cópia do jogo e escolha onde instalar.
+4. Aguarde a preparação (cerca de 15 minutos no PC de teste) e aperte **Jogar**.
+
+### O que foi testado
+
+Só em um PC: Windows 11, Intel Core i9-11900K, NVIDIA GeForce RTX 5080, com teclado e DualSense. Placas AMD e Intel,
+Linux, Steam Deck, outros controles e partidas entre dois PCs de verdade não foram testados.
+
 ## For contributors
+
+Most of the code and documentation is written by AI coding agents (Claude Code and Codex) under the maintainer's
+direction.
 
 Read [AGENTS.md](AGENTS.md) (the rules, for people and for coding agents), [ARCHITECTURE.md](ARCHITECTURE.md) and
 [docs](docs/README.md). `uv run python tools/gate.py` must pass before a change is done, and

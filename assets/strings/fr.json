@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Chaque image est dessinée. Si le PC ne suit pas, le match se déroule au ralenti, comme sur console.",
   "setting.game-speed.help": "Ce que fait le jeu quand le PC ne suit pas la fréquence d’images maximale.",
   "setting.frame-rate-cap.label": "Images/s max. du jeu",
-  "setting.frame-rate-cap.help": "Nombre d’images que le jeu dessine par seconde. À 30, le match se poursuit à vitesse normale.",
+  "setting.frame-rate-cap.help": "Nombre d’images que le jeu dessine par seconde. À 30, le match se poursuit à vitesse normale. Problème connu : en dessous et au-dessus de 60 i/s, il reste des défauts ; 60 est la valeur conseillée.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "Une image tous les deux pas : le match garde sa vitesse normale avec deux fois moins d’images.",

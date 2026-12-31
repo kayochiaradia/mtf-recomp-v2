@@ -99,7 +99,8 @@ Default: Real time. Takes effect at once. In `settings.toml`: `game-speed`.
 | Real time | The match keeps its normal speed: above 60 the match's frame rate is lowered first, then the game shows fewer pictures. |
 | Per frame | Every picture is drawn, and the match runs in slow motion when the PC falls behind, as on the console. |
 
-**Game frame rate cap** How many pictures the game draws each second. At 30 the match keeps its normal speed.
+**Game frame rate cap** How many pictures the game draws each second. At 30 the match keeps its normal speed. Known
+issue: below and above 60 fps there are still problems; 60 is the recommended value.
 
 Default: 60. Takes effect at once. In `settings.toml`: `frame-rate-cap`.
 

@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Every picture is drawn, and the match runs in slow motion when the PC falls behind, as on the console.",
   "setting.game-speed.help": "What the game does when the PC cannot keep up with the frame rate cap.",
   "setting.frame-rate-cap.label": "Game frame rate cap",
-  "setting.frame-rate-cap.help": "How many pictures the game draws each second. At 30 the match keeps its normal speed.",
+  "setting.frame-rate-cap.help": "How many pictures the game draws each second. At 30 the match keeps its normal speed. Known issue: below and above 60 fps there are still problems; 60 is the recommended value.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "A picture every second step: the match keeps its normal speed with half the pictures.",

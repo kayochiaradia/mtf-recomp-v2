@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "모든 프레임을 그립니다. PC가 따라가지 못하면 콘솔에서처럼 경기가 느리게 진행됩니다.",
   "setting.game-speed.help": "PC가 프레임 속도 제한을 따라가지 못할 때 게임이 하는 일입니다.",
   "setting.frame-rate-cap.label": "게임 프레임 속도 제한",
-  "setting.frame-rate-cap.help": "게임이 1초에 그리는 프레임 수입니다. 30으로 설정해도 경기는 정상 속도로 진행됩니다.",
+  "setting.frame-rate-cap.help": "게임이 1초에 그리는 프레임 수입니다. 30으로 설정해도 경기는 정상 속도로 진행됩니다. 알려진 문제: 60 FPS 미만과 초과에서는 아직 문제가 있습니다. 권장값은 60입니다.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "두 번 진행할 때마다 프레임을 하나 그립니다. 프레임 수는 절반이지만 경기는 정상 속도로 진행됩니다.",

@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Gra rysuje każdą klatkę. Gdy komputer nie nadąża, mecz toczy się w zwolnionym tempie, jak na konsoli.",
   "setting.game-speed.help": "Co robi gra, gdy komputer nie nadąża za limitem klatek.",
   "setting.frame-rate-cap.label": "Limit klatek w grze",
-  "setting.frame-rate-cap.help": "Ile klatek gra rysuje w ciągu sekundy. Przy 30 klatkach na sekundę mecz toczy się w normalnym tempie.",
+  "setting.frame-rate-cap.help": "Ile klatek gra rysuje w ciągu sekundy. Przy 30 klatkach na sekundę mecz toczy się w normalnym tempie. Znany problem: poniżej i powyżej 60 kl./s nadal występują błędy; zalecana wartość to 60.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "Klatka co drugi krok: mecz toczy się w normalnym tempie z połową klatek.",

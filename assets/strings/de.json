@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Jedes Bild wird gezeichnet. Kommt der PC nicht hinterher, läuft die Partie wie auf der Konsole in Zeitlupe.",
   "setting.game-speed.help": "Was das Spiel tut, wenn der PC mit der maximalen Bildrate nicht mitkommt.",
   "setting.frame-rate-cap.label": "Maximale Bildrate im Spiel",
-  "setting.frame-rate-cap.help": "Wie viele Bilder das Spiel pro Sekunde zeichnet. Bei 30 läuft die Partie in normalem Tempo weiter.",
+  "setting.frame-rate-cap.help": "Wie viele Bilder das Spiel pro Sekunde zeichnet. Bei 30 läuft die Partie in normalem Tempo weiter. Bekanntes Problem: Unter und über 60 FPS gibt es noch Fehler; empfohlen ist 60.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "Ein Bild bei jedem zweiten Schritt: Die Partie läuft mit halb so vielen Bildern in normalem Tempo weiter.",

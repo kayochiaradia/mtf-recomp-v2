@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Se dibujan todos los fotogramas y, si el ordenador no puede seguir el ritmo, el partido va a cámara lenta, como en la consola.",
   "setting.game-speed.help": "Lo que hace el juego cuando el ordenador no alcanza el límite de fotogramas.",
   "setting.frame-rate-cap.label": "Límite de fotogramas",
-  "setting.frame-rate-cap.help": "Cuántos fotogramas dibuja el juego por segundo. A 30, el partido mantiene su velocidad normal.",
+  "setting.frame-rate-cap.help": "Cuántos fotogramas dibuja el juego por segundo. A 30, el partido mantiene su velocidad normal. Problema conocido: por debajo y por encima de 60 FPS todavía hay fallos; se recomienda 60.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "Un fotograma cada dos pasos: el partido mantiene su velocidad normal con la mitad de los fotogramas.",

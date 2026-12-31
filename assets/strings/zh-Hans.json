@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "游戏会绘制每一帧。当 PC 跟不上时，比赛会像在主机上一样变成慢动作。",
   "setting.game-speed.help": "PC 跟不上帧率上限时游戏的处理方式。",
   "setting.frame-rate-cap.label": "游戏帧率上限",
-  "setting.frame-rate-cap.help": "游戏每秒绘制的帧数。设为 30 时，比赛仍以正常速度进行。",
+  "setting.frame-rate-cap.help": "游戏每秒绘制的帧数。设为 30 时，比赛仍以正常速度进行。已知问题：低于或高于 60 帧时仍有故障，建议使用 60。",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "每两步绘制一帧：帧数减半，比赛仍以正常速度进行。",

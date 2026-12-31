@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "すべてのフレームを描画します。PCの処理が追いつかないときは、ゲーム機と同じように試合がスローモーションになります。",
   "setting.game-speed.help": "PCがフレームレート上限に追いつけないときの動作です。",
   "setting.frame-rate-cap.label": "フレームレート上限",
-  "setting.frame-rate-cap.help": "ゲームが1秒間に描画するフレーム数です。30でも試合は通常の速さで進みます。",
+  "setting.frame-rate-cap.help": "ゲームが1秒間に描画するフレーム数です。30でも試合は通常の速さで進みます。既知の問題: 60 FPS未満および60 FPS超では、まだ不具合があります。推奨値は60です。",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "2回の処理につき1フレームを描画します。フレーム数は半分になりますが、試合は通常の速さで進みます。",

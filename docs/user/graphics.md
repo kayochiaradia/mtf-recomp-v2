@@ -25,6 +25,8 @@ window ends the game.
 
 ## Frame rate
 
+**Known problem:** below and above 60 fps there are still problems. 60, the default, is the recommended value.
+
 In **Display > Sync**, set **Game speed** to **Real time** and **Game frame rate cap** to **120** to let a
 match run above 60 fps. Higher caps go up to **240**. At 120 fps the PC has 8.33 ms per picture, and at
 240 fps it has 4.17 ms. With V-Sync the monitor also limits how many pictures you see. The game lowers

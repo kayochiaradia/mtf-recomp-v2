@@ -109,7 +109,7 @@
   "setting.game-speed.choice.per-frame.help": "Elk beeld wordt getekend. Als de pc het tempo niet bijhoudt, verloopt de wedstrijd in slow motion, zoals op de console.",
   "setting.game-speed.help": "Wat het spel doet als de pc de maximale framerate niet haalt.",
   "setting.frame-rate-cap.label": "Maximale framerate",
-  "setting.frame-rate-cap.help": "Hoeveel frames het spel per seconde tekent. Bij 30 gaat de wedstrijd op normale snelheid verder.",
+  "setting.frame-rate-cap.help": "Hoeveel frames het spel per seconde tekent. Bij 30 gaat de wedstrijd op normale snelheid verder. Bekend probleem: onder en boven 60 fps zijn er nog fouten; 60 is aanbevolen.",
   "setting.frame-rate-cap.choice.30": "30",
   "setting.frame-rate-cap.choice.60": "60",
   "setting.frame-rate-cap.choice.30.help": "Een beeld bij elke tweede stap: de wedstrijd houdt zijn normale snelheid met de helft van de beelden.",
